@@ -7,20 +7,20 @@
 // settle through verifyAfterSettled, and the marks and Ship go through the server's routes. Only git and gh are stubbed.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { NO_ADO, REMOTES_V, okRun, failRun, argOf, ghCalls, git } from './helpers/ship-world.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-shape-walk-');
 // HOME is sandboxed before any src/core import (settings live under HOME), as the orchestrator Shaper tests do.
 const ENV = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_FLAGS', 'WORCA_MOCK', 'WORCA_MOCK_VERIFY', 'WORCA_MOCK_SPLIT_OUTLINE'];
 const prevEnv = Object.fromEntries(ENV.map((k) => [k, process.env[k]]));
-const sandboxHome = mkdtempSync(join(tmpdir(), 'worca-shape-walk-home-'));
+const sandboxHome = tmpDir('worca-shape-walk-home-');
 Object.assign(process.env, { HOME: sandboxHome, USERPROFILE: sandboxHome, WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_MOCK: '1',
   WORCA_FLAGS: 'shaperSmallRuns,design' });
 
@@ -58,7 +58,8 @@ const ship = (fid) => post(`/api/shape/features/${fid}/ship`, { mode: 'stacked' 
 const confirm = (fid, body) => post(`/api/shape/features/${fid}/confirm`, body);
 const iso = (ms) => new Date(ms).toISOString();
 const ghOnly = (seen) => seen.filter((a) => a[0] === 'gh');
-const careLines = (body) => String(body).match(/^Care: .*$/gm) || [];
+const careLines = (body) => String(body).match(/^Effort: .*$/gm) || [];   // flag on: exactly one Effort line
+const oldCareLines = (body) => (String(body).match(/^Care: /gm) || []).length;
 
 // The prototype's example feature: its title, its requirement ids and texts. R-comp-4 (the signed agreement) is the one a
 // person confirms; every other id is owned by a run (Decision 3).
@@ -126,16 +127,21 @@ const askName = (q) => (q.kind === 'prototype' ? `prototype:${q.prototype.moment
   : q.kind === 'plan' && q.plan?.outline ? 'outline' : q.kind);
 
 /** One Verifier round: a real wf_shape_verify run built from the check ticket's request, linked to the ticket, settled. */
-async function verifierRound(ticketId, deps) {
+async function verifierRound(ticketId, deps, { gaps = [] } = {}) {
   const t = getTicket(ticketId, { withRequest: true });
   assert.equal(t.request.workflowId, 'wf_shape_verify');
   const orch = createOrchestrator({ projectDir: t.request.projectDir, workflowId: t.request.workflowId, prompt: t.request.prompt,
     claude: { mock: true }, shape: t.request.shape, branch: { source: previousBranchesOf(t.after.id).sourceBranch } });   // as fireTicket does
   const asked = [];
-  orch.on('question', (q) => asked.push(q));
+  // Slice 8: a round with gaps asks before any run is added; this walk answers each with a fix run.
+  orch.on('question', (q) => {
+    asked.push(q);
+    if (q.stop?.form === 'gaps') setImmediate(() => orch.answer(q.id, { decision: 'answer', answers: q.stop.gaps.map((g) => ({ id: g.id, answer: 'fix' })) }));
+  });
   const res = await orch.run();
   assert.equal(res.status, 'done', res.error);
-  assert.deepEqual(asked, [], 'a round within Care\'s bound asks nothing');
+  assert.deepEqual(asked.map((q) => [q.stop?.form, q.stop?.gaps.map((g) => g.id)]), gaps.length ? [['gaps', gaps]] : [],
+    'one gap question for a round with gaps, none for a clean one');
   const pid = orch.getState().id;
   markTicketFired(ticketId, { pipelineId: pid });
   await verifyAfterSettled({ id: pid, status: 'done', pipelineDir: orch.pipeline.dir }, deps);
@@ -252,7 +258,7 @@ test('email for website X: Start to Ship with a stop, a change and a Verifier ga
     const c1 = checks()[0];
     assert.deepEqual(c1.head, { index: 3, pipelineId: r3.pid });
     assert.ok(getTicket(c1.ticketId, { withRequest: true }).request.shape.verify.owned.includes('R-ops-2'), 'the Verifier is sent R-ops-2');
-    await verifierRound(c1.ticketId, deps);
+    await verifierRound(c1.ticketId, deps, { gaps: ['R-ops-2'] });
     let v = featureView(fid);
     assert.equal(v.verify.state, 'gaps');
     assert.equal(v.ship.ready, false);
@@ -285,12 +291,14 @@ test('email for website X: Start to Ship with a stop, a change and a Verifier ga
     assert.equal(v.verify.state, 'clean');
     assert.equal(checks()[1].headSha, git(dir, 'rev-parse', branches[5]), 'the real Verifier run read the head Ship pushes');
     assert.equal(v.ship.ready, true);
-    assert.equal(oneCardModel({ own: null, card: { feature: v, smallRuns: true } }).word, VERIFY_WORDS.clean);
+    // Slice 7: R-comp-4 still waits for your mark, so the checked feature asks for it before it reads Ready to ship.
+    const asked = oneCardModel({ own: null, card: { feature: v, smallRuns: true } });
+    assert.deepEqual([asked.word, asked.detail], ['Needs you', 'Needs your confirmation: R-comp-4']);
 
     // ── 6: Compliance has not marked R-comp-4 yet; Not met needs a reason ──
     r = await ship(fid);
     const blocked = await r.json();
-    assert.deepEqual([r.status, blocked.code, blocked.role, blocked.error], [409, 'ACCEPTANCE_INCOMPLETE', 'compliance', 'Waiting for Compliance to confirm R-comp-4']);
+    assert.deepEqual([r.status, blocked.code, blocked.role, blocked.error], [409, 'ACCEPTANCE_INCOMPLETE', 'compliance', 'Waiting for you to confirm R-comp-4']);
     assert.deepEqual(ghOnly(seen), []);
     assert.equal((await confirm(fid, { id: 'R-comp-4', mark: 'not-met' })).status, 400);
     r = await confirm(fid, { id: 'R-comp-4', mark: 'not-met', reason: REASON });
@@ -309,15 +317,16 @@ test('email for website X: Start to Ship with a stop, a change and a Verifier ga
     const sv = featureView(fid);
     assert.deepEqual(sv.ship.smallRuns.order.map((o) => o.pipelineId), finishOrder.map((k) => pids[k]));
     const careLine = sv.ship.smallRuns.care.line;
-    assert.equal(careLine, careOutcome(careOfFeature(fid), featureFigures(fid), sv.ship.smallRuns.met).line);
+    assert.equal(careLine, careOutcome(careOfFeature(fid), featureFigures(fid), sv.ship.smallRuns.met, { effort: true, criteria: true }).line);
     assert.ok(sv.ship.smallRuns.care.outcome, 'the finished feature has its outcome');
-    assert.match(careLine, /^Care: Balanced · .* · 1 gap found at the end · /);
+    assert.match(careLine, /^Effort: Balanced · .* · 1 gap found at the end · /);
     assert.deepEqual(sv.ship.smallRuns.unmet.map(({ id, mark, reason }) => ({ id, mark, reason })), [{ id: 'R-comp-4', mark: 'not-met', reason: REASON }]);
     const unmet = unmetLines(sv.ship.smallRuns)[0];
     assert.equal(bodies.size, 5);
     assert.deepEqual([...edited.keys()].sort(), [...bodies.keys()].sort(), 'Ship rewrites every PR body once they all exist');
     for (const body of [...bodies.values(), ...edited.values()]) {
       assert.deepEqual(careLines(body), [careLine], body);
+      assert.equal(oldCareLines(body), 0, body);
       assert.ok(body.includes(unmet), body);
     }
     // (c) every agreed id traced once: to a run, or to a role

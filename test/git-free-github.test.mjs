@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import { githubRepoOf, createGithubClient, resolveCommit, resolveBranch, _testing } from '../src/core/git-free/github.mjs';
 import { fakeGithub } from './helpers/fake-github.mjs';
 import { withEnv } from './helpers/with-env.mjs';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { rmSync, readFileSync } from 'node:fs';
 import { generateKeyPairSync } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { extractTarGz } from '../src/core/git-free/archive.mjs';
 import { tarGz } from './helpers/tar-writer.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const NO_CREDS = { GH_TOKEN: undefined, GITHUB_TOKEN: undefined, WORCA_GH_READ_TOKEN: undefined, WORCA_GH_WRITE_TOKEN: undefined,
   WORCA_GH_APP_ID: undefined, WORCA_GH_APP_KEY_FILE: undefined, WORCA_GH_APP_KEY_B64: undefined };
@@ -18,7 +18,7 @@ _testing.setFetch(gh.fetch);
 after(() => { _testing.reset(); gh.close(); });
 const roots = [];
 after(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }); });
-const fresh = () => { const d = mkdtempSync(join(tmpdir(), 'worca-gf-gh-')); roots.push(d); return d; };
+const fresh = () => { const d = tmpDir('worca-gf-gh-'); roots.push(d); return d; };
 
 test('githubRepoOf: github.com URLs that name one repository; everything else null', () => {
   const ok = { owner: 'acme', repo: 'tools' };

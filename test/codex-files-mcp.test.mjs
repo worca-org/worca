@@ -3,19 +3,19 @@
 // night decider's Codex spawn that hands them over.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, realpathSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createFileTools, parseRoots, writeFilesMcpConfig, CODEX_FILES_SERVER, CODEX_FILES_MCP_PATH } from '../src/core/engines/codex-files-mcp.mjs';
 import { runNightAnalysis } from '../src/core/night/analysis.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const dirs = [];
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
-const tmp = () => { const d = realpathSync(mkdtempSync(join(tmpdir(), 'files-mcp-'))); dirs.push(d); return d; };
+const tmp = () => { const d = realpathSync(tmpDir('files-mcp-')); dirs.push(d); return d; };
 
 function repo() {
   const root = tmp();

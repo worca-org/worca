@@ -138,3 +138,18 @@ test('C4 (D9): requirementConcernBlock(ids) is byte-equal without the option; {p
   assert.match(withP, /"proposed"/);
   assert.match(withP, /300 characters/);
 });
+
+test('s12 requirementConcernOf(rounds, {criteria}): two ids read "2 concerns about criteria"; one keeps its title; agent blocks unchanged', () => {
+  const two = [rnd(1, [qa([{ id: 'qa-1-1', severity: 'major', title: 'a', fix: 'fa', requirement: 'R-po-1' },
+    { id: 'qa-1-2', severity: 'critical', title: 'b', fix: 'fb', requirement: 'R-sec-2' }])])];
+  const on = requirementConcernOf(two, { criteria: true });
+  assert.deepEqual(on, { title: '2 concerns about criteria', detail: 'R-po-1 (QA): fa\nR-sec-2 (QA): fb', kind: 'requirement',
+    requirements: ['R-po-1', 'R-sec-2'] });
+  assert.equal(requirementConcernOf(two).title, '2 requirement concerns');
+  assert.equal(requirementConcernOf(two, { criteria: false }).title, '2 requirement concerns');
+  const one = [rnd(1, [qa([{ id: 'qa-1-1', severity: 'major', title: 'R-po-1: Export needs a server', fix: 'f', requirement: 'R-po-1' }])])];
+  assert.deepEqual(requirementConcernOf(one, { criteria: true }), requirementConcernOf(one), 'one concern keeps the reviewer\'s title');
+  // Agent-facing blocks take no option and keep their words (D12).
+  assert.match(requirementConcernBlock(['R-po-1']), /^## Requirement concerns\n\nThese requirements are agreed/);
+  assert.match(requirementConcernFeedbackSection(on), /^\n## Requirement concern\n\nA reviewer said these agreed requirements are wrong/);
+});

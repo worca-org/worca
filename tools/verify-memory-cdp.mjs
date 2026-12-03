@@ -352,26 +352,30 @@ try {
   check('8', 'the Memory scope row is hidden for Default, shown for Memory defragment, and hidden again',
     pick.before === true && pick.after === false && pick2 === true, { pick, pick2 });
 
-  // ---- (9) the History memory chips are live links ---------------------------
+  // ---- (9) the run's Memory tab rows are live links (run page restyle 11) -----------
   const hist = await api('/api/history');
   const rec = (hist.body.pipelines || []).find((p) => p.id === entry.pipelineId);
   if (!rec) throw new Error(`pipeline ${entry.pipelineId} is not in /api/history`);
   await go(`history/${rec.projectKey}/${rec.id}`);
-  // Overview is a LAZY tab body and this run has results, so the detail opens on Diff
-  // (initDetailTabs' `initial`): click the pill, whose id the tab engine mints as `hd-tab-<key>`.
-  await until(`document.getElementById('hd-tab-overview')`, 'the History detail tab bar');
-  await ev(`document.getElementById('hd-tab-overview').click();0`);
-  await until(`document.querySelector('#hist-detail .hd-ov-mem .hd-mem-chip')`, 'the memory-changes block');
-  const chips = await ev(`[...document.querySelectorAll('#hist-detail .hd-ov-mem .hd-mem-chip')].map(c=>c.tagName+' '+c.textContent)`);
-  await ev(`(()=>{const c=[...document.querySelectorAll('#hist-detail .hd-ov-mem button.hd-mem-chip')].find(x=>x.textContent.indexOf('~ global/')===0);
-    if(!c)throw new Error('no modified global chip');c.click();return 1;})()`);
-  await until(`location.hash.indexOf('#settings/memory/') === 0`, 'the chip routed to the file');
-  await until(`document.querySelector('${PANE} .mem-editor')`, 'the chip opened the editor');
+  // This run has results, so the detail opens on Diff, and the Memory tab (Advanced; this proof pins Expert) is a LAZY
+  // body: click its pill, whose id the tab engine mints as `hd-tab-<key>`. The mock defragment merged testing.md into
+  // style.md and emptied testing.md (src/core/engines/mock.mjs mockMemoryDefrag).
+  const MEM_ROWS = `#hist-detail .hd-sec[data-sec="memory"] .rmem-row`;
+  await until(`document.getElementById('hd-tab-memory')`, 'the Memory tab');
+  await ev(`document.getElementById('hd-tab-memory').click();0`);
+  await until(`document.querySelector('${MEM_ROWS}')`, 'the Memory tab rows');
+  const rows9 = await ev(`[...document.querySelectorAll('${MEM_ROWS}')].map((r) => [r.tagName, r.querySelector('.rmem-path').textContent,
+    (r.querySelector('.rmem-state') || {}).textContent || ''].join(' '))`);
+  await ev(`(()=>{const r=[...document.querySelectorAll('${MEM_ROWS}')].find((x)=>x.tagName==='A'&&x.querySelector('.rmem-path').textContent==='global/style.md'
+    &&(x.querySelector('.rmem-state')||{}).textContent==='updated');
+    if(!r)throw new Error('no updated global/style.md row');r.click();return 1;})()`);
+  await until(`location.hash.indexOf('#settings/memory/') === 0`, 'the row routed to the file');
+  await until(`document.querySelector('${PANE} .mem-editor')`, 'the row opened the editor');
   const hash9 = await ev('location.hash');
   const name9 = await ev(`document.querySelector('${PANE} .mem-name').value`);
-  check('9', 'the History run records its memory changes as chips — the modified one is a BUTTON that opens the file in Settings → Memory, the deleted one an inert span',
-    chips.some((c) => c.indexOf('BUTTON ~ global/') === 0) && chips.some((c) => c.indexOf('SPAN ') === 0)
-    && hash9 === '#settings/memory/style' && name9 === 'style', { chips, hash9, name9 });
+  check('9', 'the History run lists its memory changes in its Memory tab — the updated global/style.md row is a link that opens the file in Settings → Memory, the removed global/testing.md row is no link',
+    rows9.includes('A global/style.md updated') && rows9.includes('DIV global/testing.md removed')
+    && hash9 === '#settings/memory/style' && name9 === 'style', { rows9, hash9, name9 });
 
   check('console', 'no page errors or exceptions', errors.length === 0, errors.slice(0, 5));
 } catch (e) {

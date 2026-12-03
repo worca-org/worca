@@ -1,13 +1,14 @@
 // src/core/shape/care-start.mjs — Shaper small runs B2: the Start step's ask. It composes the feature's size, Worca's Care
 // pick and its reason, an estimate and a description per position, the project's History per position, the install's
 // model names and the line naming the models a person set; and it validates the answer, keeping only the position.
-import { CARE_LABELS, CARE_POSITIONS, careDescription, careFactsOf, worcaCarePick } from '../../shared/shape/feature-record.mjs';
+import { CARE_LABELS, CARE_POSITIONS, careDescription, careFactsOf, worcaCarePick, careLabel } from '../../shared/shape/feature-record.mjs';
 import { GRAPH_SHAPE_WORKFLOW } from '../graph/builtin-workflows.mjs';
 import { careEstimates, estimateGraph, stepHistory } from './estimate.mjs';
 import { figuresByCare, NOT_ENOUGH_HISTORY } from './measure.mjs';
 import { resolveRoleModel } from '../model-roles.mjs';
 import { utilityModelFor } from '../settings-cascade.mjs';
 import { listModels } from '../config.mjs';
+import { NIGHT_ACTOR } from '../night/config.mjs';
 
 const CARE_REFUSED = Object.freeze([{ field: 'care', message: 'Care must be Lean, Balanced or Thorough.' }]);
 const KEPT_TEXT = Object.freeze({ run: 'your picks for this run are kept for', project: "your project's picks are kept for", slot: 'your step models are kept for' });
@@ -49,17 +50,17 @@ function historyOf(entry, position) {
 /**
  * The Start step's ask body (`{ kind: 'care', care }`). Never throws: a failing estimate or figures read gives null /
  * "not enough history yet" and one warn. `fillNotes` is the orchestrator's own resolveGraph probe (its registry and
- * agents dir). Seams: `deps.history`, `deps.figures`, `deps.roleModel(engine, 'everyday'|'deep'|'second')`, `deps.warn`.
+ * agents dir); `effort` words the warn "Effort"; `criteria` (live flag AND a marked feature) counts the pick reason in criteria. Seams: `deps.history`, `deps.figures`, `deps.roleModel(engine, 'everyday'|'deep'|'second')`, `deps.warn`.
  */
-export async function careStartAsk({ prompt, size, projectDir = null, engine = 'claude', fillNotes = null, deps = {} } = {}) {
+export async function careStartAsk({ prompt, size, projectDir = null, engine = 'claude', fillNotes = null, effort = false, criteria = false, deps = {} } = {}) {
   const facts = careFactsOf({ prompt, size });
-  const pick = worcaCarePick(facts);
+  const pick = worcaCarePick(facts, { criteria: criteria === true });
   const failed = [];
   let perRun = null;
   try { perRun = estimateGraph(GRAPH_SHAPE_WORKFLOW, (deps.history || stepHistory)()); } catch (err) { failed.push(`estimate: ${err?.message || err}`); }
   let figures = {};
   try { figures = (deps.figures || figuresByCare)({ projectDir }) || {}; } catch (err) { failed.push(`history: ${err?.message || err}`); }
-  if (failed.length) (deps.warn || ((m) => console.warn(`[worca] ${m}`)))(`Care: ${failed.join('; ')}`);
+  if (failed.length) (deps.warn || ((m) => console.warn(`[worca] ${m}`)))(`${careLabel(effort)}: ${failed.join('; ')}`);
   const nameOf = async (role) => {
     try { return (await (deps.roleModel || ((e, r) => installModelName(e, r, projectDir)))(engine, role)) || null; } catch { return null; }
   };
@@ -77,12 +78,63 @@ export async function careStartAsk({ prompt, size, projectDir = null, engine = '
   };
 }
 
+/**
+ * The size-derived fields of an open Start ask, worked out again for a new `size` (the feature sized again after a
+ * Story edit): the size, the facts, Worca's pick and its reason, each position's estimate (its description kept) and
+ * the cap. Names, History and the models line are not returned, so a caller merging the result keeps them. Sync, never
+ * throws: a failing estimate gives null estimates and one warn. Seams: `deps.history`, `deps.warn`.
+ */
+export function careStartResized(start, { prompt, size, deps = {} } = {}) {
+  const facts = careFactsOf({ prompt, size });
+  let perRun = null;
+  try { perRun = estimateGraph(GRAPH_SHAPE_WORKFLOW, (deps.history || stepHistory)()); } catch (err) {
+    (deps.warn || ((m) => console.warn(`[worca] ${m}`)))(`${careLabel(true)}: estimate: ${err?.message || err}`);
+  }
+  const estimates = careEstimates({ requirements: facts.requirements, perRun });
+  const shown = start?.positions && typeof start.positions === 'object' ? start.positions : {};
+  return {
+    size: facts.size,
+    facts,
+    pick: worcaCarePick(facts),
+    positions: Object.fromEntries(CARE_POSITIONS.map((p) => [p, { ...shown[p], estimate: estimates[p] }])),
+    estimateCap: estimateCapOf(estimates),
+  };
+}
+
+const SIZE_CHANGED = Object.freeze([{ field: 'care', message: 'Refiner sized the feature again. Check the new size, then start.' }]);
+const STORY_CHANGED = Object.freeze([{ field: 'care', message: 'The story changed. Check it, then start.' }]);
+
+/** A care-1 frame version (`3`, or `"3.2"` for a later frame on revision 3) as `[revision, n]`; null when it is neither. */
+function frameVersionOf(v) {
+  if (Number.isInteger(v)) return [v, 0];
+  const m = typeof v === 'string' ? /^(\d+)\.(\d+)$/.exec(v) : null;
+  return m ? [Number(m[1]), Number(m[2])] : null;
+}
+
+/** True when the frame version `seen` came before `sized` (an unreadable `seen` did too). */
+export function careFrameBefore(seen, sized) {
+  const a = frameVersionOf(seen);
+  const b = frameVersionOf(sized);
+  if (!b) return false;
+  if (!a) return true;
+  return a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+}
+
 /** The `validate` of a Care ask: only `payload.care.position` is read from the client; who chose it, Worca's pick, the
- *  reason and the facts come from the ask the server raised. `now` is a test seam. */
-export function careAnswerValidator(start, { now = () => new Date() } = {}) {
-  return (payload) => {
-    const position = payload && typeof payload === 'object' && payload.care && typeof payload.care === 'object' ? payload.care.position : null;
-    if (!CARE_POSITIONS.includes(position)) return { ok: false, errors: CARE_REFUSED.map((e) => ({ ...e })) };
+ *  reason and the facts come from the ask the server raised. `sizedAt()` is the version of the frame that last carried
+ *  a new size (null before any): an answer whose `payload.care.version` (the frame its card rendered) is older is
+ *  refused, so a Start never records a size its card did not show. `storyAt()` is the version of the last story edit's
+ *  frame: an older answer is refused too, so a Start never hands over a story its card did not show; once an edit was
+ *  sent, an answer without a version counts as older. Before any edit, an answer without a version is not checked.
+ *  Away mode's answer (`by` NIGHT_ACTOR) renders no card, so the story check does not apply to it: it starts from the
+ *  stored story. `now` is a test seam; `effort` words the refusal "Effort". */
+export function careAnswerValidator(start, { now = () => new Date(), effort = false, sizedAt = () => null, storyAt = () => null } = {}) {
+  return (payload, { by } = {}) => {
+    const care = payload && typeof payload === 'object' && payload.care && typeof payload.care === 'object' ? payload.care : null;
+    const position = care ? care.position : null;
+    if (!CARE_POSITIONS.includes(position)) return { ok: false, errors: CARE_REFUSED.map((e) => ({ ...e, ...(effort ? { message: `${careLabel(true)} must be Lean, Balanced or Thorough.` } : {}) })) };
+    if (care.version !== undefined && careFrameBefore(care.version, sizedAt())) return { ok: false, errors: SIZE_CHANGED.map((e) => ({ ...e })) };
+    if (by !== NIGHT_ACTOR && careFrameBefore(care.version, storyAt())) return { ok: false, errors: STORY_CHANGED.map((e) => ({ ...e })) };
     const worcaPick = start?.pick?.position ?? null;
     return { ok: true, payload: {
       position, chosenBy: position === worcaPick ? 'default' : 'person', worcaPick,

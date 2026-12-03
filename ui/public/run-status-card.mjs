@@ -10,6 +10,7 @@ import { ACTION_LABEL } from '../../src/shared/run-model.mjs';
 import { icon } from './icons.mjs';
 import { CREATE_PR_LABEL } from './ship-words.mjs';
 import { buildCheckFold } from './shape/check-row.mjs';
+import { paintWorkLine, splitWorkLine } from './shape/work-line.mjs';
 
 const BAR_STATES = new Set(['starting', 'working', 'needs-you', 'paused']);       // D20: the states the list draws a bar for
 const GROUP_ENDED = new Set(['ready', 'in-review', 'merged']);
@@ -47,7 +48,8 @@ export function statusText(m, { stageBar = false } = {}) {
   const segs = line ? line.split(SEP) : [];
   const lw = word.toLowerCase();
   let head; let rest;
-  if (segs.length && (!word || (m && m.lineSaysState) || segs[0].toLowerCase().startsWith(lw))) {
+  // A line that is the word itself (a held answer's head, slice 8) adds no detail.
+  if (m && m.still === true && line && line.toLowerCase() === lw) { head = word; rest = []; } else if (segs.length && (!word || (m && m.lineSaysState) || segs[0].toLowerCase().startsWith(lw))) {
     [head, ...rest] = segs;
   } else {
     head = word;
@@ -65,10 +67,23 @@ const dropDevState = (line) => (line == null ? line : String(line).split(SEP)
  *  Null status, a null mark and `done` return `m` itself (a done run keeps its ship line and PR dot). A null word keeps
  *  dev's word and line, only the dot changes. Otherwise the head reads the shared word and the detail keeps the step or
  *  reason, with every dev state segment and dev's "starts after run N" dropped; '' gives an empty head and no detail.
- *  Pure: a new object only when something changes. */
-export function sliceHeadModel(m, st) {
+ *  Pure: a new object only when something changes. Slice 7: `work` (optional) words a live run's head by its stage. */
+export function sliceHeadModel(m, st, work = null) {
   if (!m || !st || !st.mark || st.mark === 'done' || staleLive(st, m)) return m;
+  // Slice 7 (D12): a marked working run (`work`: run-agents.mjs runWorking) reads its stage as the word and what it does
+  // as the step; with no detail, dev's step stays unless it only repeats the stage.
+  if (work && st.mark === 'live' && work.stageLabel) {
+    const dev = dropDevState(m.barLine) || '';
+    const step = work.detail || (dev && dev !== work.stageLabel ? dev : '');
+    return { ...markDot(m, st.mark, work.stageLabel), word: work.stageLabel, lineSaysState: false, stageHead: true,
+      line: step ? `${work.stageLabel}${SEP}${step}` : work.stageLabel, barLine: step };
+  }
   if (st.word == null) return markDot(m, st.mark, m.word);
+  // Slice 8 (R-po-5, D6): a held answer says its words once, on the dashed ring (named by them), over a still bar.
+  if (st.heldAnswer === true) {
+    return { ...markDot(m, 'after', st.word), dotLabel: st.word, word: st.word, line: st.word, barLine: '', lineSaysState: false,
+      pulse: false, still: true };
+  }
   const empty = st.word === '';
   return { ...markDot(m, st.mark, st.word), word: st.word, lineSaysState: false,
     line: empty ? '' : dropDevState(m.line), barLine: empty ? null : dropDevState(m.barLine) };
@@ -89,31 +104,70 @@ export function statusSplit(m, { stageBar = false } = {}) {
   const working = !!m && m.state === 'working';
   const step = working ? String(m.barLine || stage || segs[0] || '') : stage && segs[0] === stage ? stage : '';
   const drop = new Set(working ? [step, stage] : [step]);
-  return { head: st.head, step, rest: segs.filter((s) => s && !drop.has(s)).join(SEP) };
+  // A step that only repeats the head (a working run worded by its stage, slice 7) is said once.
+  const said = m.stageHead && step && step.toLowerCase() === String(st.head || '').toLowerCase() ? '' : step;
+  return { head: st.head, step: said, rest: segs.filter((s) => s && !drop.has(s)).join(SEP) };
 }
 
-/** Paint the run page's state line into `host` (idempotent): the dot or symbol, the state word and the step. Its nodes
- *  are built once, so a live repaint never takes the focus off a line that links to the questions. */
-export function paintStateLine(host, m, { stageBar = false } = {}) {
-  if (!host || !m) return;
-  const doc = host.ownerDocument;
+/** Run page restyle (C18): the state line's parts with the step `where` standing where the stage `S` stood, by whole-part
+ *  equality ("Build tools" keeps its words): a part equal to S becomes `where`, a head "Stopped at S" becomes "Stopped
+ *  at <where>" ("Stopped" with no step), empty parts drop, and a rest part equal to the step part goes (said once). */
+function namedStep(sp, rests, S, where) {
+  const swap = (p) => (p === S ? where : p);
+  const stoppedAt = `Stopped at ${S}`;
+  const head = sp.head === stoppedAt ? (where ? `Stopped at ${where}` : 'Stopped') : swap(sp.head);
+  const step = swap(sp.step);
+  return { head, step, rests: rests.map(swap).filter((p) => p && p !== step) };
+}
+
+/** Run page restyle 09 (C4): the state line's parts, `{ dot, word, step, facts, chips }`, built once into `host` and kept
+ *  there (`host.__sl`, the line's one cache), so whichever painter reaches the line first builds it: paintStateLine, or a
+ *  chip painter putting the person or the run's kind into `chips` before the line's first paint. Null without a host. */
+export function stateLineParts(host) {
+  if (!host) return null;
   if (!host.__sl) {
+    const doc = host.ownerDocument;
     const dot = doc.createElement('span');
     const word = textEl(doc, 'span', 'run-state-word', '');
     const step = textEl(doc, 'span', 'run-state-step', '');
-    host.replaceChildren(dot, word, step);
-    host.__sl = { dot, word, step };
+    const facts = textEl(doc, 'span', 'run-state-facts', '');
+    facts.hidden = true;
+    const chips = textEl(doc, 'span', 'run-state-chips', '');
+    host.replaceChildren(dot, word, step, facts, chips);
+    host.__sl = { dot, word, step, facts, chips };
   }
-  const { dot, word, step } = host.__sl;
+  return host.__sl;
+}
+
+/** Paint the run page's state line into `host` (idempotent): the dot or symbol, the state word and the step. Its nodes
+ *  are built once (stateLineParts), so a live repaint never takes the focus off a line that links to the questions.
+ *  `rest` (issue 1692, a finished run whose card has a route): the line also says the reason the card would.
+ *  `where` (run page restyle, C18): the step the run page's status line is on ('' with no bubble), said where a stages
+ *  progress's stage was; without it (not a string) or without a stage label, the line is as it was. A marked working
+ *  run worded by its stage (`m.stageHead`, Shaper slice 7) keeps that wording: one line on every surface.
+ *  `facts` (run page restyle 09, C4): strings said after the state (the project, the start time); empty ones drop, and
+ *  with none left the facts span is empty and hidden. `data-text` never holds them (the question link's name reads it);
+ *  the title adds them. */
+export function paintStateLine(host, m, { stageBar = false, rest = false, where, facts = [] } = {}) {
+  if (!host || !m) return;
+  const { dot, word, step, facts: factsEl } = stateLineParts(host);
   const sp = statusSplit(m, { stageBar });
   paintStatusDot(dot, m);
-  const said = sp.step ? `${SEP}${sp.step}` : '';
-  if (word.textContent !== sp.head) word.textContent = sp.head;
+  const S = m.progress && m.progress.mode === 'stages' ? String(m.progress.label || '') : '';
+  const rests = rest && sp.rest ? sp.rest.split(SEP) : [];
+  const parts = typeof where === 'string' && S && !m.stageHead ? namedStep(sp, rests, S, where) : { head: sp.head, step: sp.step, rests };
+  const after = [parts.step, ...parts.rests].filter(Boolean).join(SEP);
+  const said = after ? `${SEP}${after}` : '';
+  if (word.textContent !== parts.head) word.textContent = parts.head;
   if (step.textContent !== said) step.textContent = said;
   step.hidden = !said;
+  const kept = (Array.isArray(facts) ? facts : []).filter((f) => typeof f === 'string' && f);
+  const told = kept.length ? `${SEP}${kept.join(SEP)}` : '';
+  if (factsEl.textContent !== told) factsEl.textContent = told;
+  factsEl.hidden = !told;
   host.dataset.state = m.state;
-  host.dataset.text = sp.head + said;
-  host.title = sp.head + said;                        // the line ellipsizes: the whole text on hover
+  host.dataset.text = parts.head + said;
+  host.title = parts.head + said + told;              // the line ellipsizes: the whole text on hover
 }
 
 /** The kind word of a feature (Shaper): kindLabel's `Feature · N runs` and, B1, the one card's chip. */
@@ -130,8 +184,9 @@ export function kindLabel(row) {
 /** Paint the status block into `host` (idempotent): dot or symbol, status text, group bar, current run bar.
  *  `hold` (the group page, slice 3): a live group's member between runs keeps the last bar, edge still.
  *  `lead: false` (the run pages): the state line under the title already shows the dot, the word and the step, so the
- *  block shows only statusSplit's `rest`, and no head at all when nothing is left. The data-* facts stay whole. */
-export function paintRunStatus(host, m, { hold = false, lead = true } = {}) {
+ *  block shows only statusSplit's `rest`, and no head at all when nothing is left. The data-* facts stay whole.
+ *  `rest: false` (issue 1692): the state line says the rest too, so the block keeps only its bars and role rows. */
+export function paintRunStatus(host, m, { hold = false, lead = true, rest = true, detailHref } = {}) {
   if (!host || !m) return;
   const doc = host.ownerDocument;
   if (!host.__rs) {
@@ -155,6 +210,8 @@ export function paintRunStatus(host, m, { hold = false, lead = true } = {}) {
   host.dataset.state = m.state;
   host.dataset.word = m.word;
   host.dataset.line = m.line;
+  // A run whose PR status is unknown keeps the internal ready state: readers of the card (the chat's anchors) ask this.
+  if (m.prUnknown) host.dataset.prUnknown = 'true'; else delete host.dataset.prUnknown;
   const g = isGroup(m);
   const cur = g ? m.current : m;
   const show = barShows(cur);
@@ -162,12 +219,27 @@ export function paintRunStatus(host, m, { hold = false, lead = true } = {}) {
   const st = statusText(m, { stageBar: !g && show });
   host.dataset.text = st.text;                       // the one-line "State · detail" (lists and tests read this form)
   if (word.textContent !== st.head) word.textContent = st.head;
-  const said = lead ? st.detail : statusSplit(m, { stageBar: !g && show }).rest;
-  detail.textContent = said;
-  detail.title = said;                                // clamped at 2 lines: the full text on hover
-  detail.hidden = !said;
+  const said = lead ? st.detail : rest ? statusSplit(m, { stageBar: !g && show }).rest : '';
+  if (typeof detailHref === 'string') {
+    // Slice 7 (D7): the status is one link (the hold's reason, to the Ship card); no title opens over it.
+    let link = host.__rs.link;
+    if (!link || link.parentElement !== detail) {
+      link = host.__rs.link = textEl(doc, 'a', 'run-status-link', '');
+      detail.replaceChildren(link);
+    }
+    if (link.getAttribute('href') !== detailHref) link.setAttribute('href', detailHref);
+    if (link.textContent !== (st.line || st.text)) link.textContent = st.line || st.text;
+    detail.removeAttribute('title');
+    detail.hidden = false;
+    word.hidden = true;
+  } else {
+    if (host.__rs.link) { host.__rs.link = null; detail.hidden = true; }   // the checkpoint's attribute order again
+    detail.textContent = said;
+    detail.title = said;                              // clamped at 2 lines: the full text on hover
+    detail.hidden = !said;
+    word.hidden = !lead;
+  }
   dot.hidden = !lead;
-  word.hidden = !lead;
   head.hidden = !lead && !said;
   if (groupBarShows(m)) {
     paintChainBar(group, { total: m.progress.total, fraction: m.progress.fraction, text: `${m.count.done} done` });
@@ -195,7 +267,7 @@ export function paintRunStatus(host, m, { hold = false, lead = true } = {}) {
     return;
   }
   bar.hidden = !show;
-  if (show) paintProgressBar(bar, cur.progress, { pulse: !!cur.pulse });
+  if (show) paintProgressBar(bar, cur.progress, { pulse: !!cur.pulse, still: !!cur.still });
 }
 
 /**
@@ -287,8 +359,11 @@ export function memberStatusText(m) {
  *  (A13, spec §3.4): each row is title over status, then PR, cost and a quiet chevron, with the title link stretched
  *  over the row. `checks` (the chat card's feature) maps a member's key to its Requirements check: that row gets the
  *  check's fold under its status line. `oneLine` (Shaper's one card): the status sits right of the title on the same
- *  line, as a short state (`.run-member-state`), with no second line under the title. */
-export function renderMemberRows(doc, row, { checks, oneLine = false, shortState = null, status = null, buildsOn = null } = {}) {
+ *  line, as a short state (`.run-member-state`), with no second line under the title. `suffix(mb)` → an element or
+ *  null, drawn right after the title; without it nothing new is drawn. Slice 7 (G6): `working` (a marked feature, the
+ *  flag on) paints a live row's working line ("Review · fixing 1 finding") as the one split line (shape/work-line.mjs).
+ *  Slice 14 (R-po-5): `status(mb)` may also give `lead` (a role-narrowed row's ids), painted before the row's word. */
+export function renderMemberRows(doc, row, { checks, oneLine = false, shortState = null, status = null, buildsOn = null, suffix = null, working = false, checkLabel = 'Requirements' } = {}) {
   const ol = doc.createElement('ol');
   ol.className = oneLine ? 'run-members is-table is-one-line' : 'run-members is-table';
   const items = [...(row.planning && row.planning.model ? [{ ...row.planning, isPlanning: true }] : []), ...(row.members || [])];
@@ -311,20 +386,34 @@ export function renderMemberRows(doc, row, { checks, oneLine = false, shortState
     const said = st && typeof st.word === 'string' ? st.word
       : typeof shortState === 'function' && !mb.isPlanning ? shortState(mb) : null;
     const shown = typeof said === 'string' ? said : memberStatusText(m);
-    paintStatusDot(dot, mark ? markDot(m, mark, shown) : m);
+    // Slice 8 (R-po-5): a held answer's dot is named by its words.
+    paintStatusDot(dot, mark ? { ...markDot(m, mark, shown), ...(st.heldAnswer === true ? { dotLabel: shown } : {}) } : m);
     if (mark) li.dataset.mark = mark;
     // Shaper small runs s8 (D3): with `status`, a numbered row whose `buildsOn(mb)` is a list is a link row (run-links.mjs).
     const links = typeof status === 'function' && !unnumbered && typeof buildsOn === 'function' ? buildsOn(mb) : null;
     if (Array.isArray(links)) { li.dataset.run = String(mb.position); li.dataset.buildsOn = links.join(' '); li.tabIndex = 0; }
-    const line = textEl(doc, 'span', oneLine ? 'run-member-state' : 'run-member-line', shown);
+    // Slice 8 (R-po-5, D13): a done row whose word is just `done` is its mark and title; name and tooltip say it.
+    const doneRow = mark === 'done' && shown === 'done';
+    if (doneRow) { title.title = `${name}, done`; title.setAttribute('aria-label', `${name}, done`); }
+    // Slice 14 (R-po-5, D3): a role-narrowed row's `lead` (the role's ids, or a criteria count) comes before the row's
+    // own word and never replaces it; a done row shows the lead alone. `shown` stays the bare word (dot, name).
+    const lead = st && typeof st.lead === 'string' ? st.lead.trim() : '';
+    const text = !lead ? shown : doneRow || !shown ? lead : `${lead} · ${shown}`;
+    const line = textEl(doc, 'span', oneLine ? 'run-member-state' : 'run-member-line', text);
+    const work = working && mark === 'live' ? splitWorkLine(shown) : null;
+    if (work) paintWorkLine(line, lead ? { lead, ...work } : work);
     const pr = textEl(doc, 'span', 'run-member-pr', '');
     if (mb.adhoc) pr.append(textEl(doc, 'span', 'runs-indep', 'Independent'));
     if (m.pr && !m.pr.pending) pr.append(prChip(doc, m.pr, { link: true }));
     const num = textEl(doc, 'span', 'run-member-num', unnumbered ? '' : String(mb.position));
     const main = textEl(doc, 'span', 'run-member-main', '');
-    main.append(title, line);
+    main.append(title);
+    // Slice 11 of the small runs (D8): `suffix(mb)` may add one element right after the title (a fix run's cause).
+    const extra = typeof suffix === 'function' ? suffix(mb) : null;
+    if (extra) main.append(extra);
+    if (!doneRow || lead) main.append(line);
     const check = checks && !mb.isPlanning ? checks[mb.pipelineId || mb.ticketId] : null;
-    if (check) { const f = buildCheckFold(doc, check, 'Requirements'); main.append(f.line, f.rows); }
+    if (check) { const f = buildCheckFold(doc, check, checkLabel); main.append(f.line, f.rows); }
     const go = doc.createElement('span');
     go.className = 'run-member-go';
     go.setAttribute('aria-hidden', 'true');
@@ -335,16 +424,18 @@ export function renderMemberRows(doc, row, { checks, oneLine = false, shortState
   return ol;
 }
 
-/** D17: the group page's one ship line (a feature, or a chain in the one ship flow). `stackedOnly`: a small-runs
- *  feature ships a PR per run (One answers 409 STACKED_ONLY), so the line never offers One. */
-export function groupShipLine(row, { stackedOnly = false } = {}) {
+/** D17: the group page's one ship line (a feature, or a chain in the one ship flow). One is offered unless
+ *  `stackedOnly`: a small-runs feature with the Shaper small runs flag off ships a PR per run (One answers 409
+ *  STACKED_ONLY), so the line never offers One. */
+export function groupShipLine(row, { stackedOnly = false, hasChat } = {}) {
   if (!row || !['feature', 'chain', 'user'].includes(row.groupKind) || !row.model) return '';
   const { done, total } = row.model.count;
   const native = (row.members || []).filter((mb) => !mb.adhoc);
   const order = native.map((mb) => mb.position).join(' → ');
   const indep = (row.members || []).filter((mb) => mb.adhoc).map((mb) => mb.position);
   if (done < total) {
-    return row.groupKind === 'feature' ? `Ship card comes when all ${total} runs are done, here and in the chat.`
+    // Slice 7 (D10): a feature with no chat (hasChat false) gets its Ship card only on its page.
+    return row.groupKind === 'feature' ? `Ship card comes when all ${total} runs are done, ${hasChat === false ? 'on this page.' : 'here and in the chat.'}`
       : `${CREATE_PR_LABEL} comes when all ${total} runs are done.`;
   }
   // A run that already has its own PR disables One in the dialog (groupShipChoice), so the line stops offering it.

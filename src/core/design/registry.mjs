@@ -13,6 +13,7 @@ import { budgetStatus } from '../cost-budget.mjs';
 import { DesignBuild, DesignRefusal } from './build.mjs';
 import { designBuildModels } from './chat-thread.mjs';
 import { designEngineFor, designEngineGate } from './engines.mjs';
+import { designRoleRefusalNow, warmDesignAuth } from './spawn-options.mjs';
 import { DesignError } from './ids.mjs';
 import { readConfined } from './assemble.mjs';
 import { designCaps } from './limits.mjs';
@@ -64,9 +65,12 @@ function openBuildRefusal(design) {
 }
 
 /** The engine gate (P8) for a build of `design` on `engine`, `allowed` the consent: a refusal is a 409 carrying the
- *  gate's code. The design's own model picks are gated with it. Synchronous: `start` holds no `await` before
- *  `DesignBuild.create`. */
+ *  gate's code. The design's own model picks are gated with it. Synchronous: `start` holds no `await` between
+ *  reading the design and `DesignBuild.create` (its one await, the sign-in probe, runs before the design is read). */
 function gateEngine(design, engine, allowed) {
+  // A lead or builder with no model (the Design job's refusal): sync, so it reads the sign-in memo start() warms.
+  const unset = designRoleRefusalNow({ engine, design });
+  if (unset) throw new DesignRefusal(409, unset.message, unset.code);
   const r = designEngineGate({ engine, allowed, design, models: designBuildModels({ ...design, engine }) });
   if (!r.ok) throw new DesignRefusal(409, r.error, r.code);
 }
@@ -297,6 +301,12 @@ class DesignBuilds {
    * @returns {Promise<{ buildId: string, round: number, kind: 'first'|'change' }>}
    */
   async start({ designId, brief, instruction, sections, pins, needsLead, by } = {}) {
+    if (this._draining()) throw new DesignRefusal(503, DRAINING);
+    const seen = getDesign(designId);
+    if (!seen) throw new DesignRefusal(404, 'design not found');
+    // The sign-in probe is start's only await. The design is read again after it, so every check below and
+    // DesignBuild.create see one synchronous snapshot: two starts held on the probe cannot both pass openBuildRefusal.
+    await (this._deps.warmAuth ?? warmDesignAuth)(designEngineFor(seen).engine);
     if (this._draining()) throw new DesignRefusal(503, DRAINING);
     let design = getDesign(designId);
     if (!design) throw new DesignRefusal(404, 'design not found');

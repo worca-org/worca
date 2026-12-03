@@ -1,17 +1,17 @@
 // test/mcp-discover.test.mjs — the read-only reader of other tools' MCP files (src/core/mcp/discover.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { discoverMcpConfigs, discoverySources, classifyValue, homeConfigsAllowed } from '../src/core/mcp/discover.mjs';
 import { discoveryView } from '../src/core/ask/mcp-import.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const SECRET = 'sk-live-123';
 const put = (p, text) => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text); };
 
 function fixture() {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'worca-mcp-discover-')));
+  const home = realpathSync(tmpDir('worca-mcp-discover-'));
   const proj = join(home, 'code', 'shop');
   mkdirSync(proj, { recursive: true });
   put(join(home, '.claude.json'), JSON.stringify({ numStartups: 3,

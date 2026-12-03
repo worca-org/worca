@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, existsSync, rmSync } from 'node:fs';
-import { tmpdir, homedir } from 'node:os';
+import { existsSync, rmSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, basename } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -10,9 +10,10 @@ import { createProject, addProjectFolder } from '../src/core/project-create.mjs'
 import { displayPath, normalizeProjectPath } from '../src/core/projects.mjs';
 import { createProjectChangeValidator, projectEventPrompt, projectNoticeText } from '../src/core/ask/project-proposal.mjs';
 import { ASK_SYSTEM_RULES, ASK_HOSTING_RULE, codexSystemRules, noGitSystemRules } from '../src/core/ask/prompt.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-cc-askproj-');
-const ROOT = mkdtempSync(join(tmpdir(), 'worca-askproj-root-'));
+const ROOT = tmpDir('worca-askproj-root-');
 const made = [ROOT];                                              // temp folders this file makes; removed in after()
 const v = (deps = {}) => createProjectChangeValidator({
   createProject: (i) => createProject(i, { projectsRoot: ROOT, ...deps }), addProjectFolder: (i) => addProjectFolder(i, deps) });
@@ -31,7 +32,7 @@ test('validator: create and add become cards from dry runs; refusals are errors;
       assert.equal(g.card.vcs, 'git'); assert.deepEqual(g.card.change, { kind: 'create', name: 'with-git', useGit: true });
     } },
     { name: 'add (name defaults to the folder name)', run: async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'worca-askproj-add-')); made.push(dir);
+      const dir = tmpDir('worca-askproj-add-'); made.push(dir);
       assert.deepEqual(await v()({ kind: 'add', path: dir }), { ok: true, card: {
         type: 'project', kind: 'add', summary: `Add ${basename(dir)}`, name: basename(dir), path: dir, displayPath: displayPath(dir), vcs: 'none',
         change: { kind: 'add', name: basename(dir), path: dir, useGit: false } } });
@@ -97,13 +98,13 @@ test('the Ask rules name the tool and say how a project card ends; the Codex rew
 });
 
 test('validator: a model-typed add name is one line, has no bidirectional controls and is at most 100 characters', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-askproj-name-')); made.push(dir);
+  const dir = tmpDir('worca-askproj-name-'); made.push(dir);
   const add = (name) => v()({ kind: 'add', path: dir, name });
   for (const cp of [0x0a, 0x09, 0x7f, 0x85, 0x2028, 0x2029, 0x202e, 0x2066, 0x200f, 0x061c]) {
     assert.deepEqual(await add(`docs${String.fromCodePoint(cp)}x`), { ok: false, errors: ['the name cannot contain control characters'] }, `U+${cp.toString(16)}`);
   }
   assert.deepEqual(await add('L'.repeat(101)), { ok: false, errors: ['the name may be up to 100 characters'] });
-  assert.equal((await add(`Havn: docs "v2" ${'L'.repeat(80)}`)).ok, true, 'any other printable label stays allowed (a label, not a folder name)');
+  assert.equal((await add(`Shop: docs "v2" ${'L'.repeat(80)}`)).ok, true, 'any other printable label stays allowed (a label, not a folder name)');
   assert.equal((await v()({ kind: 'add', path: dir })).ok, true, 'no name: the folder name');
 });
 

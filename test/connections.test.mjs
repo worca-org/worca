@@ -4,22 +4,21 @@
 // Also: a gateway twin of a built-in id gets an id of its own (R6). Sandboxes HOME (settings.json) and WORCA_HOME.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import {
-  connectionOf, harnessesOf, runsOn, effortOn, effortsOn, connectionLabel, connectionKey, suggestModelHandle, runsOnText, codexReaches,
+  connectionOf, harnessesOf, runsOn, effortOn, effortsOn, connectionLabel, connectionKey, suggestModelHandle, runsOnText, codexReaches, pickEffortsOn,
 } from '../src/shared/connections.mjs';
 import { listModels, enginesOfModel, engineOfModel, modelRunsOn, modelForEngine, foreignRunModel, catalogHasModel, modelConnection } from '../src/core/config.mjs';
 import { addGlobalModel } from '../src/core/settings.mjs';
 import { findCodexEndpointEntry } from '../src/core/engines/codex-endpoint.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const dirs = [];
 const prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 beforeEach(async () => {
-  const home = await mkdtemp(join(tmpdir(), 'worca-conn-home-'));
-  const whome = await mkdtemp(join(tmpdir(), 'worca-conn-whome-'));
+  const home = tmpDir('worca-conn-home-');
+  const whome = tmpDir('worca-conn-whome-');
   dirs.push(home, whome);
   _resetForTests();
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_HOME = whome;
@@ -146,4 +145,10 @@ test('a Copilot provider row on a GHE.com tenant names the tenant in its connect
   const { askCatalog } = await import('../src/core/ask/models.mjs');
   const ask = (await askCatalog()).models.find((r) => r.id === 'copilot-claude-sonnet-5.5');
   assert.equal(ask.bridgedHost, 'acme.ghe.com', 'the chat catalog (GET /api/ask/models) carries it');
+});
+
+test('pickEffortsOn: the model\'s own efforts, then the ones the harness maps them to', () => {
+  assert.deepEqual(pickEffortsOn({ efforts: ['minimal', 'low'] }, 'claude'), ['minimal', 'low', 'medium']);
+  assert.deepEqual(pickEffortsOn({ efforts: ['medium', 'high', 'xhigh', 'max'] }, 'codex'), ['medium', 'high', 'xhigh', 'max']);
+  assert.deepEqual(pickEffortsOn({ efforts: ['high'] }, 'cursor'), ['high'], 'a harness with no efforts adds none');
 });

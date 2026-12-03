@@ -42,6 +42,17 @@ test('recordArtifact re-attributes a rewritten file to the latest writer', async
   assert.equal(rows[0].created_at, first, 'created_at is first-seen and never moves');
 });
 
+// Shaper slice 16: the one owner of the audit record's size cap, asked before a writer hands over a record.
+test('R-qa-11: metaFits is true for a 4096-character record, false for 4097, and true for no record', async () => {
+  const { metaFits } = await import('../src/core/artifacts.mjs');
+  assert.equal(typeof metaFits, 'function', 'artifacts.mjs exports metaFits');
+  const sized = (n) => ({ facts: 'x'.repeat(n - JSON.stringify({ facts: '' }).length) });
+  assert.equal(JSON.stringify(sized(4096)).length, 4096);
+  assert.deepEqual([metaFits(sized(4096)), metaFits(sized(4097))], [true, false]);
+  // What is stored as NULL has no size to exceed.
+  for (const meta of [null, undefined, 'x'.repeat(5000), 7, ['x'.repeat(5000)]]) assert.equal(metaFits(meta), true, typeof meta);
+});
+
 test('recordArtifact without attribution never erases the attribution already there', async () => {
   const { id } = await seedPipeline(process.cwd(), { title: 'B2', status: 'done' });
   recordArtifact(id, 'plan', 'plans/plan.md', { stepKey: 'exec-1', nodeId: 'planner', cycle: 0 });

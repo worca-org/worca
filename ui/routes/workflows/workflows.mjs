@@ -8,7 +8,7 @@ import { GRAPH_SHAPE_WORKFLOW, PR_FIX_WORKFLOW_ID, SHAPE_UX_WORKFLOW_ID, SHAPE_W
 import { exportWorkflowToMarketplace } from '../../../src/core/marketplace-publish.mjs';
 import { defragWorkflowView, resolveDefragModel } from '../../../src/core/memory-defrag-model.mjs';
 import { HELPER_ENGINES } from '../../../src/core/model-env.mjs';
-import { defragSlotPair } from '../../../src/core/settings-cascade.mjs';
+import { jobSlotPair } from '../../../src/core/settings-cascade.mjs';
 import { ON_CONFLICT_MODES, RESOLUTION_CHOICES, exportWorkflow, exportWorkflowPlugin } from '../../../src/core/workflow-export.mjs';
 import { exportGraphJson, importGraphWorkflow, isExportUse, nodeDefaultsError, saveGraphWorkflow, workflowFileSlug } from '../../../src/core/workflow-share.mjs';
 import { GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_WORKFLOW, GRAPH_MEMORY_DEFRAG_WORKFLOW, LEAN_WORKFLOW_ID, MEMORY_DEFRAG_WORKFLOW_ID, assertRunnableWorkflow, deleteWorkflow, graphNeedsRepo, listWorkflows, setWorkflowNodeDefaults, workflowNodeDefaults } from '../../../src/core/workflows.mjs';
@@ -96,7 +96,8 @@ app.get('/api/workflows/:id', async (req, res) => {
       // An engine with no helper slots (Cursor): no stored pair, the defrag runs on that engine's default.
       if (!HELPER_ENGINES.includes(engine)) return res.json(defragWorkflowView(wf, null));
       const dir = typeof req.query.projectDir === 'string' && req.query.projectDir ? resolveProjectDir(req.query.projectDir) : null;
-      const stored = defragSlotPair(engine, dir);
+      const slot = jobSlotPair(engine, 'memoryDefrag', dir ? { projectDir: dir } : null);
+      const stored = { model: slot.model, effort: slot.effort };
       const models = stored.model ? (await listModels(dir || '')).filter((m) => runsOn(m, engine)) : [];
       const pair = stored.model ? resolveDefragModel({ stored, models }) : null;
       return res.json(defragWorkflowView(wf, pair));

@@ -82,6 +82,43 @@ test('Projects, any way: Folder, no-project and git-missing runs word their fini
   } })));
 });
 
+test('prUnknown: finished and muted, line PR status unknown, never a Ready word; Create PR stays', () => {
+  const m = runModel(FIN({ prUnknown: true }), OPTS);
+  assert.deepEqual({ state: m.state, word: m.word, dot: m.dot, icon: m.icon, line: m.line, actions: m.actions, prUnknown: m.prUnknown },
+    { state: 'ready', word: 'Finished', dot: 'grey', icon: 'none', line: 'PR status unknown', actions: ['ship'], prUnknown: true });
+  assert.doesNotMatch(`${m.word} ${m.line}`, /ready/i);
+  const plain = runModel(FIN(), OPTS);
+  assert.deepEqual(['prUnknown' in plain, 'icon' in plain, plain.word], [false, false, 'Ready'], 'absent otherwise');
+  const open = runModel(FIN({ prUnknown: true, pr: PR }), OPTS);
+  assert.deepEqual([open.state, open.line, 'prUnknown' in open], ['in-review', 'In review · PR #759', false], 'a known PR wins');
+  const closed = runModel(FIN({ prUnknown: true, pr: { ...PR, state: 'CLOSED' } }), OPTS);
+  assert.deepEqual([closed.line, 'prUnknown' in closed], ['Ready to ship', false]);
+  const live = runModel(R({ status: 'running', prUnknown: true }), OPTS);
+  assert.equal('prUnknown' in live, false);
+});
+
+test('prUnknown: a finished group with such a run is never Ready to ship, a passed Verifier check included', () => {
+  const members = [FIN(), FIN({ prUnknown: true })];
+  const g = groupModel({ kind: 'chain', title: 'T', members }, OPTS);
+  assert.deepEqual({ state: g.state, word: g.word, dot: g.dot, icon: g.icon, line: g.line, actions: g.actions, prUnknown: g.prUnknown },
+    { state: 'ready', word: 'Finished', dot: 'grey', icon: 'none', line: 'PR status unknown · 2 of 2 done', actions: ['ship'], prUnknown: true });
+  const checked = groupModel({ kind: 'feature', title: 'T', members, checks: [{ round: 1, state: 'passed', gaps: [] }] }, OPTS);
+  assert.doesNotMatch(`${checked.word} ${checked.line}`, /ready/i);
+  assert.equal(checked.line, 'PR status unknown · 2 of 2 done');
+  const held = groupModel({ kind: 'feature', title: 'T', members, hold: 'Needs your confirmation: R-ux-2' }, OPTS);
+  assert.deepEqual([held.line, 'prUnknown' in held], ['Needs your confirmation: R-ux-2', false], 'a hold says its own words');
+  const known = groupModel({ kind: 'chain', title: 'T', members: [FIN(), FIN()] }, OPTS);
+  assert.deepEqual([known.word, known.line, 'prUnknown' in known], ['Ready', 'Ready to ship · 2 of 2 done', false]);
+});
+
+test('a folder or gitChrome:false run ignores prUnknown', async () => {
+  await checkRows([['Folder', { workMode: 'folder' }, 'Finished'], ['no project', { workMode: 'none' }, 'Finished'], ['git missing', { gitChrome: false }, 'Finished']]
+    .map(([name, extra, line]) => ({ name, run: () => {
+      const m = runModel(FIN({ ...extra, prUnknown: true }), OPTS);
+      assert.deepEqual([m.line, 'prUnknown' in m], [line, false]);
+    } })));
+});
+
 test('symbol: question for Needs you, alert for Failed, null for the other 8, with their aria words', () => {
   const sym = Object.entries(RUN_STATES).filter(([, s]) => s.symbol);
   assert.deepEqual(sym.map(([id, s]) => [id, s.symbol, s.word]), [['needs-you', 'question', 'Needs you'], ['failed', 'alert', 'Failed']]);
@@ -506,4 +543,25 @@ test('D8 (pr-fix-rounds-stacking): a round never needs you through its PR or its
   const ow = runModel(R({ status: 'done', endReached: true, pr: plainPr, watch: stopped }), OPTS);
   assert.equal(ow.state, 'needs-you');
   assert.match(ow.line, /Watch stopped/);
+});
+
+// ── Shaper small runs, slice 9 (D5, G7): the newest Verifier round's fix runs, and the one checking line ─────────────
+const CHECKING = 'The Verifier is checking the result against the story criteria';
+
+test('s9 groupModel: model.check carries the newest round\'s fix runs; a round without them keeps its three keys', () => {
+  const members = [DONE, DONE];
+  const of = (checks) => groupModel({ kind: 'feature', title: 'F', members, checks }, OPTS);
+  assert.deepEqual(of([{ round: 1, state: 'gaps', gaps: 2, fixRuns: 0 }, { round: 2, state: 'verifying', gaps: null, fixRuns: 4 }]).check,
+    { round: 2, state: 'verifying', gaps: null, fixRuns: 4 });
+  assert.deepEqual(of([{ round: 2, state: 'failed', gaps: 1 }]).check, { round: 2, state: 'failed', gaps: 1 }, 'no fixRuns key');
+});
+
+test('s9 R-po-6: a pending checking row turns "Ready to ship" into the checking line', () => {
+  const members = [DONE, DONE];
+  const of = (checks) => groupModel({ kind: 'feature', title: 'F', members, checks }, OPTS);
+  const passed = { round: 1, state: 'passed', gaps: 0, fixRuns: 0 };
+  assert.equal(of([passed]).line, 'Ready to ship · 2 of 2 done', 'the fixture: without the pending row the feature reads ready');
+  // After a passed round the next check is round 1 again (startVerifyCheck's numbering).
+  const queued = of([passed, { round: 1, pipelineId: null, at: null, state: 'verifying', gaps: null, fixRuns: 0, pending: true }]);
+  assert.deepEqual([queued.state, queued.line, queued.actions], ['working', `${CHECKING} · round 1`, []]);
 });

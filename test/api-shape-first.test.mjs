@@ -3,12 +3,12 @@
 // Boot = the server-mock-mode recipe (temp home + WORCA_MOCK BEFORE the dynamic import; listen on the MODULE server).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { useCurrentSourceBranch } from './helpers/source-branch-current.mjs';
+import { setCurrentSourceBranch, useSandboxHome } from './helpers/source-branch-current.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { shipKit, stubShip, withShip, ghCalls } from './helpers/ship-world.mjs';
@@ -16,10 +16,10 @@ import { getDb } from '../src/core/db.mjs';
 import { readRunTags } from '../src/core/run-tags-store.mjs';
 import { editRunLabels, readRunLabels } from '../src/core/run-labels-store.mjs';
 import { createThread, linkRun as askLinkRun, listMessages, appendMessage as askAppendMessage } from '../src/core/ask/store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// Branchless chat cards on git repos keep today's path: "Chat runs: source branch" = Current (checked out).
-useCurrentSourceBranch(after);
+useSandboxHome(after);
 
 let srv, base, wsBase, runs;
 const JSONH = { 'Content-Type': 'application/json' };
@@ -271,7 +271,7 @@ test('a shaped run serves its plan text, saves it to plans/, revises with perspe
 });
 
 test('Save to plans/ refuses a workspace run and saves a single-project one', async () => {
-  const tmp = mkdtempSync(join(tmpdir(), 'worca-cc-shape-save-'));
+  const tmp = tmpDir('worca-cc-shape-save-');
   const planFile = join(tmp, 'plan.md');
   writeFileSync(planFile, '# Plan\n');
   const projectDir = gitDir('shape-save');
@@ -394,6 +394,63 @@ test('Ship card: Not now declines it (no release allowed); it cannot ship any mo
   assert.equal((await post(url, { verb: 'ship-stacked' })).status, 409);
   assert.equal(seen.filter((a) => a[0] === 'gh' && a[1] === 'pr').length, 0);
 }));
+
+// ── The chat's "Not now" in the feature log (D7): one recorded line on the origin run, for a feature started with the flag ──
+const notNowRows = (pid) => getDb().prepare('SELECT text, actor, meta FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(pid)
+  .filter((r) => / · not now$/.test(r.text)).map((r) => ({ ...r }));
+/** The 3-run ship world with its Ship card in a thread. A feature started with the flag gets no Ship card from the
+ *  server, so the card is offered first and the origin run is marked after. */
+async function shipCardOf(cardId, { marked }) {
+  const { _testing: testing } = await import('../ui/server.mjs');
+  const world = ship.shipWorld();
+  const thread = createThread();
+  askLinkRun(thread.id, { runId: world.pids[0], pipelineId: world.pids[0], cardId });
+  const msg = await testing.offerShipCard(world.pids[2]);
+  if (marked) getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ smallRuns: true }), world.pids[0]);
+  return { world, url: `/api/ask/threads/${thread.id}/cards/${msg.blocks[0].id}` };
+}
+
+test('D7: "Not now" on a marked feature\'s Ship card leaves one recorded line on its origin run', () => withShip(async () => {
+  stubShip([]);
+  const { world, url } = await shipCardOf('card_00000071', { marked: true });
+  assert.equal((await post(url, { verb: 'not-now' })).status, 200);
+  const rows = notNowRows(world.pids[0]);
+  assert.deepEqual(rows.map((r) => r.text), ['Chat: Ship card · not now']);
+  const meta = JSON.parse(rows[0].meta);
+  assert.deepEqual([meta.source, meta.kind, meta.by], ['not-now', 'decision', 'you']);
+  assert.deepEqual(notNowRows(world.pids[2]), [], 'on the origin run only');
+}));
+
+test('D7: a second "Not now" answers 409 and writes no second line', () => withShip(async () => {
+  stubShip([]);
+  const { world, url } = await shipCardOf('card_00000072', { marked: true });
+  await post(url, { verb: 'not-now' });
+  assert.equal((await post(url, { verb: 'not-now' })).status, 409);
+  assert.equal(notNowRows(world.pids[0]).length, 1);
+}));
+
+test('D7: "Not now" on an unmarked feature\'s Ship card writes no line', () => withShip(async () => {
+  stubShip([]);
+  const { world, url } = await shipCardOf('card_00000073', { marked: false });
+  assert.equal((await post(url, { verb: 'not-now' })).status, 200);
+  assert.deepEqual(notNowRows(world.pids[0]), []);
+}));
+
+test('D7: "Not now" on a marked feature\'s Route, Changes and Requirement change cards writes each card\'s line', async () => {
+  const { f, thread } = await seedFeature('s5-not-now', 'asfnn0001');
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ smallRuns: true }), 'asfnn0001');
+  let n = 0;
+  for (const type of ['route', 'changes', 'req-change']) {
+    const msg = askAppendMessage(thread.id, { role: 'assistant', text: '', status: 'done',
+      blocks: [{ kind: 'card', id: `card_d700000${++n}`, state: 'proposed', card: { type, featureId: f.id, featureTitle: 'Charts' } }] });
+    const r = await post(`/api/ask/threads/${thread.id}/cards/${msg.blocks[0].id}`, { verb: 'not-now' });
+    assert.equal(r.status, 200, `${type}: ${await r.clone().text()}`);
+  }
+  const rows = notNowRows('asfnn0001');
+  assert.deepEqual(rows.map((r) => r.text),
+    ['Chat: Route card · not now', 'Chat: Changes card · not now', 'Chat: Requirement change card · not now']);
+  assert.deepEqual(rows.map((r) => JSON.parse(r.meta).source), ['not-now', 'not-now', 'not-now']);
+});
 
 // ── Shaper s5: Ask for changes, the Route card, thread replies, card-started runs and fix rounds ────────────────────
 const { execSync: sh } = await import('node:child_process');
@@ -706,12 +763,20 @@ test('guardrails: a feature\'s landing facts read each slice\'s stored set from 
   assert.equal(facts.feature.slices[0].guardrailsId, 'secure');
 });
 
+/** A project a branchless chat card can start on: registered, with "Chat runs: source branch" on Current. */
+async function registerOnCurrentBranch(name, dir) {
+  const { addProject } = await import('../src/core/projects.mjs');
+  await addProject({ name, path: dir });
+  await setCurrentSourceBranch(dir);
+}
+
 test('guardrails: a workspace Chat-card start with no set and a Permissive default lands on Normal and its run says so', { timeout: 120000 }, async () => {
   const { addProject } = await import('../src/core/projects.mjs');
   const { createWorkspace } = await import('../src/core/workspaces.mjs');
   await onPermissiveDefault(async () => {
     const dirs = [gitDir('gr-ws-a'), gitDir('gr-ws-b')];
     for (const [i, d] of dirs.entries()) await addProject({ name: `grws${i}`, path: d });
+    await setCurrentSourceBranch(...dirs);   // the card names no branch
     const ws = await createWorkspace({ name: 'gr ws', projectPaths: dirs });
     const thread = createThread();
     const cardId = askAppendMessage(thread.id, { role: 'assistant', text: '', status: 'done',
@@ -733,6 +798,7 @@ test('guardrails: a workspace Chat-card start with no set and a Permissive defau
 test('guardrails: a Chat-card start moved to Normal on an engine other than Claude is refused up front with the way out', async () => {
   await onPermissiveDefault(async () => {
     const dir = gitDir('gr-engine');
+    await registerOnCurrentBranch('grengine', dir);
     const thread = createThread();
     const cardId = askAppendMessage(thread.id, { role: 'assistant', text: '', status: 'done',
       blocks: [{ kind: 'card', id: 'card_9b000001', state: 'proposed', card: { projectDir: dir, brief: 'x', workflowId: 'wf_default', guardrailsId: 'normal' } }] }).blocks[0].id;
@@ -748,6 +814,7 @@ test('guardrails: a Chat-card start moved to Normal on an engine other than Clau
 test('guardrails: a run proposal card with no set picked lands on Normal; an explicit pick (Permissive too) is kept; no card keeps the default', async () => {
   await onPermissiveDefault(async () => {
     const dir = gitDir('gr-card');
+    await registerOnCurrentBranch('grcard', dir);
     const thread = createThread();
     const card = (n) => askAppendMessage(thread.id, { role: 'assistant', text: '', status: 'done',
       blocks: [{ kind: 'card', id: `card_9c00000${n}`, state: 'proposed', card: { projectDir: dir, brief: 'x', workflowId: 'wf_default', guardrailsId: 'normal' } }] }).blocks[0].id;

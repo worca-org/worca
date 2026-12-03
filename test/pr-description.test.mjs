@@ -4,8 +4,7 @@
 // submitted — the text only fills the modal's textarea. `runClaudeImpl` is injected.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, mkdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   PR_DESCRIPTION_SYSTEM_PROMPT, DESCRIPTION_CAP, buildPrDescriptionPrompt, sanitizePrDescription,
@@ -17,11 +16,12 @@ import { persistResults, persistDiffPatch } from '../src/core/results.mjs';
 import { writeReview } from '../src/core/artifacts.mjs';
 import { AUX_EFFORT } from '../src/core/model-env.mjs';
 import { buildClaudeArgs } from '../src/core/claude-runner.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const MODELS = [{ id: 'claude-opus-5-5' }, { id: 'claude-sonnet-5-5' }, { id: 'claude-sonnet-5' }, { id: 'claude-sonnet-4-6' }, { id: 'claude-haiku-4-5' }];
 
 async function withRun(state, fn) {
-  const home = await mkdtemp(join(tmpdir(), 'worca-cc-prdesc-'));
+  const home = tmpDir('worca-cc-prdesc-');
   const prev = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
   _resetForTests();
   try {
@@ -85,12 +85,14 @@ test('sanitizePrDescription strips a wrapping fence, keeps inner fences, trims a
   assert.ok(long.startsWith('## Summary'));
 });
 
-test('resolvePrDescriptionModel: the stored catalog id, else Sonnet 5, else any Sonnet — never Haiku while a Sonnet exists', () => {
-  assert.deepEqual(resolvePrDescriptionModel(MODELS, { setting: 'CLAUDE-OPUS-5-5' }), { model: 'claude-opus-5-5', source: 'settings', stale: null });
-  assert.deepEqual(resolvePrDescriptionModel(MODELS, { setting: '' }), { model: 'claude-sonnet-5', source: 'default', stale: null });
-  assert.deepEqual(resolvePrDescriptionModel(MODELS, { setting: 'gone-model' }), { model: 'claude-sonnet-5', source: 'default', stale: 'gone-model' });
-  assert.equal(resolvePrDescriptionModel([{ id: 'claude-haiku-4-5' }, { id: 'claude-sonnet-4-6' }], { setting: '' }).model, 'claude-sonnet-4-6');
-  assert.deepEqual(resolvePrDescriptionModel([], { setting: '' }), { model: '', source: 'default', stale: null });
+test('resolvePrDescriptionModel: the stored catalog id, else the Quick role, else Worca\'s Quick default; no Sonnet cascade', () => {
+  const cat = [...MODELS, { id: 'claude-haiku-5-5' }];
+  const signedIn = { claudeAuth: 'signed-in', roles: {} };
+  assert.deepEqual(resolvePrDescriptionModel(cat, { ...signedIn, setting: 'CLAUDE-OPUS-5-5' }), { model: 'claude-opus-5-5', source: 'settings', stale: null, refusal: null });
+  assert.deepEqual(resolvePrDescriptionModel(cat, { ...signedIn, setting: '' }), { model: 'claude-haiku-5-5', source: 'default', stale: null, refusal: null });
+  assert.deepEqual(resolvePrDescriptionModel(cat, { ...signedIn, setting: 'gone-model' }), { model: 'claude-haiku-5-5', source: 'default', stale: 'gone-model', refusal: null });
+  assert.equal(resolvePrDescriptionModel(cat, { claudeAuth: 'signed-in', roles: { claude: { quick: { model: 'claude-sonnet-4-6' } } }, setting: '' }).model, 'claude-sonnet-4-6');
+  assert.equal(resolvePrDescriptionModel(cat, { claudeAuth: 'signed-out', roles: {}, setting: '' }).refusal.code, 'model-role-unset');
 });
 
 test('generatePrDescription: one tool-less aux call over the run artifacts, no cache, cost recorded as a pr-description sub-agent', async () => {
@@ -143,19 +145,43 @@ test('generatePrDescription: one tool-less aux call over the run artifacts, no c
   });
 });
 
-test('generatePrDescription: without an explicit model it resolves the setting, warning on a stale id', async () => {
+test('generatePrDescription: without an explicit model it resolves the setting, warning on an id Claude cannot run', async () => {
   await withRun({ title: 't' }, async ({ id, key }) => {
     const seen = [];
     const fake = async (o) => { seen.push(o); return { text: '## Summary\nok' }; };
     const warns = [];
     const orig = console.warn; console.warn = (m) => warns.push(String(m));
     try {
-      await generatePrDescription(key, id, { setting: 'gone-model', runClaudeImpl: fake });
+      await generatePrDescription(key, id, { setting: 'gpt-5.5', runClaudeImpl: fake });
     } finally { console.warn = orig; }
-    assert.equal(seen[0].model, 'claude-sonnet-5');
-    assert.ok(warns.some((w) => /prDescriptionModel "gone-model" is no longer in the catalog/.test(w)), warns.join('\n'));
+    assert.equal(seen[0].model, 'claude-haiku-5-5', 'Worca\'s Quick default');
+    assert.equal(seen[0].effort, AUX_EFFORT);
+    assert.ok(warns.some((w) => /prDescriptionModel "gpt-5.5" cannot run here/.test(w)), warns.join('\n'));
     await generatePrDescription(key, id, { setting: 'claude-opus-5', runClaudeImpl: fake });
     assert.equal(seen[1].model, 'claude-opus-5');
+  });
+});
+
+test('a project\'s team Quick role reaches the PR description, with its effort', async () => {
+  const { modelForJob } = await import('../src/core/model-roles.mjs');
+  await withRun({ title: 't' }, async ({ id, key }) => {
+    const seen = []; const scopes = [];
+    const teamRoles = async (engine, dir) => { scopes.push(dir); return { roles: { claude: { quick: { model: 'claude-sonnet-4-6', effort: 'high' } } } }; };
+    await generatePrDescription(key, id, { runClaudeImpl: async (o) => { seen.push(o); return { text: 'ok' }; },
+      pickModel: (job, ctx) => { assert.equal(ctx.scope.projectKey, key); return modelForJob(job, { ...ctx, teamRoles }); } });
+    assert.deepEqual([seen[0].model, seen[0].effort], ['claude-sonnet-4-6', 'high']);
+    assert.equal(scopes.length, 1, 'the run\'s project dir reads the team roles');
+  });
+});
+
+test('a refusal throws a 409 JobModelRefusal and spawns nothing', async () => {
+  const { modelForJob, JobModelRefusal } = await import('../src/core/model-roles.mjs');
+  await withRun({ title: 't' }, async ({ id, key }) => {
+    const seen = [];
+    await assert.rejects(generatePrDescription(key, id, { runClaudeImpl: async (o) => { seen.push(o); return { text: 'ok' }; },
+      pickModel: (job, ctx) => modelForJob(job, { ...ctx, roles: {}, claudeAuth: 'signed-out' }) }),
+    (err) => err instanceof JobModelRefusal && err.status === 409 && /Set the Quick jobs role/.test(err.message));
+    assert.equal(seen.length, 0);
   });
 });
 

@@ -4,8 +4,7 @@
 // Real repositories, the real server on an ephemeral port, WORCA_MOCK=1 so a started run is a mock run.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { _testing as gitSyncTesting } from '../src/core/git-sync.mjs';
 import { _resetForTests as closeDbForTests, getDb } from '../src/core/db.mjs';
@@ -16,6 +15,7 @@ import { insertRunTags, readRunTags } from '../src/core/run-tags-store.mjs';
 import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { g, GITCONFIG, world as makeWorld, teammatePush, commitOnFeat } from './helpers/base-world.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const ENV_KEYS = ['WORCA_HOME', 'WORCA_MOCK', 'HOME', 'USERPROFILE', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'WORCA_RUN_ROOT'];
 const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
@@ -38,7 +38,7 @@ async function seedRun(w, branch = {}, state = {}) {
 }
 
 before(async () => {
-  root = await mkdtemp(join(tmpdir(), 'base-check-api-'));
+  root = tmpDir('base-check-api-');
   await writeFile(join(root, 'gitconfig'), GITCONFIG);
   Object.assign(process.env, { WORCA_HOME: join(root, 'home'), WORCA_MOCK: '1', HOME: root, USERPROFILE: root,
     GIT_CONFIG_GLOBAL: join(root, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1', WORCA_RUN_ROOT: 'legacy' });

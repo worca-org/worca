@@ -5,10 +5,9 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { existsSync, rmSync, mkdtempSync } from 'node:fs';
+import { rm, writeFile } from 'node:fs/promises';
+import { existsSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
@@ -23,13 +22,14 @@ import {
   worktreesDir, worktreeDirFor, AskWorktreeError, WT_ID_RE,
 } from '../src/core/ask/worktrees.mjs';
 import { _testing as gitSyncTesting } from '../src/core/git-sync.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 // #527: the remote fallback reads effectiveSyncSettings → settings.json under HOME, so a
 // developer's own sync.remote must not change these results (nor may a test write it).
 const realHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-const fakeHome = mkdtempSync(join(tmpdir(), 'worca-cc-awt-home-'));
+const fakeHome = tmpDir('worca-cc-awt-home-');
 before(() => { process.env.HOME = fakeHome; process.env.USERPROFILE = fakeHome; });
 after(() => {
   for (const [k, v] of Object.entries(realHome)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
@@ -83,7 +83,7 @@ test('errors: unknown thread, unknown project, bad ref, both-or-neither target, 
   assert.throws(() => worktreeDirFor(t.id, '../etc'), /never minted/);
   // a registered project whose dir is NOT a git repo (pins the .git check — it
   // survived mutation without this assertion):
-  const plain = await mkdtemp(join(tmpdir(), 'worca-cc-awt-plain-'));
+  const plain = tmpDir('worca-cc-awt-plain-');
   created.push(plain);
   const np = (await addProject({ name: 'awt-nogit', path: plain })).find((x) => x.name === 'awt-nogit');
   await assert.rejects(() => openAskWorktree({ threadId: t.id, projectKey: np.key, ref: 'main' }), /has no git repository/);
@@ -260,7 +260,7 @@ test('a thread deleted while `git worktree add` runs: open rolls the checkout ba
 /** A bare origin (main + optional pre-clone branches) and a clone of it; push() adds a branch
  *  to origin AFTER the clone, so only a fetch can see it. The clone has no FETCH_HEAD. */
 async function clonedRepo(preClone = []) {
-  const root = await mkdtemp(join(tmpdir(), 'worca-cc-awt-remote-'));
+  const root = tmpDir('worca-cc-awt-remote-');
   created.push(root);
   const g = (cwd, args) => {
     const r = spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' });

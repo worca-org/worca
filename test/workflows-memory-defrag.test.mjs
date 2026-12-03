@@ -50,7 +50,7 @@ test('runnable: assertRunnableWorkflow validates the graph against the shipped r
   const resolved = await resolveGraph(process.cwd(), 'wf_memory_defrag', registry);
   assert.notEqual(resolved.template, GRAPH_MEMORY_DEFRAG_WORKFLOW, 'a private deep copy, never the frozen constant');
   assert.equal(resolved.template.nodes.find((n) => n.id === 'n_defrag').key, 'memoryDefragmenter');
-  assert.equal(resolved.nodes.n_defrag.model, 'claude-sonnet-5', 'the template pins Sonnet 5 as the default model');
+  assert.equal(resolved.nodes.n_defrag.model, 'claude-haiku-5-5', 'no factory pick: the Quick jobs step\'s Worca default');
 });
 
 // Defence in depth, exactly as test/workflows-auto-id.test.mjs pins for wf_auto: no legitimate path
@@ -99,7 +99,7 @@ test('resolveGraph agentPair: the pair beats the project\'s node pick and carrie
   const registry = loadAgentRegistry();
   const dir = gitDir('dmodel');
   const pick = async (opts) => { const r = await resolveGraph(dir, 'wf_memory_defrag', registry, undefined, opts); return [r.nodes.n_defrag.model, r.nodes.n_defrag.effort]; };
-  assert.deepEqual(await pick({}), ['claude-sonnet-5', undefined], 'no pair, no pick: the template');
+  assert.deepEqual(await pick({}), ['claude-haiku-5-5', undefined], 'no pair, no pick: the template');
   assert.deepEqual(await pick({ agentPair: { model: 'claude-opus-5-5', effort: 'high' } }), ['claude-opus-5-5', 'high']);
   await setNodeModel(dir, 'wf_memory_defrag', 'n_defrag', { model: 'claude-fable-5-1', effort: 'max' });
   assert.deepEqual(await pick({}), ['claude-fable-5-1', 'max'], 'no pair: the project\'s own pick, exactly as before');

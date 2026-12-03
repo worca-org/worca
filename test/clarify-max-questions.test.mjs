@@ -5,20 +5,20 @@
 // MOCK_ASK_FORM on the node's agentPrompt is what it writes verbatim.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, mkdir } from 'node:fs/promises';
+import { rm, readFile, mkdir } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { runClarifierExecution } from '../src/core/graph/executor.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-clarmax-home-'));
+  sandboxHome = tmpDir('worca-clarmax-home-');
   for (const k of ['HOME', 'USERPROFILE']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;
@@ -29,7 +29,7 @@ after(async () => {
 });
 
 const dirs = [];
-async function tmp() { const d = await mkdtemp(join(tmpdir(), 'worca-cc-clarmax-')); dirs.push(d); return d; }
+async function tmp() { const d = tmpDir('worca-cc-clarmax-'); dirs.push(d); return d; }
 after(async () => Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 3 }))));
 
 const PORTS = {

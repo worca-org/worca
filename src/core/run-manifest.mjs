@@ -18,6 +18,7 @@ import { mkdir, readFile, writeFile, rm, rename, readdir, stat, cp, lstat, realp
 import { join, resolve, sep, basename, dirname, relative, isAbsolute } from 'node:path';
 import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
 
 export const RUN_MANIFEST_FILE = 'run.json';
 
@@ -34,6 +35,14 @@ export const RUN_ROOT_KNOWN_SET = new Set(['CLAUDE.md', 'mcp.json', RUN_MANIFEST
 /** The scratch folder of a detached run, null without a run root. PURE. */
 export function runScratchDir(runRoot) {
   return typeof runRoot === 'string' && runRoot ? join(runRoot, RUN_SCRATCH_DIR) : null;
+}
+
+/** Where Playwright puts its browser sockets in a run whose TMPDIR is the scratch folder. A socket path may be 103 bytes,
+ *  and `<scratch>/pw-<hash>/<domain>/<hash>.sock` under a deep run root is longer ("Socket directory path is too long"),
+ *  so the sockets stay in the server's own temp dir, in a folder per OS user as Playwright's default is. A value already set wins. */
+export function playwrightSocketsDir(env = process.env) {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 'u';
+  return typeof env.PWTEST_SOCKETS_DIR === 'string' && env.PWTEST_SOCKETS_DIR ? env.PWTEST_SOCKETS_DIR : join(tmpdir(), `worca-pw-${uid}`);
 }
 
 /** Removes a run's scratch folder, whatever else keeps the run root. Never throws. */

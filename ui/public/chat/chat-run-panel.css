@@ -2,7 +2,7 @@
 /* The Chat page's right panel (app.js "Chat P4: the run panel"): the run pages' OWN screens (.rd live,
    .hd saved) dressed by data-presentation="panel" — Details only, the bar on top, the header and tabs
    scrolling under it with the tab row pinned. Plain backgrounds: the only dots in here are the Workflow
-   tab's own .run-flow-wrap (U8). Width max(440px, 44% of the Chat page, 700px); a full-screen sheet
+   tab's own .run-flow-wrap and the Live workflow card's well (U8). Width max(440px, 44% of the Chat page, 700px); a full-screen sheet
    below 900px. The waiting question is an amber wash, never an edge line. */
 .chat-page[data-panel="open"] .chat-panel{flex:none;display:flex;flex-direction:column;min-width:0;min-height:0;
   width:max(440px,min(44%,700px));margin:8px;border:1px solid var(--line);border-radius:var(--r-card);
@@ -34,11 +34,9 @@
 .crp :is(.rd-row1,.hd-row1){flex-wrap:wrap;gap:8px 10px;}
 .crp :is(.rd-title,.hd-title){flex:1 1 100%;font-size:18px;white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;}
 .crp :is(.rd-body,.hd-body){padding:0 16px 24px;}
-.crp :is(.rd-tabs,.hd-tabs){top:0;gap:6px;padding:12px 0 10px;}
+.crp :is(.rd-tabs,.hd-tabs){top:0;gap:6px;margin-top:12px;padding:12px 12px 10px;}   /* the strip never touches the header's buttons, and its tabs sit in from its ends */
 .crp :is(.rd-tab,.hd-tab){gap:7px;}
 .crp .crp-head{display:flex;flex-direction:column;gap:12px;margin:12px 16px 0;}
-.crp .crp-head > :is(.rd-banners,.hd-banners){margin-top:0;}
-.crp .crp-head > :is(.rd-banners,.hd-banners):not(:has(> :not([hidden]))){display:none;}
 .crp .crp-head > .rd-questions{margin:0;padding:14px;border:1px solid var(--amber-line);border-radius:var(--r-card);background:var(--amber-wash-2);}
 .crp .crp-head > .rd-questions .qpanel-head{display:none;}
 .crp .rd-ask-head{font-size:15px;scroll-margin-top:12px;}
@@ -75,7 +73,8 @@
   .chat-page .ask-composer-row{gap:4px;}
   .chat-page .ask-composer-row > .ask-meter{display:none;}
 }
-/* A narrow panel: the bar's buttons go icon-only (their words stay for screen readers), then the tab badges go.
+/* A narrow panel: the bar's buttons go icon-only (their words stay for screen readers). Tab counts stay at every width
+   (run page restyle 11, C13).
    Resume keeps its word: a paused run's one way on, and a bare ▶ beside ■ does not read as a button. */
 @container crp (max-width:560px){
   .crp :is(.rd-bar,.hd-bar) :is(.rd-btn-label,.hd-btn-label){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;}
@@ -83,7 +82,6 @@
   .crp :is(.rd-tab,.hd-tab) > svg{display:none;}
 }
 @container crp (max-width:420px){
-  .crp :is(.rd-tab-badge,.hd-tab-badge){display:none;}
   .crp .rd-bar-end{gap:4px;}
 }
 @media (max-width:900px){

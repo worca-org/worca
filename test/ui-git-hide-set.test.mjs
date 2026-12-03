@@ -159,7 +159,11 @@ test('hide set: JS-built surfaces and requests', async () => {
         /import \{[^}]*\bGIT_MISSING_TEXT\b[^}]*\} from '\.\/git-gate\.mjs';/,
         /if \(!gitOn\(\)\) for \(const k of \['sourceBranch', 'sourceBranchByKey', 'featureBranch', 'featureBranchSuggested', 'featureBranchFallback', 'sameAsSource', 'sourceFromPrevious', 'syncBeforeStart', 'syncOnDiverged'\]\) delete body\[k\];/,
         /gitOn: \(\) => gitOn\(\),/,
-        /row\.className = 'hd-ov-wt';\n\s+row\.dataset\.needsGit = '';/]) assert.match(appSrc, re);
+        /const parts = git \? hdWorktreeRow\(/]) assert.match(appSrc, re);
+      // Run page restyle run 08 (C9): the worktree is the saved page's Details strip cell, git-gated in the template.
+      const wtRow = trackDom(new JSDOM(html)).window.document.getElementById('hist-detail-tpl').content.querySelector('.rov-strip > [data-fact="worktree"]');
+      assert.ok(wtRow && wtRow.hasAttribute('data-needs-git'), 'the Worktree cell hides with git off');
+      assert.equal(wtRow.dataset.minLevel, 'expert');
       // One level: the card's tab-opening rows and the Overview "Files changed" box (each git-gated) are gone.
       assert.doesNotMatch(appSrc, /rdSheetRow\(\{ label: cell\.tab\.label/);
       assert.doesNotMatch(appSrc, /'Open the diff'/);

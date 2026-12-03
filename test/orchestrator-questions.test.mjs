@@ -13,10 +13,9 @@
 // test, never off a literal path.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -24,6 +23,9 @@ import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { readStepQuestions } from '../src/core/artifacts.mjs';
 import { runAgentExecution } from '../src/core/graph/executor.mjs';
 import { getDb } from '../src/core/db.mjs';
+// A namespace read, so a missing export fails only the test that needs it.
+import * as LOG from '../src/shared/shape/feature-log.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -32,7 +34,7 @@ useTempHome(after);
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-questions-home-'));
+  sandboxHome = tmpDir('worca-questions-home-');
   for (const k of ['HOME', 'USERPROFILE']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;
@@ -207,6 +209,11 @@ test('enabled node: ask -> answer -> resume same session -> done; rounds persist
   assert.equal(existsSync(qPath1), false, 'answered round file is consumed');
   assert.ok(auditLines(orch.getState().id).includes('Implementation asked 1 question(s) (round 1).'));
   assert.ok(auditLines(orch.getState().id).includes('Implementation: 1 answer(s) received (round 1).'));
+  // Shaper slice 20: the Decisions tab tells an agent's answered question by this line, so its reader must read what
+  // this run wrote, and no other line of the run.
+  assert.equal(typeof LOG.parseAgentAskLine, 'function', 'parseAgentAskLine is exported');
+  assert.deepEqual(auditLines(orch.getState().id).map((l) => LOG.parseAgentAskLine(l)).filter(Boolean).map((p) => ({ ...p })),
+    [{ agent: 'Implementation', form: null, answers: 1, round: 1 }]);
 });
 
 // ── 2. the round cap ──────────────────────────────────────────────────────────

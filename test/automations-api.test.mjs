@@ -5,12 +5,11 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createHmac } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'automations-api-');
 process.env.WORCA_MOCK = '1';
@@ -30,14 +29,14 @@ const hook = (event, payload, { delivery = `d-${Math.random()}`, sig } = {}) => 
 };
 
 before(async () => {
-  repo = await mkdtemp(join(tmpdir(), 'worca-cc-aut-repo-'));
+  repo = tmpDir('worca-cc-aut-repo-');
   const git = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
   git('init', '-q', '-b', 'main');
   git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
   git('remote', 'add', 'origin', 'https://github.com/o/r.git');
   ({ addProject } = await import('../src/core/projects.mjs'));
   await addProject({ name: 'aut-repo', path: repo });
-  adoRepo = await mkdtemp(join(tmpdir(), 'worca-cc-aut-ado-'));
+  adoRepo = tmpDir('worca-cc-aut-ado-');
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: adoRepo, stdio: 'ignore' });
   execFileSync('git', ['remote', 'add', 'origin', 'https://acme@dev.azure.com/acme/Shop/_git/web'], { cwd: adoRepo, stdio: 'ignore' });
   await addProject({ name: 'aut-ado', path: adoRepo });

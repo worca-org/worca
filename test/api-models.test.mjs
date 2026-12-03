@@ -7,9 +7,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { _resetForTests } from '../src/core/db.mjs';
@@ -21,6 +20,7 @@ import { ROLE_LABELS } from '../src/shared/model-roles.mjs';
 import { isSecretHeaderName } from '../src/shared/secret-names.mjs';
 import { WebSocket } from 'ws';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let proj, srv, base, homeDir, worcaHomeDir;
 const prevEnv = {
@@ -40,13 +40,13 @@ const patch = (path, body) => jfetch(path, {
 });
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-apimodels-home-'));
-  worcaHomeDir = await mkdtemp(join(tmpdir(), 'worca-cc-apimodels-whome-'));
+  homeDir = tmpDir('worca-cc-apimodels-home-');
+  worcaHomeDir = tmpDir('worca-cc-apimodels-whome-');
   process.env.HOME = homeDir; process.env.USERPROFILE = homeDir;
   process.env.WORCA_HOME = worcaHomeDir;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1'; // catalog guard: HOME sandboxed above
   _resetForTests();
-  proj = await mkdtemp(join(tmpdir(), 'worca-cc-apimodels-proj-'));
+  proj = tmpDir('worca-cc-apimodels-proj-');
   const { app } = await import('../ui/server.mjs'); // imported => does not bind a port
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -942,7 +942,7 @@ test('a team default hides Claude built-ins until the user chooses', async () =>
   const settings = JSON.parse(readFileSync(settingsFile(), 'utf8'));
   delete settings.hideBuiltinModels; delete settings.hideBuiltinModelsChosen;
   writeFileSync(settingsFile(), JSON.stringify(settings, null, 2) + '\n');
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-apimodels-team-'));
+  const dir = tmpDir('worca-cc-apimodels-team-');
   const key = projectKey(dir);
   try {
     writeTeamPolicyPrefs(key, { present: true, docKnown: true, slug: 'acme/hide-default', headSha: 'abc1234', delegateTo: null, doc: { schema: 1, fields: { 'models.hideBuiltins': { kind: 'default', value: true } }, workspaceRuns: {}, catalogs: {} } });
@@ -1147,4 +1147,14 @@ test('DELETE: a job clear that fails after the entry is gone still answers 200, 
   assert.deepEqual((await jfetch('/api/settings')).body.modelRoles.claude?.everyday, { model: 'half-gone' }, 'the role the failed clear left');
   const reset = await post('/api/settings', { modelRoles: { claude: { everyday: null } } });
   assert.equal(reset.status, 200, JSON.stringify(reset.body));
+});
+
+test('PATCH /api/config: a node\'s engine sets, an absent one keeps, a bad one is a 400; POST takes it for a step', async () => {
+  const at = (r) => r.body.config.workflows.wf_x.nodes.s9_0;
+  assert.equal(at(await patch('/api/config', { projectDir: proj, workflowId: 'wf_x', nodes: { s9_0: { model: 'gpt-5.5', engine: 'codex' } } })).engine, 'codex');
+  assert.equal(at(await patch('/api/config', { projectDir: proj, workflowId: 'wf_x', nodes: { s9_0: { model: 'gpt-5.5', effort: 'low' } } })).engine, 'codex');
+  const bad = await patch('/api/config', { projectDir: proj, workflowId: 'wf_x', nodes: { s9_0: { model: 'gpt-5.5', engine: 'codx' } } });
+  assert.deepEqual([bad.status, bad.body.error], [400, 'unknown harness "codx"']);
+  const step = await post('/api/config', { projectDir: proj, step: 'planner', model: 'gpt-5.5', engine: 'codex' });
+  assert.equal(step.body.config.steps.planner.engine, 'codex');
 });

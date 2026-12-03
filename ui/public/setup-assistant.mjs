@@ -17,6 +17,7 @@ import { UPSTREAM_TIMEOUTS } from '../../src/shared/proxy-timeouts.mjs';
 import { claudeCheckedWhere } from '../../src/shared/claude-sign-in.mjs';
 import { WORCA_LEVEL_COUNT } from '../../src/shared/worca-levels.mjs';
 import { whereAgentsRunSection, EXEC_ENV_CHOICES } from './setup-where-agents-run.mjs';
+import { vaultChoiceSection } from './setup-vault-choice.mjs';
 
 export const SETUP_STEPS = Object.freeze([
   { id: 'check', label: 'Check this machine' },
@@ -205,11 +206,16 @@ export function buildApplyBody(saved, answers) {
   if (login) (body.network ||= {}).login = login;
   const a = answers.access; const pv = saved.providers || {};
   const cpSaved = copilotConnectedIn(pv);
+  // The Plan control is hidden for a saved tenant (paintAccess), so the saved account type decides here too: an answer kept across a
+  // re-read of the saved settings (load({ keepAnswers: true })) must not move a tenant saved elsewhere onto a plan.
+  const account = pv.copilot?.accountType === COPILOT_TENANT ? COPILOT_TENANT : a.copilotAccount;
   if (pv.broker?.enabled) {
     // The sign-in is kept on the key page: the server refuses signIn, and the Plan control is hidden, so only the imports ride.
     if (a.copilot && a.importModels.length) body.access = { ...body.access, copilot: { importModels: a.importModels } };
-  } else if (a.copilot && ((a.copilotConnected && !cpSaved) || a.copilotAccount !== (pv.copilot?.accountType || 'individual') || a.importModels.length)) {
-    body.access = { ...body.access, copilot: { accountType: a.copilotAccount, signIn: true,
+  } else if (a.copilot && ((a.copilotConnected && !cpSaved) || account !== (pv.copilot?.accountType || 'individual') || a.importModels.length)) {
+    // An unchanged account type is left out: the server re-checks a tenant's host whenever accountType is sent, so a
+    // tenant setting without a usable host would refuse the whole Apply over an import.
+    body.access = { ...body.access, copilot: { ...(account !== (pv.copilot?.accountType || 'individual') ? { accountType: account } : {}), signIn: true,
       ...(a.importModels.length ? { importModels: a.importModels } : {}) } };
   }
   for (const name of ['openai', 'anthropic']) {
@@ -218,6 +224,7 @@ export function buildApplyBody(saved, answers) {
     const patch = { ...(url !== (pv[name]?.baseUrl || '') ? { baseUrl: url } : {}), ...(key ? { apiKey: key } : {}) };
     if (Object.keys(patch).length) body.access = { ...body.access, [name]: patch };
   }
+  if (a.vault === 'move') body.access = { ...body.access, vault: 'move' };   // the vault-move step (src/core/setup/apply.mjs)
   const models = {};
   const roles = rolePatch(saved.settings?.modelRoles || {}, answers.models.modelRoles);
   if (Object.keys(roles).length) Object.assign(models, { modelRoles: roles, testRoles: answers.models.testRoles });
@@ -327,6 +334,10 @@ const TITLES = Object.freeze({ check: 'Let’s set up Worca', network: 'How does
 const CHECK_BADGE = Object.freeze({ ok: ['green', 'OK'], warn: ['amber', 'Check'], no: ['grey', 'No'] });
 const STATE_BADGE = Object.freeze({ ok: ['green', 'Done'], failed: ['red', 'Failed'], skipped: ['grey', 'Skipped'], refused: ['amber', 'Refused'] });
 const COPILOT_PLANS = Object.freeze([['individual', 'Individual'], ['business', 'Business'], ['enterprise', 'Enterprise']]);
+/** The saved account type of a GHE.com tenant. The Plan control has no such plan, so a saved tenant is shown, never re-picked. */
+const COPILOT_TENANT = 'ghe-com';
+/** The line a saved tenant stands in for the Plan control: githubHost is null for a tenant setting without a usable host. */
+const copilotTenantLine = (c) => `GHE.com tenant: ${c.githubHost || 'no valid host saved'}. Change it under Models › Providers.`;
 const TIMEOUTS = Object.freeze([['connectMs', 'Connect timeout (s)'], ['authMs', 'Login timeout (s)'], ['idleMs', 'Idle timeout (s)']]);
 const LEVEL_HINT = 'Finish to earn your first level.';
 const NO_PROVIDER_LINE = 'Sign in to a model provider to earn your first level.';
@@ -354,7 +365,7 @@ function paintApplyRows(doc, list, results, done) {
 /**
  * Open the assistant. entry 'first' | 'rerun' | 'fix' | 'team'; `step` opens on that step (a fix-it link); `team` is the
  * policy home a 'team' entry reviews (the account-menu notice).
- * onClose(how, { applied, next, readyShown }): how is 'later' (Set up later / Cancel / Close / Discard) or 'done' (the ready screen's button);
+ * onClose(how, { applied, next, readyShown }): how is 'later' (Skip all / Cancel / Close / Discard) or 'done' (the ready screen's button);
  * `applied` is true when the dialog saved something (an Apply, or the network apply on Next); `next` is a hash to go to
  * (the earned ready screen's "Start your first run"); `readyShown` is true once a ready screen has painted; `finishing` is true while its facts are still being asked (Setup is finished, the screen is not up yet).
  * deps.levelIndex(): the held level (0 none, null view not loaded). deps.finishSetup(): the ready screen's facts, or null.
@@ -441,7 +452,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
   // Apply (and a login Retry after it) is past the point of discarding: its writes are done (architect-1-2).
   const isDirty = () => S.step !== 'apply' && !S.retryLogin && !!S.answers && !!S.opened && JSON.stringify(S.answers) !== S.opened;
   const guard = guardModal(modal, { kind: 'form', close: () => teardown('later'), busy: () => S.netJob, isDirty });
-  // Cancel / Set up later asks "Discard changes?" once an answer changed, like Escape; untouched it closes at once.
+  // Cancel / Skip all asks "Discard changes?" once an answer changed, like Escape; untouched it closes at once.
   async function cancel() {
     if (isDirty() && !(await askDiscard(doc))) return;      // Keep editing
     if (!closed) guard.cancel();
@@ -754,7 +765,10 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
         box.append(rows('sa-cp', li));
       }
       else {
-        box.append(field('Plan', seg(COPILOT_PLANS, a.copilotAccount, (v) => { a.copilotAccount = v; paint(); }, { label: 'Plan' }), null));
+        // A saved GHE.com tenant has no Plan to pick: picking one would move the host and drop the tenant's sign-in
+        // with no warning, so the answer stays the saved account type and Apply sends no account change.
+        if (pv.copilot?.accountType === COPILOT_TENANT) box.append(field('Plan', el('div', 'sa-cp-tenant', copilotTenantLine(pv.copilot)), null));
+        else box.append(field('Plan', seg(COPILOT_PLANS, a.copilotAccount, (v) => { a.copilotAccount = v; paint(); }, { label: 'Plan' }), null));
         if (a.copilotConnected) {
           // Use another account: sign out (the endpoint Models › Providers uses), then the device sign-in starts here.
           const li = row(badge('green', 'OK'), `Connected as @${a.copilotLogin || 'github'}`);
@@ -799,6 +813,8 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
       }
       body.append(box);
     }
+    const vault = vaultChoiceSection({ doc, vault: S.detect?.vault, value: a.vault, onPick: (v) => { a.vault = v; paint(); }, seg, section });
+    if (vault) body.append(vault);   // the secretVault flag: one skippable choice (setup-vault-choice.mjs)
   }
 
   // The Team line above a step the team filled, and the roles no source here serves (T18).
@@ -1018,7 +1034,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     if (S.netRetry && S.step === 'network') {             // a failed network apply: Retry from its step
       const needPw = S.netRetry.login && !String(S.answers.network.password || '').trim();
       actions.append(btn('Back', 'btn sa-back', () => goTo(stepBefore())));
-      actions.append(btn('Skip for now', 'btn btn-quiet sa-skip', () => { void skip(); }));
+      actions.append(btn('Skip step', 'btn btn-quiet sa-skip', () => { void skip(); }));
       const again = btn('Retry', 'btn btn-primary sa-next', () => applyNetwork(S.netRetry.body, S.netRetry));
       again.disabled = needPw; actions.append(again);
       status.className = `hint sa-status${S.error ? ' err' : ''}`; status.textContent = S.error || (needPw ? 'Type the proxy password again to retry' : '');
@@ -1034,7 +1050,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     }
     // Every step before Apply can leave the dialog, not only the first. Order: Cancel, then Skip / Use saved values,
     // then Back and Next side by side (the workspace guide's foot), in one group a narrow foot never splits.
-    actions.append(btn(entry === 'first' ? 'Set up later' : 'Cancel', 'btn btn-quiet sa-later', () => { void cancel(); }));
+    actions.append(btn(entry === 'first' ? 'Skip all' : 'Cancel', 'btn btn-quiet sa-later', () => { void cancel(); }));
     const gate = S.answers ? nextGate(S.step, S.answers, { saved: S.saved, tested: S.tested, now: now(), detect: S.detect, entry, netSaved: S.netSaved }) : { ok: false, reason: '' };
     const skipLabel = S.answers && idx() >= 1 && idx() <= 4 ? skipLabelFor(gate) : null;
     if (skipLabel) actions.append(btn(skipLabel, 'btn btn-quiet sa-skip', () => { void skip(); }));
@@ -1080,10 +1096,10 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
   // network apply those are re-read first: its earlier steps may have saved some of them.
   // The second button on steps 2–5 shows only when it does something Next does not. Both labels run skip(), which
   // puts the step back to its saved values and moves on. Next blocked (an untested proxy, a missing sign-in):
-  // "Skip for now". The step differs from what is saved (the Review step's Changed): "Use saved values"
+  // "Skip step". The step differs from what is saved (the Review step's Changed): "Use saved values"
   // (not "Discard changes", which is Cancel's question and closes the dialog). Else none.
   function skipLabelFor(gate) {
-    if (!gate.ok) return 'Skip for now';
+    if (!gate.ok) return 'Skip step';
     return diffRows(S.saved, S.answers).some((r) => r.step === S.step && r.changed) ? 'Use saved values' : null;
   }
   async function skip() {
@@ -1237,7 +1253,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     const start = await call('/api/providers/copilot/login', { method: 'POST', body: {} });
     if (closed) return;
     if (!start.ok) { S.error = start.data.error || 'Sign-in did not start'; paint(); return; }
-    S.cpFlow = { ...start.data, status: 'Waiting for approval on github.com…' }; paint();
+    S.cpFlow = { ...start.data, status: `Waiting for approval on ${start.data.host || 'github.com'}…` }; paint();
     const poll = async () => {
       if (closed || !S.cpFlow) return;
       const r = await call(`/api/providers/copilot/login/${encodeURIComponent(S.cpFlow.deviceCode)}`, { method: 'POST', body: {} });

@@ -2,19 +2,19 @@
 // allowed under wt/**, att/** and the memory mount; every ASK_DENY_RULES path refused; symlinks resolved.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync, readFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAskFileReader, askFileRoots, defaultFileDeps, AskFileError, ASK_FILE_LIMITS } from '../src/core/ask/file-deps.mjs';
 import { createAskTools, AskToolError, MCP_CONTENT, MCP_MEDIA_MAX_BYTES } from '../src/core/ask/tools.mjs';
 import { createRpcServer } from '../src/core/ask/rpc-server.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = process.platform === 'win32' ? { skip: 'symlinks need privileges on Windows' } : {};
 const T = 'ask_00000001';
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'worca-ask-files-')));
+const root = realpathSync(tmpDir('worca-ask-files-'));
 after(() => rmSync(root, { recursive: true, force: true }));
 const home = join(root, '.worca-cc');
 const wt = join(home, 'ask', T, 'wt', 'w1');
@@ -128,7 +128,7 @@ test('grep: each search worker loads only the reader and its small imports, not 
   const askDir = dirname(fileURLToPath(new URL('../src/core/ask/grep-worker.mjs', import.meta.url)));
   visit(join(askDir, 'grep-worker.mjs'));
   const rel = [...seen].map((f) => f.slice(dirname(askDir).length + 1).split('\\').join('/')).sort();
-  assert.deepEqual(rel, ['ask/deny-rules.mjs', 'ask/file-reader.mjs', 'ask/grep-worker.mjs', 'ask/redact.mjs', 'chat/redact.mjs']);
+  assert.deepEqual(rel, ['ask/deny-rules.mjs', 'ask/file-reader.mjs', 'ask/grep-worker.mjs', 'ask/redact.mjs', 'chat/redact.mjs', 'secrets/files.mjs']);
 });
 
 test('grep: the turn ending stops a running search', async () => {

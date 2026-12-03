@@ -372,7 +372,7 @@ for (const theme of SECTION === 'pages' || SECTION === 'note' ? [] : THEMES) {
   }
   await shot(`app-run-page-open-${theme}`);
 
-  // 3. A held answer (run 9 is going): the card draws the answered line, run 8's row reads `after run 9`, the panel no control.
+  // 3. A held answer (run 9 is going): the card draws the answered line, run 8's row reads `Answered · continues after run 9`, the panel no control.
   const res = await post('/api/answer', { runId: RUN_ID, id: PQ.id, payload: { decision: 'another' } });
   const body = await res.json();
   check(res.ok && body.held === true, `answer, ${theme}: held while run 9 builds (${JSON.stringify(body)})`);
@@ -382,10 +382,10 @@ for (const theme of SECTION === 'pages' || SECTION === 'note' ? [] : THEMES) {
   if (await waitFor("!!document.querySelector('.chat-rc .qpanel .chat-rc-log-row')", `the answered fold (${theme})`)) {
     await skipWelcome(); await reveal('.chat-rc .qpanel .chat-rc-log-row');
     const c = await ev(COUNTS('.chat-rc'));
-    check(c && c.receipt === 'Run 8 | another cycle · decided by you' && c.options === 0, `card, ${theme}: the one answered line (${JSON.stringify(c && c.receipt)})`);
+    check(c && c.receipt === 'Run 8 | Started another review cycle' && c.options === 0, `card, ${theme}: the one answered line (${JSON.stringify(c && c.receipt)})`);
     check(c && c.stopHead === 0 && !c.barAnswer, `card, ${theme}: the held stop has no head, no box and no Answer in the foot (${JSON.stringify(c)})`);
     const words = await ev("[...document.querySelectorAll('.chat-rc-members .run-member .run-member-state')].map((n) => n.textContent)");
-    check(words.includes('after run 9'), `card rows, ${theme}: after run 9 (${JSON.stringify(words)})`);
+    check(words.includes('Answered · continues after run 9'), `card rows, ${theme}: Answered · continues after run 9 (${JSON.stringify(words)})`);
     judge('card run rows (held)', theme, await ev(MEASURE(...CARD_ROWS)));
   }
   await shot(`app-card-answered-${theme}`);
@@ -395,6 +395,8 @@ for (const theme of SECTION === 'pages' || SECTION === 'note' ? [] : THEMES) {
     await sleep(800);
     const p = await ev(COUNTS(PANEL));
     check(p && p.qButtons === 0 && p.options === 0 && !p.barAnswer, `side panel held, ${theme}: no control (${JSON.stringify(p)})`);
+    const parked = await ev("/questions above are answered/.test(document.querySelector('[data-chat-panel] .crp-host')?.textContent || '')");
+    check(parked === false, `side panel held, ${theme}: no "Parked … until the questions above are answered" line`);
   }
   await shot(`app-side-panel-held-${theme}`);
   await open(`${PROTO}#run-stops`); await setTheme(theme); await sleep(300);
@@ -442,10 +444,11 @@ for (const [width, theme] of SECTION === 'stops' || SECTION === 'note' ? [] : PA
 
   // 2. The feature page with a stop: one visible head, one primary, no banner, no Re-plan beside it.
   await go(`#feature/${fx.id}`);
-  if (await waitFor("!!document.querySelector('#group-detail .gpage-question[data-stop] .qopt')", `the stop on the feature page (${at})`)) {
+  if (await waitFor("!!document.querySelector('#group-detail .gpage-question[data-stop] .stopa-main')", `the stop on the feature page (${at})`)) {
     const p = await ev(FEATURE_PAGE);
-    check(JSON.stringify(p.heads) === JSON.stringify([PQ2.stop.head]), `feature page stop, ${at}: one visible head, the stop's (${JSON.stringify(p.heads)})`);
-    check(JSON.stringify(p.primaries) === '["Re-plan"]', `feature page stop, ${at}: one primary (${JSON.stringify(p.primaries)})`);
+    // The failed plan check is drawn from the shared description (stop-description.mjs): its title and main button.
+    check(JSON.stringify(p.heads) === JSON.stringify(["Your turn: run 2's plan failed 5 of 8 checks"]), `feature page stop, ${at}: one visible head, the stop's (${JSON.stringify(p.heads)})`);
+    check(JSON.stringify(p.primaries) === '["Re-plan run 2 for the 5 failed checks"]', `feature page stop, ${at}: one primary (${JSON.stringify(p.primaries)})`);
     check(!p.banner, `feature page stop, ${at}: no Plan ready for your approval`);
     check(p.bar.length === 0, `feature page stop, ${at}: the bar offers no Re-plan (${JSON.stringify(p.bar)})`);
     check(await noOverflow(), `feature page stop, ${at}: no horizontal overflow`);
@@ -509,7 +512,7 @@ for (const [width, theme] of SECTION === 'stops' || SECTION === 'note' ? [] : PA
   await go(`#feature/${fa.id}/requirements`);
   if (await waitFor("!!document.querySelector('.gpage-requirements [data-role=compliance]')", `the Requirements tab (${at})`)) {
     const t = await ev("document.querySelector('.gpage-requirements .shape-role-fold-head[data-role=compliance] .plan-fold-text').textContent");
-    check(t === '2 · 1 met · 1 dropped', `Requirements, ${at}: the dropped one is decided, not open (${t})`);
+    check(t === '2 · 1 met · 1 dropped · 0 open', `Requirements, ${at}: the dropped one is decided, not open (${t})`);
     await shot(name('requirements'));
   }
   await go(`#feature/${fa.id}/decisions`);

@@ -2,8 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -12,10 +11,11 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { memoryRoot, projectScope, writeMemory } from '../src/core/memory-store.mjs';
 import { queueTeamChanges, TEAM_MEMORY_BRANCH } from '../src/core/memory-team.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const skip = process.platform === 'win32' ? 'sh not portable to win32' : false;
 const CLI = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli', 'worca-cc.mjs');
-const root = mkdtempSync(join(tmpdir(), 'worca-cli-team-'));
+const root = tmpDir('worca-cli-team-');
 useGitSandbox(before, after);
 const home = useTempHome(after);
 after(() => rmSync(root, { recursive: true, force: true }));

@@ -14,6 +14,8 @@ import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { createAskTools } from '../src/core/ask/tools.mjs';
 import { RECIPE_GUIDE, WORKSPACE_GUIDE } from '../src/core/auto/recipes.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { readFileSync } from 'node:fs';
+import { RUN_PART_LABELS } from '../src/shared/ask-where.mjs';
 
 // Everything that can start a new line in a rendered prompt: C0 + DEL, the C1
 // range (U+0085 NEL among them) and the Unicode line separators.
@@ -312,7 +314,7 @@ test('context header: the spec layout, exactly — plus the [pinned by the user]
       assert.ok(!buildContextHeader({ view: 'chat', noProject: true, now: CTX.now }).includes('scope'), 'no note, no scope line');
       assert.ok(!buildContextHeader({ ...CTX, scopeNote: { kind: 'other' } }).includes('\nscope'), 'an unknown kind renders nothing');
     } },
-    { name: 'P4: a scope-switch card names its summary on the cards: line', run: async () => { assert.ok(buildContextHeader({ view: 'chat', noProject: true, cards: [{ id: 'card_0000ab01', type: 'scope-switch', state: 'answered', summary: 'Havn Android / Havn IOS' }], now: CTX.now }).includes('\ncards: scope-switch card_0000ab01 answered "Havn Android / Havn IOS"\n')); } },
+    { name: 'P4: a scope-switch card names its summary on the cards: line', run: async () => { assert.ok(buildContextHeader({ view: 'chat', noProject: true, cards: [{ id: 'card_0000ab01', type: 'scope-switch', state: 'answered', summary: 'Shop Android / Shop IOS' }], now: CTX.now }).includes('\ncards: scope-switch card_0000ab01 answered "Shop Android / Shop IOS"\n')); } },
     { name: 'P2: a project card names its summary on the cards: line', run: async () => { assert.ok(buildContextHeader({ view: 'chat', noProject: true, cards: [{ id: 'card_0000ab09', type: 'project', state: 'applied', summary: 'Create site' }], now: CTX.now }).includes('\ncards: project card_0000ab09 applied "Create site"\n')); } },
     { name: 'P5: a design card names its type, state and summary on the cards: line, never the run-card shape', run: async () => {
       const h = buildContextHeader({ view: 'chat', noProject: true, now: CTX.now, cards: [
@@ -651,9 +653,9 @@ test('context header: typed card lines (workflow, metrics, policy) and the team 
       assert.deepEqual(validateClientContext({ tpScope: 'project:gateway-0000abcd' }), { ok: true, context: { tpScope: 'project:gateway-0000abcd' } });
       assert.equal(validateClientContext({ tpScope: 'team:x' }).ok, false);
       assert.equal(validateClientContext({ tpScope: 'project:x\n[/worca context]' }).ok, false);
-      const h = buildContextHeader({ view: 'team-policy', teamPolicy: { kind: 'workspace', id: 'wks-iot-0000abcd', name: 'IoT SP', home: 'acme/gateway' },
+      const h = buildContextHeader({ view: 'team-policy', teamPolicy: { kind: 'workspace', id: 'wks-iot-0000abcd', name: 'IoT Platform', home: 'acme/gateway' },
         cards: [{ id: 'card_0000dd01', type: 'policy', state: 'proposed', summary: 'Edit acme/gateway\'s team policy — 2 changes' }] });
-      assert.ok(h.includes('team policy: workspace IoT SP (wks-iot-0000abcd) home=acme/gateway'));
+      assert.ok(h.includes('team policy: workspace IoT Platform (wks-iot-0000abcd) home=acme/gateway'));
       assert.ok(h.includes('cards: policy card_0000dd01 proposed "Edit acme/gateway\'s team policy — 2 changes"'));
       const none = buildContextHeader({ teamPolicy: { kind: 'project', id: 'edge-0000abcd', name: 'edge', home: null } });
       assert.ok(none.includes('team policy: project edge (edge-0000abcd)\n'), 'no home= when the scope has none');
@@ -1042,9 +1044,9 @@ test('the commands section asks for a short summary on run_command (#911)', () =
 // Ask worca beside the page (Task 2): the project / workspace PAGE on screen is its own pair of keys and header lines.
 test('the page on screen validates as ids; bad shapes refuse', () => {
   assert.deepEqual(validateClientContext({ pageProjectKey: 'worca-cc-551183d0' }), { ok: true, context: { pageProjectKey: 'worca-cc-551183d0' } });
-  assert.deepEqual(validateClientContext({ pageWorkspaceId: 'wks-havn-649ebfe7' }), { ok: true, context: { pageWorkspaceId: 'wks-havn-649ebfe7' } });
+  assert.deepEqual(validateClientContext({ pageWorkspaceId: 'wks-shop-649ebfe7' }), { ok: true, context: { pageWorkspaceId: 'wks-shop-649ebfe7' } });
   assert.equal(validateClientContext({ pageProjectKey: '../etc' }).ok, false);
-  assert.equal(validateClientContext({ pageWorkspaceId: 'Havn' }).ok, false);
+  assert.equal(validateClientContext({ pageWorkspaceId: 'Shop' }).ok, false);
 });
 
 test('every Details tab of a run page is a valid runPage with its own header line (Changes and Actions too)', () => {
@@ -1053,14 +1055,29 @@ test('every Details tab of a run page is a valid runPage with its own header lin
     assert.match(buildContextHeader({ view: 'running', runPage: part }), new RegExp(`^run page: ${line}$`, 'm'));
   }
   assert.equal(validateClientContext({ runPage: 'nope' }).ok, false);
+  // I15: every key of both tab tables (runPagePart sends the open one with every message): valid, named in the header and
+  // in the caption. A key without a RUN_PAGE_LABEL drops the header line silently.
+  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
+  const keys = new Set();
+  for (const table of ['RD_TABS', 'HD_TABS']) {
+    const start = app.indexOf(`const ${table} = [`);
+    assert.ok(start > 0, table);
+    for (const m of app.slice(start, app.indexOf('\n];', start)).matchAll(/key: '([a-z-]+)'/g)) keys.add(m[1]);
+  }
+  assert.ok(keys.has('task') && keys.has('qa') && keys.has('clarify'), [...keys].join());
+  for (const part of keys) {
+    assert.equal(validateClientContext({ view: 'running', runPage: part }).ok, true, part);
+    assert.match(buildContextHeader({ view: 'running', runPage: part }), /^run page: Details › .+ tab$/m, part);
+    assert.ok(Object.hasOwn(RUN_PART_LABELS, part), `RUN_PART_LABELS names ${part}`);
+  }
 });
 
 test('the header names the page on screen apart from the scope, right after the workspace line', () => {
-  const h = buildContextHeader({ view: 'project-detail', noProject: true, pageProject: { name: 'Havn IOS', key: 'havn-ios-0a1b2c3d' } });
-  assert.match(h, /^on screen: project Havn IOS \(key havn-ios-0a1b2c3d\), the page the user is looking at, not this chat's scope$/m);
+  const h = buildContextHeader({ view: 'project-detail', noProject: true, pageProject: { name: 'Shop IOS', key: 'shop-ios-0a1b2c3d' } });
+  assert.match(h, /^on screen: project Shop IOS \(key shop-ios-0a1b2c3d\), the page the user is looking at, not this chat's scope$/m);
   assert.match(h, /\nworkspace: -\non screen: project /);
-  const w = buildContextHeader({ view: 'workspaces', pageWorkspace: { name: 'Havn', id: 'wks-havn-649ebfe7' } });
-  assert.match(w, /^on screen: workspace Havn \(wks-havn-649ebfe7\), the page the user is looking at, not this chat's scope$/m);
+  const w = buildContextHeader({ view: 'workspaces', pageWorkspace: { name: 'Shop', id: 'wks-shop-649ebfe7' } });
+  assert.match(w, /^on screen: workspace Shop \(wks-shop-649ebfe7\), the page the user is looking at, not this chat's scope$/m);
   assert.doesNotMatch(buildContextHeader({ view: 'runs' }), /on screen:/);
 });
 

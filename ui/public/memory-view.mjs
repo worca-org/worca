@@ -10,6 +10,8 @@
 // `mem-*`: `mv-*` belongs to the Models page (models-view.mjs). Every string that came from disk
 // (names, hooks, bodies, reasons) is a textContent / value — never innerHTML.
 
+import { setRunButton } from './icons.mjs';
+
 function h(doc, tag, cls, text) {
   const n = doc.createElement(tag);
   if (cls) n.className = cls;
@@ -149,14 +151,17 @@ export function renderHealthCard(report, { doc = globalThis.document, host = nul
     (health.failedWrites ? ` · ${plural(health.failedWrites, 'failed write')}` : '') +
     (report?.defragRunId ? ' · defragmenting now' : '')));
   // The ONE control sits at the head's right edge (margin-left:auto), styled like every other
-  // secondary pill (btn) with the defragment glyph before its label.
+  // secondary pill (btn): the run icon on Defragment (it starts a run), the defragment glyph on Open run.
   const runId = report?.defragRunId ? String(report.defragRunId) : '';
   const btn = h(doc, 'button', 'btn btn-sm mem-defrag');
   btn.type = 'button';
-  btn.appendChild(defragIcon(doc));
-  btn.appendChild(doc.createTextNode(runId ? 'Open run' : 'Defragment'));
-  if (runId) btn.dataset.runId = runId;
-  else if (isGlobal && !host) { btn.disabled = true; btn.title = NO_HOST_HINT; }
+  if (runId) {
+    btn.append(defragIcon(doc), doc.createTextNode('Open run'));
+    btn.dataset.runId = runId;
+  } else {
+    setRunButton(btn, 'Defragment');
+    if (isGlobal && !host) { btn.disabled = true; btn.title = NO_HOST_HINT; }
+  }
   head.appendChild(btn);
   card.appendChild(head);
   if (Array.isArray(health.reasons) && health.reasons.length) {
@@ -172,7 +177,7 @@ export function renderHealthCard(report, { doc = globalThis.document, host = nul
   return card;
 }
 
-/** Proposed notes (#943): what pipeline agents wrote, waiting for a person. One row per proposal with its text (and the
+/** Proposed notes (#943): what a run in a sandbox (or an earlier run) wrote, waiting for a person. One row per proposal with its text (and the
  *  note it replaces, folded), Approve and Reject (routing classes mem-prop-approve / mem-prop-reject, data-id). null when
  *  there is none, so a scope without proposals renders exactly as before. */
 export function renderProposals(list, { doc = globalThis.document, runInfo = () => null, locked = false } = {}) {
@@ -180,9 +185,9 @@ export function renderProposals(list, { doc = globalThis.document, runInfo = () 
   if (!items.length) return null;
   const wrap = h(doc, 'div', 'card mem-proposals');
   const head = h(doc, 'div', 'mem-list-head');
-  head.appendChild(h(doc, 'span', 'mem-list-title', `Proposed by runs (${items.length})`));
+  head.appendChild(h(doc, 'span', 'mem-list-title', `Waiting for approval (${items.length})`));
   wrap.appendChild(head);
-  wrap.appendChild(h(doc, 'small', 'hint', 'Runs never change memory themselves: each note an agent wrote waits here. Approve writes it (and shares it, when team memory is on); Reject drops it.'));
+  wrap.appendChild(h(doc, 'small', 'hint', 'Notes from runs in a sandbox and from earlier runs wait here; a run on this machine writes its notes itself. Approve writes a note (and shares it, when team memory is on); Reject drops it.'));
   for (const p of items) {
     const row = h(doc, 'div', 'mem-prop');
     row.dataset.id = p.id;

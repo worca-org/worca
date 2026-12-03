@@ -65,7 +65,9 @@ export function createDesignChatClient({ designId, threadId: initial = null, fet
     if (!res.ok) { if (res.status === 404) drop(); return false; }
     const snap = await readJson(res);
     if (my !== gen) return false;
-    if (!snap.thread || snap.thread.designId !== designId) { drop(); return false; }
+    // A chat can hold several designs: this design's chat is the one that lists it (an older answer names one designId).
+    const listed = snap.thread && (Array.isArray(snap.thread.designs) ? snap.thread.designs.some((d) => d && d.id === designId) : snap.thread.designId === designId);
+    if (!listed) { drop(); return false; }
     model = createThreadModel({ threadId: id });
     model.load(snap);
     awaiting = null;                             // the snapshot's inFlight speaks for any turn in progress
@@ -370,7 +372,7 @@ const PIN_PATH = 'M12 17v5M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1
  *   onRestored?: (r: {version: number, restoredFrom: number}) => void, planList?: {el: HTMLElement}|null,
  *   unpin?: (id: string, path: string) => void, initial?: {text: string, files: object[]}|null,
  *   pictures?: object|null}} o  `confirm` is app.js's
- *   confirmModal (absent = go ahead, a throw = no). `initial` is the Library's first message (P6 takeStart): once the
+ *   confirmModal (absent = go ahead, a throw = no). `initial` is the design start's first message (P6 takeStart): once the
  *   thread has loaded it goes through the dock's own send, files included, so a refusal stays in the input with its note.
  *   `pictures` is the design's picture log (pictures.mjs `createPictureLog`; the view feeds it): a live round's
  *   pictures sit after the feed's lines, a finished or paused round's under its reply's step line.
@@ -1029,6 +1031,9 @@ export function createDesignChat({ doc, host, design, fetch: fetchFn, sendWs = (
    *  dock keeps its own: a round's receipt with its Back and, once the round ended, its pictures. */
   function paintCard(host, b) {
     if (destroyed || !host || !b || typeof b.id !== 'string' || !b.card || typeof b.card !== 'object') return;
+    // Another design's card (several designs per chat): never this design's pictures or a Back that restores this
+    // design. Declined, its receipt line is drawn instead (chat-cards.mjs). A card naming no design is drawn as before.
+    if (typeof b.card.designId === 'string' && b.card.designId !== designId) return false;
     const t = b.card.type;
     const r = b.card.round;
     const tiles = t === 'design-round' && pictures && Number.isSafeInteger(r) && settled(r) ? pictures.shown(r, { live: false }) : [];

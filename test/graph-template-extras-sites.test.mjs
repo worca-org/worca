@@ -1,8 +1,7 @@
 // test/graph-template-extras-sites.test.mjs — session membership and settings survive every copy of a template.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -13,6 +12,7 @@ import { buildGraphManifest, manifestTemplate } from '../src/shared/graph/manife
 import { SEED_TEMPLATES } from '../src/core/graph/seed-templates.mjs';
 import { realRegistryIndex, realScriptIndex } from './helpers/graph-ports.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const SID = 's_k3f9a2b1';
@@ -63,7 +63,7 @@ test('import refuses a 5-member session with V26', async () => {
 });
 
 test('plugin workflows/*.json keep sessions and codeGraph', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-sess-plugin-'));
+  const dir = tmpDir('worca-sess-plugin-');
   mkdirSync(join(dir, 'workflows'));
   const { id, ...body } = grouped();
   writeFileSync(join(dir, 'workflows', 'sess.json'), JSON.stringify({ ...body, name: 'Sess Plugin' }));

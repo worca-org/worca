@@ -105,6 +105,7 @@ const WORCA = Object.freeze({ worca: true });
  */
 export function attachAnswerer(orch, example, { answer, onHelp = () => {}, onFail = () => {}, onLoopLimit = () => {}, onAsked = () => {}, defer = setImmediate } = {}) {
   const handler = (q) => {
+    if (q?.storyEdit === true) return;   // a Story edit's repaint of the open ask, not a new question
     let plan;
     try { plan = planAnswer(q, example || {}); } catch (err) { onFail(`Worca could not answer a question: ${err && err.message ? err.message : err}`, WORCA); return; }
     if (q && q.kind === 'gate') {

@@ -3,7 +3,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { writeMcpPlugin } from './helpers/mcp-plugin-fixture.mjs';
@@ -19,7 +18,7 @@ import { skillSkipReasonText } from '../src/core/skills-registry/texts.mjs';
 import { skillConsentHash, teamSkillRows, teamSkillAction, teamSkillConsent, teamForget, isTeamSkillId } from '../src/core/mcp/team.mjs';
 
 useTempHome(after);
-const scratch = mkdtempSync(join(tmpdir(), 'worca-cc-skills-team-'));
+const scratch = tmpDir('worca-cc-skills-team-');
 after(() => rmSync(scratch, { recursive: true, force: true }));
 const HOME = 'acme/platform';
 const TEAM_ID = 'team-acme-platform-9333';
@@ -270,6 +269,7 @@ test('consent route: the dialog\'s payload from the cached policy and the catalo
 
 // ---- the policy page and the New Pipeline notes carry the Team set's skill deviations (Task 4) ----
 import { addProject } from '../src/core/projects.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 test('the policy page\'s off-policy card and the New Pipeline notes list the skill deviations (§2b-13); never-consented reads as off', async () => {
   await addProject({ name: 'platform', path: DIR });

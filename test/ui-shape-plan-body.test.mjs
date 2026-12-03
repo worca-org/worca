@@ -9,6 +9,7 @@ import { renderPlanBody, SEND_FAILED } from '../ui/public/shape/plan-body.mjs';
 import { buildFeedbackRow } from '../ui/public/shape/feedback-row.mjs';
 import { fixAllFeedback, perspectiveChangeFeedback } from '../ui/public/shape/plan-text.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { assertRunMenuIcon } from './helpers/run-icon.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -423,7 +424,11 @@ test('a plain markdown result shows the text in a pre; a missing text says so', 
 test('Open in New run from the ⋯ menu sends the plan text', async () => {
   const { $, calls } = setup();
   await flush();
-  menu($).pick('Open in New run');
+  const m = menu($);
+  const rows = [...doc.querySelectorAll('.wfv-menu .wfv-menu-item')];
+  assertRunMenuIcon(rows.find((b) => b.textContent === 'Open in New run'));
+  assert.deepEqual(rows.filter((b) => b.querySelector('.wfv-menu-ic')).map((b) => b.textContent), ['Open in New run']);
+  m.pick('Open in New run');
   await flush();
   assert.deepEqual(calls.openNew, [PLAN_MD]);
 });
@@ -729,4 +734,30 @@ test('perspective chips show Compliance only when pq.plan.smallRuns is true', ()
   }
   const { $ } = setup({ pq: ask({ smallRuns: true, perspectives: ['architect', 'compliance'] }) });
   assert.equal($('.plan-persp-names').textContent, 'Product · Architect · Compliance');
+});
+
+// Slice 12 (H): a marked plan ask (pq.plan.smallRuns) with shaperSmallRuns live names its coverage fold "Story criteria" and
+// its reviewer's requirement concern "an agreed criterion"; the flag off, or an unmarked ask, keeps today's words.
+test('slice 12 (H): coverage fold "Story criteria" and the concern note in criteria only for a marked plan with the flag on', async () => {
+  const { requirementConcernOf } = await import('../src/shared/review/plan-concern.mjs');
+  const concern = requirementConcernOf([{ round: 1, roles: [{ key: 'qa', label: 'QA', findings: [{ id: 'qa-1-R-po-1', severity: 'major',
+    title: 'R-po-1: Export needs a server we do not have', fix: 'drop the server export', requirement: 'R-po-1' }] }] }]);
+  const paint = ({ flag, smallRuns }) => {
+    const pq = ask({ coverage: COVERAGE, ...(smallRuns ? { smallRuns: true } : {}) });
+    pq.concern = concern;
+    const had = doc.documentElement.dataset.flags;
+    doc.documentElement.dataset.flags = flag ? 'shaperSmallRuns' : '';
+    try {
+      const { $ } = setup({ pq });
+      return { fold: $('.plan-check-line .plan-fold-text').textContent,
+        head: $('.plan-concern .shape-plan-outline-change-head').textContent, what: $('.plan-concern-what').textContent };
+    } finally { if (had === undefined) delete doc.documentElement.dataset.flags; else doc.documentElement.dataset.flags = had; }
+  };
+  const TODAY = { fold: 'Requirements 7/8 · 1 to fix', head: 'A reviewer says an agreed requirement is wrong or cannot be met:',
+    what: 'Approve keeps the requirement as agreed and builds the plan. Ask for changes sends your answer to the planner.' };
+  assert.deepEqual(paint({ flag: false, smallRuns: true }), TODAY, 'flag off');
+  assert.deepEqual(paint({ flag: true, smallRuns: false }), TODAY, 'unmarked');
+  assert.deepEqual(paint({ flag: true, smallRuns: true }), { fold: 'Story criteria 7/8 · 1 to fix',
+    head: 'A reviewer says an agreed criterion is wrong or cannot be met:',
+    what: 'Approve keeps the criterion as agreed and builds the plan. Ask for changes sends your answer to the planner.' });
 });

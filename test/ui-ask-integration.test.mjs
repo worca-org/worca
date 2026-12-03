@@ -18,6 +18,7 @@ const trackDom = useDomRelease(afterEach);
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
 const TID = 'ask_00000001';
+const TID2 = 'ask_00000002';   // a second stored chat
 const MID = 'askm_00000001';
 const FIX = { projects: null, workspaces: null, sendBody: null };   // a test swaps the /api/projects and /api/workspaces rows and adds keys to the send's 202; reset after each test
 afterEach(() => { FIX.projects = null; FIX.workspaces = null; FIX.sendBody = null; });
@@ -33,8 +34,9 @@ function askArms(url, opts) {
   if (url.includes(`/api/ask/threads/${TID}`) && method === 'DELETE') {
     return { ok: true, status: 200, json: async () => ({ ok: true }) };
   }
-  if (url.includes(`/api/ask/threads/${TID}`)) {
-    return { ok: true, status: 200, json: async () => ({ thread: { id: TID, title: 'T', createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} }, messages: [], attachments: [], runLinks: [], inFlight: null }) };
+  const one = [TID, TID2].find((id) => url.includes(`/api/ask/threads/${id}`));
+  if (one) {
+    return { ok: true, status: 200, json: async () => ({ thread: { id: one, title: 'T', createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} }, messages: [], attachments: [], runLinks: [], inFlight: null }) };
   }
   if (url.includes('/api/ask/threads') && method === 'POST') {
     return { ok: true, status: 201, json: async () => ({ thread: { id: TID, title: null, createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} } }) };
@@ -315,4 +317,50 @@ test('ui-ask-integration P4: app.js registers the switch card before the chat mo
   const src = readFileSync(appPath, 'utf8');
   const at = src.indexOf('\nregisterScopeSwitchCard();\n');
   assert.ok(at > 0 && at < src.indexOf('\naskPanel = createAskPanel({'), 'CONTRACT §2: registered before createAskPanel runs');
+});
+
+// ---- the entry points write to the chat they open, never to the one being left (a draft is per chat) ------------
+test('ui-ask-integration: openChat adds its text and quote to the chat it opens, and leaves every other draft', async () => {
+  const { window } = await boot();
+  const doc = window.document;
+  const box = () => doc.querySelector('textarea.ask-input');
+  const quote = () => doc.querySelector('.ask-composer .ask-chip-quote-t')?.textContent ?? null;
+  const type = (text) => { box().value = text; box().dispatchEvent(new window.Event('input', { bubbles: true })); };
+  const visit = async (hash) => { go(window, hash); await settle(window, 6); };
+  const enter = async (args) => { window.__np.chat.openChat(args); await settle(window, 8); };
+  await visit(`chat/${TID}`);
+  type('draft of A');
+  await checkRows([
+    { name: 'openChat into another chat adds the text (and the quote) there, not to the chat left', run: async () => {
+      await visit('workflows');                          // a page with no side column: openChat routes to Chat
+      await enter({ threadId: TID2, text: 'a reference', quote: { text: 'quoted' } });
+      assert.equal(window.location.hash, `#chat/${TID2}`);
+      assert.deepEqual([box().value, quote()], ['a reference', 'quoted']);
+      await visit(`chat/${TID}`);
+      assert.deepEqual([box().value, quote()], ['draft of A', null]);
+    } },
+    { name: 'from one chat to another within Chat', run: async () => {
+      await enter({ threadId: TID2, text: 'one more' });
+      assert.equal(box().value, 'a reference\none more');
+      await visit(`chat/${TID}`);
+      assert.equal(box().value, 'draft of A');
+    } },
+    { name: 'a bare openChat with text adds it to the chat it reopens', run: async () => {
+      await visit('chat/new');
+      type('New chat draft');
+      await visit(`chat/${TID}`);
+      await visit('workflows');
+      await enter({ text: 'from a page' });
+      assert.equal(window.location.hash, `#chat/${TID}`);
+      assert.equal(box().value, 'draft of A\nfrom a page');
+      await visit('chat/new');
+      assert.equal(box().value, 'New chat draft');
+    } },
+    { name: 'already on Chat with no chat named: added at once, the address kept', run: async () => {
+      await visit(`chat/${TID}`);
+      window.__np.chat.openChat({ text: 'right here' });
+      assert.equal(box().value, 'draft of A\nfrom a page\nright here');
+      assert.equal(window.location.hash, `#chat/${TID}`);
+    } },
+  ]);
 });

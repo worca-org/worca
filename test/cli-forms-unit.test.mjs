@@ -5,14 +5,14 @@
 // `agent`. test/cli-forms.test.mjs keeps three end-to-end runs over a real stdin pipe.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createFormAsker } from '../src/cli/forms.mjs';
 import { prepareFormAsk } from '../src/core/ask-forms.mjs';
 import { FORM_REPROMPT_MAX } from '../src/cli/render.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
-const scratch = mkdtempSync(join(tmpdir(), 'worca-cc-cliform-unit-'));
+const scratch = tmpDir('worca-cc-cliform-unit-');
 after(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
 
 /** The wire envelope the CLI's question handler hands to askForm. */

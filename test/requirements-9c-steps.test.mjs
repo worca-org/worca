@@ -2,9 +2,8 @@
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { prepare } from '../src/core/db.mjs';
@@ -39,7 +38,7 @@ function fakeRunner(replies) {
   };
   return { calls, runClaudeImpl };
 }
-const repoDir = mkdtempSync(join(tmpdir(), 'req-9c-steps-'));
+const repoDir = tmpDir('req-9c-steps-');
 const configs = [];
 function deps(runner, extra = {}) {
   return {
@@ -275,13 +274,13 @@ test('switching the feature to Claude re-queues the skipped files (queueSkippedR
 });
 
 test('a brief made with a Codex choice runs read-only with the files server and stores the engine; a no-repo choice is refused', async () => {
-  const repo = mkdtempSync(join(tmpdir(), 'req-9c-brief-'));
+  const repo = tmpDir('req-9c-brief-');
   const g = (...a) => spawnSync('git', a, { cwd: repo, encoding: 'utf8' });
   g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't'); g('config', 'commit.gpgsign', 'false');
   mkdirSync(join(repo, 'src'), { recursive: true }); writeFileSync(join(repo, 'README.md'), 'hi'); g('add', '.'); g('commit', '-q', '-m', 'init');
   const KEY = 'brief-9c0001';
   setContext('project', KEY, { lookAtCode: true });
-  const lookDir = mkdtempSync(join(tmpdir(), 'req-9c-lookdir-'));
+  const lookDir = tmpDir('req-9c-lookdir-');
   const reply = { product: 'A shop.', users: [], terms: [], areas: [], files: [] };
   const r = fakeRunner([reply, reply, reply]);
   const bd = (runner, key, extra = {}) => deps(runner, { listProjects: async () => [{ key, name: 'Shop', path: repo, exists: true }],
@@ -364,7 +363,7 @@ test('a pre-9c brief (engine NULL, model set) reads a document exactly as a pre-
   await readsSettled(own(f));
   const strip = (o) => { const { signal, onEvent, prompt, ...rest } = o; return rest; };   // the prompt names the owner
   assert.deepEqual(strip(rb.calls[0]), strip(rf.calls[0]));
-  assert.equal(rb.calls[0].model, 'claude-opus-5-5');
+  assert.equal(rb.calls[0].model, 'claude-sonnet-5-5');
   assert.equal(rb.calls[0].effort, 'medium');
 });
 
@@ -400,7 +399,7 @@ test('an ask about a skipped PNG on a Codex feature makes no call', async () => 
 });
 
 test('a brief whose harness is not signed in fails with the NOT_READY sentence: no call, nothing booked', async () => {
-  const repo = mkdtempSync(join(tmpdir(), 'req-9c-brief-nr-'));
+  const repo = tmpDir('req-9c-brief-nr-');
   const g = (...a) => spawnSync('git', a, { cwd: repo, encoding: 'utf8' });
   g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't'); g('config', 'commit.gpgsign', 'false');
   writeFileSync(join(repo, 'README.md'), 'hi'); g('add', '.'); g('commit', '-q', '-m', 'init');
@@ -539,13 +538,13 @@ test('a file read books step read; an unknown one leaves a $0 row', async () => 
 });
 
 test('a brief look books step brief with its harness and tokens', async () => {
-  const repo = mkdtempSync(join(tmpdir(), 'req-9c-brief-cost-'));
+  const repo = tmpDir('req-9c-brief-cost-');
   const g = (...a) => spawnSync('git', a, { cwd: repo, encoding: 'utf8' });
   g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't'); g('config', 'commit.gpgsign', 'false');
   writeFileSync(join(repo, 'README.md'), 'hi'); g('add', '.'); g('commit', '-q', '-m', 'init');
   const KEY = 'brief-9c0009';
   setContext('project', KEY, { lookAtCode: true });
-  const lookDir = mkdtempSync(join(tmpdir(), 'req-9c-lookdir-'));
+  const lookDir = tmpDir('req-9c-lookdir-');
   const reply = { product: 'A shop.', users: [], terms: [], areas: [], files: [] };
   const bd = deps(eventRunner([reply], { costUsd: 0.07, usage: { input_tokens: 700, output_tokens: 70 } }), {
     listProjects: async () => [{ key: KEY, name: 'Shop', path: repo, exists: true }],
@@ -563,6 +562,7 @@ test('a brief look books step brief with its harness and tokens', async () => {
 
 import express from 'express';
 import { registerRequirementsRoutes } from '../src/core/requirements/routes.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const WHOLE = {
   codex: { label: 'OpenAI Codex', model: 'gpt-x', repo: true, keeps: false, estimated: false, files: 'OpenAI Codex gets files as text only.' },
@@ -599,7 +599,7 @@ for (const [engine, w] of Object.entries(WHOLE)) {
       return { status: r.status, json: await r.json().catch(() => null) };
     };
     try {
-      const wholeDir = mkdtempSync(join(tmpdir(), `req-9c-whole-${engine}-`));
+      const wholeDir = tmpDir(`req-9c-whole-${engine}-`);
       const { addProject } = await import('../src/core/projects.mjs');
       const key = (await addProject({ name: 'shop' + engine, path: wholeDir })).find((p) => p.name === 'shop' + engine).key;
       setContext('project', key, { lookAtCode: true });
@@ -654,11 +654,11 @@ for (const [engine, w] of Object.entries(WHOLE)) {
 
 // ---- 9c fix B2: the brief keeps the cost of its own make (and whether it was unknown); a refresh replaces it ----
 test('B2: a brief stores the cost of its last make: a Copilot refresh of a Claude brief is "unknown", never the Claude cost', async () => {
-  const repo = mkdtempSync(join(tmpdir(), 'req-9c-brief-b2-'));
+  const repo = tmpDir('req-9c-brief-b2-');
   const g = (...a) => spawnSync('git', a, { cwd: repo, encoding: 'utf8' });
   g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't'); g('config', 'commit.gpgsign', 'false');
   writeFileSync(join(repo, 'README.md'), 'hi'); g('add', '.'); g('commit', '-q', '-m', 'init');
-  const lookDir = mkdtempSync(join(tmpdir(), 'req-9c-lookdir-b2-'));
+  const lookDir = tmpDir('req-9c-lookdir-b2-');
   const text = JSON.stringify({ product: 'A shop.', users: [], terms: [], areas: [], files: [] });
   const costs = [0.0946, null, null];   // Claude bills; Copilot reports nothing
   const calls = [];
@@ -770,7 +770,7 @@ test("broker on: a document of a brief made on Codex is not read on Codex's own 
 
 test('broker on: making a brief on Codex fails with the broker sentence, no call, nothing booked', async () => {
   await withBroker(async () => {
-    const repo = mkdtempSync(join(tmpdir(), 'req-9c-brief-broker-'));
+    const repo = tmpDir('req-9c-brief-broker-');
     const g = (...a) => spawnSync('git', a, { cwd: repo, encoding: 'utf8' });
     g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't'); g('config', 'commit.gpgsign', 'false');
     writeFileSync(join(repo, 'README.md'), 'hi'); g('add', '.'); g('commit', '-q', '-m', 'init');

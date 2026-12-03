@@ -2,9 +2,8 @@
 // attachments, the R-F route-level MOCK_ASK regression, mid-turn replay.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
 import { WebSocket } from 'ws';
@@ -12,6 +11,7 @@ import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { holdMockTurn, isAssistant, isTextDelta } from './helpers/ask-hold.mjs';
 import { INTENT_LEADS } from '../src/shared/intent-leads.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -20,7 +20,7 @@ const JSONH = { 'Content-Type': 'application/json' };
 const MODEL = { model: 'claude-opus-5-5', effort: 'high' };
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askmsg-'));
+  homeDir = tmpDir('worca-cc-askmsg-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   // settings.json lives under HOME, not WORCA_HOME: the budget tests' cost-limit
@@ -158,6 +158,22 @@ test('a full mock turn: 202, stamped frames to ask-done, persistence, session, t
   const titled = await waitFor(() => msgs.find((m) => m.type === 'ask-title' && m.threadId === t.id));
   assert.ok(typeof titled.title === 'string' && titled.title, 'ask-title carries the new title');
   assert.equal((await snapshot(t.id)).thread.title, titled.title, 'the announced title is the stored one');
+  ws.close();
+});
+
+test('sendId: the user echo carries the sender\'s id (its composer clears on it); a malformed one is a 400', async () => {
+  const t = await newThread();
+  assert.equal((await post(`/api/ask/threads/${t.id}/messages`, { text: 'x', ...MODEL, sendId: 'has space' })).status, 400);
+  assert.equal((await post(`/api/ask/threads/${t.id}/messages`, { text: 'x', ...MODEL, sendId: 7 })).status, 400);
+  const { ws, msgs, opened } = openWs(`?threadId=${t.id}`);
+  await opened;
+  const r = await post(`/api/ask/threads/${t.id}/messages`, { text: 'tagged', ...MODEL, sendId: 's_lq3x9a_k2' });
+  assert.equal(r.status, 202);
+  const { userMessageId } = await r.json();
+  const echo = await waitFor(() => msgs.find((m) => m.type === 'ask-message' && m.threadId === t.id && m.message.id === userMessageId));
+  assert.equal(echo.sendId, 's_lq3x9a_k2');
+  assert.equal('sendId' in echo.message, false, 'never stored on the row');
+  await waitFor(() => framesFor(msgs, t.id).some((f) => f.type === 'ask-done'));
   ws.close();
 });
 
@@ -728,7 +744,7 @@ test('supersedes with a new scope: 409 supersede-refused before the switch (scop
   const t = await newThread();
   const frag = await sendSettled(t.id, { text: 'Do you know how' });
   const before = await snapshot(t.id);
-  const r = await post(`/api/ask/threads/${t.id}/messages`, { text: 'Do you know how to bake bread?', ...MODEL, context: { view: 'chat', pinned: true, workspaceId: 'wks-havn-0000abcd' }, supersedes: frag.userMessageId });
+  const r = await post(`/api/ask/threads/${t.id}/messages`, { text: 'Do you know how to bake bread?', ...MODEL, context: { view: 'chat', pinned: true, workspaceId: 'wks-shop-0000abcd' }, supersedes: frag.userMessageId });
   assert.equal(r.status, 409);
   const body = await r.json();
   assert.equal(body.code, 'supersede-refused');

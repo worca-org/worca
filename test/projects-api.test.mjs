@@ -2,18 +2,21 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { displayPath } from '../src/core/projects.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { existsSync } from 'node:fs';
+import { resolveSetting } from '../src/core/settings-cascade.mjs';
+import { SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let homeDir, srv, base, prevHome;
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-apihome-'));
+  homeDir = tmpDir('worca-cc-apihome-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   // /api/projects drives addProject/listProjects/removeProject (now DB-backed).
@@ -136,5 +139,32 @@ test('POST /api/projects/bulk rejects a missing, empty or oversized list with 40
     });
     assert.equal(r.status, 400, JSON.stringify(body).slice(0, 40));
     assert.ok((await r.json()).error);
+  }
+});
+
+test('POST /api/projects takes chatSourceBranch on both paths: stored, left unset, or refused before anything changes', async () => {
+  const add = (body) => fetch(`${base}/api/projects`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const sourceBranchOf = (dir) => { const r = resolveSetting('chat.sourceBranch', { projectDir: dir }); return { value: r.value, source: r.source }; };
+  const row = async (name) => (await (await fetch(`${base}/api/projects`)).json()).projects.find((p) => p.name === name);
+  for (const [tag, extra] of [['plain', {}], ['usegit', { useGit: true }]]) {
+    const dirs = [];
+    for (const n of ['picked', 'none', 'bad']) { const d = join(homeDir, `sb-${tag}-${n}`); await mkdir(d); dirs.push(d); }
+    const [picked, none, bad] = dirs;
+
+    let r = await add({ name: `${tag}-picked`, path: picked, chatSourceBranch: 'current', ...extra });
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.deepEqual(sourceBranchOf(picked), { value: 'current', source: 'project' }, tag);
+
+    r = await add({ name: `${tag}-none`, path: none, ...extra });
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.deepEqual(sourceBranchOf(none), { value: 'ask', source: 'default' }, tag);
+
+    r = await add({ name: `${tag}-bad`, path: bad, chatSourceBranch: 'x', ...extra });
+    assert.equal(r.status, 400, tag);
+    assert.deepEqual(await r.json(), { error: SOURCE_BRANCH_TEXT.invalid, code: 'INVALID_SETTING' });
+    assert.equal(await row(`${tag}-bad`), undefined, 'no project row');
+    assert.equal(existsSync(join(bad, '.git')), false, 'no git init');
+
+    for (const name of [`${tag}-picked`, `${tag}-none`]) await fetch(`${base}/api/projects?name=${name}`, { method: 'DELETE' });
   }
 });

@@ -20,13 +20,14 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'ui', 'public')
 const html = readIndexHtml();
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 5; i++) await tick(); };
-const hidden = (doc, view) => doc.querySelector(`[data-view="${view}"]`).classList.contains('hidden');
+const hidden = (doc, view) => doc.querySelector(`section.view[data-view="${view}"]`).classList.contains('hidden');
 
 // A local copy of test/requirements-app.test.mjs's boot: GET /api/design answers [], and `extra` rides the hello frame.
 // `answer(url, init)` answers a request before the defaults (a reply, or nothing); `sent` holds every socket send and
 // `calls` every request. `raf` gives the window animation frames on its own timers (the stage paints per frame).
-// `hooks` becomes window.__worcaTestHooks before app.js loads (askMarkdown: the page's markdown loader).
-async function boot(flags, extra = {}, { answer = null, raf = false, hooks = null } = {}) {
+// `hooks` becomes window.__worcaTestHooks before app.js loads (askMarkdown: the page's markdown loader). `seed`: the
+// localStorage entries the page starts with (a reload: `worca-cc.tools` as an earlier boot left it).
+async function boot(flags, extra = {}, { answer = null, raf = false, hooks = null, seed = null } = {}) {
   const dom = trackDom(new JSDOM(html, { url: 'http://localhost:4317/' }));
   const { window } = dom;
   window.Element.prototype.scrollIntoView = function () {};
@@ -56,6 +57,7 @@ async function boot(flags, extra = {}, { answer = null, raf = false, hooks = nul
   }
   globalThis.window = window; globalThis.document = window.document;
   window.localStorage.clear();
+  for (const [k, v] of Object.entries(seed || {})) window.localStorage.setItem(k, v);
   await import(pathToFileURL(join(root, 'app.js')).href + `?b=${Date.now()}_${Math.random()}`);
   await tick();
   ws._l.open?.forEach((fn) => fn());
@@ -68,29 +70,6 @@ async function boot(flags, extra = {}, { answer = null, raf = false, hooks = nul
 test('flag off: a deep link lands on Chat', async () => {
   const { window, doc } = await boot({ design: false });
   window.location.hash = 'design/d_000000000001';
-  await settle();
-  assert.equal(hidden(doc, 'design'), true);
-  assert.equal(hidden(doc, 'chat'), false);
-});
-test('flag on: the page opens full-bleed, titled, with no Ask column', async () => {
-  const { window, doc } = await boot({ design: true });
-  window.location.hash = 'design';
-  await settle();
-  assert.equal(hidden(doc, 'design'), false);
-  assert.ok(doc.body.classList.contains('view-design'));
-  assert.equal(doc.getElementById('topnav-title').textContent, 'Design');
-  assert.equal(doc.getElementById('topnav-ask').hidden, true);
-  window.location.hash = 'runs';
-  await settle();
-  assert.equal(doc.body.classList.contains('view-design'), false);
-  assert.equal(doc.getElementById('topnav-ask').hidden, false);
-});
-test('turning the flag off while the page is open leaves it for Chat', async () => {
-  const { window, doc, recv } = await boot({ design: true });
-  window.location.hash = 'design';
-  await settle();
-  assert.equal(hidden(doc, 'design'), false);
-  recv({ type: 'flags', flags: { design: false } });
   await settle();
   assert.equal(hidden(doc, 'design'), true);
   assert.equal(hidden(doc, 'chat'), false);
@@ -137,9 +116,94 @@ test('parts: design.css, then the compact composer bar, then the last-in-file ca
   assert.equal(parts.dirs.includes('design'), false);
 });
 
-// In the real app (review M8): app.js's Design wiring lines (show(param), leave(), the mount's fetch, sendWs and route,
-// and hello's { rebooted }) are what this row pins; test/ui-design-view.test.mjs injects every one of them.
+// In the real app (review M8): app.js's Design wiring lines (show(param), leave(), the mount's route and openDesign,
+// sendWs, and hello's { rebooted }) are what this row pins; test/ui-design-view.test.mjs injects every one of them.
 const APP_DID = 'd_0000000000a1';
+const TEN = Array.from({ length: 10 }, (_, i) => ({ id: i ? `d_${String(i + 1).padStart(12, '0')}` : APP_DID, title: `Design ${i + 1}`, kind: 'web', status: 'done', updatedAt: '2026-11-05T10:00:00Z', costUsd: 0, thumb: null }));
+const tenDesigns = (url, init = {}) => (String(init.method ?? 'GET').toUpperCase() === 'GET' && url === '/api/design'
+  ? { ok: true, status: 200, json: async () => TEN, text: async () => JSON.stringify(TEN) } : undefined);
+
+test('flag on: #design is the design start with every design shown, swapped in place', async () => {
+  const { window, doc } = await boot({ design: true }, {}, { answer: tenDesigns });
+  const depth = window.history.length;
+  window.location.hash = 'design';
+  await settle();
+  assert.equal(window.location.hash, '#chat/new/design/all');
+  assert.equal(window.history.length, depth + 1, 'the redirect replaces #design: one entry, not two');
+  assert.deepEqual([hidden(doc, 'design'), hidden(doc, 'chat')], [true, false]);
+  assert.equal(doc.getElementById('topnav-title').textContent, 'Design');
+  assert.equal(doc.querySelector('.nav button[data-nav="design"]').getAttribute('aria-current'), 'page');
+  const slot = doc.querySelector('.chat-page[data-view="design"] [data-chat-design]');
+  assert.deepEqual([slot.querySelectorAll('.dz-designs a.dz-tile').length, slot.querySelector('[data-dz-show-all]').textContent], [10, 'Show fewer'], 'all reaches the grid');
+});
+test('turning the flag off while the design start is open leaves it for the Chat home', async () => {
+  const { window, doc, recv } = await boot({ design: true });
+  window.location.hash = 'design';
+  await settle();
+  recv({ type: 'flags', flags: { design: false } });
+  await settle();
+  assert.equal(window.location.hash, '#chat');
+  assert.equal(doc.querySelector('.chat-page').dataset.view, 'home');
+  assert.equal(doc.querySelector('[data-chat-design]').hidden, true);
+});
+test('turning the flag off while the plain design start (#chat/new/design) is open leaves it for the Chat home too', async () => {
+  const { window, doc, recv } = await boot({ design: true });
+  doc.querySelector('.nav button[data-nav="design"]').click();
+  await settle();
+  assert.equal(window.location.hash, '#chat/new/design', 'precondition: the plain start, not /all');
+  recv({ type: 'flags', flags: { design: false } });
+  await settle();
+  assert.equal(window.location.hash, '#chat');
+  assert.equal(doc.querySelector('.chat-page').dataset.view, 'home');
+  assert.equal(doc.querySelector('[data-chat-design]').hidden, true);
+});
+test('a bad #design/<x> is swapped for the design start: one entry, and Back leaves it', async () => {
+  const { window } = await boot({ design: true }, {}, { answer: tenDesigns });
+  window.location.hash = 'runs';
+  await settle();
+  const depth = window.history.length;
+  window.location.hash = 'design/nope';
+  await settle();
+  assert.equal(window.location.hash, '#chat/new/design/all');
+  assert.equal(window.history.length, depth + 1, 'the bad address is replaced: one entry, not two');
+  window.history.back();
+  await settle(); await settle();
+  assert.equal(window.location.hash, '#runs', 'Back leaves the start: it does not land on the bad address and come back');
+});
+test('a junk tail on #chat/new/design/<x> is the plain start, and the address says so: Show all designs and the Workflows view\'s Back follow it', async () => {
+  const { window, doc } = await boot({ design: true }, {}, { answer: tenDesigns });
+  const depth = window.history.length;
+  window.location.hash = 'chat/new/design/nope';
+  await settle();
+  assert.equal(window.location.hash, '#chat/new/design');
+  assert.equal(window.history.length, depth + 1, 'the address is swapped, not pushed');
+  const slot = doc.querySelector('.chat-page[data-view="design"] [data-chat-design]');
+  assert.equal(slot.querySelectorAll('.dz-designs a.dz-tile').length, 9, 'the plain start: the newest nine');
+  window.location.hash = 'workflows';
+  await settle(); await settle();
+  doc.getElementById('wfv-back').click();
+  await settle();
+  assert.equal(window.location.hash, '#chat/new/design', 'Back from Workflows returns to the address as swapped');
+  doc.querySelector('.chat-page[data-view="design"] [data-chat-design] [data-dz-show-all]').click();
+  await settle();
+  assert.equal(window.location.hash, '#chat/new/design/all', 'the start\'s own address: Show all designs keeps it in step');
+  window.location.hash = 'chat/new/design/all/nope';
+  await settle();
+  assert.equal(window.location.hash, '#chat/new/design', 'all with more after it is junk too');
+});
+test('Show all designs moves the Workflows view\'s Back target with the address', async () => {
+  const { window, doc } = await boot({ design: true }, {}, { answer: tenDesigns });
+  doc.querySelector('.nav button[data-nav="design"]').click();
+  await settle();
+  doc.querySelector('.chat-page[data-view="design"] [data-chat-design] [data-dz-show-all]').click();
+  await settle();
+  assert.equal(window.location.hash, '#chat/new/design/all', 'precondition: the address was swapped');
+  window.location.hash = 'workflows';
+  await settle(); await settle();
+  doc.getElementById('wfv-back').click();
+  await settle();
+  assert.equal(window.location.hash, '#chat/new/design/all', 'Back returns to the list as it was left, every design shown');
+});
 const APP_BID = 'b_0000000000a1';
 function designAnswer(url, init = {}) {
   const reply = (body) => ({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) });
@@ -179,15 +243,15 @@ const designChatAnswer = (messages = []) => (url, init = {}) => {
   }
   return designAnswer(url, init);
 };
-/** The Library's tile → #design/<id> → its chat (#chat/<thread>): the dock in the Chat page's design slot, the stage in
- *  the tool panel's Design tab. */
+/** `#design` (the design start with every design shown) → a tile → its chat (#chat/<thread>): the dock in the Chat
+ *  page's design slot, the stage in the tool panel's Design tab. */
 async function openFromLibrary(window, doc) {
   window.location.hash = 'design';
   await settle();
-  doc.getElementById('design-host').querySelector('.dz-lib a.dz-tile').click();
+  doc.querySelector('[data-chat-design] .dz-designs a.dz-tile').click();
   await settle(); await settle();
 }
-test('in the real app: a Library tile opens the design\'s chat, a chat like any: its design above the composer, the Design tab beside it, which subscribes; hello re-mints; New chat gives the column back', async () => {
+test('in the real app: a design start\'s tile opens the design\'s chat, a chat like any: its design above the composer, the Design tab beside it, which subscribes; hello re-mints; New chat gives the column back', async () => {
   const { window, doc, recv, calls, sent } = await boot({ design: true }, {}, { answer: designChatAnswer(), raf: true });
   const errors = [];
   window.addEventListener('error', (e) => { errors.push(String(e.error?.stack ?? e.message)); });
@@ -229,8 +293,10 @@ test('in the real app: a Library tile opens the design\'s chat, a chat like any:
   assert.equal(doc.querySelector('.tool-panel .tool-new').hidden, false, 'and another chat keeps its tab row');
   assert.deepEqual(errors, [], 'no listener threw');
 });
-test('in the real app: the sidebar\'s Design starts a new design chat, with its kind buttons and All designs to the Library', async () => {
-  const { window, doc } = await boot({ design: true }, {}, { answer: designChatAnswer(), raf: true });
+test('in the real app: the sidebar\'s Design starts a new design with its kind buttons and its designs; Show all designs keeps what was typed and the address in step', async () => {
+  const chat = designChatAnswer();
+  const answer = (url, init = {}) => tenDesigns(url, init) ?? chat(url, init);
+  const { window, doc } = await boot({ design: true }, {}, { answer, raf: true });
   doc.querySelector('.nav button[data-nav="design"]').click();
   await settle();
   assert.equal(window.location.hash, '#chat/new/design');
@@ -244,11 +310,54 @@ test('in the real app: the sidebar\'s Design starts a new design chat, with its 
   assert.deepEqual(kinds.filter((b) => b.classList.contains('btn-primary')).map((b) => b.dataset.kind), ['web'], 'only the pressed kind is the dark button');
   kinds[1].click();
   assert.deepEqual(kinds.filter((b) => b.classList.contains('btn-primary')).map((b) => b.dataset.kind), ['presentation'], 'the dark one follows the pick');
-  const all = slot.querySelector('[data-dz-all]');
-  assert.ok(all.classList.contains('btn') && !all.classList.contains('btn-quiet'), 'All designs is a bordered button, seen without a hover');
-  slot.querySelector('[data-dz-all]').click();
+  assert.equal(slot.querySelector('[data-dz-all]'), null, 'no All designs button');
+  assert.equal(slot.querySelectorAll('.dz-designs a.dz-tile').length, 9);
+  const page = slot.querySelector('.dz-start-in-chat');
+  const input = slot.querySelector('.dz-start-composer textarea.ask-input');
+  input.value = 'A launch page';
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  const depth = window.history.length;
+  slot.querySelector('[data-dz-show-all]').click();
   await settle();
-  assert.equal(window.location.hash, '#design');
+  assert.equal(window.location.hash, '#chat/new/design/all');
+  assert.equal(window.history.length, depth, 'the address is swapped, not pushed');
+  assert.equal(slot.querySelectorAll('.dz-designs a.dz-tile').length, 10);
+  assert.equal(slot.querySelector('.dz-start-in-chat'), page, 'the start was not made again');
+  assert.equal(input.value, 'A launch page');
+  const find = slot.querySelector('input.dz-find');
+  find.value = 'design 10';
+  find.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.deepEqual([slot.querySelectorAll('.dz-designs a.dz-tile').length, input.value], [1, 'A launch page']);
+  find.value = '';
+  find.dispatchEvent(new window.Event('input', { bubbles: true }));
+  slot.querySelector('[data-dz-show-all]').click();
+  await settle();
+  assert.deepEqual([window.location.hash, input.value], ['#chat/new/design', 'A launch page']);
+});
+test('in the real app: a design that cannot be read leaves the start as it was; Show all designs while a design chat loads leaves its address alone', async () => {
+  let release = null;
+  const gate = new Promise((r) => { release = r; });
+  const chat = designChatAnswer();
+  const answer = (url, init = {}) => {
+    if (url === `/api/design/${TEN[1].id}`) return { ok: false, status: 404, json: async () => ({}), text: async () => '' };
+    // The chat loads when the test says (its GET); the open's switch PATCH answers at once.
+    if (url === `/api/ask/threads/${APP_TID}` && String(init.method ?? 'GET').toUpperCase() === 'GET') return gate.then(() => chat(url, init));
+    return tenDesigns(url, init) ?? chat(url, init);
+  };
+  const { window, doc } = await boot({ design: true }, {}, { answer, raf: true });
+  doc.querySelector('.nav button[data-nav="design"]').click();
+  await settle();
+  const slot = doc.querySelector('.chat-page[data-view="design"] [data-chat-design]');
+  const page = slot.querySelector('.dz-start-in-chat');
+  const tiles = () => slot.querySelectorAll('.dz-designs a.dz-tile');
+  tiles()[1].click(); await settle(); await settle();
+  assert.deepEqual([window.location.hash, slot.querySelector('.dz-start-in-chat') === page], ['#chat/new/design', true]);
+  tiles()[0].click(); await settle(); await settle();
+  assert.equal(window.location.hash, `#chat/${APP_TID}`);
+  const depth = window.history.length;
+  slot.querySelector('[data-dz-show-all]').click();
+  assert.deepEqual([window.location.hash, window.history.length], [`#chat/${APP_TID}`, depth]);
+  release(); await settle();
 });
 test('in the real app: a chat with a design takes its Ask frames in its own transcript; hello reloads it', async () => {
   const { window, doc, recv, calls } = await boot({ design: true }, {}, { answer: designChatAnswer(), raf: true });
@@ -430,4 +539,379 @@ test('in the real app: the sidebar\'s Chat after Design shows the Chat home, not
   assert.equal(doc.querySelector('[data-chat-design]').hidden, true, 'the design start is gone');
   assert.equal(doc.querySelector('.chat-convo > .chat-home .ask-composer textarea.ask-input') !== null, true, 'the composer is back in the home\'s hero');
   assert.equal(doc.querySelector('.chat-head').textContent.includes('New design'), false, 'the head no longer says New design');
+});
+
+// Several designs per chat: APP_TID holds APP_DID (a web page, building) and APP_DID2 (a deck). The thread GET answers
+// the active one; PATCH activeDesignId switches it; DELETE drops a design and the next one shows.
+const APP_DID2 = 'd_0000000000a2';
+const APP_BID2 = 'b_0000000000a2';
+function twoDesignAnswer({ active = APP_DID, build2 = 'building', messages = [] } = {}) {
+  const state = { active, ids: [APP_DID, APP_DID2], patches: [], order: [] };
+  const reply = (body, status = 200) => ({ ok: status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
+  const designs = () => [{ id: APP_DID, title: 'Apsida landing page', kind: 'web' }, { id: APP_DID2, title: 'Launch deck', kind: 'presentation' }].filter((d) => state.ids.includes(d.id));
+  const thread = () => ({ id: APP_TID, mode: 'design', title: 'Apsida', ...(state.ids.length ? { designId: state.active, designs: designs() } : {}) });
+  const base = designChatAnswer(messages);
+  const answer = (url, init = {}) => {
+    const method = String(init.method ?? 'GET').toUpperCase();
+    if (url === `/api/ask/threads/${APP_TID}`) state.order.push(method);
+    if (method === 'PATCH' && url === `/api/ask/threads/${APP_TID}`) {
+      const body = JSON.parse(init.body);
+      state.patches.push(body);
+      if (!state.ids.includes(body.activeDesignId)) return reply({ error: 'design not found in this chat', code: 'NOT_IN_CHAT' }, 404);
+      state.active = body.activeDesignId;
+      return reply({ thread: thread() });
+    }
+    if (method === 'GET' && url === `/api/ask/threads/${APP_TID}`) return reply({ thread: thread(), messages, attachments: [], runLinks: [], inFlight: null });
+    if (method === 'GET' && url === `/api/design/${APP_DID2}`) {
+      return reply({
+        design: { id: APP_DID2, kind: 'presentation', title: 'Launch deck', version: 0, threadId: APP_TID }, plan: null, sections: [], versions: [],
+        build: build2 ? { id: APP_BID2, designId: APP_DID2, round: 1, kind: 'first', status: build2, reason: null, agentsTotal: 1, layers: 0, costUsd: 0, costKnown: true, startedAt: '2026-11-05T10:00:00Z', endedAt: build2 === 'building' ? null : '2026-11-05T10:01:00Z' } : null,
+      });
+    }
+    if (method === 'POST' && url === `/api/design/${APP_DID2}/preview-token`) return reply({ base: '/design-preview/TOK2', expiresAt: Date.now() + 43200000 });
+    if (method === 'DELETE' && /^\/api\/design\/d_[0-9a-f]{12}$/.test(url)) {
+      const id = url.split('/').pop();
+      state.ids = state.ids.filter((x) => x !== id);
+      if (state.active === id) state.active = state.ids.at(-1) ?? null;
+      return reply({ ok: true });
+    }
+    return base(url, init);
+  };
+  return { answer, state };
+}
+const openTwoDesignChat = async (window) => { window.location.hash = `chat/${APP_TID}`; await settle(); await settle(); };
+const switchLabel = (doc) => doc.querySelector('.chat-head .chat-head-design [data-dz-switch]')?.textContent ?? null;
+
+// One Design tab per design: the strip's Design tabs (title, selected), the tab in front, and clicks on them.
+const designTabs = (doc) => [...doc.querySelectorAll('.tool-panel .tool-tab-item[data-kind="design"]')]
+  .map((n) => [n.querySelector('.tool-tab-text').textContent, n.querySelector('.tool-tab').getAttribute('aria-selected') === 'true']);
+const designTabButton = (doc, title) => [...doc.querySelectorAll('.tool-panel .tool-tab-item[data-kind="design"]')]
+  .find((n) => n.querySelector('.tool-tab-text').textContent === title)?.querySelector('.tool-tab');
+const stageShows = (doc) => !!doc.querySelector('.tool-panel:not([hidden]) .tool-body[data-kind="design"] .dz-stage');
+const TOOLS = 'worca-cc.tools';
+/** A two-design chat open on design 1, then design 2 made active elsewhere (start_design): two Design tabs. */
+async function twoTabs(opts = {}) {
+  const two = twoDesignAnswer(opts.answer);
+  const b = await boot({ design: true }, {}, { answer: two.answer, raf: true, seed: opts.seed });
+  const errors = [];
+  b.window.addEventListener('error', (e) => { errors.push(String(e.error?.stack ?? e.message)); });
+  await openTwoDesignChat(b.window);
+  return { ...b, two, errors };
+}
+
+test('in the real app: design-attached for a NEW design of the chat on screen opens a second Design tab with its stage; the first tab keeps design 1', async () => {
+  const { doc, recv, sent, two, errors } = await twoTabs();
+  assert.equal(switchLabel(doc), 'Apsida landing page', 'precondition: the first design shows, with the switch');
+  assert.deepEqual(designTabs(doc), [['Apsida landing page', true]], 'its own tab, titled');
+  assert.ok(sent.some((m) => m.type === 'subscribe' && m.designBuildId === APP_BID));
+  two.state.active = APP_DID2;   // start_design made a second design, now active
+  recv({ type: 'design-attached', threadId: APP_TID, designId: APP_DID2 });
+  await settle(); await settle();
+  assert.equal(switchLabel(doc), 'Launch deck', 'the head names the new design');
+  assert.equal(doc.querySelector('.chat-head .chat-head-design .chat-head-kind').textContent, 'Presentation');
+  assert.deepEqual(designTabs(doc), [['Apsida landing page', false], ['Launch deck', true]], 'a new tab, in front; the first keeps design 1');
+  assert.ok(stageShows(doc), 'the new tab shows a stage');
+  assert.ok(sent.some((m) => m.type === 'subscribe' && m.designBuildId === APP_BID2), 'the new design\'s stage: it subscribes to its build');
+  assert.deepEqual(two.state.patches, [], 'nothing asked of the server');
+  assert.deepEqual(errors, [], 'no listener threw');
+});
+
+test('in the real app: clicking design 1\'s tab PATCHes it active; the dock, head and next message follow', async () => {
+  const { doc, recv, window, two, errors } = await twoTabs();
+  two.state.active = APP_DID2;
+  recv({ type: 'design-attached', threadId: APP_TID, designId: APP_DID2 });
+  await settle(); await settle();
+  const posts = [];
+  const answer = two.answer;
+  window.fetch = globalThis.fetch = (u, init = {}) => {
+    if (String(u) === `/api/ask/threads/${APP_TID}/messages` && String(init.method).toUpperCase() === 'POST') {
+      posts.push(JSON.parse(init.body));
+      return Promise.resolve({ ok: true, status: 202, json: async () => ({ userMessageId: 'msg_1', assistantMessageId: 'msg_2' }), text: async () => '' });
+    }
+    const own = answer(String(u), init);
+    return Promise.resolve(own || { ok: true, status: 200, json: async () => ({}), text: async () => '{}' });
+  };
+  designTabButton(doc, 'Apsida landing page').click();
+  await settle(); await settle();
+  assert.deepEqual(two.state.patches, [{ activeDesignId: APP_DID }]);
+  assert.equal(switchLabel(doc), 'Apsida landing page', 'the head follows');
+  assert.equal(doc.querySelector('.chat-head .chat-head-design .chat-head-kind').textContent, 'Web page', 'the dock is design 1\'s');
+  assert.deepEqual(designTabs(doc), [['Apsida landing page', true], ['Launch deck', false]], 'its tab stays in front');
+  assert.ok(stageShows(doc), 'with its stage');
+  const input = doc.querySelector('.chat-dock .ask-composer textarea.ask-input');
+  input.value = 'A new menu';
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  doc.querySelector('.chat-dock [data-ask-send]').click();
+  await settle();
+  assert.equal(posts.at(-1)?.design?.designId, APP_DID, 'the next message names design 1');
+  assert.deepEqual(errors, [], 'no listener threw');
+});
+
+test('in the real app: a reload brings back both Design tabs, each titled, the active design\'s in front, with no PATCH during boot', async () => {
+  const first = await twoTabs();
+  first.two.state.active = APP_DID2;
+  first.recv({ type: 'design-attached', threadId: APP_TID, designId: APP_DID2 });
+  await settle(); await settle();
+  designTabButton(first.doc, 'Apsida landing page').click();   // the person left on design 1's tab
+  await settle(); await settle();
+  const seed = { [TOOLS]: first.window.localStorage.getItem(TOOLS) };
+  const again = await twoTabs({ seed, answer: { active: APP_DID2 } });   // meanwhile design 2 became active elsewhere
+  assert.deepEqual(designTabs(again.doc), [['Apsida landing page', false], ['Launch deck', true]], 'the server\'s active design is in front');
+  assert.equal(switchLabel(again.doc), 'Launch deck');
+  assert.ok(stageShows(again.doc));
+  assert.deepEqual(again.two.state.patches, [], 'opening a chat never PATCHes');
+  assert.deepEqual(again.errors, []);
+});
+
+test('in the real app: a reload whose stored tabs include a deleted design closes that tab and sends no PATCH', async () => {
+  const first = await twoTabs();
+  first.two.state.active = APP_DID2;
+  first.recv({ type: 'design-attached', threadId: APP_TID, designId: APP_DID2 });
+  await settle(); await settle();
+  const seed = { [TOOLS]: first.window.localStorage.getItem(TOOLS) };   // design 2's tab in front
+  const two = twoDesignAnswer();
+  two.state.ids = [APP_DID];   // design 2 was deleted meanwhile
+  const { window, doc, errors } = await (async () => {
+    const b = await boot({ design: true }, {}, { answer: two.answer, raf: true, seed });
+    const errs = [];
+    b.window.addEventListener('error', (e) => { errs.push(String(e.error?.stack ?? e.message)); });
+    await openTwoDesignChat(b.window);
+    return { ...b, errors: errs };
+  })();
+  await settle();
+  assert.deepEqual(designTabs(doc), [['Apsida landing page', true]]);
+  assert.ok(stageShows(doc));
+  assert.deepEqual(two.state.patches, [], 'no PATCH');
+  assert.equal(window.location.hash, `#chat/${APP_TID}`);
+  assert.deepEqual(errors, []);
+});
+
+test('in the real app: deleting design 2 elsewhere closes its tab', async () => {
+  const { doc, recv, two } = await twoTabs();
+  two.state.active = APP_DID2;
+  recv({ type: 'design-attached', threadId: APP_TID, designId: APP_DID2 });
+  await settle(); await settle();
+  two.state.ids = [APP_DID];
+  two.state.active = APP_DID;
+  recv({ type: 'design-attached', threadId: APP_TID, designId: APP_DID });
+  await settle(); await settle();
+  assert.deepEqual(designTabs(doc), [['Apsida landing page', true]]);
+  assert.equal(switchLabel(doc), null);
+  assert.deepEqual(two.state.patches, []);
+});
+
+test('in the real app: another tab deletes the design whose tab is not in front: its tab closes, the design shown stays', async () => {
+  const { doc, recv, two } = await twoTabs();
+  two.state.active = APP_DID2;
+  recv({ type: 'design-attached', threadId: APP_TID, designId: APP_DID2 });
+  await settle(); await settle();
+  two.state.active = APP_DID;
+  recv({ type: 'design-attached', threadId: APP_TID, designId: APP_DID });
+  await settle(); await settle();
+  assert.deepEqual(designTabs(doc), [['Apsida landing page', true], ['Launch deck', false]], 'precondition');
+  const kind = doc.querySelector('.chat-head .chat-head-design .chat-head-kind');
+  const input = doc.querySelector('.chat-dock .ask-composer textarea.ask-input');
+  input.focus();                // the person is typing when the frame arrives
+  two.state.ids = [APP_DID];   // deleted elsewhere; its frame names the design still active
+  recv({ type: 'design-attached', threadId: APP_TID, designId: APP_DID });
+  await settle(); await settle();
+  assert.equal(doc.querySelector('.chat-head .chat-head-design .chat-head-kind'), kind, 'the same studio stays');
+  assert.deepEqual(designTabs(doc), [['Apsida landing page', true]], 'the deleted design\'s tab closes');
+  assert.equal(doc.activeElement, input, 'a delete elsewhere leaves the keyboard focus in the composer');
+  assert.deepEqual(two.state.patches, []);
+});
+
+test('in the real app: the chat\'s last design going closes its Design tabs', async () => {
+  const { doc, recv, two } = await twoTabs();
+  two.state.active = APP_DID2;
+  recv({ type: 'design-attached', threadId: APP_TID, designId: APP_DID2 });
+  await settle(); await settle();
+  assert.equal(designTabs(doc).length, 2, 'precondition');
+  two.state.ids = [];
+  recv({ type: 'design-attached', threadId: APP_TID, designId: null });
+  await settle(); await settle();
+  assert.deepEqual(designTabs(doc), []);
+  assert.deepEqual(two.state.patches, []);
+});
+
+test('in the real app: the Design icon opens the active design\'s tab, not the newest', async () => {
+  const { doc, recv, two } = await twoTabs();
+  two.state.active = APP_DID2;
+  recv({ type: 'design-attached', threadId: APP_TID, designId: APP_DID2 });
+  await settle(); await settle();
+  two.state.active = APP_DID;    // another tab of the browser switched back
+  recv({ type: 'design-attached', threadId: APP_TID, designId: APP_DID });
+  await settle(); await settle();
+  doc.querySelector('.tool-panel .tool-new').click();   // the + page: no tab in front
+  await settle();
+  assert.deepEqual(designTabs(doc).map(([, on]) => on), [false, false], 'precondition: no Design tab in front');
+  [...doc.querySelectorAll('.tool-icon[data-tool-kind="design"]')].find((b) => !b.hidden).click();
+  await settle(); await settle();
+  assert.deepEqual(designTabs(doc), [['Apsida landing page', true], ['Launch deck', false]]);
+  assert.deepEqual(two.state.patches, [], 'its own tab: nothing to switch');
+});
+
+test('in the real app: closing the active design\'s tab mounts its neighbour and makes that design active', async () => {
+  const { doc, recv, window, two, errors } = await twoTabs();
+  two.state.active = APP_DID2;
+  recv({ type: 'design-attached', threadId: APP_TID, designId: APP_DID2 });
+  await settle(); await settle();
+  designTabButton(doc, 'Launch deck').dispatchEvent(new window.MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }));
+  await settle(); await settle();
+  assert.deepEqual(two.state.patches, [{ activeDesignId: APP_DID }]);
+  assert.deepEqual(designTabs(doc), [['Apsida landing page', true]]);
+  assert.equal(switchLabel(doc), 'Apsida landing page');
+  assert.ok(stageShows(doc));
+  assert.deepEqual(errors, []);
+});
+
+test('in the real app: picking a design in the head menu PATCHes and shows it', async () => {
+  const two = twoDesignAnswer();
+  const { window, doc } = await boot({ design: true }, {}, { answer: two.answer, raf: true });
+  await openTwoDesignChat(window);
+  doc.querySelector('.chat-head [data-dz-switch]').click();
+  const items = [...doc.querySelectorAll('.wfv-menu [role="menuitemradio"]')];
+  assert.deepEqual(items.map((b) => b.getAttribute('aria-checked')), ['true', 'false']);
+  items[1].click();
+  await settle(); await settle();
+  assert.deepEqual(two.state.patches, [{ activeDesignId: APP_DID2 }]);
+  assert.equal(switchLabel(doc), 'Launch deck');
+});
+
+test('in the real app: openDesignChat for a non-active design of a chat PATCHes it active before routing; on screen it refreshes', async () => {
+  const two = twoDesignAnswer();
+  const { window, doc } = await boot({ design: true }, {}, { answer: two.answer, raf: true });
+  window.location.hash = `design/${APP_DID2}`;
+  await settle(); await settle();
+  assert.equal(window.location.hash, `#chat/${APP_TID}`);
+  assert.deepEqual(two.state.patches, [{ activeDesignId: APP_DID2 }]);
+  assert.deepEqual(two.state.order.slice(0, 2), ['PATCH', 'GET'], 'the switch lands before the chat loads');
+  assert.equal(switchLabel(doc), 'Launch deck');
+  // The chat is on screen: opening its other design changes no address, so the panel reads the chat again.
+  window.location.hash = `design/${APP_DID}`;
+  await settle(); await settle();
+  assert.equal(window.location.hash, `#chat/${APP_TID}`);
+  assert.deepEqual(two.state.patches.at(-1), { activeDesignId: APP_DID });
+  assert.equal(switchLabel(doc), 'Apsida landing page');
+});
+
+test('in the real app: deleting the active design of a two-design chat shows the other', async () => {
+  const two = twoDesignAnswer({ active: APP_DID2, build2: 'done' });
+  const { window, doc } = await boot({ design: true }, {}, { answer: two.answer, raf: true });
+  await openTwoDesignChat(window);
+  assert.equal(switchLabel(doc), 'Launch deck', 'precondition');
+  doc.querySelector('.chat-head [data-dz-more]').click();
+  const del = [...doc.querySelectorAll('.menu.dz-more .menu-item')].find((b) => b.textContent === 'Delete');
+  assert.equal(del.hasAttribute('aria-disabled'), false, 'its build is done: Delete is on');
+  del.click();
+  await settle();
+  doc.getElementById('confirm-ok').click();
+  await settle(); await settle();
+  assert.deepEqual(two.state.ids, [APP_DID]);
+  assert.equal(window.location.hash, `#chat/${APP_TID}`, 'the chat stays');
+  assert.equal(doc.querySelector('.chat-head .chat-head-design .chat-head-kind').textContent, 'Web page', 'the other design shows');
+  assert.equal(switchLabel(doc), null, 'one design left: no switch');
+});
+
+test('in the real app: another tab deletes the non-active design: the same design stays and its head drops the switch', async () => {
+  const two = twoDesignAnswer();
+  const { window, doc, recv } = await boot({ design: true }, {}, { answer: two.answer, raf: true });
+  await openTwoDesignChat(window);
+  assert.equal(switchLabel(doc), 'Apsida landing page', 'precondition: two designs, the switch shows');
+  const kind = doc.querySelector('.chat-head .chat-head-design .chat-head-kind');
+  two.state.ids = [APP_DID];   // deleted elsewhere; its frame names the design still active
+  recv({ type: 'design-attached', threadId: APP_TID, designId: APP_DID });
+  await settle(); await settle();
+  assert.equal(switchLabel(doc), null, 'one design left: no switch');
+  assert.equal(doc.querySelector('.chat-head .chat-head-design .chat-head-kind'), kind, 'the same studio stays');
+});
+
+test('in the real app: a round card of the other design shows as a plain receipt line, with no Back', async () => {
+  const messages = [{ id: 'msg_00000002', seq: 2, role: 'assistant', text: '', status: 'done', blocks: [
+    { kind: 'card', id: 'card_000000b2', state: 'done', card: { type: 'design-round', designId: APP_DID2, round: 2, kind: 'change', baseVersion: 1, agents: 1, elapsedMs: 1000, costUsd: 0, costKnown: true, summary: 'Round 2 (change): bolder' } },
+    { kind: 'card', id: 'card_000000a2', state: 'done', card: { type: 'design-round', designId: APP_DID, round: 2, kind: 'change', baseVersion: 1, agents: 1, elapsedMs: 1000, costUsd: 0, costKnown: true, summary: 'Round 2 (change): warmer' } },
+  ] }];
+  const two = twoDesignAnswer({ messages });
+  const { window, doc, recv } = await boot({ design: true }, {}, { answer: two.answer, raf: true });
+  await openTwoDesignChat(window);
+  const host = (id) => doc.querySelector(`.chat-convo > .ask-transcript .dsc-card-host[data-design-card="${id}"]`);
+  assert.ok(host('card_000000b2').querySelector('.dsc-card-fallback'), 'the other design\'s card: its receipt line');
+  // A card that arrives once the design is up is offered to its studio first: the studio declines it too.
+  recv({ type: 'ask-message', threadId: APP_TID, message: { id: 'msg_00000003', seq: 3, role: 'assistant', text: '', status: 'done', blocks: [
+    { kind: 'card', id: 'card_000000b3', state: 'done', card: { type: 'design-round', designId: APP_DID2, round: 3, kind: 'change', baseVersion: 2, agents: 1, elapsedMs: 1000, costUsd: 0, costKnown: true, summary: 'Round 3 (change): calmer' } }] } });
+  await settle();
+  assert.ok(host('card_000000b3')?.querySelector('.dsc-card-fallback'), 'a later card of the other design: its receipt line too');
+  assert.equal(host('card_000000b2').querySelector('.dsc-round button'), null, 'no Back that would restore this design');
+  assert.equal(host('card_000000a2').querySelector('.dsc-card-fallback'), null, 'its own card is drawn by the dock');
+  assert.ok(host('card_000000a2').querySelector('.dsc-round'), 'with its round row');
+});
+
+// A chat with three designs [A, B, C] (A active), each in its own Design tab.
+const T3_D2 = 'd_0000000000a2';
+const T3_D3 = 'd_0000000000a3';
+const T3_TITLES = { [APP_DID]: 'Apsida landing page', [T3_D2]: 'Launch deck', [T3_D3]: 'Poster' };
+const T3_KINDS = { [APP_DID]: 'web', [T3_D2]: 'presentation', [T3_D3]: 'image' };
+function threeAnswer() {
+  const state = { active: APP_DID, ids: [APP_DID, T3_D2, T3_D3], patches: [], refuse: false };
+  const reply = (body, status = 200) => ({ ok: status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
+  const designs = () => state.ids.map((id) => ({ id, title: T3_TITLES[id], kind: T3_KINDS[id] }));
+  const thread = () => ({ id: APP_TID, mode: 'design', title: 'Apsida', ...(state.ids.length ? { designId: state.active, designs: designs() } : {}) });
+  const base = designChatAnswer([]);
+  const answer = (url, init = {}) => {
+    const method = String(init.method ?? 'GET').toUpperCase();
+    if (method === 'PATCH' && url === `/api/ask/threads/${APP_TID}`) {
+      const body = JSON.parse(init.body);
+      state.patches.push(body.activeDesignId);
+      if (state.refuse) return reply({ error: 'Wait for the reply to finish, then switch designs.', code: 'TURN_IN_FLIGHT' }, 409);
+      if (!state.ids.includes(body.activeDesignId)) return reply({ error: 'design not found in this chat', code: 'NOT_IN_CHAT' }, 404);
+      state.active = body.activeDesignId;
+      return reply({ thread: thread() });
+    }
+    if (method === 'GET' && url === `/api/ask/threads/${APP_TID}`) return reply({ thread: thread(), messages: [], attachments: [], runLinks: [], inFlight: null });
+    const m = /^\/api\/design\/(d_[0-9a-f]{12})$/.exec(url);
+    if (method === 'GET' && m && m[1] !== APP_DID) {
+      const id = m[1];
+      return reply({ design: { id, kind: T3_KINDS[id], title: T3_TITLES[id], version: 0, threadId: APP_TID }, plan: null, sections: [], versions: [],
+        build: { id: 'b_' + id.slice(2), designId: id, round: 1, kind: 'first', status: 'done', reason: null, agentsTotal: 1, layers: 0, costUsd: 0, costKnown: true, startedAt: '2026-11-05T10:00:00Z', endedAt: '2026-11-05T10:01:00Z' } });
+    }
+    const t = /^\/api\/design\/(d_[0-9a-f]{12})\/preview-token$/.exec(url);
+    if (method === 'POST' && t) return reply({ base: '/design-preview/T' + t[1], expiresAt: Date.now() + 43200000 });
+    return base(url, init);
+  };
+  return { answer, state };
+}
+const settleTwice = async () => { await settle(); await settle(); };
+/** Three Design tabs [A, B, C], A active and in front. */
+async function threeTabs() {
+  const three = threeAnswer();
+  const b = await boot({ design: true }, {}, { answer: three.answer, raf: true });
+  const errors = [];
+  b.window.addEventListener('error', (e) => { errors.push(String(e.error?.stack ?? e.message)); });
+  await openTwoDesignChat(b.window);
+  for (const id of [T3_D2, T3_D3]) { three.state.active = id; b.recv({ type: 'design-attached', threadId: APP_TID, designId: id }); await settleTwice(); }
+  designTabButton(b.doc, 'Apsida landing page').click();
+  await settleTwice();
+  three.state.patches.length = 0;
+  return { ...b, three, errors };
+}
+
+test('in the real app: a design deleted elsewhere while its refused tab is in front makes no other design active', async () => {
+  const { doc, recv, three, errors } = await threeTabs();
+  three.state.refuse = true;                                     // the focus on B is refused (the reply runs): B stays in front
+  designTabButton(doc, 'Launch deck').click();
+  await settleTwice();
+  assert.deepEqual(three.state.patches, [T3_D2], 'precondition: B was asked for, and refused');
+  three.state.refuse = false;
+  three.state.patches.length = 0;
+  const input = doc.querySelector('.chat-dock .ask-composer textarea.ask-input');
+  input.focus();                                                 // the person is typing when the frame arrives
+  three.state.ids = [APP_DID, T3_D3];                            // another window deletes B; A stays the active design
+  recv({ type: 'design-attached', threadId: APP_TID, designId: APP_DID });
+  await settleTwice();
+  assert.deepEqual(three.state.patches, [], 'a delete elsewhere never PATCHes: the neighbour tab asks for nothing');
+  assert.equal(three.state.active, APP_DID, 'the stored active design is still A');
+  assert.deepEqual(designTabs(doc).map(([t]) => t), ['Apsida landing page', 'Poster'], 'B\'s tab closed');
+  assert.equal((designTabs(doc).find(([, on]) => on) || [null])[0], 'Apsida landing page', 'A, the design the chat works on, is in front');
+  assert.equal(doc.activeElement, input, 'the keyboard focus stays in the composer, never on the neighbour\'s tab');
+  assert.deepEqual(errors, []);
 });

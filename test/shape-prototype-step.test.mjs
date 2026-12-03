@@ -15,7 +15,7 @@ const clock = () => { let n = 0; return () => new Date(Date.UTC(2026, 10, 21, 10
 /** A fake run: `answers` per moment (a function of the view, or a list consumed in order); every effect is counted. */
 function rig({ position = 'balanced', agreed = SCREENS, designOn = true, registry = true, answers = {}, ends = [], findings = [],
   match = null, rewriteOk = true, freezeOut = null, rec = {}, now = clock() } = {}) {
-  const calls = { asks: [], builds: 0, changes: [], awaits: [], reviews: 0, matches: [], rewrites: [], freezes: [], persists: [], audits: [] };
+  const calls = { asks: [], builds: 0, changes: [], awaits: [], reviews: 0, matches: [], rewrites: [], freezes: [], persists: [], audits: [], records: [] };
   let nb = 0;
   const left = { ...answers };
   const ask = async (moment, view) => {
@@ -36,7 +36,7 @@ function rig({ position = 'balanced', agreed = SCREENS, designOn = true, registr
     rewrite: async (id, p) => { calls.rewrites.push([id, p]); return rewriteOk; },
     freeze: async (a) => { calls.freezes.push(a); return freezeOut ? freezeOut(a) : { dir: '/run/prototype-confirmed', version: a.shownVersion }; },
     persist: async () => { calls.persists.push(JSON.stringify(rec.prototype)); },
-    audit: async (t) => { calls.audits.push(t); },
+    audit: async (t, record) => { calls.audits.push(t); calls.records.push([t, record]); },
   };
   return { fx, calls, rec };
 }
@@ -288,4 +288,61 @@ test('D19: autoPrototypeAnswer takes Worca\'s pick', () => {
   assert.deepEqual(autoPrototypeAnswer({ moment: 'failed', attempt: 1 }), { decision: 'build' });
   assert.deepEqual(autoPrototypeAnswer({ moment: 'failed', attempt: 2 }), { decision: 'skip' });
   assert.equal(autoPrototypeAnswer({}), null);
+});
+
+// ── The feature log's record (D7): each line is an event, and says whether it follows an answer ───────────────────
+const recordOf = (calls, start) => calls.records.find(([t]) => t.startsWith(start))?.[1];
+const FOLLOWS = { kind: 'event', answered: true };
+const OWN = { kind: 'event', answered: false };
+
+test('D7: the built line is Worca\'s own event; the confirm line follows an answer', async () => {
+  const r = rig({ ends: [DONE(3, 2.8)] });
+  await runPrototypeStep(r.fx);
+  assert.deepEqual(r.calls.records, [["Prototype built by Design's agents · 2 screens · $2.80.", OWN], ['Prototype confirmed by you.', FOLLOWS]]);
+});
+
+test('D7: a remark\'s lines follow an answer; the rebuild is Worca\'s own', async () => {
+  const proposal = { id: 'R-ux-1', text: 'The preview follows dark mode', example: 'dark page, dark preview', was: 'The template editor shows a preview' };
+  const answers = () => ({ built: [{ decision: 'remark', remark: 'darker' }, { decision: 'confirm' }], remark: [{ decision: 'change' }] });
+  const ok = rig({ match: proposal, answers: answers() });
+  await runPrototypeStep(ok.fx);
+  assert.deepEqual(recordOf(ok.calls, 'Your remark:'), FOLLOWS);
+  assert.deepEqual(recordOf(ok.calls, 'Prototype rebuilt with your remark'), OWN);
+  const bad = rig({ match: proposal, rewriteOk: false, answers: answers() });
+  await runPrototypeStep(bad.fx);
+  assert.deepEqual(recordOf(bad.calls, 'Remark not applied:'), FOLLOWS);
+});
+
+test('D7: a person\'s skip follows an answer; an automatic skip does not', async () => {
+  const person = rig({ answers: { offered: [{ decision: 'skip' }] } });
+  await runPrototypeStep(person.fx);
+  assert.deepEqual(person.calls.records, [[`${skipLine('person')}.`, FOLLOWS]]);
+  for (const opts of [{ agreed: PLAIN }, { designOn: false }, { registry: false }]) {
+    const auto = rig(opts);
+    await runPrototypeStep(auto.fx);
+    assert.ok(auto.calls.records.length >= 1, JSON.stringify(opts));
+    for (const [line, record] of auto.calls.records) assert.deepEqual(record, OWN, line);
+  }
+});
+
+// ── Shaper slice 12 (D7, D8): the step's own lines in the new words when `criteria` holds ─────────────────────────────
+test('slice 12: with criteria the no-screens skip and the remark refusal say "criteria" / "criterion"; without, today\'s words', async () => {
+  const on = rig({ agreed: PLAIN });
+  assert.deepEqual(await runPrototypeStep({ ...on.fx, criteria: true }), { state: 'skipped' });
+  assert.deepEqual(on.calls.audits, ['Prototype skipped · no criteria with a screen.']);
+  assert.equal(on.rec.prototype.cause, 'no-screens', 'the stored cause is unchanged');
+  const off = rig({ agreed: PLAIN });
+  await runPrototypeStep({ ...off.fx, criteria: false });
+  assert.deepEqual(off.calls.audits, ['Prototype skipped · no screen requirements.']);
+  const design = rig({ designOn: false });
+  await runPrototypeStep({ ...design.fx, criteria: true });
+  assert.deepEqual(design.calls.audits, ['Prototype skipped · Design is turned off.'], 'other causes keep their words');
+  const proposal = { id: 'R-ux-1', text: 'The preview follows dark mode', example: 'dark page, dark preview', was: 'The template editor shows a preview' };
+  const answers = () => ({ built: [{ decision: 'remark', remark: 'darker' }, { decision: 'confirm' }], remark: [{ decision: 'change' }] });
+  const bad = rig({ match: proposal, rewriteOk: false, answers: answers() });
+  await runPrototypeStep({ ...bad.fx, criteria: true });
+  assert.ok(bad.calls.audits.includes('Remark not applied: R-ux-1 could not be rewritten with a valid example; the criterion is kept.'), bad.calls.audits.join('\n'));
+  const badOff = rig({ match: proposal, rewriteOk: false, answers: answers() });
+  await runPrototypeStep(badOff.fx);
+  assert.ok(badOff.calls.audits.includes('Remark not applied: R-ux-1 could not be rewritten with a valid example; the requirement is kept.'));
 });

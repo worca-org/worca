@@ -5,11 +5,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
 import { boot, fixture, loopFixture, portsFn, AGENTS } from './helpers/graph-view-fixture.mjs';
-import { nodeSize, portAnchor } from '../src/shared/graph/geometry.mjs';
+import { nodeSize, portAnchor, LABEL_H } from '../src/shared/graph/geometry.mjs';
 import { portsOf } from '../src/shared/graph/ports.mjs';
 import { FLOW_PAD_Y, flowPerRow } from '../src/shared/graph/flow-layout.mjs';
 import { routeGraph } from '../src/shared/graph/lanes.mjs';
 import { classifyLoops } from '../src/shared/graph/loops.mjs';
+import { autoLayout } from '../src/shared/graph/layout.mjs';
 
 const viewPath = new URL('../ui/public/graph/view.mjs', import.meta.url).href;
 
@@ -735,4 +736,65 @@ test('repaintMeta swaps the registry for the label rows and description footers 
   assert.deepEqual(geo(), before, 'geometry untouched');
   assert.ok(view.wireEl('w4').classList.contains('is-hid'), 'no wire class rewrite (setAgents re-renders; repaintMeta does not)');
   view.destroy();
+});
+
+// A saved run keeps the template it started with. When a built-in stacked cards on one another, the run view lays that
+// template out again for the drawing; every other template, and every editing or proposal host, keeps its positions.
+test('a run view lays out a template whose cards overlap; a clear one and the editing hosts keep their own positions', async () => {
+  const { createGraphView } = await import(viewPath);
+  const stacked = () => { const t = fixture(); t.nodes.find((n) => n.id === 'n_agent').x = 120; t.nodes.find((n) => n.id === 'n_agent').y = 143; return t; };
+  const mounted = (tpl, opts) => {
+    const { doc, host } = boot();
+    const view = createGraphView(host, { doc, portsFn, agents: AGENTS, ...opts });
+    view.render(tpl, {});
+    return view;
+  };
+  const drawn = (view, tpl) => tpl.nodes.map((n) => view.nodeEl(n.id).style.transform);
+  const own = (tpl) => tpl.nodes.map((n) => `translate(${n.x}px, ${n.y}px)`);
+  const laidOut = (tpl) => { const pos = autoLayout(tpl, portsFn); return tpl.nodes.map((n) => `translate(${pos[n.id].x}px, ${pos[n.id].y}px)`); };
+  /** Stacked in one column: `gap` px between the upper card's box and the lower card's box (its label row is in there). */
+  const column = (gap) => {
+    const t = fixture();
+    const [task, agent] = t.nodes;
+    agent.x = task.x; agent.y = task.y + nodeSize(task, portsFn(task)).h + gap;
+    return t;
+  };
+
+  await checkRows([
+    ...['monitor', 'static'].map((mode) => ({ name: `${mode}: overlapping cards are drawn auto-laid, the caller's template untouched`, run: () => {
+      const tpl = stacked();
+      const view = mounted(tpl, { mode });
+      assert.notDeepEqual(laidOut(tpl), own(tpl), 'the fixture moves under autoLayout');
+      assert.deepEqual(drawn(view, tpl), laidOut(tpl));
+      assert.deepEqual(tpl, stacked(), 'the input is not changed');
+      assert.equal(view.wireEl('w1').getAttribute('d'), laneD(view.template(), 'w1'), 'the wires follow the cards');
+      view.setAgents(AGENTS);
+      assert.deepEqual(drawn(view, tpl), laidOut(tpl), 'a repaint answers the same');
+    } })),
+    { name: 'monitor: a template without overlap keeps its own positions', run: () => {
+      const tpl = fixture();
+      assert.notDeepEqual(laidOut(tpl), own(tpl), 'autoLayout would have moved it');
+      assert.deepEqual(drawn(mounted(tpl, { mode: 'monitor' }), tpl), own(tpl));
+    } },
+    { name: 'a label row under a card counts as overlap; clearing it by its height does not', run: () => {
+      const tight = column(LABEL_H - 1);
+      assert.deepEqual(drawn(mounted(tight, { mode: 'monitor' }), tight), laidOut(tight));
+      const clear = column(LABEL_H);
+      assert.deepEqual(drawn(mounted(clear, { mode: 'monitor' }), clear), own(clear));
+    } },
+    { name: 'run footers do not change the decision on a later repaint', run: () => {
+      const tpl = column(LABEL_H);
+      const view = mounted(tpl, { mode: 'monitor' });
+      const bare = view.size(tpl.nodes[0]).h;
+      view.setFooter(tpl.nodes[0].id, [{ id: 'x1', led: 'done', label: '1 run' }]);
+      assert.ok(view.size(tpl.nodes[0]).h > bare + LABEL_H - 1, 'the footer now reaches under the lower card\'s label row');
+      view.setAgents(AGENTS);
+      assert.deepEqual(drawn(view, tpl), own(tpl));
+    } },
+    ...[{ mode: 'edit' }, { mode: 'edit', describe: false }, { mode: 'monitor', describe: true }].map((opts) => ({
+      name: `${JSON.stringify(opts)}: overlapping cards stay where they were put`, run: () => {
+        const tpl = stacked();
+        assert.deepEqual(drawn(mounted(tpl, opts), tpl), own(tpl));
+      } })),
+  ]);
 });

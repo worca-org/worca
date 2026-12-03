@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { makePanel } from './helpers/ask-panel-harness.mjs';
 import { stampFrames } from './helpers/ask-frames.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
 import { _resetAnswerer } from '../ui/public/answerer.mjs';
 
 const TID = 'ask_00000001';
@@ -529,11 +530,13 @@ const GPT = { id: 'gpt-5.5', label: 'GPT-5.5', engine: 'codex', efforts: ['minim
 
 test('ask-panel-card v2: the lane follows the run engine — Codex models only on a Codex run, none on a Claude run', async () => {
   await checkRows([
-    { name: 'on a Codex run the agent rows offer Codex models only, heal a Claude pick and hide sub-agents', run: async () => {
+    { name: 'on a Codex run the picker opens on OpenAI Codex, marked Default; the workflow\'s Claude pick heals; no Sub-agents', run: async () => {
       const ctx = await openWithCard(PROJECT_CARD, { runEngine: 'codex', extraModels: [GPT] });
       const lane = await laneOf(ctx);
       const plan = lane.querySelector('.ask-rp-tile[data-node-id="n_plan"] .ask-rp-model');
-      assert.deepEqual([...plan.options].map((o) => o.value), ['', 'gpt-5.5']);
+      plan.click();
+      assert.deepEqual([pop(ctx).querySelector('[data-col="harness"] [aria-selected="true"]').dataset.key, optOf(ctx, 'harness', 'codex').querySelector('.badge').textContent, colKeys(ctx, 'model')],
+        ['codex', 'Default', ['gpt-5.5']]);
       assert.equal(lane.querySelector('.ask-rp-tile[data-node-id="n_impl"] .ask-rp-model').value, '', 'the workflow\'s Claude pick is skipped on Codex');
       assert.equal(lane.querySelector('.ask-rp-subagent'), null);
       assert.deepEqual([...lane.querySelectorAll('.ask-rp-tile[data-node-id="n_plan"] .ask-rp-effbtn')].map((b) => b.textContent), ['minimal', 'low', 'medium', 'high']);
@@ -544,10 +547,13 @@ test('ask-panel-card v2: the lane follows the run engine — Codex models only o
       assert.ok(lane.querySelector('.ask-rp-tile'));
       assert.equal(lane.querySelector('.ask-rp-eff'), null, 'an empty group would leave its "inherits workflow" label overflowing the tile');
     } },
-    { name: 'on a Claude run a Codex model is not offered', run: async () => {
+    { name: 'on a Claude run a Codex model sits under OpenAI Codex, not Claude Code', run: async () => {
       const ctx = await openWithCard(PROJECT_CARD, { extraModels: [GPT] });
       const lane = await laneOf(ctx);
-      assert.equal([...lane.querySelector('.ask-rp-tile[data-node-id="n_plan"] .ask-rp-model').options].some((o) => o.value === 'gpt-5.5'), false);
+      trigger(lane, 'n_plan').click();
+      assert.deepEqual(colKeys(ctx, 'model'), ['claude-opus-5-5', 'claude-fable-5-1', 'claude-haiku-4-5']);
+      optOf(ctx, 'harness', 'codex').click();
+      assert.deepEqual(colKeys(ctx, 'model'), ['gpt-5.5']);
       assert.ok(lane.querySelector('.ask-rp-subagent'));
     } },
     { name: 'on a Codex run, saving another tunable re-sends the project\'s Claude pick instead of erasing it', run: async () => {
@@ -823,6 +829,11 @@ test('ask-panel-card: a scheduled proposal makes Schedule primary (Start now the
       assert.ok(line.querySelector('[data-ask-card-sched-change]'), 'Change… opens the sheet');
       const go = cardEl.querySelector('[data-ask-card-start]');
       assert.equal(go.textContent, 'Schedule');
+      assertNoRunIcon(go);   // schedule mode: the clock takes the run icon's place
+      assert.equal(go.querySelectorAll('svg').length, 1, 'the clock');
+      assertRunIcon(cardEl.querySelector('[data-ask-card-start-now]'), 'Start now');
+      assertRunIcon(cardEl.querySelector('[data-ask-card-open-np]'), 'Open in New run');
+      assert.equal(cardEl.querySelector('[data-ask-card-open-np] > .run-label').textContent, 'Open in New run');
       assert.equal(cardEl.querySelector('[data-ask-card-schedule]'), null, 'no second Schedule… button');
       assert.equal(cardEl.querySelector('[data-ask-card-start-now]').dataset.minLevel, undefined, 'the answer is never gated (ui-levels rule 4)');
       go.click();
@@ -843,7 +854,11 @@ test('ask-panel-card: a scheduled proposal makes Schedule primary (Start now the
       assert.deepEqual(rec.runBodies.at(-1).repeat, { rule: REPEAT.rule, overlap: 'skip', maxFailures: 3 });
       const plain = await openWithCard(PROJECT_CARD);
       assert.equal(plain.doc.querySelector('[data-ask-card-schedule]').dataset.minLevel, 'advanced');
-      assert.equal(plain.doc.querySelector('[data-ask-card-start]').textContent, 'Start run');
+      const start = plain.doc.querySelector('[data-ask-card-start]');
+      assertRunIcon(start, 'Start run');
+      assert.equal(startLabel(start), 'Start run', 'the label stays a text node of the button');
+      assertNoRunIcon(plain.doc.querySelector('[data-ask-card-schedule]'));
+      assertNoRunIcon(plain.doc.querySelector('[data-ask-card-dismiss]'));
     } },
   ]);
 });
@@ -864,6 +879,8 @@ test('ask-panel-card: a card that became a repeating schedule follows the series
   assert.match(el.querySelector('.ask-card-sched-text').textContent, /^Fix login: Every weekday at 02:00 · next /);
   const [runNow, del] = [...el.querySelectorAll('button')];
   assert.equal(del.textContent, 'Delete schedule');
+  assertRunIcon(runNow, 'Run now');
+  assertNoRunIcon(del);
   runNow.click();
   await ctx.tick();
   assert.deepEqual(calls[0], ['POST', '/api/schedules/sch_0000abcd/run-now']);
@@ -889,6 +906,7 @@ test('schedule card: before / after, Decline and the action\'s own Apply post th
   assert.equal(el.querySelector('.ask-mcard-kind').textContent, 'Change time');
   assert.deepEqual([...el.querySelectorAll('.ask-scard-k')].map((x) => x.textContent), ['From', 'To']);
   assert.equal(el.querySelector('[data-ask-sc-apply]').textContent, 'Move');
+  assertNoRunIcon(el.querySelector('[data-ask-sc-apply]'));
   el.querySelector('[data-ask-sc-apply]').click();
   await ctx.tick();
   assert.deepEqual(rec.cardPosts.at(-1), [SC_ID, { state: 'applied' }]);
@@ -903,6 +921,14 @@ test('schedule card: before / after, Decline and the action\'s own Apply post th
   const apply = ctx.doc.querySelector('[data-ask-scard="proposed"] [data-ask-sc-apply]');
   assert.equal(apply.textContent, 'Delete');
   assert.ok(apply.classList.contains('btn-danger'), 'a removal reads as one');
+  const now = { ...card, action: 'run_now', summary: 'Run "Upgrade deps" now' };
+  ctx.panel.pushServerFrame({ type: 'ask-card', block: { kind: 'card', id: 'card_0000000a', state: 'proposed', card: now }, threadId: TID, messageId: MID, seq: 6 });
+  ctx.flush();
+  const runApply = [...ctx.doc.querySelectorAll('[data-ask-scard="proposed"] [data-ask-sc-apply]')].at(-1);
+  assertRunIcon(runApply, 'Run now');
+  runApply.click();
+  await ctx.tick();
+  assert.deepEqual(rec.cardPosts.at(-1), ['card_0000000a', { state: 'applied' }]);
 });
 
 const AFTER_S = { kind: 'after', after: { kind: 'pipeline', id: 'p1', title: 'Refactor', status: 'running' }, policy: 'any', sourceFromPrevious: true, text: 'After ‘Refactor’ finishes' };
@@ -1513,14 +1539,15 @@ const shapeListed = (rec) => { const base = apiHandler(rec); return (url, opts) 
 const startLabel = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('');
 // A thread whose snapshot already holds the card: a hello's resync re-renders the chat from it.
 const settleCard = async (ctx) => { for (let i = 0; i < 8; i++) await ctx.tick(); ctx.flush(); };
-async function openFromSnapshot(block, rec = {}) {
-  const base = apiHandler(rec);
+async function openFromSnapshot(block, rec = {}, { userText = 'hi', flags = '', fetchHandler } = {}) {
+  const base = fetchHandler || apiHandler(rec);
   const snap = { thread: { id: TID, title: 'T', createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} },
-    messages: [{ id: 'askm_u0000001', threadId: TID, seq: 1, role: 'user', text: 'hi', blocks: [], status: null, createdAt: 't' },
+    messages: [{ id: 'askm_u0000001', threadId: TID, seq: 1, role: 'user', text: userText, blocks: [], status: null, createdAt: 't' },
       { id: MID, threadId: TID, seq: 2, role: 'assistant', text: 'ok', blocks: [block], status: 'done', createdAt: 't' }],
     attachments: [], runLinks: [], inFlight: null };
   const ctx = makePanel({ fetchHandler: (url, opts) => (url === `/api/ask/threads/${TID}` && (opts.method || 'GET').toUpperCase() === 'GET'
     ? { ok: true, status: 200, json: async () => snap } : base(url, opts)) });
+  if (flags) ctx.doc.documentElement.dataset.flags = flags;
   ctx.storage.setItem('worca-cc.ask.thread', TID);
   ctx.panel.open();
   await settleCard(ctx);
@@ -1668,7 +1695,9 @@ test('ask-panel-card: Shape it first on the run proposal card', async () => {
       }
       const foot = cardEl.querySelector('.ask-rp-foot');
       assert.deepEqual([...foot.children].map((b) => b.matches('[data-ask-card-start]') ? startLabel(b) : b.textContent),
-        ['↗ Open in New run', 'Not now', 'Start planning']);
+        ['Open in New run', 'Not now', 'Start planning']);
+      assertRunIcon(foot.querySelector('[data-ask-card-start]'), 'Start planning');
+      assertRunIcon(foot.querySelector('[data-ask-card-open-np]'), 'Open in New run');
       assert.equal(foot.querySelector('[data-ask-card-open-np]').dataset.minLevel, undefined, 'the link shows at every level');
       main.querySelector('[data-ask-card-brief-more]').click();
       assert.equal(cardEl.querySelector('.ask-rp-brief-host').hidden, false);
@@ -2711,6 +2740,19 @@ test('ask-panel-card: a Folder member is listed but gets no per-member source in
   ]);
 });
 
+test('ask-panel-card: a big Windows workspace names its first members by folder name and counts the rest', async () => {
+  const names = ['Api', 'Billing', 'Docs', 'Infra', 'Web'];
+  const row = { id: 'wks-team-00000001', name: 'team', projectPaths: names.map((n) => `c:\\Users\\me\\ws\\${n}`),
+    projectKeys: names.map((n, i) => `${n.toLowerCase()}-0000000${i}`), vcs: names.map(() => 'git') };
+  const ctx = await openWithCard(WS_CARD, { workspaces: [row] });
+  const cardEl = ctx.doc.querySelector('.ask-card');
+  const line = cardEl.querySelector('.ask-card-members');
+  assert.equal(line.textContent, 'Api, Billing, Docs and 2 more');
+  assert.equal(line.title, names.join(', '), 'every member in the tooltip');
+  const labels = [...cardEl.querySelectorAll('.ask-card-member-src')].map((i) => i.closest('.ask-rp-field').querySelector('.ask-rp-label').textContent);
+  assert.deepEqual(labels, names, 'per-member fields are labelled by folder name, not the full path');
+});
+
 test('s2: a proposal for project acme lists the project\'s default cost tags plus required keys', async () => {
   const rec = { tagRules: { dims: [{ key: 'client', label: 'Client', values: [], required: true }], enforce: false, prefill: [],
     autofill: { tags: ['team:web'], from: 'defaults' } } };
@@ -2804,6 +2846,10 @@ const shapeLane = (rec) => {
 };
 const roleTile = (lane, key) => lane.querySelector(`.ask-rp-role[data-node-id="n_roles"][data-role="${key}"]`);
 const pickModel = (ctx, sel, id) => { sel.value = id; sel.dispatchEvent(new ctx.window.Event('change', { bubbles: true })); };
+const pop = (ctx) => ctx.doc.querySelector('.mdl-cols-pop');
+const colKeys = (ctx, col) => [...pop(ctx).querySelectorAll(`[data-col="${col}"] [role="option"]`)].map((b) => b.dataset.key);
+const optOf = (ctx, col, key) => [...pop(ctx).querySelectorAll(`[data-col="${col}"] [role="option"]`)].find((b) => b.dataset.key === key);
+const trigger = (lane, id) => lane.querySelector(`.ask-rp-tile[data-node-id="${id}"] .ask-rp-model`);
 const start = async (ctx) => { ctx.doc.querySelector('[data-ask-card-start]').click(); for (let i = 0; i < 6; i++) await ctx.tick(); };
 
 test('ask-panel-card: per-role Agents rows on a role-review node', async () => {
@@ -2817,12 +2863,12 @@ test('ask-panel-card: per-role Agents rows on a role-review node', async () => {
       assert.deepEqual(rows.map((r) => r.querySelector('.ask-rp-name b').textContent), [...PERSPECTIVES.map((p) => `Plan Review · ${p.label}`),
         'Review Implementation · Correctness', 'Review Implementation · Security', 'Review Implementation · Project fit']);
       for (const r of rows) {
-        assert.equal(r.querySelectorAll('select').length, 1, r.dataset.role);
+        assert.deepEqual([r.querySelectorAll('select').length, r.querySelectorAll('button.ask-rp-model').length], [0, 1], r.dataset.role);
         assert.equal(r.querySelectorAll('[role=radiogroup]').length, 1, r.dataset.role);
         assert.equal(r.querySelectorAll('input[type=checkbox], [role=switch], .ask-rp-tile-l2, button.ask-rp-mini').length, 0, 'no switch, no reset, no line 2');
       }
       const arch = roleTile(lane, 'architect');
-      assert.equal(arch.querySelector('.ask-rp-model').options[0].textContent, "Node's model");
+      arch.querySelector('.ask-rp-model').click(); assert.equal(pop(ctx).querySelector('.mdl-cols-hint').textContent, "Node's model"); pop(ctx).querySelector('.mdl-cols-inherit').click();
       assert.equal(arch.querySelector('.ask-rp-model').value, '');
       // The built-in Shaper pins no model (its Plan Review and Second-opinion reviewer models are Worca's factory defaults
       // on the Models page), so the card has no template pick to show: every role reads the node's setting.
@@ -2839,6 +2885,15 @@ test('ask-panel-card: per-role Agents rows on a role-review node', async () => {
       pickModel(ctx, roleTile(lane, 'security').querySelector('.ask-rp-model'), 'claude-haiku-4-5');
       await start(ctx);
       assert.deepEqual(rec.runBodies[0].overlay, { nodes: { n_roles: { roles: { security: { model: 'claude-haiku-4-5', effort: 'high' } } } } });
+    }),
+    shapeRow('a role pick from the panel rides with its harness in overlay.nodes.n_roles.roles', async () => {
+      const rec = {};
+      const ctx = await openWithCard(SHAPED_CARD, rec, { fetchHandler: shapeLane(rec) });
+      const lane = await laneOf(ctx);
+      roleTile(lane, 'security').querySelector('.ask-rp-model').click();
+      optOf(ctx, 'model', 'claude-haiku-4-5').click();
+      await start(ctx);
+      assert.deepEqual(rec.runBodies[0].overlay, { nodes: { n_roles: { roles: { security: { model: 'claude-haiku-4-5', effort: 'high', engine: 'claude' } } } } });
     }),
     shapeRow('an untouched shaped card posts no roles', async () => {
       const rec = {};
@@ -2867,6 +2922,59 @@ test('ask-panel-card: per-role Agents rows on a role-review node', async () => {
       assert.equal(lane.querySelectorAll('.ask-rp-role').length, 0);
       await start(ctx);
       assert.equal(JSON.stringify(rec.runBodies[0].overlay || {}).includes('roles'), false);
+    }),
+  ]);
+});
+
+// A role row's harness (spec 2026-11-26 "The surfaces"): a soft role runs on its node's harness, "Node's model" names
+// the node's pick with its harness, a role re-pinned to its own model's harness rides, and a Default harness change keeps
+// a pinned role.
+const shapeOn = (rec, nRoles) => {
+  const h = shapeLane(rec);
+  Object.assign(rec, { extraModels: [SONNET, GPT], configWorkflows: { wf_shape: { nodes: { n_roles: nRoles }, feedbacks: {} } } });
+  return h;
+};
+const pillsOf = (tile) => [...tile.querySelectorAll('.ask-rp-effbtn')].map((b) => b.textContent);
+test('ask-panel-card: a role row follows its node\'s harness', async () => {
+  await checkRows([
+    shapeRow('on a node pinned to Codex, a role naming no model shows Codex\'s efforts and its picker marks Codex as the default', async () => {
+      const rec = {};
+      const ctx = await openWithCard(SHAPED_CARD, rec, { fetchHandler: shapeOn(rec, { model: 'gpt-5.5', effort: 'low', engine: 'codex' }) });
+      const lane = await laneOf(ctx);
+      assert.deepEqual(pillsOf(roleTile(lane, 'security')), ['minimal', 'low', 'medium', 'high']);
+      roleTile(lane, 'security').querySelector('.ask-rp-model').click();
+      assert.deepEqual([optOf(ctx, 'harness', 'codex').querySelector('.badge')?.textContent, optOf(ctx, 'harness', 'claude').querySelector('.badge')], ['Default', null]);
+    }),
+    shapeRow('"Node\'s model" over a role\'s own pick names the node\'s model with its harness', async () => {
+      const rec = {};
+      const ctx = await openWithCard(SHAPED_CARD, rec, { fetchHandler: shapeOn(rec, { model: 'gpt-5.5', effort: 'low', engine: 'codex',
+        roles: { security: { model: 'claude-haiku-4-5', effort: 'high' } } }) });
+      const lane = await laneOf(ctx);
+      roleTile(lane, 'security').querySelector('.ask-rp-model').click();
+      pop(ctx).querySelector('.mdl-cols-inherit').click();
+      await start(ctx);
+      assert.deepEqual(rec.runBodies[0].overlay, { nodes: { n_roles: { roles: { security: { model: 'gpt-5.5', effort: 'low', engine: 'codex' } } } } });
+    }),
+    shapeRow('a soft role pick re-picked on its harness rides pinned, though model and effort are unchanged', async () => {
+      const rec = {};
+      const ctx = await openWithCard(SHAPED_CARD, rec, { fetchHandler: shapeOn(rec, { roles: { security: { model: 'claude-haiku-4-5', effort: 'high' } } }) });
+      const lane = await laneOf(ctx);
+      roleTile(lane, 'security').querySelector('.ask-rp-model').click();
+      optOf(ctx, 'harness', 'claude').click(); optOf(ctx, 'model', 'claude-haiku-4-5').click();
+      await start(ctx);
+      assert.deepEqual(rec.runBodies[0].overlay, { nodes: { n_roles: { roles: { security: { model: 'claude-haiku-4-5', effort: 'high', engine: 'claude' } } } } });
+    }),
+    shapeRow('a Default harness change keeps a role pinned to a harness', async () => {
+      const rec = {};
+      const ctx = await openWithCard(SHAPED_CARD, rec, { fetchHandler: shapeOn(rec, {}) });
+      let lane = await laneOf(ctx);
+      roleTile(lane, 'security').querySelector('.ask-rp-model').click();
+      optOf(ctx, 'harness', 'claude').click(); optOf(ctx, 'model', 'claude-haiku-4-5').click();
+      const sel = ctx.doc.querySelector('.ask-card-engine');
+      sel.value = 'codex'; sel.dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
+      lane = await laneOf(ctx);
+      const t = roleTile(lane, 'security').querySelector('.ask-rp-model');
+      assert.deepEqual([t.value, t.dataset.engine], ['claude-haiku-4-5', 'claude']);
     }),
   ]);
 });
@@ -3008,7 +3116,7 @@ test('ask-panel-card: direct card, flag on, medium or large', async () => {
       const shapeBtn = cardEl.querySelector('[data-ask-card-shape]');
       assert.equal(shapeBtn.textContent, 'Shape requirements');
       assert.ok(shapeBtn.classList.contains('btn-primary'));
-      assert.deepEqual([...cardEl.querySelector('.ask-rp-foot').children].map((b) => b.textContent), ['↗ Open in New run', 'Not now', 'Shape requirements']);
+      assert.deepEqual([...cardEl.querySelector('.ask-rp-foot').children].map((b) => b.textContent), ['Open in New run', 'Not now', 'Shape requirements']);
       const main = cardEl.querySelector('.ask-rp-shape-main');
       assert.ok(main.querySelector('.ask-rp-brief-preview') && main.querySelector('.ask-card-project-select') && main.querySelector('.ask-card-source'));
       assert.ok(cardEl.querySelector('[data-ask-card-advanced]'));
@@ -3132,7 +3240,105 @@ test('ask-panel-card: direct card, flag on, small or no size', async () => {
 });
 
 // ── Chat runs: source branch (plan steps 8–9): the card's gate comes from GET /api/run-defaults' chatSourceBranch ──
-const PICK_HINT = 'Pick a source branch to start this run. Set in Settings › Runs › Chat runs: source branch.';
+const PICK_HINT = "Pick a source branch to start this run. Set in this project's Settings › Chat › Chat runs: source branch.";
+// Shaper ask screens, slice 2 (flag shaperSmallRuns): the card reads the role sent with the message it answers, or
+// offers the picker as its first fact row; Shape requirements never waits for a role and reads no profile at start.
+const sentMessage = (role) => ['Shape this task first: propose a run with `shape`.', ...(role ? [`Asking as: ${role}.`] : []), 'Add export'].join('\n\n');
+/** A proposed card under the flag, answering `role`'s message (null: no role line). `rec.answerer` records every
+ *  /api/answerer request, through the panel's fetch and through the page's own. `run(ctx, cardEl)` is the test body. */
+async function withSentCard({ card, role = null, lead = null, flags = 'shaperSmallRuns' }, run) {
+  _resetAnswerer();
+  const rec = { answerer: [] };
+  const stubbed = answererApi(rec, { lead });
+  const fetchHandler = (url, opts) => {
+    if (url === '/api/answerer') rec.answerer.push((opts.method || 'GET').toUpperCase());
+    return stubbed(url, opts);
+  };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => fetchHandler(String(url), opts);
+  try {
+    const ctx = await openFromSnapshot({ kind: 'card', id: CARD_ID, state: 'proposed', card: { ...PROJECT_CARD, ...card } }, rec,
+      { userText: sentMessage(role), flags, fetchHandler });
+    await settle(ctx);
+    ctx.flush();
+    await run({ ctx, rec, card: () => ctx.doc.querySelector('.ask-card') });
+  } finally { globalThis.fetch = realFetch; }
+}
+const roleRow = (cardEl) => cardEl.querySelector('.shape-card .rd-kv-row');
+const CARDS_UNDER_FLAG = [['a nudged card', { nudge: REQ_NUDGE }], ['a direct card', { shape: DIRECT_SHAPE }]];
+
+test('ask-panel-card: Compliance sent, the profile cleared: the card reads Compliance and Shape requirements starts a Compliance-led run (R-qa-8, R-arch-5)', async () => {
+  await checkRows(CARDS_UNDER_FLAG.map(([name, card]) => shapeRow(name, () => withSentCard({ card, role: 'compliance', lead: null }, async ({ ctx, rec, card: cardEl }) => {
+    const first = roleRow(cardEl());
+    assert.equal(first?.querySelector('.rd-kv-k').textContent, 'Your role', 'the first fact row');
+    assert.equal(first.querySelector('.rd-kv-v').textContent, 'Compliance');
+    assert.equal(cardEl().querySelector('.shape-lead-line'), null, 'no "You lead as" sentence');
+    const shapeBtn = cardEl().querySelector('[data-ask-card-shape]');
+    assert.equal(shapeBtn.textContent, 'Shape requirements');
+    assert.equal(shapeBtn.hasAttribute('aria-disabled'), false);
+    ctx.panel.onHello([]);                                  // the hello's resync re-renders the chat: the card keeps its role
+    await settleCard(ctx);
+    assert.equal(roleRow(cardEl()).querySelector('.rd-kv-v').textContent, 'Compliance');
+    cardEl().querySelector('[data-ask-card-shape]').click();
+    await settle(ctx);
+    assert.equal(rec.runBodies?.length, 1);
+    assert.equal(rec.runBodies[0].workflowId, 'wf_shape');
+    assert.equal(rec.runBodies[0].shape.lead, 'compliance');
+    assert.ok(rec.runBodies[0].shape.perspectives.includes('compliance'));
+    assert.deepEqual(rec.answerer, [], 'no /api/answerer request at all, at build or at start');
+  }))));
+});
+
+test('ask-panel-card: no role sent: the picker is the first fact row, Shape requirements is enabled and starts with no lead, so the server fills the saved lead, else Product (R-po-6, R-qa-9)', async () => {
+  await checkRows(CARDS_UNDER_FLAG.map(([name, card]) => shapeRow(name, () => withSentCard({ card, role: null, lead: null }, async ({ ctx, rec, card: cardEl }) => {
+    const first = roleRow(cardEl());
+    assert.equal(first?.querySelector('.rd-kv-k').textContent, 'Your role');
+    assert.equal(first.querySelector('.rd-kv-v .shape-lead-pick')?.textContent, 'pick a role');
+    assert.equal(cardEl().querySelector('.shape-lead-line'), null);
+    const shapeBtn = cardEl().querySelector('[data-ask-card-shape]');
+    assert.equal(shapeBtn.hasAttribute('aria-disabled'), false);
+    assert.equal(shapeBtn.hasAttribute('aria-describedby'), false);
+    const before = rec.answerer.length;
+    shapeBtn.click();
+    await settle(ctx);
+    assert.equal(rec.runBodies?.length, 1, 'it still works');
+    assert.equal(rec.runBodies[0].workflowId, 'wf_shape');
+    assert.ok(rec.runBodies[0].shape, 'a shaped start');
+    assert.equal('lead' in rec.runBodies[0].shape, false);
+    assert.deepEqual(rec.answerer.slice(before), [], 'R-arch-5: no profile read or write at start');
+  }))));
+});
+
+test('ask-panel-card: no role sent, a QA pick on the card: the click reads no profile, saves the pick once and starts with it (R-arch-8)', async () => {
+  await withSentCard({ card: { nudge: REQ_NUDGE }, role: null, lead: 'architect' }, async ({ ctx, rec, card: cardEl }) => {
+    const pickBtn = roleRow(cardEl())?.querySelector('.shape-lead-pick');
+    assert.equal(pickBtn?.textContent, 'Engineering', 'the saved lead presets the first fact row');
+    pickBtn.click();
+    [...ctx.doc.querySelectorAll('.wfv-menu [role="menuitemradio"]')]
+      .find((i) => i.querySelector('.wfv-menu-l').textContent === 'QA').click();
+    assert.equal(rec.puts, undefined, 'a pick alone does not save');
+    const before = rec.answerer.length;
+    cardEl().querySelector('[data-ask-card-shape]').click();
+    await settle(ctx);
+    assert.deepEqual(rec.answerer.slice(before), ['PUT'], '0 GET, 1 PUT from the click on');
+    assert.deepEqual(rec.puts, [{ lead: 'qa' }]);
+    assert.equal(rec.runBodies[0].shape.lead, 'qa');
+  });
+});
+
+test('ask-panel-card: flag off, a message that carries a role line changes nothing: the sentence, and blocked until a lead (R-arch-1)', async () => {
+  await withSentCard({ card: { nudge: REQ_NUDGE }, role: 'compliance', lead: null, flags: '' }, async ({ ctx, rec, card: cardEl }) => {
+    assert.equal(cardEl().querySelector('.shape-lead-facts'), null);
+    assert.match(cardEl().querySelector('.shape-lead-line').textContent, /^You lead as pick a role, supported by /);
+    const shapeBtn = cardEl().querySelector('[data-ask-card-shape]');
+    assert.equal(shapeBtn.getAttribute('aria-disabled'), 'true');
+    shapeBtn.click();
+    await settle(ctx);
+    assert.equal(rec.runBodies, undefined);
+    assert.deepEqual(rec.answerer, ['GET'], 'today\'s one read at build');
+  });
+});
+
 const srcSelOf = (cardEl) => cardEl.querySelector('.ask-card-source');
 const srcFieldOf = (cardEl) => srcSelOf(cardEl).closest('.ask-rp-field');
 const branchHint = (cardEl) => cardEl.querySelector('.ask-rp-field p.hint');
@@ -3348,7 +3554,7 @@ test('source branch, workspace card: the members that need a branch, the default
       assert.equal(cardEl.querySelector('.ask-card-member-src[data-project-key="proj-00000001"]').placeholder, 'Pick a branch…');
       assert.equal(cardEl.querySelector('.ask-card-member-src[data-project-key="lib-00000002"]').placeholder, 'auto');
       const hint = branchHint(cardEl);
-      assert.equal(hint.textContent, 'Pick a source branch for: proj. Set in Settings › Runs › Chat runs: source branch.');
+      assert.equal(hint.textContent, "Pick a source branch for: proj. Set in this project's Settings › Chat › Chat runs: source branch.");
       assert.equal(hint.parentElement, def.closest('.ask-rp-field'));
       assert.equal(cardEl.querySelector('details.ask-card-members-src').open, false);
       assert.ok(def.getAttribute('aria-describedby').split(' ').includes(hint.id));
@@ -3383,17 +3589,17 @@ test('source branch, workspace card: the members that need a branch, the default
       const cardEl = ctx.doc.querySelector('.ask-card');
       cardEl.querySelector('[data-ask-card-start]').click();
       for (let i = 0; i < 4; i++) await ctx.tick();
-      assert.equal(branchHint(cardEl).textContent, 'Pick a source branch for: proj. Set in Settings › Runs › Chat runs: source branch.');
+      assert.equal(branchHint(cardEl).textContent, "Pick a source branch for: proj. Set in this project's Settings › Chat › Chat runs: source branch.");
       assert.equal(cardEl.querySelector('[data-ask-card-start]').disabled, true);
       assert.equal(cardEl.querySelector('.ask-card-err').textContent, '');
     } },
-    { name: 'D16: one project and one user source → Settings › Runs; both project → the project variant', run: async () => {
-      const mixed = await openWithCard(WS_CARD, { sourceBranchMode: 'ask', sourceBranchSources: { 'proj-00000001': 'project', 'lib-00000002': 'user' } });
-      for (let i = 0; i < 3; i++) await mixed.tick();
-      assert.equal(branchHint(mixed.doc.querySelector('.ask-card')).textContent, 'Pick a source branch for: proj, lib. Set in Settings › Runs › Chat runs: source branch.');
-      const both = await openWithCard(WS_CARD, { sourceBranchMode: 'ask', sourceBranchSource: 'project' });
-      for (let i = 0; i < 3; i++) await both.tick();
-      assert.equal(branchHint(both.doc.querySelector('.ask-card')).textContent, "Pick a source branch for: proj, lib. Set in this project's Settings › Chat › Chat runs: source branch.");
+    { name: 'the members hint always names the project\'s Settings, whatever the sources', run: async () => {
+      const where = "Pick a source branch for: proj, lib. Set in this project's Settings › Chat › Chat runs: source branch.";
+      for (const rec of [{ sourceBranchSources: { 'proj-00000001': 'project', 'lib-00000002': 'default' } }, { sourceBranchSource: 'default' }, { sourceBranchSource: 'project' }]) {
+        const ctx = await openWithCard(WS_CARD, { sourceBranchMode: 'ask', ...rec });
+        for (let i = 0; i < 3; i++) await ctx.tick();
+        assert.equal(branchHint(ctx.doc.querySelector('.ask-card')).textContent, where, JSON.stringify(rec));
+      }
     } },
   ]);
 });

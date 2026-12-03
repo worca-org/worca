@@ -101,7 +101,7 @@ export const ASK_LIMITS = Object.freeze({
   headerAttachments: 5,
   deltaBatchMs: 50,
   deltaBatchChars: 256,
-  defaultModel: 'claude-opus-5-5',         // D8
+  // No default model (D8 superseded): a new chat starts on the Chat job's pick (ask/models.mjs defaultAskPrefs).
   defaultEffort: 'high',
 });
 

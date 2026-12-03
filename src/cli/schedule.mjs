@@ -8,6 +8,8 @@ import { randomUUID, randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import { join, basename } from 'node:path';
 import { mkdir, copyFile } from 'node:fs/promises';
+import { selectRunEngine } from '../core/engines/index.mjs';
+import { selectExecEnv } from '../core/exec-env/index.mjs';
 import process from 'node:process';
 
 import {
@@ -130,6 +132,10 @@ export function resolveAfterId(prefix, fail) {
 export function readScheduleFlags(flags, { fail, now = Date.now(), projectDir = null }) {
   const tz = flags.tz || systemTz();
   if (!isValidTimeZone(tz)) fail(`--tz: "${tz}" is not a known timezone`);
+  // Checked now, as a run that starts now checks them: stored unchecked, a typo would fail only when the run fires, and
+  // again on every fire of a repeating schedule.
+  if (flags.engine) { try { selectRunEngine(flags.engine); } catch (e) { fail(`--engine: ${e.message}`); } }
+  if (flags.execEnv) { try { selectExecEnv(flags.execEnv); } catch (e) { fail(`--exec-env: ${e.message}`); } }
   const given = ['at', 'every', 'cron', 'after'].filter((k) => flags[k]);
   if (given.length > 1) fail(`use one of --at, --every, --cron, --after (got: ${given.map((k) => `--${k}`).join(', ')})`);
   if (flags.after !== undefined && !String(flags.after).trim()) fail('--after needs a run id (see: worca schedule list, or the History view)');
@@ -223,6 +229,11 @@ async function requestFromFlags(flags, { projectDir, extras, promptText, stageId
     ...(flags.humanInLoop === false ? { humanInLoop: false } : {}),
     ...(flags.nightMode ? { nightMode: true } : {}),   // --night: POST /api/run's own opt-in field
     ...(flags.tags?.length ? { tags: flags.tags } : {}),
+    // Who runs it and where, as the immediate start reads them: a ticket the server fires starts on these, not on the
+    // project's defaults (POST /api/run's own fields; the server checks them again when the ticket fires).
+    ...(flags.engine ? { engine: flags.engine } : {}),
+    ...(flags.allowUnguardedEngine ? { allowUnguardedEngine: true } : {}),
+    ...(flags.execEnv ? { execEnv: flags.execEnv } : {}),
   };
   // Text the user authored is frozen on the ticket — including a --file's content.
   if (flags.file) request.promptMarkdown = promptText;

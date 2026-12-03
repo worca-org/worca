@@ -3,12 +3,12 @@
 // and GET /api/run-defaults naming each step slot's source.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 let sandboxHome, srv, base, projectDir;
@@ -17,7 +17,7 @@ const post = async (p, b) => { const r = await fetch(`${base}${p}`, { method: 'P
 const get = async (p) => { const r = await fetch(`${base}${p}`); return { status: r.status, body: await r.json() }; };
 
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-cc-engset-home-'));
+  sandboxHome = tmpDir('worca-cc-engset-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -114,7 +114,7 @@ test('POST /api/settings requirementsInterview: stored per user, echoed with its
   reqFlagOn(t);
   const g = await get('/api/settings');
   assert.equal(g.body.requirementsInterview, null);
-  assert.match(g.body.requirementsInterviewDefault.model, /^claude-opus-/);
+  assert.equal(g.body.requirementsInterviewDefault.model, 'claude-sonnet-5-5', 'the Everyday tasks role\'s Worca default, no Opus built-in');
   assert.equal(g.body.requirementsInterviewDefault.effort, 'medium');
   const r = await post('/api/settings', { requirementsInterview: { model: g.body.requirementsInterviewDefault.model, effort: 'high' } });
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -171,7 +171,7 @@ test('secondOpinionModel: GET carries it and the factory defaults; POST saves, c
   const g = await get('/api/settings');
   assert.equal(g.body.secondOpinionModel, null);
   assert.deepEqual(g.body.factoryModels.claude.helpers.secondOpinion, { model: 'claude-opus-5-5', effort: 'medium' });
-  assert.deepEqual(g.body.factoryModels.claude.helpers.memoryDefrag, { model: 'claude-sonnet-5' });
+  assert.equal(g.body.factoryModels.claude.helpers.memoryDefrag, undefined, 'no defragment factory model: the Quick jobs role');
   assert.deepEqual(g.body.factoryModels.claude.steps.planReviewer, { model: 'claude-sonnet-5-5', effort: 'medium' });
   const r = await post('/api/settings', { secondOpinionModel: { model: 'claude-sonnet-5', effort: 'high' } });
   assert.equal(r.status, 200, JSON.stringify(r.body));

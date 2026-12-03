@@ -4,13 +4,13 @@
 // adds nothing to the run options even when the user default is e2b.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
+import { rm, mkdir, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 let sandboxHome, srv, base, runs, projectDir, getDb;
@@ -29,7 +29,7 @@ async function until(pred, ms = 60_000) {
 }
 
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-cc-execenv-home-'));
+  sandboxHome = tmpDir('worca-cc-execenv-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -123,7 +123,8 @@ test('a chat card start without execEnv runs where the card said; an explicit em
     return { askThreadId: t.id, askCardId: id };
   };
   // A card start names no source branch: "Chat runs: source branch" Current lets it start on the checked-out one.
-  await saveUser({ chat: { sourceBranch: 'current' } });
+  const { writeProjectSettings } = await import('../src/core/settings-cascade.mjs');
+  writeProjectSettings({ projectDir }, { 'chat.sourceBranch': 'current' });
   try {
     for (const [name, extra, want] of [['no key', {}, 'e2b'], ['Default', { execEnv: '' }, 'local'], ['Local', { execEnv: 'local' }, 'local']]) {
       const r = await post('/api/run', { projectDir, prompt: 'demo task', mock: true, ...extra, ...seed() });
@@ -131,7 +132,7 @@ test('a chat card start without execEnv runs where the card said; an explicit em
       assert.equal(runs.get(r.body.runId).orch.execEnvKind, want, name);
       await stopAndSettle(runs, (e) => e.id === r.body.runId);
     }
-  } finally { await saveUser({}); }
+  } finally { writeProjectSettings({ projectDir }, { 'chat.sourceBranch': null }); }
 });
 
 test('an explicit local beats a user default of e2b and adds no run option (the merge runs rely on it)', async () => {

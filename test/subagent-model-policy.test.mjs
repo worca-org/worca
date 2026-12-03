@@ -14,9 +14,7 @@
 // per-child model (runModel) is pinned in test/subagent-persist.test.mjs.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 
 import {
   SUBAGENT_MODELS, SUBAGENT_MODEL_VALUES, SUBAGENT_AUTO, SUBAGENT_INHERIT, SUBAGENT_DEFAULT,
@@ -32,6 +30,7 @@ import { setStep, setNodeModel, readConfig, readRunConfig } from '../src/core/co
 import { sanitizeNodeDefaults, resolveGraph, writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const dirs = [];
 const prevEnv = {
@@ -41,9 +40,9 @@ const prevEnv = {
 let proj;
 // Every test gets its own home and DB; so does every row of a merged test (it calls this first).
 async function freshHome() {
-  const home = await mkdtemp(join(tmpdir(), 'worca-cc-samp-home-'));
-  const whome = await mkdtemp(join(tmpdir(), 'worca-cc-samp-whome-'));
-  proj = await mkdtemp(join(tmpdir(), 'worca-cc-samp-proj-'));
+  const home = tmpDir('worca-cc-samp-home-');
+  const whome = tmpDir('worca-cc-samp-whome-');
+  proj = tmpDir('worca-cc-samp-proj-');
   dirs.push(home, whome, proj);
   _resetForTests();
   process.env.HOME = home; process.env.USERPROFILE = home;

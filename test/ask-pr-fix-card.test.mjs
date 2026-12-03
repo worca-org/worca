@@ -3,13 +3,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { createThread, appendMessage, listMessages, listRunLinks, newAskId } from '../src/core/ask/store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 let mod, srv, base;
@@ -33,7 +32,7 @@ const prCard = (result, over = {}) => ({ kind: 'card', id: newAskId('card'), sta
 function chatWith(...blocks) { const t = createThread(); appendMessage(t.id, { role: 'assistant', text: 'Here it is.', blocks, status: 'done' }); return t; }
 let n = 0;
 async function liveFix(title = 'Fix PR #7 feedback') {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-prfix-')); tmpDirs.push(dir);
+  const dir = tmpDir('worca-cc-prfix-'); tmpDirs.push(dir);
   const orch = new EventEmitter(); orch.getState = () => ({ title });
   const entry = { id: `fix-run-${++n}`, orch, projectDir: dir, title, status: 'starting', startedAt: new Date().toISOString(), events: [], pendingQuestion: null };
   mod.runs.set(entry.id, entry);
