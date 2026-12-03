@@ -226,17 +226,18 @@ function runSuite(args, opts, timeoutMs) {
 }
 
 /**
- * A temp folder outside Worca's state for the suite when `tmp` lies inside a `.worca-cc` folder (a run's scratch),
- * else null. POSIX only: Windows' temp folder is never a run's. A run's teardown never sees this folder, so a suite
- * that was killed leaves it behind: the name carries the runner's pid, and each start removes our own folders whose
- * runner is gone and that are `minAgeMs` old (a live runner in a sandbox with its own pid numbers looks gone from
- * here; none outlives its time limit). A birth time carries a fraction of a millisecond and `now()` does not, so a
- * folder born in the sweep's own millisecond reads as slightly negative in age: that counts as 0, and `minAgeMs: 0`
- * sweeps any age. A `root` we cannot write to gives null too (the suite then stays in tmpdir()).
- * Exported for tests.
+ * The suite's own temp folder: every test file's (and the app code's) tmpdir() lands in it, and the runner removes it at
+ * the end, so a test that forgets its mkdtemp leaves nothing behind (macOS keeps $TMPDIR for days). It is made under
+ * `tmp`, except when `tmp` lies inside a `.worca-cc` folder (a run's scratch, POSIX only): Ask's deny rules refuse every
+ * path there, so it then goes under `outsideRoot`. A killed suite leaves its folder behind: the name carries the runner's
+ * pid, and each start removes our own folders whose runner is gone and that are `minAgeMs` old (a live runner in a
+ * sandbox with its own pid numbers looks gone from here; none outlives its time limit). A birth time carries a fraction
+ * of a millisecond and `now()` does not, so a folder born in the sweep's own millisecond reads as slightly negative in
+ * age: that counts as 0, and `minAgeMs: 0` sweeps any age. A root we cannot write to gives null (the suite then stays
+ * in tmpdir()). Exported for tests.
  */
-export function suiteTmpOutsideWorca(tmp, { platform = process.platform, root = '/tmp', pid = process.pid, uid = process.getuid?.(), minAgeMs = SUITE_STALE_MS, now = Date.now } = {}) {
-  if (platform === 'win32' || !/(^|\/)\.worca-cc\//.test(`${tmp}/`)) return null;
+export function suiteTmp(tmp, { platform = process.platform, outsideRoot = '/tmp', pid = process.pid, uid = process.getuid?.(), minAgeMs = SUITE_STALE_MS, now = Date.now } = {}) {
+  const root = platform !== 'win32' && /(^|\/)\.worca-cc\//.test(`${tmp}/`) ? outsideRoot : tmp;
   let names = [];
   try { names = readdirSync(root); } catch { /* unreadable: nothing to sweep */ }
   for (const name of names) {
@@ -281,11 +282,10 @@ async function main() {
     await waitForFullSuiteLock(lockFile);
     process.on('exit', () => releaseFullSuiteLock(lockFile));
   }
-  // Inside a Worca run TMPDIR is the run's scratch folder, under <home>/runs/: Ask's deny rules refuse every path there
-  // (src/core/ask/deny-rules.mjs), so each file-tool fixture made in it reads as protected. The suite's temp files
-  // then go to a folder of their own outside Worca's state, removed at the end.
-  const outsideTmp = suiteTmpOutsideWorca(tmpdir());
-  const tmpBase = outsideTmp ?? tmpdir();
+  // The suite's temp files go to a folder of its own, removed at the end (suiteTmp): outside Worca's state when the
+  // caller's TMPDIR is a run's scratch folder (src/core/ask/deny-rules.mjs refuses every path there).
+  const ownTmp = suiteTmp(tmpdir());
+  const tmpBase = ownTmp ?? tmpdir();
   const home = mkdtempSync(join(tmpBase, 'worca-cc-test-home-'));
   const work = mkdtempSync(join(tmpBase, 'worca-cc-test-run-'));
   // A file subset gets its own WORCA_HOME: the shared .worca-cc-test may belong to a full run
@@ -310,7 +310,11 @@ async function main() {
   env.WORCA_GIT ??= '1'; // P0 (S1): git forced on (no probe) unless the caller set it; rows that need "missing" use test/helpers/git-off.mjs
   delete env.CLAUDE_CONFIG_DIR; // skillHostFacts reads it (skills registry §4.1): a test never sees the developer's Claude config
   delete env.NODE_TEST_CONTEXT; // set inside a node:test file; run() would then skip every file
-  if (outsideTmp) env.TMPDIR = outsideTmp;
+  if (ownTmp) {
+    env.TMPDIR = ownTmp;
+    // Windows' tmpdir() reads TEMP/TMP, whose keys keep the caller's case there.
+    if (process.platform === 'win32') for (const name of ['TEMP', 'TMP']) env[Object.keys(env).find((k) => k.toUpperCase() === name) || name] = ownTmp;
+  }
   // HOME is the suite's own, so git's global config is too: a caller's GIT_CONFIG_GLOBAL (a developer's url.insteadOf
   // rewrites a remote a test pins), GIT_CONFIG_SYSTEM, XDG_CONFIG_HOME (git reads <it>/git/config beside the global
   // file) or injected config never reaches the tests.
@@ -348,7 +352,8 @@ async function main() {
   }
   rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
-  if (outsideTmp) rmSync(outsideTmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  // Best effort: a test may leave a folder it made read-only, and the suite's result must not hang on that.
+  if (ownTmp) try { rmSync(ownTmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch (e) { console.error(`could not remove the suite's temp folder ${ownTmp}: ${e.message}`); }
   process.exit(code);
 }
 

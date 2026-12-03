@@ -5,7 +5,7 @@ import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, re
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fullSuiteLockFile, mergeTimings, needsFullSuiteLock, parseArgs, planShards, releaseFullSuiteLock, selectFiles, suiteTmpOutsideWorca, tryFullSuiteLock } from '../tools/test.mjs';
+import { fullSuiteLockFile, mergeTimings, needsFullSuiteLock, parseArgs, planShards, releaseFullSuiteLock, selectFiles, suiteTmp, tryFullSuiteLock } from '../tools/test.mjs';
 import { timingFiles } from '../tools/test-timings-merge.mjs';
 import YAML from 'yaml';
 
@@ -503,7 +503,7 @@ test('parseArgs --related: takes --base, refuses --base alone and a file list, a
   assert.throws(() => parseArgs(['--related', '--base']), /--base needs a value/);
 });
 
-test('suiteTmpOutsideWorca: a TMPDIR inside a .worca-cc folder gets a folder of its own under root, sweeping our dead suites\' folders; any other TMPDIR, Windows, or an unwritable root, none', () => {
+test('suiteTmp: the suite gets a temp folder of its own, under TMPDIR or, for a TMPDIR inside a .worca-cc folder, under outsideRoot, sweeping our dead suites\' folders; an unwritable root, none', () => {
   const root = mkdtempSync(join(tmpdir(), 'worca-cc-suite-tmp-'));
   try {
     const dead = 2 ** 22 + 12345;                                      // no such process
@@ -515,31 +515,38 @@ test('suiteTmpOutsideWorca: a TMPDIR inside a .worca-cc folder gets a folder of 
     const names = () => readdirSync(root).sort();
     const before = names();
     // A dead runner's folder younger than the limit (a live suite in a sandbox with its own pids), or another user's: kept.
-    const young = suiteTmpOutsideWorca(run, { platform: 'darwin', root, pid: 776 });
-    const foreign = suiteTmpOutsideWorca(run, { platform: 'darwin', root, pid: 776, minAgeMs: 0, uid: -2 });
+    const young = suiteTmp(run, { platform: 'darwin', outsideRoot: root, pid: 776 });
+    const foreign = suiteTmp(run, { platform: 'darwin', outsideRoot: root, pid: 776, minAgeMs: 0, uid: -2 });
     assert.deepEqual(names(), [...before, young.slice(root.length + 1), foreign.slice(root.length + 1)].sort());
-    const got = suiteTmpOutsideWorca(run, { platform: 'darwin', root, pid: 777, minAgeMs: 0 });
+    const got = suiteTmp(run, { platform: 'darwin', outsideRoot: root, pid: 777, minAgeMs: 0 });
     assert.ok(got.startsWith(join(root, 'worca-cc-test-tmp-777-')), got);
     // Ours, dead and old enough goes.
     assert.equal(names().includes(`worca-cc-test-tmp-${dead}-aaaaaa`), false);
     for (const n of [`worca-cc-test-tmp-${process.pid}-live01`, got.slice(root.length + 1), 'unrelated', `worca-cc-test-tmp-${dead}-link`]) assert.ok(names().includes(n), n);
     assert.equal(readFileSync(join(victim, 'keep'), 'utf8'), 'x');
-    assert.ok(suiteTmpOutsideWorca('/Users/u/.worca-cc', { platform: 'linux', root }));
-    assert.equal(suiteTmpOutsideWorca(run, { platform: 'darwin', root: join(root, 'missing') }), null);
-    assert.equal(suiteTmpOutsideWorca('/var/folders/x/T', { platform: 'darwin', root }), null);
-    assert.equal(suiteTmpOutsideWorca('/Users/u/my.worca-cc/tmp', { platform: 'linux', root }), null);
-    assert.equal(suiteTmpOutsideWorca('C:\\Users\\u\\.worca-cc\\runs\\x', { platform: 'win32', root }), null);
+    assert.ok(suiteTmp('/Users/u/.worca-cc', { platform: 'linux', outsideRoot: root }).startsWith(root));
+    assert.equal(suiteTmp(run, { platform: 'darwin', outsideRoot: join(root, 'missing') }), null);
+    // Any other TMPDIR (Windows' too, even inside a .worca-cc folder): the folder goes under it, and the sweep runs there.
+    const plain = join(root, 'plain');
+    mkdirSync(join(plain, `worca-cc-test-tmp-${dead}-cccccc`), { recursive: true });
+    const own = suiteTmp(plain, { platform: 'darwin', outsideRoot: join(root, 'missing'), pid: 779, minAgeMs: 0 });
+    assert.ok(own.startsWith(join(plain, 'worca-cc-test-tmp-779-')), own);
+    assert.deepEqual(readdirSync(plain), [own.slice(plain.length + 1)]);
+    const winRun = join(root, '.worca-cc', 'runs');
+    mkdirSync(winRun, { recursive: true });
+    assert.ok(suiteTmp(winRun, { platform: 'win32', outsideRoot: join(root, 'missing') }).startsWith(winRun));
+    assert.equal(suiteTmp(join(root, 'missing'), { platform: 'linux' }), null);
   } finally { rmSync(root, rmOpts); }
 });
 
-test('suiteTmpOutsideWorca: minAgeMs 0 sweeps a dead runner\'s folder born in the same millisecond as the sweep (a birth time carries a fraction of a millisecond, the clock does not)', () => {
+test('suiteTmp: minAgeMs 0 sweeps a dead runner\'s folder born in the same millisecond as the sweep (a birth time carries a fraction of a millisecond, the clock does not)', () => {
   const root = mkdtempSync(join(tmpdir(), 'worca-cc-suite-tmp-'));
   try {
     const name = `worca-cc-test-tmp-${2 ** 22 + 12345}-bbbbbb`;   // no such process
     mkdirSync(join(root, name));
     const born = lstatSync(join(root, name)).birthtimeMs;
     // The clock reads half a millisecond before the birth time, as Date.now() does when it shares the folder's millisecond.
-    suiteTmpOutsideWorca('/Users/u/.worca-cc/runs/ab12/.scratch', { platform: 'darwin', root, pid: 778, minAgeMs: 0, now: () => born - 0.5 });
+    suiteTmp('/Users/u/.worca-cc/runs/ab12/.scratch', { platform: 'darwin', outsideRoot: root, pid: 778, minAgeMs: 0, now: () => born - 0.5 });
     assert.equal(readdirSync(root).includes(name), false);
   } finally { rmSync(root, rmOpts); }
 });

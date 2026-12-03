@@ -1,7 +1,7 @@
 // test/requirements-interview.test.mjs — orientation + rounds with a fake runner; never a real claude (design §4, D7-D9, D13).
 import { test, after, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,6 +23,7 @@ import { unaskedFiles, readiness } from '../src/core/requirements/ready.mjs';
 import { startFeature, isStarting } from '../src/core/requirements/start.mjs';
 import { removeCriterion, setAssumption } from '../src/core/requirements/edits.mjs';
 import { _setRoleAuthForTests, _resetRoleAuthForTests } from '../src/core/config.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 beforeEach(() => {
@@ -54,7 +55,7 @@ function fakeRunner(replies) {
   };
   return { calls, runClaudeImpl };
 }
-const repoDir = mkdtempSync(join(tmpdir(), 'req-int-repo-'));
+const repoDir = tmpDir('req-int-repo-');
 function deps(runner, extra = {}) {
   const closed = [];
   return {
@@ -1064,7 +1065,7 @@ test('deps.userSignIn true: no settingSources on either call, still replace mode
 
 /** A temp home whose .claude/settings.json holds `body` (a string is written as is; undefined writes nothing). */
 function signInHome(body) {
-  const home = mkdtempSync(join(tmpdir(), 'req-signin-'));
+  const home = tmpDir('req-signin-');
   if (body !== undefined) {
     mkdirSync(join(home, '.claude'));
     writeFileSync(join(home, '.claude', 'settings.json'), typeof body === 'string' ? body : JSON.stringify(body));
