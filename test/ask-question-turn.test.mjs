@@ -104,6 +104,17 @@ test('shape-choice parent: after "Run as is" the card mints without nudge; after
   assert.deepEqual(shaped.filter((b) => b.kind === 'card')[0].card.shape, { perspectives: ['product', 'qa'] });
 });
 
+test('shape-choice parent: Chat proposing Shaper itself mints the Shaper card with no question card and no reminder', async () => {
+  const blocks = await runShapeTurn({ context: browser(), replyText: 'Planning it.',
+    validate: async () => ({ ok: true, card: bigCard({ shape: { perspectives: ['product'] }, nudge: undefined }) }),
+    calls: [['propose_run', { brief: 'x', shape: { perspectives: ['product'] } }, { ok: true }]] });
+  const cards = blocks.filter((b) => b.kind === 'card');
+  assert.equal(cards.length, 1);
+  assert.ok(cards[0].card.shape);
+  assert.equal(cards.some((b) => b.card.type === 'question'), false);
+  assert.equal(lastText.includes(SHAPE_CHOICE_PENDING_LINE), false);
+});
+
 test('shape-choice parent: with a question open, a second big propose_run mints nothing and ask_question adds no second card', async () => {
   const open = { kind: 'card', id: 'card_q', state: 'proposed', card: shapeChoiceCard() };
   const blocks = await runShapeTurn({ context: browser([{ blocks: [open] }]), calls: [

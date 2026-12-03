@@ -27,7 +27,7 @@ In a browser Chat, a big task is asked about before it is proposed: Chat writes 
 "plan it first?" question, **Use Shaper** or **Run as is**. The answer decides which card Chat proposes next, and
 nothing starts until you press **Start run** on it. The chip, the home pin and "just run it" skip the question.
 Channel chats (Discord and the like), the Workflows chat and chats that follow a Shaper feature are not asked.
-Typing "use Shaper" or "run it as is" while the question is open answers it as the pick would; any other message leaves it open.
+A typed message, "use Shaper" or "run as is" included, leaves the question open; only a pick answers it.
 After **Run as is**, a change to that run before it starts gives the updated run card with no new question.
 
 ## Questions

@@ -4,7 +4,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { createProposalValidator } from '../src/core/ask/proposal.mjs';
 import { validateQuestion } from '../src/core/ask/question-card.mjs';
 import { SHAPE_CHOICE_IDS, shapeChoiceCard, shapeChoiceAsk, shapeChoiceLine, isShapeChoiceInput, shapeChoiceState, shapeChoiceGate,
-  shapeChoiceToolResult, readShapeChoiceContext, matchShapeChoiceReply, typedShapeChoiceAnswer, SHAPE_CHOICE_REPLIES,
+  shapeChoiceToolResult, readShapeChoiceContext,
   SHAPE_CHOICE_PENDING_LINE, withShapeChoicePendingLine } from '../src/core/ask/shape-choice.mjs';
 
 useTempHome(after);
@@ -132,23 +132,6 @@ test('shapeChoiceState: Run as is sticks while its last run card is proposed; st
   assert.equal(st(q('run_as_is'), run('dismissed'), run('proposed')).state, 'answered');
   assert.equal(st(q('run_as_is'), run('proposed'), run('started')).state, 'none');
   assert.equal(st(q('use_shaper'), run('proposed')).state, 'none');
-});
-
-test('matchShapeChoiceReply: every listed phrase and its cased, punctuated and filler forms; near misses are null', () => {
-  for (const [choice, list] of Object.entries(SHAPE_CHOICE_REPLIES)) for (const p of list) assert.equal(matchShapeChoiceReply(p), choice, p);
-  const cases = [['Use Shaper!', 'use_shaper'], ['yes, use shaper', 'use_shaper'], ['Run it as-is.', 'run_as_is'], ['ok just run it please', 'run_as_is'], ['"run as is"', 'run_as_is'], ['no planning', 'run_as_is']];
-  for (const [t, c] of cases) assert.equal(matchShapeChoiceReply(t), c, t);
-  assert.equal(matchShapeChoiceReply('use shaper, please'), 'use_shaper');
-  for (const t of ['no shaper', 'No, shaper', 'no shaper please', 'no, run it', 'use shaper for the api', 'what is shaper?', "don't run it", '', 7, null, 'x'.repeat(41)]) assert.equal(matchShapeChoiceReply(t), null, String(t));
-});
-
-test('typedShapeChoiceAnswer: only an open card plus a matching phrase gives {cardId, choice}', () => {
-  const q = (state) => [{ blocks: [{ kind: 'card', id: 'card_q', state, card: { type: 'question', flow: 'shape-choice', choice: 'run_as_is' } }] }];
-  assert.deepEqual(typedShapeChoiceAnswer(q('proposed'), 'use shaper'), { cardId: 'card_q', choice: 'use_shaper' });
-  assert.equal(typedShapeChoiceAnswer(q('proposed'), 'how long?'), null);
-  assert.equal(typedShapeChoiceAnswer(q('answered'), 'use shaper'), null);
-  assert.equal(typedShapeChoiceAnswer([], 'use shaper'), null);
-  assert.equal(typedShapeChoiceAnswer(null, 'use shaper'), null);
 });
 
 test('gate: an open question holds every run card kind; off and follows-feature chats still mint', async () => {

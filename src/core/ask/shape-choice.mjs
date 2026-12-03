@@ -2,7 +2,8 @@
 // card carries `nudge`) makes no card: Chat asks "Use Shaper / Run as is" and the answer decides the next card. One pure
 // gate, applied by BOTH sides: the MCP child (tools.mjs propose_run, through tool-deps.mjs) and the parent (turn.mjs
 // _onProposal), which mints the card whatever the child answered. Channel chats, the external MCP surface, the Workflows
-// composer, design chats and chats that follow a Shaper feature are never gated.
+// composer, design chats and chats that follow a Shaper feature are never gated. The card is answered by a pick on the
+// card; a typed message leaves it open and Chat's reply ends with the pending line.
 import { validateQuestion } from './question-card.mjs';
 import { conversationForThread } from '../chat/conversations.mjs';
 import { listMessages, listRunLinks } from './store.mjs';
@@ -72,39 +73,6 @@ export function shapeChoiceState(messages) {
   if (runs.length && !(b.state === 'answered' && b.card.choice === 'run_as_is' && runs[runs.length - 1].state === 'proposed')) return { state: 'none' };
   if (b.state === 'answered' && SHAPE_CHOICE_IDS.includes(b.card.choice)) return { state: 'answered', choice: b.card.choice, cardId: b.id };
   return { state: 'none' };
-}
-
-/** The typed replies that answer the open "plan it first?" card (R6): whole-phrase matches only. */
-export const SHAPE_CHOICE_REPLIES = Object.freeze({
-  use_shaper: Object.freeze(['use shaper', 'use the shaper', 'shaper', 'go with shaper', 'with shaper', 'plan it first', 'plan this first', 'plan first', 'plan it']),
-  run_as_is: Object.freeze(['run as is', 'run it as is', 'as is', 'just run it', 'run it', 'no planning', 'no plan', 'skip planning', 'straight to building', 'build it as is']),
-});
-
-const lookupReply = (t) => {
-  for (const id of SHAPE_CHOICE_IDS) if (SHAPE_CHOICE_REPLIES[id].includes(t)) return id;
-  return null;
-};
-
-/** 'use_shaper' | 'run_as_is' | null for a typed message. Never throws. */
-export function matchShapeChoiceReply(text) {
-  if (typeof text !== 'string') return null;
-  let t = text.toLowerCase().trim().replace(/\u2019/g, "'").replace(/-/g, ' ')
-    .replace(/^["'`]+|["'`]+$/g, '').replace(/[.!\s]+$/, '').replace(/\s+/g, ' ').trim();
-  if (!t || t.length > 40) return null;
-  const hit = lookupReply(t);
-  if (hit) return hit;
-  t = t.replace(/^(?:yes|ok|okay|sure),?\s+/, '').replace(/,? please$/, '');
-  return lookupReply(t);
-}
-
-/** { cardId, choice } when the shape-choice card is open and the text is exactly one of its answers; else null. */
-export function typedShapeChoiceAnswer(messages, text) {
-  try {
-    const st = shapeChoiceState(messages);
-    if (st.state !== 'open') return null;
-    const choice = matchShapeChoiceReply(text);
-    return choice ? { cardId: st.cardId, choice } : null;
-  } catch { return null; }
 }
 
 export const SHAPE_CHOICE_PENDING_LINE = 'Answer the question above first. Your pick decides which card you get: Shaper or the ordinary run.';

@@ -36,27 +36,31 @@ function openThread(open = true) {
 }
 const blockOf = (t) => store.findCard(t.id, t.cardId).block;
 
-test("cases: The person types 'use Shaper' → card closes as answered, Shaper card", async () => {
-  await idle();
-  const t = openThread();
-  const r = await send(t.id, 'Use Shaper!');
-  assert.equal(r.status, 202);
-  assert.deepEqual([blockOf(t).state, blockOf(t).card.choice], ['answered', 'use_shaper']);
-  await idle();
-  const row = store.listMessages(t.id).find((m) => m.role === 'user' && /worca event/.test(m.text));
-  assert.match(row.text, new RegExp(`^\\[worca event\\] question card ${t.cardId} answered: option "use_shaper".*with \`shape\``));
-  assert.deepEqual([row.blocks[0].quiet, row.blocks[0].text], [true, 'Answered: Use Shaper']);
-});
+const lastReply = (t) => store.listMessages(t.id).filter((m) => m.role === 'assistant').at(-1);
+const runCards = (m) => (m.blocks || []).filter((b) => b.kind === 'card' && !b.card.type);
 
-test("typed 'run it as is' answers Run as is", async () => {
+async function keepsOpen(text) {
   await idle();
   const t = openThread();
-  assert.equal((await send(t.id, 'run it as is')).status, 202);
-  assert.deepEqual([blockOf(t).state, blockOf(t).card.choice], ['answered', 'run_as_is']);
+  const r = await send(t.id, text);
+  assert.equal(r.status, 202);
+  assert.equal(blockOf(t).state, 'proposed');
   await idle();
-  const row = store.listMessages(t.id).find((m) => /worca event/.test(m.text || ''));
-  assert.match(row.text, /without `shape`\.$/);
-  assert.equal(row.blocks[0].text, 'Answered: Run as is');
+  assert.equal(blockOf(t).state, 'proposed');
+  const user = store.listMessages(t.id).filter((m) => m.role === 'user').at(-1);
+  assert.equal(user.text, text);
+  assert.equal((user.blocks || []).some((b) => b.kind === 'notice'), false);
+  assert.equal(store.listMessages(t.id).some((m) => /worca event/.test(m.text || '')), false);
+  const reply = lastReply(t);
+  assert.ok(reply.text.endsWith(SHAPE_CHOICE_PENDING_LINE));
+  assert.equal(runCards(reply).length, 0);
+}
+
+test("typed 'Use Shaper!' keeps the card open; the text is the person's own and the reply ends with the pending line", () => keepsOpen('Use Shaper!'));
+
+test("typed 'run it' and 'run as is' keep the card open and get the pending line", async () => {
+  await keepsOpen('run it');
+  await keepsOpen('run as is');
 });
 
 test('cases: The person types something else → card stays open', async () => {
@@ -70,25 +74,19 @@ test('cases: The person types something else → card stays open', async () => {
   assert.equal((user.blocks || []).some((b) => b.kind === 'notice'), false);
 });
 
-test('after a typed answer the pick route answers 409 and the card reads answered', async () => {
+test("a click still answers after a typed 'use shaper'", async () => {
   await idle();
   const t = openThread();
   await send(t.id, 'use shaper');
   await idle();
+  assert.equal(blockOf(t).state, 'proposed');
+  const pick = await post(`/api/ask/threads/${t.id}/cards/${t.cardId}`, { choice: 'use_shaper' });
+  assert.equal(pick.status, 200);
+  assert.deepEqual([blockOf(t).state, blockOf(t).card.choice], ['answered', 'use_shaper']);
+  await idle();
+  assert.ok(store.listMessages(t.id).some((m) => m.role === 'user' && new RegExp(`^\\[worca event\\] question card ${t.cardId} answered: option "use_shaper"`).test(m.text || '')));
   const again = await post(`/api/ask/threads/${t.id}/cards/${t.cardId}`, { choice: 'run_as_is' });
   assert.deepEqual([again.status, (await again.json()).error], [409, 'card is answered']);
-  assert.equal(blockOf(t).state, 'answered');
-});
-
-test('a refused typed answer leaves the card open', async () => {
-  await idle();
-  const t = openThread();
-  mod._testing.askJobs.set(t.id, { status: 'running' });
-  try {
-    const r = await send(t.id, 'use shaper');
-    assert.equal(r.status, 409);
-    assert.equal(blockOf(t).state, 'proposed');
-  } finally { mod._testing.askJobs.delete(t.id); }
 });
 
 test("with no open card a typed 'use shaper' is an ordinary message", async () => {
@@ -99,17 +97,6 @@ test("with no open card a typed 'use shaper' is an ordinary message", async () =
   const user = store.listMessages(t.id).filter((m) => m.role === 'user').at(-1);
   assert.equal(user.text, 'use shaper');
 });
-
-test('a typed answer with an attachment is an ordinary message', async () => {
-  await idle();
-  const t = openThread();
-  const r = await send(t.id, 'use shaper', { attachments: [{ name: 'a.txt', dataBase64: Buffer.from('hi there').toString('base64') }] });
-  assert.equal(r.status, 202, await r.text());
-  assert.equal(blockOf(t).state, 'proposed');
-});
-
-const lastReply = (t) => store.listMessages(t.id).filter((m) => m.role === 'assistant').at(-1);
-const runCards = (m) => (m.blocks || []).filter((b) => b.kind === 'card' && !b.card.type);
 
 test('start the run keeps the card open and the reply ends with the reminder (the parent hold is pinned in ask-question-turn.test.mjs)', async () => {
   await idle();
@@ -131,12 +118,8 @@ test('an unrelated message keeps the card open and its reply ends with the remin
   assert.ok(lastReply(t).text.endsWith(SHAPE_CHOICE_PENDING_LINE));
 });
 
-test('after a typed answer, and on an answered card, no reply carries the reminder', async () => {
+test('on an answered card no reply carries the reminder', async () => {
   await idle();
-  const t = openThread();
-  await send(t.id, 'use Shaper');
-  await idle();
-  assert.equal(store.listMessages(t.id).some((m) => m.role === 'assistant' && (m.text || '').includes(SHAPE_CHOICE_PENDING_LINE)), false);
   const a = openThread(false);
   await send(a.id, 'what time is it?');
   await idle();
