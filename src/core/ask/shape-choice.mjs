@@ -101,6 +101,17 @@ export function shapeChoiceGate({ card, input, on, followsFeature, state } = {})
   } catch { return { kind: 'mint', card }; }
 }
 
+/** Added to the prompt of every turn that starts while the "plan it first?" card is open. It never quotes the line. */
+export const SHAPE_CHOICE_OPEN_TURN_RULE = Object.freeze([
+  '[plan it first? question open]',
+  'A "plan it first?" question card (Use Shaper / Run as is) is still waiting in this chat.',
+  'Only a pick on that card answers it; this message never does, whatever it says.',
+  'Do not call propose_run, and never say you are preparing, making or starting a run or a run card.',
+  'If the message asks to start, run, go on with or change the task, write nothing at all and end your turn.',
+  'If it is about something else, answer that briefly as usual.',
+  'Worca adds a one-line reminder under the reply itself; do not write one.',
+].join('\n'));
+
 /** What the model is told for an `ask` / `wait` gate (D12). */
 export function shapeChoiceToolResult(gate) {
   if (gate && gate.kind === 'ask') {
@@ -108,7 +119,7 @@ export function shapeChoiceToolResult(gate) {
       note: 'No card was made. Call ask_question with `ask` and end your turn with no more text: Worca writes the one-line lead-in itself and shows the card under it. When the answer arrives, propose_run the same task again: Use Shaper with `shape` (the perspectives you judged), Run as is without `shape`.' };
   }
   return { ok: false, waiting: true,
-    note: 'A "plan it first?" question is waiting for an answer in this chat, so no card was made. Answer the person\'s message as usual, do not propose a run again, and end your turn. Worca adds the reminder line itself.' };
+    note: 'A "plan it first?" question is waiting for an answer in this chat, so no card was made, and only a pick on its card answers it. Write nothing more (no text about a run or a card), do not propose a run again, and end your turn now. Worca shows the reminder line itself.' };
 }
 
 const DEFAULT_READERS = { conversationForThread, listMessages, listRunLinks, findPipelineRowById, featureOfPipeline, designIdForThread, getThread, lastCardOfFlow };

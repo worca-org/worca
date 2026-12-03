@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createAskTurn } from '../src/core/ask/turn.mjs';
 import { createThread, appendMessage, getMessage } from '../src/core/ask/store.mjs';
-import { shapeChoiceCard, shapeChoiceAsk, shapeChoiceLine, SHAPE_CHOICE_PENDING_LINE } from '../src/core/ask/shape-choice.mjs';
+import { shapeChoiceCard, shapeChoiceAsk, shapeChoiceLine, SHAPE_CHOICE_PENDING_LINE, SHAPE_CHOICE_OPEN_TURN_RULE } from '../src/core/ask/shape-choice.mjs';
 
 useTempHome(after);
 const push = (onEvent, raw) => onEvent({ type: raw.type, raw });
@@ -48,7 +48,7 @@ const openFromContext = (context) => (threadId, opts) => {
   const last = cards[cards.length - 1];
   return last && last.state === 'proposed' ? last.id : null;
 };
-async function runShapeTurn({ context, calls, replyText = null, preText = null, openCard = openFromContext(context), frames = null, validate = async () => ({ ok: true, card: bigCard() }) }) {
+async function runShapeTurn({ context, calls, replyText = null, preText = null, openCard = openFromContext(context), frames = null, seen = null, validate = async () => ({ ok: true, card: bigCard() }) }) {
   const thread = createThread();
   const user = appendMessage(thread.id, { role: 'user', text: 'hi' });
   const asst = appendMessage(thread.id, { role: 'assistant', text: '', status: 'streaming' });
@@ -57,6 +57,7 @@ async function runShapeTurn({ context, calls, replyText = null, preText = null, 
     deps: { onFrame: (f) => { if (frames) frames.push(f); }, onOutOfTurn: () => {}, generateTitle: async () => '', failedBecauseSignedOut: async () => false, claudeAuthState: async () => 'unknown',
       validateProposal: validate, shapeChoiceContext: context, shapeChoiceOpenCard: openCard,
       runClaudeImpl: async (opts) => {
+        if (seen) seen.push(opts.prompt);
         if (preText) push(opts.onEvent, { type: 'assistant', message: { id: 'msg_0', content: [{ type: 'text', text: preText }] }, parent_tool_use_id: null });
         calls.forEach(([name, input, out], i) => { toolUse(opts.onEvent, 'msg_1', `toolu_${i}`, `mcp__worca__${name}`, input); toolResult(opts.onEvent, `toolu_${i}`, JSON.stringify(out)); });
         if (replyText) push(opts.onEvent, { type: 'assistant', message: { id: 'msg_2', content: [{ type: 'text', text: replyText }] }, parent_tool_use_id: null });
@@ -178,7 +179,7 @@ test('shape-choice parent: an open question ends the finished reply with the rem
   const blocks = await runShapeTurn({ context: browser([{ blocks: [open] }]), frames, replyText: 'Sure.',
     calls: [['propose_run', { brief: 'x' }, { ok: false, waiting: true }]] });
   assert.equal(blocks.some((b) => b.kind === 'card'), false);
-  assert.equal(lastText, `Sure.\n\n${SHAPE_CHOICE_PENDING_LINE}`);
+  assert.equal(lastText, SHAPE_CHOICE_PENDING_LINE);
   assert.equal(frames.find((f) => f.type === 'ask-done').text, lastText);
   await runShapeTurn({ context: browser([{ blocks: [open] }]), replyText: 'It is 4 files.', calls: [] });
   assert.equal(lastText, `It is 4 files.\n\n${SHAPE_CHOICE_PENDING_LINE}`);
@@ -204,6 +205,35 @@ test('a plain turn reads no thread history for the gate', async () => {
   await runShapeTurn({ context, openCard: () => null, replyText: 'Hello.', calls: [] });
   assert.equal(reads, 0);
   assert.equal(lastText.includes(SHAPE_CHOICE_PENDING_LINE), false);
+});
+
+test("an open card: the turn's prompt ends with the open-question rule, once", async () => {
+  const seen = [];
+  await runShapeTurn({ context: browser(), openCard: () => 'card_q', seen, replyText: 'Hi.', calls: [] });
+  assert.equal(seen[0], `P\n\n${SHAPE_CHOICE_OPEN_TURN_RULE}`);
+});
+
+test('no open card: the prompt is unchanged and no history is read', async () => {
+  const seen = [];
+  let reads = 0;
+  const context = () => { reads += 1; return { on: true, followsFeature: false, messages: [] }; };
+  await runShapeTurn({ context, openCard: () => null, seen, replyText: 'Hi.', calls: [] });
+  assert.equal(seen[0], 'P');
+  assert.equal(reads, 0);
+});
+
+test('a reader that throws: the prompt is unchanged', async () => {
+  const seen = [];
+  await runShapeTurn({ context: browser(), openCard: () => { throw new Error('db'); }, seen, replyText: 'Hi.', calls: [] });
+  assert.equal(seen[0], 'P');
+});
+
+test('a wait turn shows no model text before or after the line', async () => {
+  const open = { kind: 'card', id: 'card_q', state: 'proposed', card: shapeChoiceCard() };
+  const blocks = await runShapeTurn({ context: browser([{ blocks: [open] }]), preText: 'Reading this as Run as is, preparing the run card.',
+    replyText: 'Nothing has started yet.', calls: [['propose_run', { brief: 'x' }, { ok: false, waiting: true }]] });
+  assert.equal(lastText, SHAPE_CHOICE_PENDING_LINE);
+  assert.equal(blocks.some((b) => b.kind === 'card'), false);
 });
 
 test('an open card found cheaply still gets the pending line once', async () => {

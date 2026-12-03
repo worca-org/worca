@@ -5,7 +5,7 @@ import { createProposalValidator } from '../src/core/ask/proposal.mjs';
 import { validateQuestion } from '../src/core/ask/question-card.mjs';
 import { SHAPE_CHOICE_IDS, shapeChoiceCard, shapeChoiceAsk, shapeChoiceLine, isShapeChoiceInput, shapeChoiceState, shapeChoiceGate,
   shapeChoiceToolResult, readShapeChoiceContext, shapeChoiceOn, readShapeChoiceOpenCard, shapeChoiceToolDep, shapeChoiceReplyText,
-  SHAPE_CHOICE_PENDING_LINE, withShapeChoicePendingLine } from '../src/core/ask/shape-choice.mjs';
+  SHAPE_CHOICE_PENDING_LINE, withShapeChoicePendingLine, SHAPE_CHOICE_OPEN_TURN_RULE } from '../src/core/ask/shape-choice.mjs';
 
 useTempHome(after);
 const { validateProposal } = createProposalValidator({
@@ -156,7 +156,21 @@ test('the pending line: exact words, added once at the end', () => {
   assert.equal(withShapeChoicePendingLine(''), SHAPE_CHOICE_PENDING_LINE);
   assert.equal(withShapeChoicePendingLine(null), SHAPE_CHOICE_PENDING_LINE);
   assert.equal(withShapeChoicePendingLine(`Hi\n\n${SHAPE_CHOICE_PENDING_LINE}  \n`), `Hi\n\n${SHAPE_CHOICE_PENDING_LINE}`);
-  assert.match(shapeChoiceToolResult({ kind: 'wait' }).note, /as usual/);
+  const waitNote = shapeChoiceToolResult({ kind: 'wait' }).note;
+  assert.match(waitNote, /nothing more/);
+  assert.match(waitNote, /end your turn/);
+  assert.doesNotMatch(waitNote, /as usual/);
+});
+
+test('SHAPE_CHOICE_OPEN_TURN_RULE: only a pick answers, no propose_run, nothing for a start message, brief answer otherwise, never the line', () => {
+  const rule = SHAPE_CHOICE_OPEN_TURN_RULE;
+  assert.ok(rule.startsWith('[plan it first? question open]'));
+  assert.match(rule, /only a pick/i);
+  assert.match(rule, /do not call propose_run/i);
+  assert.match(rule, /preparing/i);
+  assert.match(rule, /write nothing at all/i);
+  assert.match(rule, /briefly/i);
+  assert.equal(rule.includes(SHAPE_CHOICE_PENDING_LINE), false);
 });
 
 test('shapeChoiceReplyText: Worca\'s line once, text after the card dropped, progress lines kept', () => {
