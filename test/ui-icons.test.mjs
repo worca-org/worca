@@ -97,3 +97,12 @@ test('no icon key is written twice (a later one would silently replace the earli
   assert.ok(keys.length > 20);
   assert.deepEqual(keys.filter((k, i) => keys.indexOf(k) !== i), []);
 });
+
+test('target, book-open and file-check exist, are unique, and briefcase/cloud stay last', () => {
+  const keys = Object.keys(ICONS);
+  assert.deepEqual(keys.slice(-2), ['briefcase', 'cloud']);
+  for (const name of ['target', 'book-open', 'file-check']) assert.ok(Object.hasOwn(ICONS, name), name);
+  const others = Object.entries(ICONS).filter(([k]) => !['target', 'book-open', 'file-check'].includes(k)).map(([, v]) => v);
+  for (const name of ['target', 'book-open', 'file-check']) assert.ok(!others.includes(ICONS[name]), `${name} draws no other icon`);
+  assert.equal(new Set(['target', 'book-open', 'file-check'].map((n) => ICONS[n])).size, 3);
+});

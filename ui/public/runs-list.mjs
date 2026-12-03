@@ -298,11 +298,11 @@ export function needsYouItems({ live = [], history = [], groups = [] } = {}) {
     return m && FIXING_ROUND.has(String(x.status || '').toLowerCase()) ? String(m.pipelineId) : '';
   }).filter(Boolean));
   const hist = history.filter((p) => p && !pids.has(p.id) && !held.has(String(p.id))
-    && needsYou({ kind: 'hist', status: p.status, prNeeds: prNeedsOf(p) && !fixing.has(String(p.id)) }));
+    && needsYou({ kind: 'hist', status: p.status, prNeeds: prNeedsOf(p.run || p) && !fixing.has(String(p.id)) }));
   return {
     live: live.filter((r) => r && !held.has(String(r.pipelineId || '')) && needsYou({ kind: 'live', status: r.status, ask: !!r.ask, unread: !!r.unread })),
     // D8: a History row needs you through its PR only when done (a paused one for its pause); one item per open PR.
-    history: dedupeByPr(hist, { prOnly: (p) => String(p.status || '').toLowerCase() === 'done',
+    history: dedupeByPr(hist, { urls: (p) => prUrlsOf(p.run || p), prOnly: (p) => String(p.status || '').toLowerCase() === 'done',
       at: (p) => (Number.isFinite(stampMs(p.mtime)) ? stampMs(p.mtime) : stampMs(p.startedAt)) }).kept,
   };
 }

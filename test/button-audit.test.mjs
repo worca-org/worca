@@ -110,7 +110,7 @@ const BORDER = { borderTopWidth: '1px', borderRightWidth: '1px', borderBottomWid
 
 test('auditSurface: each rule returns for its failing fixture (review A–C)', () => {
   assert.deepEqual(surface('<button class="tab" id="t">x</button>', { heights: { t: 36 } }), ['control-height']);
-  assert.deepEqual(surface('<button class="chat-home-act" id="a">x</button>', { heights: { a: 78 } }), ['control-height']);
+  assert.deepEqual(surface('<button class="chat-feat-tab" id="a">x</button>', { heights: { a: 36 } }), ['control-height']);
   assert.deepEqual(surface('<button class="info-tip" id="i">i</button>', { heights: { i: 16 } }), ['control-height']);
   assert.deepEqual(surface('<div id="d">x</div>', { styles: { d: { boxShadow: 'rgba(0, 0, 0, 0.1) 0px 6px 28px 0px' } } }), ['shadow-at-rest']);
   assert.deepEqual(surface('<button class="tab" id="t">x</button>', { styles: { t: { backgroundColor: 'rgb(25, 25, 27)' } } }), ['boxed-tab']);
@@ -119,14 +119,10 @@ test('auditSurface: each rule returns for its failing fixture (review A–C)', (
   assert.deepEqual(surface('<div class="tabs"><span class="flag-chip">Beta</span></div>'), ['chip-outside-label']);
 });
 
-test('auditSurface: a Chat home tile that wears .btn.btn-lg is a 40px control (F-15)', () => {
-  assert.deepEqual(surface('<button class="btn btn-lg chat-home-act" id="a">New run</button>', { heights: { a: 40 } }), []);
-});
-
 test('auditSurface: the passing fixture returns nothing', () => {
   assert.deepEqual(surface(`<div class="tabs"><button class="tab">General <span class="flag-chip">Beta</span></button></div>
-    <button class="chat-home-act" id="a">New run</button><button class="info-tip" id="i">i</button>
-    <div id="f">menu</div><section class="card" id="c"><div class="file" id="fz">Choose files</div></section>`, { heights: { a: 56, i: 28 },
+    <button class="chat-feat-tab" id="a">Build</button><button class="info-tip" id="i">i</button>
+    <div id="f">menu</div><section class="card" id="c"><div class="file" id="fz">Choose files</div></section>`, { heights: { a: 32, i: 28 },
     styles: { f: { position: 'fixed', boxShadow: 'rgba(0, 0, 0, 0.1) 0px 6px 28px 0px' }, c: BORDER, fz: BORDER } }), []);
 });
 
@@ -157,9 +153,9 @@ test('B7: the run page\'s "Add tags" is a quiet sm button with a short label —
 });
 
 test('QA 1: a truncated badge fails the surface audit; a whole one passes', () => {
-  assert.deepEqual(surface('<button class="chat-home-act" id="t"><span class="chat-home-act-badge" id="b">Labs</span></button>',
+  assert.deepEqual(surface('<button class="btn" id="t"><span class="flag-badge" id="b">Labs</span></button>',
     { heights: { t: 60 }, sizes: { b: { scroll: 81, client: 59 } } }), ['badge-truncated']);
-  assert.deepEqual(surface('<button class="chat-home-act" id="t"><span class="chat-home-act-badge" id="b">Labs</span></button>',
+  assert.deepEqual(surface('<button class="btn" id="t"><span class="flag-badge" id="b">Labs</span></button>',
     { heights: { t: 60 }, sizes: { b: { scroll: 81, client: 81 } } }), []);
 });
 
