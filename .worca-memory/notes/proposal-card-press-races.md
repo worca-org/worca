@@ -2,7 +2,7 @@
 name: proposal-card-press-races
 description: Read before changing or reviewing the compact run proposal card's press paths (startCard, Shape first, Decline, the sheet's Start) in ui/public/ask-panel.mjs; r
 paths: ui/public/ask-panel.mjs, ui/public/chat/run-proposal-card.mjs, ui/public/chat/run-proposal-view.mjs, ui/public/chat/run-proposal-sheet.mjs
-updated: 2026-12-03T16:01:19.078Z
+updated: 2026-12-03T16:07:07.372Z
 author: Denislav Prinov
 ---
 
@@ -88,6 +88,10 @@ the input, click a textarea outside the card, read `document.activeElement`.
   new chat (four-line card review cycle 2, a major; the old form's `startCard` had the same shape since the checkpoint
   and also posted the new chat's `askThreadId`). Pin with a held attachment GET, `openChat(ctx, TID2)`, release, then
   assert every GET URL, `askThreadId` and `requirements` (a user row with a `feature` block + `applyFlags({requirements:true})`).
+  Equivalent mutants (review cycle 3, probed): dropping the `threadId` argument of a `cardExtras`/`collectCardExtras`
+  call made before any await (the default `st.threadId` is read at entry, still the card's chat), and of
+  `prefillFromProposal`'s call (its only caller, `pressAdvanced`, drops every outcome on `st.dead`). Only the loop's
+  `${threadId}`, the `askThreadId` and the reqs snapshot are live.
 - **A focus intent records `at: doc.activeElement` AT THE PRESS, before any await**, and applies only while the
   focus is still there: on body, on a removed node, or inside the old card or its sheet.
   - TRAP (cycle 2, probed): taking `at` in `outcome()` / after `await dismissCard` records wherever the person moved
