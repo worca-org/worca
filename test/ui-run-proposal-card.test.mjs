@@ -1,0 +1,523 @@
+// test/ui-run-proposal-card.test.mjs — plan 05 (05-2b, C9, C11, C14): the four-line run proposal card over the
+// fixture's stored blocks and a stub card ctx. The lines, More, the branch line and its "Pick a branch", the extra
+// line, the chips, Start (busy, a second press, a refusal), Decline and Advanced's prefill.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+import { runBodyFromCard } from '../src/shared/run-card-body.mjs';
+import { SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
+import { NEEDS_REPO_NOTE } from '../src/shared/no-project.mjs';
+import { RUN_PROPOSAL_BUILDER, buildRunProposalCard, prefillFromProposal, registerRunProposalCard } from '../ui/public/chat/run-proposal-card.mjs';
+import { chatCardBuilder, _resetChatExtensions } from '../ui/public/chat/extensions.mjs';
+import {
+  IMPLEMENT_REVIEW, PROJECT_CARD, SCHEDULED_CARD, ISSUE_CARD, MODELS_CARD, WARNING_CARD, LARGE_CARD, WORKSPACE_CARD,
+  proposalBlock,
+} from './fixtures/run-proposal-card.mjs';
+
+const TID = 'ask_00000001';
+const DEFAULTS = Object.freeze({ engine: 'claude', execEnv: 'local', prOpen: 'draft', guardrails: 'normal',
+  chatSourceBranch: { mode: 'current', source: 'default', needs: [] } });
+const settle = async (n = 6) => { for (let i = 0; i < n; i += 1) await new Promise((r) => setTimeout(r, 0)); };
+
+/** A stub card ctx: every call is recorded; each member's answer can be replaced. */
+function makeCtx(over = {}) {
+  const dom = new JSDOM('<!doctype html><html><body><main id="m"></main></body></html>', { url: 'http://localhost/' });
+  const doc = dom.window.document;
+  if (over.git === false) doc.documentElement.dataset.git = 'off';
+  const rec = { starts: [], posts: [], announced: [], opened: [], confirms: [], focused: 0, branchReads: [], defaultsReads: [] };
+  const ctx = {
+    doc, win: dom.window,
+    threadId: () => TID,
+    announce: (t) => rec.announced.push(t),
+    focusComposer: () => { rec.focused += 1; },
+    postCard: async (block, body) => { rec.posts.push({ id: block.id, body }); return over.postCard ? over.postCard(body) : {}; },
+    startRun: async (body) => { rec.starts.push(body); return over.startRun ? over.startRun(body, rec.starts.length) : { ok: true, data: { runId: 'run-1' } }; },
+    runDefaults: async (target) => { rec.defaultsReads.push(target); return over.runDefaults ? over.runDefaults(target) : DEFAULTS; },
+    tagRules: async () => (over.tagRules ? over.tagRules() : { dims: [], enforce: false }),
+    branchesOf: async (dir) => { rec.branchReads.push(dir); return over.branchesOf ? over.branchesOf(dir) : { status: 'ok', branches: ['main', 'dev'], current: 'main' }; },
+    cardOptions: async () => ({ projects: [{ path: '/repos/shareloom-app', name: 'shareloom-app', vcs: over.vcs || 'git' }],
+      workflows: [{ ...IMPLEMENT_REVIEW, needsRepo: true }, { id: 'wf_auto', name: 'Auto', auto: true }],
+      guardrails: [{ id: 'normal', name: 'Normal' }, { id: 'secure', name: 'Strict' }], workspaces: [], guardrailsDefault: 'normal' }),
+    cardExtras: async (attachments) => (over.cardExtras ? over.cardExtras(attachments) : { extras: (attachments || []).map((a) => ({ name: a.name, dataBase64: 'eA==' })) }),
+    requirementsFor: () => (over.requirements || []),
+    openNewRun: (p) => rec.opened.push(p),
+    confirm: async (o) => { rec.confirms.push(o); return over.confirm === undefined ? true : over.confirm; },
+  };
+  return { ctx, rec, doc, dom };
+}
+
+async function paint(card, over = {}, blockOpts = {}) {
+  const t = makeCtx(over);
+  const block = proposalBlock(card, blockOpts);
+  const made = buildRunProposalCard(block, t.ctx);
+  t.doc.getElementById('m').appendChild(made.el);
+  await settle();
+  return { ...t, block, made, el: made.el, q: (s) => made.el.querySelector(s), qa: (s) => [...made.el.querySelectorAll(s)] };
+}
+const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.Event('click', { bubbles: true }));
+const label = (c) => c.q('.rpc-start-label').textContent;
+
+test('the registry key is not a card type; register puts the builder under it', () => {
+  assert.equal(RUN_PROPOSAL_BUILDER, 'run-proposal');
+  _resetChatExtensions();
+  registerRunProposalCard();
+  assert.equal(chatCardBuilder(RUN_PROPOSAL_BUILDER), buildRunProposalCard);
+  _resetChatExtensions();
+});
+
+test('the four lines: title, brief, project · workflow with its step dots, main → fix/duplicate-invites', async () => {
+  const c = await paint(PROJECT_CARD);
+  assert.equal(c.el.tagName, 'ARTICLE');
+  assert.ok(c.el.classList.contains('rpc-card'));
+  assert.equal(c.el.dataset.state, 'proposed');
+  assert.equal(c.el.dataset.cardId, 'card_00a0c001');
+  assert.equal(c.el.getAttribute('aria-label'), 'Run proposal: Fix duplicate invites on the share sheet');
+  assert.equal(c.q('.rpc-title').textContent, 'Fix duplicate invites on the share sheet');
+  assert.equal(c.q('.rpc-title').title, 'Fix duplicate invites on the share sheet');
+  assert.equal(c.q('.rpc-brief').textContent, PROJECT_CARD.brief);
+  assert.equal(c.q('.rpc-target').textContent, 'shareloom-app');
+  assert.equal(c.q('.rpc-sep').getAttribute('aria-hidden'), 'true');
+  assert.equal(c.q('.rpc-wf').textContent, 'Implement ⇄ review');
+  assert.equal(c.qa('.rpc-steps i').length, 2);
+  assert.ok(c.qa('.rpc-steps i').every((i) => i.classList.contains('rpc-dot')));
+  assert.equal(c.q('.rpc-steps').getAttribute('aria-hidden'), 'true');
+  assert.equal(c.q('.rpc-steps').title, 'Implementer, Reviewer');
+  const br = c.q('.rpc-branch');
+  assert.equal(br.title, 'main → fix/duplicate-invites');
+  assert.equal(c.q('.rpc-branch-from').textContent, 'main');
+  assert.equal(c.q('.rpc-branch-head').textContent, 'fix/duplicate');
+  assert.equal(c.q('.rpc-branch-tail').textContent, '-invites');
+  assert.equal(c.q('.rpc-branch-arrow').getAttribute('aria-hidden'), 'true');
+  assert.equal(c.q('.rpc-branch .sr-only').textContent, ' to ');
+  assert.equal(c.q('.rpc-extra'), null, 'no extra line: nothing applies');
+  assert.equal(c.q('.rpc-chips'), null, 'no chips at the defaults');
+  assert.deepEqual(c.qa('.rpc-actions button').map((b) => b.textContent), ['Advanced', 'Decline', 'Start']);
+  assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), null);
+});
+
+test('Auto has one step dot; a workflow the list lacks still has one', async () => {
+  const c = await paint(LARGE_CARD);
+  assert.equal(c.qa('.rpc-steps i').length, 1);
+  assert.equal(c.q('.rpc-wf').textContent, 'Auto');
+  const note = c.q('.rpc-extra');
+  assert.ok(note.classList.contains('is-note'));
+  assert.equal(note.textContent, LARGE_CARD.note);
+});
+
+test('More shows for the long brief, toggles Less and aria-expanded; a 60-character brief has none', async () => {
+  const c = await paint(PROJECT_CARD);
+  const more = c.q('.rpc-more');
+  assert.ok(more, 'More for a brief over 140 characters');
+  assert.equal(more.getAttribute('aria-controls'), c.q('.rpc-brief').id);
+  assert.equal(c.q('.rpc-brief').id, 'card_00a0c001-brief');
+  assert.equal(more.getAttribute('aria-expanded'), 'false');
+  click(more);
+  assert.equal(more.textContent, 'Less');
+  assert.equal(more.getAttribute('aria-expanded'), 'true');
+  assert.ok(c.el.hasAttribute('data-expanded'));
+  click(more);
+  assert.equal(more.textContent, 'More');
+  assert.equal(c.el.hasAttribute('data-expanded'), false);
+  const short = await paint({ ...PROJECT_CARD, brief: 'Stop the share sheet from sending a second invite on a tap.' });
+  assert.equal(short.q('.rpc-more'), null);
+  const lines = await paint({ ...PROJECT_CARD, brief: 'One line.\nTwo lines.' });
+  assert.ok(lines.q('.rpc-more'), 'a line break: More');
+});
+
+test('Start posts runBodyFromCard + extras + requirements and no guardrailsId; the card reads starting', async () => {
+  const card = { ...PROJECT_CARD, attachments: [{ id: 'att_00000001', name: 'notes.md', bytes: 5, kind: 'text' }] };
+  let release;
+  const c = await paint(card, { requirements: [{ seq: 1 }], startRun: () => new Promise((r) => { release = r; }) });
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.rec.starts.length, 1);
+  const want = { ...runBodyFromCard(card, { threadId: TID, cardId: 'card_00a0c001' }), extras: [{ name: 'notes.md', dataBase64: 'eA==' }], requirements: [{ seq: 1 }] };
+  assert.deepEqual(c.rec.starts[0], want);
+  assert.equal('guardrailsId' in c.rec.starts[0], false);
+  assert.equal(c.el.dataset.state, 'starting');
+  const start = c.q('.rpc-start');
+  assert.equal(label(c), 'Starting…');
+  assert.ok(start.hasAttribute('data-busy'));
+  assert.equal(start.getAttribute('aria-disabled'), 'true');
+  assert.deepEqual(c.rec.announced, ['Starting the run']);
+  // The others are inert while it starts: Decline and Advanced do nothing.
+  click(c.q('.rpc-decline'));
+  click(c.q('.rpc-adv'));
+  await settle();
+  assert.equal(c.rec.posts.length, 0);
+  assert.equal(c.rec.opened.length, 0);
+  release({ ok: true, data: { runId: 'run-1' } });
+  await settle();
+  assert.equal(c.el.dataset.state, 'starting', 'success changes nothing: the flip frame does');
+});
+
+test('a second press while starting posts nothing and keeps the busy look', async () => {
+  let release;
+  const c = await paint(PROJECT_CARD, { startRun: () => new Promise((r) => { release = r; }) });
+  click(c.q('.rpc-start'));
+  await settle();
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.rec.starts.length, 1);
+  assert.equal(label(c), 'Starting…');
+  assert.ok(c.q('.rpc-start').hasAttribute('data-busy'));
+  assert.equal(c.el.dataset.state, 'starting');
+  release({ ok: true, data: {} });
+  await settle();
+});
+
+test('a refusal restores the card and shows its text on a role=status line; Start is on again', async () => {
+  const c = await paint(WARNING_CARD, { startRun: () => ({ ok: false, error: 'total cost limit reached' }) });
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.el.dataset.state, 'proposed');
+  assert.equal(label(c), 'Start');
+  assert.equal(c.q('.rpc-start').hasAttribute('data-busy'), false);
+  assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), null);
+  const line = c.q('.rpc-extra');
+  assert.equal(line.getAttribute('role'), 'status');
+  assert.ok(line.classList.contains('is-warn'));
+  assert.equal(line.textContent, 'total cost limit reached', 'the refusal comes before the card warning');
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.rec.starts.length, 2, 'Start presses again');
+});
+
+test('a network failure reads the house words (actionError), never a new sentence', async () => {
+  const c = await paint(PROJECT_CARD, { startRun: () => ({ ok: false, error: 'network error', cause: new TypeError('Failed to fetch') }) });
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.match(c.q('.rpc-extra').textContent, /^Could not start the run: Worca's server could not be reached\. /);
+});
+
+test('Decline posts dismissed and announces; the focus is the dismissed line\'s (Undo), never the composer (C9g, 05-3)', async () => {
+  const c = await paint(PROJECT_CARD);
+  click(c.q('.rpc-decline'));
+  await settle();
+  assert.deepEqual(c.rec.posts, [{ id: 'card_00a0c001', body: { state: 'dismissed' } }]);
+  assert.deepEqual(c.rec.announced, ['Proposal declined']);
+  assert.equal(c.rec.focused, 0, 'review cycle 1, issue 7: the line takes the focus when it paints');
+  assert.equal(c.rec.starts.length, 0);
+});
+
+test('Start while Decline\'s POST is out posts nothing (review cycle 1, issue 8c)', async () => {
+  let release;
+  const c = await paint(PROJECT_CARD, { postCard: () => new Promise((r) => { release = r; }) });
+  click(c.q('.rpc-decline'));
+  await settle();
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.rec.starts.length, 0);
+  release({});
+  await settle();
+});
+
+test('a new press clears the last refusal (review cycle 1, issue 8f)', async () => {
+  let release = null;
+  const c = await paint(PROJECT_CARD, { startRun: (b, n) => (n === 1 ? { ok: false, error: 'the workflow is gone' } : new Promise((r) => { release = r; })) });
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.match(c.q('.rpc-extra').textContent, /the workflow is gone/);
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.rec.starts.length, 2);
+  assert.equal(c.q('.rpc-extra'), null, 'the old refusal is gone while the new start is out');
+  release({ ok: true });
+  await settle();
+});
+
+test('scheduled: Schedule · Weekdays 02:00, busy Scheduling…', async () => {
+  let release;
+  const c = await paint(SCHEDULED_CARD, { startRun: () => new Promise((r) => { release = r; }) });
+  assert.equal(label(c), 'Schedule · Weekdays 02:00');
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(label(c), 'Scheduling…');
+  assert.deepEqual(c.rec.announced, ['Scheduling the run']);
+  assert.deepEqual(c.rec.starts[0].repeat.rule.weekdays, ['mo', 'tu', 'we', 'th', 'fr']);
+  release({ ok: true, data: {} });
+  await settle();
+});
+
+test('after the run before it, on its branch: no picker, no branch row, no branch in the body', async () => {
+  const card = { ...PROJECT_CARD, sourceBranch: null,
+    schedule: { kind: 'after', after: { kind: 'run', id: 'p_1', title: 'Bump deps' }, policy: 'done', sourceFromPrevious: true } };
+  const c = await paint(card, { runDefaults: () => ({ ...DEFAULTS, chatSourceBranch: { mode: 'ask', source: 'project', needs: [{ key: 'k', name: 'shareloom-app' }] } }) });
+  assert.equal(c.q('.rpc-pick-branch'), null);
+  assert.equal(c.q('.rpc-extra'), null);
+  assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), null);
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.rec.starts.length, 1);
+  assert.equal('sourceBranch' in c.rec.starts[0], false);
+  assert.equal(c.rec.starts[0].sourceFromPrevious, true);
+});
+
+test('issue: the #517 chip and the task title, no More', async () => {
+  const c = await paint(ISSUE_CARD);
+  assert.equal(c.q('.rpc-issue .rpc-chip').textContent, '#517');
+  const a = c.q('.rpc-issue a');
+  assert.equal(a.textContent, 'App crashes when sharing an album offline');
+  assert.equal(a.href, 'https://github.com/shareloom/shareloom-app/issues/517');
+  assert.equal(a.target, '_blank');
+  assert.equal(c.q('.rpc-more'), null);
+  assert.equal(c.q('.rpc-brief'), null);
+  const plainId = await paint({ ...ISSUE_CARD, source: { ...ISSUE_CARD.source, taskId: 'PROJ-9', url: 'javascript:alert(1)' } });
+  assert.equal(plainId.q('.rpc-issue .rpc-chip').textContent, 'PROJ-9');
+  assert.equal(plainId.q('.rpc-issue a'), null, 'no link to a non-http url');
+});
+
+test('workspace: shareloom · 3 repos with the members in title; its source "current branches"', async () => {
+  const c = await paint({ ...WORKSPACE_CARD, sourceBranch: null });
+  assert.equal(c.q('.rpc-target').textContent, 'shareloom · 3 repos');
+  assert.equal(c.q('.rpc-target').title, 'shareloom-ios, shareloom-api, shareloom-app');
+  assert.equal(c.q('.rpc-branch-from').textContent, 'current branches');
+  const named = await paint({ ...WORKSPACE_CARD, sourceBranchByKey: { 'shareloom-api-0a1b2c3f': 'release' } });
+  assert.equal(named.q('.rpc-branch-from').textContent, 'main');
+  assert.match(named.q('.rpc-branch').title, /shareloom-api: release/);
+  assert.deepEqual(named.q('.rpc-branch-head').textContent + named.q('.rpc-branch-tail').textContent, WORKSPACE_CARD.featureBranch);
+});
+
+test('custom models: the chip 2 custom models, named by the agents', async () => {
+  const c = await paint(MODELS_CARD);
+  const chips = c.qa('.rpc-chips .rpc-chip');
+  assert.equal(c.q('.rpc-chips').getAttribute('role'), 'list');
+  assert.equal(c.q('.rpc-chips').getAttribute('aria-label'), 'Changed from the defaults');
+  assert.deepEqual(chips.map((x) => x.textContent), ['2 custom models']);
+  assert.equal(chips[0].getAttribute('role'), 'listitem');
+  assert.equal(chips[0].title, 'Implementer: claude-opus-5-5 · Reviewer: claude-opus-5-5');
+  assert.ok(chips[0].querySelector('.ic'), 'the chip leads with its icon');
+});
+
+test('five chips show three and +2', async () => {
+  const card = { ...PROJECT_CARD, engine: 'codex', execEnv: 'e2b', guardrailsId: 'secure', tags: ['kind:spike'],
+    pr: { open: 'none' }, named: ['engine', 'execEnv', 'guardrails', 'pr', 'tags'] };
+  const c = await paint(card);
+  const chips = c.qa('.rpc-chips .rpc-chip').map((x) => x.textContent);
+  assert.equal(chips.length, 4);
+  assert.equal(chips[2], 'Strict guardrails');
+  assert.equal(chips[3], '+2');
+  assert.equal(c.qa('.rpc-chips .rpc-chip')[3].title, 'No PR, 1 tag');
+});
+
+test("warning: the card's sentence in amber above the buttons, Start on", async () => {
+  const c = await paint(WARNING_CARD);
+  const line = c.q('.rpc-extra');
+  assert.ok(line.classList.contains('is-warn'));
+  assert.equal(line.textContent, "Implementer uses Claude Opus 5.5: premium, and outside your team's model policy.");
+  assert.equal(line.nextElementSibling, c.q('.rpc-actions'));
+  assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), null);
+  const src = await paint({ ...PROJECT_CARD, sourceWarning: 'main is 3 commits behind origin' });
+  assert.equal(src.q('.rpc-extra').textContent, 'Main is 3 commits behind origin');
+});
+
+test('a branch needed: Pick a branch, the warning line, Start aria-disabled; a pick sends sourceBranch', async () => {
+  const ask = { ...DEFAULTS, chatSourceBranch: { mode: 'ask', source: 'project', needs: [{ key: 'shareloom-app-0a1b2c3d', name: 'shareloom-app' }] } };
+  const c = await paint({ ...PROJECT_CARD, sourceBranch: null }, { runDefaults: () => ask });
+  const pick = c.q('.rpc-pick-branch');
+  assert.ok(pick);
+  assert.equal(pick.textContent, 'Pick a branch');
+  assert.equal(pick.getAttribute('aria-haspopup'), 'menu');
+  assert.equal(c.q('.rpc-extra').textContent, SOURCE_BRANCH_TEXT.pick);
+  assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), 'true');
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.rec.starts.length, 0, 'Start waits for the pick');
+  click(pick);
+  await settle();
+  const menu = c.doc.querySelector('[role="menu"]');
+  assert.equal(menu.getAttribute('aria-label'), 'Source branch');
+  const items = [...menu.querySelectorAll('[role="menuitemradio"]')];
+  assert.deepEqual(items.map((b) => b.textContent), ['main', 'dev']);
+  click(items[1]);
+  await settle();
+  assert.equal(c.q('.rpc-pick-branch').textContent, 'dev');
+  assert.equal(c.q('.rpc-extra'), null);
+  assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), null);
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.rec.starts[0].sourceBranch, 'dev');
+});
+
+test('the branch gate: Start waits while it loads, and a failed read asks for a pick', async () => {
+  let answer;
+  const c = await paint({ ...PROJECT_CARD, sourceBranch: null }, { runDefaults: () => new Promise((r) => { answer = r; }) });
+  assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), 'true', 'loading: Start waits');
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.rec.starts.length, 0);
+  answer(null);
+  await settle();
+  assert.ok(c.q('.rpc-pick-branch'), 'a failed read: pick one');
+  assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), 'true');
+  const named = await paint(PROJECT_CARD, { runDefaults: () => new Promise(() => {}) });
+  assert.equal(named.q('.rpc-start').getAttribute('aria-disabled'), null, 'a named branch never waits for the gate');
+});
+
+test('no need: the source is the checked-out branch, "current branch" until it lands', async () => {
+  let answer;
+  const c = await paint({ ...PROJECT_CARD, sourceBranch: null }, { branchesOf: () => new Promise((r) => { answer = r; }) });
+  assert.equal(c.q('.rpc-branch-from').textContent, 'current branch');
+  answer({ status: 'ok', branches: ['main', 'trunk'], current: 'trunk' });
+  await settle();
+  assert.equal(c.q('.rpc-branch-from').textContent, 'trunk');
+  assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), null);
+});
+
+test('a source-branch-required refusal shows the pick state instead of the error', async () => {
+  const c = await paint({ ...PROJECT_CARD, sourceBranch: null }, { startRun: () => ({ ok: false, error: 'pick', code: 'source-branch-required', members: [] }) });
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.q('.rpc-extra').textContent, SOURCE_BRANCH_TEXT.pick);
+  assert.ok(c.q('.rpc-pick-branch'));
+  assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), 'true');
+});
+
+test('a workspace needing member branches sends the person to Advanced', async () => {
+  const needs = { ...DEFAULTS, chatSourceBranch: { mode: 'ask', source: 'project', needs: [
+    { key: 'shareloom-ios-0a1b2c3e', name: 'shareloom-ios' }, { key: 'shareloom-api-0a1b2c3f', name: 'shareloom-api' }] } };
+  const c = await paint({ ...WORKSPACE_CARD, sourceBranch: null, sourceBranchByKey: { 'shareloom-api-0a1b2c3f': 'release' } }, { runDefaults: () => needs });
+  assert.equal(c.q('.rpc-extra').textContent, 'Pick a source branch for: shareloom-ios. Advanced has the branches.');
+  assert.equal(c.q('.rpc-pick-branch'), null, 'no picker on a workspace');
+  assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), 'true');
+  const ok = await paint(WORKSPACE_CARD, { runDefaults: () => needs });
+  assert.equal(ok.q('.rpc-extra'), null, 'the card names a branch for all');
+});
+
+test('enforced tags missing: the line and Start off', async () => {
+  const dims = [{ key: 'team', label: 'Team', values: ['web'], required: true }];
+  const c = await paint(PROJECT_CARD, { tagRules: () => ({ dims, enforce: true }) });
+  assert.equal(c.q('.rpc-extra').textContent, 'Add Team to start. Advanced has the tags.');
+  assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), 'true');
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.rec.starts.length, 0);
+  const lax = await paint(PROJECT_CARD, { tagRules: () => ({ dims, enforce: false }) });
+  assert.equal(lax.q('.rpc-extra'), null);
+});
+
+test('No project: meta No project, no branch line, the repo warning when the workflow needs one', async () => {
+  const none = { ...PROJECT_CARD, target: 'none', projectKey: null, projectName: null, projectDir: null, sourceBranch: null, featureBranch: null };
+  const c = await paint(none);
+  assert.equal(c.q('.rpc-target').textContent, 'No project');
+  assert.equal(c.q('.rpc-branch'), null);
+  assert.equal(c.q('.rpc-extra').textContent, NEEDS_REPO_NOTE);
+  assert.deepEqual(c.rec.defaultsReads, [{}]);
+});
+
+test('git off, or a Folder project: no branch line', async () => {
+  assert.equal((await paint(PROJECT_CARD, { git: false })).q('.rpc-branch'), null);
+  assert.equal((await paint(PROJECT_CARD, { vcs: 'none' })).q('.rpc-branch'), null);
+});
+
+test('Advanced opens New run with the C14 05-2b keys; a card with nodes asks first', async () => {
+  const card = { ...PROJECT_CARD, tags: ['kind:spike'], attachments: [{ id: 'att_00000001', name: 'notes.md', bytes: 5 }] };
+  const c = await paint(card);
+  click(c.q('.rpc-adv'));
+  await settle();
+  assert.deepEqual(c.rec.opened, [{
+    target: 'project', workflowId: IMPLEMENT_REVIEW.id, guardrailsId: 'normal', prompt: PROJECT_CARD.brief, title: PROJECT_CARD.title,
+    featureBranch: 'fix/duplicate-invites', memoryScope: null, engine: null, execEnv: null, tags: ['kind:spike'],
+    sourceBranch: 'main', projectDir: '/repos/shareloom-app', extras: [{ name: 'notes.md', dataBase64: 'eA==' }],
+  }]);
+  assert.equal(c.rec.confirms.length, 0);
+  const m = await paint(MODELS_CARD, { confirm: false });
+  click(m.q('.rpc-adv'));
+  await settle();
+  assert.equal(m.rec.confirms.length, 1);
+  assert.equal(m.rec.confirms[0].title, 'Open New run without the agent picks?');
+  assert.equal(m.rec.confirms[0].confirmLabel, 'Open New run');
+  assert.match(m.rec.confirms[0].message, /models picked on this card do not come along/);
+  assert.equal(m.rec.opened.length, 0, 'declined: nothing opens');
+});
+
+test('prefillFromProposal: a named guardrail set rides as named; a workspace; No project has no feature branch', async () => {
+  const { ctx } = makeCtx();
+  const secure = await prefillFromProposal(proposalBlock({ ...PROJECT_CARD, guardrailsId: 'secure', named: ['guardrails'], sameAsSource: true }), ctx);
+  assert.equal(secure.guardrailsId, 'secure');
+  assert.equal(secure.sameAsSource, true);
+  const ws = await prefillFromProposal(proposalBlock({ ...WORKSPACE_CARD, sourceBranchByKey: { 'shareloom-api-0a1b2c3f': 'release' } }), ctx);
+  assert.equal(ws.target, 'workspace');
+  assert.equal(ws.workspaceId, 'ws_5a1e0c0d');
+  assert.deepEqual(ws.sourceBranchByKey, { 'shareloom-api-0a1b2c3f': 'release' });
+  assert.equal('projectDir' in ws, false);
+  const none = await prefillFromProposal(proposalBlock({ ...PROJECT_CARD, target: 'none', projectKey: null, projectDir: null }), ctx);
+  assert.equal(none.target, 'none');
+  assert.equal('featureBranch' in none, false);
+  const picked = await prefillFromProposal(proposalBlock({ ...PROJECT_CARD, sourceBranch: null }), ctx, { sourceBranch: 'dev' });
+  assert.equal(picked.sourceBranch, 'dev');
+});
+
+test('no Advanced on a tracker card', async () => {
+  const c = await paint(ISSUE_CARD);
+  assert.equal(c.q('.rpc-adv'), null);
+  assert.deepEqual(c.qa('.rpc-actions button').map((b) => b.textContent), ['Decline', 'Start']);
+});
+
+test('no Shaper control anywhere: no button whose text names Shape or Shaper', async () => {
+  for (const card of [PROJECT_CARD, SCHEDULED_CARD, ISSUE_CARD, MODELS_CARD, WARNING_CARD, LARGE_CARD, WORKSPACE_CARD]) {
+    const c = await paint(card);
+    assert.deepEqual(c.qa('button').filter((b) => /shap/i.test(b.textContent)).map((b) => b.textContent), [], card.title);
+  }
+});
+
+test('Tab order: More, the branch button, Advanced, Decline, Start', async () => {
+  const ask = { ...DEFAULTS, chatSourceBranch: { mode: 'ask', source: 'project', needs: [{ key: 'k', name: 'shareloom-app' }] } };
+  const c = await paint({ ...PROJECT_CARD, sourceBranch: null }, { runDefaults: () => ask });
+  assert.deepEqual(c.qa('button').map((b) => b.className.split(' ').find((x) => x.startsWith('rpc-'))),
+    ['rpc-more', 'rpc-pick-branch', 'rpc-adv', 'rpc-decline', 'rpc-start']);
+});
+
+test('dispose closes an open branch menu', async () => {
+  const ask = { ...DEFAULTS, chatSourceBranch: { mode: 'ask', source: 'project', needs: [{ key: 'k', name: 'shareloom-app' }] } };
+  const c = await paint({ ...PROJECT_CARD, sourceBranch: null }, { runDefaults: () => ask });
+  click(c.q('.rpc-pick-branch'));
+  await settle();
+  assert.ok(c.doc.querySelector('[role="menu"]'));
+  c.made.dispose();
+  assert.equal(c.doc.querySelector('[role="menu"]'), null);
+});
+
+// Review cycle 1, issue 6 and minor 5: a late answer meets a card that moved on in another tab.
+test('a late refusal of an older press never idles a newer one (Declined and Undone in another tab meanwhile)', async () => {
+  const answers = [];
+  const c = await paint(PROJECT_CARD, { startRun: () => new Promise((r) => answers.push(r)) });
+  click(c.q('.rpc-start'));
+  await settle();
+  c.made.handle.blockChanged({ ...c.block, state: 'dismissed' });
+  c.made.handle.blockChanged({ ...c.block, state: 'proposed' });
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.rec.starts.length, 2);
+  answers[0]({ ok: false, error: 'card is dismissed' });
+  await settle();
+  assert.equal(label(c), 'Starting…', 'the newer press still holds the card');
+  assert.equal(c.q('.rpc-extra'), null, 'the older refusal is not shown');
+  answers[1]({ ok: true });
+  await settle();
+});
+
+test('a refusal that lands while the card shows its line is dropped: back to proposed, no stale words', async () => {
+  let answer;
+  const c = await paint(PROJECT_CARD, { startRun: () => new Promise((r) => { answer = r; }) });
+  click(c.q('.rpc-start'));
+  await settle();
+  c.made.handle.blockChanged({ ...c.block, state: 'dismissed' });
+  answer({ ok: false, error: 'card is dismissed' });
+  await settle();
+  c.made.handle.blockChanged({ ...c.block, state: 'proposed' });
+  await settle();
+  assert.equal(c.q('.rpc-extra'), null);
+  assert.equal(label(c), 'Start');
+});
+
+test('a refusal shown before the card was Declined and Undone is gone after', async () => {
+  const c = await paint(PROJECT_CARD, { startRun: () => ({ ok: false, error: 'the workflow is gone' }) });
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.match(c.q('.rpc-extra').textContent, /the workflow is gone/);
+  c.made.handle.blockChanged({ ...c.block, state: 'dismissed' });
+  c.made.handle.blockChanged({ ...c.block, state: 'proposed' });
+  await settle();
+  assert.equal(c.q('.rpc-extra'), null);
+});

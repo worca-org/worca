@@ -6,8 +6,8 @@
 //
 // Pure data + one pure helper — no IO, no dependency on the registry. The imports are pure shared shape constants:
 // the role-review round cap and the perspectives Shaper declares as its role reviews' roles.
-import { ROLE_REVIEW_MAX_ROUNDS } from '../../shared/shape/role-review.mjs';
-import { PERSPECTIVES } from '../../shared/shape/perspectives.mjs';
+import { ROLE_REVIEW_MAX_ROUNDS } from '../../shared/review/role-review.mjs';
+import { PERSPECTIVES } from '../../shared/review/perspectives.mjs';
 import { SHAPE_CODE_ROLES } from '../../shared/review/requirements-coverage.mjs';
 export { WORKSPACE_SCAN_DEFAULT_MODELS } from '../factory-models.mjs';
 
@@ -511,6 +511,8 @@ export const GRAPH_SHAPE_VERIFY_WORKFLOW = deepFreeze({
   ],
 });
 export const SHAPE_VERIFY_WORKFLOW_IDS = Object.freeze([SHAPE_VERIFY_WORKFLOW_ID]);
+/** The old Shaper's seven workflow ids, exactly (never a prefix: `wf_shaper` or `wf_shape_mine` is another workflow). */
+export const OLD_SHAPER_WORKFLOW_IDS = Object.freeze([SHAPE_WORKFLOW_ID, SHAPE_UX_WORKFLOW_ID, ...SHAPE_REQ_WORKFLOW_IDS, ...SHAPE_SLICE_REQ_WORKFLOW_IDS, ...SHAPE_VERIFY_WORKFLOW_IDS]);
 
 /** The ids no saved row may claim: writeGraphWorkflow re-mints them, listWorkflows hides them,
  *  DELETE refuses them. wf_workspace_scan and wf_pr_fix are reserved but never listed anywhere;

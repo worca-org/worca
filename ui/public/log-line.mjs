@@ -1,5 +1,5 @@
 // ui/public/log-line.mjs
-import { currentPass, openBlocking } from '../../src/shared/shape/role-review.mjs';
+import { currentPass, openBlocking } from '../../src/shared/review/role-review.mjs';
 
 // Pure, DOM-free: the className for one log line, given its level and whether it
 // belongs to a fanned-out sub-agent. Extracted so the sub-agent styling decision

@@ -17,7 +17,8 @@
 // actions (Create PR) are a ready run's, but nothing a person reads or filters by calls it ready: the model carries
 // `prUnknown`, PR_UNKNOWN_LOOK's word and muted icon, and the line "PR status unknown".
 import { runProgress, groupProgress, askWhat } from './run-progress.mjs';
-import { liveRoleRows } from './shape/role-review.mjs';
+import { liveRoleRows } from './review/role-review.mjs';
+import { CRITERIA_ROLE_LABELS } from './shape/stored-words.mjs';
 import { parseAzurePrUrl } from './azure-remote.mjs';
 import { isNeedsYouHold, isConfirmHold } from './shape/ship-ledger.mjs';
 import { checkGroupLine } from './shape/verifier.mjs';
@@ -342,7 +343,7 @@ export function runModel(run, opts = {}) {
   // Review A12: the live role-review rows (or the Refine line) under the status line; null when there are none.
   // QA 6: "?" means Worca is asking. A run in Needs you through its PR (or a stopped Watch PR) is a plain amber dot.
   return { state, ...meta, ...(fin ? { word: fin.word } : {}), symbol: prNeeds ? null : meta.symbol, line, lineSaysState, barLine, actions: [...actions], pr, prNeeds,
-    round, progress: prog, roles: liveRoleRows(r, { stage: prog ? prog.stage : null, criteria: opts.smallRunsOn === true && !!(r.stepper && r.stepper.careRun) }), ...(r.ticket && r.ticket.held ? { held: true } : {}),
+    round, progress: prog, roles: liveRoleRows(r, { stage: prog ? prog.stage : null, labels: opts.smallRunsOn === true && !!(r.stepper && r.stepper.careRun) ? CRITERIA_ROLE_LABELS : undefined }), ...(r.ticket && r.ticket.held ? { held: true } : {}),
     ...(prUnknown ? { prUnknown: true, ...PR_UNKNOWN_LOOK } : {}) };
 }
 

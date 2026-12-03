@@ -10,7 +10,7 @@ import { BLOCKING, normalizeSeverity } from '../graph/verdict.mjs';
 import { requirementChangedFeedback, oneLineText } from './req-change.mjs';
 import { noteTitle, noteClause } from './outline-note.mjs';
 import { verifyGateAnswer } from './verifier.mjs';
-import { criteriaWords } from './stored-words.mjs';
+import { criteriaWords, CRITERIA_ROLE_LABELS } from './stored-words.mjs';
 
 export const STOP_REASONS = Object.freeze(['check', 'objection', 'requirement']);
 /** The outline stop's findings line: the shared description tells the outline stop by it (slice 8, Decision 2). */
@@ -28,7 +28,7 @@ const opt = (value, label, sub, short, payload) => ({ value, label, sub, go: lab
 /** The names of the roles still objecting in the last round of `roleReviews` for `nodeId`, else ['Code review']. */
 function objectingRoles(roleReviews, nodeId, criteria = false) {
   const roles = roleReviews && Array.isArray(roleReviews.rounds) && roleReviews.rounds.length
-    ? roleSummaries(roleReviews, { ...(nodeId ? { node: nodeId } : {}), criteria }).filter((r) => r.open > 0).map((r) => r.label || r.key) : [];
+    ? roleSummaries(roleReviews, { ...(nodeId ? { node: nodeId } : {}), labels: criteria ? CRITERIA_ROLE_LABELS : undefined }).filter((r) => r.open > 0).map((r) => r.label || r.key) : [];
   return roles.length ? roles : ['Code review'];
 }
 
@@ -39,7 +39,7 @@ const plainTitle = (t) => String(t || '').replace(/^\s*\[?[A-Za-z][\w]*(?:-\w+)*
  *  blocking gate issue (its `role`, else `fallback`; an issue's `section` is a location, never a role). */
 function firstObjection(roleReviews, nodeId, open, fallback, criteria = false) {
   const rows = roleReviews && Array.isArray(roleReviews.rounds) && roleReviews.rounds.length
-    ? roleSummaries(roleReviews, { ...(nodeId ? { node: nodeId } : {}), criteria }) : [];
+    ? roleSummaries(roleReviews, { ...(nodeId ? { node: nodeId } : {}), labels: criteria ? CRITERIA_ROLE_LABELS : undefined }) : [];
   for (const r of rows) {
     const f = r.open > 0 && r.findings.find((x) => x.status === 'open' && blocks(x));
     if (f && plainTitle(f.title)) return { role: r.label || r.key, title: plainTitle(f.title) };

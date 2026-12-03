@@ -1382,7 +1382,7 @@ test('propose_run: shape and assess exist only with the perspective keys', async
   const today = schemaOf({});
   assert.deepEqual(Object.keys(today.properties), ['projectKey', 'workspaceId', 'noProject', 'workflowId', 'presetId', 'brief', 'source', 'title', 'guardrailsId', 'tags', 'memoryScope',
     'engine', 'execEnv', 'sourceBranch', 'featureBranch', 'sameAsSource', 'note', 'nodes', 'attachmentIds', 'sourceBranchByKey', 'commentIds', 'pr',
-    'when', 'every', 'until', 'count', 'overlap', 'maxFailures', 'after', 'afterPolicy', 'sourceFromPrevious'], 'no deps: today\'s schema');
+    'when', 'every', 'until', 'count', 'overlap', 'maxFailures', 'after', 'afterPolicy', 'sourceFromPrevious', 'replaces'], 'no deps: today\'s schema');
   assert.deepEqual(today.required, ['brief']);
   await checkRows([
     { name: 'empty perspectiveKeys: no shape fields', run: () => {
@@ -1546,4 +1546,50 @@ test('Small runs C4: change_requirement is listed only with the small-runs bundl
     .call('change_requirement', { featureId: 'f1', requirement: 'R-po-1', text: 'retry once', reason: 'r' });
   assert.deepEqual([ok.ok, ok.requested], [true, { kind: 'requirement', featureId: 'f1', requirement: 'R-po-1', text: 'retry once', reason: 'r' }]);
   assert.deepEqual(seen.at(-1), ['requirement', { featureId: 'f1', requirement: 'R-po-1', text: 'retry once', reason: 'r' }]);
+});
+
+test('05-1 propose_run: replaces is checked in the child with C3\'s words; guardrailsId and note say when to give them', async () => {
+  const { REPLACES_ERRORS } = await import('../src/core/ask/proposal-check.mjs');
+  const def = createAskTools(fake).list().find((d) => d.name === 'propose_run');
+  assert.equal(def.inputSchema.properties.replaces.description, 'the card id (card_…) of your own open proposal in this chat that this one revises: that card steps back');
+  assert.equal(def.inputSchema.properties.guardrailsId.description, 'guardrail set id, only when the user names one; omitted, the run takes the install\'s default');
+  assert.equal(def.inputSchema.properties.note.description, 'one line shown on the card, only when it adds what the card does not already show (≤ 200 chars)');
+  assert.match(def.description, /Leave guardrailsId out unless the user names a set; "permissive" is not allowed\./);
+  assert.doesNotMatch(def.description, /defaults to "normal"/);
+  await checkRows([
+    { name: 'a refused replaces answers {ok:false} with the dep\'s words and never reaches the validator', run: async () => {
+      const seen = [];
+      let validated = 0;
+      const t = createAskTools({ ...fake, validateProposal: async (i) => { validated += 1; return { ok: true, card: { echoed: i } }; },
+        replacesCheck: async (input) => { seen.push(input.replaces); return REPLACES_ERRORS.state(input.replaces, 'started'); } });
+      assert.deepEqual(await t.call('propose_run', { brief: 'x', replaces: 'card_0000beef' }),
+        { ok: false, errors: ['replaces: card_0000beef is started; propose without replaces'] });
+      assert.deepEqual([seen, validated], [['card_0000beef'], 0]);
+      assert.equal((await t.call('propose_run', { brief: 'x' })).ok, true, 'no replaces: the dep is not asked');
+      assert.deepEqual(seen, ['card_0000beef']);
+    } },
+    { name: 'a replaces the dep accepts goes on to the validator', run: async () => {
+      const t = createAskTools({ ...fake, replacesCheck: async () => null });
+      assert.equal((await t.call('propose_run', { brief: 'x', replaces: 'card_0000beef' })).ok, true);
+    } },
+    { name: 'the scope is checked first', run: async () => {
+      let asked = 0;
+      const t = createAskTools({ ...fake, pinnedScope: () => ({ projectKey: 'demo-00000001' }), replacesCheck: async () => { asked += 1; return null; } });
+      assert.equal((await t.call('propose_run', { brief: 'x', projectKey: 'other-00000003', replaces: 'card_0000beef' })).ok, false);
+      assert.equal(asked, 0);
+    } },
+    { name: 'defaultToolDeps.replacesCheck reads this thread\'s cards', run: async () => {
+      assert.equal(typeof defaultToolDeps({ threadId: null }).replacesCheck, 'function');
+      const th = createThread();
+      appendMessage(th.id, { role: 'assistant', text: 'here', status: 'done', blocks: [
+        { kind: 'card', id: 'card_0000beef', state: 'proposed', card: { target: 'project', projectKey: 'demo-00000001', brief: 'x' } },
+        { kind: 'card', id: 'card_00057a27', state: 'started', runId: 'r', card: { target: 'project', projectKey: 'demo-00000001', brief: 'x' } }] });
+      const check = defaultToolDeps({ threadId: th.id }).replacesCheck;
+      assert.equal(await check({ replaces: 'card_0000beef' }), null);
+      assert.equal(await check({ replaces: 'card_00057a27' }), REPLACES_ERRORS.state('card_00057a27', 'started'));
+      assert.equal(await check({ replaces: 'card_0000f00d' }), REPLACES_ERRORS.notYours('card_0000f00d'));
+      assert.equal(await check({ replaces: 'nope' }), REPLACES_ERRORS.badId);
+      assert.equal(await defaultToolDeps({ threadId: createThread().id }).replacesCheck({ replaces: 'card_0000beef' }), REPLACES_ERRORS.notYours('card_0000beef'), 'another chat\'s card');
+    } },
+  ]);
 });

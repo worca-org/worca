@@ -14,7 +14,7 @@ import { seedPipeline } from './helpers/db-seed.mjs';
 import { shipKit, stubShip, withShip, ghCalls } from './helpers/ship-world.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { readRunTags } from '../src/core/run-tags-store.mjs';
-import { editRunLabels, readRunLabels } from '../src/core/run-labels-store.mjs';
+import { readRunLabels } from '../src/core/run-labels-store.mjs';
 import { createThread, linkRun as askLinkRun, listMessages, appendMessage as askAppendMessage } from '../src/core/ask/store.mjs';
 
 useTempHome(after);
@@ -509,58 +509,6 @@ async function seedFeature(tag, p1, base = {}) {
   return { dir, f, thread };
 }
 
-test('s5: /changes posts a changes card with the run\'s PR; foreign verbs 400; Not now declines once', async () => {
-  const { id, thread } = await doneRunWithPr('s5-changes');
-  const r = await post(`/api/ask/threads/${thread.id}/changes`, { pipelineId: id, text: 'make it blue' });
-  assert.equal(r.status, 201, await r.clone().text());
-  const card = blocksOf(thread.id).at(-1);
-  assert.equal(card.card.type, 'changes');
-  assert.equal(card.card.landing.target.pr.number, 41);
-  assert.equal(card.card.landing.title, 'Changes to Add a chart · same branch, same PR');
-  const url = `/api/ask/threads/${thread.id}/cards/${card.id}`;
-  assert.equal((await post(url, { verb: 'ship-one' })).status, 400);
-  const nn = await post(url, { verb: 'not-now' });
-  assert.equal(nn.status, 200);
-  assert.equal((await nn.json()).block.state, 'declined');
-  assert.equal((await post(url, { verb: 'not-now' })).status, 409);
-});
-
-test('s5: a round starts tag-exempt with its origin\'s bare-key tag (saved before key:value) and carries round 2', async () => {
-  const { id, thread } = await doneRunWithPr('s5-round');
-  getDb().prepare("INSERT INTO run_tags (pipeline_id, key, value) VALUES (?, 'acme', '')").run(id);
-  await post(`/api/ask/threads/${thread.id}/changes`, { pipelineId: id, text: 'make it blue' });
-  const card = blocksOf(thread.id).at(-1);
-  assert.deepEqual(card.card.run.tags, ['acme']);
-  const r = await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { verb: 'start' });
-  assert.equal(r.status, 200, await r.clone().text());
-  const block = (await r.json()).block;
-  assert.deepEqual([block.state, block.card.result.round, block.card.result.pr], ['applied', 2, 41]);
-  const { branch } = await branchThenStop(block.card.result.runId);
-  assert.deepEqual(branch.roundOf, { pipelineId: id, round: 2, request: 'make it blue' });
-  // The HTTP body cannot claim either: `_cardStart` from a body is not the exemption, `roundOf` from a body is no marker.
-  const dir = gitDir('s5-body');
-  const bad = await post('/api/run', { prompt: 'x', projectDir: dir, _cardStart: true, tags: ['acme'] });
-  assert.equal(bad.status, 400, await bad.clone().text());
-  const plain = await post('/api/run', { prompt: 'x', projectDir: dir, roundOf: { pipelineId: id, round: 2, request: 'x' } });
-  assert.equal(plain.status, 200, await plain.clone().text());
-  const { runId } = await plain.json();
-  assert.equal((await branchThenStop(runId)).branch.roundOf, undefined);
-});
-
-test('s2: a round started from a run with tags and labels carries both', async () => {
-  const { id, thread } = await doneRunWithPr('s2-round');
-  getDb().prepare("INSERT INTO run_tags (pipeline_id, key, value) VALUES (?, 'client', 'acme')").run(id);
-  editRunLabels(id, ['hotfix']);
-  await post(`/api/ask/threads/${thread.id}/changes`, { pipelineId: id, text: 'make it blue' });
-  const card = blocksOf(thread.id).at(-1);
-  assert.deepEqual([card.card.run.tags, card.card.run.labels], [['client:acme'], ['hotfix']]);
-  const r = await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { verb: 'start' });
-  assert.equal(r.status, 200, await r.clone().text());
-  const block = (await r.json()).block;
-  const { pid } = await branchThenStop(block.card.result.runId);
-  assert.deepEqual([readRunTags(pid), readRunLabels(pid)], [['client:acme'], ['hotfix']]);
-});
-
 test('ordinary stays ordinary: in a thread with a finished run, chat messages are Ask turns — no card, and /reply is gone', async () => {
   const { thread } = await doneRunWithPr('s5-ordinary');
   assert.equal((await post(`/api/ask/threads/${thread.id}/reply`, { text: 'make it blue' })).status, 404);
@@ -574,19 +522,10 @@ test('ordinary stays ordinary: in a thread with a finished run, chat messages ar
   assert.equal(blocksOf(thread.id).filter((b) => b.card && (b.card.type === 'changes' || b.card.type === 'route')).length, 0);
 });
 
-test('propose_changes (askShapeAction) posts the same changes card /reply posted: the run\'s PR, round 2', async () => {
+test('propose_changes on a plain run: route_message is refused (askShapeAction)', async () => {
   const { _testing: t } = await import('../ui/server.mjs');
-  const { id, thread } = await doneRunWithPr('s5-tool-changes');
-  const r = t.askShapeAction({ kind: 'changes', pipelineId: id, request: 'make it blue' }, thread.id);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r.block.state, 'proposed');
-  assert.equal(r.block.card.type, 'changes');
-  assert.equal(r.block.card.landing.title, 'Changes to Add a chart · same branch, same PR');
-  assert.equal(r.block.card.landing.target.pr.number, 41);
-  assert.equal(r.block.card.landing.start, 'Start round 2');
+  const { thread } = await doneRunWithPr('s5-tool-changes');
   assert.match(t.askShapeAction({ kind: 'route', featureId: 'f1', text: 'x', guess: 'add', reason: 'r' }, thread.id).notice, /^Not applied: route_message is for a chat that follows a feature/);
-  assert.equal(t.askShapeAction({ kind: 'changes', pipelineId: 'beef0001', request: 'x' }, thread.id).notice, 'Not applied: this chat does not follow run beef0001');
-  assert.equal(listMessages(thread.id).length, 0, 'askShapeAction itself appends nothing: the turn stores the block');
 });
 
 test('route_message (askShapeAction): the model\'s guess on the Route card; Save for later stores an idea; Own run now starts from the base', async () => {
@@ -643,21 +582,6 @@ test('the turn context: a followed run gives ctx.shape', async () => {
   assert.deepEqual(ctx.shape, { run: { id, title: 'Add a chart', status: 'done', finished: true, pr: { number: 41, state: 'open' }, rounds: 1 } });
 });
 
-test('s5: a Watch PR fix run started through prWatcherDeps is stored as round 2 of the PR\'s run; no block in its thread', async () => {
-  const { _testing: testing } = await import('../ui/server.mjs');
-  const { id, dir, thread } = await doneRunWithPr('s5-fix');
-  const before = blocksOf(thread.id).length;
-  const runId = `fix-${id}`;
-  const r = await testing.prWatcherDeps.startRun({ prompt: 'fix it', projectDir: dir, mock: true, featureBranch: 'feat/x', syncBeforeStart: false },
-    { startedBy: 'pr-watch', runId, roundOf: { pipelineId: id, request: 'fix failing checks', kinds: ['checks'] } });   // no pr_watch_runs reservation here
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-  const { pid, branch } = await branchThenStop(runId);
-  assert.deepEqual(branch.roundOf, { pipelineId: id, round: 2, request: 'fix failing checks', by: 'watch', kinds: ['checks'] });
-  const got = await (await fetch(`${base}/api/ask/runs/${id}`)).json();
-  assert.deepEqual(got.extras.rounds.map((x) => [x.round, x.pipelineId, x.by]), [[2, pid, 'watch']]);
-  assert.equal(blocksOf(thread.id).length, before);
-});
-
 // ── Guardrails of card-started runs: inherited from the run they change; a Chat card never lands on Permissive by default ──
 const { prepare: dbPrepare, GUARDRAILS_DEFAULT_META_KEY } = await import('../src/core/db.mjs');
 /** Run `fn` on an install whose default set is Permissive (a pre-v81 install). */
@@ -679,30 +603,6 @@ const startCard = async (threadId, cardId, body) => {
   return (await r.json()).block.card.result.runId;
 };
 
-test('guardrails: on a Permissive-default install a round inherits Normal from the Normal run it changes', async () => {
-  await onPermissiveDefault(async () => {
-    const { id, thread } = await doneRunWithPr('gr-round');
-    setGuardrails(id, 'normal');
-    await post(`/api/ask/threads/${thread.id}/changes`, { pipelineId: id, text: 'make it blue' });
-    const card = blocksOf(thread.id).at(-1);
-    assert.equal(card.card.run.guardrailsId, 'normal');
-    assert.deepEqual(await startedGuardrails(await startCard(thread.id, card.id, { verb: 'start' })), { id: 'normal', note: null });
-  });
-});
-
-test('guardrails: a follow-up from a Changes card (merged PR) inherits the changed run\'s set', async () => {
-  const { persistPrState } = await import('../src/core/artifacts.mjs');
-  await onPermissiveDefault(async () => {
-    const { id, thread } = await doneRunWithPr('gr-follow');
-    persistPrState(id, { url: 'https://github.com/o/r/pull/41', number: 41, state: 'MERGED' });
-    setGuardrails(id, 'secure');
-    await post(`/api/ask/threads/${thread.id}/changes`, { pipelineId: id, text: 'add a legend' });
-    const card = blocksOf(thread.id).at(-1);
-    assert.equal(card.card.landing.kind, 'follow-up');
-    assert.deepEqual(await startedGuardrails(await startCard(thread.id, card.id, { verb: 'start' })), { id: 'secure', note: null });
-  });
-});
-
 test('guardrails: Own run now starts on the feature\'s set; Add to the feature queues a run on it', async () => {
   const { _testing: t } = await import('../ui/server.mjs');
   const { getTicket } = await import('../src/core/scheduler.mjs');
@@ -719,35 +619,6 @@ test('guardrails: Own run now starts on the feature\'s set; Add to the feature q
     const slice = featureView(f.id).slices.at(-1);
     assert.equal(getTicket(slice.ticketId, { withRequest: true }).request.guardrailsId, 'secure');
   });
-});
-
-test('guardrails: a Changes round from a run with no stored set lands on Normal, not the Permissive default, and says so', async () => {
-  await onPermissiveDefault(async () => {
-    const { id, thread } = await doneRunWithPr('gr-legacy');
-    await post(`/api/ask/threads/${thread.id}/changes`, { pipelineId: id, text: 'make it blue' });
-    const card = blocksOf(thread.id).at(-1);
-    assert.equal(Object.hasOwn(card.card.run, 'guardrailsId'), false);
-    const runId = await startCard(thread.id, card.id, { verb: 'start' });
-    const e = runs.get(runId);
-    await waitFor(() => e.events.some((ev) => ev.type === 'log' && /Guardrails: Normal/.test(ev.text || '')), 60000);
-    const pid = await pipelineOfRun(runId);
-    const audit = () => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ?').all(pid).map((r) => r.text);
-    await waitFor(() => audit().some((t) => /Guardrails: Normal, not Permissive/.test(t)), 60000);
-    const got = await startedGuardrails(runId);
-    assert.equal(got.id, 'normal');
-    assert.match(got.note, /Guardrails: Normal, not Permissive — the install default is Permissive/);
-  });
-});
-
-test('guardrails: a Changes round from a run stored on Permissive starts on Normal and says why', async () => {
-  const { id, thread } = await doneRunWithPr('gr-perm');
-  setGuardrails(id, 'permissive');
-  await post(`/api/ask/threads/${thread.id}/changes`, { pipelineId: id, text: 'make it blue' });
-  const card = blocksOf(thread.id).at(-1);
-  assert.equal(card.card.run.guardrailsId, 'permissive');
-  const got = await startedGuardrails(await startCard(thread.id, card.id, { verb: 'start' }));
-  assert.equal(got.id, 'normal');
-  assert.match(got.note, /the run it changes is on Permissive/);
 });
 
 test('guardrails: a feature\'s landing facts read each slice\'s stored set from its run', async () => {

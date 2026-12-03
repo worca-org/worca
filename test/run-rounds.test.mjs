@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 useTempHome(test.after);
-const { roundsOf, roundOrigin, nextRound, setRoundOutcome } = await import('../src/core/shape/rounds.mjs');
+const { roundsOf, roundOrigin, nextRound, setRoundOutcome } = await import('../src/core/run-rounds.mjs');
 
 test('roundsOf lists each origin\'s rounds in order; roundOrigin is one hop', () => {
   seedPipelineRow({ id: 'aaaa0001', status: 'done', branch: { source: 'dev', feature: 'worca/c-1' } });

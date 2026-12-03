@@ -3,8 +3,9 @@
 import { changelogWithFeature } from '../../shared/shape/slices.mjs';
 import { parseReleaseChoice } from '../../shared/release-version.mjs';
 import { followUpsBlock, followUpsNotListed } from '../../shared/shape/follow-ups.mjs';
+import { SHIP_MODES } from '../../shared/ship-modes.mjs';
 
-export const SHIP_MODES = Object.freeze(['stacked', 'one']);
+export { SHIP_MODES };
 
 /**
  * The combined body of the one PR: a section per slice. `keptUrl` is a draft that becomes the one PR (not closed).

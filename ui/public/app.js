@@ -173,6 +173,7 @@ import { registerChatActionCards, refreshChatPrWatch } from './chat/action-cards
 import { registerScopeSwitchCard } from './chat/scope-switch-card.mjs';
 import { registerEnvironmentCard } from './chat/environment-card.mjs';
 import { registerQuestionCard } from './chat/question-card.mjs';
+import { registerRunQuestionCard } from './chat/run-question-card.mjs';
 import { registerFilesCard, filesForViewer, fileViewerUrls } from './chat/files-card.mjs';
 import { createTerminalTool } from './terminal-pane.mjs';
 import { createToolPanel } from './tool-panel.mjs';
@@ -407,6 +408,7 @@ import { memberStatusOf, resumeAfterOf, resumeLabel, resumeNote } from '../../sr
 import { plainRunNames } from '../../src/shared/shape/stop-description.mjs';
 import { fixCauseText } from '../../src/shared/shape/verifier.mjs';
 import { registerChatRunCard } from './chat/run-card.mjs';
+import { registerRunProposalCard } from './chat/run-proposal-card.mjs';
 import { registerDirectionAddon } from './chat/direction.mjs';
 import { mountNewRunAttach, newRunScope, jsonFetcher as attachFetcher } from './requirements-attach/entries.mjs';
 import { createAttachStore } from './requirements-attach/store.mjs';
@@ -417,12 +419,13 @@ import { suggestTitle } from './requirements-attach/title.mjs';
 import { attachHashSearch } from './requirements-attach/hash-search.mjs';
 import { revalidate as revalidateAttached } from './requirements-attach/revalidate.mjs';
 import { renderPlanBody } from './shape/plan-body.mjs';
+import { renderAgreementAsk } from './requirements-attach/agreement-card.mjs';
 import { renderOutlineBody } from './shape/outline-body.mjs';
 import { renderFeature, featureModelOf, renderFeatureRequirements, paintFeatureDecisions, paintFeatureLogTab } from './shape/feature-view.mjs';
 import { shipWaitText, featureStateLine, featureControls } from './shape/feature-card.mjs';
 import { featureCostModel } from './shape/feature-cost.mjs';
 import { stopLinesOf, openStopLine } from './shape/stop-list.mjs';
-import { renderReleaseRow } from './shape/release-row.mjs';
+import { renderReleaseRow } from './history/release-row.mjs';
 import { featureFocusOf, focusFeatureControl, featureMenuItems, paintResumeMenuTurn, repaintStopHosts, REPLAN_CONFIRM, haltedResumeOf, drawsStoppedStop } from './shape/feature-actions.mjs';
 import { decorateShapingQuestions } from './shape/questions.mjs';
 import { isShapingRun, shaperWait } from './shape/plan-text.mjs';
@@ -432,7 +435,7 @@ import { renderPrototypeBody } from './shape/prototype-body.mjs';
 import { pushPrototypeFrame, onPrototypeFrame } from './shape/prototype-build.mjs';
 import { installInputMode } from './input-mode.mjs';
 import { noteAnswer, forgetAnswer } from './shape/step-receipt.mjs';
-import { renderChecklistGroups } from './shape/checklist-view.mjs';
+import { renderChecklistGroups } from './runs/review-checklists.mjs';
 import { toggleMenu, openMenu, closeMenus } from './workflows/menu.mjs';
 import { renderAskForm } from './ask/form-renderer.mjs';
 import { renderNightForm, readNightForm, updateAwaySummary } from './night-mode-form.mjs';
@@ -7312,7 +7315,9 @@ registerAskRenderer('plan', {
   title: (pq) => (pq.plan && pq.plan.outline ? `Slices ready for your approval · v${pq.plan.round || 1}` : `Plan ready for your approval · v${(pq.plan && pq.plan.round) || 1}`),
   count: (pq) => { const c = pq.plan && pq.plan.check; return c && Number.isFinite(c.total) ? `${pq.plan.outline ? 'Outline' : 'Shape'} ${c.passed}/${c.total}` : null; },
   // Small runs C3 (D11): a marked run's stop on a plan ask is drawn by the gate card, as one question.
-  render: (panel, pq, ctx) => (pq.stop
+  render: (panel, pq, ctx) => (pq.plan && pq.plan.attached
+    ? renderAgreementAsk(panel, pq, { ...planBodyDeps(ctx), ...stepStopDeps(ctx, pq, panel) })
+    : pq.stop
     ? renderGateCard(panel, pq, { ...stepDeps(ctx, pq), ...stopDeps(ctx, pq, panel), tagLevel, submit: (p) => stepPost(ctx.run, p) })
     : pq.plan && pq.plan.outline
     ? renderOutlineBody(panel, pq, { ...outlineBodyDeps(ctx), ...stepStopDeps(ctx, pq, panel) })
@@ -35205,6 +35210,7 @@ const chatRunControls = {
 if (typeof window !== 'undefined' && window.__np) window.__np.chatRunControls = chatRunControls;
 // CONTRACT §3: registered before createAskPanel runs (this line evaluates long before the mount at the end of the file).
 chatRunCards = registerChatRunCard({ controls: chatRunControls, runStore: askRunStore });
+registerRunProposalCard();                     // plan 05 (05-2b): a plain run proposal is the four-line card
 registerDirectionAddon();                      // R10: the composer's "→ <run title>" chip
 // Attach Requirements features to a New run: the button, the `#` search in both prompt boxes, and the title hint.
 const pullBtn = document.getElementById('pull-from-requirements');
@@ -45354,6 +45360,9 @@ function scopeChatTo(project) {
 registerScopeSwitchCard();
 registerEnvironmentCard();   // the environment card: a project's spec, build or sandbox settings (docs/environment-spec.md)
 registerQuestionCard();   // freeform chat D5: the ask_question card (Open in worca parity)
+// Plan 06 (C8): a run's question as its own card, drawn and answered by the run page's own renderers through the chat
+// run card's controls (v3 Δ6: chatRunControls.answer is the chat's delegate; a .qpanel's buttons send nothing alone).
+registerRunQuestionCard({ controls: { paintQuestion: chatPaintQuestion, releaseQuestion: chatReleaseQuestion, answer: (ref, id, payload) => chatRunControls.answer(ref, id, payload) } });
 // A chat's design cards (rounds, design questions, sound): drawn by the design open beside the chat (designChatHost).
 const designChatCards = registerDesignChatCards({ doc: document, studio: () => designStudio?.studio || null });
 // The chat files card (show_files) and its built-in file renderers, registered before the chat mounts too.

@@ -15,7 +15,6 @@ const SPLIT_SR = { id: 'o1', kind: 'plan', plan: { round: 1, revisable: true, ou
 const REQUIREMENTS = { id: 'q1', kind: 'plan', plan: { round: 1, revisable: true, criteria: { ok: true, passed: 8, total: 8, items: [], criteria: [] }, decisions: [] } };
 const REQ_ERROR = { id: 'q2', kind: 'plan', plan: { round: 1, revisable: true, error: { message: 'boom' } } };
 const GATE = { id: 'g1', kind: 'gate', issues: [] };
-const RECOVERY = { id: 'r1', kind: 'recovery', recovery: { cls: 'auth', options: [{ id: 'retry' }, { id: 'pause' }] } };
 const CLARIFY = { id: 'c1', kind: 'questions', questions: [{ id: 'a', question: 'Where?' }, { id: 'b', question: 'Who?' }] };
 const CARE = { id: 'care-1', kind: 'care', care: { pick: { position: 'thorough', reason: 'r' } } };
 const TWO = { answers: [{ id: 'a', question: 'Where?', choice: 'Chat' }, { id: 'b', question: 'Who?', choice: 'Admins' }] };
@@ -36,11 +35,6 @@ const ROWS = [
   ['small runs Split, approve keeping 2 objections', SPLIT_SR, { decision: 'approve', approveEach: false, openObjections: 'kept' }, {}, 'Runs approved · 2 objections kept'],
   ['small runs Split, approve', SPLIT_SR, { decision: 'approve', approveEach: false }, {}, 'Runs approved'],
   ['small runs Split, revise', SPLIT_SR, { decision: 'revise', feedback: 'x' }, {}, 'Changes asked · Runs'],
-  ['gate, another', GATE, { decision: 'another' }, {}, 'Another cycle started'],
-  ['gate, continue', GATE, { decision: 'continue' }, {}, 'Accepted as is'],
-  ['recovery, retry', RECOVERY, { decision: 'retry' }, {}, 'Retried'],
-  ['recovery, pause', RECOVERY, { decision: 'pause' }, {}, 'Paused'],
-  ['recovery, abort', RECOVERY, { decision: 'abort' }, {}, 'Aborted'],
   ['clarify, shaping, 2 of 2', CLARIFY, TWO, { shaping: true }, 'Clarify · 2 answers'],
   ['care below the pick (B2)', CARE, { care: { position: 'lean' } }, {}, 'Care: Lean · your choice · Worca recommended Thorough'],
   ['care at the pick (B2)', CARE, { care: { position: 'thorough' } }, {}, "Care: Thorough · Worca's pick"],
@@ -92,26 +86,9 @@ test('noteAnswer then namedAnswer returns { text, answers }; forgetAnswer clears
   forgetAnswer('run-a', 'g1');
 });
 
-test('a note on run A\'s question never names run B\'s question with the same id (engine ids repeat across runs)', () => {
-  noteAnswer('run-a', { ...GATE, id: 'gate-review-1' }, { decision: 'another' });
-  assert.equal(namedAnswer('run-b', 'gate-review-1'), null);
-  assert.equal(namedAnswer('run-a', 'gate-review-1').text, 'Another cycle started');
-  forgetAnswer('run-b', 'gate-review-1');
-  assert.equal(namedAnswer('run-a', 'gate-review-1').text, 'Another cycle started', 'forgetting run B leaves run A');
-  forgetAnswer('run-a', 'gate-review-1');
-});
-
 test('noteAnswer keeps nothing for a kind without a step name', () => {
   noteAnswer('run-a', CLARIFY, TWO);
   assert.equal(namedAnswer('run-a', 'c1'), null);
-});
-
-test('the 201st note evicts the first', () => {
-  for (let i = 0; i < 201; i++) noteAnswer('run-a', { ...GATE, id: `n${i}` }, { decision: 'continue' });
-  assert.equal(namedAnswer('run-a', 'n0'), null);
-  assert.equal(namedAnswer('run-a', 'n1').text, 'Accepted as is');
-  assert.equal(namedAnswer('run-a', 'n200').text, 'Accepted as is');
-  for (let i = 0; i < 201; i++) forgetAnswer('run-a', `n${i}`);
 });
 
 test('D16: a plan approve with role-review rounds names the roles and the open issue accepted; without rounds it stays planApprovedText', async () => {
@@ -122,43 +99,6 @@ test('D16: a plan approve with role-review rounds names the roles and the open i
   assert.equal(got, planApprovedLine(rr));
   assert.match(got, /^Plan approved · \d+ roles? reviewed/);
   assert.equal(stepReceipt(PLAN({ round: 2, roleReviews: { rounds: [] } }), { decision: 'approve' }), 'Plan approved · after 1 round of changes');
-});
-
-// #990 slice 4: the Review loop's gate card lists the code roles through the ONE role-rows component (jsdom, in-process).
-const codeRound = () => {
-  const f = (id, severity, status) => ({ id, severity, title: id, section: 'src/a.mjs:4', fix: `fix ${id}`, status });
-  const role = (key, label, findings) => ({ key, label, skipped: false, checklist: [], findings });
-  return { pass: 1, round: 3, node: 'n_review', target: 'diff', plan: 'p', roles: [
-    role('correctness', 'Correctness', [f('correctness-3-1', 'major', 'open')]),
-    role('security', 'Security', []),
-    role('fit', 'Project fit', [f('fit-3-1', 'minor', 'open')])] };
-};
-async function gateCard(pq) {
-  const { JSDOM } = await import('jsdom');
-  const { renderGateCard } = await import('../ui/public/shape/step-card.mjs');
-  const doc = new JSDOM('<!doctype html><body></body>').window.document;
-  const panel = doc.createElement('div');
-  renderGateCard(panel, pq, { doc, title: 'Review needs a decision', chip: 'Gate', wireCopy: '', tagLevel: () => {}, submit: async () => true });
-  return panel;
-}
-const GATE_ISSUES = [{ severity: 'major', title: 'correctness-3-1: race', detail: 'lock it', location: 'src/a.mjs:4' }];
-
-test('Review gate card lists the code role rows through the role-rows component, with no second issue list', async () => {
-  const panel = await gateCard({ id: 'gate-n_review-3', kind: 'gate', nodeId: 'n_review', issues: GATE_ISSUES, roleReviews: { rounds: [codeRound()] } });
-  const rows = [...panel.querySelectorAll('.plan-roles .plan-check-row')];
-  assert.deepEqual(rows.map((r) => r.querySelector('.plan-check-label').textContent.split(' · ')[0]), ['Correctness', 'Security', 'Project fit']);
-  assert.equal(panel.querySelectorAll('.plan-role-line').length, 1);
-  assert.equal(panel.querySelector('.plan-role-line .plan-fold-text').textContent, 'Reviewed by 3 roles · 1 open');
-  assert.equal(panel.querySelectorAll('ul.issues').length, 0, 'the rows\' Show already lists the findings');
-  assert.equal(panel.querySelector('.plan-finding-section').textContent, 'src/a.mjs:4');
-  assert.ok(panel.querySelector('.gate-another') && panel.querySelector('.gate-continue'), 'the buttons are unchanged');
-  assert.match(panel.querySelector('.gate-intro').textContent, /with open issues/);
-});
-
-test('the gate card without roleReviews keeps its issue list', async () => {
-  const panel = await gateCard({ id: 'gate-n_review-3', kind: 'gate', nodeId: 'n_review', issues: GATE_ISSUES });
-  assert.equal(panel.querySelectorAll('ul.issues li').length, 1);
-  assert.equal(panel.querySelectorAll('.plan-roles').length, 0);
 });
 
 test('C1: the Prototype receipts: the remark that changed a requirement, the confirm, the skip; nothing for the rest', () => {

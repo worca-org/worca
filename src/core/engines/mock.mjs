@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 // propose_workflow with — both pure (no DB, no spawn).
 import { mockShapeFor } from '../auto/recipes.mjs';
 import { normalizeShape } from '../../shared/graph/assemble.mjs';
-import { extractChecklist } from '../../shared/shape/checklist.mjs';
+import { extractChecklist } from '../../shared/review/checklist.mjs';
 import { criteriaList } from '../../shared/review/coverage.mjs';
 import { uncoveredTitle } from '../../shared/review/requirements-coverage.mjs';
 import { extractText, extractResultCost } from './claude.mjs';

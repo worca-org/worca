@@ -18,6 +18,13 @@ export function criteriaWords(on) {
   return on ? WORDS_ON : WORDS_OFF;
 }
 
+/** Slice 12 (D12): the coverage role (key `requirements`) as drawn under the new words; its stored label stays. Passed as
+ *  `labels` to the role-review helpers (src/shared/review/role-review.mjs). */
+export const CRITERIA_ROLE_LABELS = Object.freeze({ requirements: criteriaWords(true).name });
+
+/** The coverage role's label: "Story criteria" with `criteria`, else `label`. */
+export const coverageLabel = (key, label, criteria = false) => (criteria && key === 'requirements' ? criteriaWords(true).name : label);
+
 /** "1 criterion" / "{n} criteria" on, "1 requirement" / "{n} requirements" off. A non-integer count reads as 0. */
 export function criteriaCount(n, on) {
   const k = Number.isInteger(n) ? n : 0;

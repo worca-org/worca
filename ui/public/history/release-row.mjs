@@ -1,4 +1,4 @@
-// ui/public/shape/release-row.mjs — Shaper s4: "Add a release" → "Release v1.12.0 · draft after merge · Edit".
+// ui/public/history/release-row.mjs (moved out of ui/public/shape/, plan 08 slice 08-2) — Shaper s4: "Add a release" → "Release v1.12.0 · draft after merge · Edit".
 // One component for the Ship card (chat, group page, Plans) and the single-run Ship it dialog.
 import { isReleaseVersion } from '../../../src/shared/release-version.mjs';
 import { icon } from '../icons.mjs';

@@ -169,7 +169,7 @@
   --r-xs:4px;               /* chips, badges, tags, inner segments, bar ends */
   --r-sm:6px;               /* controls: buttons, inputs, selects, segment containers, menu items, tooltips */
   --r-md:8px;               /* cards, panels, dialogs, menus, popovers */
-  --r-lg:12px;              /* the chat composer shell only */
+  --r-lg:12px;              /* the chat composer shell and the raised chat cards (.rpc-card) */
   --r-pill:999px;           /* switch tracks only */
   --r-card:var(--r-md);
   --r-ctrl:var(--r-sm);
@@ -182,6 +182,7 @@
   --shadow-menu:0 12px 34px light-dark(rgba(25,25,27,.12),rgba(0,0,0,.8));
   --shadow-dock:0 -8px 24px light-dark(rgba(25,25,27,.08),rgba(0,0,0,.45));   /* a panel docked at the bottom (step log drawer) */
   --knob-shadow:0 1px 3px light-dark(rgba(0,0,0,.18),rgba(0,0,0,.6));
+  --shadow-raised:0 1px 2px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.4));   /* the raised chat cards only (.rpc-card) */
   /* Spacing (docs/design-system.md › Spacing): one card padding, one compact padding for tiles and list cards. */
   --pad-card:24px;--pad-tile:16px;
   /* Named color-mix recipes (› Colour): a recipe used twice is a token. Per-element ones (var(--c), currentColor) stay inline. */

@@ -1,8 +1,9 @@
+// ui/public/runs/review-checklists.mjs (moved out of ui/public/shape/checklist-view.mjs, plan 08 slice 08-2).
 // "Perspective checklists" on the run page's and History's Overview (spec D7, D23): the latest review cycle as one
 // summary line, its unmet / unproven items open, its met and n/a items folded behind a button, and earlier cycles
 // behind one more. Pure DOM over the saved review rows (readPipelineExtras), no globals.
 import { icon } from '../icons.mjs';
-import { checklistTally, checklistTallyText } from '../../../src/shared/shape/review-checklist.mjs';
+import { checklistTally, checklistTallyText } from '../../../src/shared/review/checklist.mjs';
 
 const STATUS_LABEL = Object.freeze({ met: 'Met', unmet: 'Unmet', na: 'N/A', missing: 'Not reported' });
 let seq = 0;   // aria-controls ids, unique across mounts

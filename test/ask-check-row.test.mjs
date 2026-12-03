@@ -1,4 +1,4 @@
-// test/ui-shape-check-row.test.mjs — the ONE check-row component and the ONE fold() (shaper-cards D7): a check line
+// test/ask-check-row.test.mjs (was test/ui-shape-check-row.test.mjs) — the ONE check-row component and the ONE fold() (shaper-cards D7): a check line
 // that unfolds neutral ✓ / ✕ rows; and the scan that keeps every other copy out of ui/public.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,7 +6,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
-import { fold, swapOpen, buildCheckRows, buildCheckFold } from '../ui/public/shape/check-row.mjs';
+import { fold, swapOpen, buildCheckRows, buildCheckFold } from '../ui/public/ask/check-row.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -131,22 +131,22 @@ const strip = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\
 const FILES = walk(join(ROOT, 'ui/public')).map((p) => ({ rel: relative(ROOT, p).split('\\').join('/'), src: strip(readFileSync(p, 'utf8')) }));
 const hits = (re, files = FILES) => files.filter((f) => re.test(f.src)).map((f) => f.rel);
 
-test('scan: plan-check-row is drawn only by ui/public/shape/check-row.mjs', () => {
-  assert.deepEqual(hits(/plan-check-row/), ['ui/public/shape/check-row.mjs']);
+test('scan: plan-check-row is drawn only by ui/public/ask/check-row.mjs', () => {
+  assert.deepEqual(hits(/plan-check-row/), ['ui/public/ask/check-row.mjs']);
 });
 
-test('scan: under ui/public/shape/ fold() is defined only in check-row.mjs', () => {
-  const shape = FILES.filter((f) => f.rel.startsWith('ui/public/shape/'));
-  assert.deepEqual(hits(/function fold\(|const fold = \(/, shape), ['ui/public/shape/check-row.mjs']);
+test('scan: under ui/public/ask/ fold() is defined only in check-row.mjs', () => {
+  const shape = FILES.filter((f) => f.rel.startsWith('ui/public/ask/'));
+  assert.deepEqual(hits(/function fold\(|const fold = \(/, shape), ['ui/public/ask/check-row.mjs']);
 });
 
 test('scan: no held layout, no chip check row, no "Run this plan" anywhere', () => {
   for (const re of [/renderHeld/, /paintChecks/, /buildCheckRow\(/, /Run this plan/]) assert.deepEqual(hits(re), [], String(re));
 });
 
-test('scan: the gate-another button is created only in ui/public/shape/step-card.mjs (the delegate only names it)', () => {
+test('scan: the gate-another button is created only in ui/public/ask/gate-card.mjs (the delegate only names it)', () => {
   // D19: question-delegate.mjs keeps its DECISIONS map and Q_BUTTONS, which the run page's one delegate still uses.
-  assert.deepEqual(hits(/(?<![.\w-])gate-another\b/), ['ui/public/question-delegate.mjs', 'ui/public/shape/step-card.mjs']);
+  assert.deepEqual(hits(/(?<![.\w-])gate-another\b/), ['ui/public/ask/gate-card.mjs', 'ui/public/question-delegate.mjs']);
 });
 
 // Shaper requirements s3 (D10): the ledger's item states. A marked item passes the count; not met keeps its ✕ and
@@ -194,7 +194,7 @@ test('a row item with an `action` ends with that button; a row without one is un
 });
 
 test('checkMark wait: the box holds one wrapped dev status dot (the grey waiting ring), no own ring and no text', async () => {
-  const { checkMark } = await import('../ui/public/shape/check-row.mjs');
+  const { checkMark } = await import('../ui/public/ask/check-row.mjs');
   const mark = checkMark(doc, 'wait');
   assert.ok(mark.matches('.plan-check-mark.is-wait'));
   assert.equal(mark.children.length, 1);
@@ -278,7 +278,7 @@ test('s13: an icon item\'s row is byte-identical through iconCell', () => {
 });
 
 test('s13 iconCell: the one helper draws the role icon cell, the empty column for "", and nothing for anything else', async () => {
-  const { iconCell } = await import('../ui/public/shape/check-row.mjs');
+  const { iconCell } = await import('../ui/public/ask/check-row.mjs');
   assert.equal(typeof iconCell, 'function', 'check-row.mjs exports iconCell');
   const icon = { name: 'scale', label: 'Compliance' };
   const [row] = buildCheckRows(doc, { items: [{ ...ROLE_ROW(), icon }] });

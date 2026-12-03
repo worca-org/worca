@@ -1,7 +1,8 @@
 // src/core/chat/card-render.mjs — freeform chat (D4/D10): what a chat conversation shows for one Ask message, built
 // from persisted data only. Executable controls come from this table and the card's own fields, never from model
 // prose. Pure: ids for refs come from the injected `issue(action, cardId, state)`.
-import { runSourceOf } from '../ask/source-spec.mjs';
+import { cardTarget, namedOf } from '../../shared/run-card-body.mjs';
+import { RUN_QUESTION_TYPE } from '../../shared/run-question.mjs';
 
 /** Run-card fields only worca can start. A task source (`source`, an issue-backed proposal) is NOT one: chat sends its
  *  reference exactly as the browser does (runBodyFromCard). src/core/ask/prompt.mjs renderChatChannelSection tells the
@@ -13,16 +14,9 @@ export const NO_LINK_HINT = 'Open worca in a browser and pick this conversation 
 export const SELECT_MAX_OPTIONS = 25;
 /** A select option's value is at most 100 characters (channel-protocol CONTROL_LIMITS.optionValue). */
 const OPTION_VALUE_MAX = 100;
+// 05-2a (C7): the Start body moved to src/shared/run-card-body.mjs, one builder for the browser and for chat channels.
+export { cardTarget, runBodyFromCard } from '../../shared/run-card-body.mjs';
 const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
-
-/** The run card's target exactly as the browser reads it (ask-panel.mjs:5093): `card.target` decides; a legacy card
- *  without `target` (before P3) is read from its ids. null = no usable target. */
-export function cardTarget(card) {
-  if (!card || typeof card !== 'object') return null;
-  if (card.target === 'none' || card.target === 'workspace' || card.target === 'project') return card.target;
-  if (card.target !== undefined && card.target !== null) return null;
-  return card.workspaceId ? 'workspace' : card.projectKey ? 'project' : null;
-}
 
 /** Is a proposed run card startable from chat (D4 row 1)? */
 export function isNativeRunCard(card) {
@@ -58,62 +52,6 @@ export function needsWorcaReason(card) {
   return why.length ? why.join(', ') : 'a target chat cannot resolve';
 }
 
-/** The browser's Start body for an UNTOUCHED card (ask-panel.mjs collectCardBody + proposalOverlay with the lane not
- *  loaded), from the card's persisted fields only. null = the project is no longer registered. */
-export function runBodyFromCard(card, { projectDirOf, threadId, cardId }) {
-  const body = {
-    prompt: String(card.brief || ''),
-    workflowId: card.workflowId || 'wf_default',
-    guardrailsId: card.guardrailsId,
-    ...(card.title ? { title: card.title } : {}),
-    mock: false,
-    askThreadId: threadId, askCardId: cardId,
-  };
-  if (card.memoryScope && body.workflowId === 'wf_memory_defrag') body.memoryScope = card.memoryScope;
-  if (Array.isArray(card.tags) && card.tags.length) body.tags = card.tags;
-  if (card.engine) body.engine = card.engine;
-  // ask-panel.mjs collectCardBody: a tracker task is sent as its reference, never as a prompt (POST /api/run takes
-  // source OR prompt). runSourceOf keeps type/plugin/sourceId/taskId/profile/inputs; the display fields (displayName,
-  // title, url, profileVia) stay on the card. The run fetches the task itself when it starts.
-  if (card.source) { delete body.prompt; body.source = runSourceOf(card.source); }
-  const nodes = {};
-  // Parity with ask-panel.mjs:3824: the proposed per-agent picks apply only to the workflow they were proposed for.
-  if (card.workflowId === body.workflowId && card.nodes && typeof card.nodes === 'object' && !Array.isArray(card.nodes)) {
-    for (const [id, p] of Object.entries(card.nodes)) {
-      if (!p || typeof p !== 'object' || typeof p.model !== 'string' || !p.model) continue;
-      nodes[id] = { model: p.model, effort: typeof p.effort === 'string' ? p.effort : '',
-        ...(typeof p.subagentModel === 'string' && p.subagentModel ? { subagentModel: p.subagentModel } : {}) };
-    }
-  }
-  if (Object.keys(nodes).length) body.overlay = { nodes };
-  const target = cardTarget(card);
-  // ask-panel.mjs:5719: a No-project card sends noProject and NO branch field (validateProposal set every target id null).
-  if (target === 'none') return { ...body, noProject: true };
-  // ask-panel.mjs collectCardBody: the card's "Pull request when done" starts at its proposed pick, and a project run
-  // keeps the proposal's slices mode; none of either: the setting decides.
-  const pr = { ...(card.pr && typeof card.pr.open === 'string' && card.pr.open ? { open: card.pr.open } : {}),
-    ...(card.pr && card.pr.slices && target === 'project' ? { slices: card.pr.slices } : {}) };
-  if (Object.keys(pr).length) body.pr = pr;
-  // ask-panel.mjs:5721-5726: the "Run on the source branch" switch starts checked when the card proposes it; then the
-  // run commits onto the source branch and no featureBranch is sent.
-  if (card.sameAsSource === true) body.sameAsSource = true;
-  else if (card.featureBranch) {
-    body.featureBranch = card.featureBranch;
-    if (card.featureBranchDerived === true) body.featureBranchSuggested = true;
-  }
-  if (target === 'workspace') {
-    body.workspaceId = card.workspaceId;
-    if (card.sourceBranch) body.sourceBranch = card.sourceBranch;
-    if (card.sourceBranchByKey && typeof card.sourceBranchByKey === 'object') body.sourceBranchByKey = card.sourceBranchByKey;
-    return body;
-  }
-  const dir = projectDirOf(card.projectKey);
-  if (!dir) return null;      // the project is no longer registered: the bridge says so and offers Open in worca
-  body.projectDir = dir;
-  if (card.sourceBranch) body.sourceBranch = card.sourceBranch;
-  return body;
-}
-
 /** D12: No project, then projects by name, then workspaces by name, capped at SELECT_MAX_OPTIONS. `hidden` counts the
  *  scopes left out (the header then points to worca). Rows: listProjects() {key,name}, listWorkspaces() {id,name}. */
 export function scopeSelectOptions({ projects = [], workspaces = [] } = {}) {
@@ -136,7 +74,8 @@ function runCardText(block) {
   const where = t === 'none' ? 'No project' : (t === 'workspace' ? c.workspaceName || c.workspaceId : c.projectName || c.projectKey) || '';
   const branch = c.sameAsSource === true ? ` · on ${c.sourceBranch || 'the source branch'}` : c.featureBranch ? ` · branch ${c.featureBranch}` : '';
   const lines = [`**Proposed run** — ${clip(c.title || c.brief || 'run', 120)}`,
-    `${where} · workflow ${c.workflowName || c.workflowId || 'wf_default'} · guardrails ${c.guardrailsId || 'default'}${branch}`];
+    // 05-2a (C16): guardrails only when the card named them; otherwise the run takes the install's default.
+    `${where} · workflow ${c.workflowName || c.workflowId || 'wf_default'}${namedOf(c).includes('guardrails') && c.guardrailsId ? ` · guardrails ${c.guardrailsId}` : ''}${branch}`];
   if (c.brief) lines.push(`> ${clip(c.brief, 600).replace(/\n/g, '\n> ')}`);
   // An issue-backed card has no brief: show which task the run reads, as the browser card does. The card's title can be
   // the model's own (proposal.mjs prefers inp.title), so the task's title is shown when it differs; so is the profile.
@@ -167,6 +106,9 @@ export function renderCardPost(block, { issue, links }) {
     }
     const tail = state === 'proposed' ? `\n_This run needs worca to start: it uses ${needsWorcaReason(c)}, set there. Nothing was started._${open.length ? '' : `\n${NO_LINK_HINT}`}`
       : state === 'started' ? `\nRun started${block.runId ? ` · ${block.runId.slice(0, 8)}` : ''}.`
+      // 05-1 (C16): a revised proposal's old card, and a declined one (Undo is in worca).
+      : state === 'superseded' ? '\n_Replaced by a newer proposal._'
+      : state === 'dismissed' ? '\n_Declined._'
       : `\n_${state}_`;
     const runLink = state === 'started' && links.run && block.runId ? [{ kind: 'link', label: 'Open run', url: links.run(block.runId) }] : [];
     return { state, text: runCardText(block) + tail, controls: [...runLink, ...open] };
@@ -192,6 +134,11 @@ export function renderCardPost(block, { issue, links }) {
     const picked = c.type === 'question' ? (c.answerText || (c.options || []).find((o) => o.id === c.choice)?.label || '') : (c.choice === 'none' ? 'Continue without project' : c.choice || '');
     return { state, text: `**${clip(c.question || 'Which project is this for?', 300)}**\n${state === 'answered' ? `Answered: ${clip(picked, 200)}` : `_${state}_`}`, controls: [] };
   }
+  if (c.type === RUN_QUESTION_TYPE) {
+    // Plan 06 (C4): a run's question is answered in worca (the run page's own renderers); a channel gets one plain line.
+    return { state, text: `**${clip(c.summary || 'A question', 300)}**\n${state === 'proposed' ? 'Answer it in worca.' : `_${state}_`}`,
+      controls: state === 'proposed' && links.run && c.runId ? [{ kind: 'link', label: 'Open run', url: links.run(c.runId) }] : [] };
+  }
   if (c.type === 'progress') {
     return { state, text: `**Run** ${clip(c.title || c.label || c.runId || '', 120)} — ${c.status || 'tracking'}`,
       controls: [...(links.run && c.runId ? [{ kind: 'link', label: 'Open run', url: links.run(c.runId) }] : []), ...open] };
@@ -207,7 +154,9 @@ export function renderMessageParts(msg, { issue, links, fromWorca = false }) {
   const parts = [];
   const text = typeof msg.text === 'string' ? msg.text.trim() : '';
   if (msg.role === 'system') {
-    const notes = (msg.blocks || []).filter((b) => b && b.kind === 'notice').map((b) => b.text).filter(Boolean);
+    // A notice with a lead (S12, "You answered") reads `{lead} · {text}`.
+    const notes = (msg.blocks || []).filter((b) => b && b.kind === 'notice' && b.text)
+      .map((b) => (typeof b.lead === 'string' && b.lead ? `${b.lead} · ${b.text}` : b.text));
     const t = notes.join('\n') || text;
     if (t) parts.push({ part: 'text:0', message: { title: null, severity: 'info', body: [{ kind: 'markdown', value: `_${t}_` }] } });
     return parts;

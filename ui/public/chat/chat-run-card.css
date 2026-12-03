@@ -164,3 +164,10 @@
 .ask-composer.is-direction .ask-composer-box{box-shadow:0 0 0 2px color-mix(in srgb, var(--blue) 45%, transparent);}
 .ask-composer.is-direction textarea.ask-input::placeholder{white-space:nowrap;overflow:hidden;}
 
+/* Plan 06 (C8): a run's question as its own card in the conversation (chat/run-question-card.mjs). The panel inside is
+   the run page's own (.chat-rc-q rules above); the card adds only its wait line and its View run link. */
+.chat-rc-q.chat-run-q{margin-top:0;}
+.chat-run-q[hidden]{display:none;}
+.chat-run-q-wait{margin:0 0 10px;color:var(--ink-3);}
+.chat-run-q-wait[hidden]{display:none;}
+.chat-run-q-run{display:inline-block;margin-top:10px;font-size:13px;}

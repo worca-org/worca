@@ -5,7 +5,7 @@
 import { writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { recordArtifact, resolvePipelineId, readPipelineExtras } from './artifacts.mjs';
-import { latestChecklist, checklistTally } from '../shared/shape/review-checklist.mjs';
+import { latestChecklist, checklistTally } from '../shared/review/checklist.mjs';
 import { CHANGES_PATCH_FILE } from './project-kind.mjs';
 import { readRegularText } from './folder-copy.mjs';
 

@@ -25,7 +25,7 @@ import { claimRunDir, claimRunExtras, shareFailureReason } from './agent-pool.mj
 import { branchExists, diffShortstat, anyPrHost, commitsAhead, withRefSnapshot } from './git-info.mjs';
 import { readPrStatusFor } from './pr-status-read.mjs';
 import { getDb, tx } from './db.mjs';
-import { cleanOutcome } from './shape/rounds.mjs';
+import { cleanOutcome } from './run-rounds.mjs';
 import { rollupMemberPrs, workspaceMembers, changedFileCount } from './workspace-prs.mjs';
 import { RUN_LOG_FILE } from './run-log.mjs';
 import { readRunLedger } from './metrics/ledger.mjs';
@@ -38,7 +38,7 @@ import { insertRunTags, readRunTags, readTagsFor } from './run-tags-store.mjs';
 import { insertRunLabels, readLabelsFor, readRunLabels } from './run-labels-store.mjs';
 import { workInBase } from './in-base.mjs';
 import { readNightDecisions } from './night/store.mjs';
-import { planVersionOf } from '../shared/shape/run-facts.mjs';
+import { planVersionOf } from '../shared/plan-version.mjs';
 
 // ── DB row <-> state object mapping (Phase 3) ──────────────────────────────────
 // JSON columns are TEXT; (de)serialize at THIS boundary only. Reads are fail-safe:

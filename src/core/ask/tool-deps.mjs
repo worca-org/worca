@@ -17,7 +17,8 @@ import { validateProposal } from './proposal.mjs';
 import { chatScopeOf, scopeCardKeys, validateScopeSwitch } from './scope.mjs';
 import { validateQuestion } from './question-card.mjs';
 import { conversationForThread } from '../chat/conversations.mjs';
-import { readAttachmentText, readAttachmentRaw, getAttachment, attachmentPath, getThread, listAttachments, listMessages } from './store.mjs';
+import { readAttachmentText, readAttachmentRaw, getAttachment, attachmentPath, getThread, listAttachments, listMessages, findCard } from './store.mjs';
+import { replacesError } from './proposal-check.mjs';
 import { redactAskText } from './redact.mjs';
 import { htmlToText } from './html-text.mjs';
 import { ASK_LIMITS } from './limits.mjs';
@@ -26,7 +27,7 @@ import { getDb } from '../db.mjs';
 import { listProjects, displayPath } from '../projects.mjs';
 import { runStatusLine } from '../run-status.mjs';
 import { readNightDecisions } from '../night/store.mjs';
-import { PERSPECTIVE_KEYS } from '../../shared/shape/perspectives.mjs';
+import { PERSPECTIVE_KEYS } from '../../shared/review/perspectives.mjs';
 import { listPresets } from '../run-presets-store.mjs';
 import { defaultGuardrailSetId } from '../guardrail-store.mjs';
 import { REMOTE_ENGINES } from '../../shared/exec-env.mjs';
@@ -163,6 +164,13 @@ export function defaultToolDeps({ threadId, viewer = null }) {
     listAttachments: () => {
       if (!threadId) return [];
       try { return listAttachments(threadId); } catch { return []; }
+    },
+    // 05-1 (C3): propose_run's `replaces`, checked on this thread's own cards with the parent's words (proposal-check.mjs).
+    // No thread or an unreadable DB finds no card: the id is then not one of this chat's proposals.
+    replacesCheck: (input) => {
+      let found = null;
+      if (threadId && input && typeof input.replaces === 'string') { try { found = findCard(threadId, input.replaces); } catch { found = null; } }
+      return replacesError(input, found);
     },
     // the chat scope of the owning thread (P4: null = No project) — {projectKey}|
     // {workspaceId}|null — read fresh from the thread row per call, so a scope change

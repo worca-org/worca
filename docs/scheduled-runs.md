@@ -246,13 +246,14 @@ the caller's zone — and so is a time in the past.
 
 ![Schedules view on the Repeating tab: three active repeating schedules (a monthly flaky-test sweep, a weekly broken-link sweep and a nightly dependency audit) for demo projects, each with its rule, project, next start time, pause switch and Run now, Skip next, Edit and Delete buttons](screenshots/schedules.png)
 
-- **New run** and the **Ask run card**: *Start run* is a split button;
+- **New run**: *Start run* is a split button;
   *Schedule…* opens the schedule sheet at once — before the prompt is typed — and the
   pick waits on the form while *Start run* reads as **Schedule**. The sheet builds a
   sentence and shows the next three dates; presets are Once, Every day, Weekdays,
   Weekly, Monthly, Custom; *Times a day* picks one time, a list of times, or every N
-  minutes/hours, optionally only between two times. An Ask card that becomes a repeating schedule follows the
-  series (Run now, Delete schedule) instead of one run.
+  minutes/hours, optionally only between two times. A chat run proposal that names a time reads
+  **Schedule · <when>** instead of **Start**; **Advanced** opens New run with the rest of the card, to pick another
+  time or start at once. Once scheduled it is one line whose **Edit** opens the Schedules page.
 - **Schedules › Schedule a run** picks the time FIRST: it opens New run with the
   schedule sheet already up (`#new/schedule`); the pick then waits on the form
   ("Scheduled · Starts Sat Sep 19, 02:00 · Change… · Start now instead") and *Start run*
@@ -283,11 +284,11 @@ the small reversible changes it makes directly, and only when you ask.
 
 | Tool | What it does | How |
 | --- | --- | --- |
-| `propose_run` + `when` / `every` | A run card whose main button is **Schedule** (*Start now* is the alternative, *Change…* opens the schedule sheet) | card |
+| `propose_run` + `when` / `every` | A run card whose main button is **Schedule · <when>**; **Advanced** opens New run to change the time or start now instead. Once scheduled the card is one line, **Scheduled** · when, whose **Edit** opens the Schedules page (Repeating for a series, Once otherwise); *Run now* and *Cancel schedule* are there | card |
 | `preview_schedule` | Your words → the exact time, or the sentence and the next three dates. Nothing is created | read |
 | `list_schedules`, `get_schedule`, `list_schedule_activity` | What is scheduled, one schedule's runs and policies, the activity feed | read |
 | `propose_schedule_change` | `run_now`, `move` (a one-off run), `edit` (a series: every, until, count, overlap, maxFailures, title), `cancel`, `delete` | card |
-| `propose_run` + `after` (+ `afterPolicy`, `sourceFromPrevious`) | A run card whose main button is **Schedule**: it starts when that run ends, on its branch when asked | card |
+| `propose_run` + `after` (+ `afterPolicy`, `sourceFromPrevious`) | A run card whose main button is **Schedule · After ‘<run>’**: it starts when that run ends, on its branch when asked | card |
 | `propose_schedule_change` `move` + `after` | Point a one-off run at another run instead of a time | card |
 | `pause_schedule`, `resume_schedule`, `skip_next_run`, `mark_schedule_activity_read` | Reversible, never start a run | direct |
 | `list_task_sources`, `find_tasks`, `get_task` | The installed task sources (GitHub Issues, Jira, …) with their inputs and profile bindings; search one; read one task | read |
@@ -309,7 +310,7 @@ the issue as it is when it starts, and can write its result back.
   workspace. With human-in-the-loop on (a project's stored switch; a workspace run is on by
   default), an Auto run waits for its proposed workflow to be accepted, which an unattended
   run cannot do by itself — Ask says so.
-- *Open in New run* is hidden on a tracker-task card: the source pane cannot be pre-filled
+- **Advanced** is hidden on a tracker-task card: the source pane cannot be pre-filled
   from a card yet.
 
 - **Your words, your clock.** The model passes what you said in the CLI's forms

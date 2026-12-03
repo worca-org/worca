@@ -4,8 +4,8 @@
 import { landingFor } from '../../shared/shape/landing.mjs';
 import { routeLabel, ROUTE_CHOICES } from '../../shared/shape/route.mjs';
 import { getDb } from '../db.mjs';
-import { readStoreMeta, projectDirOfRow } from '../artifacts.mjs';
-import { roundsOf, roundOrigin } from './rounds.mjs';
+import { roundOrigin } from './rounds.mjs';
+import { runLandingFacts, runChangesCard, applyRunChanges, runChangesFit, runThreadFacts, startFrom } from '../run-changes.mjs';
 import { featureOfPipeline, currentFeatureId, featureBase, featureView, changeAgreedRequirements, featureHoldsTicket } from './features.mjs';
 import { changesRequirementsBlock } from '../../shared/shape/acceptance.mjs';
 import { getTicket, requestRunNow } from '../scheduler.mjs';
@@ -24,10 +24,12 @@ const planNote = (featureId, text, deps) => {
   return n && n.runIndex != null ? { ok: true, result: { note: 'plan', index: n.runIndex } } : { ok: false, status: 409, error: NO_NEXT };
 };
 
-/** The `changes` card (state 'proposed'). `run` is the start body for a round or a plain follow-up (D3, D18).
+/** The `changes` card (state 'proposed'). `run` is the start body for a round (D3); a plain run's card is
+ *  runChangesCard's (src/core/run-changes.mjs, plan 08 C5).
  *  Shaper requirements s3 (D12): a shipped feature with agreed requirements updates them first:
  *  the card says so (`requirementsFirst`), a round runs shaped and its prompt lists the agreed requirements. */
 export function changesCard({ text, facts }) {
+  if (!facts.feature) return runChangesCard({ text, run: facts.run || null });
   const landing = landingFor(facts);
   if (!landing) return null;
   const req = clip(text);
@@ -48,49 +50,27 @@ export function changesCard({ text, facts }) {
       sameAsSource: true, syncBeforeStart: false, shape: { perspectives: [...(f.perspectives || [])], size: 'medium', slices: 'off' } })
     : landing.kind === 'round'
     ? withTags({ prompt: req, projectDir, sourceBranch: landing.target.sourceBranch, sameAsSource: true, syncBeforeStart: false })
-    : landing.kind === 'follow-up' && !landing.target.featureId
-      ? withTags({ prompt: req, projectDir, ...(landing.target.sourceBranch ? { sourceBranch: landing.target.sourceBranch } : {}) })
-      : null;
+    : null;
   return { type: 'changes', text: req, landing, ...(run ? { run } : {}),
     featureId: (f && f.id) || null, pipelineId: (r && r.pipelineId) || null,
     ...(first ? { requirementsFirst: { count: f.agreed.length, block: changesRequirementsBlock(f.agreed, f.acceptance) } } : {}) };
 }
 
-/** A card's run started from the run it changes (`originId`): that run's engine (with the person's OK to run it
- *  unguarded, where it still applies), mock, night mode, MCP opt-outs, workflow, per-agent picks and attached files go
- *  with it (src/core/run-inherit.mjs; the card's own fields win), so a round of a Codex or mock run is not a Claude or
- *  real one, and a mockup attached to the run reaches its changes too. The files are copies in a folder worca owns,
- *  dropped once the new run has its own (`_dropOnceCopied`, startRunAs) or at once when it did not start.
- *  `deps.inherit` absent (a caller without the reader): the card's body as it is. */
-async function startFrom(deps, body, originId, extra = {}) {
-  const got = deps.inherit && originId ? await deps.inherit(body, originId, { workflow: true }) : { body, extrasPaths: [], drop: null };
-  const files = got.extrasPaths.length ? { _extrasPaths: got.extrasPaths, _dropOnceCopied: got.drop } : {};
-  let r;
-  try { r = await deps.startRun(got.body, { ...extra, ...files }); } catch (err) { await got.drop?.(); throw err; }
-  if (!(r?.status >= 200 && r.status <= 299)) await got.drop?.();
-  return r;
-}
-
-/** Start on a changes card. @returns {Promise<{ok: true, result: object}|{ok: false, status: number, error: string}>} */
+/** Start on a changes card. A round (a plain run's or a feature's) and a plain run's follow-up start through
+ *  applyRunChanges (src/core/run-changes.mjs, plan 08 C5); a feature's other landings stay here.
+ *  @returns {Promise<{ok: true, result: object}|{ok: false, status: number, error: string}>} */
 export async function applyChanges(card, deps) {
   const { kind, target } = card.landing;
-  if (kind === 'round') {
-    // The number is taken now, not when the card was posted: a Watch PR fix round may have run in between (D20).
-    const round = deps.nextRound ? deps.nextRound(target.roundOf) : target.round;
-    const _roundOf = { pipelineId: target.roundOf, round, request: firstLine(card.text) };
-    const r = await startFrom(deps, card.run, target.roundOf, { _roundOf });
-    return r.status < 300 ? { ok: true, result: { runId: r.body.runId, round, pr: (target.pr && target.pr.number) || null } } : startError(r);
-  }
+  if (kind === 'round' || (kind === 'follow-up' && !target.featureId)) return applyRunChanges(card, deps);
   if (kind === 'next-plan') return planNote(target.featureId, card.text, deps);
-  if (kind === 'extra-run' || (kind === 'follow-up' && target.featureId)) {
+  if (kind === 'extra-run' || kind === 'follow-up') {
     const first = kind === 'follow-up' && card.requirementsFirst ? card.requirementsFirst : null;   // s3 (D12)
     const a = deps.appendRun(target.featureId, { title: firstLine(card.text), goal: first ? `${card.text}\n\n${first.block}` : card.text,
       kind: kind === 'extra-run' ? 'extra' : 'follow-up', ...(first ? { requirementsFirst: true } : {}) });
     deps.tick();
     return { ok: true, result: { index: a.index, ticketId: a.ticketId } };
   }
-  const r = await startFrom(deps, card.run, card.pipelineId);         // a plain run's follow-up from its base
-  return r.status < 300 ? { ok: true, result: { runId: r.body.runId } } : startError(r);
+  return applyRunChanges(card, deps);
 }
 
 const oneLine = (t, n) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -123,25 +103,16 @@ export async function applyRoute(card, v, deps) {
 
 // ---- the facts landingFor reads, from the DB. `deps` = the server's readers: { readPrState, findPipelineRowById,
 // readRunTags, readRunLabels, featureView } (featureView carries the server's live runs map).
-const FINISHED = new Set(['done', 'stopped', 'error']);
-const LIVE_ROUND = new Set(['running', 'starting', 'paused']);
 const parse = (t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
 const tagsOf = (deps, pid) => { try { return (pid && deps.readRunTags(pid)) || []; } catch { return []; } };
 const labelsOf = (deps, pid) => { try { return (pid && deps.readRunLabels && deps.readRunLabels(pid)) || []; } catch { return []; } };
 
-/** The landing facts of a run: a feature's when it belongs to one, else the plain run's (round 1's, for a round). */
+/** The landing facts of a run: a feature's when it belongs to one, else the plain run's (runLandingFacts). */
 export function landingFacts(pipelineId, deps) {
   if (!pipelineId) return null;
-  const origin = roundOrigin(pipelineId);
-  const at = featureOfPipeline(origin);
+  const at = featureOfPipeline(roundOrigin(pipelineId));
   if (at && at.featureId) return landingFactsOfFeature(at.featureId, deps);
-  const row = deps.findPipelineRowById(origin);
-  if (!row || row.target === 'workspace') return null;
-  const rounds = roundsOf([row.id]).get(row.id) || [];
-  return { feature: null, run: { pipelineId: row.id, title: row.title || 'this run', status: row.status, projectDir: row.is_test ? projectDirOfRow(row) : readStoreMeta(row.project_key)?.path ?? null,
-    finished: FINISHED.has(row.status) && !rounds.some((r) => LIVE_ROUND.has(r.status)),
-    branch: parse(row.branch), pr: deps.readPrState(row.id), rounds: 1 + rounds.length, tags: tagsOf(deps, row.id), labels: labelsOf(deps, row.id),
-    guardrailsId: row.guardrails_id || null } };
+  return runLandingFacts(pipelineId, deps);
 }
 
 /** The landing facts of a feature (its current successor after a re-plan). */
@@ -221,6 +192,7 @@ export function shapeToolFit(kind, input, work) {
   if (!raw) return no(`${field} is required`);
   if (raw.length > MAX) return no(`${field} must be at most ${MAX} characters`);
   if (!work) return no('this chat follows no run or feature');
+  if (kind === 'changes' && !work.feature && !work.open) return runChangesFit(input, work.run, work.facts);   // plan 08 C5
   const f = work.feature;
   if (kind === 'requirement') {
     if (!f) return no('change_requirement is for a chat that follows a feature');
@@ -252,8 +224,7 @@ export function shapeToolFit(kind, input, work) {
     if (f.status !== 'done' && toGo) return no(`${f.title} is ${f.status}`);
     const halted = work.facts.feature.slices.find((s) => HALTS.has(s.state));
     if (halted) return no(`Run ${halted.index} stopped: resume or re-plan it first`);
-  } else if (!work.run) return no('this run has no single branch to change');
-  else if (work.run.finished === false) return no('the run is still going');
+  }
   const card = changesCard({ text: raw, facts: work.facts });
   return card ? { ok: true, card } : no('this run has no single branch to change');
 }
@@ -302,8 +273,7 @@ export function shapeThreadFacts(work) {
       next: next ? next.index : null, shipPr: prOf(work.facts && work.facts.feature && work.facts.feature.shipPr),
       open: work.open ? { index: work.open.index ?? null, step: STEP[work.open.kind] || work.open.kind } : null } };
   }
-  const r = work.run;
-  return r ? { run: { id: r.pipelineId, title: r.title, status: r.status || '', finished: r.finished !== false, pr: prOf(r.pr), rounds: r.rounds || 1 } } : null;
+  return runThreadFacts(work.run);
 }
 
 // ---- Small runs C4: a requirement change mid-build (D1–D12) ----

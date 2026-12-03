@@ -47,7 +47,8 @@ import { fillStory, storyFillLogLine, sizeStory, storySizeLogLine } from './shap
 import { changeStoryPart, fillStoryParts, removeStoryPart, setStorySize, storyOpenIds } from '../shared/shape/story-edit.mjs';
 import { careSizeOf, normalizeStory, storyReadOutcome, storyRevisionCurrent } from '../shared/shape/story.mjs';
 import { GUIDE_SIZES, guideRegister } from '../shared/prompt-check/assessment.mjs';
-import { PLAN_ASK_KIND, validatePlanAnswer, validateOutlineAnswer, renderPlanFeedback, SHAPING_FEEDBACK_PREVIEW } from './shape/run.mjs';
+import { PLAN_ASK_KIND } from '../shared/ask-kinds.mjs';
+import { validatePlanAnswer, validateOutlineAnswer, renderPlanFeedback, SHAPING_FEEDBACK_PREVIEW } from './shape/run.mjs';
 import { createSliceFeature, newFeatureId, retireFeaturesOf, earlierSliceChanges, featureClarify, featureNotes, featureView, carriedRequirements } from './shape/features.mjs';
 import { changeCaseOf } from '../shared/shape/req-change.mjs';
 import { planRequirementChange } from './shape/changes.mjs';
@@ -68,15 +69,15 @@ import { careFactsOf, careModelRoles, careRunPlan, confirmedKindsOf, CARE_LABELS
 import { readRunPrAuto } from './pr-auto.mjs';
 import { checkSlices, applyOutlineEdits, normalizeOutline, keepConfirmed, settleLeftOut, sliceRequirementIds, OUTLINE_FILE, OUTLINE_CHANGE_FILE } from '../shared/shape/slices.mjs';
 import { onlyCriteria } from '../shared/review/requirements-coverage.mjs';
-import { DEFAULT_PERSPECTIVES, perspectiveByKey, roleLabelOf } from '../shared/shape/perspectives.mjs';
-import { criterionPerspective, runRolesOf, shapeRequirementsEligible } from '../shared/shape/requirements.mjs';
+import { DEFAULT_PERSPECTIVES, perspectiveByKey, roleLabelOf } from '../shared/review/perspectives.mjs';
+import { criterionPerspective, runRolesOf, shapeRequirementsEligible, requirementRoundPlan } from '../shared/shape/requirements.mjs';
 import { normalizePlanConcern, planConcernFileName, concernFeedbackSection, requirementConcernOf, requirementConcernFeedbackSection } from '../shared/review/plan-concern.mjs';
 import { ensureHouseBrief } from './house-brief.mjs';
-import { extractChecklist } from '../shared/shape/checklist.mjs';
-import { applyChecklist, checklistFindingsMarkdown, mergeReportedChecklists, normalizeReviewChecklist } from '../shared/shape/review-checklist.mjs';
+import { extractChecklist } from '../shared/review/checklist.mjs';
+import { applyChecklist, checklistFindingsMarkdown, mergeReportedChecklists, normalizeReviewChecklist } from '../shared/review/checklist.mjs';
 import { REFINER_SINK, roleReviewOf, roleChecklistOf, runningRoles, rolesForRound, roleTaskId, roleRecord, findingsMarkdown, refinerVerdict, roleTargetOf, roleRoutingVerdict } from '../shared/graph/role-review-step.mjs';
 import { DISPOSITIONS_MAX_BYTES, applyDispositions, withCounts, normalizeConflicts, dispositionsPathFor, conflictClarifications, withClarifications } from '../shared/review/findings.mjs';
-import { currentPass } from '../shared/shape/role-review.mjs';
+import { currentPass } from '../shared/review/role-review.mjs';
 import { gateStop, planStop, concernStop, stopDoneText, stopOptionOf, settledLine, SETTLED_CONCERN_FEEDBACK } from '../shared/shape/run-stops.mjs';
 import { requirementIds } from '../shared/shape/stop-description.mjs';
 import { verifyResult, verifyRoundPlan, verifyStop, verifyGateAnswer, gapAnswerSummary, awayGapSplit, mergeGapDecision,
@@ -4393,10 +4394,10 @@ export class GraphOrchestrator extends RunHarness {
     return keep.length ? keep : roles.slice(0, 1);
   }
 
-  /** Small runs B3 (D8): the round plan of a role review whose checklist provider takes a Care plan (`roundPlan`), in a
-   *  marked planning run with Care; else null. */
+  /** Small runs B3 (D8): the round plan of a requirements role review (`checklist: 'requirements'`), in a marked planning
+   *  run with Care; else null. */
   _requirementRoundPlan(spec) {
-    const roundPlan = roleChecklistOf(spec)?.roundPlan;
+    const roundPlan = spec?.checklist === 'requirements' ? requirementRoundPlan : null;
     const rec = this._shapeRec;
     if (!roundPlan || !rec?.smallRuns || !rec.care?.position || this.runShape?.slice) return null;
     return roundPlan(rec.care.position, { picked: this._runPickedRoles() || [], lead: this.runShape?.lead || null });
@@ -4409,7 +4410,7 @@ export class GraphOrchestrator extends RunHarness {
   async _careRequirementBudget() {
     const manifest = this.state.stepper;
     if (!manifest?.graph) return;
-    const node = (this.resolved?.template?.nodes || []).find((n) => roleChecklistOf(roleReviewOf(n.config))?.roundPlan);
+    const node = (this.resolved?.template?.nodes || []).find((n) => roleReviewOf(n.config)?.checklist === 'requirements');
     const plan = node ? this._requirementRoundPlan(roleReviewOf(node.config)) : null;
     const wire = plan ? (manifest.graph.wires || []).find((w) => w.loop && w.to?.node === node.id) : null;
     if (!wire) return;

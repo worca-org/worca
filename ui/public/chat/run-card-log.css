@@ -1,0 +1,13 @@
+/* ---------- Chat: the run card's log and member rows (plan 08, slice 08-2: moved out of shape/shape-it.css) ---------- */
+.chat-rc-log,.chat-rc-members{list-style:none;margin:8px 0 0;padding:0;border-top:1px solid var(--line);}
+/* Fix 1 (spec §3.4): the chat card's member list is the group page's table; a card under 480px drops the cost. */
+.chat-rc-members{container:chat-rc-members / inline-size;}
+.chat-rc-log-row,.chat-rc-member{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid var(--line);font-size:12px;color:var(--ink-2);}
+.chat-rc-log-check{width:16px;height:16px;}
+.chat-rc-log-run{color:var(--ink-3);}
+.chat-rc-log-run::after{content:" \00B7";}
+.chat-rc-log-show{margin-left:auto;}
+/* The plain Show link (the Chat card's and Overview's log); the Decisions tab's Show is a quiet button (.btn) as it is. */
+.chat-rc-log-show:not(.btn){background:none;border:0;padding:0 2px;color:var(--ink-2);font:inherit;cursor:pointer;text-decoration:underline;}
+.chat-rc-log-detail{flex-basis:100%;list-style:none;margin:2px 0 0 22px;padding:0;color:var(--ink-3);}
+.chat-rc-member-open:focus-visible,.chat-rc-log-show:not(.btn):focus-visible{outline:2px solid currentColor;outline-offset:2px;}

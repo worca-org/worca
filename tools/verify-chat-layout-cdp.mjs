@@ -2,8 +2,9 @@
 // tools/verify-chat-layout-cdp.mjs — headless-Chrome proof of the Chat layout rules (#959): one column edge for every
 // card, no part of a card outside the text column (a graph well is as wide as its card), no horizontal page overflow,
 // every graph inside its well, the run card's dot centred on its title line, one centre for the column, the
-// composer and Jump to latest, nothing under the composer, and the run proposal's fields (one-line labels, a whole
-// placeholder, an ellipsized branch with its tooltip, no pill), and the proposed workflow card's well: a graph that fits
+// composer and Jump to latest, nothing under the composer, and the run proposal card's branch line (plan 05, 05-2b: a
+// `main` source shown whole when named, picked and checked out, one row, the feature's tail inside the card, its
+// tooltip; the card at the column's left edge, at most as wide), and the proposed workflow card's well: a graph that fits
 // is drawn whole, one still wider than its well at the 0.3 floor opens at its start edge, and no well is taller than
 // its placed graph needs. The transcript never scrolls sideways, its gutter is --chat-scrollbar-w with the dock fade
 // stopping at it, scrollers inside it keep the page's scrollbar-color (native bars), and its thumb (read from pixels)
@@ -115,13 +116,17 @@ try {
   // Chat B — the run proposal, with tags and a branch longer than its column.
   const b = store.createThread({ title: 'Layout: proposal' });
   const BRANCH = 'worca/paginate-the-search-endpoint-with-a-cursor-and-keep-all';
-  const v = await validateProposal({ projectKey: key, workflowId: 'wf_default', guardrailsId: 'normal', title: 'Paginate the search endpoint',
+  const v = await validateProposal({ projectKey: key, workflowId: 'wf_default', title: 'Paginate the search endpoint',
     brief: 'GET /contacts reads every row; page it with a cursor.', tags: ['client:acme'], featureBranch: BRANCH }, { cardId: 'card_rp000001' });
   if (!v.ok) throw new Error(`proposal: ${v.errors.join('; ')}`);
   // validateProposal may drop fields it does not own; the card is what the panel renders, so pin them on it.
   const rp = { ...v.card, tags: ['client:acme'], featureBranch: BRANCH };
   store.appendMessage(b.id, { role: 'user', text: 'Propose a run to page the contacts search.' });
-  store.appendMessage(b.id, { role: 'assistant', status: 'done', text: 'Here is a run for it:', blocks: [{ kind: 'card', id: 'card_rp000001', state: 'proposed', card: rp }] });
+  // A second one that names its source (pinned on the card: this process never probes git, so validateProposal would
+  // refuse a named branch). The first names none: "Chat runs: source branch" (Ask, the default) shows Pick a branch.
+  const rpMain = { ...rp, sourceBranch: 'main' };
+  store.appendMessage(b.id, { role: 'assistant', status: 'done', text: 'Here is a run for it:', blocks: [{ kind: 'card', id: 'card_rp000001', state: 'proposed', card: rp },
+    { kind: 'card', id: 'card_rp000002', state: 'proposed', card: rpMain }] });
   // Chat C — two proposed workflow cards, built the way turn.mjs _onWorkflowResult builds one: a 2-agent shape that fits
   // its well, and a 9-agent one still wider than its well at the 0.3 floor (it pans, and must open at its Task node).
   const { revalidateWorkflowProposal } = await import(pathToFileURL(path.join(ROOT, 'src/core/ask/workflow-deps.mjs')).href);
@@ -247,10 +252,10 @@ try {
     const fade = parseFloat(getComputedStyle(page.querySelector('.chat-convo')).getPropertyValue('--chat-dock-fade')) || 0;
     const jumpEl = page.querySelector('.chat-dock > .ask-jump');
     const out = { col, fade, cards: [], wells: [], spill: [], head: null, overflowX: document.documentElement.scrollWidth - innerWidth, composer: R(page.querySelector('.chat-dock .ask-composer-box')),
-      dock: R(page.querySelector('.chat-dock')), last: null, radii: [], rp: null,
+      dock: R(page.querySelector('.chat-dock')), last: null, radii: [],
       jump: jumpEl && !jumpEl.hidden ? R(jumpEl) : null };
-    const CARDS = '.ask-transcript-col > .ask-msg > :is(.ask-card,.ask-card-stub,.ask-ccard)';
-    for (const c of page.querySelectorAll(CARDS)) out.cards.push({ cls: c.className, ...R(c) });
+    const CARDS = '.ask-transcript-col > .ask-msg > :is(.ask-card,.ask-card-stub,.ask-ccard,.rpc-card)';
+    for (const c of page.querySelectorAll(CARDS)) out.cards.push({ cls: c.className, raised: c.matches('.rpc-card'), ...R(c) });
     // No part of a card leaves the text column: each descendant's box, cut by the ancestors that clip it (a graph well
     // clips its panned graph, a scroller its wide output), lies within the column.
     for (const c of page.querySelectorAll(CARDS)) {
@@ -303,17 +308,6 @@ try {
         if (pill || (!square && r > cap + 0.01)) out.radii.push((typeof e.className === 'string' && e.className ? e.className : e.tagName) + ' ' + r + 'px');
       }
     }
-    const card = page.querySelector('.ask-card.ask-rp');
-    if (card) {
-      const tags = card.querySelector('.tag-input-text'), feat = card.querySelector('.ask-card-feature');
-      const fit = (inp) => { const cs = getComputedStyle(inp); const c = document.createElement('canvas').getContext('2d'); c.font = cs.font;
-        return c.measureText(inp.placeholder).width <= inp.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) + 0.5; };
-      const lines = (l) => { const lh = parseFloat(getComputedStyle(l).lineHeight) || 16; return Math.round(l.getBoundingClientRect().height / lh); };
-      out.rp = { placeholder: tags ? fit(tags) : null, featTitle: feat ? feat.title === feat.value : null,
-        featEllipsis: feat ? getComputedStyle(feat).textOverflow === 'ellipsis' : null,
-        wrapped: [...card.querySelectorAll('.ask-rp-label, .ask-rp-ctl > span:first-child')].filter((l) => l.offsetParent && lines(l) > 1).map((l) => l.textContent),
-        sameRow: (() => { const f = card.querySelector('.ask-card-same-source')?.closest('.ask-rp-field'); const g = f?.parentElement; return f && g ? Math.abs(R(f).w - R(g).w) < 1 : null; })() };
-    }
     const ts = getComputedStyle(tr), borders = parseFloat(ts.borderLeftWidth) + parseFloat(ts.borderRightWidth);
     const bar = { trX: tr.scrollWidth - tr.clientWidth, gutter: (tr.offsetWidth - tr.clientWidth - borders) / 2,
       token: parseFloat(ts.getPropertyValue('--chat-scrollbar-w')),
@@ -325,11 +319,30 @@ try {
       .map((e) => e.tagName + '.' + e.getAttribute('class') + ' ' + getComputedStyle(e).scrollbarColor);
     return { ...out, ...bar, scrollGap: tr.scrollHeight - tr.clientHeight - tr.scrollTop };
   })()`;
-  // (Wrapped labels: getClientRects() returns one rect for a wrapped inline-block or block, so the line count is the
-  // height over the line height.)
+  // The run proposal card's branch line (plan 05, 05-2b), one entry per card. The source (a name or Pick a branch) is
+  // whole only when its content box holds its text: Chrome paints an ellipsis for any shortfall, and an integer
+  // clientWidth/scrollWidth pair rounds a sub-pixel loss away, so a Range measures the text.
+  const RPC = `(() => [...document.querySelectorAll('[data-chat-page] .rpc-card')].map((card) => {
+    const line = card.querySelector('.rpc-branch');
+    if (!line) return { id: card.dataset.cardId, line: false };
+    const lb = line.getBoundingClientRect(), cb = card.getBoundingClientRect();
+    const from = line.querySelector('.rpc-branch-from, .rpc-pick-branch');
+    const cs = getComputedStyle(from), fb = from.getBoundingClientRect();
+    const inner = fb.width - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((n, k) => n + (parseFloat(cs[k]) || 0), 0);
+    const rg = document.createRange(); rg.selectNodeContents(from);
+    const tail = line.querySelector('.rpc-branch-tail');
+    const lh = parseFloat(getComputedStyle(line).lineHeight) || 16;
+    return { id: card.dataset.cardId, line: true, from: from.textContent, pick: from.matches('.rpc-pick-branch'),
+      fromWhole: inner >= rg.getBoundingClientRect().width - 0.01, oneRow: lb.height <= lh + 1,
+      tailIn: !tail || tail.getBoundingClientRect().right <= lb.right + 0.5, inCard: lb.left >= cb.left - 0.5 && lb.right <= cb.right + 0.5,
+      title: line.title };
+  }))()`;
+  const branchOk = (b, from) => !!b && b.line && b.from === from && b.fromWhole && b.oneRow && b.tailIn && b.inCard && b.title.includes('paginate');
+  const patchProject = (body) => fetch(`${base}/api/projects/${encodeURIComponent(key)}/settings`, { method: 'PATCH',
+    headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body) }).then((r) => r.ok);
 
   const near = (x, y, tol) => Math.abs(x - y) <= tol;
-  const THREADS = [['cards', a.id, '.chat-rc .chat-rc-well .gv-world .node'], ['proposal', b.id, '.ask-card.ask-rp .ask-card-feature'],
+  const THREADS = [['cards', a.id, '.chat-rc .chat-rc-well .gv-world .node'], ['proposal', b.id, '.rpc-card .rpc-pick-branch'],
     ['workflows', c.id, '.ask-wfcard .gv-well .gv-world .node'], ['wide', wide.id, '.ask-md table'],
     ['long', long.id, '.ask-transcript-col > .ask-msg:last-child']];
   const CARDLESS = ['wide', 'long'];
@@ -347,7 +360,9 @@ try {
       if (!shown) { await shot(`${LABEL}-${t}-${w}.png`); continue; }
       await settle(`${w} ${t}`); await sleep(400); await settle(`${w} ${t}`);
       const m = await ev(MEASURE);
-      check(`${w}px ${t}: every card's left and right edge is the text column's`, (CARDLESS.includes(t) || m.cards.length > 0) && m.cards.every((c) => near(c.l, m.col.l, 0.5) && near(c.r, m.col.r, 0.5)), JSON.stringify(m.cards.filter((c) => !near(c.l, m.col.l, 0.5) || !near(c.r, m.col.r, 0.5))));
+      // A raised card (.rpc-card, 560px at most) keeps the left edge and ends at the right edge or inside it.
+      const edged = (c) => near(c.l, m.col.l, 0.5) && (c.raised ? c.r <= m.col.r + 0.5 : near(c.r, m.col.r, 0.5));
+      check(`${w}px ${t}: every card's left and right edge is the text column's`, (CARDLESS.includes(t) || m.cards.length > 0) && m.cards.every(edged), JSON.stringify(m.cards.filter((c) => !edged(c))));
       check(`${w}px ${t}: no part of a card leaves the text column`, m.spill.length === 0, `col ${Math.round(m.col.l)}..${Math.round(m.col.r)}: ` + m.spill.slice(0, 8).join(', '));
       check(`${w}px ${t}: every graph well is as wide as its card's content`, m.wells.every((x) => near(x.well.l, x.inner.l, 0.5) && near(x.well.r, x.inner.r, 0.5)), JSON.stringify(m.wells.map((x) => ({ well: [x.well.l, x.well.r], card: [x.inner.l, x.inner.r] }))));
       check(`${w}px ${t}: the page has no horizontal overflow`, m.overflowX <= 0, `scrollWidth - innerWidth = ${m.overflowX}`);
@@ -372,9 +387,39 @@ try {
       check(`${w}px ${t}: the composer and the column share one centre`, near(m.composer.cx, m.col.cx, 0.5), `${m.composer.cx} vs ${m.col.cx}`);
       check(`${w}px ${t}: nothing under the composer at the pinned bottom`, m.scrollGap > 1 || m.last.b <= m.dock.t - m.fade + 1, `${m.last.b} > ${m.dock.t - m.fade}`);
       check(`${w}px ${t}: no pill and no corner past the card's inside a chat card`, m.radii.length === 0, m.radii.join(', '));
-      if (m.rp) check(`${w}px ${t}: run proposal — whole tags placeholder, ellipsized branch with its tooltip, one-line labels, the switch on its own row`,
-        m.rp.placeholder !== false && m.rp.featTitle && m.rp.featEllipsis && !m.rp.wrapped.length && m.rp.sameRow !== false, JSON.stringify(m.rp));
       await shot(`${LABEL}-${t}-${w}.png`);
+      if (t === 'proposal') {
+        // Named: the card that names main. Pick a branch: the other one, then main picked from its menu.
+        const lines = await ev(RPC);
+        const byId = (xs, id) => xs.find((x) => x.id === id);
+        check(`${w}px ${t}: run proposal card — main named shows whole, on one row, the feature's tail inside the card`,
+          m.cards.some((c) => c.raised) && branchOk(byId(lines, 'card_rp000002'), 'main'), JSON.stringify(lines));
+        const pickAt = await ev(`(() => { const b = document.querySelector('[data-card-id="card_rp000001"] .rpc-pick-branch'); if (!b) return null; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+        check(`${w}px ${t}: run proposal card — a card naming no branch offers Pick a branch`, !!pickAt && byId(lines, 'card_rp000001')?.pick === true, JSON.stringify(lines));
+        if (pickAt) {
+          await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pickAt.x, y: pickAt.y, button: 'left', clickCount: 1 });
+          await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pickAt.x, y: pickAt.y, button: 'left', clickCount: 1 });
+          const menu = await until(`[...document.querySelectorAll('.wfv-menu [role="menuitemradio"]')].some((b) => b.textContent === 'main')`);
+          if (menu) await ev(`[...document.querySelectorAll('.wfv-menu [role="menuitemradio"]')].find((b) => b.textContent === 'main').click(); 1`);
+          await until(`document.querySelector('[data-card-id="card_rp000001"] .rpc-pick-branch')?.textContent === 'main'`);
+          await settle(`${w} ${t} picked`);
+          const picked = byId(await ev(RPC), 'card_rp000001');
+          check(`${w}px ${t}: run proposal card — main picked shows whole, on one row, the feature's tail inside the card`, branchOk(picked, 'main') && picked.pick, JSON.stringify(picked));
+          await shot(`${LABEL}-${t}-${w}-picked.png`);
+        }
+        // Checked out: "Chat runs: source branch" Current, so the card shows the project's checked-out branch (main).
+        const set = await patchProject({ 'chat.sourceBranch': 'current' });
+        n += 1;
+        await send('Page.navigate', { url: `${base}/?r=${n}#chat/${id}` });
+        await until(`document.readyState === 'complete' && !!document.querySelector('[data-chat-page]')`);
+        await ev(`document.documentElement.setAttribute('data-theme','dark'); 1`);
+        await until(`document.querySelector('[data-card-id="card_rp000001"] .rpc-branch-from')?.textContent === 'main'`);
+        await settle(`${w} ${t} checked out`);
+        const out = byId(await ev(RPC), 'card_rp000001');
+        check(`${w}px ${t}: run proposal card — main checked out shows whole, on one row, the feature's tail inside the card`, set && branchOk(out, 'main') && !out.pick, JSON.stringify(out));
+        await shot(`${LABEL}-${t}-${w}-checked-out.png`);
+        await patchProject({ 'chat.sourceBranch': null });
+      }
       if (t === 'cards') {
         // Scroll up the way a reader does (a wheel over the transcript), so the panel unpins and shows the pill.
         await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.round(m.col.cx), y: 300, deltaX: 0, deltaY: -4000 });

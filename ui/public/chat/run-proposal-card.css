@@ -1,0 +1,49 @@
+/* ---------- Chat: run proposal card (ui/public/chat/run-proposal-card.mjs; plan 05 C9e) ----------
+   A raised chat card (docs/design-system.md › Raised chat cards): --panel, a hairline, the 12px corner, the soft
+   resting shadow, 560px at most. Worca's font, colours, 28px small buttons and its one 18px chip. Tokens only. */
+.rpc-card{max-width:560px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-raised);color:var(--ink);font-size:var(--fs-body);line-height:18px;}
+.rpc-full{display:flex;flex-direction:column;padding:16px;min-width:0;}
+.rpc-title{margin:0;font-size:var(--fs-section);line-height:20px;font-weight:600;letter-spacing:-0.012em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.rpc-brief-wrap{display:flex;align-items:flex-end;gap:12px;margin-top:2px;min-width:0;}
+.rpc-brief{flex:1;min-width:0;margin:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;}
+.rpc-card[data-expanded] .rpc-brief{display:block;-webkit-line-clamp:unset;overflow:visible;white-space:pre-wrap;text-wrap:pretty;}
+.rpc-card .rpc-more{flex-shrink:0;font-weight:500;white-space:nowrap;}
+.rpc-issue{display:flex;align-items:center;gap:8px;margin:2px 0 0;min-width:0;}
+.rpc-issue .rpc-chip{flex-shrink:0;}
+.rpc-issue-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.rpc-meta{display:flex;flex-wrap:wrap;align-items:center;column-gap:8px;row-gap:4px;margin:8px 0 0;font-size:var(--fs-meta);line-height:16px;color:var(--ink-2);}
+.rpc-sep{color:var(--ink-3);}
+.rpc-target,.rpc-wf{display:inline-flex;align-items:center;gap:4px;min-width:0;}
+.rpc-steps{display:inline-flex;gap:4px;margin-inline-end:2px;}
+.rpc-steps .rpc-dot{display:block;width:6px;height:6px;border-radius:50%;background:currentColor;}
+.rpc-branch{display:flex;align-items:center;gap:4px;margin:4px 0 0;min-width:0;font-family:var(--mono);font-size:var(--fs-meta);line-height:16px;color:var(--ink-2);white-space:nowrap;}
+.rpc-branch-from,.rpc-card .rpc-pick-branch{flex-shrink:0;max-width:30%;overflow:hidden;text-overflow:ellipsis;}
+.rpc-card .rpc-pick-branch{font-family:var(--sans);font-weight:500;}
+.rpc-branch-to{display:flex;min-width:0;}
+.rpc-branch-head{min-width:0;overflow:hidden;text-overflow:ellipsis;}
+.rpc-branch-tail{flex-shrink:0;}
+.rpc-extra{display:flex;align-items:flex-start;gap:4px;margin:8px 0 0;font-size:var(--fs-meta);line-height:16px;}
+.rpc-extra.is-warn{color:var(--amber-ink-strong);}
+.rpc-extra.is-note{color:var(--ink-2);}
+.rpc-extra > .ic{flex-shrink:0;margin-top:1px;}
+.rpc-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px;min-width:0;}
+.rpc-adv{padding-inline:8px;margin-inline-start:-8px;}
+.rpc-chips{display:inline-flex;flex-wrap:wrap;gap:4px;min-width:0;}
+.rpc-answer{display:inline-flex;gap:8px;margin-inline-start:auto;flex-shrink:0;}
+.rpc-start{position:relative;overflow:hidden;isolation:isolate;}
+.rpc-progress{position:absolute;inset:0;z-index:-1;background:var(--on-ink-wash);transform:scaleX(0);transform-origin:left center;pointer-events:none;}
+.rpc-start[data-busy] .rpc-progress{animation:rpc-fill 1400ms cubic-bezier(.23,1,.32,1) forwards;}
+@keyframes rpc-fill{to{transform:scaleX(1);}}
+.rpc-card[data-state="starting"] .rpc-actions .btn:not([data-busy]),.rpc-card[data-state="starting"] .rpc-more{color:var(--ink-3);pointer-events:none;}
+/* The one line after an answer (C10): the run's dot and word, Declined, Superseded, Scheduled or Not started, the title and
+   one action. A declined or superseded card steps back: no fill, no shadow, the title in the quiet ink. */
+.rpc-line{display:flex;align-items:center;gap:8px;min-height:40px;padding-inline:16px;margin:0;font-size:var(--fs-body);line-height:18px;}
+.rpc-line-word{color:var(--ink-2);white-space:nowrap;flex-shrink:0;}
+.rpc-line-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;}
+.rpc-line .link-btn{flex-shrink:0;}
+.rpc-line > .ic,.rpc-line > .status-dot{flex-shrink:0;}
+.rpc-card:is([data-state="dismissed"],[data-state="superseded"]){background:transparent;box-shadow:none;}
+.rpc-card:is([data-state="dismissed"],[data-state="superseded"]) .rpc-line-title{color:var(--ink-2);font-weight:400;}
+@media (prefers-reduced-motion: reduce){
+  .rpc-start[data-busy] .rpc-progress{animation:none;transform:scaleX(1);}
+}

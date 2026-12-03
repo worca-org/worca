@@ -1,7 +1,7 @@
 // ui/public/answerer.mjs — the signed-in person's answerer profile (GET/PUT /api/answerer): one cached promise per
 // page, so no card fetches it twice and none reads it before it loads. There is no synchronous getter on purpose.
 
-import { perspectiveByKey } from '../../src/shared/shape/perspectives.mjs';
+import { perspectiveByKey } from '../../src/shared/review/perspectives.mjs';
 import { ANSWERER_LEAD_KEYS } from '../../src/shared/answerer.mjs';
 import { CONFIRM_ROLES, roleOfPerspective } from '../../src/shared/shape/feature-record.mjs';
 

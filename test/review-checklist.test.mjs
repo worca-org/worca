@@ -13,7 +13,7 @@ import {
   checklistMarkdown,
   checklistFindingsMarkdown,
   reviewChecklistBlock,
-} from '../src/shared/shape/review-checklist.mjs';
+} from '../src/shared/review/checklist.mjs';
 
 const ITEMS = [
   { id: 'R-arch-1', perspective: 'architect', text: 'Stored as definitions.' },
@@ -191,7 +191,7 @@ test('checklistMarkdown / findings / prompt block', async () => {
   ]);
 });
 
-import { checklistScore } from '../src/shared/shape/review-checklist.mjs';
+import { checklistScore } from '../src/shared/review/checklist.mjs';
 
 test('checklistScore: met over the items that apply (n/a left out, not reported counts against)', () => {
   assert.equal(checklistScore({ met: 12, unmet: 1, na: 3, missing: 1, total: 17 }), 'Checklist 12/14');

@@ -609,7 +609,7 @@ test('owner d3ef1cb79 #1: a check list with no ids draws no id column; the chall
 
 test('owner d3ef1cb79 #2: Split check sentences are regular weight in ink; role and run names keep 600', async () => {
   const { readFile } = await import('node:fs/promises');
-  const css = await readFile(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8');
+  const css = (await Promise.all(['ask/ask-cards.css', 'shape/shape-it.css'].map((f) => readFile(new URL(`../ui/public/${f}`, import.meta.url), 'utf8')))).join('\n');
   assert.match(css, /\.srows \.plan-check-label\{[^}]*font-weight:400[^}]*color:var\(--ink\)/);
   assert.match(css, /\.srows \.outline-run-fold \.outline-slice-title\{[^}]*font-weight:600/);
 });
@@ -749,7 +749,7 @@ test('item 7: the feature page\'s one-line rows have their own twins under .gpag
 
 test('B4 phone width: the Split\'s fold lines wrap inside the card (the challenge line overflowed at 375px)', async () => {
   const { readFile } = await import('node:fs/promises');
-  const css = await readFile(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8');
+  const css = (await Promise.all(['ask/ask-cards.css', 'shape/shape-it.css'].map((f) => readFile(new URL(`../ui/public/${f}`, import.meta.url), 'utf8')))).join('\n');
   assert.match(css, /\.srows > \.plan-check-line\{[^}]*max-width:100%[^}]*white-space:normal/);
   assert.match(css, /\.srows > \.plan-check-line \.plan-fold-text\{[^}]*min-width:0/);
   const { $ } = setup({ pq: srAsk(SR_PASS, 'balanced', { challenge: CHALLENGE() }) });

@@ -74,12 +74,8 @@ const UNMET_WORDS = Object.freeze({ sections: 'missing sections', testable: 'goa
   grounded: 'decisions not tied to the code' });
 const failing = (check) => (check && Array.isArray(check.items) ? check.items : []).filter((it) => !it.pass);
 
-/** "Shape 5/8 · 3 to fix" — the card's one check line (D30); the outline card passes 'Outline'. */
-export function checkLine(check, name = 'Shape') {
-  const n = failing(check).length;
-  const score = check && Number.isFinite(check.total) ? `${name} ${check.passed}/${check.total}` : `${name} check`;
-  return n ? `${score} · ${n} to fix` : score;
-}
+/** "Shape 5/8 · 3 to fix" — the card's one check line (D30): it lives with the check rows now (plan 08, slice 08-2). */
+export { checkLine } from '../ask/check-row.mjs';
 
 /** A shaping round's coverage counts `{ passed, total }` as a check for `checkLine`: `total - passed` failing rows. */
 export function roundCheck(cov) {

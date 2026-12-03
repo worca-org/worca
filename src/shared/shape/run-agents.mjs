@@ -8,6 +8,7 @@ import { runStopWord, reviewerStopWord, waitsForRunWord } from './run-stops.mjs'
 import { isFinishedState } from '../run-model.mjs';
 import { describeWorkingRun } from './working-run.mjs';
 import { fixingFacts, coverageLabel } from './role-review.mjs';
+import { CRITERIA_ROLE_LABELS } from './stored-words.mjs';
 
 /** The word each agent node of a slice graph shows while it works. */
 const WORD_OF = Object.freeze({
@@ -195,7 +196,7 @@ export function runAgentsNow(snap, { form = 'technical', index = null, title = '
   const live = runAgentRows(snap, { working: true, criteria }).filter((r) => r.mark === 'live');
   if (!live.length) return null;
   const run = snap.run && typeof snap.run === 'object' ? snap.run : null;
-  const fix = run ? fixingFacts(run, { stage: work.stage, criteria }) : null;
+  const fix = run ? fixingFacts(run, { stage: work.stage, labels: criteria === true ? CRITERIA_ROLE_LABELS : undefined }) : null;
   const names = work.detail.startsWith('fixing') && fix && fix.by.length
     ? fix.by.map((label) => (work.stage === 'plan' ? `${label} plan reviewer` : `${label} reviewer`))
     : live.map((r) => whoOf(r.name));

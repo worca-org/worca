@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { planVersionOf, startsFromOf, ownsOf } from '../src/shared/shape/run-facts.mjs';
+import { planVersionOf } from '../src/shared/plan-version.mjs';
+import { startsFromOf, ownsOf } from '../src/shared/shape/run-facts.mjs';
 
 const BASE = 'dev';
 const RUNS = [{ index: 1, feature: 'worca/feat-1' }, { index: 2, feature: 'worca/feat-2' }, { index: 3, feature: 'worca/feat-3' }];

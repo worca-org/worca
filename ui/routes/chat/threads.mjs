@@ -10,7 +10,7 @@ import { isSurfaceMode } from '../../../src/core/ask/thread-modes.mjs';
 import { THREAD_SORTS, attachmentPath as askAttachmentPath, setActiveDesign as askSetActiveDesign, countThreads as askCountThreads, createThread as askCreateThread, getAttachment as askGetAttachment, getThread as askGetThread, listAttachments as askListAttachments, listMessages as askListMessages, listRunLinks as askListRunLinks, listThreadIds as askListThreadIds, listThreads as askListThreads, listThreadsPage as askListThreadsPage, readAttachmentText as askReadAttachmentText, setArchived as askSetArchived, setPinned as askSetPinned, updateThread as askUpdateThread, askOutDir, findCard as askFindCard, attachmentSourcePath as askAttachmentSourcePath } from '../../../src/core/ask/store.mjs';
 import { removeAskWorktree as askRemoveWorktree } from '../../../src/core/ask/worktrees.mjs';
 import { buildThreadOverview } from '../../../src/core/ask/overview.mjs';
-import { roundsOf } from '../../../src/core/shape/rounds.mjs';
+import { roundsOf } from '../../../src/core/run-rounds.mjs';
 import { findPipelineRowById, readPrState } from '../../../src/core/artifacts.mjs';
 import { getDb } from '../../../src/core/db.mjs';
 import { chatOrigins } from '../../../src/core/chat/conversations.mjs';

@@ -196,7 +196,8 @@ test('project card: propose → Start via /api/run → started flip, notice, fol
   const flipped = snap1.messages.flatMap((m) => m.blocks || []).find((b) => b.kind === 'card' && b.id === card.id);
   assert.equal(flipped.state, 'started', 'flip landed synchronously with the 200');
   assert.equal(flipped.runId, runId);
-  assert.ok(snap1.messages.some((m) => m.role === 'system' && m.text === `Run started: "${card.card.title}"`));
+  // Plan 05 (D8, 05-3): no "Run started" row; the card's one line says it.
+  assert.ok(!snap1.messages.some((m) => m.role === 'system' && m.text === `Run started: "${card.card.title}"`));
   assert.equal(snap1.runLinks.length, 1);
   assert.equal(snap1.runLinks[0].runId, runId);
   assert.equal(snap1.runLinks[0].cardId, card.id);
@@ -204,6 +205,8 @@ test('project card: propose → Start via /api/run → started flip, notice, fol
   const statuses = frames(w.msgs, thread.id, 'ask-run-status');
   assert.ok(statuses.length >= 1);
   assert.ok(statuses.some((s) => typeof s.pipelineId === 'string' && s.pipelineId), 'pipeline id captured from state');
+  // Review cycle 1, issue 8a: the frame carries the link's origin, so a live tab knows the run's questions are cards.
+  assert.ok(statuses.every((s) => s.origin === 'card'), JSON.stringify(statuses.map((s) => s.origin)));
   const snap2 = await snapshot(thread.id);
   assert.ok(snap2.runLinks[0].pipelineId, 'link row carries the pipeline id');
   assert.equal(snap2.runLinks[0].status, 'done');
@@ -301,7 +304,7 @@ test('/api/run pair validation: 400 on half a pair, unknown thread, unknown card
   assert.equal(mod.runs.size, n, 'the 409 also creates no run entry');
 });
 
-test('dismiss: {block} on success, 400 other states, 404 unknown, 409 not proposed; other tabs refresh; the card\'s pending comment ids are cleared', async () => {
+test('dismiss: {block} on success, 400 other states, 404 unknown, 409 not proposed; other tabs refresh; the card\'s pending comment ids stay', async () => {
   await checkRows([
     { name: 'dismiss: {block} on success, 400 on other states, 404 unknown, 409 when not proposed; other tabs get the ask-message refresh', run: async () => {
       const { thread, card } = await proposeCard({ projectKey }, 'propose one more');
@@ -319,9 +322,8 @@ test('dismiss: {block} on success, 400 other states, 404 unknown, 409 not propos
       assert.equal((await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state: 'dismissed' })).status, 409);
       w.ws.close();
     } },
-    { name: "dismiss clears the card's pending comment ids (the launch path's only other consumer)", run: async () => {
-      // m3: dismiss is terminal — the card's parked comment ids can never reach a run,
-      // so the route drops them exactly where the launch path does (ui/server.mjs:1155).
+    { name: "dismiss keeps the card's pending comment ids: Undo gives the card back whole (D9)", run: async () => {
+      // 05-1 (C4): Decline can be undone, so the card's parked comment ids stay with it; a superseded card drops them.
       // Nothing reads ask_card_comments back through the API, so assert via the store.
       const { seedPipeline } = await import('./helpers/db-seed.mjs');
       const { addDiffComment, setPendingCardComments, peekPendingCardComments } =
@@ -339,9 +341,63 @@ test('dismiss: {block} on success, 400 other states, 404 unknown, 409 not propos
       const res = await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state: 'dismissed' });
       assert.equal(res.status, 200);
       assert.equal((await res.json()).block.state, 'dismissed');
-      assert.deepEqual(peekPendingCardComments(card.id), [], 'dismiss reclaimed the parked rows');
+      assert.deepEqual(peekPendingCardComments(card.id), [comment.id], 'dismiss keeps the parked rows');
     } },
   ]);
+});
+
+test('undo: dismissed → proposed; proposed → proposed is 409 card is proposed; a superseded card is 409 card is superseded; a dismissed card with supersededBy is 409 a newer proposal replaced this card; a bad state is 400', async () => {
+  const { updateCardBlock, findCard } = await import('../src/core/ask/store.mjs');
+  const flip = (thread, card, state) => post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state });
+  await checkRows([
+    { name: 'undo: a declined card is proposed again; other tabs refresh', run: async () => {
+      const { thread, card } = await proposeCard({ projectKey }, 'propose one to undo');
+      assert.equal((await flip(thread, card, 'dismissed')).status, 200);
+      const w = openWs();
+      await w.opened;
+      const back = await flip(thread, card, 'proposed');
+      assert.equal(back.status, 200);
+      assert.equal((await back.json()).block.state, 'proposed');
+      await waitFor(() => frames(w.msgs, thread.id, 'ask-message').find((m) =>
+        (m.message.blocks || []).some((b) => b.kind === 'card' && b.id === card.id && b.state === 'proposed')));
+      w.ws.close();
+      const again = await flip(thread, card, 'proposed');
+      assert.equal(again.status, 409);
+      assert.equal((await again.json()).error, 'card is proposed');
+    } },
+    { name: 'undo: a superseded card is 409, and so is a declined one a newer proposal replaced', run: async () => {
+      const { thread, card } = await proposeCard({ projectKey }, 'propose one to replace');
+      updateCardBlock(thread.id, card.id, { state: 'superseded', supersededBy: 'card_0000beef' });
+      const sup = await flip(thread, card, 'proposed');
+      assert.deepEqual([sup.status, (await sup.json()).error], [409, 'card is superseded']);
+      const dis = await flip(thread, card, 'dismissed');
+      assert.deepEqual([dis.status, (await dis.json()).error], [409, 'card is superseded']);
+      updateCardBlock(thread.id, card.id, { state: 'dismissed', supersededBy: 'card_0000beef' });
+      const replaced = await flip(thread, card, 'proposed');
+      assert.deepEqual([replaced.status, (await replaced.json()).error], [409, 'a newer proposal replaced this card']);
+      assert.equal(findCard(thread.id, card.id).block.state, 'dismissed', 'nothing flipped');
+    } },
+    { name: 'undo: a started card is 409; a bad state is 400', run: async () => {
+      const { thread, card } = await proposeCard({ projectKey }, 'propose one more to start');
+      updateCardBlock(thread.id, card.id, { state: 'started', runId: 'run-x' });
+      const started = await flip(thread, card, 'proposed');
+      assert.deepEqual([started.status, (await started.json()).error], [409, 'card is started']);
+      for (const state of ['started', 'superseded', undefined]) {
+        const bad = await flip(thread, card, state);
+        assert.deepEqual([bad.status, (await bad.json()).error], [400, 'state must be "dismissed" or "proposed"'], String(state));
+      }
+    } },
+  ]);
+});
+
+test('a superseded card cannot start (409), and no run is created', async () => {
+  const { updateCardBlock } = await import('../src/core/ask/store.mjs');
+  const { thread, card } = await proposeCard({ projectKey }, 'propose one to supersede');
+  updateCardBlock(thread.id, card.id, { state: 'superseded', supersededBy: 'card_0000beef' });
+  const n = mod.runs.size;
+  const r = await post('/api/run', { projectDir, prompt: card.card.brief, workflowId: card.card.workflowId, title: card.card.title, askThreadId: thread.id, askCardId: card.id });
+  assert.equal(r.status, 409);
+  assert.equal(mod.runs.size, n);
 });
 
 test('R-B: dismissing WHILE the turn still streams survives finishMessage (live reducer re-emits)', async (tc) => {
@@ -593,7 +649,60 @@ test('project card: Schedule → scheduled flip; cancel → proposed again; sche
   assert.equal(block.runId, again.runId, 'the ticket id IS the runId, so the card link made at scheduling time holds');
   const snap = await snapshot(thread.id);
   assert.equal(snap.runLinks[0].runId, again.runId);
-  assert.ok(snap.messages.some((m) => m.role === 'system' && /^Run started/.test(m.text)));
+  assert.ok(!snap.messages.some((m) => m.role === 'system' && /^Run started/.test(m.text)), 'no "Run started" row (plan 05, D8)');
   await waitFor(() => mod.runs.get(again.runId) && ['done', 'error', 'stopped'].includes(mod.runs.get(again.runId).status), 60000);
   stopPump();
+});
+
+// Review cycle 1, issue 3: the card can step back (a supersede, a Decline) while scheduleRequest awaits its staging; the
+// schedule re-reads the card before it creates anything, refuses 409 and removes the staged extras.
+test('project card: a card superseded while Schedule stages its extras is refused 409 and nothing is scheduled', async () => {
+  const fsp = (await import('node:fs/promises')).default;
+  const { existsSync, readdirSync } = await import('node:fs');
+  const { updateCardBlock } = await import('../src/core/ask/store.mjs');
+  const { listTickets, listSchedules, scheduleStageDir } = await import('../src/core/scheduler.mjs');
+  const at = new Date(Date.now() + 3600_000).toISOString();
+  for (const sched of [{ scheduledFor: at }, { repeat: { rule: { freq: 'daily', time: '09:00', tz: 'UTC' } } }]) {
+    const { thread, card } = await proposeCard({ projectKey }, 'propose a run for this project');
+    const findCard = async () => (await snapshot(thread.id)).messages.flatMap((m) => m.blocks || []).find((b) => b.kind === 'card' && b.id === card.id);
+    const before = [listTickets({ projectDir, all: true }).length, listSchedules({ projectDir }).length];
+    const realMkdir = fsp.mkdir;
+    let staged = null;
+    fsp.mkdir = async function (p, ...rest) {
+      if (!staged && String(p).startsWith(scheduleStageDir('x').slice(0, -1))) {
+        staged = String(p);
+        updateCardBlock(thread.id, card.id, { state: 'superseded', supersededBy: 'card_0badbeef' });
+      }
+      return realMkdir.call(this, p, ...rest);
+    };
+    let res;
+    try {
+      res = await post('/api/run', {
+        projectDir, prompt: card.card.brief, workflowId: card.card.workflowId, guardrailsId: card.card.guardrailsId,
+        title: card.card.title, askThreadId: thread.id, askCardId: card.id, ...sched,
+        extras: [{ name: 'note.txt', dataBase64: Buffer.from('x').toString('base64') }],
+      });
+    } finally { fsp.mkdir = realMkdir; }
+    assert.ok(staged, 'the extras were staged');
+    assert.equal(res.status, 409, JSON.stringify(sched));
+    assert.match((await res.json()).error, /no longer proposed \(superseded\)/);
+    const block = await findCard();
+    assert.equal(block.state, 'superseded');
+    assert.equal(block.supersededBy, 'card_0badbeef');
+    assert.deepEqual([listTickets({ projectDir, all: true }).length, listSchedules({ projectDir }).length], before, 'no ticket, no series');
+    const stageRoot = scheduleStageDir('x').slice(0, -2);
+    assert.ok(!existsSync(stageRoot) || !readdirSync(stageRoot).some((n) => staged.startsWith(join(stageRoot, n))), 'the staged extras are removed');
+  }
+});
+
+// Review cycle 1, issue 8g (C4): only a run proposal (no card.type) takes Undo's { state: 'proposed' }; every other typed
+// card keeps today's answers: 400 for any state but dismissed.
+test('a typed card sent { state: "proposed" } answers 400; only a run proposal can be undone', async () => {
+  const { createThread, appendMessage } = await import('../src/core/ask/store.mjs');
+  const thread = createThread();
+  appendMessage(thread.id, { role: 'assistant', text: '', status: 'done',
+    blocks: [{ kind: 'card', id: 'card_0e0e0e01', state: 'dismissed', card: { type: 'run-question', run: 'p1', runId: 'r1', questionId: 'q1', step: 'Plan', summary: 'Plan asks' } }] });
+  const res = await post(`/api/ask/threads/${thread.id}/cards/card_0e0e0e01`, { state: 'proposed' });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /state must be "dismissed"/);
 });

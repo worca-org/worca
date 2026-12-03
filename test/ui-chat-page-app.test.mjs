@@ -369,7 +369,9 @@ const CARD_AGENTS = [{ key: 'planner', displayName: 'Plan', color: 'violet', met
   inputs: [{ id: 'task', type: 'md', required: true }], outputs: [{ id: 'plan', type: 'md', when: 'always' }] }];
 const RUN_CARD = { target: 'project', projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/repos/proj', workspaceId: null, workspaceName: null, members: null,
   workflowId: 'wf_default', workflowName: 'Default', guardrailsId: 'normal', brief: 'Fix the login bug', title: 'Fix login', sourceBranch: '',
-  featureBranch: 'worca/fix-login', sourceBranchByKey: null, note: '', attachments: [] };
+  featureBranch: 'worca/fix-login', sourceBranchByKey: null, note: '', attachments: [],
+  // A shaping nudge keeps the form and its agent lane (plan 05, 05-2b): a plain proposal draws the four-line card.
+  nudge: { reason: 'decisions', size: 'large', openDecisions: ['Storage engine'], perspectives: ['qa'], estimates: { asIs: null, shaped: null }, asIsAuto: false } };
 const cardApi = (url) => {
   const ok = (v) => Promise.resolve({ ok: true, status: 200, json: async () => v });
   const p = url.split('?')[0];
@@ -402,4 +404,35 @@ test('in the real app a run card\'s model picker reads /api/engines, and its Add
   await settle(10);
   assert.deepEqual([window.location.hash, !!doc.querySelector('#model-editor-modal:not(.hidden)'), [...doc.querySelectorAll('.mdl-hx-t[aria-pressed="true"]')].map((e) => e.dataset.engine)],
     ['#models', true, ['cursor']]);
+});
+
+// Plan 06 (C8, v3 Δ6): the run-question card is registered with the chat run controls, so its Submit reaches
+// POST /api/answer through chatRunControls.answer (the run page's own panel, painted by chatPaintQuestion).
+test('a run-question card in the real app: the run page\'s panel paints, and Submit reaches /api/answer', async () => {
+  const { window, doc, calls, recv } = await boot();
+  const { chatCardBuilder } = await import('../ui/public/chat/extensions.mjs');
+  const PQ = { type: 'question', id: 'q1', kind: 'clarify', nodeId: null, questions: [{ id: 'q', question: 'Write these four plans?', options: ['Yes, all four', 'No'] }] };
+  recv({ type: 'hello', runs: [{ runId: 'run-q1', title: 'Plan team accounts', projectDir: '/repos/proj', status: 'running', startedAt: '10:00:00', kind: 'run',
+    pipelineId: '3f9a1c2e', pendingQuestion: PQ, pauseReason: null }], ask: [] });
+  await settle();
+  const build = chatCardBuilder('run-question');
+  assert.equal(typeof build, 'function', 'registered by app.js');
+  const block = { kind: 'card', id: 'card_0000000e', state: 'proposed', card: { type: 'run-question', run: '3f9a1c2e', runId: 'run-q1', questionId: 'q1',
+    step: '', questionKind: 'clarify', summary: 'A question' } };
+  const { el, dispose } = build(block, { doc, win: window, runStore: window.__np.askRunStore });
+  doc.body.appendChild(el);
+  await settle();
+  const panel = el.querySelector('.qpanel');
+  assert.equal(panel.classList.contains('hidden'), false, 'the run page renderer painted the question');
+  assert.equal(el.querySelector('.chat-run-q-wait').hidden, true);
+  const opt = panel.querySelector('.qopt');
+  assert.ok(opt, 'the clarify options are drawn');
+  opt.click();
+  panel.querySelector('[data-qpanel-submit]').click();
+  await settle();
+  const posts = calls.filter((c) => c.url === '/api/answer' && (c.opts.method || 'GET').toUpperCase() === 'POST');
+  assert.equal(posts.length, 1);
+  const body = JSON.parse(posts[0].opts.body);
+  assert.deepEqual([body.runId, body.id], ['run-q1', 'q1']);
+  dispose();
 });

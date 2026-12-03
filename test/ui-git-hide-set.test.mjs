@@ -255,6 +255,7 @@ test('hide set: the plugin install sheet while git is off', async () => {
 // Part 4 — gates the rows above leave unpinned (review cycle 1: each row fails with its gate deleted).
 import { makePanel } from './helpers/ask-panel-harness.mjs';
 import { stampFrames } from './helpers/ask-frames.mjs';
+import { registerRunProposalCard } from '../ui/public/chat/run-proposal-card.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
@@ -317,7 +318,9 @@ test('hide set: chained tickets, a live flip on New run, the workspace Actions l
       const TID = 'ask_00000001';
       const card = { target: 'project', projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/repos/proj', workspaceId: null, workspaceName: null,
         members: null, workflowId: 'wf_default', workflowName: 'Default', guardrailsId: 'normal', brief: 'Fix it', title: 'Fix', sourceBranch: '',
-        featureBranch: 'worca/fix', sourceBranchByKey: null, note: '', attachments: [] };
+        featureBranch: 'worca/fix', sourceBranchByKey: null, note: '', attachments: [],
+        // A shaping nudge keeps the form (plan 05, 05-2b): this file boots app.js, so a plain proposal draws the four-line card.
+        nudge: { reason: 'decisions', size: 'large', openDecisions: ['Storage engine'], perspectives: ['qa'], estimates: { asIs: null, shaped: null }, asIsAuto: false } };
       const ok = (body) => ({ ok: true, status: 200, json: async () => body });
       const fetchHandler = (url, opts) => {
         const method = ((opts && opts.method) || 'GET').toUpperCase();
@@ -347,6 +350,38 @@ test('hide set: chained tickets, a live flip on New run, the workspace Actions l
       };
       assert.equal(await proj2Asks(true), true, 'git on: the new project\'s branches load');
       assert.equal(await proj2Asks(false), false);
+    } },
+    { name: 'Ask run proposal card (plan 05, 05-2b): no branch line while git is off', run: async () => {
+      registerRunProposalCard();
+      const TID = 'ask_00000001';
+      const card = { target: 'project', projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/repos/proj', workspaceId: null, workspaceName: null,
+        members: null, workflowId: 'wf_default', workflowName: 'Default', guardrailsId: 'normal', brief: 'Fix it', title: 'Fix', sourceBranch: 'dev',
+        featureBranch: 'worca/fix', sourceBranchByKey: null, note: '', attachments: [] };
+      const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+      const fetchHandler = (url, opts) => {
+        const method = ((opts && opts.method) || 'GET').toUpperCase();
+        if (url.startsWith(`/api/ask/threads/${TID}`) && method === 'GET') return ok({ thread: { id: TID, title: 'T', createdAt: 't', updatedAt: 't', model: null,
+          effort: null, sessionId: null, context: null, totals: {} }, messages: [], attachments: [], runLinks: [], inFlight: null });
+        if (url.startsWith('/api/ask/threads') && method === 'GET') return ok({ threads: [] });
+        return ok({});
+      };
+      const branchLine = async (git) => {
+        const ctx = makePanel({ fetchHandler });
+        ctx.doc.documentElement.dataset.git = git ? 'on' : 'off';
+        ctx.storage.setItem('worca-cc.ask.thread', TID);
+        ctx.panel.open();
+        for (let i = 0; i < 3; i++) await ctx.tick();
+        for (const fr of stampFrames([{ type: 'ask-start', userMessageId: 'askm_u0000001', model: 'm', effort: 'high', startedAt: 't' },
+          { type: 'ask-card', block: { kind: 'card', id: 'card_00000001', state: 'proposed', card } }], { threadId: TID, messageId: 'askm_00000001' })) ctx.panel.pushServerFrame(fr);
+        ctx.flush(); for (let i = 0; i < 4; i++) await ctx.tick(); ctx.flush();
+        try {
+          const el = ctx.doc.querySelector('.rpc-card');
+          assert.ok(el, 'the four-line card');
+          return Boolean(el.querySelector('.rpc-branch'));
+        } finally { ctx.panel.destroy(); ctx.window.close(); }
+      };
+      assert.equal(await branchLine(true), true, 'git on: the branch line shows');
+      assert.equal(await branchLine(false), false);
     } },
   ]);
 });

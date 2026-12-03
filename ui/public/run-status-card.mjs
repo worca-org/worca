@@ -9,7 +9,7 @@ import { fmtUsd } from './graph/run-decor.mjs';
 import { ACTION_LABEL } from '../../src/shared/run-model.mjs';
 import { icon } from './icons.mjs';
 import { CREATE_PR_LABEL } from './ship-words.mjs';
-import { buildCheckFold } from './shape/check-row.mjs';
+import { buildCheckFold } from './ask/check-row.mjs';
 import { paintWorkLine, splitWorkLine } from './shape/work-line.mjs';
 
 const BAR_STATES = new Set(['starting', 'working', 'needs-you', 'paused']);       // D20: the states the list draws a bar for

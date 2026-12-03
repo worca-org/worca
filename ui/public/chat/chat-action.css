@@ -23,7 +23,7 @@
 .ask-prcard-link{color:var(--blue-ink-strong);font-weight:600;}
 .ask-prcard-link:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:var(--r-sm);}
 /* Shaper s4: the Ship card (ui/public/shape/ship-card.mjs), in the chat and on the group page / Plans tab, and its
-   release row (ui/public/shape/release-row.mjs), also in the Ship it dialog. Tight radii, no pills. */
+   release row (ui/public/history/release-row.mjs), also in the Ship it dialog. Tight radii, no pills. */
 .ask-shipcard-stats{font-size:var(--fs-body);color:var(--ink);font-variant-numeric:tabular-nums;}
 .ask-shipcard-why,.ask-shipcard-closed{font-size:12px;color:var(--ink-2);}
 /* Slice 5: the runs whose work ships in another run's PR, under the state line (ready and blocked cards only). */
@@ -43,15 +43,6 @@
 .ask-shipcard-mark .seg button{white-space:nowrap;}
 .ask-shipcard-mark .input-sm{flex:1 1 100%;max-width:320px;min-width:0;}
 .ask-shipcard-left{font-size:12px;color:var(--ink-2);}
-.release-row{display:flex;flex-direction:column;gap:2px;font-size:12px;min-width:0;}
-.release-row-edit{padding:0;border:0;background:none;color:var(--blue-ink-strong);font:inherit;cursor:pointer;}
-.release-row-add{align-self:flex-start;}
-.release-row-edit:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:var(--r-sm);}
-.release-row-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 4px;color:var(--ink);}
-.release-row-input{width:9em;padding:2px 6px;border:1px solid var(--line);border-radius:var(--r-ctrl);background:var(--field);color:var(--ink);font-family:var(--mono);font-size:12px;}
-.release-row-source{font-size:11px;color:var(--ink-2);}
-.release-row-err{font-size:11px;color:var(--red-ink);}
-.release-row-err:empty{display:none;}
 /* Watch PR in the chat: a PR fix-run card's trigger and outcome line (the pull-request card's watch is its link's tooltip). */
 .chat-rc-fix{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 6px;margin-top:6px;font-size:12px;color:var(--ink-2);min-width:0;}
 .chat-rc-fix-kind{font-weight:600;color:var(--ink);}

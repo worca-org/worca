@@ -1,9 +1,9 @@
-// test/ui-shape-checklist-view.test.mjs — the "Perspective checklists" view of the run page's and History's Overview
+// test/runs-review-checklists.test.mjs (was test/ui-shape-checklist-view.test.mjs) — the "Perspective checklists" view of the run page's and History's Overview
 // (spec D7, D23): the latest cycle as one summary line, unmet items open, met items and earlier cycles behind buttons.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { renderChecklistGroups, foldLabel } from '../ui/public/shape/checklist-view.mjs';
+import { renderChecklistGroups, foldLabel } from '../ui/public/runs/review-checklists.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const row = (cycle, checklist) => ({ kind: 'impl', cycle, issues: [], summary: '', ...(checklist ? { checklist } : {}) });

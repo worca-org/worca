@@ -10,7 +10,7 @@ import { LEGACY_PER_RUN_REASON } from '../shared/shape/ship-ledger.mjs';
 import { noteHoldText, fixRunHoldText, fixRunPending } from '../shared/shape/note-answers.mjs';
 import { readRunPrAuto, setRunPrOutcome, featurePrSetting, setFeaturePrOutcome, logToRun } from './pr-auto.mjs';
 import { featureOfPipeline, featureView, featureThread, featureRootSource, featureBase, acceptanceRefusal } from './shape/features.mjs';
-import { roundOrigin } from './shape/rounds.mjs';
+import { roundOrigin } from './run-rounds.mjs';
 import { smallRunsOfFeature, shaperSmallRunsOn } from './shape/small-runs.mjs';
 import { verifyCheckOfPipeline } from './shape/verifier.mjs';
 import { readPrState, readMemberPrStates, readPipelineStateById } from './artifacts.mjs';

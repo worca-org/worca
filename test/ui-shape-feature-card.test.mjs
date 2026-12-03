@@ -527,7 +527,7 @@ test('C3 one card: open stop and held rows, a dependent waits for its builds-on 
   const held = c2Card({ members, pids, snaps, slices: { 2: { stop: { reason: 'objection', held: true, after: 3 } }, 4: { waitsFor: 2 } } });
   assert.deepEqual(held.states().slice(1, 2), ['Answered · continues after run 3']);
   held.built.dispose(); held.ctl.destroy();
-  const css = readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8');
+  const css = ['chat/run-card-log.css', 'shape/shape-it.css'].map((f) => readFileSync(new URL(`../ui/public/${f}`, import.meta.url), 'utf8')).join('\n');
   assert.match(css, /\.chat-rc-members \.run-members\.is-one-line \.run-member-title\{[^}]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;\}/);
   // Item 9: the underlined look is the plain Show link's; the Decisions tab's .btn keeps its quiet button.
   assert.match(css, /\n\.chat-rc-log-show\{margin-left:auto;\}/);

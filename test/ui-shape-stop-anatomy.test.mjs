@@ -141,7 +141,7 @@ test('R-arch-12: the row emits only its four stopa- classes and the shared foot 
 });
 
 test('css: the row wraps to the end with an 8px gap; the Then line takes the room left of the buttons in --ink-2', () => {
-  const css = readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8');
+  const css = ['ask/ask-cards.css', 'shape/shape-it.css'].map((f) => readFileSync(new URL(`../ui/public/${f}`, import.meta.url), 'utf8')).join('\n');
   const rules = cssRules(css).filter((r) => !r.media);
   /** The declarations of the rules whose selector ends in `cls`. */
   const declsFor = (cls) => Object.fromEntries(rules

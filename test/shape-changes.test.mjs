@@ -12,45 +12,14 @@ useTempHome(after);   // shapeToolFit resolves a route_message featureId through
 const RUN = { pipelineId: 'aaaa0002', title: 'Add a chart', projectDir: '/p', finished: true,
   branch: { source: 'dev', feature: 'worca/charts-2' }, pr: { number: 41, url: 'https://x/pull/41', state: 'OPEN' }, rounds: 1 };
 
-test('the round card carries the same branch and the same PR; Start starts the round with the marker', async () => {
-  const card = changesCard({ text: 'make it blue', facts: { run: RUN, feature: null } });
-  assert.equal(card.type, 'changes');
-  assert.equal(card.landing.kind, 'round');
-  assert.equal(card.run.sourceBranch, 'worca/charts-2');
-  assert.equal(card.run.sameAsSource, true);
-  assert.equal(card.landing.target.pr.number, 41);
-  const started = [];
-  const r = await applyChanges(card, { startRun: async (body, extra) => { started.push({ body, extra }); return { status: 202, body: { runId: 'run-9' } }; } });
-  assert.deepEqual(r, { ok: true, result: { runId: 'run-9', round: 2, pr: 41 } });
-  assert.equal(started[0].body.sourceBranch, 'worca/charts-2');
-  assert.equal(started[0].body.syncBeforeStart, false);
-  assert.equal('shape' in started[0].body, false);
-  assert.deepEqual(started[0].extra, { _roundOf: { pipelineId: 'aaaa0002', round: 2, request: 'make it blue' } });
-});
+// The plain run's cases (the round card, its start, the tool's rule, its facts) are in test/run-changes.test.mjs
+// (plan 08, 08-3). The feature's and the Route card's stay here.
 
-test('the round number is read at Start: a fix round that ran since the card was posted moves it on', async () => {
-  const card = changesCard({ text: 'make it blue', facts: { run: RUN, feature: null } });
-  const started = [];
-  const r = await applyChanges(card, { nextRound: (o) => (o === 'aaaa0002' ? 3 : 0),
-    startRun: async (body, extra) => { started.push(extra); return { status: 202, body: { runId: 'run-9' } }; } });
-  assert.equal(r.result.round, 3);
-  assert.equal(started[0]._roundOf.round, 3);
-});
-
-test('D19: the round and Own run now carry the origin\'s tags; no tags → no tags field', async () => {
-  const card = changesCard({ text: 'x', facts: { run: { ...RUN, tags: ['client:acme'] }, feature: null } });
-  assert.deepEqual(card.run.tags, ['client:acme']);
-  assert.equal('tags' in changesCard({ text: 'x', facts: { run: RUN, feature: null } }).run, false);
+test('D19: Own run now carries the origin\'s tags', async () => {
   const bodies = [];
   const rc = routeCard({ text: 'hotfix: login', feature: { id: 'f1', title: 'Charts', base: 'dev', projectDir: '/p', tags: ['client:acme'], slices: [{ index: 1, state: 'planned' }] }, guess: { choice: 'own', reason: 'a fix' } });
   await applyRoute(rc, { verb: 'own' }, { startRun: async (b) => { bodies.push(b); return { status: 200, body: { runId: 'r' } }; } });
   assert.deepEqual(bodies[0].tags, ['client:acme']);
-});
-
-test('a refused start keeps the card proposed: the error comes back', async () => {
-  const card = changesCard({ text: 'x', facts: { run: RUN, feature: null } });
-  const r = await applyChanges(card, { startRun: async () => ({ status: 409, body: { error: 'branch in use' } }) });
-  assert.deepEqual(r, { ok: false, status: 409, error: 'branch in use' });
 });
 
 test('next-plan Start stores a plan note on the run; follow-up Start appends a run from dev', async () => {
@@ -103,13 +72,15 @@ const featWork = (status, states, open = null) => {
 const runWork = (over = {}) => ({ feature: null, run: { ...RUN, ...over }, open: null, facts: { feature: null, run: { ...RUN, ...over } } });
 const ROUTE_IN = { featureId: 'f1', text: 'also export a PNG', guess: 'add', reason: 'run 2 still to plan' };
 
-test('tools: a finished plain run takes propose_changes (the same round card /reply posted); route_message is refused', () => {
-  const r = shapeToolFit('changes', { pipelineId: 'aaaa0002', request: 'make it blue' }, runWork());
-  assert.equal(r.ok, true);
-  assert.deepEqual(r.card, changesCard({ text: 'make it blue', facts: { run: RUN, feature: null } }));
-  assert.equal(r.card.landing.title, 'Changes to Add a chart · same branch, same PR');
+test('tools: a finished plain run refuses route_message', () => {
   assert.match(shapeToolFit('route', ROUTE_IN, runWork()).error, /follows a feature/);
-  assert.equal(shapeToolFit('changes', { pipelineId: 'aaaa0002', request: 'x' }, runWork({ finished: false })).error, 'the run is still going');
+});
+
+test('tools: propose_changes on a plain run is runChangesFit\'s verdict (plan 08, C5)', () => {
+  const input = { pipelineId: 'aaaa0002', request: 'make it blue' };
+  assert.equal(shapeToolFit('changes', input, runWork({ finished: false })).error, 'the run is still going');
+  assert.equal(shapeToolFit('changes', input, { feature: null, run: null, facts: null, open: null }).error, 'this run has no single branch to change');
+  assert.deepEqual(shapeToolFit('changes', input, runWork()), { ok: true, card: changesCard({ text: 'make it blue', facts: { run: RUN, feature: null } }) });
 });
 
 test('tools: an active feature with runs to go takes route_message with the model\'s guess; propose_changes is refused', () => {
@@ -165,11 +136,7 @@ test('context facts: a feature names each run, the next one and the open step; a
   assert.equal(shapeThreadFacts(null), null);
 });
 
-test('s2: a round and Own run now carry the origin\'s tags and labels; none → no fields', async () => {
-  const card = changesCard({ text: 'x', facts: { run: { ...RUN, tags: ['client:acme'], labels: ['hotfix'] }, feature: null } });
-  assert.deepEqual([card.run.tags, card.run.labels], [['client:acme'], ['hotfix']]);
-  const bare = changesCard({ text: 'x', facts: { run: { ...RUN }, feature: null } });
-  assert.equal(Object.hasOwn(bare.run, 'labels'), false);
+test('s2: Own run now carries the origin\'s tags and labels', async () => {
   const route = routeCard({ text: 'own it', feature: { id: 'f1', title: 'F', projectDir: '/p', tags: ['client:acme'], labels: ['hotfix'], slices: [] },
     guess: { choice: 'own' } });
   let sent = null;
@@ -240,22 +207,6 @@ test('requirements first through propose_changes: the card says so', () => {
 });
 
 // ── Guardrails: a Changes round, a follow-up and Own run now take the set of the run they change ───────────────────
-test('guardrails: a round and a plain follow-up carry the changed run\'s guardrailsId; a run with none sends none', async () => {
-  const round = changesCard({ text: 'x', facts: { run: { ...RUN, guardrailsId: 'normal' }, feature: null } });
-  assert.equal(round.landing.kind, 'round');
-  assert.equal(round.run.guardrailsId, 'normal');
-  const merged = { ...RUN, guardrailsId: 'secure', pr: { number: 41, url: 'https://x/pull/41', state: 'MERGED' } };
-  const fu = changesCard({ text: 'x', facts: { run: merged, feature: null } });
-  assert.equal(fu.landing.kind, 'follow-up');
-  assert.equal(fu.run.guardrailsId, 'secure');
-  assert.equal(Object.hasOwn(changesCard({ text: 'x', facts: { run: RUN, feature: null } }).run, 'guardrailsId'), false);
-  const bodies = [];
-  const startRun = async (b) => { bodies.push(b); return { status: 200, body: { runId: 'r' } }; };
-  await applyChanges(round, { startRun });
-  await applyChanges(fu, { startRun });
-  assert.deepEqual(bodies.map((b) => b.guardrailsId), ['normal', 'secure']);
-});
-
 test('guardrails: a feature round takes the set of the run it changes, else the feature\'s', () => {
   const f = shippedFeature(false, { guardrailsId: 'normal',
     slices: [{ index: 1, state: 'done', pipelineId: 'p1', guardrailsId: 'strict-x', branch: { source: 'dev', feature: 'worca/c-1' }, pr: null, rounds: 1 }] });
@@ -280,14 +231,6 @@ test('guardrails: Own run now starts on the feature\'s set; a route card through
   sent = null;
   await applyRoute(bare, { verb: 'own' }, { startRun: async (b) => { sent = b; return { status: 200, body: { runId: 'r' } }; } });
   assert.equal(Object.hasOwn(sent, 'guardrailsId'), false);
-});
-
-test('guardrails: the landing facts of a plain run read its stored guardrails_id', () => {
-  const deps = { findPipelineRowById: (id) => ({ id, target: 'project', status: 'done', title: 't', project_key: 'nope', branch: null, guardrails_id: 'normal' }),
-    readPrState: () => null, readRunTags: () => [], readRunLabels: () => [] };
-  assert.equal(threadWork([{ pipelineId: 'tw000002' }], deps).run.guardrailsId, 'normal');
-  const legacy = { ...deps, findPipelineRowById: (id) => ({ ...deps.findPipelineRowById(id), guardrails_id: null }) };
-  assert.equal(threadWork([{ pipelineId: 'tw000003' }], legacy).run.guardrailsId, null);
 });
 
 // Small runs C4 (D13): change_requirement fits a chat that follows a marked, active feature and names an agreed id.

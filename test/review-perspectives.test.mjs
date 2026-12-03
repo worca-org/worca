@@ -4,10 +4,10 @@ import {
   PERSPECTIVES, SECTIONS, sectionsFor, missingSections, splitSections, blankFences, ownersOf,
   normalizePerspectives, perspectivesBlock, PERSPECTIVE_KEYS,
   FIT_KEY, FIT_RULES, perspectiveByKey, withProjectFit, chipsHiddenFor,
-} from '../src/shared/shape/perspectives.mjs';
+} from '../src/shared/review/perspectives.mjs';
 import { checkShape } from '../src/shared/shape/shape.mjs';
-import { DEFAULT_PERSPECTIVES } from '../src/shared/shape/perspectives.mjs';
-import { roleBriefBlock } from '../src/shared/shape/role-review.mjs';
+import { DEFAULT_PERSPECTIVES } from '../src/shared/review/perspectives.mjs';
+import { roleBriefBlock } from '../src/shared/review/role-review.mjs';
 import { wellShapedPlan } from './helpers/shape-plan.mjs';
 
 test('every perspective but Devil\'s advocate has at least one section, and every section key is known', () => {
@@ -171,7 +171,7 @@ test('agreedIds: listed, numbering starts after the highest agreed number per pr
 
 // Small runs B3: Compliance is a perspective only under the flag; a stored list keeps it.
 test('perspectivesFor: off deep-equals PERSPECTIVES; on lists Compliance once, after DevOps, and keeps Release', async () => {
-  const { perspectivesFor } = await import('../src/shared/shape/perspectives.mjs');
+  const { perspectivesFor } = await import('../src/shared/review/perspectives.mjs');
   assert.deepEqual(perspectivesFor({ smallRuns: false }), PERSPECTIVES);
   assert.deepEqual(perspectivesFor(), PERSPECTIVES);
   assert.equal(PERSPECTIVES.some((p) => p.key === 'compliance'), false);

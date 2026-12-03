@@ -15,6 +15,7 @@ import { scheduleStageDir } from '../src/core/scheduler.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { requestOptions } from '../src/core/shape/features.mjs';
 import { runBodyFromCard } from '../src/core/chat/card-render.mjs';
+import { OLD_SHAPER_WORKFLOW_IDS } from '../src/core/graph/builtin-workflows.mjs';
 
 useTempHome(after, 'worca-run-inherit-');
 
@@ -124,6 +125,21 @@ test("a Shaper workflow is never taken over outside its feature; no recorded set
   assert.deepEqual(inheritedSetup('ffffffff'), {});
   assert.deepEqual((await stageInheritedFiles('ffffffff')).paths, []);
   assert.deepEqual((await stageInheritedFiles(null)).paths, []);
+});
+
+test('only the seven old ids are held back', async () => {
+  const held = await runWithFiles({ ...SETUP, workflowId: 'wf_shape_req' });
+  assert.equal(inheritedSetup(held.id, { workflow: true }).workflowId, undefined);
+  for (const id of ['wf_shaper', 'wf_shape_mine', 'wf_plans']) {
+    const p = await runWithFiles({ ...SETUP, workflowId: id });
+    assert.equal(inheritedSetup(p.id, { workflow: true }).workflowId, id, `a round of a run on ${id} keeps its workflow`);
+  }
+});
+
+test('OLD_SHAPER_WORKFLOW_IDS has seven entries', () => {
+  assert.deepEqual([...OLD_SHAPER_WORKFLOW_IDS].sort(),
+    ['wf_shape', 'wf_shape_req', 'wf_shape_slice_req', 'wf_shape_ux', 'wf_shape_ux_req', 'wf_shape_ux_slice_req', 'wf_shape_verify']);
+  assert.ok(Object.isFrozen(OLD_SHAPER_WORKFLOW_IDS));
 });
 
 test("inheritFromRun: the body's own fields win, a named or shaped workflow stays, and the attached files come along", async () => {

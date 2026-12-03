@@ -449,8 +449,10 @@ missing (`data-needs-git`), at every level.
 | Team policy page and its Policy / Plugins / Catalog tabs | E |
 | Team-policy notes on the New run page; the team caps readout under Budget & cost limits | all — a team cap applies in every mode, so the reason it applies is never hidden |
 | The Installed tab's Team policy card and the setup checklist (the Marketplace page) | A — with the page that holds them |
-| Ask: chat, history, attachments, run card (its progress bar and stage text), proposal title / project / workflow / brief / Start | S |
+| Ask: chat, history, attachments, run card (its progress bar and stage text) | S |
+| Ask: run proposal card — title, brief and More, project and workflow, branches, the chips, the extra line, Advanced, Decline, Start (or Schedule), and its one line after an answer (View run, Undo, See newer, Edit) | S |
 | Ask: proposal card's Source branch when "Chat runs: source branch" is Ask me on the card (or Only when the chat names one) and the card has no branch: the field, its "Pick a branch…" option and its hint; it stays shown once a branch is picked on that card | S — otherwise A, as before |
+| Ask: run proposal card's Pick a branch when 'Chat runs: source branch' needs one | S |
 | Ask: the environment card (a project's environment spec, a build of its template or image, or its sandbox network and template / image field): target line, before → after rows, Keep as is / Apply (Build) | S — it answers what the person asked the chat for |
 | Tool panel beside the chat and run pages: the icon strip, Overview, Terminal, Browser, Files and Design tabs, Pick element | S — never level-gated; the chat's tab tools ride the `toolPanel` flag |
 | Chat tab: Links in answers (Open chat links in the panel) | S — behind the `toolPanel` flag |

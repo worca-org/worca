@@ -46,7 +46,7 @@ import { applyChanges, applyRoute, applyRequirementCard } from '../../../src/cor
 import { addFeatureNote, appendFeatureRun, currentFeatureId } from '../../../src/core/shape/features.mjs';
 import { originPipelineOfFeature } from '../../../src/core/shape/small-runs.mjs';
 import { inheritFromRun } from '../../../src/core/run-inherit.mjs';
-import { nextRound } from '../../../src/core/shape/rounds.mjs';
+import { nextRound } from '../../../src/core/run-rounds.mjs';
 import { shipCardVerb } from '../../../src/core/shape/ship.mjs';
 import { hostAllowed as askHostAllowed } from '../../../src/core/web-allowlist.mjs';
 import { saveGraphWorkflow } from '../../../src/core/workflow-share.mjs';
@@ -957,15 +957,26 @@ async function askCardHandler(req, res) {
       const turn = await startMetricsEventTurn(id, block);
       return res.json({ block, turn });
     }
+    // 05-1 (C4): a run proposal (no card.type) is declined and can be undone; every flip goes through flipCard.
+    if (!(found.block.card && found.block.card.type)) {
+      if (body.state !== 'dismissed' && body.state !== 'proposed') return badRequest(res, 'state must be "dismissed" or "proposed"');
+      const from = found.block.state;
+      const undo = body.state === 'proposed';
+      if (undo && from === 'dismissed' && found.block.supersededBy) return res.status(409).json({ error: 'a newer proposal replaced this card' });
+      if (from !== (undo ? 'dismissed' : 'proposed')) return res.status(409).json({ error: `card is ${from}` });
+      // Decline keeps the card's parked comment ids, so Undo gives the card back whole (D9); a superseded card drops them.
+      const block = flipCard(id, cardId, { state: body.state });
+      return res.json({ block });
+    }
     if (!(found.block.card && found.block.card.type === 'workflow')) {
       if (body.state !== 'dismissed') return badRequest(res, 'state must be "dismissed"');
       if (found.block.state !== 'proposed') {
         return res.status(409).json({ error: `card is ${found.block.state}` });
       }
       const block = flipCard(id, cardId, { state: 'dismissed' });
-      // Dismiss is terminal: the card's parked comment ids can never reach a run,
-      // so drop them here exactly as the launch path does at its own success point
-      // (:1155). Own try/catch — comment bookkeeping must never fail the dismiss.
+      // A typed card's dismiss is terminal: its parked comment ids (if any) can never reach a run,
+      // so drop them here exactly as the launch path does at its own success point.
+      // Own try/catch — comment bookkeeping must never fail the dismiss.
       try { clearPendingCardComments(cardId); }
       catch (e) { console.error('[diff-comments] dismiss cleanup failed:', e && e.message ? e.message : e); }
       return res.json({ block });

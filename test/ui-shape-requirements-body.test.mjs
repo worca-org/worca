@@ -604,7 +604,7 @@ test('owner direction (R-id column): the column follows the lead once loadAnswer
 });
 
 test('owner direction (detail alignment): a fixed id column; label and detail each stay whole, the detail wraps under the label', () => {
-  const css = readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const css = ['ask/ask-cards.css', 'shape/shape-it.css'].map((f) => readFileSync(new URL(`../ui/public/${f}`, import.meta.url), 'utf8')).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
   const rule = (sel) => (css.match(new RegExp(`${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\{([^}]*)\\}`)) || [])[1] || '';
   // Owner direction d5c0afe48: the one shared row layout (.srows) draws the role folds' rows.
   assert.match(rule('.srows .plan-check-id'), /flex:none/);

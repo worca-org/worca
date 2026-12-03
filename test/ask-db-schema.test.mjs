@@ -35,7 +35,7 @@ test('fresh DB: user_version = SCHEMA_VERSION, the five ask tables, indexes, the
   assert.deepEqual(cols(db, 'ask_attachments'), ['id', 'thread_id', 'message_id', 'name', 'bytes', 'created_at', 'kind', 'mime', 'source_path', 'source_run_id', 'source_project_key', 'source_rel']);
   // ALTER TABLE ADD COLUMN appends, so the v22 column is LAST.
   assert.deepEqual(cols(db, 'ask_run_links'),
-    ['thread_id', 'run_id', 'pipeline_id', 'card_id', 'status', 'phase', 'created_at', 'comment_ids']);
+    ['thread_id', 'run_id', 'pipeline_id', 'card_id', 'status', 'phase', 'created_at', 'comment_ids', 'origin']);
   assert.deepEqual(cols(db, 'ask_worktrees'), ['id', 'thread_id', 'project_key', 'project_dir', 'ref',
     'resolved_commit', 'run_id', 'worktree_dir', 'created_at', 'updated_at']);
   const fk = db.prepare('PRAGMA foreign_key_list(ask_worktrees)').all()[0];
@@ -125,7 +125,7 @@ test('self-heal: a DB already stamped current WITHOUT the ask tables gets them f
   // M3: ONE migrate() must also close the INCREMENTAL_COLUMNS gap on a table the
   // SAME repair pass created — the ALTER is skipped while table_info is empty.
   assert.deepEqual(cols(db, 'ask_run_links'),
-    ['thread_id', 'run_id', 'pipeline_id', 'card_id', 'status', 'phase', 'created_at', 'comment_ids'],
+    ['thread_id', 'run_id', 'pipeline_id', 'card_id', 'status', 'phase', 'created_at', 'comment_ids', 'origin'],
     'comment_ids ALTERed after ASK_DDL created the table, in the SAME migrate()');
 });
 

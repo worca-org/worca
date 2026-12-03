@@ -514,3 +514,63 @@ test('require: a proposal with no source branch is refused and tells the assista
     { name: 'no dep → ok (R-arch-8)', run: async () => { ok(await validateProposal(P)); } },
   ]);
 });
+
+// 05-1 (C2): what the proposal itself set, and the person's one warning sentence about its model picks.
+const NAMED_WF = { id: 'wf_review', name: 'Review only', version: 2, nodes: [
+  { id: 'n_task', kind: 'task', config: {} }, { id: 'n_impl', kind: 'agent', key: 'implementer', config: {} },
+  { id: 'n_rev', kind: 'agent', key: 'codeReviewer', config: {} }, { id: 'n_end', kind: 'end', config: {} }], wires: [] };
+const NAMED_MODELS = [
+  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', efforts: ['medium', 'high'], engine: 'claude', harnesses: ['claude'] },
+  { id: 'claude-fable-5-1', label: 'Fable 5.1', efforts: ['medium', 'high'], engine: 'claude', harnesses: ['claude'] },
+];
+const SECURE_PRESET = { id: 'rp_cccccccccccc', name: 'Careful', scope: { kind: 'global', ref: null },
+  setup: { workflowId: 'wf_review', guardrailsId: 'secure', engine: 'claude', tags: ['team:web'] } };
+function namedValidator(over = {}) {
+  return createProposalValidator({ ...deps,
+    assertRunnableWorkflow: async (id) => (id === 'wf_review' ? NAMED_WF : deps.assertRunnableWorkflow(id)),
+    listModels: async () => NAMED_MODELS, resolveEngine: () => 'claude', claudeAuth: async () => 'signed-in',
+    routed: () => false, policyFields: () => ({}), costOf: () => null,
+    readPreset: async (id) => (id === SECURE_PRESET.id ? SECURE_PRESET : null), ...over }).validateProposal;
+}
+
+test('named: in C2\'s order, after the preset\'s fill; absent when nothing is named', async () => {
+  const v = namedValidator();
+  const plain = ok(await v({ projectKey: 'demo-00000001', brief: 'x' }));
+  assert.equal('named' in plain, false, 'a card that names nothing keeps its pinned key set');
+  const all = ok(await v({ projectKey: 'demo-00000001', brief: 'x', workflowId: 'wf_review', engine: 'claude', execEnv: 'local', guardrailsId: 'secure',
+    nodes: { n_impl: { model: 'claude-opus-5-5' } }, pr: { open: 'draft' }, attachmentIds: ['att_1'], tags: ['kind:spike'] },
+  { attachments: [{ id: 'att_1', name: 'a.txt', bytes: 3, kind: 'text' }] }));
+  assert.deepEqual(all.named, ['engine', 'execEnv', 'guardrails', 'models', 'pr', 'attachments', 'tags']);
+  // The preset's fill counts: its engine, guardrails and tags are named, then the preset itself.
+  const viaPreset = ok(await v({ projectKey: 'demo-00000001', brief: 'x', presetId: SECURE_PRESET.id }));
+  assert.deepEqual(viaPreset.named, ['engine', 'guardrails', 'tags', 'preset']);
+  // A key that is given but drops off the card is not named: an unknown attachment, a pr with no open.
+  const dropped = ok(await v({ projectKey: 'demo-00000001', brief: 'x', attachmentIds: ['att_gone'], pr: { slices: 'one' } }));
+  assert.equal('named' in dropped, false, JSON.stringify(dropped.named));
+});
+
+test('guardrailsId given as normal is named; left out it is not, and the card still reads normal', async () => {
+  const given = ok(await validateProposal({ projectKey: 'demo-00000001', brief: 'x', guardrailsId: 'normal' }));
+  assert.deepEqual(given.named, ['guardrails']);
+  assert.equal(given.guardrailsId, 'normal');
+  for (const input of [{}, { guardrailsId: '' }, { guardrailsId: null }]) {
+    const card = ok(await validateProposal({ projectKey: 'demo-00000001', brief: 'x', ...input }));
+    assert.equal('named' in card, false, JSON.stringify(input));
+    assert.equal(card.guardrailsId, 'normal');
+  }
+});
+
+test('warning on a premium pick; none without picks', async () => {
+  const v = namedValidator();
+  assert.equal('warning' in ok(await v({ projectKey: 'demo-00000001', brief: 'x', workflowId: 'wf_review' })), false);
+  assert.equal('warning' in ok(await v({ projectKey: 'demo-00000001', brief: 'x', workflowId: 'wf_review', nodes: { n_impl: { model: 'claude-opus-5-5' } } })), false,
+    'a top-tier pick inside the policy says nothing');
+  const premium = ok(await v({ projectKey: 'demo-00000001', brief: 'x', workflowId: 'wf_review', nodes: { n_rev: { model: 'claude-fable-5-1' } } }));
+  assert.equal(premium.warning, 'Code reviewer uses Fable 5.1: premium.');
+  assert.equal(premium.warnings.length, 1, 'card.warnings stay as they are, for the model');
+  const policy = namedValidator({ policyFields: () => ({ 'models.allowed': { value: ['claude-fable-5-1'], kind: 'soft' } }) });
+  const off = ok(await policy({ projectKey: 'demo-00000001', brief: 'x', workflowId: 'wf_review', nodes: { n_impl: { model: 'claude-opus-5-5' } } }));
+  assert.equal(off.warning, "Implementer uses Claude Opus 5.5: outside your team's model policy.");
+  const two = ok(await policy({ projectKey: 'demo-00000001', brief: 'x', workflowId: 'wf_review', nodes: { n_impl: { model: 'claude-opus-5-5' }, n_rev: { model: 'claude-fable-5-1' } } }));
+  assert.equal(two.warning, "2 agents use models that are premium or outside your team's model policy.");
+});

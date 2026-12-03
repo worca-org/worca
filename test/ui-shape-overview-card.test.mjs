@@ -599,7 +599,7 @@ function topBorder(el) {
     return ids * 10000 + classes * 100 + types + extra;
   };
   let best = { weight: -1, value: '' };
-  for (const file of ['shape/shape-it.css', 'runs/group-page.css']) {
+  for (const file of ['runs/run-facts.css', 'shape/shape-it.css', 'runs/group-page.css']) {
     for (const rule of cssRules(readFileSync(new URL(`../ui/public/${file}`, import.meta.url), 'utf8'))) {
       if (rule.media) continue;
       const decls = [...rule.body.matchAll(/(?:^|;)\s*(border(?:-top)?(?:-style|-width)?)\s*:\s*([^;]+)/g)];

@@ -16,12 +16,13 @@ import { pipeline } from 'node:stream/promises';
 import { findPipelineRowById, listArtifacts, openArtifactUnder, resolveIndexedArtifactFileForRow } from './artifacts.mjs';
 import { readRunSetup } from './run-presets-store.mjs';
 import { scheduleStageDir } from './scheduler.mjs';
+import { OLD_SHAPER_WORKFLOW_IDS } from './graph/builtin-workflows.mjs';
 
 /** The recorded choices every derived run keeps: where and how it runs, never its task, target, branch or PR. */
 export const INHERITED_SETUP_KEYS = Object.freeze(['engine', 'mock', 'nightMode', 'mcpOptOut', 'humanInLoop']);
 
 /** Shaper's own workflows need the feature's shape context: a run started outside a feature never takes one over. */
-const isShaperWorkflow = (id) => typeof id === 'string' && id.startsWith('wf_shape');
+const isShaperWorkflow = (id) => OLD_SHAPER_WORKFLOW_IDS.includes(id);
 
 /** The run's manifest (pipelines.stepper), or null. */
 function manifestOf(pipelineId) {

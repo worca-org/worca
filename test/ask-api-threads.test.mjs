@@ -734,7 +734,19 @@ test('bootMaintenance sweeps streaming messages and reports the ask summary', as
   const thread = store.createThread();
   store.appendMessage(thread.id, { role: 'user', text: 'q' });
   const asst = store.appendMessage(thread.id, { role: 'assistant', text: 'partial', status: 'streaming' });
-  const summary = await mod.bootMaintenance();
+  const cloneCard = (id) => ({ role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id, state: 'cloning', card: { type: 'clone' } }] });
+  const oldClone = store.appendMessage(thread.id, cloneCard('card_0c0c0c01'));
+  const boot = mod.bootMaintenance();
+  assert.equal(store.getMessage(asst.id).status, 'error', 'swept before the boot\'s first await (review cycle 1, issue 4)');
+  assert.equal(store.getMessage(oldClone.id).blocks[0].state, 'failed', 'an old clone card too');
+  // A turn or a clone that starts while the boot's later sweeps await keeps its row and card.
+  const live = store.appendMessage(thread.id, { role: 'assistant', text: '', status: 'streaming' });
+  const liveClone = store.appendMessage(thread.id, cloneCard('card_0c0c0c02'));
+  const summary = await boot;
+  assert.equal(store.getMessage(live.id).status, 'streaming');
+  assert.equal(store.getMessage(liveClone.id).blocks[0].state, 'cloning');
+  store.finishMessage(live.id, { text: '', blocks: [], status: 'done' });
+  store.setMessageBlocks(liveClone.id, []);
   assert.equal(typeof summary.ask.interrupted, 'number');
   assert.ok(summary.ask.interrupted >= 1);
   assert.equal(typeof summary.ask.emptyThreads, 'number');

@@ -153,10 +153,20 @@ test('cardStatus: run: before the first paint the line is the kind word, tone ot
 });
 
 test('cardStatus: run: a started or failed-with-runId run proposal (no card type) is the run card', () => {
-  for (const b of [block('c1', null, 'started', { title: 'Add search' }), { ...block('c1', null, 'failed', { title: 'Add search' }), runId: 'r1' }]) {
-    const s = status(b, runEl('working', 'Working · Plan'));
-    assert.deepEqual([s.name, s.line, s.tone], ['Add search', 'Working · Plan', 'other'], b.state);
+  // Plan 05 (C10): the proposal's one line, `.rpc-line[data-line="started"]`, carries the run's state and words too.
+  const lineEl = (state, text) => node(`<article class="rpc-card" data-state="started"><p class="rpc-line" data-line="started" data-state="${state}" data-text="${text}"></p></article>`);
+  for (const el of [runEl('working', 'Working · Plan'), lineEl('working', 'Working · Plan')]) {
+    for (const b of [block('c1', null, 'started', { title: 'Add search' }), { ...block('c1', null, 'failed', { title: 'Add search' }), runId: 'r1' }]) {
+      const s = status(b, el);
+      assert.deepEqual([s.name, s.line, s.tone], ['Add search', 'Working · Plan', 'other'], b.state);
+    }
   }
+  const failed = status(block('c1', null, 'started', { title: 'Add search' }), lineEl('failed', 'Failed'));
+  assert.deepEqual([failed.tone, failed.line, failed.mark && failed.mark.state], ['fail', 'Failed', 'failed']);
+  // A Declined line is no run line.
+  const declined = node('<article class="rpc-card"><p class="rpc-line" data-line="dismissed" data-text="Declined"></p></article>');
+  const p = status(block('c1', null, 'started', { title: 'Add search' }), declined);
+  assert.deepEqual([p.line, p.tone], ['Run', 'other']);
 });
 
 test('cardStatus: a waiting card always reads "Waiting for you" with the needs-you dot', () => {
@@ -203,6 +213,19 @@ test('cardStatus: question: Answered after, Not answered when closed', () => {
   assert.deepEqual([c.tone, c.line, c.mark], ['other', 'Not answered', null]);
 });
 
+test('cardStatus: a proposed run-question card waits: Waiting for you; answered reads Answered (plan 06)', () => {
+  assert.equal(MOMENT_CARD_TYPES.has('run-question'), true);
+  const w = status(block('c1', 'run-question', 'proposed', { summary: 'A question from Split' }));
+  assert.deepEqual([w.tone, w.name, w.line, w.mark.state], ['wait', 'A question from Split', 'Waiting for you', 'needs-you']);
+  for (const by of ['you', 'elsewhere']) {
+    const b = status(block('c1', 'run-question', 'answered', { summary: 'A question from Split', by }));
+    assert.deepEqual([b.tone, b.name, b.line, b.mark.state], ['ok', 'A question from Split', 'Answered', 'ready'], by);
+  }
+  const c = status(block('c1', 'run-question', 'closed', { summary: 'A question from Split', reason: 'paused' }));
+  assert.deepEqual([c.tone, c.line, c.mark], ['other', 'Not answered', null]);
+  assert.equal(status(block('c1', 'run-question', 'proposed', {})).name, 'Question');
+});
+
 test('cardStatus: a card in a failed state reads Failed', () => {
   const a = status(block('c1', 'clone', 'failed', { summary: 'Clone repo' }));
   assert.deepEqual([a.tone, a.name, a.line, a.mark.state], ['fail', 'Clone repo', 'Failed', 'failed']);
@@ -220,9 +243,9 @@ test('cardStatus: receipts, files, commands, design cards and an unknown type gi
   }
 });
 
-test('cardStatus: declined and dismissed cards give null', () => {
+test('cardStatus: declined, dismissed and superseded cards give null', () => {
   for (const type of [null, 'progress', 'question', 'model', 'ship', 'workflow-build']) {
-    for (const state of ['declined', 'dismissed']) assert.equal(status(block('c1', type, state, { title: 'x' })), null, `${type} ${state}`);
+    for (const state of ['declined', 'dismissed', 'superseded']) assert.equal(status(block('c1', type, state, { title: 'x' })), null, `${type} ${state}`);
   }
 });
 

@@ -839,7 +839,7 @@ test('where the column covers the page, a topic row and Open in New run from the
   await ctx.settle(8);
   e = els(ctx);
   assert.equal(e.aside.hidden, false, 'the button brings the chat back');
-  click(ctx, e.page.querySelector('[data-ask-card-open-np]'));
+  click(ctx, e.page.querySelector('.rpc-card .rpc-adv'));
   ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
   await new Promise((r) => setTimeout(r, 360));
   await ctx.settle(6);

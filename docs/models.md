@@ -1571,13 +1571,14 @@ agent step (`propose_run` `nodes`), from the models the run's default harness ru
   and it is never treated as a free model. `list_models` and the chat's catalog
   show each model's vendor, tier, list price, free flag and prompt window; a user or plugin entry's
   own `cost` wins over the list price. Haiku 5.5's prompts over 100k tokens cost 5× its listed rates.
-- **On the card** the Agents section shows each pick beside the project's own setting
+- **On the card** a chip next to **Advanced** names the picks (*2 custom models*), and **Start** (or **Schedule · <when>**)
+  sends them. A proposal that suggests shaping the work first keeps the editable form, whose Agents section shows each pick beside the project's own setting
   (*project: …*), marked **Chat** with the reason and the model's facts on hover; a row
   carrying a pick or an edit has **Use project default** (*Use default* on a workspace card), and
   **Reset to proposal** brings the picks back. Each row's model is the harness › provider › model picker (**inherit** is the workflow default; on a role row, the node's model): a pick names its harness, and the row's effort pills and its Sub-agents (Claude Code only) follow that harness. **Default harness** under Advanced is where every other step runs; changing it keeps the rows pinned to a harness, and a Start a step's harness refuses asks once for **Allow unguarded**. The section shows at every interface mode when the
   card carries picks.
 - **The picks apply to that run only** — and so does any other change you make in a run card's
-  Agents section. **Start run** (or **Schedule…**: the scheduled run keeps them) sends them with the run
+  Agents section. **Start** (or **Schedule**: the scheduled run keeps them) sends them with the run
   (`POST /api/run` `overlay.nodes`), which checks them again — each node must be an agent node of
   the workflow; each model must be in the catalog, run on the harness its pick names (else the run's default harness) and offer the effort —
   and never writes the project's settings. Turn on **Save as project defaults** (project targets
@@ -1585,7 +1586,7 @@ agent step (`propose_run` `nodes`), from the models the run's default harness ru
   lane is editable for the run too; it names every pick outright, because the run merges them
   over its primary member's settings, which the card does not show; an agent a workspace run
   always fans out shows fan-out on and locked. A **Start run** while the Agents section loads
-  waits for it; one that could not load lists the picks and sends them as proposed. **Open in New run** asks
+  waits for it; one that could not load lists the picks and sends them as proposed. **Advanced** (or the form's **Open in New run**) asks
   first whenever picks would stay behind: New run starts from the saved settings, so per-run
   picks do not come along. The run page's model pill ends in *· this run* (*Picked for this run
   only* on hover) on a node that ran the model the picks set.

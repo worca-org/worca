@@ -12,8 +12,8 @@ import {
   isRequirementConcern,
 } from '../src/shared/graph/role-review-step.mjs';
 import { dispositionsBlock } from '../src/shared/review/findings.mjs';
-import { PERSPECTIVE_ROLE_CHECKLIST } from '../src/shared/shape/role-review.mjs';
-import { PERSPECTIVES } from '../src/shared/shape/perspectives.mjs';
+import { PERSPECTIVE_ROLE_CHECKLIST } from '../src/shared/review/role-review.mjs';
+import { PERSPECTIVES } from '../src/shared/review/perspectives.mjs';
 
 const CS = [{ key: 'correctness', label: 'Correctness' }, { key: 'security', label: 'Security', model: 'claude-haiku-4-5' }];
 const SPEC = { roles: CS, source: 'declared', target: 'plan', sink: 'refiner' };

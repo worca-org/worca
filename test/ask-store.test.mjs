@@ -17,7 +17,7 @@ import {
   findPullRequestCards, findFixRunCards,
   addAttachment, listAttachments, getAttachment, readAttachmentText, readAttachmentRaw,
   attachmentPath, attachmentSourcePath, attachmentSourceOrigin,
-  linkRun, updateRunLink, listRunLinks,
+  linkRun, updateRunLink, listRunLinks, getRunLink, RUN_LINK_ORIGINS,
   listThreadsPage, setArchived, setPinned, THREAD_SORTS, switchThreadEngine,
   supersedeRefusal, appendSupersedingMessage, firstUserText, SUPERSEDE_MAX_AGE_MS, setActiveDesign,
 } from '../src/core/ask/store.mjs';
@@ -315,6 +315,10 @@ test('cards: findCard / updateCardBlock patch only state, runId, error', () => {
   // Run chains: `after` is a patchable key — the scheduled flip carries the predecessor to the card.
   const chained = updateCardBlock(t.id, 'card_00000001', { state: 'scheduled', runId: 'run-9', after: { kind: 'pipeline', id: 'p1', title: 'Refactor' } });
   assert.deepEqual(chained.after, { kind: 'pipeline', id: 'p1', title: 'Refactor' });
+  // 05-1: a revised proposal names its newer card; a card for several runs its sequence. The card itself stays.
+  const replaced = updateCardBlock(t.id, 'card_00000001', { state: 'superseded', supersededBy: 'card_0000beef', sequenceId: 'seq_00000001', card: { hacked: true } });
+  assert.deepEqual([replaced.state, replaced.supersededBy, replaced.sequenceId], ['superseded', 'card_0000beef', 'seq_00000001']);
+  assert.deepEqual(replaced.card, card.card, 'a run card\'s card is never patched');
 });
 
 test('updateCardBlock: a command card takes a card sub-patch (#911 summary), keeping its other keys', () => {
@@ -490,8 +494,9 @@ test('run links: insert, update, list', () => {
   const t = createThread();
   const l = linkRun(t.id, { runId: 'run-a', cardId: 'card_00000001' });
   assert.deepEqual(Object.keys(l).sort(),
-    ['cardId', 'commentIds', 'createdAt', 'phase', 'pipelineId', 'runId', 'status', 'threadId']);
+    ['cardId', 'commentIds', 'createdAt', 'origin', 'phase', 'pipelineId', 'runId', 'status', 'threadId']);
   assert.equal(l.pipelineId, null);
+  assert.equal(l.origin, 'track', 'a link made with no origin reads track');
   const u = updateRunLink(t.id, 'run-a', { pipelineId: '4e1f2a9b', status: 'running', phase: 'implement' });
   assert.equal(u.pipelineId, '4e1f2a9b');
   assert.equal(u.status, 'running');
@@ -499,6 +504,22 @@ test('run links: insert, update, list', () => {
   linkRun(t.id, { runId: 'run-b' });
   assert.deepEqual(listRunLinks(t.id).map((x) => x.runId).sort(), ['run-a', 'run-b'], 'both links present (order not pinned: created_at can share a millisecond)');
   assert.throws(() => linkRun(t.id, { runId: 'run-a' }), /UNIQUE|PRIMARY/);
+});
+
+test('run links: origin is stored, never patched, and must be known', () => {
+  const t = createThread();
+  assert.equal(linkRun(t.id, { runId: 'run-o1', cardId: 'card_00000001', origin: 'card' }).origin, 'card');
+  assert.equal(updateRunLink(t.id, 'run-o1', { origin: 'track', status: 'running' }).origin, 'card', 'updateRunLink never patches origin');
+  assert.equal(getRunLink(t.id, 'run-o1').status, 'running');
+  assert.throws(() => linkRun(t.id, { runId: 'run-o2', origin: 'x' }), { name: 'TypeError', message: 'linkRun: unknown origin "x"' });
+  assert.equal(getRunLink(t.id, 'run-o2'), null, 'a refused origin writes no row');
+  assert.deepEqual(getRunLink(t.id, 'run-o1'), listRunLinks(t.id).find((x) => x.runId === 'run-o1'), 'getRunLink returns the row');
+  assert.equal(getRunLink(t.id, 'run-nope'), null);
+  assert.ok(RUN_LINK_ORIGINS.includes('feature') && RUN_LINK_ORIGINS.includes('fix'));
+  assert.deepEqual([...RUN_LINK_ORIGINS], ['card', 'sequence', 'track', 'feature', 'fix']);
+  assert.ok(Object.isFrozen(RUN_LINK_ORIGINS));
+  getDb().prepare("UPDATE ask_run_links SET origin = NULL WHERE thread_id = ? AND run_id = 'run-o1'").run(t.id);
+  assert.equal(getRunLink(t.id, 'run-o1').origin, 'track', 'an old row (NULL) reads as track');
 });
 
 test('a list row names the runs its chat started (run cards), oldest first; a tracked run is not one', () => {

@@ -203,21 +203,32 @@ const STATE = (over = {}) => ({ runId: 'run-uuid-1', type: 'state', id: 'abcd123
   steps: [{ key: 'x:n_plan:1', executionId: 'x:n_plan:1', nodeId: 'n_plan', ordinal: 1, cycle: 1, status: 'running', activeMs: 3000, runningSince: null, costUsd: 0.2, startedAt: '2026-09-07T10:00:01.000Z' }],
   active: [{ nodeId: 'n_plan', executionId: 'x:n_plan:1' }], totalCostUsd: 0.2, subAgents: [], ...over });
 
-test('ui-ask-progress-card: a started card goes live from the run store, repaints on frames, freezes on done, and Open run opens the run in the Chat run panel', async () => {
+test('ui-ask-progress-card: a started proposal is one line that follows the run store; a track_run card goes live, repaints on frames, freezes on done, and Open run opens the run in the Chat run panel', async () => {
   const ctx = await boot();
   const store = ctx.window.__np.askRunStore;
   assert.ok(store && typeof store.get === 'function', 'the store is on the test hook (assigned AFTER its declaration — never inside the 2183 literal)');
   await openCard(ctx, CARD);
-  ctx.window.document.querySelector('[data-ask-card-start]').click();
+  ctx.window.document.querySelector('.rpc-card .rpc-start').click();
   await settle(ctx.window, 6);
   ctx.recv({ type: 'run-created', runId: 'run-uuid-1', title: 'Fix login', projectDir: '/repos/proj', kind: 'run', status: 'starting', startedAt: '2026-09-07T10:00:00.000Z' });
   ctx.recv({ type: 'ask-card', block: { kind: 'card', id: 'card_00000001', state: 'started', runId: 'run-uuid-1', card: CARD }, threadId: TID, messageId: MID, seq: 3 });
+  await settle(ctx.window);
+  // Plan 05 (C10, 05-3): the started proposal is its one line, never the live card.
+  const line = ctx.window.document.querySelector('.rpc-card .rpc-line[data-line="started"]');
+  assert.ok(line);
+  assert.equal(line.dataset.state, 'starting');
+  assert.equal(ctx.window.document.querySelector('.ask-card.ask-rc'), null);
+  // The live card is a track_run card's.
+  ctx.recv({ type: 'ask-card', block: { kind: 'card', id: 'card_00000002', state: 'tracked',
+    card: { type: 'progress', runId: 'run-uuid-1', pipelineId: 'abcd1234', projectKey: 'proj-00000001', title: 'Fix login' } }, threadId: TID, messageId: MID, seq: 4 });
   await settle(ctx.window);
   const el = ctx.window.document.querySelector('.ask-card.ask-rc');
   assert.ok(el);
   assert.equal(el.querySelector('.chat-rc-status').dataset.state, 'starting');
   ctx.recv(STATE());
   await settle(ctx.window);
+  assert.equal(line.dataset.state, 'working', 'the line follows the run store too');
+  assert.equal(line.querySelector('.rpc-line-word').textContent, 'Working');
   // Runs redesign slice 4: the one model's state and line, as on the Runs list (no pill, no Progress tile).
   assert.equal(el.querySelector('.chat-rc-status').dataset.state, 'working', 'Running-list parity');
   assert.equal(el.querySelector('.ask-rc-pill'), null);

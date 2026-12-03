@@ -1,10 +1,13 @@
 // ui/public/shape/step-receipt.mjs — the receipt a step card leaves once answered (shaper-cards spec §2.2): the decision,
 // named ("Plan approved", "Split into 3 runs", "Another cycle started"), never "Answered". Pure naming + a per-tab note
 // keyed by run id AND question id (engine ids such as `gate-review-1` repeat across runs and resumes), written by app.js
-// postAnswer BEFORE its POST (question-resolved can land before the 200).
+// postAnswer BEFORE its POST (question-resolved can land before the 200). The note store and the plain gate / recovery /
+// agreement words live in ui/public/ask/answer-receipt.mjs (plan 08, slice 08-2); this file names the Shaper's own steps.
 import { applyOutlineEdits } from '../../../src/shared/shape/slices.mjs';
 import { askKindOf } from '../ask/registry.mjs';
-import { clarifyText, planApprovedText, splitText, gateText, NOT_SPLIT_TEXT, REQUIREMENTS_AGREED, runsApprovedText } from '../../../src/shared/shape/feature-log.mjs';
+import * as generic from '../ask/answer-receipt.mjs';
+import { receiptText } from '../ask/answer-receipt.mjs';
+import { clarifyText, planApprovedText, splitText, NOT_SPLIT_TEXT, REQUIREMENTS_AGREED, runsApprovedText } from '../../../src/shared/shape/feature-log.mjs';
 import { planApprovedLine } from '../log-line.mjs';
 import { isRequirementsAsk, smallRunsAsk } from './step-card.mjs';
 import { careRecordLine } from '../../../src/shared/shape/feature-record.mjs';
@@ -17,9 +20,7 @@ import { careStory, storyReceiptLine } from '../../../src/shared/shape/story.mjs
 
 /** The receipt of an agreed Requirements step; the chat run card's fallback says the same. One source: feature-log (B1). */
 export { REQUIREMENTS_AGREED };
-
-const NAMED = new Map();          // `${runId}|${questionId}` → { text, answers }
-const NAMED_MAX = 200;
+export { forgetAnswer, namedAnswer } from '../ask/answer-receipt.mjs';
 
 /** The named decision for an answer to `pq`, or null when the kind has no step name (a non-shaping Clarify, a form). */
 export function stepReceipt(pq, payload, opts = {}) {
@@ -41,11 +42,11 @@ export function stepReceipt(pq, payload, opts = {}) {
     return story ? `${line} · ${storyReceiptLine(story)}` : line;
   }
   if (kind === 'prototype') return prototypeReceipt(pq.prototype || {}, p, { ...opts, criteria: criteriaOn(undefined, smallRunsAsk(pq)) });
-  if (kind === 'gate') return gateText(d);
-  if (kind === 'recovery') return d === 'retry' ? 'Retried' : d === 'abort' ? 'Aborted' : 'Paused';
+  if (kind === 'gate' || kind === 'recovery') return receiptText(pq, p);
   if (kind === 'plan') {
     const plan = pq.plan || {};
     if (isRequirementsAsk(pq)) {
+      if (plan.attached) { const t = receiptText(pq, p); if (t) return t; }
       // Slice 12 (H9): a marked ask with the live flag names the story criteria.
       if (criteriaOn(undefined, smallRunsAsk(pq))) {
         return d === 'approve' ? NEW_WORDS.agreed : d === 'stop' ? `Stopped at the ${NEW_WORDS.name.toLowerCase()}`
@@ -98,17 +99,5 @@ function prototypeReceipt(v, p, { register, criteria = false } = {}) {
   return null;
 }
 
-const keyOf = (runId, id) => `${runId || ''}|${id}`;
-
-/** Remember what this tab is sending for run `runId`'s `pq` (called before the POST). */
-export function noteAnswer(runId, pq, payload, opts) {
-  if (!pq || !pq.id) return;
-  const text = stepReceipt(pq, payload, opts);
-  if (!text) return;
-  const key = keyOf(runId, pq.id);
-  NAMED.delete(key);
-  NAMED.set(key, { text, answers: Array.isArray(payload && payload.answers) ? payload.answers : [] });
-  if (NAMED.size > NAMED_MAX) NAMED.delete(NAMED.keys().next().value);
-}
-export const forgetAnswer = (runId, id) => { NAMED.delete(keyOf(runId, id)); };
-export const namedAnswer = (runId, id) => (id ? NAMED.get(keyOf(runId, id)) || null : null);
+/** Remember what this tab is sending for run `runId`'s `pq` (called before the POST), in the Shaper's words. */
+export const noteAnswer = (runId, pq, payload, opts) => generic.noteAnswer(runId, pq, payload, { words: (q, p) => stepReceipt(q, p, opts) });

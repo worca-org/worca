@@ -15,8 +15,9 @@ import { answererProfileFor, guidePrefsFor } from '../settings.mjs';
 import { listMessages, getThread } from '../ask/store.mjs';
 import { storySourceOf, STORY_SWITCH_BLOCK } from '../../shared/shape/story.mjs';
 import { splitApprovable, splitRefusedMessage } from './split-step.mjs';
+import { PLAN_ASK_KIND } from '../../shared/ask-kinds.mjs';
 
-export const PLAN_ASK_KIND = 'plan';
+export { PLAN_ASK_KIND };
 export const PLAN_FEEDBACK_MAX = 8000;
 const SHAPE_FIELDS = new Set(['perspectives', 'slices', 'size', 'lead']);
 const SHAPE_INTERNAL_FIELDS = new Set(['slice', 'replaces', 'requirementsFirst', 'verify']);   // only a fired slice ticket / a re-plan run / a Changes follow-up / a Verifier ticket carries these

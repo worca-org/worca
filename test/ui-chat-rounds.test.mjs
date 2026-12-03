@@ -2,7 +2,8 @@
 // round's status line is runModel's (the card feeds it liveRound's `round`), so this module only finds that round.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { roundsModel, liveRound } from '../ui/public/chat/rounds.mjs';
+import { JSDOM } from 'jsdom';
+import { roundsModel, liveRound, paintRoundsLog, roundText } from '../ui/public/chat/rounds.mjs';
 
 const live = (over = {}) => ({ source: 'live', terminal: false, status: 'running', stageProgress: { label: 'Build' }, ...over });
 const R2 = { round: 2, pipelineId: 'beef00r2', status: 'running', request: 'make it blue' };
@@ -49,4 +50,27 @@ test('s5: the stopped watch line names the last fix round\'s kinds', () => {
   assert.equal(m.log[1].text, 'Round 2 · fix failing checks · pushed a1b2c3d');
   assert.deepEqual(m.watch, { text: 'Watch stopped · 3 fix runs, checks still failing', prUrl: 'https://x/pull/781' });
   assert.equal(liveRound(snap), null);
+});
+
+test('paintRoundsLog draws one row per round, with roundText, and no status rows', () => {
+  const doc = new JSDOM('<!doctype html><body></body>').window.document;
+  const host = doc.createElement('ul');
+  const rounds = [R2, { round: 3, pipelineId: 'beef00r3', status: 'stopped', request: 'make it red' }];
+  const { log } = roundsModel({ title: 'Add a chart', rounds });
+  assert.equal(log.length, 3);
+  paintRoundsLog(doc, host, log);
+  const rows = [...host.querySelectorAll('li.chat-rc-log-row')];
+  assert.equal(rows.length, 3);
+  assert.equal(host.hidden, false);
+  assert.deepEqual(rows.map((r) => r.querySelector('.chat-rc-log-text').textContent),
+    [roundText(1, 'Add a chart'), roundText(2, 'make it blue', 'running'), roundText(3, 'make it red', 'stopped')]);
+  assert.deepEqual(rows.map((r) => r.dataset.key), ['round-1', 'round-2', 'round-3']);
+  for (const r of rows) assert.ok(r.querySelector('.chat-rc-log-check svg, .chat-rc-log-check .icon, .chat-rc-log-check > *'));
+  assert.equal(host.querySelectorAll('.chat-rc-log-run, .chat-rc-log-show, .chat-rc-log-verify').length, 0);
+  const first = rows[0];
+  paintRoundsLog(doc, host, log);
+  assert.equal(host.querySelector('li'), first, 'the same lines repaint nothing');
+  paintRoundsLog(doc, host, []);
+  assert.equal(host.hidden, true);
+  assert.equal(host.children.length, 0);
 });

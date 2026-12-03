@@ -66,7 +66,7 @@ const OPEN_BACKOFF_MS = 15;
 /** Latest schema version. Bump + append a new migration step when the DDL grows.
  *  Exported so migration tests assert "reached the module's current version"
  *  instead of hardcoding the number — a schema bump then touches no test file. */
-export const SCHEMA_VERSION = 110;
+export const SCHEMA_VERSION = 111;
 
 /** store_meta row holding the install's default guardrail set id (JSON string). */
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
@@ -900,7 +900,8 @@ const INCREMENTAL_COLUMNS = {
   config_workflow_nodes:  { ask_questions: 'INTEGER', subagent_model: 'TEXT',   // v25: sub-agent model policy
                             roles: 'TEXT',     // v84: JSON { roleKey: { model?, effort?, engine? } }, a role-review node's per-role picks; NULL = none
                             engine: 'TEXT' },  // v108 (per-step harness): the harness the node's pick pins; NULL = none (the run's)
-  ask_run_links:          { comment_ids: 'TEXT' },        // v22: JSON array of dc_ ids pending at launch
+  ask_run_links:          { comment_ids: 'TEXT',          // v22: JSON array of dc_ ids pending at launch
+                            origin: 'TEXT' },             // v111 (plan 06): where the link came from: card | sequence | track | feature | fix; NULL = track
   artifacts:              { step_key: 'TEXT', node_id: 'TEXT', cycle: 'INTEGER', created_at: 'TEXT' }, // per-step attribution
   ask_attachments:        { kind: "TEXT NOT NULL DEFAULT 'text'",  // v27: text | image | binary (#398)
                             mime: 'TEXT',                 // v27: sniffed mime; NULL on pre-v27 rows (= text)
@@ -3022,6 +3023,7 @@ export function migrate(db) {
     // v108 (per-step harness): config_workflow_nodes.engine — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps
     // v109 (Shaper D7): pipeline_events.meta — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps
     // v110 (several designs per chat): ask_threads.active_design_id — INCREMENTAL_COLUMNS
+    // v111 (plan 06): ask_run_links.origin — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

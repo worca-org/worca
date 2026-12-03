@@ -16,7 +16,7 @@ import { isInContainer } from '../../../src/core/remote-access.mjs';
 import { answererProfileFor, chatHomePinsFor, setAnswererProfileFor, setChatHomePinsFor } from '../../../src/core/settings.mjs';
 import { featureOfPipeline } from '../../../src/core/shape/features.mjs';
 import { shaperSmallRunsOn } from '../../../src/core/shape/small-runs.mjs';
-import { roundsOf } from '../../../src/core/shape/rounds.mjs';
+import { roundsOf } from '../../../src/core/run-rounds.mjs';
 import { runPrUnknown } from '../../../src/core/run-status.mjs';
 import { isNoProjectKey } from '../../../src/core/store.mjs';
 import { REFS_MAX } from '../../../src/shared/chip-refs.mjs';

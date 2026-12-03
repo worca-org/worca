@@ -75,6 +75,8 @@
 
 .ask-notice{font-size:12px;color:var(--ink-3);}
 .ask-notice-link{color:var(--blue-ink);}
+.ask-notice-lead{margin-right:12px;}
+.ask-notice-lead + .ask-notice-text{color:var(--ink-2);}
 .ask-error-line{font-size:12px;color:var(--red-ink);}
 /* The classified-failure notice's raw-detail expander: expert only — the
    human line is the explanation at every level (ui-levels rule 1 keeps it). */

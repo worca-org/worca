@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 
 import { makePanel } from './helpers/ask-panel-harness.mjs';
 import { stampFrames } from './helpers/ask-frames.mjs';
+import { applyFlags } from '../ui/public/flags.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
 import { _resetAnswerer } from '../ui/public/answerer.mjs';
@@ -650,6 +651,40 @@ test('ask-panel-card v2: Start posts pills as extras (base64), no extras key wit
   ctx2.doc.querySelector('[data-ask-card-start]').click();
   for (let i = 0; i < 6; i++) await ctx2.tick();
   assert.ok(!('extras' in rec2.runBodies[0]));
+});
+
+// Impl review cycle 2, major 1's same shape on the form card: Start posts after a chat switch, so the chat it names and
+// every attachment it reads are the card's, read at the press (st.threadId moves to the chat opened meanwhile).
+test('ask-panel-card: a Start that goes on across a chat switch names the card\'s chat, its requirements and every attachment from it', async () => {
+  const TID2 = 'ask_00000002';
+  const rec = {};
+  const base = apiHandler(rec);
+  let release = null;
+  const held = new Promise((r) => { release = r; });
+  const files = [];
+  const handler = (url, opts) => {
+    const path = url.split('?')[0];
+    if (/\/attachments\/att_/.test(path)) { files.push(path); const answer = base(url.replace(/ask_0000000\d/, TID), opts); return files.length === 1 ? held.then(() => answer) : answer; }
+    if (path === `/api/ask/threads/${TID}` && (opts.method || 'GET') === 'GET') return { ok: true, status: 200, json: async () => ({ thread: { id: TID, title: 'T', createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} }, attachments: [], runLinks: [], inFlight: null,
+      messages: [{ id: 'askm_u0000000', threadId: TID, seq: 1, role: 'user', text: 'do it', status: null, createdAt: 't', blocks: [{ kind: 'feature', seq: 7, id: 'FEAT-7', title: 'Checkout', version: 2, criteriaCount: 2, ready: true }] }] }) };
+    if (path === `/api/ask/threads/${TID2}`) return { ok: true, status: 200, json: async () => ({ thread: { id: TID2, title: 'U', createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} }, messages: [], attachments: [], runLinks: [], inFlight: null }) };
+    return base(url, opts);
+  };
+  const ctx = await openWithCard({ ...PROJECT_CARD, attachments: [{ id: 'att_00000001', name: 'notes.md', bytes: 5, kind: 'text' }, { id: 'att_00000002', name: 'shot.png', bytes: 3, kind: 'image' }] }, rec, { fetchHandler: handler });
+  applyFlags({ requirements: true }, ctx.doc);
+  await laneOf(ctx);
+  ctx.doc.querySelector('[data-ask-card-start]').click();
+  await ctx.tick(); await ctx.tick();
+  ctx.panel.open({ threadId: TID2 });
+  for (let i = 0; i < 4; i++) await ctx.tick();
+  ctx.flush();
+  release();
+  for (let i = 0; i < 8; i++) await ctx.tick();
+  assert.deepEqual(files, [`/api/ask/threads/${TID}/attachments/att_00000001`, `/api/ask/threads/${TID}/attachments/att_00000002`]);
+  assert.equal(rec.runBodies.length, 1);
+  assert.equal(rec.runBodies[0].askThreadId, TID);
+  assert.deepEqual(rec.runBodies[0].requirements, [{ seq: 7 }]);
+  assert.equal(rec.runBodies[0].extras.length, 2);
 });
 
 test('ask-panel-card v2: Start freezes the target inputs while it awaits (the saved config and the run body can never disagree)', async () => {

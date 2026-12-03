@@ -2,9 +2,8 @@
 // the provider's roles and items, lead and supporting asks, and the skip rule. Pure.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  REQUIREMENTS_ROLE_CHECKLIST, REQUIREMENT_PREFIX, requirementsAsks, shapeRequirementsEligible, criterionPerspective,
-} from '../src/shared/shape/requirements.mjs';
+import { REQUIREMENTS_ROLE_CHECKLIST, REQUIREMENT_PREFIX, requirementsAsks } from '../src/shared/review/role-review.mjs';
+import { shapeRequirementsEligible, criterionPerspective } from '../src/shared/shape/requirements.mjs';
 import { ROLE_CHECKLISTS, roleReviewOf } from '../src/shared/graph/role-review-step.mjs';
 
 const MD = '- **R-po-1** Export\n- **R-sec-1** Members only\n- **R-sec-2** No secrets\n- **R-ops-1** Rolls back';
@@ -86,7 +85,7 @@ test('shapeRequirementsEligible: requirementsFirst, a slice included; it wins ov
 
 // Small runs B3: Compliance's prefix and ask under the flag; Care sets the review rounds.
 test('requirementPrefixes: off deep-equals REQUIREMENT_PREFIX; on adds compliance:comp; R-comp-1 is Compliance only on', async () => {
-  const { requirementPrefixes } = await import('../src/shared/shape/requirements.mjs');
+  const { requirementPrefixes } = await import('../src/shared/review/role-review.mjs');
   assert.deepEqual(requirementPrefixes(), REQUIREMENT_PREFIX);
   assert.deepEqual(REQUIREMENT_PREFIX, { product: 'po', architect: 'arch', qa: 'qa', ux: 'ux', security: 'sec', devops: 'ops', release: 'rel' });
   assert.deepEqual(requirementPrefixes({ smallRuns: true }), { ...REQUIREMENT_PREFIX, compliance: 'comp' });

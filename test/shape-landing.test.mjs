@@ -9,23 +9,7 @@ const S = (index, state, over = {}) => ({ index, state, pipelineId: `p${index}`,
   branch: { source: index === 1 ? 'dev' : `worca/c-${index - 1}`, feature: `worca/c-${index}` }, pr: null, rounds: 1, ...over });
 const FEAT = (slices, over = {}) => ({ id: 'feat-1', title: 'Charts', base: 'dev', slices, shipPr: null, ...over });
 
-test('run done, PR open → round 2 on the same branch and the same PR', () => {
-  const l = landingFor({ run: RUN });
-  assert.equal(l.kind, 'round');
-  assert.equal(l.title, 'Changes to Run 2 · same branch, same PR');
-  assert.equal(l.start, 'Start round 2');
-  assert.deepEqual(l.target, { roundOf: 'aaaa0002', round: 2, sourceBranch: 'worca/charts-2', pr: { number: 41, url: 'https://x/pull/41' } });
-});
-
-test('a round of a round counts on from the origin', () => {
-  const l = landingFor({ run: { ...RUN, rounds: 2 } });
-  assert.equal(l.start, 'Start round 3');
-  assert.equal(l.target.round, 3);
-});
-
-test('a plain run still going → null (steer it with → run)', () => {
-  assert.equal(landingFor({ run: { ...RUN, finished: false } }), null);
-});
+// The plain run's landings are in test/run-landing.test.mjs (plan 08, 08-3).
 
 test('feature with runs to go → into the next run\'s plan', () => {
   const l = landingFor({ run: RUN, feature: FEAT([S(1, 'done'), S(2, 'running'), S(3, 'planned')]) });
@@ -70,16 +54,4 @@ test('already merged → a follow-up run from dev, added to the same feature, ow
   assert.equal(l.start, 'Start Run 3');
   assert.deepEqual(l.target, { featureId: 'feat-1', sourceBranch: 'dev', index: 3 });
   assert.equal('roundOf' in l.target, false, 'a follow-up is a new member, not a round');
-});
-
-test('a plain run that is merged → a follow-up from its base, outside any group', () => {
-  const l = landingFor({ run: { ...RUN, pr: { ...RUN.pr, state: 'MERGED' } } });
-  assert.equal(l.kind, 'follow-up');
-  assert.equal(l.title, 'Follow-up to Add a chart · from dev, own PR');
-  assert.equal(l.start, 'Start follow-up');
-  assert.deepEqual(l.target, { featureId: null, sourceBranch: 'dev', index: null });
-});
-
-test('no branch landed (a scan, a workspace run) → null', () => {
-  assert.equal(landingFor({ run: { ...RUN, branch: { source: 'dev', feature: null } } }), null);
 });

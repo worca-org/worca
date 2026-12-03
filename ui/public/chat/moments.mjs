@@ -12,17 +12,18 @@ import { parseQuotedMessage } from '../pinpoint-model.mjs';
 import { renderStatusDot } from '../status-dot.mjs';
 import { QUESTION_TYPE } from './question-card.mjs';
 import { SCOPE_SWITCH_TYPE } from './scope-switch-card.mjs';
+import { RUN_QUESTION_TYPE } from '../../../src/shared/run-question.mjs';
 
 /** Every card type is in one of these two lists, and a test fails for a new type in neither. A card with no type is a
  *  run proposal. These ask for something or stand for work: one colours its turn's tick and adds the card's status line. */
-export const MOMENT_CARD_TYPES = new Set([PROGRESS_CARD_TYPE, QUESTION_TYPE, ...ASK_COMPOSER_CARD_TYPES, SCOPE_SWITCH_TYPE,
+export const MOMENT_CARD_TYPES = new Set([PROGRESS_CARD_TYPE, QUESTION_TYPE, RUN_QUESTION_TYPE, ...ASK_COMPOSER_CARD_TYPES, SCOPE_SWITCH_TYPE,
   'ship', 'pull-request', 'run-stop', 'changes', 'route', 'req-change', 'metrics', 'policy', 'proxy', 'away', 'schedule',
   'model', 'web', 'clone', 'project', 'workspace', 'actions', 'mcp', 'workflow', 'script-approval', 'environment']);
 /** And these never show on a moment: receipts and file lists only show what happened; commands are too many to say
  *  anything; a canvas edit is the Workflows chat's and a design card a design chat's, and neither chat has the track. */
 export const NOT_MOMENT_CARD_TYPES = new Set(['receipt', 'files', 'command', 'canvas-edit', 'design-round', 'design-questions',
   'design-sound']);
-const GONE_STATES = new Set(['declined', 'dismissed']);        // "Not now": the card says nothing on its moment
+const GONE_STATES = new Set(['declined', 'dismissed', 'superseded']);   // Declined, or a newer proposal replaced it: nothing on its moment
 const DONE_STATES = new Set(['applied', 'saved', 'started', 'scheduled', 'answered']);
 const RUN_DONE = new Set(['ready', 'in-review', 'merged']);
 
@@ -101,17 +102,18 @@ export function momentDescription(turn, { live = null, busy = false, last = fals
   return replies.some((r) => r.status === 'stopped') ? 'Stopped.' : '';
 }
 
-/** One card → its status `{ tone, name, line, mark }`, or null for a card that is no moment card, declined or
- *  dismissed. `tone`: 'wait' | 'fail' | 'ok' | 'other'; `line`: the state words; `mark`: the status dot's model or null.
+/** One card → its status `{ tone, name, line, mark }`, or null for a card that is no moment card, declined,
+ *  dismissed or superseded. `tone`: 'wait' | 'fail' | 'ok' | 'other'; `line`: the state words; `mark`: the status dot's model or null.
  *  A waiting card always reads "Waiting for you"; a run card keeps its live status text. */
 export function cardStatus({ block, el }) {
   const card = block.card || {};
   const { state } = block;
   if (GONE_STATES.has(state) || (card.type && !MOMENT_CARD_TYPES.has(card.type))) return null;
-  // A run proposal that started (or failed with a run) draws as the live run card.
+  // A run proposal that started (or failed with a run) is its run: the live run card's status, or the proposal card's
+  // one line after Start (plan 05, C10), which carries the same data-state and data-text.
   if (card.type === PROGRESS_CARD_TYPE || (!card.type && (state === 'started' || (state === 'failed' && !!block.runId)))) {
     const feature = card.feature && typeof card.feature === 'object' ? card.feature : null;
-    const status = el && typeof el.querySelector === 'function' ? el.querySelector('.run-status') : null;
+    const status = el && typeof el.querySelector === 'function' ? el.querySelector('.run-status, .rpc-line[data-line="started"]') : null;
     const run = (status && status.dataset.state) || '';
     const unknown = !!status && status.dataset.prUnknown === 'true';   // never read as ready: neither the tone nor the mark
     const tone = run === 'needs-you' ? 'wait' : run === 'failed' ? 'fail' : RUN_DONE.has(run) && !unknown ? 'ok' : 'other';
@@ -123,6 +125,10 @@ export function cardStatus({ block, el }) {
   if (card.type === QUESTION_TYPE) {
     const tone = toneOf(state);
     return made(tone, firstLine(card.question || card.title || card.text) || 'Question', state === 'answered' ? 'Answered' : 'Not answered', toneMark(tone));
+  }
+  if (card.type === RUN_QUESTION_TYPE) {   // a run's question (plan 06): its heading; answered by you or elsewhere, else closed
+    const tone = toneOf(state);
+    return made(tone, firstLine(card.summary) || 'Question', state === 'answered' ? 'Answered' : 'Not answered', toneMark(tone));
   }
   if (state === 'failed') return made('fail', cardTitle(card, 'Proposal'), 'Failed', markOf('failed'));
   if (card.type === 'workflow-build') return made(toneOf(state), cardTitle(card, 'Plan'), 'Plan');

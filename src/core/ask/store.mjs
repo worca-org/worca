@@ -19,6 +19,7 @@ import { extensionForAttachment } from './attachment-kind.mjs';
 import { mergeContexts } from './contexts.mjs';
 import { isSurfaceMode } from './thread-modes.mjs';
 import { supersedeSafeBlock } from '../../shared/ask-merge-safe.mjs';
+import { RUN_QUESTION_TYPE } from '../../shared/run-question.mjs';
 
 export const ASK_ID_RE = /^[a-z]+_[0-9a-f]{8}$/;
 const ROLES = new Set(['user', 'assistant', 'system']);
@@ -132,6 +133,7 @@ function rowToRunLink(r) {
     threadId: r.thread_id, runId: r.run_id, pipelineId: r.pipeline_id ?? null, cardId: r.card_id ?? null,
     status: r.status ?? null, phase: r.phase ?? null,
     commentIds: parse(r.comment_ids, null) || [],     // v22: diff comments this run addresses
+    origin: r.origin ?? 'track',                      // v111: NULL (an older row) reads as track
     createdAt: r.created_at,
   };
 }
@@ -838,13 +840,21 @@ export function findFixRunCards(runId) {
   return cardsMentioning(runId).filter(({ block }) => block.card.type === 'progress' && !!block.card.fix && block.card.runId === runId);
 }
 
+/** A run's question cards (plan 06, C4): every `run-question` card, any state, for question `questionId` of pipeline
+ *  `pipelineId`. → [{ threadId, block }] */
+export function findRunQuestionCards(pipelineId, questionId) {
+  return cardsMentioning(pipelineId).filter(({ block }) => block.card.type === RUN_QUESTION_TYPE
+    && block.card.run === pipelineId && block.card.questionId === String(questionId ?? ''));
+}
+
 // scheduledFor: a run card the user scheduled (state 'scheduled'); scheduleId + sentence: one that became a
 // repeating schedule (docs/scheduled-runs.md "Chat").
-const CARD_PATCH_KEYS = ['state', 'runId', 'error', 'workflowId', 'scheduledFor', 'scheduleId', 'sentence', 'after'];
+// supersededBy: the newer card a revised (superseded) proposal names; sequenceId: a card for several runs' sequence (05-1).
+const CARD_PATCH_KEYS = ['state', 'runId', 'error', 'workflowId', 'scheduledFor', 'scheduleId', 'sentence', 'after', 'supersededBy', 'sequenceId'];
 
 /** Patch ⊆ {state, runId, error, workflowId} on one card block. A WORKFLOW card (card.type === 'workflow') and a
  *  METRICS, POLICY, SCHEDULE, MODEL or MCP card (card.type 'metrics' | 'policy' | 'schedule' | 'model' | 'mcp', whose `result` lands at Apply),
- *  a COMMAND card (its helper-job `summary`, #911 slice 2), a QUESTION card (its `choice` / `answerText`), a PR fix-run `progress` card, whose outcome lands later,
+ *  a COMMAND card (its helper-job `summary`, #911 slice 2), a QUESTION card (its `choice` / `answerText`), a RUN QUESTION card (its `by` / `reason`, plan 06), a PR fix-run `progress` card, whose outcome lands later,
  *  and a Design chat card (`design-round`: its build's outcome; `design-questions`: its answers; `design-sound`: its answers, its kept
  *  brief cleared, `keyNeeded`) also take a SHALLOW `card` sub-patch; a run
  *  card's `card` is never touched (its key set is pinned). The 'proposed' precondition is the caller's (route) business. */
@@ -865,7 +875,8 @@ export function updateCardBlock(threadId, cardId, patch = {}) {
         || b.card.type === 'canvas-edit' || b.card.type === 'workflow-build' || b.card.type === 'agent-draft' || b.card.type === 'script-draft'
         || b.card.type === 'scope-switch' || b.card.type === 'project' || b.card.type === 'command' || b.card.type === 'script-approval'
         || (b.card.type === 'progress' && !!b.card.fix) || b.card.type === 'question'
-        || b.card.type === 'design-round' || b.card.type === 'design-questions' || b.card.type === 'design-sound'));
+        || b.card.type === 'design-round' || b.card.type === 'design-questions' || b.card.type === 'design-sound'
+        || b.card.type === 'run-question'));
       return { ...b, ...allowed, ...(sub && subPatchable ? { card: { ...(b.card || {}), ...sub } } : {}) };
     });
     prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), found.message.id);
@@ -888,6 +899,27 @@ export function sweepCloningCards({ text = 'interrupted by a restart; the clone 
         if (!(b && b.kind === 'card' && b.state === 'cloning' && b.card && b.card.type === 'clone')) return b;
         changed = true; n += 1;
         return { ...b, state: 'failed', error: text, card: { ...b.card, result: { ok: false, code: 'failed', error: text } } };
+      });
+      if (changed) prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), r.id);
+    }
+    return n;
+  });
+}
+
+/** Boot sweep for run question cards (plan 06, C4): a question is open only while its run is live, and no run is live
+ *  after a restart, so every card still `proposed` closes with reason `restart`. Returns the number of cards closed. */
+export function sweepRunQuestionCards() {
+  return tx(() => {
+    let n = 0;
+    const rows = prepare(`SELECT id, blocks FROM ask_messages WHERE blocks LIKE '%"type":"${RUN_QUESTION_TYPE}"%'`).all();
+    for (const r of rows) {
+      const prev = parse(r.blocks, []);
+      if (!Array.isArray(prev)) continue;
+      let changed = false;
+      const blocks = prev.map((b) => {
+        if (!(b && b.kind === 'card' && b.state === 'proposed' && b.card && b.card.type === RUN_QUESTION_TYPE)) return b;
+        changed = true; n += 1;
+        return { ...b, state: 'closed', card: { ...b.card, reason: 'restart' } };
       });
       if (changed) prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), r.id);
     }
@@ -1055,14 +1087,19 @@ export function readAttachmentRaw(threadId, id) {
 
 // ── run links ───────────────────────────────────────────────────────────────
 
-export function linkRun(threadId, { runId, cardId = null, pipelineId = null, status = null, phase = null } = {}) {
+/** Where a run link came from (S20): a run proposal card's Start, a sequence's member, track_run (the default), and two
+ *  with no writer yet. Only card and sequence links get question cards and wakes. */
+export const RUN_LINK_ORIGINS = Object.freeze(['card', 'sequence', 'track', 'feature', 'fix']);
+
+export function linkRun(threadId, { runId, cardId = null, pipelineId = null, status = null, phase = null, origin = 'track' } = {}) {
+  if (!RUN_LINK_ORIGINS.includes(origin)) throw new TypeError(`linkRun: unknown origin "${origin}"`);
   getDb();
-  prepare('INSERT INTO ask_run_links (thread_id, run_id, pipeline_id, card_id, status, phase, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(threadId, runId, pipelineId, cardId, status, phase, now());
+  prepare('INSERT INTO ask_run_links (thread_id, run_id, pipeline_id, card_id, status, phase, created_at, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(threadId, runId, pipelineId, cardId, status, phase, now(), origin);
   return getRunLink(threadId, runId);
 }
 
-function getRunLink(threadId, runId) {
+export function getRunLink(threadId, runId) {
   const r = prepare('SELECT * FROM ask_run_links WHERE thread_id = ? AND run_id = ?').get(threadId, runId);
   return r ? rowToRunLink(r) : null;
 }

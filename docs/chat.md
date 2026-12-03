@@ -61,9 +61,14 @@ project…** becomes that chat's scope.
 
 Nothing changes until you apply a card.
 
-Work becomes a **run card**, with the project, workflow, guardrails, branches and brief all editable. It starts
-nothing until you click **Start run**, or **Schedule…** to run it later (see
-[Scheduled runs](scheduled-runs.md#chat)).
+Work becomes a **run proposal card**: the title, the brief (with **More** when it runs past two lines), the project
+and workflow (a dot per step), the branches it starts from and creates, and one line for what needs you (a refusal,
+a branch to pick, a warning or the note). It starts nothing until you click **Start**, or **Schedule · <when>** for a
+proposal that names a time (see [Scheduled runs](scheduled-runs.md#chat)); **Decline** sets it aside. Chips next to
+**Advanced** name what the proposal changes from your defaults (engine, guardrails, models, pull request, files, tags,
+preset). When **Chat runs: source branch** asks you to choose and the proposal names no branch, **Pick a branch** sits
+on the branch line and Start waits for your pick. **Advanced** opens New run with everything the card holds, to change
+anything before you start. A proposal that suggests shaping the work first keeps the editable form.
 
 Ask for "auto", or for work that no saved workflow fits, and Chat drafts a **workflow card** you tune and **Save as
 workflow**. When the work needs a script, a gate or a new agent, you get a graph card with **draft cards** for the
@@ -78,12 +83,39 @@ In Telegram, Slack, Discord and Teams, a chat app can also hold a freeform chat 
 
 ### Following a run from the chat
 
-A started run becomes a live card. It shows the status, elapsed time, cost, the agents and the workflow graph, with
-**Open run**. From the card you **Pause**, **Resume** or **Stop** the run and answer its questions. Once it ends, the
-card shows the result, the top changed files, the artifacts and **Create PR**.
+An answered proposal card folds into one line, in place:
+
+- **Started:** a status dot and word (*Starting*, *Working*, *Paused*, *Done*, *Failed*…), the run's title and
+  **View run**, which opens the run beside the chat. The line follows the run live, and re-reads it every 30 seconds
+  while the chat shows. The chat posts no separate "Run started" row.
+- **Declined** with the title and **Undo**, which puts the card back as it was proposed.
+- **Superseded** with the title and **See newer**, which scrolls to the newer proposal.
+- **Scheduled** · when, with **Edit**, which opens the Schedules page (Repeating for a series, Once otherwise).
+- **Not started** with the title, when the start failed before a run existed; the reason is the line's tooltip.
+
+A run the chat follows with track_run is still a live card: the status, elapsed time, cost, the agents and the
+workflow graph, with **Open run**, **Pause**, **Resume** and **Stop**, and once it ends the result, the top changed
+files, the artifacts and **Create PR**. Ask the chat to track a started run to get that card.
 
 While the chat follows a live run, the composer's **→** chip, named after the run, sends a direction to the run
 instead of a message to the chat. The chat still posts when the run waits for an answer, pauses, fails or finishes.
+
+**A run's question as its own card.** A run started from a proposal card in this chat asks its questions on a card of
+their own in the conversation, at every interface level and with no flag. The card holds the run page's own form for
+that question, with **View run**; the proposal's one line above it draws no question, and the chat posts no
+"waiting for your answer" line for it. Answer it there, on the run page or from a chat channel's `/answer`:
+
+- Answered by you (the chat's owner, or anyone on an install with one person), the card goes and one line stays:
+  **You answered** with your answer, for example "You answered: Write these four plans? Yes, all four".
+- Answered by another person, by Away mode, or by a recovery that settled itself, the card reads **Answered
+  elsewhere**.
+- When the question goes away unanswered, the card says why: "Not answered: the run was paused.", "… was stopped.",
+  "… failed." or "Not answered: Worca restarted while the run waited." A restart closes every card still open.
+
+A run the chat only follows (track_run), a Requirements feature's run, a pull request's fix run and a shaped run (a
+card started with Shape first) keep the run card's own question and the waiting line. A chat channel shows such a
+card as its heading in bold and "Answer it in worca.", with **Open run**. The chat itself sees the card
+on its `cards:` line as `run-question <id> <state> "<heading>"`; only the person answers it.
 
 A pull request opened from a chat card keeps reporting there. The card shows its Watch PR status. Each fix run that
 Watch PR or Resolve starts on it appears in the chat as a live run card, with what started it and how it ended.

@@ -49,10 +49,11 @@ import { resolveShapeRequest, isShapeWorkflowId } from '../shape/run.mjs';
 import { nudgeFor } from '../shape/nudge.mjs';
 import { shapeRequirementsEligible } from '../../shared/shape/requirements.mjs';
 import { estimateChoices } from '../shape/estimate.mjs';
-import { DEFAULT_PERSPECTIVES, withProjectFit } from '../../shared/shape/perspectives.mjs';
+import { DEFAULT_PERSPECTIVES, withProjectFit } from '../../shared/review/perspectives.mjs';
 import { NO_PROJECT_ERRORS } from '../../shared/no-project.mjs';
 import { ensureHouseBrief } from '../house-brief.mjs';
 import { presetProposalInput, PRESET_PROPOSAL_ERRORS } from './proposal-preset.mjs';
+import { proposalWarning } from './proposal-warning.mjs';
 import { readPreset as readPresetRow } from '../run-presets-store.mjs';
 
 /** The set a Chat-card start uses instead of a Permissive it did not pick (permissiveCardNote). */
@@ -274,13 +275,13 @@ export function createProposalValidator({
   // default, so a validator built on fakes never probes Docker; the module singleton below binds the real one.
   execEnvReady = null,
 } = {}) {
-  /** propose_run `nodes` → { nodes, errors, warnings }: the run API's check (run-overlay.mjs) on the catalog the run's
+  /** propose_run `nodes` → { nodes, errors, warnings, picks }: the run API's check (run-overlay.mjs) on the catalog the run's
    *  engine runs, plus Ask's own: signed out, every agent node needs a model the install can run (auto/runnable.mjs,
    *  the Auto classifier's rule); a pick outside the team policy's allowed models is a WARNING (deviationsFor), and so is a
    *  pick in the premium tier (MODEL_PICK_POLICY: only when the user names that model). */
   async function checkNodes(nodes, { wf, target, engine, policyHome, auth = null }) {
     const runEngine = engine || resolveEngine(target.target === 'workspace' ? { workspace: true } : { projectDir: target.projectDir });
-    if (!MODEL_ENGINE_NAMES.includes(runEngine)) return { nodes: {}, errors: [PROPOSAL_ERRORS.nodesEngine(runEngine)], warnings: [] };
+    if (!MODEL_ENGINE_NAMES.includes(runEngine)) return { nodes: {}, errors: [PROPOSAL_ERRORS.nodesEngine(runEngine)], warnings: [], picks: [] };
     let all = [];
     try { all = await listModels(target.projectDir || ''); } catch { all = []; }
     let usable = null;
@@ -313,12 +314,14 @@ export function createProposalValidator({
     }
     const keyOf = new Map((Array.isArray(wf.nodes) ? wf.nodes : []).filter((n) => n && n.kind === 'agent').map((n) => [n.id, n.key]));
     let warnings = [];
+    const offPolicy = new Set();   // the lower-cased model ids the team policy flags (deviationsFor's `model:<id>` codes)
     try {
       const stepModels = Object.entries(out).filter(([, t]) => t.model).map(([id, t]) => ({ role: keyOf.get(id) || id, model: t.model }));
-      warnings = deviationsFor(policyFields({ projectDir: target.projectDir, policyProject: policyHome }) || {}, { stepModels })
+      const flagged = deviationsFor(policyFields({ projectDir: target.projectDir, policyProject: policyHome }) || {}, { stepModels })
         // The run records a per-run pick as off-policy too (run-harness.mjs _resolvePolicy, run-overlay.mjs overlayStepModels).
-        .filter((d) => d && typeof d.code === 'string' && d.code.startsWith('model:'))
-        .map((d) => String(d.text));
+        .filter((d) => d && typeof d.code === 'string' && d.code.startsWith('model:'));
+      warnings = flagged.map((d) => String(d.text));
+      for (const d of flagged) offPolicy.add(d.code.slice('model:'.length).toLowerCase());
     } catch { warnings = []; }
     // Outside the policy read: a policy that cannot be read drops its own word, never this one.
     for (const [id, t] of Object.entries(out)) {
@@ -327,7 +330,12 @@ export function createProposalValidator({
       const w = PROPOSAL_ERRORS.premiumPick(keyOf.get(id) || id, f);
       if (!warnings.includes(w)) warnings.push(w);
     }
-    return { nodes: out, errors, warnings };
+    // One pick per node that names a model, for the person's one sentence (proposal-warning.mjs, C2a).
+    const picks = Object.entries(out).filter(([, t]) => t.model).map(([id, t]) => {
+      const f = facts.get(t.model.toLowerCase());
+      return { role: keyOf.get(id) || id, label: (f && f.label) || t.model, premium: !!f && f.tier === 'premium', offPolicy: offPolicy.has(t.model.toLowerCase()) };
+    });
+    return { nodes: out, errors, warnings, picks };
   }
   /**
    * @param {object} input  the propose_run tool input
@@ -511,6 +519,7 @@ export function createProposalValidator({
     // and connections.mjs runsOn), plus Ask's own (checkNodes). Only a card with picks carries `nodes` / `warnings`.
     let cardNodes = null;
     let cardWarnings = [];
+    let cardPicks = [];
     if (inp.nodes !== undefined && inp.nodes !== null) {
       const parsed = parseOverlayNodes(inp.nodes, { what: 'nodes', keys: PROPOSAL_NODE_KEYS });
       if (parsed.error) errors.push(...parsed.errors);
@@ -522,6 +531,7 @@ export function createProposalValidator({
           errors.push(...r.errors);
           cardNodes = r.nodes;
           cardWarnings = r.warnings;
+          cardPicks = r.picks;
         }
       }
     }
@@ -655,6 +665,14 @@ export function createProposalValidator({
     }
 
     if (errors.length) return fail();
+    // 05-1 (C2): what the proposal itself set, read after the preset's fill, in this order; and the person's one sentence.
+    const cardAttachments = pickCardAttachments(inp.attachmentIds, attachments);
+    const named = [
+      engine && 'engine', execEnv && 'execEnv', typeof inp.guardrailsId === 'string' && inp.guardrailsId.trim() && 'guardrails',
+      cardNodes && Object.keys(cardNodes).length && 'models', cardPr && cardPr.open && 'pr', cardAttachments.length && 'attachments',
+      tagCheck.tags.length && 'tags', cardPreset && 'preset',
+    ].filter(Boolean);
+    const warning = proposalWarning(cardPicks);
     // Signed out (only the answer the Ask turn already holds — its re-validation's `claudeAuth`, the MCP child's
     // WORCA_ASK_CLAUDE_AUTH; never a probe, so without that answer a plain proposal still reads nothing): a plain
     // proposal of a saved workflow whose run is on Claude Code is told so, beside the card — the chat cannot learn it any
@@ -668,7 +686,7 @@ export function createProposalValidator({
       ...(signedOutNote ? { notes: [PROPOSAL_ERRORS.signedOutPlain] } : {}),
       card: { ...target, workflowId: wf.id, workflowName: wf.name, guardrailsId, memoryScope, brief, title, sourceBranch, featureBranch, sourceBranchByKey,
         ...(featureBranchDerived ? { featureBranchDerived: true } : {}),
-        note: cleanNote(inp.note), attachments: pickCardAttachments(inp.attachmentIds, attachments),
+        note: cleanNote(inp.note), attachments: cardAttachments,
         // Only a scheduled proposal carries the key: a plain run card keeps its shape byte for byte.
         ...(spec.schedule ? { schedule: spec.schedule } : {}),
         // Likewise a proposal that names run tags.
@@ -694,7 +712,10 @@ export function createProposalValidator({
         ...(shape ? { shape } : {}),
         ...(nudge ? { nudge } : {}),
         // Only a card proposed from a run preset: what Start adds (applyPresetStart, src/shared/run-presets.mjs).
-        ...(cardPreset ? { preset: cardPreset } : {}) },
+        ...(cardPreset ? { preset: cardPreset } : {}),
+        // Only a proposal that set something (named) or picked a premium or off-policy model (warning).
+        ...(named.length ? { named } : {}),
+        ...(warning ? { warning } : {}) },
     };
   }
   return { validateProposal };

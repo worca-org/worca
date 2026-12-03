@@ -44,10 +44,11 @@ test('radius tokens (decided 2026-10-19): xs 4, sm 6, md 8, lg 12, pill; card = 
     /--r-card:var\(--r-md\);/, /--r-ctrl:var\(--r-sm\);/]) assert.match(root, re);
 });
 
-test('--r-pill only on the switch track, --r-lg only on the chat composer shell', () => {
+test('--r-pill only on the switch track, --r-lg only on the chat composer shell and the raised chat card', () => {
   const uses = (tok) => ALL.filter((r) => decls(r.body, 'border-radius').some(([, v]) => v.includes(`var(--r-${tok})`)));
   assert.deepEqual(uses('pill').filter((r) => !splitTop(r.sel).every((s) => /^\.switch$/.test(s))).map((r) => where(r, 'pill')), []);
-  assert.deepEqual(uses('lg').filter((r) => !splitTop(r.sel).every((s) => /\.ask-composer-box$/.test(s))).map((r) => where(r, 'lg')), []);
+  // Raised chat cards (design-system › Raised chat cards): the run proposal's shell, exactly `.rpc-card`.
+  assert.deepEqual(uses('lg').filter((r) => !splitTop(r.sel).every((s) => /\.ask-composer-box$/.test(s) || s === '.rpc-card')).map((r) => where(r, 'lg')), []);
 });
 
 test('every border-radius in style.css is a token, 0, inherit, or 50% on a dot/avatar/knob/spinner/radio', () => {
@@ -157,8 +158,11 @@ const RING = /^(?:none|inset .+|0 0 0 [\d.]+px .+|var\(--(?:shadow-pop|shadow-me
 test('no resting drop shadows: rings, insets and the floating tokens only (spec §1.3, D14)', () => {
   // Definitions and uses, @keyframes included.
   assert.deepEqual(css.match(/--shadow(?:-soft|-hover|-card|-glass)?(?![\w-])/g) || [], []);
-  const bad = ALL.flatMap((r) => decls(r.body, 'box-shadow').filter(([, v]) => !splitTop(v).every((p) => RING.test(p))).map(([, v]) => where(r, v)));
+  // The one resting shadow: --shadow-raised, on the raised chat card's shell only (exactly `.rpc-card`).
+  const raised = (r, v) => v === 'var(--shadow-raised)' && splitTop(r.sel).every((s) => s === '.rpc-card');
+  const bad = ALL.flatMap((r) => decls(r.body, 'box-shadow').filter(([, v]) => !raised(r, v) && !splitTop(v).every((p) => RING.test(p))).map(([, v]) => where(r, v)));
   assert.deepEqual(bad, []);
+  assert.deepEqual(ALL.filter((r) => /var\(--shadow-raised\)/.test(r.body)).map((r) => r.sel), ['.rpc-card'], '--shadow-raised on the raised card only');
   const lift = ALL.filter((r) => /:hover/.test(r.sel) && /transform:\s*translateY\(-/.test(r.body)).map((r) => where(r, 'translateY'));
   assert.deepEqual(lift, []);
 });
@@ -1017,8 +1021,8 @@ test('card head: the state word is a 15px/600 headline that never truncates; the
 // #959: chat cards follow one width rule. The column caps every card; no card kind sets a width in the conversation,
 // and no part of a card leaves the column: a graph well is as wide as its card, like the card's other content.
 const CHAT_SCOPE = /\.chat-(?:convo|page)\b/;
-const CHAT_PART = /\.(?:ask-(?:card|card-stub|ccard|rp|cmd|rc|mcard|wfcard)|chat-rc)(?![\w])/;      // a card root or its family's parts
-const CARD_ROOT = /\.(?:ask-card|ask-card-stub|ask-ccard)(?![\w-])/;                                // in the last compound: the card itself (also inside :is(…))
+const CHAT_PART = /\.(?:ask-(?:card|card-stub|ccard|rp|cmd|rc|mcard|wfcard)|chat-rc|rpc-[\w-]+)(?![\w])/;      // a card root or its family's parts
+const CARD_ROOT = /\.(?:ask-card|ask-card-stub|ask-ccard|rpc-card)(?![\w-])/;                                // in the last compound: the card itself (also inside :is(…))
 const cardLast = (s) => s.trim().split(/\s*[\s>+~]\s*/).at(-1);
 const isCardRoot = (s) => CARD_ROOT.test(cardLast(s));
 test('chat cards: one width rule — no card kind sets a width in the conversation; no part of a card leaves the column (#959)', () => {
@@ -1031,6 +1035,12 @@ test('chat cards: one width rule — no card kind sets a width in the conversati
       .filter(([, v]) => /cqi|cqw|vw|--chat-card-max|calc\(|(?:^|\s)-/.test(v)).map(([p, v]) => where(r, `${p}:${v}`)));
   assert.deepEqual(out, [], 'no breakout rule: a graph well is as wide as its card');
   assert.ok(!/--chat-card-max/.test(css), 'one chat width: --chat-text-max');
+  // The raised chat card stops at 560px (design-system › Raised chat cards): exactly `.rpc-card{max-width:560px}`, the
+  // one card root narrower than the column; any other card root with a width is as wide as the column (760px).
+  const rootWidths = ALL.filter((r) => splitTop(r.sel).some(isCardRoot))
+    .flatMap((r) => decls(r.body, '(?:min-|max-)?width').map(([p, v]) => [r.sel, p, v]));
+  assert.deepEqual(rootWidths.filter(([sel]) => /\.rpc-card/.test(sel)), [['.rpc-card', 'max-width', '560px']]);
+  assert.deepEqual(rootWidths.filter(([sel, , v]) => !/\.rpc-card/.test(sel) && v !== '760px' && v !== 'var(--chat-text-max)'), []);
 });
 
 // #959: a chat graph well that clips its graph (overflow:hidden) is fitted by its host, so no node is cut at an edge.
@@ -1056,7 +1066,8 @@ test('chat cards: tight radii — no pill, nothing past the card corner, the run
   const bad = ALL.flatMap((r) => splitTop(r.sel).filter((s) => CHAT_PART.test(s)).flatMap((s) => decls(r.body, 'border(?:-(?:top|bottom)-(?:left|right))?-radius')
     .filter(([, v]) => !(TIGHT.test(v)
       || (v === '50%' && ROUND.test(s))
-      || (CARD_R.test(v) && (isCardRoot(s) || !/\.ask-rp/.test(s)))))
+      || (v === 'var(--r-lg)' && s === '.rpc-card')                        // the raised card's shell: 12px
+      || (CARD_R.test(v) && ((isCardRoot(s) && !/\.rpc-/.test(s)) || !/\.(?:ask-rp|rpc-)/.test(s)))))
     .map(([, v]) => where(r, v))));
   assert.deepEqual(bad, []);
 });

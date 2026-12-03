@@ -57,6 +57,10 @@ import { openKeysSheet } from './keys-sheet.mjs';
 import { gitOn } from './git-gate.mjs';
 import { chatMark, platformName } from './chat-origin.mjs';
 import { NO_PROJECT_KEY, NO_PROJECT_NAME, NEEDS_REPO_NOTE } from '../../src/shared/no-project.mjs';
+import { RUN_QUESTION_TYPE, runQuestionsAsCards } from '../../src/shared/run-question.mjs';
+import { scheduleFieldsOf } from '../../src/shared/run-card-body.mjs';
+import { postRunStart } from './chat/run-start.mjs';
+import { RUN_PROPOSAL_BUILDER, createCardHolds } from './chat/run-proposal-card.mjs';
 import { createTagInput, fetchTagVocabulary, createTagRulesLine } from './tag-input.mjs';
 import { INTENTS, splitIntentLead } from './chat/intent.mjs';
 import { homeIcon } from './chat/home-icons.mjs';
@@ -4483,7 +4487,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
   function buildNotice(b) {
     const n = make('div', 'ask-notice');
-    n.appendChild(make('span', null, b.text || ''));
+    // The quiet line (05-1, S12): a lead ("You answered", "You pressed") in --ink-3, a space (.ask-notice is not flex),
+    // then the text.
+    if (typeof b.lead === 'string' && b.lead) {
+      n.appendChild(make('span', 'ask-notice-lead', b.lead));
+      n.appendChild(doc.createTextNode(' '));
+      n.appendChild(make('span', 'ask-notice-text', b.text || ''));
+    } else n.appendChild(make('span', null, b.text || ''));
     if (b.href) {
       n.appendChild(doc.createTextNode(' '));
       const a = make('a', 'ask-notice-link', b.hrefLabel || 'open');
@@ -4561,11 +4571,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   // cached list and fillSelect would silently leave the select on another row.
   function loadCardOptions({ fresh = false } = {}) {
     if (st.cardOptions && !fresh) return st.cardOptions;
+    let guardrailsDefault = null;   // /api/guardrails' `default`: the four-line card's chips and Advanced read it (C11)
     const grab = (url, key) => Promise.resolve()
       .then(() => fetch(url))
       .then((r) => (r && r.ok ? r.json() : null))
       .catch(() => null)
       .then((body) => {
+        if (key === 'guardrails' && body && typeof body.default === 'string' && body.default) guardrailsDefault = body.default;
         if (Array.isArray(body)) return body;
         if (body && Array.isArray(body[key])) return body[key];
         return [];
@@ -4579,7 +4591,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       // /api/run silently coerces that to 'permissive'.
       grab('/api/guardrails', 'guardrails'),
       grab('/api/workspaces', 'workspaces'),
-    ]).then(([projects, workflows, guardrails, workspaces]) => ({ projects, workflows, guardrails, workspaces }));
+    ]).then(([projects, workflows, guardrails, workspaces]) => ({ projects, workflows, guardrails, workspaces, guardrailsDefault }));
     return st.cardOptions;
   }
 
@@ -4941,15 +4953,16 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
   // D3: as much as one message may carry; /api/run's JSON window (ui/server.mjs) is sized for it at base64's 4/3
   const RP_EXTRAS_MAX_BYTES = ATTACH_MAX_MESSAGE_BYTES;
-  /** The pills as /api/run extras. {extras} or {error}. */
-  async function collectCardExtras(local) {
+  /** The pills as /api/run extras. {extras} or {error}. `threadId`: the card's chat, read by the caller before its first
+   *  await; without one, the chat open at the call (never re-read between two files: a chat switch moves st.threadId). */
+  async function collectCardExtras(local, threadId = st.threadId) {
     const pills = local.pills || [];
     if (!pills.length) return { extras: [] };
     if (pills.reduce((n, p) => n + (p.bytes || 0), 0) > RP_EXTRAS_MAX_BYTES) return { error: `attachments exceed ${RP_EXTRAS_MAX_BYTES / (1024 * 1024)} MB: remove one` };
     const extras = [];
     for (const p of pills) {
       let res = null;
-      try { res = await fetch(`/api/ask/threads/${st.threadId}/attachments/${p.id}`); } catch { res = null; }
+      try { res = await fetch(`/api/ask/threads/${threadId}/attachments/${p.id}`); } catch { res = null; }
       if (!res || !res.ok || typeof res.arrayBuffer !== 'function') return { error: `could not read attachment ${p.name}` };
       let buf = null;
       try { buf = await res.arrayBuffer(); } catch { return { error: `could not read attachment ${p.name}` }; }
@@ -5220,13 +5233,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   // ---- scheduled proposals (docs/scheduled-runs.md "Chat") ----
   const CLOCK_ICO = 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 7.5V12l3 2';
   const localWhen = (iso) => { const ms = Date.parse(iso || ''); return Number.isFinite(ms) ? formatInstant(ms, browserTimeZone()) : 'later'; };
-  /** The POST /api/run fields of a proposal's schedule (schedule-spec.mjs scheduleRequestFields). */
-  function scheduleFieldsOf(s) {
-    if (s && s.kind === 'once') return { scheduledFor: s.runAt };
-    if (s && s.kind === 'repeat') return { repeat: { rule: s.rule, overlap: s.overlap, maxFailures: s.maxFailures } };
-    if (s && s.kind === 'after') return { after: { kind: s.after.kind, id: s.after.id, title: s.after.title }, afterPolicy: s.policy || 'done', ...(s.sourceFromPrevious ? { sourceFromPrevious: true } : {}) };
-    return null;
-  }
+  // scheduleFieldsOf: src/shared/run-card-body.mjs (05-2a, C7).
   /** The schedule sheet's `initial` for a pick (so Change… opens on what the card shows). */
   function sheetInitialOf(pick) {
     if (!pick) return {};
@@ -6336,6 +6343,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   function buildCardForm(block) {
     const card = block.card || {};
     const rootEl = make('div', 'ask-card ask-rp');
+    rootEl.dataset.cardId = block.id;
     const local = { target: card.target === 'workspace' ? 'workspace' : card.target === 'none' ? 'none' : 'project', options: null, lane: null, pills: [], projectDir: () => '', workflowId: () => '' };
     // Chat runs: source branch (plan D7–D21): the target's gate from GET /api/run-defaults ({ status, mode, source, needs }),
     // the project select's branch list ({ status, current }), and the one hint line's id.
@@ -7158,7 +7166,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     return rootEl;
   }
 
-  function collectCardBody(rootEl, local, card, cardId = null) {
+  /** `reqs`: the card's requirements, read by startCard before its first await (null: read them now). */
+  function collectCardBody(rootEl, local, card, cardId = null, reqs = null) {
     const body = {
       prompt: rootEl.querySelector('.ask-card-brief').value,
       workflowId: rootEl.querySelector('.ask-card-workflow').value,
@@ -7191,8 +7200,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     }
     // The features the message this card answers carried: shaping and a plain start both compose them (a tracker task cannot).
     if (!card.source) {
-      const reqs = requirementsForCard(cardId);
-      if (reqs.length) body.requirements = reqs;
+      const asked = reqs || requirementsForCard(cardId);
+      if (asked.length) body.requirements = asked;
     }
     if (local.target === 'none') { body.noProject = true; return body; }
     const feature = rootEl.querySelector('.ask-card-feature').value.trim();
@@ -7240,9 +7249,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (local.refreshStartGate) local.refreshStartGate();
     else for (const b of [startBtn, rootEl.querySelector('[data-ask-card-shape]')]) if (b) b.disabled = true;
     freezeTargetInputs(rootEl, true);
+    // What the open chat answers is read before the first await: a chat switch meanwhile moves st.threadId and st.model
+    // to the other chat, and this Start still posts (review cycle 2, the four-line card's same shape).
+    const threadId = st.threadId;
+    const reqs = requirementsForCard(block.id);
     try {
       // D3: read-only, so it runs BEFORE saveLaneEdits — a refusal here must not leave the config already written.
-      const ex = await collectCardExtras(local);
+      const ex = await collectCardExtras(local, threadId);
       if (ex.error) { err.textContent = ex.error; return; }
       // The lane's agent picks: with "Save as project defaults" on they become the project's settings first (D1,
       // saveLaneEdits); otherwise they ride THIS run's body as `overlay` and nothing is written (run-overlay.mjs). A lane
@@ -7263,7 +7276,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         if (ov.error) { err.textContent = ov.error; return; }
         if (Object.keys(ov.nodes).length) overlay = { nodes: ov.nodes };
       }
-      const body = { ...collectCardBody(rootEl, local, block.card || {}, block.id), askThreadId: st.threadId, askCardId: block.id, ...(schedule || {}) };
+      const body = { ...collectCardBody(rootEl, local, block.card || {}, block.id, reqs), askThreadId: threadId, askCardId: block.id, ...(schedule || {}) };
       if (local.shapeUi && (shaped || (block.card || {}).shape)) Object.assign(body, local.shapeUi.body());
       if (overlay) body.overlay = overlay;
       // Run chains: "the branch of the run before it" is a flag, and the wire refuses it next to a branch name.
@@ -7271,63 +7284,17 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (body.sourceFromPrevious) { delete body.sourceBranch; delete body.sourceBranchByKey; }
       if (ex.extras.length) body.extras = ex.extras;
       if (block.card && block.card.preset) applyPresetStart(body, block.card.preset);
-      let res = null;
-      // Every resend is built from the last body sent, so a later one keeps an earlier one's choices.
-      let sent = body;
-      try {
-        res = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sent) });
-      } catch { err.textContent = 'network error'; return; }
-      if (!res.ok) {
-        let b = null;
-        try { b = await res.json(); } catch { /* keep */ }
-        // #527: the base diverged or could not be fetched — ask once and resend with the choice.
-        // No syncBeforeStart: the project's own setting applies.
-        if (b && (b.code === 'sync-diverged' || b.code === 'sync-fetch-failed')) {
-          const choice = await chooseSyncRefusal(b);
-          if (!choice) { err.textContent = 'Start cancelled.'; return; }
-          sent = { ...sent, syncPolicy: choice };
-          try {
-            res = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sent) });
-          } catch { err.textContent = 'network error'; return; }
-          b = null;
-          if (!res.ok) { try { b = await res.json(); } catch { /* keep */ } }
-        }
-        // An attached feature already has a live run: ask once, resend with the person's answer (the server never guesses).
-        if (!res.ok && res.status === 409 && b && b.code === 'RUN_IN_PROGRESS') {
-          const again = await askTwoChoice({
-            title: 'A feature is already running', action: 'Run again',
-            text: b.error || 'An attached feature already has a run in progress. Start another run anyway?',
-          });
-          if (!again) { err.textContent = 'Start cancelled.'; return; }
-          sent = { ...sent, confirmAttachedRunning: true };
-          try {
-            res = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sent) });
-          } catch { err.textContent = 'network error'; return; }
-          b = null;
-          if (!res.ok) { try { b = await res.json(); } catch { /* keep */ } }
-        }
-        // A step's harness (or a card moved to Normal) cannot enforce the guardrail rules: ask once, resend with the
-        // consent. A refusal the consent cannot lift (overridable false) keeps the server's error line.
-        if (!res.ok && res.status === 409 && b && ((b.code === 'engine-refused' && b.overridable === true) || b.code === 'GUARDRAILS_CARD_ENGINE')) {
-          const allow = await askTwoChoice({ title: 'Start without some guardrails?', text: b.error || '', action: 'Allow unguarded' });
-          if (!allow) { err.textContent = 'Start cancelled.'; return; }
-          sent = { ...sent, allowUnguardedEngine: true };
-          try {
-            res = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sent) });
-          } catch { err.textContent = 'network error'; return; }
-          b = null;
-          if (!res.ok) { try { b = await res.json(); } catch { /* keep */ } }
-        }
+      // The resends (sync, a running feature, guardrails) are postRunStart's (ui/public/chat/run-start.mjs, 05-2a).
+      const r = await postRunStart(body, { fetch, chooseSyncRefusal, askTwoChoice });
+      if (!r.ok) {
         // Chat runs: source branch (D17): no error line — the card shows the branch field, hint and disabled Start instead.
-        if (!res.ok && b && b.code === 'source-branch-required' && local.onSourceBranchRequired) {
+        if (r.code === 'source-branch-required' && local.onSourceBranchRequired) {
           local.starting = false;
-          local.onSourceBranchRequired(b.members);
+          local.onSourceBranchRequired(r.members);
           return;
         }
-        if (!res.ok) {
-          err.textContent = (b && b.error) || `request failed (${res.status})`;
-          return;
-        }
+        err.textContent = r.error;
+        return;
       }
       // Success: the server links, flips the card to started and broadcasts;
       // the flip frame renders the terminal state. The browser never navigates
@@ -7520,6 +7487,21 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       || (runId ? (() => { const l = st.model.runLinks().get(runId); return l ? { runId, ...l } : null; })() : null);
     return link ? { runId: link.runId || null, pipelineId: link.pipelineId || null } : null;
   }
+  /** Plan 06 (C9): whether the run of `ref` asks its questions on cards of their own in this chat, so its run card draws
+   *  none. The rule reads the link's origin, never "a card exists": the run's question frame reaches a tab before its
+   *  card's ask-message. A link that names a card needs that card in this chat (a card with `shape` or `nudge` keeps
+   *  today's path, D3). */
+  function questionsCarded({ cardId = null, pipelineId = null, runId = null } = {}) {
+    if (!st.model) return false;
+    const link = (runId && (() => { const l = st.model.runLinks().get(runId); return l ? { runId, ...l } : null; })())
+      || (pipelineId && st.model.runLinkByPipeline(pipelineId)) || st.model.runLinkForCard(cardId);
+    if (!link || !link.origin) return false;
+    const found = link.cardId ? st.model.findCard(link.cardId) : null;
+    if (link.cardId && !found) return false;
+    return runQuestionsAsCards({ origin: link.origin, card: found ? found.block.card : null });
+  }
+  /** The run proposal card's press holds, per card id (issue 6): they outlive a card rebuilt by a chat switch. */
+  const proposalHolds = createCardHolds();
   /** The ONE ctx every registered card builder gets (CONTRACT §2, plus openShipIt for P2 and runLinkFor for P3). */
   const cardCtx = {
     doc, win, fetch,
@@ -7543,11 +7525,82 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     linksInPanel: () => chatDep('linksInPanel') !== false,   // issue 1064: files cards open non-images in a Files tab (on unless explicitly off)
     openShipIt: (ref, link) => chatDep('openShipIt', ref, link),
     runLinkFor: (ref) => runLinkFor(ref || {}),
+    questionsCarded: (ref) => questionsCarded(ref || {}),   // plan 06 (C9)
     appendToComposer: (text) => appendToComposer(text),
     announce: (text) => announce(text),
     setScope: (scope) => setScopeFromApi(scope),
     focusComposer: () => focusComposer(),
+    // The four-line run proposal card (plan 05, C11, 05-2b).
+    cardHolds: proposalHolds,
+    startRun: (body) => postRunStart(body, { fetch, chooseSyncRefusal, askTwoChoice }),
+    runDefaults: (target) => cardRunDefaults(target),
+    tagRules: (target) => cardJson(`/api/tag-dimensions${cardTargetQuery(target)}`),
+    branchesOf: (projectDir) => cardBranches(projectDir),
+    cardOptions: () => loadCardOptions(),
+    cardExtras: (attachments, threadId) => collectCardExtras({ pills: Array.isArray(attachments) ? attachments.filter((a) => a && a.id) : [] }, threadId || st.threadId),
+    requirementsFor: (cardId) => requirementsForCard(cardId),
+    openNewRun: (prefill) => openNewPipeline(prefill),
+    // The one line after an answer (plan 05, C10/C11, 05-3).
+    revealCard: (cardId) => revealCard(cardId),
+    openSchedules: (tab) => goToPage(`#schedules/${tab === 'repeating' ? 'repeating' : 'once'}`),
   };
+  /** C11 (05-3): scroll a card of the open chat to the middle and focus its first enabled button. False when the card
+   *  is not on screen (02-4 adds waiting for one not painted yet). */
+  function revealCard(cardId) {
+    const host = el.transcript;
+    if (!cardId || !host) return false;
+    const card = [...host.querySelectorAll('[data-card-id]')].find((n) => n.dataset.cardId === String(cardId));
+    if (!card || card.closest('[hidden]')) return false;
+    if (typeof card.scrollIntoView === 'function') card.scrollIntoView({ block: 'center' });
+    const btn = [...card.querySelectorAll('button')].find((b) => !b.disabled && b.getAttribute('aria-disabled') !== 'true' && !b.closest('[hidden]'));
+    if (btn) btn.focus();
+    else { if (!card.hasAttribute('tabindex')) card.tabIndex = -1; card.focus(); }
+    return true;
+  }
+  /** `?projectDir=…` or `?workspaceId=…` of a card's target; '' for No project (the user's defaults). */
+  function cardTargetQuery(target) {
+    const t = target || {};
+    if (t.workspaceId) return `?workspaceId=${encodeURIComponent(t.workspaceId)}`;
+    if (t.projectDir) return `?projectDir=${encodeURIComponent(t.projectDir)}`;
+    return '';
+  }
+  /** A GET's JSON body, or null on any failure. */
+  async function cardJson(url) {
+    try {
+      const r = await fetch(url);
+      return r && r.ok ? await r.json() : null;
+    } catch { return null; }
+  }
+  /** The defaults of the moment for a card's target: `{ engine, execEnv, prOpen, guardrails, chatSourceBranch }` from
+   *  GET /api/run-defaults and /api/guardrails' `default`, kept 60s per target; null when the read failed. */
+  const RUN_DEFAULTS_TTL_MS = 60_000;
+  function cardRunDefaults(target) {
+    const q = cardTargetQuery(target);
+    if (!st.cardDefaults) st.cardDefaults = new Map();
+    const hit = st.cardDefaults.get(q);
+    const at = typeof now === 'function' ? now() : Date.now();
+    if (hit && at - hit.at < RUN_DEFAULTS_TTL_MS) return hit.p;
+    const p = Promise.all([cardJson(`/api/run-defaults${q}`), loadCardOptions()]).then(([d, opts]) => {
+      if (!d || typeof d !== 'object') { st.cardDefaults.delete(q); return null; }
+      const g = d.chatSourceBranch;
+      return {
+        engine: (d.engine && d.engine.value) || null,
+        execEnv: (d.execEnv && d.execEnv.value) || null,
+        prOpen: (d.pr && d.pr.open && d.pr.open.value) || null,
+        guardrails: (opts && opts.guardrailsDefault) || null,
+        chatSourceBranch: g && Array.isArray(g.needs) ? { mode: g.mode, source: g.source, needs: g.needs } : null,
+      };
+    });
+    st.cardDefaults.set(q, { at, p });
+    return p;
+  }
+  /** GET /api/branches → `{ status: 'ok' | 'empty' | 'failed', branches, current }`. */
+  async function cardBranches(projectDir) {
+    const body = await cardJson(`/api/branches?projectDir=${encodeURIComponent(projectDir || '')}`);
+    if (!body) return { status: 'failed', branches: [], current: null };
+    const branches = Array.isArray(body.branches) ? body.branches.filter((b) => typeof b === 'string') : [];
+    return { status: branches.length ? 'ok' : 'empty', branches, current: typeof body.current === 'string' ? body.current : null };
+  }
   /** Ask Worca's drafted agent / script cards and its graph card (ask-composer-cards.mjs): the Workflows chat's cards
    *  without a canvas, their actions app.js's (composerActions). Made on first use (never during construction). */
   function composerCards() {
@@ -7571,13 +7624,38 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    *  progress card would take — a track_run card AND a typeless run proposal that started (or failed with a runId) —
    *  looks up `progress`; anything else its own type. A registered type is never a progress block (below). */
   function registeredCardBuilder(block) {
+    // A plain run proposal (no type, no Shaper fields) draws the four-line card in every state, its one line after an
+    // answer, when that card is registered (the app registers it; the panel harness does not, and keeps today's form and
+    // the progress card). Plan 05, C9/C10 (05-3). A track_run card stays the progress card (isProgressBlock).
+    if (isPlainRunProposal(block)) {
+      const rp = chatCardBuilder(RUN_PROPOSAL_BUILDER);
+      if (rp) return rp;
+    }
     const key = isProgressBlock(block) ? PROGRESS_CARD_TYPE : (block.card && block.card.type);
     return typeof key === 'string' && key ? chatCardBuilder(key) : null;
+  }
+  function isPlainRunProposal(block) {
+    const card = (block && block.card) || {};
+    return !card.type && card.shape == null && card.nudge == null;
   }
   /** A registered card's payload revision (its `card` object): buildCard and tailSignature compare it, so a change
    *  that keeps the state (a result filled in) still reaches the card. */
   function cardRev(block) {
     try { return JSON.stringify((block && block.card) ?? null); } catch { return ''; }
+  }
+  /** Plan 05 (C10, Δ2): the revision of a card whose handle takes its states in place (`statesInPlace`): the block's
+   *  state, run, schedule, newer card and error beside its `card`. A moved ticket or an edited series changes
+   *  `scheduledFor` or `sentence` in the same state; any change reaches `handle.blockChanged`. */
+  function blockRev(block) {
+    const b = block || {};
+    try {
+      return JSON.stringify([b.state ?? null, b.runId ?? null, b.scheduledFor ?? null, b.scheduleId ?? null, b.sentence ?? null,
+        b.after ?? null, b.supersededBy ?? null, b.error ?? null, b.card ?? null]);
+    } catch { return ''; }
+  }
+  /** The revision buildCard and tailSignature compare for a registered card: the whole block for an in-place handle. */
+  function registeredRev(block, handle) {
+    return handle && handle.statesInPlace === true ? blockRev(block) : cardRev(block);
   }
 
   function isProgressBlock(block) {
@@ -7604,13 +7682,16 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // the card is rebuilt. A builder that throws falls back to the built-in card; the entry keeps the builder
     // (`custom`) and the payload (`rev`), so the fallback is not retried on every render.
     const custom = registeredCardBuilder(block);
-    const rev = custom ? cardRev(block) : '';
-    if (custom && cached && cached.custom === custom && cached.state === block.state) {
+    // A handle with statesInPlace (plan 05, C10) takes a state change through blockChanged too, so its element and the
+    // focus stay; its revision covers the block, not only its card (Δ2).
+    const inPlace = !!(custom && cached && cached.custom === custom && cached.handle && cached.handle.statesInPlace === true);
+    const rev = custom ? registeredRev(block, inPlace ? cached.handle : null) : '';
+    if (custom && cached && cached.custom === custom && (cached.state === block.state || inPlace)) {
       if (cached.rev === rev) return cached.el;
       if (cached.handle && typeof cached.handle.blockChanged === 'function') {
         let kept = false;
         try { cached.handle.blockChanged(block); kept = true; } catch (err) { console.warn('[worca] a chat card update failed', err); }
-        if (kept) { cached.rev = rev; return cached.el; }
+        if (kept) { cached.state = block.state; cached.rev = rev; return cached.el; }
       }
     }
     if (custom) {
@@ -7618,7 +7699,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       try { made = custom(block, cardCtx); } catch (err) { console.warn('[worca] a chat card builder failed', err); }
       if (made && made.el) {
         if (cached) disposeCardEntry(cached);
-        st.cardEls.set(block.id, { el: made.el, state: block.state, rev, custom, handle: made.handle || null, dispose: made.dispose || null, animate: !!made.animate, cancelAnim: null, lastW: -1 });
+        st.cardEls.set(block.id, { el: made.el, state: block.state, rev: registeredRev(block, made.handle), custom, handle: made.handle || null, dispose: made.dispose || null, animate: !!made.animate, cancelAnim: null, lastW: -1 });
         return made.el;
       }
     }
@@ -8240,7 +8321,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     for (const b of row.blocks || []) {
       if (!b) continue;
       if (b.kind === 'notice') parts.push(`n:${b.id ?? ''}:${b.text || ''}:${b.href || ''}`);
-      else if (b.kind === 'card') parts.push(`c:${b.id}:${b.state || ''}:${(b.card && b.card.type) || ''}:${b.runId || ''}:${b.error || ''}:${registeredCardBuilder(b) ? cardRev(b) : ''}`);
+      else if (b.kind === 'card') parts.push(`c:${b.id}:${b.state || ''}:${(b.card && b.card.type) || ''}:${b.runId || ''}:${b.error || ''}:${registeredCardBuilder(b) ? registeredRev(b, st.cardEls && st.cardEls.get(b.id) ? st.cardEls.get(b.id).handle : null) : ''}`);
     }
     parts.push(`r:${row.status || ''}:${row.errorMessage || ''}:${row.errorCode || ''}:${isLiveRow(row) ? 1 : 0}`);
     parts.push(`s:${summariesOn() ? 1 : 0}`);   // #911: a mode change rebuilds the command cards
@@ -8607,6 +8688,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const wasEngine = !switched && st.model ? activeEngine() : null;
     st.model = createThreadModel({ threadId: id });
     st.model.load(snap);
+    proposalHolds.serverCopy((cardId) => Boolean(st.model.findCard(cardId)));   // a resync is the server's copy (issue 6)
     syncDesign(snap.thread ? { ...snap.thread, id } : null);
     if (switched) { st.hist = { idx: -1, draft: '' }; st.suggestDismissed = null; }
     // A queue whose reply ended while this chat was not open (or while frames were missed) waits for Resume queue.
@@ -8759,14 +8841,19 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       }
       st.stopBy = null;
     }
-    else if (frame.type === 'ask-message' && frame.message && typeof frame.message.text === 'string'
-      && /is waiting for your answer/.test(frame.message.text)) announce('run needs an answer');
+    else if (frame.type === 'ask-message' && frame.message && (askedNotice(frame.message) || (frame.unread && askedCard(frame.message)))) {
+      announce('run needs an answer');   // the notice of an uncarded run, or the question's own card (review cycle 1, issue 5)
+    }
     if (frame.type === 'ask-engine') applyEnginePick(frame);   // #943
   }
 
   // Settings → "Delete all chat history" broadcast (seq-less, threadId-less): every
   // row is gone server-side, so a tab still holding st.threadId would keep a dead
   // chat in memory until its next fetch 404s. Reset exactly like the "+" button.
+  const askedNotice = (m) => typeof m.text === 'string' && /is waiting for your answer/.test(m.text);
+  const askedCard = (m) => Array.isArray(m.blocks) && m.blocks.some((b) => b && b.kind === 'card' && b.state === 'proposed'
+    && b.card && b.card.type === RUN_QUESTION_TYPE);
+
   function onHistoryCleared() {
     closePopover({ focusTrigger: false });
     // The Chats column already dropped the rows (chats-column.mjs onFrame) and re-reads the list.
@@ -8775,6 +8862,12 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
   function pushServerFrame(frame) {
     if (st.destroyed || !frame) return;
+    // Review cycle 1, issue 6: an accepted press's hold ends with the server's next copy of its card.
+    let text = null;
+    proposalHolds.serverCopy((cardId) => {
+      if (text === null) { try { text = JSON.stringify(frame); } catch { text = ''; } }
+      return text.includes(JSON.stringify(String(cardId)));
+    });
     // A deleted chat takes its toasts with it, in every tab; a clear that names none removed every chat's.
     if (frame.type === 'ask-thread-deleted' || frame.type === 'ask-history-cleared') {
       const ids = Array.isArray(frame.threadIds) ? frame.threadIds.map(chatSubject) : null;
@@ -8951,6 +9044,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   function flush() {
     if (st.destroyed) return;
     flushExtra();
+    proposalHolds.settleEnding();   // after the cards painted the server's copies (issue 6)
     if (st.runPoked) repaintProgressCards();
     relayoutCards();
     if (st.open) void composerCards().sweep();   // a draft saved through its wizard is recorded saved
@@ -9385,6 +9479,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     onHello,
     ownsKey,
     setScope: (scope) => setScopeFromApi(scope),
+    revealCard,                                     // plan 05 (C11): a card of the open chat, scrolled to and focused; false when not on screen
     optionsChanged: () => { st.cardOptions = null; },   // projects-changed / workspaces-changed: the next read refetches
     contextSnapshot,                                // the tool panel Overview (issue 1064): its Context, Environment and Background
     contextActions,

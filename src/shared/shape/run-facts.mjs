@@ -1,12 +1,8 @@
 // src/shared/shape/run-facts.mjs — Shaper small runs D2 (D7, D9, D15): a run's stored facts as words. Pure and
 // browser-safe: "Starts from" (the prototype's startsFrom words, without its live `now` / `resumed` suffixes), the
-// "Owns" rows of a run's requirements, and the plan version a plan path names. Read by src/core/shape/features.mjs
-// (sliceOfPipeline, storedAgentFacts) and src/core/artifacts.mjs (newestPlanPath).
-
-/** A plan path's version: `…-vN.md` is N, any other path 1. */
-export function planVersionOf(relPath) {
-  return Number(/-v(\d+)\.md$/.exec(String(relPath || ''))?.[1] || 1);
-}
+// "Owns" rows of a run's requirements, and the plan version a plan path names (src/shared/plan-version.mjs, re-exported).
+// Read by src/core/shape/features.mjs (sliceOfPipeline, storedAgentFacts).
+export { planVersionOf } from '../plan-version.mjs';
 
 /**
  * Where a run starts from, from its stored `branch.source`. `index` is the run's number, `base` the feature base,

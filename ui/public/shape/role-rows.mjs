@@ -3,65 +3,20 @@
 // the Clarify card grammar (`.qblock`, `.qtext`, keyed `.qopt` tiles, ui/public/chat/question.mjs). The cards have no
 // submit of their own: the plan card's Approve carries the picks. Small runs B3: the Requirements card's one fold per
 // role (buildRequirementRoleFolds).
-import { roleSummaries, reviewedLine, currentPass } from '../../../src/shared/shape/role-review.mjs';
-import { fold, buildCheckFold, buildCheckRows, checkMark, iconCell } from './check-row.mjs';
+import { currentPass } from '../../../src/shared/shape/role-review.mjs';
+import { findingList } from '../ask/role-fold.mjs';
+import { buildCheckFold, buildCheckRows, checkMark, iconCell } from './check-row.mjs';
 import { perspectiveByKey } from '../../../src/shared/shape/perspectives.mjs';
 import { ROLE_ICONS, NO_ROLE_ICON } from '../chat/role-picker.mjs';
+
+/** The role fold left for ui/public/ask/role-fold.mjs (plan 08, slice 08-2). */
+export { findingList, buildRoleFold } from '../ask/role-fold.mjs';
 
 const el = (doc, tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const button = (doc, cls, text) => { const b = el(doc, 'button', cls, text); b.type = 'button'; return b; };
 
-function statusOf(f) {
-  if (f.status === 'fixed') return { cls: ' fixed', text: Number.isFinite(f.fixedIn) ? `fixed in v${f.fixedIn}` : 'fixed' };
-  if (f.status === 'disputed') return { cls: ' disputed', text: 'disputed' };
-  return { cls: '', text: 'open' };
-}
-
 /** What a role fold's mark means, for screen readers (the mark itself is aria-hidden). */
 export const FOLD_MARK_WORDS = Object.freeze({ clean: 'nothing open', asks: 'has a question', open: 'open objection', example: 'no example yet' });
-
-/** A role's findings: a 2px severity chip, the plan section, the one-line fix, its status, and a disputed one's reason. */
-export function findingList(doc, findings, sectionFallback) {
-  const list = el(doc, 'ul', 'plan-findings'); list.hidden = true;
-  for (const f of findings) {
-    const s = statusOf(f);
-    const li = el(doc, 'li', 'plan-finding');
-    li.append(el(doc, 'span', `plan-sev plan-sev-${f.severity}`, f.severity),
-      el(doc, 'span', 'plan-finding-section', f.section || sectionFallback),
-      el(doc, 'span', 'plan-finding-fix', f.fix || f.title),
-      el(doc, 'span', `plan-finding-status${s.cls}`, s.text));
-    if (f.status === 'disputed' && f.reason) li.appendChild(el(doc, 'span', 'plan-finding-reason', f.reason));
-    list.appendChild(li);
-  }
-  return list;
-}
-
-/** The folded role line (`Reviewed by N roles · K open`) and its rows; null without a review. A row gets `!` when a
- *  critical or major finding is open, and a Show folded over its findings. `node` reads that node's rounds (a code
- *  review's), else the plan's. */
-export function buildRoleFold(doc, roleReviews, { sectionFallback = 'Plan', node } = {}) {
-  const scope = node === undefined ? {} : { node };
-  const roles = roleSummaries(roleReviews, scope);
-  if (!roles.length) return null;
-  const f = buildCheckFold(doc, { items: roles.map((r) => ({ id: r.key, label: r.text, pass: r.open === 0 })) });
-  f.line.classList.add('plan-role-line');
-  f.rows.classList.add('plan-roles');
-  f.line.querySelector('.plan-fold-text').textContent = reviewedLine(roleReviews, scope);
-  [...f.rows.children].forEach((row, i) => {
-    const r = roles[i];
-    if (r.open) {
-      const mark = row.querySelector('.plan-check-mark');
-      mark.textContent = '!'; mark.setAttribute('aria-label', 'open issues');
-    }
-    if (!r.findings.length) return;
-    const list = findingList(doc, r.findings, sectionFallback);
-    const show = fold(button(doc, 'btn btn-sm plan-check-show', 'Show'), list);
-    show.addEventListener('click', (e) => { e.stopPropagation(); show.textContent = list.hidden ? 'Show' : 'Hide'; });
-    row.appendChild(show);
-    row.after(list);
-  });
-  return { line: f.line, rows: f.rows };
-}
 
 /** One decision card per conflict of the last round: "Security and UX disagree on Rollout", the question and its
  *  options. `picks()` is what Approve sends; `firstUnanswered()` the card still waiting for a pick. Null without one. */

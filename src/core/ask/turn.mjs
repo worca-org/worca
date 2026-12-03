@@ -35,6 +35,7 @@ import { materializeSkillMount } from '../skills-registry/mount.mjs';
 import { SIDELOAD_REFUSAL_RE as SIDELOAD_REFUSED_RE } from '../skills-registry/host.mjs';
 import { renderSkillsSection, renderCodexSkillsSection, codexSkillNames } from './prompt.mjs';
 import { validateProposal, proposalClaudeAuth } from './proposal.mjs';
+import { createProposalChecker, replacesRefused } from './proposal-check.mjs';
 import { validateQuestion } from './question-card.mjs';
 import { validateMetricsChange } from './metrics-deps.mjs';
 import { validateAwayChange } from './away-deps.mjs';
@@ -74,10 +75,11 @@ import { resolveJobModel } from '../model-roles.mjs';
 import { mentionedRefs } from './contexts.mjs';
 import {
   newAskId, finishMessage, setMessageBlocks, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment, listMessages, ASK_ID_RE, claimThreadDir,
+  findCard, updateCardBlock,
 } from './store.mjs';
 import { budgetStatus, recordAskCostDelta } from '../cost-budget.mjs';
 import { generateSuggestion, suggestionModel, claimSuggestion, releaseSuggestion, cancelSuggestion, SUGGESTION_TIMEOUT_MS } from './suggest.mjs';
-import { setPendingCardComments } from '../diff-comments.mjs';
+import { setPendingCardComments, clearPendingCardComments } from '../diff-comments.mjs';
 import { recordClaudeLimit } from '../usage-limits.mjs';
 
 export function createAskTurn(opts) { return new AskTurn(opts); }
@@ -256,6 +258,7 @@ class AskTurn extends EventEmitter {
       removeSkillMount: deps.removeSkillMount ?? ((base) => rm(base, { recursive: true, force: true })),
       store: {
         finishMessage, setMessageBlocks, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment,
+        findCard, updateCardBlock,
         ...(deps.store || {}),
       },
       // Claude Code's sign-in for propose_run's per-agent picks, asked once per turn (proposal.mjs proposalClaudeAuth: a
@@ -332,6 +335,8 @@ class AskTurn extends EventEmitter {
       serverPath: deps.serverPath ?? ASK_MCP_SERVER_PATH,
       newAskId: deps.newAskId ?? newAskId,
       setPendingCardComments: deps.setPendingCardComments ?? setPendingCardComments,
+      // C3: a superseded card's parked comment ids go (diff-comments.mjs).
+      clearPendingCardComments: deps.clearPendingCardComments ?? clearPendingCardComments,
       recordAskCost: deps.recordAskCost ?? recordAskCostDelta,
       now: deps.now ?? Date.now,
       // Default timers unref so a 30-minute clock never holds the process open
@@ -366,6 +371,7 @@ class AskTurn extends EventEmitter {
     this.titlePromise = Promise.resolve();
     this._titleKicked = false;
     this._completed = false;
+    this._sealed = false;
   }
 
   stop() {
@@ -399,53 +405,65 @@ class AskTurn extends EventEmitter {
     const d = this.deps;
     const cardId = d.newAskId('card');
     const raw = input && typeof input === 'object' ? input : {};
-    // P4 (CONTRACT §4): the MCP child's gate, replayed for this authoritative re-validation. A named target outside
-    // the chat scope is refused before validation (a notice only when the child did not refuse: then the model was
-    // already told). A proposal that names NO target takes the chat scope; No project proposes noProject.
-    // noProject: true is never gated (noProject plus a key is validateProposal's tooManyTargets).
-    const scope = this.pinnedScope;
-    const key = typeof raw.projectKey === 'string' ? raw.projectKey.trim() : '';
-    const ws = typeof raw.workspaceId === 'string' ? raw.workspaceId.trim() : '';
-    const named = raw.noProject === true ? null : key ? { projectKey: key } : ws ? { workspaceId: ws } : null;
-    if (this.scopeGated && named) {
-      let members = [];
-      if (scope && scope.workspaceId && named.projectKey) {
-        try { members = await d.workspaceMemberKeys(scope.workspaceId); } catch { members = []; }
-      }
-      if (!targetInScope(scope, named, members)) {
-        if (childOk !== false) this.reducer.addBlock({ kind: 'notice', text: `Proposal rejected: ${scopeRefusalText(scope, named)}` });
-        this._persistBlocks();
-        return;
-      }
-    }
-    const inp = named || raw.noProject === true ? raw : scope ? { ...raw, ...scope } : this.scopeGated ? { ...raw, noProject: true } : raw;
+    // 05-1 (C1): the one check (proposal-check.mjs), with this turn's own values. P4 (CONTRACT §4): a named target outside
+    // the chat scope is refused before validation; a proposal that names NO target takes the chat scope (No project
+    // proposes noProject). A scope or replaces refusal gets a notice only when the MCP child did not refuse: then the
+    // model was already told.
+    const checker = createProposalChecker({
+      validate: { propose_run: d.validateProposal }, workspaceMemberKeys: d.workspaceMemberKeys,
+      listAttachments: d.store.listAttachments, scheduleDefaults: d.scheduleDefaults, lookupTask: d.lookupTask, now: d.now,
+      getThread: d.store.getThread, findCard: d.store.findCard,
+    });
+    let r;
     try {
-      // The thread's attachment ledger, so attachmentIds the model cites resolve
-      // to real rows (spec §6.4). A ledger failure never blocks the card.
-      let attachments = [];
-      try { attachments = (typeof d.store.listAttachments === 'function' && d.store.listAttachments(this.threadId)) || []; } catch { attachments = []; }
-      let defaults = {};
-      try { defaults = d.scheduleDefaults() || {}; } catch { defaults = {}; }
       // The sign-in answer this turn handed its MCP child (run()): the card is checked as the model's own call was.
-      const r = await d.validateProposal(inp, { cardId, attachments, timeZone: this.timeZone, nowMs: d.now(), scheduleDefaults: defaults, lookupTask: d.lookupTask, ...(this.claudeAuth ? { claudeAuth: this.claudeAuth } : {}), ...(this.reader ? { owner: this.reader } : {}) });
-      if (r && r.ok) {
-        // P4: the card is in the chat scope by construction — nothing to flag
-        this.reducer.addBlock({ kind: 'card', id: cardId, state: 'proposed', card: r.card });
-        // commentIds are propose_run INPUT only: they never enter the card block (its
-        // key set is pinned in test/ask-proposal.test.mjs) nor CARD_PATCH_KEYS. Parked
-        // against the card id until the user starts the run; unknown ids are dropped,
-        // because the model may cite a comment the user has since deleted and that
-        // must not sink an otherwise valid proposal.
-        try { d.setPendingCardComments(cardId, input?.commentIds); }
-        catch { /* comment metadata is never worth failing a proposal for */ }
-      } else {
-        const errors = (r && Array.isArray(r.errors) && r.errors.length) ? r.errors : ['invalid proposal'];
-        this.reducer.addBlock({ kind: 'notice', text: `Proposal rejected: ${errors.join('; ')}` });
-      }
+      r = await checker.checkThreadProposal({ threadId: this.threadId, tool: 'propose_run', input: raw, cardId, viewer: this.reader || null,
+        turn: { scope: this.pinnedScope, gated: this.scopeGated, timeZone: this.timeZone, claudeAuth: this.claudeAuth } });
     } catch (err) {
-      this.reducer.addBlock({ kind: 'notice', text: `Proposal rejected: ${err?.message || err}` });
+      r = { ok: false, errors: [String(err?.message || err)] };
+    }
+    // A Stop or the turn's timeout sealed the reply while the check ran: the card can no longer be stored, so nothing
+    // else may act on it (no supersede pointing at a card that never lands, no parked comment ids).
+    if (this._sealed) return;
+    if (r && r.ok) {
+      // P4: the card is in the chat scope by construction — nothing to flag
+      this.reducer.addBlock({ kind: 'card', id: cardId, state: 'proposed', card: r.card });
+      // commentIds are propose_run INPUT only: they never enter the card block (its
+      // key set is pinned in test/ask-proposal.test.mjs) nor CARD_PATCH_KEYS. Parked
+      // against the card id until the user starts the run; unknown ids are dropped,
+      // because the model may cite a comment the user has since deleted and that
+      // must not sink an otherwise valid proposal.
+      try { d.setPendingCardComments(cardId, input?.commentIds); }
+      catch { /* comment metadata is never worth failing a proposal for */ }
+      if (typeof raw.replaces === 'string') this._supersede(raw.replaces, cardId);
+    } else if (r && (r.outOfScope || replacesRefused(r))) {
+      if (childOk !== false) this.reducer.addBlock({ kind: 'notice', text: `Proposal rejected: ${r.errors.join('; ')}` });
+    } else {
+      const errors = (r && Array.isArray(r.errors) && r.errors.length) ? r.errors : ['invalid proposal'];
+      this.reducer.addBlock({ kind: 'notice', text: `Proposal rejected: ${errors.join('; ')}` });
     }
     this._persistBlocks();
+  }
+
+  /** C3: the card a revised proposal replaces steps back, when it is still open (re-read: Start may have won meanwhile).
+   *  In this reply the reducer carries it; else an out-of-turn ask-message with the message re-read after the write
+   *  (flipCard's way). Its parked comment ids go: a superseded card never starts. */
+  _supersede(oldId, newId) {
+    const d = this.deps;
+    let found = null;
+    try { found = d.store.findCard(this.threadId, oldId); } catch { found = null; }
+    const state = found && found.block ? found.block.state : null;
+    if (state !== 'proposed' && state !== 'dismissed') return;
+    const patch = { state: 'superseded', supersededBy: newId };
+    let block = null;
+    try { block = d.store.updateCardBlock(this.threadId, oldId, patch); } catch { block = null; }
+    if (!block) return;
+    if (!this.reducer.updateBlock(oldId, patch)) {
+      let again = null;
+      try { again = d.store.findCard(this.threadId, oldId); } catch { again = null; }
+      if (again) { try { d.onOutOfTurn({ type: 'ask-message', message: again.message }); } catch { /* sink */ } }
+    }
+    try { d.clearPendingCardComments(oldId); } catch { /* comment metadata is never worth failing a proposal for */ }
   }
 
   /** run_command RESULT (#574): one command card per block (the live state comes from ask-command frames). */
@@ -1336,6 +1354,7 @@ class AskTurn extends EventEmitter {
         detail: detail ? String(detail).slice(-ERROR_DETAIL_MAX) : null,
       });
     }
+    this._sealed = true;                                          // the reducer refuses blocks from here on
     const summary = this.reducer.finish();
     this._replyText = typeof summary.text === 'string' ? summary.text : '';
     const finalStatus = kind === 'error' ? 'error' : status;

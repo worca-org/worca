@@ -62,7 +62,7 @@ list cards. Chat message cards keep their own.
 | `--r-xs` | 4px | chips, badges, tags, inner segments |
 | `--r-sm` | 6px | buttons, fields, segmented controls, filter chips, menu items, highlighted list rows |
 | `--r-md` | 8px | cards, dialogs, menus, popovers |
-| `--r-lg` | 12px | the chat composer only |
+| `--r-lg` | 12px | the chat composer, and the raised chat cards |
 Dots, avatars, spinners, radios and switch knobs may be round; the switch track is the one pill. A highlighted list row
 (selected, Needs you) takes the 6px corner and drops its own divider, like a sidebar nav item.
 
@@ -76,7 +76,7 @@ Touch screens raise every button to 40px. Fields stay 32px on touch screens; Set
 
 ### Shadows (checked)
 None at rest. Only floating surfaces (menus, popovers, dialogs, the dock) use `--shadow-menu`, `--shadow-pop`,
-`--shadow-sheet` and `--shadow-dock`.
+`--shadow-sheet` and `--shadow-dock`; `--shadow-raised` on the raised chat cards only (› Raised chat cards).
 
 ### Focus
 `outline:2px solid var(--ink); outline-offset:2px` on `:focus-visible`; tabs and rows use an inset `-2px` offset. A
@@ -516,7 +516,7 @@ The ready Ship card of a marked feature with the flag on (`ui/public/shape/ship-
 `test/ui-ship-card.test.mjs`). The title and Create PR come from the shared description (`describeShip` via
 `describeStop`); the counts, the count line and the section counts from `src/shared/shape/ship-stops.mjs`
 (`shipCounts`, `shipCountLine`, `shipSectionCount`), which the status head reads too. The rows are `buildCheckRows`
-rows (`ui/public/shape/check-row.mjs`), with the optional role icon. One grid per list, placed by named lines
+rows (`ui/public/ask/check-row.mjs`, re-exported from `ui/public/shape/check-row.mjs` until 08-12a), with the optional role icon. One grid per list, placed by named lines
 (`[mark] [icon] [id] [text] [ctl] [end]`), so the plain list, which has no id track, places the same. Create PR is the
 stop anatomy's `.stopa-main`: off with `aria-disabled` (never `disabled`), its reason as tooltip and
 `aria-description`, no Then line and no `.btn-primary` while off. While a fix run is to add, the main reads the fix label
@@ -759,7 +759,8 @@ keep their divider, and an empty list draws no card. Each Settings section is on
 a preset, a guardrail) with the same divider and padding.
 ### Chat cards
 In the Chat conversation every card (run, files, applied change, command, run proposal, workflow, stubs) sits on the
-text column: `.ask-transcript-col` caps it at `--chat-text-max` (760px) and no card kind sets its own width. No part of
+text column: `.ask-transcript-col` caps it at `--chat-text-max` (760px) and no card kind sets its own width, except
+the raised chat cards, which stop at 560px (› Raised chat cards). No part of
 a chat card leaves the text column (checked): a graph well (`.gv-well`: the workflow card's, the Auto card's and the
 run card's graph) is exactly as wide as its card and lines up with the card's other content; it is 1px `--line`, a 6px
 corner and the canvas fill, and its host fits the graph into it (≤ 1×, down to 0.3×; only a wider graph pans, and it opens at its start edge
@@ -775,7 +776,20 @@ draws its own scrollbar: a 14px gutter and a thumb never shorter than 48px (`--c
 native. The transcript never scrolls sideways: long words wrap, and a wide table or code block scrolls in its own box.
 Jump to latest sits in that band, right above the dock, and the transcript's bottom clearance includes it, so nothing reads under
 the composer. A row rises in (`data-ask-enter`) only the first time the page shows it, in any chat; the card inside it
-never rises on its own. No part of a chat card is a pill; inner corners stay at or under the card's 8px.
+never rises on its own. No part of a chat card is a pill; inner corners stay at or under the card's 8px (a raised
+card's 12px corner is its own; its parts stay at 4–6px or round).
+### Raised chat cards
+A raised chat card (`.rpc-card`, `ui/public/chat/run-proposal-card.css`) is the one chat card that reads as a card of
+its own: `--panel`, a 1px `--line` hairline, the 12px corner (`--r-lg`), the soft resting shadow `--shadow-raised`
+(its only use) and 560px at most, on the column's left edge. Inside, 16px padding, Worca's font and colours, the 28px
+small buttons and the one 18px chip; no part is a pill and every inner corner is 4–6px or round (the step dots). The
+lines: the title (`--fs-section`, 600, one line); the brief clamped to two lines with More, or a tracker issue's chip and
+title; the meta line (`--fs-meta`, `--ink-2`): the target, a `·`, up to eight step dots and the workflow; the branch line
+(`--mono`, one row): the source (or Pick a branch), an arrow and the feature branch, whose head gives way first and whose
+tail stays; one extra line (a refusal, what to pick, a warning or the note: `--amber-ink-strong` or `--ink-2`, an icon
+before it); then the actions row: Advanced, the chips of what differs from the defaults, and Decline and Start (or
+Schedule) on the right. Starting, Start keeps its width and fills left to right in `--on-ink-wash` (1.4s, held full under
+reduced motion) while every other control greys. Used by the run proposal card (`ui/public/chat/run-proposal-card.mjs`).
 ### Chat moments
 The Chat page's conversation has a moment track (`ui/public/chat/moments.mjs`, `ui/public/chat/chat-moments.css`): a
 stack of ticks at the left edge of the conversation, one tick per message the person sent, that shows where each

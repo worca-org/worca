@@ -313,6 +313,7 @@ test('context header: the spec layout, exactly — plus the [pinned by the user]
       assert.ok(!buildContextHeader({ ...CTX, scopeNote: { kind: 'other' } }).includes('\nscope'), 'an unknown kind renders nothing');
     } },
     { name: 'P4: a scope-switch card names its summary on the cards: line', run: async () => { assert.ok(buildContextHeader({ view: 'chat', noProject: true, cards: [{ id: 'card_0000ab01', type: 'scope-switch', state: 'answered', summary: 'Shop Android / Shop IOS' }], now: CTX.now }).includes('\ncards: scope-switch card_0000ab01 answered "Shop Android / Shop IOS"\n')); } },
+    { name: 'plan 06: a run-question card names its summary on the cards: line', run: async () => { assert.ok(buildContextHeader({ view: 'chat', noProject: true, cards: [{ id: 'card_0000ab0e', type: 'run-question', state: 'proposed', summary: 'A question from Split' }], now: CTX.now }).includes('\ncards: run-question card_0000ab0e proposed "A question from Split"\n')); } },
     { name: 'P2: a project card names its summary on the cards: line', run: async () => { assert.ok(buildContextHeader({ view: 'chat', noProject: true, cards: [{ id: 'card_0000ab09', type: 'project', state: 'applied', summary: 'Create site' }], now: CTX.now }).includes('\ncards: project card_0000ab09 applied "Create site"\n')); } },
     { name: 'P5: a design card names its type, state and summary on the cards: line, never the run-card shape', run: async () => {
       const h = buildContextHeader({ view: 'chat', noProject: true, now: CTX.now, cards: [
@@ -1132,4 +1133,11 @@ test('the tool tabs line is shed before the text attachments (issue 1064 slice 3
 test('the tool tabs line names a Files tab\'s path and line (issue 1064)', () => {
   const h = buildContextHeader({ tabs: [{ id: 'tab_aa1', kind: 'files', path: 'src/a.js', line: 12, openedBy: 'assistant', scope: 'chat' }], now: CTX.now });
   assert.deepEqual(h.split('\n').filter((l) => l.startsWith('tool tabs:')), ['tool tabs: tab_aa1 files src/a.js:12 (opened by you)']);
+});
+
+test('05-1 (C5): rule 3 leaves guardrails to the install default and asks for a note only when it adds something', () => {
+  const rule3 = ASK_SYSTEM_RULES.split('\n').find((r) => r.startsWith('3. '));
+  assert.ok(rule3.includes('Never claim that a run has started, and leave guardrailsId out unless the user names a set; it is then the install\'s default, and never propose "permissive".'));
+  assert.ok(rule3.includes('Give a note (one line, shown on the card) only when it tells the user something the card already shows does not: the card shows the title, the brief, the project and workflow, and the branches. When you revise a proposal that is still open, pass its card id as replaces; the old card then steps back.'));
+  assert.doesNotMatch(rule3, /use "normal" unless|Give a one-line note saying why/);
 });

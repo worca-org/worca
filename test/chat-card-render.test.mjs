@@ -53,12 +53,12 @@ test('matrix: plain run proposals of every target get Start; excluded fields fal
 test('runBodyFromCard mirrors collectCardBody for an untouched card: project, No project, sameAsSource, workspace', () => {
   assert.deepEqual(runBodyFromCard({ ...RUN, engine: 'codex', featureBranchDerived: true,
     nodes: { n_plan: { model: 'opus', effort: 'high' }, n_bad: { effort: 'x' } } }, opts),
-  { prompt: 'Fix the login bug', workflowId: 'wf_default', guardrailsId: 'normal', title: 'Login fix', mock: false,
+  { prompt: 'Fix the login bug', workflowId: 'wf_default', title: 'Login fix', mock: false,
     askThreadId: 'ask_0123abcd', askCardId: 'card_00000001', engine: 'codex', overlay: { nodes: { n_plan: { model: 'opus', effort: 'high' } } },
     featureBranch: 'fix/login', featureBranchSuggested: true, projectDir: '/p/demo', sourceBranch: 'dev' });
   // review M1: a No-project card (target 'none', ids null) sends noProject and nothing about branches or targets.
   assert.deepEqual(runBodyFromCard(NONE, { ...opts, projectDirOf: () => null }),
-    { prompt: 'Try a scratch idea', workflowId: 'wf_default', guardrailsId: 'normal', title: 'Scratch', mock: false,
+    { prompt: 'Try a scratch idea', workflowId: 'wf_default', title: 'Scratch', mock: false,
       askThreadId: 'ask_0123abcd', askCardId: 'card_00000001', noProject: true });
   // review M1: the source-branch card keeps sameAsSource and sends no featureBranch.
   const same = runBodyFromCard({ ...SAME, featureBranch: 'ignored/when-same' }, opts);
@@ -67,7 +67,7 @@ test('runBodyFromCard mirrors collectCardBody for an untouched card: project, No
   assert.equal('featureBranchSuggested' in same, false);
   assert.equal(same.sourceBranch, 'dev');
   assert.equal(same.projectDir, '/p/demo');
-  assert.deepEqual(runBodyFromCard(WS, opts), { prompt: 'Bump deps', workflowId: 'wf_default', guardrailsId: 'normal', title: 'Deps', mock: false,
+  assert.deepEqual(runBodyFromCard(WS, opts), { prompt: 'Bump deps', workflowId: 'wf_default', title: 'Deps', mock: false,
     askThreadId: 'ask_0123abcd', askCardId: 'card_00000001', featureBranch: 'chore/deps', workspaceId: 'ws_00c0ffee', sourceBranch: 'main' });
   const wsSame = runBodyFromCard({ ...WS, featureBranch: undefined, sameAsSource: true }, opts);
   assert.equal(wsSame.sameAsSource, true);
@@ -76,6 +76,14 @@ test('runBodyFromCard mirrors collectCardBody for an untouched card: project, No
   assert.equal(noWf.workflowId, 'wf_default');
   assert.equal('overlay' in noWf, false, 'picks proposed for no workflow are not applied to the default (ask-panel parity)');
   assert.equal(runBodyFromCard(RUN, { ...opts, projectDirOf: () => null }), null);
+});
+
+test('guardrails in the channel text only when named (05-2a, C16)', () => {
+  const text = (card) => renderCardPost({ id: 'card_0000000a', kind: 'card', state: 'proposed', card }, { issue, links }).text.split('\n')[1];
+  assert.equal(text(RUN), 'Demo · workflow Default · branch fix/login', 'normal, not named: the install default, unsaid');
+  assert.equal(text({ ...RUN, named: ['guardrails'] }), 'Demo · workflow Default · guardrails normal · branch fix/login');
+  assert.equal(text({ ...RUN, guardrailsId: 'secure' }), 'Demo · workflow Default · guardrails secure · branch fix/login', 'an old card naming a set');
+  assert.equal(text({ ...RUN, guardrailsId: 'secure', named: ['engine'] }), 'Demo · workflow Default · branch fix/login');
 });
 
 test('scopeSelectOptions: No project first, projects then workspaces by name, capped at 25 with a hidden count', () => {
@@ -135,7 +143,7 @@ test('task-source cards start from chat with the browser\'s source body (ask-pan
   const body = runBodyFromCard(SRC, opts);
   assert.equal('prompt' in body, false, 'source OR prompt, never both (POST /api/run)');
   assert.deepEqual(body.source, runSourceOf(SRC.source));
-  assert.deepEqual(body, { workflowId: 'wf_default', guardrailsId: 'normal', title: 'Fix the login redirect', mock: false,
+  assert.deepEqual(body, { workflowId: 'wf_default', title: 'Fix the login redirect', mock: false,
     askThreadId: 'ask_0123abcd', askCardId: 'card_00000001',
     source: { type: 'plugin', plugin: 'jira', sourceId: 'issues', taskId: 'PROJ-7', profile: 'cloud', inputs: { board: 'WEB' } },
     featureBranch: 'fix/login', featureBranchSuggested: true, projectDir: '/p/demo', sourceBranch: 'dev' });
@@ -175,4 +183,38 @@ test('a card chat cannot start says why; with no worca link it says how to reach
   assert.ok(other.text.endsWith(NO_LINK_HINT));
   const otherLinked = renderCardPost({ id: 'card_00000011', kind: 'card', state: 'proposed', card: { type: 'metrics' } }, { issue, links });
   assert.doesNotMatch(otherLinked.text, /Open worca in a browser/);
+});
+
+test('a progress card reads **Run** <title> — <status>, with a space after the label', () => {
+  const p = renderCardPost({ id: 'card_0000000b', kind: 'card', state: 'proposed', card: { type: 'progress', title: 'Login fix', status: 'running', runId: 'r1' } }, { issue, links });
+  assert.equal(p.text, '**Run** Login fix — running');
+});
+
+test('05-1 (C16): superseded reads Replaced by a newer proposal; dismissed reads Declined', () => {
+  const sup = renderCardPost({ id: 'card_00000009', kind: 'card', state: 'superseded', supersededBy: 'card_0000000a', card: RUN }, { issue, links });
+  assert.ok(sup.text.endsWith('\n_Replaced by a newer proposal._'), sup.text);
+  assert.deepEqual(sup.controls, [{ kind: 'link', label: 'Open in worca', url: links.thread }], 'no controls but Open in worca');
+  assert.equal(sup.state, 'superseded');
+  const dis = renderCardPost({ id: 'card_00000009', kind: 'card', state: 'dismissed', card: RUN }, { issue, links });
+  assert.ok(dis.text.endsWith('\n_Declined._'), dis.text);
+  assert.deepEqual(dis.controls, [{ kind: 'link', label: 'Open in worca', url: links.thread }]);
+  assert.equal(isValidMessage(renderMessageParts({ role: 'assistant', status: 'done', text: '', blocks: [{ kind: 'card', id: 'card_00000009', state: 'superseded', card: RUN }] }, { issue, links })[0].message), true);
+});
+
+test('05-1 (C16): a notice with a lead reads lead · text', () => {
+  const parts = renderMessageParts({ role: 'system', text: 'fallback', blocks: [
+    { kind: 'notice', lead: 'You answered', text: 'Write the tests first? Yes' }, { kind: 'notice', text: 'Run started' }] }, { issue, links });
+  assert.equal(parts[0].message.body[0].value, '_You answered · Write the tests first? Yes\nRun started_');
+});
+
+test('plan 06 (C4): a run-question card is one plain line with the Open run link; answered and closed read their state', () => {
+  const card = { type: 'run-question', run: '3f9a1c2e', runId: 'uuid-1', questionId: 'q1', step: 'Split', questionKind: 'clarify', summary: 'A question from Split' };
+  const p = renderCardPost({ id: 'card_0000000e', kind: 'card', state: 'proposed', card }, { issue, links });
+  assert.deepEqual(p, { state: 'proposed', text: '**A question from Split**\nAnswer it in worca.',
+    controls: [{ kind: 'link', label: 'Open run', url: 'https://w.example/#running/uuid-1' }] });
+  const done = renderCardPost({ id: 'card_0000000e', kind: 'card', state: 'answered', card: { ...card, by: 'you' } }, { issue, links });
+  assert.deepEqual(done, { state: 'answered', text: '**A question from Split**\n_answered_', controls: [] });
+  const closed = renderCardPost({ id: 'card_0000000e', kind: 'card', state: 'closed', card: { ...card, reason: 'paused' } }, { issue, links });
+  assert.equal(closed.text, '**A question from Split**\n_closed_');
+  assert.equal(renderCardPost({ id: 'card_0000000e', kind: 'card', state: 'proposed', card }, { issue, links: { thread: null } }).controls.length, 0);
 });

@@ -104,7 +104,7 @@ import { syncBaseForRun, ensureLocalBranch, fetchRemote, fastForwardTo, isSafeBr
 import { featureBase } from './shape/features.mjs';
 import { shaperSmallRunsOn, smallRunsAtStart, smallRunsOfFeature } from './shape/small-runs.mjs';
 import { latestFinishedSource, combineDependencies, combinedAudit, takeInVerdict, takeInClashAudit } from './shape/chain.mjs';
-import { cleanOutcome } from './shape/rounds.mjs';
+import { cleanOutcome } from './run-rounds.mjs';
 import { SYNC_EXECUTION_ID } from '../shared/graph/constants.mjs';
 import { readPluginsLock, pluginCurrentDir } from './plugins-lock.mjs'; // §9.4 disabled-plugin hint
 import { classifyError, rateLimitHint, brokerHint, freeDailyHint, limitResetAt, limitScopeOf, untilText } from './recoverable-error.mjs';
@@ -185,7 +185,8 @@ import { effectiveNightConfig } from './night/effective.mjs';
 import { nightState, decideDelayMs, nightAnchorMs, runAllowed } from './night/activation.mjs';
 import { decideAsk } from './night/decider.mjs';
 import { planRule } from './night/strategies.mjs';
-import { PLAN_ASK_KIND, initialShaping } from './shape/run.mjs';
+import { PLAN_ASK_KIND } from '../shared/ask-kinds.mjs';
+import { initialShaping } from './shape/run.mjs';
 import { outlineKeptNote, outlineKeptStub, careAuditLine, logMeta } from '../shared/shape/feature-log.mjs';
 import { NEW_WORDS } from '../shared/shape/stored-words.mjs';
 import { logBy, auditStoppedToAsk } from './shape/feature-history.mjs';

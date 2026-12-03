@@ -16,7 +16,7 @@ import { askKindOf } from '../ask/registry.mjs';
 import { CREATE_PR_LABEL, VIEW_PR_LABEL } from '../ship-words.mjs';
 import { icon as uiIcon, ICONS as SHARED_ICONS } from '../icons.mjs';
 import { pushLabel, pushTip } from '../run-head.mjs';
-import { checklistScore } from '../../../src/shared/shape/review-checklist.mjs';
+import { checklistScore } from '../../../src/shared/review/checklist.mjs';
 import { NO_PROJECT_KEY, NO_PROJECT_NAME } from '../../../src/shared/no-project.mjs';
 import { changesCounts, folderDoneWords } from '../folder-changes.mjs';
 import { isGitRun, isNoProjectRun, kindChip, workModeOf } from '../run-kind.mjs';
@@ -32,7 +32,7 @@ import { plainRunNames } from '../../../src/shared/shape/stop-description.mjs';
 import { heldAfterOf, heldResumeTitle, resumeAfterOf, resumeLabel, runStatus } from '../../../src/shared/shape/run-status.mjs';
 import { levelAtLeast } from '../ui-level.mjs';
 import { featureCardModel, oneCardModel, paintFeatureLog, needYouText } from '../shape/feature-card.mjs';
-import { buildCheckRows } from '../shape/check-row.mjs';
+import { buildCheckRows, checkLine } from '../ask/check-row.mjs';
 import { verifyGapItems, verifierRunRowOf, fixCauseText } from '../../../src/shared/shape/verifier.mjs';
 import { verifierRunRow, fixCause } from '../shape/verifier-mark.mjs';
 import { paintReqChange } from '../shape/req-change.mjs';
@@ -41,14 +41,14 @@ import { namedAnswer, forgetAnswer, REQUIREMENTS_AGREED } from '../shape/step-re
 import { isRequirementsAsk, answerFieldOpen, plainAsk, smallRunsAsk } from '../shape/step-card.mjs';
 import { criteriaOn, effortOn } from '../shape/effort-word.mjs';
 import { NEW_WORDS, criteriaWords } from '../../../src/shared/shape/stored-words.mjs';
-import { renderChecklistGroups } from '../shape/checklist-view.mjs';
-import { checkLine, roundCheck } from '../shape/plan-text.mjs';
+import { renderChecklistGroups } from '../runs/review-checklists.mjs';
+import { roundCheck } from '../shape/plan-text.mjs';
 import { paintFeatureActions, REPLAN_CONFIRM, haltedResumeOf, noteStopHost } from '../shape/feature-actions.mjs';
 import { paintStopList, stopLinesOf, openStopKey, openStopLine } from '../shape/stop-list.mjs';
 import { focusOncePainted, paintNextMain, runNextMain } from '../shape/next-step-main.mjs';
 import { detailOf } from '../../../src/shared/shape/next-step.mjs';
 import { renderAskChanges } from './ask-changes.mjs';
-import { roundsModel, liveRound } from './rounds.mjs';
+import { roundsModel, liveRound, paintRoundsLog } from './rounds.mjs';
 import { flagOn } from '../flags.mjs';
 import { labelChip } from '../label-picker.mjs';
 import { bindRunLinks } from '../run-links.mjs';
@@ -228,6 +228,30 @@ function paintNeed(head, kindEl, text) {
     kindEl.after(chip);
   }
   if (chip.textContent !== text) chip.textContent = text;
+}
+
+/** D6: runModel's input. The snapshot's own status and question win over the raw run's: they are what paintFoot /
+ *  paintQuestion draw from, so the model and the own-button map never disagree. The PR too: resolve() merges the REST
+ *  read's pr into the snapshot only, and a live run (makeRun) has none, so a finished run with an open PR would
+ *  otherwise read Ready. runModel reads `round` ({n|round, request, by}) or `branch.roundOf` as "this run is round N",
+ *  so a round's own card already words itself; a round-1 card whose later round is live is modelled on that round's
+ *  run, with its `round`. Exported (plan 05, C10): the run proposal's one line words a started run the same way;
+ *  `doc` is the document the git gate is read from. */
+export function modelInput(s, status, lr, doc) {
+  const base = s.run
+    ? { ...s.run, status: s.status ? status : (s.run.status || ''), pendingQuestion: s.pendingQuestion ?? s.run.pendingQuestion ?? null,
+      pr: s.pr || s.run.pr || null, watch: s.watch || s.run.watch || null, prUnknown: !!(s.prUnknown || s.run.prUnknown) }      // D24: round / branch ride on s.run
+    : { status, pendingQuestion: s.pendingQuestion || null, pr: s.pr || null, watch: s.watch || null, prUnknown: !!s.prUnknown };
+  // Projects, any way: a Folder run's changes and a run without a project word the finished line; with git missing on
+  // this machine a git run shows no git chrome (never Ready to ship).
+  const mode = isNoProjectRun(s) ? 'none' : workModeOf(s);
+  if (mode !== 'git') Object.assign(base, { workMode: mode, ...(s.changes ? { changes: s.changes } : {}) });
+  if (!gitOn(doc)) base.gitChrome = false;
+  if (!lr) return base;
+  const rs = lr.m;
+  const run = rs ? { ...(rs.run || {}), status: String(rs.status || ''), pendingQuestion: rs.pendingQuestion ?? null }
+    : { status: lr.r.status === 'starting' ? 'starting' : 'running' };
+  return { ...run, pr: base.pr, prUnknown: base.prUnknown, watch: base.watch, round: { n: lr.r.round, request: lr.r.request || '', by: lr.r.by || null } };
 }
 
 /**
@@ -455,29 +479,6 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     return word === 'Run' ? '' : word;
   };
 
-  /** D6: runModel's input. The snapshot's own status and question win over the raw run's: they are what paintFoot /
-   *  paintQuestion draw from, so the model and the own-button map never disagree. The PR too: resolve() merges the REST
-   *  read's pr into the snapshot only, and a live run (makeRun) has none, so a finished run with an open PR would
-   *  otherwise read Ready. runModel reads `round` ({n|round, request, by}) or `branch.roundOf` as "this run is round N",
-   *  so a round's own card already words itself; a round-1 card whose later round is live is modelled on that round's
-   *  run, with its `round`. */
-  function modelInput(s, status, lr) {
-    const base = s.run
-      ? { ...s.run, status: s.status ? status : (s.run.status || ''), pendingQuestion: s.pendingQuestion ?? s.run.pendingQuestion ?? null,
-        pr: s.pr || s.run.pr || null, watch: s.watch || s.run.watch || null, prUnknown: !!(s.prUnknown || s.run.prUnknown) }      // D24: round / branch ride on s.run
-      : { status, pendingQuestion: s.pendingQuestion || null, pr: s.pr || null, watch: s.watch || null, prUnknown: !!s.prUnknown };
-    // Projects, any way: a Folder run's changes and a run without a project word the finished line; with git missing on
-    // this machine a git run shows no git chrome (never Ready to ship).
-    const mode = isNoProjectRun(s) ? 'none' : workModeOf(s);
-    if (mode !== 'git') Object.assign(base, { workMode: mode, ...(s.changes ? { changes: s.changes } : {}) });
-    if (!gitOn(doc)) base.gitChrome = false;
-    if (!lr) return base;
-    const rs = lr.m;
-    const run = rs ? { ...(rs.run || {}), status: String(rs.status || ''), pendingQuestion: rs.pendingQuestion ?? null }
-      : { status: lr.r.status === 'starting' ? 'starting' : 'running' };
-    return { ...run, pr: base.pr, prUnknown: base.prUnknown, watch: base.watch, round: { n: lr.r.round, request: lr.r.request || '', by: lr.r.by || null } };
-  }
-
   // A group card's Open follows its #feature/… or #group/… href; a single run's card keeps opening the run panel.
   open.addEventListener('click', (e) => { if (curRow) return; e.preventDefault(); call(ctx.openRunPanel, ref(), {}); });
   // Expand: the same live graph, large, in an overlay over the chat (run-graph-overlay.mjs); paintGraph keeps it live.
@@ -655,6 +656,14 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
 
   function paintQuestion(s) {
     working = false;
+    // Plan 06 (C9, S21): a run whose questions come as their own cards in this chat draws none here. Release the slot
+    // without a receipt: the question card holds the answer.
+    if (ctx.questionsCarded?.(stepRef())) {
+      call(controls.releaseQuestion, qBody);
+      painted = null; sent = null; planSent = null; shownFor = null;
+      qBody.hidden = true; qHead.hidden = true; qErr.hidden = true; receipt.hidden = true; qSec.hidden = true;
+      return;
+    }
     // Slice 6 (D11): a step the stop list shows is drawn on its line, never here. Release the slot without a receipt:
     // the step moved, nobody answered it.
     if (fm && fm.step && fm.step.index != null && stopLines.some((l) => l.index === fm.step.index)) {
@@ -1288,7 +1297,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     const opts = { memo, smallRunsOn: effortOn(doc), ...(typeof controls.modelOpts === 'function' ? controls.modelOpts() : {}) };   // tests pin now / timeZone
     // No snapshot yet (update(null) at build, before the REST read lands): an empty status reads `stopped` in the model,
     // with an Archive that works. Show Starting and no actions until the run is known.
-    const m = curRow ? curRow.model : runModel(s ? modelInput(s, status, lr) : { status: 'starting' }, opts);
+    const m = curRow ? curRow.model : runModel(s ? modelInput(s, status, lr, doc) : { status: 'starting' }, opts);
     lastM = s || curRow ? m : { ...m, actions: [] };
     paintStatusDot(headDot, m);
     const base = one ? oneStatus(m, one) : m;
@@ -1379,7 +1388,8 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     } else shapedEl.hidden = true;
     if (one && one.step === 'build' && one.change && !changeEl.isConnected) logEl.before(changeEl);
     if (changeEl.isConnected) paintReqChange(doc, changeEl, one || {});
-    paintFeatureLog(doc, logEl, fm ? fm.log : rm.log);
+    if (fm) paintFeatureLog(doc, logEl, fm.log);
+    else paintRoundsLog(doc, logEl, rm.log);
     notesEl.textContent = (fm && fm.notesLine) || '';
     notesEl.hidden = !(fm && fm.notesLine);
     if (one) { agentsBox.hidden = true; well.hidden = true; }   // B1: the one card draws no graph and no agents
