@@ -80,7 +80,7 @@ test('a v1 pipeline row is untouched: no outcome, no exec fields', async () => {
 // Run page restyle plan 2 (C13): the model a step's session ran, on a saved run's Agents tab. A step with no other meta
 // stores it too (the hasMeta gate), and both readers read it back.
 test('a step\'s modelUsed round-trips through exec_meta, alone too', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-ledger-model-'));
+  const dir = tmpDir('worca-cc-ledger-model-');
   const p = await createPipeline(dir, { promptText: 'x', sourceType: 'prompt' });
   const base = { nodeId: 'n_impl', kind: 'cycle', ordinal: 1, cycle: 1, agentKey: 'implementer', phase: 'implementer', status: 'done',
     activeMs: 1, runningSince: null, trigger: { wireIds: [], freshPorts: [] } };
@@ -100,7 +100,7 @@ test('a step\'s modelUsed round-trips through exec_meta, alone too', async () =>
 
 // Run page restyle plan 2 (C13): the sandbox's files to review stay on a saved run, in the outcome, only when there are some.
 test('execEnvReview round-trips through the outcome; a row without it reads no key', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-ledger-review-'));
+  const dir = tmpDir('worca-cc-ledger-review-');
   const p = await createPipeline(dir, { promptText: 'x', sourceType: 'prompt' });
   const review = [{ path: 'package.json', why: 'npm scripts' }, { path: '.vscode/tasks.json', why: 'VS Code tasks' }];
   await writeState(p.dir, { id: p.id, projectDir: dir, status: 'done', phase: 'implement', cycle: 1, engine: 2, execEnvReview: review,
@@ -108,7 +108,7 @@ test('execEnvReview round-trips through the outcome; a row without it reads no k
   assert.deepEqual(JSON.parse(readPipelineForResume(p.id).row.outcome).execEnvReview, review);
   assert.deepEqual((await readPipeline(dir, p.id)).state.execEnvReview, review);
   assert.deepEqual(readPipelineForResume(p.id).state.execEnvReview, review);
-  const dirB = mkdtempSync(join(tmpdir(), 'worca-cc-ledger-review-none-'));
+  const dirB = tmpDir('worca-cc-ledger-review-none-');
   const b = await createPipeline(dirB, { promptText: 'x', sourceType: 'prompt' });
   await writeState(b.dir, { id: b.id, projectDir: dirB, status: 'done', phase: 'implement', cycle: 1, engine: 2, execEnvReview: [],
     steps: [], subAgents: [] });
@@ -118,14 +118,14 @@ test('execEnvReview round-trips through the outcome; a row without it reads no k
 
 test('an outcome without progressFacts gives a state without the key', async () => {
   // Row A: the engine's initial empty facts write nothing, so the row reads back as a row written before them.
-  const dirA = mkdtempSync(join(tmpdir(), 'worca-cc-ledger-pf-empty-'));
+  const dirA = tmpDir('worca-cc-ledger-pf-empty-');
   const a = await createPipeline(dirA, { promptText: 'x', sourceType: 'prompt' });
   await writeState(a.dir, { id: a.id, projectDir: dirA, status: 'done', phase: 'implement', cycle: 1, engine: 2,
     progressFacts: { tasks: {}, reviews: {} }, steps: [], subAgents: [] });
   assert.equal('progressFacts' in JSON.parse(readPipelineForResume(a.id).row.outcome), false);
   assert.equal('progressFacts' in (await readPipeline(dirA, a.id)).state, false);
   // Row B: a role review alone is a fact worth keeping.
-  const dirB = mkdtempSync(join(tmpdir(), 'worca-cc-ledger-pf-role-'));
+  const dirB = tmpDir('worca-cc-ledger-pf-role-');
   const b = await createPipeline(dirB, { promptText: 'x', sourceType: 'prompt' });
   const facts = { tasks: {}, reviews: {}, roleReview: { nodeId: 'n_rr', round: 1 } };
   await writeState(b.dir, { id: b.id, projectDir: dirB, status: 'done', phase: 'implement', cycle: 1, engine: 2,
@@ -133,14 +133,14 @@ test('an outcome without progressFacts gives a state without the key', async () 
   assert.deepEqual(JSON.parse(readPipelineForResume(b.id).row.outcome).progressFacts, facts);
   assert.deepEqual((await readPipeline(dirB, b.id)).state.progressFacts, facts);
   // Row C: a decomposition's size alone counts, even 0 tasks.
-  const dirC = mkdtempSync(join(tmpdir(), 'worca-cc-ledger-pf-tasks-'));
+  const dirC = tmpDir('worca-cc-ledger-pf-tasks-');
   const c = await createPipeline(dirC, { promptText: 'x', sourceType: 'prompt' });
   const tasksOnly = { tasks: { n_impl: 0 }, reviews: {} };
   await writeState(c.dir, { id: c.id, projectDir: dirC, status: 'done', phase: 'implement', cycle: 1, engine: 2,
     progressFacts: tasksOnly, steps: [], subAgents: [] });
   assert.deepEqual((await readPipeline(dirC, c.id)).state.progressFacts, tasksOnly);
   // Row D: review passes alone count, as on a Default run, which has no decomposition.
-  const dirD = mkdtempSync(join(tmpdir(), 'worca-cc-ledger-pf-reviews-'));
+  const dirD = tmpDir('worca-cc-ledger-pf-reviews-');
   const d = await createPipeline(dirD, { promptText: 'x', sourceType: 'prompt' });
   const reviewsOnly = { tasks: {}, reviews: { n_review: { pass: 1, blocking: 2 } } };
   await writeState(d.dir, { id: d.id, projectDir: dirD, status: 'done', phase: 'implement', cycle: 1, engine: 2,
