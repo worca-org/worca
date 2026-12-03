@@ -107,16 +107,27 @@ export function typedShapeChoiceAnswer(messages, text) {
   } catch { return null; }
 }
 
+export const SHAPE_CHOICE_PENDING_LINE = 'Answer the question above first. Your pick decides which card you get: Shaper or the ordinary run.';
+
+/** The reply with the pending-question reminder as its last line, once. Never throws. */
+export function withShapeChoicePendingLine(text) {
+  const t = typeof text === 'string' ? text.trimEnd() : '';
+  if (!t.trim()) return SHAPE_CHOICE_PENDING_LINE;
+  return t.endsWith(SHAPE_CHOICE_PENDING_LINE) ? t : `${t}\n\n${SHAPE_CHOICE_PENDING_LINE}`;
+}
+
 const withoutNudge = (card) => { const { nudge, ...rest } = card; return rest; };
 
 /** The gate (D7). Never throws: anything odd mints the card unchanged. */
 export function shapeChoiceGate({ card, input, on, followsFeature, state } = {}) {
   try {
-    if (!on || !card || !card.nudge || followsFeature) return { kind: 'mint', card };
+    if (!on || !card || followsFeature) return { kind: 'mint', card };
+    // An open question holds every run card, whatever its kind.
+    if (state && state.state === 'open') return { kind: 'wait' };
+    if (!card.nudge) return { kind: 'mint', card };
     if (input && input.assess && input.assess.runAsIs === true) return { kind: 'mint', card: withoutNudge(card) };
     const st = state && state.state;
     if (st === 'answered') return { kind: 'mint', card: state.choice === 'run_as_is' ? withoutNudge(card) : card };
-    if (st === 'open') return { kind: 'wait' };
     const n = Array.isArray(card.nudge.openDecisions) ? card.nudge.openDecisions.length : 0;
     return { kind: 'ask', line: shapeChoiceLine(n), ask: shapeChoiceAsk() };
   } catch { return { kind: 'mint', card }; }
@@ -129,7 +140,7 @@ export function shapeChoiceToolResult(gate) {
       note: 'No card was made. Reply with exactly `line`, call ask_question with `ask`, then end your turn. When the answer arrives, propose_run the same task again: Use Shaper with `shape` (the perspectives you judged), Run as is without `shape`.' };
   }
   return { ok: false, waiting: true,
-    note: 'A "plan it first?" question is already open in this chat: no card was made. Say it waits for their answer and end your turn.' };
+    note: 'A "plan it first?" question is waiting for an answer in this chat, so no card was made. Answer the person\'s message as usual, do not propose a run again, and end your turn. Worca adds the reminder line itself.' };
 }
 
 const DEFAULT_READERS = { conversationForThread, listMessages, listRunLinks, findPipelineRowById, featureOfPipeline, designIdForThread };

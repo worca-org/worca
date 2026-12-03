@@ -4,7 +4,8 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { createProposalValidator } from '../src/core/ask/proposal.mjs';
 import { validateQuestion } from '../src/core/ask/question-card.mjs';
 import { SHAPE_CHOICE_IDS, shapeChoiceCard, shapeChoiceAsk, shapeChoiceLine, isShapeChoiceInput, shapeChoiceState, shapeChoiceGate,
-  shapeChoiceToolResult, readShapeChoiceContext, matchShapeChoiceReply, typedShapeChoiceAnswer, SHAPE_CHOICE_REPLIES } from '../src/core/ask/shape-choice.mjs';
+  shapeChoiceToolResult, readShapeChoiceContext, matchShapeChoiceReply, typedShapeChoiceAnswer, SHAPE_CHOICE_REPLIES,
+  SHAPE_CHOICE_PENDING_LINE, withShapeChoicePendingLine } from '../src/core/ask/shape-choice.mjs';
 
 useTempHome(after);
 const { validateProposal } = createProposalValidator({
@@ -148,4 +149,29 @@ test('typedShapeChoiceAnswer: only an open card plus a matching phrase gives {ca
   assert.equal(typedShapeChoiceAnswer(q('answered'), 'use shaper'), null);
   assert.equal(typedShapeChoiceAnswer([], 'use shaper'), null);
   assert.equal(typedShapeChoiceAnswer(null, 'use shaper'), null);
+});
+
+test('gate: an open question holds every run card kind; off and follows-feature chats still mint', async () => {
+  const open = { ...on, state: { state: 'open' } };
+  const cards = [
+    await propose({ assess: { size: 'small', openDecisions: [] } }),
+    await propose({ when: { at: '2030-01-01T10:00:00Z' } }),
+    await propose({ shape: { perspectives: ['product'] } }),
+    await propose(BIG2),
+  ];
+  for (const card of cards) assert.equal(shapeChoiceGate({ card, input: {}, ...open }).kind, 'wait');
+  assert.equal(shapeChoiceGate({ card: cards[3], input: { assess: { runAsIs: true } }, ...open }).kind, 'wait');
+  for (const card of cards) {
+    assert.equal(shapeChoiceGate({ card, input: {}, ...open, on: false }).card, card);
+    assert.equal(shapeChoiceGate({ card, input: {}, ...open, followsFeature: true }).card, card);
+  }
+});
+
+test('the pending line: exact words, added once at the end', () => {
+  assert.equal(SHAPE_CHOICE_PENDING_LINE, 'Answer the question above first. Your pick decides which card you get: Shaper or the ordinary run.');
+  assert.equal(withShapeChoicePendingLine('Hello.'), `Hello.\n\n${SHAPE_CHOICE_PENDING_LINE}`);
+  assert.equal(withShapeChoicePendingLine(''), SHAPE_CHOICE_PENDING_LINE);
+  assert.equal(withShapeChoicePendingLine(null), SHAPE_CHOICE_PENDING_LINE);
+  assert.equal(withShapeChoicePendingLine(`Hi\n\n${SHAPE_CHOICE_PENDING_LINE}  \n`), `Hi\n\n${SHAPE_CHOICE_PENDING_LINE}`);
+  assert.match(shapeChoiceToolResult({ kind: 'wait' }).note, /as usual/);
 });

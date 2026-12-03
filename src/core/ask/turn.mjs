@@ -36,7 +36,7 @@ import { SIDELOAD_REFUSAL_RE as SIDELOAD_REFUSED_RE } from '../skills-registry/h
 import { renderSkillsSection, renderCodexSkillsSection, codexSkillNames } from './prompt.mjs';
 import { validateProposal, proposalClaudeAuth } from './proposal.mjs';
 import { validateQuestion } from './question-card.mjs';
-import { readShapeChoiceContext, shapeChoiceGate, shapeChoiceState, shapeChoiceCard, isShapeChoiceInput } from './shape-choice.mjs';
+import { readShapeChoiceContext, shapeChoiceGate, shapeChoiceState, shapeChoiceCard, isShapeChoiceInput, withShapeChoicePendingLine } from './shape-choice.mjs';
 import { validateMetricsChange } from './metrics-deps.mjs';
 import { validateAwayChange } from './away-deps.mjs';
 import { validatePolicyChange } from './policy-deps.mjs';
@@ -1365,7 +1365,17 @@ class AskTurn extends EventEmitter {
         detail: detail ? String(detail).slice(-ERROR_DETAIL_MAX) : null,
       });
     }
+    // An open "plan it first?" question (not asked by this very turn) ends the finished reply with its reminder.
+    let pending = false;
+    try {
+      if (kind !== 'error' && status === 'done') {
+        const f = this._shapeChoiceFacts();
+        pending = f.on && !f.followsFeature && f.state.state === 'open'
+          && !this.reducer.snapshot().blocks.some((b) => b && b.id === f.state.cardId);
+      }
+    } catch { pending = false; }
     const summary = this.reducer.finish();
+    if (pending) summary.text = withShapeChoicePendingLine(summary.text);
     this._replyText = typeof summary.text === 'string' ? summary.text : '';
     const finalStatus = kind === 'error' ? 'error' : status;
     // Already AUTHORITATIVE: the reducer applied this turn's per-model cost

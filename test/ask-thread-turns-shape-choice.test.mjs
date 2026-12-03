@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { shapeChoiceCard } from '../src/core/ask/shape-choice.mjs';
+import { shapeChoiceCard, SHAPE_CHOICE_PENDING_LINE } from '../src/core/ask/shape-choice.mjs';
 
 let homeDir, srv, base, mod, store, prevHome;
 before(async () => {
@@ -106,4 +106,39 @@ test('a typed answer with an attachment is an ordinary message', async () => {
   const r = await send(t.id, 'use shaper', { attachments: [{ name: 'a.txt', dataBase64: Buffer.from('hi there').toString('base64') }] });
   assert.equal(r.status, 202, await r.text());
   assert.equal(blockOf(t).state, 'proposed');
+});
+
+const lastReply = (t) => store.listMessages(t.id).filter((m) => m.role === 'assistant').at(-1);
+const runCards = (m) => (m.blocks || []).filter((b) => b.kind === 'card' && !b.card.type);
+
+test('start the run keeps the card open and the reply ends with the reminder (the parent hold is pinned in ask-question-turn.test.mjs)', async () => {
+  await idle();
+  const t = openThread();
+  assert.equal((await send(t.id, 'start the run')).status, 202);
+  await idle();
+  assert.equal(blockOf(t).state, 'proposed');
+  const reply = lastReply(t);
+  assert.equal(runCards(reply).length, 0);
+  assert.ok(reply.text.endsWith(SHAPE_CHOICE_PENDING_LINE));
+});
+
+test('an unrelated message keeps the card open and its reply ends with the reminder', async () => {
+  await idle();
+  const t = openThread();
+  await send(t.id, 'what time is it?');
+  await idle();
+  assert.equal(blockOf(t).state, 'proposed');
+  assert.ok(lastReply(t).text.endsWith(SHAPE_CHOICE_PENDING_LINE));
+});
+
+test('after a typed answer, and on an answered card, no reply carries the reminder', async () => {
+  await idle();
+  const t = openThread();
+  await send(t.id, 'use Shaper');
+  await idle();
+  assert.equal(store.listMessages(t.id).some((m) => m.role === 'assistant' && (m.text || '').includes(SHAPE_CHOICE_PENDING_LINE)), false);
+  const a = openThread(false);
+  await send(a.id, 'what time is it?');
+  await idle();
+  assert.equal(store.listMessages(a.id).some((m) => (m.text || '').includes(SHAPE_CHOICE_PENDING_LINE)), false);
 });
