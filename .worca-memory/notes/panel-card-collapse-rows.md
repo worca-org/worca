@@ -2,7 +2,7 @@
 name: panel-card-collapse-rows
 description: Writing or reviewing ask-panel rows where two card frames land in one flush, or a rule keyed on a card cache entry field (undoneAt, rev); which frames reach tai
 paths: ui/public/ask-panel.mjs, test/ask-panel-card.test.mjs, test/ui-ask-card.test.mjs
-updated: 2026-12-01T12:32:15.899Z
+updated: 2026-12-03T11:56:56.669Z
 author: Denislav Prinov
 ---
 
@@ -27,7 +27,11 @@ before`), `disabled === false` and no `aria-disabled`.
 
 **A rule reading a cache entry field must be set on BOTH entry writes.** `buildCardNow` writes entries in two places:
 the registered builder's (`:8313`, every started proposal and failed-with-run card once app.js `registerChatRunCard`
-runs) and the built-in one (`:8362`). makePanel registers nothing, so every makePanel row uses `:8362`. A field set
+runs) and the built-in one (`:8362`). makePanel registers nothing, so a makePanel row uses `:8362`, UNLESS its test
+file booted app.js earlier: the registry is a module-level Map in `chat/extensions.mjs` that outlives the `?b=` boot.
+`test/ui-git-hide-set.test.mjs` boots first (`test/helpers/git-app-boot.mjs:35`), so its makePanel row at `:316-348`
+gets the registered builder (refine of the M1 plan, 2026-12-03). Check the file's imports before you call a row a
+"built-in builder" row. A field set
 only there (plan v2's `undoneAt`) breaks the rule for started cards in the real app only. It dropped the `view-run`
 focus intent after Undo → Start. Pin it with a `test/ui-ask-card.test.mjs` row (boots app.js); the started frame
 must carry the same field the server's merge keeps. Reading the block from `st.model` instead is unsafe: the model
