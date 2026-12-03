@@ -9,10 +9,12 @@ import { ASK_LIMITS, askLimits as askLimitsFor } from '../../../src/core/ask/lim
 import { resolveAskMcp, validateMcpOff } from '../../../src/core/ask/mcp.mjs';
 import { validateModelEffort } from '../../../src/core/ask/models.mjs';
 import { handoffBudgetChars as askHandoffBudgetChars, validateClientContext } from '../../../src/core/ask/prompt.mjs';
+import { checkQuestionAnswer, questionEventPrompt, questionNoticeText } from '../../../src/core/ask/question-card.mjs';
+import { matchShapeChoiceReply, typedShapeChoiceAnswer } from '../../../src/core/ask/shape-choice.mjs';
 import { chatScopeOf, sameScope, scopeBody, scopeCardKeys, scopeNoticeText, withChatScope } from '../../../src/core/ask/scope.mjs';
 import { autoScopeKeys, matchScopeFromLinks, messageLinkTargets } from '../../../src/core/ask/scope-links.mjs';
 import { isSurfaceMode } from '../../../src/core/ask/thread-modes.mjs';
-import { appendMessage as askAppendMessage, getThread as askGetThread, listAttachments as askListAttachments, listMessages as askListMessages, listRunLinks as askListRunLinks, newAskId, setActiveDesign as askSetActiveDesign, setArchived as askSetArchived, switchThreadEngine as askSwitchThreadEngine, updateThread as askUpdateThread } from '../../../src/core/ask/store.mjs';
+import { appendMessage as askAppendMessage, findCard as askFindCard, getThread as askGetThread, listAttachments as askListAttachments, listMessages as askListMessages, listRunLinks as askListRunLinks, newAskId, setActiveDesign as askSetActiveDesign, setArchived as askSetArchived, switchThreadEngine as askSwitchThreadEngine, updateThread as askUpdateThread } from '../../../src/core/ask/store.mjs';
 import { validateAttachmentUploads } from '../../../src/core/attachment-upload.mjs';
 import { resolveAttachments, unavailableRefusal } from '../../../src/core/requirements/attach.mjs';
 import { STATUS as REQUIREMENTS_STATUS } from '../../../src/core/requirements/routes.mjs';
@@ -386,7 +388,23 @@ app.post('/api/ask/threads/:id/messages', async (req, res) => {
       broadcastDesignAttached(id);
     }
     if (thread.archivedAt) askSetArchived(id, false);   // #948 s2: a message brings an archived chat back
-    const r = await startAskTurn({ threadId: id, thread, ctx, model: mv.model, effort: mv.effort, text, files, signedIn: askSignedIn(req), reader: askViewer(req), mcpOff: mo.value, agentMode: body.agentMode, handsFree: body.handsFree === true, supersedes: body.supersedes ?? null, sendId: body.sendId ?? null, storySwitch: body.storySwitch === true && refineSwitchAtSend(askViewer(req)), client: req.worcaExtension ? 'browser-extension' : null, scopeNote }, { features: attached.features });
+    // R6: a message that is exactly one of the open "plan it first?" card's answers answers it as the pick would.
+    // The flip waits for onUserRow, which runs after every refusal inside startAskTurn.
+    let answer = null;
+    const typed = files.length === 0 && !attached.features.length && body.supersedes == null && matchShapeChoiceReply(text) ? typedShapeChoiceAnswer(askListMessages(id), text) : null;
+    if (typed) {
+      const found = askFindCard(id, typed.cardId);
+      const ans = found && found.block.card ? checkQuestionAnswer(found.block.card, { choice: typed.choice }) : null;
+      if (ans && ans.ok) {
+        const card = found.block.card;
+        answer = {
+          text: questionEventPrompt({ cardId: typed.cardId, card, answerText: ans.answerText, choice: typed.choice }),
+          synthetic: { notice: questionNoticeText({ card, answerText: ans.answerText }), quiet: true },
+          onUserRow: () => { if (askFindCard(id, typed.cardId)?.block.state === 'proposed') flipCard(id, typed.cardId, { state: 'answered', card: ans.patch }); },
+        };
+      }
+    }
+    const r = await startAskTurn({ threadId: id, thread, ctx, model: mv.model, effort: mv.effort, text: answer ? answer.text : text, ...(answer ? { synthetic: answer.synthetic, onUserRow: answer.onUserRow } : {}), files, signedIn: askSignedIn(req), reader: askViewer(req), mcpOff: mo.value, agentMode: body.agentMode, handsFree: body.handsFree === true, supersedes: body.supersedes ?? null, sendId: body.sendId ?? null, storySwitch: body.storySwitch === true && refineSwitchAtSend(askViewer(req)), client: req.worcaExtension ? 'browser-extension' : null, scopeNote }, { features: attached.features });
     if (!r.ok) return res.status(r.status).json({ error: r.error, ...(r.code ? { code: r.code } : {}), ...(r.budget ? { budget: r.budget } : {}) });
     // `attachments` carries the store-minted ids so the sender's own echo can key
     // image thumbnails and the thread budget off them (the ask-message broadcast
