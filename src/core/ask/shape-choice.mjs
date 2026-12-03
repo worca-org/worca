@@ -17,9 +17,9 @@ export const SHAPE_CHOICE_IDS = Object.freeze(['use_shaper', 'run_as_is']);
 
 const HEADING = 'Your turn: plan it first?';
 const QUESTION = 'This looks like a big task. Use Shaper?';
-const WHY = 'Shaper asks the open decisions first and shows you the plan before anything is built.';
+const WHY = 'Shaper settles the open decisions, then splits the work into small stories you approve before anything is built.';
 const OPTIONS = Object.freeze([
-  Object.freeze({ id: 'use_shaper', label: 'Use Shaper', description: 'questions, then a plan to approve' }),
+  Object.freeze({ id: 'use_shaper', label: 'Use Shaper', description: 'questions, then stories to approve' }),
   Object.freeze({ id: 'run_as_is', label: 'Run as is', description: 'straight to building' }),
 ]);
 
