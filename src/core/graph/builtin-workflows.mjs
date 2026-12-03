@@ -288,6 +288,8 @@ export const SHAPE_CODE_ROLES_CONFIG = deepFreeze({
     source: 'declared', target: 'diff', sink: 'implementer',
   },
 });
+/** The code-writing steps (Implementation, Test writer) start with research fan-out off; a run or project pick turns it on. */
+const SHAPE_WRITER_CONFIG = { fanOut: false };
 /** Refine waits for the reviewed plan AND its findings, both from n_roles (one publish), so it fires once per round. */
 const SHAPE_REFINE_CONFIG = { ...SHAPE_APPROVE_CONFIG, awaitAll: true };
 /** Spec §3: plan → role reviews → refine, one loop of at most 2 rounds that ends at the plan approval. Default's
@@ -317,7 +319,7 @@ export const GRAPH_SHAPE_WORKFLOW = deepFreeze({
     { id: 'n_clarify', kind: 'agent', key: 'clarify', x: 320, y: 200, config: { ...SHAPE_CLARIFY_CONFIG } },
     { id: 'n_plan', kind: 'agent', key: 'planner', x: 600, y: 200, config: {} },
     { id: 'n_refine', kind: 'agent', key: 'refiner', x: 880, y: 200, config: { ...SHAPE_REFINE_CONFIG } },
-    { id: 'n_impl', kind: 'agent', key: 'implementer', x: 1160, y: 200, config: {} },
+    { id: 'n_impl', kind: 'agent', key: 'implementer', x: 1160, y: 200, config: { ...SHAPE_WRITER_CONFIG } },
     { id: 'n_review', kind: 'agent', key: 'reviewer', x: 1440, y: 200, config: { ...SHAPE_CODE_ROLES_CONFIG } },
     { id: 'n_end', kind: 'end', x: 1720, y: 200, config: {} },
     { ...SHAPE_ROLES_NODE, config: { ...SHAPE_ROLES_CONFIG } },
@@ -342,7 +344,7 @@ export const GRAPH_SHAPE_UX_WORKFLOW = deepFreeze({
     { id: 'n_clarify', kind: 'agent', key: 'clarify', x: 320, y: 200, config: { ...SHAPE_CLARIFY_CONFIG } },
     { id: 'n_plan', kind: 'agent', key: 'planner', x: 600, y: 200, config: {} },
     { id: 'n_refine', kind: 'agent', key: 'refiner', x: 880, y: 200, config: { ...SHAPE_REFINE_CONFIG } },
-    { id: 'n_impl', kind: 'agent', key: 'implementer', x: 1160, y: 200, config: {} },
+    { id: 'n_impl', kind: 'agent', key: 'implementer', x: 1160, y: 200, config: { ...SHAPE_WRITER_CONFIG } },
     { id: 'n_review', kind: 'agent', key: 'reviewer', x: 1440, y: 200, config: { ...SHAPE_CODE_ROLES_CONFIG } },
     { id: 'n_check', kind: 'agent', key: 'manualTestsChecklist', x: 1720, y: 200, config: {} },
     { id: 'n_webui', kind: 'agent', key: 'manualWebUiTesting', x: 2000, y: 200, config: {} },
@@ -462,7 +464,7 @@ export function sliceRequirementsVariant(graph, id) {
  *  frozen slice templates are never changed: this runs at resolve time on a private copy. Pure. */
 export function withTestWriter(graph) {
   const impl = graph.nodes.find((n) => n.id === 'n_impl');
-  const tests = { id: 'n_tests', kind: 'agent', key: 'testWriter', x: impl.x, y: impl.y + 180, config: {} };
+  const tests = { id: 'n_tests', kind: 'agent', key: 'testWriter', x: impl.x, y: impl.y + 180, config: { ...SHAPE_WRITER_CONFIG } };
   // A planning run with the requirements stage (run 1 of a feature) hands over the agreed requirements, not the prompt.
   const reqFrom = graph.nodes.some((n) => n.id === 'n_reqrefine') ? { node: 'n_reqrefine', port: 'requirements' } : { node: 'n_task', port: 'task' };
   const nodes = graph.nodes.map((n) => (n.id === 'n_impl'
