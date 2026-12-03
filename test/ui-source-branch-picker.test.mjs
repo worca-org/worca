@@ -6,11 +6,11 @@ import { JSDOM } from 'jsdom';
 import { mountFixedBranchPicker, remoteOnlyNames } from '../ui/public/source-branch-picker.mjs';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
-const mount = async (answer, own = null, { show = true } = {}) => {
+const mount = async (answer, own = null, { show = true, now } = {}) => {
   const { window } = new JSDOM('<!doctype html><div id="line"></div>');
   const urls = [];
   const line = window.document.getElementById('line');
-  const picker = mountFixedBranchPicker(line, { projectDir: '/repos/proj', own, fetchFn: async (u) => { urls.push(u); return answer; } });
+  const picker = mountFixedBranchPicker(line, { projectDir: '/repos/proj', own, now, fetchFn: async (u) => { urls.push(u); return typeof answer === 'function' ? answer(urls.length) : answer; } });
   if (show) picker.setVisible(true);
   await tick(); await tick();
   return { line, picker, urls };
@@ -53,6 +53,41 @@ test('fills local and Remote only groups from the fresh branch list; hidden unti
   assert.equal(picker.dirty(), false);
   picker.select.value = 'release/x'; picker.select.dispatchEvent(new line.ownerDocument.defaultView.Event('change'));
   assert.deepEqual([picker.read(), picker.dirty()], ['release/x', true]);
+});
+
+test('opening the select reads again only after the fresh window, repaints only a changed list and keeps the pick', async () => {
+  let t = 1000;
+  const MORE = { ...DATA, branches: ['main', 'dev', 'feat/new'] };
+  const { picker, urls } = await mount((n) => ok(n < 3 ? DATA : MORE), 'dev', { now: () => t });
+  const open = async () => { picker.select.focus(); await tick(); await tick(); };
+  const names = () => [...picker.select.querySelectorAll('optgroup[label="Branches"] option')].map((o) => o.value);
+  await open();
+  assert.equal(urls.length, 1, 'inside the window: no second read');
+  picker.select.blur(); t += 46_000;
+  picker.select.value = 'main';
+  const same = picker.select.querySelector('optgroup');
+  await open();
+  assert.equal(urls.length, 2);
+  assert.equal(picker.select.querySelector('optgroup'), same, 'an unchanged list is left as it is');
+  picker.select.blur(); t += 46_000;
+  await open();
+  assert.deepEqual(names(), ['main', 'dev'], 'a new list waits while the menu is open');
+  picker.select.blur();
+  assert.deepEqual(names(), ['main', 'dev', 'feat/new']);
+  assert.equal(picker.read(), 'main', 'the pick is kept');
+});
+
+test('a failed first read can be retried by opening the select; a failed refresh keeps the list', async () => {
+  let t = 1000;
+  const { picker, urls } = await mount((n) => (n === 1 || n === 3 ? { ok: false, json: async () => ({}) } : ok(DATA)), null, { now: () => t });
+  assert.equal(picker.select.disabled, false);
+  picker.select.focus(); await tick(); await tick();
+  assert.equal(urls.length, 2, 'a failed read is retried at once');
+  picker.select.blur();
+  assert.equal(picker.select.querySelectorAll('optgroup option').length, 3);
+  t += 46_000; picker.select.focus(); await tick(); await tick();
+  assert.equal(urls.length, 3);
+  assert.equal(picker.select.querySelectorAll('optgroup option').length, 3);
 });
 
 test('a stored name that is not in the list shows "(not found)", selected', async () => {
