@@ -2,7 +2,7 @@
 name: new-stylesheet-hidden-pins
 description: Tests outside a feature's own list that a new ui/public stylesheet, icon or design-system doc edit trips; read before planning or reviewing CSS, an icon or a gu
 paths: ui/public/**/*.css, ui/public/parts.json, ui/public/icons.mjs, ui/public/shell/self-hosted.css, docs/design-system.md
-updated: 2026-12-01T18:21:10.648Z
+updated: 2026-12-03T12:49:09.096Z
 author: Denislav Prinov
 ---
 
@@ -60,3 +60,12 @@ ONLY tile grid (`statTiles` in `.gpage-tiles`; `group-page.css:140-141` override
 "`293-297`" for "the `.rd-facts` rules" deletes it and every jsdom test stays green; only
 `tools/verify-overview-card-cdp.mjs:343` and `verify-ship-card-cdp.mjs:720` measure it. When removing run-page tile
 CSS, keep `.rd-stats`, `.rd-stats > div`, `.rd-stats b`, `.rd-stat-link` and `.rd-stats > div > span` (`:299-310`).
+
+**Moving rules out of one part into new parts (plan 08 slice 08-2, 2026-12-03).** A new part placed BEFORE the source
+part in `parts.json` reverses the order of every kept rule that sat above a moved one. Proof that worked in ~2 s:
+flatten `readStyleCss()` of a checkpoint copy and of the tree into top-level rules (inner rules keep their `@media`
+head), compare the sorted lists (equal = nothing lost or doubled), map each old rule to its new index, and for every
+pair whose order flipped list those with equal specificity (css-what in node_modules parses selectors), an overlapping
+property and a shared class on the rightmost compound. At 08-2 the 5 hits all set the same value or different
+longhands. The CSS-reading test rows (`readFileSync('…/shape-it.css')` + regex) then go red: they must read the new
+part plus the old one in parts order. `git grep -l <part>.css -- test` lists them.
