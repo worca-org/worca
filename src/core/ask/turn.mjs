@@ -36,7 +36,7 @@ import { SIDELOAD_REFUSAL_RE as SIDELOAD_REFUSED_RE } from '../skills-registry/h
 import { renderSkillsSection, renderCodexSkillsSection, codexSkillNames } from './prompt.mjs';
 import { validateProposal, proposalClaudeAuth } from './proposal.mjs';
 import { validateQuestion } from './question-card.mjs';
-import { readShapeChoiceContext, readShapeChoiceOpenCard, SHAPE_CHOICE_FLOW, shapeChoiceGate, shapeChoiceState, shapeChoiceCard, shapeChoiceLine, shapeChoiceReplyText, isShapeChoiceInput, withShapeChoicePendingLine } from './shape-choice.mjs';
+import { readShapeChoiceContext, readShapeChoiceOpenCard, SHAPE_CHOICE_FLOW, shapeChoiceGate, shapeChoiceState, shapeChoiceCard, shapeChoiceLine, shapeChoiceReplyText, isShapeChoiceInput, withShapeChoicePendingLine, SHAPE_CHOICE_OPEN_TURN_RULE } from './shape-choice.mjs';
 import { validateMetricsChange } from './metrics-deps.mjs';
 import { validateAwayChange } from './away-deps.mjs';
 import { validatePolicyChange } from './policy-deps.mjs';
@@ -225,6 +225,7 @@ class AskTurn extends EventEmitter {
     this.prompt = prompt;
     this.systemPrompt = systemPrompt;
     this.restoredPrompt = restoredPrompt;
+    this._shapeChoiceWaited = false;
     this.model = model;
     this.effort = effort;
     this.resumeSessionId = resumeSessionId || null;
@@ -448,6 +449,7 @@ class AskTurn extends EventEmitter {
       // A big task in a browser chat makes no card until the person has chosen (shape-choice.mjs): the child decided the
       // same way, but the parent never trusts that.
       const gate = r && r.ok ? shapeChoiceGate({ card: r.card, input: raw, ...this._shapeChoiceFacts() }) : null;
+      if (gate && gate.kind === 'wait') this._shapeChoiceWaited = true;
       if (gate && gate.kind === 'ask') { this._shapeChoiceAsked = true; this._shapeChoiceLine = gate.line; }
       if (gate && gate.kind === 'mint') {
         // P4: the card is in the chat scope by construction — nothing to flag
@@ -1381,7 +1383,7 @@ class AskTurn extends EventEmitter {
       }
     } catch { pending = false; }
     const summary = this.reducer.finish();
-    if (pending) summary.text = withShapeChoicePendingLine(summary.text);
+    if (pending) summary.text = withShapeChoicePendingLine(this._shapeChoiceWaited ? '' : summary.text);
     else if (this._shapeChoiceMinted && summary.blocks.some((b) => b && b.id === this._shapeChoiceMinted.id)) {
       summary.text = shapeChoiceReplyText({ text: summary.text, line: this._shapeChoiceLine || shapeChoiceLine(0), cutAt: this._shapeChoiceMinted.cutAt });
     }
@@ -1576,6 +1578,13 @@ class AskTurn extends EventEmitter {
     if (this.status !== 'created') return { status: this.status };
     this.status = 'running';
     const d = this.deps;
+    // The "plan it first?" card is open: this turn's prompt says typed text never answers it (one row read, no history).
+    let shapeOpen = false;
+    try { shapeOpen = !!d.shapeChoiceOpenCard(this.threadId, { composer: !!this.composer }); } catch { /* not open */ }
+    if (shapeOpen) {
+      this.prompt = `${this.prompt}\n\n${SHAPE_CHOICE_OPEN_TURN_RULE}`;
+      if (typeof this.restoredPrompt === 'string' && this.restoredPrompt) this.restoredPrompt = `${this.restoredPrompt}\n\n${SHAPE_CHOICE_OPEN_TURN_RULE}`;
+    }
     // A new turn on this thread makes the previous reply's suggestion stale (it may still be writing).
     try { d.cancelSuggestion(this.threadId); } catch { /* best effort */ }
     this._makeReducer();
