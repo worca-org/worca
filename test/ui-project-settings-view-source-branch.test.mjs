@@ -45,7 +45,14 @@ test('the branch select shares the mode select line and shows only while Fixed b
 test('picking Fixed branch and a branch PATCHes both ids in one request; Clear PATCHes null for the mode only', async () => {
   const { window, host, calls } = await harness();
   const mode = row(host).querySelector('.inherit-input');
+  const branchCalls = () => calls.filter((c) => c.url.startsWith('/api/branches')).length;
+  assert.equal(branchCalls(), 0, 'the branch list is not asked for while another mode is picked');
   change(window, mode, 'fixed');
+  await tick(); await tick();
+  assert.equal(branchCalls(), 1);
+  await save(host);
+  assert.equal(calls.filter((c) => c.method === 'PATCH').length, 0, 'Fixed branch with no branch picked is not sent');
+  assert.match(host.querySelector('.pd-settings-card[data-card="ask"]').textContent, /Fixed branch needs a branch/);
   change(window, row(host).querySelector('select[aria-label="Fixed branch"]'), 'release/x');
   await save(host);
   assert.deepEqual(calls.filter((c) => c.method === 'PATCH').at(-1).body, { [ID]: 'fixed', [FIXED]: 'release/x' });

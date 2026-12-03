@@ -1,6 +1,7 @@
 // src/core/chat-source-branch-gate.mjs — "Chat runs: source branch": the ONE gate that decides which git targets of a
 // chat run card have no branch while their mode is `require`, and which ones start from the project's Fixed branch.
 // The proposal check (`require`, `fixed`), the POST /api/run guard and GET /api/run-defaults (through cardBranchGate) all read it, so card, proposal and server cannot disagree.
+import { mapWithCap } from './fanout.mjs';
 import { basename } from 'node:path';
 import { existsSync, statSync } from 'node:fs';
 import { chatSourceBranchMode } from './settings-cascade.mjs';
@@ -74,10 +75,15 @@ export function fixedSources(targets, branches, deps = {}) {
 export async function fixedSourceRefusal(entries, { workspace = false, resolveRef } = {}) {
   const missing = [];
   const unchecked = [];
-  for (const entry of Array.isArray(entries) ? entries : []) {
+  const list = Array.isArray(entries) ? entries : [];
+  // Members are checked side by side (capped), so slow remotes do not add up.
+  const answers = await mapWithCap(list, 4, async (entry) => {
+    if (!entry.branch) return null;
+    try { return await resolveRef(entry); } catch { return { ok: false, kind: 'stale' }; }
+  });
+  for (const [i, entry] of list.entries()) {
     if (!entry.branch) { missing.push(entry); continue; }
-    let r;
-    try { r = await resolveRef(entry); } catch { r = { ok: false, kind: 'stale' }; }
+    const r = answers[i];
     if (r && r.ok) continue;
     if (r && r.kind === 'stale') { if (workspace) unchecked.push(entry); continue; }
     missing.push(entry);

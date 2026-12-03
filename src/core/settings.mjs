@@ -1204,8 +1204,8 @@ export function chatPrefs() {
 export function assertChatSourceBranchInput(value, fixedName = undefined) {
   if (value !== null && !CHAT_SOURCE_BRANCH_MODES.includes(value)) throw new Error(SOURCE_BRANCH_TEXT.invalid);
   if (value === 'fixed') {
-    if (fixedName === undefined || fixedName === null || fixedName === '') throw new Error(SOURCE_BRANCH_TEXT.fixedNeedsBranch);
-    if (!isFixedBranchName(fixedName)) throw new Error(SOURCE_BRANCH_TEXT.fixedInvalid);
+    if (fixedName === undefined || fixedName === null || fixedName === '') throw new Error(SOURCE_BRANCH_TEXT.fixedNeedsName);
+    if (!isFixedBranchName(fixedName)) throw new Error(SOURCE_BRANCH_TEXT.fixedBadName);
   }
   return value;
 }

@@ -2887,10 +2887,13 @@ const startRunHandler = async (req, res) => {
     // The same name for both, without the flag: refuse now with the way out, instead of accepting the run
     // and failing it at setup ("they must differ") — or, on a repeating schedule, silently running on a
     // date-suffixed copy. Never inferred: chains, schedules and Ask carry the mode as data.
-    if (!noProject && body.sameAsSource !== true && typeof body.featureBranch === 'string' && typeof body.sourceBranch === 'string'
-      && body.featureBranch.trim() && body.featureBranch.trim() === body.sourceBranch.trim()) {
-      return badRequest(res, `the new branch and the source branch are both "${body.sourceBranch.trim()}": to commit onto it, set sameAsSource (Run on the source branch); otherwise name another branch`);
-    }
+    const sameNameAs = (sources) => {
+      if (noProject || body.sameAsSource === true || typeof body.featureBranch !== 'string' || !body.featureBranch.trim()) return null;
+      const twin = sources.find((s) => typeof s === 'string' && s.trim() === body.featureBranch.trim());
+      return twin ? `the new branch and the source branch are both "${twin.trim()}": to commit onto it, set sameAsSource (Run on the source branch); otherwise name another branch` : null;
+    };
+    const sameName = sameNameAs([body.sourceBranch]);
+    if (sameName) return badRequest(res, sameName);
     // Scheduled runs: `scheduledFor` (one-shot) and/or `repeat` (recurring) turn this
     // request into a TICKET instead of a run. Parsed here so a bad time is a clean 400
     // before anything else; everything below still validates the request, so a schedule
@@ -2902,10 +2905,18 @@ const startRunHandler = async (req, res) => {
       sched = parsed;
     }
 
+    const given = { sourceBranch: body.sourceBranch, sourceBranchByKey: body.sourceBranchByKey };
+    // A Fixed branch that exists locally needs one git call; only a miss asks the remote.
+    const fixedBranchRef = async (e) => ((await isValidSourceRef(e.path, `refs/heads/${e.branch}`)) ? { ok: true }
+      : resolveSourceRef(e.path, e.branch, { remote: effectiveSyncSettings(e.key).remote }));
     // Chat runs: source branch — a chat card's Start/Schedule with no branch is re-checked now (never a fired ticket or a sourceFromPrevious chain), before anything is written.
     const refused = askLink && !internal && !sched?.sourceFromPrevious && !body.sourceFromPrevious   // also fills a Fixed branch into the body
-      ? await chatCardBranchGate(body, { workspace: !!hasWorkspace, resolveRef: (e) => resolveSourceRef(e.path, e.branch, { remote: effectiveSyncSettings(e.key).remote }) }) : null;
+      ? await chatCardBranchGate(body, { workspace: !!hasWorkspace, resolveRef: fixedBranchRef }) : null;
     if (refused) return res.status(400).json(refused);
+    // A Fixed branch filled in just now gets the same-name check the named branch got above.
+    const filled = body.sourceBranch === given.sourceBranch && body.sourceBranchByKey === given.sourceBranchByKey ? null
+      : sameNameAs([body.sourceBranch, ...Object.values(body.sourceBranchByKey && typeof body.sourceBranchByKey === 'object' ? body.sourceBranchByKey : {})]);
+    if (filled) return badRequest(res, filled);
 
     // ── Shared resolution (factored BEFORE the target branch, §2.6) ──────────
     // NEW (plugins §7.3): body.source is the task-source descriptor; shape-check

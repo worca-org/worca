@@ -62,7 +62,10 @@ export const SOURCE_BRANCH_TEXT = Object.freeze({
   /** The refusal of a user-level write. */
   perProject: `${CHAT_SOURCE_BRANCH_ID} is set per project. ${WHERE}`,
   invalid: `${CHAT_SOURCE_BRANCH_ID} must be one of ${CHAT_SOURCE_BRANCH_MODES.join(' | ')}`,
-  fixedNeedsBranch: `${CHAT_SOURCE_BRANCH_ID} "fixed" needs a branch: set ${CHAT_SOURCE_BRANCH_FIXED_ID} first.`,
+  failedList: 'Could not load the branches.',
+  fixedNeedsBranch: `${CHAT_SOURCE_BRANCH_LABELS.fixed} needs a branch. Pick one in this project's Settings › Chat › ${CHAT_SOURCE_BRANCH_SETTING}.`,
+  fixedNeedsName: `${CHAT_SOURCE_BRANCH_LABELS.fixed} needs a branch name.`,
+  fixedBadName: `${CHAT_SOURCE_BRANCH_LABELS.fixed} needs a valid branch name, for example release/1.0.`,
   fixedInvalid: `${CHAT_SOURCE_BRANCH_FIXED_ID} must be a branch name`,
   fixedNone: `Fixed branch is on but no branch is picked. Pick one in this project's Settings › Chat › ${CHAT_SOURCE_BRANCH_SETTING}.`,
   fixedOption: 'Fixed branch',

@@ -6,7 +6,7 @@ import { tagLevel } from './ui-level.mjs';
 import { ENGINE_NAMES } from '../../src/shared/engine-switch.mjs';
 import { PR_OPEN_LABELS, PR_SLICES_LABELS } from '../../src/shared/pr-auto.mjs';
 import { mountFixedBranchPicker } from './source-branch-picker.mjs';
-import { CHAT_SOURCE_BRANCH_ID, CHAT_SOURCE_BRANCH_FIXED_ID, CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_LABELS, CHAT_SOURCE_BRANCH_INFO } from '../../src/shared/chat-source-branch.mjs';
+import { CHAT_SOURCE_BRANCH_ID, CHAT_SOURCE_BRANCH_FIXED_ID, CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_LABELS, CHAT_SOURCE_BRANCH_INFO, SOURCE_BRANCH_TEXT } from '../../src/shared/chat-source-branch.mjs';
 
 // A USD field's inherited value as the placeholder shows it: "$5.00", or "no cap" when unset.
 const usd = (value) => (value == null ? 'no cap' : `$${Number(value).toFixed(2)}`);
@@ -110,6 +110,7 @@ export function mountProjectSettings(host, { projectKey, projectDir, fetchFn = (
     const fixed = pickers.get(item);
     // Fixed branch: the branch travels with the mode in one patch (the server refuses Fixed with no branch).
     if (fixed && (fixed.picker.dirty() || patch[CHAT_SOURCE_BRANCH_ID] === 'fixed') && fixed.mode.value === 'fixed') patch[CHAT_SOURCE_BRANCH_FIXED_ID] = fixed.picker.read();
+    if (fixed && fixed.mode.value === 'fixed' && !fixed.picker.read()) { cardAlert(item.card, { title: 'Not saved', detail: SOURCE_BRANCH_TEXT.fixedNeedsName }); return; }
     item.msg.textContent = Object.keys(patch).length ? '' : 'Nothing changed.';
     if (!Object.keys(patch).length) return;
     let response; let data;

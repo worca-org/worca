@@ -11,7 +11,7 @@ import { readGuardrailSet as realReadGuardrailSet } from '../guardrail-store.mjs
 import { validateMemoryScope } from '../memory-sync.mjs';
 import { checkRunPrBody } from '../pr-auto.mjs';
 import { isWorkspaceScanWorkflow, GRAPH_SHAPE_WORKFLOW, GRAPH_SHAPE_UX_WORKFLOW, GRAPH_SHAPE_REQ_WORKFLOW, GRAPH_SHAPE_UX_REQ_WORKFLOW, AUTO_WORKFLOW_ID, SHAPE_UX_WORKFLOW_ID } from '../graph/builtin-workflows.mjs';
-import { sanitizeBranchName } from '../worktree.mjs';
+import { sanitizeBranchName, isValidSourceRef } from '../worktree.mjs';
 import { deriveBranchName } from '../naming.mjs';
 import { flagEnabled } from '../flags.mjs';
 import { sanitizeTitle } from '../title.mjs';
@@ -718,15 +718,17 @@ export const validateProposal = createProposalValidator({
   estimate: (wfs) => estimateChoices(wfs),
   readPreset: async (id, opts) => readPresetRow(id, opts),
   hasHouseBrief: async ({ projectKey, projectDir }) => (await ensureHouseBrief({ projectKey, projectDir })).words > 0,
-  sourceBranchNeeds: async (target, branches) => branchNeeds(
+  sourceBranchNeeds: async (target, branches) => (branches.sourceBranch ? [] : branchNeeds(
     await targetsForBody(target.target === 'workspace' ? { workspaceId: target.workspaceId } : { projectDir: target.projectDir }), branches)
-    .filter((n) => n.mode === 'require'),
+    .filter((n) => n.mode === 'require')),
   // Fixed branch: a stored branch that is gone (or none picked) refuses a branchless card; an unreachable remote does not.
   fixedSourceProblems: async (target, branches) => {
+    if (branches.sourceBranch) return [];   // a named branch covers every target: nothing to look up
     const entries = fixedSources(
       await targetsForBody(target.target === 'workspace' ? { workspaceId: target.workspaceId } : { projectDir: target.projectDir }), branches);
     const refusal = await fixedSourceRefusal(entries, {
-      resolveRef: (e) => resolveGitSourceRef(e.path, e.branch, { remote: effectiveSyncSettings(e.key).remote }) });
+      resolveRef: async (e) => ((await isValidSourceRef(e.path, `refs/heads/${e.branch}`)) ? { ok: true }
+        : resolveGitSourceRef(e.path, e.branch, { remote: effectiveSyncSettings(e.key).remote })) });
     if (!refusal) return [];
     const missing = entries.filter((e) => refusal.members.includes(e.key));
     return [target.target === 'project' ? PROPOSAL_ERRORS.fixedMissing(target.projectName, missing[0]?.branch)

@@ -158,7 +158,7 @@ test('POST /api/projects takes chatSourceBranch on both paths: stored, left unse
     const fixedDir = join(homeDir, `sb-${tag}-fixed`); await mkdir(fixedDir);
     r = await add({ name: `${tag}-fixed-bare`, path: fixedDir, chatSourceBranch: 'fixed', ...extra });
     assert.equal(r.status, 400, tag);
-    assert.deepEqual(await r.json(), { error: SOURCE_BRANCH_TEXT.fixedNeedsBranch, code: 'INVALID_SETTING' });
+    assert.deepEqual(await r.json(), { error: SOURCE_BRANCH_TEXT.fixedNeedsName, code: 'INVALID_SETTING' });
     assert.equal(await row(`${tag}-fixed-bare`), undefined, 'no project row without a branch');
     r = await add({ name: `${tag}-fixed`, path: fixedDir, chatSourceBranch: 'fixed', chatSourceBranchFixed: 'release/x', ...extra });
     assert.equal(r.status, 200, await r.clone().text());

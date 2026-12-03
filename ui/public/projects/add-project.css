@@ -16,3 +16,6 @@
 /* The AddFolder board: the path takes the whole row, Choose folder… / Several folders… wrap under it. */
 #proj-add-folder-pane .path-row{flex-wrap:wrap;}
 #proj-add-folder-pane .path-row > input{flex:1 1 100%;}
+/* Chat runs: source branch — the Fixed branch name shares the select's line. */
+#proj-add-source-branch-field .select-wrap{flex:1 1 0;min-width:160px;}
+#proj-add-source-branch-field .path-row > input{flex:1 1 0;}

@@ -187,6 +187,37 @@ test('fixed: a missing branch is 400 source-branch-fixed-missing naming it, and 
   setModes();
 });
 
+test('fixed: the stored branch as the new branch name is refused like a named one', async () => {
+  ensureBranch(dirA, 'release/x');
+  fixedMode(dirA, 'release/x');
+  const r = await start({ projectDir: dirA, prompt: 'x', featureBranch: 'release/x', ...proposed({ projectDir: dirA }) });
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.match(r.body.error, /the new branch and the source branch are both "release\/x"/);
+  const w = await start({ workspaceId, prompt: 'x', featureBranch: 'release/x', ...proposed({ workspaceId }) });
+  assert.equal(w.status, 400, JSON.stringify(w.body));
+  assert.match(w.body.error, /both "release\/x"/);
+  setModes();
+});
+
+test('proposal check (the real binding): a gone fixed branch is refused, an existing one and a named branch pass', async () => {
+  const { validateProposal } = await import('../src/core/ask/proposal.mjs');
+  const { proposalFixedMissing, proposalSourceRequired } = await import('../src/shared/chat-source-branch.mjs');
+  fixedMode(dirA, 'gone/branch');
+  const gone = await validateProposal({ projectKey: keyA, brief: 'x' });
+  assert.equal(gone.ok, false);
+  assert.ok(gone.errors.includes(proposalFixedMissing('api', 'gone/branch')), JSON.stringify(gone.errors));
+  const named = await validateProposal({ projectKey: keyA, brief: 'x', sourceBranch: branchA });
+  assert.ok(!(named.errors || []).some((e) => /fixed source branch/.test(e)), JSON.stringify(named.errors));
+  ensureBranch(dirA, 'release/x');
+  fixedMode(dirA, 'release/x');
+  const there = await validateProposal({ projectKey: keyA, brief: 'x' });
+  assert.ok(!(there.errors || []).some((e) => /fixed source branch/.test(e)), JSON.stringify(there.errors));
+  projectMode(dirA, 'require');
+  const ask = await validateProposal({ projectKey: keyA, brief: 'x' });
+  assert.ok(ask.errors.includes(proposalSourceRequired('api')), JSON.stringify(ask.errors));
+  setModes();
+});
+
 test('fixed: the branch deleted after the proposal is refused at Start', async () => {
   gitIn(dirA, 'branch', 'short-lived');
   fixedMode(dirA, 'short-lived');
