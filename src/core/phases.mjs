@@ -215,16 +215,55 @@ export function ctxSubagentEffort(ctx) {
 export function investigatorAgents(ctx) {
   const effort = ctxSubagentEffort(ctx);
   if (!effort) return undefined;
-  const model = ctxSubagentModel(ctx);
+  const pin = ctxSubagentModel(ctx);
+  const model = SUBAGENT_MODELS.includes(pin) ? (subagentModelCap(pin, ctxParentModel(ctx)) || pin) : pin;
   return {
     [INVESTIGATOR_AGENT]: {
       description: 'Read-only investigator for one project or area; reports its findings to the agent that dispatched it.',
       prompt: 'You are a read-only investigator dispatched by a worca pipeline agent. Investigate exactly what you were asked, in the directories you were given. Never edit, write, commit, branch or spawn sub-agents. Report concrete findings with file paths, then stop.',
       tools: ['Read', 'Grep', 'Glob', 'Bash', 'Skill'],
-      ...(SUBAGENT_MODELS.includes(model) && !ctxEndpointRouted(ctx) ? { model } : {}),
+      ...(SUBAGENT_MODELS.includes(pin) && !ctxEndpointRouted(ctx) ? { model } : {}),
       effort,
     },
   };
+}
+
+/** Sub-agent tiers, lightest first. A child never runs on a heavier tier than the step that spawns it. */
+export const SUBAGENT_TIERS = ['haiku', 'sonnet', 'opus', 'fable'];
+
+/** The family tier ('haiku' | 'sonnet' | 'opus' | 'fable') named by a model id or alias, or '' when unknown. */
+export function modelTier(id) {
+  if (typeof id !== 'string') return '';
+  const m = /(?:^|[^a-z])(haiku|sonnet|opus|fable)(?![a-z])/i.exec(id);
+  return m ? m[1].toLowerCase() : '';
+}
+
+/** The resolved model of a Claude step (`ctx.claudeOpts.model`), or '' when unknown or another engine's. */
+export function ctxParentModel(ctx) {
+  const opts = ctx?.claudeOpts;
+  const engine = opts?.engine ?? ctx?.node?.engine ?? ctx?.engine ?? 'claude';
+  return engine === 'claude' && typeof opts?.model === 'string' ? opts.model : '';
+}
+
+/** The alias the children must use when the parent's tier caps them, else ''. auto is capped only under
+ *  haiku or sonnet (its menu has no fable); a pin only when it is heavier than the parent; inherit never. */
+export function subagentModelCap(policy, parentModel) {
+  const tier = modelTier(parentModel);
+  if (!tier) return '';
+  if (policy === SUBAGENT_AUTO) return tier === 'haiku' || tier === 'sonnet' ? tier : '';
+  if (!SUBAGENT_MODELS.includes(policy)) return '';
+  return SUBAGENT_TIERS.indexOf(policy) > SUBAGENT_TIERS.indexOf(tier) && tier !== 'fable' ? tier : '';
+}
+
+function cappedSubagentDirective(model) {
+  return (
+    `### Sub-agent model — \`${model}\` (this step's own tier)\n\n` +
+    `This step runs on \`${model}\`, and a sub-agent never runs on a heavier model than the step that spawns it: pass ` +
+    `\`model: "${model}"\` on EVERY Task/Agent call — this instruction is that request ` +
+    '(the tool\'s usual "only when explicitly asked" caveat is satisfied here). Never omit the ' +
+    'parameter: an agent definition may pin its own default, and an omitted `model` would land ' +
+    'there instead. Do not pick any other value; split the work so it suits that tier.\n\n'
+  );
 }
 
 /**
@@ -242,9 +281,12 @@ export function investigatorAgents(ctx) {
  * before anything has been read, and that estimate runs optimistic), and its
  * tiers describe READ-ONLY investigation — the enclosing fan-out block forbids
  * writing children. The premium `fable` is not on the auto menu (#1450): it runs only when a node pins it
- * (subagentModel 'fable'). Pure + exported for testing.
+ * (subagentModel 'fable'). Under a lighter parent step (`parentModel`) a heavier choice is capped to the parent's
+ * tier: see subagentModelCap. Pure + exported for testing.
  */
-export function subagentModelDirective(subagentModel) {
+export function subagentModelDirective(subagentModel, { parentModel = '' } = {}) {
+  const cap = subagentModelCap(subagentModel, parentModel);
+  if (cap) return cappedSubagentDirective(cap);
   if (subagentModel === SUBAGENT_AUTO) {
     return (
       '### Sub-agent model — YOUR call, per spawn\n\n' +
@@ -339,6 +381,11 @@ function relRepo(p) {
   return p && p.projectKey ? `repos/${p.worktreeDir ? basename(p.worktreeDir) : p.projectKey}` : null;
 }
 
+const READ_ONLY_TAIL =
+  'Sub-agents do READ-ONLY investigation and nothing else: they read, search and report findings with file paths. ' +
+  'That rule is held by this instruction, not by every agent\'s tools, so repeat it in every brief: never edit, write, ' +
+  'commit or branch. YOU write every artifact.';
+
 /**
  * Fan-out-gated prompt block: when a run may fan out, tell the agent to actually
  * parallelize multi-area codebase research instead of exploring serially. Empty
@@ -354,7 +401,7 @@ function relRepo(p) {
  * `personalOff` (workflow tests 3b, D70): a Pretend try's spawn loads no personal (`~/.claude`) agents or skills, so neither
  * is promised.
  */
-export function fanOutDirective(fanOut, { omitProjectAgents = false, subagentModel = '', endpointRouted = false, investigator = false, engine = 'claude', personalOff = false } = {}) {
+export function fanOutDirective(fanOut, { omitProjectAgents = false, subagentModel = '', endpointRouted = false, investigator = false, engine = 'claude', personalOff = false, parentModel = '' } = {}) {
   if (!fanOut) return '';
   // Codex, Copilot and OpenCode have their own sub-agent tools; Cursor has none (fan-out never reaches it: _engineNodeOpts), so nothing.
   if (engine === 'copilot') return copilotFanOutDirective();
@@ -366,8 +413,8 @@ export function fanOutDirective(fanOut, { omitProjectAgents = false, subagentMod
   const subagentSentence = investigator
     ? `Dispatch EVERY sub-agent with \`subagent_type: "${INVESTIGATOR_AGENT}"\` — the operator defined it for this ` +
       (endpointRouted
-        ? 'run (read-only tools and a pinned effort; it names no model, so it rides this node\'s own endpoint). '
-        : 'run (read-only tools, a pinned model and effort). ') +
+        ? 'run (read-only instructions, no Edit or Write tool, and a pinned effort; it names no model, so it rides this node\'s own endpoint). '
+        : 'run (read-only instructions, no Edit or Write tool, and a pinned effort). ') +
       'Use no other `subagent_type` — not `general-purpose` either.'
     : endpointRouted
       ? 'Use `subagent_type: "general-purpose"` for EVERY spawn unless you have verified (by reading ' +
@@ -409,14 +456,14 @@ export function fanOutDirective(fanOut, { omitProjectAgents = false, subagentMod
       : 'Skills are available too: this project\'s and your personal skills (`.claude/skills`, ' +
         '`~/.claude/skills`) can be invoked via the Skill tool — by you AND by the sub-agents you spawn — ' +
         'use any that fit (e.g. design, framework-pattern, knowledge-graph) instead of guessing conventions.\n\n') +
-    'Sub-agents are strictly READ-ONLY investigators: YOU write every artifact. Skip fan-out only for a ' +
+    READ_ONLY_TAIL + ' Skip fan-out only for a ' +
     'trivial, single-file change. A short diff or a short brief is not a reason to skip: what a change missed is ' +
     'outside it.\n\n' +
     'Send every dispatch in ONE message with `run_in_background: false`: the lanes still run concurrently and ' +
     'all their reports come back in that same turn. Never wait for a lane or a background command with ' +
     '`sleep`, `node -e setTimeout`, a polling loop, or by reading sub-agent transcripts; a background ' +
     'command\'s completion notice wakes you.\n\n' +
-    (endpointRouted ? sameEndpointSubagentDirective() : subagentModelDirective(subagentModel))
+    (endpointRouted ? sameEndpointSubagentDirective() : subagentModelDirective(subagentModel, { parentModel }))
   );
 }
 
@@ -482,7 +529,7 @@ export function opencodeFanOutDirective() {
  * the agent itself. Pure + exported for testing.
  */
 export function copilotFanOutDirective() {
-  return taskToolFanOutDirective('agent_type', "read-only instructions and tools, and this run's memory pointers");
+  return taskToolFanOutDirective('agent_type', "read-only instructions, no edit tool, and this run's memory pointers");
 }
 
 /**
@@ -1266,7 +1313,7 @@ export function buildClarifyPrompt(ctx, opts = {}) {
     'pad, and never split one decision. For low-impact details, pick a sensible default rather ' +
     'than asking. If you have no material open questions, write { "questions": [] } to that ' +
     'same path.\n\n' +
-    fanOutDirective(ctxFanOut(ctx), { omitProjectAgents: isDetachedWorkspace(ctx), subagentModel: ctxSubagentModel(ctx), endpointRouted: ctxEndpointRouted(ctx), engine: ctx?.node?.engine || ctx?.engine, personalOff: ctx?.pluginsOff === true }) +
+    fanOutDirective(ctxFanOut(ctx), { omitProjectAgents: isDetachedWorkspace(ctx), subagentModel: ctxSubagentModel(ctx), endpointRouted: ctxEndpointRouted(ctx), engine: ctx?.node?.engine || ctx?.engine, personalOff: ctx?.pluginsOff === true, parentModel: ctxParentModel(ctx) }) +
     `Write the clarify JSON to: ${outPath}\n\n` +
     answered +
     mockMarkers({
