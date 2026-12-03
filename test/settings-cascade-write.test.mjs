@@ -84,7 +84,7 @@ test('chat.sourceBranch: a bad project value is refused with the invalid sentenc
 
 test('chat.sourceBranch fixed: needs its branch in the same write, nothing changes on a refusal, a bad name is refused', () => {
   const refused = (patch, re) => assert.throws(() => writeProjectSettings({ projectDir: dir }, patch), (err) => err.status === 400 && re.test(err.message));
-  refused({ 'chat.sourceBranch': 'fixed' }, /^Fixed branch needs a branch\. Pick one in this project's Settings/);
+  refused({ 'chat.sourceBranch': 'fixed' }, /^Fixed branch needs a branch\. Set in this project's Settings/);
   assert.equal(extraOf().settings?.chat, undefined, 'a refusal changes nothing');
   refused({ 'chat.sourceBranch': 'fixed', 'chat.sourceBranchFixed': 'bad name' }, /chat\.sourceBranchFixed must be a branch name/);
   writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': 'fixed', 'chat.sourceBranchFixed': 'release/x' });

@@ -145,7 +145,7 @@ test('fixedSourceRefusal: missing, no name, stale (project vs workspace), remote
   assert.match(gone.error, /"release\/x" no longer exists/);
   assert.match(gone.error, /Settings › Chat › Chat runs: source branch/);
   const none = await fixedSourceRefusal([e('api', null)], { resolveRef: async () => { throw new Error('not called'); } });
-  assert.match(none.error, /no branch is picked/);
+  assert.match(none.error, /No branch is picked/);
   assert.equal(await fixedSourceRefusal([e('api', 'x')], { resolveRef: answer({ api: { ok: false, kind: 'stale' } }) }), null, 'a stale project falls through');
   assert.equal(await fixedSourceRefusal([e('api', 'x')], { resolveRef: answer({ api: new Error('boom') }) }), null, 'a throwing resolve is stale');
   const unchecked = await fixedSourceRefusal([e('api', 'x'), e('web', 'y')], { workspace: true, resolveRef: answer({ api: ok, web: { ok: false, kind: 'stale' } }) });

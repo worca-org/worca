@@ -21,7 +21,7 @@ const BOT_ID_RE = /^[A-Za-z0-9_-]{1,32}$/;
 const MENTION_PLATFORMS = new Set(['discord', 'slack']);
 
 export const SAY = {
-  askBranch: 'Which branch should this run start from? Reply with its name and I will propose the run again. Nothing was started.',
+  askBranch: 'Which branch should this run start from? Reply with its name. Nothing was started.',
   notMember: 'You are not set up for worca chat here. Ask the worca operator to add your chat user ID under Freeform chat members.',
   /** `<@id>` is the mention syntax of Discord and Slack; other platforms (Telegram, Teams) would show it raw, so they
    *  get the plain sentence. */

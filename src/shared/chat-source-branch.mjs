@@ -15,7 +15,7 @@ export const CHAT_SOURCE_BRANCH_FIXED_LABEL = 'Chat runs: fixed branch';
 /** Values an older Worca stored, read as their successor ("Ask me on the card" asked for a pick: now the chat asks). */
 export const RETIRED_CHAT_SOURCE_BRANCH = Object.freeze({ ask: 'require' });
 export const CHAT_SOURCE_BRANCH_ROW = 'When the chat names no branch';
-export const CHAT_SOURCE_BRANCH_INFO = 'The branch a chat run starts from when the chat names none. A branch named in the chat or picked on the card always wins.';
+export const CHAT_SOURCE_BRANCH_INFO = 'Where a chat run starts when the chat names no branch. A pick on the card wins.';
 
 /** A stored or posted value → one of the modes; a retired id reads as its successor; anything else reads the default. */
 export function normalizeChatSourceBranch(value) {
@@ -59,12 +59,12 @@ export const SOURCE_BRANCH_TEXT = Object.freeze({
   perProject: `${CHAT_SOURCE_BRANCH_ID} is set per project. ${WHERE}`,
   invalid: `${CHAT_SOURCE_BRANCH_ID} must be one of ${CHAT_SOURCE_BRANCH_MODES.join(' | ')}`,
   failedList: 'Could not load the branches.',
-  fixedNeedsBranch: `${CHAT_SOURCE_BRANCH_LABELS.fixed} needs a branch. Pick one in this project's Settings › Chat › ${CHAT_SOURCE_BRANCH_SETTING}.`,
+  fixedNeedsBranch: `${CHAT_SOURCE_BRANCH_LABELS.fixed} needs a branch. ${WHERE}`,
   fixedPick: `Pick a branch for ${CHAT_SOURCE_BRANCH_LABELS.fixed}.`,
   fixedNeedsName: `${CHAT_SOURCE_BRANCH_LABELS.fixed} needs a branch name.`,
-  fixedBadName: `${CHAT_SOURCE_BRANCH_LABELS.fixed} needs a valid branch name, for example release/1.0.`,
+  fixedBadName: `${CHAT_SOURCE_BRANCH_LABELS.fixed} needs a valid branch name.`,
   fixedInvalid: `${CHAT_SOURCE_BRANCH_FIXED_ID} must be a branch name`,
-  fixedNone: `Fixed branch is on but no branch is picked. Pick one in this project's Settings › Chat › ${CHAT_SOURCE_BRANCH_SETTING}.`,
+  fixedNone: `No branch is picked for ${CHAT_SOURCE_BRANCH_LABELS.fixed}. ${WHERE}`,
   fixedOption: 'Fixed branch',
   option: 'Pick a branch…',
   loading: 'Loading branches…',
@@ -85,12 +85,12 @@ export function proposalSourceRequiredMembers(names) {
 
 /** POST /api/run: the stored fixed branch no longer exists (or none is stored). */
 export function fixedBranchMissing(branch) {
-  return `The fixed source branch ${quoteName(branch)} no longer exists. Pick another in this project's Settings › Chat › ${CHAT_SOURCE_BRANCH_SETTING}.`;
+  return `The fixed branch ${quoteName(branch)} no longer exists. ${WHERE}`;
 }
 
 /** POST /api/run: the remote could not be reached, so the fixed branch of a workspace member could not be checked. */
 export function fixedBranchUnchecked(branch) {
-  return `The fixed source branch ${quoteName(branch)} could not be checked: the remote could not be reached. Try again when it is, or pick another in this project's Settings › Chat › ${CHAT_SOURCE_BRANCH_SETTING}.`;
+  return `The fixed branch ${quoteName(branch)} could not be checked: the remote could not be reached. Try again.`;
 }
 
 /** The `fixed` refusal of a project proposal with no branch: tells the assistant to tell the user or name a branch. */

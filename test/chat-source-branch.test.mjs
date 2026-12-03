@@ -98,10 +98,10 @@ test('Fixed branch: name rule parity with isSafeBranchName, and the sentences na
     'a'.repeat(40), '0123456789abcdef0123456789abcdef01234567', null, 5, undefined];
   for (const s of samples) assert.equal(isFixedBranchName(s), isSafeBranchName(s), String(s));
   assert.equal(CHAT_SOURCE_BRANCH_FIXED_ID, 'chat.sourceBranchFixed');
-  assert.equal(SOURCE_BRANCH_TEXT.fixedNeedsBranch, "Fixed branch needs a branch. Pick one in this project's Settings › Chat › Chat runs: source branch.");
+  assert.equal(SOURCE_BRANCH_TEXT.fixedNeedsBranch, "Fixed branch needs a branch. Set in this project's Settings › Chat › Chat runs: source branch.");
   for (const k of ['fixedNeedsBranch', 'fixedNeedsName', 'fixedBadName', 'failedList']) assert.doesNotMatch(SOURCE_BRANCH_TEXT[k], /chat\.\w+/, `${k} shows no setting id`);
   assert.equal(fixedBranchMissing('release/x'),
-    'The fixed source branch "release/x" no longer exists. Pick another in this project\'s Settings › Chat › Chat runs: source branch.');
+    'The fixed branch "release/x" no longer exists. Set in this project\'s Settings › Chat › Chat runs: source branch.');
   assert.match(fixedBranchUnchecked('release/x'), /"release\/x" could not be checked/);
   assert.match(proposalFixedMissing('api', 'release/x'), /"release\/x" of "api" no longer exists/);
   assert.match(proposalFixedMissingMembers([{ name: 'api', branch: 'x' }, { name: 'web', branch: null }]), /"api" \("x"\), "web" \("\(none picked\)"\)/);
