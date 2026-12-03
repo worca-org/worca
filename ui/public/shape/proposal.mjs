@@ -1,6 +1,5 @@
-// ui/public/shape/proposal.mjs — the run card's Shape it first parts (spec §3.2): perspective chips on a shaped card;
-// the nudge (open decisions, both choices with estimates) on a nudged one; the facts line and the
-// lead sentence on either. null when the card has neither.
+// ui/public/shape/proposal.mjs — the run card's Shape it first parts (spec §3.2): the facts line, the lead sentence
+// and the perspective chips of a shaped card. null when the card has no card.shape (a stored nudge is ignored).
 import { buildPerspectiveChips } from './chips.mjs';
 import { chipsHiddenFor, perspectivesFor } from '../../../src/shared/shape/perspectives.mjs';
 import { shapeRequirementsEligible } from '../../../src/shared/shape/requirements.mjs';
@@ -39,18 +38,18 @@ function factsLine(n) {
 const bodyOf = (card, perspectives, extra = {}) => ({ workflowId: 'wf_shape', shape: {
   ...extra, perspectives,
   ...(card.shape && card.shape.slices ? { slices: card.shape.slices } : {}),
-  ...((card.shape && card.shape.size) || (card.nudge && card.nudge.size) ? { size: (card.shape && card.shape.size) || card.nudge.size } : {}),
+  ...(card.shape && card.shape.size ? { size: card.shape.size } : {}),
 } });
 
 let leadSeq = 0;
 const noop = () => {};
 
-/** A shaped or nudged card: the facts line, then (a run the server gives the requirements stage)
+/** A shaped card: the facts line, then (a run the server gives the requirements stage)
  *  "You lead as [lead ▾], supported by [supporters ▾]." — quiet ▾ buttons, each opening the menu (toggleMenu).
  *  Otherwise the facts line and today's chips, `chipsEl` for a host that places them apart. `blocked()` is
  *  true until a lead is picked; `commit()` saves a lead the profile does not hold. */
 function requirementsCard(doc, card, h, fetchFn, sentRole) {
-  const n = card.shape || card.nudge;
+  const n = card.shape;
   const el = h('div', 'shape-card');
   el.appendChild(h('div', 'shape-nudge-head shape-facts', factsLine(n)));
   const picked = n.perspectives;
@@ -241,7 +240,7 @@ export function sentShapeRole(rows, blockId) {
 /** `opts.fetch`: the host's fetch for the answerer profile (default: the page's). `opts.sentRole`: the role sent with
  *  the message the card answers (`sentShapeRole`), used only under shaperSmallRuns. */
 export function shapeCardExtras(doc, card, { fetch: fetchFn, sentRole = null } = {}) {
-  if (!card || (!card.shape && !card.nudge)) return null;
+  if (!card || !card.shape) return null;
   const h = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   return requirementsCard(doc, card, h, fetchFn, sentRole);
 }

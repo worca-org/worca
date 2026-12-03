@@ -6370,8 +6370,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     tagRow.appendChild(tagInput.el);
     head.appendChild(tagRow);
     if (typeof card.note === 'string' && card.note) head.appendChild(make('p', 'ask-rp-why', card.note));
-    // A shaped card follows card.shape; the nudge is advisory.
-    const shapeUi = card.shape || card.nudge
+    // A shaped card follows card.shape only; a stored nudge is ignored (the card is the ordinary run card).
+    const shapeUi = card.shape
       ? shapeCardExtras(doc, card, { fetch, sentRole: sentShapeRole(st.model ? st.model.messages() : [], block.id) }) : null;
     local.shapeUi = shapeUi;
     // A direct Shaper card on the requirements workflow: Shape requirements is its only start button.
@@ -6648,31 +6648,22 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     let shapeBtn = null;
     if (shapeUi) {
       const setLabel = (b, t) => { const n = [...b.childNodes].find((x) => x.nodeType === 3); if (n) n.textContent = t; else b.append(t); };
-      if (card.shape && !shapeUi.requirements) {
+      if (!shapeUi.requirements) {
         setLabel(startBtn, 'Start planning');            // a shaped card is never scheduled
       } else {
-        if (shapeUi.requirements) {
-          // Medium or large: Shape requirements is the one primary, Run as is steps back. Until a
-          // lead is picked it stays in the tab order, aria-disabled, described by "You lead as".
-          shapeBtn = make('button', 'btn btn-sm btn-primary', 'Shape requirements');
-          shapeBtn.type = 'button';
-          shapeBtn.setAttribute('data-ask-card-shape', '');
-          if (!card.shape) startBtn.classList.replace('btn-primary', 'btn-quiet');
-          // The lead and the source branch gate it (aria-disabled, described by "You lead as" and the branch hint):
-          // refreshStartGate paints both, with every other blocker.
-          shapeUi.el.addEventListener('shape-lead-change', () => refreshStartGate());
-          shapeBtn.addEventListener('click', () => {
-            if (shapeUi.blocked() || local.branchBlocked) return;
-            shapeUi.commit();
-            startCard(block, rootEl, local, null, { shaped: true });
-          });
-        } else {
-          shapeBtn = make('button', 'btn btn-sm', 'Shaper');
-          shapeBtn.type = 'button';
-          shapeBtn.dataset.askCardShape = '';
-          shapeBtn.addEventListener('click', () => startCard(block, rootEl, local, null, { shaped: true }));
-        }
-        if (!card.shape) setLabel(startBtn, 'Run as is');   // D32: the choice card's own words, never "anyway"
+        // Medium or large: Shape requirements is the one primary. Until a lead is picked it stays in the
+        // tab order, aria-disabled, described by "You lead as".
+        shapeBtn = make('button', 'btn btn-sm btn-primary', 'Shape requirements');
+        shapeBtn.type = 'button';
+        shapeBtn.setAttribute('data-ask-card-shape', '');
+        // The lead and the source branch gate it (aria-disabled, described by "You lead as" and the branch hint):
+        // refreshStartGate paints both, with every other blocker.
+        shapeUi.el.addEventListener('shape-lead-change', () => refreshStartGate());
+        shapeBtn.addEventListener('click', () => {
+          if (shapeUi.blocked() || local.branchBlocked) return;
+          shapeUi.commit();
+          startCard(block, rootEl, local, null);
+        });
       }
     }
     foot.append(openNp, summary, dismissBtn, laterBtn, ...(shapeBtn ? [shapeBtn] : []), startBtn);
@@ -6861,12 +6852,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       laterBtn.disabled = branch || (direct && lead);
       describedBy(laterBtn, hintId, !!hint);
       if (shapeBtn) {
-        shapeBtn.disabled = busy || !!tagWhy || (direct && wfOff) || (!shapeUi.requirements && branch);
-        if (shapeUi.requirements) {
-          if (lead || branch) shapeBtn.setAttribute('aria-disabled', 'true'); else shapeBtn.removeAttribute('aria-disabled');
-          // described by "You lead as" only once that span exists (the profile is still loading before)
-          describedBy(shapeBtn, shapeUi.labelId, lead && !!shapeUi.el.querySelector(`#${shapeUi.labelId}`));
-        }
+        shapeBtn.disabled = busy || !!tagWhy || (direct && wfOff);
+        if (lead || branch) shapeBtn.setAttribute('aria-disabled', 'true'); else shapeBtn.removeAttribute('aria-disabled');
+        // described by "You lead as" only once that span exists (the profile is still loading before)
+        describedBy(shapeBtn, shapeUi.labelId, lead && !!shapeUi.el.querySelector(`#${shapeUi.labelId}`));
         describedBy(shapeBtn, hintId, !!hint);
       }
       if (rootEl.__rp && rootEl.__rp.tagRules) (direct ? shapeBtn : startBtn).title = tagWhy;
@@ -7231,7 +7220,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     }
   }
 
-  async function startCard(block, rootEl, local, schedule = null, { shaped = false } = {}) {
+  async function startCard(block, rootEl, local, schedule = null) {
     const err = rootEl.querySelector('.ask-card-err');
     const startBtn = rootEl.querySelector('[data-ask-card-start]');
     err.textContent = '';
@@ -7264,7 +7253,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         if (Object.keys(ov.nodes).length) overlay = { nodes: ov.nodes };
       }
       const body = { ...collectCardBody(rootEl, local, block.card || {}, block.id), askThreadId: st.threadId, askCardId: block.id, ...(schedule || {}) };
-      if (local.shapeUi && (shaped || (block.card || {}).shape)) Object.assign(body, local.shapeUi.body());
+      if (local.shapeUi && (block.card || {}).shape) Object.assign(body, local.shapeUi.body());
       if (overlay) body.overlay = overlay;
       // Run chains: "the branch of the run before it" is a flag, and the wire refuses it next to a branch name.
       // Keyed off the schedule being POSTED — a Start now on an after-proposal carries none and keeps the picked branch.
