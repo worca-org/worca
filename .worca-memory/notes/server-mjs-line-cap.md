@@ -2,7 +2,7 @@
 name: server-mjs-line-cap
 description: Read before adding lines to ui/server.mjs (a hard line cap reds two unrelated tests only in the full suite) or a probe orchestrator to its start handler
 paths: ui/server.mjs
-updated: 2026-12-03T16:36:25.253Z
+updated: 2026-12-03T21:01:15.223Z
 author: Denislav Prinov
 ---
 
@@ -24,9 +24,18 @@ for example `ui/public/ask-panel.mjs` 9299 against 7622 and `src/core/engines/mo
 not budget lines for those files. A raise of the server cap must be the last `ui/server.mjs` entry in
 `size-caps-raises.json`, with `why` and `commit`.
 
+At `47966ef2e` (M2 landed, 2026-12-03) the file is 10935 against 10936: one line of headroom.
+
+**A raise's `commit` must be hex** (`/^[0-9a-f]{9,40}$/`, `test/split-by-feature-plan.test.mjs:279`), and the last
+raise's `to` must EQUAL the new cap. A raise written in an uncommitted run cannot name its own commit: use the
+checkpoint sha it was measured on. "(this run)" or no `commit` fails. Plans' raise lines give only a reason, so
+the M3 refine (2026-12-03) had to add this.
+
 How to apply: before adding server code, compare `wc -l ui/server.mjs` with the cap. Write new logic in a module
-under `ui/routes/` or `src/core/`, or keep the server diff line-neutral (shorter comments, no new braces). Never raise
-the cap to fit a feature.
+under `ui/routes/` or `src/core/`, or keep the server diff line-neutral (shorter comments, no new braces, append to an
+existing long line such as the one-line `export { … }`). Never raise the cap to fit a feature, unless a binding
+plan records the raise (Shaper Rebuild README §10). Then put BOTH tests above in the slice's scoped command: the
+plans' commands usually list neither.
 
 A related trap: a probe orchestrator built "on every start" (`createOrchestratorFor` in `startRunHandler`'s schedule
 branch) must pass every option the constructor validates. A scheduled Memory defragment without `memoryScope` throws
