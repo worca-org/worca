@@ -344,45 +344,48 @@ test('modelTier / ctxParentModel / subagentModelCap: the tier rule', async () =>
       assert.equal(ctxParentModel({ claudeOpts: {} }), '');
       assert.equal(ctxParentModel(null), '');
     } },
-    { name: 'subagentModelCap: auto caps only under haiku or sonnet; a pin is lowered only when heavier; inherit never', run: () => {
+    { name: 'subagentModelCap: only auto under a haiku or sonnet step is capped; every pin, inherit and unknown give nothing', run: () => {
       assert.equal(subagentModelCap('auto', 'claude-sonnet-5-5'), 'sonnet');
       assert.equal(subagentModelCap('auto', 'claude-haiku-5-5'), 'haiku');
       assert.equal(subagentModelCap('auto', 'claude-opus-5-5'), '');
       assert.equal(subagentModelCap('auto', 'claude-fable-5-2'), '');
-      assert.equal(subagentModelCap('opus', 'sonnet'), 'sonnet');
-      assert.equal(subagentModelCap('fable', 'sonnet'), 'sonnet');
-      assert.equal(subagentModelCap('fable', 'opus'), 'opus');
-      assert.equal(subagentModelCap('sonnet', 'haiku'), 'haiku');
-      assert.equal(subagentModelCap('sonnet', 'opus'), '');
-      assert.equal(subagentModelCap('opus', 'opus'), '');
-      assert.equal(subagentModelCap('opus', 'fable'), '');
+      for (const [pin, parent] of [['opus', 'sonnet'], ['fable', 'sonnet'], ['fable', 'opus'], ['sonnet', 'haiku'], ['opus', 'opus']]) {
+        assert.equal(subagentModelCap(pin, parent), '', `${pin}/${parent}`);
+      }
       assert.equal(subagentModelCap('inherit', 'sonnet'), '');
       assert.equal(subagentModelCap('', 'sonnet'), '');
-      assert.equal(subagentModelCap('opus', 'gpt-5'), '');
+      assert.equal(subagentModelCap('auto', 'gpt-5'), '');
     } },
   ]);
 });
 
 test('tier cap: the prompt block never offers a heavier model than the parent', async () => {
   await checkRows([
-    { name: 'auto under a sonnet or haiku parent demands that tier and offers nothing heavier', run: () => {
+    { name: 'auto on a Sonnet step offers sonnet or haiku, with the who-checks rubric', run: () => {
       const s = subagentModelDirective('auto', { parentModel: 'claude-sonnet-5-5' });
-      assert.match(s, /`model: "sonnet"`/);
-      assert.doesNotMatch(s, /opus|fable|WHO CHECKS|YOUR call/);
-      assert.match(subagentModelDirective('auto', { parentModel: 'haiku' }), /`model: "haiku"`/);
-      assert.doesNotMatch(subagentModelDirective('auto', { parentModel: 'haiku' }), /sonnet|opus|fable/);
+      assert.match(s, /Legal values: `sonnet`, `haiku`\./);
+      assert.match(s, /WHO CHECKS THE OUTPUT/);
+      assert.match(s, /YOUR call/);
+      assert.match(s, /pass `model` on EVERY Task\/Agent call/);
+      assert.doesNotMatch(s, /opus|fable/);
     } },
-    { name: 'a heavier pin is lowered to the parent\'s tier', run: () => {
-      for (const [pin, parent, cap] of [['opus', 'sonnet', 'sonnet'], ['fable', 'sonnet', 'sonnet'], ['fable', 'opus', 'opus'], ['sonnet', 'haiku', 'haiku']]) {
+    { name: 'auto on a Haiku step offers haiku only', run: () => {
+      const s = subagentModelDirective('auto', { parentModel: 'haiku' });
+      assert.match(s, /Legal values: `haiku`\./);
+      assert.match(s, /WHO CHECKS THE OUTPUT/);
+      assert.match(s, /pass `model` on EVERY Task\/Agent call/);
+      assert.doesNotMatch(s, /sonnet|opus|fable|between two tiers/);
+    } },
+    { name: 'an explicit pin wins over the tier cap', run: () => {
+      for (const [pin, parent] of [['opus', 'sonnet'], ['fable', 'sonnet'], ['fable', 'opus'], ['sonnet', 'haiku']]) {
         const d = subagentModelDirective(pin, { parentModel: parent });
-        assert.match(d, new RegExp('`model: "' + cap + '"`'));
-        assert.doesNotMatch(d, new RegExp('`' + pin + '`'));
+        assert.equal(d, subagentModelDirective(pin));
+        assert.match(d, new RegExp('`model: "' + pin + '"`'));
       }
     } },
     { name: 'an opus or fable parent, and an unknown one, keep today\'s bytes', run: () => {
       for (const policy of ['auto', 'sonnet', 'opus', 'fable', 'inherit', '']) {
         for (const parentModel of ['claude-opus-5-5', 'claude-fable-5-2', '', undefined, 'gpt-5', 'my-model']) {
-          if (policy === 'fable' && parentModel === 'claude-opus-5-5') continue; // lowered by design
           assert.equal(subagentModelDirective(policy, { parentModel }), subagentModelDirective(policy), `${policy}/${parentModel}`);
           assert.equal(fanOutDirective(true, { subagentModel: policy, parentModel }), fanOutDirective(true, { subagentModel: policy }));
         }
