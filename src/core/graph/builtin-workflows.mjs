@@ -512,6 +512,18 @@ export const GRAPH_SHAPE_VERIFY_WORKFLOW = deepFreeze({
 });
 export const SHAPE_VERIFY_WORKFLOW_IDS = Object.freeze([SHAPE_VERIFY_WORKFLOW_ID]);
 
+const SHAPE_UX_PICK_IDS = [SHAPE_UX_WORKFLOW_ID, SHAPE_UX_REQ_WORKFLOW_ID, SHAPE_UX_SLICE_REQ_WORKFLOW_ID];
+const SHAPE_PICK_IDS = [SHAPE_WORKFLOW_ID, SHAPE_REQ_WORKFLOW_ID, SHAPE_SLICE_REQ_WORKFLOW_ID, SHAPE_VERIFY_WORKFLOW_ID, 'wf_shape_slice', ...SHAPE_UX_PICK_IDS];
+
+/** Stored workflow ids a run reads its project node picks from, lowest layer first: the Shaper card saves under wf_shape/wf_shape_ux, but runs start under the variants. */
+export function shaperPickIds(workflowId) {
+  if (typeof workflowId !== 'string' || !SHAPE_PICK_IDS.includes(workflowId)) return Object.freeze([workflowId]);
+  const ids = [SHAPE_WORKFLOW_ID];
+  if (SHAPE_UX_PICK_IDS.includes(workflowId)) ids.push(SHAPE_UX_WORKFLOW_ID);
+  if (!ids.includes(workflowId)) ids.push(workflowId);
+  return Object.freeze(ids);
+}
+
 /** The ids no saved row may claim: writeGraphWorkflow re-mints them, listWorkflows hides them,
  *  DELETE refuses them. wf_workspace_scan and wf_pr_fix are reserved but never listed anywhere;
  *  wf_shape is listed only while the Shape it first gate is on, and wf_shape_ux is never listed. Order is NOT
