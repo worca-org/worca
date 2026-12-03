@@ -24,7 +24,7 @@ import {
   runRootMode, DEFAULT_RUN_ROOT_MODE, setWorcaRoot, settingsFile,
 } from '../src/core/settings.mjs';
 import {
-  createWorktree, sweepRunRoots, sweepLegacyWorktrees, sweepLegacyWorktreesAll,
+  checkoutNameIn, createWorktree, sweepRunRoots, sweepLegacyWorktrees, sweepLegacyWorktreesAll,
   listLocalBranches,
 } from '../src/core/worktree.mjs';
 import { writeRunManifest, readRunManifest, updateRunManifest, rmGuarded } from '../src/core/run-manifest.mjs';
@@ -234,7 +234,7 @@ test('detached single run: worktree under <worcaHome>/runs/<id>/repos/<key>, not
       { name: 'detached: the worktree lands at <worcaHome>/runs/<id>/repos/<projectKey>', run: async () => {
         assert.equal(res.status, 'done', JSON.stringify(res));
         const id = orch.getState().id;
-        const expected = join(await realpath(worcaHome()), 'runs', id, 'repos', projectKey(repo));
+        const expected = join(await realpath(worcaHome()), 'runs', id, 'repos', checkoutNameIn(projectKey(repo), repo));   // #411: a long path shortens it
         assert.equal(seen, expected, `worktree under the run root: ${seen}`);
         assert.equal(orch.getState().branch.runRootMode, 'detached', 'the mode pin rides state.branch');
       } },
@@ -254,14 +254,14 @@ test('detached single run: worktree under <worcaHome>/runs/<id>/repos/<key>, not
         assert.equal(m.projectKey, projectKey(repo));
         assert.equal(m.projectDir, repo, 'the REAL repo — what `git worktree remove` needs');
         assert.equal(m.worktreeDir,
-          join(await realpath(worcaHome()), 'runs', orch.getState().id, 'repos', m.projectKey));
+          join(await realpath(worcaHome()), 'runs', orch.getState().id, 'repos', checkoutNameIn(m.projectKey, repo)));
       } },
       { name: 'detached: the default workflow writes <runRoot>/CLAUDE.md and the EXTENDED run.json', run: () => {
         assert.equal(res.status, 'done', JSON.stringify(res));
         assert.ok(assembled, '<runRoot>/CLAUDE.md existed during the run (§9.2 post-condition)');
         assert.match(assembled.text, new RegExp(`^# Worca CC run ${orch.getState().id}\\n`));
         assert.match(assembled.text, /UNCOMMITTED-TOKEN-2/, 'the REAL dir was inlined, not the checkout');
-        assert.match(assembled.text, new RegExp(`repos/${projectKey(repo)}`), 'the roster names the checkout path');
+        assert.match(assembled.text, new RegExp(`repos/${checkoutNameIn(projectKey(repo), repo)}`), 'the roster names the checkout path');
         // §5.4: the roster carries each member's branch and checkpoint ref.
         assert.match(assembled.text, new RegExp(`branch: \`${orch.getState().branch.feature}\``));
         assert.match(assembled.text, /checkpoint: `[0-9a-f]{7,}`/, 'the diff base is in the roster');

@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { posix } from './helpers/posix-path.mjs';
 
 import {
+  checkoutNameIn, memberCheckoutDir,
   sanitizeBranchName,
   suggestBranchName,
   listLocalBranches,
@@ -342,6 +343,13 @@ test('createWorktree: a checkoutName that would overflow the fsmonitor socket pa
   const gitDir = spawnSync('git', ['-C', wt.worktreeDir, 'rev-parse', '--absolute-git-dir']).stdout.toString().trim();
   assert.equal(basename(gitDir), got, 'git named the admin dir after the shortened checkout');
   assert.ok(Buffer.byteLength(join(gitDir, 'fsmonitor--daemon.ipc')) <= limit, 'the socket path fits sun_path');
+  // A path derived after the fact (checkout.mjs checkoutPathFor, the mount rescue) names the same folder, without git.
+  assert.equal(checkoutNameIn(name, repo), got, 'checkoutNameIn gives the name createWorktree gave');
+  assert.equal(checkoutNameIn(name, null), name, 'no project dir: unchanged');
+  const members = [{ projectKey: name, projectDir: repo }, { projectKey: 'other-1234abcd', worktreeDir: '/kept/here' }];
+  assert.equal(memberCheckoutDir(members, name, base), join(base, got), 'no recorded dir: the shortened name under reposDir');
+  assert.equal(memberCheckoutDir(members, 'other-1234abcd', base), '/kept/here', 'a recorded worktreeDir wins');
+  assert.equal(memberCheckoutDir(undefined, 'gone-1234abcd', base), join(base, 'gone-1234abcd'), 'no member: the key itself');
 });
 
 test('createWorktree: omitting baseDir preserves the legacy default byte-for-byte', async () => {

@@ -14,7 +14,7 @@ import { templateRepo } from './helpers/git-dir.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
-import { createWorktree, sweepRunRoots } from '../src/core/worktree.mjs';
+import { checkoutNameIn, createWorktree, sweepRunRoots } from '../src/core/worktree.mjs';
 import { readRunManifest } from '../src/core/run-manifest.mjs';
 import { checkoutRecordsFor, lookupPipelineRow, runRootSweepLookups } from '../src/core/artifacts.mjs';
 import { archivePipeline } from '../src/core/pipeline-delete.mjs';
@@ -36,7 +36,7 @@ async function seedDoneRun(repo, feature, { status = 'done', runRootMode = 'deta
   const { id, dir, key } = await seedPipeline(repo, { status,
     branch: { source: 'main', feature, runRootMode, worktreeRemoved: true, branchKept: true } });
   const worktreeDir = runRootMode === 'detached'
-    ? join(worcaHome(), 'runs', id, 'repos', key)
+    ? join(worcaHome(), 'runs', id, 'repos', checkoutNameIn(key, repo))   // the name createWorktree gives it (#411)
     : join(await realpath(repo), '.worca-cc', 'worktrees', id);
   getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.worktreeDir', ?) WHERE id = ?`).run(worktreeDir, id);
   return { id, dir, key };

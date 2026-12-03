@@ -17,7 +17,7 @@ import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { listAllPipelines, readPipelineForResume, slugify } from '../src/core/artifacts.mjs';
-import { sanitizeBranchName } from '../src/core/worktree.mjs';
+import { checkoutNameIn, sanitizeBranchName } from '../src/core/worktree.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { readRunManifest } from '../src/core/run-manifest.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -380,7 +380,7 @@ test('detached workspace run: member worktrees under runs/<id>/repos/<key>, cwd 
       assert.ok(live, 'both member worktrees were registered');
       for (const dir of [a, b]) {
         const k = projectKey(dir);
-        assert.match(posix(live[k]), new RegExp(`/runs/${live.id}/repos/${k}$`),
+        assert.match(posix(live[k]), new RegExp(`/runs/${live.id}/repos/${checkoutNameIn(k, dir)}$`),
           `member ${k} worktree sits under the run root: ${live[k]}`);
         assert.ok(!existsSync(join(dir, '.worca-cc')), `nothing was created inside member ${k}'s repo`);
       }
@@ -467,7 +467,7 @@ test('detached single project: state.branches is live from construction and ever
       assert.ok(seen.length >= 3);
       for (const s of seen) {
         assert.equal(s.cwd, liveWorktree, `node ${s.key} cwd is its OWN worktree`);
-        assert.match(posix(s.cwd), new RegExp(`/runs/${id}/repos/${projectKey(repo)}$`), 'under the run root');
+        assert.match(posix(s.cwd), new RegExp(`/runs/${id}/repos/${checkoutNameIn(projectKey(repo), repo)}$`), 'under the run root');
         assert.notEqual(s.cwd, s.runRoot, 'single mode never starts at the run root itself');
         assert.equal(s.workspace, false, 'no workspace channel on a single-project run');
       }

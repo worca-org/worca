@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { dirname, basename, join, resolve, sep } from 'node:path';
 import { getDb, tx } from './db.mjs';
 import { worcaHome } from './projects.mjs';
-import { createWorktree, removeWorktree, worktreePathForBranch, snapshotWorktreePatch } from './worktree.mjs';
+import { checkoutNameIn, createWorktree, removeWorktree, worktreePathForBranch, snapshotWorktreePatch } from './worktree.mjs';
 import { staleGitLockNote } from './git-lock.mjs';
 import { readRunManifest, writeRunManifest, updateRunManifest, rmGuarded, RETAIN_REASONS, liveRetainMembers } from './run-manifest.mjs';
 import { findPipelineRowById, retainedWorkFor, checkoutRecordsFor, readPrState, appendAuditById,
@@ -77,7 +77,7 @@ export function checkoutPathFor(row, member) {
   if (member.br?.worktreeDir) return resolve(member.br.worktreeDir);
   const mode = member.br?.runRootMode || parse(row.workspace_meta)?.runRootMode || 'legacy';
   return mode === 'detached'
-    ? join(worcaHome(), 'runs', row.id, 'repos', member.projectKey)
+    ? join(worcaHome(), 'runs', row.id, 'repos', checkoutNameIn(member.projectKey, member.projectDir))   // createWorktree's name (#411)
     : join(member.projectDir, '.worca-cc', 'worktrees', row.id);
 }
 

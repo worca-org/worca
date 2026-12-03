@@ -20,6 +20,7 @@ import { GRAPH_SHAPE_WORKFLOW, GRAPH_DEFAULT_WORKFLOW } from '../src/core/graph/
 import { DEFAULT_PERSPECTIVES } from '../src/shared/shape/perspectives.mjs';
 import { roundCounts } from '../src/shared/review/findings.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { checkoutNameIn } from '../src/core/worktree.mjs';
 
 useTempHome(after);
 
@@ -207,10 +208,11 @@ function parityNormalizer(orch, dir) {
   pairs.sort((a, b) => b[0].length - a[0].length);
   const id = orch.getState().id;
   const key = basename(storeDir);
+  const checkout = checkoutNameIn(key, dir);   // #411: the checkout dir, shortened on a long path
   return (s) => {
     let t = String(s);
     for (const [v, name] of pairs) t = t.split(v).join(name);
-    return t.split(id).join('$RUN').split(key).join('$KEY').replace(/\b\d\d-\d\d-\d\d-/g, '$TS-');
+    return t.split(id).join('$RUN').split(key).join('$KEY').split(`repos/${checkout}`).join('repos/$KEY').replace(/\b\d\d-\d\d-\d\d-/g, '$TS-');
   };
 }
 const sortKeys = (v) => (Array.isArray(v) ? v.map(sortKeys)

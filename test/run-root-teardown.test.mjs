@@ -19,7 +19,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
-import { createWorktree } from '../src/core/worktree.mjs';
+import { checkoutNameIn, createWorktree } from '../src/core/worktree.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { readPipelineForResume, readPipelineByKey, listPipelines } from '../src/core/artifacts.mjs';
@@ -189,7 +189,7 @@ test('detached + keep on-success: a finished run keeps its checkout, protected a
       const st = orch.getState();
       const key = projectKey(repo);
       const runRoot = join(worcaHome(), 'runs', st.id);
-      assert.ok(existsSync(join(runRoot, 'repos', key)), 'the checkout is re-created at runs/<id>/repos/<key>');
+      assert.ok(existsSync(join(runRoot, 'repos', checkoutNameIn(key, repo))), 'the checkout is re-created at runs/<id>/repos/<key>');
       assert.equal((await readRunManifest(runRoot))?.retain?.reason, 'checkout');
       // A later persist of the in-memory state must not erase the targeted checkout stamp.
       await orch._persist();
