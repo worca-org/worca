@@ -58,7 +58,7 @@ export const SOURCE_BRANCH_TEXT = Object.freeze({
   /** The refusal of a user-level write. */
   perProject: `${CHAT_SOURCE_BRANCH_ID} is set per project. ${WHERE}`,
   invalid: `${CHAT_SOURCE_BRANCH_ID} must be one of ${CHAT_SOURCE_BRANCH_MODES.join(' | ')}`,
-  failedList: 'Could not load the branches.',
+  failedList: 'Could not load the branches. Open the list again.',
   fixedNeedsBranch: `${CHAT_SOURCE_BRANCH_LABELS.fixed} needs a branch. ${WHERE}`,
   fixedPick: `Pick a branch for ${CHAT_SOURCE_BRANCH_LABELS.fixed}.`,
   fixedNeedsName: `${CHAT_SOURCE_BRANCH_LABELS.fixed} needs a branch name.`,
@@ -90,7 +90,7 @@ export function fixedBranchMissing(branch) {
 
 /** POST /api/run: the remote could not be reached, so the fixed branch of a workspace member could not be checked. */
 export function fixedBranchUnchecked(branch) {
-  return `The fixed branch ${quoteName(branch)} could not be checked: the remote could not be reached. Try again.`;
+  return `The fixed branch ${quoteName(branch)} could not be checked: the remote could not be reached. Start the run again.`;
 }
 
 /** The `fixed` refusal of a project proposal with no branch: tells the assistant to tell the user or name a branch. */

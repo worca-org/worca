@@ -98,7 +98,7 @@ test('a stored name that is not in the list shows "(not found)", selected', asyn
 
 test('a failed load shows the failed line in the only option, and keeps a stored name', async () => {
   const failed = await mount({ ok: false, json: async () => ({}) });
-  assert.equal(failed.picker.select.options[0].textContent, 'Could not load the branches.');
+  assert.equal(failed.picker.select.options[0].textContent, 'Could not load the branches. Open the list again.');
   assert.equal(failed.picker.read(), null);
   const kept = await mount({ ok: false, json: async () => ({}) }, 'release/x');
   assert.equal(kept.picker.read(), 'release/x');
