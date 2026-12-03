@@ -24,7 +24,8 @@ test('the canonical card passes validateQuestion with R4\'s words; the ask input
   assert.equal(c.flow, 'shape-choice');
   assert.equal(c.heading, 'Your turn: plan it first?');
   assert.equal(c.question, 'This looks like a big task. Use Shaper?');
-  assert.deepEqual(c.options.map((o) => [o.id, o.label, o.description]), [['use_shaper', 'Use Shaper', 'questions, then a plan to approve'], ['run_as_is', 'Run as is', 'straight to building']]);
+  assert.equal(c.why, 'Shaper settles the open decisions, then splits the work into small stories you approve before anything is built.');
+  assert.deepEqual(c.options.map((o) => [o.id, o.label, o.description]), [['use_shaper', 'Use Shaper', 'questions, then stories to approve'], ['run_as_is', 'Run as is', 'straight to building']]);
   const v = validateQuestion(shapeChoiceAsk());
   assert.equal(v.ok, true);
   assert.equal(isShapeChoiceInput(shapeChoiceAsk()), true);

@@ -79,18 +79,18 @@ test('app.js registers the question card before the chat mounts (D5 Open in worc
 
 const SHAPE_CHOICE = { kind: 'card', id: 'card_0000000c', state: 'proposed', card: { type: 'question', answer: 'choice', flow: 'shape-choice',
   heading: 'Your turn: plan it first?', question: 'This looks like a big task. Use Shaper?',
-  why: 'Shaper asks the open decisions first and shows you the plan before anything is built.',
-  options: [{ id: 'use_shaper', label: 'Use Shaper', description: 'questions, then a plan to approve' }, { id: 'run_as_is', label: 'Run as is', description: 'straight to building' }] } };
+  why: 'Shaper settles the open decisions, then splits the work into small stories you approve before anything is built.',
+  options: [{ id: 'use_shaper', label: 'Use Shaper', description: 'questions, then stories to approve' }, { id: 'run_as_is', label: 'Run as is', description: 'straight to building' }] } };
 
 test('the plan-it-first card: heading, question, why line, both tiles with their sub lines; a pick posts { choice }', async () => {
   const { ctx, posts } = ctxOf();
   const { el } = buildQuestionCard(SHAPE_CHOICE, ctx);
   assert.equal(el.querySelector('.chat-rc-q-head').textContent, 'Your turn: plan it first?');
   assert.equal(el.querySelector('.qtext-t').textContent, 'This looks like a big task. Use Shaper?');
-  assert.match(el.querySelector('.qwhy').textContent, /^Shaper asks the open decisions first/);
+  assert.match(el.querySelector('.qwhy').textContent, /^Shaper settles the open decisions, then splits the work into small stories/);
   const opts = [...el.querySelectorAll('.qopt')];
   assert.deepEqual(opts.map((o) => [o.querySelector('.chat-q-opt-label').textContent, o.querySelector('.chat-q-opt-sub').textContent]),
-    [['Use Shaper', 'questions, then a plan to approve'], ['Run as is', 'straight to building']]);
+    [['Use Shaper', 'questions, then stories to approve'], ['Run as is', 'straight to building']]);
   assert.match(el.textContent, /0 of 1 answered/);
   const go = el.querySelector('[data-qpanel-submit]');
   assert.equal(go.textContent, 'Answer');
