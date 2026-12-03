@@ -280,3 +280,22 @@ test('tagBreakdowns: the same filter and window as aggregate(); no records in ra
   assert.equal(f[0].rows.reduce((a, r) => a + r.usd, 0), 4.5);
   assert.deepEqual(tagBreakdowns(tagged, { range: 'last-month', now: NOW, keys: ['cc'] }).map((x) => [x.key, x.rows.length]), [['cc', 0]]);
 });
+
+test('an @shared actor: the label is the known name, the key (filter, CSV) stays the actor; the run row carries actorLabel', () => {
+  const key = 'aaaaaaaaaaaaaaaa@shared';
+  const recs = [
+    { ...makeRecord({ id: 's1', usd: 3, actor: key }), actorName: 'Ada Lovelace' },
+    { ...makeRecord({ id: 's2', usd: 2, actor: key }), actorName: 'Ada Lovelace' },
+    makeRecord({ id: 's3', usd: 1, actor: 'bbbbbbbbbbbbbbbb@shared' }),
+  ];
+  const agg = aggregate(recs, { range: 'all', now: NOW, groupBy: 'actor' });
+  const rows = agg.breakdowns.actor.rows ?? agg.breakdowns.actor;
+  const ada = rows.find((r) => r.key === key);
+  assert.equal(ada.label, 'Ada Lovelace');
+  assert.equal(rows.find((r) => r.key === 'bbbbbbbbbbbbbbbb@shared').label, 'bbbbbbbbbbbbbbbb@shared', 'unknown: the key');
+  assert.equal(aggregate(recs, { range: 'all', now: NOW, filter: { actor: key } }).runs.length, 2, 'the filter takes the key');
+  const run = agg.runs.find((r) => r.id === 's1');
+  assert.equal(run.actor, key);
+  assert.equal(run.actorLabel, 'Ada Lovelace');
+  assert.ok(toCsv(agg.runs).includes(key) && !toCsv(agg.runs).includes('Ada Lovelace'), 'CSV keeps the key');
+});

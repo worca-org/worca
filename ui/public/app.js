@@ -24894,16 +24894,16 @@ async function ensureTmLeaderboardPrs() {
   repaintTmAfterPrs(scopeId);
 }
 
-/** Does this actor label name the viewer? A shared sign-in knows its name; otherwise the server's names and the viewer's actor key decide. */
+/** Does this actor label name the viewer? A shared sign-in knows its name; the server's names and the viewer's actor key decide the rest (a `HASH@shared` record matches by key and by its known name). */
 function tmIsViewerLabel(label) {
   if (!label) return false;
-  if (viewer.shared) return isViewer(label);
+  if (viewer.shared && isViewer(label)) return true;
   const data = tmState.data;
   if (!data) return false;
   if (tmState.viewerMatch?.data !== data) {
     const who = data.viewer || {};
     const labels = new Set((who.names || []).map((n) => String(n).toLowerCase()));
-    if (who.actorKey) for (const r of data.records || []) if (r.actor && r.actorKey === who.actorKey) labels.add(r.actor.toLowerCase());
+    if (who.actorKey) for (const r of data.records || []) if (r.actor && r.actorKey === who.actorKey) { labels.add(r.actor.toLowerCase()); if (r.actorName) labels.add(String(r.actorName).toLowerCase()); }
     tmState.viewerMatch = { data, labels };
   }
   return tmState.viewerMatch.labels.has(String(label).toLowerCase());

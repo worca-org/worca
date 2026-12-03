@@ -103,7 +103,7 @@ export const DIMENSIONS = {
   // A hand-written or future record may carry no `result`: without the guard it became the stack
   // key "undefined" with an undefined label.
   result: (r) => [{ key: typeof r.result === 'string' && r.result ? r.result : NONE, label: typeof r.result === 'string' && r.result ? r.result : 'Unknown result' }],
-  actor: (r) => [{ key: r.actor || NONE, label: r.actor || 'No actor' }],
+  actor: (r) => [{ key: r.actor || NONE, label: r.actorName || r.actor || 'No actor' }],
   source: (r) => (r.source
     ? [{ key: `${r.source.type}:${r.source.ref ?? r.source.url ?? ''}`, label: [r.source.ref, r.source.title].filter(Boolean).join(' ') || r.source.url || r.source.type, sub: r.source.type }]
     : [{ key: NONE, label: 'No ticket', sub: 'ad-hoc prompts' }]),
@@ -347,6 +347,7 @@ function toRunRow(r, humanRateUsd = 0) {
     reviewCycles: isNum(r.cycles?.review) ? r.cycles.review : null,
     pr: r.pr && (r.pr.url || r.pr.number != null) ? { number: Number.isInteger(r.pr.number) ? r.pr.number : null, url: safeHttpUrl(r.pr.url) } : null,
     actor: r.actor ?? null,
+    actorLabel: r.actorName || r.actor || null,
     source: r.source ? [r.source.ref, r.source.title].filter(Boolean).join(' ') : null,
     projects: r.target?.kind === 'workspace'
       ? [...new Set((Array.isArray(r.target.touched) ? r.target.touched.filter((p) => typeof p === 'string') : []).map(canonicalMetricsSlug))]

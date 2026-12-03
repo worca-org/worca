@@ -28,6 +28,7 @@ export function recordFact(r) {
   return {
     id: r.id,
     person: typeof r.actor === 'string' && r.actor ? r.actor : null,
+    ...(typeof r.actorName === 'string' && r.actorName ? { personLabel: r.actorName } : {}),
     project,
     workflow: r.workflow?.name || r.workflow?.id || null,
     status: STATUS[r.result] || null,

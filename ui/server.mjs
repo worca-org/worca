@@ -2797,6 +2797,13 @@ const startRunHandler = async (req, res) => {
       ? (typeof internal.runNowBy === 'string' && internal.runNowBy ? internal.runNowBy
         : typeof stored.startedBy === 'string' && stored.startedBy ? stored.startedBy : null)
       : (req._startedBy || startedByOf(req));
+    // The identity source that named it (decides `HASH@shared` in the team metrics record). Only the four known
+    // sources are kept; a ticket takes its stored (or Run-now) source, an invokeStartRun start with none stays NULL.
+    const sourceOf = (v) => (['access', 'header', 'operator', 'local'].includes(v) ? v : null);
+    const startedBySource = internal
+      ? (typeof internal.runNowBy === 'string' && internal.runNowBy ? sourceOf(internal.runNowBySource)
+        : typeof stored.startedBy === 'string' && stored.startedBy ? sourceOf(stored.startedBySource) : null)
+      : (req._startedBy ? sourceOf(req._startedBySource) : resolveIdentity(req).source);
 
     // Mutual exclusion: exactly one of workspaceId / projectDir / noProject (§2.6, P3 CONTRACT §3).
     if (body.noProject !== undefined && body.noProject !== null && typeof body.noProject !== 'boolean') {
@@ -3217,6 +3224,7 @@ const startRunHandler = async (req, res) => {
         title, extras, agentsDir: AGENTS_DIR, workflowId, template: workflowRow, guardrailsId,
         ...(mcpOptOut.length ? { mcpOptOut } : {}),
         startedBy,
+        startedBySource,
         humanInLoop: bodyHumanInLoop ?? true,
         ...(memoryScope ? { memoryScope } : {}),
         ...(noMemory ? { noMemory: true } : {}),
@@ -3322,7 +3330,7 @@ const startRunHandler = async (req, res) => {
         });
         const refused = await scheduledStartRefusal(probe, runEngine, presetRow);
         if (refused) return res.status(409).json(refused);
-        return res.status(202).json(await scheduleRequest({ body: runOverlay ? { ...body, overlay: runOverlay } : body, sched, title, askLink, budget, workspaceId: ws.id, projectDir: projects[0].projectDir, startedBy,
+        return res.status(202).json(await scheduleRequest({ body: runOverlay ? { ...body, overlay: runOverlay } : body, sched, title, askLink, budget, workspaceId: ws.id, projectDir: projects[0].projectDir, startedBy, startedBySource,
           preset: presetRow ? { id: presetRow.id, name: presetRow.name, owner: presetOwner, overrides: overriddenKeys(body, presetRow.setup) } : null }));
       }
       const mcpOptOut = await knownMcpOptOut(optOut.list, mcpWorkspaceTarget(ws));
@@ -3364,6 +3372,7 @@ const startRunHandler = async (req, res) => {
         guardrailsId, ...(guardrailsNote ? { guardrailsNote } : {}),
         ...(mcpOptOut.length ? { mcpOptOut } : {}),
         startedBy,
+        startedBySource,
         ...(req._prWatchRunId ? { prWatchRunId: req._prWatchRunId } : {}),
         ...(reportTo ? { reportTo } : {}),   // A6 D15: the pipeline row names the ticket, so write-back reports to it
         branch,
@@ -3502,7 +3511,7 @@ const startRunHandler = async (req, res) => {
         });
         const refused = await scheduledStartRefusal(probe, runEngine, presetRow);
         if (refused) return res.status(409).json(refused);
-        return res.status(202).json(await scheduleRequest({ body: storedBody, sched, title, askLink, budget, projectDir, startedBy,
+        return res.status(202).json(await scheduleRequest({ body: storedBody, sched, title, askLink, budget, projectDir, startedBy, startedBySource,
           preset: presetRow ? { id: presetRow.id, name: presetRow.name, owner: presetOwner, overrides: overriddenKeys(body, presetRow.setup) } : null }));
       }
       const mcpOptOut = await knownMcpOptOut(optOut.list, { kind: 'project', key: runKey, name: path.basename(projectDir), rank: 0 });
@@ -3538,6 +3547,7 @@ const startRunHandler = async (req, res) => {
         guardrailsId, ...(guardrailsNote ? { guardrailsNote } : {}),
         ...(mcpOptOut.length ? { mcpOptOut } : {}),
         startedBy,
+        startedBySource,
         ...(req._prWatchRunId ? { prWatchRunId: req._prWatchRunId } : {}),
         ...(reportTo ? { reportTo } : {}),   // A6 D15: the pipeline row names the ticket, so write-back reports to it
         branch,
@@ -3895,7 +3905,7 @@ async function validateResumeTarget(pipelineId) {
 }
 
 /** The request a ticket stores: the validated body minus schedule fields and uploads. */
-async function storedRequestOf(body, stageId, projectDir, startedBy = null, preset = null) {
+async function storedRequestOf(body, stageId, projectDir, startedBy = null, preset = null, startedBySource = null) {
   const request = { ...body };
   // presetId: the link lives in the ticket's preset_id column (v63), never in the replayed body.
   for (const k of ['scheduledFor', 'repeat', 'after', 'afterPolicy', 'sourceFromPrevious', 'ifMissed', 'graceMin', 'extras', 'internal', 'presetId', ...(body.repeat ? ['rerunOf'] : [])]) delete request[k];   // a one-off fire keeps rerunOf; a repeat's fires are not reruns
@@ -3907,19 +3917,19 @@ async function storedRequestOf(body, stageId, projectDir, startedBy = null, pres
   }
   const extrasPaths = await writeExtras(stageId, body.extras, path.join(scheduleStageDir(stageId), 'extras'));
   // The preset a ticket follows is named in `internal` for messages and read by its owner (D3).
-  request.internal = { extrasPaths, ...(startedBy ? { startedBy } : {}),
+  request.internal = { extrasPaths, ...(startedBy ? { startedBy, ...(startedBySource ? { startedBySource } : {}) } : {}),
     ...(preset ? { presetName: preset.name, ...(typeof preset.owner === 'string' && preset.owner ? { presetOwner: preset.owner } : {}),
       ...(Array.isArray(preset.overrides) && preset.overrides.length ? { presetOverrides: preset.overrides } : {}) } : {}) };
   return request;
 }
 
 /** Turn a validated run request into a ticket (or a recurring schedule). 202 body. */
-async function scheduleRequest({ body, sched, title, askLink, budget, projectDir, workspaceId = null, startedBy = null, preset = null }) {
+async function scheduleRequest({ body, sched, title, askLink, budget, projectDir, workspaceId = null, startedBy = null, startedBySource = null, preset = null }) {
   const target = workspaceId ? { workspaceId } : { projectDir };
   let ticket, schedule = null;
   if (sched.repeat) {
     const id = `sch_${randomBytes(4).toString('hex')}`;
-    const request = await storedRequestOf(body, id, projectDir, startedBy, preset);
+    const request = await storedRequestOf(body, id, projectDir, startedBy, preset, startedBySource);
     ({ schedule, ticket } = createSchedule({
       id, title, ...target, request, rule: sched.repeat.rule, overlap: sched.repeat.overlap,
       maxFailures: sched.repeat.maxFailures, ifMissed: sched.ifMissed, graceMin: sched.graceMin,
@@ -3933,7 +3943,7 @@ async function scheduleRequest({ body, sched, title, askLink, budget, projectDir
     }
   } else {
     const id = randomUUID();
-    const request = await storedRequestOf(body, id, projectDir, startedBy, preset);
+    const request = await storedRequestOf(body, id, projectDir, startedBy, preset, startedBySource);
     // Both arms carry ifMissed / graceMin: parseScheduleRequest filled them with the Settings defaults
     // (an after body may not name them), and a chained ticket later moved to a time shows them.
     const chain = sched.after ? {
@@ -4003,7 +4013,7 @@ async function invokeAskCard({ threadId, cardId, body, actor }) {
   return out;
 }
 
-async function invokeStartRun(body, internal, { startedBy = null, runId = null, prWatchRunId = null, roundOf = null, extrasFiles = null, reportTo = null, automation = false, mergeIn = null, workflowTest = null } = {}) {
+async function invokeStartRun(body, internal, { startedBy = null, startedBySource = null, runId = null, prWatchRunId = null, roundOf = null, extrasFiles = null, reportTo = null, automation = false, mergeIn = null, workflowTest = null } = {}) {
   const files = Array.isArray(extrasFiles) && extrasFiles.length ? extrasFiles : null;
   const id = files ? (runId || randomUUID()) : runId;   // the extras folder is named by the run id
   const run = async (extrasPaths, staged = null) => {
@@ -4013,7 +4023,7 @@ async function invokeStartRun(body, internal, { startedBy = null, runId = null, 
       status(code) { this.statusCode = code; return this; },
       json(payload) { out = { status: this.statusCode, body: payload }; return this; },
     };
-    await startRunHandler({ body, headers: {}, _internal: internal, _startedBy: startedBy, _runId: id,
+    await startRunHandler({ body, headers: {}, _internal: internal, _startedBy: startedBy, _startedBySource: startedBySource, _runId: id,
       _prWatchRunId: prWatchRunId, ...(roundOf ? { _roundOf: roundOf } : {}), ...(extrasPaths ? { _extrasPaths: extrasPaths } : {}),
       ...(reportTo ? { _reportTo: reportTo } : {}), ...(automation ? { _automation: true } : {}), ...(mergeIn ? { _mergeIn: mergeIn } : {}), ...(workflowTest ? { _workflowTest: workflowTest } : {}) }, res);
     if (staged && out.status >= 200 && out.status <= 299) dropStagedOnceCopied(id, staged.drop);
@@ -4195,7 +4205,9 @@ async function fireTicket(ticket) {
     body.featureBranch = `${body.featureBranch.trim()}-${stamp}`;
   }
   // A "Run now" click names its clicker for this one firing (scheduleVerb records it).
-  const runNowBy = RUN_NOW_BY.get(ticket.id) || null; RUN_NOW_BY.delete(ticket.id);
+  const runNowEntry = RUN_NOW_BY.get(ticket.id) || null; RUN_NOW_BY.delete(ticket.id);
+  const runNowBy = runNowEntry && typeof runNowEntry === 'object' ? runNowEntry.by : runNowEntry;
+  const runNowBySource = runNowEntry && typeof runNowEntry === 'object' ? runNowEntry.source : null;
   // Enforced tags (D11): saved at creation; a firing fills only what became mandatory since (after #718
   // inheritance above), then re-checks. A start it would refuse is SKIPPED with the reason — never started
   // untagged, and never a failure (the handler gate exempts fired tickets, D10).
@@ -4207,7 +4219,7 @@ async function fireTicket(ticket) {
   });
   if (tagCheck.error) return { ok: false, skip: true, error: tagCheck.error };
   if (tagCheck.enforced) body.tags = tagCheck.tags;
-  const out = await invokeStartRun(body, { ticket, ...(runNowBy ? { runNowBy } : {}) });
+  const out = await invokeStartRun(body, { ticket, ...(runNowBy ? { runNowBy, ...(runNowBySource ? { runNowBySource } : {}) } : {}) });
   if (out.status === 200 && out.body && out.body.runId) return { ok: true };
   const error = (out.body && out.body.error) || `the run could not be started (HTTP ${out.status})`;
   return { ok: false, error, transient: out.status >= 500 };
@@ -4431,7 +4443,7 @@ const BRANCH_SETTLED = new Set(['done', 'stopped', 'error', 'interrupted']);
 //   verb 'delete'    cancel a one-off ticket, or delete a series
 //   verb 'run-now'   start a ticket now, or one extra run of a series (not an occurrence)
 //   verb 'pause' | 'resume' | 'skip-next'   a series only
-async function scheduleVerb(verb, id, body = {}, { by = null } = {}) {
+async function scheduleVerb(verb, id, body = {}, { by = null, bySource = null } = {}) {
   const found = findScheduleItem(id);
   const out = (status, payload) => ({ status, body: payload });
   if (!found) return out(404, { error: 'schedule not found' });
@@ -4532,7 +4544,7 @@ async function scheduleVerb(verb, id, body = {}, { by = null } = {}) {
     }
     const ticket = found.kind === 'recurring' ? runScheduleNow(found.item.id, { by: by || undefined }) : requestRunNow(found.item.id, { by: by || undefined });
     if (!ticket) return out(409, { error: `this ${found.kind === 'recurring' ? 'schedule' : 'run'} is ${found.item.status} and cannot be started` });
-    if (by) RUN_NOW_BY.set(ticket.id, by);
+    if (by) RUN_NOW_BY.set(ticket.id, bySource ? { by, source: bySource } : by);
     emitChanged('schedules-changed', 'run-now');
     emitChanged('notifications-changed');
     await schedulerTick();
