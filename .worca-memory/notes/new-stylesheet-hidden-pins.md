@@ -2,7 +2,7 @@
 name: new-stylesheet-hidden-pins
 description: Tests outside a feature's own list that a new ui/public stylesheet, icon or design-system doc edit trips; read before planning or reviewing CSS, an icon or a gu
 paths: ui/public/**/*.css, ui/public/parts.json, ui/public/icons.mjs, ui/public/shell/self-hosted.css, docs/design-system.md
-updated: 2026-12-03T12:49:09.096Z
+updated: 2026-12-03T18:23:37.836Z
 author: Denislav Prinov
 ---
 
@@ -69,3 +69,11 @@ pair whose order flipped list those with equal specificity (css-what in node_mod
 property and a shared class on the rightmost compound. At 08-2 the 5 hits all set the same value or different
 longhands. The CSS-reading test rows (`readFileSync('…/shape-it.css')` + regex) then go red: they must read the new
 part plus the old one in parts order. `git grep -l <part>.css -- test` lists them.
+
+**A shadow on an overlay of a "no shadow" component (chat widgets sheet, 02-3, 2026-12-03).** Two
+`ui-design-language` rows meet: "chat widgets: no resting shadow" bans `box-shadow` on ANY selector naming
+`.chat-widget*` (a `[data-sheet="open"]` state does not exempt it), and A2 "floating shadow tokens only on floating
+surfaces" allows `--shadow-sheet`/`--shadow-pop` only on a selector matching its FLOATING list (`dialog`, …). What passed
+both: the shadow on an attribute selector of the open state, `.chat-page[data-widgets-sheet="open"] >
+[data-chat-widgets][role="dialog"]`, with `role="dialog"` set only while open (`test/ask-panel.test.mjs` forbids a
+resting `[role="dialog"]` in the page).
