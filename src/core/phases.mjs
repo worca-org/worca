@@ -216,7 +216,7 @@ export function investigatorAgents(ctx) {
   const effort = ctxSubagentEffort(ctx);
   if (!effort) return undefined;
   const pin = ctxSubagentModel(ctx);
-    return {
+  return {
     [INVESTIGATOR_AGENT]: {
       description: 'Read-only investigator for one project or area; reports its findings to the agent that dispatched it.',
       prompt: 'You are a read-only investigator dispatched by a worca pipeline agent. Investigate exactly what you were asked, in the directories you were given. Never edit, write, commit, branch or spawn sub-agents. Report concrete findings with file paths, then stop.',
