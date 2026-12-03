@@ -272,7 +272,8 @@ export function writeProjectSettings(scope, patch, { roles = null } = {}) {
         if (value === null) delete night[entry.path[0]]; else night[entry.path[0]] = value;
       } else setPath(settings, entry.path, value);
     }
-    if (settings.chat?.sourceBranch === 'fixed' && !settings.chat.sourceBranchFixed) throw badPatch(SOURCE_BRANCH_TEXT.fixedNeedsBranch);
+    const touchesSource = items.some(({ entry }) => entry.id === CHAT_SOURCE_BRANCH_ID || entry.id === CHAT_SOURCE_BRANCH_FIXED_ID);
+    if (touchesSource && settings.chat?.sourceBranch === 'fixed' && !settings.chat.sourceBranchFixed) throw badPatch(SOURCE_BRANCH_TEXT.fixedNeedsBranch);
     if (Object.keys(settings).length) extra.settings = settings; else delete extra.settings;
     if (Object.keys(night).length) extra.nightMode = night; else delete extra.nightMode;
     prepare(`INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra) VALUES (?, ?, '[]', NULL, ?)

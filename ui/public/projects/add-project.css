@@ -17,5 +17,5 @@
 #proj-add-folder-pane .path-row{flex-wrap:wrap;}
 #proj-add-folder-pane .path-row > input{flex:1 1 100%;}
 /* Chat runs: source branch — the Fixed branch name shares the select's line. */
-#proj-add-source-branch-field .select-wrap{flex:1 1 0;min-width:160px;}
-#proj-add-source-branch-field .path-row > input{flex:1 1 0;}
+#proj-add-source-branch-field .path-row{flex-wrap:wrap;}
+#proj-add-source-branch-field .path-row > :is(.select-wrap,input){flex:1 1 170px;min-width:0;}

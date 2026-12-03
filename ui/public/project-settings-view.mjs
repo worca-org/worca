@@ -110,7 +110,7 @@ export function mountProjectSettings(host, { projectKey, projectDir, fetchFn = (
     const fixed = pickers.get(item);
     // Fixed branch: the branch travels with the mode in one patch (the server refuses Fixed with no branch).
     if (fixed && (fixed.picker.dirty() || patch[CHAT_SOURCE_BRANCH_ID] === 'fixed') && fixed.mode.value === 'fixed') patch[CHAT_SOURCE_BRANCH_FIXED_ID] = fixed.picker.read();
-    if (fixed && fixed.mode.value === 'fixed' && !fixed.picker.read()) { cardAlert(item.card, { title: 'Not saved', detail: SOURCE_BRANCH_TEXT.fixedNeedsName }); return; }
+    if (fixed && fixed.mode.value === 'fixed' && !fixed.picker.read()) { cardAlert(item.card, { title: 'Not saved', detail: SOURCE_BRANCH_TEXT.fixedPick }); return; }
     item.msg.textContent = Object.keys(patch).length ? '' : 'Nothing changed.';
     if (!Object.keys(patch).length) return;
     let response; let data;

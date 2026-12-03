@@ -2907,15 +2907,19 @@ const startRunHandler = async (req, res) => {
 
     const given = { sourceBranch: body.sourceBranch, sourceBranchByKey: body.sourceBranchByKey };
     // A Fixed branch that exists locally needs one git call; only a miss asks the remote.
-    const fixedBranchRef = async (e) => ((await isValidSourceRef(e.path, `refs/heads/${e.branch}`)) ? { ok: true }
-      : resolveSourceRef(e.path, e.branch, { remote: effectiveSyncSettings(e.key).remote }));
+    const fixedBranchRef = async (e) => {
+      if (await isValidSourceRef(e.path, `refs/heads/${e.branch}`)) return { ok: true };
+      const r = await resolveSourceRef(e.path, e.branch, { remote: effectiveSyncSettings(e.key).remote });
+      return r && r.ok && !r.remoteOnly ? { ok: false } : r;   // a tag or commit id of that name is not a branch
+    };
     // Chat runs: source branch — a chat card's Start/Schedule with no branch is re-checked now (never a fired ticket or a sourceFromPrevious chain), before anything is written.
     const refused = askLink && !internal && !sched?.sourceFromPrevious && !body.sourceFromPrevious   // also fills a Fixed branch into the body
       ? await chatCardBranchGate(body, { workspace: !!hasWorkspace, resolveRef: fixedBranchRef }) : null;
     if (refused) return res.status(400).json(refused);
     // A Fixed branch filled in just now gets the same-name check the named branch got above.
-    const filled = body.sourceBranch === given.sourceBranch && body.sourceBranchByKey === given.sourceBranchByKey ? null
-      : sameNameAs([body.sourceBranch, ...Object.values(body.sourceBranchByKey && typeof body.sourceBranchByKey === 'object' ? body.sourceBranchByKey : {})]);
+    const givenByKey = given.sourceBranchByKey && typeof given.sourceBranchByKey === 'object' ? given.sourceBranchByKey : {};
+    const filled = sameNameAs([body.sourceBranch === given.sourceBranch ? null : body.sourceBranch,
+      ...Object.entries(body.sourceBranchByKey && typeof body.sourceBranchByKey === 'object' ? body.sourceBranchByKey : {}).filter(([k, v]) => givenByKey[k] !== v).map(([, v]) => v)]);
     if (filled) return badRequest(res, filled);
 
     // ── Shared resolution (factored BEFORE the target branch, §2.6) ──────────

@@ -727,8 +727,11 @@ export const validateProposal = createProposalValidator({
     const entries = fixedSources(
       await targetsForBody(target.target === 'workspace' ? { workspaceId: target.workspaceId } : { projectDir: target.projectDir }), branches);
     const refusal = await fixedSourceRefusal(entries, {
-      resolveRef: async (e) => ((await isValidSourceRef(e.path, `refs/heads/${e.branch}`)) ? { ok: true }
-        : resolveGitSourceRef(e.path, e.branch, { remote: effectiveSyncSettings(e.key).remote })) });
+      resolveRef: async (e) => {
+        if (await isValidSourceRef(e.path, `refs/heads/${e.branch}`)) return { ok: true };
+        const r = await resolveGitSourceRef(e.path, e.branch, { remote: effectiveSyncSettings(e.key).remote });
+        return r && r.ok && !r.remoteOnly ? { ok: false } : r;   // a tag or commit id of that name is not a branch
+      } });
     if (!refusal) return [];
     const missing = entries.filter((e) => refusal.members.includes(e.key));
     return [target.target === 'project' ? PROPOSAL_ERRORS.fixedMissing(target.projectName, missing[0]?.branch)

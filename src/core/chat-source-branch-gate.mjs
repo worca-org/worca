@@ -10,7 +10,7 @@ import { gitAvailable } from './git-available.mjs';
 import { isGitRepo as realIsGitRepo, readWorkspace, WORKSPACE_KEY_RE, primeGitRepoFacts } from './workspaces.mjs';
 import { normalizeProjectPath, getProjectByPath } from './projects.mjs';
 import { projectKey } from './store.mjs';
-import { DEFAULT_CHAT_SOURCE_BRANCH, SOURCE_BRANCH_TEXT, fixedBranchMissing, fixedBranchUnchecked } from '../shared/chat-source-branch.mjs';
+import { DEFAULT_CHAT_SOURCE_BRANCH, SOURCE_BRANCH_TEXT, fixedBranchMissing, fixedBranchUnchecked, quoteName } from '../shared/chat-source-branch.mjs';
 
 // A throwing read is the default (Auto (HEAD)): a database failure is not a missing branch.
 const DEFAULT_READ = Object.freeze({ mode: DEFAULT_CHAT_SOURCE_BRANCH, source: 'default', branch: null });
@@ -91,11 +91,11 @@ export async function fixedSourceRefusal(entries, { workspace = false, resolveRe
   if (missing.length) {
     const first = missing[0];
     const error = first.branch ? fixedBranchMissing(first.branch) : SOURCE_BRANCH_TEXT.fixedNone;
-    return { error: workspace ? `${first.name}: ${error}` : error, code: 'source-branch-fixed-missing', members: missing.map((m) => m.key), branch: first.branch };
+    return { error: workspace ? `${quoteName(first.name)}: ${error}` : error, code: 'source-branch-fixed-missing', members: missing.map((m) => m.key), branch: first.branch };
   }
   if (unchecked.length) {
     const first = unchecked[0];
-    return { error: `${first.name}: ${fixedBranchUnchecked(first.branch)}`, code: 'source-branch-fixed-missing', members: unchecked.map((m) => m.key), branch: first.branch };
+    return { error: `${quoteName(first.name)}: ${fixedBranchUnchecked(first.branch)}`, code: 'source-branch-fixed-missing', members: unchecked.map((m) => m.key), branch: first.branch };
   }
   return null;
 }

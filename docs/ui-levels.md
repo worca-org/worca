@@ -329,9 +329,9 @@ inside the view.
 
 | Element | Level |
 |---|---|
-| Projects list, add (with **Chat runs: source branch** for a project that uses git), project page Overview, remove, Use git (Folder projects) and Link remote (Git projects without origin) | S |
+| Projects list, add (with **Chat runs: source branch** for a project that uses git; a branch name field appears while Fixed branch is picked), project page Overview, remove, Use git (Folder projects) and Link remote (Git projects without origin) | S |
 | Agent readiness chip (Projects row, project page header) and its report, incl. Not used here / Undo and Recheck | S — status of the project a run starts in; its Settings links open the project Settings tab by deep link |
-| Project page Settings › Chat › Chat runs: source branch (at Simple it is the only row of the tab: every other card and row there is Advanced or higher) | S |
+| Project page Settings › Chat › Chat runs: source branch, with its branch select while Fixed branch is picked (at Simple it is the only row of the tab: every other card and row there is Advanced or higher) | S |
 | Project Settings tab: Agent readiness card (Detect / Used / Not used per tool, skipped checks) | A |
 | Project Memory tab (view and edit files) | A |
 | Memory: the "Held for review" badge on a file a sandbox run wrote, and its Approve button (Save on any other file) | A — with the Memory tab |

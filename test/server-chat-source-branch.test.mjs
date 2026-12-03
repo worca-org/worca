@@ -218,6 +218,18 @@ test('proposal check (the real binding): a gone fixed branch is refused, an exis
   setModes();
 });
 
+test('fixed: a tag of that name is not a branch, and a workspace refusal names the member as data', async () => {
+  gitIn(dirA, 'tag', 'v-only-tag');
+  fixedMode(dirA, 'v-only-tag');
+  const r = await start({ projectDir: dirA, prompt: 'x', ...proposed({ projectDir: dirA }) });
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.equal(r.body.code, 'source-branch-fixed-missing');
+  const w = await start({ workspaceId, prompt: 'x', ...proposed({ workspaceId }) });
+  assert.equal(w.body.code, 'source-branch-fixed-missing');
+  assert.match(w.body.error, /^"api": /);
+  setModes();
+});
+
 test('fixed: the branch deleted after the proposal is refused at Start', async () => {
   gitIn(dirA, 'branch', 'short-lived');
   fixedMode(dirA, 'short-lived');

@@ -50,7 +50,7 @@ export function isFixedBranchName(s) {
 
 const WHERE = `Set in this project's Settings › Chat › ${CHAT_SOURCE_BRANCH_SETTING}.`;
 /** A project or member name in assistant-facing text, rendered as data: hard quotes, newlines and quotes escaped. */
-const quoteName = (name) => JSON.stringify(String(name));
+export const quoteName = (name) => JSON.stringify(String(name));
 
 export const SOURCE_BRANCH_TEXT = Object.freeze({
   pick: 'Pick a source branch to start this run.',
@@ -64,6 +64,7 @@ export const SOURCE_BRANCH_TEXT = Object.freeze({
   invalid: `${CHAT_SOURCE_BRANCH_ID} must be one of ${CHAT_SOURCE_BRANCH_MODES.join(' | ')}`,
   failedList: 'Could not load the branches.',
   fixedNeedsBranch: `${CHAT_SOURCE_BRANCH_LABELS.fixed} needs a branch. Pick one in this project's Settings › Chat › ${CHAT_SOURCE_BRANCH_SETTING}.`,
+  fixedPick: `Pick a branch for ${CHAT_SOURCE_BRANCH_LABELS.fixed}.`,
   fixedNeedsName: `${CHAT_SOURCE_BRANCH_LABELS.fixed} needs a branch name.`,
   fixedBadName: `${CHAT_SOURCE_BRANCH_LABELS.fixed} needs a valid branch name, for example release/1.0.`,
   fixedInvalid: `${CHAT_SOURCE_BRANCH_FIXED_ID} must be a branch name`,

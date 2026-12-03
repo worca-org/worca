@@ -52,7 +52,7 @@ test('picking Fixed branch and a branch PATCHes both ids in one request; Clear P
   assert.equal(branchCalls(), 1);
   await save(host);
   assert.equal(calls.filter((c) => c.method === 'PATCH').length, 0, 'Fixed branch with no branch picked is not sent');
-  assert.match(host.querySelector('.pd-settings-card[data-card="ask"]').textContent, /Fixed branch needs a branch/);
+  assert.match(host.querySelector('.pd-settings-card[data-card="ask"]').textContent, /Pick a branch for Fixed branch\./);
   change(window, row(host).querySelector('select[aria-label="Fixed branch"]'), 'release/x');
   await save(host);
   assert.deepEqual(calls.filter((c) => c.method === 'PATCH').at(-1).body, { [ID]: 'fixed', [FIXED]: 'release/x' });

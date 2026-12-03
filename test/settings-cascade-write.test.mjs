@@ -96,3 +96,16 @@ test('chat.sourceBranch fixed: needs its branch in the same write, nothing chang
   writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': null, 'chat.sourceBranchFixed': null });
   assert.equal('settings' in extraOf(), false);
 });
+
+test('chat.sourceBranch fixed stored with no branch: other settings still save, the read has no branch, the two ids still refuse', () => {
+  writeProjectSettings({ projectDir: dir }, { askMaxTurns: 7 });
+  const extra = extraOf(); extra.settings.chat = { sourceBranch: 'fixed' };
+  prepare('UPDATE project_config SET extra = ? WHERE project_key = ?').run(JSON.stringify(extra), projectKey(dir));
+  writeProjectSettings({ projectDir: dir }, { askMaxTurns: 9 });
+  assert.equal(extraOf().settings.askMaxTurns, 9);
+  assert.equal(resolveSetting('chat.sourceBranch', { projectDir: dir }).value, 'fixed');
+  assert.equal(resolveSetting('chat.sourceBranchFixed', { projectDir: dir }).value, null);
+  assert.throws(() => writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranchFixed': null }), (err) => err.status === 400);
+  writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': null, askMaxTurns: null });
+  assert.equal('settings' in extraOf(), false);
+});

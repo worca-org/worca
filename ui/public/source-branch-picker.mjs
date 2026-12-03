@@ -42,11 +42,12 @@ export function mountFixedBranchPicker(line, { projectDir, own = null, fetchFn =
   let asked = false;
   const load = () => {
     if (asked) return;
-    asked = true;
+    asked = true; select.setAttribute('aria-busy', 'true');
     Promise.resolve().then(() => fetchFn(`/api/branches?projectDir=${encodeURIComponent(projectDir)}&fresh=1`))
       .then((r) => (r && r.ok ? r.json() : null)).catch(() => null)
       .then((data) => {
         if (!select.isConnected) return;   // the page was rebuilt meanwhile
+        select.removeAttribute('aria-busy');
         if (data) { paint(data); return; }
         only(SOURCE_BRANCH_TEXT.failedList);
         if (own) { select.append(option(own, `${own} (not found)`)); select.value = own; select.disabled = false; }
