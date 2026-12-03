@@ -178,18 +178,22 @@
 .rd-route-copy{flex:none;margin-block:-4px;}   /* the 28px button keeps the 20px line, so the name centres on its circle */
 .rd-route-second{font-size:var(--fs-meta);color:var(--ink-2);min-width:0;overflow-wrap:anywhere;}   /* --ink-3 is 2.8:1 in light */
 .rd-route-second > .is-line{display:block;}
-.rd-route-fold{display:flex;align-items:center;gap:12px;margin:0;min-width:0;font-size:var(--fs-body);color:var(--ink);}
-.rd-route-fold-tx{min-width:0;overflow-wrap:anywhere;}
+.rd-route-fold{display:flex;flex-wrap:wrap;align-items:center;gap:14px 12px;margin:0;min-width:0;font-size:var(--fs-body);color:var(--ink);}
+.rd-route-fold-tx{flex:1 1 14em;min-width:0;overflow-wrap:anywhere;}
 /* Issue 1692: the head's buttons (.rd-head-acts, the same node the card's head holds) end the route's current row or
-   its folded line: one group, the primary last. The 32px buttons keep the row's 20px line. Narrow: under the row. */
+   its folded line: one group, the primary last. The 32px buttons keep the row's 20px line. The text keeps at least
+   14em beside them: a wider group (Try it, Publish, Update, Create PR) wraps under it, right-aligned, instead of
+   squeezing the text to a letter a line. Narrow: under the row, at the text's start. */
 .rd-route{container:rd-route / inline-size;}
-.rd-route-row.has-acts{grid-template-columns:20px minmax(0,1fr) auto;}
-.rd-route-row > .rd-head-acts{grid-column:3;grid-row:1;align-self:start;display:flex;align-items:center;gap:8px;margin:-6px 0;}
-.rd-route-fold > .rd-head-acts{display:flex;align-items:center;gap:8px;flex:none;margin:-6px 0 -6px auto;}
+.rd-route-row.has-acts{display:flex;flex-wrap:wrap;gap:14px 12px;}
+.rd-route-row.has-acts > .rd-route-main{flex:1 1 14em;}
+.rd-route-row > .rd-head-acts{align-self:start;display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;max-width:100%;margin:-6px 0 -6px auto;}
+.rd-route-fold > .rd-head-acts{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;max-width:100%;margin:-6px 0 -6px auto;}
 @container rd-route (max-width:420px){
-  .rd-route-row > .rd-head-acts{grid-column:2;grid-row:2;justify-self:start;flex-wrap:wrap;margin:8px 0 0;max-width:100%;}
+  .rd-route-row.has-acts{display:grid;grid-template-columns:20px minmax(0,1fr);gap:0 12px;}
+  .rd-route-row > .rd-head-acts{grid-column:2;grid-row:2;justify-self:start;justify-content:flex-start;flex-wrap:wrap;margin:8px 0 0;max-width:100%;}
   .rd-route-fold{flex-wrap:wrap;}
-  .rd-route-fold > .rd-head-acts{flex-wrap:wrap;margin:0;}
+  .rd-route-fold > .rd-head-acts{justify-content:flex-start;flex-wrap:wrap;margin:0;}
 }
 /* The card's head row with nothing left in it: gone, and the route starts the card. */
 .rd-sheet-head.is-bare{display:none;}
