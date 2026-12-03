@@ -36,7 +36,7 @@ import { SIDELOAD_REFUSAL_RE as SIDELOAD_REFUSED_RE } from '../skills-registry/h
 import { renderSkillsSection, renderCodexSkillsSection, codexSkillNames } from './prompt.mjs';
 import { validateProposal, proposalClaudeAuth } from './proposal.mjs';
 import { validateQuestion } from './question-card.mjs';
-import { readShapeChoiceContext, shapeChoiceGate, shapeChoiceState, shapeChoiceCard, isShapeChoiceInput, withShapeChoicePendingLine } from './shape-choice.mjs';
+import { readShapeChoiceContext, readShapeChoiceOpenCard, SHAPE_CHOICE_FLOW, shapeChoiceGate, shapeChoiceState, shapeChoiceCard, shapeChoiceLine, shapeChoiceReplyText, isShapeChoiceInput, withShapeChoicePendingLine } from './shape-choice.mjs';
 import { validateMetricsChange } from './metrics-deps.mjs';
 import { validateAwayChange } from './away-deps.mjs';
 import { validatePolicyChange } from './policy-deps.mjs';
@@ -265,6 +265,7 @@ class AskTurn extends EventEmitter {
       validateProposal: deps.validateProposal ?? validateProposal,
       // "Plan it first?" (shape-choice.mjs): the thread facts the gate reads. A throw counts as gate off.
       shapeChoiceContext: deps.shapeChoiceContext ?? readShapeChoiceContext,
+      shapeChoiceOpenCard: deps.shapeChoiceOpenCard ?? readShapeChoiceOpenCard,
       // P4: the member projects of a workspace scope (the _onProposal gate); its caller catches a throw.
       workspaceMemberKeys: deps.workspaceMemberKeys ?? (async (id) => [...((await readWorkspace(id))?.projectKeys || [])]),
       revalidateWorkflow: deps.revalidateWorkflow ?? revalidateWorkflowProposal,
@@ -447,7 +448,7 @@ class AskTurn extends EventEmitter {
       // A big task in a browser chat makes no card until the person has chosen (shape-choice.mjs): the child decided the
       // same way, but the parent never trusts that.
       const gate = r && r.ok ? shapeChoiceGate({ card: r.card, input: raw, ...this._shapeChoiceFacts() }) : null;
-      if (gate && gate.kind === 'ask') this._shapeChoiceAsked = true;
+      if (gate && gate.kind === 'ask') { this._shapeChoiceAsked = true; this._shapeChoiceLine = gate.line; }
       if (gate && gate.kind === 'mint') {
         // P4: the card is in the chat scope by construction — nothing to flag
         this.reducer.addBlock({ kind: 'card', id: cardId, state: 'proposed', card: gate.card });
@@ -878,6 +879,8 @@ class AskTurn extends EventEmitter {
     try { out = JSON.parse(text); } catch { out = null; }
     if (!out || out.ok !== true) return;
     // The gate's `ask` is decided by the propose_run hook before it: let that hook settle first.
+    // The reply length now is where the card sits: text streamed during the await below must not move the cut.
+    const cutAt = this.reducer.textLength();
     try { await this._proposalDone; } catch { /* its own failure is not this question's */ }
     const asked = input && typeof input === 'object' ? input : {};
     let r = validateQuestion(asked);
@@ -890,7 +893,8 @@ class AskTurn extends EventEmitter {
     }
     const snap = this.reducer.snapshot();
     if ((snap.blocks || []).some((b) => b && b.kind === 'card' && b.card && b.card.type === 'question' && b.state === 'proposed')) return;
-    this.reducer.addBlock({ kind: 'card', id: this.deps.newAskId('card'), state: 'proposed', card: r.card });
+    const minted = this.reducer.addBlock({ kind: 'card', id: this.deps.newAskId('card'), state: 'proposed', card: r.card });
+    if (facts.on && minted) this._shapeChoiceMinted = { id: minted.id, cutAt };
     this._persistBlocks();
   }
 
@@ -1368,14 +1372,19 @@ class AskTurn extends EventEmitter {
     // An open "plan it first?" question (not asked by this very turn) ends the finished reply with its reminder.
     let pending = false;
     try {
-      if (kind !== 'error' && status === 'done') {
+      const mine = (this.reducer.snapshot().blocks || []);
+      const hasOwnCard = mine.some((b) => b && b.kind === 'card' && b.card && b.card.type === 'question' && b.card.flow === SHAPE_CHOICE_FLOW);
+      if (kind !== 'error' && status === 'done' && !hasOwnCard && this.deps.shapeChoiceOpenCard(this.threadId, { composer: !!this.composer })) {
         const f = this._shapeChoiceFacts();
         pending = f.on && !f.followsFeature && f.state.state === 'open'
-          && !this.reducer.snapshot().blocks.some((b) => b && b.id === f.state.cardId);
+          && !mine.some((b) => b && b.id === f.state.cardId);
       }
     } catch { pending = false; }
     const summary = this.reducer.finish();
     if (pending) summary.text = withShapeChoicePendingLine(summary.text);
+    else if (this._shapeChoiceMinted && summary.blocks.some((b) => b && b.id === this._shapeChoiceMinted.id)) {
+      summary.text = shapeChoiceReplyText({ text: summary.text, line: this._shapeChoiceLine || shapeChoiceLine(0), cutAt: this._shapeChoiceMinted.cutAt });
+    }
     this._replyText = typeof summary.text === 'string' ? summary.text : '';
     const finalStatus = kind === 'error' ? 'error' : status;
     // Already AUTHORITATIVE: the reducer applied this turn's per-model cost

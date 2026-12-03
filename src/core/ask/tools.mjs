@@ -1137,7 +1137,7 @@ export function createAskTools(deps) {
     // Browser chats (not a chat channel, not the Workflows composer): ask_question only for the "plan it first?" question
     // that propose_run's askFirst answer hands over (shape-choice.mjs). The channel variant above is unchanged.
     ...(!deps.chatQuestions && deps.shapeChoice && shapeOn && !composerMode ? [{ name: 'ask_question',
-      description: 'Ask the "plan it first?" question as a card, and nothing else: only after propose_run answered askFirst, and pass it exactly the `ask` input that answer gave you. It decides nothing: write the `line` from that answer, call this, then END YOUR TURN. The app sends "[worca event] question card <id> answered: …" with the answer; continue from it. Returns {ok:true, card} or {ok:false, errors}.',
+      description: 'Ask the "plan it first?" question as a card, and nothing else: only after propose_run answered askFirst, and pass it exactly the `ask` input that answer gave you. It decides nothing: call this, then END YOUR TURN with no more text (Worca writes the one-line lead-in). The app sends "[worca event] question card <id> answered: …" with the answer; continue from it. Returns {ok:true, card} or {ok:false, errors}.',
       inputSchema: SCHEMA.obj({ answer: SCHEMA.s('"choice"'), question: SCHEMA.s('one line (≤ 300 chars)'),
         heading: SCHEMA.s('one line (≤ 80 chars)'), why: SCHEMA.s('one line (≤ 200 chars)'),
         options: { type: 'array', maxItems: 25, items: { type: 'object', properties: { id: { type: 'string' }, label: { type: 'string' }, description: { type: 'string' } }, required: ['id', 'label'] }, description: 'the two options of the ask input' } }, ['answer', 'question']) }] : []),

@@ -43,13 +43,15 @@ test('propose_run on a big task returns askFirst; ask_question refuses before th
   const r = await tools.call('propose_run', BIG);
   assert.equal(r.ok, false);
   assert.equal(r.askFirst, true);
-  assert.equal(r.line, 'This looks like a big task, with 2 decisions still open.');
+  assert.equal(r.line, undefined);
   assert.deepEqual(r.ask, shapeChoiceAsk());
   assert.equal(r.card, undefined);
   const other = await tools.call('ask_question', { answer: 'choice', question: 'Q?', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] });
   assert.match(other.errors[0], /pass the ask input propose_run gave you/);
   const ok = await tools.call('ask_question', { ...shapeChoiceAsk(), question: 'my own words' });
-  assert.deepEqual(ok, { ok: true, card: shapeChoiceCard() });
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.card, shapeChoiceCard());
+  assert.equal(typeof ok.note, 'string');
 });
 
 test('Chat proposes Shaper itself: a big propose_run with `shape` mints the Shaper card at once and no question is asked', async () => {

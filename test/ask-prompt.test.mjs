@@ -1158,6 +1158,8 @@ test('shape section: the ask-first lines only in a browser chat; a channel and a
   const browser = buildSystemPrompt(cat, { shape: true });
   for (const phrase of ['propose_run may answer `askFirst`', 'call ask_question with its `ask` input', '"Use Shaper" means propose_run the same task again with `shape`',
     '"Run as is" means propose_run it again without `shape`', 'assess.runAsIs: true']) assert.ok(browser.includes(phrase), phrase);
+  assert.ok(browser.includes('end your turn with no more text'));
+  assert.equal(browser.includes('write its `line`'), false);
   const today = renderShapeSection();
   assert.equal(today.includes('askFirst'), false);
   assert.ok(renderShapeSection({ askFirst: true }).startsWith(today.replace(/\n$/, '')));

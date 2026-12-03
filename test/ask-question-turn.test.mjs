@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createAskTurn } from '../src/core/ask/turn.mjs';
 import { createThread, appendMessage, getMessage } from '../src/core/ask/store.mjs';
-import { shapeChoiceCard, shapeChoiceAsk, SHAPE_CHOICE_PENDING_LINE } from '../src/core/ask/shape-choice.mjs';
+import { shapeChoiceCard, shapeChoiceAsk, shapeChoiceLine, SHAPE_CHOICE_PENDING_LINE } from '../src/core/ask/shape-choice.mjs';
 
 useTempHome(after);
 const push = (onEvent, raw) => onEvent({ type: raw.type, raw });
@@ -41,15 +41,23 @@ test('_onQuestion: the parent re-validates the input (child ok is not enough) an
 
 // ── "Plan it first?" (shape-choice.mjs): the parent's half of the gate ──
 const bigCard = (extra = {}) => ({ brief: 'build it', projectKey: 'demo-00000001', nudge: { reason: 'large', size: 'large', openDecisions: ['a', 'b'], perspectives: ['product'] }, ...extra });
-async function runShapeTurn({ context, calls, replyText = null, frames = null, validate = async () => ({ ok: true, card: bigCard() }) }) {
+// The cheap open check, derived from the injected context's messages unless a test passes its own.
+const openFromContext = (context) => (threadId, opts) => {
+  const ctx = context(threadId, opts);
+  const cards = (ctx.messages || []).flatMap((m) => m.blocks || []).filter((b) => b.kind === 'card' && b.card && b.card.flow === 'shape-choice');
+  const last = cards[cards.length - 1];
+  return last && last.state === 'proposed' ? last.id : null;
+};
+async function runShapeTurn({ context, calls, replyText = null, preText = null, openCard = openFromContext(context), frames = null, validate = async () => ({ ok: true, card: bigCard() }) }) {
   const thread = createThread();
   const user = appendMessage(thread.id, { role: 'user', text: 'hi' });
   const asst = appendMessage(thread.id, { role: 'assistant', text: '', status: 'streaming' });
   const turn = createAskTurn({ threadId: thread.id, assistantMessageId: asst.id, userMessageId: user.id, prompt: 'P', systemPrompt: 'S', restoredPrompt: 'R',
     model: 'claude-opus-5-5', effort: 'high', resumeSessionId: null, firstTurn: false, firstText: 'hi', deterministicTitle: null, mock: null, attachmentNames: {},
     deps: { onFrame: (f) => { if (frames) frames.push(f); }, onOutOfTurn: () => {}, generateTitle: async () => '', failedBecauseSignedOut: async () => false, claudeAuthState: async () => 'unknown',
-      validateProposal: validate, shapeChoiceContext: context,
+      validateProposal: validate, shapeChoiceContext: context, shapeChoiceOpenCard: openCard,
       runClaudeImpl: async (opts) => {
+        if (preText) push(opts.onEvent, { type: 'assistant', message: { id: 'msg_0', content: [{ type: 'text', text: preText }] }, parent_tool_use_id: null });
         calls.forEach(([name, input, out], i) => { toolUse(opts.onEvent, 'msg_1', `toolu_${i}`, `mcp__worca__${name}`, input); toolResult(opts.onEvent, `toolu_${i}`, JSON.stringify(out)); });
         if (replyText) push(opts.onEvent, { type: 'assistant', message: { id: 'msg_2', content: [{ type: 'text', text: replyText }] }, parent_tool_use_id: null });
         push(opts.onEvent, RESULT);
@@ -184,5 +192,41 @@ test('shape-choice parent: no reminder when answered, none, gate off, following 
   await noLine(() => ({ on: false, followsFeature: false, messages: [{ blocks: [open] }] }));
   await noLine(() => ({ on: true, followsFeature: true, messages: [{ blocks: [open] }] }));
   await noLine(() => { throw new Error('db'); });
-  await noLine(browser(), [['propose_run', { brief: 'x' }, askFirstOut], ['ask_question', shapeChoiceAsk(), { ok: true, card: {} }]]);
+  // Asked this turn: no pending reminder; Worca's own line replaces the text after the card.
+  await runShapeTurn({ context: browser(), replyText: 'Hello.', calls: [['propose_run', { brief: 'x' }, askFirstOut], ['ask_question', shapeChoiceAsk(), { ok: true, card: {} }]] });
+  assert.equal(lastText.includes(SHAPE_CHOICE_PENDING_LINE), false);
+  assert.equal(lastText.includes('Hello.'), false);
+});
+
+test('a plain turn reads no thread history for the gate', async () => {
+  let reads = 0;
+  const context = () => { reads += 1; return { on: true, followsFeature: false, messages: [] }; };
+  await runShapeTurn({ context, openCard: () => null, replyText: 'Hello.', calls: [] });
+  assert.equal(reads, 0);
+  assert.equal(lastText.includes(SHAPE_CHOICE_PENDING_LINE), false);
+});
+
+test('an open card found cheaply still gets the pending line once', async () => {
+  const open = { kind: 'card', id: 'card_q', state: 'proposed', card: shapeChoiceCard() };
+  await runShapeTurn({ context: browser([{ blocks: [open] }]), openCard: () => 'card_q', replyText: `Sure.\n\n${SHAPE_CHOICE_PENDING_LINE}`, calls: [] });
+  assert.equal(lastText.split(SHAPE_CHOICE_PENDING_LINE).length - 1, 1);
+});
+
+test('the line is written once by Worca and nothing follows the card', async () => {
+  const line = shapeChoiceLine(2);
+  const frames = [];
+  const blocks = await runShapeTurn({ context: browser(), frames, preText: `Checking the repo.\n\n${line}`,
+    replyText: 'Nothing has started yet. Pick Use Shaper or Run as is on the card above.',
+    calls: [['propose_run', { brief: 'build it', assess: { size: 'large', openDecisions: ['a', 'b'] } }, askFirstOut],
+      ['ask_question', shapeChoiceAsk(), { ok: true, card: {} }]] });
+  const want = `Checking the repo.\n\n${line}`;
+  assert.equal(lastText, want);
+  assert.equal(frames.filter((f) => f.type === 'ask-done').every((f) => (f.text ?? f.message?.text ?? want) === want), true);
+  assert.equal(blocks.filter((b) => b.kind === 'card' && b.state === 'proposed').length, 1);
+});
+
+test('no model text: the reply is the line alone', async () => {
+  await runShapeTurn({ context: browser(), calls: [['propose_run', { brief: 'build it', assess: { size: 'large', openDecisions: ['a', 'b'] } }, askFirstOut],
+    ['ask_question', shapeChoiceAsk(), { ok: true, card: {} }]] });
+  assert.equal(lastText, shapeChoiceLine(2));
 });

@@ -16,7 +16,7 @@ import { buildCatalog } from './catalog.mjs';
 import { validateProposal } from './proposal.mjs';
 import { chatScopeOf, scopeCardKeys, validateScopeSwitch } from './scope.mjs';
 import { validateQuestion } from './question-card.mjs';
-import { shapeChoiceGate, shapeChoiceToolResult, shapeChoiceState, shapeChoiceCard, isShapeChoiceInput, readShapeChoiceContext } from './shape-choice.mjs';
+import { shapeChoiceToolDep } from './shape-choice.mjs';
 import { conversationForThread } from '../chat/conversations.mjs';
 import { readAttachmentText, readAttachmentRaw, getAttachment, attachmentPath, getThread, listAttachments, listMessages } from './store.mjs';
 import { redactAskText } from './redact.mjs';
@@ -201,30 +201,7 @@ export function defaultToolDeps({ threadId, viewer = null }) {
     })(),
     // "Plan it first?" (shape-choice.mjs): only on a browser chat. gate() decides a propose_run card; validateQuestion() accepts
     // the one ask_question that follows an `ask` answer, and only in this child (one child serves one turn).
-    shapeChoice: (() => {
-      if (!threadId) return null;
-      const read = () => {
-        let composer = false;
-        try { composer = getThread(threadId)?.mode === 'composer'; } catch { composer = false; }
-        return readShapeChoiceContext(threadId, { composer });
-      };
-      if (!read().on) return null;
-      let asked = false;
-      return {
-        gate(card, input) {
-          const ctx = read();
-          const g = shapeChoiceGate({ card, input, on: ctx.on, followsFeature: ctx.followsFeature, state: shapeChoiceState(ctx.messages) });
-          if (g.kind === 'mint') return g;
-          if (g.kind === 'ask') asked = true;
-          return { kind: 'result', result: shapeChoiceToolResult(g) };
-        },
-        validateQuestion(input) {
-          if (!asked) return { ok: false, errors: ['ask_question: in this chat it only asks the "plan it first?" question, after propose_run answers askFirst'] };
-          if (!isShapeChoiceInput(input)) return { ok: false, errors: ['ask_question: pass the ask input propose_run gave you'] };
-          return { ok: true, card: shapeChoiceCard() };
-        },
-      };
-    })(),
+    shapeChoice: shapeChoiceToolDep(threadId),
     // The SECURE preset is the floor, not the run's own set: guardrailsId defaults
     // to 'permissive' (empty protectedPaths), so resolving per row would show the
     // model every credential file on most runs. This only ever omits more.
