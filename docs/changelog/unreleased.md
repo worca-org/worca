@@ -3,6 +3,42 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Chat runs: source branch gets four options
+
+**A chat run now starts from the checked-out branch by default, and the setting has four options: Auto (HEAD), Chat asks me, Chat decides and Fixed branch.**
+
+Pick it per project under Settings › Chat, or when you add a project. **Chat asks me** keeps the old "the chat asks you for a branch first" behaviour (a Start from Discord, Slack or Telegram now asks it in the conversation). **Chat decides** lets the chat choose a branch from the conversation and falls back to the checked-out branch. **Fixed branch** starts from the branch you pick, local or remote only, and refuses to start when that branch is gone.
+
+Projects that never chose a value now start from the checked-out branch instead of waiting for a pick on the card. A branch the chat names, or you pick on the card, always wins.
+
+Chips: Chat, Project settings
+
+Read it: [Runs](../runs.md#chat-runs-source-branch)
+
+Pull requests (add each number when it opens):
+
+- Chat runs: source branch gets four options, with Auto (HEAD) as the default
+
+## Agent steps no longer stop on a clock unless you ask
+
+**A run no longer pauses because a step took long or stayed quiet. You can still set a limit on one step.**
+
+Every agent step used to run under a worca-wide time limit and idle limit (90 and 20 minutes in the last release). Healthy runs paused on them, and Resume started the step again.
+
+Now a step has no limit. In the workflow editor, an agent card's More holds Time limit (min) and Idle limit (min). Both are empty, and empty means no limit.
+
+Set one, and only that step gets it. When it is hit, the run pauses at that step and the message says where the limit is set. Raise or clear it there and save (publish it as the version in use, when the workflow has versions), and Resume re-runs the step under the new limit. The idle limit still waits while the agent's processes are busy.
+
+The workflow-wide limits and the `WORCA_NODE_TIME_LIMIT_MIN` and `WORCA_NODE_IDLE_LIMIT_MIN` env vars are gone.
+
+Chips: Workflows · Runs
+
+Read it: [Workflows](../workflows.md#a-full-screen-editor)
+
+Pull requests (add each number when it opens):
+
+- Agent node time limits, off by default (#1646)
+
 ## A run page's progress, one stop per step
 
 **A run's page now shows its progress as one line with a stop for each step of its workflow.**
@@ -1093,3 +1129,11 @@ Read it: [Requirements](../requirements.md#pull-from-requirements)
 Pull requests (add each number when it opens):
 
 - Requirements: attach features in Chat and New run
+
+## A new Chat home and one Activity panel
+
+**The Chat home now has four feature tabs, Build, Review, Design and Automate, with a card for each thing you can start, and the top bar has one Activity panel.**
+
+A card sets up the composer and nothing more: New run, Shape a plan and Schedule arm their chip, Fix an issue, Research and the review cards leave a starter prompt, and a Design card adds a removable format chip so your send starts a design. **More actions** holds Add project, Readiness check, Tidy memory and your pinned workflows. The old quick-action row, the run and chat tabs and the promos are gone from the home, and the home sits a little above the middle of the page.
+
+**Activity** shows Needs you first, then Recent, then **See all activity**, with one badge: the amber Needs you count, else a neutral count of what is new since you last opened it. The Scheduled tab moved out; Schedules stay in the sidebar.

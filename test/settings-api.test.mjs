@@ -574,8 +574,9 @@ test('chat.sourceBranch at user level is refused: 400 on field chat.sourceBranch
   const file = join(home, '.worca-cc', 'settings.json');
   await postJson({ enforceTags: false });   // the file exists before the byte comparison
   const before = readFileSync(file, 'utf8');
-  for (const value of ['require', 'x', null]) {
-    const r = await postJson({ chat: { sourceBranch: value }, enforceTags: true });
+  for (const chat of [{ sourceBranch: 'require' }, { sourceBranch: 'x' }, { sourceBranch: null }, { sourceBranchFixed: 'main' }]) {
+    const value = JSON.stringify(chat);
+    const r = await postJson({ chat, enforceTags: true });
     assert.equal(r.status, 400, String(value));
     const body = await r.json();
     assert.equal(body.field, 'chat.sourceBranch');

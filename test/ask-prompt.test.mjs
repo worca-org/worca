@@ -281,6 +281,21 @@ test('context header: the spec layout, exactly — plus the [pinned by the user]
       assert.ok(!ws.includes('project:'), 'absent lines are omitted');
       assert.ok(!ws.includes('runs from this thread'), 'empty lists are omitted');
     } },
+    { name: 'source branch line: each mode for a project, fixed with its name, a workspace by member key; absent when not resolved', run: async () => {
+      const base = { view: 'chat', now: CTX.now };
+      const line = (sb) => buildContextHeader({ ...base, project: { name: 'Demo', key: 'demo-1', sourceBranch: sb } }).split('\n').filter((l) => l.startsWith('source branch:'));
+      assert.deepEqual(line({ mode: 'current' }), ['source branch: Auto (HEAD)']);
+      assert.deepEqual(line({ mode: 'require' }), ['source branch: Chat asks me']);
+      assert.deepEqual(line({ mode: 'decide' }), ['source branch: Chat decides']);
+      assert.deepEqual(line({ mode: 'fixed', branch: 'release/x' }), ['source branch: Fixed branch release/x']);
+      assert.deepEqual(line(undefined), []);
+      assert.deepEqual(line({ mode: 'bogus' }), []);
+      const h = buildContextHeader({ ...base, project: { name: 'Demo', key: 'demo-1', sourceBranch: { mode: 'decide' } }, pinned: true });
+      assert.ok(h.indexOf('project: Demo') < h.indexOf('source branch:') && h.indexOf('source branch:') < h.indexOf('workspace: -'));
+      const ws = buildContextHeader({ ...base, workspace: { id: 'wks-team-0000abcd', name: 'Team', members: ['app', 'web'],
+        sourceBranches: [{ key: 'api-1', mode: 'current' }, { key: 'web-2', mode: 'decide' }] } });
+      assert.ok(ws.includes('\nsource branch: api-1 Auto (HEAD); web-2 Chat decides\n'), ws);
+    } },
     { name: '#397: a pinned scope renders the [pinned by the user] marker on the scope line only', run: async () => {
       const h = buildContextHeader({ ...CTX, pinned: true });
       assert.ok(h.includes('project: worca-cc (key worca-cc-551183d0) [pinned by the user]\n'), h);

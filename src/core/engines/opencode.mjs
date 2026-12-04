@@ -77,7 +77,7 @@
 // - OpenCode Zen's free models (`opencode/…`) refuse a request without the shell, so a chat never runs on them.
 import { createHmac, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, realpathSync } from 'node:fs';
-import { execCli, cliRefusal } from './exec-cli.mjs';
+import { execCli, cliRefusal, cliCause } from './exec-cli.mjs';
 import { OPENCODE_CLI } from './cli-specs.mjs';
 import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -711,12 +711,15 @@ export const OPENCODE_SIGNED_OUT_HINT = 'run `opencode auth login`, or set a pro
  * `defaultModel`: whether some spawn of the run names no model (true), every one names one (false), or unknown
  * (undefined: the readiness check). A spawn without a model refuses without the opt-in. The credential check runs with
  * the env the agent gets (`envScrub`, `envAllowlist`): a key only worca has does not count. With no credential, only
- * OpenCode Zen's free models run: a refusal unless every spawn names its model or the user opted in. On OpenCode 2 the
+ * OpenCode Zen's free models run: a warning, never a refusal — a run that would fall to OpenCode's own default already
+ * refused above, and the readiness check (no run, so no model known) must not call the harness not ready when a run
+ * naming a Zen model (`opencode/…`) starts. On OpenCode 2 the
  * credentials come from `auth list --standalone --format json` (the shared service is not needed); 1.x reads
  * `providers list`.
  */
 export function opencodePreflight({ bin = opencodeDefaultBin(), timeoutMs = 15000, envScrub, envAllowlist, defaultModel } = {}) {
   const allowed = defaultModelAllowed();
+  const signedOut = { warning: `no provider credentials in the agent's environment — only OpenCode Zen's free models (opencode.ai) will run; ${OPENCODE_SIGNED_OUT_HINT}` };
   const { env } = composeSpawnEnv({ envScrub, envAllowlist, prefixes: OPENCODE_ENV_PREFIXES });
   const run = (args) => new Promise((resolve) => {
     execCli(OPENCODE_CLI, bin, args, { timeout: timeoutMs, env: { ...env, OPENCODE_DISABLE_AUTOUPDATE: '1' } }, (err, stdout, stderr) => resolve({ err, stdout, stderr }));
@@ -725,7 +728,7 @@ export function opencodePreflight({ bin = opencodeDefaultBin(), timeoutMs = 1500
     const v = await run(['--version']);
     if (v.err) {
       return /^(ENOENT|EACCES|EINVAL)$/.test(String(v.err.code)) || typeof v.err.code === 'number'
-        ? { refusal: cliRefusal({ bin, err: v.err, install: 'install OpenCode (opencode.ai), or point WORCA_OPENCODE_BIN at it' }) }
+        ? { refusal: cliRefusal({ bin, err: v.err, install: 'install OpenCode (opencode.ai), or point WORCA_OPENCODE_BIN at it' }), cause: cliCause(v.err) }
         : { warning: `could not check ${bin} (${v.err.message})` };
     }
     if (defaultModel === true && !allowed) return { refusal: `a step of this run names no model: ${DEFAULT_MODEL_RISK}` };
@@ -734,20 +737,12 @@ export function opencodePreflight({ bin = opencodeDefaultBin(), timeoutMs = 1500
       const p = await run(['auth', 'list', '--standalone', '--format', 'json']);
       const counts = p.err ? null : parseOpencodeAuth(p.stdout);
       if (!counts) return { warning: `could not tell whether ${bin} has provider credentials (\`${bin} auth list\` said nothing recognizable)` };
-      if (!counts.credentials && !counts.env) {
-        const why = `no provider credentials in the agent's environment — only OpenCode Zen's free models (opencode.ai) will run; ${OPENCODE_SIGNED_OUT_HINT}`;
-        return allowed || defaultModel === false ? { warning: why } : { refusal: `${why}, or set ${OPENCODE_DEFAULT_MODEL_OPT_IN}=1 to allow it` };
-      }
-      return {};
+      return !counts.credentials && !counts.env ? signedOut : {};
     }
     const p = await run(['providers', 'list']);
     const counts = p.err ? null : parseOpencodeProviders(`${p.stdout}\n${p.stderr}`);
     if (!counts) return { warning: `could not tell whether ${bin} has provider credentials (\`${bin} providers list\` said nothing recognizable)` };
-    if (!counts.credentials && !counts.env) {
-      const why = `no provider credentials in the agent's environment — only OpenCode Zen's free models (opencode.ai) will run; ${OPENCODE_SIGNED_OUT_HINT}`;
-      return allowed || defaultModel === false ? { warning: why } : { refusal: `${why}, or set ${OPENCODE_DEFAULT_MODEL_OPT_IN}=1 to allow it` };
-    }
-    return {};
+    return !counts.credentials && !counts.env ? signedOut : {};
   })();
 }
 
@@ -1167,6 +1162,7 @@ export const opencodeChat = makeChatDescriptor({
   preflight: (_ctx, impl = opencodePreflight) => impl({ defaultModel: false, envScrub: true, envAllowlist: [] }),
   resumeNotFound: (err) => OPENCODE_RESUME_NOT_FOUND_RE.test(String((err && err.message) || err || '')),
   modelProblem: (id) => (OPENCODE_ZEN_RE.test(String(id || '')) ? "OpenCode Zen's free models refuse a request without the shell, and a chat has none" : null),
+  modelProblemShort: (id) => (OPENCODE_ZEN_RE.test(String(id || '')) ? "Needs a shell tool, which a chat doesn't have" : null),
   signIn: (model, env) => ['OPENCODE_', ...providerEnvPrefixes(model), ...opencodeProviderSignInEnv(model, env)],
   listRates: providerListRates,
   threadServerAlias: true,

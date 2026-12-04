@@ -23,7 +23,7 @@ import { buildNodeConfigRows, buildRoleRows, pruneNodeSelection, modifiedFieldsO
 import { ENGINE_NAMES, engineLabel, isBetaEngine } from '../../src/shared/engine-switch.mjs';
 import { shaperPickHome } from '../../src/shared/shape/pick-home.mjs';
 import { PR_OPEN, PR_OPEN_LABELS, prSourceText } from '../../src/shared/pr-auto.mjs';
-import { SOURCE_BRANCH_TEXT, currentBranchLabel } from '../../src/shared/chat-source-branch.mjs';
+import { SOURCE_BRANCH_TEXT, currentBranchLabel, fixedBranchLabel } from '../../src/shared/chat-source-branch.mjs';
 import { lockEngineOptions } from './engine-locks.mjs';
 import { execEnvList, execEnvLabel, execEnvKnown } from './exec-envs.mjs';
 import { remoteRefusesDefault } from '../../src/shared/exec-env.mjs';
@@ -33,7 +33,7 @@ import { classifyLoops } from '../../src/shared/graph/loops.mjs';
 import { portsFnFor } from '../../src/shared/graph/ports.mjs';
 import { parseMcpToolName } from '../../src/shared/mcp-tool-name.mjs';
 import { mcpSkipView, mcpCopyNote, skillSkipView } from './mcp-run-picker.mjs';
-import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, engineNotReady, SET_UP_HARNESS, needsHarness, moreHarnesses, notInstalledHarnesses, ASK_CHAT_ENGINES, isEngineSetupNotice, engineSwitchConfirm, readEnginePicks, rememberEnginePick, engineLead, switchEffort, pickerEngineName, pickerEngineLabel, engineRefusalText } from './ask-engine.mjs';
+import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, engineNotReady, SET_UP_HARNESS, needsHarness, moreHarnesses, notInstalledHarnesses, ASK_CHAT_ENGINES, isEngineSetupNotice, engineSwitchConfirm, readEnginePicks, rememberEnginePick, engineLead, switchEffort, pickerEngineName, pickerEngineLabel, engineRefusalText, unavailableModels } from './ask-engine.mjs';
 import { formatQuotedMessage, parseQuotedMessage } from './pinpoint-model.mjs';
 import { ATTACH_MAX_MESSAGE_BYTES, bytesToBase64 as attachBase64, carriesFiles, checkAttachment, createPasteNamer, pastedFiles } from './attach-files.mjs';
 import { notify, dismissSubject, chatSubject } from './feedback.mjs';
@@ -213,8 +213,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     designGen: 0,             // a design refresh's ticket: only the newest answer paints (refreshDesign, loadThread)
     designMount: 0,           // a ticket per mount: a replaced studio's late setComposer is ignored
     focusChains: new Map(),   // chat id → its focus PATCH chain in flight (focusDesign): { want, refresh, promise }
-    listDesigns: false,       // the chats list shows only chats with a design (setListDesigns: the sidebar lights Design)
-    listDesignsQueued: false, // a setListDesigns waits for the end of the task
+    listDesigns: false,       // View › Show › Designs is on: the chats list holds only chats with a design (onDesignsView)
     designStart: false,       // the design slot shows a new design's start (startDesign)
     ext: null,                // the composer's extension (setComposerExt): a design chat's or a new design's own controls
     lentTips: [],             // [{btn, title}]: the ext's buttons whose title became a tip while lent (setComposerExt gives it back)
@@ -2644,7 +2643,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (inline) { if (el.designSlot.parentNode !== el.transcript) el.transcript.appendChild(el.designSlot); }
     else if (el.designSlot.previousSibling !== el.transcript) el.transcript.after(el.designSlot);
   }
-  /** A new design chat (#chat/new/design, the sidebar's Design; #chat/new/design/all, `#design`): the design start in
+  /** A new design chat (#chat/new/design, the Chat home's Design tab; #chat/new/design/all, `#design`): the design start in
    *  the slot, with the designs under it (`all`: every one shown). Its Send creates the design and its chat, and opens it
    *  (app.js). → false where there is no design start (the flag off). */
   function startDesign({ all = false } = {}) {
@@ -2995,13 +2994,21 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
   // ---- Chats column (#948 s2) -----------------------------------------------------------------------------------
   let chatsCol = null;
+  /** The chats list's View › Show is Designs (or not): its New names what it starts. The column reloads itself. */
+  function setListDesigns(on) {
+    st.listDesigns = !!on;
+    if (!el.listNew) return;
+    const name = st.listDesigns ? 'New design' : el.listNewName;
+    el.listNew.title = name;
+    el.listNew.setAttribute('aria-label', name);
+  }
   /** The head's one New chat: a + right after the list toggle (mock 11). It carries [data-ask-new-btn], which the add-ons'
    *  capture-phase listeners read (chat/home-flip.mjs arms the glide, chat/intent.mjs drops the intent). Below 1100px
    *  the overlay closes first, as after a pick, so the new chat has its room and newThread() can focus its composer.
    *  `words` is the visible text; the list's copy reads "New", and the accessible name keeps "New chat ⌥⌘N". */
   function newChatPlus(words = 'New chat', { list = false } = {}) {
     // Like the Runs page's New run: a small primary button with its icon and its words (the key stays in the tooltip).
-    // The list's New beside Design (st.listDesigns) starts a new design, as the sidebar's Design does.
+    // The list's New under View › Show › Designs (st.listDesigns) starts a new design.
     const b = iconButton('btn btn-sm btn-primary chat-head-btn chat-new-plus', `New chat ${keyHint(['alt', 'mod', 'N'], isMac(win))}`,
       svgIcon(ICONS.plus, 14, 2), () => {
         if (historyOverlayOpen()) setHistoryOpen(false, { persist: false });
@@ -3043,6 +3050,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       onRename: (r) => { void renameThread(r); }, onDelete: (r) => { void deleteThread({ id: r.id, title: r.title }); },
       onHelp: (opener) => openChatKeys(opener),
       flagOn: (k) => flagOn(k, doc), confirm: (o) => confirm(o), requestRefresh: () => scheduleThreadsRefresh(),
+      onDesignsView: (on) => setListDesigns(on),
       // #948 s3: Delete group removed these chats; the open one goes home, as a deleted chat does (deleteThread).
       onChatsArchived: (ids) => onChatsClosed(ids),
       onChatsGone: (ids) => {
@@ -3480,6 +3488,21 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     void switchEngine(m, engine);
   }
 
+  /** Models just added from the picker's Add model (app.js addModelOn): the first of `ids` a chat on `engine` can take
+   *  becomes the pick, as a click on its row would (a chat on another engine asks before it moves). Resolves whether
+   *  one was picked. */
+  async function pickAddedModel(ids, engine) {
+    const want = (Array.isArray(ids) ? ids : []).filter((x) => typeof x === 'string' && x).map((x) => x.toLowerCase());
+    if (!want.length || st.destroyed) return false;
+    const cat = await loadCatalog({ fresh: true });
+    if (st.destroyed || !cat || !Array.isArray(cat.models)) return false;
+    const takes = (m) => m && typeof m.id === 'string' && !m.needsSignIn && (!engine || runsOn(m, engine));
+    const m = want.map((id) => cat.models.find((x) => takes(x) && x.id.toLowerCase() === id)).find(Boolean);
+    if (!m) return false;
+    pickModelRow(m, engine || engineOfEntry(m));
+    return true;
+  }
+
   async function postEngine(id, body) {
     const res = await fetch(`/api/ask/threads/${id}/engine`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const data = await res.json().catch(() => ({}));
@@ -3598,6 +3621,21 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         for (const m of c.models) panel.appendChild(modelItem(m, engine));
       }
     };
+    // A model the engine's chat cannot take (catalog `unavailable`: OpenCode Zen's free models): greyed out, its reason
+    // visible under the name, so a model the Models page lists is never just missing here. It picks nothing.
+    const appendUnavailable = (engine) => {
+      for (const m of unavailableModels(st.catalog, engine)) {
+        const item = menuItem('ask-model-item is-unavailable', null);
+        item.disabled = true;
+        item.setAttribute('data-ask-unavailable', m.id);
+        item.title = m.reason;
+        // The name and its tag on one line; the reason in a few words under them, the whole one in the tip.
+        const head = make('span', 'ask-model-head');
+        head.append(make('span', 'ask-model-name', m.label || m.id), tag('not for chat'));
+        item.append(head, make('span', 'ask-model-why', m.short || m.reason));
+        panel.appendChild(item);
+      }
+    };
     // #943: another engine's section leads with the model last used there (else its default), in BOTH panes, so the
     // main/more split is the same and no model falls between them.
     const sectionSplit = (g, active) => {
@@ -3663,6 +3701,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         withMark(row, h.engine);
         row.appendChild(make('span', 'ask-pop-row-chev', '›'));
         panel.appendChild(row);
+        appendUnavailable(h.engine);
       }
       const missing = missingNow();
       if (installed.length && missing.length) panel.appendChild(make('div', 'ask-pop-divider'));
@@ -3712,6 +3751,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
           if (!more) leadWithSetup(g);
           const split = sectionSplit(g, activeEngine());
           appendByConnection(more ? split.rest : split.primary, g.engine);
+          if (!more) appendUnavailable(g.engine);
           if (!more && split.rest.length) {
             panel.appendChild(make('div', 'ask-pop-divider'));
             panel.appendChild(moreModelsRow(engine));
@@ -3742,6 +3782,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
           leadWithSetup(g);
           const split = sectionSplit(g, activeEngine());
           appendByConnection(split.primary, g.engine);
+          appendUnavailable(g.engine);
           hasMore = split.rest.length > 0;
         }
         const others = sections.filter((x) => x !== g);
@@ -6752,7 +6793,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         if (!noBranches(projSel ? projSel.value : '')) {
           // Chat runs: source branch — the picked branch, "not picked" while one is needed, else the checked-out one.
           const b = branchState();
-          const word = (srcSel && srcSel.value) || (b.loading ? '' : b.need ? SOURCE_BRANCH_TEXT.notPicked : currentBranchLabel(local.branchList && local.branchList.current));
+          const word = (srcSel && srcSel.value) || (b.loading ? '' : b.need ? SOURCE_BRANCH_TEXT.notPicked : emptySourceLabel(local.branchGate, local.branchList && local.branchList.current));
           parts.push(doc.createTextNode(`${word ? ` · branch ${word}` : ''} · feature ${featureWord()}`));
         }
         targetSub.replaceChildren(...parts);
@@ -6776,11 +6817,16 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         .catch(() => null)
         .then((body) => {
           const g = body && body.chatSourceBranch;
-          return g && Array.isArray(g.needs) ? { status: 'ok', mode: g.mode, source: g.source, needs: g.needs } : { status: 'failed' };
+          return g && Array.isArray(g.needs) ? { status: 'ok', mode: g.mode, source: g.source, branch: g.branch || null, needs: g.needs } : { status: 'failed' };
         });
     }
-    /** Does a project target's gate need a branch? `require` reads as `ask` on the card (D13); a failed read too (D12). */
-    function gateNeeds(g) { return !!g && (g.status === 'failed' || (g.status === 'ok' && g.needs.length > 0)); }
+    /** Does a project target's gate need a branch? Only `require` lists needs; a failed read holds nothing back (the server re-checks on Start). */
+    function gateNeeds(g) { return !!g && g.status === 'ok' && g.needs.length > 0; }
+    /** The empty source option: the checked-out branch, or the project's Fixed branch (never the wrong branch's name). */
+    function emptySourceLabel(g, current) {
+      if (gateNeeds(g)) return SOURCE_BRANCH_TEXT.option;
+      return g && g.status === 'ok' && g.mode === 'fixed' ? fixedBranchLabel(g.branch) : currentBranchLabel(current);
+    }
     /** { loading, need, blocked, hint, field, control } for the card's target right now. */
     function branchState() {
       const none = { loading: false, need: false, blocked: false, hint: '', field: null, control: null };
@@ -6877,12 +6923,12 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const sourceOf = (k) => ((prev && prev.needs.find((n) => n.key === k)) || {}).source || 'user';
       if (local.target === 'project') {
         const key = keys[0] || card.projectKey || '';
-        local.branchGate = { status: 'ok', mode: 'ask', source: sourceOf(key), needs: [{ key, name: '', mode: 'ask', source: sourceOf(key) }] };
+        local.branchGate = { status: 'ok', mode: 'require', source: sourceOf(key), needs: [{ key, name: '', mode: 'require', source: sourceOf(key) }] };
         if (!local.branchList) local.branchList = { status: 'ok', current: null };
         const first = (rootEl.querySelector('.ask-card-source') || { options: [] }).options[0];
         if (first && first.value === '') first.textContent = SOURCE_BRANCH_TEXT.option;
       } else if (local.target === 'workspace') {
-        local.branchGate = { status: 'ok', mode: 'ask', source: 'user', needs: keys.map((k) => ({ key: k, name: '', mode: 'ask', source: sourceOf(k) })) };
+        local.branchGate = { status: 'ok', mode: 'require', source: 'user', needs: keys.map((k) => ({ key: k, name: '', mode: 'require', source: sourceOf(k) })) };
       }
       syncBranchGate();
     };
@@ -6931,7 +6977,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
           syncBranchGate();
           loadBranchesInto(srcSel, projSel.value, want, async (current) => {
             const g = await gate;
-            return gateNeeds(g) ? SOURCE_BRANCH_TEXT.option : currentBranchLabel(current);
+            return emptySourceLabel(g, current);
           }).then(async (list) => {
             const g = await gate;
             if (!list || seq !== gateSeq || st.destroyed) return;
@@ -9119,7 +9165,24 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     focus: () => focusComposer(),
     announce: (text) => announce(text),
     refit: () => { if (el.fitBar) el.fitBar(); },   // an add-on put a control in the bar or took one out
-    attachedFiles: () => st.pendingFiles.length,     // a send an add-on takes carries text only: it says so instead
+    attachedFiles: () => st.pendingFiles.length,     // how many files the composer holds
+    /** The composer's files as a fresh array of { name, dataBase64 }: an add-on that takes the send hands them on (the design
+     *  start keeps them for the design's first message). */
+    attachedFileData: () => st.pendingFiles.map(({ name, dataBase64 }) => ({ name, dataBase64 })),
+    /** The add-on's send went through: the files it took (the `attachedFileData` it read) left with it, so their chips go; a file
+     *  attached while the send was in flight stays. A failed or canceled send keeps them all. Without a list, every file goes. */
+    clearAttachedFiles: (sent) => {
+      if (!st.pendingFiles.length) return;
+      if (Array.isArray(sent)) {
+        const left = [...st.pendingFiles];
+        for (const f of sent) {
+          const i = left.findIndex((p) => p.name === f.name && p.dataBase64 === f.dataBase64);
+          if (i >= 0) left.splice(i, 1);
+        }
+        st.pendingFiles = left;
+      } else st.pendingFiles = [];
+      renderChips();
+    },
   };
   function mountAddons() {
     for (const addon of composerAddons()) {
@@ -9347,23 +9410,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     /** Chat `id` is not the chat on screen yet (it loads) and its chats-list row has a design. The chat on screen
      *  answers through its mounted design (app.js designStudio). */
     designChatLoading: (id) => typeof id === 'string' && !!id && st.threadId !== id && !!chatsCol && chatsCol.hasDesign(id),
-    /** The sidebar lights Design (on) or not: the chats list shows only chats with a design, or every chat. Settled at
-     *  the end of the task, so a design chat switching to another (its design leaves, the next one mounts) keeps the
-     *  list as it is. */
-    setListDesigns(on) {
-      st.listDesigns = !!on;
-      if (el.listNew) {                              // its New names what it starts
-        const name = st.listDesigns ? 'New design' : el.listNewName;
-        el.listNew.title = name;
-        el.listNew.setAttribute('aria-label', name);
-      }
-      if (st.listDesignsQueued) return;
-      st.listDesignsQueued = true;
-      queueMicrotask(() => {
-        st.listDesignsQueued = false;
-        if (!st.destroyed && chatsCol && chatsCol.setDesigns(st.listDesigns)) loadHistory();
-      });
-    },
+    /** The design flag flipped: a stored Designs view reads as All while it is off (chats-column.mjs refreshFlags). */
+    refreshChatFlags() { chatsCol?.refreshFlags(); },
     setHost,                                        // Ask worca beside the page: 'page' (the Chat section) or 'dock' (the side column)
     host: () => st.host,
     runsChanged: () => { if (chatsCol) chatsCol.runsChanged(); },   // a run moved: the runs under the chats repaint
@@ -9375,6 +9423,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     pushServerFrame,
     refreshCommandCards,
     refreshAnswers: () => rerenderAnswers(),      // the chat links setting changed: answers render again
+    pickAddedModel,                               // a model added from the picker's More harnesses becomes the pick
     onHello,
     ownsKey,
     setScope: (scope) => setScopeFromApi(scope),

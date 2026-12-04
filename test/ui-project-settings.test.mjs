@@ -230,8 +230,8 @@ test('Chat › Chat runs: source branch: the row shows the value in effect; a pi
   const { CHAT_SOURCE_BRANCH_LABELS, CHAT_SOURCE_BRANCH_INFO } = await import('../src/shared/chat-source-branch.mjs');
   const id = 'chat.sourceBranch';
   // What GET answers for this setting: no user layer, so with no own value only the default is left.
-  const view = { ...VIEW, own: {}, layers: { ...VIEW.layers, [id]: { default: 'ask' } } };
-  const saved = { ...view, own: { [id]: 'require' }, layers: { ...view.layers, [id]: { project: 'require', default: 'ask' } } };
+  const view = { ...VIEW, own: {}, layers: { ...VIEW.layers, [id]: { default: 'current' } } };
+  const saved = { ...view, own: { [id]: 'require' }, layers: { ...view.layers, [id]: { project: 'require', default: 'current' } } };
   const { window, host, calls } = harness({ settings: () => ({ status: 200, body: view }), patch: (body) => ({ status: 200, body: body[id] === 'require' ? saved : view }) });
   for (let i = 0; i < 4; i++) await tick();
   const row = field(host, id);
@@ -240,13 +240,13 @@ test('Chat › Chat runs: source branch: the row shows the value in effect; a pi
   assert.equal(row.querySelector('.drow-help').textContent, CHAT_SOURCE_BRANCH_INFO);
   const inEffect = () => {
     const options = field(host, id).querySelector('.inherit-input').options;
-    assert.equal(options[0].textContent, 'Ask me on the card (default)');
+    assert.equal(options[0].textContent, 'Auto (HEAD) (default)');
     assert.doesNotMatch(options[0].textContent, /your setting|Same as my settings/);
     assert.equal(field(host, id).querySelector('.inherit-badge').hidden, true);
   };
   inEffect();
   const select = row.querySelector('.inherit-input');
-  assert.deepEqual([...select.options].slice(1).map((o) => [o.value, o.textContent]), Object.entries(CHAT_SOURCE_BRANCH_LABELS).filter(([v]) => v !== 'ask'));
+  assert.deepEqual([...select.options].slice(1).map((o) => [o.value, o.textContent]), Object.entries(CHAT_SOURCE_BRANCH_LABELS).filter(([v]) => v !== 'current'), 'the inherited Auto (HEAD) is not listed twice');
   select.value = 'require';
   select.dispatchEvent(new window.Event('change', { bubbles: true }));
   host.querySelector('.pd-settings-card[data-card="ask"] .pd-settings-save').click();

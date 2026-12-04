@@ -363,3 +363,14 @@ test('designPromptBlock shows the latest round when it stopped unfinished, and n
   assert.match(stalled, /^build: none running$\n^unfinished build: b_1 error \(round 2\) · reason turn-limit/m);
   assert.doesNotMatch(await designPromptBlock({ id: 't' }, io({ id: 'b_1', round: 2, status: 'done', reason: null })), /unfinished/);
 });
+
+test('the tool description names the card the user can allow on, never the sidebar', () => {
+  const def = make({ startDesign: async () => ({}) }).list().find((d) => d.name === 'start_design');
+  assert.match(def.description, /worca then puts a card in this chat where they can allow it/);
+  assert.doesNotMatch(def.description, /sidebar/i);
+});
+
+test('thread-cards.mjs words its refusal without the sidebar', async () => {
+  const { readFileSync } = await import('node:fs');
+  assert.doesNotMatch(readFileSync(new URL('../ui/routes/chat/thread-cards.mjs', import.meta.url), 'utf8'), /sidebar/i);
+});

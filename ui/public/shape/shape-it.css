@@ -408,9 +408,6 @@ a.rd-crumb:hover{color:var(--ink);text-decoration:underline;}
 .chat-rc-member-open{display:flex;width:100%;gap:4px;background:none;border:0;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer;}
 .chat-rc-member-open:disabled{cursor:default;opacity:.7;}
 .chat-rc-member-open:focus-visible,.chat-rc-log-show:not(.btn):focus-visible{outline:2px solid currentColor;outline-offset:2px;}
-/* QA 1: the Shaper pin's badge sits inline after the label, sized and coloured like the feature-flag chip
-   (.flag-chip: 18px, violet for Labs). Never truncated. */
-.chat-home-act-badge{flex:none;box-sizing:border-box;display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:var(--r-xs);background:var(--slate-bg);color:var(--slate-ink);font-size:var(--fs-caption);font-weight:500;line-height:1;white-space:nowrap;}
 .shape-checklists{margin:12px 0;display:flex;flex-direction:column;gap:6px;}
 /* Small runs C2: the Overview's Agents section (.srows rows) sits like the Perspective checklists above. D2: so does the
    run's facts box (Starts from, Owns) above it. */

@@ -9,8 +9,8 @@ and the team features that belong to it. Where Worca keeps what it records about
 
 ## Add a project
 
-Click **Add project** at the top of the Projects page. On Chat home the same dialog opens from the **Add project**
-tile of the quick-action row ([chat-home.md](chat-home.md)). The dialog has three tabs and opens on **New**.
+Click **Add project** at the top of the Projects page. On Chat home the same dialog opens from **More actions › Add project**
+([chat-home.md](chat-home.md)). The dialog has three tabs and opens on **New**.
 
 | Tab | Use it to | What you fill in |
 |---|---|---|

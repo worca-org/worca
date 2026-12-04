@@ -19,9 +19,10 @@ export const MOMENT_CARD_TYPES = new Set([PROGRESS_CARD_TYPE, QUESTION_TYPE, ...
   'ship', 'pull-request', 'run-stop', 'changes', 'route', 'req-change', 'metrics', 'policy', 'proxy', 'away', 'schedule',
   'model', 'web', 'clone', 'project', 'workspace', 'actions', 'mcp', 'workflow', 'script-approval', 'environment']);
 /** And these never show on a moment: receipts and file lists only show what happened; commands are too many to say
- *  anything; a canvas edit is the Workflows chat's and a design card a design chat's, and neither chat has the track. */
+ *  anything; a canvas edit is the Workflows chat's and a design card a design chat's, and neither chat has the track
+ *  (the design-gate card, a start_design the engine gate held, belongs to the design it starts). */
 export const NOT_MOMENT_CARD_TYPES = new Set(['receipt', 'files', 'command', 'canvas-edit', 'design-round', 'design-questions',
-  'design-sound']);
+  'design-sound', 'design-gate']);
 const GONE_STATES = new Set(['declined', 'dismissed']);        // "Not now": the card says nothing on its moment
 const DONE_STATES = new Set(['applied', 'saved', 'started', 'scheduled', 'answered']);
 const RUN_DONE = new Set(['ready', 'in-review', 'merged']);

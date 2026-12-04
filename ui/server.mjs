@@ -19,7 +19,7 @@ import { pipeline } from 'node:stream';
 import process from 'node:process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomUUID, randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { runsOn } from '../src/shared/connections.mjs';
 
 import { preflightNode } from '../src/core/preflight-node.mjs';
@@ -121,10 +121,10 @@ import {
   askEngineSetting, assertAskEngineInput, setAskEngineSetting, askModelsSetting, assertAskModelsInput, setAskModels,
   chatHomePinsFor, setChatHomePinsFor,
 } from '../src/core/settings.mjs';
-import { resolveSetting, resolveAll, writeProjectSettings, applyCreationSourceBranch, assertProjectSettingsPatch, resolveRunEngine, runExecEnvOpts } from '../src/core/settings-cascade.mjs';
+import { resolveSetting, resolveAll, writeProjectSettings, applyCreationSourceBranch, assertProjectSettingsPatch, resolveRunEngine, runExecEnvOpts, chatSourceBranchMode } from '../src/core/settings-cascade.mjs';
 import { sweepAllBackends } from '../src/core/exec-env/sweep.mjs';
 import { markServerProcess } from '../src/core/exec-env/build.mjs';
-import { branchNeeds, targetsForBody, sourceBranchRefusal } from '../src/core/chat-source-branch-gate.mjs';
+import { chatCardBranchGate } from '../src/core/chat-source-branch-gate.mjs';
 import { SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
 import { resolveNightConfig, validateNightPatch } from '../src/core/night/config.mjs';
 import { effectiveNightConfig, nightLayers } from '../src/core/night/effective.mjs';
@@ -273,7 +273,7 @@ import { checkRunBase, settleResolutions, updateRunBranch, pickBaseMember, baseM
 import { createAskToolServer } from '../src/core/ask/mcp-stdio.mjs';
 import { webMcpEnv as askWebMcpEnv } from '../src/core/ask/spawn.mjs';
 import { sealBrokerSecret, brokerEnabled, brokerEngineRefusal, brokerInfo, personSlots, brokerUsageSummary, foldUsageByPerson } from '../src/core/broker-client.mjs';
-import { asPersonMode } from '../src/core/github-credentials.mjs';
+import { asPersonMode, readGithubCredentials } from '../src/core/github-credentials.mjs';
 import {
   startPlatformHeartbeat, buildHeartbeatBody, dbPipelineCounts, todayCounts, nextScheduledAt, dbWritable, diskNearlyFull,
   HEARTBEAT_INTERVAL_MS,
@@ -281,7 +281,9 @@ import {
 import { freeDailyStatus } from '../src/core/openrouter-free.mjs';
 import { checkBrokerAtBoot } from '../src/core/broker-boot.mjs';
 import { secretFileRefusals } from '../src/core/secret-files.mjs';
-import { sealGithubAppKey } from '../src/core/github-app.mjs';
+import { sealGithubAppKey, loadAppConfig, appBotLogin } from '../src/core/github-app.mjs';
+import { createOwnIdentityResolver } from '../src/core/automation-identity.mjs';
+import { createGithubIssuePictures, githubLabelOps, newestItems } from '../src/core/automation-github.mjs';
 import { modelSlot, missingCredentials, describeMissing, workflowNeedsModel } from '../src/core/broker-routing.mjs';
 import { syncPluginSlots } from '../src/core/plugin-broker-slots.mjs';
 import { planClone, cloneProject, CloneError } from '../src/core/clone-project.mjs';
@@ -434,7 +436,7 @@ import {
   updateRule as updateAutomationRule, deleteRule as deleteAutomationRule, validateRule as validateAutomationRule, listEvents as listAutomationEvents,
   autoHandleState, setAutoHandle, AUTO_HANDLE, verifyGithubSignature, recordDelivery, normalizeFilter as normalizeAutomationFilter,
   normalizeLimits as normalizeAutomationLimits, forgeOfRepo, DEFAULT_LIMITS as AUTOMATION_DEFAULT_LIMITS, TRIAGE_SYSTEM, triagePrompt, parseTriage, mockTriage,
-  DEFAULT_WORKSPACE_LIMITS as AUTOMATION_WORKSPACE_LIMITS, workspaceOwnerKey, memberForEvent, limitsError as automationLimitsError,
+  DEFAULT_WORKSPACE_LIMITS as AUTOMATION_WORKSPACE_LIMITS, workspaceOwnerKey, memberForEvent, CONVERSATION_LIMITS, limitsError as automationLimitsError,
 } from '../src/core/automations.mjs';
 import { ensureAutomationTemplate, listAutomationTemplates, TEMPLATE_FOR_ACTION } from '../src/core/automation-templates.mjs';
 import { createAzureAutomationHost, azureWebhookItems } from '../src/core/automation-azure.mjs';
@@ -2887,10 +2889,13 @@ const startRunHandler = async (req, res) => {
     // The same name for both, without the flag: refuse now with the way out, instead of accepting the run
     // and failing it at setup ("they must differ") — or, on a repeating schedule, silently running on a
     // date-suffixed copy. Never inferred: chains, schedules and Ask carry the mode as data.
-    if (!noProject && body.sameAsSource !== true && typeof body.featureBranch === 'string' && typeof body.sourceBranch === 'string'
-      && body.featureBranch.trim() && body.featureBranch.trim() === body.sourceBranch.trim()) {
-      return badRequest(res, `the new branch and the source branch are both "${body.sourceBranch.trim()}": to commit onto it, set sameAsSource (Run on the source branch); otherwise name another branch`);
-    }
+    const sameNameAs = (sources) => {
+      if (noProject || body.sameAsSource === true || typeof body.featureBranch !== 'string' || !body.featureBranch.trim()) return null;
+      const twin = sources.find((s) => typeof s === 'string' && s.trim() === body.featureBranch.trim());
+      return twin ? `the new branch and the source branch are both "${twin.trim()}": to commit onto it, set sameAsSource (Run on the source branch); otherwise name another branch` : null;
+    };
+    const sameName = sameNameAs([body.sourceBranch]);
+    if (sameName) return badRequest(res, sameName);
     // Scheduled runs: `scheduledFor` (one-shot) and/or `repeat` (recurring) turn this
     // request into a TICKET instead of a run. Parsed here so a bad time is a clean 400
     // before anything else; everything below still validates the request, so a schedule
@@ -2902,9 +2907,22 @@ const startRunHandler = async (req, res) => {
       sched = parsed;
     }
 
+    const given = { sourceBranch: body.sourceBranch, sourceBranchByKey: body.sourceBranchByKey };
+    // A Fixed branch that exists locally needs one git call; only a miss asks the remote.
+    const fixedBranchRef = async (e) => {
+      if (await isValidSourceRef(e.path, `refs/heads/${e.branch}`)) return { ok: true };
+      const r = await resolveSourceRef(e.path, e.branch, { remote: effectiveSyncSettings(e.key).remote });
+      return r && r.ok && !r.remoteOnly ? { ok: false } : r;   // a tag or commit id of that name is not a branch
+    };
     // Chat runs: source branch — a chat card's Start/Schedule with no branch is re-checked now (never a fired ticket or a sourceFromPrevious chain), before anything is written.
-    const branchless = askLink && !internal && !sched?.sourceFromPrevious && !body.sourceFromPrevious ? branchNeeds(await targetsForBody(body), body) : [];
-    if (branchless.length) return res.status(400).json(sourceBranchRefusal(branchless, { workspace: !!hasWorkspace }));
+    const refused = askLink && !internal && !sched?.sourceFromPrevious && !body.sourceFromPrevious   // also fills a Fixed branch into the body
+      ? await chatCardBranchGate(body, { workspace: !!hasWorkspace, resolveRef: fixedBranchRef }) : null;
+    if (refused) return res.status(400).json(refused);
+    // A Fixed branch filled in just now gets the same-name check the named branch got above.
+    const givenByKey = given.sourceBranchByKey && typeof given.sourceBranchByKey === 'object' ? given.sourceBranchByKey : {};
+    const filled = sameNameAs([body.sourceBranch === given.sourceBranch ? null : body.sourceBranch,
+      ...Object.entries(body.sourceBranchByKey && typeof body.sourceBranchByKey === 'object' ? body.sourceBranchByKey : {}).filter(([k, v]) => givenByKey[k] !== v).map(([, v]) => v)]);
+    if (filled) return badRequest(res, filled);
 
     // ── Shared resolution (factored BEFORE the target branch, §2.6) ──────────
     // NEW (plugins §7.3): body.source is the task-source descriptor; shape-check
@@ -5477,7 +5495,7 @@ function resumeRun(pipelineId, opts = {}) { return heldStops.claimed(pipelineId,
     throw new ResumeError(409, { error: 'pipeline is archived' });
   } const pre = budgetStatus(), capHit = pre.pipelineLimitUsd != null && Number(saved.row.total_cost_usd || 0) >= pre.pipelineLimitUsd && ignoreCostCap !== true && !readCostCapOverride(pipelineId); const held = pre.blocked || capHit ? null : heldStops.holdResume(pipelineId, opts, ticket); if (held) return held; const waits = pre.blocked || capHit ? null : await heldStops.takeInBeforeResume(pipelineId, opts); if (waits) return waits;   // small runs slice 7 (D3): before any write; a cost refusal answers now; slice 3 (A5): a take-in clash refuses here
   // No graph re-validation on RESUME, on purpose: _restoreFromResumePoint never
-  // reads the workflow row — the frozen manifest supplies topology and port
+  // reads the workflow row (beyond the agent nodes' time limits) — the frozen manifest supplies topology and port
   // identity (resolvedFromManifest: snapshot wins), so a template that drifted
   // while the run sat paused cannot strand it. A vanished agent KEY is the one
   // resume-time hazard, and _preflightAgentKeys already refuses it (§9.4).
@@ -6416,14 +6434,20 @@ const kickPrWatch = () => { void prWatcher.runner.kick(); };
 const automationsOn = () => flagEnabled('gitAutomations');
 const webhookSecret = () => String(process.env.WORCA_GH_WEBHOOK_SECRET || '').trim();
 const adoWebhookSecret = () => String(process.env.WORCA_ADO_WEBHOOK_SECRET || '').trim();
-let ownLoginsCache = { at: 0, logins: [] };
-/** The account behind worca's GitHub credential, cached for an hour (an App token has no /user: none). */
-async function automationOwnLogins() {
-  if (Date.now() - ownLoginsCache.at < 3_600_000) return ownLoginsCache.logins;
-  const r = await ghApi({ path: 'user' });
-  ownLoginsCache = { at: Date.now(), logins: r.ok && r.json?.login ? [r.json.login] : [] };
-  return ownLoginsCache.logins;
-}
+// Worca's own identities on a GitHub repository (src/core/automation-identity.mjs): each role's token login, or the App's
+// `<slug>[bot]`; cached per repository, an hour when complete, five minutes when a lookup failed.
+// Only Worca's OWN credentials are asked (asPerson: false); with "push as me" on the set is never complete. The cache key
+// carries a fingerprint of the credentials, so a changed token or App resolves again.
+const automationOwnIdentity = createOwnIdentityResolver({
+  source: () => {
+    const c = readGithubCredentials(process.env);
+    const id = createHash('sha256').update([c.mode, c.read || '', c.write || '', process.env.WORCA_GH_APP_ID || '',
+      process.env.WORCA_GH_APP_INSTALLATION_ID || ''].join('|')).digest('hex').slice(0, 16);
+    return { mode: c.mode, asPerson: !!asPersonMode(process.env), id };
+  },
+  userLogin: async (role, repo) => { const r = await ghApi({ role, repo, path: 'user', asPerson: false }); return r.ok ? r.json?.login || null : null; },
+  appLogin: async () => { const cfg = loadAppConfig(process.env); return cfg ? appBotLogin(cfg) : null; },
+});
 /** The project's remote whose repository is `repo` (the remote a PR head is fetched from), else origin. */
 async function automationRemote(projectDir, repo) {
   const rl = await listRemotes(projectDir);
@@ -6512,6 +6536,8 @@ const automationHost = {
     const r = await ghApi({ repo, path: `repos/${repo}/issues/comments?${q}` });
     return r.ok ? { ok: true, items: Array.isArray(r.json) ? r.json : [] } : r;
   },
+  // One issue's newest comments (the last page when there are several), for a rule that re-runs on comments.
+  issueComments: ({ repo, number }) => newestItems(ghApi, { repo, path: `repos/${repo}/issues/${Number(number)}/comments`, want: CONVERSATION_LIMITS.comments }),
   comment: ({ repo, number, body }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/issues/${Number(number)}/comments`, body: { body } }),
   // One review, event COMMENT: Worca never approves or requests changes.
   review: ({ repo, number, commitId, review }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/pulls/${Number(number)}/reviews`,
@@ -6527,8 +6553,9 @@ const automationHost = {
     if (headSha && r.sha && r.sha !== headSha) return { ok: false, error: 'the pull request moved while Worca fetched it' };
     return { ok: true, ref: r.ref, remote };
   },
-  ownLogins: () => automationOwnLogins(),
+  ownLogins: (repo) => automationOwnIdentity(repo),
   addLabels: ({ repo, number, labels }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/issues/${Number(number)}/labels`, body: { labels } }),
+  ...githubLabelOps(ghApi),
   // When `label` was last added: the issue's label events, oldest first, so the newest are on the last page.
   labeledAt: async ({ repo, number, label }) => {
     const path = `repos/${repo}/issues/${Number(number)}/events?per_page=100`;
@@ -6547,6 +6574,7 @@ const automationHost = {
     return { ok: true, at };
   },
 };
+const automationIssuePictures = createGithubIssuePictures({ ghApi, fetch });   // an issue's pictures, under the outbound policy
 /** Triage's one cheap model call (the Smart run naming model: the Models page's Run naming pick, else the cheapest
  *  ready Claude model at its lowest effort). Recorded as utility spend `triage`: never billed to a run. Null when the
  *  total budget is spent or the model gives no usable answer; the engine then proposes a root-cause plan as before. */
@@ -6583,8 +6611,8 @@ const automations = createAutomationEngine({
   ensureTemplate: (action, { triage = null, approved = false } = {}) => ensureAutomationTemplate(
     action === 'propose' && triage === 'feature' ? 'planOnly' : action === 'fix' && approved ? 'approvedFix' : TEMPLATE_FOR_ACTION[action] || 'fix'),
   classify: automationClassify,
-  startRun: async (body, { startedBy, trigger }) => {
-    const out = await invokeStartRun(body, null, { startedBy, automation: true });
+  startRun: async (body, { startedBy, trigger, extrasFiles = null }) => {
+    const out = await invokeStartRun(body, null, { startedBy, automation: true, extrasFiles });
     if (out.status === 200 && out.body?.runId) {
       const entry = runs.get(out.body.runId);
       if (entry) entry.automationTrigger = trigger;
@@ -6614,6 +6642,7 @@ const automations = createAutomationEngine({
     if (runId) await stopRun(runId, 'automation');
   },
   planText: automationPlanText,
+  issuePictures: (a) => (/^dev\.azure\.com\//i.test(String(a.repo || '')) ? null : automationIssuePictures(a)),   // GitHub only
   reviews: (pipelineId) => readPipelineExtras(pipelineId).reviews.filter((r) => r.kind === 'impl' || r.kind === 'impl-review' || !r.kind),
   openDraftPr: (pipelineId) => automationDraftPr(pipelineId),
   workspaceMembers: (id) => automationWorkspaceMembers(id),
@@ -7441,7 +7470,7 @@ function afterProjectRegistered(project, action = 'created') {
  *  and is skipped without git, for a Folder project or without origin). Its answer reaches the page as projects-changed. */
 function detectTeamMemorySoon(dir) { void detectTeamMemory(dir); }
 
-// POST /api/projects/clone {url, branch?, name?, chatSourceBranch?} -> 202 {jobId}: clone a repository into the
+// POST /api/projects/clone {url, branch?, name?, chatSourceBranch?, chatSourceBranchFixed?} -> 202 {jobId}: clone a repository into the
 // projects folder and register it (src/core/clone-project.mjs). A job, because a large clone
 // outlives a proxied request (Cloudflare closes at 100 s). GET /api/projects/clone/:id polls it;
 // 'clone-changed' broadcasts each transition. Refusals known up front answer at once (4xx).
@@ -7463,7 +7492,7 @@ async function startCloneJob(req) {
     try {
       await pinUiLevel();
       const { project } = await cloneProject(req, { projectsRoot: getProjectsRoot(), listProjects, addProject });
-      applyCreationSourceBranch(project.path, req.chatSourceBranch);   // checked by the route, before the job started
+      applyCreationSourceBranch(project.path, req.chatSourceBranch, req.chatSourceBranchFixed);   // checked by the route, before the job started
       Object.assign(job, { state: 'done', project });
       emitChanged('projects-changed', 'created');
       discoverProject(project.path, { force: true })
@@ -8508,7 +8537,7 @@ async function applySettingsPatch(body, { person = null } = {}) {
     });
     if (hasKeepAwakeKey) asSettingsField('keepAwake', () => assertKeepAwakeInput(body.keepAwake));
     if (hasChatLinksKey) asSettingsField('chatLinksInPanel', () => assertChatLinksInPanelInput(body.chatLinksInPanel));
-    if (has('chat') && body.chat && typeof body.chat === 'object' && 'sourceBranch' in body.chat) asSettingsField('chat', () => { throw new Error(SOURCE_BRANCH_TEXT.perProject); });   // Chat runs: source branch is per project, refused before root is written
+    if (has('chat') && body.chat && typeof body.chat === 'object' && ('sourceBranch' in body.chat || 'sourceBranchFixed' in body.chat)) asSettingsField('chat', () => { throw new Error(SOURCE_BRANCH_TEXT.perProject); });   // Chat runs: source branch is per project, refused before root is written
     if (has('sync')) asSettingsField('sync', () => assertSyncSettingsInput(body.sync));
     if (hasNetworkWaitKey) asSettingsField('networkWait', () => assertNetworkWaitInput(body.networkWait));
     if (hasRunLimitsKey) asSettingsField('runLimits', () => assertRunLimitsInput(body.runLimits));
@@ -9211,7 +9240,7 @@ async function resolveAskContext(threadId, ctx = {}, listedAttachments = [], cur
     // P4: the project line comes from the chat scope only (by key), never from a projectDir.
     if (scope?.projectKey) {
       const p = (await listProjects()).find((x) => x.key === scope.projectKey);
-      if (p) out.project = { name: p.name, key: p.key };
+      if (p) out.project = { name: p.name, key: p.key, sourceBranch: chatSourceBranchMode({ projectKey: p.key }) };
     }
   } catch { /* absent line */ }
   try {
@@ -9224,7 +9253,7 @@ async function resolveAskContext(threadId, ctx = {}, listedAttachments = [], cur
         // the path basenames, same as that precedent.
         out.workspace = {
           name: ws.name, id: ws.id,
-          members: (ws.projectPaths || []).map((p) => path.basename(p)).filter(Boolean),
+          members: (ws.projectPaths || []).map((p) => path.basename(p)).filter(Boolean), sourceBranches: (ws.projectKeys || []).map((key) => ({ key, ...chatSourceBranchMode({ projectKey: key }) })),
         };
       }
     }
@@ -10869,7 +10898,7 @@ if (isMain) {
 }
 
 export { app, server, runs, reqChanges };
-export { AGENTS_DIR, APP_INFO, APP_REPO_URL, ASK_DEFERRED_REPLIES_MAX, ASK_SCOPE_BUSY, ASK_TEXT_PREVIEW_MAX, BRANCH_SETTLED, BUGS_SLUG, CLONE_JOBS, DEPLOYMENT, HOST, MARKETPLACE_ID_RE, MARKET_JOBS, NO_PR_HOST, PKG_VERSION, PLAN_TEXT_MAX, PLUGIN_NAME_RE, PORT, PREVIEW_REFUSED, PROJECT_ROOT, PR_TITLE_MAX, REMOTE_MODE, RUNNING_VERSION, ResumeError, SETTLED_RUN, SETUP_AGENT_TEXT, SETUP_JOBS, SKILLS_DIR, SKILL_FOLDER_IMPORTS, SKILL_MD_UNREACHABLE, STOPS_IN_FLIGHT, STORE_ERROR_CODES, TOOL_RUN_ENDED, actions, actionsEnabledHere, activeActionSnaps, adoWebhookSecret, afterMembersChanged, afterProjectRegistered, agentErrorStatus, agentMayBeCaller, answerRun, applyProjectSettingsPatch, applySettingsPatch, askBusyReason, askChatActions, askChatEngine, askChatEngineGate, askCommandBridges, askCommands, askCommandsEnabled, askContextTokens, askCredentialGate, askDeferred, askDeferredReplies, askDeleting, askEngineSwitchText, askEventPick, askFilesRunDir, askFilesStoreDir, askFollowers, askGroupFor, askGroupThreads, askIdParam, askInFlight, askLinkIsPrFix, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askSignedIn, askSupersedePrecheck, askSwitchTranscript, askTabBridges, askTabsEnabled, askThreadVisible, askTrackingCount, askTurnEngine, askValidateScope, askViewer, askWebAccessFor, askWorktreesEnvelope, attachAskFollower, autoDetectedBuiltins, automationWorkspaceMembers, automations, awayPersonOf, badRequest, bareWorkspaceKey, bearerMatches, broadcast, broadcastDesignAttached, broadcastFeature, brokerStartRefusal, builtins, busyActionRunIds, channelHost, chatGroupError, chatLinkRoots, chatLinks, chatNotifier, chatRefusals, chatToolFolder, checkoutRecOf, closeChatTerminals, commentIdParam, commentsCreate, commentsDelete, commentsFail, commentsList, commentsPatch, commentsReply, createRunPr, crosslinkMemberPrs, currentUpdateEligibility, defaultPrRemotes, deleteAskThreadFully, designApi, designBuilds, designChatActions, detectSystemProxyImpl, detectTeamMemorySoon, drainServer, effectiveUiLevel, egressNow, emitAskWorktrees, emitChanged, emitMemoryChanged, emitPluginsChanged, ensureSetup, extensionPairing, factDeps, failedEventTurn, featureShipping, findScheduleItem, findShipCardIn, flipCard, followCloneCard, followedRunOf, forkPrRefusal, frameCheck, fsAllowedRoots, fsLimitedHere, gitMissing, invokeStartRun, isFinishingRun, isFreshInstall, isLiveRun, isPlainObject, isPrStoreKey, isTruthy, kickAutomations, kickPrWatch, labelsOn, lastUpdateResult, liveActionsOf, liveAutoRescan, liveDefragRun, liveDiffOf, livePr, liveProbe, liveRunEntry, liveRunIds, liveSliceOf, marketJobFailure, mcpRunPreview, mcpTargetOf, memberFor, memoryError, modelTestsInFlight, namingBucket, namingCatalog, namingOn, namingPick, noRawCommand, notifReader, openMemberPr, ownsWorkspaceTarget, parseMcpOptOut, pauseRun, pickPrRemotes, pinUiLevel, postAskSystemNotice, postDirection, prTargetFor, prWatchFrame, prWatcher, prWatcherDeps, presetCheckCtx, presetScopeOf, previewPortMode, previewProxy, previewRefusal, previewTokens, primaryMemberOf, projectAutomationRepo, projectDirForKey, projectSettingsState, proxyHost, pruneMarketJobs, prunedNote, publicCloneJob, rawOpts, readInstalledManifest, refuseAgentCaller, refuseSignedOutClaude, registeredProjectForDir, rejectRawTerminalFields, removeRecommendation, requireActions, requireFsAllowed, requireTerminal, resolvePending, resolvePrPipeline, resolveProjectDir, resolveRunScope, resumeEngineOpts, resumeRun, resumeTargetDirs, runGroupIds, runRowForScope, runSourceIssue, runSyncOpts, scanModelsFor, scanRequest, scheduleVerb, sendArtifactRaw, sendCheckoutError, sendMetricsError, sendOfficePdf, sendPolicyError, sendPresetError, sendRawFile, serveAskFile, serverMockMode, settleShipped, setupJobs, setupLate, setupProbesOverride, shipChainNow, shipCtxOf, shipFeatureNow, skillRunPreview, snapshotFor, sockets, soundCards, stackStates, stackTokens, startAgentGen, startAskTurn, startCloneJob, startMetricsEventTurn, startOrQueue, startRunAs, startRunHandler, startScopeEventTurn, startScriptBench, stopCheckoutServices, stopMemberServices, stopPausedPipeline, stopRun, switchThreadScope, syncMode, syncPrecheck, syncProjectAction, syncRoute, tabFailure, tabOwnerOf, tabTools, teamOriginOk, teamWarn, terminalCallerOk, terminalEnabledHere, terminalError, terminalSameOrigin, terminals, tmProject, toolPanelOn, toolTabs, uiControl, unsyncableBlock, updateChecker, updatePort, updatePreview, validateResumeTarget, versionLister, versionPayload, webhookSecret, withAfter, workspaceMembersBusy };
+export { AGENTS_DIR, APP_INFO, APP_REPO_URL, ASK_DEFERRED_REPLIES_MAX, ASK_SCOPE_BUSY, ASK_TEXT_PREVIEW_MAX, BRANCH_SETTLED, BUGS_SLUG, CLONE_JOBS, DEPLOYMENT, HOST, MARKETPLACE_ID_RE, MARKET_JOBS, NO_PR_HOST, PKG_VERSION, PLAN_TEXT_MAX, PLUGIN_NAME_RE, PORT, PREVIEW_REFUSED, PROJECT_ROOT, PR_TITLE_MAX, REMOTE_MODE, RUNNING_VERSION, ResumeError, SETTLED_RUN, SETUP_AGENT_TEXT, SETUP_JOBS, SKILLS_DIR, SKILL_FOLDER_IMPORTS, SKILL_MD_UNREACHABLE, STOPS_IN_FLIGHT, STORE_ERROR_CODES, TOOL_RUN_ENDED, actions, actionsEnabledHere, activeActionSnaps, adoWebhookSecret, afterMembersChanged, afterProjectRegistered, agentErrorStatus, agentMayBeCaller, answerRun, appendDesignCardRow, applyProjectSettingsPatch, applySettingsPatch, askBusyReason, askChatActions, askChatEngine, askChatEngineGate, askCommandBridges, askCommands, askCommandsEnabled, askContextTokens, askCredentialGate, askDeferred, askDeferredReplies, askDeleting, askEngineSwitchText, askEventPick, askFilesRunDir, askFilesStoreDir, askFollowers, askGroupFor, askGroupThreads, askIdParam, askInFlight, askLinkIsPrFix, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askSignedIn, askSupersedePrecheck, askSwitchTranscript, askTabBridges, askTabsEnabled, askThreadVisible, askTrackingCount, askTurnEngine, askValidateScope, askViewer, askWebAccessFor, askWorktreesEnvelope, attachAskFollower, autoDetectedBuiltins, automationWorkspaceMembers, automations, awayPersonOf, badRequest, bareWorkspaceKey, bearerMatches, broadcast, broadcastDesignAttached, broadcastFeature, brokerStartRefusal, builtins, busyActionRunIds, channelHost, chatGroupError, chatLinkRoots, chatLinks, chatNotifier, chatRefusals, chatToolFolder, checkoutRecOf, closeChatTerminals, commentIdParam, commentsCreate, commentsDelete, commentsFail, commentsList, commentsPatch, commentsReply, createRunPr, crosslinkMemberPrs, currentUpdateEligibility, defaultPrRemotes, deleteAskThreadFully, designApi, designBuilds, designChatActions, detectSystemProxyImpl, detectTeamMemorySoon, drainServer, effectiveUiLevel, egressNow, emitAskWorktrees, emitChanged, emitMemoryChanged, emitPluginsChanged, ensureSetup, extensionPairing, factDeps, failedEventTurn, featureShipping, findScheduleItem, findShipCardIn, flipCard, followCloneCard, followedRunOf, forkPrRefusal, frameCheck, fsAllowedRoots, fsLimitedHere, gitMissing, invokeStartRun, isFinishingRun, isFreshInstall, isLiveRun, isPlainObject, isPrStoreKey, isTruthy, kickAutomations, kickPrWatch, labelsOn, lastUpdateResult, liveActionsOf, liveAutoRescan, liveDefragRun, liveDiffOf, livePr, liveProbe, liveRunEntry, liveRunIds, liveSliceOf, marketJobFailure, mcpRunPreview, mcpTargetOf, memberFor, memoryError, modelTestsInFlight, namingBucket, namingCatalog, namingOn, namingPick, noRawCommand, notifReader, openMemberPr, ownsWorkspaceTarget, parseMcpOptOut, pauseRun, pickPrRemotes, pinUiLevel, postAskSystemNotice, postDirection, prTargetFor, prWatchFrame, prWatcher, prWatcherDeps, presetCheckCtx, presetScopeOf, previewPortMode, previewProxy, previewRefusal, previewTokens, primaryMemberOf, projectAutomationRepo, projectDirForKey, projectSettingsState, proxyHost, pruneMarketJobs, prunedNote, publicCloneJob, rawOpts, readInstalledManifest, refuseAgentCaller, refuseSignedOutClaude, registeredProjectForDir, rejectRawTerminalFields, removeRecommendation, requireActions, requireFsAllowed, requireTerminal, resolvePending, resolvePrPipeline, resolveProjectDir, resolveRunScope, resumeEngineOpts, resumeRun, resumeTargetDirs, runGroupIds, runRowForScope, runSourceIssue, runSyncOpts, scanModelsFor, scanRequest, scheduleVerb, sendArtifactRaw, sendCheckoutError, sendMetricsError, sendOfficePdf, sendPolicyError, sendPresetError, sendRawFile, serveAskFile, serverMockMode, settleShipped, setupJobs, setupLate, setupProbesOverride, shipChainNow, shipCtxOf, shipFeatureNow, skillRunPreview, snapshotFor, sockets, soundCards, stackStates, stackTokens, startAgentGen, startAskTurn, startCloneJob, startMetricsEventTurn, startOrQueue, startRunAs, startRunHandler, startScopeEventTurn, startScriptBench, stopCheckoutServices, stopMemberServices, stopPausedPipeline, stopRun, switchThreadScope, syncMode, syncPrecheck, syncProjectAction, syncRoute, tabFailure, tabOwnerOf, tabTools, teamOriginOk, teamWarn, terminalCallerOk, terminalEnabledHere, terminalError, terminalSameOrigin, terminals, tmProject, toolPanelOn, toolTabs, uiControl, unsyncableBlock, updateChecker, updatePort, updatePreview, validateResumeTarget, versionLister, versionPayload, webhookSecret, withAfter, workspaceMembersBusy };
 export const _testing = {
   toolTabs, tabTools, askTabBridge, previewTokens, setPageCapture: (c) => { pageCapture = c || createPageCapture(); },
   chatBridge, invokeAskCard, askBus, chatAgentModeFor, chatTurnIdentity, settleStaleParkedEntries,

@@ -205,26 +205,30 @@ test('pr.open: project > team default > none; no user layer (settings.json is ig
 
 test('chat.sourceBranch: project only', async () => {
   const { chatSourceBranchMode } = await import('../src/core/settings-cascade.mjs');
-  assert.deepEqual(pick(resolveSetting('chat.sourceBranch', { projectDir: dir })), { value: 'ask', source: 'default' });
-  assert.deepEqual(pick(resolveSetting('chat.sourceBranch')), { value: 'ask', source: 'default' });
+  assert.deepEqual(pick(resolveSetting('chat.sourceBranch', { projectDir: dir })), { value: 'current', source: 'default' });
+  assert.deepEqual(pick(resolveSetting('chat.sourceBranch')), { value: 'current', source: 'default' });
   // A value left in settings.json by an older Worca is never read, and never an error.
-  for (const stale of ['current', 'bogus']) {
+  for (const stale of ['require', 'bogus']) {
     writeUser({ chat: { sourceBranch: stale } });
     for (const scope of [{ projectDir: dir }, null]) {
       const r = resolveSetting('chat.sourceBranch', scope);
-      assert.deepEqual(pick(r), { value: 'ask', source: 'default' });
+      assert.deepEqual(pick(r), { value: 'current', source: 'default' });
       assert.equal(r.layers.user, undefined);
     }
-    assert.deepEqual(chatSourceBranchMode(null), { mode: 'ask', source: 'default' });
-    assert.deepEqual(resolveAll({ projectDir: dir })['chat.sourceBranch'].value, 'ask');
+    assert.deepEqual(chatSourceBranchMode(null), { mode: 'current', source: 'default', branch: null });
+    assert.deepEqual(resolveAll({ projectDir: dir })['chat.sourceBranch'].value, 'current');
   }
   writeUser({ chat: { sourceBranch: 'current' } });
   writeProjectRow({ extra: { settings: { chat: { sourceBranch: 'require' } } } });
   assert.deepEqual(pick(resolveSetting('chat.sourceBranch', { projectDir: dir })), { value: 'require', source: 'project' });
-  assert.deepEqual(chatSourceBranchMode({ projectDir: dir }), { mode: 'require', source: 'project' });
+  assert.deepEqual(chatSourceBranchMode({ projectDir: dir }), { mode: 'require', source: 'project', branch: null });
+  writeProjectRow({ extra: { settings: { chat: { sourceBranch: 'ask' } } } });
+  assert.deepEqual(chatSourceBranchMode({ projectDir: dir }), { mode: 'require', source: 'project', branch: null }, 'the retired ask reads require');
+  writeProjectRow({ extra: { settings: { chat: { sourceBranch: 'fixed', sourceBranchFixed: 'release/x' } } } });
+  assert.deepEqual(chatSourceBranchMode({ projectDir: dir }), { mode: 'fixed', source: 'project', branch: 'release/x' });
   writeProjectRow({ extra: { settings: { chat: { sourceBranch: 'bogus' } } } });
-  assert.deepEqual(pick(resolveSetting('chat.sourceBranch', { projectKey: projectKey(dir) })), { value: 'ask', source: 'project' });
-  assert.deepEqual(chatSourceBranchMode({ projectKey: 42 }), { mode: 'ask', source: 'default' }, 'a bad scope still answers');
+  assert.deepEqual(pick(resolveSetting('chat.sourceBranch', { projectKey: projectKey(dir) })), { value: 'current', source: 'project' });
+  assert.deepEqual(chatSourceBranchMode({ projectKey: 42 }), { mode: 'current', source: 'default', branch: null }, 'a bad scope still answers');
 });
 
 test('run.execEnv: user default, project override, the run wins, an invalid stored value is skipped', () => {

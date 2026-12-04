@@ -17,7 +17,7 @@ import { fieldsForRun } from './policy/effective.mjs';
 import { MODEL_ENGINES, HELPER_ENGINES, ASK_ENGINES } from './model-env.mjs';
 import { NIGHT_FIELDS, NIGHT_DEFAULTS, fieldError as nightFieldError } from './night/config.mjs';
 import { PR_OPEN, PR_SLICES } from '../shared/pr-auto.mjs';
-import { CHAT_SOURCE_BRANCH_ID, CHAT_SOURCE_BRANCH_MODES, CHAT_SOURCE_BRANCH_SETTING, DEFAULT_CHAT_SOURCE_BRANCH, SOURCE_BRANCH_TEXT, normalizeChatSourceBranch } from '../shared/chat-source-branch.mjs';
+import { CHAT_SOURCE_BRANCH_ID, CHAT_SOURCE_BRANCH_FIXED_ID, CHAT_SOURCE_BRANCH_MODES, CHAT_SOURCE_BRANCH_SETTING, DEFAULT_CHAT_SOURCE_BRANCH, SOURCE_BRANCH_TEXT, normalizeChatSourceBranch, isFixedBranchName } from '../shared/chat-source-branch.mjs';
 import { EXEC_ENVS, selectExecEnv } from './exec-env/index.mjs';
 import { getExecBackend } from './exec-env/registry.mjs';
 import { remoteRefusesDefault } from './exec-env/policy.mjs';
@@ -89,11 +89,15 @@ const SCALARS = [
   scalar({ id: 'memory.defrag.bytesPct', path: ['memory', 'defrag', 'bytesPct'], check: SETTING_CHECKS.pct, def: DEFAULT_MEMORY_DEFRAG_BYTES_PCT }),
   scalar({ id: 'memory.defrag.alwaysOnBytes', path: ['memory', 'defrag', 'alwaysOnBytes'], check: SETTING_CHECKS.byteCap, def: DEFAULT_MEMORY_DEFRAG_ALWAYS_ON_BYTES }),
   // Chat runs: source branch. Project only (no user layer, no team layer): a value an older Worca left in
-  // settings.json is never read. A present value outside the modes reads 'ask' at the project layer (D4); writes refuse it.
+  // settings.json is never read. A retired 'ask' reads 'require'; any other present value outside the modes reads the default
+  // 'current' at the project layer (not a blocking mode: nothing is held back on a hand-edited value); writes refuse it.
   { ...scalar({ id: CHAT_SOURCE_BRANCH_ID, path: ['chat', 'sourceBranch'], check: (value) => CHAT_SOURCE_BRANCH_MODES.includes(value),
     def: DEFAULT_CHAT_SOURCE_BRANCH, hint: SOURCE_BRANCH_TEXT.invalid.slice(CHAT_SOURCE_BRANCH_ID.length + 1),
     readUser: () => undefined }),
   readProject: (ctx) => presentMode(dig(ctx.projectSettings(), ['chat', 'sourceBranch'])) },
+  // The branch the Fixed branch mode starts from: project-only, read only while the mode is 'fixed'.
+  scalar({ id: CHAT_SOURCE_BRANCH_FIXED_ID, path: ['chat', 'sourceBranchFixed'], check: isFixedBranchName, def: null,
+    hint: SOURCE_BRANCH_TEXT.fixedInvalid.slice(CHAT_SOURCE_BRANCH_FIXED_ID.length + 1), readUser: () => undefined }),
   // Project-only (not scalar()): scalar() defaults readUser to the user layer, which would inherit.
   { id: 'readiness.ignore', path: ['readiness', 'ignore'], store: 'settings', default: [],
     readUser: () => undefined, readProject: (ctx) => dig(ctx.projectSettings(), ['readiness', 'ignore']), team: null,
@@ -268,6 +272,8 @@ export function writeProjectSettings(scope, patch, { roles = null } = {}) {
         if (value === null) delete night[entry.path[0]]; else night[entry.path[0]] = value;
       } else setPath(settings, entry.path, value);
     }
+    const touchesSource = items.some(({ entry }) => entry.id === CHAT_SOURCE_BRANCH_ID || entry.id === CHAT_SOURCE_BRANCH_FIXED_ID);
+    if (touchesSource && settings.chat?.sourceBranch === 'fixed' && !settings.chat.sourceBranchFixed) throw badPatch(SOURCE_BRANCH_TEXT.fixedNeedsBranch);
     if (Object.keys(settings).length) extra.settings = settings; else delete extra.settings;
     if (Object.keys(night).length) extra.nightMode = night; else delete extra.nightMode;
     prepare(`INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra) VALUES (?, ?, '[]', NULL, ?)
@@ -276,11 +282,14 @@ export function writeProjectSettings(scope, patch, { roles = null } = {}) {
 }
 
 /** Add project's "Chat runs: source branch" pick, written once the project is registered (null or undefined = no own
- *  value). The project exists by now, so a failed write is logged and the add still succeeds: it reads 'ask', the safe
- *  side. Callers check the value first (assertChatSourceBranchInput), before they create anything. */
-export function applyCreationSourceBranch(projectDir, value) {
+ *  value; a Fixed branch pick writes its branch in the same patch). The project exists by now, so a failed write is
+ *  logged and the add still succeeds: it reads Auto (HEAD). Callers check the input first (assertChatSourceBranchInput),
+ *  before they create anything. */
+export function applyCreationSourceBranch(projectDir, value, fixedName = null) {
   if (value === null || value === undefined) return;
-  try { writeProjectSettings({ projectDir }, { [CHAT_SOURCE_BRANCH_ID]: value }); }
+  const patch = { [CHAT_SOURCE_BRANCH_ID]: value };
+  if (value === 'fixed') patch[CHAT_SOURCE_BRANCH_FIXED_ID] = fixedName;
+  try { writeProjectSettings({ projectDir }, patch); }
   catch (error) { console.warn(`worca: "${CHAT_SOURCE_BRANCH_SETTING}" was not saved for ${projectDir}: ${error.message}`); }
 }
 
@@ -291,12 +300,14 @@ export function hasProjectSetting(id, scope) {
   return ctx.projectLayer && layerValue(entry, 'project', safeRead(entry.readProject, ctx), ctx) !== undefined;
 }
 
-/** The chat-card source branch mode for a scope: { mode, source }. Never throws (a failed read is 'ask'). */
+/** The chat-card source branch mode for a scope: { mode, source, branch }. `branch` is the stored Fixed branch name or
+ *  null (only meaningful under 'fixed'). Never throws: a failed read is the default 'current' (not a blocking mode). */
 export function chatSourceBranchMode(scope = null) {
   try {
     const result = resolveSetting(CHAT_SOURCE_BRANCH_ID, scope);
-    return { mode: normalizeChatSourceBranch(result.value), source: result.source };
-  } catch { return { mode: DEFAULT_CHAT_SOURCE_BRANCH, source: 'default' }; }
+    const branch = resolveSetting(CHAT_SOURCE_BRANCH_FIXED_ID, scope).value;
+    return { mode: normalizeChatSourceBranch(result.value), source: result.source, branch: typeof branch === 'string' ? branch : null };
+  } catch { return { mode: DEFAULT_CHAT_SOURCE_BRANCH, source: 'default', branch: null }; }
 }
 
 export function resolveRunEngine({ explicit = null, projectDir = null, projectKey = null, workspace = false } = {}) {

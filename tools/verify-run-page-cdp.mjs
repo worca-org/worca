@@ -4,7 +4,7 @@
 // no remote), on the full page at six run-screen widths (320, 460, 700, 760, 960, 1280px) and in the chat panel: beside
 // a new chat (460), as a sheet under a 900px window (320, 700, 760) and as the tool panel's Run tab, maximized (960,
 // 1280). Each host, state and width loads once and is read in light and dark: 24 loads, 48 states. Per state:
-//   1 the header's order (C1), the tool group only on a wide full page, the state line's parts per tab;
+//   1 the header's order (C1), the tool group on the full page at every width, the state line's parts per tab;
 //   2 the buttons per state (C2): live, Stop and no Pause and no Answer in the bar, the one primary on the question card
 //     (I15); finished, no Create PR and no Push, at most Try it, no primary in the bar, Link remote primary in the card;
 //   3 the tabs on one line, More only when a tab is folded, no Memory tab, the live Q&A count in amber;
@@ -352,7 +352,7 @@ try {
     states += 1;
     // 1 the header's order, the tool group, the state line's parts on the Overview, then on the Task tab.
     const ordered = m.bar.every((b, i) => b.at >= 0 && (i === 0 || b.at > m.bar[i - 1].at));
-    const toolsWanted = host === 'page' && target >= 760;
+    const toolsWanted = host === 'page';
     const ov = await ev(`window.__rp.stateLine(${JSON.stringify(at.sel)})`);
     const tabSel = state === 'live' ? '.rd-tab' : '.hd-tab';
     await ev(`window.__rp.root(${JSON.stringify(at.sel)}).querySelector('${tabSel}[data-sec="task"]').click();0`);
@@ -360,7 +360,7 @@ try {
     const task = await ev(`window.__rp.stateLine(${JSON.stringify(at.sel)})`);
     await ev(`window.__rp.root(${JSON.stringify(at.sel)}).querySelector('${tabSel}[data-sec="overview"]').click();0`);
     await settle();
-    check(1, `${tag}: the header in C1's order, the tools only on a wide full page, the state line's parts per tab`,
+    check(1, `${tag}: the header in C1's order, the tools on the full page at every width, the state line's parts per tab`,
       ordered && m.tools.shown === toolsWanted && (!toolsWanted || m.tools.icons === 3)
         && (!panel || (m.panelEnds.lastIsPanel && m.panelEnds.resultAfterLine))
         && ov.mark && ov.word && ov.facts && !ov.step && (state !== 'live' || (task.step && !!task.stepText)),

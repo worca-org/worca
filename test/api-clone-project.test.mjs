@@ -105,7 +105,7 @@ test('a clone with a bad chatSourceBranch is 400 before any job starts', async (
   assert.equal(existsSync(join(rootDir, 'never')), false);
 });
 
-test('a clone with chatSourceBranch "current" stores it once the job registers the project', async () => {
+test('a clone with chatSourceBranch "fixed" stores both ids once the job registers the project', async () => {
   const source = gitDir('clone-source');
   const hostDir = tmpDir('worca-cc-clone-host-');
   const bare = spawnSync('git', ['clone', '-q', '--bare', source, join(hostDir, 'stored.git')], { encoding: 'utf8' });
@@ -115,12 +115,13 @@ test('a clone with chatSourceBranch "current" stores it once the job registers t
   const prevGlobal = process.env.GIT_CONFIG_GLOBAL;
   process.env.GIT_CONFIG_GLOBAL = gitconfig;
   try {
-    const r = await post({ url: 'https://git.worca-test.invalid/acme/stored', chatSourceBranch: 'current' });
+    const r = await post({ url: 'https://git.worca-test.invalid/acme/stored', chatSourceBranch: 'fixed', chatSourceBranchFixed: 'release/x' });
     assert.equal(r.status, 202, await r.clone().text());
     const j = await finished((await r.json()).jobId);
     assert.equal(j.state, 'done', j.error);
     const got = resolveSetting('chat.sourceBranch', { projectDir: j.project.path });
-    assert.deepEqual({ value: got.value, source: got.source }, { value: 'current', source: 'project' });
+    assert.deepEqual({ value: got.value, source: got.source }, { value: 'fixed', source: 'project' });
+    assert.equal(resolveSetting('chat.sourceBranchFixed', { projectDir: j.project.path }).value, 'release/x');
   } finally {
     if (prevGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = prevGlobal;
     await rm(source, { recursive: true, force: true, maxRetries: 3 });

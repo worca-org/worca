@@ -132,7 +132,7 @@ before(async () => {
   gitInit(projectDir);
   const { addProject, listProjects } = await import('../src/core/projects.mjs');
   await addProject({ name: 'demo', path: projectDir });
-  await setCurrentSourceBranch(projectDir);   // branchless chat cards on git repos keep today's path (Current (checked out))
+  await setCurrentSourceBranch(projectDir);   // branchless chat cards on git repos keep today's path (Auto (HEAD))
   projectKey = (await listProjects()).find((p) => p.path === projectDir).key;
 });
 

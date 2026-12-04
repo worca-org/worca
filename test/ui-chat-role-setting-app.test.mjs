@@ -85,7 +85,7 @@ test('R-arch-5 example in the app: clearing the role in Settings › Chat makes 
   assert.equal(a.rec.answerer.at(-1), 'PUT {"lead":null}');
 
   a.go('chat/new'); await a.settle(12);
-  const tile = await a.until(() => a.doc.querySelector('[data-chat-home] [data-intent="shape"]'));
+  const tile = await a.until(() => a.doc.querySelector('[data-chat-home] [data-card="shape"]'));
   tile.click();
   await a.settle(12);
   assert.equal(a.doc.querySelector('.chat-composer-lead .ask-asker-pick .ask-asker-l')?.textContent, 'Your role', 'the composer');

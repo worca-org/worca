@@ -9,6 +9,20 @@ import { engineReadiness } from '../src/core/engines/readiness.mjs';
 import { readyEnginesCached, resetEngineReadiness } from '../src/core/engines/ready-cache.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
+test('a refusal\'s cause rides its row; a warning or a refusal without one adds none', async () => {
+  resetEngineReadiness();
+  const preflights = { codex: async () => ({ refusal: 'codex is not signed in', cause: 'signin' }),
+    copilot: async () => ({ refusal: 'cannot run copilot (ENOENT)', cause: 'missing' }), cursor: async () => ({ refusal: 'odd' }),
+    gemini: async () => ({ warning: 'w', cause: 'signin' }), goose: async () => ({}), opencode: async () => ({}), qwen: async () => ({}) };
+  const rows = await engineReadiness({ preflights, force: true, mock: false, backends: () => [] });
+  const of = (n) => rows.find((r) => r.name === n);
+  assert.deepEqual(of('codex'), { name: 'codex', label: 'OpenAI Codex', ready: false, reason: 'codex is not signed in', cause: 'signin' });
+  assert.equal(of('copilot').cause, 'missing');
+  assert.ok(!('cause' in of('cursor')), 'no cause named: none');
+  assert.ok(!('cause' in of('gemini')), 'a warning is ready: no cause');
+  resetEngineReadiness();
+});
+
 test('runs each preflight once per TTL; claude is always ready; a refusal is not ready', async () => {
   resetEngineReadiness();
   let calls = 0;

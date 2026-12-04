@@ -46,7 +46,7 @@ test('hide set: static markup', async () => {
 });
 
 import { bootGitApp } from './helpers/git-app-boot.mjs';
-import * as homeActions from '../ui/public/chat/home-actions.mjs';   // namespace: a missing ACTION_NEEDS_GIT is a row failure, not a link error
+import * as homeFeatures from '../ui/public/chat/home-features.mjs';   // namespace: a missing FEATURE_CARDS is a row failure, not a link error
 import { buildPullRequestCard } from '../ui/public/chat/action-cards.mjs';
 import { renderFeature } from '../ui/public/shape/feature-view.mjs';
 import { createSchedulesView } from '../ui/public/schedules-view.mjs';
@@ -111,12 +111,14 @@ test('hide set: JS-built surfaces and requests', async () => {
       on.ws._msg({ type: 'git', git: { available: false, version: null } }); await tick();
       assert.equal(active(on.doc), 'overview');
     } },
-    { name: 'chat tile Explain a diff carries the gate; Add project does not', run: () => {
+    { name: 'chat card Explain a diff carries the gate; no other card does', run: () => {
       const { document: d } = trackDom(new JSDOM('<!doctype html><html><body></body></html>')).window;
-      const qa = homeActions.createQuickActions({ doc: d, deps: { setIntent: () => {} } });
-      assert.deepEqual(homeActions.ACTION_NEEDS_GIT, ['diff']);
-      const tagged = [...qa.el.querySelectorAll('[data-needs-git]')].map((b) => b.textContent);
-      assert.deepEqual(tagged.sort(), ['Explain a diff']);
+      const block = homeFeatures.createFeatureBlock({ doc: d, deps: { setIntent: () => {} } });
+      assert.deepEqual(Object.values(homeFeatures.FEATURE_CARDS).flat().filter((c) => c.needsGit).map((c) => c.id), ['diff']);
+      block.select('review');
+      const tagged = [...block.el.querySelectorAll('[data-needs-git]')].map((b) => b.querySelector('.chat-feat-card-l').textContent);
+      assert.deepEqual(tagged, ['Explain a diff']);
+      for (const t of homeFeatures.FEATURE_TABS.filter((x) => x !== 'review')) { block.select(t); assert.equal(block.el.querySelectorAll('[data-needs-git]').length, 0, t); }
     } },
     { name: 'chat PR card buttons, Shape Ship as box and merge-order line carry the gate', run: () => {
       const { window: w } = trackDom(new JSDOM('<!doctype html><html><body></body></html>'));

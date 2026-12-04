@@ -9,7 +9,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { displayPath } from '../src/core/projects.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { existsSync } from 'node:fs';
-import { resolveSetting } from '../src/core/settings-cascade.mjs';
+import { resolveSetting, chatSourceBranchMode } from '../src/core/settings-cascade.mjs';
 import { SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -155,9 +155,20 @@ test('POST /api/projects takes chatSourceBranch on both paths: stored, left unse
     assert.equal(r.status, 200, await r.clone().text());
     assert.deepEqual(sourceBranchOf(picked), { value: 'current', source: 'project' }, tag);
 
+    const fixedDir = join(homeDir, `sb-${tag}-fixed`); await mkdir(fixedDir);
+    r = await add({ name: `${tag}-fixed-bare`, path: fixedDir, chatSourceBranch: 'fixed', ...extra });
+    assert.equal(r.status, 400, tag);
+    assert.deepEqual(await r.json(), { error: SOURCE_BRANCH_TEXT.fixedNeedsName, code: 'INVALID_SETTING' });
+    assert.equal(await row(`${tag}-fixed-bare`), undefined, 'no project row without a branch');
+    r = await add({ name: `${tag}-fixed`, path: fixedDir, chatSourceBranch: 'fixed', chatSourceBranchFixed: 'release/x', ...extra });
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.equal(chatSourceBranchMode({ projectDir: fixedDir }).branch, 'release/x', tag);
+    assert.equal(chatSourceBranchMode({ projectDir: fixedDir }).mode, 'fixed', tag);
+    await fetch(`${base}/api/projects?name=${tag}-fixed`, { method: 'DELETE' });
+
     r = await add({ name: `${tag}-none`, path: none, ...extra });
     assert.equal(r.status, 200, await r.clone().text());
-    assert.deepEqual(sourceBranchOf(none), { value: 'ask', source: 'default' }, tag);
+    assert.deepEqual(sourceBranchOf(none), { value: 'current', source: 'default' }, tag);
 
     r = await add({ name: `${tag}-bad`, path: bad, chatSourceBranch: 'x', ...extra });
     assert.equal(r.status, 400, tag);
@@ -167,4 +178,15 @@ test('POST /api/projects takes chatSourceBranch on both paths: stored, left unse
 
     for (const name of [`${tag}-picked`, `${tag}-none`]) await fetch(`${base}/api/projects?name=${name}`, { method: 'DELETE' });
   }
+});
+
+test('POST /api/projects/bulk and addProject (the CLI worca add path) read Auto (HEAD): no value is seeded', async () => {
+  const dir = join(homeDir, 'sb-bulk'); await mkdir(dir);
+  const r = await fetch(`${base}/api/projects/bulk`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projects: [{ name: 'sb-bulk', path: dir }] }) });
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.deepEqual(chatSourceBranchMode({ projectDir: dir }), { mode: 'current', source: 'default', branch: null });
+  const { addProject } = await import('../src/core/projects.mjs');
+  const cli = join(homeDir, 'sb-cli'); await mkdir(cli);
+  await addProject({ name: 'sb-cli', path: cli });
+  assert.deepEqual(chatSourceBranchMode({ projectDir: cli }), { mode: 'current', source: 'default', branch: null });
 });

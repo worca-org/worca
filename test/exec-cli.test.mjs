@@ -3,7 +3,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { writeFileSync, rmSync } from 'node:fs';
-import { execCli, cliRefusal, _testing } from '../src/core/engines/exec-cli.mjs';
+import { execCli, cliRefusal, cliCause, _testing } from '../src/core/engines/exec-cli.mjs';
 import { _testing as resolverTesting } from '../src/core/cli-resolve.mjs';
 import { GEMINI_CLI } from '../src/core/engines/cli-specs.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -25,6 +25,12 @@ test('off win32 the bin and args go to execFile as given, with windowsHide', asy
   _testing.set({ execFile: (file, args, options, cb) => { calls.push([file, args, options]); cb(null, 'ok', ''); } });
   await run('gemini', ['--version'], { timeout: 5 });
   assert.deepEqual(calls, [['gemini', ['--version'], { windowsHide: true, timeout: 5 }]]);
+});
+
+test('cliCause: not there (ENOENT) is missing; there but not runnable is cli', () => {
+  assert.equal(cliCause({ code: 'ENOENT' }), 'missing');
+  for (const code of ['EACCES', 'EINVAL', 127, undefined]) assert.equal(cliCause({ code }), 'cli', String(code));
+  assert.equal(cliCause(null), 'cli');
 });
 
 test('an ENOENT is tagged with the resolver explanation, and cliRefusal replaces the install tail with it', async () => {

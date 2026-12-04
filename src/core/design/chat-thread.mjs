@@ -1,7 +1,7 @@
 // src/core/design/chat-thread.mjs
 // A design's chat (P5): a plain ask thread its designs point at (designs.thread_id). A chat can hold several designs,
 // and one is ACTIVE (ask_threads.active_design_id, else the chat's newest): the tools, the [design chat] block and the
-// Design tab act on it. The Design button's start makes the chat untitled, with its scope taken from the design row
+// Design tab act on it. The design start makes the chat untitled, with its scope taken from the design row
 // (L5.4): its first message titles it as any chat's does, and the design keeps the name from its brief (no model names
 // a design, L6.13). A chat that asked for a design (start_design) is that chat itself, and the new design becomes its
 // active one. Also the chat's share of a design's total (builds plus chat), the design's scope for a turn, and the
@@ -18,7 +18,7 @@ import { designWorkDir } from './paths.mjs';
 /**
  * Makes the design's thread, scoped to the design's project or to No project, so the first message finds the scope
  * already right. `titled`: named after the design (a design whose chat is gone gets one back); false leaves it untitled
- * for its first message's title call (the Design button's start).
+ * for its first message's title call (the design start).
  * @param {{ design: { title: string, projectKey?: string|null }, by?: string|null, titled?: boolean }} opts
  * @returns {object} the thread as the store reads it
  */

@@ -318,7 +318,7 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
       { kind: body.kind, title: body.title, fast: body.fast, pictures: body.pictures, projectKey: body.projectKey, engine, models, originThreadId: askingThread },
       { by },
     );
-    // The Design button's design gets an untitled chat: its first message titles it as any chat's does (the design's own
+    // The design start's design gets an untitled chat: its first message titles it as any chat's does (the design's own
     // title is the fallback). The design keeps the name from its brief; only a person renames it.
     // Either way the new design becomes the chat's active one (a chat can hold several).
     const thread = askingThread ? { id: askingThread } : createDesignThread({ design, by, titled: false });
@@ -460,7 +460,7 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
         patch.models = Object.keys(merged).length ? merged : null;
       }
       const row = updateDesign(design.id, patch);
-      // A chat named after its design (the Design button's) follows a rename; a chat with a title of its own keeps it.
+      // A chat named after its design (the design start's) follows a rename; a chat with a title of its own keeps it.
       if (typeof patch.title === 'string' && patch.title && design.threadId) d.renameThread?.(design.threadId, row.title, design.title);
       // M7: the next spawn's cap follows; nothing running is killed, and nothing else reaches the build.
       if ('fast' in patch) designBuilds.get(row.currentBuild)?.setFast(patch.fast);

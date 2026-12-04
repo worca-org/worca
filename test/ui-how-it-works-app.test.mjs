@@ -46,8 +46,9 @@ test('every area shows one How it works button, on its own page and never in the
       assert.equal(doc.getElementById('wfv-howto-slot').previousElementSibling.querySelector('button').id, 'wfv-zoom', 'after the zoom menu');
     } else {
       assert.equal(btn.dataset.howtoArea, area, `${area}: the page's own guide`);
-      assert.equal(btn.title, `How ${pageTitle(area)} works`, `${area}: the tooltip names the page`);
-      assert.equal(btn.getAttribute('aria-label'), `How ${pageTitle(area)} works, new`);
+      const name = area === 'design' ? 'Design' : pageTitle(area);   // the design start's bar title reads Chat; its guide is Design
+      assert.equal(btn.title, `How ${name} works`, `${area}: the tooltip names the page`);
+      assert.equal(btn.getAttribute('aria-label'), `How ${name} works, new`);
     }
   }
   await show('getting-started');
@@ -117,7 +118,7 @@ test('the design start opens the Design guide, not the Chat one', async () => {
   assert.equal(modal(doc).dataset.area, 'design');
 });
 
-test('a design chat reloaded on its address is Design once its design shows: the button says so and opens the Design guide; when the design goes it is Chat again', async () => {
+test('a design chat reloaded on its address has the Design guide once its design shows: the button says so and opens the Design guide; when the design goes it is Chat again', async () => {
   const TID = 'ask_00000001';
   const DID = 'd_0000000000a1';
   // The chats list has no row for it yet (this stub lists none), so the route paints Chat and Design comes only once the
@@ -133,9 +134,9 @@ test('a design chat reloaded on its address is Design once its design shows: the
   await settle();
   assert.equal(window.location.hash, `#chat/${TID}`, 'precondition: still on the design chat');
   const lit = () => [...doc.querySelectorAll('.nav button.active')].map((b) => b.dataset.nav);
-  assert.deepEqual(lit(), ['design'], 'precondition: the mounted design lights Design');
-  assert.equal(doc.getElementById('topnav-title').textContent, 'Design');
-  assert.deepEqual(shownHowto(doc).map((b) => b.title), ['How Design works'], 'the button follows the sidebar');
+  assert.deepEqual(lit(), ['chat'], 'precondition: a design chat lights Chat (the sidebar has no Design row)');
+  assert.equal(doc.getElementById('topnav-title').textContent, 'Chat');
+  assert.deepEqual(shownHowto(doc).map((b) => b.title), ['How Design works'], 'the button follows the route');
   click(window, shownHowto(doc)[0]);
   assert.equal(modal(doc).dataset.area, 'design');
   click(window, modal(doc).querySelector('.wg-close'));

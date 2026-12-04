@@ -109,7 +109,7 @@ test('shaped run waiting on its plan: question above the tabs, status card hidde
   const rd = doc(ctx).querySelector('#run-detail > .rd');
   rd.getBoundingClientRect = () => ({ width: 700, height: 600, top: 0, left: 0, right: 700, bottom: 600 });   // a narrow run screen
   click(ctx, barMore);
-  assert.ok(menuLabels(ctx).includes('Terminal'), 'a narrow full page lists the tools');
+  assert.ok(!menuLabels(ctx).includes('Terminal'), 'a narrow full page lists no tool either: its bar shows them');
   click(ctx, barMore);
   rd.dataset.presentation = 'panel';                      // as presentRunScreenInPanel sets it
   click(ctx, barMore);

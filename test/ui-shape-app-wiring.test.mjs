@@ -1823,12 +1823,12 @@ test('W1: the shape-feature handler keeps its held-stop bookkeeping immediate an
   const at = (needle) => h.indexOf(needle);
   assert.ok(at('openStopsHeld(') < at('SLICE_INFO.clear()') && at('openResumesOf(') < at('SLICE_INFO.clear()'));
   assert.ok(at('SLICE_INFO.clear()') < at('repaintHeldStops('));
-  for (const call of ['refreshShapeFeatures(', 'refreshGroupFeatureLock(', 'loadRunGroups(', 'refreshShaperCards(', 'refreshPlans(']) {
+  for (const call of ['refreshShapeFeatures(', 'refreshGroupFeatureLock(', 'loadRunGroups(', 'refreshShaperCards(']) {
     assert.ok(!h.includes(call), `the handler itself does not call ${call}`);
   }
   const i = src.indexOf('function shapeFeaturePass(');
   const pass = src.slice(i, src.indexOf('\n}\n', i));
-  for (const call of ['refreshShapeFeatures(id)', 'refreshGroupFeatureLock(id)', 'loadRunGroups(', 'refreshShaperCards(', 'chatHome?.refreshPlans(']) {
+  for (const call of ['refreshShapeFeatures(id)', 'refreshGroupFeatureLock(id)', 'loadRunGroups(', 'refreshShaperCards(']) {
     assert.ok(pass.includes(call), `the pass calls ${call}`);
   }
   assert.match(pass, /ids === null\) \{ refreshShapeFeatures\(\);/);

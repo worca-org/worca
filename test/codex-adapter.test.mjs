@@ -324,6 +324,9 @@ test('codexPreflight: signed in passes; signed out and a missing binary refuse; 
   assert.match((await codexPreflight({ bin: bin('out', 'echo "Not logged in"; exit 1') })).refusal, /is not signed in — run `codex login`/);
   assert.match((await codexPreflight({ bin: join(dir, 'no-such-codex') })).refusal, /cannot run .*no-such-codex \(ENOENT\) — install codex, or point WORCA_CODEX_BIN at it/);
   assert.match((await codexPreflight({ bin: bin('mute', 'exit 0') })).warning, /could not tell whether/);
+  // The cause words the refusal short in the pickers (harness-state.mjs).
+  assert.equal((await codexPreflight({ bin: bin('out2', 'echo "Not logged in"; exit 1') })).cause, 'signin');
+  assert.equal((await codexPreflight({ bin: join(dir, 'no-such-codex') })).cause, 'missing');
 });
 
 test('read-only sandbox: --sandbox read-only, the shell off and no writable dirs; resume rides -c; unknown modes never pass', () => {

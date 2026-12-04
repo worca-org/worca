@@ -393,11 +393,10 @@ const tools = createAskTools(fake);
 test('propose_run explains the "Chat runs: source branch" modes and says to ask the user for the branch', () => {
   const def = tools.list().find((d) => d.name === 'propose_run');
   const text = `${def.description} ${def.inputSchema.properties.sourceBranch.description}`;
-  assert.match(text, /Only when the chat names one/);
-  assert.match(text, /Ask me on the card/);
-  assert.match(text, /Current \(checked out\)/);
+  for (const label of ['Auto (HEAD)', 'Chat asks me', 'Chat decides', 'Fixed branch']) assert.ok(text.includes(label), label);
   assert.match(text, /ask the user which branch/i);
-  assert.match(def.description, /never guess/i);
+  assert.match(text, /Chat decides = you may choose a branch/);
+  assert.match(def.description, /only when the source branch line of the context says Chat decides/);
 });
 
 test('propose_run says the source-branch setting is the project\'s, set in its Settings › Chat', () => {

@@ -314,7 +314,7 @@ gated: the view shows the same controls at every level.
 |---|---|
 | The canvas, the top bar (Back, Workflows ▾ with New canvas, Open…, Import… and Export…, the name and its validation chip, the Library toggle, Save), Auto-layout and the zoom menu | all |
 | The "+" menu: Task, End, AND, OR, Combine, Agent…, Script…, New agent…, New script… | all |
-| The selection toolbar and its More / Params popover: model, effort, fan-out, ask questions, await all inputs, input count, seed the plan store, loop max cycles; a script's params, timeout and port editor | all |
+| The selection toolbar and its More / Params popover: model, effort, fan-out, ask questions, await all inputs, an agent's time limit and idle limit, input count, seed the plan store, loop max cycles; a script's params, timeout and port editor | all |
 | The Library: its Workflows / Agents / Scripts selector with each registry count, the domain folders that expand in place (Flow; Workflows' Yours, Built-in and Archived), the header search, every row action (Add to canvas, View, Edit, Duplicate, Delete, Open, Use as template, Export), New agent and New script, legacy and archived rows | all |
 | The canvas badge beside the name: Editing / Unsaved copy / Built-in / Not saved | all |
 | The agent sheet: the full agent form (runner type, ports, side effect, mock role, workspace variants) and the agent wizard | all |
@@ -335,9 +335,9 @@ inside the view.
 
 | Element | Level |
 |---|---|
-| Projects list, add (with **Chat runs: source branch** for a project that uses git), project page Overview, remove, Use git (Folder projects) and Link remote (Git projects without origin) | S |
+| Projects list, add (with **Chat runs: source branch** for a project that uses git; a branch name field appears while Fixed branch is picked), project page Overview, remove, Use git (Folder projects) and Link remote (Git projects without origin) | S |
 | Agent readiness chip (Projects row, project page header) and its report, incl. Not used here / Undo and Recheck | S — status of the project a run starts in; its Settings links open the project Settings tab by deep link |
-| Project page Settings › Chat › Chat runs: source branch (at Simple it is the only row of the tab: every other card and row there is Advanced or higher) | S |
+| Project page Settings › Chat › Chat runs: source branch, with its branch select while Fixed branch is picked (at Simple it is the only row of the tab: every other card and row there is Advanced or higher) | S |
 | Project Settings tab: Agent readiness card (Detect / Used / Not used per tool, skipped checks) | A |
 | Project Memory tab (view and edit files) | A |
 | Memory: the "Held for review" badge on a file a sandbox run wrote, and its Approve button (Save on any other file) | A — with the Memory tab |
@@ -456,7 +456,7 @@ missing (`data-needs-git`), at every level.
 | Team-policy notes on the New run page; the team caps readout under Budget & cost limits | all — a team cap applies in every mode, so the reason it applies is never hidden |
 | The Installed tab's Team policy card and the setup checklist (the Marketplace page) | A — with the page that holds them |
 | Ask: chat, history, attachments, run card (its progress bar and stage text), proposal title / project / workflow / brief / Start | S |
-| Ask: proposal card's Source branch when "Chat runs: source branch" is Ask me on the card (or Only when the chat names one) and the card has no branch: the field, its "Pick a branch…" option and its hint; it stays shown once a branch is picked on that card | S — otherwise A, as before |
+| Ask: proposal card's Source branch when "Chat runs: source branch" is Chat asks me and the card has no branch: the field, its "Pick a branch…" option and its hint; it stays shown once a branch is picked on that card | S — otherwise A, as before |
 | Ask: the environment card (a project's environment spec, a build of its template or image, or its sandbox network and template / image field): target line, before → after rows, Keep as is / Apply (Build) | S — it answers what the person asked the chat for |
 | Tool panel beside the chat and run pages: the icon strip, Overview, Terminal, Browser, Files and Design tabs, Pick element | S — never level-gated; the chat's tab tools ride the `toolPanel` flag |
 | Chat tab: Links in answers (Open chat links in the panel) | S — behind the `toolPanel` flag |
@@ -464,7 +464,7 @@ missing (`data-needs-git`), at every level.
 | Ask: the Chat page's moment track beside the conversation (one tick per message you sent, its card, the `[` and `]` keys) | S — never level-gated: it only moves through the chat |
 | Ask: the run card's Pause / Resume / Stop, its answer receipt, its result (verdict, changes, top changed files) and the composer's "→ run" direction chip | S — the run card's controls, as on the Running card |
 | Ask: the run card's question (clarify, form, cycle gate, recovery, Auto proposal) | all (rule 1) — its own controls keep the run page's levels (Auto proposal Revise A, tunables E) |
-| Ask: Chat home default pin "Shaper" (can be unpinned, see [Chat home](chat-home.md)) | S |
+| Ask: Chat home's Shape a plan card (the old default "Shaper" pin; see [Chat home](chat-home.md)) | S |
 | Ask: run card, and on a Shaper card its perspective chips | S |
 | Ask: Shaper proposal card — title + label, clamped brief, Project, Base branch, Perspectives, What happens, Advanced (collapsed; its fields keep their own levels), Start planning / Not now / Open in New run | S |
 | Ask: the run card's question, "Use defaults" / "Answer" (shaping runs) | all (rule 1) |
@@ -490,12 +490,11 @@ missing (`data-needs-git`), at every level.
 | Ask: files card (show_files) — image tiles, file rows, viewer | S — an answer is never hidden (rule 4) |
 | Ask: the context ring and its popover's window fill and topics | S |
 | Ask: the chat scope pill and its menu (No project, projects, workspaces, Add project…) | S |
-| Ask: model picker (with its harness marks, a not-installed engine's *not installed* tag and Set up row, and *Set up a harness* when no engine is installed), cost meter, tool rows, branches, guardrails, "Open in New run" | A |
+| Ask: model picker (with its harness marks, a not-installed engine's *not installed* tag and Set up row, a model the engine's chat cannot run greyed out with its *not for chat* tag and reason, and *Set up a harness* when no engine is installed), cost meter, tool rows, branches, guardrails, "Open in New run" | A |
 | Ask: the project switch card ("Your turn: pick a project") and the "Switched to …" divider | all (rule 4) |
 | Ask: the chevron on a reply's activity line (`Done · 7.4s · …`) | A when it opens tool rows, E when it opens only sub-agents; the line itself shows at every level |
 | Ask: per-agent lane, the context popover's Agents and Worktrees sections, sub-agent logs | E — a run card carrying Chat's per-agent picks shows its lane at every mode (the picks apply at Start) |
-| Chat home: heading, composer, the New run / Build workflow / Track a run / Write a script tiles, the Add project tile, the one pinned-workflow slot (and More › Pinned), More (Step away), the tabs (Needs you, Running, Recent chats, Plans, Workflows) and their run tiles, the Workflows and Away mode promos | S |
-| Chat home: the Plans tab (Shaper): shaped plans newest first with their state, and each sliced feature's card | S |
-| Chat home: the Schedule a run and Explain a diff tiles; More › New workspace, Remember something, Find tasks; the Schedules promo | A — with the page or surface that owns each feature |
+| Chat home: heading, composer, the Build, Review, Design and Automate tabs with their Simple cards (New run, Shape a plan, Build workflow, Fix an issue, Research, Review a PR, Security review, Review a document, the Design formats, Track a run, Away mode), More actions (Write a script, Add project, Readiness check, Tidy memory, Pinned) | S |
+| Chat home: the Schedule, Chain runs, Watch PRs and Explain a diff cards; More actions › New workspace, Remember something, Find tasks | A — with the page or surface that owns each feature |
 | Chat home: More › Team metrics, Add a model | E — with the Team metrics and Models pages |
 | Getting started: all nine tiles show at every level, ordered Simple → Advanced → Expert; steps 6 and 7 wear "Advanced", steps 8 and 9 "Expert" | S |

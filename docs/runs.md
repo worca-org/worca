@@ -184,18 +184,26 @@ the run didn't finish, the work stays on its own branch, and you get the command
 
 A run proposed in a chat starts from the branch the chat names. When it names none, the project's setting **Chat runs:
 source branch** decides. Set it per project, on the project page under **Settings › Chat** (shown in every interface
-mode, Simple included). You can also pick it in **Add project**, for a project that uses git. A project with no choice
-of its own uses **Ask me on the card**:
+mode, Simple included). You can also pick it in **Add project**, for a project that uses git. It has four options:
 
-- **Ask me on the card** (the default): the run card shows its Source branch field at every interface mode, with
-  "Pick a branch…" and a hint, and Start stays off until you pick one. A Start from Discord, Slack or Telegram of
-  such a card answers "confirm in worca": open the chat in worca and pick the branch on the card.
-- **Current (checked out)**: the run starts from the branch the project has checked out, as before. The card names it,
-  for example "Current (checked out): feat/x".
-- **Only when the chat names one**: the chat asks you which branch to use before it proposes the run.
+- **Auto (HEAD)** (the default): the run starts from the branch the project has checked out. The card names it, for
+  example "Auto (HEAD): feat/x", and Start is available at once.
+- **Chat asks me**: the chat asks you which branch to use before it proposes the run. A Start of a card with no
+  branch from Discord, Slack or Telegram is answered in the conversation ("Which branch should this run start
+  from?"): reply with the branch name and the chat proposes the run again.
+- **Chat decides**: the chat may pick a branch from the conversation itself. With nothing to go on it names none and
+  the run starts from Auto (HEAD). It never refuses and never asks.
+- **Fixed branch**: the run starts from the branch you pick next to the option (a local branch, or one that is only on
+  the remote). If that branch no longer exists, Start (and the chat's proposal) is refused with a message that names
+  the branch and points at this setting; nothing falls back silently.
+
+A branch the chat names, or you pick on the card, always wins over the setting, and so does **Run after** starting
+from the previous run's branch. Projects that never chose a value now start from the checked-out branch (they used to
+ask on the card), and a stored "Ask me on the card" now reads as **Chat asks me**.
 
 Folder projects, folders that are not git repositories, and machines without git never need a branch. Worca checks
-the setting again when you start or schedule the card, so a card proposed earlier follows the setting as it is now.
+the setting again when you start or schedule the card, so a card proposed earlier follows the setting as it is now. A
+scheduled card keeps the fixed branch it had when it was scheduled.
 
 ### Following runs live
 

@@ -190,13 +190,13 @@ test('every intent: a chip label, an icon, a placeholder and one plain sentence 
 });
 
 test('Shaper (Shape it first): it arms and the send leads with its sentence', () => {
-  assert.equal(INTENTS.shape.label, 'Shaper');
+  assert.equal(INTENTS.shape.label, 'Shape a plan');
   assert.equal(INTENTS.shape.help, undefined);
   assert.equal(INTENTS.shape.badge, undefined, 'no Beta badge: Shaper is no longer beta');
   const s = setup();
   assert.equal(s.ctl.set('shape'), true);
   assert.equal(s.ctl.current(), 'shape');
-  assert.equal(s.chip().querySelector('.chat-intent-l').textContent, 'Shaper');
+  assert.equal(s.chip().querySelector('.chat-intent-l').textContent, 'Shape a plan');
   assert.equal(s.input.placeholder, 'Describe the problem…');
   const sent = s.handle.transformSend('Uploads fail on large files');
   assert.ok(sent.startsWith(INTENTS.shape.lead), sent);

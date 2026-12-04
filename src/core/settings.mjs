@@ -54,7 +54,7 @@
 // so a saved root takes effect for new runs/listing without a server restart.
 
 import { isAnswererLead, answererLeadKeys } from '../shared/answerer.mjs';
-import { CHAT_SOURCE_BRANCH_MODES, SOURCE_BRANCH_TEXT } from '../shared/chat-source-branch.mjs';
+import { CHAT_SOURCE_BRANCH_MODES, SOURCE_BRANCH_TEXT, isFixedBranchName } from '../shared/chat-source-branch.mjs';
 import { mkdir, writeFile, rename } from 'node:fs/promises';
 import { suggestModelHandle, runsOn, effortsOn } from '../shared/connections.mjs';
 export { suggestModelHandle };
@@ -1228,8 +1228,12 @@ export function chatPrefs() {
 }
 
 /** "Chat runs: source branch" input for a project: one of the modes, or null (no own value). Throws the shared sentence. */
-export function assertChatSourceBranchInput(value) {
+export function assertChatSourceBranchInput(value, fixedName = undefined) {
   if (value !== null && !CHAT_SOURCE_BRANCH_MODES.includes(value)) throw new Error(SOURCE_BRANCH_TEXT.invalid);
+  if (value === 'fixed') {
+    if (fixedName === undefined || fixedName === null || fixedName === '') throw new Error(SOURCE_BRANCH_TEXT.fixedNeedsName);
+    if (!isFixedBranchName(fixedName)) throw new Error(SOURCE_BRANCH_TEXT.fixedBadName);
+  }
   return value;
 }
 
@@ -1251,7 +1255,7 @@ export async function setChatPrefs(patch = {}) {
   if (hasSuggestions && typeof patch.suggestions !== 'boolean') throw new Error('chat suggestions must be true or false');
   const hasSummaries = Object.prototype.hasOwnProperty.call(patch, 'summariseCommands');
   if (hasSummaries && typeof patch.summariseCommands !== 'boolean') throw new Error('chat summariseCommands must be true or false');
-  if (Object.prototype.hasOwnProperty.call(patch, 'sourceBranch')) throw new Error(SOURCE_BRANCH_TEXT.perProject);
+  if (Object.prototype.hasOwnProperty.call(patch, 'sourceBranch') || Object.prototype.hasOwnProperty.call(patch, 'sourceBranchFixed')) throw new Error(SOURCE_BRANCH_TEXT.perProject);
   const settings = readSettings();
   const cur = settings.chat && typeof settings.chat === 'object' ? settings.chat : {};
   settings.chat = {
