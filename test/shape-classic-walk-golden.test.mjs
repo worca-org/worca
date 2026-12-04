@@ -15,13 +15,13 @@
 // what exists at that checkpoint, and sets the flag through the environment only.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { ghCalls, git, stubShip, withShip } from './helpers/ship-world.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const FIXTURE = new URL('./fixtures/shaper/classic-walk-golden.json', import.meta.url);
 const CAPTURED_AT = 'a0a3730bb';
@@ -31,7 +31,7 @@ useTempHome(after, 'worca-classic-walk-');
 // HOME is sandboxed before any src/core import (settings live under HOME), so the run keeps its Clarify questions.
 const ENV = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK', 'WORCA_FLAGS', 'PATH'];
 const prevEnv = Object.fromEntries(ENV.map((k) => [k, process.env[k]]));
-const sandboxHome = mkdtempSync(join(tmpdir(), 'worca-classic-walk-home-'));
+const sandboxHome = tmpDir('worca-classic-walk-home-');
 Object.assign(process.env, { HOME: sandboxHome, USERPROFILE: sandboxHome, WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_MOCK: '1' });
 delete process.env.WORCA_FLAGS;
 // The host's code-graph tools stay out of the walk, as on the host the golden was captured on: with graphify (or

@@ -3,10 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const TOOLS = fileURLToPath(new URL('../tools', import.meta.url));
 const tool = () => import('../tools/test-each-alone.mjs');
@@ -21,7 +21,7 @@ const node = (args) => {
 const eachAlone = (...files) => node([join(TOOLS, 'test-each-alone.mjs'), ...files]);
 
 function withFixtures(sources, fn) {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-each-alone-'));
+  const dir = tmpDir('worca-cc-each-alone-');
   try {
     const files = Object.fromEntries(Object.entries(sources).map(([name, source]) => {
       const file = join(dir, `${name}.test.mjs`);

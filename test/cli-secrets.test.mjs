@@ -4,7 +4,6 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { VAULT_NAME_PREFIX } from '../src/core/secrets/files.mjs';
@@ -14,12 +13,13 @@ import { dropItem, fileFakeOsStore, peekKey, readFakeCalls, writeFakeState } fro
 import { readSecrets, secretFiles, secretSlots, seedLiterals } from './helpers/secret-literals.mjs';
 import { ptyAvailable, runInTerminal } from './helpers/terminal-cli.mjs';
 import { NEEDS_TERMINAL_TEXT, NO_YES_TEXT } from '../src/cli/secrets.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 const PTY = { skip: !ptyAvailable() };
 // A terminal run's one stream, in run()'s shape, for the checks that read stdout and stderr.
 const asRun = (r) => ({ code: r.code, stdout: r.output, stderr: '' });
 
 const CLI = resolve(fileURLToPath(new URL('..', import.meta.url)), 'src', 'cli', 'worca-cc.mjs');
-const ROOT = mkdtempSync(join(tmpdir(), 'worca-cli-secrets-'));
+const ROOT = tmpDir('worca-cli-secrets-');
 after(() => rmSync(ROOT, { recursive: true, force: true, maxRetries: 5 }));
 const CANARY = 'CANARY-cli-secret-0d4c';
 const S = { store: 'settings', field: 'providers.openai.apiKey' };

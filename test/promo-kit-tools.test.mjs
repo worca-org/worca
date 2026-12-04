@@ -4,7 +4,7 @@
 // skip with a reason when the host has neither (they run on a dev Mac and on CI with ffmpeg-static).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
+import { rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -21,13 +21,14 @@ import { readMP4, encodePNG } from '../assets/promo-kit/tools/analyze.mjs';
 import { findChrome, findFfmpeg } from '../assets/promo-kit/tools/find-tools.mjs';
 import { initFilm } from '../assets/promo-kit/tools/init-film.mjs';
 import { buildData } from '../assets/promo-kit/tools/build-data.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const CHROME = findChrome();
 const FFMPEG = findFfmpeg();
 const noChrome = CHROME ? false : 'no Chrome-family browser on this host (set WORCA_CHROME)';
 const noFfmpeg = FFMPEG ? false : 'no ffmpeg on this host (ffmpeg-static not installed; set WORCA_FFMPEG)';
 const noBoth = noChrome || noFfmpeg;
-const tmp = (p) => mkdtempSync(join(tmpdir(), p));
+const tmp = (p) => tmpDir(p);
 const ff = (args) => { const r = spawnSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { encoding: 'utf8' }); if (r.status) throw new Error(r.stderr); };
 
 /* ---------- pure ---------- */

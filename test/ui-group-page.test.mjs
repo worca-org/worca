@@ -10,8 +10,7 @@ import { buildGroupPage, paintGroupPage, GROUP_TABS, runReceipts, groupPrList, s
 import * as GroupPage from '../ui/public/group-page.mjs';
 import { ACTION_LABEL } from '../src/shared/run-model.mjs';
 import { RUN_STATE_ROWS, NOW, REPLAY_FRAMES } from './helpers/run-states.mjs';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { withEnv as withEnvVars } from './helpers/with-env.mjs';
@@ -26,6 +25,7 @@ import { renderHeadButtons } from '../ui/public/run-head.mjs';
 import { rowOf, featureOf, prOf, routeRows, labelValue, tilesOf, NINE_FOUR_BUILT, visiblePrimaries } from './helpers/shape-overview-card.mjs';
 // A namespace read, so a missing openStopLine fails only the tests that open a line.
 import * as StopList from '../ui/public/shape/stop-list.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-group-page-s4-');
 const trackDom = useDomRelease(afterEach);
@@ -523,7 +523,7 @@ test('s4 feature page: with `status` the rows show the dashed ring, "?" and "!" 
 });
 
 test('s4 feature page base state: run 7 waits for run 2 (needs you), 6; run 12 waits for run 7, 10; run 9 next; a free run no word; run 1 done by its name', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'worca-s4-page-'));
+  const root = tmpDir('worca-s4-page-');
   try {
     await withEnvVars({ WORCA_FLAGS: 'shaperSmallRuns' }, () => {
       const fx = world(root, 'base');

@@ -5,7 +5,7 @@
 // Every fixture uses CUSTOM agent keys — no builtin name appears in this file.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -17,13 +17,14 @@ import {
   buildAgentPrompt, runAgentExecution, runClarifierExecution, toolsForMeta, _testing,
 } from '../src/core/graph/executor.mjs';
 import { READ_WRITE_TOOLS, IMPLEMENTER_TOOLS, MEMORY_TOOLS } from '../src/core/phases.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // `store:'project'` allocations resolve under worcaHome() — MANDATORY isolation:
 // projects.mjs throws under node:test when WORCA_HOME is unset.
 useTempHome(after);
 
 const scratch = [];
-const tmp = (p) => { const d = mkdtempSync(join(tmpdir(), p)); scratch.push(d); return d; };
+const tmp = (p) => { const d = tmpDir(p); scratch.push(d); return d; };
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true }); });
 
 const pipelineDir = tmp('worca-exec-pipe-');

@@ -5,21 +5,20 @@
 // only with the flag on for a feature started with it.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { shaperSmallRunsOn } from '../src/core/shape/small-runs.mjs';
 import { createSliceFeature, featureView, recordShip, clearShip } from '../src/core/shape/features.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // Loaded per test, so a missing module fails each helper test by name instead of the whole file at once.
 const load = () => import('../src/core/shape/feature-overview.mjs');
 
 useTempHome(after, 'worca-shape-feature-overview-');
-const root = mkdtempSync(join(tmpdir(), 'worca-shape-feature-overview-proj-'));
+const root = tmpDir('worca-shape-feature-overview-proj-');
 after(() => rmSync(root, { recursive: true, force: true }));
 before(() => { getDb(); });
 

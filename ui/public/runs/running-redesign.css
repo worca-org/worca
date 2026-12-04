@@ -245,8 +245,5 @@ button.runs-sec-head:focus-visible{outline:2px solid var(--ink);outline-offset:-
 .rd .mono{font-family:var(--mono);}
 
 
-/* Pull request when the run finishes: the run's saved setting, read-only, and what happened (ui/public/pr-auto-view.mjs). */
-.hd-pr-auto{display:flex;flex-direction:column;gap:2px;}
-.hd-pr-auto-outcome{color:var(--muted);font-size:12px;overflow-wrap:anywhere;}
-.hd-pr-auto-outcome.failed,.hd-pr-auto-outcome.blocked{color:var(--red-ink);}
+/* The Workspace page's "Create a PR when a run finishes" (ui/public/pr-auto-view.mjs). */
 .wd-pr-setting{margin-top:16px;}

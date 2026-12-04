@@ -3,11 +3,10 @@
 // on a shared deployment, and a preset run that equals the hand-made run and writes no project config.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -22,8 +21,8 @@ const post = (p, b, who) => send('POST', p, b ?? {}, who);
 const DAY = () => new Date(Date.now() + 86400000).toISOString();
 
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-cc-presets-home-'));
-  projectsRoot = await mkdtemp(join(tmpdir(), 'worca-cc-presets-proot-'));
+  sandboxHome = tmpDir('worca-cc-presets-home-');
+  projectsRoot = tmpDir('worca-cc-presets-proot-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_PROJECTS_ROOT', 'WORCA_MOCK', 'WORCA_IDENTITY_HEADER']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';

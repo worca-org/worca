@@ -62,6 +62,9 @@
   --on-signal:light-dark(#19191B,#19191B);   /* the '?' / '!' glyph on the flat --amber / --red: 7.3:1 / 5.5:1 */
   --line:light-dark(#ECECEA,#2A2A2A);
   --line-2:light-dark(#E3E3E0,#3A3A3A);
+  /* The run status line (runs/run-line.css): the stretch that runs again, and a dot to go. Fills, not text (Q9). */
+  --rl-soft:light-dark(#9C9C9D,#8A8A8A);
+  --rl-todo:light-dark(#A9A9A5,#6E6E6E);
   /* Hover grammar. Outlined things (buttons, pills, tabs, cards) strengthen their
      outline to --hover-outline and keep their fill; borderless things (sidebar items,
      rows, menu items) take the --hover fill, one grey that reads on white and on grey
@@ -169,13 +172,13 @@
   --r-xs:4px;               /* chips, badges, tags, inner segments, bar ends */
   --r-sm:6px;               /* controls: buttons, inputs, selects, segment containers, menu items, tooltips */
   --r-md:8px;               /* cards, panels, dialogs, menus, popovers */
-  --r-lg:12px;              /* the chat composer shell only */
-  --r-pill:999px;           /* switch tracks only */
+  --r-lg:12px;              /* the chat composer shell and the run page's cards (.rov-card, .rov-strip) */
+  --r-pill:999px;           /* switch tracks only, and the run status line (.rl-: track, fills, bubble, cells, round chip) */
   --r-card:var(--r-md);
   --r-ctrl:var(--r-sm);
   --scrollbar-w:10px;        /* the width in shell/scrollbars.css; the Chat transcript has its own (--chat-scrollbar-w, chat/chat-shell.css) */
   /* Type scale (docs/design-system.md › Type): one scale, no half sizes. 11 is the floor. */
-  --fs-caption:11px;--fs-meta:12px;--fs-body:13px;--fs-section:15px;--fs-subpage:18px;--fs-page:22px;--fs-stat:22px;--fs-hero:32px;
+  --fs-caption:11px;--fs-meta:12px;--fs-body:13px;--fs-section:15px;--fs-subpage:18px;--fs-page:22px;--fs-stat:22px;--fs-display:28px;--fs-hero:32px;
   --lh-body:1.5;--lh-title:1.25;
   --shadow-pop:0 6px 28px light-dark(rgba(25,25,27,.10),rgba(0,0,0,.55)),0 1px 2px light-dark(rgba(25,25,27,.06),rgba(0,0,0,.4));
   --shadow-sheet:0 18px 60px light-dark(rgba(25,25,27,.14),rgba(0,0,0,.65)),0 2px 6px light-dark(rgba(25,25,27,.06),rgba(0,0,0,.4));

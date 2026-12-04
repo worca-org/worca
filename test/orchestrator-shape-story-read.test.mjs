@@ -4,9 +4,8 @@
 // the Guide's test seam.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -33,6 +32,7 @@ import { NIGHT_ACTOR } from '../src/core/night/config.mjs';
 import { shapeRequirementsEligible } from '../src/shared/shape/requirements.mjs';
 import { criterionIds } from '../src/shared/review/coverage.mjs';
 import { getTicket } from '../src/core/scheduler.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -40,7 +40,7 @@ const ENV = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_FLA
 const prevEnv = {};
 let sandboxHome;
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-story-read-home-'));
+  sandboxHome = tmpDir('worca-story-read-home-');
   for (const k of ENV) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;

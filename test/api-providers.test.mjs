@@ -7,8 +7,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { _resetCopilotCache } from '../src/core/bridge/providers/copilot.mjs';
@@ -17,6 +16,7 @@ import { testProviderConnection } from '../src/core/bridge/provider-ops.mjs';
 import { formatModelLine, formatProviders, modelsArgs, cmdModels } from '../src/cli/models.mjs';
 import { openRouterConfig } from '../src/core/settings.mjs';
 import { openRouterAccount } from '../src/core/bridge/provider-ops.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let srv, base, homeDir, worcaHomeDir;
 const prevEnv = {
@@ -59,8 +59,8 @@ const post = (path, body) => jfetch(path, { method: 'POST', headers: { 'Content-
 const patch = (path, body) => jfetch(path, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-apiprov-home-'));
-  worcaHomeDir = await mkdtemp(join(tmpdir(), 'worca-cc-apiprov-whome-'));
+  homeDir = tmpDir('worca-cc-apiprov-home-');
+  worcaHomeDir = tmpDir('worca-cc-apiprov-whome-');
   process.env.HOME = homeDir; process.env.USERPROFILE = homeDir; process.env.WORCA_HOME = worcaHomeDir;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   _resetForTests();

@@ -191,7 +191,7 @@ each run. This is attribution, not permissions: everyone keeps the same rights.
   run", "who paused it" and "who scheduled this" from the recorded names (`list_runs` with a
   `startedBy` filter, `list_people`, and the actions `get_run` lists). "My runs" works only with a
   per-person sign-in.
-- Who paused, stopped or resumed a run shows in its banner ("Paused by …"), and diff comments name
+- Who paused, stopped or resumed a run shows on its page ("Paused by …" in the row that needs you), and diff comments name
   their author.
 - *Run now* on a schedule credits whoever clicked it. Team metrics, team policy edits and cap
   overrides record the person instead of the server's git user (`attribution: none` still records

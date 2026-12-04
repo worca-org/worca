@@ -31,6 +31,8 @@ test('a done run shows the latest review cycle on its Overview, earlier ones fol
   ctx.go('running/r1/details/overview');
   await ctx.settle(8);
   assert.equal(host(ctx).hidden, false);
+  // Run page restyle run 08 (D22): the checklists host is its own card shell, in the nav's .hd-ov under the Details strip.
+  assert.ok(host(ctx).matches('.rd-sheet-nav > .hd-ov > .rd-checklists.rov-card.rov-extra'));
   const root = host(ctx).querySelector('.shape-checklists');
   assert.equal(root.querySelector(':scope > .shape-cl-cycle .shape-cl-caption').textContent,
     'Review cycle 2 · 1 met · 0 unmet · 0 n/a');

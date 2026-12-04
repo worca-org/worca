@@ -7,9 +7,8 @@
 // Tests share ONE temp home and run in file order (node:test is sequential).
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, mkdir, writeFile } from 'node:fs/promises';
+import { rm, readFile, mkdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -22,11 +21,12 @@ import { linkPlugin } from '../src/core/plugin-store.mjs';
 import { userAgentsDir } from '../src/core/agent-store.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { readWorkflow, writeGraphWorkflow } from '../src/core/workflows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 const dirs = [];
-const tmp = async (p = 'wf-exp-plg-') => { const d = await mkdtemp(join(tmpdir(), p)); dirs.push(d); return d; };
+const tmp = async (p = 'wf-exp-plg-') => { const d = tmpDir(p); dirs.push(d); return d; };
 after(async () => { await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))); });
 
 const GLOBAL_SKILL_MD = '---\nname: shared-skill\ndescription: a global skill the shared agent needs\n---\n\nGlobal skill body.\n';

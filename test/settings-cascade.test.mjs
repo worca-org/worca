@@ -3,8 +3,7 @@
 // warning, and no project (or a workspace run) skipping the project layer.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { resolveSetting, resolveAll, settingIds, settingEntry, utilityModelFor, resolveRunExecEnv } from '../src/core/settings-cascade.mjs';
@@ -13,12 +12,13 @@ import { getDb, prepare } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { _registerExecBackendForTests } from '../src/core/exec-env/registry.mjs';
 import { createLoopbackBackend } from './helpers/loopback-backend.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
-const home = mkdtempSync(join(tmpdir(), 'worca-cascade-home-'));
+const home = tmpDir('worca-cascade-home-');
 process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-const dir = mkdtempSync(join(tmpdir(), 'worca-cascade-proj-'));
+const dir = tmpDir('worca-cascade-proj-');
 after(() => {
   for (const [k, v] of [['HOME', prev.HOME], ['USERPROFILE', prev.USERPROFILE], ['WORCA_TEST_ALLOW_HOME_FALLBACK', prev.ALLOW]]) {
     if (v === undefined) delete process.env[k]; else process.env[k] = v;

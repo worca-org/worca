@@ -7,13 +7,13 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
 import { _resetForTests } from '../src/core/db.mjs';
 import { cmdModels } from '../src/cli/models.mjs';
 import { renderEndpointSheet, collectImportSheet } from '../ui/public/bridge-view.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let srv, base, endpoint, endpointUrl, homeDir, worcaHomeDir;
 const prevEnv = {
@@ -27,8 +27,8 @@ const post = (path, body) => jfetch(path, { method: 'POST', headers: { 'Content-
 // A stand-in Ollama: /api/tags with one chat model, one that cannot call tools and one embedding.
 let tagsBody;
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-epimp-home-'));
-  worcaHomeDir = await mkdtemp(join(tmpdir(), 'worca-cc-epimp-whome-'));
+  homeDir = tmpDir('worca-cc-epimp-home-');
+  worcaHomeDir = tmpDir('worca-cc-epimp-whome-');
   process.env.HOME = homeDir; process.env.USERPROFILE = homeDir; process.env.WORCA_HOME = worcaHomeDir;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   _resetForTests();

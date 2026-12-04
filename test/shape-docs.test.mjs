@@ -1451,7 +1451,7 @@ test('slice 10: the run page bullet puts a flag-started run\'s agents on the Age
 });
 
 test('slice 10: ui-levels.md says the Agents tab is Simple for a run started with the Shaper\'s small runs flag', () => {
-  const row = read('ui-levels.md').split('\n').find((l) => l.startsWith('| Agents tab') && l.includes('worktree row')) || '';
+  const row = read('ui-levels.md').split('\n').find((l) => l.startsWith('| Agents tab') && l.includes('Auto proposal tunables table')) || '';
   assert.ok(row, 'the Running-page row of the Agents tab');
   assert.match(row, /a run started with the Shaper['’]s small runs flag: S\b/);
   assert.match(row, /\|\s*E\b/, 'every other run stays Expert');

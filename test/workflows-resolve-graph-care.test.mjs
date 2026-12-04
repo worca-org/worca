@@ -4,8 +4,7 @@
 // signInBlocked and never raises a factory note for a node it wins.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -19,6 +18,7 @@ import { resolveSessions } from '../src/shared/graph/sessions.mjs';
 import { careModelRoles, careRunPlan } from '../src/shared/shape/feature-record.mjs';
 import { careRunGraph } from '../src/core/shape/care-run.mjs';
 import { selfReviewViolations } from '../src/shared/graph/self-review.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const prev = {};
@@ -27,7 +27,7 @@ let reg;
 const KEYS = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK'];
 const GW = 'gw-care';
 before(async () => {
-  home = mkdtempSync(join(tmpdir(), 'worca-care-home-'));
+  home = tmpDir('worca-care-home-');
   for (const k of KEYS) prev[k] = process.env[k];
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   writeUser({});

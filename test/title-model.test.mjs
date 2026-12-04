@@ -5,14 +5,14 @@
 // call reports ONCE through onError instead of vanishing.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, chmod, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile, readFile, chmod, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { resolveTitleModel, describeTitleModel, generateTitle, auxTextCall } from '../src/core/title.mjs';
 import { AUX_EFFORT } from '../src/core/model-env.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const POSIX_SHIM = { skip: process.platform === 'win32' ? 'fake claude shim is a POSIX shell script (no .exe stand-in on Windows)' : false };
@@ -62,7 +62,7 @@ test('resolveTitleModel: precedence explicit > env > stored > role > run > Worca
 });
 
 test('generateTitle spawns with the RUN model and --effort low when nothing else is configured', POSIX_SHIM, async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-title-model-'));
+  const dir = tmpDir('worca-cc-title-model-');
   const out = join(dir, 'argv.txt');
   const bin = join(dir, 'fake-claude.sh');
   // The runner parses stream-json: the reply rides a `result` frame.
@@ -86,7 +86,7 @@ test('generateTitle spawns with the RUN model and --effort low when nothing else
 });
 
 test('generateTitle retries a rate-limited call (recovery backoff) and titles on the retry', POSIX_SHIM, async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-title-429-'));
+  const dir = tmpDir('worca-cc-title-429-');
   const bin = join(dir, 'fake-claude.sh');
   const count = join(dir, 'count');
   const fail = JSON.stringify({ type: 'result', is_error: true, result: 'API Error: Request rejected (429) · openai: rate limited (429)' });
@@ -115,7 +115,7 @@ test('generateTitle retries a rate-limited call (recovery backoff) and titles on
 });
 
 test('generateTitle reports a failed call ONCE through onError (with the model), still returns ""', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-title-err-'));
+  const dir = tmpDir('worca-cc-title-err-');
   const prev = process.env.WORCA_MOCK;
   delete process.env.WORCA_MOCK;
   const calls = [];
@@ -235,7 +235,7 @@ test('generateTitle: an abort returns "" with no report', async () => {
 });
 
 test('run-harness passes the run model + an onError sink to generateTitle', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-title-harness-'));
+  const dir = tmpDir('worca-cc-title-harness-');
   try {
     const orch = createOrchestrator({ projectDir: dir, prompt: 'p', auto: true, claude: { mock: true, model: 'run-model-z' } });
     const o = await orch._titleGenOpts();

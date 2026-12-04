@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fullSuiteLockFile, mergeTimings, needsFullSuiteLock, parseArgs, planShards, releaseFullSuiteLock, selectFiles, suiteTmpOutsideWorca, tryFullSuiteLock } from '../tools/test.mjs';
+import { fullSuiteLockFile, mergeTimings, needsFullSuiteLock, parseArgs, planShards, releaseFullSuiteLock, selectFiles, suiteTmp, tryFullSuiteLock } from '../tools/test.mjs';
 import { timingFiles } from '../tools/test-timings-merge.mjs';
 import YAML from 'yaml';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const TOOLS = fileURLToPath(new URL('../tools', import.meta.url));
 const rmOpts = { recursive: true, force: true, maxRetries: 10, retryDelay: 50 };
@@ -58,7 +59,7 @@ test('tier selection: slow globs and keepFast override', () => {
 test('filesToRun: a temp root\'s quarantined file leaves fast, slow and all, an explicit list keeps it, and a malformed list throws', async () => {
   const { filesToRun } = await import('../tools/test.mjs');
   assert.equal(typeof filesToRun, 'function', 'tools/test.mjs exports filesToRun(root, o)');
-  const root = mkdtempSync(join(tmpdir(), 'worca-cc-runner-quarantine-'));
+  const root = tmpDir('worca-cc-runner-quarantine-');
   try {
     mkdirSync(join(root, 'test'));
     writeFileSync(join(root, 'test', 'tiers.json'), JSON.stringify({ slow: ['test/s.test.mjs'], keepFast: [] }));
@@ -105,7 +106,7 @@ test('test/quarantine.json: every entry names an existing test file, spec or pro
 });
 
 test('main() runs when tools/test.mjs is reached through a symlink (else npm test exits 0 having run nothing)', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-runner-link-'));
+  const dir = tmpDir('worca-cc-runner-link-');
   try {
     const link = join(dir, 'tools');
     symlinkSync(TOOLS, link, 'junction'); // a junction needs no admin rights on Windows; the type is ignored elsewhere
@@ -138,7 +139,7 @@ test('--concurrency beats WORCA_TEST_CONCURRENCY; a bad value is ignored', () =>
 });
 
 test('a test file never inherits WORCA_TEST_CONCURRENCY (the worker cap travels in files.json)', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-runner-cap-'));
+  const dir = tmpDir('worca-cc-runner-cap-');
   try {
     const file = join(dir, 'scope.test.mjs');
     writeFileSync(file, "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\ntest('no cap', () => { assert.equal(process.env.WORCA_TEST_CONCURRENCY, undefined); });\n");
@@ -150,7 +151,7 @@ test('a test file never inherits WORCA_TEST_CONCURRENCY (the worker cap travels 
 });
 
 test('a file subset runs in its own WORCA_HOME (never the shared .worca-cc-test a full run may be using), ignores WORCA_TEST_SHARD and never inherits CLAUDE_CONFIG_DIR, exports WORCA_GIT=1 unless set', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-runner-scope-'));
+  const dir = tmpDir('worca-cc-runner-scope-');
   try {
     const file = join(dir, 'scope.test.mjs');
     writeFileSync(file, [
@@ -174,7 +175,7 @@ test('a file subset runs in its own WORCA_HOME (never the shared .worca-cc-test 
 });
 
 test('--timings-out writes the run\'s own per-file seconds, spawn to exit (what a CI shard uploads), and leaves test/timings.json alone', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-runner-timings-'));
+  const dir = tmpDir('worca-cc-runner-timings-');
   try {
     const file = join(dir, 'timed.test.mjs');
     // 400 ms of module-level setup outside any test: a shard pays it, so the recorded time must include it.
@@ -195,7 +196,7 @@ test('--timings-out writes the run\'s own per-file seconds, spawn to exit (what 
 // --failures-out: a red run writes one failure record { version, tier, shard, node, files } (what a CI shard
 // uploads for the gate summary); a green run writes nothing.
 const failuresFixture = (fn) => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-runner-failures-'));
+  const dir = tmpDir('worca-cc-runner-failures-');
   try {
     const w = (name, body) => { const f = join(dir, name); writeFileSync(f, "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\n" + body); return f; };
     const f = {
@@ -259,7 +260,7 @@ test('parseArgs: --measure-tails is a bare flag, off by default, and combines wi
 });
 
 test('forceExit under --timings-out: a file holding a 4 s timer frees its slot in under 1 s and the log names the Timeout handle', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-runner-slot-'));
+  const dir = tmpDir('worca-cc-runner-slot-');
   try {
     const held = join(dir, 'held.test.mjs');
     const clean = join(dir, 'clean.test.mjs');
@@ -283,7 +284,7 @@ test('forceExit under --timings-out: a file holding a 4 s timer frees its slot i
 });
 
 test('measure-tails: the same 4 s fixture logs a tail warning of about 4 s; a clean file none', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-runner-tail-'));
+  const dir = tmpDir('worca-cc-runner-tail-');
   try {
     const held = join(dir, 'held.test.mjs');
     const clean = join(dir, 'clean.test.mjs');
@@ -301,7 +302,7 @@ test('measure-tails: the same 4 s fixture logs a tail warning of about 4 s; a cl
 });
 
 test('forceExit: a file still held open after its tests (a live server, a ref\'d timer) no longer holds the run, and its handles are named', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-runner-force-'));
+  const dir = tmpDir('worca-cc-runner-force-');
   try {
     const held = join(dir, 'held.test.mjs');
     writeFileSync(held, "import { test } from 'node:test';\nimport { createServer } from 'node:http';\ntest('leaves a server listening', () => { createServer().listen(0); setTimeout(() => {}, 60_000); });\n");
@@ -317,7 +318,7 @@ test('forceExit: a file still held open after its tests (a live server, a ref\'d
 });
 
 test('a slow top-level after() hook is hook time, not a tail: no tail line under forceExit; under --measure-tails the line names hooks too', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-runner-hook-'));
+  const dir = tmpDir('worca-cc-runner-hook-');
   try {
     const hook = join(dir, 'hook.test.mjs');
     writeFileSync(hook, "import { test, after } from 'node:test';\nafter(() => new Promise((r) => setTimeout(r, 2500)));\ntest('a', () => {});\n");
@@ -331,7 +332,7 @@ test('a slow top-level after() hook is hook time, not a tail: no tail line under
 });
 
 test('a red file under forceExit still reports red and still gets its handle line', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-runner-redforce-'));
+  const dir = tmpDir('worca-cc-runner-redforce-');
   try {
     const bad = join(dir, 'bad.test.mjs');
     writeFileSync(bad, "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\ntest('fails', () => { setTimeout(() => {}, 4000); assert.equal(1, 2); });\n");
@@ -349,7 +350,7 @@ test('ci.yml never passes --measure-tails (forceExit stays on in every tier)', (
 });
 
 test('the whole-suite timeout stops the run and every test process it started (WORCA_TEST_SUITE_TIMEOUT_MIN)', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-runner-limit-'));
+  const dir = tmpDir('worca-cc-runner-limit-');
   try {
     const hung = join(dir, 'hung.test.mjs');
     const pidFile = join(dir, 'pid');
@@ -370,7 +371,7 @@ test('the whole-suite timeout stops the run and every test process it started (W
 });
 
 test('full-suite lock: one holder at a time, a dead holder is taken over, release only frees our own lock; only unscoped local runs take it', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-runner-lock-'));
+  const dir = tmpDir('worca-cc-runner-lock-');
   try {
     const file = join(dir, 'full.lock');
     const now = Date.now();
@@ -415,7 +416,7 @@ test('mergeTimings: later measurements win, files that are gone drop out, keys s
       [{ 'test/b.test.mjs': 2 }, { 'test/c.test.mjs': 3, 'test/b.test.mjs': 5 }], (k) => live.has(k))),
     [['test/a.test.mjs', 1], ['test/b.test.mjs', 5], ['test/c.test.mjs', 3]],
   );
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-timings-merge-'));
+  const dir = tmpDir('worca-cc-timings-merge-');
   try {
     mkdirSync(join(dir, 'test-timings-fast-2'), { recursive: true });
     writeFileSync(join(dir, 'test-timings-fast-2', 'fast-2.json'), '{}');
@@ -426,7 +427,7 @@ test('mergeTimings: later measurements win, files that are gone drop out, keys s
 });
 
 test('test-run exits like node --test: a failing test or an import crash is red, a failing todo is green', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-runner-exit-'));
+  const dir = tmpDir('worca-cc-runner-exit-');
   try {
     const cases = [
       ['todo.test.mjs', "test('t', { todo: true }, () => { throw new Error('later'); });", 0],
@@ -503,8 +504,8 @@ test('parseArgs --related: takes --base, refuses --base alone and a file list, a
   assert.throws(() => parseArgs(['--related', '--base']), /--base needs a value/);
 });
 
-test('suiteTmpOutsideWorca: a TMPDIR inside a .worca-cc folder gets a folder of its own under root, sweeping our dead suites\' folders; any other TMPDIR, Windows, or an unwritable root, none', () => {
-  const root = mkdtempSync(join(tmpdir(), 'worca-cc-suite-tmp-'));
+test('suiteTmp: the suite gets a temp folder of its own, under TMPDIR or, for a TMPDIR inside a .worca-cc folder, under outsideRoot, sweeping our dead suites\' folders; an unwritable root, none', () => {
+  const root = tmpDir('worca-cc-suite-tmp-');
   try {
     const dead = 2 ** 22 + 12345;                                      // no such process
     for (const n of [`worca-cc-test-tmp-${dead}-aaaaaa`, `worca-cc-test-tmp-${process.pid}-live01`, 'unrelated']) mkdirSync(join(root, n));
@@ -515,31 +516,42 @@ test('suiteTmpOutsideWorca: a TMPDIR inside a .worca-cc folder gets a folder of 
     const names = () => readdirSync(root).sort();
     const before = names();
     // A dead runner's folder younger than the limit (a live suite in a sandbox with its own pids), or another user's: kept.
-    const young = suiteTmpOutsideWorca(run, { platform: 'darwin', root, pid: 776 });
-    const foreign = suiteTmpOutsideWorca(run, { platform: 'darwin', root, pid: 776, minAgeMs: 0, uid: -2 });
+    const young = suiteTmp(run, { platform: 'darwin', outsideRoot: root, pid: 776 });
+    const foreign = suiteTmp(run, { platform: 'darwin', outsideRoot: root, pid: 776, minAgeMs: 0, uid: -2 });
     assert.deepEqual(names(), [...before, young.slice(root.length + 1), foreign.slice(root.length + 1)].sort());
-    const got = suiteTmpOutsideWorca(run, { platform: 'darwin', root, pid: 777, minAgeMs: 0 });
+    const got = suiteTmp(run, { platform: 'darwin', outsideRoot: root, pid: 777, minAgeMs: 0 });
     assert.ok(got.startsWith(join(root, 'worca-cc-test-tmp-777-')), got);
     // Ours, dead and old enough goes.
     assert.equal(names().includes(`worca-cc-test-tmp-${dead}-aaaaaa`), false);
     for (const n of [`worca-cc-test-tmp-${process.pid}-live01`, got.slice(root.length + 1), 'unrelated', `worca-cc-test-tmp-${dead}-link`]) assert.ok(names().includes(n), n);
     assert.equal(readFileSync(join(victim, 'keep'), 'utf8'), 'x');
-    assert.ok(suiteTmpOutsideWorca('/Users/u/.worca-cc', { platform: 'linux', root }));
-    assert.equal(suiteTmpOutsideWorca(run, { platform: 'darwin', root: join(root, 'missing') }), null);
-    assert.equal(suiteTmpOutsideWorca('/var/folders/x/T', { platform: 'darwin', root }), null);
-    assert.equal(suiteTmpOutsideWorca('/Users/u/my.worca-cc/tmp', { platform: 'linux', root }), null);
-    assert.equal(suiteTmpOutsideWorca('C:\\Users\\u\\.worca-cc\\runs\\x', { platform: 'win32', root }), null);
+    assert.ok(suiteTmp('/Users/u/.worca-cc', { platform: 'linux', outsideRoot: root }).startsWith(root));
+    assert.equal(suiteTmp(run, { platform: 'darwin', outsideRoot: join(root, 'missing') }), null);
+    // Any other TMPDIR (Windows' too, even inside a .worca-cc folder): the folder goes under it, and the sweep runs there.
+    const plain = join(root, 'plain');
+    mkdirSync(join(plain, `worca-cc-test-tmp-${dead}-cccccc`), { recursive: true });
+    const own = suiteTmp(plain, { platform: 'darwin', outsideRoot: join(root, 'missing'), pid: 779, minAgeMs: 0 });
+    assert.ok(own.startsWith(join(plain, 'worca-cc-test-tmp-779-')), own);
+    assert.deepEqual(readdirSync(plain), [own.slice(plain.length + 1)]);
+    const winRun = join(root, '.worca-cc', 'runs');
+    mkdirSync(winRun, { recursive: true });
+    assert.ok(suiteTmp(winRun, { platform: 'win32', outsideRoot: join(root, 'missing') }).startsWith(winRun));
+    // Windows has no uid (null): a dead runner's folder is swept whatever lstat reports as its owner.
+    mkdirSync(join(winRun, `worca-cc-test-tmp-${dead}-dddddd`));
+    suiteTmp(winRun, { platform: 'win32', pid: 780, minAgeMs: 0, uid: null });
+    assert.equal(readdirSync(winRun).includes(`worca-cc-test-tmp-${dead}-dddddd`), false);
+    assert.equal(suiteTmp(join(root, 'missing'), { platform: 'linux' }), null);
   } finally { rmSync(root, rmOpts); }
 });
 
-test('suiteTmpOutsideWorca: minAgeMs 0 sweeps a dead runner\'s folder born in the same millisecond as the sweep (a birth time carries a fraction of a millisecond, the clock does not)', () => {
-  const root = mkdtempSync(join(tmpdir(), 'worca-cc-suite-tmp-'));
+test('suiteTmp: minAgeMs 0 sweeps a dead runner\'s folder born in the same millisecond as the sweep (a birth time carries a fraction of a millisecond, the clock does not)', () => {
+  const root = tmpDir('worca-cc-suite-tmp-');
   try {
     const name = `worca-cc-test-tmp-${2 ** 22 + 12345}-bbbbbb`;   // no such process
     mkdirSync(join(root, name));
     const born = lstatSync(join(root, name)).birthtimeMs;
     // The clock reads half a millisecond before the birth time, as Date.now() does when it shares the folder's millisecond.
-    suiteTmpOutsideWorca('/Users/u/.worca-cc/runs/ab12/.scratch', { platform: 'darwin', root, pid: 778, minAgeMs: 0, now: () => born - 0.5 });
+    suiteTmp('/Users/u/.worca-cc/runs/ab12/.scratch', { platform: 'darwin', outsideRoot: root, pid: 778, minAgeMs: 0, now: () => born - 0.5 });
     assert.equal(readdirSync(root).includes(name), false);
   } finally { rmSync(root, rmOpts); }
 });
@@ -847,7 +859,7 @@ test('completenessLine returns "0 test files have no recorded timing" when all a
  * over a known set of test files, never on this repo's own (its untimed count moves with every new file).
  */
 const runnerRepo = (fn, { tests, timings: base, slow = [] }) => {
-  const root = mkdtempSync(join(tmpdir(), 'worca-cc-runner-untimed-'));
+  const root = tmpDir('worca-cc-runner-untimed-');
   try {
     mkdirSync(join(root, 'tools'));
     mkdirSync(join(root, 'test', 'helpers'), { recursive: true });
@@ -952,7 +964,7 @@ test('--test-name-pattern without a file list exits 2 (it never filters a whole 
 });
 
 test('--test-name-pattern runs only the matching test of the file, as Node reads the pattern', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-runner-name-'));
+  const dir = tmpDir('worca-cc-runner-name-');
   try {
     const file = join(dir, 'two.test.mjs');
     writeFileSync(file, "import { test } from 'node:test';\ntest('a', () => {});\ntest('b', () => { throw new Error('b must not run'); });\n");
@@ -989,7 +1001,7 @@ test('sumTimings: a file with no timing is missing, a file timed twice is duplic
 });
 
 test('test-timings-merge --sum: prints the table and exits 0, 1 or 2, and never writes test/timings.json', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-timings-sum-'));
+  const dir = tmpDir('worca-cc-timings-sum-');
   const timingsFile = new URL('./timings.json', import.meta.url);
   const before = readFileSync(timingsFile);
   // Real file names with made-up seconds: a run that merged them would change test/timings.json.

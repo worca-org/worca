@@ -1,6 +1,6 @@
 // test/ui-pr-controls.test.mjs — one look for every pull request control (docs/design-system.md, "PR controls"): Create PR
 // and Push are primary, View PR is secondary, every one is a .btn led by an icons.mjs glyph, none is full width, and the
-// run page's button sits in the card's head beside the status.
+// run page's button sits in the header's group (run page restyle 10); the group page's in its card head.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -25,25 +25,30 @@ function glyphOf(el) {
 }
 const doc = () => new JSDOM('<!doctype html><body></body>').window.document;
 
-test('slice 3: the card head holds the head buttons with the one PR slot, then the route; no PR bar, in both templates', () => {
+test('run page restyle 10: the one PR slot is in the header group; the card head keeps an empty .rd-head-acts, then the route; no PR bar, in both templates', () => {
   const page = new JSDOM(html).window.document;
   for (const id of ['run-detail-tpl', 'hist-detail-tpl']) {
     const tpl = page.getElementById(id).content;
     assert.equal(tpl.querySelectorAll('.rd-pr-slot').length, 1, `${id}: one slot`);
+    const slot = tpl.querySelector('.rd-bar-end > .rd-bar-result > .rd-pr-slot');
+    assert.ok(slot, `${id}: the slot is in the header's group (C1 row 9)`);
+    assert.ok(slot.hasAttribute('data-needs-git'), `${id}: the slot hides with git off`);
+    assert.ok(slot.hidden && slot.parentElement.hidden, `${id}: the slot and its group start hidden`);
     const acts = tpl.querySelectorAll('.rd-sheet-head > .rd-head-acts');
     assert.equal(acts.length, 1, `${id}: one head host in .rd-sheet-head`);
-    const slot = acts[0].querySelector(':scope > .rd-pr-slot');
-    assert.ok(slot, `${id}: the slot is in .rd-head-acts`);
-    assert.ok(slot.hasAttribute('data-needs-git'), `${id}: the slot hides with git off`);
+    assert.equal(acts[0].children.length, 0, `${id}: the branch's buttons' host starts empty`);
+    assert.ok(acts[0].hidden, `${id}: and hidden`);
     assert.ok(tpl.querySelector('.rd-sheet-head > .rd-pr-feed[hidden]'), `${id}: the hidden PR status feed`);
     const head = tpl.querySelector('.rd-sheet-head');
     assert.ok(head.nextElementSibling.matches('.rd-route'), `${id}: the route follows the head`);
     assert.equal(tpl.querySelectorAll('.rd-route').length, 1, `${id}: one route`);
     assert.equal(tpl.querySelector('.rd-pr-box'), null, `${id}: no PR bar`);
-    assert.ok(tpl.querySelector('.rd-sheet-head > .rd-now-top.run-status:first-child'), `${id}: the status block opens the head`);
+    assert.equal(tpl.querySelector('.run-status'), null, `${id}: no status block (run page restyle run 08, D6)`);
+    assert.ok(tpl.querySelector('.rov-where > .rd-sheet-main > .rd-sheet-head > .rd-head-acts:first-child'),
+      `${id}: with no route the head buttons are the Where card head's first child`);
   }
   const live = page.getElementById('run-detail-tpl').content.querySelector('.rd-sheet-head > .rd-head-acts');
-  assert.ok(live.previousElementSibling.matches('.rd-now-top'), 'the head buttons follow the status block (no Live view row)');
+  assert.ok(live.nextElementSibling.matches('.rd-pr-feed[hidden]'), 'the live head: the buttons, then the hidden feed');
   const saved = page.getElementById('hist-detail-tpl').content.querySelector('.rd-sheet-head > .rd-head-acts');
   assert.ok(saved.nextElementSibling.matches('.hd-publish[hidden]'), 'Publish branch sits beside the head buttons');
   assert.equal(page.querySelectorAll('.hd-header .hd-publish').length, 0, 'never in the Details header');

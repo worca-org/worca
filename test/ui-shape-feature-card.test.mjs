@@ -22,8 +22,7 @@ import { renderStatusDot } from '../ui/public/status-dot.mjs';
 import { closeMenus } from '../ui/public/workflows/menu.mjs';
 import { featureView } from '../src/core/shape/features.mjs';
 import { world, SIXTEEN_RUN_LINKS } from './helpers/shape-sixteen-runs.mjs';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { withEnv as withEnvVars } from './helpers/with-env.mjs';
 // Slice 7: a namespace read, so a missing new export fails only its own test, not the whole file.
@@ -449,6 +448,7 @@ test('C1 oneCardModel: SP while the Prototype step asks or runs, with its detail
 import { memberStatusText } from '../ui/public/run-status-card.mjs';
 import { careRunPlan } from '../src/shared/shape/feature-record.mjs';
 import { snapshotFromState } from '../ui/public/ask-run-card.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const C2_CARE = careRunPlan('balanced', { runRoles: ['product', 'architect'] });
 const c2Agent = (id, key) => ({ id, kind: 'agent', key, x: 0, y: 0, label: key, ports: { inputs: [], outputs: [] } });
@@ -777,7 +777,7 @@ test('s4 card: next draws the --ink ring, a free run without the turn no word an
 });
 
 test('s4 base state (R-qa-9): run 12 reads "waits for run 7, 10" and run 7 "waits for run 2 (needs you), 6", one line, no second line', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'worca-s4-base-'));
+  const root = tmpDir('worca-s4-base-');
   try {
     await withEnvVars({ WORCA_FLAGS: 'shaperSmallRuns' }, () => {
       const fx = world(root, 'base');

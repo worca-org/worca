@@ -2748,7 +2748,8 @@ test('s7 a marked run\'s page: the head reads Review and the fix, the Refine lin
   p.ctx.go(`running/${p.runId}`);
   await p.ctx.settle(10);
   assert.equal(p.doc.querySelector('#run-detail .run-state-line')?.dataset.text, WF_LINE);
-  assert.equal(p.doc.querySelector('#run-detail .run-role-refine')?.textContent, 'Fixing 1 finding from Correctness');
+  // Run page restyle: the Refine line is the Now card's last role row (the status block is gone).
+  assert.equal(p.doc.querySelector('#run-detail .rov-now .rov-role.rov-refine')?.textContent, 'Fixing 1 finding from Correctness');
   await openAgents(p.ctx);
   assert.equal(agentWord(p.doc, 'Implementer'), 'fixing');
 });

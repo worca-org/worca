@@ -4,9 +4,8 @@
 // provider env kept, agent-CLI providers refused; the turn handles a session the CLI no longer knows.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, statSync, readdirSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync, readFileSync, statSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { runOpencodeProcess, createOpencodeNormalizer, opencodeChat, opencodeProviderSignInEnv, OPENCODE_ASK_LOCKDOWN } from '../src/core/engines/opencode.mjs';
@@ -16,11 +15,12 @@ import { providerEnvPrefixes, chatSignInEnv } from '../src/core/engines/chat-des
 import { buildSpawnEnv } from '../src/core/engines/spawn.mjs';
 import { fakeOpencode } from './helpers/fake-opencode.mjs';
 import { fakeGoose } from './helpers/fake-goose.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
 const dirs = [];
-const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'worca-og-ask-')); dirs.push(d); return d; };
+const tmp = () => { const d = tmpDir('worca-og-ask-'); dirs.push(d); return d; };
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const mcpFile = (dir) => {
   const f = join(dir, 'mcp.json');

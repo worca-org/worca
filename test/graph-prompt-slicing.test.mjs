@@ -4,20 +4,19 @@
 // `shapeOutlineNote`, `shapeSliceScope`) — every other prompt stays byte-identical.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import {
   buildAgentPrompt, SLICE_PLANNER_KEY, SLICE_SCOPE_AGENT_KEYS,
 } from '../src/core/graph/executor.mjs';
 import { BUILTIN_KEYS, makeCtxFor } from './helpers/prompt-ctx.mjs';
 import { slicingBlock } from '../src/shared/shape/slices.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 const scratch = [];
-const tmp = (p) => { const d = mkdtempSync(join(tmpdir(), p)); scratch.push(d); return d; };
+const tmp = (p) => { const d = tmpDir(p); scratch.push(d); return d; };
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true }); });
 const ctxFor = makeCtxFor({ projectDir: tmp('worca-slice-proj-'), pipelineDir: tmp('worca-slice-pipe-') });
 

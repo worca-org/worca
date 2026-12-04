@@ -2,19 +2,18 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { autoChoice, autoAnswerPayload } from '../src/core/run-harness.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 // settings.json is read from $HOME/.worca-cc: a developer's own night settings must not
 // change what --yes answers here.
 let home; const prev = {};
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-auto-rec-'));
+  home = tmpDir('worca-auto-rec-');
   for (const k of ['HOME', 'USERPROFILE']) { prev[k] = process.env[k]; process.env[k] = home; }
 });
 after(async () => {

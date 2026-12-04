@@ -4,9 +4,8 @@
 // because Claude Code sets a sub-agent's effort only from its definition.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -18,12 +17,13 @@ import { loadAgentRegistry, DEFAULT_AGENTS_DIR } from '../src/core/agent-registr
 import { createOrchestrator, resolvedFromManifest } from '../src/core/orchestrator.mjs';
 import { buildGraphManifest } from '../src/shared/graph/manifest.mjs';
 import { buildAgentPrompt, allocateOutputs, allocateVerdict } from '../src/core/graph/executor.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 process.env.WORCA_HOST_GUARD = '0';
 const dirs = [];
 after(() => Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))));
-const tmp = async () => { const d = await mkdtemp(join(tmpdir(), 'worca-cc-invpin-')); dirs.push(d); return d; };
+const tmp = async () => { const d = tmpDir('worca-cc-invpin-'); dirs.push(d); return d; };
 
 const DEF = { [INVESTIGATOR_AGENT]: { description: 'd', prompt: 'p', tools: ['Read'], model: 'sonnet', effort: 'medium' } };
 const pinned = (extra = {}) => ({ node: { fanOut: true, subagentModel: 'opus', subagentEffort: 'high', ...extra } });

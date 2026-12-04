@@ -1,10 +1,9 @@
 // test/ask-engine-settings.test.mjs — askEngine and models.<engine>.ask are user-only (cascading-settings-design.md D17).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 let sandboxHome, srv, base;
@@ -13,7 +12,7 @@ const post = async (p, b) => { const r = await fetch(`${base}${p}`, { method: 'P
 const get = async (p) => { const r = await fetch(`${base}${p}`); return { status: r.status, body: await r.json() }; };
 
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-ask-engset-home-'));
+  sandboxHome = tmpDir('worca-ask-engset-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';

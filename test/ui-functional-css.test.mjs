@@ -99,9 +99,12 @@ const ROWS = [
   ['.chat-panel', 'worca Chat: the run panel slot keeps its hidden twin'],
   ...['.hd-resume', '.hd-pause', '.hd-stop', '.hd-resume-split', '.rd-route', '.rd-pr-slot']
     .map((sel) => [sel, 'ui-history-detail-tabs: the saved run bar shares the run page bar\'s rules']),
+  ['.rd-bar-result', 'run page restyle 10: the finished run\'s group hides with nothing in it'],
   ['.hd-sec', 'ui-projects-view: the projects shell is a twin of the History track'], ['.pd-sec', 'ui-projects-view: the projects shell is a twin of the History track'],
   ['.rd-questions', 'ui-running-detail: the question panel rises in'],
-  ['.rd-live', 'ui-running-detail: the live workflow in the card\'s right column goes when the run ends'],
+  // Run page restyle 12: the Live workflow card (no graph manifest) and its body (switched off). Guards: the global
+  // [hidden] rule holds both.
+  ...['.rwf', '.rwf-body'].map((sel) => [sel, 'run page restyle 12: the Live workflow card hides with no graph, its body when off']),
   ['.wm-add-msg', 'workspace-map-css: hidden lines stay hidden'],
   // The account corner's popups and cards (side-flyout.mjs and app.js toggle `hidden`).
   ...['.acct-menu', '.lvl-menu', '.acct-spend', '.id-card'].map((sel) => [sel, 'ui-account-corner: a closed menu, an empty card']),
@@ -112,6 +115,8 @@ const ROWS = [
   ['.tsearch-pop', 'ui-topnav-search: the top bar search\'s closed listbox'],
   // The Perspective checklists' folded met items and earlier cycles (shape/checklist-view.mjs toggles `hidden`).
   ...['.shape-cl-list', '.shape-cl-earlier'].map((sel) => [sel, 'Shaper checklists: folded items stay folded']),
+  // The run status line (run-line.mjs): its task strip, round chip and footer go by the `hidden` attribute.
+  ...['.rl-cells', '.rl-rc', '.rl-foot'].map((sel) => [sel, 'run status line: the painter hides by attribute']),
   // (.log-filters .log-f-exec and the checkbox/radio inputs are type/descendant selectors: the
   //  Step 3 row "every element index.html ships with `hidden` stays hidden" covers them.)
 ];
@@ -225,11 +230,15 @@ function winning(el, prop) {
 }
 
 test('run page bar: every .rd-bar-end button is one height, font size and padding on both bars (weight: the primary 600, the rest 500); ⋯ is a bordered square', () => {
+  // Run page restyle 09 (C1, C3): the tool group leads the row (the tool panel's strip: Overview, a hidden Design,
+  // Terminal, Browser, Files), and Stop is a plain .btn with a red glyph.
+  const icon = (kind, extra = '') => `<button class="btn btn-sm btn-quiet btn-icon tool-icon${kind ? '' : ' tool-icon-overview'}"${kind ? ` data-tool-kind="${kind}"` : ''}${extra}></button>`;
   const end = (bar) => `<div class="${bar}"><span class="rd-bar-end">
+    <span class="tool-icons" data-tool-icons role="group">${icon('')}${icon('design', ' hidden')}${icon('terminal')}${icon('browser')}${icon('files')}</span>
     <button class="btn ${bar === 'rd-bar' ? 'rd' : 'hd'}-after"></button>
     <span class="rd-actions"><button class="btn btn-sm btn-primary" data-k="primary"></button><button class="btn btn-sm" data-k="made"></button></span>
     <div class="btn-split mini"><button class="btn" data-k="split"></button><button class="btn btn-icon btn-split-more"></button></div>
-    <button class="btn btn-danger" data-k="stop"></button>
+    <button class="btn ${bar === 'rd-bar' ? 'rd' : 'hd'}-stop" data-k="stop"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"></svg></button>
     <button class="btn btn-quiet btn-icon ${bar === 'rd-bar' ? 'rd' : 'hd'}-bar-more"></button>
     <span class="crp-bar-btns"><button class="btn crp-full"></button></span>
   </span></div>`;
@@ -257,7 +266,163 @@ test('run page bar: every .rd-bar-end button is one height, font size and paddin
     assert.equal(winning(more, 'background').value, 'var(--panel)', `${bar} ⋯ background (by "${winning(more, 'background').by}")`);
     // The chat panel's Open full page / Close keep their own square (padding 0), not the bar's labelled padding.
     assert.equal(winning(q('.crp-full'), 'padding-left').value, '0px', `${bar} .crp-full padding (by "${winning(q('.crp-full'), 'padding-left').by}")`);
+    // C3: the three tools as one joined group, drawn by the icons themselves (single-value properties, read by name; the
+    // source writes a square corner as 0, which jsdom reads back as 0px).
+    const kind = (k) => q(`.tool-icons > .tool-icon[data-tool-kind="${k}"]`);
+    const w = (el, p) => winning(el, p).value;
+    for (const k of ['terminal', 'browser', 'files']) {
+      const el = kind(k);
+      assert.equal(w(el, 'height'), '32px', `${bar} ${k}: height`);
+      assert.equal(w(el, 'width'), '32px', `${bar} ${k}: width`);
+      assert.equal(w(el, 'border-color'), 'var(--line-2)', `${bar} ${k}: border (by "${winning(el, 'border-color').by}")`);
+      assert.equal(w(el, 'background'), 'var(--panel)', `${bar} ${k}: background (by "${winning(el, 'background').by}")`);
+      assert.equal(w(el, 'color'), 'var(--ink)', `${bar} ${k}: colour`);
+    }
+    assert.equal(w(kind('terminal'), 'border-top-left-radius'), 'var(--r-sm)', `${bar} Terminal: the group's left corners`);
+    assert.equal(w(kind('terminal'), 'border-bottom-left-radius'), 'var(--r-sm)');
+    assert.notEqual(w(kind('terminal'), 'margin-left'), '-1px', `${bar} Terminal: the first visible icon does not overlap`);
+    assert.equal(w(kind('terminal'), 'border-top-right-radius'), '0px', `${bar} Terminal: square on the inside`);
+    assert.equal(w(kind('browser'), 'margin-left'), '-1px', `${bar} Browser: overlaps its neighbour by the 1px edge`);
+    assert.equal(w(kind('browser'), 'border-left-color'), 'var(--line)', `${bar} Browser: one divider`);
+    assert.equal(w(kind('browser'), 'border-top-left-radius'), '0px');
+    assert.equal(w(kind('browser'), 'border-bottom-left-radius'), '0px');
+    assert.equal(w(kind('browser'), 'border-top-right-radius'), '0px');
+    assert.equal(w(kind('files'), 'border-top-right-radius'), 'var(--r-sm)', `${bar} Files: the group's right corners`);
+    assert.equal(w(kind('files'), 'border-bottom-right-radius'), 'var(--r-sm)');
+    assert.equal(w(kind('files'), 'border-top-left-radius'), '0px');
+    assert.equal(w(q('.tool-icons'), 'gap'), '0px', `${bar}: the group has no gap`);
+    assert.equal(w(q('.tool-icons > .tool-icon-overview'), 'display'), 'none', `${bar}: no Overview icon on a run screen (D2)`);
+    const pressed = kind('browser');
+    pressed.setAttribute('aria-pressed', 'true');
+    assert.equal(w(pressed, 'background'), 'var(--hover)', `${bar}: a pressed tool keeps its look (by "${winning(pressed, 'background').by}")`);
+    pressed.removeAttribute('aria-pressed');
+    // D5: Stop keeps .btn's fill and wears a red glyph.
+    const stop = q('[data-k="stop"]');
+    assert.equal(winning(stop, 'background').by, '.btn', `${bar} Stop: .btn's fill`);
+    assert.equal(w(stop.querySelector('svg'), 'color'), 'var(--red-ink)', `${bar} Stop: a red glyph`);
+    assert.equal(w(stop, 'flex'), '0 0 auto', `${bar} Stop keeps its size (flex:none)`);
+    assert.match(winning(stop, 'flex').by, /\.rd-stop,\.hd-stop/, `${bar} Stop's flex:none is by class, not by btn-danger`);
   }
+  document.body.innerHTML = '';
+});
+
+// Run page restyle 10 (C6 Look): the finished run's group in the header row (.rd-bar-end > .rd-bar-result). It shrinks
+// with "…" (the row never wraps, C13); its buttons have the bar's metrics. In the chat panel it is its own wrapping row
+// under the state line, and the View PR ▾ menu opens under the whole group at its left edge.
+const barResult = (menu = '') => `<span class="rd-bar-result">
+    <button class="btn rd-head-btn" data-head="try" data-head-group="try"><span>Try it</span></button>
+    <button class="btn rd-head-btn" data-head="try-wait" data-head-group="try" aria-disabled="true"><span>Checking out…</span></button>
+    <div class="rd-pr-slot"><span class="btn-split mini rd-pr-split"><a class="btn" data-rd-cta><span class="ic"></span><span>View PR</span></a><button class="btn btn-icon rd-pr-more"></button>${menu}</span></div>
+  </span>`;
+test('run page restyle 10 (C6): the header group: one row that gives way with "…", the bar\'s button metrics, Try it\'s busy look', () => {
+  document.body.innerHTML = `<div class="rd"><div class="rd-bar"><span class="rd-bar-end"><button class="btn rd-stop"></button>${barResult()}<button class="btn btn-quiet btn-icon rd-bar-more"></button></span></div></div>`;
+  // An icon button of the group's own keeps the bar's square.
+  document.querySelector('.rd-bar-result').insertAdjacentHTML('beforeend', '<button class="btn btn-icon rd-head-btn" data-k="icon"></button>');
+  const q = (sel) => document.querySelector(sel);
+  const w = (el, p) => winning(el, p).value;
+  const group = q('.rd-bar-result');
+  assert.equal(w(group, 'display'), 'flex', `display (by "${winning(group, 'display').by}")`);
+  assert.equal(w(group, 'flex'), '0 1 auto', `the group shrinks (by "${winning(group, 'flex').by}"), never .rd-bar-end > *'s flex:none`);
+  assert.equal(winning(group, 'flex').by, '.rd-bar-end > .rd-bar-result');
+  assert.equal(w(group, 'min-width'), '0px');
+  assert.equal(w(group, 'gap'), '8px');
+  assert.notEqual(w(group, 'flex-wrap'), 'wrap', 'one row on the full page');
+  assert.equal(w(group, 'margin-top'), undefined, 'no panel margin on the full page');
+  assert.equal(w(group, 'position'), undefined);
+  const slot = q('.rd-pr-slot');
+  const split = q('.rd-pr-split');
+  const cta = q('[data-rd-cta]');
+  for (const [el, name] of [[slot, 'slot'], [split, 'split'], [cta, 'the control'], [q('[data-head="try"]'), 'Try it']]) {
+    assert.equal(w(el, 'min-width'), '0px', `${name}: the shrink chain (by "${winning(el, 'min-width').by}")`);
+  }
+  assert.equal(w(split, 'max-width'), '100%', `the split is capped by the slot (by "${winning(split, 'max-width').by}")`);
+  for (const label of [q('[data-head="try"] > span'), cta.querySelector('span:not(.ic)')]) {
+    assert.equal(w(label, 'text-overflow'), 'ellipsis', `a worded button cuts with "…" (by "${winning(label, 'text-overflow').by}")`);
+    assert.equal(w(label, 'overflow'), 'hidden');
+    assert.equal(w(label, 'min-width'), '0px');
+  }
+  const caret = q('.rd-pr-more');
+  assert.equal(w(caret, 'flex'), '0 0 auto', 'the caret never shrinks');
+  const busy = q('[data-head="try-wait"]');
+  assert.equal(w(busy, 'opacity'), '0.6', `Try it's busy look (by "${winning(busy, 'opacity').by}")`);
+  assert.equal(w(busy, 'cursor'), 'progress');
+  for (const b of [q('[data-head="try"]'), busy]) {
+    assert.equal(w(b, 'height'), '32px', 'the bar\'s 32px');
+    assert.equal(w(b, 'font-size'), 'var(--fs-body)', `the bar's body size (by "${winning(b, 'font-size').by}")`);
+    assert.equal(w(b, 'padding-left'), '12px');
+  }
+  assert.equal(w(caret, 'width'), '32px');
+  const square = q('[data-k="icon"]');
+  assert.equal(w(square, 'width'), '32px');
+  assert.equal(w(square, 'padding-left'), '0px', `an icon button keeps its square (by "${winning(square, 'padding-left').by}")`);
+  document.body.innerHTML = '';
+});
+
+test('run page restyle 10 (C6): in the chat panel the group is a wrapping row under the state line; the open ▾ menu opens under it, at its left', () => {
+  const panel = (menu) => `<div class="crp"><div class="rd"><section class="rd-details"><header class="rd-header"><div class="run-state-line"></div>${barResult(menu)}<div class="rd-meta"></div></header></section></div></div>`;
+  const w = (el, p) => winning(el, p).value;
+  document.body.innerHTML = panel('<div class="menu wfv-menu btn-split-menu rd-pr-menu" role="menu"></div>');
+  const group = document.querySelector('.rd-bar-result');
+  assert.equal(w(group, 'display'), 'flex', `out of .rd-bar-end it has its own display (by "${winning(group, 'display').by}")`);
+  assert.equal(w(group, 'flex-wrap'), 'wrap');
+  assert.equal(w(group, 'margin-top'), '10px');
+  assert.equal(w(group, 'position'), 'relative', 'the open menu\'s containing block');
+  assert.equal(w(group, 'gap'), '8px');
+  assert.equal(w(document.querySelector('.rd-pr-more'), 'flex'), '0 0 auto', `the caret never shrinks in the panel (by "${winning(document.querySelector('.rd-pr-more'), 'flex').by}")`);
+  const slot = document.querySelector('.rd-pr-slot');
+  const split = document.querySelector('.rd-pr-split');
+  const menu = document.querySelector('.rd-pr-menu');
+  assert.equal(w(slot, 'position'), 'static', `while the menu is open the slot is not its containing block (by "${winning(slot, 'position').by}")`);
+  assert.equal(w(split, 'position'), 'static', `nor the split (by "${winning(split, 'position').by}")`);
+  assert.equal(w(menu, 'left'), '0px', `at the group's left edge (by "${winning(menu, 'left').by}")`);
+  assert.equal(w(menu, 'right'), 'auto');
+  assert.equal(w(menu, 'max-width'), '100%', 'never wider than the group');
+  menu.hidden = true;
+  assert.equal(w(slot, 'position'), 'relative', 'a closed menu: the slot stays positioned for its morph');
+  assert.equal(winning(slot, 'position').by, '.rd-pr-slot');
+  assert.equal(w(split, 'position'), 'relative');
+  document.body.innerHTML = panel('');
+  assert.equal(w(document.querySelector('.rd-pr-slot'), 'position'), 'relative', 'no menu: the slot stays positioned');
+  document.body.innerHTML = '';
+});
+
+test('run page header: the tool group shows at every width (no container or viewport hide); the panel shows none', () => {
+  // The group never hides by width: when the title row has no room the controls wrap under the title instead.
+  const hide = flat.filter((r) => r.parentRule && r.style.getPropertyValue('display') === 'none' && sels(r).some((s) => /\.rd-bar-end > \.tool-icons$/.test(s)));
+  assert.deepEqual(hide.map((r) => r.selectorText), [], 'no width rule hides the run page\'s tool group');
+  // In the header's title row the controls wrap (right-aligned) when even their own row is too narrow: no button cut.
+  for (const k of ['rd', 'hd']) {
+    document.body.innerHTML = `<div class="${k}"><header class="${k}-header"><div class="${k}-row1"><h1 class="${k}-title"></h1>`
+      + '<span class="rd-bar-end"><span class="tool-icons" data-tool-icons></span></span></div></header></div>';
+    const end = document.querySelector('.rd-bar-end');
+    assert.equal(winning(end, 'flex-wrap').value, 'wrap', `${k}: the title row's controls wrap (by "${winning(end, 'flex-wrap').by}")`);
+    assert.equal(winning(end, 'justify-content').value, 'flex-end', `${k}: right-aligned`);
+  }
+  // I17: no display on the group, so the panel's own hide still wins.
+  document.body.innerHTML = '<div class="crp"><div class="rd"><div class="rd-bar"><span class="rd-bar-end"><span class="tool-icons" data-tool-icons></span></span></div></div></div>';
+  const group = document.querySelector('.tool-icons');
+  assert.equal(winning(group, 'display').value, 'none', `the panel hides the tools (by "${winning(group, 'display').by}")`);
+  document.body.innerHTML = '';
+});
+
+// Run page restyle 09 (D7, Q6): on the Overview the state line reads as drawn (mark, word, project, time): one rule hides
+// the step and the reason while the open tab is Overview; every other tab keeps them. jsdom matches :has().
+test('run page restyle 09 (D7): the state line hides its step and reason on the Overview only; the facts stay', () => {
+  for (const [root, tab] of [['rd', 'rd-tab'], ['hd', 'hd-tab']]) {
+    document.body.innerHTML = `<div class="${root}"><header class="${root}-header"><div class="run-state-line"><span class="run-state-word"></span>`
+      + `<span class="run-state-step"></span><span class="run-state-facts"></span></div></header><div class="${root}-tabs">`
+      + `<button class="${tab} tab active" data-sec="overview"></button><button class="${tab} tab" data-sec="task"></button></div></div>`;
+    const step = document.querySelector('.run-state-step');
+    const facts = document.querySelector('.run-state-facts');
+    assert.equal(winning(step, 'display').value, 'none', `${root}: the Overview hides the step (by "${winning(step, 'display').by}")`);
+    assert.notEqual(winning(facts, 'display').value, 'none', `${root}: the facts stay`);
+    document.querySelector('[data-sec="overview"]').classList.remove('active');
+    document.querySelector('[data-sec="task"]').classList.add('active');
+    assert.notEqual(winning(step, 'display').value, 'none', `${root}: Task keeps the step`);
+  }
+  const rules = flat.filter((r) => /\.run-state-step/.test(r.selectorText) && /:has\(/.test(r.selectorText));
+  assert.equal(rules.length, 1, rules.map((r) => r.selectorText).join(' | '));
+  assert.deepEqual(Array.from({ length: rules[0].style.length }, (_, i) => rules[0].style[i]), ['display'], 'the rule declares nothing else');
   document.body.innerHTML = '';
 });
 
@@ -420,5 +585,23 @@ test('S12: a stop line has a third column for its chevron, in --ink-2, which tur
   button.click();
   assert.equal(button.getAttribute('aria-expanded'), 'true');
   assert.match(turn(), /(rotate\()?90deg/, 'open: it points down');
+  document.body.innerHTML = '';
+});
+
+// Run page restyle 11 (C9): the Memory card. Neither CDP proof renders a `.rmem` row, so its layout and the refused
+// state's ink (the reason the `--red-ink-strong` / `--hover` pair is checked) are pinned here.
+test('run page restyle 11 (C9): the Memory list is two columns of whole rows when they fit, a row spans the card padding, a refused or failed state reads in the strong red', () => {
+  document.body.innerHTML = '<div class="rd"><section class="rd-sec"><div class="rov-card rmem"><header class="rov-card-head"><h2 class="rov-title"></h2>'
+    + '<span class="rov-count"></span></header><ul class="rmem-list"><li><a class="row-btn rmem-row" href="#x"><span class="rmem-path"></span>'
+    + '<span class="rmem-state is-bad"></span><span class="rmem-agent"></span></a></li></ul></div></section></div>';
+  for (const [sel, prop, value, by] of [
+    ['.rmem-list', 'columns', '420px 2', '.rmem-list'],
+    ['.rmem-list > li', 'break-inside', 'avoid', '.rmem-list > li'],
+    ['.rmem-row', 'width', 'calc(100% + 16px)', '.rmem-row'],
+    ['.rmem-state', 'color', 'var(--red-ink-strong)', '.rmem-state.is-bad'],
+  ]) {
+    const got = winning(document.querySelector(sel), prop);
+    assert.deepEqual([got.value, got.by], [value, by], `${sel} ${prop}`);
+  }
   document.body.innerHTML = '';
 });

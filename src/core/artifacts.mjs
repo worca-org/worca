@@ -1565,7 +1565,7 @@ export async function writeState(pipelineDir, stateObj, { prWatchRunId = null, r
       // the readers below reproduce today's exact shape for a v1 pipeline.
       const hasMeta = st.taskId != null || st.parentExecutionId != null || st.title != null || st.phaseOrdinal != null
         || st.nodeKey != null || st.runtime != null || st.exitCode != null || st.bridgeCalls != null || st.auxCosts != null || st.stoppedTurns != null || st.sessionCosts != null || st.memory != null
-        || st.session != null;
+        || st.session != null || st.modelUsed != null;
       const meta = hasMeta
         ? s({ taskId: st.taskId ?? null, parentExecutionId: st.parentExecutionId ?? null,
               title: st.title ?? null, phaseOrdinal: st.phaseOrdinal ?? null,
@@ -1584,7 +1584,9 @@ export async function writeState(pipelineDir, stateObj, { prWatchRunId = null, r
               // The memory the step loaded (#943): { mode: 'frozen', set, files, roleNotes? } | { mode: 'off' }.
               ...(st.memory ? { memory: st.memory } : {}),
               // Session groups (C7): the turn, dispatch and host session a member step ran in — only on member rows.
-              ...(st.session ? { session: st.session } : {}) })
+              ...(st.session ? { session: st.session } : {}),
+              // The model the step's session ran ([init]): a saved run's Agents tab names it as the live one does.
+              ...(st.modelUsed != null ? { modelUsed: st.modelUsed } : {}) })
         : null;
       ins.run(
         id, st.key, st.nodeId ?? null, st.phase ?? null,
@@ -2153,8 +2155,13 @@ function toPipelineRow(o) {
           ...(validEngines(o.runEngines) ? { runEngines: validEngines(o.runEngines) } : {}),
           // Session groups (C6): each session's summary — only on a run that has one, so other rows are unchanged.
           ...(o.sessionHosts && typeof o.sessionHosts === 'object' && Object.keys(o.sessionHosts).length ? { sessionHosts: o.sessionHosts } : {}),
+          // Run progress (D7): the decompositions' sizes, the review passes and the role review, so a saved run still
+          // reads "task 2 of 8". Only once there is a fact: the engine's initial empty facts leave the row as it was.
+          ...(hasProgressFacts(o.progressFacts) ? { progressFacts: o.progressFacts } : {}),
           // Where it executed (plans/e2b-execution-design.md): written for a remote run only.
           ...(typeof o.execEnv === 'string' && o.execEnv !== 'local' ? { execEnv: o.execEnv } : {}),
+          // The sandbox's files only a person runs later ({ path, why }): only on a run that has some.
+          ...(Array.isArray(o.execEnvReview) && o.execEnvReview.length ? { execEnvReview: o.execEnvReview } : {}),
         })
       : null,
   };
@@ -3090,6 +3097,7 @@ function stepRowToStep(r) {
     if (em.sessionCosts && typeof em.sessionCosts === 'object') step.sessionCosts = em.sessionCosts;
     if (em.memory && typeof em.memory === 'object') step.memory = em.memory;
     if (em.session && typeof em.session === 'object') step.session = em.session;
+    if (em.modelUsed != null) step.modelUsed = em.modelUsed;
   }
   return step;
 }
@@ -3200,6 +3208,8 @@ function rowToState(row) {
     state.wireDeliveries = outcome.wireDeliveries ?? {};
     state.tokens = outcome.tokens ?? {};
     if (outcome.sessionHosts && typeof outcome.sessionHosts === 'object') state.sessionHosts = outcome.sessionHosts;
+    if (outcome.progressFacts && typeof outcome.progressFacts === 'object' && !Array.isArray(outcome.progressFacts)) state.progressFacts = outcome.progressFacts;
+    if (Array.isArray(outcome.execEnvReview)) state.execEnvReview = outcome.execEnvReview;
     state.active = [];        // nothing is in flight in a rehydrated snapshot
     state.gate = null;
   }
@@ -3274,6 +3284,10 @@ export function runEngineOfRow(row) {
 const RUN_ENGINES_SQL = `json_extract(CASE WHEN json_valid(outcome) THEN outcome END, '$.runEngines')`;
 /** A list of harness names (two or more strings), or null. */
 const validEngines = (v) => (Array.isArray(v) && v.length > 1 && v.every((e) => typeof e === 'string' && e) ? [...v] : null);
+/** A run's progress facts hold something worth saving: a task count, a review pass or a role review. */
+const hasProgressFacts = (pf) => !!pf && typeof pf === 'object'
+  && (Object.keys(pf.tasks || {}).length > 0 || Object.keys(pf.reviews || {}).length > 0
+    || (pf.roleReview !== null && typeof pf.roleReview === 'object'));
 /** The `run_engines` column of a list row (JSON text), or null. */
 function runEnginesOfJson(text) {
   if (typeof text !== 'string' || !text) return null;

@@ -1406,14 +1406,16 @@ async function shipOnePhase() {
       await reveal(SHIP);
       await capture(`app-ship-one-applied-${theme}.png`);
     }
-    // The stored old reason, on run 2's saved page.
+    // The stored old reason, on run 2's saved page: the route's Pull request stop says it (run page restyle run 08, C8).
     await open(`${base}/?shiponeold-${theme}#history/${key}/${OLD.pid(2)}`);
     await skipWelcome(); await setTheme(theme);
-    const OUT = "(() => { const o = [...document.querySelectorAll('.hd-pr-auto-outcome')].find((x) => x.offsetParent); return o ? o.textContent : null; })()";
-    if (await waitFor(`!!${OUT}`, `the old outcome line (${theme})`)) {
+    const OUT = "(() => { const r = [...document.querySelectorAll('#hist-detail .rov-where .rd-route-row')].find((x) => x.offsetParent && x.querySelector('.rd-route-place')?.textContent === 'Pull request'); return r ? r.querySelector('.rd-route-second').textContent : null; })()";
+    // Wait for the policy's words: before the policy answer lands the stop says today's words.
+    if (await waitFor(`String(${OUT} || '').startsWith('Not opened:')`, `the old outcome line (${theme})`)) {
       const t = await ev(OUT);
-      check(t === 'Not opened: each run of this feature ships its own pull request', `ship one outcome, ${theme}: the old reason reads in the new words (${JSON.stringify(t)})`);
-      await reveal('.hd-pr-auto-outcome');
+      check(typeof t === 'string' && t.startsWith('Not opened: each run of this feature ships its own pull request'),
+        `ship one outcome, ${theme}: the old reason reads in the new words (${JSON.stringify(t)})`);
+      await reveal('#hist-detail .rov-where');
     }
     await capture(`app-ship-one-outcome-${theme}.png`);
     // The Labs entry's ship clause.

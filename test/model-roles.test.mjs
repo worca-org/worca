@@ -4,16 +4,16 @@
 // getters read the sandboxed settings file.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
-const home = mkdtempSync(join(tmpdir(), 'worca-roles-home-'));
+const home = tmpDir('worca-roles-home-');
 process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-const projectDir = mkdtempSync(join(tmpdir(), 'worca-roles-proj-'));
+const projectDir = tmpDir('worca-roles-proj-');
 after(() => {
   for (const [k, v] of [['HOME', prev.HOME], ['USERPROFILE', prev.USERPROFILE], ['WORCA_TEST_ALLOW_HOME_FALLBACK', prev.ALLOW]]) {
     if (v === undefined) delete process.env[k]; else process.env[k] = v;
@@ -360,7 +360,7 @@ test('AC-5.2: a project policy models.roles reaches step models without writing 
   const { addProject } = await import('../src/core/projects.mjs');
   const { writeTeamPolicyPrefs, _resetRoleAuthForTests } = await import('../src/core/config.mjs');
   _resetRoleAuthForTests();
-  const proj = mkdtempSync(join(tmpdir(), 'worca-roles-team-'));
+  const proj = tmpDir('worca-roles-team-');
   await addProject({ name: 'roles-team', path: proj });
   writeTeamPolicyPrefs(projectKey(proj), { present: true, hasOrigin: true, docKnown: true, slug: 'acme/gateway', headSha: 'abc1234', delegateTo: null,
     unknownSchema: false, warnings: [], checkedAt: new Date().toISOString(),

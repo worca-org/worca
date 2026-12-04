@@ -10,12 +10,12 @@
 // under it. POSIX-only (a shell script as the bin).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, chmod } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { CLAUDE_AUTH_ENV_KEYS, CLAUDE_AUTH_ENV_FLAGS, clearClaudeAuthCache } from '../src/core/preflight.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const skip = process.platform === 'win32' ? 'the fake claude is a shell script' : false;
 
@@ -50,7 +50,7 @@ async function settled(runId) {
 
 before(async () => {
   if (skip) return;
-  scratch = await mkdtemp(join(tmpdir(), 'worca-cc-scanauth-routed-'));
+  scratch = tmpDir('worca-cc-scanauth-routed-');
   const bin = join(scratch, 'claude');
   await writeFile(bin, [
     '#!/bin/sh',

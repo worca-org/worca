@@ -246,7 +246,9 @@ function watchView(w) {
   return { watching: !!w?.enabled, status: w?.status || null, reason: w?.reason || null, activePipelineId: w?.activePipelineId || null,
     resolving: !!w?.pending?.conflict && w.pending.conflict.why !== 'behind',
     // A merge-first fix: the PR is behind its base and the base head passes the checks failing here.
-    mergingBase: w?.pending?.conflict?.why === 'behind' ? w.pending.conflict.base || null : null };
+    mergingBase: w?.pending?.conflict?.why === 'behind' ? w.pending.conflict.base || null : null,
+    // The fix runs the watch claimed (+1 each): the run page's "Watch stopped after N fix runs". 0 with no watch.
+    fixRuns: Number(w?.fixRuns) || 0 };
 }
 async function prWatchTarget(src, res) {
   const resolved = await resolvePrPipeline(src, res); if (!resolved) return null;
@@ -256,8 +258,12 @@ async function prWatchTarget(src, res) {
   const pr = target.memberKey
     ? readMemberPrStates(state.id || id)[target.memberKey]
     : readPrState(state.id || id);
-  if (!pr?.url || pr.state !== 'OPEN' || !watchablePrUrl(pr.url)) { badRequest(res, 'an open GitHub, Azure DevOps or Bitbucket pull request is required'); return null; }
-  return { state, id: state.id || id, target, pr };
+  // The gate is a recognized forge (not just a watchable one): PR Watch can't follow a Bitbucket Server PR, but the
+  // checks read must still answer it gracefully (checks:null + watch:null) instead of a 400 the UI paints as "could
+  // not read this pull request's status".
+  const forge = forgeOfPrUrl(pr?.url);
+  if (!pr?.url || pr.state !== 'OPEN' || !forge) { badRequest(res, 'an open GitHub, Azure DevOps or Bitbucket pull request is required'); return null; }
+  return { state, id: state.id || id, target, pr, forge };
 }
 app.get('/api/pr/watch', async (req, res) => {
   try { const t = await prWatchTarget(req.query, res); if (t) res.json(watchView(getWatch(t.pr.url))); }
@@ -273,13 +279,18 @@ app.get('/api/pr/checks', async (req, res) => {
     const read = await prChecks({ projectDir: t.target.repoDir, prUrl: t.pr.url });
     const held = read ? null : limitBlocked(readLimitKeyOfPrUrl(t.pr.url) || {});
     res.json({ ...(read || { checks: null, mergeable: 'UNKNOWN' }), ...(held ? { rateLimitedUntil: new Date(held.until).toISOString() } : {}),
-      watch: watchView(getWatch(t.pr.url)) });
+      // A forge Worca can't Watch (Bitbucket Server) answers watch:null so the card's View PR ▾ menu offers nothing,
+      // instead of a Watch switch whose POST would be refused.
+      watch: watchablePrUrl(t.pr.url) ? watchView(getWatch(t.pr.url)) : null });
   } catch (err) { res.status(500).json({ error: err?.message || String(err) }); }
 });
 app.post('/api/pr/watch', async (req, res) => {
   try {
     const body = req.body || {}; if (typeof body.watch !== 'boolean') return badRequest(res, 'watch must be a boolean');
     const t = await prWatchTarget(body, res); if (!t) return;
+    // Bitbucket Server can't be watched (the client's prWatchSnapshot answers exactly this): refuse up front rather
+    // than create a watch that would silently retry reads forever.
+    if (t.forge === 'bitbucket-server') return badRequest(res, 'PR Watch is not supported on Bitbucket Server');
     // Re-homing keeps the remote the PR was pushed to: the existing watch's, else the published one.
     const published = t.target.memberKey ? t.state.branches?.[t.target.memberKey]?.published : t.state.branch?.published;
     const pushRemote = getWatch(t.pr.url)?.pushRemote || published?.remote || 'origin';
@@ -307,6 +318,7 @@ app.post('/api/pr/resolve', async (req, res) => {
   try {
     const body = req.body || {};
     const t = await prWatchTarget(body, res); if (!t) return;
+    if (t.forge === 'bitbucket-server') return badRequest(res, 'Resolving merge conflicts is not supported on Bitbucket Server');
     const published = t.target.memberKey ? t.state.branches?.[t.target.memberKey]?.published : t.state.branch?.published;
     const cur = getWatch(t.pr.url);
     // No watch row yet: a switched-off one to own the run (setWatch leaves an existing row's switch alone).
@@ -345,7 +357,7 @@ app.post('/api/pr/describe', async (req, res) => {
   const life = new AbortController();
   res.on('close', () => { if (!res.writableEnded) life.abort(); });
   try {
-    const forge = body.forge === 'azure' || body.forge === 'bitbucket' ? body.forge : 'github';
+    const forge = body.forge === 'azure' || body.forge === 'bitbucket' || body.forge === 'bitbucket-server' ? body.forge : 'github';
     const text = await generatePrDescription(key, state.id || id, { baseBranch, signal: life.signal, forge });
     res.json({ ok: true, body: text });
   } catch (err) {

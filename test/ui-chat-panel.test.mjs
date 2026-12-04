@@ -344,7 +344,7 @@ test('closing the panel destroys the Workflow graph mounted in it', async () => 
   ctx.dispatch({ type: 'state', runId: 'r1', id: 'p1', status: 'running', stepper, steps: [], active: [] });
   await ctx.settle();
   const screen = await openPanel(ctx, 'r1/workflow');
-  assert.ok(screen.querySelector('.run-flow.gv-host'), 'a graph is mounted');
+  assert.ok(screen.querySelector('.rd-graph .run-flow.gv-host'), 'the Workflow tab\'s graph is mounted');
   const before = disconnects;
   ctx.go('chat');
   await ctx.settle();

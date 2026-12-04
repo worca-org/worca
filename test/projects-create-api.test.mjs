@@ -2,10 +2,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, mkdir, rm, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, readdir, writeFile } from 'node:fs/promises';
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { _testing as gitTesting } from '../src/core/git-available.mjs';
@@ -16,13 +15,14 @@ import { createTicket, listTickets } from '../src/core/scheduler.mjs';
 import { gitDir as makeGitDir } from './helpers/git-dir.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let homeDir, srv, base, root, rootDisplay, runs;
 const made = [];                                                  // fixtures outside homeDir, removed in after()
 const gitDir = (tag) => { const d = makeGitDir(tag); made.push(d); return d; };
 const prev = {};
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-const plainDir = async (t) => { const d = await mkdtemp(join(tmpdir(), `worca-cc-pcapi-${t}-`)); made.push(d); return d; };
+const plainDir = async (t) => { const d = tmpDir(`worca-cc-pcapi-${t}-`); made.push(d); return d; };
 const projectRow = async (dir) => (await (await fetch(`${base}/api/projects`)).json()).projects.find((p) => realpathSync(p.path) === realpathSync(dir));
 const gitInit = (key, body = {}) => post(`/api/projects/${encodeURIComponent(key)}/git-init`, body);
 async function noGit(fn) {
@@ -31,7 +31,7 @@ async function noGit(fn) {
 }
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-pcapi-'));
+  homeDir = tmpDir('worca-cc-pcapi-');
   for (const k of ['WORCA_HOME', 'WORCA_PROJECTS_ROOT', 'WORCA_GIT']) prev[k] = process.env[k];
   process.env.WORCA_HOME = homeDir;
   delete process.env.WORCA_PROJECTS_ROOT;                    // the default: <worcaHome>/projects

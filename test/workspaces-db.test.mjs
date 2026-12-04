@@ -19,7 +19,7 @@ import { templateRepo } from './helpers/git-dir.mjs';
 
 const created = [];
 async function freshHome() {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-wsdb-home-'));
+  const dir = tmpDir('worca-cc-wsdb-home-');
   created.push(dir);
   _resetForTests();
   process.env.WORCA_HOME = dir;
@@ -354,6 +354,7 @@ test('updateWorkspace metricsProject: round-trips, omitted keeps it, null clears
 
 // ---- membership changes: addWorkspaceMembers / removeWorkspaceMember ----
 import { addWorkspaceMembers, removeWorkspaceMember } from '../src/core/workspaces.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 test('addWorkspaceMembers appends new members, keeps the frozen id, stamps updatedAt', async () => {
   const a = await freshRepo();
@@ -377,7 +378,7 @@ test('addWorkspaceMembers refuses an existing member, a non-dir, a non-git dir a
   await assert.rejects(() => addWorkspaceMembers(ws.id, [a]), (e) => e.code === 'BAD_REQUEST' && /already a member/.test(e.message));
   await assert.rejects(() => addWorkspaceMembers(ws.id, []), (e) => e.code === 'BAD_REQUEST');
   await assert.rejects(() => addWorkspaceMembers(ws.id, [join(a, 'nope')]), (e) => e.code === 'BAD_REQUEST' && /does not exist/.test(e.message));
-  const plain = await mkdtemp(join(tmpdir(), 'worca-cc-wsdb-plain-'));
+  const plain = tmpDir('worca-cc-wsdb-plain-');
   created.push(plain);
   await assert.rejects(() => addWorkspaceMembers(ws.id, [plain]), (e) => e.code === 'BAD_REQUEST' && /not a git repository/.test(e.message));
   await assert.rejects(() => addWorkspaceMembers('wks-ghost-00000000', [a]), (e) => e.code === 'NOT_FOUND');
@@ -659,7 +660,7 @@ async function countingGit(fn) {
 test('addWorkspaceMembers refuses an oversized add before spawning git for any path', { skip: process.platform === 'win32' }, async () => {
   const ws = await createWorkspace({ name: 'Flood', projectPaths: [await freshRepo(), await freshRepo()] });
   const { mkdirSync } = await import('node:fs');
-  const flood = await mkdtemp(join(tmpdir(), 'worca-cc-wsdb-flood-'));
+  const flood = tmpDir('worca-cc-wsdb-flood-');
   created.push(flood);
   const many = Array.from({ length: 200 }, (_, i) => join(flood, `d${i}`));
   for (const d of many) mkdirSync(d);   // real directories: git runs (and fails) in each

@@ -4,16 +4,17 @@
 // the output walk.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, utimesSync, rmSync, realpathSync } from 'node:fs';
+import { mkdirSync, writeFileSync, symlinkSync, utimesSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { mimeForPath } from '../src/shared/artifact-kinds.mjs';
 import { buildThreadOverview, listOutFiles, OVERVIEW_LIMIT } from '../src/core/ask/overview.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const TID = 'ask_0000aaaa';
 const dirs = [];
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
-const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'worca-overview-')); dirs.push(d); return d; };
+const tmp = () => { const d = tmpDir('worca-overview-'); dirs.push(d); return d; };
 
 const row = (id, over = {}) => ({ id, title: `Run ${id}`, status: 'done', phase: 'done', total_cost_usd: 1.5, started_at: `2026-10-0${id.at(-1)}T00:00:00.000Z`,
   project_key: 'app-0000aaaa', target: 'project', branch: JSON.stringify({ source: 'dev', feature: `feat/${id}` }), outcome: null, resume_point: null, deleted_at: null, ...over });

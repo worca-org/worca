@@ -2,13 +2,12 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { confirmDialog } from './helpers/confirm-modal.mjs';
-import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
 import { lastToast } from './helpers/feedback.mjs';
 import { checkRows as checkEachRow } from './helpers/rows.mjs';
 import { openTab } from './helpers/run-tabs.mjs';
 import { useAppTimers } from './helpers/app-timers.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
-import { ASK_IN_CHAT } from '../ui/public/run-head.mjs';
 import { applyFlags } from '../ui/public/flags.mjs';
 import { careRunPlan } from '../src/shared/shape/feature-record.mjs';
 
@@ -107,8 +106,8 @@ const HISTORY_ROW = {
   mtime: 1, totalCostUsd: 1, totalActiveMs: 1000,
 };
 
-async function bootRunning({ budget = okBudget(), rows = [HISTORY_ROW] } = {}) {
-  const box = { budget, rows, chains: [], schedulesFail: false, groups: null };
+async function bootRunning({ budget = okBudget(), rows = [HISTORY_ROW], projects = null } = {}) {
+  const box = { budget, rows, chains: [], schedulesFail: false, groups: null, projects };
   // boot(): ({url, fetchHandler}) -> {window, calls, recv}, socket already open.
   const ctx = await boot({
     fetchHandler: (url) => {
@@ -120,6 +119,9 @@ async function bootRunning({ budget = okBudget(), rows = [HISTORY_ROW] } = {}) {
       if (url.endsWith('/api/history/pr')) return ok({ ok: true });
       if (url.endsWith('/api/history')) return ok({ pipelines: box.rows, ghAvailable: false });
       if (url.endsWith('/api/budget')) return ok(box.budget);
+      // Run page restyle 11: projects with their store keys (the Memory tab's links), only when a test sets them; a
+      // promise holds the load.
+      if (box.projects && url.endsWith('/api/projects')) return Promise.resolve(box.projects).then((list) => ({ ok: true, status: 200, json: async () => ({ projects: list }) }));
       // Runs redesign slice 4: the groups the Group row reads, only when a test sets box.groups.
       if (box.groups && url.includes('/api/run-groups')) return ok({ groups: box.groups });
       // D16: the slice endpoint, only when a test sets box.slice (else the boot's benign default: not a slice).
@@ -130,6 +132,8 @@ async function bootRunning({ budget = okBudget(), rows = [HISTORY_ROW] } = {}) {
       if (box.detail && url.endsWith(`/api/history/${KEY}/${box.detail.id}`)) return ok(box.detail.body);
       // C5: the run's PR-when-done answer, only when a test sets box.prAuto.
       if (box.prAuto && url.endsWith('/api/pipelines/p-verify/pr-auto')) return ok({ prAuto: box.prAuto });
+      // Save as preset's read of the run's setup, only when a test sets box.setup (else the carrier stays hidden).
+      if (box.setup && url.endsWith(`/api/pipelines/${P1}/setup`)) return ok({ setup: box.setup });
       return null;
     },
   });
@@ -203,35 +207,34 @@ const click = (window, node) => node.dispatchEvent(new window.Event('click', { b
 
 // ---------- banners ----------
 
-test('a cost-paused run renders the cost banner above the facts, and a plain repaint keeps the same banner node', async () => {
+// Run page restyle run 07: the banners are cases of the Progress card's row that needs you (C5).
+const needRow = (window) => window.document.querySelector('#run-detail .rd-sheet.rov > .rov-lead > .rov-need');
+const needAct = (window, id) => [...needRow(window).querySelectorAll('[data-act]')].find((el) => el.dataset.act === id) || null;
+
+test('a cost-paused run is the row\'s cost case, and a plain repaint keeps the same button node', async () => {
   await checkRows([
-    { name: 'a cost-paused run renders the cost banner above the graph', run: async () => {
+    { name: 'a cost-paused run is the Progress card\'s row, with no banner', run: async () => {
       const { window, recv } = await openDetail();
       // onDone is the ONLY writer of r.pauseReason: `r.pauseReason = msg.reason ||
-      // null;`. onState never sets it, so a `state` frame cannot drive this banner.
+      // null;`. onState never sets it, so a `state` frame cannot drive this case.
       recv({ type: 'done', runId: ID, status: 'paused', reason: 'cost_pipeline' });
       await settle(window);
-
-      const banners = window.document.querySelector('#run-detail .rd-banners');
-      const banner = banners.querySelector('.cost-banner');
-      assert.ok(banner, 'the cost-pause banner renders on the detail page too (D11)');
-      assert.ok(banner.classList.contains('cb-pipeline'));
-      assert.match(banner.textContent, /pipeline cost limit reached/);
-      // The graph moved into Details › Workflow; on the glance the banners lead the run's
-      // sheet, above its facts (spec §5.2's "above everything the run shows").
-      const facts = window.document.querySelector('#run-detail .rd-glance .rd-facts');
-      assert.equal(banners.compareDocumentPosition(facts) & window.Node.DOCUMENT_POSITION_FOLLOWING,
-        window.Node.DOCUMENT_POSITION_FOLLOWING, 'banners sit ABOVE the run\'s facts');
+      const row = needRow(window);
+      assert.equal(row.hidden, false);
+      assert.equal(row.dataset.need, 'cost');
+      assert.equal(row.querySelector('.rov-need-text').textContent, 'Pipeline cost limit reached');
+      assert.ok(needAct(window, 'cost-override'), 'the override is offered');
+      assert.equal(window.document.querySelector('#run-detail .rd-banners, #run-detail .cost-banner'), null, 'no banner left');
     } },
-    { name: 'the cost banner is rebuilt only when the reason changes', run: async () => {
+    { name: 'the row is rebuilt only when what it says changes', run: async () => {
       const { window, recv } = await openDetail();
       recv({ type: 'done', runId: ID, status: 'paused', reason: 'cost_pipeline' });
       await settle(window);
-      const first = window.document.querySelector('#run-detail .rd-banners .cost-banner');
+      const first = needAct(window, 'cost-override');
       recv({ type: 'state', runId: ID, status: 'paused', steps: [] });     // plain repaint
       await settle(window);
-      assert.equal(window.document.querySelector('#run-detail .rd-banners .cost-banner'), first,
-        'an unchanged reason must not detach the node the .cb-override click is mid-flight on');
+      assert.equal(needAct(window, 'cost-override'), first,
+        'an unchanged need must not detach the node the override click is mid-flight on');
     } },
   ]);
 });
@@ -254,8 +257,8 @@ test('"Continue without cap" confirms, then resumes with ignoreCostCap', async (
   ctx.recv({ type: 'done', runId: ID, status: 'paused', reason: 'cost_pipeline' });
   await settle(window);
 
-  const override = window.document.querySelector('#run-detail .rd-banners .cb-override');
-  assert.ok(override, 'the pipeline banner offers the override button');
+  const override = needAct(window, 'cost-override');
+  assert.ok(override, 'the row offers the override button');
   override.dispatchEvent(new window.Event('click', { bubbles: true }));
   await settle(window);
 
@@ -269,9 +272,12 @@ test('"Continue without cap" confirms, then resumes with ignoreCostCap', async (
     'POST /api/resume carries the cap override');
 });
 
+/** The words a person can see: the text of `el` without its hidden parts (a hidden card keeps its last words). */
+const shownText = (el) => { const c = el.cloneNode(true); for (const h of c.querySelectorAll('[hidden]')) h.remove(); return c.textContent; };
 const KEPT_LINE = 'Needs you · the changes could not be committed';
-const DISCARD_KEPT = '#run-detail .rd-head-acts [data-head="discard-kept"]';
-const APPLY_KEPT = '#run-detail .rd-head-acts [data-head="apply-kept"]';
+// Run page restyle run 07 (S16): Discard and Apply to branch are the row that needs you's (case 2), not the head's.
+const DISCARD_KEPT = '#run-detail .rov-lead > .rov-need[data-need="kept"] [data-act="discard-kept"]';
+const APPLY_KEPT = '#run-detail .rov-lead > .rov-need[data-need="kept"] [data-act="apply-kept"]';
 
 test('retained work renders from branch.commitFailed and binds Discard exactly once', async () => {
   const posts = [];
@@ -296,10 +302,10 @@ test('retained work renders from branch.commitFailed and binds Discard exactly o
   recv(RETAINED);
   await settle(window);
 
-  // Slice 3 (D13): no banner; the card head says it and carries Discard · Apply to branch.
+  // No banner; the card head says it and the row that needs you carries Discard · Apply to branch (run 07).
   assert.equal(window.document.querySelector('#run-detail .retained-banner'), null);
-  assert.equal(window.document.querySelector('#run-detail .rd-sheet .run-status').dataset.line, KEPT_LINE);
-  assert.doesNotMatch(window.document.querySelector('#run-detail .rd-sheet').textContent, /worktree/i);
+  assert.equal(window.document.querySelector('#run-detail .rd-header > .run-state-line').dataset.text, KEPT_LINE);
+  assert.doesNotMatch(shownText(window.document.querySelector('#run-detail .rd-sheet')), /worktree/i);
 
   // Repaint several times — setupDiscardWorktreeButton adds a listener on EVERY
   // call and gives no removal handle, so an unguarded re-bind would fire one POST
@@ -347,7 +353,7 @@ test('a successful discard clears the Running kept head for good and re-arms the
   await confirmDialog(window);
   await settle(window, 6);
 
-  assert.notEqual(window.document.querySelector('#run-detail .rd-sheet .run-status').dataset.line, KEPT_LINE,
+  assert.notEqual(window.document.querySelector('#run-detail .rd-header > .run-state-line').dataset.text, KEPT_LINE,
     'the kept status goes away on this screen, not just on History');
   assert.equal(window.document.querySelector(DISCARD_KEPT), null, 'and so does the action');
   assert.equal(btn.disabled, false, 'the control is not left permanently disabled');
@@ -419,30 +425,33 @@ test('the gate and recovery bodies render on the detail page too (D6)', async ()
   assert.equal(rpanel.querySelector('.recovery-abort'), null, 'no Abort control remains');
 });
 
-test('waiting for the network: a hello paints the banner naming the host; a state frame with networkWait null removes it', async () => {
+test('waiting for the network: a hello paints the row naming the host; a state frame with networkWait null clears it', async () => {
   const until = new Date(Date.now() + 3_600_000).toISOString();
   const nw = { node: 'implementer', host: 'api.anthropic.com', since: new Date().toISOString(), until };
   const { window, recv } = await openDetail({ run: { networkWait: nw } });
-  const banner = window.document.querySelector('#run-detail .rd-banners .net-wait-banner');
-  assert.ok(banner, 'the banner renders from the first hello (makeRun keeps networkWait)');
-  assert.match(banner.textContent, /Waiting for network… api\.anthropic\.com is unreachable/);
+  const row = needRow(window);
+  assert.equal(row.dataset.need, 'network', 'the row renders from the first hello (makeRun keeps networkWait)');
+  const hhmm = new Date(until).toTimeString().slice(0, 5);
+  assert.equal(row.querySelector('.rov-need-text').textContent,
+    `Waiting for the network. api.anthropic.com is unreachable; Worca retries the step by itself until ${hhmm}.`);
   recv({ type: 'state', runId: ID, status: 'running', steps: [], networkWait: null });
   await settle(window);
-  assert.equal(window.document.querySelector('#run-detail .rd-banners .net-wait-banner'), null, 'the network is back: no banner');
+  assert.notEqual(needRow(window).dataset.need, 'network', 'the network is back: no such row');
 });
 
 test('an E2B run lists the files from the sandbox to review before running them here; a state frame adds to the list', async () => {
   const one = [{ path: 'package.json', why: 'npm scripts postinstall added or changed' }];
   const { window, recv } = await openDetail({ run: { execEnv: 'e2b', execEnvReview: one } });
-  const banner = () => window.document.querySelector('#run-detail .rd-banners .exec-review-banner');
-  assert.ok(banner(), 'the banner renders from the first hello');
-  assert.match(banner().textContent, /Review them before running them here/);
-  assert.match(banner().textContent, /package\.json: npm scripts postinstall/);
+  const row = needRow(window);
+  assert.equal(row.dataset.need, 'sandbox-review', 'the row renders from the first hello');
+  assert.match(row.querySelector('.rov-need-text').textContent, /changed 1 file that run on this machine.*Review them before running them here/);
+  const items = () => { click(window, needAct(window, 'details')); return [...row.querySelectorAll('.rov-need-details li')].map((li) => li.textContent); };
+  assert.deepEqual(items(), ['package.json: npm scripts postinstall added or changed'], 'the list is under Details');
   recv({ type: 'state', runId: ID, status: 'running', steps: [], execEnv: 'e2b',
     execEnvReview: [...one, { path: '.vscode/tasks.json', why: 'VS Code workspace config' }] });
   await settle(window);
-  assert.equal(banner().querySelectorAll('li').length, 2);
-  assert.match(banner().textContent, /\.vscode\/tasks\.json/);
+  assert.match(row.querySelector('.rov-need-text').textContent, /changed 2 files/);
+  assert.deepEqual(items(), ['package.json: npm scripts postinstall added or changed', '.vscode/tasks.json: VS Code workspace config']);
 });
 
 test('the recovery body carries the network note only when the prompt waits for the network', async () => {
@@ -681,9 +690,8 @@ test('a state frame for the open run repaints the ACTIVE section only', async ()
   });
   await settle(window);
 
-  // Active section updated in place: the Overview is the run card, its Cost tile the second fact.
-  const tiles = [...ov.querySelectorAll('.rd-glance .rd-facts .rd-stats > div')];
-  assert.equal(tiles[1].querySelector('b').textContent, '$9.75');
+  // Active section updated in place: the Overview is the run card, its Cost numeral in the Progress card (run 06).
+  assert.equal(ov.querySelector('.rd-glance .rov-lead .rov-num[data-num="cost"] > dd.rov-num-v').dataset.text, '$9.75');
   // Hidden section: not repainted, but re-armed so activation rebuilds it.
   assert.equal(agents.dataset.loaded, undefined, 'the hidden section was re-armed');
   // The badge tracks the live count even while its tab is hidden.
@@ -764,7 +772,8 @@ test('the existing 1 s interval ticks the open detail', async () => {
 
   click(window, tabOf(window, 'overview'));
   await settle(window);
-  const value = () => secOf(window, 'overview').querySelector('.rd-glance .rd-facts .rd-stats b.run-time').textContent;
+  const time = () => secOf(window, 'overview').querySelector('.rd-glance .rov-lead dd.rov-num-v.rov-time');
+  const value = () => time().dataset.text;
   const before = value();
   const realNow = Date.now;
   const t0 = realNow();
@@ -774,7 +783,8 @@ test('the existing 1 s interval ticks the open detail', async () => {
   } finally {
     Date.now = realNow;
   }
-  assert.notEqual(value(), before, 'the card\'s time tile ticks without a full repaint');
+  assert.notEqual(value(), before, 'the card\'s Time numeral ticks without a full repaint');
+  assert.ok(time().querySelector(':scope > .rov-num-n') && time().querySelector(':scope > .rov-num-u'), 'as number and unit spans');
 });
 
 // --- T9: terminal state -----------------------------------------------------
@@ -832,9 +842,11 @@ test('a run that finishes while its page is open keeps the page, goes terminal, 
       await settle(window);
       frame(ctx, { type: 'done', runId: R1, status: 'stopped' });
       await settle(window, 6);
-      const copy = secOf(window, 'overview').querySelector('.rd-ov-copy').textContent;
-      assert.match(copy, /^Stopped\. Finished at \d\d:\d\d:\d\d\.$/);
-      assert.ok(secOf(window, 'overview').querySelector('.rd-ov-chip').classList.contains('st-red'));
+      // The row's case 8 says it: the finish this tab saw as 24-hour HH:MM, and no step chip.
+      const row = secOf(window, 'overview').querySelector('.rov-lead > .rov-need');
+      assert.equal(row.dataset.need, 'stopped');
+      assert.match(row.querySelector('.rov-need-text').textContent, /^Stopped\. Finished at \d\d:\d\d\.$/);
+      assert.equal(secOf(window, 'overview').querySelector('.rd-ov-chip, .rd-ov-state'), null, 'no state banner, no chip');
     } },
   ]);
 });
@@ -1065,7 +1077,7 @@ test('Details is a route: the run route opens Overview with the card; a Now row 
   assert.equal(rd.querySelector('.rd-result [data-rd-tab]'), null, 'the card lists no tab-opening rows');
 
   // A Now row deep-links to its tab.
-  click(window, rd.querySelector('.rd-nowlist [data-rd-tab="workflow"]'));
+  click(window, rd.querySelector('.rov-now [data-rd-tab="workflow"]'));
   window.dispatchEvent(new window.Event('hashchange'));
   await settle(window, 4);
   assert.equal(window.location.hash, `#running/${R1}/details/workflow`);
@@ -1115,37 +1127,43 @@ test('a finished run: its headline, the facts, what to check, Create pull reques
   await settle(window, 10);
   assert.equal(rd.dataset.glance, 'done');
   // No PR yet: the one run model's state and line (runs redesign slice 4), the same words as the Runs list.
-  const st = rd.querySelector('.rd-sheet .run-status');
+  const st = rd.querySelector('.rd-header > .run-state-line');
   assert.equal(st.dataset.state, 'ready');
   // Slice 3 (D5): the page's own detail; the Runs list keeps "Ready to ship".
   assert.equal(st.dataset.text, 'Ready to ship · not in main yet');
   assert.equal(rd.querySelector('.rd-orb'), null, 'no glance orb: the status dot says it');
-  // Time · Cost · Changes, each labelled once.
-  const facts = rd.querySelector('.rd-facts .rd-stats');
-  assert.equal(facts.children.length, 3);
-  assert.deepEqual([...facts.querySelectorAll('div > span')].map((s) => s.textContent), ['time', 'cost', '2 files changed']);
-  assert.match(facts.textContent, /\+12/);
-  const filesLink = facts.querySelector('a.rd-stat-link');
-  assert.match(filesLink.getAttribute('href'), /\/details\/diff$/, 'F-22: the files tile opens the diff');
+  // Time · Cost · Changes, each labelled once: the Progress card's numerals (run 06).
+  assert.equal(rd.querySelector('.rd-stats'), null, 'no tiles');
+  const nums = [...rd.querySelectorAll('.rov-lead .rov-nums > .rov-num')];
+  assert.deepEqual(nums.map((n) => n.querySelector('dt').textContent), ['Time', 'Cost', 'Changes']);
+  const filesLink = rd.querySelector('.rov-lead .rov-num[data-num="changes"] > dd > a.rov-num-link');
+  assert.equal(filesLink.dataset.text, '2 files');
+  assert.match(filesLink.getAttribute('href'), /\/details\/diff$/, 'F-22: the Changes numeral opens the diff');
   assert.match(rd.querySelector('.rd-clock') ? rd.querySelector('.rd-clock').textContent : 'started 00:00', /^started (\d{2}:\d{2}|[A-Z][a-z]{2}(, \d{2}:\d{2}| \d+, \d{2}:\d{2}))/, 'F-9: the Runs list time style');
   const result = rd.querySelector('.rd-result');
   assert.equal(result.hidden, false);
   assert.equal(result.querySelector('.issues'), null, 'the things to check live in Overview only');
   assert.equal(result.querySelector('[data-rd-tab]'), null, 'one level: no tab rows on the card (the files tile and the Diff tab have the files)');
-  const pr = rd.querySelector('.rd-head-acts .rd-pr-slot .rd-create-pr');
+  const pr = rd.querySelector('.rd-bar-result .rd-pr-slot .rd-create-pr');
   assert.ok(pr, 'an eligible run offers Create pull request');
   assert.equal(pr.textContent, 'Create PR');
-  // Slice 3: the head is Try it, then the pull request as the one primary; following up is the bar's Run after.
-  assert.deepEqual([...rd.querySelector('.rd-head-acts').children].map((b) => b.dataset.head || b.className), ['try', 'rd-pr-slot']);
-  assert.equal(rd.querySelectorAll('.rd-head-acts .btn-primary').length, 1);
+  // Run page restyle 10 (C6): the header's group is Try it, then the pull request as the one primary, between Stop and ⋯;
+  // following up is the bar's Run after.
+  const group = rd.querySelector('.rd-header .rd-row1 > .rd-bar-end > .rd-bar-result');
+  assert.equal(group.hidden, false);
+  assert.equal(pr.closest('.rd-bar-result'), group, 'the control is in the header');
+  assert.deepEqual([...group.children].map((b) => b.dataset.head || b.className), ['try', 'rd-pr-slot']);
+  assert.equal(group.querySelectorAll('.btn-primary').length, 1);
   assert.deepEqual([...rd.querySelectorAll('.rd-pr-slot > *')].map((b) => b.querySelector(':scope > .ic svg').innerHTML),
     [ICONS['pr-create']]);
-  // PR controls (design system): a 32px primary at its natural width, 16px glyph, at the end of the route's current row.
+  // PR controls (design system): a 32px primary at its natural width, 16px glyph.
   assert.deepEqual([...pr.classList], ['btn', 'btn-primary', 'rd-create-pr']);
   assert.equal(pr.querySelector('.ic').style.width, '16px');
   const route = rd.querySelector('.rd-route');
-  assert.equal(pr.closest('.rd-head-acts').parentElement, route.querySelector('.rd-route-row[aria-current="step"]'));
-  assert.equal(pr.closest('.rd-route-row').className, 'rd-route-row is-done has-acts', 'the branch row: the last place the work reached');
+  const acts = rd.querySelector('.rd-head-acts');
+  assert.equal(acts.hidden, true, 'the branch has no button of its own');
+  assert.equal(acts.parentElement, rd.querySelector('.rd-sheet-head'), 'so its group stays home');
+  assert.equal(route.querySelector('.rd-route-row[aria-current="step"]').className, 'rd-route-row is-done', 'the branch row: the last place the work reached, no button on it');
   assert.equal(rd.querySelector('.rd-sheet-head').classList.contains('is-bare'), true, 'the card keeps no head row');
   assert.deepEqual([...route.querySelectorAll('.rd-route-row .rd-route-dot')].map((d) => d.getAttribute('aria-label')), ['Done', 'Not yet', 'Not yet']);
   assert.equal(route.querySelectorAll('.rd-route-row')[1].querySelector('.rd-route-second').textContent, 'Not opened yet');
@@ -1180,12 +1198,17 @@ test('a finished run whose branch has only a closed pull request: Create pull re
   const rd = await openGlance(ctx);
   frame(ctx, { type: 'done', runId: R1, status: 'done' });
   await settle(window, 10);
-  const pr = rd.querySelector('.rd-head-acts .rd-pr-slot .rd-create-pr');
+  const pr = rd.querySelector('.rd-bar-result .rd-pr-slot .rd-create-pr');
   assert.ok(pr, 'a closed PR still offers Create pull request');
-  assert.equal(rd.querySelector('.rd-sheet .run-status').dataset.line, 'Ready to ship · the PR was closed');
-  // Folded (a fresh store's default): the end state's one line.
-  assert.equal(rd.querySelector('.rd-route .rd-route-fold.is-closed .rd-route-fold-tx').textContent, 'o/r#7 closed without merging');
-  assert.equal(pr.closest('.rd-head-acts').parentElement, rd.querySelector('.rd-route .rd-route-fold'), 'the buttons end the folded line');
+  assert.equal(rd.querySelector('.rd-header > .run-state-line').dataset.text, 'Ready to ship · the PR was closed');
+  // Run page restyle run 08 (C8): the run pages never fold; the closed pull request is its stop, the current one. Run 10
+  // (C6): Try it and Create PR are the header's, so nothing ends that row.
+  assert.equal(rd.querySelector('.rd-route .rd-route-fold'), null, 'never folded');
+  const closed = rd.querySelector('.rd-route .rd-route-row.is-closed');
+  assert.equal(closed.querySelector('.rd-route-second').textContent, 'Closed without merging');
+  assert.equal(closed.getAttribute('aria-current'), 'step');
+  assert.equal(pr.closest('.rd-bar-result').parentElement, rd.querySelector('.rd-header .rd-row1 > .rd-bar-end'), 'the control is in the header');
+  assert.equal(closed.classList.contains('has-acts'), false, 'no button ends the current row');
   click(window, pr);
   assert.equal(window.location.hash, `#history/${KEY}/${P1}`);
   window.dispatchEvent(new window.Event('hashchange'));
@@ -1194,8 +1217,8 @@ test('a finished run whose branch has only a closed pull request: Create pull re
     'the Ship it dialog opens on arrival');
 });
 
-// Slice 3: the run's own PR is the card head's View PR │ ▾ (its ▾ holds Watch, Copy PR link and Fix conflicts) and the
-// tracker's PR step; no PR bar, no View PR in the bar.
+// Slice 3: the run's own PR is View PR │ ▾ (its ▾ holds Watch, Copy PR link and Fix conflicts; the header group's since run
+// page restyle 10) and the tracker's PR step; no PR bar, no View PR in the bar's state buttons.
 const PR_URL = 'https://github.com/o/r/pull/781';
 const prRow = (state, extra = {}) => ({ ...HISTORY_ROW, id: P1, live: true, survived: true, branch: 'worca-cc/dark-p1', sourceBranch: 'main',
   pr: { state, url: PR_URL, number: 781, ...extra } });
@@ -1223,7 +1246,7 @@ async function prGlance({ row = prRow('OPEN'), level = 'advanced', checks = () =
   frame(ctx, { type: 'done', runId: R1, status: 'done' });
   await settle(ctx.window, 10);
   const scr = ctx.window.document.querySelector('#run-detail');
-  const caret = () => scr.querySelector('.rd-head-acts .rd-pr-split .rd-pr-more');
+  const caret = () => scr.querySelector('.rd-bar-result .rd-pr-split .rd-pr-more');
   const menu = () => scr.querySelector('.rd-pr-menu');
   const openMenu = async () => { click(ctx.window, caret()); await settle(ctx.window, 6); return menu(); };
   return { ctx, calls, scr, doc: ctx.window.document, caret, menu, openMenu };
@@ -1232,10 +1255,10 @@ const fail500 = () => Promise.resolve({ ok: false, status: 500, json: async () =
 const itemsOf = (menu) => [...menu.querySelectorAll('[role^="menuitem"]')];
 const labelOf = (b) => (b.querySelector('b') || b.querySelector('.wfv-menu-l') || b).textContent;
 
-test('slice 3: an open PR is View PR │ ▾ in the card head and the route\'s pull request row; no PR bar, no View PR in the bar', async () => {
+test('slice 3: an open PR is View PR │ ▾ in the header group and the route\'s pull request row; no PR bar, no View PR in the bar', async () => {
   const { scr, calls } = await prGlance();
   assert.equal(scr.querySelector('.rd-pr-box'), null, 'no PR bar');
-  const main = scr.querySelector('.rd-head-acts .rd-pr-slot .btn-split.mini.rd-pr-split > a[data-rd-cta]');
+  const main = scr.querySelector('.rd-bar-result .rd-pr-slot .btn-split.mini.rd-pr-split > a[data-rd-cta]');
   assert.ok(main, 'the split button');
   assert.equal(main.getAttribute('href'), PR_URL);
   assert.equal(main.textContent, 'View PR');
@@ -1248,7 +1271,7 @@ test('slice 3: an open PR is View PR │ ▾ in the card head and the route\'s p
   assert.equal(caret.getAttribute('aria-expanded'), 'false');
   assert.equal(scr.querySelector('.rd-bar-end .rd-actions [data-model-action="open-pr"]'), null, 'the bar has no View PR');
   const rows = [...scr.querySelectorAll('.rd-route .rd-route-row')];
-  assert.deepEqual(rows.map((x) => x.className.replace('rd-route-row ', '').replace(' is-linked', '')), ['is-done', 'is-review has-acts', 'is-future']);
+  assert.deepEqual(rows.map((x) => x.className.replace('rd-route-row ', '').replace(' is-linked', '')), ['is-done', 'is-review', 'is-future']);
   assert.equal(rows[1].getAttribute('aria-current'), 'step');
   const link = rows[1].querySelector('.rd-route-place a.rd-fact-link');
   assert.match(link.textContent, /#\d+$/);
@@ -1265,7 +1288,7 @@ test('a live run\'s route ends at its base branch, where the work lands once the
   const rows = R.querySelectorAll('.rd-route-row');
   assert.equal(rows.length, 3, 'a live git run paints the route');
   assert.equal(rows[2].querySelector('.rd-route-place').textContent, 'main');
-  assert.equal(rows[2].querySelector('.rd-route-second').textContent, 'Lands here when the pull request is merged');
+  assert.equal(rows[2].querySelector('.rd-route-second').textContent, 'Lands here when a pull request is merged', 'no pull request yet (C8)');
   assert.equal(R.querySelector('.rd-route-fold'), null);
 });
 
@@ -1303,9 +1326,9 @@ test('slice 3: at Simple an in-review run still shows View PR, the ▾ has no Wa
   const review = { checks: { state: 'success', failed: 0, total: 15 }, mergeable: 'MERGEABLE',
     status: { tone: 'wait', label: 'Review required' }, watch: { watching: false, status: 'idle' } };
   const { scr, openMenu } = await prGlance({ level: 'simple', row: prRow('OPEN'), checks: () => ok(review) });
-  assert.equal(scr.querySelector('.rd-sheet .run-status').dataset.state, 'in-review');
-  assert.equal(scr.querySelector('.rd-sheet .run-status').dataset.line, 'In review · waiting for a review');
-  assert.ok(scr.querySelector('.rd-head-acts .rd-pr-split a[data-rd-cta]'), 'View PR at Simple');
+  assert.equal(scr.querySelector('.rd-header > .run-state-line').dataset.state, 'in-review');
+  assert.equal(scr.querySelector('.rd-header > .run-state-line').dataset.text, 'In review · waiting for a review');
+  assert.ok(scr.querySelector('.rd-bar-result .rd-pr-split a[data-rd-cta]'), 'View PR at Simple');
   assert.equal(scr.querySelectorAll('.rd-route .rd-route-row').length, 3);
   assert.equal(scr.querySelector('.rd-route').hidden, false);
   assert.equal(scr.querySelector('.rd-actions [data-model-action="open-pr"]'), null);
@@ -1341,19 +1364,22 @@ test('slice 3: a read that lands while the ▾ is open adds Watch and keeps the 
   assert.equal(doc.activeElement.textContent, 'Copy PR link', 'the keyboard user stays on their item');
 });
 
-test('slice 3: turning Watch on from the open ▾ drops Fix conflicts from the head and the menu, and the switch keeps focus', async () => {
+// Run page restyle run 07 (S16): Fix conflicts is the row that needs you's (case 11); the ▾ menu keeps its own.
+const ROW_FIX = '.rov-lead > .rov-need[data-need="conflicts"] [data-act="fix-conflicts"]';
+test('slice 3: turning Watch on from the open ▾ drops Fix conflicts from the row and the menu, and the switch keeps focus', async () => {
   const conflicts = { ...CHECKS, mergeable: 'CONFLICTING', status: { tone: 'bad', label: 'Merge conflicts' } };
   const { ctx, doc, scr, menu, openMenu } = await prGlance({ row: prRow('OPEN', { mergeable: 'CONFLICTING' }), checks: () => ok(conflicts) });
-  assert.ok(scr.querySelector('.rd-head-acts [data-head="fix-conflicts"]'), 'Watch off: the head offers Fix conflicts');
+  assert.ok(scr.querySelector(ROW_FIX), 'Watch off: the row offers Fix conflicts');
+  assert.equal(scr.querySelector('.rd-head-acts [data-head="fix-conflicts"]'), null, 'never the head');
   const m = await openMenu();
   assert.ok(itemsOf(m).some((b) => labelOf(b) === 'Fix conflicts'));
   const sw = m.querySelector('[role="menuitemcheckbox"]');
   sw.focus();
   click(ctx.window, sw);
   await settle(ctx.window, 6);
-  assert.equal(scr.querySelector('.rd-head-acts [data-head="fix-conflicts"]'), null, 'a watch now fixes it: no head Fix conflicts');
+  assert.equal(scr.querySelector(ROW_FIX), null, 'a watch now fixes it: no Fix conflicts in the row');
   assert.ok(menu() && menu().isConnected, 'the menu stays open');
-  assert.equal(itemsOf(menu()).some((b) => labelOf(b) === 'Fix conflicts'), false, 'the menu follows the head');
+  assert.equal(itemsOf(menu()).some((b) => labelOf(b) === 'Fix conflicts'), false, 'the menu follows the row');
   assert.equal(doc.activeElement.getAttribute('role'), 'menuitemcheckbox', 'the Watch switch keeps the focus');
   assert.equal(doc.activeElement.getAttribute('aria-checked'), 'true');
 });
@@ -1385,14 +1411,15 @@ test('slice 3: a failed Watch POST keeps the menu open and says why on the item'
   assert.ok(menu() && menu().isConnected);
 });
 
-test('slice 3: conflicts offer Fix conflicts in the head and the ▾; Watch stopped offers a disabled Ask for changes and no Fix conflicts', async () => {
+test('slice 3: conflicts offer Fix conflicts in the row and the ▾; Watch stopped offers Ask for changes in the row and no Fix conflicts', async () => {
   const conflicts = { ...CHECKS, mergeable: 'CONFLICTING', status: { tone: 'bad', label: 'Merge conflicts' } };
   await checkRows([
     { name: 'conflicts, Watch off', run: async () => {
       const { scr, openMenu } = await prGlance({ row: prRow('OPEN', { mergeable: 'CONFLICTING' }), checks: () => ok(conflicts) });
-      assert.equal(scr.querySelector('.rd-sheet .run-status').dataset.line, 'Needs you · conflicts with main');
-      const fix = scr.querySelector('.rd-head-acts [data-head="fix-conflicts"]');
+      assert.equal(scr.querySelector('.rd-header > .run-state-line').dataset.text, 'Needs you · conflicts with main');
+      const fix = scr.querySelector(ROW_FIX);
       assert.ok(fix && fix.classList.contains('btn-primary'));
+      assert.equal(scr.querySelector('.rd-head-acts [data-head="fix-conflicts"]'), null);
       assert.ok(scr.querySelectorAll('.rd-route .rd-route-row')[1].classList.contains('is-problem'));
       const m = await openMenu();
       assert.ok(itemsOf(m).some((b) => labelOf(b) === 'Fix conflicts'));
@@ -1400,31 +1427,61 @@ test('slice 3: conflicts offer Fix conflicts in the head and the ▾; Watch stop
     { name: 'Watch stopped with conflicts', run: async () => {
       const stopped = { watching: true, status: 'needs-person', fixRuns: 3, reason: 'cap' };
       const row = { ...prRow('OPEN', { mergeable: 'CONFLICTING' }), watch: stopped };
-      const { scr, openMenu } = await prGlance({ row, checks: () => ok({ ...conflicts, watch: stopped }) });
-      const ask = scr.querySelector('.rd-head-acts [data-head="ask-changes"]');
-      assert.ok(ask && ask.disabled);
-      assert.equal(ask.title, "Ask for changes from the run's chat");
-      assert.equal(scr.querySelector('.rd-head-acts [data-head="fix-conflicts"]'), null);
-      assert.equal(scr.querySelector('.rd-route .rd-route-second .is-line').textContent, ASK_IN_CHAT);
+      const { ctx, scr, openMenu } = await prGlance({ row, checks: () => ok({ ...conflicts, watch: stopped }) });
+      await settle(ctx.window, 6);
+      assert.equal(scr.querySelector('.rd-head-acts [data-head="ask-changes"]'), null, 'not in the head');
+      const ask = scr.querySelector('.rov-lead > .rov-need[data-need="watch-stopped"] [data-act="ask-changes"]');
+      assert.ok(ask && ask.disabled, 'no chat follows this run: the row\'s Ask for changes is disabled');
+      assert.equal(ask.title, 'No chat follows this run');
+      assert.equal(scr.querySelector('[data-act="fix-conflicts"], [data-head="fix-conflicts"]'), null);
+      assert.equal(scr.querySelector('.rd-route .rd-route-second .is-line'), null, 'no "Ask for changes from the run\'s chat" line');
       const m = await openMenu();
       assert.equal(itemsOf(m).some((b) => labelOf(b) === 'Fix conflicts'), false);
     } },
   ]);
 });
 
+test('run 07: Escape in the row\'s Ask for changes field is the field\'s, in the slide layout too', async () => {
+  const stopped = { watching: true, status: 'needs-person', fixRuns: 1, reason: 'cap' };
+  // The History row carries no watch (C13): the page reads the stopped watch from the PR status.
+  const { ctx, scr } = await prGlance({ row: prRow('OPEN'), checks: () => ok({ ...CHECKS, watch: stopped }),
+    more: (u) => (/^\/api\/shape\/pipelines\/[^/]+\/slice$/.test(u) ? ok({ threadId: 'ask_0000abcf' }) : null) });
+  await settle(ctx.window, 6);
+  const ask = scr.querySelector('.rov-lead > .rov-need[data-need="watch-stopped"] [data-act="ask-changes"]');
+  assert.equal(ask.disabled, false, 'a chat follows the run');
+  assert.equal(scr.querySelector('.rd-header > .run-state-line').dataset.text, 'Needs you', 'the live page model reads the watch (C13)');
+  frame(ctx, { type: 'pipelines-changed' });                 // a later repaint of the whole page (paintRdStatus's model)
+  await settle(ctx.window, 8);
+  assert.equal(scr.querySelector('.rd-header > .run-state-line').dataset.text, 'Needs you', 'and keeps reading it');
+  click(ctx.window, ask);
+  const input = scr.querySelector('.rov-lead > .rov-need .ask-changes input');
+  input.value = 'Rename it';
+  const shell = ctx.window.document.getElementById('runs-shell');
+  const layout = shell.dataset.layout;
+  shell.dataset.layout = 'slide';
+  const hash = ctx.window.location.hash;
+  try {
+    input.dispatchEvent(new ctx.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await settle(ctx.window, 2);
+  } finally { if (layout === undefined) delete shell.dataset.layout; else shell.dataset.layout = layout; }
+  assert.equal(ctx.window.location.hash, hash, 'the page stays');
+  assert.equal(input.value, 'Rename it');
+});
+
 test('slice 3: a merged PR is View PR │ ▾ with the merge glyph, no checks fetch and no Watch', async () => {
   const { ctx, scr, calls, openMenu } = await prGlance({ row: prRow('MERGED') });
-  const main = scr.querySelector('.rd-head-acts .rd-pr-split > a[data-rd-cta]');
+  const main = scr.querySelector('.rd-bar-result .rd-pr-split > a[data-rd-cta]');
   assert.equal(main.textContent, 'View PR');
   assert.equal(main.querySelector(':scope > .ic svg').innerHTML, ICONS.merge);
   assert.deepEqual(calls.checks, [], 'no checks fetch');
+  // Run page restyle run 08 (C8): never folded, whatever the remembered choice; the merged PR's stop is violet's state.
   ctx.window.localStorage.removeItem('worca-cc.run.showRoute');
-  assert.ok(scr.querySelector('.rd-route .rd-route-fold.is-merged'), 'folded: one merged line');
-  ctx.window.localStorage.setItem('worca-cc.run.showRoute', '1');
-  frame(ctx, { type: 'pipelines-changed' });
-  await settle(ctx.window, 10);
-  assert.ok(scr.querySelectorAll('.rd-route .rd-route-row')[2].classList.contains('is-merged'));
-  ctx.window.localStorage.removeItem('worca-cc.run.showRoute');
+  assert.equal(scr.querySelector('.rd-route .rd-route-fold'), null, 'never folded');
+  const stops = scr.querySelectorAll('.rd-route .rd-route-row');
+  assert.ok(stops[1].classList.contains('is-merged'), 'the merged pull request');
+  assert.equal(stops[1].querySelector('.rd-route-second').textContent, 'Merged');
+  assert.ok(stops[2].classList.contains('is-merged'));
+  assert.equal(stops[2].querySelector('.rd-route-second').textContent, 'Merged here');
   const m = await openMenu();
   assert.equal(m.querySelectorAll('[role="menuitemcheckbox"]').length, 0, 'no Watch on a merged PR');
   assert.equal(itemsOf(m).some((b) => /Watch/.test(b.textContent)), false);
@@ -1470,7 +1527,9 @@ test('slice 3: a PR that merges while its page is open never gets its checks wor
   row.pr = { state: 'MERGED', url, number: 790 };
   frame(ctx, { type: 'pipelines-changed' });
   await settle(ctx.window, 10);
-  assert.match(R.querySelector('.rd-route-fold').textContent, /^Merged into main · /, 'merged: the fold names the base');
+  assert.equal(R.querySelector('.rd-route-fold'), null, 'merged: never folded (C8)');
+  assert.deepEqual([...rows()].slice(1).map((r) => [r.querySelector('.rd-route-place').textContent, r.querySelector('.rd-route-second').textContent]),
+    [['o/r#790', 'Merged'], ['main', 'Merged here']], 'merged: the stops name the base');
   assert.equal(R.querySelector('button.rd-fact-watch'), null, 'merged: no Watch');
   assert.doesNotMatch(R.textContent, /checks running/, 'merged: no checks words');
   held.shift()();
@@ -1502,12 +1561,70 @@ test('slice 3 (D12): How to merge on the live page opens the merge commands in t
     mergeBack: { merged: false, members: [{ projectKey: KEY, source: 'main', branch: 'worca-cc/feat-ps', merged: false, kind: 'dirty',
       reason: 'main is checked out with 2 uncommitted change(s)' }] } };
   const { ctx, scr, doc } = await prGlance({ row });
-  assert.equal(scr.querySelector('.rd-sheet .run-status').dataset.line, 'Needs you · not merged back into main');
+  assert.equal(scr.querySelector('.rd-header > .run-state-line').dataset.text, 'Needs you · not merged back into main');
   assert.doesNotMatch(scr.querySelector('.rd-sheet').textContent, /worktree/i);
   click(ctx.window, scr.querySelector('.rd-head-acts [data-head="how-to-merge"]'));
   assert.equal(doc.getElementById('viewer-card').classList.contains('hidden'), false);
   assert.equal(doc.getElementById('viewer-title').textContent, 'How to merge');
   assert.match(doc.getElementById('viewer').textContent, /git merge --ff-only --no-overwrite-ignore/);
+});
+
+// Run page restyle 10 (C6): the finished run's buttons are the header's (.rd-bar-result, between Stop and ⋯); the branch's
+// own buttons (.rd-head-acts) end the route's current row. A head with both splits them.
+// A function: P1 is minted per test.
+const notMergedBack = () => ({ ...HISTORY_ROW, id: P1, live: true, survived: true, branch: 'worca-cc/feat-ps', sourceBranch: 'main', pr: null, sameAsSource: true,
+  mergeBack: { merged: false, members: [{ projectKey: KEY, source: 'main', branch: 'worca-cc/feat-ps', merged: false, kind: 'dirty',
+    reason: 'main is checked out with 2 uncommitted change(s)' }] } });
+test('run page restyle 10, C6: a not-merged-back run: Create PR in the header group, How to merge ends the route\'s current row', async () => {
+  const { scr } = await prGlance({ row: notMergedBack() });
+  assert.equal(scr.querySelector('.rd-header > .run-state-line').dataset.text, 'Needs you · not merged back into main');
+  const group = scr.querySelector('.rd-header .rd-row1 > .rd-bar-end > .rd-bar-result');
+  assert.equal(group.hidden, false);
+  assert.deepEqual([...group.children].map((b) => b.dataset.head || b.className), ['rd-pr-slot']);
+  assert.equal(group.querySelector('.rd-pr-slot .rd-create-pr')?.textContent, 'Create PR');
+  const acts = scr.querySelector('.rd-head-acts');
+  assert.equal(acts.hidden, false);
+  assert.deepEqual([...acts.children].map((b) => b.dataset.head), ['how-to-merge'], 'only the branch\'s button; never the control');
+  const current = scr.querySelector('.rd-route .rd-route-row[aria-current="step"]');
+  assert.equal(acts.parentElement, current, 'How to merge ends the route\'s current row');
+  assert.ok(current.classList.contains('has-acts'));
+  assert.equal(scr.querySelector('.rd-sheet-head').classList.contains('is-bare'), true, 'the card keeps no head row');
+  assert.equal(group.querySelector('[data-head="how-to-merge"]'), null);
+});
+
+test('run page restyle 10, C6: an in-review run that can be checked out: Try it, then View PR │ ▾, in the header group', async () => {
+  const { scr } = await prGlance();
+  const group = scr.querySelector('.rd-header .rd-row1 > .rd-bar-end > .rd-bar-result');
+  assert.deepEqual([...group.children].map((b) => b.dataset.head || b.className), ['try', 'rd-pr-slot']);
+  assert.equal(group.querySelector('[data-head="try"]').title, 'Check out the branch on this machine');
+  assert.equal(group.querySelector('.btn-primary'), null, 'View PR is a plain .btn: no primary');
+  assert.equal(scr.querySelector('.rd-head-acts').hidden, true, 'the branch has no button of its own');
+});
+
+test('run page restyle 10, C6: the route\'s Watching opens the View PR ▾ menu inside the header\'s split', async () => {
+  const { ctx, scr, menu } = await prGlance({ checks: () => ok({ ...CHECKS, watch: { watching: true, status: 'idle' } }) });
+  const watching = scr.querySelector('.rd-route .rd-route-row.is-review button.rd-fact-watch');
+  assert.equal(watching.textContent, 'Watching');
+  click(ctx.window, watching);
+  await settle(ctx.window, 6);
+  assert.ok(menu(), 'the menu opens');
+  assert.ok(menu().closest('.rd-bar-result .rd-pr-split'), 'in the header group\'s split');
+  assert.equal(scr.querySelector('.rd-bar-result .rd-pr-more').getAttribute('aria-expanded'), 'true');
+});
+
+test('run page restyle 10, C6: a busy Try it (Checking out…) sits in the header group, aria-disabled', async () => {
+  let release = null;
+  const { ctx, scr } = await prGlance({ row: { ...HISTORY_ROW, id: P1, live: true, survived: true, branch: 'worca-cc/dark-p1', sourceBranch: 'main', pr: null },
+    more: (u, o) => (u.includes(`/api/runs/${P1}/checkout`) && o && o.method === 'POST' ? new Promise((r) => { release = r; }) : null) });
+  click(ctx.window, scr.querySelector('.rd-bar-result [data-head="try"]'));
+  await settle(ctx.window, 2);
+  const wait = scr.querySelector('.rd-bar-result [data-head="try-wait"]');
+  assert.equal(wait && wait.textContent, 'Checking out…');
+  assert.equal(wait.getAttribute('aria-disabled'), 'true');
+  assert.equal(wait.nextElementSibling, scr.querySelector('.rd-bar-result > .rd-pr-slot'), 'left of the control');
+  assert.equal(scr.querySelector('.rd-head-acts [data-head^="try"]'), null, 'never on the route');
+  release(ok({ members: [], warnings: [] }));
+  await settle(ctx.window, 4);
 });
 
 test('Details › Diff reads the live worktree while the run goes', async () => {
@@ -1624,34 +1741,299 @@ test('Diff: the Open button goes when the run finishes', async () => {
   assert.ok(reads() > before, 'the stale live model is read again');
 });
 
-// --- Live view is gone: the graph lives only in the Workflow tab -------------
+// --- Run page restyle 12 (C10-C12): the Live workflow card, the Overview's last card ------------------------------
 
-test('live graph: a running graph run shows its workflow in the card\'s right column (no switch); a click opens Workflow', async () => {
+/** The card's parts on the live screen. */
+const rwfOf = (rd) => {
+  const card = rd.querySelector('.rd-glance > .rwf');
+  return { card, well: card.querySelector('.rwf-well'), body: card.querySelector('.rwf-body'), input: card.querySelector('input.rwf-toggle'),
+    stages: () => card.querySelectorAll('.gv-stage').length };
+};
+/** A ResizeObserver the test drives (ui-run-tabs-more's fakeLayout, the class alone: this file shares one window). */
+const recordObservers = (t) => {
+  const observers = [];
+  restoreAfter(t, app.window, 'ResizeObserver');
+  app.window.ResizeObserver = class {
+    constructor(cb) { this.cb = cb; this.targets = []; this.live = true; observers.push(this); }
+    observe(el) { this.targets.push(el); }
+    unobserve() {}
+    disconnect() { this.live = false; }
+  };
+  return observers;
+};
+const glanceFrame = (over = {}) => ({ type: 'state', runId: R1, id: P1, status: 'running', stepper: GLANCE_MANIFEST,
+  active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:1' }, { nodeId: 'n_docs', executionId: 'x:n_docs:1' }], steps: GLANCE_STEPS(), subAgents: [],
+  totalCostUsd: 0.6, ...over });
+
+test('live workflow card: the last card of the Overview, open while the run goes; its link opens Workflow', async () => {
   const ctx = await bootRunning();
   const { window } = ctx;
   const rd = await openGlance(ctx);
-  assert.equal(rd.querySelector('.rd-live-switch'), null, 'no Live view switch');
-  assert.equal(rd.querySelector('.rd-glance').dataset.live, undefined);
-  const live = rd.querySelector('.rd-sheet-nav > .rd-live');
-  assert.ok(live, 'the graph sits in the card\'s summary column');
-  assert.equal(live.hidden, false, 'shown while the run goes');
-  assert.ok(live.querySelector('.run-flow'), 'its graph host');
-  assert.equal(live.getAttribute('role'), 'button');
-  live.click();
+  const { card, well, body, input, stages } = rwfOf(rd);
+  assert.equal(rd.querySelector('.rd-glance').lastElementChild, card, 'the glance\'s last card');
+  assert.ok(card.classList.contains('rov-card'), 'the card shell');
+  assert.equal(card.hidden, false);
+  assert.equal(card.querySelector('.rwf-head .rov-title').textContent, 'Live workflow');
+  const status = card.querySelector('.rwf-status');
+  assert.equal(status.textContent, 'Implement and 1 more are running · step 2 of 3');
+  assert.equal(status.hidden, false);
+  assert.equal(card.dataset.open, '1');
+  assert.equal(card.dataset.view, 'whole', 'jsdom reads wide');
+  assert.equal(body.hidden, false);
+  assert.ok(well.classList.contains('gv-wrap-static'), 'the whole graph: the static host');
+  assert.equal(stages(), 1, 'one graph');
+  assert.equal(well.getAttribute('role'), 'img');
+  assert.equal(well.getAttribute('tabindex'), '-1', 'the well is no tab stop');
+  assert.equal(well.getAttribute('aria-label'), 'Workflow graph. Implement and 1 more are running · step 2 of 3');
+  assert.equal(well.querySelector(':scope > .run-flow').hasAttribute('inert'), true, 'look-only: its cards are no tab stops');
+  assert.equal(input.checked, true);
+  assert.equal(input.getAttribute('role'), 'switch');
+  assert.equal(input.getAttribute('aria-label'), 'Show the live workflow');
+  assert.equal(card.querySelector('.rwf-foot').hidden, true, 'the step view\'s foot only');
+  assert.equal(rd.querySelector('.rd-live'), null, 'no fogged graphic');
+  const link = card.querySelector('.rwf-link-head');
+  assert.equal(link.hidden, false);
+  assert.equal(link.getAttribute('href'), `#running/${R1}/details/workflow`, 'the Workflow tab\'s address');
+  assert.ok(link.querySelector(':scope > .ic svg'), 'its chevron, in its own span');
+  click(window, link);
   await settle(window, 4);
   assert.match(window.location.hash, /\/details\/workflow$/, 'a click opens the Workflow tab');
-  assert.ok(secOf(window, 'workflow').querySelector('.rd-graph .run-flow'), 'the full graph lives in Workflow');
+  assert.ok(secOf(window, 'workflow').querySelector('.rd-graph .run-flow.gv-host'), 'the full graph lives in Workflow');
+  assert.ok(well.classList.contains('gv-wrap-static'), 'the card keeps its own host');
+  const meta = new window.MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true });
+  link.dispatchEvent(meta);
+  assert.equal(meta.defaultPrevented, false, 'a modified click opens natively (a new tab)');
 });
 
-test('live graph: the Chat run panel keeps it (CSS hides it only while the panel is narrow)', async () => {
+test('live workflow card: the switch closes it, and the choice holds for the next run screen', async () => {
+  const ctx = await bootRunning();
+  const { window } = ctx;
+  const rd = await openGlance(ctx);
+  const one = rwfOf(rd);
+  one.input.click();
+  assert.equal(one.body.hidden, true, 'closed');
+  assert.equal(one.card.dataset.open, '0');
+  assert.equal(one.stages(), 0, 'no graph left in the card');
+  assert.equal(one.card.querySelector('.rwf-link-head').hidden, true, 'no link while closed');
+  assert.equal(window.localStorage.getItem('worca-cc.run.showWorkflow'), '0', '"off" is stored');
+  go(window, 'new');
+  await settle(window, 4);
+  go(window, `running/${R1}`);
+  await settle(window, 6);
+  const rd2 = window.document.querySelector('#run-detail .rd');
+  assert.notEqual(rd2, rd, 'a fresh screen');
+  const two = rwfOf(rd2);
+  assert.equal(two.card.dataset.open, '0', 'it starts closed');
+  assert.equal(two.body.hidden, true);
+  assert.equal(two.input.checked, false);
+  assert.equal(two.stages(), 0);
+  two.input.click();
+  assert.equal(window.localStorage.getItem('worca-cc.run.showWorkflow'), '1');
+  assert.equal(two.body.hidden, false);
+  assert.equal(two.stages(), 1, 'switched on, the graph mounts');
+});
+
+test('live workflow card: nothing stored, a paused run starts closed and a failed one open', async () => {
+  for (const [status, open, title] of [['paused', '0', 'Live workflow'], ['error', '1', 'Workflow']]) {
+    const ctx = await bootRunning();
+    const rd = await openGlance(ctx, `running/${R1}`, { status, active: [] });
+    const { card, body, stages } = rwfOf(rd);
+    assert.equal(card.hidden, false, status);
+    assert.equal(card.dataset.open, open, status);
+    assert.equal(body.hidden, open === '0', status);
+    assert.equal(stages(), open === '1' ? 1 : 0, status);
+    assert.equal(card.querySelector('.rov-title').textContent, title, status);
+  }
+});
+
+test('live workflow card: the Chat run panel shows it at every width', async () => {
   const ctx = await bootRunning();
   const { window } = ctx;
   const rd = await openGlance(ctx);
   rd.dataset.presentation = 'panel';   // as presentRunScreenInPanel sets it
-  frame(ctx, { type: 'state', runId: R1, id: P1, status: 'running', stepper: GLANCE_MANIFEST,
-    active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:1' }], steps: GLANCE_STEPS(), subAgents: [], totalCostUsd: 0.6 });
+  frame(ctx, glanceFrame());
   await settle(window, 6);
-  assert.equal(rd.querySelector('.rd-sheet-nav > .rd-live').hidden, false, 'a running graph run shows it in the panel too');
+  // No stylesheet rule hides it there either: test/ui-plan-panel.test.mjs ("every width: …") pins that.
+  assert.equal(rwfOf(rd).card.hidden, false, 'a running graph run shows it in the panel too');
+});
+
+test('live workflow card: the screen dragged across 760px swaps the view, one graph and one observer at a time', async (t) => {
+  const observers = recordObservers(t);
+  const ctx = await bootRunning();
+  const { window } = ctx;
+  const rd = await openGlance(ctx);
+  const { card, well, input, stages } = rwfOf(rd);
+  const live = () => observers.filter((o) => o.live && o.targets.includes(rd));
+  const resize = (w) => {
+    rd.getBoundingClientRect = () => ({ width: w, height: 600, top: 0, left: 0, right: w, bottom: 600 });
+    for (const o of live()) o.cb([]);
+  };
+  assert.equal(live().length, 1, 'one observer on the run screen');
+  resize(800);
+  assert.ok(well.classList.contains('gv-wrap-static'));
+  assert.equal(stages(), 1);
+  resize(700);
+  assert.equal(card.dataset.view, 'step', 'under 760px: the running step');
+  assert.ok(well.classList.contains('gv-wrap-focus'), 'the focus host');
+  assert.equal(well.classList.contains('gv-wrap-static'), false, 'the whole graph\'s host is gone');
+  assert.equal(stages(), 1, 'one graph');
+  assert.equal(card.querySelector('.rwf-foot').hidden, false);
+  assert.equal(card.querySelector('.rwf-caption').textContent, 'After Plan · next Docs');
+  assert.equal(card.querySelector('.rwf-link-head').hidden, true, 'the step view has its own link');
+  assert.equal(card.querySelector('.rwf-link').getAttribute('href'), `#running/${R1}/details/workflow`);
+  assert.equal(input.checked, true, 'the switch as it was');
+  assert.equal(well.hasAttribute('data-placed'), false, 'a new mount: its first fit jumps');
+  frame(ctx, glanceFrame());
+  await settle(window, 6);
+  assert.equal(well.hasAttribute('data-placed'), true, 'a repaint over the same mount: later camera moves glide');
+  assert.ok(well.classList.contains('gv-wrap-focus'));
+  assert.equal(stages(), 1);
+  const stage = card.querySelector('.gv-stage');
+  resize(0);
+  assert.equal(card.querySelector('.gv-stage'), stage, 'a hidden screen (width 0) remounts nothing');
+  assert.equal(card.dataset.view, 'step', 'and keeps its view');
+  resize(800);
+  assert.equal(card.dataset.view, 'whole');
+  assert.ok(well.classList.contains('gv-wrap-static'));
+  assert.equal(well.classList.contains('gv-wrap-focus'), false);
+  assert.equal(stages(), 1);
+  assert.equal(live().length, 1, 'still one observer');
+  // A screen taken out of the page without a teardown: its observer's next answer releases it.
+  const watching = live();
+  rd.remove();
+  for (const o of watching) o.cb([]);
+  assert.equal(live().length, 0, 'a screen gone releases its observer');
+});
+
+test('live workflow card: a tab rebuild keeps it mounted, with one graph and one observer', async (t) => {
+  const observers = recordObservers(t);
+  const ctx = await bootRunning();
+  const { window } = ctx;
+  const rd = await openGlance(ctx);
+  const { card, well, stages } = rwfOf(rd);
+  const live = () => observers.filter((o) => o.live && o.targets.includes(rd));
+  assert.equal(live().length, 1);
+  const sec = secOf(window, 'overview');
+  // The run turns out to work on a folder: the tabs are built again, and the sections' graphs destroyed.
+  frame(ctx, glanceFrame({ workMode: 'folder', branch: { workMode: 'folder', copyDir: '/tmp/worca/runs/x/repos/tax' } }));
+  await settle(window, 6);
+  assert.notEqual(secOf(window, 'overview'), sec, 'the tabs were built again');
+  assert.equal(rd.querySelector('.rd-glance > .rwf'), card, 'the same card');
+  assert.ok(well.classList.contains('gv-wrap-static'), 'mounted again');
+  assert.equal(stages(), 1, 'one graph');
+  assert.equal(live().length, 1, 'one observer: the rebuild released the old one');
+  go(window, 'new');
+  await settle(window, 4);
+  assert.equal(live().length, 0, 'closing the screen releases it');
+});
+
+/** Implement finished, Docs runs on alone. */
+const implDoneFrame = () => glanceFrame({ active: [{ nodeId: 'n_docs', executionId: 'x:n_docs:1' }],
+  steps: GLANCE_STEPS().map((s) => (s.nodeId === 'n_impl' ? { ...s, status: 'done', endedAt: T(3), runningSince: null } : s)) });
+
+test('live workflow card: the open card follows the run on the graph it mounted (C12 step 4: every paint repaints it)', async () => {
+  const ctx = await bootRunning();
+  const { window } = ctx;
+  const rd = await openGlance(ctx);
+  const { card } = rwfOf(rd);
+  const stage = card.querySelector('.gv-stage');
+  const node = (id) => stage.querySelector(`.node[data-node-id="${id}"]`);
+  assert.ok(node('n_impl').classList.contains('is-active'), 'Implement runs');
+  frame(ctx, implDoneFrame());
+  await settle(window, 6);
+  assert.equal(card.querySelector('.gv-stage'), stage, 'the same graph: no remount');
+  assert.ok(node('n_impl').classList.contains('is-done'), 'the card\'s graph shows Implement done');
+  assert.equal(node('n_impl').classList.contains('is-active'), false);
+  assert.ok(node('n_docs').classList.contains('is-active'), 'and Docs running');
+  assert.equal(card.querySelector('.rwf-status').textContent, 'Docs is running · step 3 of 3');
+});
+
+test('live workflow card: the step view frames the step running now, and moves on with the run', async (t) => {
+  const observers = recordObservers(t);
+  const ctx = await bootRunning();
+  const { window } = ctx;
+  const rd = await openGlance(ctx);
+  const { card, well } = rwfOf(rd);
+  rd.getBoundingClientRect = () => ({ width: 700, height: 600, top: 0, left: 0, right: 700, bottom: 600 });
+  for (const o of observers.filter((x) => x.live && x.targets.includes(rd))) o.cb([]);
+  assert.ok(well.classList.contains('gv-wrap-focus'), 'under 760px: the step view');
+  const stage = card.querySelector('.gv-stage');
+  // jsdom lays nothing out: give the well's stage a box, so the camera has something to frame into.
+  stage.getBoundingClientRect = () => ({ width: 600, height: 260, top: 0, left: 0, right: 600, bottom: 260 });
+  // The world x the camera centres (the view writes `translate(x, y) scale(z)` on .gv-world); none yet: 300.
+  const centre = () => {
+    const m = /translate\(([-\d.e]+)px, [-\d.e]+px\) scale\(([-\d.e]+)\)/.exec(card.querySelector('.gv-world').style.transform || '');
+    return m ? (300 - Number(m[1])) / Number(m[2]) : 300;
+  };
+  const span = (id) => { const el = stage.querySelector(`.node[data-node-id="${id}"]`); const x = { n_plan: 0, n_impl: 300, n_docs: 600 }[id];
+    return [x, x + parseFloat(el.style.width)]; };
+  frame(ctx, glanceFrame());
+  await settle(window, 6);
+  const [implLo] = span('n_impl');
+  const [docsLo, docsHi] = span('n_docs');
+  const both = centre();
+  assert.ok(both > implLo && both < docsLo, `Implement and Docs run: the camera frames both (${both})`);
+  frame(ctx, implDoneFrame());
+  await settle(window, 6);
+  assert.equal(card.querySelector('.gv-stage'), stage, 'the same mount');
+  const docs = centre();
+  assert.ok(docs > docsLo && docs < docsHi, `Docs alone runs: the camera frames Docs (${docs})`);
+});
+
+test('live workflow card: its switch and links are bound once, whatever the frames', async () => {
+  const ctx = await bootRunning();
+  const { window } = ctx;
+  const rd = await openGlance(ctx);
+  for (const cost of [0.7, 0.8, 0.9]) {
+    frame(ctx, glanceFrame({ totalCostUsd: cost }));
+    await settle(window, 2);
+  }
+  const { card, body } = rwfOf(rd);
+  assert.equal(card.querySelectorAll('.rwf-acts > .switch-row').length, 1, 'one switch');
+  assert.equal(card.querySelectorAll('input.rwf-toggle').length, 1);
+  const links = [...card.querySelectorAll('.rwf-link-head, .rwf-link')];
+  assert.equal(links.length, 2);
+  for (const a of links) assert.equal(a.querySelectorAll(':scope > .ic').length, 1, 'one chevron per link');
+  card.querySelector('input.rwf-toggle').click();
+  assert.equal(window.localStorage.getItem('worca-cc.run.showWorkflow'), '0', 'one press stores "off"');
+  assert.equal(body.hidden, true, 'and closes');
+  assert.equal(card.dataset.open, '0');
+});
+
+test('live workflow card: a plain click on its link is the card\'s; a modified or other-button click is the browser\'s', async () => {
+  const ctx = await bootRunning();
+  const { window } = ctx;
+  const rd = await openGlance(ctx);
+  const link = rwfOf(rd).card.querySelector('.rwf-link-head');
+  const press = (init) => {
+    const e = new window.MouseEvent('click', { bubbles: true, cancelable: true, ...init });
+    link.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  assert.equal(press({}), true, 'a plain click: the card opens the tab in place, the href is not followed');
+  await settle(window, 4);
+  assert.match(window.location.hash, /\/details\/workflow$/);
+  for (const init of [{ ctrlKey: true }, { shiftKey: true }, { altKey: true }, { metaKey: true }, { button: 1 }]) {
+    assert.equal(press(init), false, `${JSON.stringify(init)}: opens natively`);
+  }
+});
+
+test('live workflow card: a run still starting says no status yet', async () => {
+  const ctx = await bootRunning();
+  const rd = await openGlance(ctx, `running/${R1}`, { active: [], steps: [] });
+  const { card } = rwfOf(rd);
+  assert.equal(card.hidden, false);
+  assert.equal(card.querySelector('.rwf-status').textContent, '');
+  assert.equal(card.querySelector('.rwf-status').hidden, true, 'an empty status takes no place');
+  assert.equal(card.querySelector('.rwf-well').getAttribute('aria-label'), 'Workflow graph.');
+});
+
+test('live workflow card: a run without a graph manifest has no card', async () => {
+  const ctx = await bootRunning();
+  const rd = await openGlance(ctx, `running/${R1}`, { stepper: STEPPER2 });
+  const { card, stages } = rwfOf(rd);
+  assert.equal(card.hidden, true);
+  assert.equal(stages(), 0);
 });
 
 // #555: a run-page action that fails is said where the user is — a toast — not only in the run log.
@@ -1797,33 +2179,40 @@ test('Agents (live): a sub-agent type named like an Object member keeps its own 
     ['constructor', 'toString', '__proto__']);
 });
 
-// --- run progress (P5) and the one status block (runs redesign slice 4, D19, D20) ----------------
-const statusOf = (screen) => screen.querySelector('.rd-glance .rd-sheet .run-status');
-const runBarOf = (screen) => screen.querySelector('.rd-glance .rd-sheet .run-status-bar');
+// --- run progress (P5) and the state line (runs redesign slice 4, D19, D20; run page restyle run 08: no status block) ----
+const statusOf = (screen) => screen.querySelector('.rd-header > .run-state-line');
+// R1 (D23): the old stage bar under the line, for a line with no steps.
+const runBarOf = (screen) => screen.querySelector('.rd-glance .rov-lead > .rov-oldbar');
+// Run page restyle run 04: the card's one-line status bar (ui/public/run-line.mjs), in the Progress card's .rov-line (run 06).
+const lineOf = (screen) => screen.querySelector('.rd-glance .rov-lead > .rov-line > .rl');
 
-test('the run page carries the progress bar in its status block, and no chain bar or slice line', async () => {
+test('the run page carries the status line in its card, the old bar hidden under it, and no chain bar or slice line', async () => {
   const ctx = await bootRunning();
   frame(ctx, { type: 'run-created', runId: R1, title: 'Add dark mode', projectDir: PROJECT, status: 'running', startedAt: '2026-08-19T10:00:00Z', kind: 'run' });
   frame(ctx, { type: 'state', runId: R1, id: P1, status: 'running', stepper: V2_MANIFEST, steps: V2_STEPS(), active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:2' }], subAgents: [], totalCostUsd: 1 });
   go(ctx.window, `running/${R1}`);
   await settle(ctx.window, 6);
   const screen = ctx.window.document.querySelector('#run-detail');
+  const line = lineOf(screen);
+  assert.ok(line, 'the status line is painted into the card\'s slot');
+  assert.equal(line.parentElement.hidden, false);
   const bar = runBarOf(screen);
-  assert.ok(bar, 'the bar lives in the glance\'s status block');
-  assert.equal(bar.hidden, false, 'a live graph run shows it');
-  assert.ok(bar.querySelector('.run-prog-fill'), 'painted by paintProgressBar');
-  assert.equal(bar.getAttribute('aria-label'), 'Run progress', 'the removed .rd-prog\'s focus stop moves to it');
+  assert.ok(bar, 'the old bar\'s node stays in the Progress card');
+  assert.equal(bar.hidden, true, 'hidden while the line has steps');
+  assert.equal(bar.hasAttribute('tabindex'), false, 'nothing in the bar takes focus');
+  assert.equal(line.getAttribute('aria-label'), 'Run progress', 'the line is the run\'s progress');
+  assert.equal(screen.querySelectorAll('[aria-label="Run progress"]').length, 1);
   assert.equal(screen.querySelector('.rd-prog-chain'), null, 'a run page draws only its own bar (D19)');
   assert.equal(screen.querySelector('.rd-slice-line'), null);
   assert.equal(statusOf(screen).dataset.state, 'working');
   assert.match(statusOf(screen).dataset.text, /^Working · .*Implementer/, 'the model line, word first');
   assert.doesNotMatch(statusOf(screen).dataset.text, /· step ·|(^|· )(Plan|Build|Review|Ready) ·/,
     'beside the stage bar the live page names only the step');
-  assert.equal(statusOf(screen).dataset.line, 'Implementer', 'a nodes-mode run (V2_MANIFEST has no stages): no "Step ·" either');
+  assert.equal(statusOf(screen).dataset.text, 'Working · Implementer', 'a nodes-mode run (V2_MANIFEST has no stages): no "Step ·" either');
   assert.equal(screen.querySelector('.rd-meta .rd-step').textContent, 'Implementer', 'the header step segment keeps the P5 text');
 });
 
-test('a failed run has no bar and draws the "!" symbol (D20)', async () => {
+test('a failed run hides the old bar, its line reads failed, and the status draws the "!" symbol (D20)', async () => {
   const ctx = await bootRunning();
   frame(ctx, { type: 'run-created', runId: R1, title: 'Add dark mode', projectDir: PROJECT, status: 'running', startedAt: '2026-08-19T10:00:00Z', kind: 'run' });
   frame(ctx, { type: 'state', runId: R1, id: P1, status: 'error', stepper: V2_MANIFEST, steps: V2_STEPS(), subAgents: [], totalCostUsd: 1 });
@@ -1831,6 +2220,7 @@ test('a failed run has no bar and draws the "!" symbol (D20)', async () => {
   await settle(ctx.window, 6);
   const screen = ctx.window.document.querySelector('#run-detail');
   assert.equal(runBarOf(screen).hidden, true);
+  assert.equal(lineOf(screen).dataset.tone, 'failed');
   assert.equal(statusOf(screen).dataset.state, 'failed');
   assert.equal(statusOf(screen).querySelector('.status-dot').dataset.symbol, 'alert');
 });
@@ -1844,25 +2234,26 @@ async function openProgressRun(over = {}) {
   return { ctx, screen: ctx.window.document.querySelector('#run-detail') };
 }
 
-test('a question turns the run page bar amber and the status line says what needs you (P4/P5)', async () => {
+test('a question turns the run page line to asking and the status line says what needs you (P4/P5)', async () => {
   const { ctx, screen } = await openProgressRun();
-  assert.equal(runBarOf(screen).dataset.tone, 'blue');
-  assert.ok(runBarOf(screen).querySelector('.run-prog-fill'));
+  assert.equal(lineOf(screen).dataset.tone, 'running');
   frame(ctx, { type: 'question', runId: R1, ...clarify() });
   await settle(ctx.window, 6);
-  assert.equal(runBarOf(screen).dataset.tone, 'amber');
+  assert.equal(lineOf(screen).dataset.tone, 'asking');
   assert.equal(statusOf(screen).dataset.state, 'needs-you');
   assert.match(statusOf(screen).dataset.text, /needs you/i);
   assert.equal(statusOf(screen).querySelector('.status-dot').getAttribute('aria-label'), 'Needs you');
 });
 
-test('a finished run that reached the end reads Ready and hides its bar (D20)', async () => {
+test('a finished run that reached the end reads Ready, hides the old bar and fills its line (D20)', async () => {
   const { ctx, screen } = await openProgressRun();
   const steps = V2_STEPS().map((s) => ({ ...s, status: 'done' }));
   frame(ctx, { type: 'state', runId: R1, id: P1, status: 'done', endReached: true, stepper: V2_MANIFEST, steps, active: [], subAgents: [], totalCostUsd: 1 });
   await settle(ctx.window, 6);
   assert.equal(statusOf(screen).dataset.state, 'ready');
   assert.equal(runBarOf(screen).hidden, true, 'a finished run states its end once, in the status line');
+  assert.equal(lineOf(screen).dataset.tone, 'done');
+  assert.equal(screen.querySelector('.rov-lead > .rov-line .rl-pill.is-cur'), null, 'a finished line has no bubble');
 });
 
 test('the progress tone equals the status family for every status, with and without a question', async () => {
@@ -1880,15 +2271,15 @@ test('the progress tone equals the status family for every status, with and with
   }
 });
 
-test('a staged manifest reads "<Stage> · …" on the status line and the header, never "Step:" (P5)', async () => {
+test('a staged manifest: the status line names the step, the header "<Stage> · …", never "Step:" (P5)', async () => {
   const staged = JSON.parse(JSON.stringify(V2_MANIFEST));
   staged.graph.nodes[0].progressStage = 'build';
   const { screen } = await openProgressRun({ stepper: staged });
-  const line = statusOf(screen).dataset.line;
-  assert.match(line, /^Build · /);
-  assert.ok(!/^Step/.test(line));
+  const line = statusOf(screen).dataset.text;
+  assert.equal(line, 'Working · Implementer', 'the state line names the step where the stage was (C18)');
+  assert.ok(!/Step/.test(line));
   assert.equal(screen.querySelector('.rd-meta .rd-step').textContent, 'Build · Implementer');
-  assert.equal(runBarOf(screen).dataset.tone, 'blue');
+  assert.equal(runBarOf(screen).hidden, true, 'the line has steps: no old bar (R1)');
 });
 
 // --- where the run sits (runs redesign slice 4, D18): the kind chip links the group, instead of the chain bar and the slice line ----
@@ -1927,7 +2318,10 @@ test('a run in a chain of three: its breadcrumb links the chain\'s group page; n
   assert.equal(groupCrumbHref(screen), '#group/p%3Ap0');
   assert.equal(crumbs(screen).at(-1)[0], 'Run 2');
   assert.equal(screen.querySelector('.rd-prog-chain'), null);
-  assert.equal(runBarOf(screen).querySelectorAll('.run-prog-sec').length, 4, 'only the run\'s own four sections');
+  assert.equal(runBarOf(screen).hidden, true, 'the old bar is hidden (it keeps its sections while hidden)');
+  assert.equal(screen.querySelectorAll('.rov-lead > .rov-line .rl-dot').length, lineOf(screen).style.getPropertyValue('--rl-n') * 1,
+    'the line draws one stop per step of its own run');
+  assert.equal(screen.querySelectorAll('.rov-lead > .rov-line .rl-dot').length, 1);
 });
 
 test('a live slice\'s breadcrumb links the feature page; no chip; a repaint keeps one breadcrumb', async () => {
@@ -2037,14 +2431,14 @@ test('run page: a checkout on History\'s row is the Local copy row, never a box;
   const { doc, discard } = await checkoutGlance('advanced');
   const row = () => doc.querySelector('#run-detail .rd-result .rd-srow-checkout');
   assert.equal(doc.querySelector('#run-detail .retained-banner'), null);
-  assert.equal(doc.querySelector('#run-detail .rd-head-acts [data-head="try"]'), null, 'a local copy is open: no Try it');
+  assert.equal(doc.querySelector('#run-detail .rd-bar-result [data-head="try"]'), null, 'a local copy is open: no Try it');
   assert.equal(doc.querySelector('#run-detail .rd-result [data-rd-tab]'), null, 'one level: no Actions tab row on the card');
   assert.match(row().textContent, /^Local copy open · since \d{1,2}:\d{2}/);
   assert.deepEqual([...row().querySelectorAll('button')].map((b) => b.textContent), ['Discard']);
   assert.doesNotMatch(doc.querySelector('#run-detail .rd-glance').textContent, /worktree/i);
   await discard();
   assert.equal(row(), null, 'a checkout discarded elsewhere clears the row here (rdRepaintOpenGlance repaints the banners)');
-  assert.ok(doc.querySelector('#run-detail .rd-head-acts [data-head="try"]'), 'and the head offers Try it again');
+  assert.ok(doc.querySelector('#run-detail .rd-bar-result [data-head="try"]'), 'and the head offers Try it again');
 });
 
 test('run page, Simple: a checkout gets a plain row with Discard, gone once the checkout clears', async () => {
@@ -2061,7 +2455,8 @@ test('run page, Simple: a checkout gets a plain row with Discard, gone once the 
 const GLANCE_MODEL = { enabled: true, finished: true, workspace: false, stacks: [], stackStates: [], instances: [],
   members: [{ projectKey: KEY, branch: 'worca-cc/dark-p1', setup: null, setupQueued: false,
     actions: [{ id: 'test', label: 'Test', kind: 'task' }, { id: 'web', label: 'Web', kind: 'service' }], builtins: [] }] };
-const runHead = (doc, id) => doc.querySelector(`#run-detail .rd-head-acts [data-head="${id}"]`);
+// Run page restyle 10 (C6): the Try it step is the header group's.
+const runHead = (doc, id) => doc.querySelector(`#run-detail .rd-bar-result [data-head="${id}"]`);
 
 test('run page card head, Simple: a checked-out run shows Start <first service>, not an empty head', async () => {
   const { doc, discard } = await checkoutGlance('simple', { actions: GLANCE_MODEL });
@@ -2144,8 +2539,11 @@ const rdLabel = (b) => b.querySelector('.wfv-menu-l').textContent;
 test('Rerun, live page: greyed with its visible hint while the run runs, enabled once it has ended; inert when greyed', async () => {
   const ctx = await bootRunning({ rows: [liveRow()] });
   await openGlance(ctx, `running/${R1}`, { status: 'running' });
-  const running = openRdMore(ctx).find((b) => rdLabel(b) === 'Rerun');
+  const runItems = openRdMore(ctx);
+  const running = runItems.find((b) => rdLabel(b) === 'Rerun');
   assert.ok(running, 'offered on a run with a pipeline id');
+  // Run page restyle 09 (C5, D8): Rerun comes before Away mode.
+  assert.ok(runItems.map(rdLabel).indexOf('Rerun') < runItems.map(rdLabel).indexOf('As set up'), runItems.map(rdLabel).join(', '));
   assert.equal(running.disabled, true);
   assert.equal(running.querySelector('.wfv-menu-hint').textContent, 'after it ends');
   assert.equal(running.title, 'Rerun is available once the run has ended.');
@@ -2160,8 +2558,50 @@ test('Rerun, live page: greyed with its visible hint while the run runs, enabled
   const rerun = items.find((b) => rdLabel(b) === 'Rerun');
   assert.equal(rerun.disabled, false);
   assert.equal(rerun.querySelector('.wfv-menu-hint'), null);
-  assert.ok(items.map(rdLabel).indexOf('Rerun') < items.map(rdLabel).indexOf('Terminal'));
+  assert.equal(items.map(rdLabel).includes('Terminal'), false, 'a wide screen lists no tool: the bar shows them (C5)');
   assert.deepEqual(items.map(rdLabel).slice(-2), ['Report this run', 'Archive']);
+});
+
+// Run page restyle 09 (C5, D8): ⋯'s groups in the canvas's order, a separator only between two groups that both have
+// items: Save as preset and Rerun, Away mode, then the run-scope items. The tools are never ⋯ items: the bar's group
+// shows at every width. jsdom reads every width as 0 (wide); a stubbed 700px root is a narrow screen.
+const rdMenuParts = (ctx) => [...ctx.window.document.querySelectorAll('body > .wfv-menu > *')]
+  .map((n) => (n.matches('.menu-sep') ? '|' : n.matches('.menu-h') ? `# ${n.textContent}` : rdLabel(n)));
+const AWAY_PARTS = ['# Away mode on this run', 'As set up', 'Answer for me now', 'Never on this run'];
+test('run page restyle 09, C5: ⋯ reads Save as preset, Rerun, Away mode, then the run scope; no tool at any width', async () => {
+  const ctx = await bootRunning({ rows: [liveRow({ status: 'running' })] });
+  ctx.box.setup = { workflowId: 'wf' };                           // the run's setup is known: Save as preset is offered
+  const rd = await openGlance(ctx, `running/${R1}`, { status: 'running' });
+  openRdMore(ctx);
+  assert.deepEqual(rdMenuParts(ctx), ['Save as preset', 'Rerun', '|', ...AWAY_PARTS], 'wide: no tool, no run scope while it runs');
+  openRdMore(ctx);                                                // the toggle closes it
+  rd.getBoundingClientRect = () => ({ width: 700, height: 600, top: 0, left: 0, right: 700, bottom: 600 });
+  assert.ok(rd.querySelector('.rd-bar-end > .tool-icons > .tool-icon[data-tool-kind="terminal"]'), 'the bar keeps its tools');
+  openRdMore(ctx);
+  assert.deepEqual(rdMenuParts(ctx), ['Save as preset', 'Rerun', '|', ...AWAY_PARTS], 'narrow: still no tool, the bar shows them');
+  openRdMore(ctx);
+  // The Chat panel: the run sits beside a chat (or in the tool panel), so ⋯ lists no tool at any width (D3).
+  rd.dataset.presentation = 'panel';
+  openRdMore(ctx);
+  assert.deepEqual(rdMenuParts(ctx), ['Save as preset', 'Rerun', '|', ...AWAY_PARTS], 'the panel lists no tool');
+});
+
+// Run page restyle 09 (D4): Run after is a header button on every run, a shaped run's too, and never a ⋯ item.
+test('run page restyle 09, D4: a shaped run shows Run after in its bar at Advanced; no data-shaped; ⋯ has no Run after', async () => {
+  const ctx = await bootRunning();
+  ctx.window.document.documentElement.dataset.level = 'advanced';
+  frame(ctx, { type: 'hello', runs: [live(R1, { pipelineId: P1, shaping: { perspectives: ['ux'], rounds: [], approved: null, savedTo: null } })] });
+  go(ctx.window, `running/${R1}`);
+  await settle(ctx.window, 6);
+  const end = ctx.window.document.querySelector('#run-detail .rd-header .rd-row1 > .rd-bar-end');
+  assert.equal(end.hasAttribute('data-shaped'), false, 'no shaped fold');
+  const after = end.querySelector('.rd-after');
+  assert.equal(after.hidden, false, 'a shaped run can be followed too');
+  assert.equal(after.dataset.minLevel, 'advanced', 'its level stays (Q12)');
+  assert.equal(after.title, 'Schedule a run after this');
+  const labels = openRdMore(ctx).map(rdLabel);
+  assert.ok(labels.length, 'the menu opened');
+  assert.ok(!labels.includes('Run after'), labels.join(', '));
 });
 
 test('Rerun of …: the live page links the run it was copied from (from its state, no saved-run read), or says it is gone, as text only', async () => {
@@ -2279,7 +2719,7 @@ test('s2: a deep-linked live chain run builds on Run 1 and lands when the chain 
   ctx.box.chains = CHAIN_OF_TWO();
   const route = await openChainRoute(ctx);
   const rows = route.querySelectorAll('.rd-route-row');
-  assert.equal(rows[0].querySelector('.rd-route-second').textContent, "This run's branch · builds on Run 1 · the agents are working here");
+  assert.equal(rows[0].querySelector('.rd-route-second').textContent, 'Builds on Run 1 · agents are working here');
   assert.equal(rows[2].querySelector('.rd-route-second').textContent, 'Lands here when the chain ships');
   assert.equal(rows[2].querySelector('.rd-route-place').textContent, 'dev');
   assert.ok(![...route.querySelectorAll('.rd-route-row:not(:first-child) .rd-route-place')].some((p) => p.textContent.includes('feat/c1')), 'Run 1\'s branch is never the target');
@@ -2321,6 +2761,40 @@ async function openRunPage(status) {
   ctx.screen = ctx.window.document.querySelector('#run-detail');
   return ctx;
 }
+
+// Run page restyle 09 (C1): the header row reads the tools, Run after, the run's state buttons, then ⋯ (D1). Stop keeps a
+// red glyph and loses its red fill (D5). Run 10 (C1 row 9): the finished run's buttons (.rd-bar-result) before ⋯.
+const RD_BAR_ORDER = ['rd-night-wrap', 'tool-icons', 'rd-after', 'rd-actions', 'rd-resume-split', 'rd-stop', 'rd-bar-result', 'rd-bar-more', 'run-menu-carriers'];
+test('run page restyle 09, C1: the live bar\'s children in order; Stop is no danger button', async () => {
+  const ctx = await openRunPage('running');
+  const end = ctx.screen.querySelector('.rd-header .rd-row1 > .rd-bar-end');
+  assert.deepEqual([...end.children].map((c) => RD_BAR_ORDER.find((k) => c.classList.contains(k)) || c.className), RD_BAR_ORDER);
+  const stop = end.querySelector('.rd-stop');
+  assert.equal(stop.hidden, false);
+  assert.equal(stop.classList.contains('btn-danger'), false, 'no red fill');
+  assert.ok(stop.classList.contains('btn') && stop.querySelector(':scope > svg'), 'a .btn with its glyph');
+  assert.ok(end.querySelector(':scope > .tool-icons > .tool-icon[data-tool-kind="terminal"]'), 'the tool panel fills the strip');
+});
+
+// Run page restyle 09 (D5): Resume is the primary wherever it shows; the live split's one button flips between Pause
+// and Resume, so paintRdHeader toggles the class (after the Pause guard, touching neither disabled nor the label, I1).
+test('run page restyle 09, D5: a paused run\'s Resume and its caret are the primary; a running run\'s Pause is plain', async () => {
+  const ctx = await openRunPage('paused');
+  const pause = ctx.screen.querySelector('.rd-pause');
+  const more = ctx.screen.querySelector('.rd-resume-more');
+  assert.equal(pause.dataset.action, 'resume');
+  assert.equal(pause.hidden, false);
+  assert.ok(pause.classList.contains('btn-primary'), 'Resume is the primary');
+  assert.ok(more.classList.contains('btn-primary'), 'its caret joins it');
+  frame(ctx, { type: 'state', runId: R1, id: P1, status: 'running', stepper: V2_MANIFEST, steps: V2_STEPS(), active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:2' }], subAgents: [], totalCostUsd: 1 });
+  await settle(ctx.window, 6);
+  assert.equal(pause.dataset.action, 'pause');
+  assert.equal(pause.classList.contains('btn-primary'), false, 'Pause is plain');
+  assert.equal(more.classList.contains('btn-primary'), false);
+  const running = await openRunPage('running');
+  assert.equal(running.screen.querySelector('.rd-pause').classList.contains('btn-primary'), false);
+  assert.equal(running.screen.querySelector('.rd-resume-more').classList.contains('btn-primary'), false);
+});
 
 test('the run page shows Pausing… at the Pause click, keeps it through a stale reconnect, and a CANNOT_PAUSE refusal does not flash Running', async () => {
   await checkRows([
@@ -2594,7 +3068,10 @@ test('D2 (D10, D16): the facts paint from /slice once each; a done-key change as
   const d = window.document;
   const facts = d.querySelectorAll('#run-detail .rd-run-facts');
   assert.equal(facts.length, 1);
-  assert.equal(facts[0].nextElementSibling, d.querySelector('#run-detail .rd-run-agents'), 'before the Agents box');
+  assert.equal(facts[0].closest('.rov-extra').nextElementSibling, d.querySelector('#run-detail .rd-run-agents'), 'its shell is before the Agents box (run 08, D22)');
+  const shell = facts[0].closest('.rov-extra');
+  assert.equal(shell.parentElement.firstElementChild, shell, 'the facts shell leads the blocks under the Details strip');
+  assert.equal(shell.firstElementChild.hidden, true, 'no stop line: its home is hidden');
   const ov = secOf(window, 'overview').closest('.rd') || d.querySelector('#run-detail');
   assert.equal((ov.textContent.match(/Starts from/g) || []).length, 1);
   for (const id of ['R-po-1', 'R-arch-10']) assert.equal([...ov.querySelectorAll('.plan-check-id')].filter((x) => x.textContent === id).length, 1, id);
@@ -2656,13 +3133,13 @@ test('D2: flag off: no .rd-run-facts, no /slice ask from the Overview, dev\'s Ag
 
 // --- The run time is the engine's elapsed clock; the summed step time is not shown on run cards ----
 // A state frame carries `elapsedMs` (folded) + `elapsedSince` (the anchor). The header and the
-// Overview time tile read it and tick 1 s per second, however many steps run at once.
+// Overview's Time numeral read it and tick 1 s per second, however many steps run at once.
 
-const AGENT_TIP = 'Total time of all agents, parallel work added up';
 const rdHeadTime = (window) => window.document.querySelector('#run-detail .rd-header .rd-dur.run-time, #run-detail .rd-header .rd-dur');
-const rdTiles = (window) => [...secOf(window, 'overview').querySelectorAll('.rd-glance .rd-facts .rd-stats > div')];
-const rdTile = (window, label) => rdTiles(window).find((t) => t.querySelector('span').textContent === label) || null;
-const tileTime = (window) => rdTile(window, 'time').querySelector('b').textContent;
+/** The Progress card's Time item (run 06). */
+const timeItem = (window) => secOf(window, 'overview').querySelector('.rd-glance .rov-lead .rov-nums > .rov-num[data-num="time"]');
+const tileTime = (window) => timeItem(window).querySelector(':scope > dd.rov-num-v').dataset.text;
+const numIds = (window) => [...secOf(window, 'overview').querySelectorAll('.rd-glance .rov-lead .rov-nums > .rov-num')].map((n) => n.dataset.num);
 const running = (n, t0, activeMs = 5000) => Array.from({ length: n }, (_, i) => (
   { key: `implement#${i + 1}`, nodeId: 'implement', cycle: i + 1, status: 'start', activeMs, runningSince: t0, costUsd: 0.1 }));
 
@@ -2687,7 +3164,7 @@ test('two steps in parallel: the run time advances 1 s per second', async () => 
   try {
     const { window } = c;
     assert.equal(rdHeadTime(window).textContent, '10s');
-    assert.equal(tileTime(window), '10s', 'header and time tile show the same text');
+    assert.equal(tileTime(window), '10s', 'header and Time numeral show the same text');
     c.at(1000);
     assert.equal(rdHeadTime(window).textContent, '11s', 'two running steps: 1 s, not 2 s');
     assert.equal(tileTime(window), '11s');
@@ -2726,30 +3203,30 @@ test('the run time stands still while a question waits', async () => {
   } finally { c.restore(); }
 });
 
-test('parallel work: no agent time tile, live; the time tile ticks and the row is not rebuilt in the same second', async () => {
+test('parallel work: no agent time, live; the Time numeral ticks and is not rebuilt in the same second', async () => {
   const c = await openClocked((t0) => ({ elapsedMs: 10_000, elapsedSince: t0, steps: running(2, t0, 20_000) }));
   try {
     const { window } = c;
     const noAgentTime = () => {
-      assert.deepEqual(rdTiles(window).map((t) => t.querySelector('span').textContent).slice(0, 2), ['time', 'cost']);
-      assert.equal(rdTile(window, 'agent time'), null, 'the summed time (40s) is larger than the run time (10s)');
-      assert.equal(window.document.querySelector('#run-detail b.run-agent-time'), null);
-      assert.equal(rdTiles(window).some((t) => t.title === AGENT_TIP), false, 'no tooltip');
+      assert.deepEqual(numIds(window), ['time', 'cost'], 'the summed time (40s) is larger than the run time (10s)');
+      assert.equal(window.document.querySelector('#run-detail .rov-num[title]'), null, 'no tooltip');
     };
     noAgentTime();
     c.at(1000);
     assert.equal(tileTime(window), '11s');
     noAgentTime();
-    // A frame in the same second does not rebuild the ticking row.
-    const row = window.document.querySelector('#run-detail .rd-facts .rd-stats');
+    // A frame in the same second does not rebuild the ticking numeral.
+    const item = timeItem(window);
     frame(c.ctx, { type: 'state', runId: R1, id: P1, status: 'running', elapsedMs: 10_000, elapsedSince: c.t0, steps: running(2, c.t0, 20_000) });
     await settle(window);
-    assert.equal(window.document.querySelector('#run-detail .rd-facts .rd-stats'), row, 'the row is kept while only the ticking text moved');
+    assert.equal(timeItem(window), item, 'the numeral is kept while only the ticking text moved');
+    assert.equal(tileTime(window), '11s');
+    noAgentTime();
   } finally { c.restore(); }
 
   const seq = await openClocked((t0) => ({ elapsedMs: 200_000, elapsedSince: t0 }));   // STEPS(): 95 s of step time
   try {
-    assert.equal(rdTile(seq.window, 'agent time'), null, 'a sequential run');
+    assert.equal(seq.window.document.querySelector('#run-detail .rov-num[title]'), null, 'a sequential run');
     assert.equal(tileTime(seq.window), '3m 20s');
   } finally { seq.restore(); }
 });
@@ -2766,7 +3243,8 @@ test('the finished run shows the engine\'s elapsed figure, same as the last live
     c.at(90_000);
     assert.equal(rdHeadTime(window).textContent, '12s', 'no jump at the end, and no tick after it');
     assert.equal(tileTime(window), '12s');
-    assert.equal(rdTile(window, 'agent time'), null, 'the summed time (44s) is not shown');
+    assert.equal(window.document.querySelector('#run-detail .rov-num[title]'), null, 'the summed time (44s) is not shown');
+    assert.equal(timeItem(window).querySelector(':scope > dd.rov-num-v').classList.contains('rov-time'), false, 'a finished Time does not tick');
   } finally { c.restore(); }
 });
 
@@ -2776,7 +3254,7 @@ test('a live run whose state carries no elapsed figure still shows the summed ti
     const { window } = c;
     assert.equal(rdHeadTime(window).textContent, '10s');
     assert.equal(tileTime(window), '10s');
-    assert.equal(rdTile(window, 'agent time'), null);
+    assert.equal(timeItem(window).hasAttribute('title'), false);
     c.at(1000);
     assert.equal(rdHeadTime(window).textContent, '12s', 'as before: the sum of the running steps');
     assert.equal(tileTime(window), '12s');
@@ -2794,9 +3272,10 @@ async function s5Groups(ctx, members) {
   frame(ctx, { type: 'run-groups-changed' });
   await settle(ctx.window, 6);
 }
-const s5HeadOf = (block) => ({ word: block.querySelector('.run-status-word').textContent,
-  detail: block.querySelector('.run-status-detail').hidden ? '' : block.querySelector('.run-status-detail').textContent,
-  dot: block.querySelector('.run-status-head .status-dot') });
+/** The header state line's word, what it says after the word, and its dot (run page restyle run 08: no status block). */
+const s5HeadOf = (line) => ({ word: line.querySelector('.run-state-word').textContent,
+  detail: line.querySelector('.run-state-step').hidden ? '' : line.querySelector('.run-state-step').textContent.replace(/^ · /, ''),
+  dot: line.querySelector(':scope > .status-dot') });
 
 test('s5 run page head: a marked member with an open stop reads \'waiting for you\' with \'?\'; a done member keeps dev\'s head', async () => {
   const ctx = await bootRunning();
@@ -2829,8 +3308,8 @@ test('s5 saved run page head: a marked member that failed reads the shared word 
   await s5Groups(ctx, [S5_MEMBER(1, 'p0', 'done', { state: 'done' }), S5_MEMBER(2, 'p2', 'error', { state: 'error', buildsOn: [1] })]);
   go(ctx.window, `history/${KEY}/p2`);
   await settle(ctx.window, 10);
-  const block = ctx.window.document.querySelector('#hist-detail .hd-glance .rd-sheet .run-status');
-  assert.ok(block, 'the saved page painted its status block');
+  const block = ctx.window.document.querySelector('#hist-detail .hd-header > .run-state-line');
+  assert.ok(block, 'the saved page painted its state line');
   assert.equal(block.dataset.state, 'failed');
   const head = s5HeadOf(block);
   assert.equal(head.word, 'failed');
@@ -2846,36 +3325,67 @@ test('s5 saved run page head: a marked member that failed reads the shared word 
 const stateLine = (window) => window.document.querySelector('#run-detail .rd-header > .run-state-line');
 const questionHost = (window) => window.document.querySelector('#run-detail .rd-questions');
 
-test('the state line sits under the title and says the state on every tab; the card repeats neither word nor step', async () => {
+test('the state line sits under the title and says the state on every tab, and the reason; the card repeats none of it', async () => {
   const ctx = await bootRunning();
   const { window } = ctx;
   await openGlance(ctx);
   const line = stateLine(window);
   assert.ok(line, 'the state line is a direct child of the header');
   assert.equal(line.previousElementSibling.className, 'rd-row1', 'right under the title row');
-  const card = () => window.document.querySelector('#run-detail .rd-glance .rd-sheet .run-status');
   for (const key of ['overview', 'task', 'diff', 'qa', 'logs', 'workflow']) {
     click(window, tabOf(window, key));
     await settle(window);
-    assert.match(stateLine(window).textContent, /^Working( · .+)?$/, `${key}: the state line`);
+    assert.match(stateLine(window).dataset.text, /^Working( · .+)?$/, `${key}: the state line`);
     assert.equal(stateLine(window).closest('.rd-sec'), null, `${key}: outside the tab bodies`);
   }
   assert.equal(line.dataset.state, 'working');
   assert.ok(line.querySelector('.status-dot'), 'its own dot');
-  assert.equal(card().querySelector('.run-status-word').hidden, true);
-  assert.equal(card().querySelector('.status-dot').hidden, true);
+  assert.equal(window.document.querySelector('#run-detail .rd-glance .run-status'), null, 'the card has no status block (D6)');
   const step = line.querySelector('.run-state-step').textContent.replace(' · ', '');
   assert.ok(step, 'a working run names its step or stage');
-  assert.ok(!card().querySelector('.run-status-detail').textContent.includes(step), 'the card never repeats the step');
-  assert.equal(card().querySelector('.run-status-head').hidden, !card().querySelector('.run-status-detail').textContent);
-  // A paused frame updates the line live; the card line reads the reason only.
+  // A paused frame updates the line live; the line says the reason too (run 06, D6), the card says nothing.
   frame(ctx, { type: 'done', runId: R1, status: 'paused', reason: 'cost_pipeline' });
   await settle(window, 6);
   assert.equal(stateLine(window), line, 'the same node');
-  assert.match(line.textContent, /^Paused( · .+)?$/);
-  assert.doesNotMatch(line.textContent, /cost/i);
-  assert.match(card().querySelector('.run-status-detail').textContent, /^cost limit$/i);
-  assert.equal(card().querySelector('.run-status-head').hidden, false);
+  assert.match(line.dataset.text, /^Paused( · .+)? · cost limit$/);
+  assert.equal(window.document.querySelector('#run-detail .rd-glance .run-status'), null);
+});
+
+// Run page restyle 09 (C4, S17): the line under the title names the project and the start time (data-text keeps the
+// state words only), and carries the run-kind chip (folder and no-project runs only); the strip has no Project cell.
+test('run page restyle 09, C4: the state line\'s facts say the project and the start; a no-project run names none and wears its chip', async () => {
+  const { whenLabel } = await import('../ui/public/runs-list.mjs');
+  const ctx = await bootRunning();
+  await openGlance(ctx);
+  const line = stateLine(ctx.window);
+  assert.equal(line.querySelector('.run-state-facts').textContent, ` · proj · started ${whenLabel('2026-08-19T10:00:00Z')}`);
+  assert.doesNotMatch(line.dataset.text, /proj|started/, 'data-text keeps the state words only');
+  assert.equal(line.querySelector('.run-state-chips').children.length, 0, 'a git run has no kind chip');
+  const doc = ctx.window.document;
+  assert.equal(doc.querySelector('#run-detail [data-fact="project"]'), null, 'no Project cell');
+  assert.equal(doc.querySelector('#run-detail .rd-page-meta'), null);
+  const np = await bootRunning();
+  await openGlance(np, `running/${R1}`, { workMode: 'none', projectDir: '/h/.worca-cc/runs/abcd1234/work' });
+  const npLine = stateLine(np.window);
+  assert.equal(npLine.querySelector('.run-state-facts').textContent, ` · started ${whenLabel('2026-08-19T10:00:00Z')}`, 'no project named');
+  assert.deepEqual([...npLine.querySelectorAll('.run-state-chips > .kind-chip')].map((c) => c.textContent), ['No project']);
+  frame(np, { type: 'state', runId: R1, id: P1, status: 'running', workMode: 'none', totalCostUsd: 0.7 });   // a repaint
+  await settle(np.window, 6);
+  assert.equal(npLine.querySelectorAll('.run-state-chips > .kind-chip').length, 1, 'one chip after a repaint');
+});
+
+// Run page restyle 09 (D23, I15): the question card above the tabs holds the view's one primary, in the Chat panel too.
+test('run page restyle 09, D23: the panel\'s bar has no Answer while a question waits; the card holds the one primary', async () => {
+  const ctx = await bootRunning();
+  const rd = await openGlance(ctx);
+  rd.dataset.presentation = 'panel';                              // as presentRunScreenInPanel sets it
+  frame(ctx, { type: 'question', runId: R1, ...clarify() });
+  await settle(ctx.window, 6);
+  assert.equal(rd.querySelector('.rd-questions').hidden, false, 'the question card shows');
+  assert.equal(rd.querySelector('.rd-bar-end [data-model-action="answer"]'), null, 'no Answer in the bar');
+  const primaries = [...rd.querySelectorAll('.btn-primary')].filter((b) => !b.closest('[hidden]'));
+  assert.equal(primaries.length, 1, primaries.map((b) => `${b.className}: ${b.textContent.trim()}`).join(' | '));
+  assert.ok(primaries[0].closest('.rd-questions'), 'the card\'s own');
 });
 
 test('the state line keeps focus across frames and jumps to the question', async () => {
@@ -2892,7 +3402,8 @@ test('the state line keeps focus across frames and jumps to the question', async
   assert.equal(line.getAttribute('role'), 'button');
   assert.equal(line.getAttribute('tabindex'), '0');
   assert.match(line.getAttribute('aria-label'), /^Needs you( · .+)?\. Go to the questions$/, 'the name still says the state');
-  assert.equal(line.getAttribute('aria-label'), `${line.textContent}. Go to the questions`);
+  assert.equal(line.getAttribute('aria-label'), `${line.dataset.text}. Go to the questions`);
+  assert.doesNotMatch(line.getAttribute('aria-label'), /proj/, 'the name says the state, never the facts (I5)');
   const kids = [...line.children];
   line.focus();
   assert.equal(window.document.activeElement, line);
@@ -2929,6 +3440,312 @@ test('the tour\'s card stop looks at the header state line first, then the card'
   await openGlance(ctx);
   const [card] = ctx.window.__np.gsRunPageHops('hi');
   assert.equal(card.target[0], '#run-detail .rd .rd-header .run-state-line');
-  assert.equal(card.target[1], '#run-detail .rd .rd-glance .rd-now-top');
+  assert.equal(card.target[1], '#run-detail .rd .rd-glance .rov-lead');
   assert.ok(ctx.window.document.querySelector(card.target[0]), 'it resolves');
+});
+
+// Run page restyle plan 2 (T7): the "0s" fix. The harness writes a step's start as an epoch number (runningSince); the
+// Now card's rows (run 08, form 3: two steps side by side) tick from it, each its own step's time (stepRunMs).
+test('a Now row whose runningSince is an epoch number ticks', async () => {
+  const ctx = await bootRunning();
+  const { window } = ctx;
+  const realNow = Date.now;
+  const t0 = realNow();
+  const steps = GLANCE_STEPS().map((s) => (s.runningSince ? { ...s, runningSince: t0 - 5000 } : s));
+  const rd = await openGlance(ctx, `running/${R1}`, { steps });
+  const vals = () => [...rd.querySelectorAll('.rov-now [data-step-time]')];
+  assert.deepEqual(vals().map((v) => v.dataset.stepTime), ['n_impl', 'n_docs'], 'two steps in flight: two Now rows');
+  Date.now = () => t0 + 65000;
+  try {
+    window.__np.timerTick();
+  } finally {
+    Date.now = realNow;
+  }
+  assert.deepEqual(vals().map((v) => v.textContent), ['1m 11s', '1m 11s'], 'each row counts up from its start (1s already spent)');
+});
+
+// The Actions tab's elapsed time (actions-view.mjs) is an epoch too, with a ticker of its own that floors: the run
+// ticker must not become its second writer.
+test('a tick leaves the Actions view\'s elapsed time alone', async () => {
+  const ctx = await bootRunning();
+  const { window } = ctx;
+  const realNow = Date.now;
+  const t0 = realNow();
+  const steps = GLANCE_STEPS().map((s) => (s.runningSince ? { ...s, runningSince: t0 - 5000 } : s));
+  const rd = await openGlance(ctx, `running/${R1}`, { steps });
+  const span = window.document.createElement('span');
+  span.className = 'act-elapsed';
+  span.dataset.since = String(t0 - 3000);
+  span.textContent = 'keep';
+  rd.append(span);
+  Date.now = () => t0 + 65000;
+  try {
+    window.__np.timerTick();
+  } finally {
+    Date.now = realNow;
+  }
+  assert.equal(span.textContent, 'keep');
+  assert.equal(rd.querySelector('.rov-now [data-step-time]').textContent, '1m 11s', 'while the run\'s own rows tick');
+});
+
+// ── Run page restyle 11 (C9): the Memory tab — its rebuild keeps the open tab and the focus; its body ───────────────
+const MEM_PROJECTS = [{ name: 'proj', key: KEY, path: PROJECT, exists: true }];
+const memEntry = (over = {}) => ({ executionId: 'x:n_impl:1', nodeId: 'n_impl', agentKey: 'implementer', at: '2026-12-01T10:00:00Z',
+  added: [], modified: [], deleted: [], rejected: [], failed: [], ...over });
+const memOf = (...entries) => ({ changes: entries, totals: {} });
+const memNotes = (...names) => memOf(memEntry({ added: names.map((name) => ({ scope: 'global', name })) }));
+const memFrame = (ctx, memory, over = {}) => frame(ctx, { type: 'state', runId: R1, id: P1, status: 'running', memory, ...over });
+const rdTabKeys = (window) => [...window.document.querySelectorAll('#run-detail .rd-tab')].map((b) => b.dataset.sec);
+const memRows = (window) => [...secOf(window, 'memory').querySelectorAll('.rmem-list > li > .rmem-row')];
+/** The shared app read /api/projects once, at its first boot (no store keys): a projects-changed frame reads them again. */
+async function withKeyedProjects(ctx) { frame(ctx, { type: 'projects-changed' }); await settle(ctx.window, 6); }
+/** Back to the file's projects (no keys), so later tests see the app as they always did. */
+async function unkeyProjects(ctx) { ctx.box.projects = [{ name: 'proj', path: PROJECT, exists: true }]; await withKeyedProjects(ctx); }
+
+test('C9: a state frame with memory adds the Memory tab after Artifacts, with its count; its body lists one row per note', async () => {
+  await checkRows([
+    { name: 'the tab, its place, count, icon and level; the body\'s card, count line and rows; a project row links with the store key', run: async () => {
+      const ctx = await bootRunning({ projects: MEM_PROJECTS });
+      await withKeyedProjects(ctx);
+      await openRun(ctx);
+      const { window } = ctx;
+      assert.equal(tabOf(window, 'memory'), null, 'no memory yet: no tab');
+      memFrame(ctx, memOf(memEntry({ added: [{ scope: 'global', name: 'testing' }], modified: [{ scope: 'project', name: 'conv' }],
+        rejected: [{ scope: 'global', name: 'huge', reason: 'over the 32768-byte cap' }] })));
+      await settle(window);
+      const keys = rdTabKeys(window);
+      assert.equal(keys[keys.indexOf('artifacts') + 1], 'memory', keys.join());
+      const btn = tabOf(window, 'memory');
+      assert.equal(btn.querySelector('.rd-tab-badge').textContent, '2', 'the refused write is listed but not counted');
+      assert.equal(btn.dataset.minLevel, 'advanced');
+      assert.ok(btn.querySelector('svg'), 'the brain icon');
+      assert.match(btn.textContent, /Memory/);
+      openTab(window, btn);
+      await settle(window);
+      const card = secOf(window, 'memory').querySelector(':scope > .rov-card.rmem');
+      assert.ok(card, 'one card, the plan 2 shell');
+      assert.equal(card.querySelector(':scope > header.rov-card-head > h2.rov-title').textContent, 'Memory changes');
+      assert.equal(card.querySelector(':scope > header.rov-card-head > span.rov-count').textContent, '2 notes written by this run · 1 refused');
+      const rows = memRows(window);
+      assert.deepEqual(rows.map((a) => [a.tagName, a.getAttribute('href'), a.querySelector('.rmem-path').textContent, a.querySelector('.rmem-state')?.textContent ?? null,
+        a.querySelector('.rmem-agent').textContent]), [
+        ['A', '#settings/memory/testing', 'global/testing.md', null, 'implementer'],
+        ['A', `#projects/${KEY}/memory/conv`, 'project/conv.md', 'updated', 'implementer'],
+        ['A', '#settings/memory/huge', 'global/huge.md', 'refused', 'implementer'],
+      ]);
+      assert.ok(rows.every((a) => a.classList.contains('row-btn')), 'the product\'s row button');
+      assert.equal(rows[0].querySelector('.rmem-path').title, 'global/testing.md');
+      assert.deepEqual(rows.map((a) => a.querySelector('.rmem-state')?.classList.contains('is-bad') ?? null), [null, false, true]);
+      assert.equal(rows[2].querySelector('.rmem-state').title, 'over the 32768-byte cap');
+      assert.equal(rows[1].dataset.key, '0 mod project/conv.md');
+      await unkeyProjects(ctx);
+    } },
+    { name: 'at Simple the Memory button is built, tagged Advanced (a level-hidden tab keeps its button)', run: async () => {
+      const ctx = await bootRunning();
+      ctx.window.document.documentElement.dataset.level = 'simple';
+      await openRun(ctx);
+      memFrame(ctx, memNotes('a'));
+      await settle(ctx.window);
+      assert.equal(tabOf(ctx.window, 'memory')?.dataset.minLevel, 'advanced');
+    } },
+    { name: 'a run whose only memory events are a refused and a failed write gets no tab, also when the bar is rebuilt for another reason', run: async () => {
+      const ctx = await bootRunning();
+      await openRun(ctx);
+      const refused = memOf(memEntry({ rejected: [{ scope: 'global', name: 'huge', reason: 'big' }], failed: [{ scope: 'project', name: 'trap', reason: 'refused' }] }));
+      memFrame(ctx, refused);
+      await settle(ctx.window);
+      assert.equal(tabOf(ctx.window, 'memory'), null);
+      memFrame(ctx, refused, { sessionHosts: { s1: {} } });   // a session: the bar is rebuilt
+      await settle(ctx.window);
+      assert.ok(tabOf(ctx.window, 'sessions'), 'precondition: rebuilt');
+      assert.equal(tabOf(ctx.window, 'memory'), null, 'the tab is for changes only');
+    } },
+    { name: 'a finished run no frame described (hello only, no saved row yet) reads its saved detail; a frame\'s memory, null too, is the truth', run: async () => {
+      const ctx = await bootRunning();
+      ctx.box.runData = { state: { id: P1, status: 'done', steps: [] }, memory: memNotes('a') };
+      frame(ctx, { type: 'hello', runs: [live(R1, { pipelineId: P1, status: 'done' })] });
+      await settle(ctx.window, 4);
+      go(ctx.window, `running/${R1}`);
+      await settle(ctx.window, 8);
+      assert.equal(tabOf(ctx.window, 'memory')?.querySelector('.rd-tab-badge').textContent, '1', 'from the saved detail');
+      memFrame(ctx, null, { status: 'done' });
+      await settle(ctx.window, 6);
+      assert.equal(tabOf(ctx.window, 'memory'), null, 'the harness says nothing changed');
+    } },
+    { name: 'a saved detail whose memory is only in results.json: the tab and its rows', run: async () => {
+      const ctx = await bootRunning();
+      ctx.box.runData = { state: { id: P1, status: 'done', steps: [] }, results: { memory: memNotes('a', 'b') } };
+      frame(ctx, { type: 'hello', runs: [live(R1, { pipelineId: P1, status: 'done' })] });
+      await settle(ctx.window, 4);
+      go(ctx.window, `running/${R1}/details/memory`);
+      await settle(ctx.window, 8);
+      assert.equal(tabOf(ctx.window, 'memory')?.querySelector('.rd-tab-badge').textContent, '2');
+      assert.deepEqual(memRows(ctx.window).map((a) => a.getAttribute('href')), ['#settings/memory/a', '#settings/memory/b']);
+    } },
+  ]);
+});
+
+test('C9 review focus 1: the first note lands while the person reads another tab — one rebuild, the open tab stays, the focus goes back', async () => {
+  await checkRows([
+    { name: 'Logs open, its button focused: the first memory frame keeps Logs open and focused and adds Memory; a second does not rebuild', run: async () => {
+      const ctx = await bootRunning();
+      await openRun(ctx);
+      const { window } = ctx;
+      tabOf(window, 'logs').focus();
+      memFrame(ctx, memNotes('a'));
+      await settle(window);
+      assert.ok(tabOf(window, 'memory'), 'Memory was added');
+      assert.ok(tabOf(window, 'logs').classList.contains('active'), 'Logs stays open');
+      assert.equal(window.document.activeElement, tabOf(window, 'logs'), 'the focus is on the new Logs button');
+      const logs = tabOf(window, 'logs');
+      memFrame(ctx, memNotes('a', 'b'));
+      await settle(window);
+      assert.equal(tabOf(window, 'logs'), logs, 'the same button: no second rebuild');
+      assert.equal(tabOf(window, 'memory').querySelector('.rd-tab-badge').textContent, '2', 'the count follows');
+    } },
+    { name: 'a focused tab that is not the open one (Task, Logs open): its new button gets the focus', run: async () => {
+      const ctx = await bootRunning();
+      await openRun(ctx);
+      const { window } = ctx;
+      tabOf(window, 'task').focus();
+      memFrame(ctx, memNotes('a'));
+      await settle(window);
+      assert.ok(tabOf(window, 'memory') && tabOf(window, 'logs').classList.contains('active'));
+      assert.equal(window.document.activeElement, tabOf(window, 'task'));
+    } },
+    { name: 'Overview open, a button in the run card focused: the first memory frame leaves the focus on that button', run: async () => {
+      const ctx = await bootRunning();
+      await openRun(ctx);
+      const { window } = ctx;
+      click(window, tabOf(window, 'overview'));
+      await settle(window);
+      const btn = [...secOf(window, 'overview').querySelectorAll('.rd-glance button')].find((b) => !b.disabled);
+      assert.ok(btn, 'a button in the card');
+      btn.focus();
+      assert.equal(window.document.activeElement, btn, 'precondition');
+      memFrame(ctx, memNotes('a'));
+      await settle(window);
+      assert.ok(tabOf(window, 'memory') && tabOf(window, 'overview').classList.contains('active'));
+      assert.ok(btn.isConnected, 'the card was re-adopted');
+      assert.equal(window.document.activeElement, btn);
+    } },
+    { name: 'the focus in the open body (the Logs filter): it lands on the open tab\'s button, never <body>', run: async () => {
+      const ctx = await bootRunning();
+      await openRun(ctx);
+      const { window } = ctx;
+      const inner = secOf(window, 'logs').querySelector('input, button, select');
+      assert.ok(inner, 'a control in the Logs body');
+      inner.focus();
+      memFrame(ctx, memNotes('a'));
+      await settle(window);
+      assert.equal(window.document.activeElement, tabOf(window, 'logs'));
+    } },
+    { name: 'the focus outside the bar and the body is left alone', run: async () => {
+      const ctx = await bootRunning();
+      await openRun(ctx);
+      const { window } = ctx;
+      const outside = window.document.createElement('button');
+      window.document.body.appendChild(outside);
+      outside.focus();
+      memFrame(ctx, memNotes('a'));
+      await settle(window);
+      assert.equal(window.document.activeElement, outside);
+      outside.remove();
+    } },
+    { name: 'a run without a project (workMode none) with Logs open: the memory frame keeps Logs', run: async () => {
+      const ctx = await bootRunning();
+      await openRun(ctx, { workMode: 'none' });
+      const { window } = ctx;
+      assert.ok(tabOf(window, 'logs').classList.contains('active'), 'precondition: the route opened Logs');
+      memFrame(ctx, memNotes('a'), { workMode: 'none' });
+      await settle(window);
+      assert.ok(tabOf(window, 'memory'));
+      assert.ok(tabOf(window, 'logs').classList.contains('active'), 'not Artifacts: the mode did not turn none on this rebuild');
+    } },
+  ]);
+});
+
+test('C9: the open Memory body repaints only when its rows change, keeps the focused row, and links a project row on the first frame after the projects load', async () => {
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const ctx = await bootRunning({ projects: held });
+  frame(ctx, { type: 'projects-changed' });   // its read waits on `held`
+  await openRun(ctx);
+  const { window } = ctx;
+  memFrame(ctx, memOf(memEntry({ added: [{ scope: 'global', name: 'a' }, { scope: 'project', name: 'p' }] })));
+  await settle(window);
+  openTab(window, tabOf(window, 'memory'));
+  await settle(window);
+  assert.deepEqual(memRows(window).map((r) => r.tagName), ['A', 'DIV'], 'the project row before the projects load: no link');
+  const list = secOf(window, 'memory').querySelector('.rmem-list');
+  const first = memRows(window)[0];
+  first.focus();
+  memFrame(ctx, memOf(memEntry({ added: [{ scope: 'global', name: 'a' }, { scope: 'project', name: 'p' }] })));
+  await settle(window);
+  assert.equal(secOf(window, 'memory').querySelector('.rmem-list'), list, 'the same rows: the list is left as it was');
+  assert.equal(memRows(window)[0], first, 'and its rows');
+  memFrame(ctx, memOf(memEntry({ added: [{ scope: 'global', name: 'a' }, { scope: 'project', name: 'p' }] }), memEntry({ nodeId: 'n_rev', agentKey: 'reviewer', modified: [{ scope: 'global', name: 'a' }] })));
+  await settle(window);
+  assert.equal(memRows(window).length, 3, 'a row was added');
+  assert.equal(window.document.activeElement?.dataset?.key, '0 add global/a.md', 'the focused row keeps the focus');
+  assert.equal(tabOf(window, 'memory').querySelector('.rd-tab-badge').textContent, '3');
+  release(MEM_PROJECTS);
+  await settle(window, 6);
+  assert.equal(memRows(window)[1].tagName, 'DIV', 'precondition: no frame yet since the projects loaded');
+  memFrame(ctx, memOf(memEntry({ added: [{ scope: 'global', name: 'a' }, { scope: 'project', name: 'p' }] }), memEntry({ nodeId: 'n_rev', agentKey: 'reviewer', modified: [{ scope: 'global', name: 'a' }] })));
+  await settle(window);
+  assert.equal(memRows(window)[1].getAttribute('href'), `#projects/${KEY}/memory/p`, 'the store key landed: the row links');
+  await unkeyProjects(ctx);
+});
+
+// The deep link to …/details/memory before the hello is in test/ui-run-tabs-more.test.mjs: this file's shared app is always
+// hello-seeded, so an unknown run's link is bounced to #runs.
+
+test('C9: a finished run with Memory open hands over to its saved run on …/details/memory, Memory open', async () => {
+  const ctx = await bootRunning();
+  await openRun(ctx);
+  const { window } = ctx;
+  memFrame(ctx, memNotes('a'));
+  await settle(window);
+  click(window, tabOf(window, 'memory'));
+  await settle(window);
+  assert.equal(window.location.hash, `#running/${R1}/details/memory`);
+  ctx.box.detail = { id: P1, body: { state: { id: P1, status: 'done', steps: [] }, results: null, artifacts: [], memory: memNotes('a') } };
+  ctx.box.rows = [HISTORY_ROW, { ...HISTORY_ROW, id: P1, status: 'done' }];
+  frame(ctx, { type: 'done', runId: R1, status: 'done' });
+  await settle(window, 10);
+  assert.equal(window.location.hash, `#history/${KEY}/${P1}/details/memory`);
+  assert.ok(window.document.querySelector('#hist-detail .hd-tab[data-sec="memory"]')?.classList.contains('active'), 'the saved Memory tab is open');
+  assert.equal(window.document.querySelectorAll('#hist-detail .hd-sec[data-sec="memory"] .rmem-row').length, 1);
+});
+
+test('C9: Q&A counts the questions while they wait, in amber (is-attn); a rebuilt bar keeps the mark; answered, the count goes', async () => {
+  const ctx = await bootRunning();
+  await openRun(ctx);
+  const { window } = ctx;
+  const qa = () => tabOf(window, 'qa').querySelector('.rd-tab-badge');
+  assert.equal(qa(), null, 'no question, no count');
+  frame(ctx, { type: 'question', runId: R1, ...clarify() });
+  await settle(window);
+  assert.equal(qa()?.textContent, '2', 'two questions wait');
+  assert.equal(qa().classList.contains('is-attn'), true);
+  memFrame(ctx, memNotes('a'));
+  await settle(window);
+  assert.ok(tabOf(window, 'memory'), 'precondition: the bar was rebuilt');
+  assert.equal(qa()?.classList.contains('is-attn'), true, 'the rebuilt bar keeps the mark');
+  assert.equal(tabOf(window, 'memory').querySelector('.rd-tab-badge').classList.contains('is-attn'), false, 'only Q&A');
+  frame(ctx, { type: 'question-resolved', runId: R1, id: 'q1' });
+  await settle(window);
+  assert.equal(qa(), null, 'answered: the resolve frame alone takes the count away');
+});
+
+test('C9: a gate question counts its issues on Q&A, in amber', async () => {
+  const ctx = await bootRunning();
+  await openRun(ctx);
+  const { window } = ctx;
+  frame(ctx, { type: 'question', runId: R1, id: 'g1', kind: 'gate', issues: [{ severity: 'major', title: 'Missing test', detail: 'x' }, { severity: 'critical', title: 'Bug', detail: 'y' }, { severity: 'major', title: 'Docs', detail: 'z' }] });
+  await settle(window);
+  const badge = tabOf(window, 'qa').querySelector('.rd-tab-badge');
+  assert.equal(badge?.textContent, '3');
+  assert.ok(badge.classList.contains('is-attn'));
 });

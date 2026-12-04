@@ -3,11 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import YAML from 'yaml';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TOOL = join(ROOT, 'tools', 'quarantine.mjs');
@@ -21,7 +21,7 @@ const ctx = (extra = {}) => ({ exists: () => true, tiers: { slow: ['test/orchest
 
 /** A fixture repo root: test/tiers.json, test/quarantine.json, a package.json and the given files. */
 function fixture(entries, files = {}, scripts = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'worca-cc-quarantine-'));
+  const root = tmpDir('worca-cc-quarantine-');
   const put = (rel, body) => { mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), body); };
   put('test/tiers.json', JSON.stringify({ slow: [], keepFast: [] }));
   put('test/quarantine.json', JSON.stringify({ entries }));
@@ -55,7 +55,7 @@ test('entryKind: test file, Playwright spec and CDP proof by path alone; anythin
 
 test('readQuarantine: a missing file is an empty list; bad JSON and a missing entries array throw named errors', async () => {
   const { readQuarantine } = await Q();
-  const root = mkdtempSync(join(tmpdir(), 'worca-cc-quarantine-read-'));
+  const root = tmpDir('worca-cc-quarantine-read-');
   try {
     assert.deepEqual(readQuarantine(root), []);
     mkdirSync(join(root, 'test'));
@@ -216,7 +216,7 @@ test('renderQuarantineSummary: one row per entry in list order, rates, no runs y
 
 test('run and report end to end: a passing and a failing entry, exit 0, 3/3 and 0/1 rates, the history holds 3 runs', () => {
   const root = fixture([ok('test/pass.test.mjs'), ok('test/fail.test.mjs')], { 'test/pass.test.mjs': PASS, 'test/fail.test.mjs': FAIL });
-  const work = mkdtempSync(join(tmpdir(), 'worca-cc-quarantine-work-'));
+  const work = tmpDir('worca-cc-quarantine-work-');
   try {
     const list = cli(['list', '--kind', 'test', '--root', root]);
     assert.equal(list.status, 0, list.stderr);
@@ -255,7 +255,7 @@ test('run and report end to end: a passing and a failing entry, exit 0, 3/3 and 
 
 test('report: a spec entry with no spec results file reads not run, and its counts stay the seeded history\'s', () => {
   const root = fixture([ok('test/pass.test.mjs'), ok('e2e/extension/flaky.spec.mjs')], { 'test/pass.test.mjs': PASS, 'e2e/extension/flaky.spec.mjs': '' });
-  const work = mkdtempSync(join(tmpdir(), 'worca-cc-quarantine-notrun-'));
+  const work = tmpDir('worca-cc-quarantine-notrun-');
   try {
     const out = join(work, 'results-tests.json');
     writeFileSync(out, JSON.stringify({ 'test/pass.test.mjs': { result: 'pass', seconds: 1 } }));
@@ -274,7 +274,7 @@ test('report: a spec entry with no spec results file reads not run, and its coun
 
 test('report: overlapping runs lose no record: histories in per-run folders of --history-in are unioned by runId', () => {
   const root = fixture([ok('test/pass.test.mjs')], { 'test/pass.test.mjs': PASS });
-  const work = mkdtempSync(join(tmpdir(), 'worca-cc-quarantine-union-'));
+  const work = tmpDir('worca-cc-quarantine-union-');
   try {
     const out = join(work, 'results-tests.json');
     writeFileSync(out, JSON.stringify({ 'test/pass.test.mjs': { result: 'pass', seconds: 1 } }));
@@ -294,7 +294,7 @@ test('report: overlapping runs lose no record: histories in per-run folders of -
 
 test('an invalid list makes run and report exit 2 with the problem on stderr; an unknown command exits 2', () => {
   const root = fixture([{ path: 'test/a.test.mjs', exitCondition: 'e' }], { 'test/a.test.mjs': PASS });
-  const work = mkdtempSync(join(tmpdir(), 'worca-cc-quarantine-bad-'));
+  const work = tmpDir('worca-cc-quarantine-bad-');
   try {
     const run = cli(['run', '--kind', 'test', '--out', join(work, 'r.json'), '--root', root]);
     assert.equal(run.status, 2, run.stdout + run.stderr);
@@ -378,7 +378,7 @@ test('ci.yml holds no quarantine job, and the CI gate does not need one', () => 
 
 test('run --kind proof runs each listed proof and report shows its pass rate', () => {
   const root = fixture([ok('tools/verify-ok-cdp.mjs'), ok('tools/verify-bad-cdp.mjs')], { 'tools/verify-ok-cdp.mjs': 'process.exit(0);\n', 'tools/verify-bad-cdp.mjs': 'process.exit(1);\n' });
-  const work = mkdtempSync(join(tmpdir(), 'worca-cc-quarantine-proof-'));
+  const work = tmpDir('worca-cc-quarantine-proof-');
   try {
     const out = join(work, 'results-proofs.json');
     const r = cli(['run', '--kind', 'proof', '--out', out, '--root', root]);

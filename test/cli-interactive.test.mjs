@@ -24,9 +24,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync, chmodSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { writeFileSync, chmodSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -36,6 +35,7 @@ import { GRAPH_DEFAULT_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs'
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { readStepQuestions } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
@@ -166,7 +166,7 @@ const POSIX_STUB = { skip: process.platform === 'win32' ? 'the failing-claude st
 const POSIX_SIGINT = { skip: process.platform === 'win32' ? 'SIGINT is not deliverable to a child on Windows (kill = TerminateProcess)' : false };
 
 function failingClaudeBin(message) {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-cliix-bin-'));
+  const dir = tmpDir('worca-cc-cliix-bin-');
   scratch.push(dir);
   const calls = join(dir, 'calls');
   mkdirSync(calls);

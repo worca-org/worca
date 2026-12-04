@@ -7,6 +7,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { normalizeShape } from '../src/shared/graph/assemble.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -52,7 +53,7 @@ test('Auto on cursor: Claude classifies (Claude\'s sign-in, no cursor-agent bin)
   const { join } = await import('node:path');
   const { addGlobalModel } = await import('../src/core/settings.mjs');
   const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
-  const home = mkdtempSync(join(tmpdir(), 'worca-auto-cursor-home-'));
+  const home = tmpDir('worca-auto-cursor-home-');
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   try {
     mkdirSync(join(home, '.worca-cc'), { recursive: true });

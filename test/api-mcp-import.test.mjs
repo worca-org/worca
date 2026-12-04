@@ -5,10 +5,10 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -17,8 +17,8 @@ useTempHome(after);
 const ENV_KEYS = ['HOME', 'USERPROFILE', 'CODEX_HOME', 'XDG_CONFIG_HOME', 'APPDATA', 'WORCA_ALLOWED_HOSTS', 'WORCA_CONTAINER',
   'WORCA_DATA_DIR', 'WORCA_ASK_NO_HOME_CONFIGS', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME'];
 const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
-const home = realpathSync(mkdtempSync(join(tmpdir(), 'worca-api-mcp-import-home-')));
-const projDir = realpathSync(mkdtempSync(join(tmpdir(), 'worca-api-mcp-import-proj-')));
+const home = realpathSync(tmpDir('worca-api-mcp-import-home-'));
+const projDir = realpathSync(tmpDir('worca-api-mcp-import-proj-'));
 for (const k of ENV_KEYS) delete process.env[k];
 process.env.HOME = home;
 process.env.USERPROFILE = home;
@@ -203,7 +203,7 @@ test('9. bad bodies answer 400 before any discovery', async () => {
 // a person. So the import route's own agentMayBeCaller line (D6, as on the cards route) is an equivalent mutant
 // in-process: nothing here can reach it with a possible agent caller.
 test('10. under agent isolation both routes need the UI token', async () => {
-  const homeOs = mkdtempSync(join(tmpdir(), 'worca-api-mcp-import-agent-'));
+  const homeOs = tmpDir('worca-api-mcp-import-agent-');
   process.env.WORCA_AGENT_USER = 'worca-agent';
   process.env.WORCA_AGENT_HOME = join(homeOs, 'agent');
   try {

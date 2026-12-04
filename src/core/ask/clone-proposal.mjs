@@ -8,14 +8,16 @@
 import { planClone, CloneError } from '../clone-project.mjs';
 import { isAzureHost } from '../../shared/azure-remote.mjs';
 import { isBitbucketHost } from '../../shared/bitbucket-remote.mjs';
+import { isBitbucketServerHost } from '../bitbucket-server-credentials.mjs';
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 // eslint-disable-next-line no-control-regex
 const BREAKS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
 const clip = (v, n) => String(v ?? '').replace(BREAKS_RE, ' ').slice(0, n);
 
-/** How the clone authenticates, in words for the card. `mode` = githubMode(), `adoMode` / `bbMode` = the Azure / Bitbucket credential modes. */
-export function hostCredentialLabel(mode, { host = 'github.com', appId = null, adoMode = 'none', bbMode = 'none', asPerson = null } = {}) {
+/** How the clone authenticates, in words for the card. `mode` = githubMode(), `adoMode` / `bbMode` / `bbServerMode`
+ *  = the Azure / Bitbucket Cloud / Bitbucket Server credential modes. */
+export function hostCredentialLabel(mode, { host = 'github.com', appId = null, adoMode = 'none', bbMode = 'none', bbServerMode = 'none', asPerson = null } = {}) {
   if (isAzureHost(host)) {
     if (adoMode === 'split') return 'the Azure DevOps read token (WORCA_ADO_READ_TOKEN)';
     if (adoMode === 'single') return 'the Azure DevOps token (WORCA_ADO_TOKEN)';
@@ -25,6 +27,11 @@ export function hostCredentialLabel(mode, { host = 'github.com', appId = null, a
     if (bbMode === 'split') return 'the Bitbucket read token (WORCA_BB_READ_TOKEN)';
     if (bbMode === 'single') return 'the Bitbucket token (WORCA_BB_TOKEN)';
     return 'none (Bitbucket: set WORCA_BB_TOKEN): public repositories only';
+  }
+  if (isBitbucketServerHost(host)) {
+    if (bbServerMode === 'split') return 'the Bitbucket Server read token (WORCA_BB_SERVER_READ_TOKEN)';
+    if (bbServerMode === 'single') return 'the Bitbucket Server token (WORCA_BB_SERVER_TOKEN)';
+    return 'none (Bitbucket Server: set WORCA_BB_SERVER_HOSTS + WORCA_BB_SERVER_TOKEN): public repositories only';
   }
   if (host !== 'github.com') return `none (${host} is not GitHub): public repositories only`;
   // "Push as me" (WORCA_GH_AS_PERSON): the person's own GitHub when they connected it on the key page.

@@ -10,9 +10,8 @@
 
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
+import { rm, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
@@ -27,6 +26,7 @@ import { workspaceStorePath } from '../src/core/store.mjs';
 import { getDb, _resetForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const created = [];
 after(async () => {
@@ -36,7 +36,7 @@ after(async () => {
 });
 
 async function freshHome() {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-ws-home-'));
+  const dir = tmpDir('worca-cc-ws-home-');
   created.push(dir);
   _resetForTests();
   process.env.WORCA_HOME = dir;

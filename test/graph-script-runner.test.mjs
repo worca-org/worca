@@ -6,8 +6,7 @@
 // errorClass:null (D9) so classifyError can never read "timed out" as network.
 import { test, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -23,6 +22,7 @@ import { stripHostCredentials } from '../src/core/host-credentials.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { AWAIT_PORT, PARAMS_PORT } from '../src/shared/graph/constants.mjs';
 import { probePython, resetPythonProbe } from '../src/core/graph/python-probe.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // mockEnabled() also reads the environment; these tests pin `ctx.mock === false` and WORCA_MOCK=0, so an
 // ambient flag (a developer shell, a smoke run's leftovers) must not leak in (v2 R9).
@@ -30,7 +30,7 @@ delete process.env.WORCA_MOCK;
 delete process.env.ORCH_MOCK;
 
 const scratch = [];
-const tmp = (p) => { const d = mkdtempSync(join(tmpdir(), p)); scratch.push(d); return d; };
+const tmp = (p) => { const d = tmpDir(p); scratch.push(d); return d; };
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true }); });
 const NODE = JSON.stringify(process.execPath);                    // quoted for sh / cmd
 

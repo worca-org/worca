@@ -5,13 +5,13 @@
 // built-in) is inherited, not re-implemented here.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createAskModels, askCatalog, validateModelEffort } from '../src/core/ask/models.mjs';
 import { PREDEFINED_MODELS, EFFORTS, _setRoleAuthForTests, _resetRoleAuthForTests } from '../src/core/config.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // The real catalog reads settings.json under HOME (global models) and the
 // model_cost_flags table under WORCA_HOME — sandbox both so the bound-defaults
@@ -20,7 +20,7 @@ useTempHome(after);
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-ask-models-'));
+  sandboxHome = tmpDir('worca-ask-models-');
   for (const k of ['HOME', 'USERPROFILE']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;

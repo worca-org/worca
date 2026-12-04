@@ -14,8 +14,6 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { enqueuePipelineCommand, claimPipelineCommand, reapPipelineCommands, discardPendingPipelineCommands } from '../src/core/pipeline-commands.mjs';
 import { RunHarness } from '../src/core/run-harness.mjs';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gitDir } from './helpers/git-dir.mjs';
 import { graphResumePoint } from './helpers/graph-templates.mjs';
@@ -23,6 +21,7 @@ import { projectKey } from '../src/core/store.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { createTicket, resumeTicketsFor } from '../src/core/scheduler.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
@@ -66,7 +65,7 @@ async function insertParked({ id, title, status = 'paused' }) {
     INSERT INTO pipelines (id, project_key, target, title, status, phase, cycle, started_at, updated_at, resume_point)
     VALUES (?, ?, 'project', ?, ?, 'plan', 1, ?, ?, ?)
   `).run(id, projectKey(dir), title, status, iso, iso,
-    JSON.stringify(graphResumePoint({ pipelineDir: mkdtempSync(join(tmpdir(), 'cli-stop-pdir-')) })));
+    JSON.stringify(graphResumePoint({ pipelineDir: tmpDir('cli-stop-pdir-') })));
 }
 
 const commandsOf = (pipelineId) => getDb().prepare(
@@ -292,7 +291,7 @@ test('stop a PAUSED run whose project is not registered here: refused, with how 
     INSERT INTO pipelines (id, project_key, target, title, status, phase, cycle, started_at, updated_at, resume_point)
     VALUES (?, ?, 'project', ?, 'paused', 'plan', 1, ?, ?, ?)
   `).run('hhh10006', projectKey(gitDir('cli-hhh10006')), 'unregistered', iso, iso,
-    JSON.stringify(graphResumePoint({ pipelineDir: mkdtempSync(join(tmpdir(), 'cli-stop-pdir-')) })));
+    JSON.stringify(graphResumePoint({ pipelineDir: tmpDir('cli-stop-pdir-') })));
   const r = await run(['stop', 'hhh10006']);
   assert.equal(r.code, 1, r.stderr);
   assert.match(r.stderr, /not onboarded on this machine — register it \(worca add --path <project dir>\) or run this from the project directory/);

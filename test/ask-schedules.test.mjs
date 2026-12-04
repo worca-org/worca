@@ -6,9 +6,8 @@
 // real tool bundle reads, previews and makes the small reversible changes directly.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { WebSocket } from 'ws';
@@ -19,6 +18,7 @@ import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { _stopToolProbes } from '../src/core/preflight.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 useSandboxHome(after);
@@ -39,10 +39,10 @@ function gitInit(dir) {
 }
 
 before(async () => {
-  cwdSandbox = mkdtempSync(join(tmpdir(), 'worca-cc-asksched-cwd-'));
+  cwdSandbox = tmpDir('worca-cc-asksched-cwd-');
   gitInit(cwdSandbox);
   process.chdir(cwdSandbox);
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-asksched-'));
+  homeDir = tmpDir('worca-cc-asksched-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
@@ -51,7 +51,7 @@ before(async () => {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
   wsBase = `ws://127.0.0.1:${srv.address().port}/ws`;
-  projectDir = mkdtempSync(join(tmpdir(), 'worca-cc-asksched-proj-'));
+  projectDir = tmpDir('worca-cc-asksched-proj-');
   gitInit(projectDir);
   const { addProject, listProjects } = await import('../src/core/projects.mjs');
   await addProject({ name: 'demo', path: projectDir });

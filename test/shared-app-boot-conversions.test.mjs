@@ -8,11 +8,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as acorn from 'acorn';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { listTestNames } from '../tools/test-each-alone.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // The speed-up tool owns the sibling rule. Loaded this way so a tool that does not load fails only the tests that need it.
 const speedup = await import('../tools/ui-boot-speedup.mjs').catch((error) => ({ error }));
@@ -334,7 +334,7 @@ const node = (args, extraEnv = {}) => {
 
 // Runs a file whole through the runner, counting every app.js load of its process from outside the helper.
 function runWhole(file) {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-app-loads-'));
+  const dir = tmpDir('worca-cc-app-loads-');
   try {
     const counter = join(dir, 'count-app-loads.mjs');
     const loads = join(dir, 'loads.txt');

@@ -4,6 +4,7 @@ import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runPageOn, runPanel } from './helpers/run-page-boot.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { cssRules } from './helpers/css-rules.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const app = useSharedApp({ before, beforeEach, after });
@@ -81,26 +82,38 @@ test('the step card\'s head says whose turn it is, once (the run page heading st
 });
 
 test('shaped run waiting on its plan: question above the tabs, status card hidden whole, Pause hidden, top bar ⋯', async () => {
-  const { ctx } = await openPlan();
+  const { ctx } = await openPlan({ row: { pipelineId: 'pplan001' } });
   const g = glance(ctx);
   assertQuestionAboveTabs(ctx);
   assert.equal(doc(ctx).querySelector('#run-detail .rd-questions').hidden, false);
   assert.equal(g.dataset.shaperWait, 'plan');
   assert.equal(g.querySelector('.rd-wait-more'), null, 'D1: no Run details › — the whole card hides');
   const bar = doc(ctx).querySelector('#run-detail .rd-bar-end');   // the bar's controls, at the end of the header's title row
-  assert.ok(bar.hasAttribute('data-shaped'));
+  // Run page restyle 09 (D4): a shaped run's bar folds nothing; Run after is its own button there too (Advanced).
+  assert.equal(bar.hasAttribute('data-shaped'), false);
+  assert.equal(bar.querySelector('.rd-after').hidden, false);
+  assert.equal(bar.querySelector('.rd-after').dataset.minLevel, 'advanced');
   assert.equal(bar.querySelector('.rd-pause').hidden, true);
   assert.equal(bar.querySelector('.rd-stop').hidden, false);
   const barMore = bar.querySelector('.rd-bar-more');
   assert.equal(barMore.hidden, false);
   click(ctx, barMore);
   const labels = menuLabels(ctx);
-  assert.deepEqual(labels.slice(0, 3), ['As set up', 'Answer for me now', 'Never on this run']);
-  assert.equal(labels.at(-1), 'Terminal');
+  // Run page restyle 09 (C5): Save as preset and Rerun when offered, then Away mode's three options; no tool on a wide page.
+  const away = labels.indexOf('As set up');
+  assert.deepEqual(labels.slice(away, away + 3), ['As set up', 'Answer for me now', 'Never on this run']);
+  assert.ok(away > labels.indexOf('Rerun') && labels.indexOf('Rerun') >= 0, labels.join(', '));
+  assert.ok(labels.slice(0, away).every((l) => l === 'Save as preset' || l === 'Rerun'), labels.join(', '));
+  assert.ok(!labels.includes('Terminal'), 'a wide page lists no tool');
   click(ctx, barMore);                                    // the second click closes it
-  doc(ctx).querySelector('#run-detail > .rd').dataset.presentation = 'panel';   // as presentRunScreenInPanel sets it
+  const rd = doc(ctx).querySelector('#run-detail > .rd');
+  rd.getBoundingClientRect = () => ({ width: 700, height: 600, top: 0, left: 0, right: 700, bottom: 600 });   // a narrow run screen
   click(ctx, barMore);
-  assert.ok(!menuLabels(ctx).includes('Terminal'), 'the Chat panel has no terminal');
+  assert.ok(!menuLabels(ctx).includes('Terminal'), 'a narrow full page lists no tool either: its bar shows them');
+  click(ctx, barMore);
+  rd.dataset.presentation = 'panel';                      // as presentRunScreenInPanel sets it
+  click(ctx, barMore);
+  assert.ok(!menuLabels(ctx).includes('Terminal'), 'the Chat panel lists no tool, narrow or not');
 });
 
 // A step in flight: the one run model reads a running run with no step as Starting, which offers no Pause (slice 4).
@@ -130,7 +143,6 @@ test('an unshaped run: today\'s top bar and layout', async () => {
   assertQuestionAboveTabs(ctx);
   assert.equal(doc(ctx).querySelector('#run-detail .rd-night-sec'), null);
   const bar = doc(ctx).querySelector('#run-detail .rd-bar-end');   // the bar's controls, at the end of the header's title row
-  assert.equal(bar.hasAttribute('data-shaped'), false);
   // Run 3 (D13): every run page's bar folds its secondary controls into ⋯, shaped or not.
   assert.equal(bar.querySelector('.rd-bar-more').hidden, false);
   // The plan still waits: the one run model's Needs you actions (slice 4) less Answer (the card is right under the
@@ -139,23 +151,34 @@ test('an unshaped run: today\'s top bar and layout', async () => {
   assert.equal(bar.querySelector('.rd-pause').hidden, true);
 });
 
-test('wide pane: the card splits 70:30, but a shaped run waiting on the person stays one column (D30); the live graph is a column item', () => {
+test('every width: the card is one column of stretched cards (run 06: no 70:30 split); the Live workflow card is no fog', () => {
   const css = readStyleCss();
-  const at = css.indexOf('@container rd (min-width: 960px)');
-  assert.ok(at > -1, 'a wide pane splits the card');
-  const wide = css.slice(at, css.indexOf('\n}\n', at));
-  const rules = wide.match(/\.rd-glance[^{]*\{/g) || [];
-  assert.ok(rules.length, 'the wide rules key on the glance');
-  // Its card hides while it waits (run 4 D1), so no wide rule may place it.
-  for (const r of rules) assert.match(r, /^\.rd-glance:not\(\[data-shaper-wait\]\) > \.rd-sheet/, r);
-  assert.match(wide, /grid-template-columns:minmax\(0,7fr\) minmax\(0,3fr\)/);
-  // No Live view switch or layout state: the live graph is a plain item of the card's right column (.rd-sheet-nav),
-  // so it hides with the card while a shaped run waits.
+  // Run page restyle run 06: the Overview is one column at every width. A grid or a centred column would size each
+  // card to its content (the details strip, an inline-size container, to nothing).
+  const card = cssRules(css).filter((r) => /\.rd-glance\b/.test(r.sel) && /\.rd-sheet\b/.test(r.sel));
+  assert.ok(card.length, 'the glance\'s card has rules');
+  for (const r of card) {
+    assert.doesNotMatch(r.body, /(^|;)\s*display:grid\s*(;|$)/, `${r.media} ${r.sel}`);
+    assert.doesNotMatch(r.body, /(^|;)\s*align-items:center\s*(;|$)/, `${r.media} ${r.sel}`);
+  }
+  // Now or Result beside Where the work is: the pair wraps to one column when there is no room.
+  assert.ok(cssRules(css).some((r) => r.sel === '.rov-pair' && r.media === '' && /(^|;)\s*flex-wrap:wrap\s*(;|$)/.test(r.body)), '.rov-pair wraps');
+  // Run page restyle 12: the fogged graphic is gone. The Live workflow card is the glance's last card: its own rule hides
+  // it while a shaped run waits (the sheet's rule below stays exact), and the Chat run panel shows it at every width.
   assert.doesNotMatch(css, /data-live=/);
-  assert.doesNotMatch(css, /rd-live-switch|rd-live-row/);
-  assert.match(css, /\.rd-live\{cursor:pointer;/);
-  // The Chat run panel keeps the live graph once it is wide enough for two columns; a narrow panel has no room for it.
-  assert.match(css, /@container rd \(max-width: 959\.98px\)\{ \.rd\[data-presentation="panel"\] \.rd-live\{display:none;\} \}/);
+  assert.doesNotMatch(css, /rd-live/, 'no .rd-live rule left');
+  const rules = cssRules(css);
+  // Any rule whose subject is the card itself, under any host (`.crp`, `[data-presentation]`, a container query), counts.
+  const hidesCard = (r) => r.sel.split(',').some((s) => /\.rwf(?![\w-])[^\s>+~]*$/.test(s.trim())) && /(^|;)\s*display:\s*none/.test(r.body);
+  assert.deepEqual(rules.filter(hidesCard).map((r) => `${r.media} ${r.sel}`.trim()), ['.rd-glance[data-shaper-wait] > .rwf'],
+    'no rule hides the card in the panel: the shaped wait\'s is the only one');
+  assert.match(css, /\.rd-glance\[data-shaper-wait\] > \.rwf\{display:none;\}/);
+  // The step view's camera glides only over a mount already placed (its first fit jumps), and no mask sits on the cards'
+  // stage: a masked element is the backdrop root of the cards' glass, which would stop blurring the dots.
+  const glide = rules.filter((r) => /\.rwf\b/.test(r.sel) && /\.gv-world\b/.test(r.sel) && /(^|;)\s*transition:\s*transform/.test(r.body));
+  assert.ok(glide.length, 'the step view glides');
+  for (const r of glide) assert.match(r.sel, /\.rwf-well\[data-placed\]/, r.sel);
+  assert.deepEqual(rules.filter((r) => /\.rwf\b/.test(r.sel) && /\.gv-stage\b/.test(r.sel) && /mask/.test(r.body)).map((r) => r.sel), []);
   // The title keeps a readable width: the header row wraps the controls under it instead of squeezing it to "Merg…".
   assert.match(css, /:is\(\.rd-row1,\.hd-row1\):has\(> \.rd-bar-end\)\{flex-wrap:wrap;/);
   // 330px: the unboxed header is 50px wider than the boxed one was, so a lower basis would keep the controls beside a

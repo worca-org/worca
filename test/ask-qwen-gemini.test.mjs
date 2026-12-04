@@ -2,8 +2,7 @@
 // MCP child's file tools, the catalog (no effort vocabulary), the prompt, the turn's readiness gate (support check,
 // self-test, preflight), the watchdog, the resume fallback, the title, and the panel's engine rules.
 import { test, after } from 'node:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -17,10 +16,11 @@ import { createThread, appendMessage, getMessage, getThread } from '../src/core/
 import { ASK_ENGINES } from '../src/core/model-env.mjs';
 import { ASK_CHAT_ENGINES, attachRefusal, pickerGroups, isEngineSetupNotice } from '../ui/public/ask-engine.mjs';
 import { chatDescriptor } from '../src/core/engines/chat.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const prevHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
-const scratchHome = mkdtempSync(join(tmpdir(), 'worca-ask-qg-home-'));
+const scratchHome = tmpDir('worca-ask-qg-home-');
 process.env.HOME = scratchHome; process.env.USERPROFILE = scratchHome; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 after(() => {
   for (const [k, v] of [['HOME', prevHome.HOME], ['USERPROFILE', prevHome.USERPROFILE], ['WORCA_TEST_ALLOW_HOME_FALLBACK', prevHome.ALLOW]]) {
@@ -197,7 +197,7 @@ for (const E of ENGINES_UNDER_TEST) {
   });
 
   test(`a ${E.label} chat stays local where runs default to E2B (no sandbox runs ${E.label} yet): no execution environment, no refusal`, async () => {
-    const home = mkdtempSync(join(tmpdir(), 'worca-qg-e2b-home-'));
+    const home = tmpDir('worca-qg-e2b-home-');
     mkdirSync(join(home, '.worca-cc'), { recursive: true });
     writeFileSync(join(home, '.worca-cc', 'settings.json'), JSON.stringify({ execEnv: 'e2b' }));
     const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };

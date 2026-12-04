@@ -1,7 +1,7 @@
-// The stat tiles: a row of `div.rd-stats > div > b + span`, the value above its label. Shared by the run page
-// (ui/public/app.js, through glanceTiles) and the feature page's Overview card (ui/public/shape/overview-card.mjs).
-// Pure DOM over the given `doc`, no globals and no work at import; the run page passes its own formatters.
-import { renderCountsNode } from './folder-changes.mjs';
+// The stat tiles: a row of `div.rd-stats > div > b + span`, the value above its label, drawn by the feature page's
+// Overview card (ui/public/shape/overview-card.mjs). The run pages draw none: their Time, Cost and Changes are the
+// Progress card's numerals (ui/public/run-overview.mjs, run page restyle run 06). Pure DOM over the given `doc`, no
+// globals and no work at import.
 
 /** tiles: [{ value: string | Node, label, cls?, title?, href? }] -> div.rd-stats, or null when there is none. */
 export function statTiles(doc, tiles) {
@@ -30,23 +30,4 @@ export function statTiles(doc, tiles) {
   }
   row.dataset.n = String(row.childElementCount);
   return row;
-}
-
-/** The run page's tiles: time, cost, then the files changed. fmt = { duration, usd, fileCounts }. */
-export function glanceTiles(doc, { summary = null, liveFiles = null, activeMs = null, cost = null, costNote = '', ticking = false, changes = null, diffHref = '' } = {}, fmt) {
-  const specs = [];
-  if (activeMs != null) specs.push({ value: fmt.duration(activeMs) || '0s', label: 'time', cls: ticking ? 'run-time' : '' });
-  if (cost != null) specs.push({ value: fmt.usd(cost), label: costNote || 'cost' });
-  if (changes) specs.push({ value: renderCountsNode(doc, changes), label: 'files changed', cls: 'fc-tile' });
-  else if (summary) {
-    const files = (summary.filesNew || 0) + (summary.filesChanged || 0);
-    specs.push({
-      value: fmt.fileCounts(doc, { added: summary.linesAdded || 0, removed: summary.linesRemoved || 0 }),
-      label: `${files} file${files === 1 ? '' : 's'} changed`,
-      href: diffHref,
-    });
-  } else if (liveFiles != null) {
-    specs.push({ value: String(liveFiles), label: `file${liveFiles === 1 ? '' : 's'} changed` });
-  }
-  return statTiles(doc, specs);
 }

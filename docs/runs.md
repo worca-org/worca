@@ -57,17 +57,33 @@ work is committed to its own `worca-cc/…` branch, ready for **Create PR**.
 
 Every finished run keeps its full record, with one tab for each part:
 
-- **Overview**: the review verdict and its findings, time and cost, and how many files changed.
+- **Overview**: time and cost, and, once the run is done, how many files changed, in its Progress card, which ends with
+  the row that needs you: the one thing the run needs from you, most urgent first (a question, kept work, a cost pause,
+  a failure, a pull request's conflicts or stopped watch, Away mode's answers, a warning), with the button that does
+  it. The others show once it clears. Beside **Where the work is** (the branch, the pull request and where the work
+  lands, every stop shown; before a pull request opens its stop says what the run's PR policy does, "Not opened by
+  this run · Worca default"), **Now** says what runs, one row per task or step with its time and model, and once the
+  run finished its work **Result** gives the review's verdict, the tasks done, the files changed and the artifacts,
+  each a way into its tab. The **Details** strip holds the labels, cost tags, group, where the agents ran
+  (Sandbox), what it reran and, at Expert, its worktree (the line under the run's title names its project and when it
+  started); the findings, the Perspective checklists and the skills follow, each in its own card. The **Live
+  workflow** card ends it (**Workflow** once the run ended): the run's workflow graph, with a switch to show or hide it
+  that is remembered for every run.
 - **Task**: the task the run was started with.
 - **Diff**: every changed file with its +/− and patch. It takes line comments ([Diff comments](diff-comments.md)).
 - **Artifacts**: the plans, reviews and other files the steps wrote.
+- **Memory**, on a run that changed memory: one row for each note it wrote, removed, or left waiting for approval
+  (a run in a sandbox), per step, with the agent that wrote it. A row opens the note in its Memory view; the row of
+  a removed note or of a failed write opens nothing. A write the store refused or that failed is listed too, its
+  "refused" or "failed" in red, with the reason on hover. A live run shows the tab as soon as its first note is stored.
 - **Actions**.
 - **Workflow**: the graph as it ran. At Expert it adds time and cost per step.
-- **Q&A**: the clarify answers and any questions asked mid-run.
+- **Q&A**: the clarify answers and any questions asked mid-run. While a live run's questions wait, the tab counts them
+  in amber.
 - **Logs**, and **Agents** at Expert.
 
-Overview, Task, Diff, Workflow and Q&A show in Simple mode. Artifacts and Actions start at Advanced; Logs and Agents at Expert (a live run's page shows Logs at
-Advanced). See [UI levels](ui-levels.md).
+Overview, Task, Diff, Workflow and Q&A show in Simple mode. Artifacts, Memory and Actions start at Advanced; Logs and Agents at Expert (a live run's page
+shows Logs at Advanced). See [UI levels](ui-levels.md).
 
 A run in a Folder project works on a copy of the folder. Instead of **Diff** and **Actions** it has **Changes**, at
 every level, listing each file it added, updated or deleted. You land the work with **Apply to folder** or drop it
@@ -148,9 +164,9 @@ side by side don't collide. When a run ends, its work is committed to that branc
 branch stays. A worktree isolates changes, not the host: natively, agents run as your user and can reach whatever
 you can (see [Guardrails](guardrails.md)).
 
-If agents read or wrote files outside the run's checkout, the run's page shows one quiet line under its banners, such as
+If agents read or wrote files outside the run's checkout, the row that needs you says so when nothing more urgent does, such as
 "3 steps touched 4 files outside the checkout". It is information, not an error. Click **Details** to see the paths
-grouped by step. The line turns amber when a path belongs to another run or session.
+grouped by step. Its icon turns amber when a path belongs to another run or session.
 
 ### Run on the source branch
 
@@ -186,8 +202,8 @@ the setting again when you start or schedule the card, so a card proposed earlie
 **Runs** in the sidebar lists every run, live and finished. Its **View** menu shows All, Needs you, Running,
 Waiting, Finished, **Ready to ship** (finished, no PR yet) or Archived, and groups runs by project or by date. More in [The Runs list](runs-list.md).
 
-A live run's page shows its state and current step, the time ticking, its cost and the files it changed. The
-**Workflow** tab shows the running step inside its graph. **Diff** shows the worktree's changes so far. **Open in <Editor>** is at the top right (edits you make there go into the run). Each file's head, on live and finished runs, has an icon that opens the file at its first changed line; on a finished run that is not checked out, that one click checks it out first (see [Actions](actions.md#built-ins)). **Logs**
+A live run's page shows its state and current step, the time ticking, its cost and the files it changed. Its Overview leads with a one-line status bar: one stop per workflow step, the step it is on, work sent back, and the task cells of a step that fans out. The
+**Workflow** tab shows the running step inside its graph, and so does the Overview's **Live workflow** card: the whole graph, or on a narrow screen the running step alone, with the steps before and after it. **Diff** shows the worktree's changes so far. **Open in <Editor>** is at the top right (edits you make there go into the run). Each file's head, on live and finished runs, has an icon that opens the file at its first changed line; on a finished run that is not checked out, that one click checks it out first (see [Actions](actions.md#built-ins)). **Logs**
 streams every step with search, and at Expert you can filter by source, level, step and cycle.
 
 The top bar's **Activity** pill counts what needs you and what is running. To hear about it outside the tab, turn
@@ -197,7 +213,7 @@ on Settings › General › **Alerts** for desktop notifications and a tab badge
 
 #### Run time
 
-A run's page shows its time in the **time** tile, ticking while the run works. This is the run clock: one second per
+A run's page shows its time as the **Time** numeral at the top of its Overview, ticking while the run works. This is the run clock: one second per
 real second, with parallel steps counted once. The clock stands still while the run waits for you (a question, an
 approval or a recovery prompt) and while it is paused, and it stops for good when the run ends. So a run that sat on
 **Waiting for you** overnight doesn't show the night.
@@ -251,7 +267,7 @@ The reviewer list takes GitHub login names; on Bitbucket, list the account UUID 
 counts every reviewer.
 
 After a run, Worca also checks whether the branch still merges into its base. If it does, you get **Update**. If it
-conflicts, you get **Fix conflicts**, with **Fix in terminal** in its menu.
+conflicts, the row that needs you offers **Fix conflicts** (Advanced), with **Fix in terminal** in its menu.
 
 ### Mock mode
 

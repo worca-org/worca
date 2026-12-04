@@ -4,15 +4,14 @@
 // probe's `pluginDir`.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, chmodSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { SIDELOAD_REFUSAL_RE, managedSettingsPath, skillHostFacts } from '../src/core/skills-registry/host.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const POSIX_SHIM = { skip: process.platform === 'win32' ? 'the fake claude is a POSIX shell script' : false };
 const dirs = [];
-const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'worca-skills-host-')); dirs.push(d); return d; };
+const tmp = () => { const d = tmpDir('worca-skills-host-'); dirs.push(d); return d; };
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const put = (file, text) => { mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, text); };
 
@@ -121,6 +120,7 @@ test('SIDELOAD_REFUSAL_RE: the CLI\'s refusals of --plugin-dir, never an unrelat
 
 // ── the CLI capability probe (skills registry §4.1): pluginDir ──────────────────────────────────────
 import { probeClaudeCapabilities } from '../src/core/preflight.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 test('probeClaudeCapabilities: pluginDir is whether --help advertises --plugin-dir', POSIX_SHIM, async () => {
   const fake = (help) => {

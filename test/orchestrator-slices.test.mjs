@@ -3,10 +3,9 @@
 // withdrawn paths, the audit wording, and Approve each slice's plan (L1, L2, L5, L7, F25, F32, F37).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import { rm, writeFile, readFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -18,13 +17,14 @@ import { createSliceFeature } from '../src/core/shape/features.mjs';
 import { MOCK_OUTLINE } from '../src/core/engines/mock.mjs';
 import { getTicket } from '../src/core/scheduler.mjs';
 import { readNightDecisions } from '../src/core/night/store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-slices-home-'));
+  sandboxHome = tmpDir('worca-slices-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;

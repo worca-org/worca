@@ -4,9 +4,8 @@
 // sends in featureView and the Runs list.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { withEnv as withEnvVars } from './helpers/with-env.mjs';
@@ -32,9 +31,10 @@ import { g, GITCONFIG } from './helpers/base-world.mjs';
 import { mergeBaseInto } from '../src/core/git-sync.mjs';
 import { RunHarness } from '../src/core/run-harness.mjs';
 import { appendAuditById } from '../src/core/artifacts.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-shape-sixteen-');
-const root = mkdtempSync(join(tmpdir(), 'worca-shape-sixteen-proj-'));
+const root = tmpDir('worca-shape-sixteen-proj-');
 after(() => rmSync(root, { recursive: true, force: true }));
 before(() => { getDb(); });
 // File-wide: every git command in this file (the missing-work tests' real repos) reads a temp global config, not the

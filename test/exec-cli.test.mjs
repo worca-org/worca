@@ -2,11 +2,11 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync, rmSync } from 'node:fs';
 import { execCli, cliRefusal, _testing } from '../src/core/engines/exec-cli.mjs';
 import { _testing as resolverTesting } from '../src/core/cli-resolve.mjs';
 import { GEMINI_CLI } from '../src/core/engines/cli-specs.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const savedPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
 const savedPath = process.env.PATH;
@@ -57,7 +57,7 @@ test('win32 pure-JS shim: execFile receives node + the entry script + the args',
   resolverTesting.set({ readFile: () => shimText });
   const seen = [];
   _testing.set({ execFile: (f, a, o, cb) => { seen.push([f, a, o.windowsHide]); cb(null, '', ''); } });
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-execcli-'));
+  const dir = tmpDir('worca-cc-execcli-');
   try {
     writeFileSync(join(dir, 'gemini.cmd'), '');
     writeFileSync(join(dir, 'g.js'), '');

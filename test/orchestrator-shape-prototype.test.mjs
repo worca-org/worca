@@ -4,9 +4,8 @@
 // changes a requirement, resume, --yes, the unmarked run, and the hand-off block in every agent prompt.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { rm, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -19,6 +18,7 @@ import { createDesignBuilds } from '../src/core/design/registry.mjs';
 import { snapshotVersion } from '../src/core/design/versions.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { prototypeBlock } from '../src/shared/shape/prototype.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -26,7 +26,7 @@ let sandboxHome;
 const prevEnv = {};
 const ENV = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_FLAGS', 'WORCA_MOCK', 'WORCA_MOCK_PROTO_REMARK', 'WORCA_MOCK_PROTO_REVIEW'];
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-shapeproto-home-'));
+  sandboxHome = tmpDir('worca-shapeproto-home-');
   for (const k of ENV) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;
@@ -264,7 +264,7 @@ test('D14: a slice run owning R-ux-1 stages prototype/ and sets the block; one o
   assert.equal((await h.done).status, 'done');
   const ref = stats(h.orch).prototype.ref;
   const owner = createOrchestrator({ projectDir: h.dir, workflowId: 'wf_default', prompt: 'x', claude: { mock: true } });
-  owner.pipeline = { dir: await mkdtemp(join(tmpdir(), 'worca-proto-run-')) };
+  owner.pipeline = { dir: tmpDir('worca-proto-run-') };
   owner.runShape = { slice: { index: 1, feature: 'f', outline: { slices: [{ requirements: ['R-po-2', 'R-ux-1'] }] } } };
   owner._shapeRec = { smallRuns: true, prototype: stats(h.orch).prototype };
   const realOf = owner._shapePrototypeCtx.bind(owner);
@@ -272,7 +272,7 @@ test('D14: a slice run owning R-ux-1 stages prototype/ and sets the block; one o
   assert.deepEqual(got, { dir: join(owner.pipeline.dir, 'prototype'), ids: ['R-ux-1'] });
   assert.equal(JSON.parse(await readFile(join(got.dir, 'prototype.json'), 'utf8')).version, ref.version);
   const none = createOrchestrator({ projectDir: h.dir, workflowId: 'wf_default', prompt: 'x', claude: { mock: true } });
-  none.pipeline = { dir: await mkdtemp(join(tmpdir(), 'worca-proto-run-')) };
+  none.pipeline = { dir: tmpDir('worca-proto-run-') };
   none.runShape = { slice: { index: 1, feature: 'f', outline: { slices: [{ requirements: ['R-po-1'] }] } } };
   none._shapeRec = { smallRuns: true, prototype: owner._shapeRec.prototype };
   assert.equal(await none._shapePrototypeCtx(), null);

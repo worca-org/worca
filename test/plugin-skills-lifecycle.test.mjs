@@ -4,7 +4,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, chmodSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { put } from './helpers/mcp-store-fixtures.mjs';
@@ -12,7 +11,7 @@ import { readMcpStore } from '../src/core/mcp/store.mjs';
 import { skillDelta, skillUpdateLines, skillFootprint, removePluginSkills, mcpUpdatePreview, applyMcpUpdate } from '../src/core/mcp/plugin-lifecycle.mjs';
 
 useTempHome(after);
-const scratch = mkdtempSync(join(tmpdir(), 'worca-cc-skill-life-'));
+const scratch = tmpDir('worca-cc-skill-life-');
 after(() => rmSync(scratch, { recursive: true, force: true }));
 const IS_WINDOWS = process.platform === 'win32';
 const md = (name, body = '') => `---\nname: ${name}\ndescription: ${name} skill\n---\n# ${name}\n${body}`;
@@ -326,6 +325,7 @@ import { JSDOM } from 'jsdom';
 import { renderUpdatePreview } from '../ui/public/plugins-view.mjs';
 import { removeChanges } from '../ui/public/marketplace/installed-model.mjs';
 import { renderRemoveDialog } from '../ui/public/marketplace/remove-view.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 test('Plugins view: skill lines join the review lines (red ones in the secret style); Remove carries the sets its skills leave', () => {
   const doc = new JSDOM('<!doctype html><body></body>').window.document;

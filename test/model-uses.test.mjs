@@ -2,13 +2,13 @@
 // job that names a model id, project picks with their project's name, and clearModelUses keeping what is not the pick.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // Sandbox BEFORE src/core loads: settings.json lives under HOME, the DB under WORCA_HOME.
-const home = mkdtempSync(join(tmpdir(), 'worca-cc-model-uses-home-'));
-const whome = mkdtempSync(join(tmpdir(), 'worca-cc-model-uses-whome-'));
+const home = tmpDir('worca-cc-model-uses-home-');
+const whome = tmpDir('worca-cc-model-uses-whome-');
 const dirs = [home, whome];
 const prevEnv = {
   HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME,
@@ -169,8 +169,8 @@ test('modelUses / clearModelUses: under node:test without the sandbox opt-in, no
 test('projectModelPicks: step and node picks of every project, minus a project whose legacy customModels carry the id', async () => {
   writeSettings({});
   await addGlobalModel({ id: 'pm-1' });
-  const pA = mkdtempSync(join(tmpdir(), 'worca-cc-model-uses-pa-'));
-  const pB = mkdtempSync(join(tmpdir(), 'worca-cc-model-uses-pb-'));
+  const pA = tmpDir('worca-cc-model-uses-pa-');
+  const pB = tmpDir('worca-cc-model-uses-pb-');
   dirs.push(pA, pB);
   await addProject({ name: 'demo', path: pA });
   await setStep(pA, 'implementer', { model: 'pm-1' });
