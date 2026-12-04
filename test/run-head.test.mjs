@@ -984,8 +984,8 @@ test('1692 head: the branch buttons join the one group, the primary last', () =>
     ['published and current', F({ published: PUB }), ['try'], 'create'],
     ['the base moved on', F({ published: PUB, baseLine: BASE_CLEAN }), ['try', 'base-update'], 'create'],
     ['the check failed', F({ published: PUB, baseLine: BASE_ERROR }), ['try', 'base-recheck'], 'create'],
-    // The row that needs you offers the fix (case 11): Try it and Create PR step aside.
-    ['conflicts, no pull request', F({ published: PUB, baseLine: BASE_CONFLICTS }), [], null],
+    // The row that needs you offers the fix (case 11): Create PR steps aside, Try it stays.
+    ['conflicts, no pull request', F({ published: PUB, baseLine: BASE_CONFLICTS }), ['try'], null],
     ['conflicts at Simple: the head stays whole', F({ level: 'simple', published: PUB, baseLine: BASE_CONFLICTS }), ['try'], 'create'],
     ['an open pull request with conflicts', F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: { watching: false, status: 'idle' } }, published: PUB,
       baseLine: { ...BASE_CONFLICTS, prOpen: true } }), ['try'], 'view'],
