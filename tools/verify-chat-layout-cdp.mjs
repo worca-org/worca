@@ -8,6 +8,9 @@
 // its placed graph needs. The transcript never scrolls sideways, its gutter is --chat-scrollbar-w with the dock fade
 // stopping at it, scrollers inside it keep the page's scrollbar-color (native bars), and its thumb (read from pixels)
 // is at least --chat-thumb-min long, proportional above that, inset at rest and wider on hover. Mock mode:
+// The Chat home: the heading's top at 22% of the home's own height (22–28% of the content area), the stack top-aligned
+// and still across the feature tabs, no stacking context or containing block on the home, the same spacer on the Design
+// start, the composer's menu fitting under it at its cap, and no home stack in the 360/440 px side column.
 // `worca ui start --mock` as a child on a free port, with a scratch HOME and WORCA_HOME, at 1024 and 1440 px, dark theme. NOT part of `npm test`.
 // Run: npm run verify:chat-layout [-- --root DIR] [--label before|after] [--report-only]
 //   --root DIR    the tree whose CLI is started and whose store seeds the chats (default: this repo)
@@ -416,6 +419,152 @@ try {
         }
       }
     }
+  }
+  // ---- the Chat home stack (the optical centre): the heading's top is 22% of the home's own height (48px at least),
+  // the stack starts at the top, the heading, composer and tab strip stay put across the feature tabs, with a stable
+  // gutter under classic scrollbars, and the home adds no stacking context and no containing block. The Design start
+  // shares the rule; the composer's downward menu fits under it at its cap; the side column never shows the stack.
+  // 600 wide puts the feature block (538px with classic bars) under its 600px container rule: 2 columns, so Build has
+  // 3 rows and Review 2. At 700 wide it is still 638px and keeps 5 columns.
+  const HOME_SIZES = [[1440, 900], [1440, 1970], [600, 900], [600, 1970]];
+  const HOME_SCOPE = '.chat-page > .chat-convo > .chat-home';
+  const DESIGN_SCOPE = '.dz-start-in-chat';
+  // Classic 15px bars on the home (Chrome ignores ::-webkit-scrollbar while scrollbar-color applies, and style.css sets
+  // it on html, which inherits), then the scroller is rebuilt once so the bar takes.
+  const HOME_CLASSIC = (scopeSel) => `(() => { const s = document.createElement('style');
+    s.textContent = '.chat-home{scrollbar-color:auto!important;scrollbar-width:auto!important}.chat-home::-webkit-scrollbar{width:15px}';
+    document.head.appendChild(s);
+    const h = document.querySelector(${JSON.stringify(scopeSel)}); if (h) { h.style.display = 'none'; void h.offsetWidth; h.style.display = ''; }
+    return 1; })()`;
+  const HOME_MEASURE = (scopeSel) => `(() => {
+    const home = document.querySelector(${JSON.stringify(scopeSel)});
+    if (!home) return null;
+    const R = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return { t: r.top, b: r.bottom, l: r.left, w: r.width }; };
+    const cs = getComputedStyle(home), hb = home.getBoundingClientRect();
+    const panel = home.querySelector('.chat-feat-panel');
+    return {
+      home: { t: hb.top, b: hb.bottom, h: home.clientHeight, contentH: home.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) },
+      top: document.querySelector('.topnav').getBoundingClientRect().bottom,
+      title: R(home.querySelector('.chat-home-title')),
+      composer: R(home.querySelector('.ask-composer-box')),
+      tabs: R(home.querySelector('.chat-feat-tabs')),
+      cols: panel ? getComputedStyle(panel).gridTemplateColumns.split(' ').length : null,
+      gutter: cs.scrollbarGutter, justify: cs.justifyContent, inner: innerHeight, overflow: home.scrollHeight > home.clientHeight,
+    };
+  })()`;
+  const r1 = (x) => Math.round(x * 10) / 10;
+  // The two band checks: the heading's top against the home's own height, and against the content area under the top bar.
+  const bandChecks = (tag, m) => {
+    const want = Math.max(48, 0.22 * m.home.contentH), got = m.title.t - m.home.t;
+    check(`${tag}: the heading's top is 22% of the home (the optical centre)`, near(got, want, 1),
+      `heading ${r1(got)}px into the home, expected ${r1(want)}px (max(48, 0.22 x ${r1(m.home.contentH)})); ${r1(100 * got / m.home.h)}% of the home's ${m.home.h}px`);
+    const ratio = (m.title.t - m.top) / (m.inner - m.top);
+    check(`${tag}: the heading's top is 22–28% of the content area`, ratio >= 0.22 && ratio <= 0.28,
+      `${r1(100 * ratio)}% (heading at ${r1(m.title.t)}, top bar ends at ${r1(m.top)}, window ${m.inner}px tall)`);
+  };
+  const homeLoad = async (hash, ready, scopeSel) => {
+    n += 1;
+    await send('Page.navigate', { url: `${base}/?r=${n}#${hash}` });
+    await until(`document.readyState === 'complete' && !!document.querySelector('[data-chat-page]')`);
+    await ev(`document.documentElement.setAttribute('data-theme','dark'); 1`);
+    const shown = await until(`!!document.querySelector(${JSON.stringify(ready)})`);
+    if (shown) { await ev(HOME_CLASSIC(scopeSel)); await settle(hash); await sleep(400); await settle(hash); }
+    return shown;
+  };
+  const READY_HOME = `${HOME_SCOPE} .chat-feat-tab[data-tab="build"]`;
+  for (const [w, h] of HOME_SIZES) {
+    const tag = `home ${w}x${h}`;
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+    const shown = await homeLoad('chat/new', READY_HOME, HOME_SCOPE);
+    check(`${tag}: the home shows its heading, composer and tabs`, shown);
+    if (!shown) { await shot(`${LABEL}-home-${w}x${h}.png`); continue; }
+    const tabClick = async (t) => {
+      const ok = await ev(`(() => { const b = document.querySelector(${JSON.stringify(`${HOME_SCOPE} .chat-feat-tab[data-tab="${t}"]`)}); if (!b) return false; b.click(); return true; })()`);
+      await settle(`${tag} ${t}`); await sleep(200); await settle(`${tag} ${t}`);
+      return ok;
+    };
+    await tabClick('build');
+    const m = await ev(HOME_MEASURE(HOME_SCOPE));
+    bandChecks(`${tag}`, m);
+    check(`${tag}: the stack starts at the top: no centring`, m.justify === 'normal' || m.justify === 'flex-start', `justify-content: ${m.justify}`);
+    check(`${tag}: the home keeps a stable gutter on both edges`, m.gutter === 'stable both-edges', `scrollbar-gutter: ${m.gutter}`);
+    await shot(`${LABEL}-home-${w}x${h}.png`);
+    const reads = [];
+    const missing = [];
+    for (const t of ['build', 'review', 'design', 'automate', 'build']) {
+      if (!(await tabClick(t))) { missing.push(t); continue; }
+      const x = await ev(HOME_MEASURE(HOME_SCOPE));
+      reads.push({ tab: t, title: [r1(x.title.t), r1(x.title.l)], composer: [r1(x.composer.t), r1(x.composer.l)], tabs: x.tabs ? [r1(x.tabs.t), r1(x.tabs.l)] : null, overflow: x.overflow, raw: x });
+      if (t === 'review' && reads.length === 2) await shot(`${LABEL}-home-${w}x${h}-review.png`);
+    }
+    const first = reads[0]?.raw;
+    const same = (a, b) => !!a && !!b && near(a.t, b.t, 0.5) && near(a.l, b.l, 0.5);
+    check(`${tag}: heading, composer and tabs stay put across the tabs`,
+      !missing.length && reads.length === 5 && reads.every((x) => same(x.raw.title, first.title) && same(x.raw.composer, first.composer) && same(x.raw.tabs, first.tabs)),
+      `cols ${m.cols}; missing tabs [${missing.join(',')}]; ` + JSON.stringify(reads.map(({ raw, ...x }) => x)));
+    // Containing block: a fixed child of the home must be placed by the window, not by the home.
+    const fixedAt = await ev(`(() => { const home = document.querySelector(${JSON.stringify(HOME_SCOPE)});
+      const d = document.createElement('div'); d.style.cssText = 'position:fixed;top:0;left:0;width:4px;height:4px;';
+      home.appendChild(d); const r = d.getBoundingClientRect(); d.remove(); return { l: r.left, t: r.top }; })()`);
+    check(`${tag}: a fixed child of the home is placed by the window`, fixedAt.l === 0 && fixedAt.t === 0, JSON.stringify(fixedAt));
+    // Stacking context: a z 45 node inside the home must reach above a z 44 node at body level (the guide ring and scrim).
+    const zHit = await ev(`(() => { const home = document.querySelector(${JSON.stringify(HOME_SCOPE)});
+      const c = home.querySelector('.ask-composer-box').getBoundingClientRect();
+      const box = (z) => { const d = document.createElement('div'); d.style.cssText = 'position:fixed;left:' + (c.left + 2) + 'px;top:' + (c.top + 2) + 'px;width:8px;height:8px;z-index:' + z + ';'; return d; };
+      const inner = box(45), outer = box(44); home.appendChild(inner); document.body.appendChild(outer);
+      const hit = document.elementFromPoint(c.left + 6, c.top + 6);
+      const res = hit === inner ? 'inner' : hit === outer ? 'outer' : (hit ? hit.tagName + '.' + hit.className : 'none');
+      inner.remove(); outer.remove(); return res; })()`);
+    check(`${tag}: nothing on the home traps a z-index`, zHit === 'inner', `elementFromPoint hit ${zHit}`);
+  }
+
+  // The Design start (#chat/new/design) shares the home's layout rule, spacer included.
+  for (const [w, h] of [[1440, 900], [1440, 1970]]) {
+    const tag = `design start ${w}x${h}`;
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+    const shown = await homeLoad('chat/new/design', `${DESIGN_SCOPE} .chat-home-title`, DESIGN_SCOPE);
+    check(`${tag}: the start page shows`, shown);
+    if (shown) bandChecks(tag, await ev(HOME_MEASURE(DESIGN_SCOPE)));
+    await shot(`${LABEL}-design-start-${w}x${h}.png`);
+  }
+
+  // The composer's menus open downward on home: at its cap, the scope menu still ends inside the window.
+  for (const [w, h] of [[1440, 900], [1440, 700]]) {
+    const tag = `home ${w}x${h}`;
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+    const shown = await homeLoad('chat/new', READY_HOME, HOME_SCOPE);
+    const opened = shown && await ev(`(() => { const b = document.querySelector('${HOME_SCOPE} .chat-hero-slot .ask-scope-btn'); if (!b) return false; b.click(); return true; })()`);
+    const pop = opened && await until(`!!document.querySelector('${HOME_SCOPE} .chat-hero-slot .ask-pop.ask-pop-scope')`, 5000)
+      ? await ev(`(() => { const p = document.querySelector('${HOME_SCOPE} .chat-hero-slot .ask-pop.ask-pop-scope'), r = p.getBoundingClientRect();
+          const c = document.querySelector('${HOME_SCOPE} .ask-composer-box').getBoundingClientRect();
+          return { t: r.top, h: r.height, cap: parseFloat(getComputedStyle(p).maxHeight), composerB: c.bottom, inner: innerHeight }; })()`)
+      : null;
+    check(`${tag}: the composer menu fits under the composer at its cap`, !!pop && pop.t >= pop.composerB && pop.t + pop.cap <= pop.inner,
+      pop ? `menu top ${r1(pop.t)} (composer ends ${r1(pop.composerB)}), cap ${r1(pop.cap)}px, ends at ${r1(pop.t + pop.cap)} of ${pop.inner}` : `the scope menu did not open (home ${shown}, button ${opened})`);
+    if (pop) await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).then(() => send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }));
+  }
+
+  // The side column (360 and 440 px) keeps its own empty state: the home stack never shows there.
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  for (const sw of [360, 440]) {
+    const tag = `side column ${sw}`;
+    // The threads above left a chat in worca-cc.ask.thread: the column would reopen it as a thread.
+    await ev(`localStorage.removeItem('worca-cc.ask.thread'); localStorage.setItem('worca-cc.askSide.width', '${sw}'); localStorage.setItem('worca-cc.askSide.open', '0'); 1`);
+    n += 1;
+    await send('Page.navigate', { url: `${base}/?r=${n}#runs` });
+    await until(`document.readyState === 'complete' && !!document.querySelector('#topnav-ask:not([hidden])')`);
+    await ev(`document.documentElement.setAttribute('data-theme','dark'); document.getElementById('topnav-ask').click(); 1`);
+    const docked = await until(`!!document.querySelector('.chat-page[data-host="dock"][data-view="home"]')`);
+    await settle(tag); await sleep(400); await settle(tag);
+    const s = await ev(`(() => { const page = document.querySelector('.chat-page[data-host="dock"]');
+      if (!page) return null;
+      const homes = [...page.querySelectorAll('.chat-home')].map((e) => getComputedStyle(e).display);
+      const empty = page.querySelector('.ask-side-empty'), es = empty ? getComputedStyle(empty) : null;
+      return { view: page.dataset.view, homes, empty: es ? es.display : null, padTop: es ? es.paddingTop : null, w: page.getBoundingClientRect().width }; })()`);
+    check(`${tag}: the home stack never shows`, docked && !!s && s.view === 'home' && s.homes.length > 0 && s.homes.every((d) => d === 'none'), JSON.stringify(s));
+    check(`${tag}: its empty state keeps its 28px top`, !!s && s.empty && s.empty !== 'none' && s.padTop === '28px', JSON.stringify(s));
+    await shot(`${LABEL}-side-${sw}.png`);
+    await ev(`localStorage.setItem('worca-cc.askSide.open', '0'); 1`);
   }
   console.log(failures.length ? `${failures.length} failed` : 'all ok');
   console.log(`shots: ${SHOTS}`);

@@ -18,7 +18,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-const NO_ADO = { WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, WORCA_ADO_WRITE_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined, WORCA_BB_TOKEN: undefined, WORCA_BB_READ_TOKEN: undefined, WORCA_BB_WRITE_TOKEN: undefined };
+const NO_ADO = { WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, WORCA_ADO_WRITE_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined, WORCA_BB_TOKEN: undefined, WORCA_BB_READ_TOKEN: undefined, WORCA_BB_WRITE_TOKEN: undefined, WORCA_BB_SERVER_HOSTS: undefined, WORCA_BB_SERVER_TOKEN: undefined, WORCA_BB_SERVER_READ_TOKEN: undefined, WORCA_BB_SERVER_WRITE_TOKEN: undefined };
 /** Every ambient variable that opens a D6/D7/D20 host-lookup gate: Azure credentials, push-as-person, App mode. */
 const CLOSED_GATES = { ...NO_ADO, WORCA_GH_AS_PERSON: undefined, WORCA_BROKER_URL: undefined,
   WORCA_GH_APP_ID: undefined, WORCA_GH_APP_KEY_FILE: undefined, WORCA_GH_APP_KEY_B64: undefined };
@@ -646,7 +646,21 @@ test('prProviderFor / prHostsAvailable / anyPrHost', async () => {
     assert.equal(prProviderFor({ host: 'bitbucket.org', owner: 'acme', repo: 'api' }).label, 'Bitbucket');
     assert.deepEqual(await prProviderFor({ host: 'bitbucket.org', owner: 'acme', repo: 'api' }).available(),
       { ok: false, reason: 'Bitbucket is not configured: set WORCA_BB_TOKEN (an access token, or an Atlassian API token with WORCA_BB_EMAIL) with Repositories and Pull requests: Read & Write, and Pipelines: Read, where worca runs' });
-    assert.deepEqual(await prHostsAvailable(), { github: false, azure: false, bitbucket: false });
+    assert.deepEqual(await prHostsAvailable(), { github: false, azure: false, bitbucket: false, 'bitbucket-server': false });
+    assert.equal(await anyPrHost(), false);
+  });
+  await withEnv({ ...NO_ADO, WORCA_BB_SERVER_HOSTS: 'bbs.example.com', WORCA_BB_SERVER_TOKEN: 't' }, async () => {
+    const provider = prProviderFor({ host: 'bbs.example.com', owner: 'PROJ', repo: 'api' });
+    assert.equal(provider.label, 'Bitbucket Server');
+    assert.equal(provider.forge, 'bitbucket-server');
+    assert.deepEqual(await provider.available(), { ok: true });
+    assert.equal(await anyPrHost(), true);
+  });
+  // Fix 6: the host allowlist is part of "configured" — a token alone must not light the host up.
+  await withEnv({ ...NO_ADO, WORCA_BB_SERVER_TOKEN: 't' }, async () => {
+    // Without the allowlist the host is not a Server at all: it falls back to the default gh provider.
+    assert.equal(prProviderFor({ host: 'bbs.example.com', owner: 'PROJ', repo: 'api' }).forge, 'github');
+    assert.deepEqual(await prHostsAvailable(), { github: false, azure: false, bitbucket: false, 'bitbucket-server': false });
     assert.equal(await anyPrHost(), false);
   });
 });

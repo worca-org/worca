@@ -8,6 +8,7 @@ import { join, basename, dirname } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir as makeGitDir } from './helpers/git-dir.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 import { _testing as gitTesting } from '../src/core/git-available.mjs';
 import { listProjects, addProject, displayPath } from '../src/core/projects.mjs';
 import { onboardingStatus } from '../src/core/onboarding.mjs';
@@ -316,6 +317,15 @@ test('checkRemoteUrl: https, ssh and scp forms pass; credentials, queries and op
       }
     } },
   ]);
+});
+
+test('checkRemoteUrl: a Bitbucket Server user@ clone URL passes once the host is on the allowlist, else it is refused like any other host', async () => {
+  const ok = (u) => { try { return checkRemoteUrl(u); } catch (e) { return `${e.code}: ${e.message}`; } };
+  await withEnv({ WORCA_BB_SERVER_HOSTS: 'bbs.example.com' }, async () => {
+    assert.equal(ok('https://jdoe@bbs.example.com/scm/ACME/api.git'), 'https://jdoe@bbs.example.com/scm/ACME/api.git');
+    assert.match(ok('https://jdoe@other.example.com/scm/ACME/api.git'), /^INVALID: the URL contains credentials/);
+    assert.match(ok('https://jdoe:pw@bbs.example.com/scm/ACME/api.git'), /^INVALID: the URL contains credentials/);
+  });
 });
 
 const samePathReal = (a, b) => realpathSync(a) === realpathSync(b);

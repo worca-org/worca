@@ -19,7 +19,7 @@ import { pipeline } from 'node:stream';
 import process from 'node:process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomUUID, randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { runsOn } from '../src/shared/connections.mjs';
 
 import { preflightNode } from '../src/core/preflight-node.mjs';
@@ -273,7 +273,7 @@ import { checkRunBase, settleResolutions, updateRunBranch, pickBaseMember, baseM
 import { createAskToolServer } from '../src/core/ask/mcp-stdio.mjs';
 import { webMcpEnv as askWebMcpEnv } from '../src/core/ask/spawn.mjs';
 import { sealBrokerSecret, brokerEnabled, brokerEngineRefusal, brokerInfo, personSlots, brokerUsageSummary, foldUsageByPerson } from '../src/core/broker-client.mjs';
-import { asPersonMode } from '../src/core/github-credentials.mjs';
+import { asPersonMode, readGithubCredentials } from '../src/core/github-credentials.mjs';
 import {
   startPlatformHeartbeat, buildHeartbeatBody, dbPipelineCounts, todayCounts, nextScheduledAt, dbWritable, diskNearlyFull,
   HEARTBEAT_INTERVAL_MS,
@@ -281,7 +281,9 @@ import {
 import { freeDailyStatus } from '../src/core/openrouter-free.mjs';
 import { checkBrokerAtBoot } from '../src/core/broker-boot.mjs';
 import { secretFileRefusals } from '../src/core/secret-files.mjs';
-import { sealGithubAppKey } from '../src/core/github-app.mjs';
+import { sealGithubAppKey, loadAppConfig, appBotLogin } from '../src/core/github-app.mjs';
+import { createOwnIdentityResolver } from '../src/core/automation-identity.mjs';
+import { createGithubIssuePictures, githubLabelOps, newestItems } from '../src/core/automation-github.mjs';
 import { modelSlot, missingCredentials, describeMissing, workflowNeedsModel } from '../src/core/broker-routing.mjs';
 import { syncPluginSlots } from '../src/core/plugin-broker-slots.mjs';
 import { planClone, cloneProject, CloneError } from '../src/core/clone-project.mjs';
@@ -423,7 +425,7 @@ import { getReadiness, reevaluateReadiness, reevaluateAllReadiness, evaluateAdde
 import { mapWithCap, fanoutCap } from '../src/core/fanout.mjs';
 import { runSyncOpts, syncPrecheck } from '../src/core/sync-before-run.mjs';   // Sync before run: per-member options and the start's precheck
 import { hasGh, pushBranch, createPr, createIssue, prMergeable, listRemotes, listRemoteBranches, prBaseBranch, sameRepo, readPrBody, editPrBody, branchPushedTo, branchTips, tipsRelation,
-  prProviderFor, prHostsAvailable, anyPrHost, issueClosingLine, parseGithubIssueUrl,
+  prProviderFor, prHostsAvailable, anyPrHost, issueClosingLine, parseGithubIssueUrl, FORK_REFUSALS,
   prWatchSnapshot, prChecks, prWatchJobLog, prWatchRerun, prWatchReply, prWatchComment, commitSubjects, checkConflictMerge,
   markPrReady, closePr, uncommittedPatch, ghItemSummaries, ghApi, branchExists, commitsAhead } from '../src/core/git-info.mjs';
 import { prNumberFromUrl, watchablePrUrl, forgeOfPrUrl, FORGE_LABEL, REST_PR_FORGES } from '../src/core/forge.mjs';
@@ -434,12 +436,11 @@ import {
   updateRule as updateAutomationRule, deleteRule as deleteAutomationRule, validateRule as validateAutomationRule, listEvents as listAutomationEvents,
   autoHandleState, setAutoHandle, AUTO_HANDLE, verifyGithubSignature, recordDelivery, normalizeFilter as normalizeAutomationFilter,
   normalizeLimits as normalizeAutomationLimits, forgeOfRepo, DEFAULT_LIMITS as AUTOMATION_DEFAULT_LIMITS, TRIAGE_SYSTEM, triagePrompt, parseTriage, mockTriage,
-  DEFAULT_WORKSPACE_LIMITS as AUTOMATION_WORKSPACE_LIMITS, workspaceOwnerKey, memberForEvent, limitsError as automationLimitsError,
+  DEFAULT_WORKSPACE_LIMITS as AUTOMATION_WORKSPACE_LIMITS, workspaceOwnerKey, memberForEvent, CONVERSATION_LIMITS, limitsError as automationLimitsError,
 } from '../src/core/automations.mjs';
 import { ensureAutomationTemplate, listAutomationTemplates, TEMPLATE_FOR_ACTION } from '../src/core/automation-templates.mjs';
 import { createAzureAutomationHost, azureWebhookItems } from '../src/core/automation-azure.mjs';
-import { forkRefusal, workItemIdFromSourceRef, prSummary, workItemSummaries } from '../src/core/pr/azure.mjs';
-import { forkRefusal as bitbucketForkRefusal } from '../src/core/pr/bitbucket.mjs';
+import { workItemIdFromSourceRef, prSummary, workItemSummaries } from '../src/core/pr/azure.mjs';
 import { checkRunPrBody, resolveRunPr } from '../src/core/pr-auto.mjs';
 import { createPrAutoFinisher, setPrAutoFinisher, prAutoFinisher } from '../src/core/pr-auto-finish.mjs';
 import { workspaceMembers as prStateMembers, memberPrTarget, relatedPrsBlock, withRelatedPrsBlock, openWorkspaceRunPrs, createPrWithDraftRetry } from '../src/core/workspace-prs.mjs';
@@ -5215,7 +5216,7 @@ async function watchShipped(pairs, repoDir, actor) {
 
 // ── One ship flow (slice 2): a Run-after chain ships through Create PR ───────────────────────────────────────────
 const CHAIN_SHIPPING = new Set();   // chain ids with a ship in flight
-const NO_PR_HOST = 'No pull request host is available: install the GitHub CLI (gh), set WORCA_ADO_TOKEN for Azure DevOps, or WORCA_BB_TOKEN for Bitbucket';
+const NO_PR_HOST = 'No pull request host is available: install the GitHub CLI (gh), set WORCA_ADO_TOKEN for Azure DevOps, WORCA_BB_TOKEN for Bitbucket, or WORCA_BB_SERVER_HOSTS + WORCA_BB_SERVER_TOKEN for a Bitbucket Server';
 const livePr = (pid) => { const pr = readPrState(pid); return !!(pr && pr.url && pr.state !== 'CLOSED'); };
 /** After a chain or group ship, done or stopped part-way: Watch PR on each PR it made (when asked), then repaint. */
 function settleShipped(opened, watch, actor) {
@@ -6417,14 +6418,20 @@ const kickPrWatch = () => { void prWatcher.runner.kick(); };
 const automationsOn = () => flagEnabled('gitAutomations');
 const webhookSecret = () => String(process.env.WORCA_GH_WEBHOOK_SECRET || '').trim();
 const adoWebhookSecret = () => String(process.env.WORCA_ADO_WEBHOOK_SECRET || '').trim();
-let ownLoginsCache = { at: 0, logins: [] };
-/** The account behind worca's GitHub credential, cached for an hour (an App token has no /user: none). */
-async function automationOwnLogins() {
-  if (Date.now() - ownLoginsCache.at < 3_600_000) return ownLoginsCache.logins;
-  const r = await ghApi({ path: 'user' });
-  ownLoginsCache = { at: Date.now(), logins: r.ok && r.json?.login ? [r.json.login] : [] };
-  return ownLoginsCache.logins;
-}
+// Worca's own identities on a GitHub repository (src/core/automation-identity.mjs): each role's token login, or the App's
+// `<slug>[bot]`; cached per repository, an hour when complete, five minutes when a lookup failed.
+// Only Worca's OWN credentials are asked (asPerson: false); with "push as me" on the set is never complete. The cache key
+// carries a fingerprint of the credentials, so a changed token or App resolves again.
+const automationOwnIdentity = createOwnIdentityResolver({
+  source: () => {
+    const c = readGithubCredentials(process.env);
+    const id = createHash('sha256').update([c.mode, c.read || '', c.write || '', process.env.WORCA_GH_APP_ID || '',
+      process.env.WORCA_GH_APP_INSTALLATION_ID || ''].join('|')).digest('hex').slice(0, 16);
+    return { mode: c.mode, asPerson: !!asPersonMode(process.env), id };
+  },
+  userLogin: async (role, repo) => { const r = await ghApi({ role, repo, path: 'user', asPerson: false }); return r.ok ? r.json?.login || null : null; },
+  appLogin: async () => { const cfg = loadAppConfig(process.env); return cfg ? appBotLogin(cfg) : null; },
+});
 /** The project's remote whose repository is `repo` (the remote a PR head is fetched from), else origin. */
 async function automationRemote(projectDir, repo) {
   const rl = await listRemotes(projectDir);
@@ -6513,6 +6520,8 @@ const automationHost = {
     const r = await ghApi({ repo, path: `repos/${repo}/issues/comments?${q}` });
     return r.ok ? { ok: true, items: Array.isArray(r.json) ? r.json : [] } : r;
   },
+  // One issue's newest comments (the last page when there are several), for a rule that re-runs on comments.
+  issueComments: ({ repo, number }) => newestItems(ghApi, { repo, path: `repos/${repo}/issues/${Number(number)}/comments`, want: CONVERSATION_LIMITS.comments }),
   comment: ({ repo, number, body }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/issues/${Number(number)}/comments`, body: { body } }),
   // One review, event COMMENT: Worca never approves or requests changes.
   review: ({ repo, number, commitId, review }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/pulls/${Number(number)}/reviews`,
@@ -6528,8 +6537,9 @@ const automationHost = {
     if (headSha && r.sha && r.sha !== headSha) return { ok: false, error: 'the pull request moved while Worca fetched it' };
     return { ok: true, ref: r.ref, remote };
   },
-  ownLogins: () => automationOwnLogins(),
+  ownLogins: (repo) => automationOwnIdentity(repo),
   addLabels: ({ repo, number, labels }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/issues/${Number(number)}/labels`, body: { labels } }),
+  ...githubLabelOps(ghApi),
   // When `label` was last added: the issue's label events, oldest first, so the newest are on the last page.
   labeledAt: async ({ repo, number, label }) => {
     const path = `repos/${repo}/issues/${Number(number)}/events?per_page=100`;
@@ -6548,6 +6558,7 @@ const automationHost = {
     return { ok: true, at };
   },
 };
+const automationIssuePictures = createGithubIssuePictures({ ghApi, fetch });   // an issue's pictures, under the outbound policy
 /** Triage's one cheap model call (the Smart run naming model: the Models page's Run naming pick, else the cheapest
  *  ready Claude model at its lowest effort). Recorded as utility spend `triage`: never billed to a run. Null when the
  *  total budget is spent or the model gives no usable answer; the engine then proposes a root-cause plan as before. */
@@ -6584,8 +6595,8 @@ const automations = createAutomationEngine({
   ensureTemplate: (action, { triage = null, approved = false } = {}) => ensureAutomationTemplate(
     action === 'propose' && triage === 'feature' ? 'planOnly' : action === 'fix' && approved ? 'approvedFix' : TEMPLATE_FOR_ACTION[action] || 'fix'),
   classify: automationClassify,
-  startRun: async (body, { startedBy, trigger }) => {
-    const out = await invokeStartRun(body, null, { startedBy, automation: true });
+  startRun: async (body, { startedBy, trigger, extrasFiles = null }) => {
+    const out = await invokeStartRun(body, null, { startedBy, automation: true, extrasFiles });
     if (out.status === 200 && out.body?.runId) {
       const entry = runs.get(out.body.runId);
       if (entry) entry.automationTrigger = trigger;
@@ -6615,6 +6626,7 @@ const automations = createAutomationEngine({
     if (runId) await stopRun(runId, 'automation');
   },
   planText: automationPlanText,
+  issuePictures: (a) => (/^dev\.azure\.com\//i.test(String(a.repo || '')) ? null : automationIssuePictures(a)),   // GitHub only
   reviews: (pipelineId) => readPipelineExtras(pipelineId).reviews.filter((r) => r.kind === 'impl' || r.kind === 'impl-review' || !r.kind),
   openDraftPr: (pipelineId) => automationDraftPr(pipelineId),
   workspaceMembers: (id) => automationWorkspaceMembers(id),
@@ -7137,9 +7149,9 @@ async function pickPrRemotes(body, repoDir) {
   return { remotes, pushRemote, baseRemote, pushR: byName.get(pushRemote) || null, baseR: byName.get(baseRemote) || null };
 }
 
-// Azure DevOps and Bitbucket (for now) cannot open a PR between forks: the refusal text when the branch would be
-// pushed to another repo than such a base remote, else null. Checked BEFORE anything is pushed.
-const FORK_REFUSALS = { azure: forkRefusal, bitbucket: bitbucketForkRefusal };
+// Azure DevOps, Bitbucket and a self-hosted Bitbucket Server (for now) cannot open a PR between forks: git-info's
+// FORK_REFUSALS is the refusal text when the branch would be pushed to another repo than such a base remote
+// (checked BEFORE anything is pushed).
 function forkPrRefusal(pushR, baseR) {
   const refuse = FORK_REFUSALS[prProviderFor(baseR).forge];
   return refuse && pushR && !sameRepo(pushR, baseR) ? refuse(baseR) : null;

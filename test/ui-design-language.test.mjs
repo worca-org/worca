@@ -119,8 +119,7 @@ const REMOVED = ['btn-go', 'btn-ghost', 'btn-mini', 'btn-clear', 'btn-expand', '
   'wfv-btn', 'wfv-btn-primary', 'wfv-icon-btn', 'apv-btn', 'apv-btn-primary', 'pp-btn', 'chat-rc-btn', 'ask-icon-btn'];
 // D5: single-element hooks that stay for JS and tests, with layout only.
 const HOOKS = ['stop-confirm', 'stop-cancel', 'shipit-ok', 'guide-next', 'mc-btn', 'pp-send', 'gv-nav-btn', 'ask-cmd-stop',
-  'sync-check-now', 'hd-stop', 'rd-stop', 'rd-pause', 'topnav-new', 'ask-card-not-now', 'btn-split-more',
-  'chat-home-act', 'chat-run-tile-open'];
+  'sync-check-now', 'hd-stop', 'rd-stop', 'rd-pause', 'topnav-new', 'ask-card-not-now', 'btn-split-more'];
 // A whole class token: not part of a longer class or of a data- attribute (data-ask-card-start stays).
 const classRe = (c) => new RegExp(`(?<![\\w-])${c}(?![\\w-])`);
 
@@ -182,7 +181,7 @@ test('no resting drop shadows: rings, insets and the floating tokens only (spec 
 
 // D15: functional textures, by exact selector. Dot grids, loading shimmers and sweeps, hatching, scroll fades.
 const GRADIENT_OK = new Set(['.wf-pop-canvas', '.run-flow-wrap', '.ask-wfcard-graph', '.ask-rc-graph', '.gv-canvas',
-  '.chat-home-wf-tb', '.skel', '.ws-sum-pending', '.shipit-desc-field.is-generating .shipit-desc-busy::before',
+  '.skel', '.ws-sum-pending', '.shipit-desc-field.is-generating .shipit-desc-busy::before',
   '.shipit-desc-busy-label', '.ask-thinking-label', '.ask-wfcard-step.is-live .st-label', '.wfc-act-l', '.pp-shimmer',
   '.ask-ctx-bar-buffer', '.ask-ctx-stat[data-stat="buffer"] .ask-ctx-swatch', '.chat-dock::before',
   '.plan-md.collapsed::after', '.sn-adorn.sn-loading .input', '.rs-hand', '.dz-trail',
@@ -297,7 +296,7 @@ test('the floating shadow tokens only on floating surfaces (A2)', () => {
 });
 
 // One tab style (review A3, B4): .tab is underline; per-view tab classes keep spacing only.
-const TAB_HOOKS = ['rd-tab', 'hd-tab', 'pd-tab', 'tp-tab', 'chat-home-tab', 'wfl-tab', 'af-tab', 'md-tab', 'hd-cmt-tab', 'activity-tab', 'mdl-tab'];
+const TAB_HOOKS = ['rd-tab', 'hd-tab', 'pd-tab', 'tp-tab', 'wfl-tab', 'af-tab', 'md-tab', 'hd-cmt-tab', 'mdl-tab'];
 const TAB_SKIN = /^(?:height|min-height|border(?:-[a-z]+)*|background(?:-[a-z]+)?|color|font(?:-[a-z]+)?|box-shadow|letter-spacing|text-transform|line-height)$/;
 test('tabs: one underline .tab at 32px; no boxed or per-view tab skin (A3)', () => {
   const tab = (ALL.find((r) => r.sel === '.tab') || {}).body || '';
@@ -868,7 +867,7 @@ const SLICE1_TYPE = new RegExp('(?:^|[\\s(,>+~])(?:' + [
   '\\.wf-pop-', '\\.wf-preview-hint', '\\.agent-type-pill', '\\.sub-model-pill', '\\.skill-pill', '\\.graphify-pill',
   '\\.gpage', '\\.feature-page', '\\.shape-', '\\.run-member', '\\.run-status', '\\.chat-rc-shaped', '\\.ask-mcard-',          // group, feature
   '\\.ask-shipcard-', '\\.plan-(?:body|meta|check-ok|tag|ground)', '\\.outline-est', '\\.ask-rp-shape-what', '\\.ask-md a\\.ask-ref-chip',
-  '\\.chat-home', '\\.chat-run-tile', '\\.ask-composer', '\\.chat-head',                                                                       // Chat home
+  '\\.chat-home', '\\.ask-composer', '\\.chat-head',                                                                       // Chat home
   '\\.agents-wf', '\\.agent-(?:mod|origin|row)', '\\.wf-engine-hints', '\\.step-(?:config|current)', '\\.branches-', '\\.bt-',   // New run
   '\\.sp-', '\\.pl-profile-bar', '\\.src-badge', '\\.btn-split-menu',
 ].join('|') + ')');
@@ -1054,7 +1053,6 @@ test('chat cards: one width rule — no card kind sets a width in the conversati
 const WELL_HOSTS = {
   'chat-rc-well': ['ui/public/chat/run-card.mjs', /mountRunGraph\(graphHost, \{ mode: 'card'/],
   'ask-wfcard-graph': ['ui/public/auto-proposal.mjs', /mountProposalGraph\(graphHost,/],
-  'chat-run-tile-well': ['ui/public/chat/home-run-tile.mjs', /mountRunGraph\(host, \{ mode: TILE_GRAPH_MODE/],
 };
 test('chat graph wells: every well that clips its graph is fitted by its host (#959)', () => {
   const clipped = new Set(ALL.filter((r) => decls(r.body, 'overflow(?:-x)?').some(([, v]) => v === 'hidden'))

@@ -219,6 +219,8 @@ test('preflight: missing binary refuses; no sign-in refuses; a key or a chosen s
   const fake = fakeGemini(tmp(), 'x');
   const home = tmp();
   assert.match((await geminiPreflight({ bin: fake.bin, env: { HOME: home } })).refusal, /not signed in/);
+  assert.equal((await geminiPreflight({ bin: fake.bin, env: { HOME: home } })).cause, 'signin');
+  assert.equal((await geminiPreflight({ bin: join(tmp(), 'nope') })).cause, 'missing');
   assert.deepEqual(await geminiPreflight({ bin: fake.bin, env: { HOME: home, GEMINI_API_KEY: 'k' } }), {});
   mkdirSync(join(home, '.gemini'));
   writeFileSync(join(home, '.gemini', '.env'), 'export GEMINI_API_KEY=abc\n');

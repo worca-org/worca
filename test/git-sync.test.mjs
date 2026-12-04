@@ -609,6 +609,33 @@ test('fetch of a Bitbucket remote carries the Bitbucket read helper, never a Git
   assert.equal(fetchEnv.GH_TOKEN, undefined);
 });
 
+const NO_BB_SERVER = { WORCA_BB_SERVER_HOSTS: undefined, WORCA_BB_SERVER_TOKEN: undefined, WORCA_BB_SERVER_READ_TOKEN: undefined, WORCA_BB_SERVER_WRITE_TOKEN: undefined };
+const BBS_URL = 'https://bbs.example.com/scm/ACME/api.git';
+const answerServerUrl = (args) => args[0] === 'remote' && args[1] === 'get-url'
+  ? Promise.resolve({ ok: true, stdout: `${BBS_URL}\n`, stderr: '', code: 0, timedOut: false }) : null;
+
+test('fetch of a Bitbucket Server remote carries the Bearer extraHeader, never a Cloud/GitHub/Azure token', async () => {
+  const { a } = await world();
+  let fetchEnv;
+  _testing.setRunner((args, opts) => {
+    const s = answerServerUrl(args);
+    if (s) return s;
+    if (args[0] === 'fetch') { fetchEnv = opts.env; return Promise.resolve({ ok: true, stdout: '', stderr: '', code: 0, timedOut: false }); }
+    return _testing.defaultRun(args, opts);
+  });
+  try {
+    await withEnv({ ...NO_ADO, ...NO_BB, ...NO_BB_SERVER, WORCA_BB_SERVER_HOSTS: 'bbs.example.com', WORCA_BB_SERVER_TOKEN: 'srvtok', WORCA_BB_TOKEN: 'bbtok2', WORCA_ADO_TOKEN: 'pat', GH_TOKEN: 'ghp_x' },
+      () => fetchRemote(a));
+  } finally { _testing.setRunner(null); }
+  assert.equal(fetchEnv.GIT_CONFIG_COUNT, '2');
+  assert.equal(fetchEnv.GIT_CONFIG_VALUE_0, '', 'the empty reset entry comes first');
+  assert.equal(fetchEnv.GIT_CONFIG_VALUE_1, 'Authorization: Bearer srvtok');
+  assert.equal(fetchEnv.WORCA_BB_SERVER_TOKEN, undefined);
+  assert.equal(fetchEnv.WORCA_BB_TOKEN, undefined);
+  assert.equal(fetchEnv.WORCA_ADO_TOKEN, undefined);
+  assert.equal(fetchEnv.GH_TOKEN, undefined);
+});
+
 test('a fast-forward on a Bitbucket remote merges with the Bitbucket read helper', { skip: process.platform === 'win32' }, async () => {
   const { a, push } = await world();
   await push('m.txt', 'two'); await fetchRemote(a);

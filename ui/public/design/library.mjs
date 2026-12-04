@@ -5,7 +5,7 @@
 // head's More (L6.16): Rename and Delete. Every string reaches the DOM through `textContent`. Nothing runs at load time.
 
 import { createFlyout } from '../side-flyout.mjs';
-import { DESIGN_KIND_LABELS, titleFromBrief } from '../../../src/shared/design-names.mjs';
+import { DESIGN_KIND_LABELS, DESIGN_FAST_DEFAULT, titleFromBrief } from '../../../src/shared/design-names.mjs';
 
 export { titleFromBrief };
 import { openEngineGateDialog } from './engine-gate-dialog.mjs';
@@ -45,7 +45,7 @@ export function createKindRow(doc, { value = KINDS[0], onPick = () => {} } = {})
   el.setAttribute('aria-label', 'Kind');
   const btns = KINDS.map((k) => {
     const b = doc.createElement('button');
-    b.className = 'btn btn-lg dz-kind-btn';   // the Chat home's quick-action size (home-actions.mjs)
+    b.className = 'btn btn-lg dz-kind-btn';   // the Chat home's quick-action size (home-features.mjs)
     b.type = 'button';
     b.dataset.kind = k;
     b.innerHTML = KIND_ICONS[k];
@@ -179,6 +179,24 @@ export async function makeDesign({ doc, fetch: fetchFn, body, engine = () => nul
       onCancel: () => { onGate(null); resolve({ ok: false, error: '', canceled: true }); },
     }));
   });
+}
+
+/**
+ * The one way a design starts (the design start's send and the Chat home's Design cards): POST the body, keep the
+ * message for the design's chat, go to `#design/<id>`. A refusal navigates nowhere and keeps nothing, and so does an
+ * answer that lands after `alive()` turned false (the page was left meanwhile).
+ * @returns {Promise<{ok: true, id: string} | {ok: false, error: string, canceled?: true}>} the makeDesign result
+ */
+export async function startDesign({ doc, fetch: fetchFn, navigate, kind, text, files = [], projectKey = null,
+  fast = DESIGN_FAST_DEFAULT, models = null, pictures = undefined, engine = () => null, onGate = () => {}, alive = () => true }) {
+  const body = { kind, fast, title: titleFromBrief(text), ...(projectKey ? { projectKey } : {}),
+    ...(models && Object.keys(models).length ? { models } : {}), ...(typeof pictures === 'boolean' ? { pictures } : {}) };
+  const r = await makeDesign({ doc, fetch: fetchFn, body, engine, onGate });
+  if (r.ok && alive()) {
+    keepStart(r.id, { text, files });
+    navigate(`#design/${encodeURIComponent(r.id)}`);
+  }
+  return r;
 }
 
 /** The models a new design could build with: on the engine of `projectKey`'s project, or the Default engine. */

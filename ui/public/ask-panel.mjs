@@ -32,7 +32,7 @@ import { classifyLoops } from '../../src/shared/graph/loops.mjs';
 import { portsFnFor } from '../../src/shared/graph/ports.mjs';
 import { parseMcpToolName } from '../../src/shared/mcp-tool-name.mjs';
 import { mcpSkipView, mcpCopyNote, skillSkipView } from './mcp-run-picker.mjs';
-import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, engineNotReady, SET_UP_HARNESS, needsHarness, moreHarnesses, notInstalledHarnesses, ASK_CHAT_ENGINES, isEngineSetupNotice, engineSwitchConfirm, readEnginePicks, rememberEnginePick, engineLead, switchEffort, pickerEngineName, pickerEngineLabel, engineRefusalText } from './ask-engine.mjs';
+import { engineOfEntry, chatEngineOf, chatSpawnsAgents, pickerGroups, engineNotReady, SET_UP_HARNESS, needsHarness, moreHarnesses, notInstalledHarnesses, ASK_CHAT_ENGINES, isEngineSetupNotice, engineSwitchConfirm, readEnginePicks, rememberEnginePick, engineLead, switchEffort, pickerEngineName, pickerEngineLabel, engineRefusalText, unavailableModels } from './ask-engine.mjs';
 import { formatQuotedMessage, parseQuotedMessage } from './pinpoint-model.mjs';
 import { ATTACH_MAX_MESSAGE_BYTES, bytesToBase64 as attachBase64, carriesFiles, checkAttachment, createPasteNamer, pastedFiles } from './attach-files.mjs';
 import { notify, dismissSubject, chatSubject } from './feedback.mjs';
@@ -3479,6 +3479,21 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     void switchEngine(m, engine);
   }
 
+  /** Models just added from the picker's Add model (app.js addModelOn): the first of `ids` a chat on `engine` can take
+   *  becomes the pick, as a click on its row would (a chat on another engine asks before it moves). Resolves whether
+   *  one was picked. */
+  async function pickAddedModel(ids, engine) {
+    const want = (Array.isArray(ids) ? ids : []).filter((x) => typeof x === 'string' && x).map((x) => x.toLowerCase());
+    if (!want.length || st.destroyed) return false;
+    const cat = await loadCatalog({ fresh: true });
+    if (st.destroyed || !cat || !Array.isArray(cat.models)) return false;
+    const takes = (m) => m && typeof m.id === 'string' && !m.needsSignIn && (!engine || runsOn(m, engine));
+    const m = want.map((id) => cat.models.find((x) => takes(x) && x.id.toLowerCase() === id)).find(Boolean);
+    if (!m) return false;
+    pickModelRow(m, engine || engineOfEntry(m));
+    return true;
+  }
+
   async function postEngine(id, body) {
     const res = await fetch(`/api/ask/threads/${id}/engine`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const data = await res.json().catch(() => ({}));
@@ -3597,6 +3612,21 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         for (const m of c.models) panel.appendChild(modelItem(m, engine));
       }
     };
+    // A model the engine's chat cannot take (catalog `unavailable`: OpenCode Zen's free models): greyed out, its reason
+    // visible under the name, so a model the Models page lists is never just missing here. It picks nothing.
+    const appendUnavailable = (engine) => {
+      for (const m of unavailableModels(st.catalog, engine)) {
+        const item = menuItem('ask-model-item is-unavailable', null);
+        item.disabled = true;
+        item.setAttribute('data-ask-unavailable', m.id);
+        item.title = m.reason;
+        // The name and its tag on one line; the reason in a few words under them, the whole one in the tip.
+        const head = make('span', 'ask-model-head');
+        head.append(make('span', 'ask-model-name', m.label || m.id), tag('not for chat'));
+        item.append(head, make('span', 'ask-model-why', m.short || m.reason));
+        panel.appendChild(item);
+      }
+    };
     // #943: another engine's section leads with the model last used there (else its default), in BOTH panes, so the
     // main/more split is the same and no model falls between them.
     const sectionSplit = (g, active) => {
@@ -3662,6 +3692,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         withMark(row, h.engine);
         row.appendChild(make('span', 'ask-pop-row-chev', '›'));
         panel.appendChild(row);
+        appendUnavailable(h.engine);
       }
       const missing = missingNow();
       if (installed.length && missing.length) panel.appendChild(make('div', 'ask-pop-divider'));
@@ -3711,6 +3742,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
           if (!more) leadWithSetup(g);
           const split = sectionSplit(g, activeEngine());
           appendByConnection(more ? split.rest : split.primary, g.engine);
+          if (!more) appendUnavailable(g.engine);
           if (!more && split.rest.length) {
             panel.appendChild(make('div', 'ask-pop-divider'));
             panel.appendChild(moreModelsRow(engine));
@@ -3741,6 +3773,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
           leadWithSetup(g);
           const split = sectionSplit(g, activeEngine());
           appendByConnection(split.primary, g.engine);
+          appendUnavailable(g.engine);
           hasMore = split.rest.length > 0;
         }
         const others = sections.filter((x) => x !== g);
@@ -9382,6 +9415,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     pushServerFrame,
     refreshCommandCards,
     refreshAnswers: () => rerenderAnswers(),      // the chat links setting changed: answers render again
+    pickAddedModel,                               // a model added from the picker's More harnesses becomes the pick
     onHello,
     ownsKey,
     setScope: (scope) => setScopeFromApi(scope),

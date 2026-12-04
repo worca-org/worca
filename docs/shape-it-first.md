@@ -17,7 +17,7 @@ review later checks the code against the checklists the plan ended with.
 
 ## Three ways in
 
-- **Shaper.** The default pin on the Chat home; it can be unpinned (see
+- **Shape a plan.** A card on the Chat home's Build tab (see
   [Chat home](chat-home.md)). Describe the task; Worca proposes a shaped run on a card.
 - **The nudge.** When Chat judges a task to have open decisions, the run card
   offers **Shaper** next to **Run as is**, with an estimate of each.
@@ -257,7 +257,7 @@ approved, then `Feature · n/N`. Below the stats:
 - a row per run (`Planning · Done`, then `n · title · state`, or its pull request's
   state once it has one); a row opens that run in Chat's panel.
 
-A later run's **Answer** in Chat home opens the feature's thread. A slice is planned,
+A later run's **Answer** in the top bar's Activity opens that run, and the chat that follows it opens the feature's thread. A slice is planned,
 starting, shaping, waiting for your answers, waiting for approval, running, paused,
 done, stopped, error, failed, missed or canceled.
 
@@ -288,9 +288,8 @@ Resume, Re-plan the rest and Cancel the rest act on an active feature. Re-plan t
 rest also needs every run to be idle: stop a running one first. A refused action
 shows the server's reason on the card.
 
-**One card, three hosts.** The same card shows in the Chat thread, on the Plans tab
-and on the feature's group page (`#feature/…`). The Plans tab shows its log and
-actions with no step; its runs are on the group page. The group page has Runs,
+**One card, two hosts.** The same card shows in the Chat thread
+and on the feature's group page (`#feature/…`). Its runs are on the group page. The group page has Runs,
 Overview, Decisions and Logs tabs; the feature's log, actions and Ship block sit
 under Overview, and the open step's card sits in the page's status card. Saved
 notes show on the feature's chat card. The step card itself is the same on the run
@@ -315,8 +314,7 @@ the run's Perspective checklists in place.
 
 **Ship card.** Slices no longer open draft pull requests: a finished slice opens no
 PR of its own. When the last run is done, a **Ship card** appears once in the chat
-that started the feature, and the same card shows on the group page and the Plans
-tab. It reads `Ready to ship · 3 runs · 12 files · +840 −120` with the reason for its
+that started the feature, and the same card shows on the group page. It reads `Ready to ship · 3 runs · 12 files · +840 −120` with the reason for its
 suggestion, and has one **Create PR** button. The button opens the **Create PR**
 dialog, the same one a single run uses; the group page's status line has the same
 Create PR. The dialog's **Pull requests** zone offers **One** (one PR from the last
@@ -355,8 +353,8 @@ with generated notes. It never publishes the release. The check runs at start-up
 hourly, so the draft can take up to an hour to appear; a failure shows on the card
 and is not retried.
 
-**The Plans tab.** The Chat home lists shaped plans on a **Plans** tab, newest first,
-with their state. A sliced feature's row opens its card underneath.
+**Where plans show.** The Chat home no longer lists shaped plans. A shaped run's card shows in its Chat thread and on the
+feature's group page; the runs themselves are in the Runs list.
 
 ### Slices and code reviews carry the requirements
 

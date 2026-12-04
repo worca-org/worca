@@ -164,6 +164,30 @@ test('an open Azure DevOps PR is watchable, reads its checks line, and Resolve n
   }
 });
 
+const SERVER = 'https://bbs.example.com/projects/PROJ/repos/api/pull-requests/7';
+test('a Bitbucket Server PR reads checks gracefully and is refused for Watch and Resolve (bb-server-pr)', async () => {
+  const prev = process.env.WORCA_BB_SERVER_HOSTS; process.env.WORCA_BB_SERVER_HOSTS = 'bbs.example.com';
+  try {
+    persistPrState(seeded.id, { url: SERVER, number: 7, state: 'OPEN' });
+    // The checks read passes the gate and answers 200 { checks:null, mergeable:UNKNOWN, watch:null } — not the 400
+    // the card painted as "could not read this pull request's status".
+    let r = await fetch(`${base}/api/pr/checks?${new URLSearchParams(scope())}`);
+    let out = await r.json();
+    assert.equal(r.status, 200, JSON.stringify(out));
+    assert.deepEqual([out.checks, out.mergeable, out.watch], [null, 'UNKNOWN', null]);
+    // Watch and Resolve answer the explicit unsupported refusal, and no watch row is created.
+    r = await post('/api/pr/watch', { ...scope(), watch: true });
+    out = await r.json();
+    assert.deepEqual([r.status, out.error], [400, 'PR Watch is not supported on Bitbucket Server']);
+    assert.equal(getWatch(SERVER), null);
+    r = await post('/api/pr/resolve', scope());
+    out = await r.json();
+    assert.deepEqual([r.status, out.error], [400, 'Resolving merge conflicts is not supported on Bitbucket Server']);
+  } finally {
+    if (prev === undefined) delete process.env.WORCA_BB_SERVER_HOSTS; else process.env.WORCA_BB_SERVER_HOSTS = prev;
+  }
+});
+
 test('another host or a closed PR, a scope mismatch and an archived origin are refused', async () => {
   persistPrState(seeded.id, { url: 'https://gitlab.com/me/repo/-/merge_requests/7', number: 7, state: 'OPEN' });
   let r = await get(scope());

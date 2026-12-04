@@ -404,7 +404,8 @@ test('GitHub App mode: the token is minted through the client\'s fetch, within t
       ms = Date.now() - t0;
     });
   } finally { console.warn = orig.warn; globalThis.fetch = orig.fetch; }
-  assert.deepEqual(seen, { client: ['POST /app/installations/7/access_tokens', 'GET /repos/acme/app'], global: [] });
+  // The installation's permissions are read first; that call takes the deadline, so no token is asked for.
+  assert.deepEqual(seen, { client: ['GET /app/installations/7', 'GET /repos/acme/app'], global: [] });
   assert.ok(ms < 950, `${ms} ms`);   // one 500 ms deadline for the mint and the request, never one each
   assert.deepEqual(warns, ['[worca] GitHub credential for acme/app: GitHub API unreachable (timeout); going anonymous']);
 });

@@ -56,6 +56,8 @@ test('OpenCode chat spawn: its own agent denies every tool but worca\'s server, 
   assert.ok(OPENCODE_ASK_LOCKDOWN && opencodeChat.lockdown());
   assert.match(opencodeChat.modelProblem('opencode/big-pickle'), /OpenCode Zen/);
   assert.equal(opencodeChat.modelProblem('anthropic/claude-sonnet-5-5'), null);
+  assert.equal(opencodeChat.modelProblemShort('opencode/big-pickle'), "Needs a shell tool, which a chat doesn't have", "the picker row's words");
+  assert.equal(opencodeChat.modelProblemShort('anthropic/claude-sonnet-5-5'), null);
 });
 
 test('OpenCode: a chat\'s per-spawn server name reads as worca\'s own in the stream', () => {

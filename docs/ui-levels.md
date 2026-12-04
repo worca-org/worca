@@ -464,7 +464,7 @@ missing (`data-needs-git`), at every level.
 | Ask: the Chat page's moment track beside the conversation (one tick per message you sent, its card, the `[` and `]` keys) | S — never level-gated: it only moves through the chat |
 | Ask: the run card's Pause / Resume / Stop, its answer receipt, its result (verdict, changes, top changed files) and the composer's "→ run" direction chip | S — the run card's controls, as on the Running card |
 | Ask: the run card's question (clarify, form, cycle gate, recovery, Auto proposal) | all (rule 1) — its own controls keep the run page's levels (Auto proposal Revise A, tunables E) |
-| Ask: Chat home default pin "Shaper" (can be unpinned, see [Chat home](chat-home.md)) | S |
+| Ask: Chat home's Shape a plan card (the old default "Shaper" pin; see [Chat home](chat-home.md)) | S |
 | Ask: run card, perspective chips and the Shaper nudge (open decisions, Run as is / Shaper with estimates) | S |
 | Ask: Shaper proposal card — title + label, clamped brief, Project, Base branch, Perspectives, What happens, Advanced (collapsed; its fields keep their own levels), Start planning / Not now / Open in New run | S |
 | Ask: the run card's question, "Use defaults" / "Answer" (shaping runs) | all (rule 1) |
@@ -490,12 +490,11 @@ missing (`data-needs-git`), at every level.
 | Ask: files card (show_files) — image tiles, file rows, viewer | S — an answer is never hidden (rule 4) |
 | Ask: the context ring and its popover's window fill and topics | S |
 | Ask: the chat scope pill and its menu (No project, projects, workspaces, Add project…) | S |
-| Ask: model picker (with its harness marks, a not-installed engine's *not installed* tag and Set up row, and *Set up a harness* when no engine is installed), cost meter, tool rows, branches, guardrails, "Open in New run" | A |
+| Ask: model picker (with its harness marks, a not-installed engine's *not installed* tag and Set up row, a model the engine's chat cannot run greyed out with its *not for chat* tag and reason, and *Set up a harness* when no engine is installed), cost meter, tool rows, branches, guardrails, "Open in New run" | A |
 | Ask: the project switch card ("Your turn: pick a project") and the "Switched to …" divider | all (rule 4) |
 | Ask: the chevron on a reply's activity line (`Done · 7.4s · …`) | A when it opens tool rows, E when it opens only sub-agents; the line itself shows at every level |
 | Ask: per-agent lane, the context popover's Agents and Worktrees sections, sub-agent logs | E — a run card carrying Chat's per-agent picks shows its lane at every mode (the picks apply at Start) |
-| Chat home: heading, composer, the New run / Build workflow / Track a run / Write a script tiles, the Add project tile, the one pinned-workflow slot (and More › Pinned), More (Step away), the tabs (Needs you, Running, Recent chats, Plans, Workflows) and their run tiles, the Workflows and Away mode promos | S |
-| Chat home: the Plans tab (Shaper): shaped plans newest first with their state, and each sliced feature's card | S |
-| Chat home: the Schedule a run and Explain a diff tiles; More › New workspace, Remember something, Find tasks; the Schedules promo | A — with the page or surface that owns each feature |
+| Chat home: heading, composer, the Build, Review, Design and Automate tabs with their Simple cards (New run, Shape a plan, Build workflow, Fix an issue, Research, Review a PR, Security review, Review a document, the Design formats, Track a run, Away mode), More actions (Write a script, Add project, Readiness check, Tidy memory, Pinned) | S |
+| Chat home: the Schedule, Chain runs, Watch PRs and Explain a diff cards; More actions › New workspace, Remember something, Find tasks | A — with the page or surface that owns each feature |
 | Chat home: More › Team metrics, Add a model | E — with the Team metrics and Models pages |
 | Getting started: all nine tiles show at every level, ordered Simple → Advanced → Expert; steps 6 and 7 wear "Advanced", steps 8 and 9 "Expert" | S |

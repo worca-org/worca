@@ -1,35 +1,61 @@
 # Chat home
 
-The Chat home is the page Chat opens on: the composer, a row of quick actions, and the tabs below
-(Needs you, Running, Recent chats, Workflows). A quick action only arms the composer. Nothing is sent
-until you send.
+The Chat home is the page Chat opens on: the heading ("What should worca do?", the verb slowly turning), the composer,
+and below it one block of tabs and cards. The heading sits a little above the middle of the page (its top at about a
+fifth of the page's height), and the heading, the composer and the tabs stay where they are when you switch tabs. A
+card only arms the composer. Nothing is sent until you send.
 
 The composer is a compact bar of icons, with the engine's mark on the model button (Advanced); the [Chat](chat.md#which-engine-answers)
 page lists them. For the small things in the composer and the chats list, see [Chat basics](chat-basics.md). Chat apps (Telegram, Slack, Discord, Teams) can start a chat and a run too: see [Plugins](plugins.md).
 
-A run tile in Needs you or Running opens the chat that follows the run, with the run beside it in a Run tab
-(its Workflow tab); **Answer** opens that chat at its question. A run no chat follows opens beside the home.
+## The feature tabs
 
+Four tabs sit under the composer: **Build**, **Review**, **Design** and **Automate**. Build opens first; Worca remembers
+the last tab you picked. The arrow keys, Home and End move between the tabs. With the design flag off there is no Design
+tab. Each tab shows its cards (a name and a one-line hint):
+
+| Tab | Cards |
+|---|---|
+| Build | **New run**, **Shape a plan**, **Build workflow**, **Fix an issue**, **Research** |
+| Review | **Review a PR**, **Security review**, **Review a document**, **Explain a diff** |
+| Design | **Page**, **Presentation**, **Pitch deck**, **Video**, **Document** |
+| Automate | **Schedule**, **Chain runs**, **Watch PRs**, **Track a run**, **Away mode** |
+
+- **New run, Shape a plan, Build workflow, Schedule** arm their chip in the composer
+  ([Shape it first](shape-it-first.md) explains Shape a plan).
+- **Track a run** and **Explain a diff** arm their chip and open a run picker (Live runs, Finished runs); the run you pick
+  is mentioned in the composer.
+- **Away mode** arms the chip with "I'm away now".
+- **Fix an issue, Research, Review a PR, Security review, Review a document, Chain runs, Watch PRs** put a starter
+  prompt in the composer and focus it, so you can finish the sentence. A draft you already typed is kept.
+- **A Design card** adds a removable format chip to the composer (the ✕ or Backspace in an empty field removes it), turns
+  the heading's verb into "design" and changes the placeholder to a question for that format. When you send, Worca starts
+  a design through the Design start and opens it (`#design/<id>`); no chat message is posted. Files you attached stay in
+  the chat: attach them again in the design. A format chip and an intent chip never show together.
+- **Levels.** Schedule, Chain runs, Watch PRs and Explain a diff are Advanced; Explain a diff also needs git.
+
+**More actions** under the cards opens a menu: **Write a script**, **Add project** ([Projects](projects.md)),
+**Readiness check** (the readiness card of the chat's project, else of your most recent project, else Projects),
+**Tidy memory** (arms New run with "Run Memory defragment on <project>"), then the Advanced and Expert items (Team metrics,
+Add a model, New workspace, Remember something, Find tasks), then your **Pinned** workflows.
+
+Under the block, **Start from a preset** shows your run presets when you have any.
+
+On a narrow page, and in the side column, the tabs scroll sideways and the cards sit two to a row.
 
 ## Pinned workflows
 
-The quick-action row has seven built-in tiles: **New run**, **Build workflow**, **Schedule a run**,
-**Track a run**, **Explain a diff**, **Write a script** and **Add project** ([Projects](projects.md)). A pinned workflow's tile sits
-right after **New run**, and **More** ends the row: when the row is too narrow, the last built-ins move into **More** first.
+Pins no longer show in a row. Every pinned workflow is listed in **More actions** under a **Pinned** header.
 
 - **Pin any workflow.** In the Workflows Library, open a workflow row's ⋯ menu and pick
   **Pin to Chat home**. On the workflow page, the top bar's **Workflows** menu has the same item (it is
   disabled until the canvas is saved). Pick it again to **Unpin from Chat home**.
-- **One pin in the row, the rest in More.** The first pin that can show takes the slot. Every other pin
-  is listed in **More** under a **Pinned** header, in the order you pinned them.
-- **What a click does.** A pinned tile shows the workflow's name and arms **New run** with that workflow:
+- **Listed in More actions.** Pins show under a **Pinned** header, in the order you pinned them.
+- **What a click does.** A pinned item arms **New run** with that workflow:
   the composer chip shows the workflow's name, and your message asks Chat to propose a run of that
   workflow. Nothing is sent until you send.
-- **Unpin from the tile.** Right-click a pinned tile (or focus it and press Shift+F10 or the menu key)
-  and pick **Unpin**. The next pin moves into the slot.
-- **Shaper is pinned by default.** Someone who never pinned anything gets Shaper
-  ([Shape it first](shape-it-first.md)), which is always on. It can be unpinned like any
-  other pin, and it stays unpinned.
+- **Unpin** from the Library's ⋯ menu or the Workflows menu, as above.
+- **Shape a plan is a card.** The default Shaper pin is not repeated in the Pinned list.
 - **Per person.** Pins are kept for each signed-in person (one list on a local install), in
   `settings.json` under `chatHomePins`, through `GET` / `PUT /api/chat-home/pins`.
 - **Deleted or hidden workflows.** A pinned workflow that the workflow list no longer holds (deleted,

@@ -2563,12 +2563,12 @@ test('Rerun, live page: greyed with its visible hint while the run runs, enabled
 });
 
 // Run page restyle 09 (C5, D8): ⋯'s groups in the canvas's order, a separator only between two groups that both have
-// items: Save as preset and Rerun, Away mode, the tools (only while the run screen is narrow: the bar's group hides there,
-// C3), then the run-scope items. jsdom reads every width as 0 (wide); a stubbed 700px root is a narrow screen.
+// items: Save as preset and Rerun, Away mode, then the run-scope items. The tools are never ⋯ items: the bar's group
+// shows at every width. jsdom reads every width as 0 (wide); a stubbed 700px root is a narrow screen.
 const rdMenuParts = (ctx) => [...ctx.window.document.querySelectorAll('body > .wfv-menu > *')]
   .map((n) => (n.matches('.menu-sep') ? '|' : n.matches('.menu-h') ? `# ${n.textContent}` : rdLabel(n)));
 const AWAY_PARTS = ['# Away mode on this run', 'As set up', 'Answer for me now', 'Never on this run'];
-test('run page restyle 09, C5: ⋯ reads Save as preset, Rerun, Away mode, the tools on a narrow screen only, then the run scope', async () => {
+test('run page restyle 09, C5: ⋯ reads Save as preset, Rerun, Away mode, then the run scope; no tool at any width', async () => {
   const ctx = await bootRunning({ rows: [liveRow({ status: 'running' })] });
   ctx.box.setup = { workflowId: 'wf' };                           // the run's setup is known: Save as preset is offered
   const rd = await openGlance(ctx, `running/${R1}`, { status: 'running' });
@@ -2576,22 +2576,10 @@ test('run page restyle 09, C5: ⋯ reads Save as preset, Rerun, Away mode, the t
   assert.deepEqual(rdMenuParts(ctx), ['Save as preset', 'Rerun', '|', ...AWAY_PARTS], 'wide: no tool, no run scope while it runs');
   openRdMore(ctx);                                                // the toggle closes it
   rd.getBoundingClientRect = () => ({ width: 700, height: 600, top: 0, left: 0, right: 700, bottom: 600 });
-  const tool = (k) => rd.querySelector(`.rd-bar-end > .tool-icons > .tool-icon[data-tool-kind="${k}"]`);
-  tool('terminal').disabled = false;
-  tool('browser').disabled = true;
-  tool('browser').title = 'Browser: no page to open yet';
-  const items = openRdMore(ctx);
-  assert.deepEqual(rdMenuParts(ctx), ['Save as preset', 'Rerun', '|', ...AWAY_PARTS, '|', 'Terminal', 'Browser', 'Files'], 'narrow: the tools after Away');
-  const item = (l) => items.find((b) => rdLabel(b) === l);
-  assert.deepEqual(['Terminal', 'Browser', 'Files'].map((l) => item(l).querySelector('.wfv-menu-hint')?.textContent),
-    ['Ctrl+`', 'Ctrl+Shift+F', 'Ctrl+Shift+E'], 'the shortcut hints');
-  assert.equal(item('Browser').disabled, true, 'a disabled tool is a disabled item');
-  assert.equal(item('Browser').title, 'Browser: no page to open yet', 'with the icon\'s reason');
-  assert.equal(item('Terminal').disabled, false);
-  let clicked = 0;
-  tool('terminal').addEventListener('click', (e) => { clicked += 1; e.stopPropagation(); }, { once: true });
-  item('Terminal').click();
-  assert.equal(clicked, 1, 'Terminal clicks its icon');
+  assert.ok(rd.querySelector('.rd-bar-end > .tool-icons > .tool-icon[data-tool-kind="terminal"]'), 'the bar keeps its tools');
+  openRdMore(ctx);
+  assert.deepEqual(rdMenuParts(ctx), ['Save as preset', 'Rerun', '|', ...AWAY_PARTS], 'narrow: still no tool, the bar shows them');
+  openRdMore(ctx);
   // The Chat panel: the run sits beside a chat (or in the tool panel), so ⋯ lists no tool at any width (D3).
   rd.dataset.presentation = 'panel';
   openRdMore(ctx);

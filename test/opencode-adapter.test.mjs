@@ -317,12 +317,17 @@ async function withEnv(vars, fn) {
 const OPT_IN = 'WORCA_OPENCODE_ALLOW_DEFAULT_MODEL';
 const NO_CREDENTIALS = '└  0 credentials\n└  0 environment variables';
 
-test('preflight: missing binary refuses; no credentials refuses unless every spawn names a model or the user opted in; credentials pass', POSIX, async () => {
+test('preflight: missing binary refuses; no credentials warns (only Zen\'s free models run); credentials pass', POSIX, async () => {
   await withEnv({ [OPT_IN]: undefined }, async () => {
     assert.match((await opencodePreflight({ bin: join(tmp(), 'nope') })).refusal, /WORCA_OPENCODE_BIN/);
+    assert.equal((await opencodePreflight({ bin: join(tmp(), 'nope') })).cause, 'missing');
     const none = fakeOpencode(tmp(), 'x', { providersText: NO_CREDENTIALS }).bin;
-    assert.match((await opencodePreflight({ bin: none })).refusal, /no provider credentials.*OpenCode Zen.*WORCA_OPENCODE_ALLOW_DEFAULT_MODEL=1/);
+    // The readiness check knows no model: a run naming a Zen model (opencode/…) starts, so the harness is ready.
+    const readiness = await opencodePreflight({ bin: none });
+    assert.equal(readiness.refusal, undefined, 'readiness: no refusal');
+    assert.match(readiness.warning, /no provider credentials.*OpenCode Zen.*opencode auth login/);
     assert.match((await opencodePreflight({ bin: none, defaultModel: false })).warning, /no provider credentials/, 'a model chosen for every spawn');
+    assert.match((await opencodePreflight({ bin: none, defaultModel: true })).refusal, /names no model/, 'a spawn without a model still refuses');
     assert.deepEqual(await opencodePreflight({ bin: fakeOpencode(tmp(), 'x').bin }), {});
     assert.match((await opencodePreflight({ bin: fakeOpencode(tmp(), 'x', { providersText: '???' }).bin })).warning, /could not tell/);
   });
@@ -348,7 +353,7 @@ test('preflight: the credential check sees the env the agent gets — a key scru
   chmodSync(bin, 0o755);
   await withEnv({ [OPT_IN]: undefined, ANTHROPIC_API_KEY: 'worca-only' }, async () => {
     assert.deepEqual(await opencodePreflight({ bin }), {}, 'no scrub: the agent gets the key too');
-    assert.match((await opencodePreflight({ bin, envScrub: true })).refusal, /no provider credentials in the agent's environment/);
+    assert.match((await opencodePreflight({ bin, envScrub: true })).warning, /no provider credentials in the agent's environment/);
     assert.deepEqual(await opencodePreflight({ bin, envScrub: true, envAllowlist: ['ANTHROPIC_API_KEY'] }), {});
   });
 });
@@ -363,13 +368,14 @@ test('spawn: no model refuses before anything starts, unless the user opted in',
   await withEnv({ [OPT_IN]: '1' }, async () => assert.equal((await runOpencodeProcess({ cwd: tmp(), bin: fake.bin, prompt: 'x' })).text, 'done'));
 });
 
-test('preflight: 1.x reads providers list, 2.x reads auth list; both pass with credentials and warn/refuse without', POSIX, async () => {
+test('preflight: 1.x reads providers list, 2.x reads auth list; both pass with credentials and warn without', POSIX, async () => {
   // 1.x: the providers list decides.
   for (const version of ['1.19.3', '0.0.0-dev-202610130450']) assert.deepEqual(await opencodePreflight({ bin: fakeOpencode(tmp(), 'x', { version }).bin }), {}, version);
   // 2.x: auth list --standalone --format json decides; an unparseable document warns.
   assert.deepEqual(await opencodePreflight({ bin: fakeOpencode(tmp(), 'x', { version: '2.3.2', authText: '[{"id":"a","connections":[{"type":"env","name":"ANTHROPIC_API_KEY"}]}]' }).bin }), {});
   const noCreds = await opencodePreflight({ bin: fakeOpencode(tmp(), 'x', { version: '2.3.2', authText: '[]' }).bin });
-  assert.match(noCreds.refusal, /no provider credentials.*OpenCode Zen/, 'no opt-in: refusal');
+  assert.match(noCreds.warning, /no provider credentials.*OpenCode Zen/, 'no opt-in: still only a warning');
+  assert.equal(noCreds.refusal, undefined);
   assert.match((await opencodePreflight({ bin: fakeOpencode(tmp(), 'x', { version: '2.3.2', authText: '[]' }).bin, defaultModel: false })).warning, /no provider credentials/);
   assert.match((await opencodePreflight({ bin: fakeOpencode(tmp(), 'x', { version: '2.3.2', authText: 'garbled' }).bin })).warning, /could not tell/);
 });

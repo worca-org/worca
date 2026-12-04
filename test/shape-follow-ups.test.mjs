@@ -185,8 +185,8 @@ test('the withheld line says a follow-up may hold a secret and where to read it'
   assert.equal(WITHHELD_FOLLOW_UP, "A follow-up is withheld here: it may hold a secret. It is on the feature's Ship card.");
 });
 
-test('R-arch-10: REST_PR_FORGES lives in src/core/forge.mjs: Azure and Bitbucket, whose PR bodies Ship cannot edit', async () => {
+test('R-arch-10: REST_PR_FORGES lives in src/core/forge.mjs: Azure, Bitbucket and Bitbucket Server, whose PR bodies Ship cannot edit', async () => {
   const { REST_PR_FORGES } = await import('../src/core/forge.mjs');
   assert.ok(REST_PR_FORGES instanceof Set, 'forge.mjs exports REST_PR_FORGES');
-  assert.deepEqual([...REST_PR_FORGES].sort(), ['azure', 'bitbucket']);
+  assert.deepEqual([...REST_PR_FORGES].sort(), ['azure', 'bitbucket', 'bitbucket-server']);
 });

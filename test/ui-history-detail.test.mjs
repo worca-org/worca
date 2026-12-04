@@ -1210,7 +1210,7 @@ async function oneArchiveInMore(level) {
   assert.equal(reachableArchive(screen).length, 0, 'no Archive on the page outside the ⋯');
   assert.equal(screen.querySelectorAll('.rd-actions [data-model-action="archive"], .rd-actions [data-model-action="report"]').length, 0);
   assert.equal(screen.querySelector('.hd-more, .hd-menu'), null, 'the Details ⋯ is gone');
-  // Run page restyle 09 (C5): a wide run screen shows the tools in its bar, so ⋯ lists none; a narrow one lists them.
+  // The run screen's bar shows the tools at every width, so ⋯ lists none, wide or narrow.
   assert.equal(itemsOf(openMore(ctx)).some((b) => labelOf(b) === 'Terminal'), false, 'wide: no Terminal item');
   openMore(ctx);                                                  // the toggle closes it
   screen.querySelector('.hd').getBoundingClientRect = () => ({ width: 700, height: 600, top: 0, left: 0, right: 700, bottom: 600 });
@@ -1218,7 +1218,7 @@ async function oneArchiveInMore(level) {
   const items = itemsOf(menu);
   assert.equal(items.filter((b) => labelOf(b) === 'Archive').length, 1);
   assert.deepEqual(items.map(labelOf).slice(-2), ['Report this run', 'Archive']);
-  assert.equal(items.find((b) => labelOf(b) === 'Terminal').querySelector('.wfv-menu-hint').textContent, 'Ctrl+`');
+  assert.equal(items.some((b) => labelOf(b) === 'Terminal'), false, 'narrow: no Terminal item either');
   const archive = items.find((b) => labelOf(b) === 'Archive');
   assert.ok(archive.classList.contains('is-danger'));
   archive.click();

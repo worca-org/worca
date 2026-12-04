@@ -244,6 +244,13 @@
 .ask-model-tag.is-key{flex:0 0 auto;max-width:none;background:var(--green-bg);color:var(--green-ink);}
 .ask-model-item .ask-model-name{flex:0 1 auto;min-width:4.5ch;overflow:hidden;text-overflow:ellipsis;
   white-space:nowrap;}
+/* A model the engine's chat cannot take (ask-panel.mjs appendUnavailable): greyed out, its reason under the name. */
+.ask-model-item.is-unavailable{cursor:default;opacity:1;flex-direction:column;align-items:stretch;gap:2px;}
+.ask-model-item.is-unavailable .ask-model-head{display:flex;align-items:center;gap:10px;min-width:0;}
+.ask-model-item.is-unavailable .ask-model-name{flex:1 1 auto;color:var(--ink-3);}
+.ask-model-item.is-unavailable .ask-model-tag{flex:0 0 auto;max-width:none;}   /* never ellipsised to "not…" */
+.ask-model-why{font-size:var(--fs-caption);color:var(--ink-3);white-space:normal;line-height:1.35;overflow:hidden;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;}
 /* The worktree rows' trash (the context popover's Worktrees section). */
 .ask-thread-trash{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;
   flex:0 0 26px;margin-right:5px;border:0;border-radius:var(--r-sm);background:transparent;color:var(--seq);
