@@ -30,7 +30,7 @@ test('a member run\'s page has no Group row and no kind chip; its breadcrumb lin
   assert.equal(doc.querySelector('#run-detail .rd-page-head .kind-chip'), null, 'no kind chip');
   assert.equal(doc.querySelector('#run-detail .rd-bar .rd-crumbs a.rd-crumb:not([data-crumb])').getAttribute('href'), '#feature/feat_1');
   assert.deepEqual([...doc.querySelectorAll('#run-detail .rd-bar .rd-crumbs .rd-crumb')].map(text), ['Runs', 'Run tags', 'Run 3']);
-  assert.equal(doc.querySelector('#run-detail .rd-page-head .rd-page-meta'), null, 'the title meta line is gone');
+  assert.equal(doc.querySelector('#run-detail .rd-page-meta'), null, 'the meta line is gone: the header state line names the project');
   ctx.dispatch({ type: 'state', runId: 'r3', status: 'running', steps: [], active: [] });   // a repaint
   await ctx.settle();
   assert.equal(doc.querySelector('#run-detail .rd-page-head .kind-chip'), null, 'still no chip after a repaint');
@@ -50,22 +50,27 @@ test('a member run in the Chat run panel keeps no breadcrumb, no Group row and n
   assert.equal(screen.querySelector('.rd-page-head .kind-chip'), null, 'no kind chip');
   const g = screen.querySelector('.rd-kv [data-fact="group"]');
   assert.equal(g.hidden, true, 'no Group row in the panel either');
-  assert.equal(g.querySelector('.rd-group-add'), null, 'the groups are loaded: no Add to group…');
+  assert.equal(g.querySelector('.rd-group-add'), null, 'the groups are loaded: no Add');
   const nav = screen.querySelector('.rd-bar .rd-crumbs');
   assert.equal(nav.hidden, true);
   assert.equal(nav.querySelectorAll('.rd-crumb').length, 0);
   applyLevel('expert', ctx.window.document);
 });
 
-test('a run in no group shows "Add to group…" at Advanced, which opens the picker; Simple hides the row', async () => {
+test('a run in no group shows its Group cell, "None" and Add, at Advanced; Add opens the picker; Simple hides the row', async () => {
   const ctx = await bootApp({ fetchHandler: handler({ groups: [] }) });
   const doc = ctx.window.document;
   applyLevel('advanced', doc);
   helloRun(ctx, { runId: 'r9', pipelineId: 'p9' });
   ctx.go('running/r9');
   await ctx.settle(4);
-  const b = doc.querySelector('#run-detail .rd-kv [data-fact="group"] .rd-group-add');
-  assert.equal(b.textContent, 'Add to group…');
+  // Run page restyle run 08 (C9): the cell reads None, then Add (named "Add to group" for assistive tech).
+  const v = doc.querySelector('#run-detail .rd-kv [data-fact="group"] > .rd-kv-v');
+  assert.equal(v.querySelector(':scope > .rd-kv-none').textContent, 'None');
+  const b = v.querySelector(':scope > .rd-group-add');
+  assert.equal(b.previousElementSibling, v.querySelector('.rd-kv-none'), 'Add follows None');
+  assert.equal(b.textContent, 'Add');
+  assert.equal(b.getAttribute('aria-label'), 'Add to group');
   b.click();
   await ctx.settle();
   assert.ok(doc.querySelector('.group-picker'), 'the slice-3 picker opened');
@@ -121,15 +126,17 @@ test('s2: a feature run built on Run 1\'s branch reads "Merged into dev" in its 
     { ...GROUPS.groups[0].members[0], pipelineId: 'p1', status: 'done', pr: PR915 },
     { ...GROUPS.groups[0].members[1], pipelineId: ROW.id, status: 'done', pr: PR915 }] }] };
   const ctx = await bootDetail({ rows: [run1, run2], arms: (url) => (url.startsWith('/api/run-groups') ? ok(groups) : null) });
-  ctx.window.localStorage.removeItem('worca-cc.run.showRoute');   // start folded
+  ctx.window.localStorage.removeItem('worca-cc.run.showRoute');   // the fold's default, which the run pages ignore (C8)
   ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'hello', runs: [] }) });
   await settle(ctx.window, 4);
   await openDetail(ctx, '');
   await settle(ctx.window, 6);
   const route = ctx.window.document.querySelector('#hist-detail .hd-glance .rd-route');
-  assert.equal(text(route.querySelector('.rd-route-fold')), 'Merged into dev · o/r#915');
-  route.querySelector('.rd-route-toggle').click();
-  assert.equal(text(route.querySelector('ol .rd-route-row:last-child .rd-route-place')), 'dev');
+  assert.equal(route.querySelector('.rd-route-fold, .rd-route-toggle'), null, 'every stop, no fold');
+  const last = route.querySelector('ol .rd-route-row:last-child');
+  assert.equal(text(last.querySelector('.rd-route-place')), 'dev');
+  assert.equal(text(last.querySelector('.rd-route-second')), 'Merged here');
+  assert.ok(last.classList.contains('is-merged'));
   assert.ok(!route.textContent.includes('feat/run-1'), 'Run 1\'s branch appears nowhere in the route');
-  assert.ok(!ctx.window.document.querySelector('#hist-detail .hd-glance .run-status').textContent.includes('feat/run-1'));
+  assert.ok(!ctx.window.document.querySelector('#hist-detail .hd-glance .rov-lead').textContent.includes('feat/run-1'), 'nor the Progress card');
 });

@@ -11,11 +11,13 @@ import { withBillTo } from '../../../src/core/billing.mjs';
 import { WORK_ARTIFACT_KIND } from '../../../src/core/no-project-work.mjs';
 import { getWatch, stoppedWatchFact } from '../../../src/core/pr-watch.mjs';
 import { PROXY_AGENT_TEXT } from '../../../src/core/proxy-host.mjs';
+import { SECURITY_BRIDGE_OPS, securityBridgeOp } from '../../../src/core/ask/security-deps.mjs';
 import { isInContainer } from '../../../src/core/remote-access.mjs';
 import { answererProfileFor, chatHomePinsFor, setAnswererProfileFor, setChatHomePinsFor } from '../../../src/core/settings.mjs';
 import { featureOfPipeline } from '../../../src/core/shape/features.mjs';
 import { shaperSmallRunsOn } from '../../../src/core/shape/small-runs.mjs';
 import { roundsOf } from '../../../src/core/shape/rounds.mjs';
+import { runPrUnknown } from '../../../src/core/run-status.mjs';
 import { isNoProjectKey } from '../../../src/core/store.mjs';
 import { REFS_MAX } from '../../../src/shared/chip-refs.mjs';
 import { REMOTE_MODE, agentMayBeCaller, askCommandBridges, askCommands, askCommandsEnabled, askIdParam, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askThreadVisible, askTurnEngine, askViewer, badRequest, builtins, liveRunEntry, proxyHost, terminalSameOrigin } from '../../server.mjs';
@@ -96,6 +98,12 @@ app.post('/api/ask/proxy', async (req, res) => {
       return res.status(500).json({ error: `the proxy test failed: ${err && err.message ? err.message : String(err)}` });
     }
   }
+  // The security readers (security-deps.mjs): the posture, the execution environments, a project's sandbox environment,
+  // a live run's sandbox state and the sandbox preflight, answered here where the live state and the backend keys are.
+  if (SECURITY_BRIDGE_OPS.includes(op)) {
+    try { return res.json({ result: await securityBridgeOp(op, req.body || {}, { proxyStatus: () => proxyHost.status(), liveRun: (id) => liveRunEntry(id) }) ?? null }); }
+    catch (err) { return res.status(400).json({ error: String((err && err.message) || err) }); }
+  }
   return badRequest(res, 'proxy: unknown op');
 });
 
@@ -155,7 +163,8 @@ async function askRunCardExtras(row) {
   let source = null;                                   // a run on its source branch: the run page's Push facts
   try { source = await sourceShipFacts(row, (readPipelineStateById(row.id) || {}).projectDir || null); } catch { source = null; }
   const { changes } = folderFacts(row);                // S9: a folder row's { state, counts }; git rows carry none
-  return { results, artifacts, moreArtifacts, ...(artifactsTotal != null ? { artifactsTotal } : {}), pr, rounds, watch, ...(source ? { source } : {}), ...(changes ? { changes } : {}) };
+  return { results, artifacts, moreArtifacts, ...(artifactsTotal != null ? { artifactsTotal } : {}), pr,
+    ...(!pr && runPrUnknown(row.id) ? { prUnknown: true } : {}), rounds, watch, ...(source ? { source } : {}), ...(changes ? { changes } : {}) };
 }
 
 // Ask Worca progress card hydration (plan D9): the run's detail state by pipeline id OR live run id, no store key.

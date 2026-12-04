@@ -5,8 +5,13 @@
 // composer and Jump to latest, nothing under the composer, and the run proposal's fields (one-line labels, a whole
 // placeholder, an ellipsized branch with its tooltip, no pill), and the proposed workflow card's well: a graph that fits
 // is drawn whole, one still wider than its well at the 0.3 floor opens at its start edge, and no well is taller than
-// its placed graph needs. Mock mode: `worca ui start --mock` as a child on a
-// free port, with a scratch HOME and WORCA_HOME, at 1024 and 1440 px, dark theme. NOT part of `npm test`.
+// its placed graph needs. The transcript never scrolls sideways, its gutter is --chat-scrollbar-w with the dock fade
+// stopping at it, scrollers inside it keep the page's scrollbar-color (native bars), and its thumb (read from pixels)
+// is at least --chat-thumb-min long, proportional above that, inset at rest and wider on hover. Mock mode:
+// The Chat home: the heading's top at 22% of the home's own height (22–28% of the content area), the stack top-aligned
+// and still across the feature tabs, no stacking context or containing block on the home, the same spacer on the Design
+// start, the composer's menu fitting under it at its cap, and no home stack in the 360/440 px side column.
+// `worca ui start --mock` as a child on a free port, with a scratch HOME and WORCA_HOME, at 1024 and 1440 px, dark theme. NOT part of `npm test`.
 // Run: npm run verify:chat-layout [-- --root DIR] [--label before|after] [--report-only]
 //   --root DIR    the tree whose CLI is started and whose store seeds the chats (default: this repo)
 //   --label NAME  the screenshot prefix (default after); shots go to $CHAT_LAYOUT_SHOTS or <tmp>/worca-chat-layout-shots
@@ -69,7 +74,7 @@ try {
   if (!up || /already in use/.test(cliLog)) { console.error(`server did not start on ${port}\n${cliLog}`); await shutdown(1); }
   const api = (p, body) => fetch(`${base}${p}`, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', origin: base }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());
 
-  // ---- seed: settings, a git project, a live mock run, two chats
+  // ---- seed: settings, a git project, a live mock run, the chats
   await api('/api/settings', { uiLevel: 'expert' });
   await api('/api/onboarding', { welcomeSeen: true });
   await api('/api/worca-level/ack', { what: 'welcome' });   // the level welcome is a second boot-time modal
@@ -136,6 +141,24 @@ try {
       { agent: 'implementer', fanOut: true }, { agent: 'reviewer' }, { agent: 'manualTestsChecklist' }, { agent: 'manualWebUiTesting' }]),
   ] });
 
+  // Chat D — an answer wider than the column: a 7-column table of long words, an inline-code path and a bare URL with
+  // nowhere to break.
+  const wide = store.createThread({ title: 'Layout: wide answer' });
+  const row = (cells) => `| ${cells.join(' | ')} |`;
+  const TABLE = [row(['Authentication', 'Responsibility', 'Configuration', 'Observability', 'Compatibility', 'Maintainability', 'Characteristics']),
+    row(Array(7).fill('---')),
+    ...Array(3).fill(row(['internationalisation', 'containerisation', 'interoperability', 'parameterisation', 'synchronisation', 'instrumentation', 'misconfiguration']))].join('\n');
+  const LONG_PATH = `src/core/${'session_authentication_handler_'.repeat(5)}test.mjs`;
+  const LONG_URL = `https://example.com/docs/${'authentication_session_reference_'.repeat(5)}index.html`;
+  store.appendMessage(wide.id, { role: 'user', text: 'Compare the parts and point me to the handler.' });
+  store.appendMessage(wide.id, { role: 'assistant', status: 'done', text: `Here is the comparison:\n\n${TABLE}\n\nThe handler is \`${LONG_PATH}\` and the reference is ${LONG_URL} for the details.` });
+  // Chat E — a thread so long that a proportional thumb would be far under the minimum.
+  const long = store.createThread({ title: 'Layout: long thread' });
+  for (let i = 0; i < 300; i += 1) {
+    store.appendMessage(long.id, { role: 'user', text: `Question ${i + 1}: why does the login fail?` });
+    store.appendMessage(long.id, { role: 'assistant', status: 'done', text: LOREM });
+  }
+
   // ---- chrome + cdp (verify-run-monitor-cdp.mjs). Scrollbars stay drawn: the proof measures classic ones.
   profile = await mkdtemp(path.join(tmpdir(), 'worca-chatlayout-profile-'));
   const CDP_PORT = await freePort();
@@ -200,7 +223,24 @@ try {
   };
   await send('Page.enable'); await send('Runtime.enable');
 
+  // The thumb, read from pixels (no DOM API gives a scrollbar part's box): a strip one pixel thick, decoded in the page.
+  // Its last pixel is bare track (the transcript is at its top), so the longest run unlike it is the thumb.
+  const thumbSpan = async ({ x, y, w, h }) => {
+    const { data } = await send('Page.captureScreenshot', { format: 'png', clip: { x, y, width: w, height: h, scale: 1 } }, 30000);
+    return ev(`new Promise((res, rej) => { const img = new Image(); img.onerror = () => rej(new Error('strip did not decode')); img.onload = () => {
+      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, img.width, img.height).data, len = d.length / 4, ref = (len - 1) * 4;
+      let cur = 0, run = 0;
+      for (let p = 0; p < len; p += 1) { const diff = Math.max(...[0, 1, 2].map((k) => Math.abs(d[p * 4 + k] - d[ref + k]))); cur = diff > 12 ? cur + 1 : 0; run = Math.max(run, cur); }
+      res({ run, len }); }; img.src = 'data:image/png;base64,${data}'; })`);
+  };
+  const pointer = async (x, y, tag) => {
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    await settle(tag); await sleep(250); await settle(tag);
+  };
+
   // The proof forces classic 15 px scrollbars: headless Chrome draws overlay scrollbars, which hide the gutter bug.
+  // On the Chat page the transcript's own (more specific) scrollbar rules win over this stand-in: the real bar is measured.
   const CLASSIC = `(() => { const s = document.createElement('style'); s.textContent = '.ask-transcript::-webkit-scrollbar{width:15px}.ask-transcript::-webkit-scrollbar-thumb{background:#888}'; document.head.appendChild(s); return 1; })()`;
   const MEASURE = `(() => {
     const R = (e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; };
@@ -277,14 +317,25 @@ try {
         wrapped: [...card.querySelectorAll('.ask-rp-label, .ask-rp-ctl > span:first-child')].filter((l) => l.offsetParent && lines(l) > 1).map((l) => l.textContent),
         sameRow: (() => { const f = card.querySelector('.ask-card-same-source')?.closest('.ask-rp-field'); const g = f?.parentElement; return f && g ? Math.abs(R(f).w - R(g).w) < 1 : null; })() };
     }
-    return { ...out, scrollGap: tr.scrollHeight - tr.clientHeight - tr.scrollTop };
+    const ts = getComputedStyle(tr), borders = parseFloat(ts.borderLeftWidth) + parseFloat(ts.borderRightWidth);
+    const bar = { trX: tr.scrollWidth - tr.clientWidth, gutter: (tr.offsetWidth - tr.clientWidth - borders) / 2,
+      token: parseFloat(ts.getPropertyValue('--chat-scrollbar-w')),
+      fadeL: parseFloat(getComputedStyle(page.querySelector('.chat-dock'), '::before').left),
+      box: R(tr), scrollTop: tr.scrollTop, clientH: tr.clientHeight, scrollH: tr.scrollHeight, natural: tr.clientHeight * tr.clientHeight / tr.scrollHeight };
+    // scrollbar-color inherits: anything inside the transcript that lost the page's value draws a custom bar.
+    const pageColor = getComputedStyle(document.documentElement).scrollbarColor;
+    bar.recoloured = [...tr.querySelectorAll('*')].filter((e) => getComputedStyle(e).scrollbarColor !== pageColor)
+      .map((e) => e.tagName + '.' + e.getAttribute('class') + ' ' + getComputedStyle(e).scrollbarColor);
+    return { ...out, ...bar, scrollGap: tr.scrollHeight - tr.clientHeight - tr.scrollTop };
   })()`;
   // (Wrapped labels: getClientRects() returns one rect for a wrapped inline-block or block, so the line count is the
   // height over the line height.)
 
   const near = (x, y, tol) => Math.abs(x - y) <= tol;
   const THREADS = [['cards', a.id, '.chat-rc .chat-rc-well .gv-world .node'], ['proposal', b.id, '.ask-card.ask-rp .ask-card-feature'],
-    ['workflows', c.id, '.ask-wfcard .gv-well .gv-world .node']];
+    ['workflows', c.id, '.ask-wfcard .gv-well .gv-world .node'], ['wide', wide.id, '.ask-md table'],
+    ['long', long.id, '.ask-transcript-col > .ask-msg:last-child']];
+  const CARDLESS = ['wide', 'long'];
   let n = 0;
   for (const w of WIDTHS) {
     for (const [t, id, ready] of THREADS) {
@@ -294,15 +345,19 @@ try {
       await until(`document.readyState === 'complete' && !!document.querySelector('[data-chat-page]')`);
       await ev(`document.documentElement.setAttribute('data-theme','dark'); 1`);
       await ev(CLASSIC);
-      const shown = await until(`!!document.querySelector(${JSON.stringify(ready)})`);
+      const shown = await until(`!!document.querySelector(${JSON.stringify(ready)})`, t === 'long' ? 40000 : 20000);
       check(`${w}px ${t}: the thread renders (${ready})`, shown);
       if (!shown) { await shot(`${LABEL}-${t}-${w}.png`); continue; }
       await settle(`${w} ${t}`); await sleep(400); await settle(`${w} ${t}`);
       const m = await ev(MEASURE);
-      check(`${w}px ${t}: every card's left and right edge is the text column's`, m.cards.length > 0 && m.cards.every((c) => near(c.l, m.col.l, 0.5) && near(c.r, m.col.r, 0.5)), JSON.stringify(m.cards.filter((c) => !near(c.l, m.col.l, 0.5) || !near(c.r, m.col.r, 0.5))));
+      check(`${w}px ${t}: every card's left and right edge is the text column's`, (CARDLESS.includes(t) || m.cards.length > 0) && m.cards.every((c) => near(c.l, m.col.l, 0.5) && near(c.r, m.col.r, 0.5)), JSON.stringify(m.cards.filter((c) => !near(c.l, m.col.l, 0.5) || !near(c.r, m.col.r, 0.5))));
       check(`${w}px ${t}: no part of a card leaves the text column`, m.spill.length === 0, `col ${Math.round(m.col.l)}..${Math.round(m.col.r)}: ` + m.spill.slice(0, 8).join(', '));
       check(`${w}px ${t}: every graph well is as wide as its card's content`, m.wells.every((x) => near(x.well.l, x.inner.l, 0.5) && near(x.well.r, x.inner.r, 0.5)), JSON.stringify(m.wells.map((x) => ({ well: [x.well.l, x.well.r], card: [x.inner.l, x.inner.r] }))));
       check(`${w}px ${t}: the page has no horizontal overflow`, m.overflowX <= 0, `scrollWidth - innerWidth = ${m.overflowX}`);
+      check(`${w}px ${t}: the transcript never scrolls sideways`, m.trX <= 0, `scrollWidth - clientWidth = ${m.trX}`);
+      check(`${w}px ${t}: the transcript's gutter is --chat-scrollbar-w and the dock fade stops at it`,
+        near(m.gutter, m.token, 0.5) && near(m.fadeL, m.token, 0.5), JSON.stringify({ gutter: m.gutter, token: m.token, fadeL: m.fadeL }));
+      check(`${w}px ${t}: scrollers inside the transcript stay native`, m.recoloured.length === 0, `${m.recoloured.length}: ` + m.recoloured.slice(0, 4).join(', '));
       const fits = m.wells.filter((x) => !x.pans);
       check(`${w}px ${t}: no graph wider than its well`, fits.every((x) => x.n && x.l >= x.well.l - 1 && x.r <= x.well.r + 1), JSON.stringify(fits));
       if (t === 'workflows') {
@@ -337,7 +392,179 @@ try {
         await settle('card'); await sleep(250);
         await shot(`${LABEL}-${t}-${w}-card.png`);
       }
+      if (t === 'long' || t === 'cards') {
+        // A wheel first, the way a reader unpins the panel: a bare scrollTop write is pulled back to the bottom.
+        await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.round(m.col.cx), y: 300, deltaX: 0, deltaY: -4000 });
+        await settle(`${w} ${t} unpin`); await sleep(250);
+        await ev(`document.querySelector('[data-chat-page] .ask-transcript').scrollTop = 0; 1`);
+        await pointer(1, 1, `${w} ${t} thumb`);
+        const top = await ev(MEASURE);
+        // On a tree without the token (the "before" pass) the strips follow the gutter that is there.
+        const gw = top.token || top.gutter, mid = top.box.r - gw / 2;
+        const down = await thumbSpan({ x: Math.floor(mid), y: top.box.t, w: 1, h: top.clientH });
+        const read = JSON.stringify({ run: down.run, natural: top.natural, scrollHeight: top.scrollH, scrollTop: top.scrollTop });
+        check(`${w}px ${t}: the thumb is read with the transcript at its top`, top.scrollTop === 0, read);
+        if (t === 'cards') check(`${w}px ${t}: above the minimum the thumb stays proportional`, top.natural <= 48 || near(down.run, top.natural, 2), read);
+        else {
+          check(`${w}px ${t}: the transcript thumb is at least --chat-thumb-min (48px) long`, top.natural < 48 && down.run >= 47, read);
+          const across = { x: top.box.r - gw, y: Math.floor(top.box.t + down.run / 2), w: gw, h: 1 };
+          const rest = await thumbSpan(across);
+          check(`${w}px ${t}: the resting thumb is inset (narrower than its gutter)`, rest.run >= 4 && rest.run <= 8, JSON.stringify({ rest, gutter: top.gutter }));
+          await pointer(mid, top.box.t + down.run / 2, `${w} ${t} hover`);
+          const hover = await thumbSpan(across);
+          const hovered = await ev(MEASURE);
+          check(`${w}px ${t}: the hovered thumb fills out, the gutter does not move`, hover.run >= rest.run + 3 && hovered.gutter === top.gutter,
+            JSON.stringify({ rest: rest.run, hover: hover.run, gutter: [top.gutter, hovered.gutter] }));
+          await shot(`${LABEL}-${t}-${w}-thumb.png`);
+        }
+      }
     }
+  }
+  // ---- the Chat home stack (the optical centre): the heading's top is 22% of the home's own height (48px at least),
+  // the stack starts at the top, the heading, composer and tab strip stay put across the feature tabs, with a stable
+  // gutter under classic scrollbars, and the home adds no stacking context and no containing block. The Design start
+  // shares the rule; the composer's downward menu fits under it at its cap; the side column never shows the stack.
+  // 600 wide puts the feature block (538px with classic bars) under its 600px container rule: 2 columns, so Build has
+  // 3 rows and Review 2. At 700 wide it is still 638px and keeps 5 columns.
+  const HOME_SIZES = [[1440, 900], [1440, 1970], [600, 900], [600, 1970]];
+  const HOME_SCOPE = '.chat-page > .chat-convo > .chat-home';
+  const DESIGN_SCOPE = '.dz-start-in-chat';
+  // Classic 15px bars on the home (Chrome ignores ::-webkit-scrollbar while scrollbar-color applies, and style.css sets
+  // it on html, which inherits), then the scroller is rebuilt once so the bar takes.
+  const HOME_CLASSIC = (scopeSel) => `(() => { const s = document.createElement('style');
+    s.textContent = '.chat-home{scrollbar-color:auto!important;scrollbar-width:auto!important}.chat-home::-webkit-scrollbar{width:15px}';
+    document.head.appendChild(s);
+    const h = document.querySelector(${JSON.stringify(scopeSel)}); if (h) { h.style.display = 'none'; void h.offsetWidth; h.style.display = ''; }
+    return 1; })()`;
+  const HOME_MEASURE = (scopeSel) => `(() => {
+    const home = document.querySelector(${JSON.stringify(scopeSel)});
+    if (!home) return null;
+    const R = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return { t: r.top, b: r.bottom, l: r.left, w: r.width }; };
+    const cs = getComputedStyle(home), hb = home.getBoundingClientRect();
+    const panel = home.querySelector('.chat-feat-panel');
+    return {
+      home: { t: hb.top, b: hb.bottom, h: home.clientHeight, contentH: home.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) },
+      top: document.querySelector('.topnav').getBoundingClientRect().bottom,
+      title: R(home.querySelector('.chat-home-title')),
+      composer: R(home.querySelector('.ask-composer-box')),
+      tabs: R(home.querySelector('.chat-feat-tabs')),
+      cols: panel ? getComputedStyle(panel).gridTemplateColumns.split(' ').length : null,
+      gutter: cs.scrollbarGutter, justify: cs.justifyContent, inner: innerHeight, overflow: home.scrollHeight > home.clientHeight,
+    };
+  })()`;
+  const r1 = (x) => Math.round(x * 10) / 10;
+  // The two band checks: the heading's top against the home's own height, and against the content area under the top bar.
+  const bandChecks = (tag, m) => {
+    const want = Math.max(48, 0.22 * m.home.contentH), got = m.title.t - m.home.t;
+    check(`${tag}: the heading's top is 22% of the home (the optical centre)`, near(got, want, 1),
+      `heading ${r1(got)}px into the home, expected ${r1(want)}px (max(48, 0.22 x ${r1(m.home.contentH)})); ${r1(100 * got / m.home.h)}% of the home's ${m.home.h}px`);
+    const ratio = (m.title.t - m.top) / (m.inner - m.top);
+    check(`${tag}: the heading's top is 22–28% of the content area`, ratio >= 0.22 && ratio <= 0.28,
+      `${r1(100 * ratio)}% (heading at ${r1(m.title.t)}, top bar ends at ${r1(m.top)}, window ${m.inner}px tall)`);
+  };
+  const homeLoad = async (hash, ready, scopeSel) => {
+    n += 1;
+    await send('Page.navigate', { url: `${base}/?r=${n}#${hash}` });
+    await until(`document.readyState === 'complete' && !!document.querySelector('[data-chat-page]')`);
+    await ev(`document.documentElement.setAttribute('data-theme','dark'); 1`);
+    const shown = await until(`!!document.querySelector(${JSON.stringify(ready)})`);
+    if (shown) { await ev(HOME_CLASSIC(scopeSel)); await settle(hash); await sleep(400); await settle(hash); }
+    return shown;
+  };
+  const READY_HOME = `${HOME_SCOPE} .chat-feat-tab[data-tab="build"]`;
+  for (const [w, h] of HOME_SIZES) {
+    const tag = `home ${w}x${h}`;
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+    const shown = await homeLoad('chat/new', READY_HOME, HOME_SCOPE);
+    check(`${tag}: the home shows its heading, composer and tabs`, shown);
+    if (!shown) { await shot(`${LABEL}-home-${w}x${h}.png`); continue; }
+    const tabClick = async (t) => {
+      const ok = await ev(`(() => { const b = document.querySelector(${JSON.stringify(`${HOME_SCOPE} .chat-feat-tab[data-tab="${t}"]`)}); if (!b) return false; b.click(); return true; })()`);
+      await settle(`${tag} ${t}`); await sleep(200); await settle(`${tag} ${t}`);
+      return ok;
+    };
+    await tabClick('build');
+    const m = await ev(HOME_MEASURE(HOME_SCOPE));
+    bandChecks(`${tag}`, m);
+    check(`${tag}: the stack starts at the top: no centring`, m.justify === 'normal' || m.justify === 'flex-start', `justify-content: ${m.justify}`);
+    check(`${tag}: the home keeps a stable gutter on both edges`, m.gutter === 'stable both-edges', `scrollbar-gutter: ${m.gutter}`);
+    await shot(`${LABEL}-home-${w}x${h}.png`);
+    const reads = [];
+    const missing = [];
+    for (const t of ['build', 'review', 'design', 'automate', 'build']) {
+      if (!(await tabClick(t))) { missing.push(t); continue; }
+      const x = await ev(HOME_MEASURE(HOME_SCOPE));
+      reads.push({ tab: t, title: [r1(x.title.t), r1(x.title.l)], composer: [r1(x.composer.t), r1(x.composer.l)], tabs: x.tabs ? [r1(x.tabs.t), r1(x.tabs.l)] : null, overflow: x.overflow, raw: x });
+      if (t === 'review' && reads.length === 2) await shot(`${LABEL}-home-${w}x${h}-review.png`);
+    }
+    const first = reads[0]?.raw;
+    const same = (a, b) => !!a && !!b && near(a.t, b.t, 0.5) && near(a.l, b.l, 0.5);
+    check(`${tag}: heading, composer and tabs stay put across the tabs`,
+      !missing.length && reads.length === 5 && reads.every((x) => same(x.raw.title, first.title) && same(x.raw.composer, first.composer) && same(x.raw.tabs, first.tabs)),
+      `cols ${m.cols}; missing tabs [${missing.join(',')}]; ` + JSON.stringify(reads.map(({ raw, ...x }) => x)));
+    // Containing block: a fixed child of the home must be placed by the window, not by the home.
+    const fixedAt = await ev(`(() => { const home = document.querySelector(${JSON.stringify(HOME_SCOPE)});
+      const d = document.createElement('div'); d.style.cssText = 'position:fixed;top:0;left:0;width:4px;height:4px;';
+      home.appendChild(d); const r = d.getBoundingClientRect(); d.remove(); return { l: r.left, t: r.top }; })()`);
+    check(`${tag}: a fixed child of the home is placed by the window`, fixedAt.l === 0 && fixedAt.t === 0, JSON.stringify(fixedAt));
+    // Stacking context: a z 45 node inside the home must reach above a z 44 node at body level (the guide ring and scrim).
+    const zHit = await ev(`(() => { const home = document.querySelector(${JSON.stringify(HOME_SCOPE)});
+      const c = home.querySelector('.ask-composer-box').getBoundingClientRect();
+      const box = (z) => { const d = document.createElement('div'); d.style.cssText = 'position:fixed;left:' + (c.left + 2) + 'px;top:' + (c.top + 2) + 'px;width:8px;height:8px;z-index:' + z + ';'; return d; };
+      const inner = box(45), outer = box(44); home.appendChild(inner); document.body.appendChild(outer);
+      const hit = document.elementFromPoint(c.left + 6, c.top + 6);
+      const res = hit === inner ? 'inner' : hit === outer ? 'outer' : (hit ? hit.tagName + '.' + hit.className : 'none');
+      inner.remove(); outer.remove(); return res; })()`);
+    check(`${tag}: nothing on the home traps a z-index`, zHit === 'inner', `elementFromPoint hit ${zHit}`);
+  }
+
+  // The Design start (#chat/new/design) shares the home's layout rule, spacer included.
+  for (const [w, h] of [[1440, 900], [1440, 1970]]) {
+    const tag = `design start ${w}x${h}`;
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+    const shown = await homeLoad('chat/new/design', `${DESIGN_SCOPE} .chat-home-title`, DESIGN_SCOPE);
+    check(`${tag}: the start page shows`, shown);
+    if (shown) bandChecks(tag, await ev(HOME_MEASURE(DESIGN_SCOPE)));
+    await shot(`${LABEL}-design-start-${w}x${h}.png`);
+  }
+
+  // The composer's menus open downward on home: at its cap, the scope menu still ends inside the window.
+  for (const [w, h] of [[1440, 900], [1440, 700]]) {
+    const tag = `home ${w}x${h}`;
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+    const shown = await homeLoad('chat/new', READY_HOME, HOME_SCOPE);
+    const opened = shown && await ev(`(() => { const b = document.querySelector('${HOME_SCOPE} .chat-hero-slot .ask-scope-btn'); if (!b) return false; b.click(); return true; })()`);
+    const pop = opened && await until(`!!document.querySelector('${HOME_SCOPE} .chat-hero-slot .ask-pop.ask-pop-scope')`, 5000)
+      ? await ev(`(() => { const p = document.querySelector('${HOME_SCOPE} .chat-hero-slot .ask-pop.ask-pop-scope'), r = p.getBoundingClientRect();
+          const c = document.querySelector('${HOME_SCOPE} .ask-composer-box').getBoundingClientRect();
+          return { t: r.top, h: r.height, cap: parseFloat(getComputedStyle(p).maxHeight), composerB: c.bottom, inner: innerHeight }; })()`)
+      : null;
+    check(`${tag}: the composer menu fits under the composer at its cap`, !!pop && pop.t >= pop.composerB && pop.t + pop.cap <= pop.inner,
+      pop ? `menu top ${r1(pop.t)} (composer ends ${r1(pop.composerB)}), cap ${r1(pop.cap)}px, ends at ${r1(pop.t + pop.cap)} of ${pop.inner}` : `the scope menu did not open (home ${shown}, button ${opened})`);
+    if (pop) await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).then(() => send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }));
+  }
+
+  // The side column (360 and 440 px) keeps its own empty state: the home stack never shows there.
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  for (const sw of [360, 440]) {
+    const tag = `side column ${sw}`;
+    // The threads above left a chat in worca-cc.ask.thread: the column would reopen it as a thread.
+    await ev(`localStorage.removeItem('worca-cc.ask.thread'); localStorage.setItem('worca-cc.askSide.width', '${sw}'); localStorage.setItem('worca-cc.askSide.open', '0'); 1`);
+    n += 1;
+    await send('Page.navigate', { url: `${base}/?r=${n}#runs` });
+    await until(`document.readyState === 'complete' && !!document.querySelector('#topnav-ask:not([hidden])')`);
+    await ev(`document.documentElement.setAttribute('data-theme','dark'); document.getElementById('topnav-ask').click(); 1`);
+    const docked = await until(`!!document.querySelector('.chat-page[data-host="dock"][data-view="home"]')`);
+    await settle(tag); await sleep(400); await settle(tag);
+    const s = await ev(`(() => { const page = document.querySelector('.chat-page[data-host="dock"]');
+      if (!page) return null;
+      const homes = [...page.querySelectorAll('.chat-home')].map((e) => getComputedStyle(e).display);
+      const empty = page.querySelector('.ask-side-empty'), es = empty ? getComputedStyle(empty) : null;
+      return { view: page.dataset.view, homes, empty: es ? es.display : null, padTop: es ? es.paddingTop : null, w: page.getBoundingClientRect().width }; })()`);
+    check(`${tag}: the home stack never shows`, docked && !!s && s.view === 'home' && s.homes.length > 0 && s.homes.every((d) => d === 'none'), JSON.stringify(s));
+    check(`${tag}: its empty state keeps its 28px top`, !!s && s.empty && s.empty !== 'none' && s.padTop === '28px', JSON.stringify(s));
+    await shot(`${LABEL}-side-${sw}.png`);
+    await ev(`localStorage.setItem('worca-cc.askSide.open', '0'); 1`);
   }
   console.log(failures.length ? `${failures.length} failed` : 'all ok');
   console.log(`shots: ${SHOTS}`);

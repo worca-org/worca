@@ -67,7 +67,9 @@
         "key": "implementer",
         "x": 1160,
         "y": 200,
-        "config": {}
+        "config": {
+          "fanOut": false
+        }
       },
       {
         "id": "n_review",
@@ -102,7 +104,7 @@
         "kind": "agent",
         "key": "planReviewer",
         "x": 740,
-        "y": 380,
+        "y": 460,
         "config": {
           "roleReview": {
             "roles": [
@@ -412,7 +414,9 @@
         "key": "implementer",
         "x": 1160,
         "y": 200,
-        "config": {}
+        "config": {
+          "fanOut": false
+        }
       },
       {
         "id": "n_review",
@@ -472,7 +476,7 @@
         "kind": "agent",
         "key": "planReviewer",
         "x": 740,
-        "y": 380,
+        "y": 460,
         "config": {
           "roleReview": {
             "roles": [

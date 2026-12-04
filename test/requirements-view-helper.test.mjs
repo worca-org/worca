@@ -1243,6 +1243,29 @@ test('board 25 a11y: a dialog opened over the sheet stays operable, and the live
   } finally { phone.restore(); }
 });
 
+test('board 25 a11y: the intro row keeps its subtitle announcing under the phone sheet, and the row\'s other controls (How it works) are inert', async () => {
+  const phone = withPhone(true);
+  try {
+    fakeApi({ ...BASE, 'GET /api/requirements/7': () => ({ feature: feature(), turns: TURNS }), 'GET /api/requirements/7/helper': () => chat() });
+    // The page as requirements.html builds it: the intro row holds the subtitle and the page's How it works button.
+    const section = document.createElement('section'); section.className = 'view';
+    section.innerHTML = '<div class="topbar"><div><div class="sub"></div></div><span class="howto-slot"><button type="button" class="page-howto"></button></span></div>'
+      + '<p class="form-msg"></p><div class="req-host"></div>';
+    document.body.replaceChildren(section);
+    const [subEl, msgEl, host, howto] = ['.sub', '.form-msg', '.req-host', '.page-howto'].map((q) => section.querySelector(q));
+    const view = createRequirementsView({ host, subEl, msgEl, deps: { route: () => {} } });
+    await view.show('feature/7');
+    const p = await openPanel({ host });
+    assert.ok(p && !p.closest('[inert]'), 'the sheet is live');
+    assert.ok(howto.closest('[inert]'), 'Tab cannot reach the How it works button under the sheet');
+    assert.ok(!subEl.closest('[inert]') && !msgEl.closest('[inert]'), 'the subtitle and the message line keep announcing');
+    p.querySelector('[data-ui="helper-back"]').click();
+    await settle();
+    assert.deepEqual(inertIn(), [], 'Back restores the row');
+    view.destroy();
+  } finally { phone.restore(); }
+});
+
 test('9c: a Feature chat reply on another harness names it, with an estimated or unknown cost and its notices; a stopped reply says so', async () => {
   const s = { f: feature({ helper: { answering: false, messages: 6 } }), helper: chat([
     po(1, 'A'), worca(2, 'Estimated.', { model: 'gem-flash', modelLabel: 'Gemini Flash', engine: 'gemini', costUsd: 0.04, costKind: 'estimated',

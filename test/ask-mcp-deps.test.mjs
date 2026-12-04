@@ -2,11 +2,11 @@
 // (docs/mcp-servers.md "Chat").
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, mkdirSync, writeFileSync, realpathSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { manualNameTaken, viewContext } from '../src/core/mcp/views.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-ask-mcp-deps-');
 const { listMcpServers, enginesFor, applyMcpChange, validateMcpChange, pinnedProjects, discoverMcpServers,
@@ -154,7 +154,7 @@ test('pinnedProjects: a project pin, a workspace pin (its members), no pin; disc
 const SECRET = 'sk-live-123';
 const DSN = 'postgres://app:hunter2@db.test/shop';
 const LEAKS = [SECRET, 'hunter2', '${GITHUB_TOKEN}'];
-const fixHome = realpathSync(mkdtempSync(join(tmpdir(), 'worca-mcp-settings-import-')));
+const fixHome = realpathSync(tmpDir('worca-mcp-settings-import-'));
 after(() => rmSync(fixHome, { recursive: true, force: true }));
 const cursorFile = join(fixHome, '.cursor', 'mcp.json');
 const writeFixture = (over = {}) => {
@@ -273,4 +273,30 @@ test('importMcpServers: a name taken between the review and the write refuses th
   const stored = disk('servers').manual;
   assert.equal(Object.hasOwn(stored, 'race-a'), false, 'the first pick was not written either');
   assert.equal(stored['race-b'].command, 'other-mcp');
+});
+
+test('flag on: the chat card\'s remove leaves no vault entry for the server', async () => {
+  const { writeFakeState, fileFakeOsStore } = await import('./helpers/os-store-fake.mjs');
+  const { createVault } = await import('../src/core/secrets/vault.mjs');
+  const { osItemName } = await import('../src/core/secrets/os-store.mjs');
+  const { isVaultRef } = await import('../src/core/secrets/refs.mjs');
+  const { worcaHome } = await import('../src/core/projects.mjs');
+  const state = join(tmpDir('worca-ask-mcp-vault-'), 'state.json');
+  writeFakeState(state, { state: 'available' });
+  const keep = { WORCA_FLAGS: process.env.WORCA_FLAGS, WORCA_TEST_OS_STORE: process.env.WORCA_TEST_OS_STORE };
+  Object.assign(process.env, { WORCA_FLAGS: 'secretVault', WORCA_TEST_OS_STORE: state });
+  try {
+    const vault = createVault({ home: worcaHome(), store: fileFakeOsStore(state, { item: osItemName(worcaHome()) }) });
+    const def = await addManualServer('vaulty', GH_RAW);
+    await putMember('general', 'manual:vaulty', { enabled: true, secrets: { GITHUB_TOKEN: TOKEN } }, { def });
+    assert.ok(isVaultRef(disk('secrets').sets.general['manual:vaulty'].GITHUB_TOKEN.value));
+    assert.equal((await vault.list()).filter((e) => e.field.startsWith('manual:vaulty/')).length, 1);
+    const remove = await validateMcpChange({ kind: 'remove', name: 'vaulty' });
+    assert.equal(remove.ok, true);
+    await applyMcpChange(remove.card);
+    assert.equal((await vault.list()).filter((e) => e.field.startsWith('manual:vaulty/')).length, 0);
+  } finally {
+    for (const [k, v] of Object.entries(keep)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    rmSync(dirname(state), { recursive: true, force: true });
+  }
 });

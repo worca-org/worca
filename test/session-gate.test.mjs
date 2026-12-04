@@ -1,7 +1,7 @@
 // test/session-gate.test.mjs — the run says, at start, how each session will run and why.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -12,10 +12,11 @@ import { SEED_TEMPLATES } from '../src/core/graph/seed-templates.mjs';
 import { addGlobalModel } from '../src/core/settings.mjs';
 import { HOST_TOOLS_MODE, CHILD_INHERITS_PARENT } from '../src/core/engines/session-dispatch.mjs';
 import { HOST_MAIN_THREAD_GUARD, HOST_GUARD_CONTEXT_FIELD, SESSION_SHARED_RUNTIME } from '../src/core/session-host.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 // C34's endpoint check reads the user's models: settings.json lives under $HOME/.worca-cc (as test/cost-cumulative-result.test.mjs).
-const home = mkdtempSync(join(tmpdir(), 'worca-sess-gate-home-'));
+const home = tmpDir('worca-sess-gate-home-');
 const prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 after(() => {
@@ -245,4 +246,13 @@ test('v3 — a fresh Auto run that reuses a workflow with a session resolves it 
   const audit = (await readPipeline(o.projectDir, o.state.id)).auditMarkdown;
   const line = `session ${SID}: sub-agents on Claude Code (2 steps: Plan, Review Implementation; main agent the first step's model)`;
   assert.equal(audit.split(line).length - 1, 1, audit);   // audited once: the bootstrap call resolved nothing
+});
+
+test('a session whose members sit on two harnesses runs separately; one wholly on Codex is a Codex session', async () => {
+  const split = gateFor({ pins: { n_review: { model: 'gpt-5.5', engine: 'codex' } } });
+  assert.deepEqual(await split._sessionGate(), [`session ${SID}: separate sessions — the steps run on different harnesses`]);
+  const codex = gateFor({ pins: { n_impl: { model: 'gpt-5.5', engine: 'codex' }, n_review: { model: 'gpt-5.5', engine: 'codex' } } });
+  const lines = await codex._sessionGate();
+  assert.equal(codex._sessionDecisions.get(SID).engine, 'codex');
+  assert.match(lines[0], new RegExp(`^session ${SID}: sub-agents on OpenAI Codex \\(2 steps: Implementation, Review Implementation;`));
 });

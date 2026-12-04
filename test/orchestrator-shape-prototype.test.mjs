@@ -4,9 +4,8 @@
 // changes a requirement, resume, --yes, the unmarked run, and the hand-off block in every agent prompt.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { rm, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -19,6 +18,7 @@ import { createDesignBuilds } from '../src/core/design/registry.mjs';
 import { snapshotVersion } from '../src/core/design/versions.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { prototypeBlock } from '../src/shared/shape/prototype.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -26,7 +26,7 @@ let sandboxHome;
 const prevEnv = {};
 const ENV = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_FLAGS', 'WORCA_MOCK', 'WORCA_MOCK_PROTO_REMARK', 'WORCA_MOCK_PROTO_REVIEW'];
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-shapeproto-home-'));
+  sandboxHome = tmpDir('worca-shapeproto-home-');
   for (const k of ENV) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;
@@ -264,7 +264,7 @@ test('D14: a slice run owning R-ux-1 stages prototype/ and sets the block; one o
   assert.equal((await h.done).status, 'done');
   const ref = stats(h.orch).prototype.ref;
   const owner = createOrchestrator({ projectDir: h.dir, workflowId: 'wf_default', prompt: 'x', claude: { mock: true } });
-  owner.pipeline = { dir: await mkdtemp(join(tmpdir(), 'worca-proto-run-')) };
+  owner.pipeline = { dir: tmpDir('worca-proto-run-') };
   owner.runShape = { slice: { index: 1, feature: 'f', outline: { slices: [{ requirements: ['R-po-2', 'R-ux-1'] }] } } };
   owner._shapeRec = { smallRuns: true, prototype: stats(h.orch).prototype };
   const realOf = owner._shapePrototypeCtx.bind(owner);
@@ -272,9 +272,43 @@ test('D14: a slice run owning R-ux-1 stages prototype/ and sets the block; one o
   assert.deepEqual(got, { dir: join(owner.pipeline.dir, 'prototype'), ids: ['R-ux-1'] });
   assert.equal(JSON.parse(await readFile(join(got.dir, 'prototype.json'), 'utf8')).version, ref.version);
   const none = createOrchestrator({ projectDir: h.dir, workflowId: 'wf_default', prompt: 'x', claude: { mock: true } });
-  none.pipeline = { dir: await mkdtemp(join(tmpdir(), 'worca-proto-run-')) };
+  none.pipeline = { dir: tmpDir('worca-proto-run-') };
   none.runShape = { slice: { index: 1, feature: 'f', outline: { slices: [{ requirements: ['R-po-1'] }] } } };
   none._shapeRec = { smallRuns: true, prototype: owner._shapeRec.prototype };
   assert.equal(await none._shapePrototypeCtx(), null);
   assert.equal(existsSync(join(none.pipeline.dir, 'prototype')), false);
+});
+
+// ── The feature log's record (D7): who answered the Prototype step, and which lines are events ────────────────────
+const recordsOf = (orch) => getDb().prepare('SELECT text, actor, meta FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(orch.getState().id)
+  .filter((r) => /^(Prototype|Your remark)/.test(r.text)).map((r) => ({ text: r.text, actor: r.actor, meta: r.meta ? JSON.parse(r.meta) : null }));
+const whoAndKind = (rows, text) => { const m = rows.find((r) => r.text.startsWith(text))?.meta; return m ? [m.kind, m.by, m.source] : m; };
+
+test('D7: a person\'s confirm: the answer is their decision, the built line is Worca\'s event, "confirmed by you" their event', { timeout: 60_000 }, async () => {
+  const h = start();
+  assert.equal((await h.done).status, 'done');
+  const rows = recordsOf(h.orch);
+  assert.deepEqual(whoAndKind(rows, 'Prototype **build** (offered)'), ['decision', 'you', 'prototype']);
+  assert.deepEqual(whoAndKind(rows, 'Prototype **confirm** (built)'), ['decision', 'you', 'prototype']);
+  assert.deepEqual(whoAndKind(rows, "Prototype built by Design's agents"), ['event', 'worca', 'prototype']);
+  assert.deepEqual(whoAndKind(rows, 'Prototype confirmed by you'), ['event', 'you', 'prototype']);
+  const { facts } = rows.find((r) => r.text.startsWith('Prototype **confirm**')).meta;
+  assert.deepEqual([facts.decision, facts.moment], ['confirm', 'built']);
+});
+
+test('D7: an Away mode confirm is recorded as Away mode, on the answer and on its "confirmed by you" line', { timeout: 60_000 }, async () => {
+  // Away only at the built moment: the offer is the person's, and Away is off again once it has answered.
+  const h = start({ onProto: (q, orch) => {
+    if (q.prototype.moment === 'offered') orch.answer(q.id, { decision: 'build' });
+    else orch.setNightOverride('on');
+  } });
+  h.orch.on('night-decision', (d) => { if (d.kind === 'prototype') h.orch.setNightOverride('off'); });
+  const res = await Promise.race([h.done, new Promise((r) => setTimeout(() => r({ status: 'still asking' }), 45_000).unref())]);
+  assert.equal(res.status, 'done', res.error);
+  const rows = recordsOf(h.orch);
+  const answer = rows.find((r) => r.text === 'Prototype **confirm** (built) by night-mode.');
+  assert.ok(answer, rows.map((r) => r.text).join('\n'));
+  assert.deepEqual([answer.actor, answer.meta?.kind, answer.meta?.by], ['night-mode', 'decision', 'away']);
+  assert.deepEqual(whoAndKind(rows, 'Prototype confirmed by you'), ['event', 'away', 'prototype'], 'the words stay; only the record says Away');
+  assert.deepEqual(whoAndKind(rows, 'Prototype **build** (offered)'), ['decision', 'you', 'prototype']);
 });

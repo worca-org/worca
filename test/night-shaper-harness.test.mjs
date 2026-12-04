@@ -2,18 +2,17 @@
 // approval lands. Real settings and a fake clock, as test/night-harness.test.mjs; no agent runs.
 import { test, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { isPause } from '../src/core/run-harness.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { setNightMode, setNightModeToggle } from '../src/core/settings.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 let home; const prev = {};
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-night-shaper-'));
+  home = tmpDir('worca-night-shaper-');
   for (const k of ['HOME', 'USERPROFILE']) { prev[k] = process.env[k]; process.env[k] = home; }
 });
 after(async () => {

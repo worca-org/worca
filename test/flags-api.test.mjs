@@ -2,12 +2,12 @@
 // then the real routes, the `flags` frame and POST /api/settings {flags} over HTTP (part 2).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { checkRows } from './helpers/rows.mjs';
 import { createFlags, FlagError } from '../src/core/flags.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const fx = { title: 'T', description: 'D', owner: 'o', since: '1.0.0', added: '2026-10-11', reviewBy: '2026-12-01' };
 const REG = [
@@ -99,7 +99,7 @@ test('createFlags: set validates, cascades requires, stores only non-defaults, e
 // GET /api/settings. HOME is sandboxed (settings.json lives under it).
 let home, srv, base, prev, settingsFile;
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-flags-'));
+  home = tmpDir('worca-cc-flags-');
   prev = {};
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_FLAGS', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prev[k] = process.env[k];
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_HOME = join(home, 'worca-home');
@@ -131,7 +131,7 @@ test('HTTP: GET shape, PATCH true/false/null, 400/409, the flags frame, hello an
     await checkRows([
       { name: 'hello carries flags', run: async () => {
         await waitFor(() => msgs.some((m) => m.type === 'hello'));
-        assert.deepEqual(msgs.find((m) => m.type === 'hello').flags, { flagsDemo: false, commandSummaries: true, runLabels: false, smartRunNaming: false, requirements: false, workflowTests: false, runTelemetry: false, gitAutomations: false, sessionGroups: false, ticketUpdates: false, design: true, toolPanel: false, shaperSmallRuns: false });
+        assert.deepEqual(msgs.find((m) => m.type === 'hello').flags, { flagsDemo: false, commandSummaries: true, runLabels: false, smartRunNaming: false, requirements: false, workflowTests: false, runTelemetry: false, gitAutomations: false, sessionGroups: false, ticketUpdates: false, design: true, toolPanel: false, shaperSmallRuns: false, secretVault: false });
       } },
       { name: 'GET /api/flags: the documented shape, plus docsUrl', run: async () => {
         const j = await (await fetch(`${base}/api/flags`)).json();
@@ -147,7 +147,7 @@ test('HTTP: GET shape, PATCH true/false/null, 400/409, the flags frame, hello an
         assert.equal((await r.json()).flags.find((f) => f.key === 'flagsDemo').on, true);
         assert.deepEqual(await stored(), { flagsDemo: true });
         await waitFor(() => msgs.some((m) => m.type === 'flags'));
-        assert.deepEqual(msgs.filter((m) => m.type === 'flags').at(-1), { type: 'flags', flags: { flagsDemo: true, commandSummaries: true, runLabels: false, smartRunNaming: false, requirements: false, workflowTests: false, runTelemetry: false, gitAutomations: false, sessionGroups: false, ticketUpdates: false, design: true, toolPanel: false, shaperSmallRuns: false } });
+        assert.deepEqual(msgs.filter((m) => m.type === 'flags').at(-1), { type: 'flags', flags: { flagsDemo: true, commandSummaries: true, runLabels: false, smartRunNaming: false, requirements: false, workflowTests: false, runTelemetry: false, gitAutomations: false, sessionGroups: false, ticketUpdates: false, design: true, toolPanel: false, shaperSmallRuns: false, secretVault: false } });
         assert.match(await (await fetch(`${base}/`)).text(), /data-flags="flagsDemo commandSummaries design"/);
         assert.equal((await (await fetch(`${base}/api/settings`)).json()).flags.flagsDemo, true);
       } },

@@ -5,8 +5,7 @@
 // event/notice text, and the route over WORCA_MOCK — decline, apply for each kind, a live run.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -17,6 +16,7 @@ import {
 } from '../src/core/ask/workspace-proposal.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -262,7 +262,7 @@ function freshRepo() {
 }
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askws-'));
+  homeDir = tmpDir('worca-cc-askws-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';

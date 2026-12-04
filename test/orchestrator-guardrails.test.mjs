@@ -9,7 +9,6 @@
 // useTempHome isolates WORCA_HOME + the DB singleton.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,11 +17,12 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { ENGINES } from './helpers/engines.mjs';
 import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { writeGuardrailSet } from '../src/core/guardrail-store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 function gitDir() {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-guard-'));
+  const dir = tmpDir('worca-cc-guard-');
   execSync('git init -q -b main && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init', { cwd: dir });
   return dir;
 }
@@ -99,8 +99,9 @@ test(`[${engine.id}] the SELECTED set is the run policy: guardrailsId resolves i
     // Audit: the resolved policy + the SELECTION rode run.json into the pipeline
     // dir (copyRunManifestTo at teardown) — id, not a content snapshot.
     const manifest = JSON.parse(await readFile(join(orch.getState().pipelineDir, 'run.json'), 'utf8'));
+    // denyCount counts the spawn's rules: the set's 2 plus the secret-file floor (4 Read/Edit, 80 keychain, secrets-command, WORCA_HOST_PID and env -i denies).
     assert.deepEqual(manifest.guardrails,
-      { envScrub: true, denyCount: 2, protectedCount: 1, guardrailsId: set.id });
+      { envScrub: true, denyCount: 86, protectedCount: 1, guardrailsId: set.id });
   } finally {
     if (prevMode === undefined) delete process.env.WORCA_RUN_ROOT;
     else process.env.WORCA_RUN_ROOT = prevMode;

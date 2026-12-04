@@ -12,6 +12,7 @@ import { classifyLoops } from './loops.mjs';
 import { sessionsOf, consecutiveIssue } from './sessions.mjs';
 import { roleReviewOf, roleReviewIssues } from './role-review-step.mjs';
 import { lintShell } from '../shell-lint.mjs';
+import { MODEL_ENGINE_NAMES } from '../engine-switch.mjs';
 import { paramValueError, effectiveScriptParams, mockErrors, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS, pythonMissingSentence, wirableParams, WIRABLE_PARAM_TYPES } from './script-meta.mjs';
 
 const ARITY_SET = new Set(['and', 'or', 'combine']);
@@ -23,7 +24,7 @@ const AWAIT_PORT_ID = 'await';
  *  would warn on the task node and an agent-only `awaitAll` would pass silently
  *  on a flow card. Unknown keys are PRESERVED and ignored, never stripped. */
 const KNOWN_CONFIG = {
-  agent: new Set(['model', 'effort', 'fanOut', 'askQuestions', 'awaitAll', 'subagentModel', 'subagentEffort',
+  agent: new Set(['model', 'effort', 'engine', 'fanOut', 'askQuestions', 'awaitAll', 'subagentModel', 'subagentEffort',
     'approve', 'maxQuestions', 'promptHints', 'roleReview', 'timeLimitMinutes', 'idleLimitMinutes', 'verdictOptional', 'session', 'extraInputs']),
   script: new Set(['params', 'ports', 'timeoutMs', 'awaitAll', 'mock', 'paramsPort']),
   task: new Set(['planStoreSeed']),
@@ -38,9 +39,16 @@ const KNOWN_WIRE_CONFIG = new Set(['maxCycles', 'onExhausted']);
  *  source for every writer that splits tunables from topology keys
  *  (workflows.mjs#setWorkflowNodeDefaults, ui/server.mjs template save). A
  *  strict subset of KNOWN_CONFIG.agent: awaitAll is TOPOLOGY, not a tunable. */
-export const AGENT_TUNABLES = ['model', 'effort', 'fanOut', 'askQuestions', 'subagentModel'];
+export const AGENT_TUNABLES = ['model', 'effort', 'fanOut', 'askQuestions', 'subagentModel', 'engine'];
 /** The per-node SCRIPT tunables (P2's per-project overlays); unused by v1 writers. */
 export const SCRIPT_TUNABLES = ['params', 'timeoutMs'];
+
+/** The one rule for an agent node's `timeLimitMinutes` / `idleLimitMinutes` (V23 and the workflow editor's
+ *  field): unset, or a finite number of minutes above 0 (no maximum). Returns the message, or null when valid. */
+export function nodeLimitError(value) {
+  if (value === undefined || (typeof value === 'number' && Number.isFinite(value) && value > 0)) return null;
+  return 'Enter minutes above 0, or leave it empty for no limit.';
+}
 
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;   // the same set canvas-ops' isStr refuses
@@ -648,12 +656,10 @@ export const RULES = [
       if (promptHints !== undefined && typeof promptHints !== 'string') {
         add(`node '${n.id}' config.promptHints must be a string`, { nodeId: n.id });
       }
-      // E4 node limits (graph/executor.mjs nodeTimeLimits): minutes, above 0, at most a day.
+      // E4 node limits (graph/executor.mjs nodeTimeLimits): minutes above 0, set per node; unset means no limit.
       for (const k of ['timeLimitMinutes', 'idleLimitMinutes']) {
-        const v = n.config[k];
-        if (v !== undefined && !(typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1440)) {
-          add(`node '${n.id}' config.${k} must be a number of minutes above 0 and at most 1440`, { nodeId: n.id });
-        }
+        const err = nodeLimitError(n.config[k]);
+        if (err) add(`node '${n.id}' config.${k}: ${err}`, { nodeId: n.id });
       }
       if (n.config.verdictOptional !== undefined && typeof n.config.verdictOptional !== 'boolean') {
         add(`node '${n.id}' config.verdictOptional must be true or false`, { nodeId: n.id });
@@ -823,6 +829,16 @@ export const RULES = [
       for (const d of commands) if (typeof values[d.id] === 'string') count += countOf(values[d.id]);
       const issue = shellWarningIssue(n.id, count);
       if (issue) add(issue.message, { nodeId: n.id, count });
+    }
+  } },
+
+  // A pinned harness (config.engine beside config.model): the check that needs no catalog. The save checks that the
+  // model runs there (workflow-share.mjs nodeDefaultsError).
+  { code: 'V34', level: 'E', check({ nodes }, add) {
+    for (const n of nodes) {
+      if (n.kind !== 'agent' || !isObject(n.config) || n.config.engine === undefined) continue;
+      if (!MODEL_ENGINE_NAMES.includes(n.config.engine)) add(`node '${n.id}' config.engine must be one of ${MODEL_ENGINE_NAMES.join(', ')}`, { nodeId: n.id });
+      else if (!(typeof n.config.model === 'string' && n.config.model.trim())) add(`node '${n.id}' config.engine needs config.model beside it`, { nodeId: n.id });
     }
   } },
 ];

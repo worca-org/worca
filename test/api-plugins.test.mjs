@@ -11,13 +11,13 @@ import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pluginDir, pluginDataDir } from '../src/core/plugins-lock.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const run = promisify(execFile);
@@ -72,7 +72,7 @@ const AGENT_META = {
 };
 
 async function makeFixtureRepo() {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-plugrepo-'));
+  const dir = tmpDir('worca-cc-plugrepo-');
   await writeFile(join(dir, 'worca-cc-plugin.json'), JSON.stringify(MANIFEST, null, 2));
   await mkdir(join(dir, 'connector'), { recursive: true });
   await writeFile(join(dir, 'connector', 'index.mjs'), CONNECTOR);
@@ -223,6 +223,19 @@ test('config: PUT stores, GET redacts secrets to { set: true }; value never echo
   assert.equal((await get('/api/plugins/nope/config')).status, 404);
   assert.equal((await put('/api/plugins/local-src/config', { sourceId: 'main' })).status, 400, 'missing values -> 400');
   assert.equal((await put('/api/plugins/local-src/config', { sourceId: 'bogus', values: {} })).status, 400, 'unknown sourceId -> 400');
+
+  // An fs failure writing secrets.json answers its code only: never the home path.
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    const { chmodSync } = await import('node:fs');
+    chmodSync(pluginDataDir('local-src'), 0o500);
+    try {
+      const f = await put('/api/plugins/local-src/config', { sourceId: 'main', values: { token: 'other-token-456' } });
+      const text = await f.text();
+      assert.equal(f.status, 500, text);
+      assert.equal(JSON.parse(text).error, 'the plugin data could not be read or saved (EACCES)');
+      assert.ok(!text.includes(process.env.WORCA_HOME), text);
+    } finally { chmodSync(pluginDataDir('local-src'), 0o700); }
+  }
 });
 
 test('POST /api/plugins/:name/doctor -> { ok, checks }', async () => {
@@ -308,7 +321,7 @@ test('DELETE /api/plugins/:name is guarded when a user workflow references a plu
 test('GET /api/plugins: a plugin shipping a python script is flagged when the probe fails, and only that plugin', async () => {
   const { linkPlugin } = await import('../src/core/plugin-store.mjs');
   const { resetPythonProbe } = await import('../src/core/graph/python-probe.mjs');
-  const dev = await mkdtemp(join(tmpdir(), 'worca-cc-api-pyplugin-'));
+  const dev = tmpDir('worca-cc-api-pyplugin-');
   // Removed when the FILE ends, not here: the plugin stays linked, and a linked dir
   // that vanished mid-file would turn the row `broken` for any test added below.
   after(() => rm(dev, { recursive: true, force: true, maxRetries: 3 }));

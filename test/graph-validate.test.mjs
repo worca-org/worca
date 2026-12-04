@@ -614,13 +614,33 @@ test('V23 engine safety config: timeLimitMinutes / idleLimitMinutes (E4) and ver
   const withPlan = (config) => { const t = ok(); t.nodes = t.nodes.map((n) => (n.id === 'n_plan' ? A('n_plan', 'planner', config) : n)); return t; };
   const v23 = (t) => V(t).errors.filter((e) => e.code === 'V23');
   for (const k of ['timeLimitMinutes', 'idleLimitMinutes']) {
-    for (const bad of [0, -1, '30', 1441, Number.NaN]) assert.equal(v23(withPlan({ [k]: bad })).length, 1, `${k} ${bad}`);
-    for (const good of [0.5, 30, 1440]) assert.deepEqual(v23(withPlan({ [k]: good })), []);
+    for (const bad of [0, -1, '30', 'abc', Number.NaN]) {
+      const errs = v23(withPlan({ [k]: bad }));
+      assert.equal(errs.length, 1, `${k} ${bad}`);
+      assert.match(errs[0].message, /Enter minutes above 0/);
+      assert.match(errs[0].message, new RegExp(`node 'n_plan' config\\.${k}`));
+      assert.equal(errs[0].nodeId, 'n_plan');
+    }
+    // No maximum (decision d-1): 1441 and more are accepted.
+    for (const good of [0.5, 30, 1440, 1441, 100000]) assert.deepEqual(v23(withPlan({ [k]: good })), [], `${k} ${good}`);
   }
   assert.equal(v23(withPlan({ verdictOptional: 'yes' })).length, 1);
   const fine = withPlan({ timeLimitMinutes: 120, idleLimitMinutes: 30, verdictOptional: true });
   assert.deepEqual(v23(fine), []);
   assert.deepEqual(V(fine).warnings.filter((w) => w.code === 'V17'), [], 'known keys');
+});
+
+test('nodeLimitError: the one rule behind V23 and the inspector field (R-arch-3)', async () => {
+  const { nodeLimitError } = await import('../src/shared/graph/validate.mjs');
+  assert.equal(typeof nodeLimitError, 'function');
+  for (const good of [undefined, 0.5, 30, 1441, 100000]) assert.equal(nodeLimitError(good), null, String(good));
+  for (const bad of [0, -1, '30', 'abc', '0,5', '', null, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.equal(nodeLimitError(bad), 'Enter minutes above 0, or leave it empty for no limit.', String(bad));
+  }
+});
+
+test('R-rel-2, R-arch-4: a saved workflow that still carries a workflow-wide limit validates with 0 errors', () => {
+  assert.deepEqual(V({ ...ok(), limits: { timeLimitMinutes: 90 } }).errors, []);
 });
 
 test('V24 role reviews: roleReview is a known agent key; onExhausted is clean|gate on a loop wire only', () => {
@@ -687,4 +707,19 @@ test('V33 lints a command text once per validation, however many nodes share it'
   assert.equal(v33.length, 60);
   assert.ok(v33.every((w) => w.count === 1));
   assert.ok(ms < loadBudget(150), `took ${ms} ms (a lint per card: ~350 ms)`);
+});
+
+test('V34: config.engine names a harness beside a model; a role\'s engine fails V31 the same way', () => {
+  const on = (config) => { const t = ok(); t.nodes = t.nodes.map((n) => (n.id === 'n_rev' ? A('n_rev', 'reviewer', config) : n)); return t; };
+  const v34 = (config) => V(on(config)).errors.filter((e) => e.code === 'V34').map((e) => e.message);
+  assert.deepEqual(v34({ model: 'gpt-5.5', engine: 'codex' }), []);
+  assert.deepEqual(v34({ model: 'gpt-5.5', engine: 'codx' }), ["node 'n_rev' config.engine must be one of claude, codex, copilot, cursor, gemini, goose, opencode, qwen"]);
+  assert.deepEqual(v34({ engine: 'codex' }), ["node 'n_rev' config.engine needs config.model beside it"]);
+  assert.equal(V(on({ model: 'gpt-5.5', engine: 'codex' })).warnings.some((w) => w.code === 'V17'), false, 'a known key');
+  const SPEC = { source: 'declared', target: 'plan', sink: 'refiner' };
+  const v31 = (roles) => V(on({ roleReview: { ...SPEC, roles } })).errors.filter((e) => e.code === 'V31').map((e) => e.message);
+  assert.deepEqual(v31([{ key: 'security', label: 'Security', model: 'gpt-5.5', engine: 'codex' }]), []);
+  assert.deepEqual(v31([{ key: 'security', label: 'Security', engine: 'codex' }]), ["node 'n_rev': roleReview.roles[0].engine needs a model beside it"]);
+  assert.deepEqual(v31([{ key: 'security', label: 'Security', model: 'gpt-5.5', engine: 'codx' }]),
+    ["node 'n_rev': roleReview.roles[0].engine must be one of claude, codex, copilot, cursor, gemini, goose, opencode, qwen"]);
 });

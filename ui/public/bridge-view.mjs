@@ -14,6 +14,7 @@ import { codexReaches, runsOnText } from '../../src/shared/connections.mjs';
 import { SIGN_IN_ENGINE_NAMES } from '../../src/shared/engine-switch.mjs';
 import { IMAGE_SERVICES, originOf, pictureSeconds } from '../../src/shared/image-services.mjs';
 import { markedSelect, modelMark } from './models/brand-marks.mjs';
+import { addVaultNote } from './settings/secret-vault-note.mjs';
 
 function h(doc, tag, cls, text) {
   const n = doc.createElement(tag);
@@ -606,7 +607,7 @@ export function renderCopilotRow(providers, { doc = globalThis.document, signIn 
     const o = h(doc, 'option', null, t); o.value = v; if (v === c.accountType) o.selected = true; sel.appendChild(o);
   }
   ctl.appendChild(tippedField(doc, 'Account', sel, 'Picks the Copilot API host. The sign-in itself reports the host it was issued for and wins when it does. GHE.com tenant: everything goes to your tenant.'));
-  // The tenant's host, shown while Account is GHE.com tenant (syncCopilotHostField); Save sends it with the account.
+  // The tenant's host, shown while Account is GHE.com tenant (syncCopilotHostField); Save (and Sign in, when the row is unsaved) sends it with the account.
   const hostIn = h(doc, 'input', 'input mv-cp-host');
   hostIn.type = 'text'; hostIn.placeholder = 'acme.ghe.com';
   hostIn.value = c.enterpriseHost || '';
@@ -666,6 +667,7 @@ export function renderEndpointRow(providers, name, { doc = globalThis.document }
   if (keyIn.value) keyIn.dataset.original = keyIn.value;
   keyIn.placeholder = 'sk-…, or ${VAR} to read your shell env';
   ctl.appendChild(tippedField(doc, 'API key', keyIn, 'Stored masked; leave masked to keep. A model can override this key on its Connection.'));
+  addVaultNote(keyIn);
   ctl.appendChild(numberField(doc, 'mv-pv-conc', 'Max concurrent requests', k.maxConcurrent, { provider: name }));
   row.appendChild(ctl);
 
@@ -944,6 +946,14 @@ function sheetMark(doc, m) {
   return modelMark(doc, { id: String(m.catalogId || id), label: String(m.name || ''), upstream: { model: id } }, 'sm');
 }
 
+/** An import sheet row's box: a model already in the catalogue shows ticked and cannot be ticked again (every tick
+ *  count, select-all and collectImportSheet skip a disabled box, so it is never imported twice). */
+function sheetBox(doc, m, disabled = false) {
+  const cb = h(doc, 'input', 'mvi-cb'); cb.type = 'checkbox'; cb.value = m.id; cb.disabled = !!disabled;
+  if (m.inCatalog) { cb.checked = true; cb.disabled = true; cb.dataset.inCatalog = ''; cb.title = 'Already in the catalogue'; }
+  return cb;
+}
+
 /** The import sheet over GET /api/providers/copilot/models' list. */
 export function renderImportSheet(models, { doc = globalThis.document } = {}) {
   const root = h(doc, 'section', 'card mv-editor mvi');
@@ -971,7 +981,7 @@ export function renderImportSheet(models, { doc = globalThis.document } = {}) {
       const disabled = m.policyState && m.policyState !== 'enabled';
       if (disabled) tr.className = 'mvi-disabled';
       const cbTd = h(doc, 'td');
-      const cb = h(doc, 'input', 'mvi-cb'); cb.type = 'checkbox'; cb.value = m.id; cb.disabled = !!disabled;
+      const cb = sheetBox(doc, m, disabled);
       cbTd.appendChild(cb);
       tr.appendChild(cbTd);
       const nameTd = h(doc, 'td');
@@ -1041,7 +1051,7 @@ export function renderOpencodeSheet(models, { doc = globalThis.document } = {}) 
       const tr = h(doc, 'tr');
       tr.dataset.id = m.id;
       const cbTd = h(doc, 'td');
-      const cb = h(doc, 'input', 'mvi-cb'); cb.type = 'checkbox'; cb.value = m.id;
+      const cb = sheetBox(doc, m);
       cbTd.appendChild(cb);
       tr.appendChild(cbTd);
       const nameTd = h(doc, 'td');
@@ -1143,7 +1153,7 @@ export function renderEndpointSheet(payload, { doc = globalThis.document } = {})
       const blocked = m.importable === false;
       if (blocked) tr.className = 'mvi-disabled';
       const cbTd = h(doc, 'td');
-      const cb = h(doc, 'input', 'mvi-cb'); cb.type = 'checkbox'; cb.value = m.id; cb.disabled = blocked;
+      const cb = sheetBox(doc, m, blocked);
       cbTd.appendChild(cb);
       tr.appendChild(cbTd);
       const nameTd = h(doc, 'td');

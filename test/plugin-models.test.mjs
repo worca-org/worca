@@ -5,9 +5,8 @@
 // (plugins + DB) and opts into the catalog guard, mirroring api-models.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { readPluginsLock, writePluginsLock, pluginCurrentDir } from '../src/core/plugins-lock.mjs';
@@ -23,6 +22,7 @@ import {
 import { addGlobalModel, removeGlobalModel } from '../src/core/settings.mjs';
 import { pluginReferences } from '../src/core/plugin-store.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let homeDir, worcaHomeDir, proj;
 const prevEnv = {
@@ -57,9 +57,9 @@ const DS_MANIFEST = {
 };
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-pm-home-'));
-  worcaHomeDir = await mkdtemp(join(tmpdir(), 'worca-cc-pm-whome-'));
-  proj = await mkdtemp(join(tmpdir(), 'worca-cc-pm-proj-'));
+  homeDir = tmpDir('worca-cc-pm-home-');
+  worcaHomeDir = tmpDir('worca-cc-pm-whome-');
+  proj = tmpDir('worca-cc-pm-proj-');
   process.env.HOME = homeDir; process.env.USERPROFILE = homeDir;
   process.env.WORCA_HOME = worcaHomeDir;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1'; // catalog guard: HOME sandboxed above
@@ -102,7 +102,7 @@ test('listPluginModels: cross-plugin id collision — alphabetical plugin wins, 
   assert.ok(list.some((m) => m.id === 'zz-own'), 'non-colliding entry of the loser survives');
 });
 
-test('modelSecretsSchema + status; flattenPluginModelEnv resolves/drops secrets', () => {
+test('modelSecretsSchema + status; flattenPluginModelEnv resolves/drops secrets', async () => {
   const schema = modelSecretsSchema('example-models');
   assert.equal(schema.length, 1);
   assert.equal(schema[0].secret, true);
@@ -115,7 +115,7 @@ test('modelSecretsSchema + status; flattenPluginModelEnv resolves/drops secrets'
   assert.equal(flat.env.ANTHROPIC_AUTH_TOKEN, undefined);
   assert.match(flat.droppedSecrets[0], /ANTHROPIC_AUTH_TOKEN \(secret "ds-token"\)/);
 
-  writePluginConfig('example-models', schema, { 'ds-token': 'sk-team-1234' });
+  await writePluginConfig('example-models', schema, { 'ds-token': 'sk-team-1234' });
   assert.deepEqual(pluginModelSecretStatus('example-models'), [{ key: 'ds-token', label: 'DS token', set: true }]);
   flat = flattenPluginModelEnv(stable);
   assert.equal(flat.env.ANTHROPIC_AUTH_TOKEN, 'sk-team-1234');

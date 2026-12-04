@@ -16,6 +16,7 @@ import { buildCatalog } from './catalog.mjs';
 import { validateProposal } from './proposal.mjs';
 import { chatScopeOf, scopeCardKeys, validateScopeSwitch } from './scope.mjs';
 import { validateQuestion } from './question-card.mjs';
+import { shapeChoiceToolDep } from './shape-choice.mjs';
 import { conversationForThread } from '../chat/conversations.mjs';
 import { readAttachmentText, readAttachmentRaw, getAttachment, attachmentPath, getThread, listAttachments, listMessages } from './store.mjs';
 import { redactAskText } from './redact.mjs';
@@ -30,6 +31,7 @@ import { PERSPECTIVE_KEYS } from '../../shared/shape/perspectives.mjs';
 import { listPresets } from '../run-presets-store.mjs';
 import { defaultGuardrailSetId } from '../guardrail-store.mjs';
 import { REMOTE_ENGINES } from '../../shared/exec-env.mjs';
+import { execEnvNames } from '../exec-env/registry.mjs';
 import { isSecretPath } from '../secret-paths.mjs';
 
 /** Who started runs (pipelines.started_by), one row per person, most active first. Scope: a
@@ -197,6 +199,9 @@ export function defaultToolDeps({ threadId, viewer = null }) {
       try { bound = conversationForThread(threadId); } catch { bound = null; }
       return bound ? { validate: (input) => validateQuestion(input) } : null;
     })(),
+    // "Plan it first?" (shape-choice.mjs): only on a browser chat. gate() decides a propose_run card; validateQuestion() accepts
+    // the one ask_question that follows an `ask` answer, and only in this child (one child serves one turn).
+    shapeChoice: shapeChoiceToolDep(threadId),
     // The SECURE preset is the floor, not the run's own set: guardrailsId defaults
     // to 'permissive' (empty protectedPaths), so resolving per row would show the
     // model every credential file on most runs. This only ever omits more.
@@ -207,5 +212,7 @@ export function defaultToolDeps({ threadId, viewer = null }) {
     limits: ASK_LIMITS,
     // The engines a sandbox runs (src/shared/exec-env.mjs, from the catalog): propose_run's execEnv names them.
     remoteEngines: REMOTE_ENGINES,
+    // Every execution environment the registry knows ('local' first): propose_run's execEnv names them all.
+    execEnvNames: execEnvNames(),
   };
 }

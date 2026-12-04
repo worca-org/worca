@@ -5,6 +5,8 @@ import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { groupKindWord, pageModel, runCrumbs, paintCrumbs, buildFacts, syncFacts, setFactText, RUN_FACTS, GROUP_FACTS }
   from '../ui/public/run-page-head.mjs';
+// A namespace read, so a missing new export (featureShipHref) fails only its own test.
+import * as PAGE_HEAD from '../ui/public/run-page-head.mjs';
 
 const doc = () => new JSDOM('<!doctype html><body></body>').window.document;
 const home = (over = {}) => ({ row: { groupKind: 'feature', groupId: 'feat_1', title: 'Run tags' }, planning: false, position: 2, total: 3, ...over });
@@ -71,11 +73,21 @@ test('run head: no kind chip in either template; the h1 stays the focus target',
   }
 });
 
-test('facts block: Group is the last row in both templates', () => {
+test('facts block: the Details strip\'s cells in their order in both templates (C9)', () => {
   for (const id of ['run-detail-tpl', 'hist-detail-tpl']) {
-    const kv = tpl(id).querySelector('dl.rd-kv[aria-label="Run facts"]');
-    assert.deepEqual([...kv.children].map((r) => r.dataset.fact), ['project', 'labels', 'tags', 'pr-auto', 'rerun', 'group'], id);
-    assert.ok(kv.lastElementChild.querySelector('.rd-group-line'), `${id}: the group line is in the last row`);
+    const kv = tpl(id).querySelector('.rd-sheet.rov > dl.rd-kv.rov-strip[aria-label="Details"]');
+    // No Pull request row: the route's PR stop says the policy (C8). The saved page adds its Worktree cell (Expert, git).
+    const saved = id === 'hist-detail-tpl';
+    // Run page restyle 09 (S17): no Project cell: the header's state line names the project and the start time.
+    assert.deepEqual([...kv.children].map((r) => r.dataset.fact), ['labels', 'tags', 'group', 'sandbox', 'rerun', ...(saved ? ['worktree'] : [])], id);
+    assert.ok(kv.querySelector('[data-fact="group"] > .rd-group-line'), `${id}: the group line is the Group cell's value`);
+    assert.deepEqual([...kv.children].map((r) => r.querySelector('.rd-kv-k').textContent),
+      ['Labels', 'Cost tags', 'Group', 'Sandbox', 'Rerun', ...(saved ? ['Worktree'] : [])], `${id}: the labels`);
+    if (saved) {
+      const wt = kv.querySelector('[data-fact="worktree"]');
+      assert.equal(wt.dataset.minLevel, 'expert');
+      assert.ok(wt.hasAttribute('data-needs-git'));
+    }
   }
 });
 
@@ -98,4 +110,10 @@ test('the run title is one line cut with "…": no clamp, same type', () => {
   assert.doesNotMatch(b, /line-clamp|-webkit-box|overflow-wrap/);
   // The group page's title shares the class; its flex base keeps its kind chip beside it.
   assert.equal(ruleBody('.gpage .gpage-title'), 'flex:1 1 160px;min-width:min(100%,160px);');
+});
+
+test('s7 featureShipHref: the one route to a feature\'s Ship card, encoded as groupHrefOf', () => {
+  assert.equal(typeof PAGE_HEAD.featureShipHref, 'function', 'run-page-head exports featureShipHref');
+  assert.equal(PAGE_HEAD.featureShipHref('feat_1'), '#feature/feat_1/requirements/ship');
+  assert.equal(PAGE_HEAD.featureShipHref('a b'), '#feature/a%20b/requirements/ship');
 });

@@ -5,19 +5,19 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { setHumanInLoop } from '../src/core/config.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 let homeDir, srv, base, prevHome, runs;
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-runauto-'));
+  homeDir = tmpDir('worca-cc-runauto-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
@@ -34,7 +34,7 @@ after(async () => {
   await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 const projects = [];
-const runDir = async () => { const d = await mkdtemp(join(tmpdir(), 'worca-cc-runauto-proj-')); projects.push(d); return d; };
+const runDir = async () => { const d = tmpDir('worca-cc-runauto-proj-'); projects.push(d); return d; };
 function gitInit(dir) {
   const g = (a) => spawnSync('git', a, { cwd: dir });
   g(['init', '-q', '-b', 'main']); g(['config', 'user.email', 't@t']); g(['config', 'user.name', 't']);

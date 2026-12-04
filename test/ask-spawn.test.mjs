@@ -3,8 +3,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
-import { mkdtemp, writeFile, readFile, chmod } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile, readFile, chmod } from 'node:fs/promises';
 import { join, resolve, isAbsolute } from 'node:path';
 import {
   buildAskSpawnOptions, buildMcpConfig, buildMockMarkers, MCP_FORWARD_ENV,
@@ -70,12 +69,14 @@ test('deny rules: spec list, every path rule // or ~/ anchored, the resolved hom
   assert.deepEqual(o.permissionRules, { allow: askWorktreeAllowRules('ask_00000001'), deny: [...ASK_DENY_RULES] });
   assert.deepEqual(ASK_DENY_RULES, [
     'Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch', 'Skill',
-    'Read(//**/worca-cc.db*)', 'Read(//**/worca.db*)', 'Read(//**/secrets.json)', 'Read(//**/.env*)',
+    'Read(//**/worca-cc.db*)', 'Read(//**/worca.db*)', 'Read(//**/secrets.json)',
+    'Read(//**/worca-vault*)', 'Read(//**/.env*)',
     'Read(//**/.worca-cc/settings.json)', 'Read(//**/.worca-cc/store/**)', 'Read(//**/.worca-cc/runs/**)',
     'Read(//**/.worca-cc/plugins/**)', 'Read(//**/.worca-cc/tmp/**)', 'Read(//**/.worca-cc/logs/**)',
     'Read(//**/.worca-cc/mcp/**)', 'Read(//**/.worca-cc/skills/**)',
     'Read(~/.ssh/**)', 'Read(~/.aws/**)', 'Read(~/.gnupg/**)', 'Read(~/.kube/**)', 'Read(~/.docker/**)',
     'Read(~/.claude/**)', 'Read(~/.netrc)', 'Read(~/.npmrc)', 'Read(~/.config/gh/**)', 'Read(//proc/**)',
+    'Read(//**/proxy-login.json*)', 'Read(//run/secrets/**)', 'Read(//var/run/secrets/**)', 'Read(//worca/egress/**)',
   ]);
   for (const rule of o.permissionRules.deny) {
     const m = /^\w+\((.*)\)$/.exec(rule);
@@ -166,7 +167,7 @@ test('memoryDir: the mount rides --add-dir plus the CLAUDE_CODE_ADDITIONAL_DIREC
 // ONE fake bin dumps both argv and env; one runClaude spawn (with a memoryDir and a caller
 // modelEnv) feeds the argv, env and memory-mount rows.
 test('fake bin: the recipe (with a memoryDir) reaches the spawned argv and env — flags, --add-dir last, sandbox var wins, CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1, WORCA_* scrubbed except WORCA_HOST_PID and WORCA_TEST_CONCURRENCY', POSIX_SHIM, async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-ask-spawn-'));
+  const dir = tmpDir('worca-ask-spawn-');
   const envOut = join(dir, 'env.txt');
   const argvOut = join(dir, 'argv.txt');
   const bin = join(dir, 'fake-claude.sh');
@@ -240,7 +241,7 @@ test('buildMcpConfig: resolved base, argv twins of the env, execPath default', (
   // v7: the chat's claude is env-scrubbed (envScrub:true above), so the nested classifier's knobs must ride mcpServers.env — only when set.
   const fwd = buildMcpConfig({ homeBase: '/b', threadId: 't', serverPath: '/s.mjs', env: { WORCA_CLAUDE_BIN: '/x/claude.exe', WORCA_AUTO_MODEL: 'claude-sonnet-5', HOME: '/h', WORCA_MOCK: '1' } });
   assert.deepEqual(fwd.mcpServers.worca.env, { WORCA_HOME: resolve('/b'), WORCA_ASK_THREAD_ID: 't', WORCA_CLAUDE_BIN: '/x/claude.exe', WORCA_AUTO_MODEL: 'claude-sonnet-5' }, 'HOME / WORCA_MOCK are not forwarded');
-  assert.deepEqual(MCP_FORWARD_ENV, ['WORCA_CLAUDE_BIN', 'ORCH_CLAUDE_BIN', 'WORCA_AUTO_MODEL', 'WORCA_PROJECTS_ROOT', 'WORCA_CLONE_ALLOW', 'WORCA_FLAGS',
+  assert.deepEqual(MCP_FORWARD_ENV, ['WORCA_CLAUDE_BIN', 'ORCH_CLAUDE_BIN', 'WORCA_AUTO_MODEL', 'WORCA_PROJECTS_ROOT', 'WORCA_CLONE_ALLOW', 'WORCA_FLAGS', 'WORCA_BOX',
     'WORCA_CODEX_BIN', 'WORCA_COPILOT_BIN', 'WORCA_GEMINI_BIN', 'WORCA_GOOSE_BIN', 'WORCA_OPENCODE_BIN', 'WORCA_QWEN_BIN']);
   assert.ok(!MCP_FORWARD_ENV.some((k) => /TOKEN|KEY|SECRET|GH_/.test(k)), 'no credential is ever forwarded to the MCP child');
   assert.throws(() => buildAskSpawnOptions({ ...base(), scratchDir: '' }), /scratchDir/);
@@ -314,6 +315,7 @@ test('webKeyVar refuses reserved and malformed key var names defensively (any ca
 import { createHash } from 'node:crypto';
 import { sandboxNote } from '../src/core/ask/spawn.mjs';
 import { keepListNames } from '../src/core/mcp/keep-list.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const sha = (t) => createHash('sha256').update(t).digest('hex');
 const REG = () => ({

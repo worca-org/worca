@@ -9,15 +9,14 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { addGlobalModel, updateProvider } from '../src/core/settings.mjs';
 import { startBridge, stopBridge, bridgeSecret, bridgeBaseUrl } from '../src/core/bridge/server.mjs';
 import { bridgeEvents, bridgeCallsFor, _resetBridgeTelemetry } from '../src/core/bridge/telemetry.mjs';
 import { _resetCopilotCache } from '../src/core/bridge/providers/copilot.mjs';
 import { encodeReasoningMarker } from '../src/core/bridge/translate/common.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let home, worcaHome, srv, port;
 const prevEnv = {
@@ -54,8 +53,8 @@ const OVERFLOW = [
 let respMode = 'reasoning-tool';   // what the fake /responses answers next
 
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-bresp-home-'));
-  worcaHome = await mkdtemp(join(tmpdir(), 'worca-cc-bresp-whome-'));
+  home = tmpDir('worca-cc-bresp-home-');
+  worcaHome = tmpDir('worca-cc-bresp-whome-');
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_HOME = worcaHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.MY_KEY = 'sk-from-env';

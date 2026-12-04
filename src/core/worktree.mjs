@@ -30,7 +30,7 @@ import {
 } from './run-manifest.mjs';
 import { removeRunScratch } from './run-manifest.mjs';
 import { gitAvailable, gitMissingResult } from './git-available.mjs';
-import { testCopyKeyOf } from './store.mjs';
+import { canonicalProjectRoot, testCopyKeyOf } from './store.mjs';
 import { tryGitEnv } from './workflow-tests/try-guard-env.mjs';
 import { guardedGitEnv, guardedWorktreeAdd } from './git-guard.mjs';
 import { stripHostCredentials } from './host-credentials.mjs';
@@ -319,6 +319,22 @@ export function boundCheckoutName(name, gitCommonDir, platform = process.platfor
   if (!m || budget < m[2].length) return name;
   const slug = m[1].slice(0, Math.max(0, budget - 9)).replace(/[-._]+$/, '');
   return slug ? `${slug}-${m[2]}` : m[2];
+}
+
+/**
+ * The checkout dir name createWorktree gives `name` in `projectDir`'s repo, worked out without starting git:
+ * boundCheckoutName with the repo's common dir taken as `<canonicalProjectRoot>/.git` (store.mjs, memoized). For a
+ * path derived after the fact, such as a detached run's `repos/<projectKey>` whose checkout was never recorded or is
+ * gone. No `projectDir`: `name` unchanged.
+ */
+export function checkoutNameIn(name, projectDir) {
+  return projectDir ? boundCheckoutName(name, join(canonicalProjectRoot(projectDir), '.git')) : name;
+}
+
+/** A run's checkout of `key` under `reposDir`: the member's recorded worktreeDir, else the name createWorktree gave it. */
+export function memberCheckoutDir(members, key, reposDir) {
+  const m = (members || []).find((x) => x?.projectKey === key);
+  return m?.worktreeDir || join(reposDir, checkoutNameIn(key, m?.projectDir));
 }
 
 /** The realpath'd git common dir of `projectDir` (what git builds the fsmonitor socket path from), or null. */
@@ -1038,7 +1054,7 @@ export async function sweepRunRoots({
         const baseDir = scope === 'runRoot'
           ? dir
           : manifest?.workMode === 'none' ? join(dir, 'work')       // P3 (S71): a no-project run's mounts live in work/
-          : (manifest?.members || []).find((m) => m?.projectKey === scope)?.worktreeDir || join(dir, 'repos', scope);
+          : memberCheckoutDir(manifest?.members, scope, join(dir, 'repos'));
         const w = await rescueModifiedMounts({
           baseDir, entries: list, pipelineDir, scope, pipelineId: id, strict: manifest?.workMode === 'none',
         });

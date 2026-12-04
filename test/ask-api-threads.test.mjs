@@ -3,7 +3,7 @@
 // on the MODULE server so /ws upgrades work).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +11,7 @@ import { WebSocket } from 'ws';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -18,7 +19,7 @@ let homeDir, srv, base, wsBase, mod, prevHome;
 const JSONH = { 'Content-Type': 'application/json' };
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askthreads-'));
+  homeDir = tmpDir('worca-cc-askthreads-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
@@ -364,7 +365,7 @@ test('chips over the API: page chips accumulate/dedupe across turns and PATCH; a
       await idle();
       const { addProject } = await import('../src/core/projects.mjs');
       const { getDb } = await import('../src/core/db.mjs');
-      const projDir = await mkdtemp(join(tmpdir(), 'worca-cc-askchips-'));
+      const projDir = tmpDir('worca-cc-askchips-');
       const project = (await addProject({ name: 'chips-demo', path: projDir })).find((p) => p.name === 'chips-demo');
       getDb().prepare("INSERT INTO pipelines (id, project_key, target, title, status) VALUES ('5e6f7081', ?, 'project', 'Fix login', 'done')").run(project.key);
       const msgs = [];
@@ -839,8 +840,8 @@ test('#948 s2: PATCH archived / pinned validation, the paged list shapes, Show =
       const arch = await (await fetch(`${base}/api/ask/threads?show=archived&limit=200`)).json();
       const row = arch.threads.find((t) => t.id === thread.id);
       assert.equal(row.archived, true);
-      assert.deepEqual(Object.keys(arch.counts).sort(), ['all', 'archived', 'needs']);
-      for (const k of ['all', 'needs', 'archived']) assert.equal(typeof arch.counts[k], 'number');
+      assert.deepEqual(Object.keys(arch.counts).sort(), ['all', 'archived', 'designs', 'needs']);
+      for (const k of ['all', 'needs', 'archived', 'designs']) assert.equal(typeof arch.counts[k], 'number');
       const plain = await (await fetch(`${base}/api/ask/threads?limit=200`)).json();
       assert.deepEqual(Object.keys(plain).sort(), ['threads', 'total']);
       assert.ok(plain.threads.some((t) => t.id === thread.id), 'the old list still holds archived chats');
@@ -893,7 +894,7 @@ test('#948 s2: PATCH archived / pinned validation, the paged list shapes, Show =
 test('the list says what each chat did: runs it started from a card, runs it only tracked (a re-track keeps a started run started), a workflow card in any state', async () => {
   const store = await import('../src/core/ask/store.mjs');
   const { seedPipeline } = await import('./helpers/db-seed.mjs');
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-askthreads-kind-'));
+  const dir = tmpDir('worca-cc-askthreads-kind-');
   try {
     const { id: startedPid } = await seedPipeline(dir, { title: 'Started run', status: 'done', steps: [] });
     const { id: trackedPid } = await seedPipeline(dir, { title: 'Tracked run', status: 'done', steps: [] });
@@ -976,4 +977,144 @@ test('designs=1 (the list beside Design): only chats with a design, a chat that 
   assert.deepEqual(archived.threads.map((t) => t.id).filter((id) => id === asked.id), [asked.id], 'an archived design chat under Archived');
   assert.equal(archived.counts.archived, archived.threads.length, 'Archived counts design chats only');
   assert.ok(all.counts.all > mine.counts.all, 'every chat outnumbers the design chats');
+});
+
+test('show=designs lists only chats with a design, total = counts.designs', async () => {
+  const store = await import('../src/core/ask/store.mjs');
+  const designs = await import('../src/core/design/store.mjs');
+  const own = store.createThread({ title: 'show designs own' });
+  const plain = store.createThread({ title: 'show designs plain' });
+  designs.updateDesign(designs.createDesign({ kind: 'web' }).id, { threadId: own.id });
+  const body = await (await fetch(`${base}/api/ask/threads?show=designs&limit=200`)).json();
+  const ids = body.threads.map((t) => t.id);
+  assert.ok(ids.includes(own.id));
+  assert.ok(!ids.includes(plain.id), 'a chat with no design is left out');
+  assert.equal(body.total, body.counts.designs);
+  assert.equal(body.counts.designs, body.threads.length);
+  const all = await (await fetch(`${base}/api/ask/threads?show=all&limit=200`)).json();
+  assert.equal(body.counts.all, all.counts.all, 'All counts every chat while Designs is picked');
+  assert.ok(body.counts.all > body.counts.designs);
+});
+
+test('flag off: show=designs reads all, no designs count', async () => {
+  const keep = process.env.WORCA_FLAGS;
+  const store = await import('../src/core/ask/store.mjs');
+  const designs = await import('../src/core/design/store.mjs');
+  const plain = store.createThread({ title: 'flag off plain' });
+  designs.createDesign({ kind: 'web', originThreadId: plain.id });
+  process.env.WORCA_FLAGS = '-design';
+  try {
+    const body = await (await fetch(`${base}/api/ask/threads?show=designs&limit=200`)).json();
+    assert.equal('designs' in body.counts, false);
+    assert.equal(body.total, body.counts.all);
+    assert.ok(body.threads.some((t) => t.id === plain.id), 'every chat is listed');
+  } finally {
+    if (keep === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = keep;
+  }
+});
+
+// Several designs per chat (v110): the GET lists them, PATCH { activeDesignId } switches the active one.
+async function twoDesignChat(title = 'two designs') {
+  const store = await import('../src/core/ask/store.mjs');
+  const designs = await import('../src/core/design/store.mjs');
+  const { getDb } = await import('../src/core/db.mjs');
+  const t = store.createThread({ title });
+  const a = designs.createDesign({ kind: 'web', title: 'Landing', threadId: t.id });
+  const b = designs.createDesign({ kind: 'pitch', title: 'Deck', threadId: t.id });
+  getDb().prepare('UPDATE designs SET created_at = ? WHERE id = ?').run('2026-01-01T00:00:00.000Z', a.id);
+  getDb().prepare('UPDATE designs SET created_at = ? WHERE id = ?').run('2026-02-01T00:00:00.000Z', b.id);
+  return { t, a, b, store };
+}
+const openFrames = async () => {
+  const msgs = [];
+  const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
+  return { ws, msgs };
+};
+const waitUntil = async (pred, what) => {
+  for (let i = 0; i < 400; i++) { if (pred()) return; await new Promise((r) => setTimeout(r, 10)); }
+  throw new Error(`${what} timed out`);
+};
+
+test('GET names the active design and lists the chat\'s designs oldest first; a chat with none has neither key', async () => {
+  const { t, a, b, store } = await twoDesignChat();
+  const one = (await (await fetch(`${base}/api/ask/threads/${t.id}`)).json()).thread;
+  assert.equal(one.designId, b.id, 'no pick: the newest');
+  assert.deepEqual(one.designs, [{ id: a.id, title: 'Landing', kind: 'web' }, { id: b.id, title: 'Deck', kind: 'pitch' }]);
+  store.setActiveDesign(t.id, a.id);
+  assert.equal((await (await fetch(`${base}/api/ask/threads/${t.id}`)).json()).thread.designId, a.id, 'the pick');
+  const plain = store.createThread({ title: 'no design' });
+  const p = (await (await fetch(`${base}/api/ask/threads/${plain.id}`)).json()).thread;
+  assert.deepEqual(['designId' in p, 'designs' in p], [false, false]);
+});
+
+test('PATCH activeDesignId switches the chat\'s design without moving its Last activity, and broadcasts design-attached', async () => {
+  const { t, a, b, store } = await twoDesignChat();
+  const before = store.getThread(t.id).updatedAt;
+  const { ws, msgs } = await openFrames();
+  try {
+    const r = await patch(`/api/ask/threads/${t.id}`, { activeDesignId: a.id });
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.thread.designId, a.id);
+    assert.deepEqual(body.thread.designs.map((d) => d.id), [a.id, b.id]);
+    assert.equal(body.thread.id, t.id);
+    assert.equal(store.getThread(t.id).activeDesignId, a.id, 'the stored pick');
+    assert.equal(store.getThread(t.id).updatedAt, before, 'Last activity stays');
+    await waitUntil(() => msgs.some((m) => m.type === 'design-attached' && m.threadId === t.id), 'design-attached');
+    const frames = msgs.filter((m) => m.type === 'design-attached' && m.threadId === t.id);
+    assert.deepEqual(frames, [{ type: 'design-attached', threadId: t.id, designId: a.id }], 'ids only');
+  } finally { ws.close(); }
+});
+
+test('PATCH activeDesignId refusals change nothing', async () => {
+  const { t, a, b, store } = await twoDesignChat();
+  const other = await twoDesignChat('another chat');
+  const { ws, msgs } = await openFrames();
+  try {
+    const refused = async (body, status, code, id = t.id) => {
+      const r = await patch(`/api/ask/threads/${id}`, body);
+      const j = await r.json();
+      assert.equal(r.status, status, JSON.stringify(body));
+      if (code) assert.equal(j.code, code);
+      assert.equal(store.getThread(t.id).activeDesignId, null, 'no pick written');
+      return j;
+    };
+    assert.equal((await refused({ activeDesignId: a.id, title: 'x' }, 400)).error, 'activeDesignId is sent on its own');
+    await refused({ activeDesignId: 'nope' }, 400, 'BAD_INPUT');
+    await refused({ activeDesignId: null }, 400, 'BAD_INPUT');
+    assert.equal((await refused({ activeDesignId: other.a.id }, 404, 'NOT_IN_CHAT')).error, 'design not found in this chat');
+    assert.equal((await refused({ activeDesignId: a.id }, 404, null, 'ask_0000dead')).error, 'thread not found');
+    mod._testing.askJobs.set(t.id, { status: 'running', messageId: 'askm_0000beef', events: [], seq: 0 });
+    try {
+      assert.equal((await refused({ activeDesignId: a.id }, 409, 'TURN_IN_FLIGHT')).error, 'Wait for the reply to finish, then switch designs.');
+    } finally { mod._testing.askJobs.delete(t.id); }
+    // A later switch's frame arrives; none came before it.
+    assert.equal((await patch(`/api/ask/threads/${t.id}`, { activeDesignId: b.id })).status, 200);
+    await waitUntil(() => msgs.some((m) => m.type === 'design-attached' && m.threadId === t.id), 'the later frame');
+    assert.deepEqual(msgs.filter((m) => m.type === 'design-attached' && m.threadId === t.id).map((m) => m.designId), [b.id]);
+  } finally { ws.close(); }
+});
+
+test('designs=1 lists a chat with two designs once', async () => {
+  const { t } = await twoDesignChat('designs twice');
+  const mine = await (await fetch(`${base}/api/ask/threads?show=all&limit=200&designs=1`)).json();
+  assert.equal(mine.threads.filter((x) => x.id === t.id).length, 1);
+});
+
+test('DELETE /api/ask/threads/:id broadcasts ask-thread-deleted naming the chat; a 404 sends none', async () => {
+  const store = await import('../src/core/ask/store.mjs');
+  const msgs = [];
+  const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
+  const deleted = () => msgs.filter((x) => x.type === 'ask-thread-deleted');
+  const settle = () => new Promise((r) => setTimeout(r, 60));
+  assert.equal((await del('/api/ask/threads/ask_00000000')).status, 404);
+  const { id } = store.createThread();
+  assert.equal((await del(`/api/ask/threads/${id}`)).status, 200);
+  await settle();
+  assert.deepEqual(deleted(), [{ type: 'ask-thread-deleted', threadIds: [id] }], 'one frame, threadId-less; none for the 404');
+  ws.close();
 });

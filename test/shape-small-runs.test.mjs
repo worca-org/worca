@@ -3,9 +3,7 @@
 // and asserts equal results: the fixed point later slices prove "flag off = dev" against.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync, rmSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { getDb, closeDb } from '../src/core/db.mjs';
@@ -16,10 +14,11 @@ import { checkSlices } from '../src/shared/shape/slices.mjs';
 import { shaperSmallRunsOn, splitRulesOptions, splitRules, smallRunsAtStart, smallRunsOfPipeline, smallRunsOfFeature, careOfPipeline, careOfFeature, prototypeOfPipeline, prototypeOfFeature } from '../src/core/shape/small-runs.mjs';
 import { buildShapeStats, shapeRecordFrom } from '../src/core/shape/stats.mjs';
 import { resolveShapeRequest } from '../src/core/shape/run.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-shape-small-runs-');
 
-const root = mkdtempSync(join(tmpdir(), 'worca-shape-small-runs-proj-'));
+const root = tmpDir('worca-shape-small-runs-proj-');
 after(() => rmSync(root, { recursive: true, force: true }));
 before(() => { getDb(); });
 
@@ -249,4 +248,52 @@ test('C1 prototypeOfPipeline / prototypeOfFeature: the origin run\'s saved proto
   getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run('{bad', f.pid);
   assert.equal(prototypeOfFeature(f.id), null);
   assert.equal(prototypeOfFeature('feat-unknown'), null);
+});
+
+test("C1 prototypeOfFeature after Re-plan the rest: the replaced feature's confirmed prototype, its origin's when it has one", () => {
+  const f = mk(2);
+  const prototype = { v: 1, state: 'confirmed', screenIds: ['R-ux-1'], designId: 'd_2', round: 1, version: 1, screens: [],
+    costUsd: 1, findings: [], reviewRounds: 0, remarks: 0, rebuilt: false,
+    ref: { dir: '/x/prototype-confirmed', version: 1, designId: 'd_2' }, at: '2026-11-21T10:00:00.000Z' };
+  getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?')
+    .run(JSON.stringify(buildShapeStats(shapeRecordFrom({ smallRuns: true, prototype }), [])), f.pid);
+  const replan = mk(2);   // its origin is the re-plan run: no prototype of its own
+  getDb().prepare('UPDATE shape_features SET replaces = ? WHERE id = ?').run(f.id, replan.id);
+  assert.deepEqual(prototypeOfFeature(replan.id).ref, prototype.ref);
+  const again = mk(2);
+  getDb().prepare('UPDATE shape_features SET replaces = ? WHERE id = ?').run(replan.id, again.id);
+  assert.deepEqual(prototypeOfFeature(again.id).ref, prototype.ref, 'two re-plans back');
+  getDb().prepare('UPDATE shape_features SET replaces = ? WHERE id = ?').run(again.id, f.id);   // a loop never hangs
+  assert.equal(prototypeOfFeature(mk(2).id), null);
+});
+
+// ── The story the Decisions tab keeps: the origin run's, once Start saved its Care ──────────────────────────────────
+const START_CARE = { position: 'lean', chosenBy: 'person', worcaPick: 'thorough', reason: 'Worca picks Thorough: it touches payments',
+  facts: { touches: ['payments'], requirements: 3, subsystems: [], screens: false, size: 'small' }, at: '2026-11-21T10:00:00.000Z' };
+const SAVED_STORY = { revision: 2, size: 'small', register: 'technical',
+  parts: [{ id: 'who', label: 'Who it is for', text: 'Team leads.', by: 'person' }], removed: [{ id: 'done', label: 'Done', by: 'refiner' }] };
+
+test('storyOfPipeline returns the saved story after Start, and null before Start, for bad JSON and for no id', async () => {
+  // A namespace read, so a missing export fails only this test.
+  const { storyOfPipeline } = await import('../src/core/shape/small-runs.mjs');
+  assert.equal(typeof storyOfPipeline, 'function', 'small-runs.mjs exports storyOfPipeline');
+  const { normalizeStory } = await import('../src/shared/shape/story.mjs');
+  const noDb = () => { throw new Error('no DB access'); };
+  for (const id of [null, undefined, '']) assert.equal(storyOfPipeline(id, { getDb: noDb }), null);
+  const pid = pipe();
+  const save = (raw) => getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(raw, pid);
+  assert.equal(storyOfPipeline(pid), null, 'no stats');
+  save(JSON.stringify(buildShapeStats(shapeRecordFrom({ smallRuns: true, story: SAVED_STORY }), [])));
+  assert.equal(storyOfPipeline(pid), null, 'before Start: no saved Care');
+  save(JSON.stringify(buildShapeStats(shapeRecordFrom({ smallRuns: true, care: START_CARE, story: SAVED_STORY }), [])));
+  closeDb();
+  assert.deepEqual(storyOfPipeline(pid), normalizeStory(SAVED_STORY));
+  save(JSON.stringify(buildShapeStats(shapeRecordFrom({ smallRuns: true, care: START_CARE }), [])));
+  assert.equal(storyOfPipeline(pid), null, 'no story');
+  save(JSON.stringify({ care: START_CARE, story: { revision: 0 } }));
+  assert.equal(storyOfPipeline(pid), null, 'a record that is no story');
+  save('{bad');
+  assert.equal(storyOfPipeline(pid), null);
+  assert.equal(storyOfPipeline('p-unknown'), null);
+  assert.equal(storyOfPipeline(pid, { getDb: noDb }), null, 'never throws');
 });

@@ -19,7 +19,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, symlinkSync, rmSync, renameSync, readdirSync, linkSync, copyFileSync, lstatSync, readlinkSync, statSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
-import { execCli, cliRefusal } from './exec-cli.mjs';
+import { execCli, cliRefusal, cliCause } from './exec-cli.mjs';
 import { CODEX_CLI } from './cli-specs.mjs';
 import { join, resolve, dirname, relative } from 'node:path';
 import { worcaHome } from '../projects.mjs';
@@ -749,13 +749,13 @@ export function codexPreflight({ bin = CODEX_DEFAULT_BIN, timeoutMs = 10000, sig
     execCli(CODEX_CLI, bin, ['login', 'status'], { timeout: timeoutMs }, (err, stdout, stderr) => {
       if (err && typeof err.code !== 'number') {
         resolve(/^(ENOENT|EACCES|EINVAL)$/.test(String(err.code))
-          ? { refusal: cliRefusal({ bin, err, install: 'install codex, or point WORCA_CODEX_BIN at it' }) }
+          ? { refusal: cliRefusal({ bin, err, install: 'install codex, or point WORCA_CODEX_BIN at it' }), cause: cliCause(err) }
           : { warning: `could not check the codex sign-in (${err.message})` });
         return;
       }
       const signedIn = parseLoginStatus({ code: err ? err.code : 0, stdout, stderr });
       if (!signIn) resolve({});
-      else if (signedIn === false) resolve({ refusal: `${bin} is not signed in — run \`codex login\`` });
+      else if (signedIn === false) resolve({ refusal: `${bin} is not signed in — run \`codex login\``, cause: 'signin' });
       else if (signedIn === null) resolve({ warning: `could not tell whether ${bin} is signed in (\`codex login status\` said nothing recognizable)` });
       else resolve({});
     });
@@ -909,6 +909,7 @@ export async function runCodexProcess({
   // P3-D20: the run env stays out of this child's env (its shell would read the registry secrets), but the git ceiling
   // of a run without a project is no secret and must reach the agent's own git.
   if (typeof runSpawnEnv?.TMPDIR === 'string') env.TMPDIR = runSpawnEnv.TMPDIR;   // the run's scratch folder, no secret
+  if (typeof runSpawnEnv?.PWTEST_SOCKETS_DIR === 'string') env.PWTEST_SOCKETS_DIR = runSpawnEnv.PWTEST_SOCKETS_DIR;   // Playwright's short socket folder
   if (typeof runSpawnEnv?.GIT_CEILING_DIRECTORIES === 'string') env.GIT_CEILING_DIRECTORIES = runSpawnEnv.GIT_CEILING_DIRECTORIES;
   // Command rules live in a worca-managed CODEX_HOME.
   if (!remote && plan.prefixes.length) env.CODEX_HOME = guardedCodexHome(codexRulesFile(plan.prefixes));
@@ -1050,6 +1051,7 @@ export async function runCodexProcess({
 export const codexChat = makeChatDescriptor({
   engine: 'codex',
   lockdown: () => CODEX_ASK_LOCKDOWN,
+  bin: () => CODEX_DEFAULT_BIN,
   noLockdownMessage: "Chat on Codex is unavailable: this codex version cannot switch off its image viewer (which reads any image on disk) or its sub-agents, and a chat must stay inside its own files. Use a Claude chat.",
   askSupport: (o, impl = codexAskSupport) => impl(o),
   preflight: ({ model } = {}, impl = codexPreflight) => impl({ signIn: !hasCodexEndpoint(model) }),

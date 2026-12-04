@@ -12,9 +12,8 @@
 //      still passes. A fake `bin` that records its own argv is what catches that.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, readFile, chmod, mkdir } from 'node:fs/promises';
+import { rm, writeFile, readFile, chmod, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildClaudeArgs, runClaude, debugSpawnEnabled, redactArgvForLog, cleanRunEnv } from '../src/core/claude-runner.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -30,7 +29,7 @@ process.env.WORCA_HOST_GUARD = '0';
 
 const dirs = [];
 const tmp = async () => {
-  const d = await mkdtemp(join(tmpdir(), 'worca-cc-argv-'));
+  const d = tmpDir('worca-cc-argv-');
   dirs.push(d);
   return d;
 };
@@ -832,7 +831,10 @@ test('no GitHub or Azure DevOps credential reaches claude: scrub off, scrub on w
       await runWithEnvDump({ modelEnv: { GH_TOKEN: 'from-model', ANTHROPIC_BASE_URL: 'http://p' } }),
     ];
     for (const d of dumps) {
-      assert.ok(!/secret-|from-model/.test(d), 'no credential in the child env');
+      // Name the leaking variables (never their values), so a failure says which credential got through.
+      // The planted values exactly: CI's own GITHUB_HEAD_REF can name a branch such as feat/secret-vault.
+      const leaked = d.split('\n').filter((l) => /^[^=]+=(secret-[A-Z_]+|from-model)$/.test(l)).map((l) => l.split('=')[0]);
+      assert.deepEqual(leaked, [], 'no credential in the child env');
       for (const k of ADO_KEYS) assert.ok(!d.includes(`${k}=`), `${k} is not in the child env`);
       assert.ok(d.includes('PATH='), 'the child still got a usable env');
     }
@@ -844,6 +846,7 @@ test('no GitHub or Azure DevOps credential reaches claude: scrub off, scrub on w
 
 // ── skills registry §4.1: --plugin-dir per generated set plugin; extraSettings in the ONE --settings ────
 import { planClaudeInvocation, buildSettingsPayload } from '../src/core/claude-runner.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 test('buildClaudeArgs: pluginDirs → one --plugin-dir per entry after --agents and before --add-dir; absent/[]/junk ⇒ byte-identical', async () => {
   const agents = { 'worca-investigator': { description: 'd', prompt: 'p' } };

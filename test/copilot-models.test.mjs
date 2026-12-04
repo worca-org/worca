@@ -2,22 +2,21 @@
 // and the wire id copilot is given.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { COPILOT_BUILTIN_MODELS, CODEX_BUILTIN_MODELS, listModels, enginesOfModel, modelRunsOn } from '../src/core/config.mjs';
 import { addGlobalModel } from '../src/core/settings.mjs';
 import { COPILOT_EFFORTS, MODEL_ENGINES, copilotWireModel, effortsForEngine } from '../src/core/model-env.mjs';
 import { COPILOT_EFFORTS as ADAPTER_EFFORTS } from '../src/core/engines/copilot.mjs';
 import { HARNESS_EFFORTS, connectionLabel, effortOn } from '../src/shared/connections.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 // settings.json lives under $HOME/.worca-cc: the catalog writes below go to a sandboxed HOME, never the real one.
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-copilot-models-home-'));
+  sandboxHome = tmpDir('worca-copilot-models-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';

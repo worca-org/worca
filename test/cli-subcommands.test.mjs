@@ -1,10 +1,9 @@
 // test/cli-subcommands.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, realpath, mkdir, writeFile } from 'node:fs/promises';
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { rm, realpath, mkdir, writeFile } from 'node:fs/promises';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join, resolve, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -13,6 +12,7 @@ import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { createWorktree } from '../src/core/worktree.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
@@ -23,12 +23,12 @@ useTempHome(after);
 
 const created = [];
 async function freshHome() {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-cli-'));
+  const dir = tmpDir('worca-cc-cli-');
   created.push(dir);
   return dir;
 }
 async function freshProj() {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-proj-'));
+  const dir = tmpDir('worca-cc-proj-');
   created.push(dir);
   // Canonicalize to match what process.cwd() reports inside the spawned child
   // (macOS resolves /var -> /private/var and /tmp -> /private/tmp on getcwd).
@@ -298,7 +298,7 @@ test('workflow list prepends the graph built-ins (Default, Lean, then Memory def
 
 test('#693: a run in a sub-folder of a git repository fails with the clear message; nothing is git-inited', async () => {
   const home = await freshHome();
-  const outer = mkdtempSync(join(tmpdir(), 'worca-cli-nested-'));
+  const outer = tmpDir('worca-cli-nested-');
   const g = (a, cwd = outer) => spawnSync('git', a, { cwd });
   g(['init', '-q', '-b', 'main']); g(['config', 'user.email', 't@t']); g(['config', 'user.name', 't']);
   writeFileSync(join(outer, 'o.txt'), 'o\n'); g(['add', '-A']); g(['commit', '-qm', 'init']);

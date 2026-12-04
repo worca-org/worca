@@ -1,7 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { setNodeModel, setWireCycles, setStep } from '../src/core/config.mjs';
@@ -11,9 +10,10 @@ import {
   writeGraphWorkflow, readWorkflow, resolveGraph, workspaceVariants, workflowNodeDefaults,
   setWorkflowNodeDefaults, assertRunnableWorkflow,
 } from '../src/core/workflows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-const projectDir = mkdtempSync(join(tmpdir(), 'worca-cc-rg-'));
+const projectDir = tmpDir('worca-cc-rg-');
 const REG = () => loadAgentRegistry(undefined, { userAgentsDir: null });
 const GRAPH = (over = {}) => ({
   name: 'RG', domain: 'coding',
@@ -143,7 +143,7 @@ test('workflowNodeDefaults / setWorkflowNodeDefaults on a v2 row rewrite graph.n
 
 /** A script layer with one node-runtime script; `passAt` and a required `cmd` param. */
 function scriptLayer() {
-  const sdir = mkdtempSync(join(tmpdir(), 'worca-rg-scripts-'));
+  const sdir = tmpDir('worca-rg-scripts-');
   writeFileSync(join(sdir, 'runTests.mjs'), 'export default async () => ({ summary: "ok" });\n');
   writeFileSync(join(sdir, 'runTests.meta.json'), JSON.stringify({
     key: 'runTests', metaVersion: 2, runtime: 'node', file: 'runTests.mjs', timeoutMs: 20000,

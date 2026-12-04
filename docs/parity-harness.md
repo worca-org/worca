@@ -57,7 +57,9 @@ app). No token, SSH agent or host config of the operator reaches a target.
    more, so Chat home's rotating composer placeholder and its graph's animated dots match on both sides.
    Before each shot the page is settled: a style turns off transitions, animations and the caret, the focused element is
    blurred, the mouse moves to (0,0) and two animation frames pass (`steady` in `tools/parity/visual.mjs`), so a focus
-   ring or hover caught mid-transition never differs between sides. The shots' Chrome uses the crawler's deterministic
+   ring or hover caught mid-transition never differs between sides. The same style gives the run pages' state line
+   facts one width: their mask is as wide as their box, and a box as wide as its text follows the digits of the clock
+   each side read. The shots' Chrome uses the crawler's deterministic
    raster flags (`CRAWL_CHROME_ARGS` in `tools/parity/flows.mjs`); without them anti-aliased rounded corners differed
    by 1 px dev vs dev. The flows
    get reduced motion only, because they wait on the app's own polling. The flows: open every page; send a chat message and see the reply; start a mock run from New run and see it hand
@@ -134,8 +136,8 @@ One row per selector in `tools/parity/visual-masks.json` (`test/parity-visual.te
 | `runs` | `.runs-row-prog` | a run row's progress bar, whose fill tracks the held run's live progress |
 | `live-run` | `.runs-row-sub` | the side list's run rows: the held run's live status or step line |
 | `live-run` | `.runs-row-prog` | the side list's progress bars, filling with the held run's live progress |
-| `live-run` | `.rd-page-meta` | the run's start day and clock in the page head (real server time) |
-| `live-run` | `.rd-stats` | the glance tiles: the live run's elapsed time, agent time when parallel, ticking cost and changes |
+| `live-run` | `.run-state-facts` | the run's start day and clock in the header's state line (real server time) |
+| `live-run` | `.rov-nums` | the Progress card's numerals: the live run's ticking time and cost |
 | `live-run` | `.nrun .dur` | a running graph node's elapsed duration |
 | `live-run` | `.nrun .cost` | a running graph node's accumulating cost |
 | `history` | `.runs-row-sub` | the side list's run rows: the held run's live status or step line |
@@ -146,9 +148,8 @@ One row per selector in `tools/parity/visual-masks.json` (`test/parity-visual.te
 | `history` | `.hd-cost` | the run's total cost, summed from per-step usage |
 | `history` | `.hd-cmt-time` | a comment's timestamp (real time of the seeded comment) |
 | `history` | `.rd-cost-row` | the Cost-tags row, whose chips carry the run's cost and dates |
-| `history` | `.rd-page-meta` | the run's start day and clock in the page head (real server time) |
-| `history` | `.rd-stats` | the glance tiles: the run's elapsed time, agent time when parallel, cost and changes |
-| `chat-home` | `.chat-run-tile-stats` | a run tile's agents done, elapsed time and cost of the held run (removed in 3 runs: the elapsed seconds differed) |
+| `history` | `.run-state-facts` | the run's start day and clock in the header's state line (real server time) |
+| `history` | `.rov-nums` | the Progress card's numerals: the run's elapsed time, cost and changes |
 | `chat-home` | `.runs-row-sub` | the chats list's rows (shown by default): a chat's last activity clock (real server time) |
 | `chat-thread` | `.runs-row-sub` | the chats list's rows: a chat's last activity clock (real server time) |
 | `stats` | `.stat-tile:has-text("Time worked") .stat-value` | total worked time across the range, measured in real time |

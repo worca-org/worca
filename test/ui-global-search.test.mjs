@@ -279,10 +279,10 @@ test('R-po-18/A-5: every name match is listed before an alternative-word-only ma
   // "run": the Presets tab holds it only in an alternative word ("run presets"). It ranks after every name match
   // (the cards found through their tab's name, Runs, come after the titles), so the five rows have no room for it.
   assert.deepEqual(setRows('run').settings.map((x) => x.title),
-    ['Runs', 'Smart run naming', 'Chat runs: source branch', 'Sync before run', 'Scheduled runs']);
+    ['Runs', 'Smart run naming', 'Sync before run', 'Scheduled runs', 'Budget & cost limits']);
   assert.deepEqual(setRows('mode').settings.map((x) => x.title), ['Interface mode', 'Away mode', 'Engine & models', 'Appearance'],
     'Appearance has "mode" only in "dark mode"');
-  assert.deepEqual(setRows('chat').settings.map((x) => x.title), ['Chat', 'Chat runs: source branch', 'Chat notifications', 'Engine & models', 'Links in answers'],
+  assert.deepEqual(setRows('chat').settings.map((x) => x.title), ['Chat', 'Chat notifications', 'Engine & models', 'Links in answers', 'Your role'],
     'the Chat tab before the cards that also start with "chat", then the cards found through the tab name');
 });
 

@@ -55,6 +55,9 @@ export const ASK_LIMITS = Object.freeze({
   gitCaptureMaxBytes: 8_000_000,           // stdout CAPTURE cap per spawn — past it the child is killed and the output marked capped
   worktreesPerThread: 5,                   // P4 D9
   worktreesGlobal: 15,                     // P4 D9
+  // At the global cap, opening one frees the oldest clean checkout of another chat idle this long (no message and no
+  // checkout move): its history stays in the database and the chat opens a fresh checkout when it next needs code.
+  worktreeIdleMs: 60 * 60 * 1000,
   attachmentReadDefaultBytes: 32_000,
   attachmentReadMaxBytes: 200_000,
   artifactsListMaxLimit: 200,
@@ -101,7 +104,7 @@ export const ASK_LIMITS = Object.freeze({
   headerAttachments: 5,
   deltaBatchMs: 50,
   deltaBatchChars: 256,
-  defaultModel: 'claude-opus-5-5',         // D8
+  // No default model (D8 superseded): a new chat starts on the Chat job's pick (ask/models.mjs defaultAskPrefs).
   defaultEffort: 'high',
 });
 

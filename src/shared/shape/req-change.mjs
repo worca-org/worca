@@ -21,6 +21,8 @@ const CASE_OF = {
 export const changeCaseOf = (sliceState) => CASE_OF[sliceState] || 'none';
 
 export const CHANGE_RULE_LINE = 'How a change lands · by where the run that owns the requirement is';
+/** Slice 12 (H9): the same line in the story-criteria words. */
+export const CHANGE_RULE_LINE_CRITERIA = 'How a change lands · by where the run that owns the criterion is';
 
 const RULES = [
   ['Not started', 'plans from the new text'],

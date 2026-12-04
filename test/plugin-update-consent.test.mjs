@@ -3,16 +3,16 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { readPluginsLock, pluginDir } from '../src/core/plugins-lock.mjs';
 import { installPlugin, updatePlugin } from '../src/core/plugin-store.mjs';
 import { fetchCandidate } from '../src/core/plugin-repo.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-const scratch = mkdtempSync(join(tmpdir(), 'worca-cc-consent-'));
+const scratch = tmpDir('worca-cc-consent-');
 after(() => rmSync(scratch, { recursive: true, force: true }));
 const git = async (cwd, ...args) => (await promisify(execFile)('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
   '-c', 'commit.gpgsign=false', ...args], { cwd })).stdout.trim();

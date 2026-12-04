@@ -99,6 +99,9 @@ function rowToThread(r) {
     pinnedAt: r.pinned_at ?? null,
     // #948 s3 (v76): the chat's topic group; null = ungrouped.
     groupId: r.group_id ?? null,
+    // v110: the chat's active design as stored (designs.id). The RAW pick, possibly stale (a deleted design, another
+    // chat's): readers use design/chat-thread.mjs designIdForThread, which falls back to the chat's newest design.
+    activeDesignId: r.active_design_id ?? null,
     // Workflows view (v54): a composer chat's mode and the canvas its last message carried. Absent on Ask chats.
     ...(r.mode ? { mode: r.mode } : {}),
     ...(r.composer ? { composer: parse(r.composer, null) } : {}),
@@ -178,7 +181,7 @@ function listWhere(visibleTo, mode, alias, query, { show = null, ids = null, des
   // #948 s2: 'all' = not archived, 'archived' = archived only; null (every caller before s2) = both.
   if (show === 'all') where.push(`${alias}archived_at IS NULL`);
   else if (show === 'archived') where.push(`${alias}archived_at IS NOT NULL`);
-  // The Chats column beside Design: only chats with a design (designs.thread_id, which a chat's start_design sets too).
+  // The Chats column's Designs view: only chats with a design (designs.thread_id, which a chat's start_design sets too).
   if (designs) where.push(`EXISTS (SELECT 1 FROM designs d WHERE d.thread_id = ${alias}id)`);
   if (Array.isArray(ids)) {
     if (!ids.length) where.push('0');
@@ -206,18 +209,25 @@ function excerptAround(text, q) {
   return `${from > 0 ? '…' : ''}${flat.slice(from, to)}${to < flat.length ? '…' : ''}`;
 }
 
+/** The runs a list row names as started by its chat (the Chats column draws them under it), oldest first. */
+const STARTED_REFS_MAX = 50;
+
 /** A list row's link counts and what the chat did (the Chats column's kind icon), over `t`. A run card's launch links its
  *  run WITH the card id and a track_run without one; a later track of a run the chat started only patches the row, so
  *  its card id stays. A workflow card is a propose_workflow (`workflow`) or build_workflow (`workflow-build`) card in
- *  any state. The LIKE skips messages that cannot hold one before json_each parses any. */
+ *  any state. The LIKE skips messages that cannot hold one before json_each parses any. `design_id` is the chat's active
+ *  design, by the rule of design/chat-thread.mjs designIdForThread (the stored pick while it is the chat's, else its newest). */
 const LIST_FACTS_SQL = `(SELECT count(*) FROM ask_run_links l WHERE l.thread_id = t.id) AS run_links,
            (SELECT count(*) FROM ask_run_links l WHERE l.thread_id = t.id AND l.card_id IS NOT NULL) AS started_runs,
            (SELECT count(*) FROM ask_run_links l WHERE l.thread_id = t.id AND l.card_id IS NULL) AS tracked_runs,
+           (SELECT json_group_array(json_array(s.run_id, s.pipeline_id)) FROM (SELECT l.run_id, l.pipeline_id FROM ask_run_links l
+              WHERE l.thread_id = t.id AND l.card_id IS NOT NULL ORDER BY l.created_at, l.run_id LIMIT ${STARTED_REFS_MAX}) s) AS started_refs,
            EXISTS (SELECT 1 FROM ask_messages m, json_each(CASE WHEN json_valid(m.blocks) THEN m.blocks END) b
                    WHERE m.thread_id = t.id AND m.blocks LIKE '%"type":"workflow%' AND json_extract(b.value, '$.kind') = 'card'
                      AND json_extract(b.value, '$.card.type') IN ('workflow', 'workflow-build')) AS workflow_card,
            (SELECT count(*) FROM ask_worktrees w WHERE w.thread_id = t.id) AS worktrees,
-           (SELECT d.id FROM designs d WHERE d.thread_id = t.id LIMIT 1) AS design_id`;
+           COALESCE((SELECT d.id FROM designs d WHERE d.id = t.active_design_id AND d.thread_id = t.id),
+                    (SELECT d.id FROM designs d WHERE d.thread_id = t.id ORDER BY d.created_at DESC, d.id DESC LIMIT 1)) AS design_id`;
 
 /** A list row: the thread without its composer canvas, its link counts and, for a message hit, the excerpt. */
 function toListRow(r, q) {
@@ -226,7 +236,10 @@ function toListRow(r, q) {
   const match = !q || r.title_hit ? {}
     : r.group_hit != null ? { match: { group: r.group_hit } }
     : r.hit_text != null ? { match: { snippet: excerptAround(r.hit_text, q) } } : {};
+  const refs = parse(r.started_refs, []);
   return { ...t, runLinks: r.run_links, startedRuns: r.started_runs, trackedRuns: r.tracked_runs, hasWorkflowCard: !!r.workflow_card,
+    // Each run this chat's run cards launched: { runId, pipelineId } (pipelineId null until the run's first state).
+    startedRunRefs: Array.isArray(refs) ? refs.map(([runId, pipelineId]) => ({ runId, pipelineId: pipelineId ?? null })) : [],
     worktrees: r.worktrees, ...(r.design_id ? { designId: r.design_id } : {}), ...match };
 }
 
@@ -319,6 +332,20 @@ export function setPinned(id, on) {
     ? prepare('UPDATE ask_threads SET pinned_at = COALESCE(pinned_at, ?) WHERE id = ?').run(now(), id)
     : prepare('UPDATE ask_threads SET pinned_at = NULL WHERE id = ?').run(id);
   return info.changes ? getThread(id) : null;
+}
+
+/** v110: the chat's active design (a designs.id, or null). Never bumps updated_at (a switch does not reorder History),
+ *  and checks no membership: callers resolve the target first (design/chat-thread.mjs selectThreadDesign). True when a
+ *  row changed (the thread exists). */
+export function setActiveDesign(threadId, designId) {
+  getDb();
+  return prepare('UPDATE ask_threads SET active_design_id = ? WHERE id = ?').run(typeof designId === 'string' ? designId : null, threadId).changes > 0;
+}
+
+/** v110: a deleted design is no chat's pick any more. The number of chats it was active in. */
+export function clearActiveDesign(designId) {
+  getDb();
+  return Number(prepare('UPDATE ask_threads SET active_design_id = NULL WHERE active_design_id = ?').run(designId).changes);
 }
 
 // ── chat topic groups (#948 s3, v76) ─────────────────────────────────────────
@@ -543,8 +570,10 @@ export function setThreadTitle(id, title, { onlyIf } = {}) {
   return info.changes > 0;
 }
 
-/** Every turn — done, stopped or error — adds to the thread totals; a null cost adds 0 but counts the turn. */
-export function addThreadTotals(id, { costUsd = null, usage = null, agents = 0 } = {}) {
+/** Every turn — done, stopped or error — adds to the thread totals; a null cost adds 0 but counts the turn.
+ *  `sessionCost` {sessionId, usd}: the CLI's running total of the thread's session after the turn (#1479). It REPLACES the
+ *  stored one (a turn without one keeps it): the next turn books only what its session total adds to it (events.mjs). */
+export function addThreadTotals(id, { costUsd = null, usage = null, agents = 0, sessionCost = null } = {}) {
   return tx(() => {
     const row = prepare('SELECT totals FROM ask_threads WHERE id = ?').get(id);
     if (!row) return null;
@@ -553,6 +582,9 @@ export function addThreadTotals(id, { costUsd = null, usage = null, agents = 0 }
     for (const k of ['input', 'output', 'cacheRead', 'cacheCreation']) t[k] += Number(usage?.[k]) || 0;
     if (Number.isFinite(usage?.ctx)) t.ctx = usage.ctx;                   // context fill: the turn's last per-call figure REPLACES (never sums)
     if (Number.isInteger(usage?.ctxWindow) && usage.ctxWindow > 0) t.ctxWindow = usage.ctxWindow;   // the model's window: REPLACES; a turn without one keeps the last
+    if (typeof sessionCost?.sessionId === 'string' && sessionCost.sessionId && typeof sessionCost.usd === 'number' && Number.isFinite(sessionCost.usd)) {
+      t.sessionCost = { sessionId: sessionCost.sessionId, usd: sessionCost.usd };
+    }
     t.turns += 1;
     t.agents += Number.isInteger(agents) && agents > 0 ? agents : 0;
     prepare('UPDATE ask_threads SET totals = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(t), now(), id);
@@ -657,10 +689,11 @@ export function switchThreadEngine(threadId, { engine, model, effort, text, bloc
     if (!row) throw new Error(`switchThreadEngine: unknown thread ${threadId}`);
     // The context meter starts over: the fresh session has no fill yet, and the old model's window is not the new
     // one (addThreadTotals keeps the last window when a turn reports none, and only Claude reports one). Cost, tokens
-    // and turns stay: the chat's total spans every engine.
+    // and turns stay: the chat's total spans every engine. The old session's running total goes with the session.
     const totals = { ...emptyTotals(), ...(parse(row.totals, {}) || {}) };
     delete totals.ctx;
     delete totals.ctxWindow;
+    delete totals.sessionCost;
     prepare('UPDATE ask_threads SET engine = ?, model = ?, effort = ?, session_id = NULL, totals = ?, updated_at = ? WHERE id = ?')
       .run(engine, model, effort, JSON.stringify(totals), t, threadId);
     const id = insertMessage(threadId, { role: 'system', text, blocks }, t);
@@ -683,8 +716,9 @@ function supersedeCheck(threadId, userMessageId, nowMs) {
   if (Array.isArray(m.blocks) && m.blocks.some((b) => b && b.kind === 'notice' && b.synthetic === true)) return refuse('it is an event, not a message');
   if (m.supersededBy) return refuse('it was already replaced');
   // Hiding the fragment must not hide what it carried: the merged message holds the words only. A voice fragment has at
-  // most its page's where block; an attachment, a chat-context block or a leading quote (Pinpoint) keeps the row.
-  if ((Array.isArray(m.blocks) && m.blocks.some((b) => !b || b.kind !== 'where')) || /^>( |$)/.test(m.text || '')) return refuse('it carried a file or a quote');
+  // most its page's where block and the Refiner switch's story-switch stamp (the merged row gets its own from its draft);
+  // an attachment, a chat-context block or a leading quote (Pinpoint) keeps the row.
+  if ((Array.isArray(m.blocks) && m.blocks.some((b) => !b || (b.kind !== 'where' && b.kind !== 'story-switch'))) || /^>( |$)/.test(m.text || '')) return refuse('it carried a file or a quote');
   const at = Date.parse(m.createdAt);
   if (!Number.isFinite(at) || nowMs - at > SUPERSEDE_MAX_AGE_MS) return refuse('it is too old');
   const later = prepare('SELECT * FROM ask_messages WHERE thread_id = ? AND seq > ? AND superseded_by IS NULL ORDER BY seq')
@@ -784,6 +818,24 @@ function cardsMentioning(needle) {
   return out;
 }
 
+/** The newest card block of the thread whose `card.flow` is `flow`, or null: the instr() prefilter returns only messages
+ *  whose JSON mentions the flow, newest first, and only those are parsed. Throws on a DB error. */
+export function lastCardOfFlow(threadId, flow) {
+  if (!threadId || !flow) return null;
+  getDb();
+  const needle = `"flow":${JSON.stringify(flow)}`;
+  const rows = prepare('SELECT blocks FROM ask_messages WHERE thread_id = ? AND blocks IS NOT NULL AND instr(blocks, ?) > 0 ORDER BY seq DESC').all(threadId, needle);
+  for (const r of rows) {
+    const blocks = parse(r.blocks, null);
+    if (!Array.isArray(blocks)) continue;
+    for (let i = blocks.length - 1; i >= 0; i--) {
+      const b = blocks[i];
+      if (b && b.kind === 'card' && b.card && typeof b.card === 'object' && b.card.flow === flow) return structuredClone(b);
+    }
+  }
+  return null;
+}
+
 /** The applied pull-request cards that opened this PR — its url, or one workspace member's (receipt.mjs prCardResult):
  *  how PR watch reaches their chats without a turn. → [{ threadId, cardId, pipelineId, projectKey, workspaceId, memberKey }] */
 export function findPullRequestCards(prUrl) {
@@ -812,7 +864,7 @@ const CARD_PATCH_KEYS = ['state', 'runId', 'error', 'workflowId', 'scheduledFor'
  *  METRICS, POLICY, SCHEDULE, MODEL or MCP card (card.type 'metrics' | 'policy' | 'schedule' | 'model' | 'mcp', whose `result` lands at Apply),
  *  a COMMAND card (its helper-job `summary`, #911 slice 2), a QUESTION card (its `choice` / `answerText`), a PR fix-run `progress` card, whose outcome lands later,
  *  and a Design chat card (`design-round`: its build's outcome; `design-questions`: its answers; `design-sound`: its answers, its kept
- *  brief cleared, `keyNeeded`) also take a SHALLOW `card` sub-patch; a run
+ *  brief cleared, `keyNeeded`; `design-gate`: the gate fields and `designId`) also take a SHALLOW `card` sub-patch; a run
  *  card's `card` is never touched (its key set is pinned). The 'proposed' precondition is the caller's (route) business. */
 export function updateCardBlock(threadId, cardId, patch = {}) {
   return tx(() => {
@@ -825,13 +877,13 @@ export function updateCardBlock(threadId, cardId, patch = {}) {
       if (!(b && b.kind === 'card' && b.id === cardId)) return b;
       const subPatchable = !!(b.card && (b.card.type === 'workflow' || b.card.type === 'metrics'
         || b.card.type === 'policy' || b.card.type === 'schedule' || b.card.type === 'model' || b.card.type === 'clone' || b.card.type === 'web'
-        || b.card.type === 'workspace' || b.card.type === 'actions' || b.card.type === 'mcp' || b.card.type === 'away' || b.card.type === 'proxy'
+        || b.card.type === 'workspace' || b.card.type === 'actions' || b.card.type === 'mcp' || b.card.type === 'away' || b.card.type === 'proxy' || b.card.type === 'environment'
         || b.card.type === 'receipt' || b.card.type === 'run-stop' || b.card.type === 'pull-request' || b.card.type === 'ship'
         || b.card.type === 'changes' || b.card.type === 'route' || b.card.type === 'req-change'
         || b.card.type === 'canvas-edit' || b.card.type === 'workflow-build' || b.card.type === 'agent-draft' || b.card.type === 'script-draft'
         || b.card.type === 'scope-switch' || b.card.type === 'project' || b.card.type === 'command' || b.card.type === 'script-approval'
         || (b.card.type === 'progress' && !!b.card.fix) || b.card.type === 'question'
-        || b.card.type === 'design-round' || b.card.type === 'design-questions' || b.card.type === 'design-sound'));
+        || b.card.type === 'design-round' || b.card.type === 'design-questions' || b.card.type === 'design-sound' || b.card.type === 'design-gate'));
       return { ...b, ...allowed, ...(sub && subPatchable ? { card: { ...(b.card || {}), ...sub } } : {}) };
     });
     prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), found.message.id);

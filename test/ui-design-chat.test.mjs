@@ -36,7 +36,7 @@ const assistantWith = (...blocks) => {
  * GET /api/images (absent: 404), and `imagesGets()` counts those GETs; `o.confirm(opts)` answers the confirm instead of yes;
  * `o.withPlanList` passes a planList of `{ el: <div class="dz-plan-wrap"> }`. `send(text, {refuse})` types and presses
  * Send; `refuse` answers that message 409 with those words, and `o.refuse` every message from the start. `o.initial` is
- * the dock's `initial` (the Library's first message); `o.destroyNow` destroys the dock before its thread loads.
+ * the dock's `initial` (the design start's first message); `o.destroyNow` destroys the dock before its thread loads.
  * `o.renderMarkdown` draws a reply (default: its text); `md.calls` counts the draws. `o.pictures` is the dock's picture
  * log (absent: none). `o.sound` answers GET /api/design/:id/sound: a 200 body, or a function of `reply` that answers
  * (or throws, or holds) itself (absent: 404); `setSound(v)` changes it and `soundGets()` counts those GETs. `o.soundAsk`
@@ -1106,4 +1106,20 @@ test('a playing sample stops when its card is answered, and when the dock is des
   assert.equal(sample.paused, false);
   next.dock.destroy();
   assert.equal(sample.paused, true, 'no sample outlives the dock');
+});
+
+// Several designs per chat: the mounted dock draws only its own design's cards.
+test('paintCard declines a round card of another design (returns false, draws nothing) and draws its own', async () => {
+  const { dock, doc } = await rigDock();
+  const round = (designId) => ({ kind: 'card', id: `card_${designId.slice(-4)}`, state: 'done',
+    card: { type: 'design-round', designId, round: 1, kind: 'first', baseVersion: 0, agents: 1, elapsedMs: 1, costUsd: 0, costKnown: true, summary: 's' } });
+  const other = doc.createElement('div');
+  assert.equal(dock.paintCard(other, round('d_00000000beef')), false);
+  assert.equal(other.children.length, 0, 'nothing drawn');
+  const own = doc.createElement('div');
+  assert.notEqual(dock.paintCard(own, round(DID)), false);
+  assert.equal(own.children.length, 1, 'its own round is drawn');
+  const legacy = doc.createElement('div');
+  assert.notEqual(dock.paintCard(legacy, { kind: 'card', id: 'card_0000a0a0', state: 'asking', card: { type: 'design-questions', heading: 'Pick', questions: [], summary: 'Pick' } }), false);
+  assert.equal(legacy.children.length, 1, 'a card naming no design is drawn as before');
 });

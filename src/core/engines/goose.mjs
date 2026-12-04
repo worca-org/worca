@@ -48,7 +48,7 @@
 // - A provider that is itself an agent CLI (claude-acp, codex-acp, cursor-agent, gemini-cli, …) runs that CLI's own
 //   tools, out of goose's reach: a chat never runs on one.
 import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { execCli, cliRefusal } from './exec-cli.mjs';
+import { execCli, cliRefusal, cliCause } from './exec-cli.mjs';
 import { GOOSE_CLI } from './cli-specs.mjs';
 import { join } from 'node:path';
 import { worcaHome } from '../projects.mjs';
@@ -362,7 +362,7 @@ export function goosePreflight({ bin = gooseDefaultBin(), timeoutMs = 10000 } = 
     execCli(GOOSE_CLI, bin, ['--version'], { timeout: timeoutMs }, (err) => {
       if (!err) { resolve({}); return; }
       resolve(/^(ENOENT|EACCES|EINVAL)$/.test(String(err.code)) || typeof err.code === 'number'
-        ? { refusal: cliRefusal({ bin, err, install: 'install the Goose CLI (brew install block-goose-cli), or point WORCA_GOOSE_BIN at it' }) }
+        ? { refusal: cliRefusal({ bin, err, install: 'install the Goose CLI (brew install block-goose-cli), or point WORCA_GOOSE_BIN at it' }), cause: cliCause(err) }
         : { warning: `could not check ${bin} (${err.message})` });
     });
   });
@@ -478,6 +478,7 @@ export async function runGooseProcess({
   if (effort) env.GOOSE_THINKING_EFFORT = String(effort);
   // P3-D20: the run env stays out of this child's env, but the git ceiling of a run without a project must reach its git.
   if (typeof runSpawnEnv?.TMPDIR === 'string') env.TMPDIR = runSpawnEnv.TMPDIR;   // the run's scratch folder, no secret
+  if (typeof runSpawnEnv?.PWTEST_SOCKETS_DIR === 'string') env.PWTEST_SOCKETS_DIR = runSpawnEnv.PWTEST_SOCKETS_DIR;   // Playwright's short socket folder
   if (typeof runSpawnEnv?.GIT_CEILING_DIRECTORIES === 'string') env.GIT_CEILING_DIRECTORIES = runSpawnEnv.GIT_CEILING_DIRECTORIES;
 
   const cap = Number.isInteger(maxTurns) && maxTurns > 0 ? maxTurns : null;
@@ -587,12 +588,14 @@ export function gooseChatSelfTest({ bin = gooseDefaultBin(), ...o } = {}) {
 export const gooseChat = makeChatDescriptor({
   engine: 'goose',
   lockdown: () => GOOSE_ASK_LOCKDOWN,
+  bin: gooseDefaultBin,
   askSupport: (o, impl = gooseAskSupport) => impl(o),
   selfTest: (o, impl = gooseChatSelfTest) => impl(o),
   preflight: (_ctx, impl = goosePreflight) => impl(),
   resumeNotFound: (err) => GOOSE_RESUME_NOT_FOUND_RE.test(String((err && err.message) || err || '')),
   metaTools: GOOSE_ASK_LOCKDOWN.metaTools,
   modelProblem: gooseChatModelProblem,
+  modelProblemShort: (id) => (gooseChatModelProblem(id) ? 'Its provider runs its own tools' : null),
   signIn: (model) => ['GOOSE_', ...providerEnvPrefixes(model)],
   listRates: providerListRates,
   prompt: { cli: "Goose with Goose's own providers" },

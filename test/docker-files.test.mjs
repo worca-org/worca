@@ -14,6 +14,7 @@ import net from 'node:net';
 import { DEFAULT_ALLOW, parseAllow, isAllowed, createProxy } from '../src/core/egress-proxy.mjs';
 import { uiInstanceFile } from '../src/core/ui-instance.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -80,6 +81,15 @@ test('entrypoint.sh: single-volume mode prepares the volume as root, then drops 
   assert.match(block, /export HOME="\$data\/home"/, 'HOME lives on the volume (no ~/.claude.json symlink to lose)');
   assert.doesNotMatch(block, /ln -s/, 'no symlinks into the volume');
   assert.match(block, /exit 78/, 'non-root on an unwritable volume is a config error');
+});
+
+test('no image VOLUME (each down + up left anonymous volumes); the unused world-writable mount points close in single-volume mode', () => {
+  const d = read('docker/Dockerfile');
+  assert.doesNotMatch(d, /^VOLUME\b/m, 'compose.yml mounts named volumes; an image VOLUME gave every other service anonymous ones');
+  const e = read('docker/entrypoint.sh');
+  const root = e.slice(e.indexOf('if [ -n "${WORCA_DATA_DIR:-}" ]'), e.indexOf('exec setpriv --reuid=worca --regid=worca --init-groups -- "$0" "$@"\n  fi\n  if [ ! -w "$data" ]'));
+  assert.match(root, /for d in \/worca \/projects \/home\/worca\/\.claude \/home\/worca; do\n\s+if \[ -d "\$d" \] && ! mountpoint -q "\$d" 2>\/dev\/null; then chmod 0755 "\$d"; fi/,
+    'as root, before the drop: a mount point nothing is mounted on is 0755, never 0777');
 });
 
 test('agent isolation: a worca-agent user, sudo only to it, set up on single-volume hosts', () => {
@@ -157,7 +167,7 @@ test('1.2: the agent gitconfig is never written through a link the agent left, a
   assert.doesNotMatch(e, />\s*"[^"]*\/\.gitconfig"\s*$/m, 'no root redirect into a .gitconfig');
   assert.doesNotMatch(e, /chown [^\n]*\.gitconfig/, 'no chown of a .gitconfig');
 
-  const root = mkdtempSync(join(tmpdir(), 'worca-gitconfig-'));
+  const root = tmpDir('worca-gitconfig-');
   try {
     const bin = join(root, 'bin'); mkdirSync(bin);
     writeFileSync(join(bin, 'setpriv'), '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done; shift; exec "$@"\n');

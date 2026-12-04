@@ -16,12 +16,12 @@ const SCREENS = [{ section: 'editor', name: 'Template editor', ids: ['R-ux-1'], 
 const OFFER = { build: { primary: 'build', menu: 'skip', review: false }, lean: { primary: 'skip', menu: 'build', review: false } };
 const pq = (prototype) => ({ id: 'proto-1', kind: 'prototype', prototype });
 
-function setup(prototype, { register, submit, readOnly } = {}) {
+function setup(prototype, { register, submit, readOnly, answerHref } = {}) {
   const panel = doc.createElement('div');
   panel.className = 'qpanel';
   doc.body.replaceChildren(panel);
   const calls = { submit: [] };
-  const deps = { doc, register, readOnly, title: prototypeTitle(prototype), chip: 'Prototype', confirm: async () => true,
+  const deps = { doc, register, readOnly, answerHref, title: prototypeTitle(prototype), chip: 'Prototype', confirm: async () => true,
     submit: async (p) => { calls.submit.push(p); return submit ? submit(p) : true; } };
   const body = renderPrototypeBody(panel, pq(prototype), deps);
   return { panel, calls, body, $: (s) => panel.querySelector(s), $$: (s) => [...panel.querySelectorAll(s)] };
@@ -197,4 +197,93 @@ test('the run side panel (readOnly): every moment draws its rows and live line b
   assert.equal(built.$('.proto-open').getAttribute('href'), '#design/d_1', 'Open prototype is a link, not a step button');
   const failed = setup(moments[4], { readOnly: true });
   assert.equal(count(failed.panel.textContent, "Design's lead planned no screen"), 1);
+});
+
+// Slice 7 (D12, R-arch-4): a feature with no chat answers on its feature page, so the read-only panel says where.
+test('s7: the read-only step with answerHref links "Answer it on the feature page"; without it there is no link', () => {
+  const offered = { moment: 'offered', offer: OFFER.build, requirements: REQS };
+  const s = setup(offered, { readOnly: true, answerHref: '#feature/feat_1' });
+  const links = s.$$('a.link');
+  assert.equal(links.length, 1);
+  assert.equal(links[0].getAttribute('href'), '#feature/feat_1');
+  assert.equal(links[0].textContent, 'Answer it on the feature page');
+  assert.equal(s.$$('button, input, textarea').filter((b) => !b.classList.contains('plan-fold')).length, 0, 'still answers nothing');
+  assert.equal(setup(offered, { readOnly: true }).$$('a.link').length, 0);
+});
+
+// ── Slice 12 (H9): the Prototype step (always a marked feature's) says criteria with the flag on; off, today's words ────
+/** Runs `fn()` with the shared document's <html> carrying shaperSmallRuns, and that document as the global one
+ *  (prototypeDetail takes no document). */
+async function withCriteriaFlag(fn) {
+  const had = Object.hasOwn(globalThis, 'document');
+  const prev = globalThis.document;
+  doc.documentElement.dataset.flags = 'shaperSmallRuns';
+  globalThis.document = doc;
+  try { return await fn(); } finally {
+    delete doc.documentElement.dataset.flags;
+    if (had) globalThis.document = prev; else delete globalThis.document;
+  }
+}
+const OFFERED_TWO = { moment: 'offered', offer: OFFER.build, requirements: REQS, screenIds: ['R-ux-1', 'R-ux-2'] };
+const REMARKED = { moment: 'remark', remark: { text: 'x', id: 'R-ux-2', proposed: { text: 'Dark preview', example: 'a dark page', was: 'Light preview' } } };
+const marksOf = ($$) => $$('.proto-reqs .plan-check-mark').map((m) => m.getAttribute('aria-label'));
+
+test('H9: flag on, the offered moment counts criteria with a screen in its live line, its detail and each row\'s mark', async () => {
+  await withCriteriaFlag(() => {
+    const b = setup(OFFERED_TWO);
+    assert.equal(b.$('.proto-live').textContent, 'Needs you · 2 criteria with a screen');
+    assert.deepEqual(marksOf(b.$$), ['criterion with a screen', 'criterion with a screen']);
+    assert.equal(prototypeDetail({ moment: 'offered', screenIds: ['R-ux-1'] }, { criteria: true }), '1 criterion with a screen');
+    assert.equal(prototypeDetail({ moment: 'offered', screenIds: ['R-ux-1'] }), '1 screen requirement', 'D2: the flag alone is not the gate');
+  });
+  const off = setup(OFFERED_TWO);
+  assert.equal(off.$('.proto-live').textContent, 'Needs you · 2 screen requirements', 'flag off: today');
+  assert.deepEqual(marksOf(off.$$), ['screen requirement', 'screen requirement']);
+  assert.equal(prototypeDetail({ moment: 'offered', screenIds: ['R-ux-1'] }), '1 screen requirement');
+});
+
+test('H9: flag on, the remark moment reads "Change criterion" and "Keep the criterion", its mark "changed criterion", its live line "a criterion"', async () => {
+  await withCriteriaFlag(() => {
+    const r = setup(REMARKED);
+    assert.deepEqual(primaries(r.$$), ['Change criterion']);
+    assert.deepEqual(menu(r.$), ['Keep the criterion', 'Stop']);
+    assert.deepEqual(marksOf(r.$$), ['changed criterion']);
+    assert.equal(r.$('.proto-live').textContent, 'Needs you · Your remark changes a criterion');
+  });
+  const off = setup(REMARKED);
+  assert.deepEqual(primaries(off.$$), ['Change requirement'], 'flag off: today');
+  assert.deepEqual(menu(off.$), ['Keep the requirement', 'Stop']);
+  assert.deepEqual(marksOf(off.$$), ['changed requirement']);
+});
+
+test('H9: flag on, Stop\'s confirm says the criteria stay, and a remark that matches none names no requirement', async () => {
+  const confirms = [];
+  const drawn = (prototype, extra = {}) => {
+    const panel = doc.createElement('div');
+    panel.className = 'qpanel';
+    doc.body.replaceChildren(panel);
+    renderPrototypeBody(panel, pq(prototype), { doc, title: prototypeTitle(prototype), chip: 'Prototype', submit: async () => true,
+      confirm: async (o) => { confirms.push(o); return false; }, ...extra });
+    return panel;
+  };
+  const stopMessage = async () => {
+    const panel = drawn(OFFERED_TWO);
+    panel.querySelector('.plan-more').click();
+    [...doc.querySelectorAll('.wfv-menu .wfv-menu-item')].find((b) => b.textContent === 'Stop').click();
+    await flush();
+    return confirms.at(-1)?.message;
+  };
+  const NOT_MATCHED = { moment: 'built', offer: OFFER.build, screens: SCREENS, findings: [], remarkError: 'no-match', remarkText: 'x' };
+  await withCriteriaFlag(async () => {
+    assert.equal(await stopMessage(), 'The criteria stay in the run\'s artifacts.');
+    for (const register of [undefined, 'plain']) {
+      const err = drawn(NOT_MATCHED, { register }).querySelector('.plan-err').textContent;
+      assert.match(err, /^That remark matches no criterion\./, String(register));
+      assert.doesNotMatch(err, /requirement/i, String(register));
+    }
+    await flush();
+  });
+  assert.equal(await stopMessage(), 'The requirements stay in the run\'s artifacts.', 'flag off: today');
+  assert.equal(drawn(NOT_MATCHED).querySelector('.plan-err').textContent, NO_MATCH);
+  await flush();
 });

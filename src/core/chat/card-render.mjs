@@ -89,6 +89,11 @@ export function runBodyFromCard(card, { projectDirOf, threadId, cardId }) {
   const target = cardTarget(card);
   // ask-panel.mjs:5719: a No-project card sends noProject and NO branch field (validateProposal set every target id null).
   if (target === 'none') return { ...body, noProject: true };
+  // ask-panel.mjs collectCardBody: the card's "Pull request when done" starts at its proposed pick, and a project run
+  // keeps the proposal's slices mode; none of either: the setting decides.
+  const pr = { ...(card.pr && typeof card.pr.open === 'string' && card.pr.open ? { open: card.pr.open } : {}),
+    ...(card.pr && card.pr.slices && target === 'project' ? { slices: card.pr.slices } : {}) };
+  if (Object.keys(pr).length) body.pr = pr;
   // ask-panel.mjs:5721-5726: the "Run on the source branch" switch starts checked when the card proposes it; then the
   // run commits onto the source branch and no featureBranch is sent.
   if (card.sameAsSource === true) body.sameAsSource = true;

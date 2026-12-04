@@ -226,27 +226,54 @@ test('Pull requests card: with no team value pr.open inherits "Worca default"', 
   assert.equal(field(host, 'pr.slices').querySelector('.inherit-input').options[0].textContent, 'A PR per slice, stacked (default)');
 });
 
-test('Chat › Chat runs: source branch: the shared labels, inherited from your settings; a pick PATCHes it, Clear PATCHes null', async () => {
-  const { CHAT_SOURCE_BRANCH_LABELS } = await import('../src/shared/chat-source-branch.mjs');
+test('Chat › Chat runs: source branch: the row shows the value in effect; a pick PATCHes it, Clear PATCHes null', async () => {
+  const { CHAT_SOURCE_BRANCH_LABELS, CHAT_SOURCE_BRANCH_INFO } = await import('../src/shared/chat-source-branch.mjs');
   const id = 'chat.sourceBranch';
-  const view = { ...VIEW, own: {}, layers: { ...VIEW.layers, [id]: { user: 'ask', default: 'ask' } } };
-  const saved = { ...view, own: { [id]: 'require' }, layers: { ...view.layers, [id]: { project: 'require', user: 'ask', default: 'ask' } } };
+  // What GET answers for this setting: no user layer, so with no own value only the default is left.
+  const view = { ...VIEW, own: {}, layers: { ...VIEW.layers, [id]: { default: 'current' } } };
+  const saved = { ...view, own: { [id]: 'require' }, layers: { ...view.layers, [id]: { project: 'require', default: 'current' } } };
   const { window, host, calls } = harness({ settings: () => ({ status: 200, body: view }), patch: (body) => ({ status: 200, body: body[id] === 'require' ? saved : view }) });
   for (let i = 0; i < 4; i++) await tick();
   const row = field(host, id);
   assert.ok(row.closest('.pd-settings-card[data-card="ask"]'), 'in the Chat card');
   assert.equal(row.querySelector('label').textContent, 'Chat runs: source branch');
+  assert.equal(row.querySelector('.drow-help').textContent, CHAT_SOURCE_BRANCH_INFO);
+  const inEffect = () => {
+    const options = field(host, id).querySelector('.inherit-input').options;
+    assert.equal(options[0].textContent, 'Auto (HEAD) (default)');
+    assert.doesNotMatch(options[0].textContent, /your setting|Same as my settings/);
+    assert.equal(field(host, id).querySelector('.inherit-badge').hidden, true);
+  };
+  inEffect();
   const select = row.querySelector('.inherit-input');
-  assert.match(select.options[0].textContent, /^Ask me on the card/, 'the empty value reads as the inherited one (listed once)');
-  assert.deepEqual([...select.options].slice(1).map((o) => [o.value, o.textContent]), Object.entries(CHAT_SOURCE_BRANCH_LABELS).filter(([v]) => v !== 'ask'));
+  assert.deepEqual([...select.options].slice(1).map((o) => [o.value, o.textContent]), Object.entries(CHAT_SOURCE_BRANCH_LABELS).filter(([v]) => v !== 'current'), 'the inherited Auto (HEAD) is not listed twice');
   select.value = 'require';
   select.dispatchEvent(new window.Event('change', { bubbles: true }));
-  const card = host.querySelector('.pd-settings-card[data-card="ask"]');
-  card.querySelector('.pd-settings-save').click();
+  host.querySelector('.pd-settings-card[data-card="ask"] .pd-settings-save').click();
   for (let i = 0; i < 4; i++) await tick();
   assert.deepEqual(calls.filter((c) => c.method === 'PATCH').at(-1).body, { [id]: 'require' });
+  assert.equal(field(host, id).querySelector('.inherit-input').value, 'require');
+  assert.equal(field(host, id).querySelector('.inherit-badge').hidden, false, 'the Project badge');
   field(host, id).querySelector('.inherit-clear').click();
   host.querySelector('.pd-settings-card[data-card="ask"] .pd-settings-save').click();
   for (let i = 0; i < 4; i++) await tick();
   assert.deepEqual(calls.filter((c) => c.method === 'PATCH').at(-1).body, { [id]: null });
+  inEffect();
+});
+
+test('Simple level: only the Chat card and its source-branch row show; everything else on the tab is Advanced', async () => {
+  const { host } = harness();
+  for (let i = 0; i < 4; i++) await tick();
+  const ask = host.querySelector('.pd-settings-card[data-card="ask"]');
+  assert.equal(ask.dataset.minLevel, undefined);
+  assert.equal(field(host, 'chat.sourceBranch').dataset.minLevel, undefined);
+  assert.equal(field(host, 'chat.sourceBranch').closest('[data-min-level]'), null, 'nothing above the row gates it');
+  for (const f of ask.querySelectorAll('.inherit-field')) {
+    if (f.dataset.setting !== 'chat.sourceBranch') assert.equal(f.dataset.minLevel, 'advanced', f.dataset.setting);
+  }
+  // Every other card, the ones built outside PROJECT_CARDS included: a card added later fails until it decides.
+  const others = [...host.querySelectorAll('.pd-settings-card')].filter((c) => c !== ask);
+  assert.deepEqual(others.map((c) => c.dataset.card), ['models', 'cost', 'context', 'exec', 'pr', 'smartNaming']);
+  for (const c of others) assert.equal(c.dataset.minLevel, 'advanced', c.dataset.card);
+  assert.ok(host.querySelector('[data-card="models"] [data-min-level="expert"]'), 'a nested Expert tag is not lowered');
 });

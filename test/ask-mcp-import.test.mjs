@@ -1,8 +1,7 @@
 // test/ask-mcp-import.test.mjs — propose_mcp_change kind "import" (src/core/ask/mcp-import.mjs) over a real discovery.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { discoverMcpConfigs } from '../src/core/mcp/discover.mjs';
 import { createMcpImportValidator, suggestName, worcaMatch, MCP_IMPORT_ERRORS, MCP_IMPORT_UI_ERRORS } from '../src/core/ask/mcp-import.mjs';
@@ -10,9 +9,10 @@ import { createMcpChangeValidator } from '../src/core/ask/mcp-proposal.mjs';
 import { validateMcpDefinition } from '../src/core/mcp/definitions.mjs';
 import { createAskTools } from '../src/core/ask/tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const SECRET = 'sk-live-123';
-const home = realpathSync(mkdtempSync(join(tmpdir(), 'worca-mcp-import-')));
+const home = realpathSync(tmpDir('worca-mcp-import-'));
 const cursorFile = join(home, '.cursor', 'mcp.json');
 mkdirSync(dirname(cursorFile), { recursive: true });
 writeFileSync(cursorFile, JSON.stringify({ mcpServers: {

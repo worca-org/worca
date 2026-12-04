@@ -27,7 +27,7 @@ import { TRY_STAYS_IN_COPY_TEXT } from '../shared/workflow-tests/project-text.mj
 import { workspaceMembers } from './workspace-prs.mjs';
 import { worcaHome } from './projects.mjs';
 import { getDb, tx } from './db.mjs';
-import { removeWorktree, snapshotWorktreePatch, commitStagedWork, commitOf, indexTracks } from './worktree.mjs';
+import { memberCheckoutDir, removeWorktree, snapshotWorktreePatch, commitStagedWork, commitOf, indexTracks } from './worktree.mjs';
 import { fastForwardTo } from './git-sync.mjs';
 import { updateBranchRecords, withRunLock } from './checkout.mjs';
 import { MEMORY_RULES_REL } from './memory-sync.mjs';
@@ -429,7 +429,7 @@ async function releaseRetainedTargets({ row, state, targets, runDir, report, sta
     for (const [scope, entries] of Object.entries(manifest?.injectedPaths || {})) {
       const baseDir = scope === 'runRoot'
         ? runRoot
-        : targets.find((t) => t.projectKey === scope)?.worktreeDir || join(runRoot, 'repos', scope);
+        : memberCheckoutDir(targets, scope, join(runRoot, 'repos'));
       const warnings = await rescueModifiedMounts({
         baseDir, entries, pipelineDir: runDir, scope, pipelineId: row.id,
       });

@@ -15,7 +15,7 @@ import { pathToFileURL } from 'node:url';
 import { auditButtons, auditSurface, BUTTON_SPEC, SURFACE_SPEC } from './button-audit.mjs';
 
 // `ready` must be on screen before the audits run (the tool fails otherwise, so a card screen never measures a stand-in);
-// `prep` names a step the page needs first (open-plan: Chat › Plans, then open the plan's feature card). `also` is a second
+// `also` is a second
 // view of the same screen, audited into the same row: the saved run page's tab strip lives in its Details mode.
 const view = (v) => `[data-view="${v}"]:not(.hidden)`;
 export const SCREENS = Object.freeze([
@@ -26,7 +26,6 @@ export const SCREENS = Object.freeze([
   { key: 'group-page', hash: '#feature/{feature}', ready: '#runs-pane #group-detail .gpage' },
   { key: 'schedules', hash: '#schedules', ready: view('schedules') }, { key: 'workflows', hash: '#workflows', ready: view('workflows') },
   { key: 'statistics', hash: '#stats', ready: view('stats') }, { key: 'settings', hash: '#settings/runs', ready: view('settings') },
-  { key: 'feature-card', hash: '#chat', prep: 'open-plan', ready: '.chat-home-plan .shape-feature' },
   { key: 'ship-card', hash: '#chat/{shipThread}', ready: '.ask-card[data-ship-card="ready"]' },
 ].map(Object.freeze));
 export const MATRIX = Object.freeze({ themes: ['light', 'dark'], widths: [1280, 375, 290] });
@@ -44,7 +43,7 @@ export function table(before, after) {
 function measure() {
   const hs = (sel) => [...new Set([...document.querySelectorAll(sel)].map((e) => Math.round(e.getBoundingClientRect().height)).filter((h) => h > 0))];
   const h1 = document.querySelector('.rd-page-title, .gpage-title');
-  return { tab: hs('.tab'), seg: hs('.seg button'), tile: hs('.chat-home-act'), infoTip: hs('.info-tip'),
+  return { tab: hs('.tab'), seg: hs('.seg button'), tile: hs('.chat-feat-card'), infoTip: hs('.info-tip'),
     h1: h1 && h1.getBoundingClientRect().height > 0 ? getComputedStyle(h1).fontSize : null };
 }
 
@@ -174,12 +173,6 @@ async function main(argv) {
         for (const pass of [s, ...(s.also ? [s.also] : [])]) {
           await cdp('Page.navigate', { url: `${base}/?w=${width}${hashOf(pass)}` });
           await sleep(1500);   // boot, the hello and the first paints
-          if (pass.prep === 'open-plan') {
-            await waitFor('#chat-home-tab-plans:not([hidden])', s.key);
-            await ev(`document.querySelector('#chat-home-tab-plans').click();0`);
-            await waitFor('details.chat-home-plan-feature', s.key);
-            await ev(`document.querySelector('details.chat-home-plan-feature > summary').click();0`);
-          }
           await waitFor(pass.ready, s.key);
           for (const theme of MATRIX.themes) {
             await ev(`document.documentElement.dataset.theme=${JSON.stringify(theme)};0`);

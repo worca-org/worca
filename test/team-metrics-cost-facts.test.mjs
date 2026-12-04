@@ -64,7 +64,7 @@ test('recordFact: tags as an object, actor as person, status and project mapped;
     status: 'stopped', pr: 'opened', tags: { client: 'acme', spike: '' }, usd: 2.5, hours: 1.5, inCohort: true,
     startedMs: undefined, spend: [], hourBucket: -1 });
   assert.equal(JSON.stringify(r), before);
-  assert.equal(recordFact(makeRecord({ id: 'w', kind: 'workspace', workspace: 'IoT SP Platform' })).project, 'IoT SP Platform');
+  assert.equal(recordFact(makeRecord({ id: 'w', kind: 'workspace', workspace: 'IoT Platform' })).project, 'IoT Platform');
   assert.equal(recordFact({ ...makeRecord({ id: 'n' }), actor: null }).person, null);
 });
 

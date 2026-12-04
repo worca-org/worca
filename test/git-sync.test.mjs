@@ -1,9 +1,8 @@
 // test/git-sync.test.mjs
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, readFile, chmod, utimes } from 'node:fs/promises';
+import { rm, writeFile, readFile, chmod, utimes } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
@@ -14,12 +13,13 @@ import {
 import { checkRows } from './helpers/rows.mjs';
 import { templateWorld } from './helpers/git-dir.mjs';
 import { withEnv } from './helpers/with-env.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const NO_ADO = { WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, WORCA_ADO_WRITE_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined };
 
 let root; const saved = {};
 before(async () => {
-  root = await mkdtemp(join(tmpdir(), 'git-sync-'));
+  root = tmpDir('git-sync-');
   for (const k of ['HOME', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM']) saved[k] = process.env[k];
   process.env.HOME = root; process.env.GIT_CONFIG_GLOBAL = join(root, 'gitconfig'); process.env.GIT_CONFIG_NOSYSTEM = '1';
   await writeFile(process.env.GIT_CONFIG_GLOBAL, '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = dev\n');
@@ -605,6 +605,33 @@ test('fetch of a Bitbucket remote carries the Bitbucket read helper, never a Git
   assert.equal(fetchEnv.WORCA_BB_GIT_TOKEN, 'bbread', 'the read token, never the write one');
   assert.equal(fetchEnv.WORCA_BB_READ_TOKEN, undefined);
   assert.equal(fetchEnv.WORCA_BB_WRITE_TOKEN, undefined);
+  assert.equal(fetchEnv.WORCA_ADO_TOKEN, undefined);
+  assert.equal(fetchEnv.GH_TOKEN, undefined);
+});
+
+const NO_BB_SERVER = { WORCA_BB_SERVER_HOSTS: undefined, WORCA_BB_SERVER_TOKEN: undefined, WORCA_BB_SERVER_READ_TOKEN: undefined, WORCA_BB_SERVER_WRITE_TOKEN: undefined };
+const BBS_URL = 'https://bbs.example.com/scm/ACME/api.git';
+const answerServerUrl = (args) => args[0] === 'remote' && args[1] === 'get-url'
+  ? Promise.resolve({ ok: true, stdout: `${BBS_URL}\n`, stderr: '', code: 0, timedOut: false }) : null;
+
+test('fetch of a Bitbucket Server remote carries the Bearer extraHeader, never a Cloud/GitHub/Azure token', async () => {
+  const { a } = await world();
+  let fetchEnv;
+  _testing.setRunner((args, opts) => {
+    const s = answerServerUrl(args);
+    if (s) return s;
+    if (args[0] === 'fetch') { fetchEnv = opts.env; return Promise.resolve({ ok: true, stdout: '', stderr: '', code: 0, timedOut: false }); }
+    return _testing.defaultRun(args, opts);
+  });
+  try {
+    await withEnv({ ...NO_ADO, ...NO_BB, ...NO_BB_SERVER, WORCA_BB_SERVER_HOSTS: 'bbs.example.com', WORCA_BB_SERVER_TOKEN: 'srvtok', WORCA_BB_TOKEN: 'bbtok2', WORCA_ADO_TOKEN: 'pat', GH_TOKEN: 'ghp_x' },
+      () => fetchRemote(a));
+  } finally { _testing.setRunner(null); }
+  assert.equal(fetchEnv.GIT_CONFIG_COUNT, '2');
+  assert.equal(fetchEnv.GIT_CONFIG_VALUE_0, '', 'the empty reset entry comes first');
+  assert.equal(fetchEnv.GIT_CONFIG_VALUE_1, 'Authorization: Bearer srvtok');
+  assert.equal(fetchEnv.WORCA_BB_SERVER_TOKEN, undefined);
+  assert.equal(fetchEnv.WORCA_BB_TOKEN, undefined);
   assert.equal(fetchEnv.WORCA_ADO_TOKEN, undefined);
   assert.equal(fetchEnv.GH_TOKEN, undefined);
 });

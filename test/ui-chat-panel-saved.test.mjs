@@ -5,8 +5,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   bootChat, liveRun, hello, openPanel, panelOf, screenOf, noticeOf, click, detailLoads, ok, fail, KEY, ROW, TABS_DETAIL,
-  PAUSED_DETAIL,
+  PAUSED_DETAIL, DETAIL,
 } from './helpers/chat-panel-boot.mjs';
+import { at, pipeline } from './helpers/run-line-fixtures.mjs';
 
 async function bootSaved(opts = {}) {
   const ctx = await bootChat({ rows: [ROW], ...opts });
@@ -34,6 +35,16 @@ test('a saved run opens in the panel by its pipeline id: the History screen, Det
   await ctx.settle();
   assert.equal(ctx.window.location.hash, `#chat/new/run/${ROW.id}/diff`);
   assert.equal(ctx.window.history.length, before);
+});
+
+test('a saved run in the panel holds the run status line, with its bubble', async () => {
+  const cut = at(pipeline(), 'x:n_implementer:1:p1t3', { row: 'paused', status: 'paused', active: [] });
+  const ctx = await bootSaved({ rows: [{ ...ROW, status: 'paused' }], detail: { ...DETAIL, state: { ...DETAIL.state, ...cut } } });
+  const screen = await openPanel(ctx, ROW.id, 8);
+  const line = screen.querySelector('.hd-sec[data-sec="overview"] > .hd-glance .rov-lead > .rov-line > .rl');
+  assert.ok(line, 'the saved card in the panel\'s Overview holds the line');
+  assert.equal(line.parentElement.hidden, false);
+  assert.equal(line.querySelector('.rl-pill.is-cur .rl-nm').textContent, 'Implementation');
 });
 
 test("the Q&A route opens the saved screen's Q&A (`qa` is `clarify` there)", async () => {

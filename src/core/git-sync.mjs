@@ -19,6 +19,7 @@ import { devNull, tmpdir } from 'node:os';
 import { githubEnv } from './github-credentials.mjs';
 import { azureEnv } from './azure-credentials.mjs';
 import { bitbucketEnv, stripBitbucketCredentials } from './bitbucket-credentials.mjs';
+import { bitbucketServerEnv, stripBitbucketServerCredentials } from './bitbucket-server-credentials.mjs';
 import { stripHostCredentials } from './host-credentials.mjs';
 import { worcaHome } from './projects.mjs';
 import { parseRemoteUrl, prBaseBranch } from './git-info.mjs';
@@ -271,7 +272,7 @@ async function operationOn(dir, base) {
 }
 
 // ── remote + fetch ───────────────────────────────────────────────────────────
-/** The remote's display label (host/owner/repo, credential-free), its github "owner/name", and whether it is Azure DevOps or Bitbucket. */
+/** The remote's display label (host/owner/repo, credential-free), its github "owner/name", and whether it is Azure DevOps, Bitbucket or a Bitbucket Server. */
 export async function remoteInfo(dir, remote = 'origin') {
   if (!isSafeRemoteName(remote)) return { ok: false, kind: 'bad-remote', error: 'invalid remote name' };
   const r = await _run(['remote', 'get-url', remote], { cwd: dir });
@@ -280,17 +281,20 @@ export async function remoteInfo(dir, remote = 'origin') {
   const p = parseRemoteUrl(url);
   return { ok: true, name: remote, label: p ? `${p.host}/${p.owner}/${p.repo}` : scrubGitText(url, 200),
     githubRepo: p && p.host === 'github.com' ? `${p.owner}/${p.repo}` : null,
-    azure: forgeOf(p) === 'azure', bitbucket: forgeOf(p) === 'bitbucket', fetchUrls: fetchHeadUrls(url) };
+    azure: forgeOf(p) === 'azure', bitbucket: forgeOf(p) === 'bitbucket', bitbucketServer: forgeOf(p) === 'bitbucket-server',
+    host: p?.host || null, fetchUrls: fetchHeadUrls(url) };
 }
 
-/** worca's server-side READ credential for the remote's host (App mode mints per call); other hosts: this machine's git. */
+/** worca's server-side READ credential for the remote's host (App mode mints per call); other hosts: this machine's git.
+ *  A Bitbucket Server remote gets its Bearer token as a per-call http.extraHeader, like clone does. */
 async function readCred(info) {
   if (info.githubRepo) {
     const r = await githubEnv('read', { repo: info.githubRepo, readAsPerson: true });
-    return { ...r, env: stripBitbucketCredentials(r.env) };
+    return { ...r, env: stripBitbucketServerCredentials(stripBitbucketCredentials(r.env)) };
   }
-  if (info.azure) return { env: stripBitbucketCredentials(azureEnv('read')), error: null };
-  if (info.bitbucket) return { env: bitbucketEnv('read'), error: null };
+  if (info.azure) return { env: stripBitbucketServerCredentials(stripBitbucketCredentials(azureEnv('read'))), error: null };
+  if (info.bitbucket) return { env: stripBitbucketServerCredentials(bitbucketEnv('read')), error: null };
+  if (info.bitbucketServer) return { env: bitbucketServerEnv('read', info.host), error: null };
   return { env: stripHostCredentials(process.env), error: null };
 }
 
@@ -491,7 +495,7 @@ export async function fastForward(dir, { base, remote = 'origin' } = {}) {
     // read credential the fetch had (v8), or a private hosted repo fails every fast-forward.
     // Minting can take a network round trip, so HEAD is re-checked after it, right before the merge.
     const info = await remoteInfo(dir, remote);
-    const cred = info.ok && (info.githubRepo || info.azure || info.bitbucket) ? await readCred(info) : null;
+    const cred = info.ok && (info.githubRepo || info.azure || info.bitbucket || info.bitbucketServer) ? await readCred(info) : null;
     const headNow = await _run(['symbolic-ref', '-q', 'HEAD'], { cwd: dir });
     if (!(headNow.ok && headNow.stdout.trim() === `refs/heads/${base}`)) return { ok: false, kind: 'in-use', paths: [], status: s };
     r = await _run(['merge', '--ff-only', '--no-stat', '-q', s.remoteSha], { cwd: dir, timeoutMs: FF_TIMEOUT_MS, env: cred ? cred.env : null });
@@ -664,7 +668,7 @@ const SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 /** The read credential env for `remote` (GitHub/Azure/Bitbucket); null = this machine's git (fastForward's rule). */
 async function readEnvFor(dir, remote) {
   const info = isSafeRemoteName(remote) ? await remoteInfo(dir, remote) : { ok: false };
-  return info.ok && (info.githubRepo || info.azure || info.bitbucket) ? (await readCred(info)).env : null;
+  return info.ok && (info.githubRepo || info.azure || info.bitbucket || info.bitbucketServer) ? (await readCred(info)).env : null;
 }
 
 /** Where the base lives: the fetched <remote>/<base> when present, else the local <base> (Q&A base-ref). */
@@ -731,13 +735,19 @@ export async function checkBaseMerge(dir, { base, feature, remote = 'origin', fe
 /** Canonical worktree paths with refs/heads/<branch> checked out, null when git cannot list them (checkoutsOf). */
 export const branchCheckouts = (dir, branch) => checkoutsOf(dir, branch);
 
+/** A run's own merge on a machine with no git identity takes the run's, as its commits do (run-harness). */
+const RUN_IDENTITY = Object.freeze({ GIT_AUTHOR_NAME: 'orchestrator', GIT_AUTHOR_EMAIL: 'orchestrator@local',
+  GIT_COMMITTER_NAME: 'orchestrator', GIT_COMMITTER_EMAIL: 'orchestrator@local' });
+const NO_IDENTITY_RE = /Author identity unknown|Committer identity unknown|tell me who you are|unable to auto-detect email|auto-detection is disabled/i;
+
 /**
  * Update branch (#620): a merge commit of `baseSha` into `feature`. Not checked out anywhere: commit-tree on the
  * merge-tree result + a compare-and-swap update-ref (no checkout moves). Checked out in ONE clean worktree that
- * is on the branch at `headSha`: `git merge --no-ff` there. Never throws.
+ * is on the branch at `headSha`: `git merge --no-ff` there. `runIdentity` (a run's own merge): with no git identity
+ * configured, merge as the run instead of failing. Never throws.
  * → { ok:true, from, to, via:'commit-tree'|'merge', path? } | { ok:false, kind:'in-use'|'dirty'|'moved'|'identity'|'not-clean'|'failed'|'bad-request', error, path? }
  */
-export async function mergeBaseInto(dir, { feature, baseSha, headSha, baseRef, tree = null, remote = null } = {}) {
+export async function mergeBaseInto(dir, { feature, baseSha, headSha, baseRef, tree = null, remote = null, runIdentity = false } = {}) {
   if (!isSafeBranchName(feature) || !SHA_RE.test(baseSha || '') || !SHA_RE.test(headSha || '')) {
     return { ok: false, kind: 'bad-request', error: 'invalid branch or commit' };
   }
@@ -752,7 +762,12 @@ export async function mergeBaseInto(dir, { feature, baseSha, headSha, baseRef, t
     const st = await _run(['status', '--porcelain', '--untracked-files=no'], { cwd: wt });
     if (!st.ok || st.stdout.trim()) return { ok: false, kind: 'dirty', path: wt, error: `${wt} has uncommitted changes` };
     const env = remote ? await readEnvFor(wt, remote) : null;
-    const r = await _run(['merge', '--no-ff', '--no-edit', '-q', '-m', message, baseSha], { cwd: wt, timeoutMs: FF_TIMEOUT_MS, env });
+    const merge = (e) => _run(['merge', '--no-ff', '--no-edit', '-q', '-m', message, baseSha], { cwd: wt, timeoutMs: FF_TIMEOUT_MS, env: e });
+    let r = await merge(env);
+    if (!r.ok && runIdentity && NO_IDENTITY_RE.test(r.stderr)) {
+      await _run(['merge', '--abort'], { cwd: wt });
+      r = await merge({ ...(env || stripHostCredentials(process.env)), ...RUN_IDENTITY });
+    }
     if (!r.ok) {
       await _run(['merge', '--abort'], { cwd: wt });
       return { ok: false, kind: 'failed', path: wt, error: scrubGitText(r.stderr) || `git merge exited ${r.code}` };
@@ -768,7 +783,9 @@ export async function mergeBaseInto(dir, { feature, baseSha, headSha, baseRef, t
       return { ok: false, kind: m.code === 1 && SHA_RE.test(t || '') ? 'not-clean' : 'failed', error: scrubGitText(m.stderr) || 'the merge is not clean' };
     }
   }
-  const c = await _run(['commit-tree', t, '-p', headSha, '-p', baseSha, '-m', message], { cwd: dir });
+  const commit = (env) => _run(['commit-tree', t, '-p', headSha, '-p', baseSha, '-m', message], { cwd: dir, env });
+  let c = await commit(null);
+  if (!c.ok && runIdentity && NO_IDENTITY_RE.test(c.stderr)) c = await commit({ ...stripHostCredentials(process.env), ...RUN_IDENTITY });
   if (!c.ok || !SHA_RE.test(c.stdout.trim())) {
     const identity = /Author identity unknown|tell me who you are|unable to auto-detect email/i.test(c.stderr);
     return { ok: false, kind: identity ? 'identity' : 'failed', error: scrubGitText(c.stderr) || 'git commit-tree failed' };

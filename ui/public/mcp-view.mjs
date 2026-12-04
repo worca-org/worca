@@ -5,6 +5,7 @@
 // Every write goes through `api(method, path, body)` and repaints from the server's read models; no
 // secret value is ever fetched. The modal shells (#plugin-modal, confirm) are app.js's, passed in.
 import { icon } from './icons.mjs';
+import { addVaultNote } from './settings/secret-vault-note.mjs';
 import { relTime } from './plugins-view.mjs';
 import { compileDefinition, formFromDefinition, blankDefinitionForm, createDefinitionForm } from './mcp-definition-form.mjs';
 import { splitMessage } from './feedback.mjs';
@@ -110,6 +111,7 @@ function fieldInputs(doc, fields) {
     inp.value = '';   // empty keeps the definition's default, so a later default change still reaches this set
     inp.placeholder = f.secret ? '' : (f.default || '');
     inp.autocomplete = 'off';
+    if (f.secret) addVaultNote(inp);   // "Stored in the secret vault." while it takes saves (secretVault)
     inp.setAttribute('aria-label', f.label);
     row.appendChild(inp);
     if (f.secret) {
@@ -137,7 +139,8 @@ export function collectFieldInputs(root) {
 }
 
 // ── the Connectors page controller ──────────────────────────────────────────────────────────────────
-export function createMcpView({ host, api, navigate, confirm, modal, sheet = null, doc = globalThis.document, now = () => Date.now(), notify = null }) {
+/** `howto`: the page's How it works button (how-it-works.mjs's); every paint puts the same element at the head's end. */
+export function createMcpView({ host, api, navigate, confirm, modal, sheet = null, doc = globalThis.document, now = () => Date.now(), notify = null, howto = null }) {
   const st = { view: 'sets', setId: 'general', sets: null, set: null, servers: null, skills: null, testing: new Set(), msg: '', msgKind: '',
     md: new Map(),   // SKILL.md: the text (or error) per skill id
     open: new Map(), loadErr: null,   // a server row's fold (`set|server` → open?); the list that could not be read
@@ -313,14 +316,14 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     msg.setAttribute('aria-live', 'polite');
     const body = st.view === 'sets' ? h(doc, 'div', 'cx-sets-page mk-browse') : catalogBody(st.view);
     if (st.view === 'sets') body.append(renderSetRail(doc, { sets: st.sets || [], setId: st.set ? st.set.set.id : st.setId, q: st.filters.sets.q }), setDetail());
-    const head = renderHead(doc, { tabs: renderTabs(doc, { view: st.view, counts: counts() }), actions: headActions() });
+    const head = renderHead(doc, { tabs: renderTabs(doc, { view: st.view, counts: counts() }), actions: headActions(), howto });
     host.replaceChildren(head, strip, msg, body);
     painted = where;
     const again = keep && keep.key && [...host.querySelectorAll(FOCUSABLE_KEYED)].find((x) => keyOf(x) === keep.key);
     if (again) {
       again.focus();
       if (keep.from != null && again.matches('input[type="text"], input[type="search"]')) { again.value = keep.value; again.setSelectionRange(keep.from, keep.to); }
-    }
+    } else if (howto && a === howto) howto.focus();   // the same button, moved to the new head: its focus moves with it
     if (stripRenderer) stripRenderer(strip);
   }
 

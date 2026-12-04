@@ -6,8 +6,7 @@
 // joins settings), and a team cap that refuses the card.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -18,6 +17,7 @@ import { defaultWebDeps } from '../src/core/ask/web-deps.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -128,8 +128,8 @@ async function waitFor(pred, ms = 10000) {
 }
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askweb-'));
-  osHome = await mkdtemp(join(tmpdir(), 'worca-cc-askweb-os-'));   // settings.json lives under the OS home
+  homeDir = tmpDir('worca-cc-askweb-');
+  osHome = tmpDir('worca-cc-askweb-os-');   // settings.json lives under the OS home
   prevHome = process.env.WORCA_HOME;
   prevOs = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   process.env.WORCA_HOME = homeDir;

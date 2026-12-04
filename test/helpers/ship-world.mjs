@@ -2,9 +2,8 @@
 // test/shape-server-slices.test.mjs and test/api-shape-first.test.mjs: a real repo with three done stacked slices, each
 // with a PR, and the gh/git stub the ship runs against. The caller passes its own id minter (ids must not collide
 // with the file's other rows) and its outline builder.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { seedPipelineRow } from './db-seed.mjs';
 import { withEnv } from './with-env.mjs';
@@ -13,6 +12,7 @@ import { projectKey } from '../../src/core/store.mjs';
 import { writeStoreMeta } from '../../src/core/artifacts.mjs';
 import { createSliceFeature, recordSliceDraft } from '../../src/core/shape/features.mjs';
 import { _testing as gitInfo } from '../../src/core/git-info.mjs';
+import { tmpDir } from './tmp.mjs';
 
 export const NO_ADO = { WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, WORCA_ADO_WRITE_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined };
 export const REMOTES_V = 'origin\thttps://github.com/me/repo.git (fetch)\norigin\thttps://github.com/me/repo.git (push)\n';
@@ -52,7 +52,7 @@ export function shipKit({ nextId, outlineOf }) {
    *  finished stacked ship leaves them); `prs: false` gives no slice a PR. `slices` = how many (default 3); each slice
    *  branch carries one commit of its own (`s<k>.txt`). */
   function shipWorld({ prs = true, drafts = true, slices = 3 } = {}) {
-    const dir = mkdtempSync(join(tmpdir(), 'worca-ship-'));
+    const dir = tmpDir('worca-ship-');
     dirs.push(dir);
     git(dir, 'init', '-q', '-b', 'main'); git(dir, 'config', 'user.email', 't@t'); git(dir, 'config', 'user.name', 't');
     git(dir, 'config', 'commit.gpgsign', 'false');

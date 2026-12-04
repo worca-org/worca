@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, symlink, realpath, readFile, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile, symlink, realpath, readFile, stat } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { checkPaths, lineCount } from '../src/core/shape/grounding.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 test('found, missing, (new), :line; outside paths are never stat\'ed', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'shape-ground-'));
+  const dir = tmpDir('shape-ground-');
   await mkdir(join(dir, 'src'));
   await writeFile(join(dir, 'src', 'a.mjs'), 'one\ntwo\nthree\n');
-  const outside = await mkdtemp(join(tmpdir(), 'shape-out-'));
+  const outside = tmpDir('shape-out-');
   await writeFile(join(outside, 'secret.mjs'), 'x');
   await symlink(join(outside, 'secret.mjs'), join(dir, 'src', 'link.mjs'));
   const md = '## Code layout\n- `src/a.mjs`\n- `src/a.mjs:3`\n- `src/a.mjs:4`\n- `src/a.mjs:9`\n- `src/b.mjs` (new)\n- `src/c.mjs`\n- `src/../../etc/passwd`\n- `src/link.mjs`\n';
@@ -27,7 +27,7 @@ test('found, missing, (new), :line; outside paths are never stat\'ed', async () 
 });
 
 test('missing is set only for a path that does not exist, cited without :line', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'shape-ground-missing-'));
+  const dir = tmpDir('shape-ground-missing-');
   await mkdir(join(dir, 'src'));
   await writeFile(join(dir, 'src', 'a.mjs'), 'one\n');
   const md = '## Code layout\n- `src/a.mjs`\n- `src/a.mjs:9`\n- `src/gone.mjs`\n- `src/gone.mjs:2`\n- `src/../../etc/passwd`\n';

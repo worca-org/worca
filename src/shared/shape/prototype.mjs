@@ -12,7 +12,14 @@ export const SKIP_LINES = Object.freeze({
   'design-off': 'Prototype skipped · Design is turned off',
   person: 'Prototype skipped by you',
 });
-export const skipLine = (cause) => (typeof cause === 'string' && Object.hasOwn(SKIP_LINES, cause) ? SKIP_LINES[cause] : '');
+/** Slice 12 (D8): the sentences that change in the story-criteria words; the cause keys stay. */
+export const SKIP_LINES_CRITERIA = Object.freeze({ 'no-screens': 'Prototype skipped · no criteria with a screen' });
+/** Every skip sentence a reader accepts: the old ones and the story-criteria ones. */
+export const SKIP_ACCEPTED = Object.freeze([...Object.values(SKIP_LINES), ...Object.values(SKIP_LINES_CRITERIA)]);
+export const skipLine = (cause, { criteria = false } = {}) => {
+  if (typeof cause !== 'string' || !Object.hasOwn(SKIP_LINES, cause)) return '';
+  return criteria && Object.hasOwn(SKIP_LINES_CRITERIA, cause) ? SKIP_LINES_CRITERIA[cause] : SKIP_LINES[cause];
+};
 /** A remark is 1 to REMARK_MAX characters; a proposed text and example 1 to PROPOSAL_MAX each (D10). */
 export const REMARK_MAX = 1000;
 export const PROPOSAL_MAX = 300;
@@ -209,12 +216,13 @@ export function prototypeRemarkBlock({ remark: said, requirements = null, ids = 
 }
 
 /** Step 2: what the card reads of a record (no file paths): the state, the skip cause and its line, the screens, the
- *  cost, the findings, the remark, and the design, build and version the live view follows. null for no record. */
-export function prototypeView(rec) {
+ *  cost, the findings, the remark, and the design, build and version the live view follows. null for no record.
+ *  `criteria` (live flag AND a marked feature) words the skip line in criteria. */
+export function prototypeView(rec, { criteria = false } = {}) {
   const p = normalizePrototype(rec);
   if (!p) return null;
   return {
-    state: p.state, ...(p.cause ? { cause: p.cause, line: skipLine(p.cause) } : {}),
+    state: p.state, ...(p.cause ? { cause: p.cause, line: skipLine(p.cause, { criteria }) } : {}),
     screens: p.screens, screenIds: p.screenIds, costUsd: p.costUsd, findings: p.findings, reviewRounds: p.reviewRounds, remarks: p.remarks,
     rebuilt: p.rebuilt, ...(p.remark ? { remark: p.remark } : {}), ...(p.version !== undefined ? { version: p.version } : {}),
     ...(p.designId ? { designId: p.designId } : {}), ...(p.buildId ? { buildId: p.buildId } : {}),

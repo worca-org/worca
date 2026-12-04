@@ -110,7 +110,7 @@ const BORDER = { borderTopWidth: '1px', borderRightWidth: '1px', borderBottomWid
 
 test('auditSurface: each rule returns for its failing fixture (review A–C)', () => {
   assert.deepEqual(surface('<button class="tab" id="t">x</button>', { heights: { t: 36 } }), ['control-height']);
-  assert.deepEqual(surface('<button class="chat-home-act" id="a">x</button>', { heights: { a: 78 } }), ['control-height']);
+  assert.deepEqual(surface('<button class="chat-feat-tab" id="a">x</button>', { heights: { a: 36 } }), ['control-height']);
   assert.deepEqual(surface('<button class="info-tip" id="i">i</button>', { heights: { i: 16 } }), ['control-height']);
   assert.deepEqual(surface('<div id="d">x</div>', { styles: { d: { boxShadow: 'rgba(0, 0, 0, 0.1) 0px 6px 28px 0px' } } }), ['shadow-at-rest']);
   assert.deepEqual(surface('<button class="tab" id="t">x</button>', { styles: { t: { backgroundColor: 'rgb(25, 25, 27)' } } }), ['boxed-tab']);
@@ -119,14 +119,10 @@ test('auditSurface: each rule returns for its failing fixture (review A–C)', (
   assert.deepEqual(surface('<div class="tabs"><span class="flag-chip">Beta</span></div>'), ['chip-outside-label']);
 });
 
-test('auditSurface: a Chat home tile that wears .btn.btn-lg is a 40px control (F-15)', () => {
-  assert.deepEqual(surface('<button class="btn btn-lg chat-home-act" id="a">New run</button>', { heights: { a: 40 } }), []);
-});
-
 test('auditSurface: the passing fixture returns nothing', () => {
   assert.deepEqual(surface(`<div class="tabs"><button class="tab">General <span class="flag-chip">Beta</span></button></div>
-    <button class="chat-home-act" id="a">New run</button><button class="info-tip" id="i">i</button>
-    <div id="f">menu</div><section class="card" id="c"><div class="file" id="fz">Choose files</div></section>`, { heights: { a: 56, i: 28 },
+    <button class="chat-feat-tab" id="a">Build</button><button class="info-tip" id="i">i</button>
+    <div id="f">menu</div><section class="card" id="c"><div class="file" id="fz">Choose files</div></section>`, { heights: { a: 32, i: 28 },
     styles: { f: { position: 'fixed', boxShadow: 'rgba(0, 0, 0, 0.1) 0px 6px 28px 0px' }, c: BORDER, fz: BORDER } }), []);
 });
 
@@ -157,9 +153,9 @@ test('B7: the run page\'s "Add tags" is a quiet sm button with a short label —
 });
 
 test('QA 1: a truncated badge fails the surface audit; a whole one passes', () => {
-  assert.deepEqual(surface('<button class="chat-home-act" id="t"><span class="chat-home-act-badge" id="b">Labs</span></button>',
+  assert.deepEqual(surface('<button class="btn" id="t"><span class="flag-badge" id="b">Labs</span></button>',
     { heights: { t: 60 }, sizes: { b: { scroll: 81, client: 59 } } }), ['badge-truncated']);
-  assert.deepEqual(surface('<button class="chat-home-act" id="t"><span class="chat-home-act-badge" id="b">Labs</span></button>',
+  assert.deepEqual(surface('<button class="btn" id="t"><span class="flag-badge" id="b">Labs</span></button>',
     { heights: { t: 60 }, sizes: { b: { scroll: 81, client: 81 } } }), []);
 });
 
@@ -201,6 +197,21 @@ test('auditType: the Chat home hero (--fs-hero, 32px) is a step of the scale (do
   assert.deepEqual(auditType(doc.body, TYPE_SPEC, env), []);
 });
 
+test('auditType: the run page\'s numerals (--fs-display, 28px) are a step of the scale (docs/design-system.md › Type)', () => {
+  assert.ok(TYPE_SPEC.sizes.includes(28));
+  const doc = new JSDOM('<body><dd class="rov-num-v"><span class="rov-num-n">58</span></dd></body>').window.document;
+  const env = { style: () => ({ fontSize: '28px' }), rect: () => ({ width: 10, height: 10 }) };
+  assert.deepEqual(auditType(doc.body, TYPE_SPEC, env), []);
+});
+
+test('auditSurface: the run page\'s card shell (.rov-card) is a card, so a box bordered inside it fails; it is no control', () => {
+  assert.ok(SURFACE_SPEC.cards.includes('.rov-card'));
+  assert.deepEqual(surface('<section class="rov-card" id="c"><div class="hd-ov-verdict" id="n">x</div></section>', { styles: { c: BORDER, n: BORDER } }),
+    ['nested-border']);
+  assert.deepEqual(surface('<section class="rov-card" id="c"><div class="hd-ov-verdict" id="n">x</div></section>', { styles: { c: BORDER } }), []);
+  assert.equal(BUTTON_SPEC.controls.some((c) => /rov/.test(c)), false, 'nothing of the run page\'s cards joins the controls');
+});
+
 test('auditStray: a button outside .btn and outside the shared controls is listed; .btn, chips, tabs and rows are not', () => {
   const { window } = new JSDOM(`<body><div id="v">
     <button class="btn btn-sm">Ok</button><button class="filter-chip" aria-pressed="true">All</button>
@@ -231,6 +242,14 @@ test('the Jobs tab\'s harness tiles, role tiles and model pickers are controls, 
   const doc = new JSDOM('<div id="v"><button class="mdl-hx-t best on" data-engine="claude" aria-pressed="true">Claude Code</button><button class="mdl-tile" aria-haspopup="menu">Deep thinking</button><button class="mdl-pick inherit" aria-haspopup="menu">From Deep thinking</button></div>').window.document;
   const controls = BUTTON_SPEC.controls.join(',');
   assert.deepEqual([...doc.querySelectorAll('button')].filter((b) => !b.closest(controls)).map((b) => b.className), []);
+  assert.deepEqual(auditStray(doc.getElementById('v'), STRAY_SPEC, { rect: () => ({ width: 10, height: 10 }) }), []);
+});
+
+test('the model picker\'s inherit row is a control; its rows are options and Add model a quiet button', () => {
+  assert.ok(BUTTON_SPEC.controls.includes('button.mdl-cols-inherit') && STRAY_SPEC.allow.includes('button.mdl-cols-inherit'));
+  const doc = new JSDOM('<div id="v"><button class="menu-item mdl-cols-inherit">inherit</button><button class="menu-item mdl-cols-row" role="option">Opus 5.5</button><button class="btn btn-sm btn-quiet mdl-cols-add">Add model</button></div>').window.document;
+  const controls = BUTTON_SPEC.controls.join(',');
+  assert.deepEqual([...doc.querySelectorAll('button')].filter((b) => !b.classList.contains('btn') && !b.closest(controls)).map((b) => b.className), []);
   assert.deepEqual(auditStray(doc.getElementById('v'), STRAY_SPEC, { rect: () => ({ width: 10, height: 10 }) }), []);
 });
 

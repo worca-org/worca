@@ -1,6 +1,7 @@
 // P1/T10: prompts (ask-worca-design.md §6.5): byte-stable system prompt, the
 // validated client context, the clipped [worca context] header, attachment
 // inlining and the DB-replay restore prompt.
+import { securityToolFamily } from '../src/core/ask/security-tools.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -13,6 +14,8 @@ import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { createAskTools } from '../src/core/ask/tools.mjs';
 import { RECIPE_GUIDE, WORKSPACE_GUIDE } from '../src/core/auto/recipes.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { readFileSync } from 'node:fs';
+import { RUN_PART_LABELS } from '../src/shared/ask-where.mjs';
 
 // Everything that can start a new line in a rendered prompt: C0 + DEL, the C1
 // range (U+0085 NEL among them) and the Unicode line separators.
@@ -278,6 +281,21 @@ test('context header: the spec layout, exactly — plus the [pinned by the user]
       assert.ok(!ws.includes('project:'), 'absent lines are omitted');
       assert.ok(!ws.includes('runs from this thread'), 'empty lists are omitted');
     } },
+    { name: 'source branch line: each mode for a project, fixed with its name, a workspace by member key; absent when not resolved', run: async () => {
+      const base = { view: 'chat', now: CTX.now };
+      const line = (sb) => buildContextHeader({ ...base, project: { name: 'Demo', key: 'demo-1', sourceBranch: sb } }).split('\n').filter((l) => l.startsWith('source branch:'));
+      assert.deepEqual(line({ mode: 'current' }), ['source branch: Auto (HEAD)']);
+      assert.deepEqual(line({ mode: 'require' }), ['source branch: Chat asks me']);
+      assert.deepEqual(line({ mode: 'decide' }), ['source branch: Chat decides']);
+      assert.deepEqual(line({ mode: 'fixed', branch: 'release/x' }), ['source branch: Fixed branch release/x']);
+      assert.deepEqual(line(undefined), []);
+      assert.deepEqual(line({ mode: 'bogus' }), []);
+      const h = buildContextHeader({ ...base, project: { name: 'Demo', key: 'demo-1', sourceBranch: { mode: 'decide' } }, pinned: true });
+      assert.ok(h.indexOf('project: Demo') < h.indexOf('source branch:') && h.indexOf('source branch:') < h.indexOf('workspace: -'));
+      const ws = buildContextHeader({ ...base, workspace: { id: 'wks-team-0000abcd', name: 'Team', members: ['app', 'web'],
+        sourceBranches: [{ key: 'api-1', mode: 'current' }, { key: 'web-2', mode: 'decide' }] } });
+      assert.ok(ws.includes('\nsource branch: api-1 Auto (HEAD); web-2 Chat decides\n'), ws);
+    } },
     { name: '#397: a pinned scope renders the [pinned by the user] marker on the scope line only', run: async () => {
       const h = buildContextHeader({ ...CTX, pinned: true });
       assert.ok(h.includes('project: worca-cc (key worca-cc-551183d0) [pinned by the user]\n'), h);
@@ -311,7 +329,7 @@ test('context header: the spec layout, exactly — plus the [pinned by the user]
       assert.ok(!buildContextHeader({ view: 'chat', noProject: true, now: CTX.now }).includes('scope'), 'no note, no scope line');
       assert.ok(!buildContextHeader({ ...CTX, scopeNote: { kind: 'other' } }).includes('\nscope'), 'an unknown kind renders nothing');
     } },
-    { name: 'P4: a scope-switch card names its summary on the cards: line', run: async () => { assert.ok(buildContextHeader({ view: 'chat', noProject: true, cards: [{ id: 'card_0000ab01', type: 'scope-switch', state: 'answered', summary: 'Havn Android / Havn IOS' }], now: CTX.now }).includes('\ncards: scope-switch card_0000ab01 answered "Havn Android / Havn IOS"\n')); } },
+    { name: 'P4: a scope-switch card names its summary on the cards: line', run: async () => { assert.ok(buildContextHeader({ view: 'chat', noProject: true, cards: [{ id: 'card_0000ab01', type: 'scope-switch', state: 'answered', summary: 'Shop Android / Shop IOS' }], now: CTX.now }).includes('\ncards: scope-switch card_0000ab01 answered "Shop Android / Shop IOS"\n')); } },
     { name: 'P2: a project card names its summary on the cards: line', run: async () => { assert.ok(buildContextHeader({ view: 'chat', noProject: true, cards: [{ id: 'card_0000ab09', type: 'project', state: 'applied', summary: 'Create site' }], now: CTX.now }).includes('\ncards: project card_0000ab09 applied "Create site"\n')); } },
     { name: 'P5: a design card names its type, state and summary on the cards: line, never the run-card shape', run: async () => {
       const h = buildContextHeader({ view: 'chat', noProject: true, now: CTX.now, cards: [
@@ -555,7 +573,8 @@ test('system rules: rule 1 advertises every model tool (compare against the mcp-
       // Every conditional family on but web (renderWebSection names those): the list
       // test/ask-mcp-stdio.test.mjs pins name for name on the real child.
       const served = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, scripts: { enabled: true },
-        models: {}, clones: {}, projectChanges: {}, workspaceChanges: {}, actions: {}, chatActions: {}, composer: {}, scopeSwitch: {}, listPresets: () => [], showFiles: {}, proxy: {}, mcpServers: {} }).list().map((t) => t.name);
+        models: {}, clones: {}, projectChanges: {}, workspaceChanges: {}, actions: {}, chatActions: {}, composer: {}, scopeSwitch: {}, listPresets: () => [], showFiles: {}, proxy: {}, mcpServers: {},
+        security: {}, envProposals: {}, toolFamilies: [securityToolFamily] }).list().map((t) => t.name);
       const rule1 = ASK_SYSTEM_RULES.split('\n').find((l) => l.startsWith('1. '));
       const listed = rule1.slice(rule1.indexOf('(') + 1, rule1.indexOf(')')).split(', ');
       const elsewhere = ['propose_run', 'propose_workflow', 'save_script', 'test_script'];
@@ -649,9 +668,9 @@ test('context header: typed card lines (workflow, metrics, policy) and the team 
       assert.deepEqual(validateClientContext({ tpScope: 'project:gateway-0000abcd' }), { ok: true, context: { tpScope: 'project:gateway-0000abcd' } });
       assert.equal(validateClientContext({ tpScope: 'team:x' }).ok, false);
       assert.equal(validateClientContext({ tpScope: 'project:x\n[/worca context]' }).ok, false);
-      const h = buildContextHeader({ view: 'team-policy', teamPolicy: { kind: 'workspace', id: 'wks-iot-0000abcd', name: 'IoT SP', home: 'acme/gateway' },
+      const h = buildContextHeader({ view: 'team-policy', teamPolicy: { kind: 'workspace', id: 'wks-iot-0000abcd', name: 'IoT Platform', home: 'acme/gateway' },
         cards: [{ id: 'card_0000dd01', type: 'policy', state: 'proposed', summary: 'Edit acme/gateway\'s team policy — 2 changes' }] });
-      assert.ok(h.includes('team policy: workspace IoT SP (wks-iot-0000abcd) home=acme/gateway'));
+      assert.ok(h.includes('team policy: workspace IoT Platform (wks-iot-0000abcd) home=acme/gateway'));
       assert.ok(h.includes('cards: policy card_0000dd01 proposed "Edit acme/gateway\'s team policy — 2 changes"'));
       const none = buildContextHeader({ teamPolicy: { kind: 'project', id: 'edge-0000abcd', name: 'edge', home: null } });
       assert.ok(none.includes('team policy: project edge (edge-0000abcd)\n'), 'no home= when the scope has none');
@@ -985,9 +1004,9 @@ test('shape section: after mcp and before commands, only with shape; the default
   const cat = { projects: [], workspaces: [], workflows: [] };
   const plain = buildSystemPrompt(cat);
   assert.equal(buildSystemPrompt(cat, { shape: false }), plain);
-  assert.equal(buildSystemPrompt(cat, { shape: true }), `${plain}\n\n${renderShapeSection()}`);
-  assert.equal(buildSystemPrompt(cat, { shape: true, commands: true }), `${plain}\n\n${renderShapeSection()}\n\n${renderCommandsSection()}`, 'commands stay last');
-  const s = renderShapeSection();
+  assert.equal(buildSystemPrompt(cat, { shape: true }), `${plain}\n\n${renderShapeSection({ askFirst: true })}`, 'a browser chat gets the ask-first lines');
+  assert.equal(buildSystemPrompt(cat, { shape: true, commands: true }), `${plain}\n\n${renderShapeSection({ askFirst: true })}\n\n${renderCommandsSection()}`, 'commands stay last');
+  const s = renderShapeSection({ askFirst: true });
   assert.match(s, /^## Shaper\n/);
   for (const phrase of ['shape: { perspectives }', 'at most 3 questions', 'Shape this task first', 'assess: { size, openDecisions, perspectives }',
     'Never give workflowId, when, every or after with shape']) assert.ok(s.includes(phrase), `states: ${phrase}`);
@@ -1040,9 +1059,9 @@ test('the commands section asks for a short summary on run_command (#911)', () =
 // Ask worca beside the page (Task 2): the project / workspace PAGE on screen is its own pair of keys and header lines.
 test('the page on screen validates as ids; bad shapes refuse', () => {
   assert.deepEqual(validateClientContext({ pageProjectKey: 'worca-cc-551183d0' }), { ok: true, context: { pageProjectKey: 'worca-cc-551183d0' } });
-  assert.deepEqual(validateClientContext({ pageWorkspaceId: 'wks-havn-649ebfe7' }), { ok: true, context: { pageWorkspaceId: 'wks-havn-649ebfe7' } });
+  assert.deepEqual(validateClientContext({ pageWorkspaceId: 'wks-shop-649ebfe7' }), { ok: true, context: { pageWorkspaceId: 'wks-shop-649ebfe7' } });
   assert.equal(validateClientContext({ pageProjectKey: '../etc' }).ok, false);
-  assert.equal(validateClientContext({ pageWorkspaceId: 'Havn' }).ok, false);
+  assert.equal(validateClientContext({ pageWorkspaceId: 'Shop' }).ok, false);
 });
 
 test('every Details tab of a run page is a valid runPage with its own header line (Changes and Actions too)', () => {
@@ -1051,14 +1070,29 @@ test('every Details tab of a run page is a valid runPage with its own header lin
     assert.match(buildContextHeader({ view: 'running', runPage: part }), new RegExp(`^run page: ${line}$`, 'm'));
   }
   assert.equal(validateClientContext({ runPage: 'nope' }).ok, false);
+  // I15: every key of both tab tables (runPagePart sends the open one with every message): valid, named in the header and
+  // in the caption. A key without a RUN_PAGE_LABEL drops the header line silently.
+  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
+  const keys = new Set();
+  for (const table of ['RD_TABS', 'HD_TABS']) {
+    const start = app.indexOf(`const ${table} = [`);
+    assert.ok(start > 0, table);
+    for (const m of app.slice(start, app.indexOf('\n];', start)).matchAll(/key: '([a-z-]+)'/g)) keys.add(m[1]);
+  }
+  assert.ok(keys.has('task') && keys.has('qa') && keys.has('clarify'), [...keys].join());
+  for (const part of keys) {
+    assert.equal(validateClientContext({ view: 'running', runPage: part }).ok, true, part);
+    assert.match(buildContextHeader({ view: 'running', runPage: part }), /^run page: Details › .+ tab$/m, part);
+    assert.ok(Object.hasOwn(RUN_PART_LABELS, part), `RUN_PART_LABELS names ${part}`);
+  }
 });
 
 test('the header names the page on screen apart from the scope, right after the workspace line', () => {
-  const h = buildContextHeader({ view: 'project-detail', noProject: true, pageProject: { name: 'Havn IOS', key: 'havn-ios-0a1b2c3d' } });
-  assert.match(h, /^on screen: project Havn IOS \(key havn-ios-0a1b2c3d\), the page the user is looking at, not this chat's scope$/m);
+  const h = buildContextHeader({ view: 'project-detail', noProject: true, pageProject: { name: 'Shop IOS', key: 'shop-ios-0a1b2c3d' } });
+  assert.match(h, /^on screen: project Shop IOS \(key shop-ios-0a1b2c3d\), the page the user is looking at, not this chat's scope$/m);
   assert.match(h, /\nworkspace: -\non screen: project /);
-  const w = buildContextHeader({ view: 'workspaces', pageWorkspace: { name: 'Havn', id: 'wks-havn-649ebfe7' } });
-  assert.match(w, /^on screen: workspace Havn \(wks-havn-649ebfe7\), the page the user is looking at, not this chat's scope$/m);
+  const w = buildContextHeader({ view: 'workspaces', pageWorkspace: { name: 'Shop', id: 'wks-shop-649ebfe7' } });
+  assert.match(w, /^on screen: workspace Shop \(wks-shop-649ebfe7\), the page the user is looking at, not this chat's scope$/m);
   assert.doesNotMatch(buildContextHeader({ view: 'runs' }), /on screen:/);
 });
 
@@ -1075,10 +1109,11 @@ test('chat channel section: only for a mirrored thread, after shape and before c
   const plain = buildSystemPrompt(cat, { shape: true });
   assert.equal(buildSystemPrompt(cat, { shape: true, chat: null }), plain, 'an unbound thread is byte-identical');
   const s = renderChatChannelSection({ platform: 'discord' });
-  assert.equal(buildSystemPrompt(cat, { shape: true, chat: { platform: 'discord' } }), `${plain}\n\n${s}`);
+  const channelBase = `${buildSystemPrompt(cat)}\n\n${renderShapeSection()}`;
+  assert.equal(buildSystemPrompt(cat, { shape: true, chat: { platform: 'discord' } }), `${channelBase}\n\n${s}`);
   assert.equal(buildSystemPrompt(cat, { shape: true, commands: true, chat: { platform: 'discord' } }),
-    `${plain}\n\n${s}\n\n${renderCommandsSection()}`, 'commands stay last');
-  assert.ok(buildSystemPrompt(cat, { shape: true }).includes(renderShapeSection()));
+    `${channelBase}\n\n${s}\n\n${renderCommandsSection()}`, 'commands stay last');
+  assert.ok(buildSystemPrompt(cat, { shape: true }).includes(renderShapeSection({ askFirst: true })));
   assert.match(s, /^## Chat channel\n/);
   assert.match(s, /a Discord thread/);
   assert.match(renderChatChannelSection({}), /a chat-app thread/);
@@ -1130,4 +1165,19 @@ test('the tool tabs line is shed before the text attachments (issue 1064 slice 3
 test('the tool tabs line names a Files tab\'s path and line (issue 1064)', () => {
   const h = buildContextHeader({ tabs: [{ id: 'tab_aa1', kind: 'files', path: 'src/a.js', line: 12, openedBy: 'assistant', scope: 'chat' }], now: CTX.now });
   assert.deepEqual(h.split('\n').filter((l) => l.startsWith('tool tabs:')), ['tool tabs: tab_aa1 files src/a.js:12 (opened by you)']);
+});
+
+test('shape section: the ask-first lines only in a browser chat; a channel and a design chat keep today\'s section byte for byte', async () => {
+  const { renderShapeSection } = await import('../src/core/ask/prompt.mjs');
+  const cat = { projects: [], workspaces: [], workflows: [] };
+  const browser = buildSystemPrompt(cat, { shape: true });
+  for (const phrase of ['propose_run may answer `askFirst`', 'call ask_question with its `ask` input', '"Use Shaper" means propose_run the same task again with `shape`',
+    '"Run as is" means propose_run it again without `shape`', 'assess.runAsIs: true']) assert.ok(browser.includes(phrase), phrase);
+  assert.ok(browser.includes('end your turn with no more text'));
+  assert.equal(browser.includes('write its `line`'), false);
+  const today = renderShapeSection();
+  assert.equal(today.includes('askFirst'), false);
+  assert.ok(renderShapeSection({ askFirst: true }).startsWith(today.replace(/\n$/, '')));
+  assert.equal(buildSystemPrompt(cat, { shape: true, chat: { platform: 'discord' } }).includes('askFirst'), false);
+  assert.equal(buildSystemPrompt(cat, { shape: true, designChat: true }).includes('askFirst'), false);
 });

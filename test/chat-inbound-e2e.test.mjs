@@ -8,14 +8,14 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { writePluginsLock, pluginCurrentDir } from '../src/core/plugins-lock.mjs';
 import { writePluginConfig } from '../src/core/plugin-config.mjs';
 import { mockSentMessages, clearMockSentMessages } from '../src/core/chat/channel-host.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 process.env.WORCA_MOCK = '1';
 useTempHome(after);
@@ -32,7 +32,7 @@ let home, prevHome, prevProfile;
 before(async () => {
   // settings.json lives under HOME, not WORCA_HOME: sandbox it before the
   // server import so the /api/settings round-trip never touches the real file.
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-chat-e2e-home-'));
+  home = tmpDir('worca-cc-chat-e2e-home-');
   prevHome = process.env.HOME; prevProfile = process.env.USERPROFILE;
   process.env.HOME = home; process.env.USERPROFILE = home;
   const cur = pluginCurrentDir(NAME);
@@ -46,7 +46,7 @@ before(async () => {
   writePluginsLock({
     [NAME]: { repoUrl: 'https://example.test/f.git', subdir: '', pinnedSha: 'a'.repeat(40), version: null, enabled: true, installedAt: '2026-08-12T00:00:00.000Z' },
   });
-  writePluginConfig(NAME, SCHEMA, { botToken: 'sekret', allowedChatIds: '42' });
+  await writePluginConfig(NAME, SCHEMA, { botToken: 'sekret', allowedChatIds: '42' });
 
   const server = await import('../ui/server.mjs');
   ({ runs, app } = server);

@@ -4,8 +4,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
-import { existsSync, readFileSync, statSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, statSync, rmSync } from 'node:fs';
 import { resolve as pathResolve, join } from 'node:path';
 import { projectKey } from '../src/core/store.mjs';
 import { addProject, displayPath } from '../src/core/projects.mjs';
@@ -16,10 +15,11 @@ import { createAskTurn, humanErrorText } from '../src/core/ask/turn.mjs';
 import { normalizingOnEvent } from '../src/core/engines/claude-events.mjs';
 import {
   createThread, appendMessage, getMessage, getThread,
-  updateThread, setThreadTitle, deleteThread, addAttachment,
+  updateThread, setThreadTitle, deleteThread, addAttachment, addThreadTotals,
 } from '../src/core/ask/store.mjs';
 import { proposalFor } from './helpers/auto-proposal-fixture.mjs';
 import { scopeRefusalText } from '../src/core/ask/scope.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -111,6 +111,75 @@ test('happy path: frames ordered, session stored immediately, row + totals persi
   const done = frames.at(-1);
   assert.equal(done.status, 'done');
   assert.deepEqual(done.threadTotals, totals);
+});
+
+// #1479: Claude Code's total_cost_usd is the session's running total and --resume restores it into the next turn's
+// result, so each turn books only what it added; the thread keeps the last total per session (totals.sessionCost).
+test('a resumed turn books what it added to the session\'s running total, not the total (#1479)', async () => {
+  const thread = createThread();
+  const booked = [];
+  const turnOn = async (resumeSessionId, results) => {
+    const user = appendMessage(thread.id, { role: 'user', text: 'q' });
+    const asst = appendMessage(thread.id, { role: 'assistant', text: '', status: 'streaming' });
+    const { turn, frames } = makeTurn({ thread, user, asst }, { resumeSessionId }, {
+      recordAskCost: (row) => booked.push(row.amountUsd),
+      runClaudeImpl: async (opts) => {
+        opts.onEvent({ type: 'session', sessionId: results[0].session_id });
+        say(opts.onEvent, 'msg_1', 'answer');
+        for (const r of results) push(opts.onEvent, RESULT(r));
+        return { text: 'answer', exitCode: 0 };
+      },
+    });
+    await turn.run();
+    return { row: getMessage(asst.id), done: frames.find((f) => f.type === 'ask-done') };
+  };
+  const t1 = await turnOn(null, [{ total_cost_usd: 0.05 }]);
+  assert.equal(t1.row.costUsd, 0.05, 'a fresh session: the whole total is the first turn');
+  assert.deepEqual(getThread(thread.id).totals.sessionCost, { sessionId: 'sess-1', usd: 0.05 });
+  const t2 = await turnOn('sess-1', [{ total_cost_usd: 0.08 }]);
+  assert.equal(t2.row.costUsd, 0.03, 'the resumed turn: 0.08 − 0.05');
+  assert.equal(t2.done.costUsd, 0.03);
+  assert.equal(t2.done.threadTotals.costUsd, 0.08, 'the chat total equals the session total, never 0.13');
+  const t3 = await turnOn('sess-1', [{ total_cost_usd: 0.1 }, { total_cost_usd: 0.12 }]);
+  assert.equal(t3.row.costUsd, 0.04, 'a re-woken process adds its share, never the running total twice');
+  const t4 = await turnOn(null, [{ session_id: 'sess-2', total_cost_usd: 0.02 }]);
+  assert.equal(t4.row.costUsd, 0.02, 'a replaced session (resume fallback) starts from nothing');
+  assert.deepEqual(booked, [0.05, 0.03, 0.04, 0.02], 'the budget ledger books the same figures');
+  const totals = getThread(thread.id).totals;
+  assert.equal(totals.costUsd, 0.14);
+  assert.deepEqual(totals.sessionCost, { sessionId: 'sess-2', usd: 0.02 });
+});
+
+// #1479: --max-budget-usd counts the whole session, earlier turns included (session-host HOST_BUDGET_IS_CUMULATIVE), so
+// a turn that resumes the baseline's session gets the cap plus that total; the resume-fallback retry is a fresh session.
+test('--max-budget-usd on a resumed session is the per-turn cap plus the session\'s booked total (#1479)', async () => {
+  const flagFor = async (resumeSessionId, { dead = false } = {}) => {
+    const thread = createThread();
+    addThreadTotals(thread.id, { costUsd: 0.55, usage: null, sessionCost: { sessionId: 'sess-1', usd: 0.55 } });
+    const user = appendMessage(thread.id, { role: 'user', text: 'q' });
+    const asst = appendMessage(thread.id, { role: 'assistant', text: '', status: 'streaming' });
+    const flags = [];
+    const { turn } = makeTurn({ thread, user, asst }, { resumeSessionId }, {
+      askLimits: () => ({ maxTurns: 7, maxBudgetUsd: 0.5 }),
+      runClaudeImpl: async (opts) => {
+        flags.push(opts.maxBudgetUsd);
+        if (dead && flags.length === 1) {
+          push(opts.onEvent, RESULT({ subtype: 'error_during_execution', is_error: true, total_cost_usd: 0, errors: [`No conversation found with session ID: ${resumeSessionId}`] }));
+          throw new Error(`claude exited with code 1: No conversation found with session ID: ${resumeSessionId}`);
+        }
+        opts.onEvent({ type: 'session', sessionId: 'fresh-sid' });
+        say(opts.onEvent, 'msg_1', 'answer');
+        push(opts.onEvent, RESULT({ session_id: 'fresh-sid', total_cost_usd: 0.01 }));
+        return { text: 'answer', exitCode: 0 };
+      },
+    });
+    await turn.run();
+    return flags;
+  };
+  assert.deepEqual(await flagFor('sess-1'), [1.05], 'the resumed session restores 0.55: the turn still gets its 0.5');
+  assert.deepEqual(await flagFor('sess-1', { dead: true }), [1.05, 0.5], 'the resume-fallback retry runs a fresh session: the raw cap');
+  assert.deepEqual(await flagFor('sess-other'), [0.5], 'a session the baseline does not belong to: the raw cap');
+  assert.deepEqual(await flagFor(null), [0.5], 'a new session: the raw cap');
 });
 
 test('hands-free <spoken> block: the stored row and ask-done carry the clean text; ask-spoken streams before the first ask-delta', async () => {
@@ -741,6 +810,20 @@ test('a classified error persists a human notice (errorClass + detail, on the as
       assert.ok(Array.isArray(last.blocks), 'ask-error carries the terminal blocks');
       assert.ok(last.blocks.some((b) => b && b.kind === 'notice' && b.errorClass === 'model'),
         'the classified notice is among the frame blocks');
+    } },
+    { name: 'a Claude Code that is not installed: the notice says so, not "endpoint unreachable"', run: async () => {
+      const s = seed();
+      const why = 'Claude Code is not installed: /nowhere/claude was not found. Install it, or set WORCA_CLAUDE_BIN to its path.';
+      const raw = '/nowhere/claude error: spawn /nowhere/claude ENOENT';
+      const { turn, frames } = makeTurn(s, {}, {
+        runClaudeImpl: async () => { throw Object.assign(new Error(raw), { errorClass: 'network', notInstalled: why }); },
+      });
+      await turn.run();
+      assert.equal(frames.at(-1).errorClass, 'network', 'the class is unchanged');
+      const notice = getMessage(s.asst.id).blocks.find((b) => b && b.kind === 'notice' && b.errorClass === 'network');
+      assert.equal(notice.text, why);
+      assert.equal(notice.claudeSetup, true, 'the notice links Connect Claude Code');
+      assert.equal(notice.detail, raw);
     } },
     { name: 'an unclassified error persists NO notice block (raw message stays the only evidence)', run: async () => {
       const s = seed();
@@ -2436,7 +2519,7 @@ test('P3: a noProject proposal in a pinned chat is validated without the pin and
 });
 
 test('P4: the default workspaceMemberKeys reads the real workspace registry (a member proposal lands, a non-member is rejected)', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-askturn-wsm-'));
+  const dir = tmpDir('worca-askturn-wsm-');
   const WS = 'wks-real-0000abcd';
   getDb().prepare("INSERT INTO workspaces (id, name, description, created_at, updated_at) VALUES (?, 'Real', '', '2026-10-18T00:00:00Z', '2026-10-18T00:00:00Z')").run(WS);
   getDb().prepare('INSERT INTO workspace_projects (workspace_id, project_key, ordinal) VALUES (?, ?, 0)').run(WS, dir);
@@ -2462,16 +2545,16 @@ const scopeCall = (input, text, isError = false) => async (opts) => {
 };
 
 test('P4 propose_scope_switch RESULT: a child ok mints ONE proposed scope-switch card, re-checked with the turn scope and thread; a child refusal or a parent refusal adds nothing', async () => {
-  const CARD = { type: 'scope-switch', reason: 'r', summary: 'Havn Android', candidates: [{ projectKey: 'havn-android-0000aaaa', name: 'Havn Android', path: '/p/a', vcs: 'git' }] };
+  const CARD = { type: 'scope-switch', reason: 'r', summary: 'Shop Android', candidates: [{ projectKey: 'shop-android-0000aaaa', name: 'Shop Android', path: '/p/a', vcs: 'git' }] };
   await checkRows([
     { name: 'child ok + parent ok → one proposed card, persisted and framed', run: async () => {
       const s = seed(); let seen = null;
       const { turn, frames } = makeTurn(s, { pinnedScope: null }, {
         validateScopeSwitch: async (input, o) => { seen = { input, o }; return { ok: true, card: CARD }; },
-        runClaudeImpl: scopeCall({ candidates: ['havn-android-0000aaaa'], reason: 'r' }, '{"ok":true}'),
+        runClaudeImpl: scopeCall({ candidates: ['shop-android-0000aaaa'], reason: 'r' }, '{"ok":true}'),
       });
       await turn.run();
-      assert.deepEqual(seen, { input: { candidates: ['havn-android-0000aaaa'], reason: 'r' }, o: { scope: null, threadId: s.thread.id } });
+      assert.deepEqual(seen, { input: { candidates: ['shop-android-0000aaaa'], reason: 'r' }, o: { scope: null, threadId: s.thread.id } });
       const cards = getMessage(s.asst.id).blocks.filter((b) => b.kind === 'card');
       assert.equal(cards.length, 1);
       assert.deepEqual([cards[0].state, cards[0].card], ['proposed', CARD]);
@@ -2493,7 +2576,7 @@ test('P4 propose_scope_switch RESULT: a child ok mints ONE proposed scope-switch
       assert.ok(!(getMessage(s.asst.id).blocks || []).some((b) => b.kind === 'card' || b.kind === 'notice'));
     } },
     { name: 'the default parent check (no injected validator) reads the registry and carries the display path (S22/S45)', run: async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'worca-ask-turn-scope-'));
+      const dir = tmpDir('worca-ask-turn-scope-');
       try {
         const p = (await addProject({ name: 'scopeturn', path: dir })).find((x) => x.name === 'scopeturn');
         const s = seed();
@@ -2504,7 +2587,7 @@ test('P4 propose_scope_switch RESULT: a child ok mints ONE proposed scope-switch
       } finally { rmSync(dir, { recursive: true, force: true }); }
     } },
     { name: 'the default parent check refuses what the child may not have seen: a turn that started with a scope (D6), and a project this chat already had a card about (U14)', run: async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'worca-ask-turn-scope-'));
+      const dir = tmpDir('worca-ask-turn-scope-');
       try {
         const p = (await addProject({ name: 'scopeturn2', path: dir })).find((x) => x.name === 'scopeturn2');
         const scoped = seed();
@@ -2519,7 +2602,7 @@ test('P4 propose_scope_switch RESULT: a child ok mints ONE proposed scope-switch
     } },
     { name: 'two calls in one message about the same project mint ONE card (U14: this turn\'s own cards count too)', run: async () => {
       const s = seed();
-      const input = { candidates: ['havn-android-0000aaaa'], reason: 'r' };
+      const input = { candidates: ['shop-android-0000aaaa'], reason: 'r' };
       const { turn } = makeTurn(s, { pinnedScope: null }, {
         validateScopeSwitch: async () => ({ ok: true, card: CARD }),
         runClaudeImpl: async (opts) => {

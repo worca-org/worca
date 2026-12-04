@@ -3,8 +3,7 @@
 // the Claude Code sign-in is dropped while signed out (with a note), and a user-set one is listed in `signInBlocked`.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -13,6 +12,7 @@ import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { addGlobalModel, removeGlobalModel } from '../src/core/settings.mjs';
 import { setNodeModel } from '../src/core/config.mjs';
 import { SHAPE_REQ_WORKFLOW_ID, WORKSPACE_SCAN_DEFAULT_MODELS } from '../src/core/graph/builtin-workflows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const prev = {};
@@ -21,7 +21,7 @@ let reg;
 const KEYS = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK'];
 const GW = 'gw-s46';
 before(async () => {
-  home = mkdtempSync(join(tmpdir(), 'worca-factory-home-'));
+  home = tmpDir('worca-factory-home-');
   for (const k of KEYS) prev[k] = process.env[k];
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   writeUser({});
@@ -56,7 +56,7 @@ test('signed in, no settings: Shaper, Shaper requirements, defrag and scan resol
   const req = await resolve(SHAPE_REQ_WORKFLOW_ID, { claudeAuth: signedIn });
   assert.deepEqual(pairOf(req.nodes.n_reqroles), ['claude-sonnet-5-5', 'medium']);
   const defrag = await resolve('wf_memory_defrag', { claudeAuth: signedIn });
-  assert.deepEqual(pairOf(defrag.nodes.n_defrag), ['claude-sonnet-5', undefined]);
+  assert.deepEqual(pairOf(defrag.nodes.n_defrag), ['claude-haiku-5-5', undefined], 'no defrag factory pick: the Quick jobs step\'s Worca default');
   const scan = await resolve('wf_workspace_scan', { claudeAuth: signedIn, isWorkspace: true });
   for (const id of ['n_scan', 'n_usage']) {
     const nc = scan.nodes[id];
@@ -97,23 +97,32 @@ test('signed out, Copilot roles: n_roles and n_reqroles take the roles (no step 
   assert.deepEqual(req.factoryNotes.map((n) => n.setting).sort(), ['secondOpinion'], 'the roles cover the plan and requirements reviews too');
 });
 
-test('signed out, no role: the defrag node names no model and records the factory as wanted', async () => {
+test('signed out: an empty role leaves the node null AND lists it in roleUnset', async () => {
   const r = await resolve('wf_memory_defrag', { claudeAuth: auth('signed-out') });
   assert.equal(r.nodes.n_defrag.model, undefined);
-  assert.deepEqual(r.nodes.n_defrag.wanted, { model: 'claude-sonnet-5', source: 'default' });
-  assert.deepEqual(r.factoryNotes, [{ setting: 'memoryDefrag', nodeId: 'n_defrag', wanted: { model: 'claude-sonnet-5' }, used: { model: null, effort: null } }]);
+  assert.equal(r.nodes.n_defrag.wanted, undefined, 'no factory pick to want');
+  assert.equal(r.factoryNotes, undefined);
   assert.equal(r.signInBlocked, undefined);
+  assert.deepEqual(r.roleUnset.map((u) => [u.nodeId, u.role]), [['n_defrag', 'quick']]);
+  assert.equal((await resolve('wf_memory_defrag', { claudeAuth: auth('signed-in') })).roleUnset, undefined);
 });
 
-test('signed out, a routed factory model is never dropped', async () => {
+test('an ignore (Auto) run lists nothing in roleUnset', async () => {
+  const r = await resolve('wf_memory_defrag', { claudeAuth: auth('signed-out'), ignoreProjectOverrides: true });
+  assert.equal(r.roleUnset, undefined);
+});
+
+test('signed out, a routed Quick role model on the defrag node is never dropped or refused', async () => {
   await addGlobalModel({ id: 'claude-sonnet-5', label: 'Sonnet 5 (gateway)', efforts: ['medium'], env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9' } });
+  writeUser({ modelRoles: { claude: { quick: { model: 'claude-sonnet-5' } } } });
   try {
     const out = auth('signed-out');
     const r = await resolve('wf_memory_defrag', { claudeAuth: out });
     assert.equal(r.nodes.n_defrag.model, 'claude-sonnet-5');
     assert.equal(r.factoryNotes, undefined);
+    assert.equal(r.roleUnset, undefined);
     assert.equal(out.calls, 0, 'no candidate needs the sign-in: no probe');
-  } finally { await removeGlobalModel('claude-sonnet-5'); }
+  } finally { await removeGlobalModel('claude-sonnet-5'); writeUser({}); }
 });
 
 test('signed out, a model whose own catalog env signs the CLI in: no factory drop and no refusal', async () => {
@@ -122,6 +131,7 @@ test('signed out, a model whose own catalog env signs the CLI in: no factory dro
   await addGlobalModel({ id: 'claude-opus-5-5', label: 'Opus 5.5 (Bedrock)', efforts: ['medium', 'high'], env: bedrock });
   try {
     const out = auth('signed-out');
+    writeUser({ modelRoles: { claude: { quick: { model: 'claude-sonnet-5' } } } });
     const defrag = await resolve('wf_memory_defrag', { claudeAuth: out });
     assert.equal(defrag.nodes.n_defrag.model, 'claude-sonnet-5');
     assert.equal(defrag.factoryNotes, undefined);
@@ -143,9 +153,10 @@ test('signed out, a catalog env that signs nothing in still needs the sign-in: a
   await addGlobalModel({ id: 'claude-sonnet-5', label: 'Sonnet 5 (no key)', efforts: ['medium'], env: { ANTHROPIC_API_KEY: '${WORCA_TEST_UNSET_KEY}' } });
   await addGlobalModel({ id: 'claude-opus-5-5', label: 'Opus 5.5 (flag off)', efforts: ['medium'], env: { CLAUDE_CODE_USE_BEDROCK: '0' } });
   try {
+    writeUser({ modelRoles: { claude: { quick: { model: 'claude-sonnet-5' } } } });
     const defrag = await resolve('wf_memory_defrag', { claudeAuth: auth('signed-out') });
-    assert.equal(defrag.nodes.n_defrag.model, undefined);
-    assert.deepEqual(defrag.factoryNotes.map((n) => n.setting), ['memoryDefrag']);
+    assert.equal(defrag.nodes.n_defrag.model, 'claude-sonnet-5', 'a stored role is never replaced');
+    assert.deepEqual(defrag.signInBlocked.map((b) => [b.model, b.source]), [['claude-sonnet-5', 'role']]);
     writeUser({ stepModels: { claude: { planReviewer: { model: 'claude-opus-5-5' } } } });
     const shape = await resolve('wf_shape', { claudeAuth: auth('signed-out') });
     assert.deepEqual(shape.signInBlocked.map((b) => [b.model, b.source]), [['claude-opus-5-5', 'slot']]);

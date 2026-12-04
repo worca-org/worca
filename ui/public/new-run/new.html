@@ -4,6 +4,7 @@
             <div>
               <div class="sub">Pick where it runs, describe the task, and run &middot; agents come tuned: open one only to change it</div>
             </div>
+            <span class="howto-slot" data-howto-slot="new"></span>
           </div>
 
           <div class="grid single">
@@ -129,14 +130,16 @@
                     <small class="hint" id="needsRepoNote" hidden>Some steps expect a code repository.</small>
                   </div>
 
-                  <!-- Engine (harness bridge §10.4): who runs the pipeline's agent nodes. Claude is
-                       the default and adds nothing to the run body; on Codex the run's titles, classifier,
-                       overview and PR description run on Codex too. Per run, never remembered. Advanced and up;
-                       Simple still shows it while the run is on another engine (a default, an Ask handoff). -->
+                  <!-- Default harness (harness bridge §10.4): who runs the pipeline's agent nodes that inherit
+                       or hold a soft pick; a step pinned to its own harness in Advanced › Agents runs there
+                       whatever this says. Claude is the default and adds nothing to the run body; on Codex the
+                       run's titles, classifier, overview and PR description run on Codex too. Per run, never
+                       remembered. Advanced and up; Simple still shows it while the run is on another engine
+                       (a default, an Ask handoff). -->
                   <div class="field field-compact" id="engine-row" data-min-level="advanced">
-                    <label for="engineSelect">Engine</label>
+                    <label for="engineSelect">Default harness</label>
                     <div class="select-wrap">
-                      <select id="engineSelect" class="select" aria-label="Engine">
+                      <select id="engineSelect" class="select" aria-label="Default harness" title="Steps set to inherit run here">
                         <option value="claude" selected>Claude</option>
                         <option value="codex">Codex</option>
                         <option value="copilot">Copilot</option>
@@ -366,13 +369,13 @@
                       <span class="txt">Mark this run: worca may answer for me</span>
                     </label>
                     <small class="hint" id="nightModeHint"></small>
-                    <!-- #943: a run without worca memory (no notes load, none are proposed). -->
+                    <!-- #943: a run without worca memory (no notes load, none are written). -->
                     <label class="switch-row" id="no-memory-row">
                       <input id="noMemory" class="sw-input" type="checkbox" role="switch">
                       <span class="switch"></span>
                       <span class="txt">Run without memory</span>
                     </label>
-                    <small class="hint" id="noMemoryHint">No memory notes load and the agents propose none. Use it to compare a run with and without memory.</small>
+                    <small class="hint" id="noMemoryHint">No memory notes load and the agents write none. Use it to compare a run with and without memory.</small>
 
                     <!-- Guardrails picker (built-ins + named sets; the selection IS the
                          run's policy, applied uniformly to every member). app.js populates
@@ -447,7 +450,7 @@
                        other way to start — Schedule… (once, later, or on a repeat). -->
                   <div class="btn-split" id="start-split">
                     <button type="submit" id="start-btn" class="btn btn-lg btn-primary">
-                      <svg id="start-btn-play" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4l14 8-14 8V4Z"></path></svg>
+                      <span id="start-btn-play" class="ic run-ic" aria-hidden="true" style="width: 14px; height: 14px;" data-run-icon=""><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 4l14 8-14 8V4Z" fill="currentColor" stroke="none"></path></svg></span>
                       <svg id="start-btn-clock" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" hidden><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 7.5V12l3 2"></path></svg>
                       <span id="start-btn-label">Start run</span>
                     </button>
@@ -455,7 +458,7 @@
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
                     </button>
                     <div class="menu btn-split-menu" id="start-menu" role="menu" hidden>
-                      <button type="button" class="menu-item" role="menuitem" id="start-menu-now"><b>Start run now</b><small>Begins immediately</small></button>
+                      <button type="button" class="menu-item" role="menuitem" id="start-menu-now"><span class="ic run-ic" aria-hidden="true" style="width: 14px; height: 14px;" data-run-icon=""><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 4l14 8-14 8V4Z" fill="currentColor" stroke="none"></path></svg></span><b>Start run now</b><small>Begins immediately</small></button>
                       <button type="button" class="menu-item" role="menuitem" id="start-menu-schedule"><b>Schedule…</b><small>Run once later, or on a repeat</small></button>
                     </div>
                   </div>

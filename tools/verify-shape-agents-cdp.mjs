@@ -259,8 +259,9 @@ for (const theme of THEMES) {
   await setTheme(theme);
   if (await waitFor("!!document.querySelector('.chat-rc-members .run-member')", `the feature card's run rows (${theme})`)) {
     await skipWelcome(); await reveal('.chat-rc-members');
-    const rowsText = await ev("[...document.querySelectorAll('.chat-rc-members .run-member .run-member-state')].map((n) => n.textContent)");
-    check(rowsText.includes('done') && rowsText.includes('writing tests'), `card rows, ${theme}: the short words (${JSON.stringify(rowsText)})`);
+    // Slice 8 (R-po-5): a marked done row shows no word; its title link is named "{title}, done".
+    const rowsText = await ev("[...document.querySelectorAll('.chat-rc-members .run-member')].map((li) => li.querySelector('.run-member-state')?.textContent ?? (/, done$/.test(li.querySelector('.run-member-title')?.getAttribute('aria-label') || '') ? 'done' : ''))");
+    check(rowsText.includes('done') && rowsText.includes('writing tests'), `card rows, ${theme}: the short words, a done row by its name (${JSON.stringify(rowsText)})`);
     judge('card run rows', theme, await ev(MEASURE('.chat-rc-members', '.run-member', '.status-dot', '.run-member-title')), { long: false, every: true });
   }
   await shot(`app-build-${theme}`);

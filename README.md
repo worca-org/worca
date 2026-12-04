@@ -16,7 +16,7 @@ Agents run on Claude Code by default, or (beta) on Codex, the GitHub Copilot CLI
 Gemini CLI, Goose, OpenCode or Qwen Code. You drive Worca from a web UI, a CLI, a `/worca`
 skill inside Claude Code, or a chat on Telegram, Slack, Discord or Teams.
 
-[![Worca architecture diagram: you reach Worca through the web UI, the CLI, the /worca skill or chat on Telegram, Slack, Discord and Teams; the Worca host, a dev machine or a server, runs @worca/app with its engine, agents, workflows, guardrails, costs and budgets, and plugins, and drives N headless Claude Code harnesses that talk to Anthropic Cloud, a gateway or proxy, an air-gapped on-prem or dev-machine endpoint, or Bedrock/Vertex](docs/screenshots/architecture.png)](docs/ARCHITECTURE.md)
+[![Worca architecture diagram: you reach Worca through the web UI, the CLI, the /worca skill or chat on Telegram, Slack, Discord and Teams; the Worca host, a dev machine or a server, runs @worca/app with its engine, agents, workflows, guardrails, costs and budgets, and plugins, and drives headless agent harnesses (Claude Code by default, or Codex, Copilot, Cursor, Gemini CLI, Goose, OpenCode or Qwen Code) that talk to a vendor cloud, a gateway or proxy, an air-gapped on-prem or dev-machine endpoint, or Bedrock/Vertex](docs/screenshots/architecture.png)](docs/ARCHITECTURE.md)
 
 ## Why Worca
 
@@ -48,7 +48,7 @@ worca ui
 ```
 
 Open `http://127.0.0.1:4317`, add a project under **Projects › Add project**, then click
-**New pipeline**, describe the task and press **Start run**. Turn on **Mock mode** to run
+**New** at the top of the Runs page, describe the task and press **Start run**. Turn on **Mock mode** to run
 the whole pipeline offline, with no tokens and no cost.
 
 From a terminal, inside a project:

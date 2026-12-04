@@ -936,3 +936,28 @@ test('Design is a tab like the others: its tab shows in the row with its name, a
   assert.deepEqual(b.tabsText(), ['Design', 'Design 2']);
   assert.ok(!b.panel.root.classList.contains('is-lone'));
 });
+
+// One Design tab per design: a kind's optional pick(candidates) chooses the tab its icon shows (a tab, 'fresh' for a
+// new one, null for the newest), and the public setTabState repaints the strip's title.
+test('showKind honours the kind\'s pick: a tab, fresh, or null (the newest); setTabState repaints the title', async () => {
+  let answer = null;
+  const seen = [];
+  const pickKind = (log) => ({ ...fakeKind('files', 30, log), title: (t) => t.state?.title || 'Files',
+    pick: (candidates) => { seen.push(candidates.map((t) => t.id)); return typeof answer === 'function' ? answer(candidates) : answer; } });
+  const b = boot({ ctx: OS_CHAT_A, extra: [pickKind] });
+  const first = await b.panel.showKind('files', { fresh: true });
+  const second = await b.panel.showKind('files', { fresh: true });
+  assert.deepEqual(seen, [], 'fresh never asks');
+  answer = (c) => c.find((t) => t.id === first.id);
+  assert.equal((await b.panel.showKind('files')).id, first.id, 'the picked tab, not the newest');
+  assert.deepEqual(seen.at(-1).sort(), [first.id, second.id].sort(), 'the kind\'s tabs in view');
+  answer = 'fresh';
+  const third = await b.panel.showKind('files');
+  assert.notEqual(third.id, first.id);
+  assert.notEqual(third.id, second.id);
+  answer = null;
+  assert.equal((await b.panel.showKind('files')).id, third.id, 'null: the newest');
+  b.panel.setTabState(first.id, { title: 'Renamed' });
+  assert.ok(b.tabsText().includes('Renamed'), b.tabsText().join(','));
+  assert.equal(b.model.get(first.id).state.title, 'Renamed');
+});

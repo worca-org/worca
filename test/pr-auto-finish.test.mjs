@@ -387,8 +387,8 @@ test('one: 409 already shipping is a no-op; a 409 ACCEPTANCE_INCOMPLETE is held;
   assert.equal(w.notifs.length, 1);
 });
 
-test('one: a not-ready 409 (a round or extra run began during the account check) records nothing and the next settle ships', async () => {
-  for (const code of ['ROUND_LIVE', 'NOT_READY']) {
+test('one: a not-ready 409 (a round or extra run began during the account check, or the flag turned off) records nothing and the next settle ships', async () => {
+  for (const code of ['ROUND_LIVE', 'NOT_READY', 'STACKED_ONLY']) {
     const w = sliceWorld(feature());
     w.shipResult = () => ({ status: 409, body: { code, error: 'still going' } });
     await w.fin.afterSettled(slice('s2'));
@@ -538,15 +538,224 @@ test('small runs C5: a verify-exempt settle records "skipped" and calls the one-
   assert.equal(w.ships.length, 1, 'once');
 });
 
-test('D1: a marked feature with slices one: each settled slice and shipOne record a quiet skip; no waiting text, no ship', async () => {
-  const w = sliceWorld(feature({ marked: true }));
+// ── A feature planned in small runs ships as one pull request (R-arch-1) ──────────────────────────────────────────
+const FIVE = ['s1', 's2', 's3', 's4', 's5'];
+const PER_RUN = 'small runs ship a PR per run';   // the flag-off reason, word for word as before
+/** A marked 5-run feature set to `slices`, with the finisher's small-runs flag `on`. `done.ready`/`done.mode` drive its view. */
+function markedWorld({ on = true, slices: mode = 'one', setting = {} } = {}) {
+  const done = { ready: false, mode: null };
+  const f = feature({ pids: FIVE, marked: true, setting: SETTING({ slices: mode, ...setting }) });
+  f.view = () => ({ id: 'f1', title: 'Charts', ship: { ready: done.ready, mode: done.mode },
+    slices: FIVE.map((p, i) => ({ index: i + 1, pipelineId: p, kind: null })) });
+  const w = world({ runs: Object.fromEntries(FIVE.map((p) => [p, { pa: PA() }])), features: { f1: f } });
+  w.deps.smallRunsOn = () => on;
+  w.fin = createPrAutoFinisher(w.deps);
+  return { w, done };
+}
+const outcomes = (w) => FIVE.map((id) => w.runs[id].pa.outcome);
+
+test('a marked feature with slices one, flag on: no per-run PR, one ship, one feature outcome', async () => {
+  const { w, done } = markedWorld();
+  for (const id of FIVE.slice(0, 4)) await w.fin.afterSettled(slice(id));
+  assert.deepEqual(outcomes(w).slice(0, 4).map((o) => o.status), ['waiting', 'waiting', 'waiting', 'waiting']);
+  assert.equal(w.ships.length, 0, 'not every run is done');
+  done.ready = true;
+  await w.fin.afterSettled(slice('s5'));
+  assert.deepEqual(outcomes(w).map((o) => o.status), FIVE.map(() => 'waiting'), 'no run records a PR of its own');
+  assert.equal(w.members.length, 0, 'openMemberPr is never called');
+  assert.equal(w.opened.length, 0);
+  assert.deepEqual(w.ships.map((s) => [s.id, s.mode]), [['f1', 'one']]);
+  const o = w.features.f1.setting.outcome;
+  assert.deepEqual([o.status, o.final, o.urls], ['opened', true, ['https://github.com/o/r/pull/99']]);
+  // Shipped as One: neither a second look at the feature nor a run settling again opens anything.
+  done.mode = 'one'; done.ready = false;
+  await w.fin.maybeShipOne('f1');
+  delete w.runs.s1.pa.outcome;
   await w.fin.afterSettled(slice('s1'));
-  await w.fin.afterSettled(slice('s2'));
-  for (const id of ['s1', 's2']) assert.deepEqual([w.runs[id].pa.outcome.status, w.runs[id].pa.outcome.reason], ['skipped', 'small runs ship a PR per run']);
+  assert.equal(w.ships.length, 1);
+  assert.equal(w.members.length, 0);
+  assert.match(w.runs.s1.pa.outcome.reason, /^the feature already shipped as one PR/);
+});
+
+test('a marked feature with slices one, flag off, records skipped with the reason as before and calls shipFeatureNow 0 times', async () => {
+  const { w, done } = markedWorld({ on: false });
+  done.ready = true;
+  for (const id of FIVE) await w.fin.afterSettled(slice(id));
+  assert.deepEqual(outcomes(w).map((o) => [o.status, o.reason]), FIVE.map(() => ['skipped', PER_RUN]));
   assert.deepEqual(w.logs, [], 'quiet: no log line, never the one-PR waiting text');
-  assert.equal(w.ships.length, 0);
   await w.fin.maybeShipOne('f1');
   assert.equal(w.ships.length, 0);
-  assert.deepEqual([w.features.f1.setting.outcome.status, w.features.f1.setting.outcome.reason], ['skipped', 'small runs ship a PR per run']);
+  assert.equal(w.members.length, 0);
+  assert.deepEqual([w.features.f1.setting.outcome.status, w.features.f1.setting.outcome.reason], ['skipped', PER_RUN]);
   assert.deepEqual([w.notices, w.notifs, w.logs], [[], [], []]);
+});
+
+test('a marked feature with slices each still opens a PR per run', async () => {
+  const { w } = markedWorld({ slices: 'each' });
+  for (const id of FIVE) await w.fin.afterSettled(slice(id));
+  assert.deepEqual(w.members.map((m) => m.id), FIVE);
+  assert.equal(w.ships.length, 0);
+});
+
+test('a feature outcome recorded skipped under the old rule stays settled and is not rewritten', async () => {
+  const stored = { status: 'skipped', final: true, reason: 'small runs ship a PR per run', at: '2026-03-01T00:00:00.000Z' };
+  const { w, done } = markedWorld({ setting: { outcome: { ...stored } } });
+  done.ready = true;
+  await w.fin.maybeShipOne('f1');
+  assert.equal(w.ships.length, 0);
+  assert.deepEqual(w.features.f1.setting.outcome, stored);
+});
+
+// ── Slice 9 (R-po-4): an unacknowledged Verifier note holds the feature's one PR; only a person clears it ─────
+const notesRefusal = (n) => ({ error: `Acknowledge the Verifier's note${n === 1 ? '' : 's'} to ship`, code: 'FINDINGS_UNACKNOWLEDGED',
+  missing: [], notes: Array.from({ length: n }, (_, i) => `note-${i + 1}`) });
+const NOTES_HELD = (n) => `The feature's pull request waits for you to acknowledge the Verifier's note${n === 1 ? '' : 's'}. It opens once you do, or ship it from the Ship card.`;
+
+test('one: a FINDINGS_UNACKNOWLEDGED refusal is held with reason findings, ships nothing, notices once, and ships once acknowledged', async () => {
+  for (const n of [1, 2]) {
+    let open = n;
+    const w = sliceWorld(feature());
+    w.deps.acceptanceRefusal = () => (open ? notesRefusal(open) : null);
+    w.fin = createPrAutoFinisher(w.deps);
+    await w.fin.afterSettled(slice('s2'));
+    assert.equal(w.ships.length, 0, 'shipFeatureNow is never called');
+    const o = w.features.f1.setting.outcome;
+    assert.deepEqual([o.status, o.final, o.reason, o.left], ['held', false, 'findings', n]);
+    assert.deepEqual(w.notices.map((x) => x.text), [NOTES_HELD(n)]);
+    assert.ok(logTexts(w).includes(NOTES_HELD(n)), logTexts(w).join('\n'));
+    await w.fin.maybeShipOne('f1');
+    assert.deepEqual([w.ships.length, w.notices.length], [0, 1], 'still held: no second notice');
+    open = 0;
+    await w.fin.onAcceptanceChanged('f1');
+    assert.deepEqual([w.ships.length, w.features.f1.setting.outcome.status], [1, 'opened']);
+  }
+});
+
+test('one: a 409 FINDINGS_UNACKNOWLEDGED ship answer is held with reason findings, not blocked', async () => {
+  const w = sliceWorld(feature());
+  w.shipResult = () => ({ status: 409, body: notesRefusal(2) });
+  await w.fin.afterSettled(slice('s2'));
+  const o = w.features.f1.setting.outcome;
+  assert.deepEqual([o.status, o.final, o.reason, o.left], ['held', false, 'findings', 2]);
+  assert.deepEqual(w.notices.map((x) => x.text), [NOTES_HELD(2)]);
+  assert.equal(w.notifs.length, 0, 'no problem notification');
+});
+
+// ── Slice 15 (R-arch-4): with the small-runs flag on, the notes hold names each waiting note by its position ──────
+const ANSWER_HELD = (which) => `The feature's pull request waits for your answer to the Verifier's ${which} (Accept as it is, Fix before shipping or Follow up later). It opens once you answer, or ship it from the Ship card.`;
+const NOTE_IDS = ['note-1', 'note-2', 'note-3'];
+/** An unmarked-feature world whose view lists three notes, with the finisher's small-runs flag `on`. */
+function answerWorld({ on = true } = {}) {
+  const f = feature();
+  const view = f.view;
+  f.view = () => { const v = view(); return { ...v, ship: { ...v.ship, smallRuns: { findings: { items: NOTE_IDS.map((id) => ({ id, text: id, ack: null })) } } } }; };
+  const w = sliceWorld(f);
+  w.deps.smallRunsOn = () => on;
+  return w;
+}
+const refusalOf = (notes) => ({ ...notesRefusal(notes.length), notes });
+
+test('s15 one: flag on, the notes hold names the waiting notes by position, on the gate and on a 409 ship answer', async () => {
+  for (const [notes, which] of [[['note-2'], 'note 2'], [['note-1', 'note-3'], 'notes 1 and 3'], [NOTE_IDS, 'notes 1, 2 and 3']]) {
+    for (const path of ['gate', 'ship']) {
+      const w = answerWorld();
+      if (path === 'gate') w.deps.acceptanceRefusal = () => refusalOf(notes);
+      else w.shipResult = () => ({ status: 409, body: refusalOf(notes) });
+      w.fin = createPrAutoFinisher(w.deps);
+      await w.fin.afterSettled(slice('s2'));
+      const o = w.features.f1.setting.outcome;
+      assert.deepEqual([o.status, o.final, o.reason, o.left], ['held', false, 'findings', notes.length], `${path} ${which}`);
+      assert.deepEqual(w.notices.map((x) => x.text), [ANSWER_HELD(which)], `${path} ${which}`);
+      assert.ok(logTexts(w).includes(ANSWER_HELD(which)), logTexts(w).join('\n'));
+    }
+  }
+});
+
+test('s15 one: a note id the view does not list is dropped from the text; with none listed it reads as before', async () => {
+  const run = async (notes) => {
+    const w = answerWorld();
+    w.deps.acceptanceRefusal = () => refusalOf(notes);
+    w.fin = createPrAutoFinisher(w.deps);
+    await w.fin.afterSettled(slice('s2'));
+    return w.notices.map((x) => x.text);
+  };
+  assert.deepEqual(await run(['note-9', 'note-3']), [ANSWER_HELD('note 3')], 'no position 0 or -1 reaches the text');
+  assert.deepEqual(await run(['note-9']), [NOTES_HELD(1)]);
+});
+
+test('s15 one: flag off, the notes hold reads byte for byte as before', async () => {
+  const w = answerWorld({ on: false });
+  w.deps.acceptanceRefusal = () => refusalOf(['note-2']);
+  w.fin = createPrAutoFinisher(w.deps);
+  await w.fin.afterSettled(slice('s2'));
+  assert.deepEqual(w.notices.map((x) => x.text), [NOTES_HELD(1)]);
+});
+
+// ── Slice 16 (R-arch-5): a Fix now note with no run holds the one PR; the text names the run still to add ───────
+const FIX_HELD = (what) => `The feature's pull request waits for you to add ${what}. Add it from the Ship card; the Verifier checks again once it is built.`;
+/** As answerWorld, with the view's items carrying their answers: note-1 and note-3 on `answers`. */
+function fixWorld(answers, { on = true } = {}) {
+  const f = feature();
+  const view = f.view;
+  const items = NOTE_IDS.map((id) => ({ id, text: id, ack: null, answer: null, ...(answers[id] || {}) }));
+  f.view = () => { const v = view(); return { ...v, ship: { ...v.ship, smallRuns: { findings: { items } } } }; };
+  const w = sliceWorld(f);
+  w.deps.smallRunsOn = () => on;
+  return w;
+}
+const holdOf = async (w, notes, path) => {
+  if (path === 'gate') w.deps.acceptanceRefusal = () => refusalOf(notes);
+  else w.shipResult = () => ({ status: 409, body: refusalOf(notes) });
+  w.fin = createPrAutoFinisher(w.deps);
+  await w.fin.afterSettled(slice('s2'));
+  return { outcome: w.features.f1.setting.outcome, texts: w.notices.map((x) => x.text) };
+};
+
+test('R-qa-9: one Fix now note with no run: the hold names "the fix run of the Verifier\'s note 1", on the gate and on a 409', async () => {
+  for (const path of ['gate', 'ship']) {
+    const w = fixWorld({ 'note-1': { answer: 'fix' } });
+    const { outcome, texts } = await holdOf(w, ['note-1'], path);
+    assert.deepEqual([outcome.status, outcome.final, outcome.reason, outcome.left], ['held', false, 'findings', 1], path);
+    assert.deepEqual(texts, [FIX_HELD("the fix run of the Verifier's note 1")], path);
+    assert.ok(logTexts(w).includes(texts[0]), logTexts(w).join('\n'));
+    assert.equal(w.ships.length, path === 'gate' ? 0 : 1, path);
+  }
+});
+
+test('s16: two Fix now notes with no run are named together', async () => {
+  const w = fixWorld({ 'note-1': { answer: 'fix' }, 'note-3': { answer: 'fix' } });
+  const { texts } = await holdOf(w, ['note-1', 'note-3'], 'gate');
+  assert.equal(texts.length, 1);
+  assert.match(texts[0], /^The feature's pull request waits for you to add the fix runs of the Verifier's notes 1 and 3\. /);
+  assert.doesNotMatch(texts[0], /your answer/, 'the person already answered them');
+});
+
+test('s16: an unanswered note and a Fix now note: both sentences, the answer first, joined by one space', async () => {
+  const w = fixWorld({ 'note-1': { answer: 'fix' } });
+  const { outcome, texts } = await holdOf(w, ['note-1', 'note-2'], 'gate');
+  assert.equal(outcome.left, 2);
+  assert.deepEqual(texts, [`${ANSWER_HELD('note 2')} ${FIX_HELD("the fix run of the Verifier's note 1")}`]);
+});
+
+test('s16: flag off, a stored Fix now note reads byte for byte as before', async () => {
+  const w = fixWorld({ 'note-1': { answer: 'fix' } }, { on: false });
+  const { texts } = await holdOf(w, ['note-1'], 'gate');
+  assert.deepEqual(texts, [NOTES_HELD(1)]);
+});
+
+// ── Shaper slice 12 (Step 6): the held notice of a marked feature with the flag on says "criterion" ──────────────────
+test('slice 12: one, a marked feature with the flag on: the held notice waits for every agreed criterion; unmarked keeps "requirement"', async () => {
+  const noticeOf = async (marked) => {
+    const acceptance = () => ({ ready: false, items: [{ id: 'a', pass: false }, { id: 'b', pass: false }] });
+    const w = sliceWorld(feature({ acceptance, marked }));
+    w.deps.smallRunsOn = () => true;
+    w.fin = createPrAutoFinisher(w.deps);
+    await w.fin.afterSettled(slice('s2'));
+    assert.equal(w.features.f1.setting.outcome.status, 'held');
+    assert.equal(w.notices.length, 1);
+    return w.notices[0].text;
+  };
+  const tail = 'to be marked (2 left). It opens when the last one is marked, or ship it from the Ship card.';
+  assert.equal(await noticeOf(true), `The feature's pull request waits for every agreed criterion ${tail}`);
+  assert.equal(await noticeOf(false), `The feature's pull request waits for every agreed requirement ${tail}`);
 });

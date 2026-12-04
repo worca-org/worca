@@ -6,8 +6,6 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -27,6 +25,7 @@ import { GUARDRAIL_PRESETS } from '../src/core/guardrails.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
 import { htmlToText } from '../src/core/ask/html-text.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -394,11 +393,17 @@ const tools = createAskTools(fake);
 test('propose_run explains the "Chat runs: source branch" modes and says to ask the user for the branch', () => {
   const def = tools.list().find((d) => d.name === 'propose_run');
   const text = `${def.description} ${def.inputSchema.properties.sourceBranch.description}`;
-  assert.match(text, /Only when the chat names one/);
-  assert.match(text, /Ask me on the card/);
-  assert.match(text, /Current \(checked out\)/);
+  for (const label of ['Auto (HEAD)', 'Chat asks me', 'Chat decides', 'Fixed branch']) assert.ok(text.includes(label), label);
   assert.match(text, /ask the user which branch/i);
-  assert.match(def.description, /never guess/i);
+  assert.match(text, /Chat decides = you may choose a branch/);
+  assert.match(def.description, /only when the source branch line of the context says Chat decides/);
+});
+
+test('propose_run says the source-branch setting is the project\'s, set in its Settings › Chat', () => {
+  const text = tools.list().find((d) => d.name === 'propose_run').inputSchema.properties.sourceBranch.description;
+  assert.match(text, /the project's "Chat runs: source branch" setting/);
+  assert.match(text, /Settings › Chat/);
+  assert.doesNotMatch(text, /the user's "Chat runs/);
 });
 
 test('list(): forty-five tools with JSON-Schema inputs', () => {
@@ -825,7 +830,7 @@ test('defaultToolDeps.listAttachments: thread-scoped, empty without a thread, []
       // Same contract as the sibling pinnedScope dep and the parent path (turn.mjs): the ledger is
       // context for the card, so a locked/corrupt store means "no attachments", not a failed tool call.
       const prev = process.env.WORCA_HOME;
-      const blocked = join(mkdtempSync(join(tmpdir(), 'worca-ask-deps-')), 'not-a-dir');
+      const blocked = join(tmpDir('worca-ask-deps-'), 'not-a-dir');
       writeFileSync(blocked, 'x');            // getDb() mkdirSync's the home first: a FILE there throws
       closeDb();                              // drop the handle opened at the temp home
       process.env.WORCA_HOME = blocked;
@@ -991,11 +996,11 @@ test('get_run PR urls are sanitised: control chars, scheme, credentials, query, 
 
 // ── real readers on a temp home ──────────────────────────────────────────────
 test('temp home: a seeded project run and a seeded workspace run round-trip through the real deps', async () => {
-  const projectDir = mkdtempSync(join(tmpdir(), 'worca-ask-tools-proj-'));
+  const projectDir = tmpDir('worca-ask-tools-proj-');
   const [project] = await addProject({ name: 'demo', path: projectDir });
   const seeded = await seedPipeline(projectDir, { title: 'Seeded run', status: 'done', prompt: 'do the thing', branch: { source: 'main', feature: 'worca-cc/seeded' } });
   await writeFile(join(seeded.dir, 'diff-patch.patch'), DIFF, 'utf8');
-  const wsDir = mkdtempSync(join(tmpdir(), 'worca-ask-tools-ws-'));
+  const wsDir = tmpDir('worca-ask-tools-ws-');
   const members = [{ projectKey: 'team-00000001', projectDir: wsDir, projectName: 'team' }];
   const wsSeed = await seedWorkspacePipeline(wsDir, 'wks-team-0000abcd',
     { title: 'WS run', status: 'done', workspaceId: 'wks-team-0000abcd', workspaceName: 'Team', projectKeys: ['team-00000001'], projects: members }, members);
@@ -1074,7 +1079,7 @@ test('temp home: a seeded project run and a seeded workspace run round-trip thro
 test('list_run_artifacts / read_run_artifact / get_run_progress over real deps', async () => {
   const { recordArtifact, writeDecomposition, listRunArtifacts } = await import('../src/core/artifacts.mjs');
   const { writeFileSync, mkdirSync } = await import('node:fs');
-  const projectDir = mkdtempSync(join(tmpdir(), 'worca-ask-art-proj-'));
+  const projectDir = tmpDir('worca-ask-art-proj-');
   await addProject({ name: 'artdemo', path: projectDir });
   const seeded = await seedPipeline(projectDir, { title: 'Art run', status: 'done', phase: 'review' });
   writeFileSync(join(seeded.dir, 'plan.md'), '# Plan\ncover feature X\n');
@@ -1398,6 +1403,8 @@ test('propose_run: shape and assess exist only with the perspective keys', async
       assert.deepEqual(s.properties.assess.properties.size.enum, ['small', 'medium', 'large']);
       assert.equal(s.properties.assess.properties.openDecisions.maxItems, 6);
       assert.deepEqual(s.properties.assess.properties.perspectives.items.enum, [...PERSPECTIVE_KEYS]);
+      assert.equal(s.properties.assess.properties.runAsIs.type, 'boolean');
+      assert.match(s.properties.assess.properties.runAsIs.description, /just run it/);
     } },
     { name: 'defaultToolDeps carries the perspective keys', run: () => {
       const d = defaultToolDeps({ threadId: null });
@@ -1479,7 +1486,7 @@ test('defaultToolDeps: list_presets shows a preset naming no guardrails as the i
 });
 
 test('temp home: list_runs pr and get_run read real pr_url, member PRs and pr_watch_runs', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-ask-tools-pr-'));
+  const dir = tmpDir('worca-ask-tools-pr-');
   await addProject({ name: 'prdemo', path: dir });
   const creator = await seedPipeline(dir, { title: 'Creator', status: 'done' });
   const fixer = await seedPipeline(dir, { title: 'Fixer', status: 'done' });
@@ -1489,7 +1496,7 @@ test('temp home: list_runs pr and get_run read real pr_url, member PRs and pr_wa
   setWatch({ prUrl: url, pipelineId: creator.id });
   getDb().prepare('INSERT INTO pr_watch_runs (run_id, pr_url, pipeline_id, created_at) VALUES (?, ?, ?, ?)')
     .run('fixrun-1', url, fixer.id, new Date().toISOString());
-  const wsDir = mkdtempSync(join(tmpdir(), 'worca-ask-tools-prws-'));
+  const wsDir = tmpDir('worca-ask-tools-prws-');
   const members = [{ projectKey: 'team-00000009', projectDir: wsDir, projectName: 'team' }];
   const ws = await seedWorkspacePipeline(wsDir, 'wks-pr-0000abcd',
     { title: 'WS', status: 'done', workspaceId: 'wks-pr-0000abcd', workspaceName: 'PR', projectKeys: ['team-00000009'], projects: members }, members);
@@ -1539,4 +1546,20 @@ test('Small runs C4: change_requirement is listed only with the small-runs bundl
     .call('change_requirement', { featureId: 'f1', requirement: 'R-po-1', text: 'retry once', reason: 'r' });
   assert.deepEqual([ok.ok, ok.requested], [true, { kind: 'requirement', featureId: 'f1', requirement: 'R-po-1', text: 'retry once', reason: 'r' }]);
   assert.deepEqual(seen.at(-1), ['requirement', { featureId: 'f1', requirement: 'R-po-1', text: 'retry once', reason: 'r' }]);
+});
+
+// "Plan it first?" (shape-choice.mjs): ask_question in a browser chat is a second listing variant.
+test('ask_question: browser variant only with shapeChoice plus shape fields and no composer; the channel variant is untouched', async () => {
+  const { PERSPECTIVE_KEYS } = await import('../src/shared/shape/perspectives.mjs');
+  const names = (deps) => createAskTools({ limits: ASK_LIMITS, ...deps }).list().filter((d) => d.name === 'ask_question');
+  const gate = { gate: () => ({ kind: 'mint' }), validateQuestion: () => ({ ok: true, card: {} }) };
+  assert.equal(names({}).length, 0);
+  assert.equal(names({ shapeChoice: gate }).length, 0, 'no shape fields: not listed');
+  assert.equal(names({ shapeChoice: gate, perspectiveKeys: [...PERSPECTIVE_KEYS], askMode: 'composer' }).length, 0, 'not on a composer');
+  const [browser] = names({ shapeChoice: gate, perspectiveKeys: [...PERSPECTIVE_KEYS] });
+  assert.match(browser.description, /"plan it first\?" question/);
+  assert.deepEqual(Object.keys(browser.inputSchema.properties), ['answer', 'question', 'heading', 'why', 'options']);
+  const [channel] = names({ chatQuestions: { validate: () => ({ ok: true }) }, shapeChoice: gate, perspectiveKeys: [...PERSPECTIVE_KEYS] });
+  assert.match(channel.description, /chat-channel conversation/);
+  assert.deepEqual(Object.keys(channel.inputSchema.properties), ['answer', 'question', 'options', 'placeholder']);
 });

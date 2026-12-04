@@ -2,9 +2,8 @@
 // fixtures (test/fixtures/gemini), the policy rule plan, error classes, preflight and the spawn path.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   buildGeminiArgs, createGeminiNormalizer, classifyGeminiError, GEMINI_SESSION_PREFIX, geminiRulePlan, geminiPolicyToml, geminiPathPattern,
@@ -15,14 +14,16 @@ import { projectFileOwned } from '../src/core/engines/project-files.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { EVENT_TYPES, isNormalized } from '../src/core/engines/events.mjs';
 import { CAPABILITY_KEYS } from '../src/core/engines/capabilities.mjs';
+import { GUARDRAIL_PRESETS, guardrailsToPermissionRules } from '../src/core/guardrails.mjs';
 import { fakeGemini, geminiReplyLines } from './helpers/fake-gemini-family.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const FIX = new URL('./fixtures/gemini/', import.meta.url);
 const fixture = (name) => readFileSync(new URL(name, FIX), 'utf8');
 const frames = (name) => fixture(name).split('\n').filter(Boolean).map((l) => JSON.parse(l));
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
 const dirs = [];
-const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'worca-gemini-')); dirs.push(d); return d; };
+const tmp = () => { const d = tmpDir('worca-gemini-'); dirs.push(d); return d; };
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const replay = (name, opts) => { const n = createGeminiNormalizer(opts); return { events: frames(name).flatMap((f) => n.push(f)), final: n.finish() }; };
 
@@ -109,6 +110,7 @@ test('error classes', () => {
 test('unknown resume and a broken policy file are recognized from their captured stderr', () => {
   assert.match(fixture('resume-unknown.stderr.txt'), GEMINI_RESUME_NOT_FOUND_RE);
   assert.match(fixture('policy-error.stderr.txt'), GEMINI_POLICY_ERROR_RE);
+  assert.match(fixture('policy-unsafe-pattern.stderr.txt'), GEMINI_POLICY_ERROR_RE);
 });
 
 test('capabilities: declared from the spike, cost is false', () => {
@@ -132,7 +134,7 @@ test('rule plan: shell, web and MCP tool rules held; command and path rules part
     ['web_fetch', undefined, undefined],
     ['google_web_search', undefined, undefined],
     ['delete_repo', undefined, 'github'],
-    [undefined, undefined, 'slack'],
+    ['*', undefined, 'slack'],
   ]);
   const env = new RegExp(p.rules[3].argsPattern);
   assert.ok(env.test('{"file_path":".env"}') && env.test('{"file_path":"/w/x/.env"}'));
@@ -173,12 +175,43 @@ test('path rules: long Windows paths, either letter case on Windows and macOS, a
 });
 
 test('policy TOML: one [[rule]] per rule, deny at the top of the admin tier, every string quoted', () => {
-  const toml = geminiPolicyToml(geminiRulePlan({ deny: ['Bash(git push:*)', 'mcp__gh__x'] }).rules);
+  const toml = geminiPolicyToml(geminiRulePlan({ deny: ['Bash(git push:*)', 'mcp__gh__x', 'mcp__web'] }).rules);
   assert.equal(toml, [
     '[[rule]]', 'toolName = "run_shell_command"', 'commandPrefix = "git push"', 'decision = "deny"', 'priority = 999',
     'denyMessage = "worca guardrail: Bash(git push:*)"', '',
     '[[rule]]', 'toolName = "x"', 'mcpName = "gh"', 'decision = "deny"', 'priority = 999', 'denyMessage = "worca guardrail: mcp__gh__x"', '',
+    // Gemini's schema needs a toolName on every rule; a rule without one drops the whole file.
+    '[[rule]]', 'toolName = "*"', 'mcpName = "web"', 'decision = "deny"', 'priority = 999', 'denyMessage = "worca guardrail: mcp__web"', '',
   ].join('\n'));
+});
+
+// Gemini CLI 0.71's argsPattern checks (packages/core/src/policy/utils.ts compileArgsPattern; RE2 in JS syntax): it
+// refuses a pattern longer than 2048 characters, one RE2 cannot compile, and one holding a group with a quantifier
+// character that is itself followed by one (the `?` of `(?:` counts) — and drops the rule. worca then stops the run.
+const GEMINI_NESTED_QUANTIFIER = /\([^)]*[*+?{][^\n\r\u2028\u2029]*\)[*+?{]/;
+const GEMINI_MAX_PATTERN_LENGTH = 2048;
+const NOT_RE2 = /\(\?<?[=!]|\\[1-9]|\\k</;   // lookaround and backreferences
+const assertGeminiLoads = (pattern, what) => {
+  assert.doesNotMatch(pattern, GEMINI_NESTED_QUANTIFIER, `${what}: a quantified group Gemini refuses — ${pattern}`);
+  assert.ok(pattern.length <= GEMINI_MAX_PATTERN_LENGTH, `${what}: ${pattern.length} characters`);
+  assert.doesNotMatch(pattern, NOT_RE2, `${what}: not RE2`);
+  assert.doesNotThrow(() => new RegExp(pattern), what);
+};
+
+test('path rules pass Gemini CLI 0.71\'s pattern checks: the Normal and Secure sets and every anchor kind', () => {
+  assert.match(String.raw`"(?:[^"]*(?:/|\\\\))?\.[Ee][Nn][Vv]"`, GEMINI_NESTED_QUANTIFIER, 'the check refuses what 0.71.1 refused');
+  const homes = ['/Users/zed', String.raw`C:\Users\zed`, String.raw`\\server\home\zed`, `/home/${'a-long-user-name.'.repeat(4)}/work`];
+  for (const level of ['normal', 'secure']) {
+    for (const home of homes) {
+      const paths = geminiRulePlan(guardrailsToPermissionRules(GUARDRAIL_PRESETS[level]), { home }).rules.filter((r) => r.argsPattern);
+      assert.ok(paths.length > 30, `${level}: path rules written`);
+      for (const r of paths) assertGeminiLoads(r.argsPattern, `${level} ${r.rule} (home ${home})`);
+    }
+  }
+  const bodies = ['//etc/**', '//**/.env*', '//**/secrets/**', '~/.ssh/**', '~/.npmrc', '.env', './secret.txt', '/src/**/*.key', '**/.git/config', 'a?b*'];
+  for (const caseInsensitive of [true, false]) {
+    for (const home of homes) for (const b of bodies) assertGeminiLoads(geminiPathPattern(b, home, { caseInsensitive }), `${b} (home ${home}, ci ${caseInsensitive})`);
+  }
 });
 
 test('preflight: missing binary refuses; no sign-in refuses; a key or a chosen sign-in passes', POSIX, async () => {
@@ -186,6 +219,8 @@ test('preflight: missing binary refuses; no sign-in refuses; a key or a chosen s
   const fake = fakeGemini(tmp(), 'x');
   const home = tmp();
   assert.match((await geminiPreflight({ bin: fake.bin, env: { HOME: home } })).refusal, /not signed in/);
+  assert.equal((await geminiPreflight({ bin: fake.bin, env: { HOME: home } })).cause, 'signin');
+  assert.equal((await geminiPreflight({ bin: join(tmp(), 'nope') })).cause, 'missing');
   assert.deepEqual(await geminiPreflight({ bin: fake.bin, env: { HOME: home, GEMINI_API_KEY: 'k' } }), {});
   mkdirSync(join(home, '.gemini'));
   writeFileSync(join(home, '.gemini', '.env'), 'export GEMINI_API_KEY=abc\n');
@@ -263,9 +298,20 @@ test('spawn: deny rules ride an --admin-policy file outside the checkout, remove
   assert.ok(!existsSync(file), 'the policy file is removed after the spawn');
 });
 
-test('spawn: a policy file Gemini rejects stops the run (it would run with no rule)', POSIX, async () => {
+test('spawn: a policy file Gemini rejects stops the run (it would run with no rule), with Gemini\'s reason', POSIX, async () => {
   const fake = fakeGemini(tmp(), 'ok', { stderr: fixture('policy-error.stderr.txt') });
-  await assert.rejects(runGeminiProcess({ cwd: tmp(), bin: fake.bin, prompt: 'go', permissionRules: { deny: ['Bash'] } }), /policy file/i);
+  await assert.rejects(runGeminiProcess({ cwd: tmp(), bin: fake.bin, prompt: 'go', permissionRules: { deny: ['Bash'] } }),
+    (err) => /policy file/i.test(err.message) && /Schema validation failed/.test(err.message) && /rule\.0\.toolName/.test(err.message));
+  // 0.71.1 prints the block twice and then goes on: the reason is the first block, header to Suggestion, once.
+  const refused = fakeGemini(tmp(), 'ok', { stderr: fixture('policy-unsafe-pattern.stderr.txt') });
+  await assert.rejects(runGeminiProcess({ cwd: tmp(), bin: refused.bin, prompt: 'go', permissionRules: { deny: ['Bash'] } }), (err) => {
+    assert.match(err.message, /could not load worca's policy file/);
+    assert.match(err.message, /Unsafe regex pattern \(potential ReDoS\)/);
+    assert.ok(err.message.includes(String.raw`Pattern: "(?:[^"]*(?:/|\\\\))?\.[Ee][Nn][Vv]"`), err.message);
+    assert.equal(err.message.split('Policy file error').length, 2, 'one block');
+    assert.doesNotMatch(err.message, /Invalid auth method/);
+    return true;
+  });
 });
 
 test('spawn: folders worca hands the agent are workspace folders; one inside Worca\'s home is refused', POSIX, async () => {

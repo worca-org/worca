@@ -2,8 +2,7 @@
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, mkdir, writeFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { createPipeline, writeState, recordArtifact } from '../src/core/artifacts.mjs';
@@ -11,11 +10,12 @@ import { projectKey } from '../src/core/store.mjs';
 import { mainResult, readTryOutcome, checkTry, runScriptCheck, SCRIPT_CHECK_MARGIN_MS } from '../src/core/workflow-tests/result.mjs';
 import { normaliseCheck } from '../src/shared/workflow-tests/checks.mjs';
 import { SETTINGS_IGNORED_FILE } from '../src/core/workflow-tests/try-guard-env.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const homes = [];
 let projectDir;
 beforeEach(async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-wftres-'));
+  const dir = tmpDir('worca-cc-wftres-');
   homes.push(dir); _resetForTests(); process.env.WORCA_HOME = dir;
   projectDir = join(dir, 'proj');
 });

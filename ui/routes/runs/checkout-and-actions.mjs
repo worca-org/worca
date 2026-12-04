@@ -19,6 +19,8 @@ import { actorOf, byActor } from '../../../src/core/identity.mjs';
 import { FIX_WORKFLOW_ID, getWatch, watchActive } from '../../../src/core/pr-watch.mjs';
 import { createPresetFromRun, readRunSetup } from '../../../src/core/run-presets-store.mjs';
 import { readRunTags } from '../../../src/core/run-tags-store.mjs';
+import { readRunLabels } from '../../../src/core/run-labels-store.mjs';
+import { inheritFromRun } from '../../../src/core/run-inherit.mjs';
 import { actionsSettings } from '../../../src/core/settings.mjs';
 import { terminalTargets } from '../../../src/core/terminal/context.mjs';
 import { readWorkspaceStacks } from '../../../src/core/workspaces.mjs';
@@ -554,10 +556,15 @@ app.post('/api/runs/:id/resolve-pipeline', async (req, res) => {
       return res.status(409).json({ error: `\`${m.br.feature}\` is checked out${holders?.[0] ? ` in ${holders[0]}` : ''}. Discard that checkout first: the new run needs its own worktree.`,
         code: 'BRANCH_CHECKED_OUT', ...(holders?.[0] ? { holder: holders[0] } : {}) });
     }
+    // The parent's MCP opt-outs, night mode and attached files (run-inherit.mjs; the body's fields below win): a resolve
+    // keeps to the design the parent was given. Read before the last state check, which no await may follow.
+    const parentInputs = await inheritFromRun({}, row.id);
     // The PR refresh records a merge without the run lock: read the state again after the awaits, before the start.
-    assertPrNotFinal(row, m);
+    try { assertPrNotFinal(row, m); } catch (e) { await parentInputs.drop(); throw e; }
     const parentTags = readRunTags(row.id);
+    const parentLabels = readRunLabels(row.id);
     const body = {
+      ...parentInputs.body,
       projectDir: m.projectDir,
       title: `Resolve conflicts with ${c.base}: ${row.title || m.br.feature}`.slice(0, 200),
       prompt: resolveTaskText({ check: rec, feature: m.br.feature, title: row.title, prompt: row.prompt }),
@@ -574,6 +581,7 @@ app.post('/api/runs/:id/resolve-pipeline', async (req, res) => {
       // exists; when it was cleared, the server's own mock mode decides (startRunHandler's `serverMockMode()`).
       ...(mockOfRow(row) ? { mock: true } : {}),
       ...(parentTags.length ? { tags: parentTags } : {}),   // #718: the resolve run is the parent's work
+      ...(parentLabels.length ? { labels: parentLabels } : {}),   // s2: and its labels, as a Watch PR fix run's
     };
     // Mark BEFORE the start: the run's own post-run step settles this mark, so it must exist before the run can end.
     const mark = resolveMark('pipeline', rec, { by });
@@ -582,9 +590,11 @@ app.post('/api/runs/:id/resolve-pipeline', async (req, res) => {
     try {
       // mergeIn: the ref the brief tells the agent to merge, so the run's diff counts only the resolution.
       out = await startRunAs(req, body, { _resolveOf: { runId: row.id, member: m.projectKey },
+        ...(parentInputs.extrasPaths.length ? { _extrasPaths: parentInputs.extrasPaths, _dropOnceCopied: parentInputs.drop } : {}),
         ...(typeof rec.baseRef === 'string' ? { _mergeIn: { ref: rec.baseRef } } : {}) });
     } catch (e) { out = { status: 500, body: { error: e?.message || String(e) } }; }
     if (out.status !== 200 || !out.body?.runId) {
+      await parentInputs.drop();   // the copies of the parent's files, for a run that did not start
       updateBranchRecords(row.id, [m.projectKey], (br) => { if (br.baseResolve?.at === mark.at && !br.baseResolve.runId) delete br.baseResolve; });
       return res.status(out.status === 200 ? 500 : out.status).json(out.body || { error: 'the run did not start' });
     }

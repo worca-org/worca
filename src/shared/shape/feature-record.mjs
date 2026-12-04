@@ -38,13 +38,17 @@ export function roleKey(role) {
   return CONFIRM_ROLES.some((r) => r.key === k) ? k : null;
 }
 
+/** The word a person reads for a feature's level: "Effort" while shaperSmallRuns is on (the caller reads the flag;
+ *  shared code never does), else today's "Care". */
+export const careLabel = (effort) => (effort ? 'Effort' : 'Care');
+
 /** A feature's Care choice as it is stored. Nothing passed is the default.
  *  @returns {{ok: true, care: {position, chosenBy, worcaPick}} | {ok: false, code: string, error: string}} */
-export function normalizeCare(raw) {
+export function normalizeCare(raw, { effort = false } = {}) {
   if (raw === null || raw === undefined) return { ok: true, care: CARE_DEFAULT };
-  if (!isObject(raw) || !CARE_POSITIONS.includes(raw.position)) return refuse('CARE_POSITION_UNKNOWN', 'Care must be Lean, Balanced or Thorough.');
+  if (!isObject(raw) || !CARE_POSITIONS.includes(raw.position)) return refuse('CARE_POSITION_UNKNOWN', `${careLabel(effort)} must be Lean, Balanced or Thorough.`);
   const chosenBy = raw.chosenBy ?? CARE_DEFAULT.chosenBy;
-  if (!CARE_CHOSEN_BY.includes(chosenBy)) return refuse('CARE_CHOSEN_BY_UNKNOWN', 'Care is chosen by default or by a person.');
+  if (!CARE_CHOSEN_BY.includes(chosenBy)) return refuse('CARE_CHOSEN_BY_UNKNOWN', `${careLabel(effort)} is chosen by default or by a person.`);
   const worcaPick = raw.worcaPick ?? null;
   if (worcaPick !== null && !CARE_POSITIONS.includes(worcaPick)) return refuse('CARE_PICK_UNKNOWN', "Worca's pick must be Lean, Balanced, Thorough or none.");
   return { ok: true, care: { position: raw.position, chosenBy, worcaPick } };
@@ -53,21 +57,22 @@ export function normalizeCare(raw) {
 /** The kind of every agreed requirement as it is stored: one entry per id of `agreedIds`, in that order. An id `raw`
  *  does not name is owned. The first refusal wins.
  *  @returns {{ok: true, kinds: Record<string, {kind: 'owned'} | {kind: 'confirmed', role: string}>} | {ok: false, code: string, error: string}} */
-export function normalizeRequirementKinds(raw, agreedIds) {
+export function normalizeRequirementKinds(raw, agreedIds, { criteria = false } = {}) {
   const ids = Array.isArray(agreedIds) ? agreedIds : [];
   const given = raw ?? {};
-  if (!isObject(given)) return refuse('REQUIREMENT_KIND_UNKNOWN', 'A requirement is owned by a run or confirmed by a person.');
+  const one = criteria ? 'criterion' : 'requirement';
+  if (!isObject(given)) return refuse('REQUIREMENT_KIND_UNKNOWN', `A ${one} is owned by a run or confirmed by a person.`);
   const named = {};
   for (const [id, entry] of Object.entries(given)) {
-    if (!CRITERION_ID_RE.test(id) || !ids.includes(id)) return refuse('REQUIREMENT_UNKNOWN', `${id} is not an agreed requirement of this feature.`);
+    if (!CRITERION_ID_RE.test(id) || !ids.includes(id)) return refuse('REQUIREMENT_UNKNOWN', `${id} is not an agreed ${one} of this feature.`);
     if (!isObject(entry) || !REQUIREMENT_KINDS.includes(entry.kind)) {
-      return refuse('REQUIREMENT_KIND_UNKNOWN', `${id}: a requirement is owned by a run or confirmed by a person.`);
+      return refuse('REQUIREMENT_KIND_UNKNOWN', `${id}: a ${one} is owned by a run or confirmed by a person.`);
     }
     if (entry.kind === 'owned') { named[id] = { kind: 'owned' }; continue; }
     const role = roleKey(entry.role);
     if (!role) {
       const said = typeof entry.role === 'string' ? entry.role.trim().slice(0, ROLE_ECHO_MAX) : '';
-      return refuse('REQUIREMENT_ROLE_NOT_ALLOWED', `${id}: "${said}" cannot confirm a requirement. Pick ${roleNames()}.`);
+      return refuse('REQUIREMENT_ROLE_NOT_ALLOWED', `${id}: "${said}" cannot confirm a ${one}. Pick ${roleNames()}.`);
     }
     named[id] = { kind: 'confirmed', role };
   }
@@ -113,13 +118,13 @@ export function requirementKindsOf(stored, outline) {
 
 // ---- Shaper small runs B2: the Start step's Care pick, its facts and the Care table ----
 
-const fact = (key, label, words) => Object.freeze({ key, label, words: Object.freeze(words) });
+const fact = (key, label, words, criteriaLabel) => Object.freeze({ key, label, words: Object.freeze(words), ...(criteriaLabel ? { criteriaLabel } : {}) });
 /** What makes Worca pick Thorough: one hit of any word (whole word, any case). */
 export const CARE_TRIGGERS = Object.freeze([
   fact('accounts', 'sign-in or accounts', ['sign-in', 'sign in', 'signin', 'login', 'log in', 'logout', 'account', 'accounts', 'password', 'passwords', 'auth', 'authentication', 'oauth', 'sso']),
   fact('personalData', 'personal data', ['personal data', 'pii', 'gdpr', 'privacy', 'user data', 'email address', 'email addresses', 'phone number', 'phone numbers']),
   fact('payments', 'payments', ['payment', 'payments', 'billing', 'invoice', 'invoices', 'checkout', 'refund', 'refunds', 'subscription', 'subscriptions', 'credit card']),
-  fact('security', 'security or compliance requirements', ['security', 'compliance', 'soc 2', 'soc2', 'hipaa', 'iso 27001', 'encryption', 'encrypt', 'secret', 'secrets', 'vulnerability', 'audit log']),
+  fact('security', 'security or compliance requirements', ['security', 'compliance', 'soc 2', 'soc2', 'hipaa', 'iso 27001', 'encryption', 'encrypt', 'secret', 'secrets', 'vulnerability', 'audit log'], 'security or compliance rules'),
   fact('migration', 'a data migration', ['migration', 'migrations', 'migrate', 'backfill', 'schema change']),
 ]);
 /** The parts of a product a feature can touch; `screens` also means the feature has a screen. */
@@ -155,25 +160,27 @@ export function careFactsOf({ prompt, size } = {}) {
 }
 
 const andList = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
-const labelsOf = (list, keys) => list.filter((x) => keys.includes(x.key)).map((x) => x.label);
+// Slice 15: under the criteria gate a trigger with a `criteriaLabel` reads it ("security or compliance rules").
+const labelsOf = (list, keys, criteria = false) => list.filter((x) => keys.includes(x.key)).map((x) => (criteria && x.criteriaLabel) || x.label);
 
 /** Worca's Care pick and its reason: any trigger is Thorough; a small feature in at most one part with no screen is
  *  Lean (an unknown size never is); everything else is Balanced. */
-export function worcaCarePick(facts) {
+export function worcaCarePick(facts, { criteria = false } = {}) {
   const f = isObject(facts) ? facts : {};
+  const about = (n) => (criteria ? `about ${n} ${n === 1 ? 'criterion' : 'criteria'}` : `about ${n} requirements`);
   const touches = Array.isArray(f.touches) ? f.touches : [];
   const subsystems = Array.isArray(f.subsystems) ? f.subsystems : [];
   const req = Number.isInteger(f.requirements) ? f.requirements : null;
   const unknown = req === null ? ', and its size is not known' : '';
   if (touches.length) {
-    return { position: 'thorough', reason: `Worca picks Thorough: it touches ${andList(labelsOf(CARE_TRIGGERS, touches))}${unknown}` };
+    return { position: 'thorough', reason: `Worca picks Thorough: it touches ${andList(labelsOf(CARE_TRIGGERS, touches, criteria))}${unknown}` };
   }
   if (req !== null && req <= LEAN_MAX_REQUIREMENTS && subsystems.length <= 1 && !f.screens) {
     const part = subsystems.length ? ` in one part (${labelsOf(CARE_SUBSYSTEMS, subsystems)[0]})` : ', nothing sensitive';
-    return { position: 'lean', reason: `Worca picks Lean: about ${req} requirements${part}, no screen` };
+    return { position: 'lean', reason: `Worca picks Lean: ${about(req)}${part}, no screen` };
   }
   const parts = subsystems.length ? andList(labelsOf(CARE_SUBSYSTEMS, subsystems)) : 'nothing sensitive';
-  const more = req !== null && req > LEAN_MAX_REQUIREMENTS ? `, about ${req} requirements` : '';
+  const more = req !== null && req > LEAN_MAX_REQUIREMENTS ? `, ${about(req)}` : '';
   return { position: 'balanced', reason: `Worca picks Balanced: it touches ${parts}${more}${unknown}` };
 }
 
@@ -193,11 +200,18 @@ export const CARE_TABLE = Object.freeze([
 ]);
 const ROLE_WORDS = Object.freeze({ everyday: 'the everyday model', strong: 'the strong model', second: 'a second model' });
 
+/** Slice 12: a table cell in the story-criteria words (the frozen table keeps today's). */
+const criteriaCell = (text) => text.replace('screen requirements', 'criteria with a screen').replace(/\brequirements\b/g, 'criteria');
+/** Slice 12: a row's label in the story-criteria words (stored-words.mjs NEW_WORDS.name; this module imports only its two
+ *  pinned modules). */
+const criteriaLabel = (r, criteria) => (criteria && r.key === 'requirements' ? 'Story criteria' : r.label);
+
 /** A table cell for `position`, with the model tokens filled (an unset name keeps its role words). */
-export function careCell(rowKey, position, names = {}) {
+export function careCell(rowKey, position, names = {}, { criteria = false } = {}) {
   const r = CARE_TABLE.find((x) => x.key === rowKey);
   const n = isObject(names) ? names : {};
-  const text = r && CARE_POSITIONS.includes(position) ? r.text[position] : '';
+  const raw = r && CARE_POSITIONS.includes(position) ? r.text[position] : '';
+  const text = criteria ? criteriaCell(raw) : raw;
   return text.replace(/\{(everyday|strong|second)\}/g, (_, k) => (typeof n[k] === 'string' && n[k] ? n[k] : ROLE_WORDS[k]));
 }
 
@@ -219,10 +233,11 @@ export function careDescription(position, names = {}) {
 }
 
 /** What picking `picked` gives up against Worca's `pick`: one line per row where it ranks lower. */
-export function careGivesUp(picked, pick, names = {}) {
+export function careGivesUp(picked, pick, names = {}, { criteria = false } = {}) {
   if (!CARE_POSITIONS.includes(picked) || !CARE_POSITIONS.includes(pick)) return [];
+  const o = { criteria };
   return CARE_TABLE.filter((r) => r.rank[picked] < r.rank[pick])
-    .map((r) => `${r.label}: ${careCell(r.key, picked, names)} instead of ${careCell(r.key, pick, names)}`);
+    .map((r) => `${criteriaLabel(r, criteria)}: ${careCell(r.key, picked, names, o)} instead of ${careCell(r.key, pick, names, o)}`);
 }
 
 const GIVES_UP_REVIEWERS = Object.freeze({ lean: 'Product and one more role review each run instead of every role', balanced: 'every role reviews together instead of each on its own' });
@@ -294,8 +309,8 @@ export function careChoiceText(care) {
 }
 
 /** The fixed fact a feature's Care reads as after Start. */
-export function careRecordLine(care) {
-  return `Care: ${careChoiceText(care)}`;
+export function careRecordLine(care, { effort = false } = {}) {
+  return `${careLabel(effort)}: ${careChoiceText(care)}`;
 }
 
 const REASON_MAX = 200;

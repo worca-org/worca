@@ -27,7 +27,7 @@ import { cleanText } from '../../shared/graph/assemble.mjs';
 import { MCP_TOOL_NAME_400_RE, MCP_TOOL_NAME_TOO_LONG } from '../../shared/mcp-tool-name.mjs';
 import { createRedactor } from '../redact.mjs';
 import { redactAskText } from './redact.mjs';
-import { createTurnReducer } from './events.mjs';
+import { createTurnReducer, sessionCostDelta, sessionCostSeen } from './events.mjs';
 import { buildAskSpawnOptions, buildMcpConfig, ASK_MCP_SERVER_PATH } from './spawn.mjs';
 import { refreshAskMemoryMount } from './memory-deps.mjs';
 import { createUsageTally, noteOfReadMemory, recordMemoryUsage } from '../memory-usage.mjs';
@@ -36,6 +36,7 @@ import { SIDELOAD_REFUSAL_RE as SIDELOAD_REFUSED_RE } from '../skills-registry/h
 import { renderSkillsSection, renderCodexSkillsSection, codexSkillNames } from './prompt.mjs';
 import { validateProposal, proposalClaudeAuth } from './proposal.mjs';
 import { validateQuestion } from './question-card.mjs';
+import { readShapeChoiceContext, readShapeChoiceOpenCard, SHAPE_CHOICE_FLOW, shapeChoiceGate, shapeChoiceState, shapeChoiceCard, shapeChoiceLine, shapeChoiceReplyText, isShapeChoiceInput, withShapeChoicePendingLine, SHAPE_CHOICE_OPEN_TURN_RULE } from './shape-choice.mjs';
 import { validateMetricsChange } from './metrics-deps.mjs';
 import { validateAwayChange } from './away-deps.mjs';
 import { validatePolicyChange } from './policy-deps.mjs';
@@ -48,9 +49,11 @@ import { validateMcpChange } from './mcp-deps.mjs';
 import { scrub } from './mcp-proposal.mjs';
 import { actionsProposalInput } from './actions-proposal.mjs';
 import { validateProxyChange, validateProxyFlagOn } from './proxy-deps.mjs';
+import { validateEnvProposal } from './env-proposal.mjs';
 import { scriptApprovalCard } from './script-approval.mjs';
 import { defaultScriptDeps } from './script-deps.mjs';
 import { claimFileForAgent } from '../agent-user.mjs';
+import { DESIGN_ID_RE } from '../design/ids.mjs';
 import { agentIdentityFor } from '../agent-pool.mjs';
 import { currentOwner } from '../billing.mjs';
 import { createWebValidator } from './web-proposal.mjs';
@@ -68,11 +71,10 @@ import { askLimits, ASK_LIMITS } from './limits.mjs';
 import { chatDescriptor, chatEngineGate } from '../engines/chat.mjs';
 import { chatModelRates } from './chat-price.mjs';
 import { codexMemoryLine } from './prompt.mjs';
-import { resolveSetting } from '../settings-cascade.mjs';
-import { withRole } from '../model-roles.mjs';
+import { resolveJobModel } from '../model-roles.mjs';
 import { mentionedRefs } from './contexts.mjs';
 import {
-  newAskId, finishMessage, setMessageBlocks, addThreadTotals, addThreadContexts, updateThread, setThreadTitle, listAttachments, getAttachment, listMessages, ASK_ID_RE, claimThreadDir,
+  newAskId, finishMessage, setMessageBlocks, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment, listMessages, ASK_ID_RE, claimThreadDir,
 } from './store.mjs';
 import { budgetStatus, recordAskCostDelta } from '../cost-budget.mjs';
 import { generateSuggestion, suggestionModel, claimSuggestion, releaseSuggestion, cancelSuggestion, SUGGESTION_TIMEOUT_MS } from './suggest.mjs';
@@ -108,8 +110,8 @@ export const COPILOT_SHELL_TRIPPED_MESSAGE = chatDescriptor('copilot').shellTrip
  *  own function of that name. */
 const ENGINE_DEP_RE = /^[a-z]+(?:Preflight|AskSupport|Lockdown|ModelPriced|SelfTest)$/;
 const engineDeps = (deps) => Object.fromEntries(Object.entries(deps).filter(([k, v]) => ENGINE_DEP_RE.test(k) && typeof v === 'function'));
-// Model roles (D3): an unset Chat slot takes the everyday role.
-const askSlotOf = (engine) => { try { return withRole(resolveSetting(`models.${engine}.ask`).value, engine, 'askModels'); } catch { return undefined; } };
+// The Chat job's pick on `engine` (model-jobs.mjs `chat`): the Ask slot, else the Everyday role, else Worca's default.
+const askSlotOf = (engine) => resolveJobModel('chat', { engine });
 
 // MCP registry §10 (Ask column): what a registry copy's `system/init` status reads as (connected/pending: nothing).
 const MCP_UNAVAILABLE = Object.freeze({
@@ -223,6 +225,7 @@ class AskTurn extends EventEmitter {
     this.prompt = prompt;
     this.systemPrompt = systemPrompt;
     this.restoredPrompt = restoredPrompt;
+    this._shapeChoiceWaited = false;
     this.model = model;
     this.effort = effort;
     this.resumeSessionId = resumeSessionId || null;
@@ -254,19 +257,24 @@ class AskTurn extends EventEmitter {
       materializeSkillMount: deps.materializeSkillMount ?? materializeSkillMount,
       removeSkillMount: deps.removeSkillMount ?? ((base) => rm(base, { recursive: true, force: true })),
       store: {
-        finishMessage, setMessageBlocks, addThreadTotals, addThreadContexts, updateThread, setThreadTitle, listAttachments, getAttachment,
+        finishMessage, setMessageBlocks, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment,
         ...(deps.store || {}),
       },
       // Claude Code's sign-in for propose_run's per-agent picks, asked once per turn (proposal.mjs proposalClaudeAuth: a
       // probe only when the catalog holds a Claude-run routed model).
       claudeAuthState: deps.claudeAuthState ?? proposalClaudeAuth,
       validateProposal: deps.validateProposal ?? validateProposal,
+      // "Plan it first?" (shape-choice.mjs): the thread facts the gate reads. A throw counts as gate off.
+      shapeChoiceContext: deps.shapeChoiceContext ?? readShapeChoiceContext,
+      shapeChoiceOpenCard: deps.shapeChoiceOpenCard ?? readShapeChoiceOpenCard,
       // P4: the member projects of a workspace scope (the _onProposal gate); its caller catches a throw.
       workspaceMemberKeys: deps.workspaceMemberKeys ?? (async (id) => [...((await readWorkspace(id))?.projectKeys || [])]),
       revalidateWorkflow: deps.revalidateWorkflow ?? revalidateWorkflowProposal,
       validateMetricsChange: deps.validateMetricsChange ?? validateMetricsChange,
       validateAwayChange: deps.validateAwayChange ?? validateAwayChange,
       validateProxyChange: deps.validateProxyChange ?? validateProxyChange,
+      // The environment cards (env-proposal.mjs): (toolName, input) → {ok, card} | {ok:false, errors}.
+      validateEnvProposal: deps.validateEnvProposal ?? validateEnvProposal,
       validateProxyFlagOn: deps.validateProxyFlagOn ?? validateProxyFlagOn,
       validatePolicyChange: deps.validatePolicyChange ?? validatePolicyChange,
       validateScheduleChange: deps.validateScheduleChange ?? validateScheduleChange,
@@ -392,6 +400,19 @@ class AskTurn extends EventEmitter {
     catch { /* thread may be gone — the terminal write is equally guarded */ }
   }
 
+  /** The gate's facts for this thread, with this turn's own blocks standing in for its stored (older) copy. A read that
+   *  throws is the gate off: today's behaviour. */
+  _shapeChoiceFacts() {
+    let ctx = null;
+    try { ctx = this.deps.shapeChoiceContext(this.threadId, { composer: !!this.composer }); } catch { ctx = null; }
+    if (!ctx || ctx.on !== true) return { on: false, followsFeature: false, state: { state: 'none' } };
+    const blocks = this.reducer.snapshot().blocks || [];
+    const stored = Array.isArray(ctx.messages) ? ctx.messages : [];
+    const mine = stored.some((m) => m && m.id === this.assistantMessageId);
+    const messages = mine ? stored.map((m) => (m && m.id === this.assistantMessageId ? { ...m, blocks } : m)) : [...stored, { blocks }];
+    return { on: true, followsFeature: ctx.followsFeature === true, state: shapeChoiceState(messages) };
+  }
+
   async _onProposal(input, childOk = null) {
     const d = this.deps;
     const cardId = d.newAskId('card');
@@ -425,9 +446,14 @@ class AskTurn extends EventEmitter {
       try { defaults = d.scheduleDefaults() || {}; } catch { defaults = {}; }
       // The sign-in answer this turn handed its MCP child (run()): the card is checked as the model's own call was.
       const r = await d.validateProposal(inp, { cardId, attachments, timeZone: this.timeZone, nowMs: d.now(), scheduleDefaults: defaults, lookupTask: d.lookupTask, ...(this.claudeAuth ? { claudeAuth: this.claudeAuth } : {}), ...(this.reader ? { owner: this.reader } : {}) });
-      if (r && r.ok) {
+      // A big task in a browser chat makes no card until the person has chosen (shape-choice.mjs): the child decided the
+      // same way, but the parent never trusts that.
+      const gate = r && r.ok ? shapeChoiceGate({ card: r.card, input: raw, ...this._shapeChoiceFacts() }) : null;
+      if (gate && gate.kind === 'wait') this._shapeChoiceWaited = true;
+      if (gate && gate.kind === 'ask') { this._shapeChoiceAsked = true; this._shapeChoiceLine = gate.line; }
+      if (gate && gate.kind === 'mint') {
         // P4: the card is in the chat scope by construction — nothing to flag
-        this.reducer.addBlock({ kind: 'card', id: cardId, state: 'proposed', card: r.card });
+        this.reducer.addBlock({ kind: 'card', id: cardId, state: 'proposed', card: gate.card });
         // commentIds are propose_run INPUT only: they never enter the card block (its
         // key set is pinned in test/ask-proposal.test.mjs) nor CARD_PATCH_KEYS. Parked
         // against the card id until the user starts the run; unknown ids are dropped,
@@ -435,7 +461,7 @@ class AskTurn extends EventEmitter {
         // must not sink an otherwise valid proposal.
         try { d.setPendingCardComments(cardId, input?.commentIds); }
         catch { /* comment metadata is never worth failing a proposal for */ }
-      } else {
+      } else if (!gate) {
         const errors = (r && Array.isArray(r.errors) && r.errors.length) ? r.errors : ['invalid proposal'];
         this.reducer.addBlock({ kind: 'notice', text: `Proposal rejected: ${errors.join('; ')}` });
       }
@@ -577,11 +603,13 @@ class AskTurn extends EventEmitter {
     if (!out || out.ok !== true) return;
     const d = this.deps;
     if (name === 'design_questions') {
+      // The card names the design it asks about (several designs per chat): its answer makes that design active.
+      const about = typeof out.designId === 'string' && DESIGN_ID_RE.test(out.designId) ? { designId: out.designId } : {};
       const added = this.reducer.addBlock({ kind: 'card', id: d.newAskId('card'), state: 'asking',
         // `fields` asked: the card carries its compiled form (design-payload.mjs compileDesignFields) instead of questions.
         card: out.form && typeof out.form === 'object'
-          ? { type: 'design-questions', heading: out.heading, form: out.form, summary: out.heading }
-          : { type: 'design-questions', heading: out.heading, questions: out.questions, summary: out.heading } });
+          ? { type: 'design-questions', heading: out.heading, form: out.form, summary: out.heading, ...about }
+          : { type: 'design-questions', heading: out.heading, questions: out.questions, summary: out.heading, ...about } });
       if (added) this._persistBlocks();
       return;
     }
@@ -771,6 +799,8 @@ class AskTurn extends EventEmitter {
    * {ok:false} already reached the model as text: no card, no notice.
    */
   async _onProjectProposal(input, text, isError) {
+    // kind "sandbox" changes an existing project's sandbox settings: an environment card, gated like the others.
+    if (input && typeof input === 'object' && input.kind === 'sandbox') return this._onEnvProposal('propose_project_change', input, text, isError);
     if (isError) return;
     let out = null;
     try { out = JSON.parse(text); } catch { out = null; }
@@ -850,11 +880,23 @@ class AskTurn extends EventEmitter {
     let out = null;
     try { out = JSON.parse(text); } catch { out = null; }
     if (!out || out.ok !== true) return;
-    const r = validateQuestion(input && typeof input === 'object' ? input : {});
+    // The gate's `ask` is decided by the propose_run hook before it: let that hook settle first.
+    // The reply length now is where the card sits: text streamed during the await below must not move the cut.
+    const cutAt = this.reducer.textLength();
+    try { await this._proposalDone; } catch { /* its own failure is not this question's */ }
+    const asked = input && typeof input === 'object' ? input : {};
+    let r = validateQuestion(asked);
     if (!r.ok) return;
+    // A browser chat's only question is "plan it first?": minted after the gate asked it, once, in the server's words.
+    const facts = this._shapeChoiceFacts();
+    if (facts.on) {
+      if (!this._shapeChoiceAsked || !isShapeChoiceInput(asked) || facts.state.state === 'open') return;
+      r = { ok: true, card: shapeChoiceCard() };
+    }
     const snap = this.reducer.snapshot();
     if ((snap.blocks || []).some((b) => b && b.kind === 'card' && b.card && b.card.type === 'question' && b.state === 'proposed')) return;
-    this.reducer.addBlock({ kind: 'card', id: this.deps.newAskId('card'), state: 'proposed', card: r.card });
+    const minted = this.reducer.addBlock({ kind: 'card', id: this.deps.newAskId('card'), state: 'proposed', card: r.card });
+    if (facts.on && minted) this._shapeChoiceMinted = { id: minted.id, cutAt };
     this._persistBlocks();
   }
 
@@ -958,6 +1000,43 @@ class AskTurn extends EventEmitter {
     this._persistBlocks();
   }
 
+  /**
+   * propose_environment_spec_change / propose_environment_build / propose_project_change kind "sandbox" RESULT: the
+   * child's {ok:true} is only a hint. The parent replays the chat-scope gate (a project outside it is refused; no
+   * projectKey takes the pinned project), re-validates the same INPUT against the project as it is now, and mints the
+   * environment card. A child {ok:false} already reached the model as text: no card, no notice.
+   */
+  async _onEnvProposal(name, input, text, isError) {
+    if (isError) return;
+    let out = null;
+    try { out = JSON.parse(text); } catch { out = null; }
+    if (!out || out.ok !== true) return;
+    const d = this.deps;
+    const raw = input && typeof input === 'object' ? input : {};
+    const scope = this.pinnedScope;
+    const key = (typeof raw.projectKey === 'string' && raw.projectKey.trim()) || (scope && scope.projectKey) || '';
+    try {
+      if (this.scopeGated && key) {
+        let members = [];
+        if (scope && scope.workspaceId) { try { members = await d.workspaceMemberKeys(scope.workspaceId); } catch { members = []; } }
+        if (!targetInScope(scope, { projectKey: key }, members)) {
+          this.reducer.addBlock({ kind: 'notice', text: `Environment change rejected: ${scopeRefusalText(scope, { projectKey: key })}` });
+          this._persistBlocks();
+          return;
+        }
+      }
+      const r = await d.validateEnvProposal(name, { ...raw, ...(key ? { projectKey: key } : {}) });
+      if (r && r.ok) this.reducer.addBlock({ kind: 'card', id: d.newAskId('card'), state: 'proposed', card: r.card });
+      else {
+        const errors = (r && Array.isArray(r.errors) && r.errors.length) ? r.errors : ['invalid proposal'];
+        this.reducer.addBlock({ kind: 'notice', text: `Environment change rejected: ${errors.join('; ')}` });
+      }
+    } catch (err) {
+      this.reducer.addBlock({ kind: 'notice', text: `Environment change rejected: ${err?.message || err}` });
+    }
+    this._persistBlocks();
+  }
+
   /** The card exists from the tool_use on (spec §8.2, PD7): a building block with the four-step trace, persisted. */
   _onWorkflowStart(toolUseId, input) {
     const d = this.deps;
@@ -1034,6 +1113,30 @@ class AskTurn extends EventEmitter {
     this._persistBlocks();
   }
 
+  /** The session total the thread last booked (store.mjs addThreadTotals `sessionCost`), read once per turn: every
+   *  attempt's reducer subtracts it from a result of that session (#1479). null for a new thread or a deleted one — and
+   *  for a thread last used before #1479, whose first resumed turn therefore books the session's whole total once (the
+   *  CLI's earlier total was never stored, so it cannot be backfilled); every turn after it books its own share. */
+  _costBaseline() {
+    if (this._sessionCostBaseline === undefined) {
+      try { this._sessionCostBaseline = this.deps.store.getThread?.(this.threadId)?.totals?.sessionCost ?? null; }
+      catch { this._sessionCostBaseline = null; }
+    }
+    return this._sessionCostBaseline;
+  }
+
+  /** The limits an attempt's spawn gets. Claude's --max-budget-usd counts the whole session, earlier turns included
+   *  (session-host.mjs HOST_BUDGET_IS_CUMULATIVE), so an attempt that resumes the session the baseline belongs to gets
+   *  the per-turn cap plus that session's booked total, as session-host `_maxBudgetUsd` does (#1479). The
+   *  resume-fallback retry runs a fresh session and keeps the raw cap. Locked-down engines never read the flag. */
+  _spawnLimits(limitsNow, isRetry) {
+    const cap = limitsNow.maxBudgetUsd;
+    const base = this._costBaseline();
+    if (this.lockedDown || isRetry || cap == null || !this.resumeSessionId || base?.sessionId !== this.resumeSessionId) return limitsNow;
+    if (typeof base.usd !== 'number' || !Number.isFinite(base.usd) || base.usd <= 0) return limitsNow;
+    return { ...limitsNow, maxBudgetUsd: Math.round((cap + base.usd) * 1e6) / 1e6 };
+  }
+
   _makeReducer() {
     this._wfCards.clear();
     this._tracked.clear();
@@ -1043,6 +1146,7 @@ class AskTurn extends EventEmitter {
     // estimatedCostUsd:null and the footer keeps today's behaviour.
     let liveRates = null;
     try { liveRates = (this.lockedDown ? this._ratesFor() : d.liveCostRates(this.model)) ?? null; } catch { liveRates = null; }
+    this._watchSeen = sessionCostSeen(this._costBaseline());   // the watchdog's running totals start over with the attempt
     this.reducer = createTurnReducer({
       onFrame: (f) => this._frame(f),
       onLimit: (evt) => recordClaudeLimit(evt),
@@ -1060,12 +1164,14 @@ class AskTurn extends EventEmitter {
       // the orchestrator's result intake does. Trusts the CLI when the model
       // carries no override, which is the default.
       resolveCost: (cliCostUsd, usage) => d.resolveModelCost(this.model, cliCostUsd, usage),
+      // #1479: a resumed session's result carries the earlier turns' cost; the turn books only what it adds.
+      costBaseline: this._costBaseline(),
       limits: d.limits,
       // A composer turn (the Workflows chat) shows only its own cards. Its MCP child refuses Ask's tools, but the CLI
       // still reports a hallucinated propose_run as an is_error result — which onProposal re-validates into a
       // "Proposal rejected: …" notice — and a propose_workflow tool_use opens a building card before any result.
       // (onWorkflowResult needs the card onWorkflowStart made, so it stays inert there.)
-      onProposal: this.surfaceLocked ? null : ({ input, childOk }) => this._onProposal(input, childOk),
+      onProposal: this.surfaceLocked ? null : ({ input, childOk }) => { this._proposalDone = this._onProposal(input, childOk); return this._proposalDone; },
       onWorkflowStart: this.surfaceLocked ? null : ({ toolUseId, input }) => this._onWorkflowStart(toolUseId, input),
       onWorkflowResult: ({ toolUseId, text, isError }) => this._onWorkflowResult(toolUseId, text, isError),   // the hook's `input` is not needed here: the card is rebuilt from `out`
       onComposerResult: ({ name, text, isError }) => this._onComposerResult(name, text, isError),
@@ -1086,6 +1192,7 @@ class AskTurn extends EventEmitter {
       onMcpProposal: ({ input, text, isError }) => this._onMcpProposal(input, text, isError),
       onProxyProposal: ({ input, text, isError }) => this._onProxyProposal('propose_network_proxy_change', input, text, isError),
       onProxyFlagProposal: ({ input, text, isError }) => this._onProxyProposal('propose_corporate_proxy_on', input, text, isError),
+      onEnvProposal: ({ name, input, text, isError }) => this._onEnvProposal(name, input, text, isError),
       onWebProposal: ({ input, text, isError }) => this._onWebProposal(input, text, isError),
       onScriptApproval: ({ name, input }) => this._onScriptApproval(name, input),
       onScopeSwitch: this.surfaceLocked ? null : ({ input, text, isError }) => this._onScopeSwitch(input, text, isError),
@@ -1229,7 +1336,7 @@ class AskTurn extends EventEmitter {
    * per-frame ask-usage costUsd:null (:51); the R-C stop test in THIS file is
    * the end-to-end pin of the summary rule.
    */
-  async _complete({ kind, status, reason = null, message = null, errorClass = undefined, code = undefined }) {
+  async _complete({ kind, status, reason = null, message = null, errorClass = undefined, code = undefined, notInstalled = null }) {
     if (this._completed) return { status: this.status };
     this._completed = true;
     const d = this.deps;
@@ -1256,12 +1363,30 @@ class AskTurn extends EventEmitter {
       const detail = [message, extra].filter((s) => s && String(s).trim()).join('\n');
       this.reducer.addBlock({
         kind: 'notice',
-        text: humanErrorText(errorClass),
+        // A CLI that is not on this machine is stamped 'network' (runs pause on it); the chat names the real cause, and
+        // `claudeSetup` gives the notice a link to Connect Claude Code (only Claude's runner says notInstalled).
+        text: notInstalled || humanErrorText(errorClass),
+        ...(notInstalled ? { claudeSetup: true } : {}),
         errorClass,
         detail: detail ? String(detail).slice(-ERROR_DETAIL_MAX) : null,
       });
     }
+    // An open "plan it first?" question (not asked by this very turn) ends the finished reply with its reminder.
+    let pending = false;
+    try {
+      const mine = (this.reducer.snapshot().blocks || []);
+      const hasOwnCard = mine.some((b) => b && b.kind === 'card' && b.card && b.card.type === 'question' && b.card.flow === SHAPE_CHOICE_FLOW);
+      if (kind !== 'error' && status === 'done' && !hasOwnCard && this.deps.shapeChoiceOpenCard(this.threadId, { composer: !!this.composer })) {
+        const f = this._shapeChoiceFacts();
+        pending = f.on && !f.followsFeature && f.state.state === 'open'
+          && !mine.some((b) => b && b.id === f.state.cardId);
+      }
+    } catch { pending = false; }
     const summary = this.reducer.finish();
+    if (pending) summary.text = withShapeChoicePendingLine(this._shapeChoiceWaited ? '' : summary.text);
+    else if (this._shapeChoiceMinted && summary.blocks.some((b) => b && b.id === this._shapeChoiceMinted.id)) {
+      summary.text = shapeChoiceReplyText({ text: summary.text, line: this._shapeChoiceLine || shapeChoiceLine(0), cutAt: this._shapeChoiceMinted.cutAt });
+    }
     this._replyText = typeof summary.text === 'string' ? summary.text : '';
     const finalStatus = kind === 'error' ? 'error' : status;
     // Already AUTHORITATIVE: the reducer applied this turn's per-model cost
@@ -1283,7 +1408,7 @@ class AskTurn extends EventEmitter {
     let threadTotals = null;
     try {
       threadTotals = d.store.addThreadTotals(this.threadId, {
-        costUsd, usage: summary.usage, agents: summary.agents,
+        costUsd, usage: summary.usage, agents: summary.agents, sessionCost: summary.sessionCost,
       });
     } catch { /* deleted thread */ }
     // D10: the spend is a financial fact even when the thread was deleted
@@ -1381,7 +1506,9 @@ class AskTurn extends EventEmitter {
       return;
     }
     if (e.type === 'result' && Number.isFinite(e.costUsd)) {
-      this._spentUsd += e.costUsd;
+      // Defensive only: no locked-down engine flags cumulativeCost today (only Claude's normalizer does, and Claude's cap
+      // is the CLI's own flag, see _spawnLimits). Should one ever report a session's running total, it adds its share (#1479).
+      this._spentUsd += sessionCostDelta(this._watchSeen, e);
       this._lastUsage = e.usage ?? null;
       // An error result is the spend of a turn that already ended (stopped, failed — codex.mjs books it from codex's
       // session file): it is booked, never a reason to stop what has stopped.
@@ -1451,6 +1578,13 @@ class AskTurn extends EventEmitter {
     if (this.status !== 'created') return { status: this.status };
     this.status = 'running';
     const d = this.deps;
+    // The "plan it first?" card is open: this turn's prompt says typed text never answers it (one row read, no history).
+    let shapeOpen = false;
+    try { shapeOpen = !!d.shapeChoiceOpenCard(this.threadId, { composer: !!this.composer }); } catch { /* not open */ }
+    if (shapeOpen) {
+      this.prompt = `${this.prompt}\n\n${SHAPE_CHOICE_OPEN_TURN_RULE}`;
+      if (typeof this.restoredPrompt === 'string' && this.restoredPrompt) this.restoredPrompt = `${this.restoredPrompt}\n\n${SHAPE_CHOICE_OPEN_TURN_RULE}`;
+    }
     // A new turn on this thread makes the previous reply's suggestion stale (it may still be writing).
     try { d.cancelSuggestion(this.threadId); } catch { /* best effort */ }
     this._makeReducer();
@@ -1613,7 +1747,7 @@ class AskTurn extends EventEmitter {
             }
           },
         },
-        limits: limitsNow,
+        limits: this._spawnLimits(limitsNow, isRetry),
         mcpConfigPath,
         scratchDir,
         memoryDir: this.memoryDir,
@@ -1694,6 +1828,7 @@ class AskTurn extends EventEmitter {
           kind: 'error',
           message: err?.message || String(err),
           errorClass: err?.errorClass ?? undefined,
+          notInstalled: (err && typeof err.notInstalled === 'string' && err.notInstalled) || null,
         });
       }
     }

@@ -2,9 +2,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve, dirname } from 'node:path';
+import { rmSync } from 'node:fs';
+import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -12,6 +11,7 @@ import { useGitSandbox, makeOrigin, cloneAs, branchFiles } from './helpers/metri
 import { addProject } from '../src/core/projects.mjs';
 import { enableTeamMetrics, writeOutbox } from '../src/core/metrics/sync.mjs';
 import { makeRecord } from './fixtures/team-metrics/records.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
@@ -49,7 +49,7 @@ test('worca metrics help / push with nothing pending / unknown verb', async () =
 
 test('worca metrics push flushes a real outbox against a bare origin', { skip: process.platform === 'win32' }, async () => {
   // Same WORCA_HOME as the child process, so the CLI sees this outbox and this project row.
-  const root = mkdtempSync(join(tmpdir(), 'worca-cli-metrics-root-'));
+  const root = tmpDir('worca-cli-metrics-root-');
   const bare = makeOrigin(root, 'billing-api');
   const dir = cloneAs(root, 'machineA', bare, 'billing-api');
   await addProject({ name: 'billing-api', path: dir });

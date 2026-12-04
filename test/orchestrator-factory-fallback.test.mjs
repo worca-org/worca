@@ -4,8 +4,7 @@
 // It needs the orchestrator and a git dir (no browser, no server).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -14,6 +13,7 @@ import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { readWorkflow, writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { addGlobalModel } from '../src/core/settings.mjs';
 import { CLAUDE_AUTH_ENV_KEYS, CLAUDE_AUTH_ENV_FLAGS, clearClaudeAuthCache } from '../src/core/preflight.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const KEYS = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK'];
@@ -21,7 +21,7 @@ const prev = {};
 let home;
 const GW = 'gw-s46';
 before(async () => {
-  home = mkdtempSync(join(tmpdir(), 'worca-factory-orch-home-'));
+  home = tmpDir('worca-factory-orch-home-');
   for (const k of KEYS) prev[k] = process.env[k];
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   await addGlobalModel({ id: GW, label: 'Copilot Claude Sonnet 4.6', efforts: ['medium', 'high', 'xhigh'], env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9' } });
@@ -76,13 +76,14 @@ test('signed out, Copilot roles: a Shaper run starts and logs exactly one warnin
   assert.equal(auth.calls, 1, 'one probe');
 });
 
-test('defrag, no role: no model named, the warning names Claude\'s default model', async () => {
+test('defrag, no role, signed out: no defrag factory pick, so the run is refused naming the Quick jobs role', async () => {
   writeUser({});
   const h = start({ workflowId: 'wf_memory_defrag', memoryScope: 'project', shape: undefined, claudeAuth: authOf('signed-out') });
   const res = await h.done;
-  assert.equal(res.status, 'done', res.error);
-  assert.equal(h.orch.resolved.nodeCtx.n_defrag.model, undefined);
-  assert.deepEqual(factoryLogs(h), ["Memory defragment: Sonnet 5 needs Claude Code sign-in; using Claude's default model"]);
+  assert.equal(res.status, 'error');
+  assert.match(res.error, /Set the Quick jobs role in Models › Jobs: Memory defragment has no model/);
+  assert.deepEqual(factoryLogs(h), []);
+  assert.deepEqual(h.execs.filter((e) => e.agentKey), [], 'no agent ran');
 });
 
 test('defrag, routed Copilot Quick role, signed out: the pair is the Quick role, no factory warning, no refusal', async () => {
@@ -197,4 +198,35 @@ test('the default sign-in probe asks the binary a spawn would use (WORCA_CLAUDE_
     for (const k of keys) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
     clearClaudeAuthCache();
   }
+});
+
+test('a Claude run signed out with an empty Everyday role is refused before any spawn, naming \'Set the Everyday tasks role\'', async () => {
+  writeUser({});
+  const h = start({ claudeAuth: authOf('signed-out') });
+  const res = await h.done;
+  assert.equal(res.status, 'error');
+  assert.match(res.error, /^engine claude[^:]*: Set the (Everyday tasks|Deep thinking) role in Models › Jobs: /);
+  assert.match(res.error, /Set the Everyday tasks role in Models › Jobs/);
+  assert.match(res.error, /Let Claude Code decide/);
+  assert.deepEqual(h.execs.filter((e) => e.agentKey), [], 'no agent ran');
+});
+
+test('the step refusal replaces the signed-out "no model" warning: the refused run never says Claude Code decides', async () => {
+  writeUser({});
+  const h = start({ claudeAuth: authOf('signed-out') });
+  const res = await h.done;
+  assert.equal(res.status, 'error');
+  assert.match(res.error, /Set the Everyday tasks role in Models › Jobs/);
+  const texts = h.logs.map((l) => l.text || '');
+  assert.ok(!texts.some((t) => /no model: Claude Code decides which model runs/.test(t)), texts.join('\n'));
+  assert.ok(!(h.orch.getState().warnings || []).some((w) => /Claude Code decides which model runs/.test(w)), 'nor in the audit');
+});
+
+test('\'Let Claude Code decide\' is not refused signed out', async () => {
+  const decide = { cliDecides: true };
+  writeUser({ modelRoles: { claude: { deep: decide, everyday: decide, quick: decide } } });
+  const h = start({ claudeAuth: authOf('signed-out') });
+  const res = await h.done;
+  assert.doesNotMatch(String(res.error || ''), /Set the .* role in Models › Jobs/);
+  writeUser({});
 });

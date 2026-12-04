@@ -4,9 +4,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, symlinkSync, renameSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, symlinkSync, renameSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { useDesignEnv } from './helpers/design-fixture.mjs';
 import { createDesignBuilds } from '../src/core/design/registry.mjs';
 import { getDesign } from '../src/core/design/store.mjs';
@@ -15,9 +14,10 @@ import { screensOfPlan } from '../src/shared/shape/prototype.mjs';
 import {
   createPrototypeDesign, startPrototypeBuild, awaitBuild, freezePrototype, stagePrototypeForRun, prototypeDesignTitle, PrototypeError,
 } from '../src/core/shape/prototype-design.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useDesignEnv(after);
-const scratch = mkdtempSync(join(tmpdir(), 'worca-proto-design-'));
+const scratch = tmpDir('worca-proto-design-');
 after(() => rmSync(scratch, { recursive: true, force: true }));
 // The server passes snapshotVersion (ui/server.mjs), so a done build bumps the design's version.
 const reg = () => createDesignBuilds({ broadcast: () => {}, deps: { staggerMs: 0, retryDelayMs: 0, snapshotVersion } });

@@ -351,10 +351,13 @@ export function describeRule(rule, { withTz = false } = {}) {
 /**
  * The stamp a series' occurrence adds to its feature branch: 'YYYYMMDD' in the rule's
  * zone, plus '-HHMM' when the rule runs several times a day (two runs, two branches).
+ * A Run now extra (`extra`) stamps 'YYYYMMDD-HHMMSS': it never meets a slot's stamp, so
+ * it never lands on that day's (or that slot's) branch, nor on an earlier extra's (#1486).
  */
-export function occurrenceStamp(ms, rule) {
+export function occurrenceStamp(ms, rule, { extra = false } = {}) {
   const p = zonedParts(ms, rule.tz);
   const day = `${p.y}${pad(p.m)}${pad(p.d)}`;
+  if (extra) return `${day}-${pad(p.hh)}${pad(p.mm)}${pad(p.ss)}`;
   return isSubDaily(rule) ? `${day}-${pad(p.hh)}${pad(p.mm)}` : day;
 }
 

@@ -1,0 +1,224 @@
+// A run worca starts from an earlier run keeps what the person gave that run: its attached files and its run choices
+// (src/core/run-inherit.mjs), and a Shaper slice ticket carries the origin's files, MCP opt-outs, remote run and
+// per-agent picks (requestOptions). A mockup attached to run 1 must reach runs 2..N.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { link, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { useTempHome } from './helpers/temp-home.mjs';
+import { gitDir } from './helpers/git-dir.mjs';
+import { createPipeline } from '../src/core/artifacts.mjs';
+import { inheritedSetup, inheritFromRun, stagedFilesOf, stageInheritedFiles, stageFeatureFiles, removeFeatureFiles, featureFilesDir, INHERITED_SETUP_KEYS } from '../src/core/run-inherit.mjs';
+import { scheduleStageDir } from '../src/core/scheduler.mjs';
+import { getDb } from '../src/core/db.mjs';
+import { requestOptions } from '../src/core/shape/features.mjs';
+import { runBodyFromCard } from '../src/core/chat/card-render.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
+
+useTempHome(after, 'worca-run-inherit-');
+
+const dirs = [];
+after(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true, maxRetries: 10 }); });
+
+// The per-agent picks the person made, as the run's manifest records them (orchestrator: manifest.runOverlay).
+const PICKED = { nodes: { implement: { model: 'gpt-5', effort: 'high' } } };
+const setManifest = (id, extra) => getDb().prepare('UPDATE pipelines SET stepper = ? WHERE id = ?').run(JSON.stringify({ graph: { nodes: [] }, ...extra }), id);
+const setPicked = (id, runOverlay) => setManifest(id, { runOverlay });
+const runDirOf = (p) => p.dir;   // createPipeline's run folder
+/** A file outside the run folder its agent could not read, and links to it put in the run's extras folder. */
+async function plantLinks(runDir) {
+  const scratch = tmpDir('worca-run-inherit-secret-');
+  dirs.push(scratch);
+  const secret = join(scratch, 'secret.txt');
+  await writeFile(secret, 'not for the agent\n');
+  await symlink(secret, join(runDir, 'extras', 'linked.txt'));
+  await link(secret, join(runDir, 'extras', 'hard.txt'));
+  return secret;
+}
+
+const SETUP = {
+  workflowId: 'wf_custom', engine: 'codex', guardrailsId: 'normal', mcpOptOut: ['figma'], mock: true, nightMode: true,
+  humanInLoop: false, sourceBranch: 'main', tags: ['t1'], pr: { open: 'draft' },
+  // run_setup's overlay is the full snapshot: a model for every agent, the defaults of the day included.
+  overlay: { nodes: { implement: { model: 'gpt-5', effort: 'high' }, review: { model: 'opus', effort: '' }, gone: { model: 'old-model', effort: '' } } },
+};
+
+async function runWithFiles(setup = SETUP) {
+  const projectDir = gitDir('run-inherit');
+  const scratch = tmpDir('worca-run-inherit-files-');
+  dirs.push(projectDir, scratch);
+  const mockup = join(scratch, 'mockup.html');
+  await writeFile(mockup, '<h1>mockup</h1>\n');
+  return createPipeline(projectDir, { prompt: 'Build it like the mockup', title: 'Run 1', extras: [mockup], runSetup: JSON.stringify(setup) });
+}
+
+test('inheritedSetup keeps how the run runs, never its task, target, branch, guardrails, tags or PR', async () => {
+  const p = await runWithFiles();
+  setPicked(p.id, PICKED);
+  assert.deepEqual(inheritedSetup(p.id), { engine: 'codex', mock: true, nightMode: true, mcpOptOut: ['figma'], humanInLoop: false });
+  assert.deepEqual(Object.keys(inheritedSetup(p.id)).sort(), [...INHERITED_SETUP_KEYS].sort());
+  // With the workflow: the picks the person made go along (they name that workflow's nodes), never the full snapshot.
+  const w = inheritedSetup(p.id, { workflow: true });
+  assert.equal(w.workflowId, 'wf_custom');
+  assert.deepEqual(w.overlay, PICKED);
+});
+
+test('a run whose person picked no agent models passes on no picks, even with a full snapshot in its setup', async () => {
+  const p = await runWithFiles();
+  const w = inheritedSetup(p.id, { workflow: true });
+  assert.equal(w.workflowId, 'wf_custom');
+  assert.equal(w.overlay, undefined);
+});
+
+// Findings 1 and 2: a feature's later runs read copies worca made, not the origin's extras folder by a stored path.
+test('stageFeatureFiles: copies outlive the run folder; a link, a hard link or a name outside extras is never copied', async () => {
+  const p = await runWithFiles();
+  const runDir = runDirOf(p);
+  await plantLinks(runDir);
+  const staged = await stageFeatureFiles(runDir, ['mockup.html', 'linked.txt', 'hard.txt', 'missing.txt', '../escape.txt'], 'feat_test1');
+  assert.deepEqual(staged, [join(featureFilesDir('feat_test1'), 'mockup.html')]);
+  assert.ok(!staged[0].startsWith(runDir), 'staged outside the run folder');
+  await rm(runDir, { recursive: true, force: true });   // Archive removes the run folder
+  assert.equal(await readFile(staged[0], 'utf8'), '<h1>mockup</h1>\n');
+  removeFeatureFiles('feat_test1');
+  assert.equal(existsSync(staged[0]), false, 'the feature ending removes its copies');
+});
+
+test("stageFeatureFiles: an extras folder swapped for the agent's own, holding a link, gives nothing", async () => {
+  const p = await runWithFiles();
+  const runDir = runDirOf(p);
+  const { rename, mkdir } = await import('node:fs/promises');
+  await rename(join(runDir, 'extras'), join(runDir, 'extras-moved'));
+  await mkdir(join(runDir, 'extras'));
+  const scratch = tmpDir('worca-run-inherit-secret-');
+  dirs.push(scratch);
+  await writeFile(join(scratch, 'secret.txt'), 'secret\n');
+  await symlink(join(scratch, 'secret.txt'), join(runDir, 'extras', 'mockup.html'));
+  assert.deepEqual(await stageFeatureFiles(runDir, ['mockup.html'], 'feat_test2'), []);
+  await rm(join(runDir, 'extras'), { recursive: true });
+  await symlink(scratch, join(runDir, 'extras'));   // the folder itself a link
+  await writeFile(join(scratch, 'mockup.html'), 'outside\n');
+  assert.deepEqual(await stageFeatureFiles(runDir, ['mockup.html'], 'feat_test2'), []);
+});
+
+test("a run started from a run gets copies worca owns, never the origin's files; a link put there is left out, the rest still goes", async () => {
+  const p = await runWithFiles();
+  const runDir = runDirOf(p);
+  await plantLinks(runDir);
+  getDb().prepare('UPDATE pipelines SET extras_names = ? WHERE id = ?').run(JSON.stringify(['mockup.html', 'linked.txt', 'hard.txt']), p.id);
+  const got = await inheritFromRun({ prompt: 'fix' }, p.id);
+  assert.equal(got.extrasPaths.length, 1, 'only the regular file: a Watch PR fix run is never refused over the others');
+  assert.ok(got.extrasPaths[0].startsWith(scheduleStageDir('')), got.extrasPaths[0]);
+  assert.equal(await readFile(got.extrasPaths[0], 'utf8'), '<h1>mockup</h1>\n');
+  await got.drop();
+  assert.equal(existsSync(got.extrasPaths[0]), false, 'dropped once the new run has its own copy');
+  assert.deepEqual((await stageInheritedFiles('ffffffff')).paths, []);
+});
+
+test("a Shaper workflow is never taken over outside its feature; no recorded setup or no run gives nothing", async () => {
+  const p = await runWithFiles({ ...SETUP, workflowId: 'wf_shape_slice_req' });
+  const w = inheritedSetup(p.id, { workflow: true });
+  assert.equal(w.workflowId, undefined);
+  assert.equal(w.overlay, undefined, 'the picks never go without their workflow');
+  assert.deepEqual(inheritedSetup('ffffffff'), {});
+  assert.deepEqual((await stageInheritedFiles('ffffffff')).paths, []);
+  assert.deepEqual((await stageInheritedFiles(null)).paths, []);
+});
+
+test("inheritFromRun: the body's own fields win, a named or shaped workflow stays, and the attached files come along", async () => {
+  const p = await runWithFiles();
+  const got = await inheritFromRun({ prompt: 'fix', engine: 'claude', mock: false }, p.id, { workflow: true });
+  assert.equal(got.body.engine, 'claude');
+  assert.equal(got.body.mock, false);
+  assert.equal(got.body.workflowId, 'wf_custom');
+  assert.deepEqual(got.body.mcpOptOut, ['figma']);
+  assert.equal(got.extrasPaths.length, 1);
+  assert.equal(await readFile(got.extrasPaths[0], 'utf8'), '<h1>mockup</h1>\n');
+  assert.deepEqual(stagedFilesOf(got.extrasPaths).map((f) => f.name), ['mockup.html']);
+  const named = await inheritFromRun({ prompt: 'fix', workflowId: 'wf_pr_fix' }, p.id, { workflow: true });
+  assert.equal(named.body.workflowId, 'wf_pr_fix');
+  assert.equal(named.body.overlay, undefined);
+  const shaped = await inheritFromRun({ prompt: 'fix', shape: { slices: 'off' } }, p.id, { workflow: true });
+  assert.equal(shaped.body.workflowId, undefined);
+  const none = await inheritFromRun({ prompt: 'x' }, null);
+  assert.deepEqual([none.body, none.extrasPaths], [{ prompt: 'x' }, []]);
+});
+
+test('requestOptions: a slice ticket carries the files in internal and the per-agent picks only on the same workflow', () => {
+  const base = { guardrailsId: 'normal', model: 'opus', engine: 'codex', mcpOptOut: ['figma'], execEnv: 'e2b',
+    extrasPaths: ['/runs/1/extras/mockup.html'], overlay: { nodes: { implement: { model: 'gpt-5', effort: '' } } }, overlayWorkflowId: 'wf_default' };
+  const same = requestOptions(base, 'ann', 'wf_default');
+  assert.deepEqual(same.internal, { startedBy: 'ann', model: 'opus', extrasPaths: ['/runs/1/extras/mockup.html'] });
+  assert.deepEqual(same.top, { guardrailsId: 'normal', engine: 'codex', mcpOptOut: ['figma'], execEnv: 'e2b', overlay: base.overlay });
+  const other = requestOptions(base, null, 'wf_shape_verify');
+  assert.equal(other.top.overlay, undefined);
+  assert.equal(other.top.overlayWorkflowId, undefined);
+  assert.equal(other.top.extrasPaths, undefined, 'files ride internal, never the body');
+  assert.deepEqual(requestOptions({}, null), { top: {}, internal: {} });
+});
+
+test("Start from a chat platform sends the card's Pull request when done pick, as the browser's Start does", () => {
+  const card = { brief: 'b', workflowId: 'wf_default', guardrailsId: 'normal', projectKey: 'k', pr: { open: 'draft', slices: 'each' } };
+  const body = runBodyFromCard(card, { projectDirOf: () => '/p', threadId: 't', cardId: 'c' });
+  assert.deepEqual(body.pr, { open: 'draft', slices: 'each' });
+  const none = runBodyFromCard({ ...card, pr: undefined }, { projectDirOf: () => '/p', threadId: 't', cardId: 'c' });
+  assert.equal(none.pr, undefined, 'no pick: the setting decides');
+});
+
+test("Ask for changes: a round starts on the changed run's engine, mock, MCP opt-outs, workflow and files; the card's fields win", async () => {
+  const { applyChanges } = await import('../src/core/shape/changes.mjs');
+  const p = await runWithFiles();
+  const seen = [];
+  const deps = { inherit: inheritFromRun, nextRound: () => 2, startRun: async (body, extra) => { seen.push({ body, extra }); return { status: 200, body: { runId: 'r2' } }; } };
+  const card = { type: 'changes', text: 'make the header match', landing: { kind: 'round', target: { roundOf: p.id, round: 2 } },
+    run: { prompt: 'make the header match', projectDir: '/p', sourceBranch: 'feat/a', sameAsSource: true, guardrailsId: 'strict' } };
+  const r = await applyChanges(card, deps);
+  assert.equal(r.ok, true);
+  const { body, extra } = seen[0];
+  assert.equal(body.engine, 'codex');
+  assert.equal(body.mock, true, 'a mock run is never changed by a real one');
+  assert.equal(body.workflowId, 'wf_custom');
+  assert.deepEqual(body.mcpOptOut, ['figma']);
+  assert.equal(body.guardrailsId, 'strict');
+  assert.equal(extra._roundOf.pipelineId, p.id);
+  assert.equal(extra._extrasPaths.length, 1);
+  // Without the reader (an older caller) the card's body goes as it is.
+  seen.length = 0;
+  await applyChanges(card, { ...deps, inherit: undefined });
+  assert.deepEqual(seen[0].body, card.run);
+});
+
+// Finding 3: the person's OK to run an engine that cannot enforce the guardrails goes with that engine and guardrail set.
+test("a run started from a run keeps the origin's consent to an unguarded engine, only on its engine and guardrails", async () => {
+  const p = await runWithFiles();
+  assert.equal((await inheritFromRun({ prompt: 'x' }, p.id)).body.allowUnguardedEngine, undefined, 'no consent recorded: none given');
+  setManifest(p.id, { allowUnguardedEngine: true });
+  assert.equal((await inheritFromRun({ prompt: 'x' }, p.id)).body.allowUnguardedEngine, true);
+  assert.equal((await inheritFromRun({ prompt: 'x', guardrailsId: 'normal' }, p.id)).body.allowUnguardedEngine, true, 'the same guardrail set');
+  assert.equal((await inheritFromRun({ prompt: 'x', engine: 'gemini' }, p.id)).body.allowUnguardedEngine, undefined, 'another engine');
+  assert.equal((await inheritFromRun({ prompt: 'x', guardrailsId: 'strict' }, p.id)).body.allowUnguardedEngine, undefined, 'stricter rules');
+  assert.equal((await inheritFromRun({ prompt: 'x', allowUnguardedEngine: false }, p.id)).body.allowUnguardedEngine, false, "the body's own word wins");
+  const { applyChanges } = await import('../src/core/shape/changes.mjs');
+  const seen = [];
+  const card = { type: 'changes', text: 'tweak', landing: { kind: 'round', target: { roundOf: p.id, round: 2 } }, run: { prompt: 'tweak', projectDir: '/p' } };
+  await applyChanges(card, { inherit: inheritFromRun, nextRound: () => 2, startRun: async (body) => { seen.push(body); return { status: 200, body: { runId: 'r2' } }; } });
+  assert.deepEqual([seen[0].engine, seen[0].allowUnguardedEngine], ['codex', true], 'the round starts on the engine, with the OK');
+});
+
+test('a slice ticket carries the consent as a body field', () => {
+  const { top } = requestOptions({ engine: 'codex', allowUnguardedEngine: true, guardrailsId: 'normal' }, null, 'wf_shape');
+  assert.equal(top.allowUnguardedEngine, true);
+});
+
+test("a refused round drops the copies of the origin's files at once", async () => {
+  const { applyChanges } = await import('../src/core/shape/changes.mjs');
+  const p = await runWithFiles();
+  let handed = null;
+  const card = { type: 'changes', text: 'tweak', landing: { kind: 'round', target: { roundOf: p.id, round: 2 } }, run: { prompt: 'tweak', projectDir: '/p' } };
+  const r = await applyChanges(card, { inherit: inheritFromRun, nextRound: () => 2,
+    startRun: async (_b, extra) => { handed = extra; return { status: 409, body: { error: 'refused', code: 'engine-refused' } }; } });
+  assert.equal(r.ok, false);
+  assert.equal(typeof handed._dropOnceCopied, 'function');
+  assert.equal(existsSync(handed._extrasPaths[0]), false);
+});

@@ -3,7 +3,7 @@
    is written at higher specificity than the rule it replaces. Tokens only. */
 .ask-card.ask-rp{gap:0;padding:0;overflow:hidden;border-radius:var(--r-card);border:1.5px solid var(--line-2);animation:wr-rise .26s cubic-bezier(.2,.7,.3,1) both;}
 .ask-rp>*{min-width:0;}
-.ask-rp-head{padding:16px 18px 14px;background:var(--slate-bg);border-bottom:1px solid var(--line);}
+.ask-rp-head{padding:16px 18px 14px;background:var(--card-head);border-bottom:1px solid var(--line);}
 .ask-rp-eyebrow{display:flex;align-items:center;gap:8px;height:20px;}
 .ask-rp-kicker{font-family:var(--sans);font-size:12px;color:var(--slate-ink);font-weight:600;}
 .ask-rp-kicker::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--slate);margin-right:7px;vertical-align:1px;}
@@ -77,7 +77,7 @@
 .ask-rp-foot{display:flex;align-items:center;gap:10px;padding:12px 18px 14px;background:var(--canvas-2);flex-wrap:wrap;}
 .ask-rp-foot .ask-card-open-np{font-size:12px;font-weight:500;}
 .ask-rp-summary{font-family:var(--sans);font-size:11px;color:var(--ink-3);text-align:right;margin-left:auto;}
-.ask-rp-foot [data-ask-card-start] svg{width:11px;height:11px;}
+.ask-rp-foot [data-ask-card-start] > svg{width:11px;height:11px;}
 /* Shaper (D20): the small proposal card — clamped brief, the main fields, a collapsed Advanced. */
 .ask-rp-kicker.ask-rp-kicker-shape{color:var(--slate-ink);}
 .ask-rp-shape-main{display:flex;flex-direction:column;gap:10px;}
