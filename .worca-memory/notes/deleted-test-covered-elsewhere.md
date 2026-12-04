@@ -1,7 +1,7 @@
 ---
 name: deleted-test-covered-elsewhere
 description: Read when a plan deletes or moves a test (a host page's view test too) because the new module's tests cover it: its guards can lose their only pin
-updated: 2026-12-03T13:07:44.208Z
+updated: 2026-12-04T12:14:15.921Z
 author: Denislav Prinov
 ---
 
@@ -47,3 +47,11 @@ neutral verdict. Then mutate the hand-off line and see the row go red.
 
 Equivalent, do not chase: a hand-off whose function also ends in the same fallback. In 08-3, `applyChanges`
 returning `applyRunChanges` for `kind === 'round'` is caught anyway by its trailing `return applyRunChanges(…)`.
+
+**A whole Shaper test file can hold the only pin of a KEPT neighbour (plan 08 slice 08-4, 2026-12-04).** Plan 08's
+rule allows deleting a whole file only when every case in it drives removed code. `test/ask-catalog-shape.test.mjs` was
+deleted whole because its name says "shape", but its case "takesPlan rides only…" was the only pin of
+`src/core/ask/catalog.mjs` `...(workflowTakesPlan(tpl) ? { takesPlan: true } : {})`, a kept 03-3 neighbour. Mutating
+that line to `{}` was red at the checkpoint and green on all 168 tests of the slice's catalog and prompt files.
+Before a later 08-x slice deletes a file, grep each case's assertions for the kept-neighbour names in the plan's
+"untouched" list (`takesPlan`, `replaces`, `plan`, `named`, `warning`), and mutate each one in the remaining files.
