@@ -9,12 +9,9 @@
 import { LIVE_BUILD, pinLabel } from './stage-model.mjs';
 import { createStage } from './stage.mjs';
 import { createPlanList } from './plan-list.mjs';
-import { createKindRow, designMoreMenu, kindWord, startDesign, startModelsUrl, takeStart } from './library.mjs';
+import { createKindRow, designMoreMenu, kindWord, startDesign, takeStart } from './library.mjs';
 import { createDesignsGrid } from './designs-grid.mjs';
-import { createComposerSettings, createPicturesRow } from './composer-settings.mjs';
-import { createModelPills } from './model-pills.mjs';
-import { makeSwitch } from '../switch.mjs';
-import { DESIGN_FAST_DEFAULT, DESIGN_FAST_LABEL } from '../../../src/shared/design-names.mjs';
+import { createDesignStartSettings } from './start-settings.mjs';
 import { createDesignExport } from './export-dialog.mjs';
 import { createPictureLog } from './pictures.mjs';
 import { iconSvg } from '../icons.mjs';
@@ -24,8 +21,6 @@ import { closeMenus, toggleMenu } from '../workflows/menu.mjs';
 const OPEN_BUILD = Object.freeze([...LIVE_BUILD, 'paused']);
 const isObject = (v) => typeof v === 'object' && v !== null;
 const enc = encodeURIComponent;
-/** The server's Build fast caps (P8, M6): `{fast, calm}`. */
-const LIMITS_URL = '/api/design/limits';
 
 /**
  * @param {{doc: Document, win: Window, host: HTMLElement, designId: string, fetch: Function, sendWs?: Function,
@@ -273,7 +268,7 @@ export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, s
 }
 
 /**
- * A new design chat (#chat/new/design, the sidebar's Design): what to design over the Chat page's own composer, which
+ * A new design chat (#chat/new/design, the Chat home's Design tab): what to design over the Chat page's own composer, which
  * `setComposer` lends the design's controls (ask-panel setComposerExt): the kind as a pill beside the project (the
  * chat's scope pill), the gear with the Lead and Builders models, Build fast and Pictures, and the send, which makes
  * the design (makeDesign: the engine gate's dialog included), keeps the message for its chat (keepStart) and opens it
@@ -301,35 +296,10 @@ export function createDesignStartPage({ doc, win, host, fetch: fetchFn, navigate
   let kind = 'web';
   let projectKey = null;
   let gate = null;
-  // The gear: the models on the engine a design made now would build on (the project's or the Default engine), Build
-  // fast (on for a new design) and Pictures.
-  const settings = createComposerSettings({ doc, win, mode: 'up-end', onOpen: () => { void pics.load().then((c) => { if (c) settings.reposition(); }); } });
-  const pills = createModelPills({ doc, win, fetch: fetchFn, mode: 'beside', parent: settings.panel,
-    url: () => startModelsUrl(projectKey) });
-  const sw = makeSwitch(doc, { label: 'Build fast', checked: DESIGN_FAST_DEFAULT, rowClass: 'dz-fast', inputClass: 'dz-fast-input' });
-  const capEl = make('span', 'dz-fast-cap dz-fast-n', DESIGN_FAST_LABEL);
-  sw.row.append(capEl);
-  sw.input.addEventListener('change', () => { capEl.hidden = !sw.input.checked; });
-  const pics = createPicturesRow({ doc, fetch: fetchFn });
-  settings.fill(pills.el, settings.divider(), sw.row, pics.el);
-  void pills.load();
-  void pics.load();
+  // The gear (start-settings.mjs, shared with the Chat home's armed format chip): the models on the engine a design made
+  // now would build on (the project's or the Default engine), Build fast (on for a new design) and Pictures.
+  const settings = createDesignStartSettings({ doc, win, fetch: fetchFn, projectKey, mode: 'up-end' });
   void grid.open();
-
-  /** P8 (M6): the crew Build fast allows on this server, asked once per start. An answer without whole `fast` and
-   *  `calm` numbers, or none, leaves DESIGN_FAST_LABEL. */
-  async function loadLimits() {
-    let body = null;
-    try {
-      const res = await fetchFn(LIMITS_URL);
-      body = res.ok ? await res.json() : null;
-    } catch {
-      body = null;
-    }
-    if (destroyed || !isObject(body) || !Number.isInteger(body.fast) || !Number.isInteger(body.calm)) return;
-    capEl.textContent = `up to ${body.fast}`;
-  }
-  void loadLimits();
 
   const composer = setComposer ? setComposer({
     composerSlot: slot,
@@ -339,12 +309,11 @@ export function createDesignStartPage({ doc, win, host, fetch: fetchFn, navigate
     onScope: (key) => {
       if ((key || null) === projectKey) return;
       projectKey = key || null;
-      void pills.load();
+      settings.setProject(projectKey);
     },
     async send({ text, files = [], projectKey: key = null }) {
-      const models = pills.picks();
-      const r = await startDesign({ doc, fetch: fetchFn, navigate, kind, text, files, projectKey: key, fast: sw.input.checked,
-        models, pictures: pics.ready() ? pics.input.checked : undefined, engine: () => pills.engine(), onGate: (g) => { gate = g; }, alive: () => !destroyed });
+      const r = await startDesign({ doc, fetch: fetchFn, navigate, kind, text, files, projectKey: key, fast: settings.fast(),
+        models: settings.picks(), pictures: settings.pictures(), engine: () => settings.engine(), onGate: (g) => { gate = g; }, alive: () => !destroyed });
       if (destroyed) return { ok: false, quiet: true };
       if (!r.ok) return { ok: false, error: r.error, quiet: !!r.canceled };
       return { ok: true };
@@ -363,7 +332,6 @@ export function createDesignStartPage({ doc, win, host, fetch: fetchFn, navigate
       destroyed = true;
       gate?.close();
       grid.destroy();
-      pills.destroy();
       settings.destroy();
       root.remove();
     },

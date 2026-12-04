@@ -15,14 +15,16 @@ export const DESIGN_FORMATS = Object.freeze({
   video: Object.freeze({ label: 'Video', placeholder: 'What should the film show, and who will watch it?' }),
   document: Object.freeze({ label: 'Document', placeholder: 'What should the document propose or specify?' }),
 });
-export const FILES_NOTE = 'Files stay in this chat; attach them again in the design';
 
 const known = (k) => typeof k === 'string' && Object.hasOwn(DESIGN_FORMATS, k);
 
 /**
- * @param {{ start: (o: { kind: string, text: string, projectKey: string|null }) => Promise<{ ok: boolean, id?: string, error?: string, canceled?: boolean }>, enabled?: () => boolean }} o
+ * @param {{ start: (o: { kind: string, text: string, projectKey: string|null, files: object[], fast?: boolean, models?: object|null,
+ *   pictures?: boolean, engine?: () => string|null }) => Promise<{ ok: boolean, id?: string, error?: string, canceled?: boolean }>,
+ *   enabled?: () => boolean, settings?: (doc: Document, scope: { projectKey: string|null }) => object|null }} o
+ *   `settings` builds the design start's gear (start-settings.mjs), shown beside the chip while a format is armed; its picks go to `start`.
  */
-export function createDesignFormatAddon({ start, enabled = () => true }) {
+export function createDesignFormatAddon({ start, enabled = () => true, settings = null }) {
   let current = null;
   let busy = false;
   const mounts = new Set();
@@ -66,6 +68,14 @@ export function createDesignFormatAddon({ start, enabled = () => true }) {
     const onHome = () => !page || page.dataset.view === 'home';
     let shown = null;
     let mine = null;
+    let gear = null;     // the design start's gear while a format is armed: built on arm, destroyed on clear and on destroy
+    let gearKey = null;
+    const scopeKey = () => (call('scope') || {}).projectKey || null;
+    function dropGear() {
+      if (!gear) return;
+      try { gear.destroy(); } catch { /* the gear's own trouble */ }
+      gear = null;
+    }
 
     function own(text) { mine = text; call('setPlaceholder', text); }
     function release() {
@@ -83,9 +93,15 @@ export function createDesignFormatAddon({ start, enabled = () => true }) {
           ic.innerHTML = KIND_ICONS[current];
           label.textContent = f.label;
           if (chip.parentNode !== leadEl) leadEl.appendChild(chip);
+          if (typeof settings === 'function' && !gear) {
+            gearKey = scopeKey();
+            gear = settings(doc, { projectKey: gearKey }) || null;
+            if (gear && gear.el) chip.appendChild(gear.el);
+          }
           own(f.placeholder);
           call('announce', f.label);
         } else {
+          dropGear();
           chip.remove();
           delete chip.dataset.format;
           release();
@@ -110,22 +126,28 @@ export function createDesignFormatAddon({ start, enabled = () => true }) {
 
     const handle = {
       paint,
-      update() { if (current != null && !onHome()) clear(); },
+      update() {
+        if (current != null && !onHome()) { clear(); return; }
+        if (gear && scopeKey() !== gearKey) { gearKey = scopeKey(); gear.setProject(gearKey); }
+      },
       async beforeSend(text) {
         if (current == null) return false;
         if (busy) return 'keep';
         busy = true;
         try {
-          if (Number(call('attachedFiles')) > 0) call('announce', FILES_NOTE);
           const scope = call('scope') || {};
-          const res = await start({ kind: current, text: String(text ?? '').trim(), projectKey: scope.projectKey || null });
-          if (res && res.ok) { clear(); return true; }
+          const files = call('attachedFileData') || [];
+          const g = gear;   // the gate's dialog can answer after the chip went: the start keeps asking this gear
+          const res = await start({ kind: current, text: String(text ?? '').trim(), projectKey: scope.projectKey || null, files,
+            ...(g ? { fast: g.fast(), models: g.picks(), pictures: g.pictures(), engine: () => g.engine() } : {}) });
+          if (res && res.ok) { call('clearAttachedFiles', files); clear(); return true; }
           if (res && res.canceled) return 'keep';
           call('announce', (res && res.error) || 'Could not create the design. Nothing changed.');
           return 'keep';
         } finally { busy = false; }
       },
       destroy() {
+        dropGear();
         if (input) input.removeEventListener('keydown', onKey);
         if (page) page.removeEventListener('click', onNewChat, true);
         chip.remove();

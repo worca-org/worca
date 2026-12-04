@@ -212,8 +212,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     designGen: 0,             // a design refresh's ticket: only the newest answer paints (refreshDesign, loadThread)
     designMount: 0,           // a ticket per mount: a replaced studio's late setComposer is ignored
     focusChains: new Map(),   // chat id → its focus PATCH chain in flight (focusDesign): { want, refresh, promise }
-    listDesigns: false,       // the chats list shows only chats with a design (setListDesigns: the sidebar lights Design)
-    listDesignsQueued: false, // a setListDesigns waits for the end of the task
+    listDesigns: false,       // View › Show › Designs is on: the chats list holds only chats with a design (onDesignsView)
     designStart: false,       // the design slot shows a new design's start (startDesign)
     ext: null,                // the composer's extension (setComposerExt): a design chat's or a new design's own controls
     lentTips: [],             // [{btn, title}]: the ext's buttons whose title became a tip while lent (setComposerExt gives it back)
@@ -2643,7 +2642,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (inline) { if (el.designSlot.parentNode !== el.transcript) el.transcript.appendChild(el.designSlot); }
     else if (el.designSlot.previousSibling !== el.transcript) el.transcript.after(el.designSlot);
   }
-  /** A new design chat (#chat/new/design, the sidebar's Design; #chat/new/design/all, `#design`): the design start in
+  /** A new design chat (#chat/new/design, the Chat home's Design tab; #chat/new/design/all, `#design`): the design start in
    *  the slot, with the designs under it (`all`: every one shown). Its Send creates the design and its chat, and opens it
    *  (app.js). → false where there is no design start (the flag off). */
   function startDesign({ all = false } = {}) {
@@ -2994,13 +2993,21 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
   // ---- Chats column (#948 s2) -----------------------------------------------------------------------------------
   let chatsCol = null;
+  /** The chats list's View › Show is Designs (or not): its New names what it starts. The column reloads itself. */
+  function setListDesigns(on) {
+    st.listDesigns = !!on;
+    if (!el.listNew) return;
+    const name = st.listDesigns ? 'New design' : el.listNewName;
+    el.listNew.title = name;
+    el.listNew.setAttribute('aria-label', name);
+  }
   /** The head's one New chat: a + right after the list toggle (mock 11). It carries [data-ask-new-btn], which the add-ons'
    *  capture-phase listeners read (chat/home-flip.mjs arms the glide, chat/intent.mjs drops the intent). Below 1100px
    *  the overlay closes first, as after a pick, so the new chat has its room and newThread() can focus its composer.
    *  `words` is the visible text; the list's copy reads "New", and the accessible name keeps "New chat ⌥⌘N". */
   function newChatPlus(words = 'New chat', { list = false } = {}) {
     // Like the Runs page's New run: a small primary button with its icon and its words (the key stays in the tooltip).
-    // The list's New beside Design (st.listDesigns) starts a new design, as the sidebar's Design does.
+    // The list's New under View › Show › Designs (st.listDesigns) starts a new design.
     const b = iconButton('btn btn-sm btn-primary chat-head-btn chat-new-plus', `New chat ${keyHint(['alt', 'mod', 'N'], isMac(win))}`,
       svgIcon(ICONS.plus, 14, 2), () => {
         if (historyOverlayOpen()) setHistoryOpen(false, { persist: false });
@@ -3042,6 +3049,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       onRename: (r) => { void renameThread(r); }, onDelete: (r) => { void deleteThread({ id: r.id, title: r.title }); },
       onHelp: (opener) => openChatKeys(opener),
       flagOn: (k) => flagOn(k, doc), confirm: (o) => confirm(o), requestRefresh: () => scheduleThreadsRefresh(),
+      onDesignsView: (on) => setListDesigns(on),
       // #948 s3: Delete group removed these chats; the open one goes home, as a deleted chat does (deleteThread).
       onChatsArchived: (ids) => onChatsClosed(ids),
       onChatsGone: (ids) => {
@@ -9164,7 +9172,24 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     focus: () => focusComposer(),
     announce: (text) => announce(text),
     refit: () => { if (el.fitBar) el.fitBar(); },   // an add-on put a control in the bar or took one out
-    attachedFiles: () => st.pendingFiles.length,     // a send an add-on takes carries text only: it says so instead
+    attachedFiles: () => st.pendingFiles.length,     // how many files the composer holds
+    /** The composer's files as a fresh array of { name, dataBase64 }: an add-on that takes the send hands them on (the design
+     *  start keeps them for the design's first message). */
+    attachedFileData: () => st.pendingFiles.map(({ name, dataBase64 }) => ({ name, dataBase64 })),
+    /** The add-on's send went through: the files it took (the `attachedFileData` it read) left with it, so their chips go; a file
+     *  attached while the send was in flight stays. A failed or canceled send keeps them all. Without a list, every file goes. */
+    clearAttachedFiles: (sent) => {
+      if (!st.pendingFiles.length) return;
+      if (Array.isArray(sent)) {
+        const left = [...st.pendingFiles];
+        for (const f of sent) {
+          const i = left.findIndex((p) => p.name === f.name && p.dataBase64 === f.dataBase64);
+          if (i >= 0) left.splice(i, 1);
+        }
+        st.pendingFiles = left;
+      } else st.pendingFiles = [];
+      renderChips();
+    },
   };
   function mountAddons() {
     for (const addon of composerAddons()) {
@@ -9392,23 +9417,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     /** Chat `id` is not the chat on screen yet (it loads) and its chats-list row has a design. The chat on screen
      *  answers through its mounted design (app.js designStudio). */
     designChatLoading: (id) => typeof id === 'string' && !!id && st.threadId !== id && !!chatsCol && chatsCol.hasDesign(id),
-    /** The sidebar lights Design (on) or not: the chats list shows only chats with a design, or every chat. Settled at
-     *  the end of the task, so a design chat switching to another (its design leaves, the next one mounts) keeps the
-     *  list as it is. */
-    setListDesigns(on) {
-      st.listDesigns = !!on;
-      if (el.listNew) {                              // its New names what it starts
-        const name = st.listDesigns ? 'New design' : el.listNewName;
-        el.listNew.title = name;
-        el.listNew.setAttribute('aria-label', name);
-      }
-      if (st.listDesignsQueued) return;
-      st.listDesignsQueued = true;
-      queueMicrotask(() => {
-        st.listDesignsQueued = false;
-        if (!st.destroyed && chatsCol && chatsCol.setDesigns(st.listDesigns)) loadHistory();
-      });
-    },
+    /** The design flag flipped: a stored Designs view reads as All while it is off (chats-column.mjs refreshFlags). */
+    refreshChatFlags() { chatsCol?.refreshFlags(); },
     setHost,                                        // Ask worca beside the page: 'page' (the Chat section) or 'dock' (the side column)
     host: () => st.host,
     runsChanged: () => { if (chatsCol) chatsCol.runsChanged(); },   // a run moved: the runs under the chats repaint

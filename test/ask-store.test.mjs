@@ -1037,3 +1037,12 @@ test('the list row names the active design, else the newest', () => {
   setActiveDesign(t.id, elsewhere.id);
   assert.equal(row().designId, newer.id, 'a pick naming another chat\'s design: the newest of this chat');
 });
+
+test('cards: a design-gate card takes a card sub-patch (the gate fields and designId)', () => {
+  const t = createThread();
+  appendMessage(t.id, { role: 'assistant', status: 'done', blocks: [{ kind: 'card', id: 'card_0000aa01', state: 'gated', card: { type: 'design-gate', engine: 'codex', label: 'OpenAI Codex', overridable: true, reasons: ['r'], notes: [] } }] });
+  const gate = updateCardBlock(t.id, 'card_0000aa01', { card: { engine: 'gemini', overridable: false } });
+  assert.deepEqual([gate.state, gate.card.engine, gate.card.overridable, gate.card.label], ['gated', 'gemini', false, 'OpenAI Codex']);
+  const started = updateCardBlock(t.id, 'card_0000aa01', { state: 'started', card: { designId: 'd_000000000001' } });
+  assert.deepEqual([started.state, started.card.designId, started.card.type], ['started', 'd_000000000001', 'design-gate']);
+});

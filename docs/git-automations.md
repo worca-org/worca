@@ -198,7 +198,8 @@ A rule that re-runs on comments treats the conversation on an issue as part of t
 - **Which issues.** Only an issue the rule has already **run** (or has let in and is still waiting on). A comment never
   turns an issue the rule skipped before any run into a run: one from an author who is not trusted, one opened before
   the rule or while Worca was off, or one stopped by a skip label. For those the go-ahead is still the trigger label
-  added by someone with triage access, which goes through the normal first look. A comment on an issue the rule never
+  added by someone with triage access, which goes through the normal first look (for an issue from before the rule,
+  see [Start an earlier issue with the trigger label](#delivery)). A comment on an issue the rule never
   saw starts nothing either.
 - **Wait for quiet.** A new issue, and the round a comment asks for, start only once the issue has had no new activity
   (the issue opened, or a trusted comment) for the rule's debounce time, 3 minutes by default. Each trusted comment in
@@ -308,6 +309,15 @@ Each rule records one decision per issue or PR (per head commit for a review, pe
 or a webhook and a poll seeing the same issue never start it twice. The first poll of a repository only
 stores where it is; an item opened before its rule was turned on, or more than 6 hours before Worca first
 saw it (Worca was not running), is never replayed: the same rule missed schedule slots follow.
+
+**Start an earlier issue with the trigger label.** An issue rule starts such an issue when someone with triage access
+adds the rule's trigger label after the rule was turned on. Labelling an issue updates it, so the next poll (or the
+`labeled` webhook) sees it and Worca reads the issue's label events for when the label was added. A label that was
+already on the issue when the rule was turned on starts nothing. The issue then goes through the normal first look:
+closed issues, Worca's own and skip labels (`excludeLabels`) still win, a debounce counts from now, and the rule's
+limits apply, so labelling many old issues queues them under the daily cap. It starts once: later edits with the
+label still on change nothing, and a second look is a comment, as for any issue the rule has run. Pull requests are
+not started this way.
 
 ## Who can start a run
 

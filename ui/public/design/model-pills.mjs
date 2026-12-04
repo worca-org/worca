@@ -121,15 +121,17 @@ export function splitModels(models, current) {
  * @param {{doc: Document, win?: Window, fetch: Function, url: () => string|null, mode?: 'up'|'down'|'beside',
  *   parent?: HTMLElement|null,
  *   save?: (role: 'lead'|'builder', pick: object|null) => Promise<string>,
- *   onChange?: (picks: {lead: object|null, builder: object|null}) => void}} o
+ *   onChange?: (picks: {lead: object|null, builder: object|null}) => void,
+ *   seed?: {engine: string, lead?: object|null, builder?: object|null}|null}} o
  *   `url` names the choices to load (null loads nothing). `save` stores a pick and answers '' or the refusal, which
  *   puts the pick back (the dock); without it a pick is only kept here (the start composer reads `picks()`).
  *   `parent` is the popup the pickers sit in (composer-settings.mjs): each menu then opens as its submenu, so opening
- *   one leaves that popup open (use `mode: 'beside'`).
+ *   one leaves that popup open (use `mode: 'beside'`). `seed` (a start composer only, no `save`) puts earlier picks back at
+ *   the first load, when the engine the choices came for is the engine they were made on.
  * @returns {{el: HTMLElement, load: () => Promise<void>, picks: () => {lead?: object, builder?: object},
  *   engine: () => string|null, reset: () => void, destroy: () => void}}
  */
-export function createModelPills({ doc, win = doc.defaultView || globalThis, fetch: fetchFn, url, mode = 'down', parent = null, save = null, onChange = () => {} }) {
+export function createModelPills({ doc, win = doc.defaultView || globalThis, fetch: fetchFn, url, mode = 'down', parent = null, save = null, onChange = () => {}, seed = null }) {
   const make = (tag, cls, text) => {
     const n = doc.createElement(tag);
     if (cls) n.className = cls;
@@ -323,8 +325,10 @@ export function createModelPills({ doc, win = doc.defaultView || globalThis, fet
     const next = readOptions(body);
     if (!next) return;
     const engineChanged = opts && opts.engine !== next.engine;
+    const first = !opts;
     opts = next;
     if (save) picks = { ...next.picks };
+    else if (first && seed && seed.engine === next.engine) picks = { lead: seed.lead || null, builder: seed.builder || null };
     // A start composer's picks name models of the engine they were made on: another engine drops them.
     else if (engineChanged) picks = { lead: null, builder: null };
     paint();

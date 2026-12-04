@@ -425,7 +425,7 @@ export function updateEvent(id, patch = {}, { now = Date.now() } = {}) {
  * later look may lift is re-claimed in place; anything else (started, done, a permanent skip) answers null: never
  * twice. Returns { event, fresh } — `fresh` is false for a re-claim, so a repeated skip is not logged again.
  */
-export function claimEvent(rule, ev, { via, status, reason = null, dueAt = null, activityAt = null, now = Date.now() }) {
+export function claimEvent(rule, ev, { via, status, reason = null, dueAt = null, activityAt = null, now = Date.now(), labelGo = false }) {
   return tx(() => {
     const cur = getDb().prepare('SELECT * FROM automation_events WHERE rule_id = ? AND subject = ?').get(rule.id, ev.subject);
     const at = nowIso(now);
@@ -437,7 +437,8 @@ export function claimEvent(rule, ev, { via, status, reason = null, dueAt = null,
           ev.author || null, ev.headSha || null, rule.action, null, via, status, reason, dueAt, activityAt, at, at);
       return { event: getEvent(id), fresh: true };
     }
-    if (cur.status !== 'skipped' || !RETRYABLE_SKIPS.has(cur.reason)) return null;
+    // A missed item stays missed, unless the trigger label added since is the go-ahead to start it (labelGoAhead).
+    if (cur.status !== 'skipped' || !(RETRYABLE_SKIPS.has(cur.reason) || (labelGo && cur.reason === 'missed'))) return null;
     if (status === 'skipped' && cur.reason === reason) return { event: eventOf(cur), fresh: false, same: true };
     getDb().prepare('UPDATE automation_events SET status = ?, reason = ?, via = ?, title = ?, head_sha = ?, due_at = ?, activity_at = COALESCE(?, activity_at), updated_at = ? WHERE id = ?')
       .run(status, reason, via, String(ev.title || '').slice(0, 300), ev.headSha || null, dueAt, activityAt, at, cur.id);
@@ -713,17 +714,20 @@ export function memberForEvent(members = [], ev) {
  *   round      a look again before a run this rule already decided to start (a debounced item, a comment's round): the
  *              item is not news, so the before-rule and missed checks are skipped; trust (the author, or the trigger label
  *              still on the issue) and the label filters are checked again
+ *   labelGo    an issue opened before the rule, or while Worca was off, to which someone with triage access added the
+ *              trigger label after the rule was turned on (labelGoAhead): that label is the go-ahead, so the before-rule
+ *              and missed checks are skipped as for a round; everything else is checked as usual
  */
-export function decide(rule, ev, { now = Date.now(), ownLogins = [], isOwnPr = false, seen = false, round = false } = {}) {
+export function decide(rule, ev, { now = Date.now(), ownLogins = [], isOwnPr = false, seen = false, round = false, labelGo = false } = {}) {
   const skip = (reason) => ({ act: false, reason, retry: RETRYABLE_SKIPS.has(reason) });
   if (ev.state && ev.state !== 'open') return skip('closed');
   const body = String(ev.body || '');
   const own = new Set(ownLogins.filter(Boolean).map((s) => s.toLowerCase()));
   if (body.includes(AUTOMATION_MARKER) || body.includes(WATCH_MARKER) || isOwnPr || (ev.author && own.has(ev.author.toLowerCase()))) return skip('own');
   const created = Date.parse(ev.createdAt || '');
-  if (!round && Number.isFinite(created) && Date.parse(rule.enabledAt) > created) return skip('before-rule');
+  if (!round && !labelGo && Number.isFinite(created) && Date.parse(rule.enabledAt) > created) return skip('before-rule');
   // Missed counts at first sight only: a maintainer labelling an issue Worca already skipped is a go-ahead, not a backlog.
-  if (!seen && !round && Number.isFinite(created) && now - created > MISSED_GRACE_MS) return skip('missed');
+  if (!seen && !round && !labelGo && Number.isFinite(created) && now - created > MISSED_GRACE_MS) return skip('missed');
   const labels = new Set(ev.labels.map((l) => l.toLowerCase()));
   const f = rule.filter || {};
   if ((f.excludeLabels || []).some((l) => labels.has(l.toLowerCase()))) return skip('filtered');
@@ -786,6 +790,19 @@ export function trustOf(ev, filter = {}) {
   return trigger && ev.labels.some((l) => l.toLowerCase() === trigger) ? 'label' : null;
 }
 
+/** Does the issue carry the rule's trigger label? */
+export function hasTriggerLabel(ev, filter = {}) {
+  const trigger = String(filter.triggerLabel ?? DEFAULT_TRIGGER_LABEL).toLowerCase();
+  return !!trigger && (ev.labels || []).some((l) => String(l).toLowerCase() === trigger);
+}
+
+/** Is the trigger label a go-ahead for an issue from before the rule (or from while Worca was off)? Only when it was added
+ *  after the rule was turned on: a label that was already there is not a decision anyone made for this rule. */
+export function labelGoAhead(rule, labeledAt) {
+  const at = Date.parse(labeledAt || ''); const on = Date.parse(rule.enabledAt || '');
+  return Number.isFinite(at) && Number.isFinite(on) && at > on;
+}
+
 /** When this rule last acted on an EARLIER head of the PR (a review is once per head), or null. The trigger label
  *  a maintainer gave before then covers the code they looked at, not a push that came after it. */
 function labelUsedAt(ruleId, subject) {
@@ -807,7 +824,7 @@ export function limitDecision(rule, { startedToday = 0, liveInProject = 0 } = {}
 
 const SKIP_WORDS = Object.freeze({
   closed: 'it is closed', own: 'Worca opened it', 'before-rule': 'it was opened before the rule was turned on',
-  missed: 'it was opened while Worca was not running (missed items are not replayed)', filtered: 'its labels do not match the rule',
+  missed: 'it was opened while Worca was not running (missed items are not replayed). A maintainer can add the trigger label to start it', filtered: 'its labels do not match the rule',
   draft: 'it is a draft', 'untrusted-author': 'its author is not a collaborator. A maintainer can add the trigger label to let it start',
   'daily-cap': "the rule's daily run limit is reached. It starts the next day (UTC)", concurrency: 'as many event runs as allowed are running. It starts when one ends',
   'queue-full': `the rule already has ${MAX_QUEUED_PER_RULE} events waiting`, removed: 'removed from the queue by hand',
@@ -1392,7 +1409,20 @@ export function createAutomationEngine(deps = {}) {
         if (!sig || sig.kind === 'question') return null;
       }
     }
-    let d = decide(rule, ev, { now: now(), ownLogins: own, isOwnPr, seen: seenBefore(rule.id, ev.subject) });
+    const seen = seenBefore(rule.id, ev.subject);
+    let d = decide(rule, ev, { now: now(), ownLogins: own, isOwnPr, seen });
+    // An issue from before the rule, or from while Worca was off: the trigger label, added since the rule was turned on,
+    // starts it. Asked of the host only for an issue that carries the label and would be skipped for its age.
+    // An issue logged as missed is "seen" on the next look, so decide lets it act; its row stays missed (not retryable)
+    // until that label lifts it.
+    let labelGo = false;
+    const missedBefore = seen && ev.kind === 'issue' && getDb().prepare("SELECT 1 FROM automation_events WHERE rule_id = ? AND subject = ? AND status = 'skipped' AND reason = 'missed'")
+      .get(rule.id, ev.subject);
+    const tooOld = d.act ? !!missedBefore : d.reason === 'before-rule' || d.reason === 'missed';
+    if (tooOld && ev.kind === 'issue' && hasTriggerLabel(ev, rule.filter) && labelGoAhead(rule, await labelAddedAt(rule, ev))) {
+      labelGo = true;
+      d = decide(rule, ev, { now: now(), ownLogins: own, isOwnPr, seen, labelGo });
+    }
     // Trusted by the trigger label alone, on a new head of a PR this rule already acted on: only a label added after
     // that counts. Otherwise the author's next push would ride the go-ahead a maintainer gave for older code.
     if (d.act && ev.kind === 'pr' && trustOf(ev, rule.filter) === 'label') {
@@ -1405,17 +1435,17 @@ export function createAutomationEngine(deps = {}) {
     if (!d.act) {
       // Worca's own items, closed ones and items from before the rule are not news: they are never logged.
       if (d.reason === 'own' || d.reason === 'before-rule' || d.reason === 'closed') return null;
-      const c = claimEvent(rule, ev, { via, status: 'skipped', reason: d.reason, now: now() });
+      const c = claimEvent(rule, ev, { via, status: 'skipped', reason: d.reason, now: now(), labelGo });
       if (c && !c.same) { notify('skipped', c.event, rule, `Skipped ${ev.kind === 'pr' ? 'PR' : 'issue'} #${ev.number} · ${skipWords(d.reason)}.`); changed(); }
       return c?.event || null;
     }
     // A debounce: the item waits until it has been quiet that long (its opening, or the label that let it in, counts as
     // activity); the limits are checked when it is due (startDue).
     if (debounce > 0) {
-      const seen = seenBefore(rule.id, ev.subject);
+      // An old issue the label starts counts from now (the label), not from its opening long ago.
       const created = Date.parse(ev.createdAt || '');
-      const act = !seen && Number.isFinite(created) ? Math.min(created, now()) : now();
-      const c = claimEvent(rule, ev, { via, status: 'debouncing', reason: null, dueAt: nowIso(act + debounce), activityAt: nowIso(act), now: now() });
+      const act = !seen && !labelGo && Number.isFinite(created) ? Math.min(created, now()) : now();
+      const c = claimEvent(rule, ev, { via, status: 'debouncing', reason: null, dueAt: nowIso(act + debounce), activityAt: nowIso(act), now: now(), labelGo });
       if (!c) return null;
       changed();
       return c.event;
@@ -1423,11 +1453,11 @@ export function createAutomationEngine(deps = {}) {
     const cap = limitDecision(rule, { startedToday: runsStartedSince(rule.id, dayStart()), liveInProject: liveRunsInProject(rule.projectKey) });
     // A limit queues the event; only a full queue (a flood) skips it.
     if (cap && queuedForRule(rule.id) >= MAX_QUEUED_PER_RULE) {
-      const c = claimEvent(rule, ev, { via, status: 'skipped', reason: 'queue-full', now: now() });
+      const c = claimEvent(rule, ev, { via, status: 'skipped', reason: 'queue-full', now: now(), labelGo });
       if (c && !c.same) { notify('skipped', c.event, rule, `Skipped ${ev.kind === 'pr' ? 'PR' : 'issue'} #${ev.number} · ${skipWords('queue-full')}.`); changed(); }
       return c?.event || null;
     }
-    const c = claimEvent(rule, ev, { via, status: cap ? 'queued' : 'starting', reason: cap ? cap.reason : null, now: now() });
+    const c = claimEvent(rule, ev, { via, status: cap ? 'queued' : 'starting', reason: cap ? cap.reason : null, now: now(), labelGo });
     if (!c) return null;                                   // already handled: never twice
     if (cap) { notify('queued', c.event, rule, `Queued ${ev.kind === 'pr' ? 'PR' : 'issue'} #${ev.number} · ${skipWords(cap.reason)}.`); changed(); return c.event; }
     return start(rule, c.event, ev);

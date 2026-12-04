@@ -19,6 +19,10 @@
 - The built-in plugin marketplace moves with the repo. Plugins installed from it keep their update notices.
 - To check an image signature, accept both repositories: see [Verify](docs/docker.md).
 
+### Git automations: the trigger label starts an earlier issue
+
+- **Add the rule's trigger label to an issue from before the rule, or from while Worca was off, and the rule starts it.** It used to be skipped for its age with no way to start it. The label must be added after the rule was turned on (Worca reads the issue's label events); a label already on the issue starts nothing. The issue then gets the normal first look: skip labels still win, a debounce counts from the label, and the rule's limits apply, so labelling many old issues queues them under the daily cap. It starts once. Issues only, not pull requests. See [Delivery](docs/git-automations.md#delivery).
+
 ### Git automations: a rule that answers with one comment and labels
 
 - **New rule: run a workflow → one comment and labels** (`action: "triage"`). The workflow's result is posted as one issue comment, and its abstract values (`status: needs-info`, `size: M`, in a fenced `worca-triage` block) become labels. No branch, no pull request, and `/worca approve` does nothing on its issues. With re-runs on comments, each round is one more comment. Without a workflow of its own the rule uses the ready-made **Issue → triage comment and labels**. See [Comment and labels](docs/git-automations.md#comment-and-labels).

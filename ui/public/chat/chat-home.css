@@ -31,6 +31,8 @@
 .chat-feat-card-h{max-width:100%;color:var(--ink-2);font-size:var(--fs-caption);}
 .chat-feat-foot{display:flex;justify-content:center;}
 .chat-feat-more{color:var(--ink-2);}
+.chat-feat-designs{display:block;margin-top:10px;text-align:center;font-size:13px;color:var(--ink-3);text-decoration:none;}
+.chat-feat-designs:hover,.chat-feat-designs:focus-visible{color:var(--ink);text-decoration:underline;}
 @container chat-feat (max-width:600px){
   .chat-feat-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;}
   .chat-feat-panel{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
@@ -48,7 +50,7 @@
 .chat-intent-l{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .chat-intent-x{display:grid;place-items:center;width:20px;height:20px;padding:0;border:0;border-radius:var(--r-xs);background:none;color:inherit;cursor:pointer;}
 .chat-intent-x:hover{background:color-mix(in srgb,var(--slate) 18%,transparent);}
-:is(.chat-feat-card,.chat-feat-more,.chat-intent-x,.chat-home-preset,.chat-home-preset-more):focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
+:is(.chat-feat-card,.chat-feat-more,.chat-feat-designs,.chat-intent-x,.chat-home-preset,.chat-home-preset-more):focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 /* A long rotating example never wraps to a clipped second line in the one-row hero composer (390px). */
 .chat-hero-slot .ask-input::placeholder{white-space:nowrap;overflow:hidden;}
 @media (max-width:760px){.chat-home-title{font-size:var(--fs-page);margin-bottom:14px;}}
