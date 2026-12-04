@@ -30,8 +30,10 @@ tab. Each tab shows its cards (a name and a one-line hint):
   prompt in the composer and focus it, so you can finish the sentence. A draft you already typed is kept.
 - **A Design card** adds a removable format chip to the composer (the ✕ or Backspace in an empty field removes it), turns
   the heading's verb into "design" and changes the placeholder to a question for that format. When you send, Worca starts
-  a design through the Design start and opens it (`#design/<id>`); no chat message is posted. Files you attached stay in
-  the chat: attach them again in the design. A format chip and an intent chip never show together.
+  a design through the Design start and opens it (`#design/<id>`); no chat message is posted. The design start's gear
+  (Lead and Builders models, Build fast, Pictures) shows beside the chip while it is armed, and its picks go to the
+  start. Files you attached go into the new design with the message, and leave the composer once it starts. **Your
+  designs** under the Design cards opens the list of designs. A format chip and an intent chip never show together.
 - **Levels.** Schedule, Chain runs, Watch PRs and Explain a diff are Advanced; Explain a diff also needs git.
 
 **More actions** under the cards opens a menu: **Write a script**, **Add project** ([Projects](projects.md)),
@@ -73,10 +75,10 @@ archived chat unarchives it. The column's search moves into the top-bar search a
 right after the list toggle in the conversation head (the browser extension's sidebar head shows the same +). The
 column loads only once Chat shows: while Chat is hidden, a change only marks the list stale, and the next show fetches
 it once; a load that failed is tried again on the next show. Below 1100px the column is an overlay with a scrim; a
-menu, picker or dialog opened from it keeps it open, and picking a chat closes it and focuses the composer. While the
-sidebar lights Design (a new design or a chat with a design), the list is headed "Design chats" and holds only chats
-with a design (`GET /api/ask/threads?designs=1`, its total and counts too), and its New is "New design": it opens
-`#chat/new/design`, the sidebar's Design start, instead of a new chat; see [Design](design.md#in-the-chat).
+menu, picker or dialog opened from it keeps it open, and picking a chat closes it and focuses the composer. While
+View › Show is Designs (a filter that shows only while the design flag is on), the list holds only chats
+with a design (`GET /api/ask/threads?show=designs`, its total and counts too), and its New is "New design": it opens
+`#chat/new/design`, the design start, instead of a new chat; see [Design](design.md#in-the-chat).
 
 Topic groups: Select › Group N or a chat's ⋯ › Add to group… puts chats in a group (one group per chat; adding a
 grouped chat moves it; ⋯ on a selected chat adds the whole selection). A group row shows its count and expands with ⌄; View › Group by › Topic lists one section per

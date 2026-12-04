@@ -840,8 +840,8 @@ test('#948 s2: PATCH archived / pinned validation, the paged list shapes, Show =
       const arch = await (await fetch(`${base}/api/ask/threads?show=archived&limit=200`)).json();
       const row = arch.threads.find((t) => t.id === thread.id);
       assert.equal(row.archived, true);
-      assert.deepEqual(Object.keys(arch.counts).sort(), ['all', 'archived', 'needs']);
-      for (const k of ['all', 'needs', 'archived']) assert.equal(typeof arch.counts[k], 'number');
+      assert.deepEqual(Object.keys(arch.counts).sort(), ['all', 'archived', 'designs', 'needs']);
+      for (const k of ['all', 'needs', 'archived', 'designs']) assert.equal(typeof arch.counts[k], 'number');
       const plain = await (await fetch(`${base}/api/ask/threads?limit=200`)).json();
       assert.deepEqual(Object.keys(plain).sort(), ['threads', 'total']);
       assert.ok(plain.threads.some((t) => t.id === thread.id), 'the old list still holds archived chats');
@@ -977,6 +977,40 @@ test('designs=1 (the list beside Design): only chats with a design, a chat that 
   assert.deepEqual(archived.threads.map((t) => t.id).filter((id) => id === asked.id), [asked.id], 'an archived design chat under Archived');
   assert.equal(archived.counts.archived, archived.threads.length, 'Archived counts design chats only');
   assert.ok(all.counts.all > mine.counts.all, 'every chat outnumbers the design chats');
+});
+
+test('show=designs lists only chats with a design, total = counts.designs', async () => {
+  const store = await import('../src/core/ask/store.mjs');
+  const designs = await import('../src/core/design/store.mjs');
+  const own = store.createThread({ title: 'show designs own' });
+  const plain = store.createThread({ title: 'show designs plain' });
+  designs.updateDesign(designs.createDesign({ kind: 'web' }).id, { threadId: own.id });
+  const body = await (await fetch(`${base}/api/ask/threads?show=designs&limit=200`)).json();
+  const ids = body.threads.map((t) => t.id);
+  assert.ok(ids.includes(own.id));
+  assert.ok(!ids.includes(plain.id), 'a chat with no design is left out');
+  assert.equal(body.total, body.counts.designs);
+  assert.equal(body.counts.designs, body.threads.length);
+  const all = await (await fetch(`${base}/api/ask/threads?show=all&limit=200`)).json();
+  assert.equal(body.counts.all, all.counts.all, 'All counts every chat while Designs is picked');
+  assert.ok(body.counts.all > body.counts.designs);
+});
+
+test('flag off: show=designs reads all, no designs count', async () => {
+  const keep = process.env.WORCA_FLAGS;
+  const store = await import('../src/core/ask/store.mjs');
+  const designs = await import('../src/core/design/store.mjs');
+  const plain = store.createThread({ title: 'flag off plain' });
+  designs.createDesign({ kind: 'web', originThreadId: plain.id });
+  process.env.WORCA_FLAGS = '-design';
+  try {
+    const body = await (await fetch(`${base}/api/ask/threads?show=designs&limit=200`)).json();
+    assert.equal('designs' in body.counts, false);
+    assert.equal(body.total, body.counts.all);
+    assert.ok(body.threads.some((t) => t.id === plain.id), 'every chat is listed');
+  } finally {
+    if (keep === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = keep;
+  }
 });
 
 // Several designs per chat (v110): the GET lists them, PATCH { activeDesignId } switches the active one.
