@@ -62,7 +62,10 @@
                src/shared/chat-source-branch.mjs. Last in the body: under Use git, and under the clone fields. -->
           <div class="field" id="proj-add-source-branch-field" data-needs-git hidden>
             <label for="proj-add-source-branch"></label>
-            <div class="select-wrap"><select id="proj-add-source-branch" class="select"></select></div>
+            <div class="path-row">
+              <div class="select-wrap"><select id="proj-add-source-branch" class="select"></select></div>
+              <input id="proj-add-fixed-branch" class="input mono" type="text" spellcheck="false" autocomplete="off" placeholder="Branch name" aria-label="Fixed branch" hidden />
+            </div>
             <small class="hint"></small>
           </div>
         </div>

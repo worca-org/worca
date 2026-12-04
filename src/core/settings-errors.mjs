@@ -4,7 +4,7 @@
 // visible label instead of an internal key, plus the path a Settings input carries in
 // data-setting.
 import { FIELD_LABELS as AWAY_LABELS } from '../shared/away-mode/labels.mjs';
-import { CHAT_SOURCE_BRANCH_ID, CHAT_SOURCE_BRANCH_SETTING } from '../shared/chat-source-branch.mjs';
+import { CHAT_SOURCE_BRANCH_ID, CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_FIXED_ID, CHAT_SOURCE_BRANCH_FIXED_LABEL } from '../shared/chat-source-branch.mjs';
 
 /** Visible labels, keyed by body path. Each must equal the text the Settings UI shows. */
 export const SETTINGS_FIELD_LABELS = Object.freeze({
@@ -98,6 +98,7 @@ export const SETTINGS_FIELD_LABELS = Object.freeze({
   hideBuiltinEngines: 'Hide built-in models',
   chat: 'Chat notifications',
   [CHAT_SOURCE_BRANCH_ID]: CHAT_SOURCE_BRANCH_SETTING,
+  [CHAT_SOURCE_BRANCH_FIXED_ID]: CHAT_SOURCE_BRANCH_FIXED_LABEL,
   runEngine: 'Default engine',
   stepModels: 'Step models',
   modelRoles: 'Model roles',

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { _testing as gitTesting } from '../src/core/git-available.mjs';
 import { displayPath } from '../src/core/projects.mjs';
-import { resolveSetting } from '../src/core/settings-cascade.mjs';
+import { resolveSetting, chatSourceBranchMode } from '../src/core/settings-cascade.mjs';
 import { SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
 import { createTicket, listTickets } from '../src/core/scheduler.mjs';
 import { gitDir as makeGitDir } from './helpers/git-dir.mjs';
@@ -354,7 +354,17 @@ test('create with chatSourceBranch "require" stores it on the new project; witho
   assert.deepEqual(sourceBranchOf((await picked.json()).project.path), { value: 'require', source: 'project' });
   const plain = await post('/api/projects/create', { name: 'sb-none' });
   assert.equal(plain.status, 201);
-  assert.deepEqual(sourceBranchOf((await plain.json()).project.path), { value: 'ask', source: 'default' });
+  assert.deepEqual(sourceBranchOf((await plain.json()).project.path), { value: 'current', source: 'default' });
+});
+
+test('create with chatSourceBranch "fixed" stores both ids; without a branch it is 400 and creates nothing', async () => {
+  const bare = await post('/api/projects/create', { name: 'sb-fixed-bare', chatSourceBranch: 'fixed' });
+  assert.equal(bare.status, 400);
+  assert.equal((await bare.json()).code, 'INVALID_SETTING');
+  const made = await post('/api/projects/create', { name: 'sb-fixed', chatSourceBranch: 'fixed', chatSourceBranchFixed: 'release/x' });
+  assert.equal(made.status, 201, await made.clone().text());
+  const got = chatSourceBranchMode({ projectDir: (await made.json()).project.path });
+  assert.deepEqual({ mode: got.mode, branch: got.branch }, { mode: 'fixed', branch: 'release/x' });
 });
 
 test('create with a bad chatSourceBranch is 400 INVALID_SETTING and creates no folder or project row', async () => {

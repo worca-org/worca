@@ -60,8 +60,12 @@ function staleUserValue(mode) {
   mkdirSync(join(sandboxHome, '.worca-cc'), { recursive: true });
   writeFileSync(join(sandboxHome, '.worca-cc', 'settings.json'), JSON.stringify(mode ? { chat: { sourceBranch: mode } } : {}));
 }
-const projectMode = (dir, mode) => writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': mode });
-function setModes({ stale = null, a = null, b = null } = {}) { staleUserValue(stale); projectMode(dirA, a); projectMode(dirB, b); }
+const projectMode = (dir, mode, fixed) => writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': mode, ...(fixed === undefined ? {} : { 'chat.sourceBranchFixed': fixed }) });
+const fixedMode = (dir, name) => writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': 'fixed', 'chat.sourceBranchFixed': name });
+const storedRequest = (id) => JSON.parse(getDb().prepare('SELECT request FROM scheduled_runs WHERE id = ?').get(id).request);
+const ensureBranch = (dir, name) => { try { gitIn(dir, 'rev-parse', '--verify', name); } catch { gitIn(dir, 'branch', name); } };
+const gitIn = (dir, ...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+function setModes({ stale = null, a = null, b = null } = {}) { staleUserValue(stale); projectMode(dirA, a, null); projectMode(dirB, b, null); }
 
 let cardN = 0;
 /** A proposed chat card in a fresh thread, as the chat's turn leaves it. */
@@ -82,8 +86,8 @@ async function accepted(body) {
   return r;
 }
 
-test('ask mode refuses a branchless project card: 400 source-branch-required, the card stays proposed, no ticket, no row', async () => {
-  setModes();
+test('require mode refuses a branchless project card: 400 source-branch-required, the card stays proposed, no ticket, no row', async () => {
+  setModes({ a: 'require' });
   const link = proposed({ projectDir: dirA });
   const before = counts();
   const r = await start({ projectDir: dirA, prompt: 'x', ...link });
@@ -98,8 +102,8 @@ test('ask mode refuses a branchless project card: 400 source-branch-required, th
   assert.deepEqual(counts(), before);
 });
 
-test('ask mode with extras posted leaves no orchestrator-extras dir behind (R-arch-9)', async () => {
-  setModes();
+test('require mode with extras posted leaves no orchestrator-extras dir behind (R-arch-9)', async () => {
+  setModes({ a: 'require' });
   const marker = `srcbranch-${process.pid}-${Date.now()}.txt`;
   const extrasDirs = () => new Set(readdirSync(tmpdir()).filter((n) => n.startsWith('orchestrator-extras-')));
   const before = extrasDirs();
@@ -109,33 +113,135 @@ test('ask mode with extras posted leaves no orchestrator-extras dir behind (R-ar
   assert.ok(!fresh.some((n) => existsSync(join(tmpdir(), n, marker))), 'no extras dir holds the posted file');
 });
 
-test('require mode refuses too; current is accepted', async () => {
-  setModes({ a: 'require' });
-  assert.equal((await start({ projectDir: dirA, prompt: 'x', ...proposed({ projectDir: dirA }) })).body.code, 'source-branch-required');
+test('a fresh project (Auto (HEAD)), Chat decides and an unreadable stored value accept a branchless card', async () => {
+  setModes();
+  await accepted({ projectDir: dirA, prompt: 'x', ...proposed({ projectDir: dirA }) });
+  setModes({ a: 'decide' });
+  await accepted({ projectDir: dirA, prompt: 'x', ...proposed({ projectDir: dirA }) });
   setModes({ a: 'current' });
   await accepted({ projectDir: dirA, prompt: 'x', ...proposed({ projectDir: dirA }) });
   setModes();
 });
 
-test('a stored user value is ignored: current in settings.json does not let a branchless card start', async () => {
-  setModes({ stale: 'current' });
-  assert.equal((await start({ projectDir: dirA, prompt: 'x', ...proposed({ projectDir: dirA }) })).body.code, 'source-branch-required');
-  setModes({ stale: 'require', a: 'current' });
+test('a stored user value is ignored: require in settings.json does not hold a branchless card', async () => {
+  setModes({ stale: 'require' });
   await accepted({ projectDir: dirA, prompt: 'x', ...proposed({ projectDir: dirA }) });
+  setModes({ stale: 'current', a: 'require' });
+  assert.equal((await start({ projectDir: dirA, prompt: 'x', ...proposed({ projectDir: dirA }) })).body.code, 'source-branch-required');
   setModes();
 });
 
-test('a named branch, a New run form body and an after + sourceFromPrevious chain are accepted under ask', async () => {
+test('a named branch wins in all four modes (the fixed name is not used); New run form bodies are untouched', async () => {
+  ensureBranch(dirA, 'release/x');
+  for (const mode of ['current', 'require', 'decide', 'fixed']) {
+    if (mode === 'fixed') fixedMode(dirA, 'release/x'); else setModes({ a: mode });
+    const r = await accepted({ projectDir: dirA, prompt: 'x', sourceBranch: branchA, ...proposed({ projectDir: dirA }) });
+    assert.equal(storedRequest(r.body.runId).sourceBranch, branchA, mode);
+    await accepted({ projectDir: dirA, prompt: 'x' });   // no askThreadId: the New run form
+  }
+  fixedMode(dirA, 'gone/branch');   // a missing fixed branch does not hold a New run form body
+  await accepted({ projectDir: dirA, prompt: 'x' });
   setModes();
-  await accepted({ projectDir: dirA, prompt: 'x', sourceBranch: branchA, ...proposed({ projectDir: dirA }) });
-  await accepted({ projectDir: dirA, prompt: 'x' });   // no askThreadId: the New run form
+});
+
+test('a after + sourceFromPrevious chain is accepted under every mode, filled with nothing', async () => {
   seedPipelineRow({ id: 'sb000001', projectKey: keyA, title: 'Prev', status: 'running', startedAt: new Date().toISOString() });
-  const r = await start({ projectDir: dirA, prompt: 'x', after: { kind: 'pipeline', id: 'sb000001' }, sourceFromPrevious: true, ...proposed({ projectDir: dirA }) });
-  assert.equal(r.status, 202, JSON.stringify(r.body));
+  for (const mode of ['current', 'require', 'decide', 'fixed']) {
+    if (mode === 'fixed') fixedMode(dirA, 'gone/branch'); else setModes({ a: mode });
+    const r = await start({ projectDir: dirA, prompt: 'x', after: { kind: 'pipeline', id: 'sb000001' }, sourceFromPrevious: true, ...proposed({ projectDir: dirA }) });
+    assert.equal(r.status, 202, `${mode}: ${JSON.stringify(r.body)}`);
+    assert.equal(storedRequest(r.body.runId).sourceBranch, undefined, mode);
+  }
+  setModes();
 });
 
-test('workspace: api (ask) and web (current) with no branches → 400 naming only api; its own branch is accepted', async () => {
-  setModes({ a: 'ask', b: 'current' });
+test('fixed: a branchless card starts from the stored branch (project), and a workspace fills only the fixed member', async () => {
+  ensureBranch(dirA, 'release/x');
+  fixedMode(dirA, 'release/x');
+  const r = await accepted({ projectDir: dirA, prompt: 'x', ...proposed({ projectDir: dirA }) });
+  assert.equal(storedRequest(r.body.runId).sourceBranch, 'release/x');
+  projectMode(dirB, 'decide');
+  const w = await accepted({ workspaceId, prompt: 'x', ...proposed({ workspaceId }) });
+  assert.deepEqual(storedRequest(w.body.runId).sourceBranchByKey, { [keyA]: 'release/x' });
+  const own = await accepted({ workspaceId, prompt: 'x', sourceBranchByKey: { [keyA]: branchA }, ...proposed({ workspaceId }) });
+  assert.deepEqual(storedRequest(own.body.runId).sourceBranchByKey, { [keyA]: branchA }, 'a member own branch is kept');
+  setModes();
+});
+
+test('fixed: a missing branch is 400 source-branch-fixed-missing naming it, and nothing is left behind', async () => {
+  fixedMode(dirA, 'gone/branch');
+  const link = proposed({ projectDir: dirA });
+  const marker = `fixedmiss-${process.pid}-${Date.now()}.txt`;
+  const extrasDirs = () => new Set(readdirSync(tmpdir()).filter((n) => n.startsWith('orchestrator-extras-')));
+  const seen = extrasDirs();
+  const before = counts();
+  const r = await start({ projectDir: dirA, prompt: 'x', extras: [{ name: marker, dataBase64: Buffer.from('hi').toString('base64') }], ...link });
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.equal(r.body.code, 'source-branch-fixed-missing');
+  assert.equal(r.body.branch, 'gone/branch');
+  assert.deepEqual(r.body.members, [keyA]);
+  assert.match(r.body.error, /"gone\/branch" no longer exists/);
+  assert.match(r.body.error, /Settings › Chat › Chat runs: source branch/);
+  assert.equal(findCard(link.askThreadId, link.askCardId).block.state, 'proposed');
+  assert.deepEqual(counts(), before);
+  assert.ok(![...extrasDirs()].filter((n) => !seen.has(n)).some((n) => existsSync(join(tmpdir(), n, marker))));
+  setModes();
+});
+
+test('fixed: the stored branch as the new branch name is refused like a named one', async () => {
+  ensureBranch(dirA, 'release/x');
+  fixedMode(dirA, 'release/x');
+  const r = await start({ projectDir: dirA, prompt: 'x', featureBranch: 'release/x', ...proposed({ projectDir: dirA }) });
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.match(r.body.error, /the new branch and the source branch are both "release\/x"/);
+  const w = await start({ workspaceId, prompt: 'x', featureBranch: 'release/x', ...proposed({ workspaceId }) });
+  assert.equal(w.status, 400, JSON.stringify(w.body));
+  assert.match(w.body.error, /both "release\/x"/);
+  setModes();
+});
+
+test('proposal check (the real binding): a gone fixed branch is refused, an existing one and a named branch pass', async () => {
+  const { validateProposal } = await import('../src/core/ask/proposal.mjs');
+  const { proposalFixedMissing, proposalSourceRequired } = await import('../src/shared/chat-source-branch.mjs');
+  fixedMode(dirA, 'gone/branch');
+  const gone = await validateProposal({ projectKey: keyA, brief: 'x' });
+  assert.equal(gone.ok, false);
+  assert.ok(gone.errors.includes(proposalFixedMissing('api', 'gone/branch')), JSON.stringify(gone.errors));
+  const named = await validateProposal({ projectKey: keyA, brief: 'x', sourceBranch: branchA });
+  assert.ok(!(named.errors || []).some((e) => /fixed source branch/.test(e)), JSON.stringify(named.errors));
+  ensureBranch(dirA, 'release/x');
+  fixedMode(dirA, 'release/x');
+  const there = await validateProposal({ projectKey: keyA, brief: 'x' });
+  assert.ok(!(there.errors || []).some((e) => /fixed source branch/.test(e)), JSON.stringify(there.errors));
+  projectMode(dirA, 'require');
+  const ask = await validateProposal({ projectKey: keyA, brief: 'x' });
+  assert.ok(ask.errors.includes(proposalSourceRequired('api')), JSON.stringify(ask.errors));
+  setModes();
+});
+
+test('fixed: a tag of that name is not a branch, and a workspace refusal names the member as data', async () => {
+  gitIn(dirA, 'tag', 'v-only-tag');
+  fixedMode(dirA, 'v-only-tag');
+  const r = await start({ projectDir: dirA, prompt: 'x', ...proposed({ projectDir: dirA }) });
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.equal(r.body.code, 'source-branch-fixed-missing');
+  const w = await start({ workspaceId, prompt: 'x', ...proposed({ workspaceId }) });
+  assert.equal(w.body.code, 'source-branch-fixed-missing');
+  assert.match(w.body.error, /^"api": /);
+  setModes();
+});
+
+test('fixed: the branch deleted after the proposal is refused at Start', async () => {
+  gitIn(dirA, 'branch', 'short-lived');
+  fixedMode(dirA, 'short-lived');
+  const link = proposed({ projectDir: dirA });
+  gitIn(dirA, 'branch', '-D', 'short-lived');
+  assert.equal((await start({ projectDir: dirA, prompt: 'x', ...link })).body.code, 'source-branch-fixed-missing');
+  setModes();
+});
+
+test('workspace: api (require) and web (current) with no branches → 400 naming only api; its own branch is accepted', async () => {
+  setModes({ a: 'require', b: 'current' });
   const r = await start({ workspaceId, prompt: 'x', ...proposed({ workspaceId }) });
   assert.equal(r.status, 400, JSON.stringify(r.body));
   assert.equal(r.body.code, 'source-branch-required');
@@ -149,5 +255,7 @@ test('POST /api/settings refuses chat.sourceBranch, and GET has no chat.sourceBr
   const r = await post('/api/settings', { chat: { sourceBranch: 'require' } });
   assert.equal(r.status, 400, await r.clone().text());
   assert.equal((await r.json()).field, 'chat.sourceBranch');
+  const fixedRefusal = await post('/api/settings', { chat: { sourceBranchFixed: 'main' } });
+  assert.equal(fixedRefusal.status, 400);
   assert.equal('sourceBranch' in (await (await fetch(`${base}/api/settings`)).json()).chat, false);
 });

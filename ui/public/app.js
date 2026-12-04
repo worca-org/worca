@@ -90,6 +90,7 @@ const GROUP_PAGE = { host: null, route: '', id: '', tab: 'runs', featureId: '', 
 import { icon, runIcon, setRunButton, RUN_ICON } from './icons.mjs';
 import { subagentAliasLabel, subagentAliasTitle, roleOf, ROLE_LABELS, toolDecidesText } from '../../src/shared/model-roles.mjs';
 import { HELPER_JOBS } from '../../src/shared/model-jobs.mjs';
+import { remoteOnlyNames } from './source-branch-picker.mjs';
 import { CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_INFO, CHAT_SOURCE_BRANCH_MODES, CHAT_SOURCE_BRANCH_LABELS, DEFAULT_CHAT_SOURCE_BRANCH } from '../../src/shared/chat-source-branch.mjs';
 import { paintMarkedSelect } from './models/brand-marks.mjs';
 import { telemetrySlotHtml, paintTelemetry } from './run-telemetry-view.mjs';
@@ -1176,6 +1177,7 @@ const el = {
   projAddGitRow: $('#proj-add-git-row'),
   projAddSourceBranchField: $('#proj-add-source-branch-field'),
   projAddSourceBranch: $('#proj-add-source-branch'),
+  projAddFixedBranch: $('#proj-add-fixed-branch'),
   projAddGit: $('#proj-add-git'),
   projCloneUrl: $('#proj-clone-url'),
   projCloneBranch: $('#proj-clone-branch'),
@@ -8945,13 +8947,6 @@ function paintBranchOptions(select, data) {
   select.dataset.branchSig = branchListSig(data);
 }
 
-/** Remote branch names with no local twin (the "Remote only" group). */
-function remoteOnlyNames(data) {
-  const remote = data && data.remote && Array.isArray(data.remote.branches) ? data.remote : null;
-  if (!remote) return [];
-  const have = new Set(Array.isArray(data.branches) ? data.branches : []);
-  return remote.branches.filter((b) => typeof b === 'string' && b && !have.has(b));
-}
 const branchListSig = (data) => JSON.stringify([data.branches || [], data.runs || [], remoteOnlyNames(data)]);
 
 /** Phase 2 of populateBranchSelect (#527): fetch the remote (45 s shared TTL, negative-cached
@@ -15597,6 +15592,7 @@ function openProjectAddModal(path, { mode = 'folder', onAdded = null } = {}) {
   projAddProbed = null;
   projAddProbedVcs = null;
   if (el.projAddSourceBranch) el.projAddSourceBranch.value = DEFAULT_CHAT_SOURCE_BRANCH;
+  if (el.projAddFixedBranch) { el.projAddFixedBranch.value = ''; el.projAddFixedBranch.hidden = true; }
   // A clone still running from an earlier open is not this open's: its project is never reported to onAdded.
   projAddOnAdded = typeof onAdded === 'function' && !cloneFollow ? onAdded : null;
   if (el.projCloneUrl) {
@@ -15699,7 +15695,8 @@ function syncProjAddSourceBranch() {
 function projAddSourceBranchBody() {
   if (!el.projAddSourceBranchField || el.projAddSourceBranchField.hidden || !gitOn()) return {};
   const value = el.projAddSourceBranch.value;
-  return value === DEFAULT_CHAT_SOURCE_BRANCH ? {} : { chatSourceBranch: value };
+  if (value === DEFAULT_CHAT_SOURCE_BRANCH) return {};
+  return value === 'fixed' ? { chatSourceBranch: value, chatSourceBranchFixed: el.projAddFixedBranch.value.trim() } : { chatSourceBranch: value };
 }
 
 /** The field's words, from the shared module (the HTML shell is empty). */
@@ -15714,6 +15711,8 @@ function fillProjAddSourceBranch() {
     return opt;
   }));
   el.projAddSourceBranch.value = DEFAULT_CHAT_SOURCE_BRANCH;
+  // Fixed branch: a name field beside the select (a new or cloned project has no branches to list yet).
+  el.projAddSourceBranch.addEventListener('change', () => { el.projAddFixedBranch.hidden = el.projAddSourceBranch.value !== 'fixed'; });
 }
 
 function scheduleProjAddCheck(ms = PROBE_DEBOUNCE_MS) {
@@ -15825,6 +15824,7 @@ function syncProjAddControls() {
   const cloning = !!cloneFollow;
   for (const n of [el.projCloneUrl, el.projCloneBranch, el.projCloneName]) if (n) n.disabled = projAddBusy || cloning;
   if (el.projAddSourceBranch) el.projAddSourceBranch.disabled = projAddMode === 'clone' && (projAddBusy || cloning);
+  if (el.projAddFixedBranch) el.projAddFixedBranch.disabled = el.projAddSourceBranch.disabled;
   if (el.projAddTabs) for (const t of el.projAddTabs.querySelectorAll('.md-tab')) t.disabled = projAddBusy;
   // A refused live check (New's name, Folder's path) keeps Create project / Add project off too.
   if (el.projAddSave) el.projAddSave.disabled = projAddBusy || (projAddMode === 'clone' && cloning) || projAddRefused;

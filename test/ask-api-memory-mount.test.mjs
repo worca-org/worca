@@ -94,7 +94,7 @@ test('global-only mounts: a fallback-tagged projectDir or no project; an empty s
       const header = await mod._testing.resolveAskContext('ask_00000000', { view: 'settings', projectDir: project.path, projectSource: 'fallback' });
       assert.equal(header.project, undefined, 'the generic fallback is ignored');
       assert.equal((await mod._testing.resolveAskContext('ask_00000000', { view: 'new', projectDir: project.path })).project, undefined, 'P4: a projectDir alone names no scope');
-      assert.deepEqual((await mod._testing.resolveAskContext('ask_00000000', { view: 'new', projectKey: project.key })).project, { name: project.name, key: project.key }, 'a key does');
+      assert.deepEqual((await mod._testing.resolveAskContext('ask_00000000', { view: 'new', projectKey: project.key })).project, { name: project.name, key: project.key, sourceBranch: { mode: 'current', source: 'default', branch: null } }, 'a key does');
       const { thread } = await (await post('/api/ask/threads', {})).json();
       const { ws, msgs, opened } = openWs();
       await opened;

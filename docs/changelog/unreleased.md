@@ -3,6 +3,22 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Chat runs: source branch gets four options
+
+**A chat run now starts from the checked-out branch by default, and the setting has four options: Auto (HEAD), Chat asks me, Chat decides and Fixed branch.**
+
+Pick it per project under Settings › Chat, or when you add a project. **Chat asks me** keeps the old "the chat asks you for a branch first" behaviour (a Start from Discord, Slack or Telegram now asks it in the conversation). **Chat decides** lets the chat choose a branch from the conversation and falls back to the checked-out branch. **Fixed branch** starts from the branch you pick, local or remote only, and refuses to start when that branch is gone.
+
+Projects that never chose a value now start from the checked-out branch instead of waiting for a pick on the card. A branch the chat names, or you pick on the card, always wins.
+
+Chips: Chat, Project settings
+
+Read it: [Runs](../runs.md#chat-runs-source-branch)
+
+Pull requests (add each number when it opens):
+
+- Chat runs: source branch gets four options, with Auto (HEAD) as the default
+
 ## Agent steps no longer stop on a clock unless you ask
 
 **A run no longer pauses because a step took long or stayed quiet. You can still set a limit on one step.**

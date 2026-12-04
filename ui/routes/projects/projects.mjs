@@ -36,9 +36,13 @@ function refuseFolderInHardenedBox(res) {
 
 // Add project's optional "Chat runs: source branch" pick, checked before anything is created. null = none sent;
 // undefined = refused, and answered here. The routes write it with applyCreationSourceBranch once the project is
-// registered; if that write fails, the add still succeeds (the project reads 'ask') and the server log names it.
+// registered; if that write fails, the add still succeeds (the project reads Auto (HEAD)) and the server log names it.
+// Returns { mode, fixedName }: the Fixed branch name rides along with mode 'fixed'.
 function creationSourceBranch(res, body) {
-  try { return assertChatSourceBranchInput(body.chatSourceBranch ?? null); }
+  try {
+    const mode = assertChatSourceBranchInput(body.chatSourceBranch ?? null, body.chatSourceBranchFixed);
+    return { mode, fixedName: mode === 'fixed' ? body.chatSourceBranchFixed : null };
+  }
   catch (err) { res.status(400).json({ error: err.message, code: 'INVALID_SETTING' }); return undefined; }
 }
 
@@ -111,7 +115,7 @@ app.post('/api/projects', async (req, res) => {
     try {
       await pinUiLevel();
       const out = await addProjectFolder({ name: body.name, path: body.path, useGit: true });
-      applyCreationSourceBranch(out.project.path, sourceBranch);
+      applyCreationSourceBranch(out.project.path, sourceBranch.mode, sourceBranch.fixedName);
       afterProjectRegistered(out.project);
       const projects = await projectsForApi(out.projects);
       return res.json({ projects, project: projects.find((p) => p.key === out.project.key) || null });
@@ -120,7 +124,7 @@ app.post('/api/projects', async (req, res) => {
   try {
     await pinUiLevel();                        // before the first project ends "fresh install"
     const projects = await addProject({ name: body.name, path: body.path });
-    applyCreationSourceBranch(normalizeProjectPath(body.path), sourceBranch);
+    applyCreationSourceBranch(normalizeProjectPath(body.path), sourceBranch.mode, sourceBranch.fixedName);
     emitChanged('projects-changed', 'created');
     discoverProject(normalizeProjectPath(body.path), { force: true })
       .then(() => emitChanged('team-metrics-changed', 'discovered'))
@@ -199,7 +203,7 @@ app.post('/api/projects/create', async (req, res) => {
     if (sourceBranch === undefined) return;
     await pinUiLevel();                        // before the first project ends "fresh install"
     const out = await createProject({ name: body.name, useGit: body.useGit === true });
-    applyCreationSourceBranch(out.project.path, sourceBranch);
+    applyCreationSourceBranch(out.project.path, sourceBranch.mode, sourceBranch.fixedName);
     afterProjectRegistered(out.project);
     const projects = await projectsForApi(out.projects);
     return res.status(201).json({ project: projects.find((p) => p.key === out.project.key) || null, projects, ...where });
@@ -225,7 +229,7 @@ app.post('/api/projects/clone', async (req, res) => {
   const sourceBranch = creationSourceBranch(res, body);
   if (sourceBranch === undefined) return;
   try {
-    const job = await startCloneJob({ url: body.url, branch: body.branch ?? null, name: body.name ?? null, chatSourceBranch: sourceBranch });
+    const job = await startCloneJob({ url: body.url, branch: body.branch ?? null, name: body.name ?? null, chatSourceBranch: sourceBranch.mode, chatSourceBranchFixed: sourceBranch.fixedName });
     res.status(202).json({ jobId: job.id, job: publicCloneJob(job) });
   } catch (err) {
     const code = err instanceof CloneError ? err.code : 'failed';

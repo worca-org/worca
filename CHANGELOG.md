@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Chat runs: source branch gets four options
+
+- **Four options** for what a chat run starts from when the chat names no branch: **Auto (HEAD)**, **Chat asks me**, **Chat decides** and **Fixed branch**. Set per project under Settings › Chat, and in Add project.
+- **Auto (HEAD) is the new default.** A project that never chose a value now starts from the checked-out branch and its run card has Start available at once; it used to wait for a branch pick.
+- **Fixed branch** starts from the branch you pick (local or remote only). A fixed branch that no longer exists refuses Start with a message naming it and pointing at the setting.
+- **Chat decides** lets the chat pick a branch from the conversation, and falls back to Auto (HEAD).
+- A stored **Ask me on the card** now reads as **Chat asks me**; **Current (checked out)** and **Only when the chat names one** keep their behaviour under the new names. A Start from a chat app of a card with no branch now asks the question in the conversation.
+
 ### Worca moved to worca-org
 
 - Worca moved to [github.com/worca-org/worca](https://github.com/worca-org/worca). Old links, clones and forks keep working.

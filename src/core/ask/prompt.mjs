@@ -7,6 +7,7 @@
 //    message, built from server-resolved rows only, clipped to ≈1 KB.
 //  - attachment inlining and the DB-replay restore prompt.
 import { WORKSPACE_KEY_RE } from '../workspaces.mjs';
+import { CHAT_SOURCE_BRANCH_LABELS } from '../../shared/chat-source-branch.mjs';
 import { tabAddress } from '../../shared/preview-url.mjs';
 import { ASK_LIMITS } from './limits.mjs';
 import { GIT_ONLY_ASK_TOOLS } from './tools.mjs';
@@ -696,6 +697,7 @@ export function buildContextHeader(ctx = {}, { maxChars = ASK_LIMITS.contextHead
     if (ctx.view) push(`view: ${clip(ctx.view, 32)}`);
     if (ctx.project) push(`project: ${clip(ctx.project.name, titleMax)} (key ${label(ctx.project.key)})${pin}`);
     else if (ctx.noProject) push('project: - [No project]');
+    const sourceBranchText = (sb) => (CHAT_SOURCE_BRANCH_LABELS[sb?.mode] ? `${CHAT_SOURCE_BRANCH_LABELS[sb.mode]}${sb.mode === 'fixed' && sb.branch ? ` ${label(sb.branch)}` : ''}` : null);
     // A No-project chat's scope from a pasted link (thread-turns.mjs, scope-links.mjs): worca switched it, or the links
     // matched 2–3 projects. Server-made; never shed. The hint names keys only: a candidate's user-authored name would
     // be free text inside this trusted block, and propose_scope_switch takes keys (its card shows the names).
@@ -705,6 +707,9 @@ export function buildContextHeader(ctx = {}, { maxChars = ASK_LIMITS.contextHead
       const c = ctx.scopeNote.candidates;
       push(`scope hint: links in this message match ${c.length} projects: ${c.map((x) => label(x.projectKey)).join(', ')}; if you ask, propose_scope_switch with only these`);
     }
+    // Chat runs: source branch, as the server resolved it (Chat decides: the chat may name a branch itself). Never shed.
+    const projectSb = ctx.project ? sourceBranchText(ctx.project.sourceBranch) : null;
+    if (projectSb) push(`source branch: ${projectSb}`);
     if (ctx.run) {
       push(`run: ${label(ctx.run.id)} "${clip(ctx.run.title, titleMax)}" status=${label(ctx.run.status ?? '-')} started=${day(ctx.run.startedAt)} branch=${label(ctx.run.branch ?? '-')}`);
     }
@@ -715,6 +720,9 @@ export function buildContextHeader(ctx = {}, { maxChars = ASK_LIMITS.contextHead
     push(ctx.workspace
       ? `workspace: ${clip(ctx.workspace.name, titleMax)} (${label(ctx.workspace.id)}) members: ${(ctx.workspace.members || []).map(label).join(', ') || '-'}${pin}`
       : 'workspace: -');
+    const memberSb = Array.isArray(ctx.workspace?.sourceBranches)
+      ? ctx.workspace.sourceBranches.map((m) => (sourceBranchText(m) ? `${label(m.key)} ${sourceBranchText(m)}` : null)).filter(Boolean) : [];
+    if (memberSb.length) push(`source branch: ${memberSb.join('; ')}`);
     // The project / workspace page on screen when it is not the scope (resolveAskContext drops the scope's own). Never shed.
     if (ctx.pageProject) push(`on screen: project ${clip(ctx.pageProject.name, titleMax)} (key ${label(ctx.pageProject.key)}), the page the user is looking at, not this chat's scope`);
     if (ctx.pageWorkspace) push(`on screen: workspace ${clip(ctx.pageWorkspace.name, titleMax)} (${label(ctx.pageWorkspace.id)}), the page the user is looking at, not this chat's scope`);

@@ -126,7 +126,8 @@ test('P4 No project: a new chat starts in it; pinned:false strips every page tar
       await post(`/api/ask/threads/${t2.id}/messages`, { text: 'hi', ...MODEL, context: { view: 'new', projectDir: android.path } });
       assert.deepEqual(store.getThread(t2.id).context, { view: 'new', pinned: false });
       const legacy = await mod._testing.resolveAskContext(t2.id, { view: 'new', projectKey: android.key }, []);
-      assert.deepEqual([legacy.project, legacy.pinned], [{ name: 'Shop Android', key: android.key }, true]);
+      assert.deepEqual([legacy.project, legacy.pinned], [{ name: 'Shop Android', key: android.key, sourceBranch: { mode: 'current', source: 'default', branch: null } }, true]);
+      assert.deepEqual(legacy.project.sourceBranch, { mode: 'current', source: 'default', branch: null }, 'a fresh project reads Auto (HEAD)');
       const wsCtx = await mod._testing.resolveAskContext(t2.id, { view: 'new', pinned: true, workspaceId: 'wks-shop-0000abcd' }, []);
       assert.deepEqual([wsCtx.pinned, wsCtx.noProject], [true, undefined], 'a workspace scope is not No project');
     } },
@@ -419,7 +420,7 @@ test('the project or workspace page on screen: named apart from the scope, a top
   const h = await mod._testing.resolveAskContext(t.id, stored, []);
   assert.deepEqual([h.pageProject, h.project, h.noProject], [{ name: 'Shop IOS', key: ios.key }, undefined, true]);
   const same = await mod._testing.resolveAskContext(t.id, { view: 'project-detail', pinned: true, projectKey: ios.key, pageProjectKey: ios.key }, []);
-  assert.deepEqual([same.project, same.pageProject], [{ name: 'Shop IOS', key: ios.key }, undefined], "the scope's own page adds nothing");
+  assert.deepEqual([same.project, same.pageProject], [{ name: 'Shop IOS', key: ios.key, sourceBranch: { mode: 'current', source: 'default', branch: null } }, undefined], "the scope's own page adds nothing");
   const onWs = await mod._testing.resolveAskContext(t.id, { view: 'workspaces', pinned: true, projectKey: android.key, pageWorkspaceId: ws.id }, []);
   assert.deepEqual(onWs.pageWorkspace, { name: 'Shop on screen', id: ws.id });
   const wsScope = await mod._testing.resolveAskContext(t.id, { view: 'workspaces', pinned: true, workspaceId: ws.id, pageWorkspaceId: ws.id }, []);

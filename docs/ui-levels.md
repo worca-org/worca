@@ -335,9 +335,9 @@ inside the view.
 
 | Element | Level |
 |---|---|
-| Projects list, add (with **Chat runs: source branch** for a project that uses git), project page Overview, remove, Use git (Folder projects) and Link remote (Git projects without origin) | S |
+| Projects list, add (with **Chat runs: source branch** for a project that uses git; a branch name field appears while Fixed branch is picked), project page Overview, remove, Use git (Folder projects) and Link remote (Git projects without origin) | S |
 | Agent readiness chip (Projects row, project page header) and its report, incl. Not used here / Undo and Recheck | S; status of the project a run starts in; its Settings links open the project Settings tab by deep link |
-| Project page Settings › Chat › Chat runs: source branch (at Simple it is the only row of the tab: every other card and row there is Advanced or higher) | S |
+| Project page Settings › Chat › Chat runs: source branch, with its branch select while Fixed branch is picked (at Simple it is the only row of the tab: every other card and row there is Advanced or higher) | S |
 | Project Settings tab: Agent readiness card (Detect / Used / Not used per tool, skipped checks) | A |
 | Project Memory tab (view and edit files) | A |
 | Memory: the "Held for review" badge on a file a sandbox run wrote, and its Approve button (Save on any other file) | A; with the Memory tab |
@@ -456,7 +456,7 @@ missing (`data-needs-git`), at every level.
 | Team-policy notes on the New run page; the team caps readout under Budget & cost limits | all; a team cap applies in every mode, so the reason it applies is never hidden |
 | The Installed tab's Team policy card and the setup checklist (the Marketplace page) | A; with the page that holds them |
 | Ask: chat, history, attachments, run card (its progress bar and stage text), proposal title / project / workflow / brief / Start | S |
-| Ask: proposal card's Source branch when "Chat runs: source branch" is Ask me on the card (or Only when the chat names one) and the card has no branch: the field, its "Pick a branch…" option and its hint; it stays shown once a branch is picked on that card | S; otherwise A, as before |
+| Ask: proposal card's Source branch when "Chat runs: source branch" is Chat asks me and the card has no branch: the field, its "Pick a branch…" option and its hint; it stays shown once a branch is picked on that card | S; otherwise A, as before |
 | Ask: the environment card (a project's environment spec, a build of its template or image, or its sandbox network and template / image field): target line, before → after rows, Keep as is / Apply (Build) | S; it answers what the person asked the chat for |
 | Tool panel beside the chat and run pages: the icon strip, Overview, Terminal, Browser, Files and Design tabs, Pick element | S; never level-gated; the chat's tab tools ride the `toolPanel` flag |
 | Chat tab: Links in answers (Open chat links in the panel) | S; behind the `toolPanel` flag |

@@ -15,12 +15,13 @@ export const NOTICE_EVERY_MS = 10 * 60 * 1000;
 /** Card actions whose success leaves the card open (D8): their refs are reusable and nothing is retired. */
 const REUSABLE_CARD_ACTIONS = new Set(['changes']);
 /** Run-start refusals that ask the browser user to confirm something (D4 row 1): never answered from chat. */
-const BROWSER_CONFIRM_CODES = new Set(['sync-diverged', 'sync-fetch-failed', 'reason_required', 'team_total', 'engine-refused', 'preset-broken', 'source-branch-required']);
+const BROWSER_CONFIRM_CODES = new Set(['sync-diverged', 'sync-fetch-failed', 'reason_required', 'team_total', 'engine-refused', 'preset-broken']);
 const BOT_ID_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
 const MENTION_PLATFORMS = new Set(['discord', 'slack']);
 
 export const SAY = {
+  askBranch: 'Which branch should this run start from? Reply with its name. Nothing was started.',
   notMember: 'You are not set up for worca chat here. Ask the worca operator to add your chat user ID under Freeform chat members.',
   /** `<@id>` is the mention syntax of Discord and Slack; other platforms (Telegram, Teams) would show it raw, so they
    *  get the plain sentence. */
@@ -80,6 +81,8 @@ export function cardRefusal(r, links = null) {
   const b = (r && r.body) || {};
   if (r && r.status === 409 && /turn in flight/.test(b.error || '')) return { text: SAY.busy, failed: false };
   if (b.code === 'engine-broker' || b.code === 'credential-missing') return { text: SAY.gate(b.error), failed: false };
+  if (b.code === 'source-branch-required') return { text: SAY.askBranch, failed: false };
+  if (b.code === 'source-branch-fixed-missing') return { text: b.error, failed: false };
   if (BROWSER_CONFIRM_CODES.has(b.code) || b.needsPolicyAck === true) return { text: SAY.confirmInWorca((links && links.thread) || null), failed: false };
   return { text: SAY.failed(b.error), failed: true };
 }

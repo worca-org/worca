@@ -22,7 +22,7 @@ import { buildTrace, scheduleTrace, playAssembly } from './auto-build.mjs';
 import { buildNodeConfigRows, buildRoleRows, pruneNodeSelection, modifiedFieldsOf, healForEngine } from './node-tunables.mjs';
 import { ENGINE_NAMES, engineLabel, isBetaEngine } from '../../src/shared/engine-switch.mjs';
 import { PR_OPEN, PR_OPEN_LABELS, prSourceText } from '../../src/shared/pr-auto.mjs';
-import { SOURCE_BRANCH_TEXT, currentBranchLabel } from '../../src/shared/chat-source-branch.mjs';
+import { SOURCE_BRANCH_TEXT, currentBranchLabel, fixedBranchLabel } from '../../src/shared/chat-source-branch.mjs';
 import { lockEngineOptions } from './engine-locks.mjs';
 import { execEnvList, execEnvLabel, execEnvKnown } from './exec-envs.mjs';
 import { remoteRefusesDefault } from '../../src/shared/exec-env.mjs';
@@ -6798,7 +6798,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         if (!noBranches(projSel ? projSel.value : '')) {
           // Chat runs: source branch — the picked branch, "not picked" while one is needed, else the checked-out one.
           const b = branchState();
-          const word = (srcSel && srcSel.value) || (b.loading ? '' : b.need ? SOURCE_BRANCH_TEXT.notPicked : currentBranchLabel(local.branchList && local.branchList.current));
+          const word = (srcSel && srcSel.value) || (b.loading ? '' : b.need ? SOURCE_BRANCH_TEXT.notPicked : emptySourceLabel(local.branchGate, local.branchList && local.branchList.current));
           parts.push(doc.createTextNode(`${word ? ` · branch ${word}` : ''} · feature ${featureWord()}`));
         }
         targetSub.replaceChildren(...parts);
@@ -6822,11 +6822,16 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         .catch(() => null)
         .then((body) => {
           const g = body && body.chatSourceBranch;
-          return g && Array.isArray(g.needs) ? { status: 'ok', mode: g.mode, source: g.source, needs: g.needs } : { status: 'failed' };
+          return g && Array.isArray(g.needs) ? { status: 'ok', mode: g.mode, source: g.source, branch: g.branch || null, needs: g.needs } : { status: 'failed' };
         });
     }
-    /** Does a project target's gate need a branch? `require` reads as `ask` on the card (D13); a failed read too (D12). */
-    function gateNeeds(g) { return !!g && (g.status === 'failed' || (g.status === 'ok' && g.needs.length > 0)); }
+    /** Does a project target's gate need a branch? Only `require` lists needs; a failed read holds nothing back (the server re-checks on Start). */
+    function gateNeeds(g) { return !!g && g.status === 'ok' && g.needs.length > 0; }
+    /** The empty source option: the checked-out branch, or the project's Fixed branch (never the wrong branch's name). */
+    function emptySourceLabel(g, current) {
+      if (gateNeeds(g)) return SOURCE_BRANCH_TEXT.option;
+      return g && g.status === 'ok' && g.mode === 'fixed' ? fixedBranchLabel(g.branch) : currentBranchLabel(current);
+    }
     /** { loading, need, blocked, hint, field, control } for the card's target right now. */
     function branchState() {
       const none = { loading: false, need: false, blocked: false, hint: '', field: null, control: null };
@@ -6925,12 +6930,12 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const sourceOf = (k) => ((prev && prev.needs.find((n) => n.key === k)) || {}).source || 'user';
       if (local.target === 'project') {
         const key = keys[0] || card.projectKey || '';
-        local.branchGate = { status: 'ok', mode: 'ask', source: sourceOf(key), needs: [{ key, name: '', mode: 'ask', source: sourceOf(key) }] };
+        local.branchGate = { status: 'ok', mode: 'require', source: sourceOf(key), needs: [{ key, name: '', mode: 'require', source: sourceOf(key) }] };
         if (!local.branchList) local.branchList = { status: 'ok', current: null };
         const first = (rootEl.querySelector('.ask-card-source') || { options: [] }).options[0];
         if (first && first.value === '') first.textContent = SOURCE_BRANCH_TEXT.option;
       } else if (local.target === 'workspace') {
-        local.branchGate = { status: 'ok', mode: 'ask', source: 'user', needs: keys.map((k) => ({ key: k, name: '', mode: 'ask', source: sourceOf(k) })) };
+        local.branchGate = { status: 'ok', mode: 'require', source: 'user', needs: keys.map((k) => ({ key: k, name: '', mode: 'require', source: sourceOf(k) })) };
       }
       syncBranchGate();
     };
@@ -6979,7 +6984,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
           syncBranchGate();
           loadBranchesInto(srcSel, projSel.value, want, async (current) => {
             const g = await gate;
-            return gateNeeds(g) ? SOURCE_BRANCH_TEXT.option : currentBranchLabel(current);
+            return emptySourceLabel(g, current);
           }).then(async (list) => {
             const g = await gate;
             if (!list || seq !== gateSeq || st.destroyed) return;
