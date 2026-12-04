@@ -66,7 +66,7 @@ const OPEN_BACKOFF_MS = 15;
 /** Latest schema version. Bump + append a new migration step when the DDL grows.
  *  Exported so migration tests assert "reached the module's current version"
  *  instead of hardcoding the number — a schema bump then touches no test file. */
-export const SCHEMA_VERSION = 110;
+export const SCHEMA_VERSION = 111;
 
 /** store_meta row holding the install's default guardrail set id (JSON string). */
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
@@ -969,6 +969,7 @@ const INCREMENTAL_COLUMNS = {
   automation_events:      { due_at: 'TEXT', activity_at: 'TEXT',   // debounce: when a quiet item starts; the newest activity it accounts for
                             follow_up: 'INTEGER NOT NULL DEFAULT 0' },   // 1 = one more round is owed after the run in progress
   tool_tabs:              { target: 'TEXT' },   // #1064 chat links: a Files tab's target — heals a tool_tabs table an earlier numbering (v84, v87) made without it
+  pipeline_commands:      { result: 'TEXT' },        // v111: JSON outcome a payload-bearing command reports back (switch-models), written by the owner AFTER the claim; NULL = none / not yet
 };
 
 /** v23: per-loop-wire cycle budgets, the graph-engine twin of
@@ -1033,13 +1034,14 @@ CREATE INDEX IF NOT EXISTS idx_night_decisions_pipeline ON night_decisions(pipel
  * pattern to reuse, not a table to merge. No FK to pipelines: pipeline rows are never
  * deleted (archived at most), so orphaned commands are reaped (pipeline-commands.mjs),
  * not cascaded.
+ * v111 adds result TEXT through INCREMENTAL_COLUMNS (the owner's JSON answer, written after the claim).
  */
 const PIPELINE_COMMANDS_DDL = `
 CREATE TABLE IF NOT EXISTS pipeline_commands (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,  -- FIFO arrival order; commands are anonymous (a ticket's id becomes its run's id, a command's does not)
   pipeline_id  TEXT NOT NULL,                -- the 8-hex History id, prefix-resolved client-side before insert
-  action       TEXT NOT NULL,                -- 'stop' | 'pause' (payload-bearing actions, e.g. answer, ride the same table later)
-  payload      TEXT,                         -- JSON, reserved for those future actions
+  action       TEXT NOT NULL,                -- 'stop' | 'pause' | 'switch-models' (more payload-bearing actions may ride the same table later)
+  payload      TEXT,                         -- JSON: switch-models carries { changes }; NULL for stop/pause
   by           TEXT,                         -- who issued it (identity.mjs actor; 'local' from the CLI)
   created_at   TEXT NOT NULL,
   consumed_at  TEXT,                         -- NULL until claimed: the claim marker AND the CLI's "executed vs enqueued" signal
@@ -3037,6 +3039,9 @@ export function migrate(db) {
     // v108 (per-step harness): config_workflow_nodes.engine — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps
     // v109 (Shaper D7): pipeline_events.meta — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps
     // v110 (several designs per chat): ask_threads.active_design_id — INCREMENTAL_COLUMNS
+    // v111: pipeline_commands.result (switch-models answers; first written as v77, then v96, then v110; dev took 77 to 110) — INCREMENTAL_COLUMNS,
+    // added by the hoisted repairSchemaGaps. A DB this branch stamped 96 or 110 has the column but not all of dev's v96–v110: the same
+    // repair (current < SCHEMA_VERSION) adds dev's columns and tables, and the rungs above its stamp run (IF NOT EXISTS).
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

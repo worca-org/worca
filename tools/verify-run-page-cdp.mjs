@@ -198,7 +198,7 @@ try {
     const box = (n) => { const r = n.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
     // C1's order of the bar's children (live / saved twins share a place); the panel ends it with its own buttons.
     const BAR = [['rd-night-wrap'], ['tool-icons'], ['hd-save-preset'], ['rd-after', 'hd-after'], ['rd-actions'],
-      ['rd-resume-split', 'hd-resume-split'], ['hd-pause'], ['rd-stop', 'hd-stop'], ['rd-bar-result'], ['rd-bar-more', 'hd-bar-more'],
+      ['rd-resume-split', 'hd-resume-split'], ['rd-models', 'hd-models'], ['hd-pause'], ['rd-stop', 'hd-stop'], ['rd-bar-result'], ['rd-bar-more', 'hd-bar-more'],
       ['run-menu-carriers'], ['crp-bar-btns']];
     const place = (el) => BAR.findIndex((cls) => cls.some((c) => el.classList.contains(c)));
     const words = (n) => (n.textContent || '').replace(/\s+/g, ' ').trim();

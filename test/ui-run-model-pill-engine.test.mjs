@@ -92,3 +92,46 @@ test('a node pinned to another harness keeps its model; its pill names the harne
   assert.match(window.__np.stepModelPillHtml(by.n2), />GPT-5\.5 · low · on OpenAI Codex<\/span>$/);
   assert.doesNotMatch(window.__np.stepModelPillHtml(by.n1), / · on /);
 });
+
+// A row that recorded the selection it started with (model switch: orchestrator _execStep) labels its own cycle, and
+// keeps #1450's marks from the row itself, so a switch that rewrites the cell never relabels a cycle that already ran.
+test('stepModelFromSteps: a row\'s own selection carries the observed model, who decides, a Worca default and its harness', async () => {
+  const { window } = await boot();
+  window.__np._setModels([
+    { id: 'claude-fable-5-2', label: 'Fable 5.2', engine: 'claude' },
+    { id: 'claude-opus-5-5', label: 'Opus 5.5', engine: 'claude' },
+    { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', engine: 'claude' },
+    { id: 'gpt-5.5', label: 'GPT-5.5', engine: 'codex' },
+  ]);
+  const stepper = { version: 2, steps: [], graph: { wires: [], nodes: [
+    { id: 'd', kind: 'agent', model: 'claude-sonnet-5-5', modelSource: 'run' },             // switched after its default cycles ran
+    { id: 'w', kind: 'agent', model: 'claude-opus-5-5', modelSource: 'worca-default' },
+    { id: 's', kind: 'agent', model: 'claude-sonnet-5-5', modelSource: 'run' },             // switched off its Worca default
+    { id: 'x', kind: 'agent', model: 'gpt-5.5', engine: 'codex', modelSource: 'template' },
+    { id: 'legacy', kind: 'agent', model: 'claude-opus-5-5' },
+  ] } };
+  const steps = [
+    { nodeId: 'd', executionId: 'x:d:1', cycle: 1, model: '', effort: '', modelUsed: 'claude-fable-5-2' },
+    { nodeId: 'd', executionId: 'x:d:2', cycle: 2, model: '', effort: '' },
+    { nodeId: 'd', executionId: 'x:d:3', cycle: 3, model: 'claude-sonnet-5-5', effort: 'high', modelUsed: 'claude-opus-5-5' },
+    { nodeId: 'w', executionId: 'x:w:1', cycle: 1, model: 'claude-opus-5-5', effort: '', modelUsed: 'claude-opus-5-5-20261101' },
+    { nodeId: 's', executionId: 'x:s:1', cycle: 1, model: 'claude-opus-5-5', effort: '' },
+    { nodeId: 'x', executionId: 'x:x:1', cycle: 1, model: 'gpt-5.5', effort: 'low' },
+    { nodeId: 'legacy', executionId: 'x:legacy:1', cycle: 1, model: '', effort: '' },
+    { nodeId: 'legacy', executionId: 'x:legacy:2', cycle: 2 },                               // a row from before the field
+  ];
+  const by = window.__np.stepModelFromSteps(steps, stepper, 'claude');
+  const keyOf = (nodeId, cycle) => `${nodeId}|x:${nodeId}:${cycle}`;   // execKey: nodeId|executionId on v2 rows
+  const pill = (nodeId, cycle) => window.__np.stepModelPillHtml(by[keyOf(nodeId, cycle)]);
+  assert.match(pill('d', 1), />Fable 5\.2 · Claude Code's pick<\/span>$/, 'a default row shows what its session started');
+  assert.match(pill('d', 2), />Default · Claude Code decides<\/span>$/, 'before [init]: who decides, not the switched model');
+  assert.match(pill('d', 3), />Sonnet 5\.5 · high<\/span>$/);
+  assert.match(pill('d', 3), /title="Asked for Sonnet 5\.5, ran on Opus 5\.5"/);
+  assert.match(pill('w', 1), />Opus 5\.5 · Worca default<\/span>$/);
+  assert.doesNotMatch(pill('w', 1), /title=/, 'a dated init id is the same model');
+  assert.doesNotMatch(pill('s', 1), /Worca default/, 'the cell was switched since: its source is no longer this row\'s');
+  assert.match(pill('x', 1), />GPT-5\.5 · low · on OpenAI Codex<\/span>$/, 'judged on the step\'s own harness');
+  assert.equal(pill('legacy', 1), '', 'a pre-#1450 cell: the default is no pill');
+  assert.equal(keyOf('legacy', 1) in by, true);
+  assert.equal(keyOf('legacy', 2) in by, false, 'a row without the field keeps the manifest\'s selection');
+});

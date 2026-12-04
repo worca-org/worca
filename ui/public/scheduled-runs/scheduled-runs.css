@@ -91,6 +91,8 @@
   margin-top:14px;padding-top:12px;border-top:1px solid var(--line);}
 .sched-acts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:7px;margin-left:auto;}
 .sched-acts [hidden]{display:none;}
+.sched-models{margin-top:10px;}
+.sched-models .msw{margin:0;}
 .sched-sub{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin-top:9px;font-size:var(--fs-meta);color:var(--ink-2);}
 .sched-when{font-variant-numeric:tabular-nums;}
 .sched-sub .sched-when{font-weight:600;color:var(--ink);}

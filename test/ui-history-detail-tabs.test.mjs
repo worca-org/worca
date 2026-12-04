@@ -330,6 +330,18 @@ test('Agents tab groups: duration fallback/blank cost, rolled-up header, v2 name
       assert.equal(groups[0].querySelector('.hd-ag-head .sub-model-pill').textContent, 'Fable 5.1 (1M) · max');
       assert.equal(groups[1].querySelector('.hd-ag-head .sub-model-pill').textContent, 'Fable 5.1 (1M) · max');
     } },
+    { name: 'a group pill shows the selection its execution started with, not the switched manifest', run: async () => {
+      // Cycle 1 ran on the default ('' recorded); the slice ran on Opus; the manifest was switched to Fable later.
+      const steps = AG_V2_DETAIL.state.steps.map((s) => ({ ...s }));
+      Object.assign(steps[0], { model: '', effort: '' });
+      Object.assign(steps[1], { model: 'claude-opus-5-5', effort: 'high' });
+      const ctx = await bootDetail({ detail: { ...AG_V2_DETAIL, state: { ...AG_V2_DETAIL.state, steps } } });
+      ctx.window.__np._setModels([{ id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['high'] }]);
+      const sec = await openTab(ctx, 'agents');
+      const groups = [...sec.querySelectorAll('.hd-ag-group')];
+      assert.equal(groups[0].querySelector('.hd-ag-head .sub-model-pill'), null, 'the default is no pill, not the switched model');
+      assert.equal(groups[1].querySelector('.hd-ag-head .sub-model-pill').textContent, 'Opus 5.5 · high');
+    } },
     { name: 'a main agent that spawned nothing still gets a group, coloured by its step', run: async () => {
       const ctx = await bootDetail({
         detail: {
@@ -1158,13 +1170,13 @@ test('saved workflow card: it reads the run the head reads, a parked run in this
 });
 
 // The saved run's bar controls (.rd-bar-end, moved into the header's title row on the full page: barIntoHeader) are the
-// Running bar's in its order (run page restyle 09, C1: the tool group, Run after, the Resume split, Pause, Stop, then ⋯;
+// Running bar's in its order (run page restyle 09, C1: the tool group, Run after, the Resume split, Models, Pause, Stop, then ⋯;
 // run 10 puts the finished run's buttons, .rd-bar-result, between Stop and ⋯).
 // "Resume on <other engine>" lives in the split's menu, never as a button of its own. The Details header keeps only the
 // PR controls (slice 2: its ⋯ joined the bar's), and the glance card carries no run control. Run 3 (D13): the bar ends
 // with its own ⋯ (Save as preset folds into it; CSS hides its carrier). Run after stays a quick button beside Resume
 // and Stop, so ⋯ does not repeat it.
-const HD_BAR_ORDER = ['tool-icons', 'hd-save-preset', 'hd-after', 'rd-actions', 'hd-resume-split', 'hd-pause', 'hd-stop', 'rd-bar-result', 'hd-bar-more', 'run-menu-carriers'];
+const HD_BAR_ORDER = ['tool-icons', 'hd-save-preset', 'hd-after', 'rd-actions', 'hd-resume-split', 'hd-models', 'hd-pause', 'hd-stop', 'rd-bar-result', 'hd-bar-more', 'run-menu-carriers'];
 // A step in flight: the one run model reads a running run with no step as Starting, which offers no Pause (slice 4).
 const STEPPING = { steps: [{ executionId: 'x:n_impl:1', nodeId: 'n_impl', ordinal: 1, cycle: 1, kind: 'cycle', status: 'start',
   startedAt: '2026-01-01T00:00:00Z' }], active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:1' }] };
@@ -1202,6 +1214,7 @@ test('History bar per finished/paused status: Run after, Resume split only when 
       // Run page restyle 09 (D5): the saved split is only ever Resume, the view's primary (its caret too).
       for (const sel of ['.hd-resume', '.hd-resume-more']) assert.ok(end.querySelector(sel).classList.contains('btn-primary'), `${sel} is the primary`);
       assert.equal(end.querySelector('.hd-resume-more').dataset.levelKeep, undefined, 'no usage limit: the caret stays Advanced');
+      assert.equal(end.querySelector('.hd-models').hidden, status !== 'paused', 'Models is for a PAUSED run only');
       assert.equal(end.querySelector('.hd-pause').hidden, true, 'no live run: nothing to pause');
       // The run model lists Stop for a paused row, which stops through its row; an interrupted one is never stopped (it archives).
       const parked = status === 'paused';

@@ -445,6 +445,7 @@ import { renderChecklistGroups } from './shape/checklist-view.mjs';
 import { toggleMenu, openMenu, closeMenus } from './workflows/menu.mjs';
 import { renderAskForm } from './ask/form-renderer.mjs';
 import { renderNightForm, readNightForm, updateAwaySummary } from './night-mode-form.mjs';
+import { renderModelSwitchPanel, switchNotice } from './model-switch.mjs';
 import { visibleFields as visibleAnswerFields } from '../../src/shared/forms/layout.mjs';
 import { openLabelPicker, closeLabelPickerFor, fetchLabels, labelChip } from './label-picker.mjs';
 import { labelStates, applyLabelChange, normaliseLabel } from '../../src/shared/run-labels.mjs';
@@ -2207,6 +2208,9 @@ function handleServerMessage(msg) {
     if (Array.isArray(msg.removedRunIds) && msg.removedRunIds.length) {
       const gone = new Set(msg.removedRunIds);
       dropParkedRuns((e) => gone.has(e.runId));
+      // The open run page of an evicted run leaves, as the page's own Archive does (archiveRunFlow onGone): its
+      // run is no longer live here, so it must not keep offering Models, Resume or Stop on a row the server refuses.
+      if (runDetailState.screen && gone.has(runDetailState.runId)) leaveLiveRun(runDetailState.screen);
     }
     // Chat P4: the run panel reads these rows too. The Archived feed, once loaded, goes stale on the same change:
     // reloadRunsHistory refetches it while the Runs page is open; elsewhere it is dropped so the next Archived paint
@@ -2783,6 +2787,13 @@ function manifestSig(stepper) {
 }
 
 
+/** Per-node model selection signature: a paused run's model switch changes it without touching ids. */
+function manifestModelSig(stepper) {
+  return (stepper?.graph?.nodes || [])
+    .map((n) => `${n.id}:${n.model || ''}:${n.effort || ''}:${n.subagentModel || ''}:${n.subagentEffort || ''}`)
+    .join('|');
+}
+
 // ---------------------------------------------------------------------------
 // Multi-run engine: per-run model + Map. Each run renders into one card in the
 // Running view; events are fanned out by handleServerMessage.
@@ -3307,6 +3318,48 @@ function stepGraphifyFromSteps(steps) {
   return out;
 }
 
+// {`${nodeId}|${cycle}`: {model, effort[, perRun]}} — the selection each MAIN-agent execution started with,
+// recorded on its row (orchestrator _execStep; model '' = the default). Same keying as
+// stepSkillsFromSteps. It wins over the manifest's selection (stepModelByNode), which a model switch
+// rewrites for cycles that already ran; a row from before the field has no entry and keeps the manifest's.
+// stepModelByNode's rules hold here too, read from the ROW: a model of another harness than the step's was
+// skipped at run time (no pill), a model the run's own overlay set says so (perRun), and #1450's marks — the
+// model the row's session actually started (step.modelUsed: the tool's pick on a default row, `ranOn` when it
+// differs from the one asked for), who decides before a default row's [init], and a Worca default still in the cell.
+function stepModelFromSteps(steps, stepper = null, runEngine = 'claude') {
+  const out = {};
+  const ovNodes = stepper && stepper.runOverlay && stepper.runOverlay.nodes && typeof stepper.runOverlay.nodes === 'object'
+    ? stepper.runOverlay.nodes : null;
+  const cells = new Map((isGraphManifest(stepper) ? stepper.graph.nodes : []).filter((n) => n && n.id).map((n) => [n.id, n]));
+  const tool = engineLabel(runEngine || 'claude');
+  for (const st of Array.isArray(steps) ? steps : []) {
+    if (!st || st.nodeId == null || typeof st.model !== 'string') continue;
+    const key = execKey(st.nodeId, st.executionId, st.cycle);
+    const cell = cells.get(st.nodeId) || null;
+    const used = typeof st.modelUsed === 'string' ? st.modelUsed : '';
+    if (!st.model) {
+      // The row started on the default: what its session reported, else who decides (a post-#1450 cell), else no pill.
+      if (used) out[key] = { model: used, effort: '', observed: true, tool };
+      else if (cell && Object.hasOwn(cell, 'modelSource')) out[key] = { model: '', effort: '', decides: true, tool };
+      else out[key] = { model: '', effort: '' };
+      continue;
+    }
+    // A step is judged on its own harness (one pinned to another), else the run's.
+    const onEngine = cell && typeof cell.engine === 'string' && cell.engine ? cell.engine : runEngine;
+    const entry = modelById(st.model);
+    if (entry && !runsOn(entry, onEngine)) { out[key] = { model: '', effort: '' }; continue; }
+    const ov = ovNodes && Object.hasOwn(ovNodes, st.nodeId) ? ovNodes[st.nodeId] : null;
+    const perRun = !!(ov && typeof ov.model === 'string' && ov.model && ov.model.toLowerCase() === st.model.toLowerCase());
+    // The cell's Worca default, only while the row ran that very model (a switch rewrites the cell and its source).
+    const worcaDefault = !!(cell && cell.modelSource === 'worca-default' && typeof cell.model === 'string' && cell.model.toLowerCase() === st.model.toLowerCase());
+    const ran = used && !sameModelId(used, st.model) ? used : null;
+    out[key] = { model: st.model, effort: typeof st.effort === 'string' ? st.effort : '', ...(perRun ? { perRun: true } : {}),
+      ...(worcaDefault ? { worcaDefault: true } : {}), ...(ran ? { ranOn: ran } : {}),
+      ...(onEngine !== (runEngine || 'claude') ? { engine: onEngine } : {}) };
+  }
+  return out;
+}
+
 // Map<nodeId, Set<cycle>> — distinct cycles each node spawned sub-agents in.
 // Drives whether a group header gets a "· cycle N" suffix. Record-driven: the
 // suffix appears when a node actually has sub-agents across >1 cycle, independent
@@ -3453,7 +3506,8 @@ function onState(r, msg) {
   // Swap the manifest when it FIRST arrives OR when its node-id signature changes
   // (a decomposed run rewrites the implementer node into per-phase/per-task nodes
   // mid-run). Rebuild the stepper DOM so subsequent paints address the right nodes.
-  if (msg.stepper && (r.stepper == null || manifestSig(msg.stepper) !== manifestSig(r.stepper))) {
+  if (msg.stepper && (r.stepper == null || manifestSig(msg.stepper) !== manifestSig(r.stepper)
+      || manifestModelSig(msg.stepper) !== manifestModelSig(r.stepper))) {
     r.stepper = msg.stepper;
     // paintGraphFor mounts the graph renderer into the same host on the next
     // paint; there is no separate structural rebuild any more.
@@ -4532,6 +4586,7 @@ if (typeof window !== 'undefined') {
     agentTypePillHtml,
     graphifyCountPillHtml,
     stepModelByNode,
+    stepModelFromSteps,
     stepModelPillHtml,
     onStepSkills,
     onStepGraphify,
@@ -4582,6 +4637,8 @@ if (typeof window !== 'undefined') {
     onHello,
     isPaused,
     resumeRunFromCard,
+    openModelSwitch,
+    manifestModelSig,
     seedResumedLog,
     openStopModal,
     closeStopModal,
@@ -23374,6 +23431,53 @@ function resumeBody(pipelineId, { ignoreCostCap = false, pastTeamCap = false, po
   };
 }
 
+/** The paused run's "Switch models" panel: fetch the run's stages + catalog, mount the panel into
+ *  `host`, POST the diff, then (Save & resume) hand over to the screen's own resume path so the
+ *  budget / policy / base-moved gates still apply. Re-clicking the button closes the panel. */
+async function openModelSwitch(host, pipelineId, { onResume, onSwitched } = {}) {
+  if (!host || !pipelineId) return;
+  if (!host.hidden && host.dataset.pipelineId === pipelineId) { host.hidden = true; host.replaceChildren(); return; }
+  host.dataset.pipelineId = pipelineId;
+  delete host.dataset.mode;   // unknown until the GET answers: a frame during the load must not close it
+  host.hidden = false;
+  host.replaceChildren(Object.assign(document.createElement('div'), { className: 'msw-loading', textContent: 'Loading models…' }));
+  const url = `/api/pipelines/${encodeURIComponent(pipelineId)}/models`;
+  let data = null;
+  try {
+    const res = await fetch(url);
+    data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+  } catch (err) {
+    host.hidden = true; host.replaceChildren();
+    notify({ tone: 'err', title: 'Could not load the models', detail: err?.message || String(err) });
+    return;
+  }
+  const close = () => { host.hidden = true; host.replaceChildren(); };
+  host.dataset.mode = data.status || 'paused';
+  const panel = renderModelSwitchPanel(data, {
+    doc: document,
+    onCancel: close,
+    onSave: async ({ changes, resume }) => {
+      if (Object.keys(changes).length) {
+        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ changes }) });
+        const out = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(out?.error || `HTTP ${res.status}`);   // the panel shows it inline
+        if (res.status === 202) {
+          // Another process drives the run and has not answered yet (model-switch.mjs requestLiveModelSwitch).
+          notify({ tone: 'info', title: 'Switch sent — the run has not confirmed it yet', key: `msw-${pipelineId}` });
+          close();
+          return;
+        }
+        onSwitched?.(out);
+        notify({ ...switchNotice(out), key: `msw-${pipelineId}` });
+      }
+      close();
+      if (resume) onResume?.();
+    },
+  });
+  host.replaceChildren(panel.el);
+}
+
 async function resumeRunFromCard(runId, btn, opts = {}) {
   // `navigate:false` (the chat run card): resume in place — no hop to the new run's page.
   const { engine = null, allowUnguardedEngine = false, navigate = true } = opts;
@@ -28584,6 +28688,19 @@ function paintHdLive(screen, record, data) {
     // A refused Pause (pauseRun's CANNOT_PAUSE) has no request in flight: the first status past pausing re-arms it.
     else if (pauseBtn.dataset.awaitStatus) { delete pauseBtn.dataset.awaitStatus; pauseBtn.disabled = false; }
 
+    // "Models": a running or paused run (an interrupted one is resumed as it is), never an archived one,
+    // nor one whose lingering paused entry was archived: Restore clears the row's mark, never the entry's.
+    // A run another process drives is known only from its row: `!live && savedStatus === 'running'`.
+    const modelsBtn = screen.querySelector('.hd-models');
+    if (modelsBtn) {
+      const switchStatus = live ? live.status : (!over ? savedStatus : '');
+      modelsBtn.hidden = archived || !(switchStatus === 'paused' || switchStatus === 'running');
+      const mswHost = screen.querySelector('.hd-model-switch');
+      if (mswHost && !mswHost.hidden && (modelsBtn.hidden || (mswHost.dataset.mode && mswHost.dataset.mode !== switchStatus))) {
+        mswHost.hidden = true; mswHost.replaceChildren();
+      }
+    }
+
     const split = screen.querySelector('.hd-resume-split');
     const resumeBtn = screen.querySelector('.hd-resume');
     if (!split || !resumeBtn || resumeBtn.dataset.resumeState === 'busy') return;
@@ -29874,6 +29991,12 @@ function setupHdActions(screen, record, data) {
   resumeBtn.addEventListener('click', () => {
     const r = hdCurrentRecord(record);              // never the load-time object
     resumePipeline(r, r.projectDir || null, resumeBtn);
+  });
+  screen.querySelector('.hd-models')?.addEventListener('click', () => {
+    const r = hdCurrentRecord(record);
+    openModelSwitch(screen.querySelector('.hd-model-switch'), r.id, {
+      onResume: () => resumePipeline(hdCurrentRecord(record), r.projectDir || null, screen.querySelector('.hd-resume')),
+    });
   });
 
   // Scheduled resume ("Resume at…" in the split's menu); paintHdLive gates the item.
@@ -32580,6 +32703,7 @@ function buildHdAgents(sec, record, data) {
   const graphifyByGroup = stepGraphifyFromSteps(st.steps);
   const statusOf = stepStatusByKey(st.steps, st.stepper);
   const modelByNode = stepModelByNode(st.stepper, st.runEngine || 'claude', st.steps);
+  const modelByKey = stepModelFromSteps(st.steps, st.stepper, st.runEngine || 'claude');
 
   for (const key of keys) {
     const list = Array.isArray(groups[key]) ? groups[key] : [];
@@ -32601,7 +32725,7 @@ function buildHdAgents(sec, record, data) {
     head.innerHTML =
       `<b>${escapeHtml(labelOf(key))}</b>` +
       `<span class="subs-stat ${gstat}">${SUBS_STAT_TEXT[gstat] || gstat}</span>` +
-      stepModelPillHtml(modelByNode[sep >= 0 ? String(key).slice(0, sep) : String(key)]) +
+      stepModelPillHtml(key in modelByKey ? modelByKey[key] : modelByNode[sep >= 0 ? String(key).slice(0, sep) : String(key)]) +
       graphifyCountPillHtml(graphifyByGroup[key]) +
       `<span class="hd-ag-meta mono">${escapeHtml(metaBits)}</span>` +
       skillPillsHtml(skillsByGroup[key]);
@@ -33870,6 +33994,8 @@ function rdStateCopy(r, stepName) {
     // #1450: a premium model nobody chose — never resumed by itself; the person continues on it or switches.
     const id = r.modelConfirm?.model || '';
     const label = id ? (modelById(id)?.label || id) : 'a premium model';
+    // An [init] pause may be a mismatch with a model the person chose: only the recorded reason says which.
+    if (r.modelConfirm?.at === 'init' && r.pauseDetail) return `Paused: ${r.pauseDetail} Continue on ${label}, or switch model.`;
     return `Paused before ${step}: it would run on ${label}, a premium model nobody chose. Continue on it, or switch model.`;
   }
   if (r.pauseReason === 'drain') return 'Paused while worca was stopping. Resume continues from here. The worktree and progress are kept.';
@@ -34076,6 +34202,7 @@ function rdAgentsBody(sec, r) {
   const graphifyByGroup = stepGraphifyFromSteps(r.steps);
   const statusOf = stepStatusByKey(r.steps, r.stepper);
   const modelByNode = stepModelByNode(r.stepper, r.runEngine || 'claude', r.steps);
+  const modelByKey = stepModelFromSteps(r.steps, r.stepper, r.runEngine || 'claude');
   const cardsByNode = new Map();   // nodeId -> first group card, for the per-node artifact affordance
 
   for (const key of keys) {
@@ -34104,7 +34231,7 @@ function rdAgentsBody(sec, r) {
     head.innerHTML =
       `<b>${escapeHtml(labelOf(key))}</b>` +
       `<span class="subs-stat ${gstat}">${SUBS_STAT_TEXT[gstat] || gstat}</span>` +
-      stepModelPillHtml(modelByNode[sep >= 0 ? String(key).slice(0, sep) : String(key)]) +
+      stepModelPillHtml(key in modelByKey ? modelByKey[key] : modelByNode[sep >= 0 ? String(key).slice(0, sep) : String(key)]) +
       graphifyCountPillHtml(graphifyByGroup[key]) +
       `<span class="rd-ag-meta mono">${escapeHtml(metaBits)}</span>` +
       skillPillsHtml(skillsByGroup[key]);
@@ -35636,6 +35763,7 @@ function subModelPillHtml(model) {
 // at run time (§4.2), so it gets no pill, like '' (inherit the CLI/global default, which the
 // client cannot resolve): no entry, never a guess. An id the catalog does not know is kept, as
 // the run keeps it. v2 graph manifests only (frozen v1 snapshots recorded none).
+// The fallback for a row that recorded no selection of its own (stepModelFromSteps).
 function stepModelByNode(stepper, runEngine = 'claude', steps = null) {
   const out = {};
   if (!isGraphManifest(stepper)) return out;
@@ -39152,6 +39280,18 @@ function openRunDetail(runId, { instant = false, host: where = 'page' } = {}) {
     const name = screen.querySelector('.rd-branch-name').textContent || '';
     if (name) copyFromButton(screen.querySelector('.rd-branch-copy'), name);
   });
+  screen.querySelector('.rd-models').addEventListener('click', () => {
+    const r = runs.get(runDetailState.runId);
+    if (!r || !(isPaused(r) || r.status === 'running') || !r.pipelineId) return;
+    openModelSwitch(screen.querySelector('.rd-model-switch'), r.pipelineId, {
+      onSwitched: (out) => {
+        if (!out?.stepper) return;
+        r.stepper = out.stepper;
+        if (runDetailState.runId === r.runId) paintRunDetail(r);
+      },
+      onResume: () => resumeRunFromCard(r.runId, screen.querySelector('.rd-pause')),
+    });
+  });
   screen.querySelector('.rd-pause').addEventListener('click', (e) => {
     const btn = e.currentTarget;
     // A disabled control means a pause/resume request is already in flight (C16).
@@ -42419,6 +42559,17 @@ function paintRdHeader(screen, r) {
   const nextAction = paused ? 'resume' : 'pause';
   const actionChanged = pauseBtn.dataset.action !== nextAction;
   pauseBtn.dataset.action = nextAction;
+  // "Models" — running or paused (not pausing / interrupted): a running run switches the stages that
+  // have not started; a paused one edits its frozen manifest (model-switch.mjs). An archived one never
+  // reaches here: archive evicts a paused run's entry (server dropParkedEntries) and its open page leaves.
+  const modelsBtn = screen.querySelector('.rd-models');
+  if (modelsBtn) modelsBtn.hidden = !(r.pipelineId && (r.status === 'paused' || r.status === 'running'));
+  const mswHost = screen.querySelector('.rd-model-switch');
+  // Close an open panel when the button hides (running -> pausing), or when the run crossed
+  // running <-> paused (its copy and buttons differ).
+  if (mswHost && !mswHost.hidden && (modelsBtn?.hidden || (mswHost.dataset.mode && mswHost.dataset.mode !== r.status))) {
+    mswHost.hidden = true; mswHost.replaceChildren();
+  }
 
   // BUSY GUARD — load-bearing, not defensive padding.
   // `resumeRunFromCard` writes `btn.textContent = ' Resuming…'`, and the

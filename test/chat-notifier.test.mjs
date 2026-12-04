@@ -257,6 +257,17 @@ test('Watch PR: notifyPrWatch renders started/published as info and needs-person
   assert.equal(sent.length, 0);
 });
 
+test('notifySchedule: a "changed" entry (Models… on a scheduled run) stays in the feed, like completed; a missed run still reaches chat', async () => {
+  const { sent, settle, notifier } = await fixture();
+  notifier.notifySchedule({ kind: 'changed', severity: 'info', title: 'Nightly', message: 'agent models changed: Planner → Opus 5.5 · high.' });
+  notifier.notifySchedule({ kind: 'completed', severity: 'info', title: 'Nightly', message: 'finished.' });
+  await settle();
+  assert.equal(sent.length, 0);
+  notifier.notifySchedule({ kind: 'missed', severity: 'problem', title: 'Nightly', message: 'was missed.' });
+  await settle();
+  assert.equal(sent.length, 2, 'one per chat id');
+});
+
 // Shaper small runs slice 10 (R-po-5): the gap gate reaches every chat with both requirement ids.
 test("a question event carrying a 2-gap Verifier stop is delivered to both chat ids with both requirement ids", async () => {
   const { orch, sent, settle } = await fixture();
