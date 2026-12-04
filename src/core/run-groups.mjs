@@ -2,7 +2,7 @@
 // and user-created groups, each with its ad-hoc members (run_group_members, schema v65). Plain Run-after chains are not
 // here: they come from scheduler.mjs runChains. Synchronous; tx() from db.mjs (never nested).
 import { randomUUID } from 'node:crypto';
-import { getDb, tx } from './db.mjs';
+import { getDb, tx, SLICE_FEATURE_EXPR, VERIFY_FEATURE_EXPR } from './db.mjs';
 import { getTicket } from './scheduler.mjs';
 import { featureOfPipeline, ticketHeld, shipHold, sliceWords, featureView } from './shape/features.mjs';
 import { shaperSmallRunsOn, smallRunsOfFeature } from './shape/small-runs.mjs';
@@ -117,12 +117,27 @@ export function listRunGroups({ live = () => null, finishing = () => false } = {
   });
 }
 
+/** The two ticket lookups of featurePipelineIds, on the v111 expression indexes (the text must match them token for
+ *  token). `withChecks` is two indexed rowid lookups UNIONed (SQLite uses one index per OR branch only by scanning),
+ *  read back in rowid order, which is the order the old full scan returned. */
+export const FEATURE_RUNS_SQL = Object.freeze({
+  slice: `SELECT pipeline_id AS id FROM scheduled_runs WHERE pipeline_id IS NOT NULL
+    AND ${SLICE_FEATURE_EXPR} = ? ORDER BY rowid`,
+  withChecks: `SELECT scheduled_runs.pipeline_id AS id, json_extract(request, '$.shape.verify.round') AS round,
+    scheduled_runs.created_at AS at, p.status AS status, ${VERIFY_FEATURE_EXPR} AS verify
+    FROM scheduled_runs LEFT JOIN pipelines p ON p.id = scheduled_runs.pipeline_id
+    WHERE scheduled_runs.pipeline_id IS NOT NULL AND scheduled_runs.rowid IN (
+      SELECT rowid FROM scheduled_runs WHERE ${SLICE_FEATURE_EXPR} = ?
+      UNION SELECT rowid FROM scheduled_runs WHERE ${VERIFY_FEATURE_EXPR} = ?)
+    ORDER BY scheduled_runs.rowid`,
+});
+
 /** Every pipeline whose cost belongs to a feature (§2.4): its origin (planning) run, its slices' runs, earlier attempts
  *  of a slice (an old ticket whose request names the feature) and, walking `replaces`, every earlier round. R-arch-2:
- *  with `checks` (an object, given only with the shaperSmallRuns flag on), its Verifier rounds too, from the same scan
+ *  with `checks` (an object, given only with the shaperSmallRuns flag on), its Verifier rounds too, from the same lookup
  *  (a halted round is retried as a fresh ticket under the same round, and the old ticket keeps its pipeline); each one's
  *  { round, at, status } goes into `checks`. A missing pipeline row gives no status. */
-function featurePipelineIds(featureId, seen = new Set(), checks = null) {
+export function featurePipelineIds(featureId, seen = new Set(), checks = null) {
   if (!featureId || seen.has(featureId)) return [];
   seen.add(featureId);
   const db = getDb();
@@ -131,17 +146,12 @@ function featurePipelineIds(featureId, seen = new Set(), checks = null) {
   const slices = db.prepare(`SELECT COALESCE(s.pipeline_id, t.pipeline_id) AS id FROM shape_feature_slices s
     LEFT JOIN scheduled_runs t ON t.id = s.ticket_id WHERE s.feature_id = ?`).all(String(featureId)).map((r) => r.id);
   const tries = checks
-    ? db.prepare(`SELECT scheduled_runs.pipeline_id AS id, json_extract(request, '$.shape.verify.round') AS round,
-        scheduled_runs.created_at AS at, p.status AS status, json_extract(request, '$.shape.verify.featureId') AS verify
-        FROM scheduled_runs LEFT JOIN pipelines p ON p.id = scheduled_runs.pipeline_id WHERE scheduled_runs.pipeline_id IS NOT NULL
-        AND (json_extract(request, '$.shape.slice.feature') = ? OR json_extract(request, '$.shape.verify.featureId') = ?)`)
-      .all(String(featureId), String(featureId))
+    ? db.prepare(FEATURE_RUNS_SQL.withChecks).all(String(featureId), String(featureId))
       .map((r) => {
         if (r.verify === String(featureId)) checks[r.id] = { round: Number(r.round), at: r.at, ...(r.status ? { status: r.status } : {}) };
         return r.id;
       })
-    : db.prepare(`SELECT pipeline_id AS id FROM scheduled_runs WHERE pipeline_id IS NOT NULL
-    AND json_extract(request, '$.shape.slice.feature') = ?`).all(String(featureId)).map((r) => r.id);
+    : db.prepare(FEATURE_RUNS_SQL.slice).all(String(featureId)).map((r) => r.id);
   return [f.origin_pipeline_id, ...slices, ...tries, ...featurePipelineIds(f.replaces, seen, checks)].filter(Boolean);
 }
 

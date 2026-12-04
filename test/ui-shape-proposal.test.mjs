@@ -1,5 +1,5 @@
 // test/ui-shape-proposal.test.mjs — the run card's Shape it first parts (spec §3.2): chips on a shaped card,
-// the nudge (open decisions, both choices with estimates) on a nudged one.
+// a stored nudge is ignored.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -28,6 +28,11 @@ test('no shape and no nudge → null', () => {
   assert.equal(shapeCardExtras(doc(), { title: 'Fix it', workflowId: 'wf_default' }), null);
 });
 
+test('a nudge-only card → null (the ordinary card)', () => {
+  assert.equal(shapeCardExtras(doc(), { nudge: nudge() }), null);
+  assert.equal(shapeCardExtras(doc(), { nudge: nudge({ size: 'small' }) }), null);
+});
+
 test('a shaped card has chips but no choices; body() reflects a chip toggle', () => {
   const ui = shapeCardExtras(doc(), { shape: { perspectives: ['product', 'qa'] } });
   assert.equal(ui.el.querySelector('.shape-choices'), null);
@@ -41,8 +46,8 @@ test('a shaped card has chips but no choices; body() reflects a chip toggle', ()
   assert.deepEqual(ui.body(), { workflowId: 'wf_shape', shape: { perspectives: ['product', 'ux'] } });
 });
 
-test('a nudged card body() carries the nudge perspectives and size', () => {
-  const ui = shapeCardExtras(doc(), { nudge: nudge() });
+test('a shaped card body() carries its perspectives and size', () => {
+  const ui = shapeCardExtras(doc(), { shape: nudge() });
   assert.deepEqual(ui.body(), { workflowId: 'wf_shape', shape: { perspectives: ['product', 'architect'], size: 'large' } });
 });
 
@@ -96,7 +101,7 @@ const menuItems = (d) => [...d.querySelectorAll('.wfv-menu [role^="menuitem"]')]
 async function reqCard(over = {}, { lead = 'architect', flags } = {}) {
   stubAnswerer({ lead });
   const d = flagDoc(flags);
-  const ui = shapeCardExtras(d, { nudge: nudge({ perspectives: ['architect', 'qa', 'security'], ...over }) });
+  const ui = shapeCardExtras(d, { shape: nudge({ perspectives: ['architect', 'qa', 'security'], ...over }) });
   d.body.appendChild(ui.el);
   await tick();
   return { d, ui, triggers: () => [...ui.el.querySelectorAll('.shape-lead-pick')] };
@@ -114,7 +119,7 @@ test('large: one facts line, the sentence with two pickers, no choices and no ch
   assert.equal(ui.blocked(), false);
 });
 
-test('no estimate → "no estimate yet"; a nudge without a size reads "This task"', async () => {
+test('no estimate → "no estimate yet"; a card without a size reads "This task"', async () => {
   const a = await reqCard({ estimates: null });
   assert.deepEqual(texts(a.ui.el, '.shape-facts'), ['Large task · no estimate yet']);
   const b = await reqCard({ size: null, estimates: { asIs: null, shaped: est(30, 1, 84) } });
@@ -127,7 +132,7 @@ test('first time (no saved lead, or the profile fetch fails): "pick a role", not
     stubAnswerer(setup);
     _resetAnswerer();
     const d = flagDoc();
-    const ui = shapeCardExtras(d, { nudge: nudge() });
+    const ui = shapeCardExtras(d, { shape: nudge() });
     d.body.appendChild(ui.el);
     assert.equal(ui.blocked(), true, 'blocked before the profile loads');
     assert.equal(ui.el.querySelector('.shape-lead-pick'), null, 'the sentence paints after the profile');
@@ -265,7 +270,7 @@ test('the supporters menu: Escape after a toggle closes it and returns focus to 
 test('shape-lead-change fires when the sentence paints and when the lead is picked', async () => {
   stubAnswerer({ lead: null });
   const d = flagDoc();
-  const ui = shapeCardExtras(d, { nudge: nudge() });
+  const ui = shapeCardExtras(d, { shape: nudge() });
   let n = 0;
   ui.el.addEventListener('shape-lead-change', () => { n += 1; });
   await tick();
@@ -278,7 +283,7 @@ test('shape-lead-change fires when the sentence paints and when the lead is pick
 test('small: the facts line and today\'s chips; no sentence; today\'s body', async () => {
   stubAnswerer({ lead: 'qa' });
   const d = flagDoc();
-  const ui = shapeCardExtras(d, { nudge: nudge({ size: 'small', openDecisions: ['a', 'b'] }) });
+  const ui = shapeCardExtras(d, { shape: nudge({ size: 'small', openDecisions: ['a', 'b'] }) });
   await tick();
   assert.equal(ui.requirements, false);
   assert.deepEqual(texts(ui.el, '.shape-facts'), ['Small task · ≈ $2 · ~9 min']);
@@ -514,7 +519,7 @@ test('small runs flag: off, the chips and the lead menu list 0 Compliance; on, 1
     stubAnswerer({ lead: 'architect' });
     _resetAnswerer();
     const d = flagDoc(flags);
-    const small = shapeCardExtras(d, { nudge: nudge({ size: 'small', perspectives: ['architect'] }) });
+    const small = shapeCardExtras(d, { shape: nudge({ size: 'small', perspectives: ['architect'] }) });
     d.body.appendChild(small.el);
     const more = small.el.querySelector('.shape-chip-more');
     if (more) more.click();
@@ -598,7 +603,7 @@ function flagCard({ sentRole = null, lead = null, card = null, flags = 'shaperSm
   const spy = (url, init = {}) => { calls.push(`${init.method || 'GET'} ${url}`); return stub(url, init); };
   globalThis.fetch = spy;
   const d = flagDoc(flags);
-  const ui = shapeCardExtras(d, card || { nudge: nudge({ perspectives: ['architect', 'qa', 'security'] }) }, { fetch: spy, sentRole });
+  const ui = shapeCardExtras(d, card || { shape: nudge({ perspectives: ['architect', 'qa', 'security'] }) }, { fetch: spy, sentRole });
   d.body.appendChild(ui.el);
   return { d, ui, calls };
 }
@@ -663,7 +668,7 @@ test('R-arch-5: the sent role wins over the profile for the card\'s whole life, 
 
 test('under the flag the sent role is never offered as a supporter, and is listed once in the body', async () => {
   for (const [role, label, perspectives] of [['compliance', 'Compliance', ['compliance', 'qa']], ['architect', 'Engineering', ['architect', 'qa']]]) {
-    const { d, ui } = flagCard({ sentRole: role, card: { nudge: nudge({ perspectives }) } });
+    const { d, ui } = flagCard({ sentRole: role, card: { shape: nudge({ perspectives }) } });
     await tick();
     const supp = ui.el.querySelector('.shape-lead-pick[data-menu="shape-supporters"]');
     assert.ok(supp, 'the supporters picker');
@@ -760,7 +765,7 @@ test('R-arch-1: flag off, a sent role is ignored: the sentence, the block and th
 });
 
 test('flag on, a small card: a sent role changes nothing (chips, no picker, no lead)', async () => {
-  const { ui } = flagCard({ sentRole: 'compliance', card: { nudge: nudge({ size: 'small', perspectives: ['architect'] }) } });
+  const { ui } = flagCard({ sentRole: 'compliance', card: { shape: nudge({ size: 'small', perspectives: ['architect'] }) } });
   await tick();
   assert.equal(ui.requirements, false);
   assert.ok(ui.el.querySelector('.shape-chips'));

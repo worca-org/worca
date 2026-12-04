@@ -472,6 +472,7 @@ export function createAskTools(deps) {
         openDecisions: { type: 'array', items: { type: 'string' }, maxItems: 6,
           description: 'decisions the brief leaves open that change what gets built and the repo cannot answer; [] when none' },
         perspectives: { ...PERSPECTIVE_LIST, description: 'the perspectives you would pick if it were shaped' },
+        runAsIs: { type: 'boolean', description: 'true when the person said to just run it / no planning' },
       } },
   } : {};
   // Shaper (ordinary stays ordinary): propose_changes / route_message, listed only with the chatActions bundle, the gate
@@ -1133,6 +1134,13 @@ export function createAskTools(deps) {
       inputSchema: SCHEMA.obj({ answer: SCHEMA.s('"choice" | "text"'), question: SCHEMA.s('one line (≤ 300 chars)'),
         options: { type: 'array', maxItems: 25, items: { type: 'object', properties: { id: { type: 'string' }, label: { type: 'string' }, description: { type: 'string' } }, required: ['id', 'label'] }, description: 'choice only: 2–25 options' },
         placeholder: SCHEMA.s('text only: hint shown in the answer box') }, ['answer', 'question']) }] : []),
+    // Browser chats (not a chat channel, not the Workflows composer): ask_question only for the "plan it first?" question
+    // that propose_run's askFirst answer hands over (shape-choice.mjs). The channel variant above is unchanged.
+    ...(!deps.chatQuestions && deps.shapeChoice && shapeOn && !composerMode ? [{ name: 'ask_question',
+      description: 'Ask the "plan it first?" question as a card, and nothing else: only after propose_run answered askFirst, and pass it exactly the `ask` input that answer gave you. It decides nothing: call this, then END YOUR TURN with no more text (Worca writes the one-line lead-in). The app sends "[worca event] question card <id> answered: …" with the answer; continue from it. Returns {ok:true, card} or {ok:false, errors}.',
+      inputSchema: SCHEMA.obj({ answer: SCHEMA.s('"choice"'), question: SCHEMA.s('one line (≤ 300 chars)'),
+        heading: SCHEMA.s('one line (≤ 80 chars)'), why: SCHEMA.s('one line (≤ 200 chars)'),
+        options: { type: 'array', maxItems: 25, items: { type: 'object', properties: { id: { type: 'string' }, label: { type: 'string' }, description: { type: 'string' } }, required: ['id', 'label'] }, description: 'the two options of the ask input' } }, ['answer', 'question']) }] : []),
     // The tool panel's tabs (issue 1064 slice 3): only when the parent handed this turn the tab bridge (WORCA_ASK_TABS ⇒
     // deps.tabs). Scope, the address rules and the capture are decided in the server (src/core/tab-tools.mjs), not here.
     ...(deps.tabs && typeof deps.tabs.open === 'function' ? [
@@ -2317,6 +2325,11 @@ export function createAskTools(deps) {
             : `these diff comments are not from ${want}: ${bad.join(', ')} — cite comments from a run of the project this proposal targets`] };
         }
       }
+      // Browser chats: a big task makes no card until the person has chosen (shape-choice.mjs); the dep decides.
+      if (r && r.ok && deps.shapeChoice && typeof deps.shapeChoice.gate === 'function') {
+        const g = deps.shapeChoice.gate(r.card, input);
+        return g.kind === 'mint' ? { ...r, card: g.card } : g.result;
+      }
       return r;
     },
     async propose_workflow(input) {
@@ -2353,7 +2366,12 @@ export function createAskTools(deps) {
       }
     },
     async propose_scope_switch(input) { if (!deps.scopeSwitch || typeof deps.scopeSwitch.validate !== 'function') throw new AskToolError('propose_scope_switch: unavailable'); return deps.scopeSwitch.validate(input && typeof input === 'object' ? input : {}); },
-    async ask_question(input) { if (!deps.chatQuestions || typeof deps.chatQuestions.validate !== 'function') throw new AskToolError('ask_question: unavailable'); return deps.chatQuestions.validate(input && typeof input === 'object' ? input : {}); },
+    async ask_question(input) {
+      const asked = input && typeof input === 'object' ? input : {};
+      if (deps.chatQuestions && typeof deps.chatQuestions.validate === 'function') return deps.chatQuestions.validate(asked);
+      if (deps.shapeChoice && typeof deps.shapeChoice.validateQuestion === 'function') return deps.shapeChoice.validateQuestion(asked);
+      throw new AskToolError('ask_question: unavailable');
+    },
     async list_diff_comments(input) {
       const row = await resolveRow(input, 'list_diff_comments');
       const status = str(input.status) || 'all';

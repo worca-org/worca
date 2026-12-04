@@ -818,6 +818,24 @@ function cardsMentioning(needle) {
   return out;
 }
 
+/** The newest card block of the thread whose `card.flow` is `flow`, or null: the instr() prefilter returns only messages
+ *  whose JSON mentions the flow, newest first, and only those are parsed. Throws on a DB error. */
+export function lastCardOfFlow(threadId, flow) {
+  if (!threadId || !flow) return null;
+  getDb();
+  const needle = `"flow":${JSON.stringify(flow)}`;
+  const rows = prepare('SELECT blocks FROM ask_messages WHERE thread_id = ? AND blocks IS NOT NULL AND instr(blocks, ?) > 0 ORDER BY seq DESC').all(threadId, needle);
+  for (const r of rows) {
+    const blocks = parse(r.blocks, null);
+    if (!Array.isArray(blocks)) continue;
+    for (let i = blocks.length - 1; i >= 0; i--) {
+      const b = blocks[i];
+      if (b && b.kind === 'card' && b.card && typeof b.card === 'object' && b.card.flow === flow) return structuredClone(b);
+    }
+  }
+  return null;
+}
+
 /** The applied pull-request cards that opened this PR — its url, or one workspace member's (receipt.mjs prCardResult):
  *  how PR watch reaches their chats without a turn. → [{ threadId, cardId, pipelineId, projectKey, workspaceId, memberKey }] */
 export function findPullRequestCards(prUrl) {

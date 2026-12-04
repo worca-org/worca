@@ -195,6 +195,8 @@ test('C2: withTestWriter adds n_tests between refine and impl and validates with
     assert.equal(t.kind, 'agent');
     assert.equal(t.key, TEST_WRITER_AGENT_KEY);
     assert.equal(t.config?.extraInputs, undefined, 'requirements is the sidecar\'s own input');
+    assert.deepEqual(t.config, { fanOut: false }, 'the Test writer starts with fan-out off');
+    assert.equal(node(g, 'n_impl').config.fanOut, false);
     assert.deepEqual(node(g, 'n_impl').config.extraInputs, [{ id: 'tests', type: 'md' }]);
     assert.deepEqual(g.wires.slice(wf.wires.length).map(edge),
       ['wt1 n_refine.plan->n_tests.plan', 'wt2 n_task.task->n_tests.requirements', 'wt3 n_tests.tests->n_impl.tests']);

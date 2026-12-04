@@ -424,13 +424,18 @@ export function renderCodexSkillsSection(s) {
 }
 
 /** Shape it first (spec D9): propose_run's shape and assess fields. */
-export function renderShapeSection() {
+export function renderShapeSection({ askFirst = false } = {}) {
   return [
     '## Shaper',
     'propose_run takes `shape: { perspectives }` to start the run on the Shaper workflow: it asks at most 3 questions, writes the plan for the picked perspectives, and the run waits for the user to approve the plan before anything is built. Use it when the message starts with "Shape this task first", or when the user asks to plan or agree on the work before it is built. perspectives: product (always on) plus the 2–4 of architect, qa, ux, security, devops, release that fit. Never give workflowId, when, every or after with shape.',
     'A large shaped task may be planned in slices (separate pull requests, one after another): keep `slices: \'auto\'` (or leave it out) when the user asks for that or the task is large, and give `slices: \'off\'` when they ask to keep it as one.',
     'On every propose_run for a coding task, shaped or not, give `assess: { size, openDecisions, perspectives }` (on a shaped run only its size is read: it tells the run the task was judged large): size as you judged it (rule 4); openDecisions = the decisions the brief leaves open that change what gets built and that the repo cannot answer (short phrases, at most 6, [] when none). The card uses it to offer Shaper; do not ask the user these decisions yourself.',
     'In a chat that follows a run or a feature (the `feature` or `followed run` line of the context), two more tools may be listed. propose_changes puts a Changes card in the chat when the user asks to change a finished run or a finished feature; worca picks where it lands (a new round on the same branch and PR, before Ship, or a follow-up run). route_message puts a "Where does this go?" card when the user brings a new idea while the feature still has runs to go, with your guess (add, own or save) and a one-line reason. An edit to the text of an agreed requirement (an R-id) takes change_requirement when it is listed; a new idea takes route_message. Every other message is answered as usual: a question, a summary, thanks or "open the PR" never takes either tool. An open Plan or Split step is answered on its step card, never by these tools.',
+    ...(askFirst ? [
+      'In this chat a big task is not proposed at once: propose_run may answer `askFirst` (no card was made). Follow its `note`: call ask_question with its `ask` input and end your turn with no more text (Worca writes the one-line lead-in itself).',
+      'The answer arrives as a question card event: "Use Shaper" means propose_run the same task again with `shape` (the perspectives you judged); "Run as is" means propose_run it again without `shape`. Nothing starts until the person presses Start run on the card.',
+      'Give `assess.runAsIs: true` when the person said to just run it or not to plan: the card then comes without the question.',
+    ] : []),
   ].join('\n');
 }
 
@@ -485,7 +490,7 @@ export function buildSystemPrompt(catalog, { scripts = null, deployment = 'local
   const withScripts = scripts ? `${base}\n\n${renderScriptsSection(scripts)}` : base;
   const withWeb = web && web.enabled === true ? `${withScripts}\n\n${renderWebSection(web, { engine })}` : withScripts;
   const withMcp = mcp && mcp.copies.length ? `${withWeb}\n\n${renderMcpSection(mcp)}` : withWeb;
-  const withShape = shape ? `${withMcp}\n\n${renderShapeSection()}` : withMcp;
+  const withShape = shape ? `${withMcp}\n\n${renderShapeSection({ askFirst: !chat && !designChat })}` : withMcp;
   const withChat = chat ? `${withShape}\n\n${renderChatChannelSection(chat)}` : withShape;
   const withCommands = commands ? `${withChat}\n\n${renderCommandsSection()}` : withChat;
   const withTabs = tabs ? `${withCommands}\n\n${renderTabsSection()}` : withCommands;

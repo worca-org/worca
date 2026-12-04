@@ -136,6 +136,7 @@ import { buildGroupPage, paintGroupPage, runReceipts, groupPrList, showCard, run
 import { overviewLeadOf } from './shape/overview-card.mjs';
 import { createStopLead } from './shape/stop-lead.mjs';
 import { planningStepNext } from './shape/planning-step.mjs';
+import { createFeatureRefreshBurst, SHAPE_FEATURE_BURST_MS } from './shape/feature-refresh-burst.mjs';
 import { paintGroupShip, resetGroupShip, shipNotice } from './ship-group-dialog.mjs';
 import { setShipDialogOpener, shipReason, firstOpenControl, addFixRunsOf } from './shape/ship-card.mjs';
 import { focusOncePainted, runNextMain } from './shape/next-step-main.mjs';
@@ -746,6 +747,20 @@ function refreshShapeFeatures(id = null) {
     if (!id || fid === id || host.__shapeShown === id) paintShapeFeature(host);
   }
 }
+// A burst of `shape-feature` frames (an action, a slice's run, the scheduler tick) refreshes once. Test seam:
+// jsdom specs set window.__shapeFeatureBurstMs = 0 so the pass fires on the next tick.
+function shapeFeatureBurstMs() {
+  const o = Number(window.__shapeFeatureBurstMs);
+  return Number.isFinite(o) && o >= 0 ? o : SHAPE_FEATURE_BURST_MS;
+}
+function shapeFeaturePass(ids) {
+  if (ids === null) { refreshShapeFeatures(); void refreshGroupFeatureLock(); }
+  else for (const id of ids) { refreshShapeFeatures(id); void refreshGroupFeatureLock(id); }
+  // Small runs: a member's short word (a stop opened, held or answered) comes with its group.
+  if (flagOn('shaperSmallRuns') && (state.runGroups || []).some((g) => g.smallRuns && (!ids || ids.has(g.id)))) void loadRunGroups();
+  refreshShaperCards();
+}
+const shapeFeatureBurst = createFeatureRefreshBurst({ run: shapeFeaturePass, delayMs: shapeFeatureBurstMs });
 /** The group page's open step: one ask element per host, moved into each rebuild's slot (P12). chatPaintQuestion
  *  rebuilds only when the question changes and registers the panel in CHAT_QPANELS (postAnswer's busy sweep, 422 marks,
  *  clearQpanel). */
@@ -2273,11 +2288,7 @@ function handleServerMessage(msg) {
     SLICE_INFO.clear();
     repaintHeldStops(msg.id, heldBefore);
     resumeRepaint();
-    refreshShapeFeatures(msg.id);
-    void refreshGroupFeatureLock(msg.id);
-    // Small runs: a member's short word (a stop opened, held or answered) comes with its group.
-    if (flagOn('shaperSmallRuns') && (state.runGroups || []).some((g) => g.smallRuns && (!msg.id || g.id === msg.id))) void loadRunGroups();
-    refreshShaperCards();
+    shapeFeatureBurst.add(msg.id);   // the GETs follow once per burst of frames
     return;
   }
   if (msg.type === 'extension-pair-request') { void promptExtensionPair(msg.request); return; }

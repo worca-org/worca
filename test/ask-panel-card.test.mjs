@@ -1557,25 +1557,32 @@ const shapeRow = (name, run) => ({ name, run });
 
 test('ask-panel-card: Shape it first on the run proposal card', async () => {
   await checkRows([
-    shapeRow('card.nudge: "Shape it first" posts shape and wf_shape; "Run as is" posts neither', async () => {
-      const rec = {};
-      const ctx = await openWithCard(SMALL_NUDGED_CARD, rec);
-      const cardEl = ctx.doc.querySelector('.ask-card');
-      assert.ok(cardEl.querySelector('.shape-card'), 'the nudge renders');
-      assert.equal(cardEl.querySelector('.shape-card').nextElementSibling.querySelector('.ask-rp-sec-title').textContent, 'Where it runs');
-      const shapeBtn = cardEl.querySelector('[data-ask-card-shape]');
-      assert.equal(shapeBtn.textContent, 'Shaper');
-      const startBtn = cardEl.querySelector('[data-ask-card-start]');
-      assert.equal(shapeBtn.nextElementSibling, startBtn, 'Shape it first sits before Start');
-      assert.equal(startLabel(startBtn), 'Run as is');
-      shapeBtn.click();
-      for (let i = 0; i < 6; i++) await ctx.tick();
-      assert.equal(rec.runBodies[0].workflowId, 'wf_shape');
-      assert.deepEqual(rec.runBodies[0].shape, { perspectives: ['product', 'architect'], size: 'small' });
-      startBtn.click();
-      for (let i = 0; i < 6; i++) await ctx.tick();
-      assert.equal(rec.runBodies[1].workflowId, 'wf_default');
-      assert.equal('shape' in rec.runBodies[1], false);
+    shapeRow('a stored card carrying `nudge` is the ordinary card', async () => {
+      const baseRec = {};
+      const baseCtx = await openWithCard(PROJECT_CARD, baseRec);
+      baseCtx.doc.querySelector('.ask-card [data-ask-card-start]').click();
+      for (let i = 0; i < 6; i++) await baseCtx.tick();
+      const ordinary = { ...baseRec.runBodies[0] };
+      delete ordinary.askCardId; delete ordinary.askThreadId;
+      for (const card of [SMALL_NUDGED_CARD, NUDGED_CARD]) {
+        const rec = {};
+        const ctx = await openWithCard(card, rec);
+        const cardEl = ctx.doc.querySelector('.ask-card');
+        assert.equal(cardEl.querySelector('.shape-card'), null);
+        assert.equal(cardEl.querySelector('.shape-facts'), null);
+        assert.equal(cardEl.querySelector('[data-ask-card-shape]'), null);
+        const startBtn = cardEl.querySelector('[data-ask-card-start]');
+        assert.equal(startLabel(startBtn), 'Start run');
+        assert.ok(startBtn.classList.contains('btn-primary'));
+        assert.equal(cardEl.querySelector('.ask-card-workflow').disabled, false);
+        startBtn.click();
+        for (let i = 0; i < 6; i++) await ctx.tick();
+        const body = { ...rec.runBodies[0] };
+        delete body.askCardId; delete body.askThreadId;
+        assert.deepEqual(body, ordinary);
+        assert.equal(body.workflowId, 'wf_default');
+        assert.equal('shape' in body, false);
+      }
     }),
     shapeRow('card.shape: the workflow select is disabled and Start, labelled "Start planning" with its icon, posts shape', async () => {
       const rec = {};
@@ -1612,14 +1619,16 @@ test('ask-panel-card: Shape it first on the run proposal card', async () => {
       for (let i = 0; i < 6; i++) await ctx.tick();
       assert.deepEqual(rec.runBodies[0].shape, { perspectives: ['product', 'architect'] });
     }),
-    shapeRow('a nudged card loaded from the thread shows the nudge, and keeps it when a hello re-renders the chat', async () => {
+    shapeRow('a nudged card loaded from the thread is the ordinary card, before and after a hello re-render', async () => {
       const ctx = await openFromSnapshot({ kind: 'card', id: CARD_ID, state: 'proposed', card: NUDGED_CARD });
       assert.ok(ctx.doc.querySelector('.ask-card [data-ask-card-start]'), 'the card loaded from the thread');
-      assert.ok(ctx.doc.querySelector('.shape-card'), 'the nudge renders');
+      assert.equal(ctx.doc.querySelector('.shape-card'), null);
+      assert.equal(ctx.doc.querySelector('[data-ask-card-shape]'), null);
       ctx.panel.onHello([]);                       // the hello's resync re-renders the open chat
       await settleCard(ctx);
-      assert.ok(ctx.doc.querySelector('.shape-card'), 'the nudge stays');
-      assert.ok(ctx.doc.querySelector('[data-ask-card-shape]'));
+      assert.equal(ctx.doc.querySelector('.shape-card'), null);
+      assert.equal(ctx.doc.querySelector('[data-ask-card-shape]'), null);
+      assert.equal(startLabel(ctx.doc.querySelector('[data-ask-card-start]')), 'Start run');
     }),
     shapeRow('a STARTED card whose block still carries card.nudge is not remounted by a hello', async () => {
       const ctx = await openFromSnapshot({ kind: 'card', id: CARD_ID, state: 'started', runId: 'run-uuid-1', card: NUDGED_CARD });
@@ -1629,14 +1638,14 @@ test('ask-panel-card: Shape it first on the run proposal card', async () => {
       await settleCard(ctx);
       assert.equal(ctx.doc.querySelector('.ask-card a[href="#running/run-uuid-1"]'), before, 'same element');
     }),
-    shapeRow('while a start is in flight "Shape it first" is disabled (a second click posts nothing)', async () => {
+    shapeRow('while a start is in flight the ordinary Start of a nudged card is disabled (a second click posts nothing)', async () => {
       const rec = { runResponse: new Promise(() => {}) };
       const ctx = await openWithCard(SMALL_NUDGED_CARD, rec);
-      const shapeBtn = ctx.doc.querySelector('[data-ask-card-shape]');
-      shapeBtn.click();
+      const startBtn = ctx.doc.querySelector('[data-ask-card-start]');
+      startBtn.click();
       for (let i = 0; i < 6; i++) await ctx.tick();
-      assert.equal(shapeBtn.disabled, true);
-      shapeBtn.click();
+      assert.equal(startBtn.disabled, true);
+      startBtn.click();
       for (let i = 0; i < 6; i++) await ctx.tick();
       assert.equal(rec.runBodies.length, 1);
     }),
@@ -1656,8 +1665,28 @@ test('ask-panel-card: Shape it first on the run proposal card', async () => {
       const cardEl = ctx.doc.querySelector('.ask-card');
       assert.equal(cardEl.querySelector('.shape-card'), null);
       assert.equal(cardEl.querySelector('[data-ask-card-shape]'), null);
-      assert.equal(startLabel(cardEl.querySelector('[data-ask-card-start]')), 'Start run');
+      const start = cardEl.querySelector('[data-ask-card-start]');
+      assert.equal(startLabel(start), 'Start run');
+      assert.ok(start.classList.contains('btn-primary'));
+      assert.ok(!start.classList.contains('btn-quiet'));
       assert.equal(cardEl.querySelector('.ask-card-workflow').disabled, false);
+    }),
+    shapeRow('a `card.shape` card renders exactly as before', async () => {
+      const rec = {};
+      const ctx = await openWithCard(SHAPED_CARD, rec, { fetchHandler: shapeListed(rec) });
+      const cardEl = ctx.doc.querySelector('.ask-card');
+      assert.equal(cardEl.querySelector('.ask-rp-kicker').textContent, 'Shaper');
+      const start = cardEl.querySelector('[data-ask-card-start]');
+      assert.equal(startLabel(start), 'Start planning');
+      assert.ok(start.classList.contains('btn-primary'));
+      assert.equal(cardEl.querySelector('.ask-card-workflow').disabled, true);
+      start.click();
+      for (let i = 0; i < 6; i++) await ctx.tick();
+      assert.ok(rec.runBodies[0].shape);
+      const direct = await openDirect(DIRECT_SHAPE, {}, { lead: 'qa' });
+      const sb = direct.cardEl.querySelector('[data-ask-card-shape]');
+      assert.equal(sb.textContent, 'Shape requirements');
+      assert.ok(sb.classList.contains('btn-primary'));
     }),
     shapeRow('card.shape: Start sends exactly today\'s body', async () => {
       const rec = {};
@@ -2833,7 +2862,7 @@ test('#959 run proposal: shared fields (.select/.input), the branch carries its 
 
 // Per-role picks (#990 slice 2): a role-review node's declared roles get one Agents row each — a model select and
 // effort pills only — and an edited row rides the run as overlay.nodes[id].roles[key].
-const { GRAPH_SHAPE_WORKFLOW } = await import('../src/core/graph/builtin-workflows.mjs');
+const { GRAPH_SHAPE_WORKFLOW, GRAPH_SHAPE_UX_WORKFLOW } = await import('../src/core/graph/builtin-workflows.mjs');
 const { loadAgentRegistry } = await import('../src/core/agent-registry.mjs');
 const { PERSPECTIVES } = await import('../src/shared/shape/perspectives.mjs');
 const SHAPE_AGENTS = Object.entries(loadAgentRegistry(undefined, { userAgentsDir: null })).map(([key, m]) => ({ ...m, key }));
@@ -2841,8 +2870,9 @@ const SONNET = { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', efforts: ['medium
 const shapeLane = (rec) => {
   const base = shapeListed(rec);
   Object.assign(rec, { agents: SHAPE_AGENTS, extraModels: [SONNET] });
-  return (url, opts) => (url.split('?')[0] === '/api/workflows/wf_shape'
-    ? { ok: true, status: 200, json: async () => structuredClone(GRAPH_SHAPE_WORKFLOW) } : base(url, opts));
+  const graphs = { wf_shape: GRAPH_SHAPE_WORKFLOW, wf_shape_ux: GRAPH_SHAPE_UX_WORKFLOW };
+  return (url, opts) => (graphs[url.split('?')[0].replace('/api/workflows/', '')] && url.startsWith('/api/workflows/')
+    ? { ok: true, status: 200, json: async () => structuredClone(graphs[url.split('?')[0].replace('/api/workflows/', '')]) } : base(url, opts));
 };
 const roleTile = (lane, key) => lane.querySelector(`.ask-rp-role[data-node-id="n_roles"][data-role="${key}"]`);
 const pickModel = (ctx, sel, id) => { sel.value = id; sel.dispatchEvent(new ctx.window.Event('change', { bubbles: true })); };
@@ -2926,6 +2956,40 @@ test('ask-panel-card: per-role Agents rows on a role-review node', async () => {
   ]);
 });
 
+// One home for Shaper picks: either variant's card reads its stored picks from wf_shape and saves under the id it was given
+// (PATCH /api/config maps it to wf_shape).
+const UX_CARD = { ...SHAPED_CARD, workflowId: 'wf_shape_ux', shape: { perspectives: ['ux'] } };
+test('ask-panel-card: a Shaper card reads its stored picks from wf_shape', async () => {
+  await checkRows([
+    shapeRow('a wf_shape_ux card shows the model stored under wf_shape on its Plan row', async () => {
+      const rec = {};
+      const h = shapeLane(rec);
+      Object.assign(rec, { configWorkflows: { wf_shape: { nodes: { n_plan: { model: SONNET.id } }, feedbacks: {} } } });
+      const ctx = await openWithCard(UX_CARD, rec, { fetchHandler: h });
+      assert.equal(trigger(await laneOf(ctx), 'n_plan').value, SONNET.id);
+    }),
+    shapeRow('a wf_shape card shows it too', async () => {
+      const rec = {};
+      const h = shapeLane(rec);
+      Object.assign(rec, { configWorkflows: { wf_shape: { nodes: { n_plan: { model: SONNET.id } }, feedbacks: {} } } });
+      const ctx = await openWithCard(SHAPED_CARD, rec, { fetchHandler: h });
+      assert.equal(trigger(await laneOf(ctx), 'n_plan').value, SONNET.id);
+    }),
+    shapeRow('on a wf_shape_ux card, Save as project defaults re-sends the other roles stored under wf_shape, under the card\'s own id', async () => {
+      const rec = {};
+      const h = shapeOn(rec, { roles: { product: { model: SONNET.id, effort: 'high' } } });
+      const ctx = await openWithCard(UX_CARD, rec, { fetchHandler: h });
+      const lane = await laneOf(ctx);
+      pickModel(ctx, roleTile(lane, 'security').querySelector('.ask-rp-model'), 'claude-haiku-4-5');
+      const save = ctx.doc.querySelector('[data-ctl="saveDefaults"]');
+      save.checked = true; save.dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
+      await start(ctx);
+      assert.equal(rec.configWrites[0].body.workflowId, 'wf_shape_ux');
+      assert.deepEqual(Object.keys(rec.configWrites[0].body.nodes.n_roles.roles).sort(), ['product', 'security']);
+    }),
+  ]);
+});
+
 // A role row's harness (spec 2026-11-26 "The surfaces"): a soft role runs on its node's harness, "Node's model" names
 // the node's pick with its harness, a role re-pinned to its own model's harness rides, and a Default harness change keeps
 // a pinned role.
@@ -2979,8 +3043,7 @@ test('ask-panel-card: a role row follows its node\'s harness', async () => {
   ]);
 });
 
-// Requirements first: a medium or large nudge shows Shape requirements (primary) and Run as is (quiet);
-// the first time, Shape requirements is aria-disabled and described by "You lead as" until a lead is picked.
+// Requirements first: a medium or large nudge is the ordinary card (the Shaper offer moved to the question card).
 const REQ_NUDGE = { ...NUDGE, perspectives: ['architect', 'qa'] };
 const answererApi = (rec, { lead = null, putFails = false } = {}) => {
   const base = apiHandler(rec);
@@ -3002,82 +3065,34 @@ const openRequirements = async (nudge, rec, answerer) => {
 };
 const settle = async (ctx) => { for (let i = 0; i < 8; i++) await ctx.tick(); };
 
-test('ask-panel-card: large nudge, first time', async () => {
-  await checkRows([
-    shapeRow('Shape requirements is the one primary, aria-disabled and described by "You lead as"; a click posts nothing', async () => {
-      const rec = {};
-      const ctx = await openRequirements(REQ_NUDGE, rec, { lead: null });
-      const cardEl = ctx.doc.querySelector('.ask-card');
-      const shapeBtn = cardEl.querySelector('[data-ask-card-shape]');
-      const startBtn = cardEl.querySelector('[data-ask-card-start]');
-      assert.equal(shapeBtn.textContent, 'Shape requirements');
-      assert.ok(shapeBtn.classList.contains('btn-primary'));
-      assert.ok(startBtn.classList.contains('btn-quiet') && !startBtn.classList.contains('btn-primary'));
-      assert.equal(startLabel(startBtn), 'Run as is');
-      assert.equal(cardEl.querySelector('.shape-choice'), null);
-      assert.equal(shapeBtn.getAttribute('aria-disabled'), 'true');
-      assert.equal(ctx.doc.getElementById(shapeBtn.getAttribute('aria-describedby')).textContent, 'You lead as');
-      shapeBtn.click();
-      await settle(ctx);
-      assert.equal(rec.runBodies, undefined, 'blocked: nothing was started');
-    }),
-    shapeRow('picking a lead enables it; the click saves it once and starts with shape.lead', async () => {
-      const rec = {};
-      const ctx = await openRequirements(REQ_NUDGE, rec, { lead: null });
-      const cardEl = ctx.doc.querySelector('.ask-card');
-      cardEl.querySelector('.shape-lead-pick').click();
-      const items = [...ctx.doc.querySelectorAll('.wfv-menu [role="menuitemradio"]')];
-      items[1].click();
-      const shapeBtn = cardEl.querySelector('[data-ask-card-shape]');
-      assert.equal(shapeBtn.hasAttribute('aria-disabled'), false);
-      assert.equal(shapeBtn.hasAttribute('aria-describedby'), false);
-      assert.equal(rec.puts, undefined, 'a pick alone does not save');
-      shapeBtn.click();
-      await settle(ctx);
-      assert.deepEqual(rec.puts, [{ lead: 'architect' }]);
-      assert.equal(rec.runBodies[0].workflowId, 'wf_shape');
-      assert.deepEqual(rec.runBodies[0].shape, { lead: 'architect', perspectives: ['product', 'architect', 'qa'], size: 'large' });
-    }),
-    shapeRow('a saved lead needs no pick and no save; Run as is posts neither shape nor lead', async () => {
-      const rec = {};
-      const ctx = await openRequirements(REQ_NUDGE, rec, { lead: 'qa' });
-      const cardEl = ctx.doc.querySelector('.ask-card');
-      const shapeBtn = cardEl.querySelector('[data-ask-card-shape]');
-      assert.equal(shapeBtn.hasAttribute('aria-disabled'), false);
-      shapeBtn.click();
-      await settle(ctx);
-      assert.equal(rec.puts, undefined);
-      assert.equal(rec.runBodies[0].shape.lead, 'qa');
-      cardEl.querySelector('[data-ask-card-start]').click();
-      await settle(ctx);
-      assert.equal(rec.runBodies[1].workflowId, 'wf_default');
-      assert.equal('shape' in rec.runBodies[1], false);
-    }),
-    shapeRow('a failing save shows the error toast and the run still starts', async () => {
-      const rec = {};
-      const ctx = await openRequirements(REQ_NUDGE, rec, { lead: null, putFails: true });
-      const cardEl = ctx.doc.querySelector('.ask-card');
-      cardEl.querySelector('.shape-lead-pick').click();
-      [...ctx.doc.querySelectorAll('.wfv-menu [role="menuitemradio"]')][3].click();
-      cardEl.querySelector('[data-ask-card-shape]').click();
-      await settle(ctx);
-      assert.equal(rec.runBodies.length, 1);
-      assert.match(ctx.doc.querySelector('.toast.err .tt')?.textContent ?? '', /Could not save your lead role\. It is used for this run only\./);
-    }),
-    shapeRow('a small nudge keeps Shaper and Run as is (btn-primary), with the facts line', async () => {
-      const rec = {};
-      const ctx = await openRequirements({ ...REQ_NUDGE, size: 'small' }, rec, { lead: 'qa' });
-      const cardEl = ctx.doc.querySelector('.ask-card');
-      const shapeBtn = cardEl.querySelector('[data-ask-card-shape]');
-      const startBtn = cardEl.querySelector('[data-ask-card-start]');
-      assert.equal(shapeBtn.textContent, 'Shaper');
-      assert.ok(!shapeBtn.classList.contains('btn-primary'));
-      assert.ok(startBtn.classList.contains('btn-primary'));
-      assert.equal(startLabel(startBtn), 'Run as is');
-      assert.ok(cardEl.querySelector('.shape-facts'));
-      assert.ok(cardEl.querySelector('.shape-chips'));
-    }),
-  ]);
+test('ask-panel-card: a medium or large nudge is the ordinary card', async () => {
+  await checkRows([REQ_NUDGE, { ...REQ_NUDGE, size: 'medium' }].map((nudge) => shapeRow(`size ${nudge.size}`, async () => {
+    const rec = {};
+    const ctx = await openRequirements(nudge, rec, { lead: null });
+    const cardEl = ctx.doc.querySelector('.ask-card');
+    assert.equal(cardEl.querySelector('[data-ask-card-shape]'), null);
+    assert.equal(cardEl.querySelector('.shape-lead-line'), null);
+    const startBtn = cardEl.querySelector('[data-ask-card-start]');
+    assert.ok(startBtn.classList.contains('btn-primary') && !startBtn.classList.contains('btn-quiet'));
+    assert.equal(startLabel(startBtn), 'Start run');
+    assert.equal(rec.answerer, undefined);
+    startBtn.click();
+    await settle(ctx);
+    assert.equal(rec.runBodies[0].workflowId, 'wf_default');
+    assert.equal('shape' in rec.runBodies[0], false);
+    assert.equal(rec.puts, undefined, 'no /api/answerer write');
+  })));
+});
+
+test('ask-panel-card: a failing lead save on a direct card shows the error toast and the run still starts', async () => {
+  const rec = {};
+  const { ctx, cardEl } = await openDirect(DIRECT_SHAPE, rec, { lead: null, putFails: true });
+  cardEl.querySelector('.shape-lead-pick').click();
+  [...ctx.doc.querySelectorAll('.wfv-menu [role="menuitemradio"]')][3].click();
+  cardEl.querySelector('[data-ask-card-shape]').click();
+  await settle(ctx);
+  assert.equal(rec.runBodies.length, 1);
+  assert.match(ctx.doc.querySelector('.toast.err .tt')?.textContent ?? '', /Could not save your lead role\. It is used for this run only\./);
 });
 
 // Literal, captured before the direct-card change. tag-input-list-N: the tag input's datalist id is a per-process counter.
@@ -3265,7 +3280,7 @@ async function withSentCard({ card, role = null, lead = null, flags = 'shaperSma
   } finally { globalThis.fetch = realFetch; }
 }
 const roleRow = (cardEl) => cardEl.querySelector('.shape-card .rd-kv-row');
-const CARDS_UNDER_FLAG = [['a nudged card', { nudge: REQ_NUDGE }], ['a direct card', { shape: DIRECT_SHAPE }]];
+const CARDS_UNDER_FLAG = [['a direct card', { shape: DIRECT_SHAPE }]];
 
 test('ask-panel-card: Compliance sent, the profile cleared: the card reads Compliance and Shape requirements starts a Compliance-led run (R-qa-8, R-arch-5)', async () => {
   await checkRows(CARDS_UNDER_FLAG.map(([name, card]) => shapeRow(name, () => withSentCard({ card, role: 'compliance', lead: null }, async ({ ctx, rec, card: cardEl }) => {
@@ -3310,7 +3325,7 @@ test('ask-panel-card: no role sent: the picker is the first fact row, Shape requ
 });
 
 test('ask-panel-card: no role sent, a QA pick on the card: the click reads no profile, saves the pick once and starts with it (R-arch-8)', async () => {
-  await withSentCard({ card: { nudge: REQ_NUDGE }, role: null, lead: 'architect' }, async ({ ctx, rec, card: cardEl }) => {
+  await withSentCard({ card: { shape: DIRECT_SHAPE }, role: null, lead: 'architect' }, async ({ ctx, rec, card: cardEl }) => {
     const pickBtn = roleRow(cardEl())?.querySelector('.shape-lead-pick');
     assert.equal(pickBtn?.textContent, 'Engineering', 'the saved lead presets the first fact row');
     pickBtn.click();
@@ -3327,7 +3342,7 @@ test('ask-panel-card: no role sent, a QA pick on the card: the click reads no pr
 });
 
 test('ask-panel-card: flag off, a message that carries a role line changes nothing: the sentence, and blocked until a lead (R-arch-1)', async () => {
-  await withSentCard({ card: { nudge: REQ_NUDGE }, role: 'compliance', lead: null, flags: '' }, async ({ ctx, rec, card: cardEl }) => {
+  await withSentCard({ card: { shape: DIRECT_SHAPE }, role: 'compliance', lead: null, flags: '' }, async ({ ctx, rec, card: cardEl }) => {
     assert.equal(cardEl().querySelector('.shape-lead-facts'), null);
     assert.match(cardEl().querySelector('.shape-lead-line').textContent, /^You lead as pick a role, supported by /);
     const shapeBtn = cardEl().querySelector('[data-ask-card-shape]');

@@ -36,6 +36,7 @@ import { SIDELOAD_REFUSAL_RE as SIDELOAD_REFUSED_RE } from '../skills-registry/h
 import { renderSkillsSection, renderCodexSkillsSection, codexSkillNames } from './prompt.mjs';
 import { validateProposal, proposalClaudeAuth } from './proposal.mjs';
 import { validateQuestion } from './question-card.mjs';
+import { readShapeChoiceContext, readShapeChoiceOpenCard, SHAPE_CHOICE_FLOW, shapeChoiceGate, shapeChoiceState, shapeChoiceCard, shapeChoiceLine, shapeChoiceReplyText, isShapeChoiceInput, withShapeChoicePendingLine, SHAPE_CHOICE_OPEN_TURN_RULE } from './shape-choice.mjs';
 import { validateMetricsChange } from './metrics-deps.mjs';
 import { validateAwayChange } from './away-deps.mjs';
 import { validatePolicyChange } from './policy-deps.mjs';
@@ -224,6 +225,7 @@ class AskTurn extends EventEmitter {
     this.prompt = prompt;
     this.systemPrompt = systemPrompt;
     this.restoredPrompt = restoredPrompt;
+    this._shapeChoiceWaited = false;
     this.model = model;
     this.effort = effort;
     this.resumeSessionId = resumeSessionId || null;
@@ -262,6 +264,9 @@ class AskTurn extends EventEmitter {
       // probe only when the catalog holds a Claude-run routed model).
       claudeAuthState: deps.claudeAuthState ?? proposalClaudeAuth,
       validateProposal: deps.validateProposal ?? validateProposal,
+      // "Plan it first?" (shape-choice.mjs): the thread facts the gate reads. A throw counts as gate off.
+      shapeChoiceContext: deps.shapeChoiceContext ?? readShapeChoiceContext,
+      shapeChoiceOpenCard: deps.shapeChoiceOpenCard ?? readShapeChoiceOpenCard,
       // P4: the member projects of a workspace scope (the _onProposal gate); its caller catches a throw.
       workspaceMemberKeys: deps.workspaceMemberKeys ?? (async (id) => [...((await readWorkspace(id))?.projectKeys || [])]),
       revalidateWorkflow: deps.revalidateWorkflow ?? revalidateWorkflowProposal,
@@ -395,6 +400,19 @@ class AskTurn extends EventEmitter {
     catch { /* thread may be gone — the terminal write is equally guarded */ }
   }
 
+  /** The gate's facts for this thread, with this turn's own blocks standing in for its stored (older) copy. A read that
+   *  throws is the gate off: today's behaviour. */
+  _shapeChoiceFacts() {
+    let ctx = null;
+    try { ctx = this.deps.shapeChoiceContext(this.threadId, { composer: !!this.composer }); } catch { ctx = null; }
+    if (!ctx || ctx.on !== true) return { on: false, followsFeature: false, state: { state: 'none' } };
+    const blocks = this.reducer.snapshot().blocks || [];
+    const stored = Array.isArray(ctx.messages) ? ctx.messages : [];
+    const mine = stored.some((m) => m && m.id === this.assistantMessageId);
+    const messages = mine ? stored.map((m) => (m && m.id === this.assistantMessageId ? { ...m, blocks } : m)) : [...stored, { blocks }];
+    return { on: true, followsFeature: ctx.followsFeature === true, state: shapeChoiceState(messages) };
+  }
+
   async _onProposal(input, childOk = null) {
     const d = this.deps;
     const cardId = d.newAskId('card');
@@ -428,9 +446,14 @@ class AskTurn extends EventEmitter {
       try { defaults = d.scheduleDefaults() || {}; } catch { defaults = {}; }
       // The sign-in answer this turn handed its MCP child (run()): the card is checked as the model's own call was.
       const r = await d.validateProposal(inp, { cardId, attachments, timeZone: this.timeZone, nowMs: d.now(), scheduleDefaults: defaults, lookupTask: d.lookupTask, ...(this.claudeAuth ? { claudeAuth: this.claudeAuth } : {}), ...(this.reader ? { owner: this.reader } : {}) });
-      if (r && r.ok) {
+      // A big task in a browser chat makes no card until the person has chosen (shape-choice.mjs): the child decided the
+      // same way, but the parent never trusts that.
+      const gate = r && r.ok ? shapeChoiceGate({ card: r.card, input: raw, ...this._shapeChoiceFacts() }) : null;
+      if (gate && gate.kind === 'wait') this._shapeChoiceWaited = true;
+      if (gate && gate.kind === 'ask') { this._shapeChoiceAsked = true; this._shapeChoiceLine = gate.line; }
+      if (gate && gate.kind === 'mint') {
         // P4: the card is in the chat scope by construction — nothing to flag
-        this.reducer.addBlock({ kind: 'card', id: cardId, state: 'proposed', card: r.card });
+        this.reducer.addBlock({ kind: 'card', id: cardId, state: 'proposed', card: gate.card });
         // commentIds are propose_run INPUT only: they never enter the card block (its
         // key set is pinned in test/ask-proposal.test.mjs) nor CARD_PATCH_KEYS. Parked
         // against the card id until the user starts the run; unknown ids are dropped,
@@ -438,7 +461,7 @@ class AskTurn extends EventEmitter {
         // must not sink an otherwise valid proposal.
         try { d.setPendingCardComments(cardId, input?.commentIds); }
         catch { /* comment metadata is never worth failing a proposal for */ }
-      } else {
+      } else if (!gate) {
         const errors = (r && Array.isArray(r.errors) && r.errors.length) ? r.errors : ['invalid proposal'];
         this.reducer.addBlock({ kind: 'notice', text: `Proposal rejected: ${errors.join('; ')}` });
       }
@@ -857,11 +880,23 @@ class AskTurn extends EventEmitter {
     let out = null;
     try { out = JSON.parse(text); } catch { out = null; }
     if (!out || out.ok !== true) return;
-    const r = validateQuestion(input && typeof input === 'object' ? input : {});
+    // The gate's `ask` is decided by the propose_run hook before it: let that hook settle first.
+    // The reply length now is where the card sits: text streamed during the await below must not move the cut.
+    const cutAt = this.reducer.textLength();
+    try { await this._proposalDone; } catch { /* its own failure is not this question's */ }
+    const asked = input && typeof input === 'object' ? input : {};
+    let r = validateQuestion(asked);
     if (!r.ok) return;
+    // A browser chat's only question is "plan it first?": minted after the gate asked it, once, in the server's words.
+    const facts = this._shapeChoiceFacts();
+    if (facts.on) {
+      if (!this._shapeChoiceAsked || !isShapeChoiceInput(asked) || facts.state.state === 'open') return;
+      r = { ok: true, card: shapeChoiceCard() };
+    }
     const snap = this.reducer.snapshot();
     if ((snap.blocks || []).some((b) => b && b.kind === 'card' && b.card && b.card.type === 'question' && b.state === 'proposed')) return;
-    this.reducer.addBlock({ kind: 'card', id: this.deps.newAskId('card'), state: 'proposed', card: r.card });
+    const minted = this.reducer.addBlock({ kind: 'card', id: this.deps.newAskId('card'), state: 'proposed', card: r.card });
+    if (facts.on && minted) this._shapeChoiceMinted = { id: minted.id, cutAt };
     this._persistBlocks();
   }
 
@@ -1136,7 +1171,7 @@ class AskTurn extends EventEmitter {
       // still reports a hallucinated propose_run as an is_error result — which onProposal re-validates into a
       // "Proposal rejected: …" notice — and a propose_workflow tool_use opens a building card before any result.
       // (onWorkflowResult needs the card onWorkflowStart made, so it stays inert there.)
-      onProposal: this.surfaceLocked ? null : ({ input, childOk }) => this._onProposal(input, childOk),
+      onProposal: this.surfaceLocked ? null : ({ input, childOk }) => { this._proposalDone = this._onProposal(input, childOk); return this._proposalDone; },
       onWorkflowStart: this.surfaceLocked ? null : ({ toolUseId, input }) => this._onWorkflowStart(toolUseId, input),
       onWorkflowResult: ({ toolUseId, text, isError }) => this._onWorkflowResult(toolUseId, text, isError),   // the hook's `input` is not needed here: the card is rebuilt from `out`
       onComposerResult: ({ name, text, isError }) => this._onComposerResult(name, text, isError),
@@ -1336,7 +1371,22 @@ class AskTurn extends EventEmitter {
         detail: detail ? String(detail).slice(-ERROR_DETAIL_MAX) : null,
       });
     }
+    // An open "plan it first?" question (not asked by this very turn) ends the finished reply with its reminder.
+    let pending = false;
+    try {
+      const mine = (this.reducer.snapshot().blocks || []);
+      const hasOwnCard = mine.some((b) => b && b.kind === 'card' && b.card && b.card.type === 'question' && b.card.flow === SHAPE_CHOICE_FLOW);
+      if (kind !== 'error' && status === 'done' && !hasOwnCard && this.deps.shapeChoiceOpenCard(this.threadId, { composer: !!this.composer })) {
+        const f = this._shapeChoiceFacts();
+        pending = f.on && !f.followsFeature && f.state.state === 'open'
+          && !mine.some((b) => b && b.id === f.state.cardId);
+      }
+    } catch { pending = false; }
     const summary = this.reducer.finish();
+    if (pending) summary.text = withShapeChoicePendingLine(this._shapeChoiceWaited ? '' : summary.text);
+    else if (this._shapeChoiceMinted && summary.blocks.some((b) => b && b.id === this._shapeChoiceMinted.id)) {
+      summary.text = shapeChoiceReplyText({ text: summary.text, line: this._shapeChoiceLine || shapeChoiceLine(0), cutAt: this._shapeChoiceMinted.cutAt });
+    }
     this._replyText = typeof summary.text === 'string' ? summary.text : '';
     const finalStatus = kind === 'error' ? 'error' : status;
     // Already AUTHORITATIVE: the reducer applied this turn's per-model cost
@@ -1528,6 +1578,13 @@ class AskTurn extends EventEmitter {
     if (this.status !== 'created') return { status: this.status };
     this.status = 'running';
     const d = this.deps;
+    // The "plan it first?" card is open: this turn's prompt says typed text never answers it (one row read, no history).
+    let shapeOpen = false;
+    try { shapeOpen = !!d.shapeChoiceOpenCard(this.threadId, { composer: !!this.composer }); } catch { /* not open */ }
+    if (shapeOpen) {
+      this.prompt = `${this.prompt}\n\n${SHAPE_CHOICE_OPEN_TURN_RULE}`;
+      if (typeof this.restoredPrompt === 'string' && this.restoredPrompt) this.restoredPrompt = `${this.restoredPrompt}\n\n${SHAPE_CHOICE_OPEN_TURN_RULE}`;
+    }
     // A new turn on this thread makes the previous reply's suggestion stale (it may still be writing).
     try { d.cancelSuggestion(this.threadId); } catch { /* best effort */ }
     this._makeReducer();

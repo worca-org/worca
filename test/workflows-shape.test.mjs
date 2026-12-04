@@ -18,6 +18,8 @@ import {
 } from '../src/core/shape/run.mjs';
 import { DEFAULT_PERSPECTIVES, PERSPECTIVES } from '../src/shared/shape/perspectives.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
+import { careRunGraph } from '../src/core/shape/care-run.mjs';
+import { setNodeModel } from '../src/core/config.mjs';
 import { loadScriptRegistry } from '../src/core/script-registry.mjs';
 import { validateGraph } from '../src/shared/graph/validate.mjs';
 import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';
@@ -399,4 +401,73 @@ test('Project fit ticked: only the fit reviewer\'s prompt carries the house brie
   assert.equal(withBrief.length, 1);
   assert.match(withBrief[0], /^MOCK_PERSPECTIVE: fit$/m);
   assert.match(withBrief[0], /ui\/public\/shape\/check-row\.mjs — the shape check row/);
+});
+
+// Shaper fan-out default: the code-writing steps start with research fan-out off (graph node config), the rest keep
+// their sidecar default. Layer order stays run overlay > project pick > graph default > sidecar.
+const FAN_OUT_SHAPE_IDS = ['wf_shape', 'wf_shape_ux', 'wf_shape_req', 'wf_shape_ux_req', 'wf_shape_slice_req', 'wf_shape_ux_slice_req'];
+const withTests = (t) => careRunGraph(t, { testWriter: true });
+
+test('fan-out default: Implementation resolves off in every Shaper graph', async () => {
+  const reg = loadAgentRegistry();
+  for (const id of FAN_OUT_SHAPE_IDS) {
+    const resolved = await resolveGraph(process.cwd(), id, reg);
+    assert.equal(resolved.nodes.n_impl.fanOut, false, id);
+    const tpl = await readWorkflow(id);
+    assert.deepEqual(tpl.nodes.find((n) => n.id === 'n_impl').config, { fanOut: false }, id);
+  }
+  assert.ok(Object.isFrozen(GRAPH_SHAPE_WORKFLOW.nodes.find((n) => n.id === 'n_impl').config));
+});
+
+test('fan-out default: the Test writer resolves off', async () => {
+  const reg = loadAgentRegistry();
+  for (const id of ['wf_shape_slice_req', 'wf_shape_ux_slice_req']) {
+    const resolved = await resolveGraph(process.cwd(), id, reg, undefined, { transform: withTests });
+    assert.equal(resolved.nodes.n_tests.fanOut, false, id);
+    assert.equal(resolved.nodes.n_impl.fanOut, false, id);
+  }
+});
+
+test('other Shaper steps keep their sidecar default', async () => {
+  const reg = loadAgentRegistry();
+  for (const id of FAN_OUT_SHAPE_IDS) {
+    const resolved = await resolveGraph(process.cwd(), id, reg);
+    const tpl = await readWorkflow(id);
+    for (const n of tpl.nodes) {
+      if (n.kind !== 'agent' || n.id === 'n_impl') continue;
+      assert.equal(resolved.nodes[n.id].fanOut, !!reg[n.key]?.fanOut, `${id} ${n.id}`);
+    }
+  }
+});
+
+test('Default, Lean and PR fix keep fan-out on for Implementation', async () => {
+  const reg = loadAgentRegistry();
+  for (const id of ['wf_default', 'wf_lean_build', 'wf_pr_fix']) {
+    const resolved = await resolveGraph(process.cwd(), id, reg);
+    assert.equal(resolved.nodes.n_impl.fanOut, true, id);
+    const tpl = await readWorkflow(id);
+    assert.deepEqual(tpl.nodes.find((n) => n.id === 'n_impl').config, {}, id);
+  }
+});
+
+test('a run overlay fanOut true turns Implementation\'s fan-out on', async () => {
+  const reg = loadAgentRegistry();
+  const a = await resolveGraph(process.cwd(), 'wf_shape', reg, undefined, { overlay: { nodes: { n_impl: { fanOut: true } } } });
+  assert.equal(a.nodes.n_impl.fanOut, true);
+  const b = await resolveGraph(process.cwd(), 'wf_shape_slice_req', reg, undefined, {
+    transform: withTests, overlay: { nodes: { n_impl: { fanOut: true }, n_tests: { fanOut: true } } },
+  });
+  assert.equal(b.nodes.n_impl.fanOut, true);
+  assert.equal(b.nodes.n_tests.fanOut, true);
+});
+
+test('a project pick turns it on, and the run overlay still beats it', async () => {
+  const dir = tmpDir('fanout-pick-');
+  try {
+    const reg = loadAgentRegistry();
+    await setNodeModel(dir, 'wf_shape', 'n_impl', { fanOut: true });
+    assert.equal((await resolveGraph(dir, 'wf_shape', reg)).nodes.n_impl.fanOut, true);
+    const off = await resolveGraph(dir, 'wf_shape', reg, undefined, { overlay: { nodes: { n_impl: { fanOut: false } } } });
+    assert.equal(off.nodes.n_impl.fanOut, false);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

@@ -19,9 +19,16 @@ review later checks the code against the checklists the plan ended with.
 
 - **Shape a plan.** A card on the Chat home's Build tab (see
   [Chat home](chat-home.md)). Describe the task; Worca proposes a shaped run on a card.
-- **The nudge.** When Chat judges a task to have open decisions, the run card
-  offers **Shaper** next to **Run as is**, with an estimate of each.
+- **The question.** In a browser Chat, a big task gets the "plan it first?" question below; the run card itself
+  only shows the run and its settings, with **Start run**.
 - **New run.** The New run page links to the same flow.
+
+In a browser Chat, a big task is asked about before it is proposed: Chat writes one line and shows a
+"plan it first?" question, **Use Shaper** or **Run as is**. The answer decides which card Chat proposes next, and
+nothing starts until you press **Start run** on it. The chip, the Shape a plan card and "just run it" skip the question.
+Channel chats (Discord and the like), the Workflows chat and chats that follow a Shaper feature are not asked.
+A typed message, "use Shaper" or "run as is" included, leaves the question open; only a pick answers it.
+After **Run as is**, a change to that run before it starts gives the updated run card with no new question.
 
 ## Questions
 
@@ -539,10 +546,8 @@ Shaper's Requirements step is a hold, like the plan approval, and it has its own
   supported by [QA and Security ▾].` Each picker opens a menu: the lead is one of Product, Engineering, Design, QA,
   Security and DevOps, and the supporters are switches (Product always reviews and is not listed). The first time, the
   lead reads `pick a role` and **Shape requirements** stays off until you pick one; your pick is remembered for next
-  time. **Shape requirements** is the primary button and **Run as is** steps back. A small task keeps **Shaper** and
-  **Run as is**, with the facts line and the perspective chips. A card proposed directly as Shaper gets the same
-  sentence and **Shape requirements** when medium or large, and it has no **Run as is**; a small or unsized one keeps
-  its fields and **Start planning**, with the facts line.
+  time. Medium or large, it shows **Shape requirements** as its primary button, with no **Run as is**. A small or unsized
+  one keeps its fields, the facts line and the perspective chips, and **Start planning**.
 - **With `shaperSmallRuns` on**, the Shaper card asks no role sentence. Under the facts line it shows two fact rows:
   `Your role` and `Supported by`. A message sent with a role (see Who is asking under Small runs) shows that role as
   plain text in the `Your role` row, and the supporters picker is the card's only control; the card reads no profile

@@ -428,3 +428,12 @@ test('#990 s5 the implementer gets the plan-concern block and marker only when c
   assert.match(over, /## Plan concern overridden/);
   assert.doesNotMatch(over, /MOCK_PLAN_CONCERN/);
 });
+
+test('wiring: a sonnet planner\'s fan-out block offers no opus; an opus planner\'s prompt is unchanged', () => {
+  const base = ctxFor('planner');
+  const sonnet = buildAgentPrompt({ ...base, claudeOpts: { ...base.claudeOpts, engine: 'claude', model: 'claude-sonnet-5-5' } });
+  assert.match(sonnet, /Legal values: `sonnet`, `haiku`\./);
+  assert.doesNotMatch(sonnet.slice(sonnet.indexOf('### Sub-agent model')), /opus/);
+  const opus = buildAgentPrompt({ ...base, claudeOpts: { ...base.claudeOpts, engine: 'claude', model: 'claude-opus-5-5' } });
+  assert.equal(opus, promptFor('planner'));
+});

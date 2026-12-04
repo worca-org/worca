@@ -1812,3 +1812,46 @@ test('s12 (D17) app wiring: every paintAwayAnswers call passes criteria in place
   const body = src.slice(start, src.indexOf('\n}\n', start));
   assert.match(body, /askShort\(d, \{[^}]*\bcriteria\b/, 'and hands it to askShort');
 });
+
+// ---- one refresh per burst of shape-feature frames ----------------------------------------------------------------
+
+test('W1: the shape-feature handler keeps its held-stop bookkeeping immediate and hands the GETs to the burst pass', () => {
+  const src = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
+  const block = (from) => { const i = src.indexOf(from); assert.ok(i > 0, from); return src.slice(i, src.indexOf('\n  }\n', i)); };
+  const h = block("if (msg.type === 'shape-feature') {");
+  assert.match(h, /shapeFeatureBurst\.add\(msg\.id\)/);
+  const at = (needle) => h.indexOf(needle);
+  assert.ok(at('openStopsHeld(') < at('SLICE_INFO.clear()') && at('openResumesOf(') < at('SLICE_INFO.clear()'));
+  assert.ok(at('SLICE_INFO.clear()') < at('repaintHeldStops('));
+  for (const call of ['refreshShapeFeatures(', 'refreshGroupFeatureLock(', 'loadRunGroups(', 'refreshShaperCards(']) {
+    assert.ok(!h.includes(call), `the handler itself does not call ${call}`);
+  }
+  const i = src.indexOf('function shapeFeaturePass(');
+  const pass = src.slice(i, src.indexOf('\n}\n', i));
+  for (const call of ['refreshShapeFeatures(id)', 'refreshGroupFeatureLock(id)', 'loadRunGroups(', 'refreshShaperCards(']) {
+    assert.ok(pass.includes(call), `the pass calls ${call}`);
+  }
+  assert.match(pass, /ids === null\) \{ refreshShapeFeatures\(\);/);
+  assert.match(block("if (msg.type === 'schedules-changed') {"), /refreshShapeFeatures\(\);/);
+});
+
+test('W2: three frames back to back (A, A, B) give one GET per feature and one card GET', async () => {
+  const server = featureServer(); server.features.set('A', FEATURE('A')); server.features.set('B', FEATURE('B'));
+  const cardGets = [];
+  const base = server.fetchHandler;
+  server.fetchHandler = (url, opts) => {
+    if (url === '/api/shape/pipelines/p1/card') { cardGets.push(url); return res(200, { pipelineId: 'p1', log: [], feature: FEATURE('A') }); }
+    return base(url, opts);
+  };
+  const { ctx, seam, host } = await bootFeature({ server });
+  seam.mount(host(), 'A'); seam.mount(host(), 'B');
+  seam.shaperCard('p1', () => {});
+  await ctx.settle(5);
+  server.gets.length = 0; cardGets.length = 0;
+  ctx.dispatch({ type: 'shape-feature', id: 'A' });
+  ctx.dispatch({ type: 'shape-feature', id: 'A' });
+  ctx.dispatch({ type: 'shape-feature', id: 'B' });
+  await ctx.settle(5);
+  assert.deepEqual(server.gets.sort(), ['A', 'B']);
+  assert.equal(cardGets.length, 1);
+});
