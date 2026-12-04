@@ -26,7 +26,7 @@ const EVENT_WORDS = Object.freeze({ 'issue.opened': 'Issue opened', 'pr.opened':
 const ACTION_WORDS = Object.freeze({ run: 'Run a workflow', propose: 'Triage and propose', fix: 'Full fix (draft PR)', review: 'Review the PR' });
 const TRIAGE_WORDS = Object.freeze({ bug: 'bug', feature: 'feature request', question: 'question', unclear: 'unclear' });
 const STATUS = Object.freeze({
-  skipped: ['Skipped', 'grey'], queued: ['Queued', 'grey'], starting: ['Starting', 'blue'], running: ['Running', 'blue'],
+  skipped: ['Skipped', 'grey'], debouncing: ['Waiting for quiet', 'grey'], queued: ['Queued', 'grey'], starting: ['Starting', 'blue'], running: ['Running', 'blue'],
   'awaiting-approval': ['Waiting for approval', 'amber'], done: ['Done', 'green'], failed: ['Failed', 'red'],
 });
 const REASONS = Object.freeze({
@@ -35,6 +35,7 @@ const REASONS = Object.freeze({
   concurrency: 'waiting for a free slot', 'rule-off': 'rule turned off', 'queue-full': 'too many waiting (100)', removed: 'removed from the queue',
   superseded: 'a newer push replaced it', 'label-stale': 'pushed after the trigger label (add it again to review the new push)',
   question: 'a question · commented, no run', 'needs-info': 'unclear · asked for details, no run',
+  comment: 'a comment asked for another round',
 });
 
 function h(doc, tag, cls, text) {
@@ -60,6 +61,10 @@ export function ruleSummary(rule, workflowNames = {}) {
   if (f.excludeLabels?.length) bits.push(`not ${f.excludeLabels.join(', ')}`);
   if (f.triggerLabel) bits.push(`trigger label “${f.triggerLabel}”`);
   if (f.allowLogins?.length) bits.push(`also @${f.allowLogins.join(', @')}`);
+  const o = rule.options || {};
+  if (o.comments) bits.push('re-runs on comments');
+  const quiet = typeof o.debounceMinutes === 'number' ? o.debounceMinutes : o.comments ? 3 : 0;
+  if (quiet > 0) bits.push(`starts after ${quiet} min quiet`);
   return { title: `${EVENT_WORDS[rule.event] || rule.event} → ${what}`, detail: bits.join(' · '), limits: limitsLine(rule.limits) };
 }
 
@@ -98,7 +103,7 @@ function eventRow(doc, e, cb, { projectName = null } = {}) {
   top.append(link, ' ', h(doc, 'span', '', e.title || ''), h(doc, 'span', `badge ${st.family}`, st.word));
   row.append(top);
   const triage = e.action === 'propose' && TRIAGE_WORDS[e.phase] ? `triaged as ${TRIAGE_WORDS[e.phase]}` : '';
-  const meta = [e.author ? `by @${e.author}` : '', ACTION_WORDS[e.phase === 'fix' ? 'fix' : e.action] || '', triage, st.reason,
+  const meta = [e.author ? `by @${e.author}` : '', ACTION_WORDS[e.phase === 'fix' ? 'fix' : e.action] || '', e.round ? `round ${e.round + 1}` : '', triage, st.reason,
     e.costUsd ? `$${Number(e.costUsd).toFixed(2)}` : '', e.via === 'webhook' ? 'webhook' : ''].filter(Boolean).join(' · ');
   row.append(h(doc, 'small', 'hint', meta));
   const acts = h(doc, 'div', 'pl-actions');

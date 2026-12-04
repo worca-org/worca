@@ -11,6 +11,12 @@
 - The built-in plugin marketplace moves with the repo. Plugins installed from it keep their update notices.
 - To check an image signature, accept both repositories: see [Verify](docs/docker.md).
 
+### Git automations: issue comments start another round, after a quiet time
+
+- **A "run a workflow" rule on new issues can re-run on comments** (`options.comments`). A new comment by a trusted author (OWNER, MEMBER or COLLABORATOR, or a login the rule trusts) on an issue the rule has already run starts another round of the rule (an issue skipped before any run, for example from an untrusted author, still needs the trigger label). Worca's own comments, other people's comments and `/worca approve` never count, and skip labels still win. Works from the webhook and from polling, which reads new issue comments from a cursor of its own. See [Comments and debounce](docs/git-automations.md#comments-and-debounce).
+- **Wait for quiet** (`options.debounceMinutes`, default 3 minutes for a rule that re-runs on comments, none otherwise): a run starts only after the issue has had no new activity (opened, or a trusted comment) for that long. Activity shows the item as **Waiting for quiet** meanwhile.
+- **One run per issue at a time.** A comment while the issue's run is in progress owes exactly one follow-up round, however many comments arrive. Each round is its own row in Activity and counts toward the rule's runs per day. A restart, a missed poll, or a webhook and a poll seeing the same comment never start a round twice.
+
 ### Set up any chat engine from Chat
 
 - **Every chat engine has its own setup dialog now**, not only Claude Code. In Chat's model picker, the row of an engine that is not installed here (under **More harnesses**, or the whole menu when the button says **Set up a harness**) opens that engine's setup dialog: **Connect OpenAI Codex**, **Connect GitHub Copilot CLI**, **Connect Gemini CLI**, **Connect Goose**, **Connect OpenCode**, **Connect Qwen Code**, and **Connect Claude Code** as before. It used to open that engine's section of the docs in a new tab.

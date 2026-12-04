@@ -1731,7 +1731,7 @@ const userMsg = (seq, text) => ({ id: `askm_u000000${seq}`, threadId: TID, seq, 
 test('a stored Shaper message shows the chip and the person\'s text, never the lead', async () => {
   const ctx = await openThread([userMsg(1, `${LEAD}\n\nUploads fail on large files`), userMsg(2, LEAD), userMsg(3, 'plain')]);
   const rows = [...ctx.doc.querySelectorAll('.ask-msg-user')];
-  assert.equal(rows[0].querySelector('.ask-user-intent').textContent, 'Shaper');
+  assert.equal(rows[0].querySelector('.ask-user-intent').textContent, 'Shape a plan');
   assert.equal(rows[0].querySelector('.ask-user-bubble').textContent, 'Uploads fail on large files');
   assert.equal(rows[1].querySelector('.ask-user-bubble'), null, 'a lead-only message has no empty bubble');
   assert.equal(rows[2].querySelector('.ask-user-intent'), null);

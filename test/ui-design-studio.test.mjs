@@ -10,6 +10,7 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { fakeClock } from './helpers/design-clock.mjs';
 import { DID, BID, A1, build, plan, agent, snapshot } from './helpers/design-stage-frames.mjs';
 import { createDesignStudio, createDesignStartPage } from '../ui/public/design/studio.mjs';
+import { takeStart } from '../ui/public/design/library.mjs';
 
 const trackDom = useDomRelease(afterEach);
 const mounted = [];
@@ -402,6 +403,18 @@ test('the start\'s send meets the engine gate: Cancel is quiet, a refusal is the
   s.page.destroy();
   assert.equal(s.doc.querySelector('.viewer-modal'), null, 'no dialog left on document.body');
   assert.deepEqual(s.nav, []);
+});
+test('the start\'s send answered after the page was left navigates nowhere and keeps no message', async () => {
+  takeStart(NEW_ID);   // the start store is module-level: earlier rows left their message under the same id
+  let ext = null;
+  const s = rig({ start: true, setComposer: (e) => { ext = e; return null; } });
+  await s.tick(); await s.tick();
+  const sent = ext.send({ text: 'A tea shop page', files: [], projectKey: null });   // the POST is in flight
+  s.page.destroy();
+  assert.deepEqual(await sent, { ok: false, quiet: true });
+  assert.equal(s.posts.length, 1, 'precondition: the POST went out and was answered');
+  assert.deepEqual(s.nav, [], 'the person is not pulled to the design');
+  assert.equal(takeStart(NEW_ID), null, 'no start message was kept for it');
 });
 
 // Several designs per chat: the head's switch between the chat's designs.

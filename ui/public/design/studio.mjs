@@ -9,7 +9,7 @@
 import { LIVE_BUILD, pinLabel } from './stage-model.mjs';
 import { createStage } from './stage.mjs';
 import { createPlanList } from './plan-list.mjs';
-import { createKindRow, designMoreMenu, keepStart, kindWord, makeDesign, startModelsUrl, takeStart, titleFromBrief } from './library.mjs';
+import { createKindRow, designMoreMenu, kindWord, startDesign, startModelsUrl, takeStart } from './library.mjs';
 import { createDesignsGrid } from './designs-grid.mjs';
 import { createComposerSettings, createPicturesRow } from './composer-settings.mjs';
 import { createModelPills } from './model-pills.mjs';
@@ -343,13 +343,10 @@ export function createDesignStartPage({ doc, win, host, fetch: fetchFn, navigate
     },
     async send({ text, files = [], projectKey: key = null }) {
       const models = pills.picks();
-      const body = { kind, fast: sw.input.checked, title: titleFromBrief(text), ...(key ? { projectKey: key } : {}),
-        ...(Object.keys(models).length ? { models } : {}), ...(pics.ready() ? { pictures: pics.input.checked } : {}) };
-      const r = await makeDesign({ doc, fetch: fetchFn, body, engine: () => pills.engine(), onGate: (g) => { gate = g; } });
+      const r = await startDesign({ doc, fetch: fetchFn, navigate, kind, text, files, projectKey: key, fast: sw.input.checked,
+        models, pictures: pics.ready() ? pics.input.checked : undefined, engine: () => pills.engine(), onGate: (g) => { gate = g; }, alive: () => !destroyed });
       if (destroyed) return { ok: false, quiet: true };
       if (!r.ok) return { ok: false, error: r.error, quiet: !!r.canceled };
-      keepStart(r.id, { text, files });
-      navigate(`#design/${encodeURIComponent(r.id)}`);
       return { ok: true };
     },
   }) : null;

@@ -367,6 +367,7 @@ import { createRunPrFields, mountWorkspacePrSetting, knownPrExempt, loadRunPrAut
 import { createRequirementsView } from './requirements-view.mjs';
 import { mountDesignView, pushDesignFrame, designHello, designNavCount, paintDesignNav } from './design/view.mjs';
 import { createDesignChat } from './design/chat.mjs';
+import { startDesign } from './design/library.mjs';
 import { registerDesignChatCards } from './design/chat-cards.mjs';
 import { createDesignStudio, createDesignStartPage } from './design/studio.mjs';
 import { createDesignKind } from './tool-design.mjs';
@@ -397,12 +398,12 @@ import { createTopnavSearch } from './topnav-search.mjs';
 import { createSearchUnlock } from './search-unlock.mjs';
 import { chatRows, CHAT_LIMIT } from './global-search.mjs';
 import { pageTitle } from './topnav.mjs';
-import { activityCounts } from './activity-model.mjs';
+import { activityModel } from './activity-model.mjs';
 import { createChatHome, findFollowingThread } from './chat/home.mjs';
 import { installIntentAddon } from './chat/intent.mjs';
+import { installDesignFormatAddon } from './chat/design-format.mjs';
 import { installRolePicker } from './chat/role-picker.mjs';
 import { installGuideLine, refreshGuideLine } from './chat/guide-line.mjs';
-import { needsYouItems as chatNeedsYouItems } from './runs-list.mjs';
 import { createActivityMenu } from './activity-menu.mjs';
 import { createAwayScreensaver } from './away-screensaver.mjs';
 import { registerAskRenderer, askRendererFor, askKindOf } from './ask/registry.mjs';
@@ -2242,7 +2243,6 @@ function handleServerMessage(msg) {
   // CLI, or because the scheduler tick started/missed/skipped something).
   if (msg.type === 'schedules-changed') {
     refreshAllCounts();
-    activityMenu?.schedulesChanged();   // an open Activity refetches its Scheduled tab; a closed one forgets it
     // Chat P4: a paused run in the panel offers "Resume at" off the same tickets.
     void loadRunGroups();   // a feature's tickets and members move with its schedules
     if (currentView() === 'schedules' || inRunsView() || crpShowsRun() || currentShownView === 'group') void schedulesView.load().then(() => { if (inRunsView()) { paintRunsList(); rdRepaintOpenGlance(); } repaintLimitNotices(); paintGroupPageNow(); });
@@ -2250,7 +2250,6 @@ function handleServerMessage(msg) {
     SLICE_INFO.clear();
     refreshShapeFeatures();
     refreshShaperCards();
-    chatHome?.refreshPlans();
     return;
   }
   // Shape it first: a feature's slices changed (an action, a slice's run, the scheduler tick). L11.
@@ -2270,7 +2269,6 @@ function handleServerMessage(msg) {
     // Small runs: a member's short word (a stop opened, held or answered) comes with its group.
     if (flagOn('shaperSmallRuns') && (state.runGroups || []).some((g) => g.smallRuns && (!msg.id || g.id === msg.id))) void loadRunGroups();
     refreshShaperCards();
-    chatHome?.refreshPlans();
     return;
   }
   if (msg.type === 'extension-pair-request') { void promptExtensionPair(msg.request); return; }
@@ -42525,8 +42523,8 @@ function renderPipelineTabs() {
 
 // Needs you, counted without building the list (this runs on every WS frame): the same rule
 // as the Runs list's Needs-you group, over the same rows (runs-list.mjs countNeedsYou). The top
-// bar's Activity badge reads the SAME items plus the Design builds (activity-model.mjs
-// activityCounts), so its amber number is this one plus the builds that need you, while the Runs
+// bar's Activity badge applies the same rule to the Runs list's rows (activity-model.mjs activityModel) plus the Design
+// builds, so its amber number is this one plus the builds that need you, while the Runs
 // badge (countNeedsYou) stays runs only; `active` is every live run: the grey Runs number,
 // Activity's running count. `designs` only while the design flag is on: hello lists the builds
 // either way, and a #design/<id> row would then lead nowhere.
@@ -43803,6 +43801,7 @@ function showView(name, param = '') {
   if (currentShownView === 'chat' && name !== 'chat') {
     askPanel?.close();
     chatIntent.leave();
+    chatDesignFormat.clear();
   }
   // Leaving the wizard resets it (a scan, once started, is a run on Running — nothing to abort).
   if (currentShownView === 'workspace-create' && name !== 'workspace-create') resetWizard();
@@ -44410,32 +44409,27 @@ $('#runs-new')?.addEventListener('click', () => {
   else location.hash = 'new';
 });
 
-// Activity (#topnav-activity, activity-menu.mjs): what needs you, what is running and what is
-// scheduled, a list with no actions. Its badge repaints with the Runs badge (updateNavCounts),
-// from the same items plus the Design builds (designActivity, while the design flag is on), so its
-// amber number includes the builds that need you while the Runs badge stays runs only; the open
-// popover reads the Runs list's full rows (live: the Runs list's live runs, active: every live run,
-// agent-generation jobs too) and the builds, and fetches the schedules when it opens. A row routes
-// like any page link: the route hides the Chat page when it is the one showing.
-activityMenu = $('#topnav-activity') ? createActivityMenu({
-  button: $('#topnav-activity'), badge: $('#topnav-activity-n'), pop: $('#activity-pop'),
-  getCounts: () => activityCounts(runsNeedsInput()),
-  getRuns: () => ({
+// Activity (#topnav-activity, activity-menu.mjs): what needs you and what happened lately, a list with no actions.
+// Its badge repaints with the Runs badge (updateNavCounts) from activityModel over the Runs list's rows plus the Design
+// builds (designActivity, while the design flag is on), so its amber number is the Runs badge's plus the builds that
+// need you. The open popover reads the same rows. A row routes like any page link: the route hides the Chat page when
+// it is the one showing.
+function activityRuns() {
+  return {
     live: overviewRuns().map(runsLiveItem),
     history: (Array.isArray(state.historyAll) ? state.historyAll : []).filter(Boolean).map(runsHistItem),
     active: liveRuns().sort(cmpTabRuns).map(runsLiveItem),
     designs: flagOn('design') ? designActivity.items() : [],
     // Slice 16: a run held for its turn is not in Needs you, as on the Runs badge (flag on only).
     groups: flagOn('shaperSmallRuns') ? state.runGroups || [] : [],
-  }),
-  loadSchedules: async () => {
-    await withWorkspaces();                              // a workspace's ticket names its workspace
-    const res = await fetch('/api/schedules');
-    return res.ok ? safeJson(res) : null;
-  },
-  placeOf: (x) => runsGroupFor({ projectDir: x.projectDir || '', workspaceId: x.workspaceId || '', projectKey: x.projectKey || '' }).name,
-  tz: browserTimeZone(),
-  navigate: (hash) => { location.hash = hash; },
+  };
+}
+activityMenu = $('#topnav-activity') ? createActivityMenu({
+  button: $('#topnav-activity'), badge: $('#topnav-activity-n'), pop: $('#activity-pop'),
+  getCounts: () => activityModel({ ...activityRuns(), now: Date.now(), seenAt: activityMenu.seenAt() }).counts,
+  getRuns: activityRuns,
+  storage: (() => { try { return window.localStorage; } catch { return null; } })(),
+  navigate: (hash) => { if (hash === '#runs') goRunsList(); else location.hash = hash; },
 }) : null;
 
 // The screensaver: the Settings › Appearance switch and its Start after time (screensaverPref), and the runs
@@ -45914,6 +45908,15 @@ const chatHomeTimers = {
   clearTimeout: (t) => clearTimeout(t),
 };
 const chatIntent = installIntentAddon({ onSend: () => { chatHome?.armFlip(); } });
+// The Design cards' format chip (chat/design-format.mjs): registered right after the intent chip, before the chat mounts.
+// A design send starts a design through the Design start path (startDesign), never a chat message.
+const chatDesignFormat = installDesignFormatAddon({
+  enabled: () => flagOn('design'),
+  start: ({ kind, text, projectKey }) => startDesign({ doc: document, fetch: (...a) => fetch(...a), navigate: (h) => { location.hash = h; }, kind, text, projectKey }),
+});
+// One chip at a time: a format clears the intent and the reverse; the hero names the format's verb.
+chatDesignFormat.onChange(() => { if (chatDesignFormat.current()) chatIntent.clear(); chatHome?.setDesignVerb(!!chatDesignFormat.current()); });
+chatIntent.onChange(() => { if (chatIntent.current()) chatDesignFormat.clear(); });
 const chatRole = installRolePicker({ intent: chatIntent });
 installGuideLine({ intent: chatIntent });
 const chatRoleRow = mountRoleSetting(document.getElementById('chatRoleHost'), chatRole, { doc: document });
@@ -45932,31 +45935,37 @@ function mountChatHome() {
     host,
     heroSlot: host.querySelector('[data-chat-hero-slot]'),
     timers: chatHomeTimers,
+    storage: (() => { try { return window.localStorage; } catch { return null; } })(),
     deps: {
       runs: chatHomeRuns,
-      threads: chatHomeThreads,
-      workflows: chatHomeWorkflows,
+      workflows: chatHomeWorkflowList,
       flags: chatHomeFlags,
-      threadForRun: async (ref) => (await featureThreadFor(ref)) || findFollowingThread((...args) => fetch(...args), ref),
-      homeForRun: featureHomeFor,                                         // slice 7 (D11): with a chat-less feature's id
-      openFeature: (id) => { location.hash = groupHrefOf({ groupKind: 'feature', groupId: id }); },
-      openThread: (id) => openChat({ threadId: id }),
-      openRunPanel: (ref, opts) => chatDeps.openRunPanel(ref, opts),     // P4 swaps chatDeps.openRunPanel for the panel
       setIntent: (id, opts) => chatIntent.set(id, opts),
       prefill: chatPrefill,
+      focusComposer,
+      setDesignFormat: (k) => chatDesignFormat.set(k),
+      designOn: () => flagOn('design'),
       // "N more" asks for the Runs LIST: a bare #runs from another page reopens the remembered run (D6), so go
       // through goRunsList (runsUi.skipRestore), as "Show in Runs" does.
       navigate: (hash) => { const to = String(hash || '').replace(/^#/, ''); if (to === 'runs') goRunsList(); else location.hash = to; },
       level: () => currentLevel(),
-      plans: chatHomePlans,
-      mountFeature: mountShapeFeature,
       addProject: () => { void addProjectFlow({ mode: 'new', onAdded: scopeChatTo }); },
+      readinessCheck,
+      project: () => chatHomeHistory().project,
       presets: chatHomePresets,
       usePreset: (id) => void usePresetOnNewRun(id),   // Settings › Presets' Use path (D14)
       pins: loadHomePins,
-      savePins: saveHomePins,
     },
   });
+}
+/** The composer's field takes the focus (a starter prompt just filled it). */
+function focusComposer() {
+  askPanel?.root?.querySelector('.ask-input')?.focus({ preventScroll: true });
+}
+/** Readiness check (the More menu): the chat scope pill's project, else the most recent project; none opens Projects. */
+function readinessCheck() {
+  const key = askPanel?.scope?.()?.projectKey || chatHomeHistory().projectKey || '';
+  if (key) openReadinessSettings(key); else location.hash = 'projects';
 }
 
 // ── Chat home pins (src/shared/home-pins.mjs): the viewer's ordered workflow ids, GET/PUT /api/chat-home/pins ──
@@ -46010,27 +46019,18 @@ function presetTargetNow() {
   return p && p.key ? { kind: 'project', ref: p.key } : null;
 }
 
-/** The home's runs: Needs you (the Runs badge's rule — live items and History rows this tab has no live run for),
- *  Running (live pipelines not in Needs you), the finished runs the Explain-a-diff picker lists, and the project a
- *  workflow prefill names (the newest History row's). Read once a second while the home shows: the History part is
- *  memoised on the identity of state.historyAll (every load and delete assigns a new array), so the sort runs only
- *  when History changed. */
+/** The home's runs for the Track a run / Explain a diff pickers: the live pipeline runs, the finished runs, and the
+ *  project the Tidy memory prefill names (the newest History row's). Read when a picker opens: the History part is
+ *  memoised on the identity of state.historyAll (every load and delete assigns a new array). */
 function chatHomeRuns() {
-  const src = runsNeedsInput();
-  const needs = chatNeedsYouItems(src);
-  const asking = new Set(needs.live.map((it) => it.runId));
   const hist = chatHomeHistory();
   return {
-    needs: [
-      ...needs.live.map((it) => runs.get(it.runId)).filter(Boolean).map(chatHomeTile),
-      ...needs.history.map(chatHomeHistTile),
-    ],
-    running: liveRuns().filter((r) => isPipelineRun(r) && !asking.has(r.runId)).sort(cmpTabRuns).map(chatHomeTile),
+    live: liveRuns().filter((r) => isPipelineRun(r)).sort(cmpTabRuns).map((r) => ({
+      title: r.title || r.pipelineId || 'Run', runId: r.runId, pipelineId: r.pipelineId || '',
+      project: runsGroupFor({ pipelineId: r.pipelineId || '', projectDir: r.projectDir || '', workspaceId: r.kind === 'workspace-run' ? (r.workspaceId || '') : '' }).name || '',
+    })),
     finished: [...chatHomeFinishedHere(hist), ...hist.finished].slice(0, 8),
     project: hist.project,
-    // Known once the socket's hello seeded the runs and History answered (P4's crp.historySeen): until then an empty
-    // Needs you is "not yet", and the home's default tab waits (createChatHome RUNS_WAIT_MS caps it).
-    ready: helloSeeded && crp.historySeen,
   };
 }
 let chatHomeHistMemo = null;    // { src, doneIds, finished, project } for one state.historyAll array
@@ -46049,6 +46049,7 @@ function chatHomeHistory() {
     finished: doneRows.slice(0, 8)
       .map((p) => ({ key: `hist:${p.projectKey}/${p.id}`, title: p.title || p.id, pipelineId: p.id, runId: null, project: histGroupName(p) })),
     project: recent ? (recent.projectName || recent.projectKey) : '',
+    projectKey: recent ? (recent.projectKey || '') : '',
   };
   return chatHomeHistMemo;
 }
@@ -46066,49 +46067,9 @@ function chatHomeFinishedHere(hist) {
     project: runsGroupFor({ pipelineId: r.pipelineId, projectDir: r.projectDir || '', workspaceId: r.kind === 'workspace-run' ? (r.workspaceId || '') : '' }).name || '',
   }));
 }
-/** A live run's tile: askRunSnapshot + where it runs + its workflow's name. */
-function chatHomeTile(r) {
-  const g = runsGroupFor({ pipelineId: r.pipelineId || '', projectDir: r.projectDir || '', workspaceId: r.kind === 'workspace-run' ? (r.workspaceId || '') : '' });
-  const tpl = r.stepper && r.stepper.template;
-  const info = r.pipelineId ? sliceInfoFor(r.pipelineId, () => chatHome?.update()) : null;   // the home's own repaint
-  return { ...askRunSnapshot(r), key: `live:${r.runId}`, project: g.name || '', workflow: (tpl && tpl.name) || '',
-    ...(info ? { slice: { index: info.index, total: info.total, title: info.sliceTitle } } : {}) };
-}
-/** A History row that needs you (paused, or its PR fails checks or conflicts; its run not live in this tab): the tile's stand-in, no graph. */
-function chatHomeHistTile(p) {
-  const ws = p.target === 'workspace';
-  return {
-    source: 'history', key: `hist:${p.projectKey}/${p.id}`, runId: null, pipelineId: p.id,
-    // A History row has no workspaceId: a workspace row's projectKey is `workspaces/<id>` (artifacts.mjs listAllPipelines).
-    projectKey: ws ? null : (p.projectKey || null), workspaceId: ws ? (String(p.projectKey || '').replace(/^workspaces\//, '') || null) : null,
-    kind: ws ? 'workspace-run' : 'run',
-    title: p.title || p.id, project: histGroupName(p), workflow: '', status: String(p.status || '').toLowerCase(),
-    pauseReason: p.pauseReason || null, pendingQuestion: null, live: false, terminal: false,
-    // Bundle QA 2: what runModel reads to say why a finished run needs you — its PR, a stopped Watch PR, member PRs.
-    pr: p.pr && typeof p.pr === 'object' ? p.pr : null, watch: p.watch || null, memberPrs: memberPrsOf(p),
-    elapsedMs: runHeadlineMs(p) || 0,
-    costUsd: runCostKnown(p.runEngine, p.runEngines) !== 'none' && Number.isFinite(Number(p.totalCostUsd)) ? Number(p.totalCostUsd) : null,   // null: cost unknown (Cursor), as askRunSnapshot
-    progress: null, active: [], stepper: null, decor: null,
-  };
-}
-async function chatHomeThreads() {
-  const res = await fetch('/api/ask/threads?limit=6');
-  const data = await safeJson(res);
-  return res.ok && data && Array.isArray(data.threads) ? data.threads : [];
-}
-/** The Plans tab's rows (gated GET /api/shape/plans): a shaped run per Chat card, with its feature view. */
-async function chatHomePlans() {
-  const res = await fetch('/api/shape/plans');
-  const data = await safeJson(res);
-  return res.ok && data && Array.isArray(data.plans) ? data.plans : [];
-}
-async function chatHomeWorkflows() {
-  const [list, all, scripts] = await Promise.all([
-    listWorkflows(),
-    gvApi.agentsAll().catch(() => []),
-    gvApi.scripts().catch(() => []),
-  ]);
-  return { list, portsFn: portsFnFor(indexByKey(all), indexByKey(scripts)) };
+/** The workflow list the More menu's Pinned section names. */
+async function chatHomeWorkflowList() {
+  return { list: await listWorkflows() };
 }
 /** The switches the quick actions read: Ask's script tools (Settings › Ask Worca) and an installed task source. */
 async function chatHomeFlags() {
@@ -46289,9 +46250,10 @@ pinpoint.addSurface(askPanel.root, {
 // The Chat home (worca Chat P6) inside the page's [data-chat-home], mounted before the boot route so the first Chat
 // render already has it (the section is still hidden here: the visit starts when the route shows it).
 mountChatHome();
+// The design flag turns the Design tab and the format chip on and off.
+onFlagChange('design', () => { if (!flagOn('design')) chatDesignFormat.clear(); chatHome?.update({}); });
 askRunStore.subscribe((runId, type) => {
   if (type === 'log') return;                                // a log line changes no tile
-  chatHome?.update();
   if (askSide?.shown()) askPanel?.pageChanged?.();           // Ask worca beside the page: a live run's name and status reach its chip
 });
 

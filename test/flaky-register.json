@@ -41,7 +41,6 @@
   {"file": "test/ui-runs-view.test.mjs", "test": "D31: a PR with failing checks …", "symptom": ".nav-count-n '0' !== '1' under load", "alone": "passes alone"},
   {"file": "test/ui-runs-view.test.mjs", "test": "openRunsSelected (Statistics › Cost \"Tag N runs\") …", "symptom": "'1 selected' !== '2 selected' under load; 47/47 alone", "alone": "passes alone"},
   {"file": "test/promo-kit-capture.test.mjs", "test": "startApp.stop() kills the whole tree …", "symptom": "EADDRINUSE on a random port under load", "alone": "passes alone"},
-  {"file": "test/ui-chat-home.test.mjs", "test": "boot: until the runs are known …", "symptom": "capped wait under load", "alone": "passes alone"},
   {"file": "test/ui-chat-panel-saved.test.mjs", "test": "a finished run opened in the panel is acknowledged, as opening it on the Runs page is …", "symptom": "timing under full-suite load", "alone": "passes alone"},
   {"file": "test/ui-history-detail-tabs.test.mjs", "test": "History bar, paused saved run: Stop settles it …", "symptom": "~1.2 s under load", "alone": "passes alone"},
   {"file": "test/ui-running-order.test.mjs", "test": "a trailing frame for a superseded run …", "symptom": "~1.3 s under load", "alone": "passes alone"},

@@ -207,6 +207,13 @@ test('the pinned e2b SDK still keeps its stdout accumulator in CommandHandle._st
   const start = src.indexOf('var CommandHandle = class {');
   assert.ok(start >= 0, `${file}: no CommandHandle class; e2bClient.run's accumulator reset (C1) needs revisiting`);
   const body = src.slice(start, src.indexOf('//#endregion', start));
+  // 2.67+ takes `retainOutput` (no accumulator unless true); e2bClient.run passes false for stdin commands.
+  if (/constructor\([^)]*retainOutput = true\)/.test(body)) {
+    assert.match(body, /if \(retainOutput\) \{\s*this\._stdout = "";\s*this\._stderr = "";/);
+    assert.match(body, /get stdout\(\) \{\s*return this\._stdout;/);
+    assert.match(src, /opts\?\.retainOutput|opts\.retainOutput|opts === null \|\| opts === void 0 \? void 0 : opts\.retainOutput/);
+    return;
+  }
   for (const want of ['_defineProperty(this, "_stdout", "")', '_defineProperty(this, "_stderr", "")', '._stdout += out', '._stderr += out',
     'onStdout.call(', 'onStderr.call(']) {
     assert.ok(body.includes(want), `CommandHandle no longer has "${want}": an e2b upgrade renamed the private accumulator e2bClient.run resets (C1)`);

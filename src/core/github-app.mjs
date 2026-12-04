@@ -111,6 +111,13 @@ export async function resolveInstallation(cfg, { repo = null, fetchImpl = fetch,
   throw new Error(r.data.length ? 'the App has several installations: set WORCA_GH_APP_INSTALLATION_ID' : 'the GitHub App is not installed anywhere');
 }
 
+/** The login the App writes as: `<slug>[bot]` (GET /app with the App's JWT). Throws when GitHub does not answer. */
+export async function appBotLogin(cfg, { fetchImpl = fetch, now = Date.now() } = {}) {
+  const r = await api(fetchImpl, 'GET', '/app', appJwt(cfg, now));
+  if (r.status === 200 && typeof r.data?.slug === 'string' && r.data.slug) return `${r.data.slug}[bot]`;
+  throw new Error(`cannot read the GitHub App (HTTP ${r.status})`);
+}
+
 /** A fresh installation token for `role`, scoped down to it. Never cached. */
 export async function mintInstallationToken(cfg, { role = 'read', repo = null, fetchImpl = fetch, now = Date.now() } = {}) {
   const installationId = await resolveInstallation(cfg, { repo, fetchImpl, now });

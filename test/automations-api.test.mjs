@@ -179,3 +179,19 @@ test('Azure DevOps: a rule on an Azure remote keys on dev.azure.com/org/project/
   delete process.env.WORCA_ADO_WEBHOOK_SECRET;
   assert.equal((await ado({ id: 'n-2' }, 'ado-secret')).status, 404);
 });
+
+test('rule options: comment rounds and a debounce on a run rule; refused elsewhere; a patch merges', async () => {
+  const bad = await call('POST', '/api/automations/rules', { projectDir: repo, event: 'issue.opened', action: 'fix', options: { comments: true } });
+  assert.equal(bad.status, 400);
+  assert.match((await bad.json()).error, /run a workflow/);
+  const c = await call('POST', '/api/automations/rules', { projectDir: repo, event: 'issue.opened', action: 'run', workflowId: 'wf_default',
+    options: { comments: true } });
+  assert.equal(c.status, 201);
+  const { rule } = await c.json();
+  assert.deepEqual(rule.options, { comments: true, debounceMinutes: null });
+  const p = await call('PATCH', `/api/automations/rules/${rule.id}`, { options: { debounceMinutes: 10 } });
+  assert.equal(p.status, 200);
+  assert.deepEqual((await p.json()).rule.options, { comments: true, debounceMinutes: 10 });
+  assert.equal((await call('PATCH', `/api/automations/rules/${rule.id}`, { options: { debounceMinutes: 600 } })).status, 400);
+  assert.equal((await call('PATCH', `/api/automations/rules/${rule.id}`, { options: 'x' })).status, 400);
+});

@@ -21,7 +21,7 @@ export const WORK_GUIDES = {
         'A run card offers Start run to begin now, or Schedule… to begin later.',
       ] },
       { id: 'home', title: 'The Chat home', paras: [
-        'Most quick-action tiles only set up the composer, and you still press send. Add project opens the Add project dialog, and Track a run and Explain a diff ask you to pick a run first.',
+        'The tabs under the composer (Build, Review, Design, Automate) hold cards. A card only sets up the composer, and you still press send. More actions opens Add project and the Readiness check, and Track a run and Explain a diff ask you to pick a run first.',
         'Pin the chats you return to, and archive the ones you are done with.',
       ] },
     ],

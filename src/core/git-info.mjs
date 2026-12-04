@@ -1784,9 +1784,10 @@ export function parseGhInclude(out) {
  * Never throws: { ok, status, json, etag, link, notModified? } | { ok:false, status, class: 'rate-limit'|'auth'|'failed', error }.
  * `link` is the Link header (pagination), or null.
  */
-export async function ghApi({ role = 'read', repo = null, method = 'GET', path, body = null, etag = null, timeout = 30_000 } = {}) {
+/** `asPerson: false` keeps a call on Worca's OWN credential even with "push as me" on (who Worca itself is). */
+export async function ghApi({ role = 'read', repo = null, method = 'GET', path, body = null, etag = null, timeout = 30_000, asPerson = true } = {}) {
   if (!path) return { ok: false, status: null, class: 'failed', error: 'path is required' };
-  const cred = await githubEnv(role, { repo: ownerRepo(repo) });
+  const cred = await githubEnv(role, { repo: ownerRepo(repo), asPerson });
   if (cred.error) return { ok: false, status: null, class: 'auth', error: cred.error };
   const limitKey = (resource) => ({ host: defaultGhHost(cred.env), resource });
   if (method === 'GET') {

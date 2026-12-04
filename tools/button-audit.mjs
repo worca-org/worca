@@ -15,10 +15,10 @@ export const BUTTON_SPEC = Object.freeze({
   controls: ['.nav button', '.seg button', '.tab', '[role="tab"]', '[role="menuitem"]', '[role="menuitemradio"]',
     '[role="menuitemcheckbox"]', '[role="option"]', '[role="radio"]', '[role="switch"]', '.switch', '.link-btn',
     '.info-tip', '.act-tile', '.ob-door', '.seg-btn', '.btn-split-menu button', '.rd-tab', '.hd-tab', '.pd-tab', '.tp-tab', '.md-tab', '.af-tab',
-    '.wfl-tab', '.chat-home-tab', '.hd-cmt-tab', 'button.rd-srow', 'button.tl-tile', 'button.af-gal-card',
+    '.wfl-tab', '.chat-feat-tab', '.hd-cmt-tab', 'button.rd-srow', 'button.tl-tile', 'button.af-gal-card',
     'button.pd-ov-card', 'button.wd-member', 'button.ask-activity-head', 'button.act-srow-name', 'button.runs-sec-head',
-    'button.gp-row', 'button.rd-fact-act', '.dz-dots button','button.agent-row-head', 'button.hd-tree-file', 'button.hd-tree-dir', 'button.ask-filescard-thumb', 'button.ask-filescard-name', 'button.chat-home-act',
-    'button.chat-home-wf', 'button.chat-home-chat', 'button.chat-home-plan-open', 'button.release-row-edit',
+    'button.gp-row', 'button.rd-fact-act', '.dz-dots button','button.agent-row-head', 'button.hd-tree-file', 'button.hd-tree-dir', 'button.ask-filescard-thumb', 'button.ask-filescard-name', 'button.chat-feat-card',
+    'button.chat-home-plan-open', 'button.release-row-edit',
     '.row-btn', 'button.xtoggle', 'button.gs-tile', 'button.mk-tile', 'button.mk-facet', 'button.mk-name',
     '.mk-upd > button.mk-disc', 'button.mdl-hx-t', 'button.mdl-tile', 'button.mdl-pick', 'button.mdl-cols-inherit',
     '.cost-bd-btn', 'button.chat-head-meter', '.linkish', '.hd-dl-more-btn', '.plan-fold', '.plan-persp-edit', '.qopt', '.afb-main',
@@ -92,8 +92,7 @@ export function auditButtons(root, spec, env) {
 export const SURFACE_SPEC = Object.freeze({
   heights: [28, 32, 40],
   infoMin: 28,
-  controls: ['.tab', '.seg', '.wfl-folder', '.chat-home-preset', '.filter-chip'],
-  tiles: { sel: '.chat-home-act:not(.btn)', min: 56, max: 64 },   // a tile wearing .btn.btn-lg is a 40px control, checked with the heights
+  controls: ['.tab', '.seg', '.wfl-folder', '.chat-home-preset', '.chat-feat-tab', '.filter-chip'],
   cards: ['.ask-card', '.chat-rc', '.shape-feature', '.rd-sheet', '.card', '.rov-card'],
   fields: '.file, .ta-hl-back',   // input-like boxes (the file drop zone, a textarea's highlight backdrop) keep their borders
   floating: '[role="menu"], [role="dialog"], [role="listbox"], [role="tooltip"], .confirm-modal, .info-bubble, .tsearch-list',
@@ -114,9 +113,6 @@ export function auditSurface(root, spec, env) {
   const h = (el) => Math.round(rect(el).height);
   for (const el of root.querySelectorAll(spec.controls.join(','))) {
     if (visible(el) && !spec.heights.includes(h(el))) bad(el, 'control-height', `${h(el)}px`);
-  }
-  for (const el of root.querySelectorAll(spec.tiles.sel)) {
-    if (visible(el) && (h(el) < spec.tiles.min || h(el) > spec.tiles.max)) bad(el, 'control-height', `${h(el)}px`);
   }
   // QA 1: a badge never truncates (its text wider than its box).
   const size = (env && env.size) || ((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
