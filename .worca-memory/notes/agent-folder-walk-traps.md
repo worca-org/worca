@@ -1,8 +1,8 @@
 ---
 name: agent-folder-walk-traps
-description: Read before writing or reviewing code that lists, walks or mirrors a folder an agent can write (memory writable copy, rules copy, Folder copies): four traps tha
-paths: src/core/memory-sync.mjs, src/core/memory-store.mjs, src/core/folder-copy.mjs, src/core/agent-user.mjs
-updated: 2026-11-29T17:58:46.020Z
+description: Read before writing or reviewing code that lists, walks or mirrors a folder an agent can write (writable memory copy, rules copy, Folder copies): four traps
+paths: src/core/memory-sync.mjs, src/core/memory-store.mjs, src/core/folder-copy.mjs, src/core/agent-user.mjs, src/core/run-harness.mjs, src/core/run-plan.mjs
+updated: 2026-12-04T02:43:18.920Z
 author: Denislav Prinov
 ---
 
@@ -16,6 +16,11 @@ replaced by a link. Only `runs/` and `store/` entries are sticky (docker/entrypo
 - Open it with `O_DIRECTORY|O_NOFOLLOW` and compare `fstat` with the recorded id.
 - In Folder mode, `_folderCopyIntact()` followed by an `await` is a check-then-act pair.
 - Probe: `restoreRulesCopy({ cwd: <link> })` created `.claude/rules/worca` in the link target and unlinked files there.
+- The same holds for a REGISTERED project folder: `$data/projects` is `chmod 2770` with no sticky bit
+  (docker/entrypoint.sh:77), so `$data/projects/<name>` can be renamed and replaced by a link. A reader that takes
+  `realpath(projectDir)` as its root (`readProjectFile`, run-plan.mjs, plans-become-runs review 2026-12-04) then
+  "contains" any worca-private file, and `fdInside` checks against that same root. Probe: rename the folder, link it to
+  a dir holding `credentials.json`, `readRunPlan({ file: 'credentials.json' }, { projectDir })` returns its text.
 
 **2. A walk through `/proc/self/fd/<fd>/<name>` handles has no PATH_MAX bound.** A path walk used to stop on
 ENAMETOOLONG near depth 2000, with the folder skipped. The handle walk descends any depth. Every open level holds an fd,
