@@ -287,7 +287,7 @@ mechanics.
   policy and applies the changes on top. A teammate's publish made since the proposal is kept.
 
 Continuing past a team cap is deliberately not something the chat can do. That override carries
-a person's reason, so it stays on the pause banner and in History. When the Team policy page is
+a person's reason, so it stays on the run page (Continue past team cap, in the row that needs you) and in History. When the Team policy page is
 open, the chat is told which scope it shows.
 
 ## CLI

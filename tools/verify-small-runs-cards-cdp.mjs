@@ -1406,14 +1406,16 @@ async function shipOnePhase() {
       await reveal(SHIP);
       await capture(`app-ship-one-applied-${theme}.png`);
     }
-    // The stored old reason, on run 2's saved page.
+    // The stored old reason, on run 2's saved page: the route's Pull request stop says it (run page restyle run 08, C8).
     await open(`${base}/?shiponeold-${theme}#history/${key}/${OLD.pid(2)}`);
     await skipWelcome(); await setTheme(theme);
-    const OUT = "(() => { const o = [...document.querySelectorAll('.hd-pr-auto-outcome')].find((x) => x.offsetParent); return o ? o.textContent : null; })()";
-    if (await waitFor(`!!${OUT}`, `the old outcome line (${theme})`)) {
+    const OUT = "(() => { const r = [...document.querySelectorAll('#hist-detail .rov-where .rd-route-row')].find((x) => x.offsetParent && x.querySelector('.rd-route-place')?.textContent === 'Pull request'); return r ? r.querySelector('.rd-route-second').textContent : null; })()";
+    // Wait for the policy's words: before the policy answer lands the stop says today's words.
+    if (await waitFor(`String(${OUT} || '').startsWith('Not opened:')`, `the old outcome line (${theme})`)) {
       const t = await ev(OUT);
-      check(t === 'Not opened: each run of this feature ships its own pull request', `ship one outcome, ${theme}: the old reason reads in the new words (${JSON.stringify(t)})`);
-      await reveal('.hd-pr-auto-outcome');
+      check(typeof t === 'string' && t.startsWith('Not opened: each run of this feature ships its own pull request'),
+        `ship one outcome, ${theme}: the old reason reads in the new words (${JSON.stringify(t)})`);
+      await reveal('#hist-detail .rov-where');
     }
     await capture(`app-ship-one-outcome-${theme}.png`);
     // The Labs entry's ship clause.
@@ -1776,26 +1778,18 @@ async function confirmInPlacePhase() {
     }
   };
   for (const theme of THEMES) {
-    // Slice 19 (R-arch-4): Chat home's Answer on the chat-less Verifier tile lands on its feature page, which asks the gaps.
+    // Slice 19 (R-arch-4): the chat-less Verifier run that waits at its gap shows as a Needs-you row in the top bar's
+    // Activity panel (the Chat home no longer lists runs).
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
-    await open(`${base}/?chat-home-verifier-${theme}#chat/new`);
+    await open(`${base}/?activity-verifier-${theme}#chat/new`);
     await skipWelcome(); await setTheme(theme);
-    const VTILE = `[...document.querySelectorAll('.chat-run-tile')].find((t) => (t.querySelector('.chat-run-tile-open') || {}).textContent === ${JSON.stringify(VLESS_TITLE)})`;
-    await ev(`(() => { const t = document.querySelector('.chat-home-tab[data-tab="needs"]'); if (t) t.click(); return 0; })()`);
-    if (await waitFor(`(() => { const t = ${VTILE}; const a = t && t.querySelector('.chat-run-tile-answer'); return !!a && !a.hidden && !!a.offsetParent; })()`,
-      `the chat-less Verifier's Needs-you tile (${theme})`)) {
-      await ev(`(() => { ${VTILE}.querySelector('.chat-run-tile-answer').click(); return 0; })()`);
-      const want = `#feature/${encodeURIComponent(vless.f.id)}`;
-      if (await waitFor(`location.hash.startsWith(${JSON.stringify(want)}) && (() => { const q = document.querySelector('#group-detail .gpage-question'); return !!q && !q.hidden && !!q.offsetParent; })()`,
-        `the feature page's gap question after Answer (${theme})`)) {
-        await sleep(400);
-        const r = await ev(`(() => { const q = document.querySelector('#group-detail .gpage-question'); const p = document.querySelector('[data-chat-panel]');
-          return { hash: location.hash, text: q.textContent.replace(/\\s+/g, ' ').trim(), panel: !!p && !p.hidden && !!p.offsetParent }; })()`);
-        check(r.hash.startsWith(want) && !r.panel && r.text.includes(GAP.id) && r.text.includes(GAP2.id),
-          `chat home verifier answer, ${theme}: Answer opens the feature page (#feature/…), no run panel, its gap question asks ${GAP.id} and ${GAP2.id} (${JSON.stringify([r.hash, r.panel])})`);
-        await ev("(() => { const q = document.querySelector('#group-detail .gpage-question'); if (q) q.scrollIntoView({ block: 'center' }); return 0; })()");
-        await capture(`chat-home-verifier-answer-${theme}.png`);
-      }
+    await ev(`(() => { const b = document.querySelector('#topnav-activity'); if (b) b.click(); return 0; })()`);
+    const VROW = `[...document.querySelectorAll('#activity-pop .activity-row')].find((a) => (a.querySelector('.activity-row-title') || {}).textContent === ${JSON.stringify(VLESS_TITLE)})`;
+    if (await waitFor(`(() => { const a = ${VROW}; return !!a && !!a.offsetParent; })()`, `the chat-less Verifier's Needs-you row in Activity (${theme})`)) {
+      const r = await ev(`(() => { const a = ${VROW}; return { href: a.getAttribute('href'), pill: (a.querySelector('.activity-pill') || {}).textContent || '', tone: (a.querySelector('.activity-pill') || {}).dataset.tone || '' }; })()`);
+      check(/^#running\//.test(r.href) && r.tone === 'need' && r.pill.length > 0,
+        `activity verifier row, ${theme}: a dense Needs-you row that opens the run, with an amber status pill (${JSON.stringify(r)})`);
+      await capture(`activity-verifier-needs-${theme}.png`);
     }
     if (VLESS_ONLY) continue;
     await tipAndReason(theme, 1280);

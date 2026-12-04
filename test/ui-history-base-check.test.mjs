@@ -407,23 +407,37 @@ test('1692: the two facts sit in the card, marked as a single run\'s, and nothin
   for (const sel of ['.hd-published', '.hd-base-check', '.hd-publish']) assert.equal(doc(ctx).querySelector(`#hist-detail ${sel}`).dataset.scope, 'run', sel);
 });
 
-test('1692 conflicts, no pull request: the lines on the branch row, Fix conflicts with Fix in terminal in its menu', async () => {
+test('1692 conflicts, no pull request: the lines on the branch row; the row that needs you offers Fix conflicts with Fix in terminal in its menu', async () => {
   const ctx = await bootBase({ ...CONFLICTS, at: now(-3 * 60_000) }, { more: publishArm('published'),
     answer: (action) => (action === 'resolve-terminal' ? ok({ ok: true, session: { id: 's1' }, conflicts: ['a.js', 'b.js'] }) : ok({ ok: true })) });
   const row = current(ctx);
-  assert.equal(row.className, 'rd-route-row is-problem has-acts');
-  assert.equal(row.querySelector('.rd-route-second').firstChild.textContent, "This run's branch");
-  assert.match(row.querySelector('.rd-route-second').textContent, /changes done · published to origin/);
+  // Run page restyle run 07 (S16): the head has no button left (Try it and Create PR step aside, Fix conflicts is the
+  // row's), so its group goes home, hidden, and the route row holds none.
+  assert.equal(row.className, 'rd-route-row is-problem');
+  // Run page restyle run 08 (C8): the branch line's parts, the first capitalised.
+  assert.equal(row.querySelector('.rd-route-second').firstChild.textContent, 'Changes done');
+  assert.match(row.querySelector('.rd-route-second').textContent, /^Changes done · published to origin/);
   assert.deepEqual(lines(row), ['Conflicts in 2 files', 'a.js', 'b.js']);
   assert.match(row.querySelector('.rd-route-check').title, /checked 3 min ago/);
-  assert.deepEqual(headIds(ctx), ['base-pipeline', 'base-pipeline-more'], 'Try it and Create PR step aside');
-  assert.equal(glance(ctx).querySelector('.rd-head-acts').parentNode, row);
-  // The state line gives the reason; the card keeps no head row.
+  assert.deepEqual(headIds(ctx), [], 'Try it and Create PR step aside; Fix conflicts is the row\'s');
+  // Run page restyle 10 (C6): Try it and the control would be the header group's; it stays empty and hidden.
+  const group = doc(ctx).querySelector('#hist-detail .hd-header .rd-bar-end > .rd-bar-result');
+  assert.equal(group.hidden, true, 'the header group has nothing');
+  assert.equal(group.querySelector('[data-head]'), null);
+  const acts = glance(ctx).querySelector('.rd-head-acts');
+  assert.equal(acts.hidden, true);
+  assert.equal(acts.parentNode, glance(ctx).querySelector('.rd-sheet-head'));
+  const need = glance(ctx).querySelector('.rov-lead > .rov-need');
+  assert.equal(need.dataset.need, 'conflicts');
+  const rowActs = [...need.querySelectorAll('[data-act]')].map((b) => b.dataset.act);
+  assert.deepEqual(rowActs, ['base-pipeline', 'base-pipeline-more']);
+  // The state line says the run's state; the conflicts are the row that needs you's (run 07). Run page restyle 10: the
+  // head's group is home and hidden, so the head has nothing left and is bare.
   const line = doc(ctx).querySelector('#hist-detail .hd-header > .run-state-line');
-  assert.equal(line.textContent, glance(ctx).querySelector('.rd-sheet .run-status').dataset.text);
-  assert.equal(glance(ctx).querySelector('.rd-sheet-head').classList.contains('is-bare'), true);
+  assert.equal(line.dataset.text, 'Ready to ship · not in feat/log-ux yet');
+  assert.equal(glance(ctx).querySelector('.rd-sheet-head').classList.contains('is-bare'), true, 'its hidden group is home: no button in the head row');
 
-  click(ctx.window, glance(ctx).querySelector('[data-head="base-pipeline-more"]'));
+  click(ctx.window, need.querySelector('[data-act="base-pipeline-more"]'));
   const menu = [...doc(ctx).querySelectorAll('body > .wfv-menu .menu-item')];
   assert.deepEqual(menu.map((n) => n.textContent.trim()), ['Fix in terminal']);
   click(ctx.window, menu[0]);
@@ -436,7 +450,7 @@ test('1692 conflicts, no pull request: the lines on the branch row, Fix conflict
 
 test('1692 conflicts: Fix conflicts starts the fix run', async () => {
   const ctx = await bootBase(CONFLICTS, { answer: (action) => (action === 'resolve-pipeline' ? ok({ ok: true }) : ok({ ok: true })) });
-  click(ctx.window, glance(ctx).querySelector('[data-head="base-pipeline"]'));
+  click(ctx.window, glance(ctx).querySelector('.rov-lead > .rov-need [data-act="base-pipeline"]'));
   await settle(ctx.window, 6);
   assert.deepEqual(ctx.posts.map((p) => p.action), ['resolve-pipeline']);
 });
@@ -467,7 +481,7 @@ test('1692 a failed check: Re-check in the group', async () => {
 test('1692 publishing: the branch row says where; Publish and Push changes open the publish dialog', async () => {
   for (const [state, words, label] of [['unpublished', 'not published', 'Publish'], ['moved', 'published to origin', 'Push changes'], ['published', 'published to origin', null]]) {
     const ctx = await bootBase(UP, { more: publishArm(state) });
-    assert.match(current(ctx).querySelector('.rd-route-second').textContent, new RegExp(`changes done · ${words}$`), state);
+    assert.match(current(ctx).querySelector('.rd-route-second').textContent, new RegExp(`^Changes done · ${words}$`), state);
     const b = glance(ctx).querySelector('[data-head="publish"]');
     assert.equal(b ? b.textContent : null, label, state);
     if (!b) continue;

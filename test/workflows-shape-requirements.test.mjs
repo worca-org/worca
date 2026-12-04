@@ -4,10 +4,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import {
   GRAPH_SHAPE_WORKFLOW, GRAPH_SHAPE_UX_WORKFLOW, GRAPH_SHAPE_REQ_WORKFLOW, GRAPH_SHAPE_UX_REQ_WORKFLOW,
@@ -22,11 +20,12 @@ import { isReservedWorkflowId as composerReserved, RESERVED_WORKFLOW_IDS as COMP
 import { validateGraph } from '../src/shared/graph/validate.mjs';
 import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let home, srv, base;
 const prev = {};
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-shapereq-'));
+  home = tmpDir('worca-cc-shapereq-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prev[k] = process.env[k];
   Object.assign(process.env, { HOME: home, USERPROFILE: home, WORCA_HOME: home, WORCA_TEST_ALLOW_HOME_FALLBACK: '1' });
   _resetForTests();

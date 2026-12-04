@@ -6,12 +6,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -32,7 +31,7 @@ const events = (pid) => getDb().prepare('SELECT text, actor FROM pipeline_events
 const eventWith = (pid, re) => events(pid).find((e) => re.test(e.text));
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-attrib-audit-'));
+  homeDir = tmpDir('worca-cc-attrib-audit-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';

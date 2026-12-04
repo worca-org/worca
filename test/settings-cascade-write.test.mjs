@@ -3,17 +3,16 @@
 // extra.nightMode, null back to inherit, a bad patch writing nothing.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { writeProjectSettings, assertProjectSettingsPatch, resolveSetting } from '../src/core/settings-cascade.mjs';
 import { readConfig, readRunConfig, readNightModePrefs, setStep, assertSlotModels } from '../src/core/config.mjs';
 import { getDb, prepare } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-const dir = mkdtempSync(join(tmpdir(), 'worca-cascade-write-'));
+const dir = tmpDir('worca-cascade-write-');
 after(() => rmSync(dir, { recursive: true, force: true }));
 const extraOf = () => { getDb(); return JSON.parse(prepare('SELECT extra FROM project_config WHERE project_key = ?').get(projectKey(dir)).extra); };
 

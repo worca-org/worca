@@ -86,9 +86,8 @@ test('repairMemoryFile: adds a fence, fixes the name, derives the hook, stamps s
   assert.equal(repairMemoryFile('---\nunclosed\nRule one.\n', { name: 'setup', source: 'user', now }).meta.description, 'unclosed', 'an unclosed fence is body; the hook skips fence lines');
 });
 
-import { mkdtemp, rm, readFile, writeFile, mkdir, readdir, stat, chmod, symlink } from 'node:fs/promises';
+import { rm, readFile, writeFile, mkdir, readdir, stat, chmod, symlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { after } from 'node:test';
 import {
   listMemory, listMemoryDir, readMemory, writeMemory, removeMemory,
@@ -98,7 +97,7 @@ import {
 const CAPS = { softBytesPerFile: 8192, hardBytesPerFile: 200, maxFilesPerScope: 50, hookMaxChars: 160 };
 const roots = [];
 after(() => Promise.all(roots.map((d) => rm(d, { recursive: true, force: true }))));
-async function root() { const d = await mkdtemp(join(tmpdir(), 'worca-mem-store-')); roots.push(d); return d; }
+async function root() { const d = tmpDir('worca-mem-store-'); roots.push(d); return d; }
 const NOW = '2026-09-09T10:00:00.000Z';
 
 test('listMemory: a missing root or scope is an empty list, never an error', async () => {
@@ -245,7 +244,7 @@ test('writeMemory: a NEW file past caps.maxFilesPerScope is EFULL; an existing f
 
 test('writers refuse a scope dir whose realpath leaves the store root (EESCAPE); nothing lands at the link target', async () => {
   const r = await root();
-  const outside = await mkdtemp(join(tmpdir(), 'worca-mem-outside-'));
+  const outside = tmpDir('worca-mem-outside-');
   roots.push(outside);
   await mkdir(join(r, 'projects'), { recursive: true });
   // A junction needs no privilege on Windows and IS the Windows escape vector (realpath resolves it).
@@ -373,6 +372,7 @@ test('renderMemoryBlock: a team folder adds ONE sentence to the ONE intro line; 
 });
 
 import { MEMORY_BLOCK_INTRO_READ, MEMORY_BLOCK_INTRO_LOCAL, MEMORY_BLOCK_INTRO_READ_LOCAL } from '../src/core/memory-store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // Text L (an ordinary local run): the run's writes reach the store with no approval, so the intro says so, counts the
 // budget per run, points at the run's earlier notes, and sends a file-reading agent to the read-only copy.

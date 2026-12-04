@@ -5,7 +5,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
@@ -16,6 +15,7 @@ import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { _testing as store } from '../src/core/pr-status-cache.mjs';
 import { _testing as limits } from '../src/core/host-rate-limit.mjs';
 import { withEnv } from './helpers/with-env.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const home = useTempHome(after, 'worca-cc-prhour-');
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -52,7 +52,7 @@ function seed(repo, now) {
 
 /** Warm the store at t=0, then refresh every 5 minutes for an hour. → { warmUp, hour, byCause } host request counts. */
 async function measure(repo, { prs, unpushed }, now) {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-prhour-store-'));
+  const dir = tmpDir('worca-cc-prhour-store-');
   let clock = now;
   let calls = [];
   const ok = (v) => ({ ok: true, stdout: typeof v === 'string' ? v : JSON.stringify(v), stderr: '', code: 0 });

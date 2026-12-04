@@ -3,7 +3,7 @@
 // against fakes, targetsForBody's never-rejecting resolution, cardBranchGate's top-level mode, and the one-decider grep.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,7 @@ import { SERVER_MJS } from '../src/core/read-server-source.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { branchNeeds, cardBranchGate, targetsForBody, fixedSources, fixedSourceRefusal } from '../src/core/chat-source-branch-gate.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -72,7 +73,7 @@ test('cardBranchGate: the project\'s mode, the user layer\'s for a workspace, an
 });
 
 test('an unregistered target uses modeOf(null): the real cascade answers current by default, whatever settings.json holds', () => {
-  const home = mkdtempSync(join(tmpdir(), 'worca-gate-home-'));
+  const home = tmpDir('worca-gate-home-');
   const keys = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK'];
   const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -95,7 +96,7 @@ test('targetsForBody resolves to [] for noProject, an unknown workspace and a mi
   assert.deepEqual(await targetsForBody({ workspaceId: 'wks-nope-00000000' }), []);
   assert.deepEqual(await targetsForBody({ projectDir: join(tmpdir(), 'worca-gate-missing-dir-xyz') }), []);
   assert.deepEqual(await targetsForBody(null), []);
-  const dir = mkdtempSync(join(tmpdir(), 'worca-gate-plain-'));
+  const dir = tmpDir('worca-gate-plain-');
   after(() => rmSync(dir, { recursive: true, force: true }));
   const [t] = await targetsForBody({ projectDir: dir });
   assert.equal(t.path, dir);

@@ -1,8 +1,8 @@
 // test/orchestrator-recovery.test.mjs — recoverable-error retry gate.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, existsSync } from 'node:fs';
-import { tmpdir, hostname } from 'node:os';
+import { mkdirSync, existsSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { execSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -13,6 +13,7 @@ import { getDb } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { NETWORK_ACTOR } from '../src/core/network-wait.mjs';
 import { limitResetAt } from '../src/core/recoverable-error.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 process.env.WORCA_RECOVERY_BACKOFF_MS = '0'; // no real waiting in tests
@@ -23,7 +24,7 @@ process.env.WORCA_RECOVERY_BACKOFF_MS = '0'; // no real waiting in tests
 process.env.WORCA_MAX_PARALLEL = '4';
 
 function gitDir() {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-recovery-'));
+  const dir = tmpDir('worca-cc-recovery-');
   execSync('git init -q && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init', { cwd: dir });
   return dir;
 }

@@ -5,8 +5,7 @@
 // and the card route over WORCA_MOCK — decline, apply a project config, apply stacks, a refusal.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -19,6 +18,7 @@ import { normalizeProjectActions } from '../src/core/actions/model.mjs';
 import { ActionRegistry, readActionsState } from '../src/core/actions/registry.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -190,7 +190,7 @@ test('tools: five Actions tools with the bundle, none without; nothing starts, s
 // ── the registry's state file (read from another process) ─────────────────────
 
 test('state file: an instance with its status, ports and log tail; a dead server reads as nothing running', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-act-state-'));
+  const dir = tmpDir('worca-act-state-');
   try {
     const stateFile = join(dir, 'state.json');
     const reg = new ActionRegistry({ pidFile: join(dir, 'live.json'), stateFile });
@@ -249,7 +249,7 @@ function freshRepo() {
 }
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askact-'));
+  homeDir = tmpDir('worca-cc-askact-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';

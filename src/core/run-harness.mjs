@@ -1286,6 +1286,7 @@ export class RunHarness extends EventEmitter {
       branches: {},
       checkpointRefs: {},
       memoryMount: null, // <pipeline.dir>/memory after _mountMemory — the WRITABLE copy agents edit (--add-dir on every spawn)
+      memory: null,      // memorySummary() after every change of memoryChanges: a live run's Memory tab reads it from its state frames (C7)
       memoryRules: null, // <runCwd>/.claude/rules/worca — the read-only copy the CLI loads natively
       pauseReason: null,   // mirrors this.pauseReason so getState() (a deep clone of state) carries it live
       pauseDetail: null,   // mirrors this.pauseDetail
@@ -2270,6 +2271,16 @@ export class RunHarness extends EventEmitter {
       // Session groups (Task 47): the session summaries the row holds (outcome.sessionHosts) stay the run's; a resumed
       // SessionHost then folds its trace on top, and a kill-switch resume keeps the history it does not extend.
       if (saved.state?.sessionHosts && typeof saved.state.sessionHosts === 'object') this.state.sessionHosts = saved.state.sessionHosts;
+      // Run progress (D7): the facts the row holds (outcome.progressFacts) stay the run's: the fan-outs and review passes
+      // done before the pause. Restored before the first persist below, which replaces the outcome whole. A copy, with
+      // the objects the writers index into, so the run never writes into saved.state.
+      const savedFacts = saved.state?.progressFacts;
+      if (savedFacts && typeof savedFacts === 'object') {
+        this.state.progressFacts = { ...savedFacts, tasks: { ...(savedFacts.tasks || {}) }, reviews: { ...(savedFacts.reviews || {}) } };
+      }
+      // The sandbox's files to review (outcome.execEnvReview) stay the run's too: the first persist replaces the outcome
+      // whole. A copy, as above.
+      if (Array.isArray(saved.state?.execEnvReview)) this.state.execEnvReview = saved.state.execEnvReview.map((x) => ({ ...x }));
       // Rerun: the link run() mirrors at start, so a resumed rerun's live page still links back.
       if (row.rerun_of) this.state.rerunOf = resolveRerunOf(row.rerun_of);
       this.baseName = row.base_name;
@@ -2875,6 +2886,7 @@ export class RunHarness extends EventEmitter {
       : ([...this.workDirs.entries()].find(([, d]) => d === cwd)?.[0] ?? null);
     if (scope) await this._registerMemoryMount(scope);
     this.memoryChanges = ledger.changes;
+    this.state.memory = this.memorySummary();
     this.memory = { root: memoryRoot(), mount: ledger.mount, rules: null, dirs: ledger.dirs, baseline: ledger.baseline };
   }
 
@@ -5097,7 +5109,8 @@ export class RunHarness extends EventEmitter {
     const baseline = Object.fromEntries(Object.entries(ledger.baseline).filter(([key]) => keptRels.has(relOf(key))));
     const rules = cwd ? memoryRulesPath(cwd) : null;
     const legacyMount = !!rules && ledger.mount === rules && existsSync(rules) && await realDirsBelow(cwd, MEMORY_RULES_REL);
-    return { mount: legacyMount ? rules : mount, legacyMount, dirs: kept, dropped, baseline, changes: Array.isArray(ledger.changes) ? ledger.changes : [] };
+    // D24: memory.json is agent-writable; memoryTotals throws on a null entry, and the state carries memorySummary() from the restore on.
+    return { mount: legacyMount ? rules : mount, legacyMount, dirs: kept, dropped, baseline, changes: Array.isArray(ledger.changes) ? ledger.changes.filter(isObject) : [] };
   }
 
   /** Mount the memory store into this run — best-effort. Memory is additive (spec §4.3):
@@ -5176,6 +5189,7 @@ export class RunHarness extends EventEmitter {
       let synced = null;
       if (ledger) {
         this.memoryChanges = ledger.changes;
+        this.state.memory = this.memorySummary();   // rides the first frame after the remount (C7)
         // The interrupted segment's writes live in the writable copy since the write split, in the in-checkout
         // `.claude/rules/worca` for a run paused before it (a pause keeps the checkout, so that dir is still there): the
         // checked ledger's mount. The recomputed paths are used from here on.
@@ -5576,6 +5590,7 @@ export class RunHarness extends EventEmitter {
       onWarn: (w) => this._log('memory', 'warn', w) });
     if (res.proposed.length || res.rejected.length || failed.length) {
       this.memoryChanges.push({ executionId, nodeId, agentKey, at: now, added: [], modified: [], deleted: [], proposed: res.proposed, rejected: res.rejected, failed });
+      this.state.memory = this.memorySummary();   // before any await: a sibling's frame never carries changes without their totals
       const name = (r) => `${r.scope ? `${r.scope}/` : ''}${r.name}.md`;
       const head = `Memory: ${res.proposed.length} proposal(s)${res.rejected.length ? ` (${res.rejected.length} rejected)` : ''}${failed.length ? ` (${failed.length} failed)` : ''} by ${label}`;
       const details = [
@@ -5621,6 +5636,7 @@ export class RunHarness extends EventEmitter {
         executionId, nodeId, agentKey, at: now,
         added: res.added, modified: res.modified, deleted: res.deleted, rejected: res.rejected, failed,
       });
+      this.state.memory = this.memorySummary();   // before any await: a sibling's frame never carries changes without their totals
       const head = `Memory: +${res.added.length} ~${res.modified.length} -${res.deleted.length}` +
         `${res.rejected.length ? ` (${res.rejected.length} rejected)` : ''}${failed.length ? ` (${failed.length} failed)` : ''} by ${label}`;
       const held = isHeldSource(source) && (res.added.length || res.modified.length)
@@ -5869,6 +5885,12 @@ export class RunHarness extends EventEmitter {
   memorySummary() {
     if (!this.memoryChanges.length) return null;
     return { changes: this.memoryChanges, totals: memoryTotals(this.memoryChanges) };
+  }
+
+  /** C7: a sync with no state frame after it (the run end, an error pause) sends one, but only when it grew the ledger
+   *  (`before` is its length before that sync): a run that changed nothing at its end sends no second terminal frame. */
+  _memoryFrame(before) {
+    if (this.memoryChanges.length > before) this._emit('state', this.getState());
   }
 
   /**
@@ -8274,7 +8296,11 @@ export class RunHarness extends EventEmitter {
       // the ledger (memory.json) is the durable carrier and History reads it.
       // `syncMemory: false` (an error pause): its sync ran before the row could be resumed (_completePaused); once it can,
       // only the resume sync or the stop's re-attach syncs the copy (I3: one sync of one copy at a time).
-      if (this.memory && syncMemory) await this._syncMemory(null, { nodeId: 'final', executionId: null, label: 'the run end' }).catch(() => {});
+      if (this.memory && syncMemory) {
+        const before = this.memoryChanges.length;
+        await this._syncMemory(null, { nodeId: 'final', executionId: null, label: 'the run end' }).catch(() => {});
+        this._memoryFrame(before);
+      }
       if (this.workMode === 'folder') return await this._buildFolderResults({ stage });
       if (this.workMode === 'none') return;   // P3: no results.json — the files are the result
       if (stage) await this._stageWorkingTree({ ignoreAbort: true });
@@ -10557,7 +10583,9 @@ export class RunHarness extends EventEmitter {
     // Archive of the paused row removes that copy. So they are synced HERE, before _persist makes the row resumable;
     // after it a resumed harness syncs the same copy (I3), so this run syncs nothing more.
     if (consequences.stagesResults && this.memory) {
+      const before = this.memoryChanges.length;
       await this._syncMemory(null, { nodeId: 'final', executionId: null, label: 'the run end' }).catch(() => {});
+      this._memoryFrame(before);
     }
     const persisted = await this._persist();
     // From here a resume may build a new harness on this row: a late write from this one (the run

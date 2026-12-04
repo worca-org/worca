@@ -5,9 +5,8 @@
 // set, and the mount never enters the worktree diff or the kept branch. Default (detached) mode + a legacy pin.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile, readdir, mkdir, symlink, rename } from 'node:fs/promises';
-import { mkdtempSync, rmSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rm, readFile, writeFile, readdir, mkdir, symlink, rename } from 'node:fs/promises';
+import { rmSync, existsSync } from 'node:fs';
 import { join, sep, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -25,15 +24,16 @@ import { listProposals, proposalsDir } from '../src/core/memory-proposals.mjs';
 import { memoryLoadedPath } from '../src/core/memory-sync.mjs';
 import { memoryCaps, settingsFile } from '../src/core/settings.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 // settings.json (memory caps) resolves under HOME; the detached run context reads
 // the root layer at WORCA_PROJECTS_ROOT — both pinned hermetic, as
 // test/orchestrator-graph.test.mjs and test/run-root-layout.test.mjs do.
 let sandboxHome; const prevEnv = {};
-const HERMETIC_ROOT = mkdtempSync(join(tmpdir(), 'worca-mem-proot-'));
+const HERMETIC_ROOT = tmpDir('worca-mem-proot-');
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-mem-home-'));
+  sandboxHome = tmpDir('worca-mem-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_PROJECTS_ROOT', 'WORCA_RUN_ROOT']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -127,8 +127,8 @@ async function runOnce({ seed = true, workflowId = 'wf_quick-fix' } = {}) {
  *  lives INSIDE the run cwd, which teardown removes — but a PAUSE keeps the checkout (and the
  *  mount in it), so a live-mount assertion runs against the still-live orchestrator instead of
  *  reading a directory that is already gone. `mkRunners` is handed back for the resuming twin
- *  (its `hangOnce` is already spent, so the resume runs to `done`). */
-async function pausedRun({ seed = true, onPause } = {}) {
+ *  (its `hangOnce` is already spent, so the resume runs to `done`). `onStep` sees every other execution first. */
+async function pausedRun({ seed = true, onPause, onStep } = {}) {
   const dir = gitDir('mem');
   if (seed) await writeMemory(memoryRoot(), GLOBAL_SCOPE, 'testing', 'How the suite runs.\n', { source: 'user', now: NOW, caps: CAPS });
   let orchRef = null; let hangOnce = true;
@@ -143,6 +143,7 @@ async function pausedRun({ seed = true, onPause } = {}) {
           if (ctx.signal.aborted) onAbort(); else ctx.signal.addEventListener('abort', onAbort, { once: true });
         });
       }
+      if (onStep) await onStep(ctx);
       return runAgentExecution(ctx);
     },
   });
@@ -384,12 +385,15 @@ test('resume: a file written by an interrupted execution is synced BEFORE the re
 
 // ── survivor-killing additions found by the mutation audit ───────────────────
 
-test('a run that changed no memory writes no results.json memory key', { timeout: 120000 }, async () => {
+test('a run that changed no memory writes no results.json memory key, and every state frame carries memory: null (C7)', { timeout: 120000 }, async () => {
   const dir = gitDir('mem');
   const orch = createOrchestrator({
     projectDir: dir, workflowId: 'wf_default', prompt: 'demo task', claude: { mock: true }, auto: true,
   });
+  const states = []; orch.on('state', (st) => states.push(st));
   assert.equal((await orch.run()).status, 'done');
+  assert.ok(states.length > 0);
+  assert.deepEqual(states.filter((st) => !('memory' in st) || st.memory !== null).map((st) => st.status), [], 'the key is on every frame, null');
   const results = JSON.parse(await readFile(join(orch.getState().pipelineDir, RESULTS_FILE), 'utf8'));
   assert.equal('memory' in results, false, 'nothing changed ⇒ results.json is unchanged');
   assert.equal(orch.memorySummary(), null);
@@ -496,7 +500,7 @@ async function forgedPausedRun() {
   const other = projectScope(projectKey(otherDir));
   await writeMemory(memoryRoot(), other, 'theirs', 'Another project\'s note.\n', { source: 'user', now: NOW, caps: CAPS });
   await writeMemory(memoryRoot(), GLOBAL_SCOPE, 'shared', 'A global note.\n', { source: 'user', now: NOW, caps: CAPS });
-  const outside = await mkdtemp(join(tmpdir(), 'worca-mem-outside-'));
+  const outside = tmpDir('worca-mem-outside-');
   await writeFile(join(outside, 'x.md'), 'Outside the run.\n');
   for (const rel of ['global', 'project', EVIL_REL]) {
     await mkdir(join(outside, rel), { recursive: true });
@@ -569,7 +573,7 @@ test('C8: a memory.json that is a link is no ledger: no resume sync, and the fil
   const { dir, orch: orch1, mkRunners, setRef } = await pausedRun({ onPause: writeBeforePause });
   const pdir = orch1.getState().pipelineDir;
   const pk = orch1.members[0].projectKey;
-  const elsewhere = await mkdtemp(join(tmpdir(), 'worca-mem-ledger-'));
+  const elsewhere = tmpDir('worca-mem-ledger-');
   const target = join(elsewhere, 'memory.json');
   const text = await readFile(join(pdir, 'memory.json'), 'utf8');   // a valid ledger: the run's own
   await writeFile(target, text);
@@ -592,7 +596,7 @@ test('C8: stopPaused() with a memory.json that is a link syncs nothing, and the 
   const { dir, orch: orch1 } = await pausedRun({ onPause: writeBeforePause });
   const pdir = orch1.getState().pipelineDir;
   const pk = orch1.members[0].projectKey;
-  const elsewhere = await mkdtemp(join(tmpdir(), 'worca-mem-ledger-'));
+  const elsewhere = tmpDir('worca-mem-ledger-');
   const target = join(elsewhere, 'memory.json');
   const text = await readFile(join(pdir, 'memory.json'), 'utf8');   // a valid ledger: the run's own
   await writeFile(target, text);
@@ -641,7 +645,7 @@ test('C8: the checked ledger\'s one exception is the run\'s own rules folder, pr
   await rename(rules, away);
   try {
     assert.deepEqual(await check({ mount: rules }), [mount, false], 'the rules folder is gone');
-    const outside = await mkdtemp(join(tmpdir(), 'worca-mem-rules-link-'));
+    const outside = tmpDir('worca-mem-rules-link-');
     await mkdir(join(outside, 'project'));
     await symlink(outside, rules);
     try { assert.deepEqual(await check({ mount: rules }), [mount, false], 'the rules folder is a link'); }
@@ -1336,7 +1340,7 @@ async function pausedAfterWrites() {
   return { dir, pk, orch, atMount, pdir: orch.getState().pipelineDir };
 }
 /** Resume `run` on a twin; every producer execution records both copies first, then runs `hook`. */
-async function resumeTwin(run, hook = null) {
+async function resumeTwin(run, hook = null, onOrch = null) {
   const seen = [];
   const producer = async (ctx) => {
     seen.push({ key: ctx.node.key, mount: await treeTexts(ctx.memoryMount), rules: await treeTexts(ctx.memoryRules) });
@@ -1344,6 +1348,7 @@ async function resumeTwin(run, hook = null) {
     return runAgentExecution(ctx);
   };
   const orch2 = createOrchestrator({ projectDir: run.dir, claude: { mock: true }, auto: true, runners: { producer }, resume: readPipelineForResume(run.orch.state.id) });
+  if (onOrch) onOrch(orch2);   // before resume(): it runs in one step
   assert.equal((await orch2.resume()).status, 'done');
   assert.ok(seen.length, 'the resumed segment ran producers');
   return { orch2, seen, first: seen[0] };
@@ -1403,7 +1408,7 @@ test('I4 rules 4 and 5: a resume whose writable copy lost a scope folder or is a
     ['the frozen set removed', (run) => rm(memoryLoadedPath(run.pdir), { recursive: true }), /memory-loaded is missing/],
     ['a scope folder swapped for a link', async (run) => {
       const dir = join(memoryWorkPath(run.pdir), 'project');
-      const away = await mkdtemp(join(tmpdir(), 'worca-mem-linked-'));
+      const away = tmpDir('worca-mem-linked-');
       linked.push(away);
       await rename(dir, join(away, 'project'));
       await symlink(join(away, 'project'), dir);
@@ -1411,7 +1416,7 @@ test('I4 rules 4 and 5: a resume whose writable copy lost a scope folder or is a
     // C8: the writable copy itself swapped for a link to a folder that holds the paused execution's writes (C emptied, D
     // over the cap). The resume sync reads nothing through it, the resume does not keep it, and its target is untouched.
     ['the writable copy swapped for a link', async (run) => {
-      const away = await mkdtemp(join(tmpdir(), 'worca-mem-linked-'));
+      const away = tmpDir('worca-mem-linked-');
       linked.push(away);
       await rename(memoryWorkPath(run.pdir), join(away, 'memory'));
       await symlink(join(away, 'memory'), memoryWorkPath(run.pdir));
@@ -1567,7 +1572,7 @@ test('C9 in a git run: a .claude/rules swapped for a link is never put back thro
     { name: 'a .claude/rules link', run: async () => {
       const dir = gitDir('mem');
       await seedFrozen(projectKey(dir));
-      const victim = await mkdtemp(join(tmpdir(), 'worca-mem-victim-'));
+      const victim = tmpDir('worca-mem-victim-');
       try {
         await mkdir(join(victim, 'worca', '.worca-cc'), { recursive: true });
         await mkdir(join(victim, 'worca', 'global'));
@@ -1706,4 +1711,202 @@ test('C6: a scope at its file cap refuses a new note and takes an edit in the sa
   } finally {
     if (prev === null) await rm(file, { force: true }); else await writeFile(file, prev);
   }
+});
+
+// ── C7: a live run carries its memory changes on its state (state.memory = memorySummary()) ──────────────
+
+/** Every `state` and `done` event of `orch`, in order. */
+function eventsOf(orch) {
+  const seen = [];
+  orch.on('state', (st) => seen.push({ ev: 'state', st }));
+  orch.on('done', (d) => seen.push({ ev: 'done', d }));
+  return seen;
+}
+/** The state frames before the first `done`. */
+const statesBeforeDone = (seen) => {
+  const end = seen.findIndex((e) => e.ev === 'done');
+  return (end < 0 ? seen : seen.slice(0, end)).filter((e) => e.ev === 'state').map((e) => e.st);
+};
+const carries = (st, pred) => Array.isArray(st?.memory?.changes) && st.memory.changes.some(pred);
+const refNames = (c) => ['added', 'modified', 'deleted', 'rejected', 'proposed'].flatMap((k) => (c[k] || []).map((r) => `${k} ${r.scope}/${r.name}`));
+/** A ledger entry another execution of the run wrote earlier (D24 rows forge it next to a null). */
+const EARLIER = { executionId: 'x:n_plan:1', nodeId: 'n_plan', agentKey: 'planner', at: NOW, added: [{ scope: 'project', name: 'earlier' }], modified: [], deleted: [], rejected: [], failed: [] };
+
+test('C7: an execution that stores one note puts it on the run state — its closing state frame carries the change and totals.added 1', { timeout: 120000 }, async () => {
+  const dir = gitDir('mem');
+  let wrote = false;
+  const orch = createOrchestrator({ projectDir: dir, workflowId: 'wf_quick-fix', prompt: 'demo task', claude: { mock: true }, auto: true,
+    runners: { producer: async (ctx) => {
+      if (!wrote && ctx.node.key === 'implementer') { wrote = true; await writeFile(join(ctx.memoryMount, 'project', 'one.md'), 'One note.\n'); }
+      return runAgentExecution(ctx);
+    } } });
+  const seen = eventsOf(orch);
+  assert.equal((await orch.run()).status, 'done');
+  const states = statesBeforeDone(seen);
+  const first = states.find((st) => st.memory);
+  assert.ok(first, 'a frame before done carries the change');
+  assert.equal(first.status, 'running', 'the execution\'s own closing frame, while the run goes');
+  assert.equal(first.memory.totals.added, 1);
+  assert.deepEqual(first.memory.changes.map((c) => [c.agentKey, ...refNames(c)]), [['implementer', 'added project/one']]);
+  assert.deepEqual(orch.getState().memory, orch.memorySummary(), 'the state holds what memorySummary() returns');
+});
+
+test('C7: a sandbox run\'s proposal is on the state too (totals.proposed)', { timeout: 120000 }, async () => {
+  const { orch } = await pausedRun();
+  assert.equal(orch.getState().memory, null, 'precondition: nothing changed yet');
+  const mount = orch.getState().memoryMount;
+  orch.execEnvKind = 'e2b';
+  await writeFile(join(mount, 'project', 'sandboxed.md'), 'Written in the sandbox.\n');
+  await orch._syncMemory({ key: 'implementer' }, { nodeId: 'n_impl', executionId: 'x:n_impl:9' });
+  assert.equal(orch.getState().memory?.totals.proposed, 1, JSON.stringify(orch.getState().memory));
+});
+
+test('C7: each push sets state.memory before any await — the sync\'s own log line, emitted before its first await, already reads the new totals', { timeout: 120000 }, async () => {
+  // A sibling execution's frame can fire during the awaits after a push; the log line is the last synchronous point.
+  const pushRow = (name, { sandbox, line, total }) => ({ name, run: async () => {
+    const { orch } = await pausedRun();
+    assert.equal(orch.getState().memory, null, 'precondition: nothing changed yet');
+    if (sandbox) orch.execEnvKind = 'e2b';
+    const seen = [];
+    orch.on('log', (l) => { if (l.source === 'memory' && line.test(l.text)) seen.push(orch.getState().memory?.totals?.[total] ?? null); });
+    await writeFile(join(orch.getState().memoryMount, 'project', 'pushed.md'), 'One note.\n');
+    await orch._syncMemory({ key: 'implementer' }, { nodeId: 'n_impl', executionId: 'x:n_impl:9' });
+    assert.deepEqual(seen, [1]);
+  } });
+  await checkRows([
+    pushRow('a direct sync (_syncMemoryWith)', { sandbox: false, line: /^Memory: \+1 /, total: 'added' }),
+    pushRow('a sandbox proposal (_proposeMemoryWith)', { sandbox: true, line: /^Memory: 1 proposal/, total: 'proposed' }),
+  ]);
+});
+
+test('C7: _memoryFrame sends a state frame only when the sync before it grew the ledger', { timeout: 120000 }, async () => {
+  const { orch } = await pausedRun();
+  const states = []; orch.on('state', (st) => states.push(st));
+  orch._memoryFrame(orch.memoryChanges.length);
+  assert.equal(states.length, 0, 'nothing changed: no frame');
+  const before = orch.memoryChanges.length;
+  orch.memoryChanges.push({ ...EARLIER, nodeId: 'final', executionId: null, agentKey: null });
+  orch.state.memory = orch.memorySummary();
+  orch._memoryFrame(before);
+  assert.equal(states.length, 1, 'one frame for the grown ledger');
+  assert.equal(states[0].memory.changes.at(-1).nodeId, 'final');
+});
+
+test('C7: a resume — the first frame with the remount carries the ledger and the interrupted execution\'s change', { timeout: 120000 }, async () => {
+  const run = await pausedAfterWrites();
+  let seen = null;
+  await resumeTwin(run, null, (orch2) => { seen = eventsOf(orch2); });
+  const first = statesBeforeDone(seen).find((st) => st.memoryMount);
+  assert.ok(first, 'a frame carries the remount');
+  assert.deepEqual(changeShape(first.memory?.changes || []), [
+    ['planner', ['project/new-note'], ['global/edit-me'], [], []],
+    [null, [], [], ['project/drop-me'], ['project/big']],
+  ]);
+});
+
+test('C7: a resume whose paused execution wrote nothing — the first frame with the remount carries the earlier execution\'s change (the restore)', { timeout: 120000 }, async () => {
+  let noted = false;
+  const { dir, orch: orch1, mkRunners, setRef } = await pausedRun({ onStep: async (ctx) => {
+    if (!noted && ctx.node.key === 'planner') { noted = true; await writeFile(join(ctx.memoryMount, 'project', 'earlier.md'), 'Stored by the planner.\n'); }
+  } });
+  assert.deepEqual(orch1.memoryChanges.map((c) => [c.agentKey, ...refNames(c)]), [['planner', 'added project/earlier']], 'precondition: the planner\'s sync stored it');
+  const orch2 = createOrchestrator({ projectDir: dir, claude: { mock: true }, auto: true, runners: mkRunners(), resume: readPipelineForResume(orch1.state.id) });
+  setRef(orch2);
+  const seen = eventsOf(orch2);
+  assert.equal((await orch2.resume()).status, 'done');
+  const states = statesBeforeDone(seen);
+  assert.equal(states[0].memoryMount, null, 'precondition: the first frames come before the remount');
+  const first = states.find((st) => st.memoryMount);
+  assert.deepEqual((first.memory?.changes || []).map((c) => [c.agentKey, ...refNames(c)]), [['planner', 'added project/earlier']], 'the resume sync pushed nothing');
+});
+
+test('C7: stopPaused — the stopped status frame carries the ledger the stop restored', { timeout: 120000 }, async () => {
+  let noted = false;
+  const { dir, orch: orch1 } = await pausedRun({ onStep: async (ctx) => {
+    if (!noted && ctx.node.key === 'planner') { noted = true; await writeFile(join(ctx.memoryMount, 'project', 'earlier.md'), 'Stored by the planner.\n'); }
+  } });
+  const orch2 = createOrchestrator({ projectDir: dir, claude: { mock: true }, auto: true, resume: readPipelineForResume(orch1.state.id) });
+  const seen = eventsOf(orch2);
+  assert.equal((await orch2.stopPaused('ada')).status, 'stopped');
+  const stopped = statesBeforeDone(seen).find((st) => st.status === 'stopped');
+  assert.ok(stopped, 'a stopped frame');
+  assert.deepEqual((stopped.memory?.changes || []).map((c) => [c.agentKey, ...refNames(c)]), [['planner', 'added project/earlier']]);
+});
+
+test('D24: a ledger entry that is not an object is dropped where the ledger is read back — a resume still syncs the interrupted writes, a stopPaused still runs its final sync', { timeout: 120000 }, async () => {
+  const forge = async (orch) => {
+    const file = join(orch.getState().pipelineDir, 'memory.json');
+    const ledger = JSON.parse(await readFile(file, 'utf8'));
+    ledger.changes = [null, EARLIER, ['x'], 'x'];
+    await writeFile(file, JSON.stringify(ledger, null, 2));
+  };
+  const interrupted = (name) => async (ctx) => { await writeFile(join(ctx.memoryMount, 'project', `${name}.md`), 'Written before the pause.\n'); };
+  await checkRows([
+    { name: 'resume', run: async () => {
+      const { dir, orch: orch1, mkRunners, setRef } = await pausedRun({ onPause: interrupted('resumed-note') });
+      await forge(orch1);
+      const orch2 = createOrchestrator({ projectDir: dir, claude: { mock: true }, auto: true, runners: mkRunners(), resume: readPipelineForResume(orch1.state.id) });
+      setRef(orch2);
+      const seen = eventsOf(orch2);
+      assert.equal((await orch2.resume()).status, 'done');
+      await assertStoredByRun(orch2, projectScope(orch1.members[0].projectKey), 'resumed-note');
+      const first = statesBeforeDone(seen).find((st) => st.memoryMount);
+      assert.deepEqual((first?.memory?.changes || []).map((c) => [c.agentKey, c.nodeId, ...refNames(c)]),
+        [['planner', 'n_plan', 'added project/earlier'], [null, 'resume', 'added project/resumed-note']], 'the one object entry, then the resume sync\'s');
+    } },
+    { name: 'stopPaused', run: async () => {
+      const { dir, orch: orch1 } = await pausedRun({ onPause: interrupted('stopped-note') });
+      await forge(orch1);
+      const orch2 = createOrchestrator({ projectDir: dir, claude: { mock: true }, auto: true, resume: readPipelineForResume(orch1.state.id) });
+      assert.equal((await orch2.stopPaused('ada')).status, 'stopped');
+      await assertStoredByRun(orch2, projectScope(orch1.members[0].projectKey), 'stopped-note');
+      assert.deepEqual(orch2.memoryChanges.map((c) => [c.nodeId, ...refNames(c)]), [['n_plan', 'added project/earlier'], ['final', 'added project/stopped-note']]);
+    } },
+  ]);
+});
+
+test('C7: the run-end sync and the error-pause sync each send one state frame before done, carrying their change (no earlier frame does)', { timeout: 120000 }, async () => {
+  await checkRows([
+    { name: 'a stopped run (the _buildResults sync)', run: async () => {
+      const dir = gitDir('mem');
+      let tripped = false;
+      const orch = createOrchestrator({ projectDir: dir, workflowId: 'wf_default', prompt: 'demo task', claude: { mock: true }, auto: true,
+        runners: { producer: async (ctx) => {
+          if (ctx.node.key === 'implementer' && !tripped) {
+            tripped = true;
+            await writeFile(join(ctx.memoryMount, 'project', 'midflight.md'), 'Written before the stop.\n');
+            await orch.stop();
+          }
+          return runAgentExecution(ctx);
+        } } });
+      const seen = eventsOf(orch);
+      await orch.run();
+      const states = statesBeforeDone(seen);
+      const final = (st) => carries(st, (c) => c.nodeId === 'final' && (c.added || []).some((r) => r.name === 'midflight'));
+      assert.deepEqual(states.map(final).filter(Boolean).length, 1, 'exactly one frame');
+      assert.equal(final(states.at(-1)), true, 'the last frame before done');
+      assert.equal(states.at(-1).status, 'stopped');
+    } },
+    { name: 'an error pause (_completePaused)', run: async () => {
+      const dir = gitDir('mem');
+      let failOnce = true;
+      const orch = createOrchestrator({ projectDir: dir, workflowId: 'wf_quick-fix', prompt: 'demo task', claude: { mock: true }, auto: true,
+        runners: { producer: async (ctx) => {
+          if (failOnce && ctx.node.key === 'implementer') {
+            failOnce = false;
+            await writeFile(join(ctx.memoryMount, 'project', 'at-error.md'), 'Written before the step failed.\n');
+            throw new Error('boom');
+          }
+          return runAgentExecution(ctx);
+        } } });
+      const seen = eventsOf(orch);
+      const res = await orch.run();
+      assert.deepEqual([res.status, res.reason], ['paused', 'error'], JSON.stringify(res));
+      const states = statesBeforeDone(seen);
+      const final = (st) => carries(st, (c) => c.nodeId === 'final' && (c.added || []).some((r) => r.name === 'at-error'));
+      assert.deepEqual(states.map(final).filter(Boolean).length, 1, 'exactly one frame');
+      assert.equal(final(states.at(-1)), true, 'the last frame before done');
+      assert.equal(states.at(-1).status, 'paused');
+    } },
+  ]);
 });

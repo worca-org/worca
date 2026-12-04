@@ -2,8 +2,7 @@
 // is going and delivered once none is; a refusal changes nothing. Real DB (useTempHome); runs-map entries are stand-ins.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { readServerSource } from '../src/core/read-server-source.mjs';
@@ -19,9 +18,10 @@ import { createHeldStops } from '../src/core/shape/chain.mjs';
 import * as CHAIN from '../src/core/shape/chain.mjs';
 import { answeredRefusal, gateStop, heldRefusal, planStop } from '../src/shared/shape/run-stops.mjs';
 import { createNetworkWatch, NETWORK_ACTOR } from '../src/core/network-wait.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-held-stops-');
-const root = mkdtempSync(join(tmpdir(), 'worca-held-stops-proj-'));
+const root = tmpDir('worca-held-stops-proj-');
 after(() => rmSync(root, { recursive: true, force: true }));
 before(() => { getDb(); });
 

@@ -611,3 +611,18 @@ test('width: without a ResizeObserver the bar still fits on a relayout, and a ba
   watched.window.__np.initDetailTabs(other, overflowTable(), { n: 13 }, optsFor('hd2'));
   assert.equal(watched.observers.length, 1);
 });
+
+test('a tab entry may carry attn(ctx): the badge it draws wears is-attn while attn says so; a tab without attn never does', async () => {
+  const { window } = await boot();
+  const screen = makeScreen(window, 'rd');
+  const table = [
+    { key: 'a', label: 'Alpha', badge: () => '2', attn: (c) => !!c.waits, visible: () => true, build: () => {} },
+    { key: 'b', label: 'Beta', badge: () => '3', visible: () => true, build: () => {} },
+  ];
+  const badge = (k) => screen.querySelector(`.rd-tab[data-sec="${k}"] .rd-tab-badge`);
+  window.__np.initDetailTabs(screen, table, { waits: true }, optsFor('rd'));
+  assert.equal(badge('a').classList.contains('is-attn'), true);
+  assert.equal(badge('b').classList.contains('is-attn'), false);
+  window.__np.initDetailTabs(screen, table, { waits: false }, optsFor('rd'));
+  assert.equal(badge('a').classList.contains('is-attn'), false);
+});

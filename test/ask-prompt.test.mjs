@@ -14,6 +14,8 @@ import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { createAskTools } from '../src/core/ask/tools.mjs';
 import { RECIPE_GUIDE, WORKSPACE_GUIDE } from '../src/core/auto/recipes.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { readFileSync } from 'node:fs';
+import { RUN_PART_LABELS } from '../src/shared/ask-where.mjs';
 
 // Everything that can start a new line in a rendered prompt: C0 + DEL, the C1
 // range (U+0085 NEL among them) and the Unicode line separators.
@@ -1068,6 +1070,21 @@ test('every Details tab of a run page is a valid runPage with its own header lin
     assert.match(buildContextHeader({ view: 'running', runPage: part }), new RegExp(`^run page: ${line}$`, 'm'));
   }
   assert.equal(validateClientContext({ runPage: 'nope' }).ok, false);
+  // I15: every key of both tab tables (runPagePart sends the open one with every message): valid, named in the header and
+  // in the caption. A key without a RUN_PAGE_LABEL drops the header line silently.
+  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
+  const keys = new Set();
+  for (const table of ['RD_TABS', 'HD_TABS']) {
+    const start = app.indexOf(`const ${table} = [`);
+    assert.ok(start > 0, table);
+    for (const m of app.slice(start, app.indexOf('\n];', start)).matchAll(/key: '([a-z-]+)'/g)) keys.add(m[1]);
+  }
+  assert.ok(keys.has('task') && keys.has('qa') && keys.has('clarify'), [...keys].join());
+  for (const part of keys) {
+    assert.equal(validateClientContext({ view: 'running', runPage: part }).ok, true, part);
+    assert.match(buildContextHeader({ view: 'running', runPage: part }), /^run page: Details › .+ tab$/m, part);
+    assert.ok(Object.hasOwn(RUN_PART_LABELS, part), `RUN_PART_LABELS names ${part}`);
+  }
 });
 
 test('the header names the page on screen apart from the scope, right after the workspace line', () => {

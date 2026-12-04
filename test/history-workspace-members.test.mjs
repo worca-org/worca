@@ -3,14 +3,14 @@
 // decide eligibility across ALL members (the primary-only survived/branch trap).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { listAllPipelines, enrichPipelinesPr, persistMemberPrState, readMemberPrStates } from '../src/core/artifacts.mjs';
 import { setWatch, updateWatch } from '../src/core/pr-watch.mjs';
 import { seedWorkspacePipeline } from './helpers/db-seed.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let home, prevHome, runId, runDir;
 const WK = 'wks-team-00000001';
@@ -38,10 +38,10 @@ function stub({ ahead = '2' } = {}) {
 }
 
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-wsm-'));
+  home = tmpDir('worca-cc-wsm-');
   prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
   _resetForTests();
-  const primary = await mkdtemp(join(tmpdir(), 'worca-cc-wsm-prim-'));
+  const primary = tmpDir('worca-cc-wsm-prim-');
   const seeded = await seedWorkspacePipeline(primary, WK, {
     title: 'WS', status: 'done', workspaceName: 'Team', projects: M, projectKeys: M.map((m) => m.projectKey), branches: BR,
     branch: { ...BR['api-00000001'] },
@@ -124,7 +124,7 @@ test('a persisted member pr_url is used (repo-agnostic view) for that member', a
 });
 
 test('a legacy workspace row (no workspace_meta.projects) keeps its primary-only pr and gets members: []', async () => {
-  const primary = await mkdtemp(join(tmpdir(), 'worca-cc-wsm-legacy-'));
+  const primary = tmpDir('worca-cc-wsm-legacy-');
   // The 4th argument feeds the workspace STORE META (projectPaths[0] = primary = the row's
   // repoDir). `state` carries no `projects`, so workspace_meta.projects stays [] — the
   // pre-member-facts shape (see the grounding table's seedWorkspacePipeline note).
@@ -183,7 +183,7 @@ test('a failed member lookup resends its stored PR stale and never clears it', a
   const WEB9 = 'https://github.com/o/web/pull/9';
   persistMemberPrState(runId, 'web-00000002', { url: WEB9, number: 9, state: 'OPEN' });   // a merged one is never asked again
   const before = readMemberPrStates(runId);
-  const fresh = await seedWorkspacePipeline(await mkdtemp(join(tmpdir(), 'worca-cc-wsm-fresh-')), WK, {
+  const fresh = await seedWorkspacePipeline(tmpDir('worca-cc-wsm-fresh-'), WK, {
     title: 'WS fresh', status: 'done', workspaceName: 'Team', projects: M, projectKeys: M.map((m) => m.projectKey), branches: BR,
     branch: { ...BR['api-00000001'] },
   }, M);

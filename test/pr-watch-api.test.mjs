@@ -3,9 +3,7 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { app, runs, _testing as server } from '../ui/server.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import * as azurePr from '../src/core/pr/azure.mjs';
@@ -18,6 +16,7 @@ import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { editRunLabels } from '../src/core/run-labels-store.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const GH = 'https://github.com/me/repo/pull/7';
 const WK = 'wks-team-w-00000001';
@@ -33,13 +32,13 @@ async function seedRun(title, extra = {}) {
 }
 
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-prwatch-'));
+  home = tmpDir('worca-cc-prwatch-');
   prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
   _resetForTests();
-  repo = await mkdtemp(join(tmpdir(), 'worca-cc-prwatch-repo-'));
+  repo = tmpDir('worca-cc-prwatch-repo-');
   seeded = await seedRun('Watch me');
-  apiDir = await mkdtemp(join(tmpdir(), 'worca-cc-prwatch-api-'));
-  webDir = await mkdtemp(join(tmpdir(), 'worca-cc-prwatch-web-'));
+  apiDir = tmpDir('worca-cc-prwatch-api-');
+  webDir = tmpDir('worca-cc-prwatch-web-');
   const members = [
     { projectKey: 'api-00000001', projectDir: apiDir, projectName: 'api' },
     { projectKey: 'web-00000002', projectDir: webDir, projectName: 'web' },
@@ -79,7 +78,7 @@ const scope = () => ({ id: seeded.id, projectKey: seeded.key });
 test('GET answers the defined shape for an unwatched open PR', async () => {
   const r = await get(scope());
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), { watching: false, status: null, reason: null, activePipelineId: null, resolving: false, mergingBase: null });
+  assert.deepEqual(await r.json(), { watching: false, status: null, reason: null, activePipelineId: null, resolving: false, mergingBase: null, fixRuns: 0 });
 });
 
 test('POST validates watch, turns it on and off, and the stored watch keeps its history', async () => {
@@ -87,21 +86,33 @@ test('POST validates watch, turns it on and off, and the stored watch keeps its 
   assert.equal(r.status, 400); await r.json();
   r = await post('/api/pr/watch', { ...scope(), watch: true });
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), { watching: true, status: 'watching', reason: null, activePipelineId: null, resolving: false, mergingBase: null });
+  assert.deepEqual(await r.json(), { watching: true, status: 'watching', reason: null, activePipelineId: null, resolving: false, mergingBase: null, fixRuns: 0 });
   assert.equal(getWatch(GH).pipelineId, seeded.id);
   updateWatch(GH, { status: 'fixing', activeRunId: 'r1', activePipelineId: 'fixp' });
   r = await post('/api/pr/watch', { ...scope(), watch: false });
   // Active work drains: only `enabled` flips.
-  assert.deepEqual(await r.json(), { watching: false, status: 'fixing', reason: null, activePipelineId: 'fixp', resolving: false, mergingBase: null });
+  assert.deepEqual(await r.json(), { watching: false, status: 'fixing', reason: null, activePipelineId: 'fixp', resolving: false, mergingBase: null, fixRuns: 0 });
   r = await get(scope());
-  assert.deepEqual(await r.json(), { watching: false, status: 'fixing', reason: null, activePipelineId: 'fixp', resolving: false, mergingBase: null });
+  assert.deepEqual(await r.json(), { watching: false, status: 'fixing', reason: null, activePipelineId: 'fixp', resolving: false, mergingBase: null, fixRuns: 0 });
   // A merge-first fix (behind its base) is no conflict resolution: it names the base it merges.
   updateWatch(GH, { pending: { conflict: { base: 'main', baseSha: 'B1', why: 'behind' } } });
   assert.deepEqual(await (await get(scope())).json(),
-    { watching: false, status: 'fixing', reason: null, activePipelineId: 'fixp', resolving: false, mergingBase: 'main' });
+    { watching: false, status: 'fixing', reason: null, activePipelineId: 'fixp', resolving: false, mergingBase: 'main', fixRuns: 0 });
   updateWatch(GH, { pending: { conflict: { base: 'main', baseSha: 'B1' } } });
   assert.equal((await (await get(scope())).json()).resolving, true);
   updateWatch(GH, { pending: null });
+});
+
+// Run page restyle plan 2 (C13): the row that needs you counts the watch's fix runs ("Watch stopped after 2 fix runs").
+test('watchView carries fixRuns', async () => {
+  let r = await post('/api/pr/watch', { ...scope(), watch: true });
+  assert.equal((await r.json()).fixRuns, 0);
+  getDb().prepare("UPDATE pr_watches SET fix_runs=2 WHERE pr_url=?").run(GH);
+  assert.equal((await (await get(scope())).json()).fixRuns, 2);
+  updateWatch(GH, { status: 'needs-person', reason: 'cap' });
+  r = await post('/api/pr/watch', { ...scope(), watch: false });
+  assert.deepEqual(await r.json(), { watching: false, status: 'needs-person', reason: 'cap', activePipelineId: null, resolving: false,
+    mergingBase: null, fixRuns: 2 });
 });
 
 const AZ = 'https://dev.azure.com/a/b/_git/c/pullrequest/3';
@@ -150,6 +161,30 @@ test('an open Azure DevOps PR is watchable, reads its checks line, and Resolve n
   } finally {
     azurePr._testing.reset();
     if (prev === undefined) delete process.env.WORCA_ADO_TOKEN; else process.env.WORCA_ADO_TOKEN = prev;
+  }
+});
+
+const SERVER = 'https://bbs.example.com/projects/PROJ/repos/api/pull-requests/7';
+test('a Bitbucket Server PR reads checks gracefully and is refused for Watch and Resolve (bb-server-pr)', async () => {
+  const prev = process.env.WORCA_BB_SERVER_HOSTS; process.env.WORCA_BB_SERVER_HOSTS = 'bbs.example.com';
+  try {
+    persistPrState(seeded.id, { url: SERVER, number: 7, state: 'OPEN' });
+    // The checks read passes the gate and answers 200 { checks:null, mergeable:UNKNOWN, watch:null } — not the 400
+    // the card painted as "could not read this pull request's status".
+    let r = await fetch(`${base}/api/pr/checks?${new URLSearchParams(scope())}`);
+    let out = await r.json();
+    assert.equal(r.status, 200, JSON.stringify(out));
+    assert.deepEqual([out.checks, out.mergeable, out.watch], [null, 'UNKNOWN', null]);
+    // Watch and Resolve answer the explicit unsupported refusal, and no watch row is created.
+    r = await post('/api/pr/watch', { ...scope(), watch: true });
+    out = await r.json();
+    assert.deepEqual([r.status, out.error], [400, 'PR Watch is not supported on Bitbucket Server']);
+    assert.equal(getWatch(SERVER), null);
+    r = await post('/api/pr/resolve', scope());
+    out = await r.json();
+    assert.deepEqual([r.status, out.error], [400, 'Resolving merge conflicts is not supported on Bitbucket Server']);
+  } finally {
+    if (prev === undefined) delete process.env.WORCA_BB_SERVER_HOSTS; else process.env.WORCA_BB_SERVER_HOSTS = prev;
   }
 });
 
@@ -351,7 +386,7 @@ test('POST /api/pr/resolve: refuses with no conflict, while a fix runs, and a wo
 });
 
 test('a held host skips the watch tick and makes no request', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-prwatch-limits-'));
+  const dir = tmpDir('worca-cc-prwatch-limits-');
   const seen = [];
   gitInfo.setRunner(async (cmd, args) => { if (cmd === 'gh' && args[0] !== '--version') seen.push(args); return { ok: false, code: 1, stdout: '', stderr: 'HTTP 502' }; });
   hostLimits.useDir(dir);
@@ -371,7 +406,7 @@ test('a held host skips the watch tick and makes no request', async () => {
 });
 
 test('a rate limit the watcher sees records the shared window', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-prwatch-limits-'));
+  const dir = tmpDir('worca-cc-prwatch-limits-');
   gitInfo.setRunner(async (cmd) => (cmd === 'gh' ? { ok: false, code: 1, stdout: '', stderr: 'GraphQL: API rate limit exceeded' } : { ok: true, code: 0, stdout: '', stderr: '' }));
   try {
     watcherTesting.resetRateLimitPause();
@@ -384,7 +419,7 @@ test('a rate limit the watcher sees records the shared window', async () => {
 });
 
 test('GET /api/pr/checks: a held read answers checks:null with rateLimitedUntil', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-prwatch-limits-'));
+  const dir = tmpDir('worca-cc-prwatch-limits-');
   const seen = [];
   gitInfo.setRunner(async (cmd, args) => { if (cmd === 'gh' && args[0] !== '--version') seen.push(args); return { ok: false, code: 1, stdout: '', stderr: 'HTTP 502' }; });
   hostLimits.useDir(dir);

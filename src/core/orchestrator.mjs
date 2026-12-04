@@ -99,7 +99,8 @@ import { noModelLines } from './role-defaults.mjs';
 import { jobSlotPair } from './settings-cascade.mjs';
 import { resolveDefragModel, agentPairText } from './memory-defrag-model.mjs';
 import { roleOf, resolveJobModel, JobModelRefusal } from './model-roles.mjs';
-import { describeScanModels } from './workspace-scan-run.mjs';
+import { describeScanModels, pickEngine } from './workspace-scan-run.mjs';
+import { pinsSubagentModel } from '../shared/engine-switch.mjs';
 import { assembleShape, normalizeShape, ShapeError } from '../shared/graph/assemble.mjs';
 import { blockingIssues } from '../shared/graph/verdict.mjs';
 import { RECIPE_SHAPES } from './auto/recipes.mjs';
@@ -450,13 +451,15 @@ export class GraphOrchestrator extends RunHarness {
    */
   _scanModelPins() {
     if (!this._isWorkspaceScan()) return null;
-    if ((this.claude.engine || 'claude') !== 'claude') {
-      const pick = resolveJobModel('workspaceScan', { engine: this.claude.engine, scope: { workspace: true } });
+    const engine = this.claude.engine || 'claude';
+    const m = this.opts.scanModels;
+    const picked = m && typeof m === 'object' && (m.scanModel || m.source === 'role') && pickEngine(m) === engine;
+    if (!picked && engine !== 'claude') {
+      const pick = resolveJobModel('workspaceScan', { engine, scope: { workspace: true } });
       if (!pick.model) return null;
       return { agentPair: { model: pick.model, effort: pick.effort || null }, subagentPin: null };
     }
-    const m = this.opts.scanModels;
-    if (!m || typeof m !== 'object' || (!m.scanModel && m.source !== 'role')) return null;
+    if (!picked) return null;
     this._log('orchestrator', 'info', `Workspace scan models: ${describeScanModels(m)} (${m.source || 'explicit'})`);
     if (m.warning) {
       this._log('orchestrator', 'warn', m.warning);
@@ -465,7 +468,7 @@ export class GraphOrchestrator extends RunHarness {
     return {
       // No scan model ("Let Claude Code decide" as the Everyday tasks role): no pair, the nodes name no model.
       agentPair: m.scanModel ? { model: m.scanModel, effort: m.scanEffort || null } : null,
-      subagentPin: { model: m.agentModel, effort: m.agentEffort },
+      subagentPin: pinsSubagentModel(engine) ? { model: m.agentModel, effort: m.agentEffort } : null,
     };
   }
 

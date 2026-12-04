@@ -35,14 +35,18 @@ test('a saved run without a project opens Details on Artifacts, at Simple level,
   assert.ok(keys.includes('artifacts'));
   for (const k of ['diff', 'actions', 'changes']) assert.equal(keys.includes(k), false, k);
   assert.equal(doc.querySelector('#hist-detail .hd-tab.active').dataset.sec, 'artifacts');
-  assert.equal(doc.querySelector('#hist-detail .rd-page-meta .kind-chip.kind-none').textContent, 'No project');
-  assert.doesNotMatch(doc.querySelector('#hist-detail .rd-page-meta').firstChild.data, /work/);
+  // Run page restyle 09 (C4): the header state line carries the kind chip and names no project folder.
+  assert.equal(doc.querySelector('#hist-detail .hd-header > .run-state-line .run-state-chips .kind-chip.kind-none').textContent, 'No project');
+  assert.doesNotMatch(doc.querySelector('#hist-detail .hd-header > .run-state-line .run-state-facts').textContent, /work/);
   assert.equal(doc.querySelector('#hist-detail .rd-route .rd-route-copy'), null, 'no project, no git chrome: no branch to copy');
   const after = doc.querySelector('#hist-detail .hd-after');
   assert.equal(after.hidden, true, 'no Run after: a run without a project cannot be chained');
   assert.equal(after.onclick, null);
 });
 
+/** The run page's state line (run page restyle run 08: the card has no status block): its state, word and words. */
+const stateOf = (el) => { const l = el.closest('.rd, .hd').querySelector('.run-state-line');
+  return { state: l.dataset.state, word: l.querySelector('.run-state-word').textContent, text: l.dataset.text }; };
 test('a finished run without a project: its Overview never says it did not complete; Archive says its files go', async () => {
   const ctx = await boot({ fetchHandler: (u) => arms(u) || ok({}) });
   go(ctx.window, `history/${NP_KEY}/abcd1234/details`);
@@ -54,7 +58,7 @@ test('a finished run without a project: its Overview never says it did not compl
   assert.ok(sec && sec.querySelector('.rd-sheet') && sec.querySelector('.hd-ov-below'), 'the Overview painted: the run card and the lists below it');
   assert.equal(sec.querySelector('.hd-ov-verdict'), null, 'no results.json: its files are the result, no verdict line');
   assert.doesNotMatch(sec.textContent, /did not complete/);
-  assert.equal(doc.querySelector('#hist-detail .rd-sheet .run-status').dataset.text, 'Finished', 'never Ready to ship');
+  assert.equal(stateOf(doc.querySelector('#hist-detail .hd')).text, 'Finished', 'never Ready to ship');
   assert.equal(doc.querySelectorAll('#hist-detail [data-model-action="ship"]').length, 0, 'no Ship it');
   click(ctx.window, doc.querySelector('#hist-detail .hd-archive'));
   await settle(ctx.window, 4);
@@ -166,13 +170,16 @@ async function moreItems({ flags, detail = WF_DETAIL }) {
   return { ctx, doc, reads, items: [...doc.querySelectorAll('body > .wfv-menu .menu-item')] };
 }
 
-test('G6: More › Use as test example, before Terminal, opens "Use this run as a test example" for this run', async () => {
+test('G6: More › Use as test example, last before the run scope, opens "Use this run as a test example" for this run', async () => {
   const { ctx, doc, reads, items } = await moreItems({ flags: 'workflowTests' });
   const texts = items.map((b) => b.textContent.trim());
-  // Merge with dev's Rerun (#1519): Rerun comes first, then this item, still right before Terminal (board 25).
+  // Merge with dev's Rerun (#1519): Rerun comes first, then this item. Run page restyle 09 (C5): the run-scope group
+  // follows after a separator; a wide page lists no tool.
   const at = texts.indexOf('Use as test example');
   assert.ok(at >= 0, texts.join(' | '));
-  assert.match(texts[at + 1], /^Terminal/, 'board 25: the real items stay, Terminal next');
+  assert.equal(texts[at + 1], 'Report this run', 'board 25: the real items stay, the run scope next');
+  assert.ok(items[at].nextElementSibling.matches('.menu-sep'), 'a separator between the two groups');
+  assert.equal(texts.some((t) => /^Terminal/.test(t)), false, texts.join(' | '));
   click(ctx.window, items[at]);
   await settle(ctx.window, 6);
   assert.equal(reads.length, 1, 'GET /api/workflow-tests/past-run/abcd1234');

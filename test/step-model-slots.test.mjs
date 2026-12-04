@@ -3,8 +3,7 @@
 // engine is skipped whole; resolveStepModels reads the same slots.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { setNodeModel, setStep, stepSlotDefaults, resolveStepModels, slotSourceLines } from '../src/core/config.mjs';
@@ -13,12 +12,13 @@ import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { writeGraphWorkflow, resolveGraph } from '../src/core/workflows.mjs';
 import { getDb, prepare } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
-const home = mkdtempSync(join(tmpdir(), 'worca-slots-home-'));
+const home = tmpDir('worca-slots-home-');
 process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-const projectDir = mkdtempSync(join(tmpdir(), 'worca-slots-proj-'));
+const projectDir = tmpDir('worca-slots-proj-');
 after(() => {
   for (const [k, v] of [['HOME', prev.HOME], ['USERPROFILE', prev.USERPROFILE], ['WORCA_TEST_ALLOW_HOME_FALLBACK', prev.ALLOW]]) {
     if (v === undefined) delete process.env[k]; else process.env[k] = v;

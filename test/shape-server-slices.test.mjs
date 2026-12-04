@@ -4,9 +4,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { JSDOM } from 'jsdom';
@@ -34,6 +33,7 @@ import { world, SIXTEEN_RUN_STATES } from './helpers/shape-sixteen-runs.mjs';
 import { planStop, heldRefusal } from '../src/shared/shape/run-stops.mjs';
 // A namespace read, so a missing new export (featureAnswerPlace, whereToAnswerOf) fails only its own tests.
 import * as CHAIN from '../src/core/shape/chain.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-shape-server-slices-');
 
@@ -53,7 +53,7 @@ before(async () => {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
   wsBase = `ws://127.0.0.1:${srv.address().port}/ws`;
-  project = mkdtempSync(join(tmpdir(), 'worca-shape-server-slices-proj-'));
+  project = tmpDir('worca-shape-server-slices-proj-');
   getDb();
 });
 after(async () => {
@@ -371,7 +371,7 @@ test('approve-each off releases a held run', async () => {
 test('Away on: a tick keeps the run held and featureView(id).held stays set', async () => {
   const keys = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK'];
   const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
-  const home = mkdtempSync(join(tmpdir(), 'worca-shape-away-home-'));
+  const home = tmpDir('worca-shape-away-home-');
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   try {
     mkdirSync(join(home, '.worca-cc'), { recursive: true });
@@ -2477,8 +2477,8 @@ test("S5: run 9's boot resume fails, the next tick starts run 10", () => withEnv
  *  paused run resumeRun can resume (worktree on disk, resume point); run `working` a running runs-map entry. */
 async function resumeServerWorld({ paused = 5, working = 8, marked = true, second = null, rp = {} } = {}) {
   getDb().prepare("UPDATE scheduled_runs SET status = 'canceled' WHERE status = 'scheduled'").run();
-  const proj = mkdtempSync(join(tmpdir(), 'worca-s7-proj-'));
-  const wt = mkdtempSync(join(tmpdir(), 'worca-s7-wt-'));
+  const proj = tmpDir('worca-s7-proj-');
+  const wt = tmpDir('worca-s7-wt-');
   await addProject({ name: `s7-${nextId()}`, path: proj });
   const origin = pipe('done');
   const f = createSliceFeature({ pipelineId: origin, projectDir: proj, title: 'Resume waits', outline: outlineOf(8), perspectives: ['product'],
@@ -2489,7 +2489,7 @@ async function resumeServerWorld({ paused = 5, working = 8, marked = true, secon
   fire(f.id, paused, pid);
   let pid2 = null;
   if (second != null) {
-    const wt2 = mkdtempSync(join(tmpdir(), 'worca-s7-wt-'));
+    const wt2 = tmpDir('worca-s7-wt-');
     ({ id: pid2 } = await seedPipeline(proj, { title: `run ${second}`, status: 'paused',
       branch: { source: 'main', feature: 'f', worktreeDir: wt2, reusedExisting: false }, resumePoint: graphResumePoint({ pipelineDir: proj }) }));
     fire(f.id, second, pid2);

@@ -166,15 +166,21 @@ A model pick can name the harness it runs on: `engine` beside `model` (`claude`,
 ## The Catalogue tab
 
 **Models › Catalogue** lists the catalog, one group per harness. Claude Code,
-OpenAI Codex and GitHub Copilot ship built-in models, so they always have a
-group; another harness gets one once it has a model (**Add model** › *A sign-in*
-adds the first). A model that runs on two harnesses shows in both groups and is
+OpenAI Codex and GitHub Copilot ship built-in models; another harness gets a group
+once it has a model (**Add model** › *A sign-in* adds the first), or before that
+while it is ready (its CLI runs here), folded, saying it has no models yet. A
+harness that is not ready is left out while it holds only built-ins nothing uses:
+it stays when it is the default for new runs, holds a model you added, has a model
+in use (its state says why runs on it fail), or while a search or filter finds one
+of its models. A model that runs on two harnesses shows in both groups and is
 counted once.
 
 - **A group's head** names the harness, its counts (built-in, *custom*, *built-in
-  hidden*), the chips *Default* and *Beta*, and its state, *Ready* or *Not ready*.
-  Claude Code starts open and the others folded; a fold is kept until the page
-  reloads.
+  hidden*), the chips *Default* and *Beta*, and its state: *Ready*, or why it is
+  not, in short (*Not installed*, *Can't run*, *Not signed in*, *Locked*, else
+  *Not ready*; the full reason is the tooltip). The default harness for new runs
+  starts open (Claude Code when none is set) and the others folded; a fold is kept
+  until the page reloads.
 - **Inside a group**, one sub-header per way of reaching models: the harness's
   sign-in, *Custom endpoint*, *GitHub Copilot*, *OpenRouter*, *OpenAI-compatible*,
   *Anthropic-compatible*, and last the built-ins as *Built in · <sign-in>* (for
@@ -256,7 +262,10 @@ model*. Step 1 ([Three ways a model connects](#three-ways-a-model-connects)):
   state. The model runs on Claude Code; on an OpenAI Responses endpoint it runs on
   Codex too.
 - **A sign-in**: a CLI you are signed in to, one tile per harness, each *Ready*
-  or *Not ready*. The dialog opens here, on Claude Code.
+  or why it is not, in short (*Not installed*, *Can't run*, *Not signed in*,
+  *Locked*, else *Not ready*; the full reason is the tile's tooltip, as is the
+  warning of a ready one, such as a signed-out OpenCode that runs only Zen's free
+  models). The dialog opens here, on Claude Code.
 - **A custom endpoint**: set by env vars, Claude Code only.
 
 **Picking from a provider's list.** For a provider, step 2 is that provider's own
@@ -335,7 +344,8 @@ and **3 Plugin** (*Plugin name*, *Version*, *Description*, *Destination folder*)
 **Models › Jobs** says which model does which job, one harness at a time.
 
 - **Harness:** a tile per harness, Claude Code's marked *Best performance* and the
-  others *Beta*, each *Ready*, *Not ready* or *Ready · Default for new runs*. Pick
+  others *Beta*, each *Ready*, *Ready · Default for new runs*, or why it is not
+  ready in short (*Not installed*, *Not signed in*, …). Pick
   one to see its jobs. Under the tiles, a line says why that harness cannot start
   runs, beside **Default for new runs**.
 - **Roles:** three tiles, **Deep thinking** (plans and reviews), **Everyday
@@ -399,7 +409,8 @@ Where a slot looks, in order:
 - **Helper jobs:** the job's own setting, then the role, then Worca's factory
   default where the job has one, then today's fallback (for titles: the run's
   model, then the built-in Haiku). Memory defragment and the workspace scan read
-  this way even as steps of their own run.
+  this way even as steps of their own run; the workspace scan reads it on the
+  engine the scan runs on.
 
 **Design** has a card of its own on Models › Jobs: **Design lead** and **Design builders**
 (`designModels.<engine>.lead|builder`, a `{ model, effort }` pair). An unset row falls back to its role, and a
@@ -449,7 +460,8 @@ A Worca default carries no effort and is never a premium model. It applies on
 Claude Code unless it is signed out (a Claude id cannot run then), and on Codex
 always. A paused run started before this change resumes on these defaults too.
 Helper jobs that already had a default of their own keep it: Titles, Memory
-defragment, Workspace scan and, on Claude Code, the Auto workflow classifier
+defragment, Workspace scan (on Claude Code; on another engine a scan falls to
+that engine's Worca default) and, on Claude Code, the Auto workflow classifier
 (Sonnet 5), Run naming, Command summaries and the Requirements interview.
 `GET /api/settings` returns them as `roleDefaults` (with `claudeAuth`), and
 `GET /api/run-defaults` returns `effectiveRoles` per engine and role
@@ -495,13 +507,22 @@ their factory default applies to role reviews only:
 | Models › Jobs › Helper jobs › Second-opinion reviewer | the one role a role review names as its second opinion (Shaper's Product reviewer) | Opus 5.5 · medium |
 | Models › Jobs › Helper jobs › Memory defragment | the Memory defragment run | Sonnet 5 |
 | Models › Jobs › Helper jobs › Refiner | the quick check of a Shaper prompt in the chat composer (`shaperSmallRuns`) | your Quick jobs role (else Haiku 5.5) |
-| Settings › Runs › Workspaces | the workspace scan | your Everyday tasks role (else Sonnet 5 · medium), project agents `sonnet` · medium |
+| Settings › Runs › Workspaces | the workspace scan | on Claude Code: your Everyday tasks role (else Sonnet 5 · medium), project agents `sonnet` · medium; on another engine: the engine's Workspace scan helper slot, then its Everyday tasks role, then its Worca default, else the scan asks for a model, and the project agents run on the scan model |
+
+**Which engine a workspace scan runs on.** The wizard, the pick-a-model window and Settings › Runs › Workspaces
+each have an **Engine** selector beside the scan models. It shows the engine the scan really uses: the pick's own
+engine, else your default run engine. A Claude pick you never touched stays engine-free, so it follows your default
+run engine when that changes; a pick you change, or one on another engine, is saved with its engine. Switching the
+engine drops a model the new engine does not run and lists only that engine's models (beta engines read "(beta)").
+Off Claude Code there is no project-agents row: the project agents run on the scan model. An engine that cannot hold
+every rule of the Normal guardrails asks first: tick the consent and the scan starts there, and a re-scan of the same
+pick reuses it.
 
 The factory default comes after your role: a node pick, a project pick, your
 step model and your role all win over it, so it only fills a slot nothing else
 names. On the Plan Review step it applies to role reviews only: a plain plan
 review step (Default, Auto) keeps your Deep thinking role. Memory defragment
-takes the Quick jobs role first, and the workspace scan the Everyday tasks role.
+takes the Quick jobs role first, and the workspace scan the Everyday tasks role (off Claude Code: the engine's Workspace scan helper slot, then its Everyday tasks role, then its Worca default, else the scan asks for a model).
 
 **Second-opinion reviewer** (`secondOpinionModel` on Claude, a `{ model, effort }`
 pair; `utilityModels.codex.secondOpinion` on Codex) is a helper job of its own.
@@ -527,7 +548,9 @@ factory default stays.
 or the run set needs the sign-in while Claude Code is signed out, the start is
 refused before anything runs, naming the setting and the model, for example
 ``Claude Code isn't signed in, and Models › Jobs › Steps › Plan Review names Opus 5.5, which needs it — pick a model routed through a provider on the Models page, or sign in (run `claude`, then /login)``.
-A workspace scan is refused the same way, naming the workspace scan model (Settings › Runs › Workspaces).
+A workspace scan on Claude Code is refused the same way, naming the workspace scan model (Settings › Runs › Workspaces).
+The sign-in refusal is Claude-only: a scan on another engine that is not ready is refused before the run starts, and
+one with no usable model answers "No scan model is set for <Engine> — choose one to scan."
 A paused run resumes on the models it started with, without a new warning or
 refusal.
 
@@ -1253,7 +1276,7 @@ worca can run pipelines on Cursor's headless CLI agent. Chat does not run on Cur
 
 **Cost.** Cursor reports no cost, so a Cursor run's cost shows as *cost unknown*, never $0.00. A pipeline cost limit cannot count Cursor's spend; the run log says so.
 
-**Helper jobs run on Claude.** On a Cursor run, titles, the run overview, the PR description, the Auto workflow classifier and Away mode's night decider run on Claude, as on a Claude run. They read text worca did not write, and Cursor's shell cannot be switched off. Their models are Claude Code's helper jobs on Models › Jobs. The memory defrag and a workspace scan run on Cursor itself. The memory defrag uses the model you name at start, else Cursor's Quick jobs role (Models › Jobs › Roles), else a Steps override for the memory defragmenter, else Cursor's default model. A workspace scan uses Cursor's default model unless you name one at start.
+**Helper jobs run on Claude.** On a Cursor run, titles, the run overview, the PR description, the Auto workflow classifier and Away mode's night decider run on Claude, as on a Claude run. They read text worca did not write, and Cursor's shell cannot be switched off. Their models are Claude Code's helper jobs on Models › Jobs. The memory defrag and a workspace scan run on Cursor itself. The memory defrag uses the model you name at start, else Cursor's Quick jobs role (Models › Jobs › Roles), else a Steps override for the memory defragmenter, else Cursor's default model. A workspace scan uses the model you pick, else Cursor's Workspace scan helper slot, then its Everyday tasks role, then its Worca default, else it asks for a model. Pick the engine with the Engine selector in the wizard, the pick-a-model window or Settings › Runs › Workspaces.
 
 **What Cursor holds, and what it does not.**
 
@@ -1271,7 +1294,7 @@ worca can run pipelines on Cursor's headless CLI agent. Chat does not run on Cur
 
 - **A harness's own sign-in** (your Claude Code, ChatGPT or Cursor subscription): the paused run offers to continue on each other harness that is ready (installed and signed in); the limit is the harness of the step that hit it, and continuing moves every remaining step to the new harness, steps set to another harness included. From the command line every other harness is listed; the resume refuses one that is not ready.
 - **A provider or a custom endpoint** (a gateway's quota, an API key's limit): the pause names the provider (*OpenAI-compatible limit — …*). No other harness is offered: it would reach the same provider.
-- **Either way**, *Switch model…* (the run page's banner and the Resume menu) picks a model on another connection, and every remaining step of the run runs on it. From the command line: `worca resume <id> --model <model id>`. It must be a catalog model the run's harness can run.
+- **Either way**, *Switch model…* (the run page's row that needs you and the Resume menu) picks a model on another connection, and every remaining step of the run runs on it. From the command line: `worca resume <id> --model <model id>`. It must be a catalog model the run's harness can run.
 
 **Chat on Cursor is not available.** A chat needs every shell and disk tool switched off, and no Cursor switch for that has been verified: `cursor-agent` could not be installed where worca's lockdowns were checked, and it has no setting worca knows that points it at a test model endpoint, which the [self-test](#gemini-cli-and-qwen-code) every locked-down chat engine passes needs. Cursor models are not offered in Chat. What is left to verify is in `plans/ask-on-qwen-gemini-spike.md` (Cursor).
 
@@ -1293,7 +1316,7 @@ Verified on Gemini CLI 0.63.0 (worca's policy file also on 0.71.1) and Qwen Code
 
 **Cost.** Neither CLI reports a cost, only tokens, so the run's cost shows as *cost unknown*, never $0.00. A pipeline cost limit cannot count their spend; the run log says so.
 
-**Helper jobs run on Claude**, as on Cursor: titles, the run overview, the PR description, the Auto workflow classifier and Away mode's night decider. They read text worca did not write, and these CLIs have no read-only mode for a helper job. The memory defrag and a workspace scan run on the engine itself.
+**Helper jobs run on Claude**, as on Cursor: titles, the run overview, the PR description, the Auto workflow classifier and Away mode's night decider. They read text worca did not write, and these CLIs have no read-only mode for a helper job. The memory defrag and a workspace scan run on the engine itself. A workspace scan uses the model you pick, else the engine's Workspace scan helper slot, then its Everyday tasks role, then its Worca default, else it asks for a model. Pick the engine with the Engine selector in the wizard, the pick-a-model window or Settings › Runs › Workspaces.
 
 **What they hold, and what they do not.**
 
@@ -1365,14 +1388,14 @@ worca can run pipelines on [Goose](https://github.com/aaif-goose/goose)'s headle
 worca can run pipelines on [OpenCode](https://opencode.ai) (`opencode run`), both the 1.x and the 2.x line. OpenCode is in beta in worca. Chat runs on OpenCode 1.19.4 or newer (1.x) or 2.3.2 or newer (2.x), locked down to worca's own tools (see the end of this section). Checked against opencode 1.18.23 (1.x, npm `opencode-ai`) and opencode 2.3.2 (2.x, npm `@opencode/cli` and Homebrew's `opencode` formula). worca reads the binary's major version once and runs each line its own way; the differences are noted below.
 
 1. Install OpenCode (`npm install -g @opencode/cli` for 2.x, or `brew install opencode`) and make sure worca finds it: on `PATH`, or `WORCA_OPENCODE_BIN=/path/to/opencode` in worca's environment. On Windows an npm install needs no `WORCA_*_BIN`: worca runs the package's native `.exe` when it finds one next to npm's `.cmd` shim, else `node <entry script>` from the shim (never a shell), and the variable may point at a `.exe` or a `.cmd`. worca supports OpenCode 1.x (npm `opencode-ai`) and 2.x (npm `@opencode/cli`, and Homebrew's `opencode` formula).
-2. Connect a provider once in a terminal: `opencode auth login`, or set the provider's key (for example `ANTHROPIC_API_KEY`) in worca's own environment. `opencode providers list` (1.x) or `opencode auth list` (2.x) shows what OpenCode sees. Without either, only OpenCode Zen's free models run, and they send the code to opencode.ai, so Models › Jobs shows OpenCode as *Not ready* and a run is refused, unless every step names its model or you opt in (below). worca checks the credentials in the environment the agent gets: under a set that scrubs the environment, a key only worca has does not count. For Google models, set `GOOGLE_GENERATIVE_AI_API_KEY`: OpenCode 1.18 lists a `GEMINI_API_KEY` under `providers list` but does not use it, so a run stops with "Google Generative AI API key is missing".
+2. Connect a provider once in a terminal: `opencode auth login`, or set the provider's key (for example `ANTHROPIC_API_KEY`) in worca's own environment. `opencode providers list` (1.x) or `opencode auth list` (2.x) shows what OpenCode sees. Without either, only OpenCode Zen's free models run, and they send the code to opencode.ai: OpenCode still reads *Ready* (with that warning), so you can add a Zen model (`opencode/…`), but a run is refused unless every step names its model or you opt in (below). worca checks the credentials in the environment the agent gets: under a set that scrubs the environment, a key only worca has does not count. For Google models, set `GOOGLE_GENERATIVE_AI_API_KEY`: OpenCode 1.18 lists a `GEMINI_API_KEY` under `providers list` but does not use it, so a run stops with "Google Generative AI API key is missing".
 3. Pick OpenCode per run on New run, or as a default with **Default for new runs** (Models › Catalogue or Models › Jobs).
 
 **Models.** worca ships no OpenCode models. With no model set, OpenCode runs its own default (your `opencode.json` `model`, else its first provider's), which can be a free OpenCode Zen model that sends the code to opencode.ai. So worca refuses a run in which any step names no model, and never starts OpenCode without one. A run with no model at all takes your OpenCode chat model (else the OpenCode everyday role), or the catalogue's OpenCode model when it holds exactly one; with several and no role set, worca does not choose between them, and the run log lists them. To run on OpenCode's own default anyway, set `WORCA_OPENCODE_ALLOW_DEFAULT_MODEL=1` in worca's environment. To pick one, use **Add model** › *A sign-in* › **OpenCode** with the id `opencode models` lists, `provider/model` (for example `anthropic/claude-sonnet-4-5`). An OpenCode model takes no env and no endpoint: OpenCode's own providers connect it. Its efforts are OpenCode's reasoning variants (`minimal`, `low`, `medium`, `high`, `max`), passed as `--variant` on 1.x and as part of the model reference (`provider/model#variant`) on 2.x; a variant the model does not have is ignored by OpenCode without a word.
 
 **Cost.** OpenCode prices every step from its own price table, and worca books that cost, sub-agents included (worca reads each sub-agent session's cost with `opencode export`, or `opencode session export` on 2.x). A provider OpenCode has no prices for (a custom one in your `opencode.json`) reports $0: add a price to the model on the Models page, and worca uses it.
 
-**Helper jobs run on Claude.** On an OpenCode run, titles, the run overview, the PR description, the Auto workflow classifier and Away mode's night decider run on Claude, as on a Claude run: they read text worca did not write, and no read-only mode of OpenCode has been verified. The memory defrag and a workspace scan run on OpenCode itself.
+**Helper jobs run on Claude.** On an OpenCode run, titles, the run overview, the PR description, the Auto workflow classifier and Away mode's night decider run on Claude, as on a Claude run: they read text worca did not write, and no read-only mode of OpenCode has been verified. The memory defrag and a workspace scan run on OpenCode itself. A workspace scan uses the model you pick, else OpenCode's Workspace scan helper slot, then its Everyday tasks role, then its Worca default, else it asks for a model. Pick the engine with the Engine selector in the wizard, the pick-a-model window or Settings › Runs › Workspaces.
 
 **What OpenCode holds, and what it does not.**
 
@@ -1387,7 +1410,7 @@ worca can run pipelines on [OpenCode](https://opencode.ai) (`opencode run`), bot
 
 **Chat on OpenCode** needs OpenCode 1.19.4 or newer (1.x) or 2.3.2 or newer (2.x). A chat runs as an agent of its own, named anew for every spawn, whose permission denies every tool and allows worca's MCP server (attached under a name new per spawn too), with OpenCode's `general` and `explore` sub-agents off, no project config, and — on 1.x — `--pure` (no plugins of yours). A tool denied that way is not offered to the model at all, and your own `~/.config/opencode` permissions, custom tools, agents and MCP servers cannot widen it (your MCP servers still start; their tools are not offered). On 2.x there is no plugin switch, so a user plugin that leaves an extra tool offered fails worca's chat self-test and Chat reports OpenCode as not ready with the reason; watchers, agents and commands of yours still load but cannot widen the lockdown. Before the first chat on an opencode binary, worca runs the same [self-test](#gemini-cli-and-qwen-code) as on Gemini CLI and Qwen Code, with a test provider in the inline config; OpenCode fetches that provider's package (`@ai-sdk/openai-compatible`) from npm the first time.
 
-- OpenCode Zen's free models (`opencode/…`) refuse a request without the shell, so they are not offered in Chat: pick a model of another provider. A chat uses the providers you signed in to with `opencode auth login`, or a key in worca's environment under that provider's own names (a chat keeps only its model's provider's variables).
+- OpenCode Zen's free models (`opencode/…`) refuse a request without the shell, so Chat cannot run them: its model picker shows them greyed out with that reason. Pick a model of another provider. A chat uses the providers you signed in to with `opencode auth login`, or a key in worca's environment under that provider's own names (a chat keeps only its model's provider's variables).
 - worca prices an OpenCode chat with the model's price on the Models page, or the list price of an `anthropic/…` or `openai/…` model; a per-turn cost cap refuses a model with neither.
 - Your instructions files (`~/.config/opencode/AGENTS.md`, `instructions`) still reach the model as text.
 - Everything else is as on Gemini CLI and Qwen Code: worca's file tools only, a chat that calls a shell or another tool stops with an error, images and PDFs (to a model that takes them), your sets' MCP servers, a generated title and suggestions, "OpenCode isn't ready" with the reason.
@@ -1699,8 +1722,8 @@ talks to answers at all.
   endpoint answers ("network back — retrying", with a fresh retry budget). An
   interactive run opens the recovery prompt at once with a "waiting for network…"
   note; the prompt picks Retry by itself when the endpoint answers, and you can
-  still pick Retry or Pause yourself. The run page shows a "Waiting for network…"
-  banner while a step waits. Pause and Stop end the wait at once.
+  still pick Retry or Pause yourself. The run page's row that needs you says
+  it is waiting for the network while a step waits. Pause and Stop end the wait at once.
 - **The longest wait** — 4 hours by default, counted from the run's FIRST network
   failure and kept across resumes. Past it, a `--yes` run pauses as recoverable and
   an interactive prompt waits for your answer, as before.

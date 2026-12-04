@@ -5,13 +5,13 @@
 // built-in) is inherited, not re-implemented here.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createAskModels, askCatalog, validateModelEffort } from '../src/core/ask/models.mjs';
 import { PREDEFINED_MODELS, EFFORTS, _setRoleAuthForTests, _resetRoleAuthForTests } from '../src/core/config.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // The real catalog reads settings.json under HOME (global models) and the
 // model_cost_flags table under WORCA_HOME — sandbox both so the bound-defaults
@@ -20,7 +20,7 @@ useTempHome(after);
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-ask-models-'));
+  sandboxHome = tmpDir('worca-ask-models-');
   for (const k of ['HOME', 'USERPROFILE']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;
@@ -334,4 +334,28 @@ test('signInMessage: the default reader finds an OpenRouter model by its catalog
     if (prevAllow === undefined) delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; else process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = prevAllow;
     await rm(join(sandboxHome, '.worca-cc', 'settings.json'), { force: true });
   }
+});
+
+// A model its engine's chat descriptor rules out (OpenCode Zen's free models) is not a row a chat can take, but the
+// picker shows it greyed out with the reason (`unavailable`), so the model the Models page lists is not just missing.
+const ZEN_ROW = { id: 'opencode/deepseek-v4.1-flash-free', label: 'deepseek-v4.1-flash-free (OpenCode)', efforts: [], custom: 'global', hasEnv: false, engine: 'opencode' };
+const zenCatalog = (rows, deps = {}) => createAskModels({
+  listModels: async () => [...FAKE, ...rows], pluginModels: () => PLUGIN_MODELS, secretStatus: (name) => SECRET_STATUS[name] || [],
+  askPrefs: () => ({ engine: 'claude', slots: {} }), opencodeAvailable: () => true, notInstalled: () => null, ...deps,
+});
+
+test('askCatalog: an OpenCode Zen model is unavailable with the reason, never a row; a chat cannot take it', async () => {
+  const m = zenCatalog([ZEN_ROW]);
+  const cat = await m.askCatalog();
+  assert.equal(cat.models.some((x) => x.id === ZEN_ROW.id), false, 'not a row a chat can take');
+  assert.equal(cat.defaults.opencode, null, 'never a default');
+  assert.deepEqual(cat.unavailable, [{ id: ZEN_ROW.id, label: ZEN_ROW.label, engine: 'opencode',
+    reason: "OpenCode Zen's free models refuse a request without the shell, and a chat has none", short: "Needs a shell tool, which a chat doesn't have" }]);
+  assert.deepEqual(await m.validateModelEffort(ZEN_ROW.id, 'medium', { engine: 'opencode' }), { ok: false, error: `unknown model "${ZEN_ROW.id}"` });
+});
+
+test('askCatalog: no unavailable field without such a model, nor when its engine cannot run a chat at all', async () => {
+  assert.equal('unavailable' in await zenCatalog([]).askCatalog(), false, "today's payload");
+  assert.equal('unavailable' in await zenCatalog([ZEN_ROW], { opencodeAvailable: () => false }).askCatalog(), false);
+  assert.equal('unavailable' in await zenCatalog([{ ...ZEN_ROW, hidden: true }]).askCatalog(), false, 'a hidden row stays hidden');
 });

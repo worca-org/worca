@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { runModel, groupModel } from '../src/shared/run-model.mjs';
-import { statusText, memberStatusText, kindLabel, paintRunStatus, paintStateLine, syncActions, pauseResumeOwn, renderMemberRows, groupShipLine, FEATURE_KIND, sliceHeadModel, statusSplit } from '../ui/public/run-status-card.mjs';
+import { statusText, memberStatusText, kindLabel, paintRunStatus, paintStateLine, stateLineParts, syncActions, pauseResumeOwn, renderMemberRows, groupShipLine, FEATURE_KIND, sliceHeadModel, statusSplit } from '../ui/public/run-status-card.mjs';
 import { markDot } from '../ui/public/status-dot.mjs';
 import { RUN_STATE_ROWS, NOW, REPLAY_FRAMES } from './helpers/run-states.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
@@ -45,6 +45,53 @@ test('statusText: head and detail split the line; text stays the one-line form',
   // Slice 8 (correctness-1-3): only a held head (`still`) takes the word as head when the line is the word itself.
   assert.equal(statusText({ word: 'Paused', line: 'paused' }).head, 'paused', 'any other head keeps its line\'s own first segment');
   assert.equal(statusText({ word: 'Paused', line: 'paused', still: true }).head, 'Paused');
+});
+
+// Run page restyle 09 (C4): the header state line's five children, built once by whichever painter reaches it first
+// (paintStateLine, or a chip painter), so a chip put in before the line's first paint survives it.
+const stagesOf = (label) => ({ mode: 'stages', label, fraction: 0.5, stages: [{ id: label.toLowerCase(), label, state: 'current', agents: [] }] });
+const PAUSED_LINE = { state: 'paused', dot: 'amber', word: 'Paused', line: 'Build · paused · cost limit', progress: stagesOf('Build') };
+
+test('stateLineParts: the dot, word, step, facts and chips, built once in order; a chip put in first survives the paint', () => {
+  const host = dom().createElement('div');
+  const parts = stateLineParts(host);
+  const kids = [parts.dot, parts.word, parts.step, parts.facts, parts.chips];
+  assert.deepEqual([...host.children], kids);
+  assert.deepEqual(kids.slice(1).map((c) => c.className), ['run-state-word', 'run-state-step', 'run-state-facts', 'run-state-chips']);
+  const again = stateLineParts(host);
+  assert.deepEqual([again.dot, again.word, again.step, again.facts, again.chips], kids, 'the same nodes on a second call');
+  const chip = host.ownerDocument.createElement('span');
+  chip.className = 'kind-chip';
+  parts.chips.append(chip);
+  paintStateLine(host, PAUSED_LINE);
+  assert.deepEqual([...host.children], kids, 'the paint builds nothing new');
+  assert.equal(parts.chips.firstChild, chip, 'the chip is still there');
+  assert.equal(parts.dot.classList.contains('status-dot'), true, 'the paint fills the first-built dot');
+  assert.equal(stateLineParts(null), null);
+});
+
+test('paintStateLine facts: " · project · time" after the state, empty ones dropped, none hides the span; data-text never holds them', () => {
+  const host = dom().createElement('div');
+  const { facts } = stateLineParts(host);
+  paintStateLine(host, PAUSED_LINE, { rest: true, where: 'Implementation', facts: ['worca', 'started 13:21'] });
+  assert.equal(facts.textContent, ' · worca · started 13:21');
+  assert.equal(facts.hidden, false);
+  assert.equal(host.dataset.text, 'Paused · Implementation · cost limit', 'data-text: the state, the step and the reason only');
+  assert.equal(host.title, 'Paused · Implementation · cost limit · worca · started 13:21', 'the title adds the facts');
+  paintStateLine(host, PAUSED_LINE, { rest: true, where: 'Implementation', facts: ['', 'started 13:21'] });
+  assert.equal(facts.textContent, ' · started 13:21', 'an empty fact is dropped');
+  assert.equal(stateLineParts(host).facts, facts, 'a second paint rewrites the same node');
+  paintStateLine(host, PAUSED_LINE, { rest: true, where: 'Implementation', facts: ['', ''] });
+  assert.equal(facts.textContent, '');
+  assert.equal(facts.hidden, true, 'no fact left: hidden');
+  assert.equal(host.title, host.dataset.text);
+  paintStateLine(host, PAUSED_LINE, { rest: true, facts: ['worca'] });
+  assert.equal(host.dataset.text, 'Paused · Build · cost limit', 'rest reads as before');
+  paintStateLine(host, PAUSED_LINE, { where: 'Implementation', facts: ['worca'] });
+  assert.equal(host.dataset.text, 'Paused · Implementation', 'where reads as before');
+  paintStateLine(host, PAUSED_LINE);
+  assert.equal(facts.textContent, '', 'no facts given: the line reads as today');
+  assert.equal(host.textContent, host.dataset.text);
 });
 
 test('paintRunStatus: the state word over a detail line; no detail, no line; data-text keeps the one line', () => {
@@ -730,6 +777,17 @@ test('s7 statusSplit: a step equal to the head is dropped only on a marked head,
   const head = statusSplit(m, { stageBar: true }).head;
   assert.equal(statusSplit({ ...m, barLine: head }, { stageBar: true }).step, head, 'unmarked: dev unchanged');
   assert.equal(statusSplit({ ...m, barLine: head, stageHead: true }, { stageBar: true }).step, '', 'marked: said once');
+});
+
+// Run page restyle (C18) meets slice 7: beside the status line the state line names the step where the stage stood,
+// except on a marked working head, whose stage is the word every surface reads ("Review · fixing 1 finding").
+test('s7 paintStateLine: a marked working head keeps its stage beside a named step; dev\'s head still names the step', () => {
+  const host = dom().createElement('div');
+  const marked = sliceHeadModel(s7Model(), { word: 'Review · fixing 1 finding', mark: 'live' }, s7Work('fixing 1 finding'));
+  paintStateLine(host, marked, { stageBar: true, rest: true, where: 'Implementation' });
+  assert.equal(host.dataset.text, 'Review · fixing 1 finding');
+  paintStateLine(host, { ...s7Model(), barLine: 'Review' }, { stageBar: true, where: 'Implementation' });
+  assert.equal(host.dataset.text, 'Working · Implementation', 'unmarked: the step stands where the stage stood');
 });
 
 test('s7 sliceHeadModel: work applies to a live mark only; every other mark returns today\'s model', () => {

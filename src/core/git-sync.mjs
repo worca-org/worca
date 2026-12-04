@@ -19,6 +19,7 @@ import { devNull, tmpdir } from 'node:os';
 import { githubEnv } from './github-credentials.mjs';
 import { azureEnv } from './azure-credentials.mjs';
 import { bitbucketEnv, stripBitbucketCredentials } from './bitbucket-credentials.mjs';
+import { bitbucketServerEnv, stripBitbucketServerCredentials } from './bitbucket-server-credentials.mjs';
 import { stripHostCredentials } from './host-credentials.mjs';
 import { worcaHome } from './projects.mjs';
 import { parseRemoteUrl, prBaseBranch } from './git-info.mjs';
@@ -271,7 +272,7 @@ async function operationOn(dir, base) {
 }
 
 // ── remote + fetch ───────────────────────────────────────────────────────────
-/** The remote's display label (host/owner/repo, credential-free), its github "owner/name", and whether it is Azure DevOps or Bitbucket. */
+/** The remote's display label (host/owner/repo, credential-free), its github "owner/name", and whether it is Azure DevOps, Bitbucket or a Bitbucket Server. */
 export async function remoteInfo(dir, remote = 'origin') {
   if (!isSafeRemoteName(remote)) return { ok: false, kind: 'bad-remote', error: 'invalid remote name' };
   const r = await _run(['remote', 'get-url', remote], { cwd: dir });
@@ -280,17 +281,20 @@ export async function remoteInfo(dir, remote = 'origin') {
   const p = parseRemoteUrl(url);
   return { ok: true, name: remote, label: p ? `${p.host}/${p.owner}/${p.repo}` : scrubGitText(url, 200),
     githubRepo: p && p.host === 'github.com' ? `${p.owner}/${p.repo}` : null,
-    azure: forgeOf(p) === 'azure', bitbucket: forgeOf(p) === 'bitbucket', fetchUrls: fetchHeadUrls(url) };
+    azure: forgeOf(p) === 'azure', bitbucket: forgeOf(p) === 'bitbucket', bitbucketServer: forgeOf(p) === 'bitbucket-server',
+    host: p?.host || null, fetchUrls: fetchHeadUrls(url) };
 }
 
-/** worca's server-side READ credential for the remote's host (App mode mints per call); other hosts: this machine's git. */
+/** worca's server-side READ credential for the remote's host (App mode mints per call); other hosts: this machine's git.
+ *  A Bitbucket Server remote gets its Bearer token as a per-call http.extraHeader, like clone does. */
 async function readCred(info) {
   if (info.githubRepo) {
     const r = await githubEnv('read', { repo: info.githubRepo, readAsPerson: true });
-    return { ...r, env: stripBitbucketCredentials(r.env) };
+    return { ...r, env: stripBitbucketServerCredentials(stripBitbucketCredentials(r.env)) };
   }
-  if (info.azure) return { env: stripBitbucketCredentials(azureEnv('read')), error: null };
-  if (info.bitbucket) return { env: bitbucketEnv('read'), error: null };
+  if (info.azure) return { env: stripBitbucketServerCredentials(stripBitbucketCredentials(azureEnv('read'))), error: null };
+  if (info.bitbucket) return { env: stripBitbucketServerCredentials(bitbucketEnv('read')), error: null };
+  if (info.bitbucketServer) return { env: bitbucketServerEnv('read', info.host), error: null };
   return { env: stripHostCredentials(process.env), error: null };
 }
 
@@ -491,7 +495,7 @@ export async function fastForward(dir, { base, remote = 'origin' } = {}) {
     // read credential the fetch had (v8), or a private hosted repo fails every fast-forward.
     // Minting can take a network round trip, so HEAD is re-checked after it, right before the merge.
     const info = await remoteInfo(dir, remote);
-    const cred = info.ok && (info.githubRepo || info.azure || info.bitbucket) ? await readCred(info) : null;
+    const cred = info.ok && (info.githubRepo || info.azure || info.bitbucket || info.bitbucketServer) ? await readCred(info) : null;
     const headNow = await _run(['symbolic-ref', '-q', 'HEAD'], { cwd: dir });
     if (!(headNow.ok && headNow.stdout.trim() === `refs/heads/${base}`)) return { ok: false, kind: 'in-use', paths: [], status: s };
     r = await _run(['merge', '--ff-only', '--no-stat', '-q', s.remoteSha], { cwd: dir, timeoutMs: FF_TIMEOUT_MS, env: cred ? cred.env : null });
@@ -664,7 +668,7 @@ const SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 /** The read credential env for `remote` (GitHub/Azure/Bitbucket); null = this machine's git (fastForward's rule). */
 async function readEnvFor(dir, remote) {
   const info = isSafeRemoteName(remote) ? await remoteInfo(dir, remote) : { ok: false };
-  return info.ok && (info.githubRepo || info.azure || info.bitbucket) ? (await readCred(info)).env : null;
+  return info.ok && (info.githubRepo || info.azure || info.bitbucket || info.bitbucketServer) ? (await readCred(info)).env : null;
 }
 
 /** Where the base lives: the fetched <remote>/<base> when present, else the local <base> (Q&A base-ref). */

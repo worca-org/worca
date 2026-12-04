@@ -4,9 +4,8 @@
 // run dir; `decision` is the normalized answer object.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { rm, readFile, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -21,6 +20,7 @@ import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { createSliceFeature } from '../src/core/shape/features.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -28,7 +28,7 @@ let sandboxHome;
 const prevEnv = {};
 const ENV_KEYS = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_FLAGS', 'WORCA_MOCK_VERIFY'];
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-verifier-home-'));
+  sandboxHome = tmpDir('worca-verifier-home-');
   for (const k of ENV_KEYS) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;

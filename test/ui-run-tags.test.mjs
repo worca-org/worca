@@ -14,7 +14,7 @@ const bootApp = runPageOn(app);
 const bootDetail = detailOn(app).detail;
 const flagsOn = (window) => applyFlags({ runLabels: true }, window.document);
 
-test('live run page: one set of cost tag chips (in the facts row) after repeated paints', async () => {
+test('live run page: one set of cost tag chips (in the Cost tags row) after repeated paints', async () => {
   const ctx = await bootApp();
   flagsOn(ctx.window);
   helloRun(ctx, { runId: 'run-t1', pipelineId: 'aaaa0001', tags: ['client:acme'] });
@@ -24,7 +24,8 @@ test('live run page: one set of cost tag chips (in the facts row) after repeated
   await ctx.settle();
   const doc = ctx.window.document;
   assert.deepEqual([...doc.querySelectorAll('#run-detail .rd-kv [data-fact="tags"] .tag-chip')].map((c) => c.textContent), ['client:acme']);
-  assert.equal(doc.querySelectorAll('#run-detail .rd-page-meta .tag-chip, #run-detail .rd-facts .tag-chip').length, 0);
+  assert.ok(doc.querySelector('#run-detail .rd-header > .run-state-line'));
+  assert.equal(doc.querySelectorAll('#run-detail .rd-header > .run-state-line .tag-chip, #run-detail .rov-lead .tag-chip').length, 0);
 });
 
 test('finished run page: chips in the Cost tags row + Edit cost tags, an editor that survives a repaint, a PUT, and the server\'s list after Save', async () => {
@@ -218,7 +219,7 @@ test('style.css: the Cost tags row wraps; the old in-tile rules are gone', () =>
   assert.doesNotMatch(css, /\.rd-cost-tags\b/);
 });
 
-test('run page head: time, cost and changes tiles only; one Cost tags row under them with "client · missing"; no "Tags" text anywhere', async () => {
+test('run page head: no tiles, the Progress numerals; one Cost tags row in the facts block with "client · missing"; no "Tags" text anywhere', async () => {
   const dims = { dims: [{ key: 'client', label: 'Client', values: [], required: true }], enforce: false, prefill: [], autofill: { tags: [], from: null } };
   // run-page-boot returns the handler's value AS the fetch Response (:45-48), so answer with a Response-like object.
   const ctx = await bootApp({ fetchHandler: (url) => (url.startsWith('/api/tag-dimensions')
@@ -227,18 +228,21 @@ test('run page head: time, cost and changes tiles only; one Cost tags row under 
   helloRun(ctx, { runId: 'run-m1', pipelineId: 'aaaa0002', tags: ['team:web'], projectDir: '/tmp/acme' });
   ctx.go('running/run-m1'); await ctx.settle(); await ctx.settle();
   const doc = ctx.window.document;
-  const tiles = [...doc.querySelectorAll('#run-detail .rd-facts .rd-stats > div > span')].map((s) => s.textContent);
-  assert.equal(tiles.includes('cost tags'), false, 'no cost tags tile');
-  assert.equal(doc.querySelectorAll('#run-detail .rd-stats .tag-chip').length, 0);
+  // Run 06: no tiles; the Progress card's numerals hold no cost tags.
+  assert.equal(doc.querySelector('#run-detail .rd-stats'), null, 'no tiles');
+  const nums = [...doc.querySelectorAll('#run-detail .rov-lead .rov-nums > .rov-num > dt')].map((d) => d.textContent);
+  assert.ok(nums.length && nums.every((t) => !/tag/i.test(t)), nums.join(', '));
+  assert.equal(doc.querySelectorAll('#run-detail .rov-lead .tag-chip').length, 0);
   const row = doc.querySelector('#run-detail .rd-kv [data-fact="tags"] > .rd-kv-v > .rd-cost-row');
   assert.ok(row, 'the row sits in the facts block');
-  assert.equal(doc.querySelector('#run-detail .rd-facts .rd-cost-row'), null, 'not under the tiles any more');
+  assert.equal(doc.querySelectorAll('#run-detail .rd-cost-row').length, 1, 'one Cost tags row');
   assert.equal(row.querySelector('.rd-cost-row-label'), null);
   assert.equal(row.closest('.rd-kv-row').querySelector('.rd-kv-k').textContent, 'Cost tags');
   assert.deepEqual([...row.querySelectorAll(':scope > .tag-chip')].map((c) => c.textContent), ['team:web', 'client · missing']);
   assert.ok(row.querySelector(':scope > .tag-missing'));
   assert.equal(row.querySelector('.hd-tags-edit'), null, 'the live page has no editor (D16)');
-  assert.equal(doc.querySelectorAll('#run-detail .rd-page-meta .tag-chip').length, 0);
+  assert.ok(doc.querySelector('#run-detail .rd-header > .run-state-line'));
+  assert.equal(doc.querySelectorAll('#run-detail .rd-header > .run-state-line .tag-chip').length, 0, 'the state line holds no tag chip');
   // "Cost tags" has a lowercase t, so /\bTags\b/ does not match it.
   // "no visible text reads 'Tags' outside identifiers": text nodes and labelling attributes of the whole booted page
   const walker = doc.createTreeWalker(doc.body, ctx.window.NodeFilter.SHOW_TEXT);
@@ -264,9 +268,10 @@ test('finished run page: the Cost tags row holds the chips, the missing key and 
   assert.deepEqual([...row.querySelectorAll(':scope > .tag-chip')].map((c) => c.textContent), ['team:web', 'client · missing']);
   assert.ok(row.lastElementChild.classList.contains('hd-tags'), 'the control is the row\'s last item');
   assert.equal(row.lastElementChild.querySelector('.hd-tags-edit').textContent, 'Edit');
-  // Brief §2.4: the tiles stay time, cost and changes; no tags tile.
-  const tiles = [...doc.querySelectorAll('#hist-detail .rd-facts .rd-stats > div > span')].map((t) => t.textContent);
-  assert.ok(tiles.length && tiles.every((t) => !/tag/i.test(t)), tiles.join(', '));
-  assert.equal(doc.querySelector('#hist-detail .rd-facts .rd-cost-row'), null);
-  assert.equal(doc.querySelector('#hist-detail .hd-glance .rd-page-meta .hd-tags'), null);
+  // Brief §2.4: the numerals stay time, cost and changes (the Progress card's, run 06); no tags numeral.
+  const nums = [...doc.querySelectorAll('#hist-detail .rov-lead .rov-nums > .rov-num > dt')].map((d) => d.textContent);
+  assert.ok(nums.length && nums.every((t) => !/tag/i.test(t)), nums.join(', '));
+  assert.equal(doc.querySelector('#hist-detail .rov-lead .rd-cost-row'), null);
+  assert.ok(doc.querySelector('#hist-detail .hd-header > .run-state-line'));
+  assert.equal(doc.querySelector('#hist-detail .hd-header > .run-state-line .hd-tags'), null, 'the state line has no tag box');
 });

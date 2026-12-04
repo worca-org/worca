@@ -7,20 +7,20 @@
 // settle through verifyAfterSettled, and the marks and Ship go through the server's routes. Only git and gh are stubbed.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { NO_ADO, REMOTES_V, okRun, failRun, argOf, ghCalls, git } from './helpers/ship-world.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-shape-walk-');
 // HOME is sandboxed before any src/core import (settings live under HOME), as the orchestrator Shaper tests do.
 const ENV = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_FLAGS', 'WORCA_MOCK', 'WORCA_MOCK_VERIFY', 'WORCA_MOCK_SPLIT_OUTLINE'];
 const prevEnv = Object.fromEntries(ENV.map((k) => [k, process.env[k]]));
-const sandboxHome = mkdtempSync(join(tmpdir(), 'worca-shape-walk-home-'));
+const sandboxHome = tmpDir('worca-shape-walk-home-');
 Object.assign(process.env, { HOME: sandboxHome, USERPROFILE: sandboxHome, WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_MOCK: '1',
   WORCA_FLAGS: 'shaperSmallRuns,design' });
 

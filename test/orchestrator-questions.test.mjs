@@ -13,10 +13,9 @@
 // test, never off a literal path.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -26,6 +25,7 @@ import { runAgentExecution } from '../src/core/graph/executor.mjs';
 import { getDb } from '../src/core/db.mjs';
 // A namespace read, so a missing export fails only the test that needs it.
 import * as LOG from '../src/shared/shape/feature-log.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -34,7 +34,7 @@ useTempHome(after);
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-questions-home-'));
+  sandboxHome = tmpDir('worca-questions-home-');
   for (const k of ['HOME', 'USERPROFILE']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;

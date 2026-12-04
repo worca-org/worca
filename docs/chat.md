@@ -54,7 +54,7 @@ there.
 When a No-project message is clearly about one of your projects, Ask asks with a card: **Switch to <name>** or
 **Continue without project**. The same message continues once you choose. It never switches on its own.
 
-A project you create or add from a chat card, the chat home's **Add project** tile or the scope menu's **Add
+A project you create or add from a chat card, the chat home's **More actions › Add project** or the scope menu's **Add
 project…** becomes that chat's scope.
 
 ## Changes are cards you confirm

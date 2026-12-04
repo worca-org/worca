@@ -849,3 +849,62 @@ test('More harnesses: back returns to the models; the row is left out when Add m
   bare.doc.querySelector('[data-ask-model-btn]').click(); await bare.tick();
   assert.equal(bare.doc.querySelector('.ask-pop-model [data-ask-more-harnesses]'), null);
 });
+
+// A model its engine's chat cannot take (catalog `unavailable`: OpenCode Zen's free models) shows greyed out with the
+// reason: under its harness in More harnesses while the engine has no model a chat can take, else in the engine's section.
+const ZEN_WHY = "OpenCode Zen's free models refuse a request without the shell, and a chat has none";
+const ZEN_SHORT = "Needs a shell tool, which a chat doesn't have";
+const ZEN = { id: 'opencode/deepseek-v4.1-flash-free', label: 'deepseek-v4.1-flash-free (OpenCode)', engine: 'opencode', reason: ZEN_WHY, short: ZEN_SHORT };
+const unavailableRows = (ctx) => [...ctx.doc.querySelectorAll('.ask-pop-model [data-ask-unavailable]')];
+
+test('an unavailable model sits greyed out under its harness in More harnesses, with the reason, and picks nothing', async () => {
+  const added = [];
+  const ctx = makePanel({ fetchHandler: handler({ catalog: { ...CATALOG, unavailable: [ZEN] } }), deps: { openAddModel: (e) => added.push(e) } });
+  ctx.panel.open(); await ctx.tick(); await ctx.tick();
+  modelBtn(ctx).click(); await ctx.tick();
+  assert.deepEqual(unavailableRows(ctx), [], 'not in the main pane: OpenCode has no section');
+  ctx.doc.querySelector('.ask-pop-model [data-ask-more-harnesses]').click(); await ctx.tick();
+  assert.deepEqual(harnessRows(ctx), ['Gemini CLI (beta)', 'Goose (beta)', 'OpenCode (beta)', 'Qwen Code (beta)'], 'OpenCode still opens Add model');
+  const [row] = unavailableRows(ctx);
+  assert.equal(row.dataset.askUnavailable, ZEN.id);
+  assert.equal(row.disabled, true);
+  assert.ok(row.classList.contains('is-unavailable'));
+  assert.equal(row.previousElementSibling.dataset.askHarness, 'opencode', 'right under its harness');
+  assert.equal(row.querySelector('.ask-model-name').textContent, ZEN.label);
+  assert.equal(row.querySelector('.ask-model-why').textContent, ZEN_SHORT, 'the reason in a few words is visible, not only a tip');
+  assert.equal(row.title, ZEN_WHY, 'the whole reason is the tip');
+  row.click(); await ctx.tick();
+  assert.deepEqual(added, []);
+  assert.ok(ctx.doc.querySelector('.ask-pop-model'), 'the menu stays open');
+});
+
+test('an unavailable model on an engine with models sits greyed out at the foot of its section', async () => {
+  const OC = { id: 'anthropic/claude-sonnet-5-5', label: 'Sonnet (OpenCode)', efforts: ['medium'], custom: 'global', engine: 'opencode' };
+  const catalog = { ...CATALOG, models: [...CATALOG.models, OC], defaults: { ...CATALOG.defaults, opencode: { model: OC.id, effort: 'medium' } }, unavailable: [ZEN] };
+  const ctx = makePanel({ fetchHandler: handler({ catalog }), deps: { openAddModel: () => {} } });
+  ctx.panel.open(); await ctx.tick(); await ctx.tick();
+  modelBtn(ctx).click(); await ctx.tick();
+  assert.deepEqual(unavailableRows(ctx), [], 'not in the Claude section');
+  await openEngine(ctx, 'opencode');
+  const [row] = unavailableRows(ctx);
+  assert.equal(row.dataset.askUnavailable, ZEN.id);
+  assert.equal(row.disabled, true);
+  const picks = [...ctx.doc.querySelectorAll('.ask-pop-model .ask-model-item:not([data-ask-unavailable])')];
+  assert.ok(picks.at(-1).compareDocumentPosition(row) & 4, 'after the models a chat can take');
+});
+
+// Add model from the picker's More harnesses: on the way back (app.js addModelOn), the model added becomes the pick.
+test('pickAddedModel: the first added model the engine runs becomes a new chat\'s pick; an unknown or Zen id picks nothing', async () => {
+  const OC = { id: 'anthropic/claude-sonnet-5-5', label: 'Sonnet (OpenCode)', efforts: ['medium'], custom: 'global', engine: 'opencode' };
+  const catalog = { ...CATALOG, models: [...CATALOG.models, OC], defaults: { ...CATALOG.defaults, opencode: { model: OC.id, effort: 'medium' } }, unavailable: [ZEN] };
+  const ctx = makePanel({ fetchHandler: handler({ catalog }), deps: { openAddModel: () => {} } });
+  ctx.panel.open(); await ctx.tick(); await ctx.tick();
+  assert.equal(modelBtn(ctx).dataset.engine, 'claude');
+  assert.equal(await ctx.panel.pickAddedModel(['nope', ZEN.id], 'opencode'), false, 'not in the catalog / not a row a chat takes');
+  assert.equal(modelBtn(ctx).dataset.engine, 'claude');
+  assert.equal(await ctx.panel.pickAddedModel(['nope', OC.id.toUpperCase()], 'opencode'), true);
+  await ctx.tick();
+  assert.equal(modelBtn(ctx).dataset.engine, 'opencode');
+  assert.match(modelBtn(ctx).textContent, /Sonnet \(OpenCode\)/);
+  assert.equal(await ctx.panel.pickAddedModel([], 'opencode'), false);
+});

@@ -6,8 +6,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { readServerSource } from '../src/core/read-server-source.mjs';
 import { JSDOM } from 'jsdom';
@@ -27,9 +26,11 @@ import { nightModeToggle } from '../src/core/settings.mjs';
 import { SHIPPING } from '../src/core/shape/ship-lock.mjs';
 import { createPrLabel } from '../ui/public/ship-words.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
-import { renderRunPrFact } from '../ui/public/pr-auto-view.mjs';
+import { prAutoOutcome } from '../ui/public/pr-auto-view.mjs';
+import { prStopLine, routeEnds } from '../ui/public/run-head.mjs';
 import { withEnv as withEnvVars } from './helpers/with-env.mjs';
 import { NO_ADO, REMOTES_V, okRun, failRun, argOf, ghCalls, git, shipKit } from './helpers/ship-world.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-shape-small-runs-ship-');
 
@@ -339,8 +340,13 @@ shipT('R-arch-6: a run outcome saved with the old reason reads in the new words,
   db.prepare('UPDATE pipelines SET pr_auto = ? WHERE id = ?').run(stored, w.pids[1]);
   const doc = new JSDOM('<!doctype html><body></body>').window.document;
   doc.documentElement.dataset.flags = 'shaperSmallRuns';   // the page the app serves with the flag on
-  const line = renderRunPrFact(doc, prAutoView(w.pids[1])).querySelector('.hd-pr-auto-outcome');
-  assert.equal(line.textContent, 'Not opened: each run of this feature ships its own pull request');
+  // Run page restyle run 08 (C8): the run page's route says it, in its Pull request stop (a finished one-PR slice).
+  const prAuto = prAutoView(w.pids[1]);
+  const f = { m: { state: 'ready', actions: [] }, gitChrome: true, prAuto, prOutcome: prAutoOutcome(prAuto, doc), canCreatePr: true,
+    group: { kind: 'feature', position: 2, total: 5, prev: null, buildsOn: false, root: 'main', shipMode: null, prevPrMerged: false } };
+  const line = prStopLine(f, routeEnds(f));
+  assert.ok(line.text.startsWith('Not opened: each run of this feature ships its own pull request · From the feature ('), line.text);
+  assert.equal(line.tone, '');
   assert.equal(db.prepare('SELECT pr_auto FROM pipelines WHERE id = ?').get(w.pids[1]).pr_auto, stored);
 }, SMALL_ON);
 
@@ -847,7 +853,7 @@ function onePrSetting(w) {
 async function withAway(fn) {
   const keys = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK'];
   const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
-  const home = mkdtempSync(join(tmpdir(), 'worca-ship-notes-away-'));
+  const home = tmpDir('worca-ship-notes-away-');
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   try {
     mkdirSync(join(home, '.worca-cc'), { recursive: true });

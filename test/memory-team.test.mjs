@@ -5,7 +5,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, existsSync, readdirSync, readFileSync, mkdirSync, writeFileSync, symlinkSync, renameSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { execSync } from 'node:child_process';
 import { JSDOM } from 'jsdom';
@@ -27,10 +26,11 @@ import {
 import { createWorkspace } from '../src/core/workspaces.mjs';
 import { withQueuedLock } from '../src/core/metrics/sync.mjs';
 import { withStoreLock } from '../src/core/memory-sync.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const symlinks = process.platform === 'win32' ? 'symlinks need privileges on win32' : false;
 useTempHome(after);
-const tmp = mkdtempSync(join(tmpdir(), 'worca-team-unit-'));
+const tmp = tmpDir('worca-team-unit-');
 after(() => rmSync(tmp, { recursive: true, force: true }));
 const NOW = '2026-10-16T10:00:00.000Z';
 const KEY = 'shop-0000000a';

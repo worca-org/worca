@@ -3,9 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import express from 'express';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createAskModels } from '../src/core/ask/models.mjs';
@@ -17,6 +15,7 @@ import { settled, startOrientation } from '../src/core/requirements/interview.mj
 import { addAttachments, readsSettled } from '../src/core/requirements/attachment-job.mjs';
 import { markStarting, unmarkStarting } from '../src/core/requirements/starting.mjs';
 import { registerRequirementsRoutes, REQUIREMENTS_ROUTES } from '../src/core/requirements/routes.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-req-9c-api-');
 const prev = { flags: process.env.WORCA_FLAGS, mock: process.env.WORCA_MOCK };
@@ -65,7 +64,7 @@ const deps = {
 let srv; let base; let projKey; let projDir;
 before(async () => {
   const { addProject } = await import('../src/core/projects.mjs');
-  projDir = mkdtempSync(join(tmpdir(), 'req-9c-api-shop-'));
+  projDir = tmpDir('req-9c-api-shop-');
   projKey = (await addProject({ name: 'shop', path: projDir })).find((p) => p.name === 'shop').key;
   setContext('project', projKey, { lookAtCode: false });
   const app = express();

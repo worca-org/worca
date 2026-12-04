@@ -1,7 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { tmpdir } from 'node:os';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync } from 'node:child_process';
 import {
@@ -9,9 +8,10 @@ import {
 } from '../src/core/repo-readiness/engines.mjs';
 import { collectFacts } from '../src/core/repo-readiness/facts.mjs';
 import { DEFAULT_CONTEXT_MAX_BYTES_PER_FILE } from '../src/core/settings.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 function gitDir() {
-  const dir = mkdtempSync(join(tmpdir(), 'eng-'));
+  const dir = tmpDir('eng-');
   execSync('git init -q && git config user.email "t@t" && git config user.name "T" && git commit --allow-empty -m "init" -q', { cwd: dir, stdio: 'ignore' });
   return dir;
 }
@@ -395,7 +395,7 @@ describe('engines module', () => {
     });
 
     it('a Folder project: Git repository is skipped with its reason, and its CLAUDE.md makes Claude Code ready', async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'eng-folder-'));
+      const dir = tmpDir('eng-folder-');
       try {
         writeFileSync(join(dir, 'CLAUDE.md'), '# c');
         const { checks, engines, repository } = evaluateEngines(await collectFacts(dir, { folder: true }), { env: NO_LOCKS });
@@ -567,7 +567,7 @@ describe('evaluateEngines v2', () => {
   });
 
   it('git.repo failing makes the repository and every judged tool not-ready', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'norepo-'));
+    const dir = tmpDir('norepo-');
     try {
       const r = evaluateEngines(await collectFacts(dir), { env: {} });
       assert.equal(r.repository.level, 'not-ready');
@@ -591,7 +591,7 @@ describe('evaluateEngines v2', () => {
   });
 
   it('git.repo ignored: the engines read unknown', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'norepo-'));
+    const dir = tmpDir('norepo-');
     try {
       const r = evaluateEngines(await collectFacts(dir), { env: {}, ignore: ['git.repo'] });
       assert.notEqual(r.repository.level, 'unknown');
@@ -600,7 +600,7 @@ describe('evaluateEngines v2', () => {
   });
 
   it('an empty repository passes git.repo', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'emptyrepo-'));
+    const dir = tmpDir('emptyrepo-');
     try {
       execSync('git init -q', { cwd: dir, stdio: 'ignore' });
       const r = evaluateEngines(await collectFacts(dir), { env: {} });
@@ -609,7 +609,7 @@ describe('evaluateEngines v2', () => {
   });
 
   it("Folder project: Cursor's instructions check passes on an on-disk .mdc", async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'folder-'));
+    const dir = tmpDir('folder-');
     try {
       mkdirSync(join(dir, '.cursor/rules'), { recursive: true });
       writeFileSync(join(dir, '.cursor/rules/x.mdc'), '# x');

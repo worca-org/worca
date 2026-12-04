@@ -6,25 +6,24 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { _resetForTests } from '../src/core/db.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { graphResumePoint } from './helpers/graph-templates.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let homeDir, srv, base, prevHome, app, runs;
 let projC, liveWt;
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-resumeengine-'));
+  homeDir = tmpDir('worca-cc-resumeengine-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   _resetForTests();
 
-  projC = await mkdtemp(join(tmpdir(), 'worca-cc-resumeengine-projC-'));
-  liveWt = await mkdtemp(join(tmpdir(), 'worca-cc-resumeengine-livewt-'));
+  projC = tmpDir('worca-cc-resumeengine-projC-');
+  liveWt = tmpDir('worca-cc-resumeengine-livewt-');
   await addProject({ name: 'resumeengine-projC', path: projC });
 
   const mod = await import('../ui/server.mjs');

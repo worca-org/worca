@@ -5,8 +5,7 @@
 // seedPipeline mints the id; look up by the RETURNED id (A15(3)).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
@@ -14,14 +13,15 @@ import { _testing as prStore } from '../src/core/pr-status-cache.mjs';
 import { _testing as hostLimits } from '../src/core/host-rate-limit.mjs';
 import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let home, prevHome, repo;
 
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-prs-'));
+  home = tmpDir('worca-cc-prs-');
   prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
   _resetForTests(); // open the DB under this temp home
-  repo = await mkdtemp(join(tmpdir(), 'worca-cc-prs-repo-'));
+  repo = tmpDir('worca-cc-prs-repo-');
 });
 after(async () => {
   gitInfo.reset();
@@ -313,7 +313,7 @@ async function stored() {
     if (args[1] === 'view') return ok({ number: 5, state: 'OPEN', url: args[2], isDraft: false, mergeable: 'MERGEABLE', statusCheckRollup: [] });
     return ok('');
   });
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-prs-store-'));
+  const dir = tmpDir('worca-cc-prs-store-');
   prStore.useDir(dir); hostLimits.useDir(dir);
   const { writeStoreMeta } = await import('../src/core/artifacts.mjs');
   const { projectKey } = await import('../src/core/store.mjs');

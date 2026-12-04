@@ -207,6 +207,9 @@ const sameArms = (rows, pushes) => (url, opts) => {
   return armsFor(rows)(url);
 };
 
+/** The run page's state line (run page restyle run 08: the card has no status block): its state, word and words. */
+const pageStateOf = (el) => { const l = el.closest('.rd, .hd').querySelector('.run-state-line');
+  return { state: l.dataset.state, word: l.querySelector('.run-state-word').textContent, text: l.dataset.text }; };
 test('same-branch, merged back: Push replaces Create PR and posts /api/push; the header arrow points into the source', async () => {
   const pushes = [];
   const ctx = await boot({ fetchHandler: sameArms([SAME_MERGED], pushes) });
@@ -224,7 +227,7 @@ test('same-branch, merged back: Push replaces Create PR and posts /api/push; the
   assert.equal(doc.querySelector('#hist-detail .hd-branch-copy').hidden, true);
   assert.equal(doc.querySelector('#hist-detail .hd-publish').hidden, true);
   assert.equal(doc.querySelector('#hist-detail .hd-glance .rd-route .rd-route-name').textContent, 'main', 'the route\'s source row');
-  const cta = doc.querySelector('#hist-detail .hd-glance .rd-head-acts .rd-pr-slot [data-rd-cta]');
+  const cta = doc.querySelector('#hist-detail .rd-bar-result .rd-pr-slot [data-rd-cta]');
   assert.ok(cta, 'the card head offers Push');
   // PR controls (design system): Push is a primary .btn led by arrow-up, and the head says the header's words.
   assert.equal(cta.textContent, 'Push');
@@ -232,7 +235,7 @@ test('same-branch, merged back: Push replaces Create PR and posts /api/push; the
   assert.ok(cta.classList.contains('btn-primary'), cta.className);
   for (const b of [push, cta]) assert.equal(b.querySelector(':scope > .ic svg').innerHTML, ICONS['arrow-up'], b.className);
   // Slice 3: the head's Push shares the header's flow (pushSourceFlow) and shows its outcome.
-  assert.equal(doc.querySelector('#hist-detail .hd-glance .run-status').dataset.line, 'Ready to ship', 'the tracker\'s Push path says where the work is');
+  assert.equal(pageStateOf(doc.querySelector('#hist-detail .hd-glance')).text, 'Ready to ship', 'the tracker\'s Push path says where the work is');
   cta.click();
   await ctx.settle();
   assert.deepEqual(pushes[0], { projectKey: DONE.projectKey, projectDir: DONE.projectDir, id: 'ps' });
@@ -259,7 +262,7 @@ test('same-branch, merged back: a failed push keeps the label short, the error i
   await ctx.settle();
   const doc = ctx.window.document;
   const push = doc.querySelector('#hist-detail .hd-push');
-  const cta = () => doc.querySelector('#hist-detail .hd-glance .rd-head-acts .rd-pr-slot [data-rd-cta]');
+  const cta = () => doc.querySelector('#hist-detail .rd-bar-result .rd-pr-slot [data-rd-cta]');
   assert.equal(push.textContent, 'Push');
   assert.equal(push.title, `Push to ${LONG}`);
   assert.equal(cta().textContent, 'Push');
@@ -292,7 +295,7 @@ test('same-branch, merged back: the record\'s push state paints both buttons (pu
     ctx.showDetails(row);
     await ctx.settle();
     const doc = ctx.window.document;
-    return [doc.querySelector('#hist-detail .hd-push'), doc.querySelector('#hist-detail .hd-glance .rd-head-acts .rd-pr-slot [data-rd-cta]')];
+    return [doc.querySelector('#hist-detail .hd-push'), doc.querySelector('#hist-detail .rd-bar-result .rd-pr-slot [data-rd-cta]')];
   };
   const same = (btns, { label, title, disabled }) => {
     for (const b of btns) {
@@ -329,7 +332,7 @@ test('same-branch, not merged back: no Push; Create PR lands the work from its o
   // Slice 3 (D12): no merge-back banner; the head's How to merge opens the commands in the viewer.
   assert.equal(doc.querySelector('#hist-detail .merge-back-banner'), null);
   const glance = doc.querySelector('#hist-detail .hd-glance');
-  assert.equal(glance.querySelector('.run-status').dataset.line, 'Needs you · not merged back into main');
+  assert.equal(pageStateOf(glance).text, 'Needs you · not merged back into main');
   // The card's main column says nothing about a worktree; the Overview's side column
   // (.rd-sheet-nav) carries the WORKTREE row on its own.
   assert.doesNotMatch(glance.querySelector('.rd-sheet-main').textContent, /worktree/i);

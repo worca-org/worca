@@ -4,8 +4,7 @@
 // It needs the orchestrator and a git dir (no browser, no server).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -14,6 +13,7 @@ import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { readWorkflow, writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { addGlobalModel } from '../src/core/settings.mjs';
 import { CLAUDE_AUTH_ENV_KEYS, CLAUDE_AUTH_ENV_FLAGS, clearClaudeAuthCache } from '../src/core/preflight.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const KEYS = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK'];
@@ -21,7 +21,7 @@ const prev = {};
 let home;
 const GW = 'gw-s46';
 before(async () => {
-  home = mkdtempSync(join(tmpdir(), 'worca-factory-orch-home-'));
+  home = tmpDir('worca-factory-orch-home-');
   for (const k of KEYS) prev[k] = process.env[k];
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   await addGlobalModel({ id: GW, label: 'Copilot Claude Sonnet 4.6', efforts: ['medium', 'high', 'xhigh'], env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9' } });

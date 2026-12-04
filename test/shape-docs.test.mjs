@@ -309,9 +309,9 @@ test('slice 8: Held resumes names the row word and the Resume wording', () => {
 });
 
 // R-ux-4: a stop's findings list shows on every surface where the stop can be answered.
-test('R-ux-4: "One card, three hosts" says a small run\'s stop card lists its findings under its question on every surface', () => {
-  const para = read('shape-it-first.md').split(/\n\s*\n/).map(flat).find((p) => p.startsWith('**One card, three hosts.**')) || '';
-  assert.ok(para, 'the paragraph "One card, three hosts"');
+test('R-ux-4: "One card, two hosts" says a small run\'s stop card lists its findings under its question on every surface', () => {
+  const para = read('shape-it-first.md').split(/\n\s*\n/).map(flat).find((p) => p.startsWith('**One card, two hosts.**')) || '';
+  assert.ok(para, 'the paragraph "One card, two hosts"');
   assert.deepEqual(missing(para, [/small runs on/i, /lists its findings under (?:its|the) question/i, /every surface/i]), []);
 });
 
@@ -1451,7 +1451,7 @@ test('slice 10: the run page bullet puts a flag-started run\'s agents on the Age
 });
 
 test('slice 10: ui-levels.md says the Agents tab is Simple for a run started with the Shaper\'s small runs flag', () => {
-  const row = read('ui-levels.md').split('\n').find((l) => l.startsWith('| Agents tab') && l.includes('worktree row')) || '';
+  const row = read('ui-levels.md').split('\n').find((l) => l.startsWith('| Agents tab') && l.includes('Auto proposal tunables table')) || '';
   assert.ok(row, 'the Running-page row of the Agents tab');
   assert.match(row, /a run started with the Shaper['’]s small runs flag: S\b/);
   assert.match(row, /\|\s*E\b/, 'every other run stays Expert');

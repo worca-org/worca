@@ -10,8 +10,7 @@
 // Child fixtures are `process.execPath` only — never sleep/true/false (Windows).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readdirSync, utimesSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync, mkdirSync, existsSync, readdirSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import {
@@ -22,10 +21,11 @@ import { loadScriptRegistry } from '../src/core/script-registry.mjs';
 import { resetPythonProbe } from '../src/core/graph/python-probe.mjs';
 import { createScript, writeCases, deleteScript, userScriptsDir } from '../src/core/script-store.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const scratch = [];
-const tmp = (p) => { const d = mkdtempSync(join(tmpdir(), p)); scratch.push(d); return d; };
+const tmp = (p) => { const d = tmpDir(p); scratch.push(d); return d; };
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true, maxRetries: 3 }); });
 
 const NODE = JSON.stringify(process.execPath);            // quoted for sh and cmd alike

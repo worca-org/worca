@@ -3,13 +3,13 @@
 // loads, so every src/ import below is dynamic and comes after it is set).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync, chmodSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { gitDir } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
-const binDir = mkdtempSync(join(tmpdir(), 'worca-psh-codex-'));
+const binDir = tmpDir('worca-psh-codex-');
 const codexOut = join(binDir, 'codex-out');
 writeFileSync(codexOut, '#!/bin/sh\necho "Not logged in"\nexit 1\n');
 chmodSync(codexOut, 0o755);
@@ -27,7 +27,7 @@ useTempHome(after);
 const { createOrchestrator } = await import('../src/core/orchestrator.mjs');
 const { createLoopbackBackend } = await import('./helpers/loopback-backend.mjs');
 const { _registerExecBackendForTests } = await import('../src/core/exec-env/registry.mjs');
-const lbRoot = mkdtempSync(join(tmpdir(), 'worca-psh-loopback-'));
+const lbRoot = tmpDir('worca-psh-loopback-');
 const lb = createLoopbackBackend({ root: lbRoot });
 const unregister = _registerExecBackendForTests(lb.backend);
 after(() => { unregister(); rmSync(lbRoot, { recursive: true, force: true }); });

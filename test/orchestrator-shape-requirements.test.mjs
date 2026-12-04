@@ -4,10 +4,9 @@
 // decisions file asks with an error and Try again; resume across the change in both directions.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile, mkdir, readdir, stat, chmod } from 'node:fs/promises';
+import { rm, readFile, writeFile, mkdir, readdir, stat, chmod } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { execSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -21,6 +20,7 @@ import { getDb } from '../src/core/db.mjs';
 import { getTicket } from '../src/core/scheduler.mjs';
 import { slicePrPreamble } from '../src/core/shape/features.mjs';
 import { normalizeDecisions } from '../src/shared/review/decisions.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -28,7 +28,7 @@ let sandboxHome;
 const prevEnv = {};
 const ENV = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK_UNCOVERED'];
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-shapereq-home-'));
+  sandboxHome = tmpDir('worca-shapereq-home-');
   for (const k of ENV) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;

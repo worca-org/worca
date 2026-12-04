@@ -3,9 +3,8 @@
 // support check and what an Ask spawn leaves to the turn (a session the CLI no longer knows).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, chmodSync, existsSync, mkdirSync, statSync, realpathSync, symlinkSync, readdirSync } from 'node:fs';
+import { rmSync, writeFileSync, chmodSync, existsSync, mkdirSync, statSync, realpathSync, symlinkSync, readdirSync } from 'node:fs';
 import { worcaHome } from '../src/core/projects.mjs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import {
@@ -16,11 +15,12 @@ import {
 } from '../src/core/engines/gemini.mjs';
 import { versionAtLeast, mergeSettings, withEnvRefs } from '../src/core/engines/gemini-family.mjs';
 import { fakeQwen, fakeGemini } from './helpers/fake-gemini-family.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
 const dirs = [];
-const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'worca-qg-ask-')); dirs.push(d); return d; };
+const tmp = () => { const d = tmpDir('worca-qg-ask-'); dirs.push(d); return d; };
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const mcpFile = (dir) => {
   const f = join(dir, 'mcp.json');

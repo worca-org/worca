@@ -68,8 +68,11 @@ While a run works, its agents can add a note, change one or empty one. After
 each step of a run on this machine, those notes go straight into memory,
 stamped with the run they came from. No one has to approve them. The run's log
 says what changed, in a line such as `Memory: +1 ~0 -0 by implementer: added
-testing.md`. The run's later steps still load the notes the run started with.
-The next run loads the new ones.
+testing.md`, and its page lists them in its **Memory** tab (Advanced), one row per
+note per step, from the moment the first one is stored; a row opens its note
+here (the row of a removed note or of a failed write opens nothing). The
+run's later steps still load the notes the run started with. The next run
+loads the new ones.
 
 An agent can also change the notes a step loads, for example under an engine
 other than Claude Code. After each step, Worca puts them back as the run started

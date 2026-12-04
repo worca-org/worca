@@ -2,8 +2,7 @@
 // check-row renderer. Pure prompt pieces + runMock; no orchestrator, no server.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runMock, fitDuplicates } from '../src/core/engines/mock.mjs';
@@ -12,11 +11,12 @@ import { roleRecord } from '../src/shared/graph/role-review-step.mjs';
 import { perspectiveByKey } from '../src/shared/shape/perspectives.mjs';
 import { renderHouseBrief } from '../src/core/house-brief.mjs';
 import { checkShape } from '../src/shared/shape/shape.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/fit-review/check-row-duplicate-plan.md', import.meta.url));
 const PLAN = readFileSync(FIXTURE, 'utf8');
 const BRIEF = renderHouseBrief({ components: ['ui/public/shape/check-row.mjs — the shape check row: one row per check, a Fix button on a failing one.'] }).text;
-const dir = mkdtempSync(join(tmpdir(), 'worca-fit-review-'));
+const dir = tmpDir('worca-fit-review-');
 after(() => rmSync(dir, { recursive: true, force: true }));
 const ids = roleItems('fit', PLAN).map((i) => i.id);
 

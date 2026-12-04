@@ -8,12 +8,11 @@ import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { checkRows } from './helpers/rows.mjs';
-import { paintRunStatus } from '../ui/public/run-status-card.mjs';
+import { paintProgressBar } from '../ui/public/run-progress-bar.mjs';
 import { backdropClick, dragOut } from './helpers/popups.mjs';
 
 import {
@@ -26,6 +25,7 @@ import { readStyleCss } from '../src/core/read-style-css.mjs';
 import {
   settingsFile, uiLevel, setUiLevel, assertUiLevelInput, defaultUiLevel, SETTINGS_POST_KEYS,
 } from '../src/core/settings.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const pub = join(__dir, '..', 'ui', 'public');
@@ -163,17 +163,16 @@ test('level helpers: ordered/cumulative with unknown -> expert, levelAtLeast rea
 
 test('run progress bars are Simple (no data-min-level); only the hover breakdown is Advanced', () => {
   const doc = new JSDOM(html).window.document;
-  // Runs redesign slice 4 (D19): the run page's bar lives in the shared status block (run-status-card.mjs).
-  const tpl = [...doc.querySelectorAll('template')].find((t) => t.content.querySelector('.rd-now-top.run-status'));
-  assert.ok(tpl, 'the run page template carries the status block host');
-  const host = tpl.content.querySelector('.rd-now-top.run-status');
-  assert.equal(host.hasAttribute('data-min-level'), false, 'the status block carries no data-min-level');
+  // Run page restyle run 08 (D23): a line with no steps keeps the old stage bar, the Progress card's .rov-oldbar.
+  const tpl = [...doc.querySelectorAll('template')].find((t) => t.content.querySelector('.rov-lead > .rov-oldbar'));
+  assert.ok(tpl, 'the run page template carries the old bar\'s host');
+  const host = tpl.content.querySelector('.rov-lead > .rov-oldbar');
+  assert.equal(host.hasAttribute('data-min-level'), false, 'the old bar carries no data-min-level');
   const prog = { mode: 'stages', fraction: 0.4, tone: 'blue', stages: [], passes: 0, text: 'Build', label: 'Build' };
-  paintRunStatus(host, { state: 'working', word: 'Working', line: 'Build', dot: 'peach', pulse: true, symbol: null, actions: [], progress: prog });
-  const bar = host.querySelector('.run-status-bar');
-  assert.equal(bar.hidden, false);
-  for (const el of [host, bar, host.querySelector('.run-status-group')]) assert.equal(el.hasAttribute('data-min-level'), false, 'painting does not gate the bar');
-  assert.equal(bar.querySelector('.run-prog-detail').dataset.minLevel, 'advanced', 'the hover breakdown is Advanced');
+  paintProgressBar(host, prog, { pulse: true });
+  assert.equal(host.hidden, false);
+  assert.equal(host.hasAttribute('data-min-level'), false, 'painting does not gate the bar');
+  assert.equal(host.querySelector('.run-prog-detail').dataset.minLevel, 'advanced', 'the hover breakdown is Advanced');
 });
 
 // ── the CSS gate ──────────────────────────────────────────────────────────────
@@ -260,13 +259,27 @@ test('blocking prompts are never under a gated ancestor in the shell', () => {
   for (const sel of ['#run-detail-tpl', '#hist-detail-tpl']) {
     const tpl = doc.querySelector(sel).content;
     assert.ok(tpl.querySelector('.rd-head-acts') && tpl.querySelector('.rd-route'), `${sel}: the card head and route`);   // slice 3, s2
-    for (const q of tpl.querySelectorAll('.qpanel, .cost-banner, .rd-head-acts, .rd-route, .rd-questions')) {
+    // Run page restyle 10 (C1 row 9): the finished run's buttons in the header group, at every level.
+    assert.ok(tpl.querySelector('.rd-bar-end > .rd-bar-result'), `${sel}: the header's finished-run group`);
+    // Run page restyle run 07: the cost pause (and every other banner) is a case of the row that needs you (.rov-need).
+    assert.ok(tpl.querySelector('.rov-need'), `${sel}: the row that needs you`);
+    for (const q of tpl.querySelectorAll('.qpanel, .rov-need, .rd-head-acts, .rd-bar-result, .rd-pr-slot, .rd-route, .rd-questions')) {
       assert.equal(minLevelFor(q), 'simple', `${sel} ${q.className} must show at every level`);
     }
   }
   for (const id of ['stop-modal', 'confirm-modal', 'mode-modal']) {
     const m = doc.getElementById(id);
     if (m) assert.equal(minLevelFor(m), 'simple', `#${id}`);
+  }
+});
+
+test('the run status line shows at every level on both run screens (its host is ungated)', () => {
+  const doc = shell();
+  for (const sel of ['#run-detail-tpl', '#hist-detail-tpl']) {
+    const slot = doc.querySelector(sel).content.querySelector('.rov-lead > .rov-line');
+    assert.ok(slot, `${sel}: the Progress card's line host`);
+    assert.equal(slot.hasAttribute('data-min-level'), false, `${sel}: the host carries no data-min-level`);
+    assert.equal(minLevelFor(slot), 'simple', `${sel}: no gated ancestor`);
   }
 });
 
@@ -287,7 +300,7 @@ test('renderIndexHtml writes data-level beside data-theme; omitted ⇒ no attrib
 
 let home, prevHome, prevProfile;
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-ui-level-'));
+  home = tmpDir('worca-ui-level-');
   prevHome = process.env.HOME; prevProfile = process.env.USERPROFILE;
   process.env.HOME = home; process.env.USERPROFILE = home;
 });

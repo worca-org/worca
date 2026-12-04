@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, symlink, readFile, readdir } from 'node:fs/promises';
+import { mkdir, writeFile, symlink, readFile, readdir } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { savePlanToCheckout, planSaveName } from '../src/core/shape/save.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 async function fixture(text = '# Plan\n\nBody\n') {
-  const root = await mkdtemp(join(tmpdir(), 'shape-save-'));
+  const root = tmpDir('shape-save-');
   const projectDir = join(root, 'project');
   await mkdir(projectDir);
   const file = join(root, 'plan.md');

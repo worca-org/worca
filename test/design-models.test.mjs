@@ -7,9 +7,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { JSDOM } from 'jsdom';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import { useDesignEnv } from './helpers/design-fixture.mjs';
 import { createDesignBuilds } from '../src/core/design/registry.mjs';
 import { registerDesignRoutes } from '../src/core/design/routes.mjs';
@@ -23,6 +21,7 @@ import { DESIGN_ENGINE_NAMES } from '../src/shared/design-names.mjs';
 import { roleOfSettingId } from '../src/shared/model-roles.mjs';
 import { enginePatchToSettingsBody, designRowId, renderEngineSection } from '../ui/public/engine-settings-view.mjs';
 import { readPick, coerceEffort, createModelPills, pillView, readOptions, shortModel, sourceText, splitModels } from '../ui/public/design/model-pills.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useDesignEnv(after);
 
@@ -74,7 +73,7 @@ test('the design pick wins, then the Models page row, then the role, then the en
 
 test('"Let Claude Code decide" as the role: no model, the lead and builders keep their own effort', async () => {
   const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, FLAG: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
-  const home = mkdtempSync(join(tmpdir(), 'worca-design-cli-'));
+  const home = tmpDir('worca-design-cli-');
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   const { setModelRoles } = await import('../src/core/settings.mjs');
   try {
@@ -137,7 +136,7 @@ test('assertSlotModels: a pick may carry an effort an OpenCode Zen model does no
   // the default lead/builder effort must be accepted, not refused: the effort is dropped at spawn. The slot-check
   // HOME is sandboxed (and opted in) just for this catalog seed, then restored.
   const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, FLAG: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
-  const home = mkdtempSync(join(tmpdir(), 'worca-design-zen-'));
+  const home = tmpDir('worca-design-zen-');
   process.env.HOME = home; process.env.USERPROFILE = home;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   const { addGlobalModel, removeGlobalModel } = await import('../src/core/settings.mjs');

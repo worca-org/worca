@@ -6,7 +6,6 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { osItemName } from '../src/core/secrets/os-store.mjs';
@@ -14,9 +13,10 @@ import { peekKey, readFakeCalls, writeFakeState } from './helpers/os-store-fake.
 import { ptyAvailable, runInTerminal } from './helpers/terminal-cli.mjs';
 import { fakeVault } from './helpers/vault-on.mjs';
 import { CANARY, secretSlots, seedLiterals } from './helpers/secret-literals.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const CLI = fileURLToPath(new URL('../src/cli/worca-cc.mjs', import.meta.url));
-const ROOT = mkdtempSync(join(tmpdir(), 'worca-canary-'));
+const ROOT = tmpDir('worca-canary-');
 const KEYS = ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_FLAGS', 'WORCA_TEST_OS_STORE'];
 const prev = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';

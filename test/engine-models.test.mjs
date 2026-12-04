@@ -2,18 +2,18 @@
 // §3.1a, §4.2): the catalog first (user layers before built-ins), then the Claude alias rule.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { engineOfModel, catalogHasModel, modelForEngine, CODEX_BUILTIN_MODELS, codexModelLabel } from '../src/core/config.mjs';
 import { CODEX_PRICES } from '../src/core/engines/codex.mjs';
 import { CODEX_EFFORTS, EFFORTS, ALL_EFFORTS, effortsForEngine } from '../src/core/model-env.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const dirs = [];
 const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 let home;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), 'worca-engine-models-'));
+  home = tmpDir('worca-engine-models-');
   dirs.push(home);
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 });

@@ -46,6 +46,21 @@ extracts facts and does all the matching; agents fill the gaps code leaves and c
 - With nothing chosen, the scan agent runs on your **Everyday tasks** role (else Sonnet 5 ·
   medium) and the project agents on `sonnet` · medium. Settings › Runs › Workspaces overrides that
   for every workspace.
+- **Engine.** A scan runs on the engine the request names, else the engine in the workspace's saved
+  pick (re-scans), else the one in the Settings pick, else your run-engine default. The engine is
+  stored inside the pick, so automatic re-scans reuse it; a pick with no engine is a Claude pick.
+  The scan model, its effort and the engine must agree: a model the engine does not run is
+  refused (400). Only Claude can give project agents their own model; on every other engine
+  project agents run on the scan model.
+- With no usable pick, a non-Claude engine falls back to its **Workspace scan** helper setting,
+  then the Everyday tasks role on that engine, then Worca's default for it; if none exists the
+  scan asks for a model (428 `SCAN_MODEL_REQUIRED`). A saved pick for another engine is skipped,
+  and the finished scan saves the new pick over it.
+- A non-Claude engine that cannot hold the Normal guardrail set is refused up front (409
+  `engine-refused`, no run). Resend with `allowUnguardedEngine: true` to scan anyway; that consent
+  is saved on the workspace pick only, so automatic re-scans can start. A missing or signed-out
+  CLI is refused the same way, with no consent offered. The Claude sign-in check applies to
+  Claude scans only.
 - A workspace can also have its own **saved scan model**: chosen when you change the Models pick
   while creating it, or set any time (and cleared) with the **Scan model** control on the
   workspace header. A re-scan uses that saved pick silently. Create workspace saves a pick only

@@ -181,3 +181,96 @@ test('3.2: the row\'s resume point advances at every completion, not one complet
   assert.ok(later.length >= 1, JSON.stringify(snaps));
   for (const s of later) assert.ok(s.done.length >= 1, `the point persisted before ${s.node} started: ${JSON.stringify(snaps)}`);
 });
+
+// Run page restyle plan 2 (C13): the sandbox's files to review survive a resume. The first save after it rewrites the
+// outcome whole, so the harness restores the list before it, a copy.
+test('a resumed run keeps its execEnvReview', { timeout: 120000 }, async () => {
+  const dir = gitDir('gresume-review');
+  const review = [{ path: 'package.json', why: 'npm scripts' }];
+  const seen = { resumed: [] };
+  let orch;
+  const pausing = pausingOnce(() => orch, seen);
+  orch = createOrchestrator({
+    projectDir: dir, workflowId: 'wf_default', prompt: 'demo', auto: true, claude: { mock: true },
+    runners: {
+      producer: (ctx) => {
+        if (!seen.paused) orch.state.execEnvReview = review.map((x) => ({ ...x }));
+        return pausing(ctx);
+      },
+      verifier: okVerifier, clarifier: okClarifier,
+    },
+  });
+  assert.equal((await orch.run()).status, 'paused');
+  const id = orch.getState().id;
+  const saved = readPipelineForResume(id);
+  assert.deepEqual(JSON.parse(saved.row.outcome).execEnvReview, review, 'the paused row holds the list');
+
+  let orch2;
+  const producer = pausingOnce(() => orch2, seen);
+  orch2 = createOrchestrator({
+    projectDir: dir, workflowId: 'wf_default', auto: true, claude: { mock: true }, resume: saved,
+    runners: { producer, verifier: okVerifier, clarifier: okClarifier },
+  });
+  let firstOutcome;
+  let persisted = false;
+  const persist = orch2._persist.bind(orch2);
+  orch2._persist = async () => {
+    const out = await persist();
+    if (!persisted) { persisted = true; firstOutcome = readPipelineForResume(id).row.outcome; }
+    return out;
+  };
+  assert.equal((await orch2.resume()).status, 'done');
+  assert.ok(persisted, 'the resumed run persisted');
+  assert.deepEqual(JSON.parse(firstOutcome || 'null')?.execEnvReview, review, 'the first persist keeps the list');
+  assert.notEqual(orch2.state.execEnvReview, saved.state.execEnvReview, 'a copy: the run never writes into saved.state');
+});
+
+test('a resumed run keeps its progress facts', { timeout: 120000 }, async () => {
+  const dir = gitDir('gresume-facts');
+  const seen = { resumed: [] };
+  let orch;
+  const pausing = pausingOnce(() => orch, seen);
+  orch = createOrchestrator({
+    projectDir: dir, workflowId: 'wf_default', prompt: 'demo', auto: true, claude: { mock: true },
+    runners: {
+      // A fact the run learned before the pause, on the LIVE state (getState() is a copy): a decomposition of 8 tasks.
+      producer: (ctx) => {
+        if (!seen.paused) orch.state.progressFacts.tasks.n_impl = 8;
+        return pausing(ctx);
+      },
+      verifier: okVerifier, clarifier: okClarifier,
+    },
+  });
+  assert.equal((await orch.run()).status, 'paused');
+  const id = orch.getState().id;
+  const saved = readPipelineForResume(id);
+  assert.equal(JSON.parse(saved.row.outcome).progressFacts?.tasks?.n_impl, 8, 'the paused row holds the facts');
+
+  let orch2;
+  const producer = pausingOnce(() => orch2, seen);
+  let during = null;
+  orch2 = createOrchestrator({
+    projectDir: dir, workflowId: 'wf_default', auto: true, claude: { mock: true }, resume: saved,
+    runners: {
+      producer: async (ctx) => {
+        // The paused n_plan runs again first: what the resumed run knows when its first node starts.
+        if (during === null) during = orch2.getState().progressFacts ?? {};
+        return producer(ctx);
+      },
+      verifier: okVerifier, clarifier: okClarifier,
+    },
+  });
+  // The resume's first write replaces the row's outcome whole: it must already carry the restored facts.
+  let firstOutcome;
+  let persisted = false;
+  const persist = orch2._persist.bind(orch2);
+  orch2._persist = async () => {
+    const out = await persist();
+    if (!persisted) { persisted = true; firstOutcome = readPipelineForResume(id).row.outcome; }
+    return out;
+  };
+  assert.equal((await orch2.resume()).status, 'done');
+  assert.ok(persisted, 'the resumed run persisted');
+  assert.equal(JSON.parse(firstOutcome || 'null')?.progressFacts?.tasks?.n_impl, 8, 'the first persist keeps the facts');
+  assert.equal(during?.tasks?.n_impl, 8, 'the resumed run reads the facts it had before the pause');
+});

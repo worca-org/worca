@@ -4,22 +4,22 @@
 // defaultBranchDeps bundle over git. Its read-only pins are rows of ask-tools' write-free guard.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createAskTools, AskToolError } from '../src/core/ask/tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 // settings.json lives under HOME (settings.mjs#settingsFile): a developer's own `sync.remote`
 // must never change these results, and nothing here may write their real settings.
 const realHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-const fakeHome = mkdtempSync(join(tmpdir(), 'worca-abt-home-'));
+const fakeHome = tmpDir('worca-abt-home-');
 before(() => { process.env.HOME = fakeHome; process.env.USERPROFILE = fakeHome; });
 after(() => {
   for (const [k, v] of Object.entries(realHome)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
@@ -236,7 +236,7 @@ const git = (cwd, args) => {
 };
 /** A bare origin with main + feat/remote, and a clone of it with a local-only branch. */
 function repoPair() {
-  const root = mkdtempSync(join(tmpdir(), 'worca-abt-'));
+  const root = tmpDir('worca-abt-');
   tmp.push(root);
   const origin = join(root, 'origin.git');
   const seed = join(root, 'seed');

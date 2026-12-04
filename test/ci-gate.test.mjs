@@ -4,11 +4,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as gate from '../tools/ci-gate.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const { gateVerdict, isSuperseded, renderSummary } = gate;
 
@@ -163,7 +164,7 @@ test('CLI: a cancelled run always exits 1; a superseded one says so in its headi
 });
 
 test('CLI: appends the summary to GITHUB_STEP_SUMMARY', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ci-gate-'));
+  const dir = tmpDir('ci-gate-');
   try {
     const file = join(dir, 'summary.md');
     writeFileSync(file, 'earlier step\n');
@@ -265,7 +266,7 @@ test('failureLines: an empty record and a failed job with no record', () => {
 
 test('readFailureRecords reads subfolders and skips bad records', () => {
   const readFailureRecords = helper('readFailureRecords');
-  const dir = mkdtempSync(join(tmpdir(), 'ci-gate-failures-'));
+  const dir = tmpDir('ci-gate-failures-');
   try {
     // download-artifact puts each artifact in its own folder.
     mkdirSync(join(dir, 'test-failures-1-fast-24-3'));
@@ -289,7 +290,7 @@ test('readFailureRecords reads subfolders and skips bad records', () => {
       { version: 1, tier: 'fast', shard: '3/4', node: '24', files: [1] },
       { version: 1, tier: 'fast', shard: '3/4', node: '24' },
     ]) {
-      const one = mkdtempSync(join(tmpdir(), 'ci-gate-bad-'));
+      const one = tmpDir('ci-gate-bad-');
       try {
         writeFileSync(join(one, 'r.json'), JSON.stringify(bad));
         const got = readFailureRecords(one);
@@ -299,13 +300,13 @@ test('readFailureRecords reads subfolders and skips bad records', () => {
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
   assert.deepEqual(readFailureRecords(join(tmpdir(), 'ci-gate-no-such-dir-' + process.pid)), { records: [], unreadable: [] });
-  const empty = mkdtempSync(join(tmpdir(), 'ci-gate-empty-'));
+  const empty = tmpDir('ci-gate-empty-');
   try { assert.deepEqual(readFailureRecords(empty), { records: [], unreadable: [] }); } finally { rmSync(empty, { recursive: true, force: true }); }
 });
 
 test('quarantinedTests: the test paths of ROOT/test/quarantine.json; a missing list is empty', () => {
   const quarantinedTests = helper('quarantinedTests');
-  const root = mkdtempSync(join(tmpdir(), 'ci-gate-quarantine-'));
+  const root = tmpDir('ci-gate-quarantine-');
   try {
     assert.deepEqual([...quarantinedTests(root)], []);
     mkdirSync(join(root, 'test'));
@@ -336,7 +337,7 @@ test('renderSummary: lines only on a failed verdict', () => {
 
 // A FAILURES_DIR as download-artifact leaves it, and a BASE_QUARANTINE_ROOT holding test/quarantine.json.
 const gateFixture = (fn) => {
-  const dir = mkdtempSync(join(tmpdir(), 'ci-gate-cli-'));
+  const dir = tmpDir('ci-gate-cli-');
   try {
     const failures = join(dir, 'test-failures');
     mkdirSync(join(failures, 'test-failures-1-fast-24-3'), { recursive: true });

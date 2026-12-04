@@ -2,13 +2,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { _resetForTests as closeDbForTests, getDb } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);                       // WORCA_HOME is a temp dir from here on; db.mjs opens lazily
 let mod, srv, base;
@@ -25,7 +24,7 @@ after(async () => {
   closeDbForTests();
   for (const d of tmpDirs) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
 });
-async function makeProjectDir() { const d = await mkdtemp(join(tmpdir(), 'worca-cc-ask-runs-')); tmpDirs.push(d); return d; }
+async function makeProjectDir() { const d = tmpDir('worca-cc-ask-runs-'); tmpDirs.push(d); return d; }
 /** A runs-Map entry the way ui-runs-live-id.test.mjs:31-43 builds one (a bare EventEmitter is a valid orch). */
 function makeEntry(overrides = {}) {
   return { id: 'uuid-AAAA', orch: new EventEmitter(), projectDir: '/tmp/x', title: 't', status: 'starting', startedAt: new Date().toISOString(), events: [], pendingQuestion: null, ...overrides };

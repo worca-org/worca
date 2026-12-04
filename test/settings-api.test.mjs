@@ -7,19 +7,19 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { _resetForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let home, srv, base, prev, testing;
 
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-setapi-'));
+  home = tmpDir('worca-cc-setapi-');
   prev = {};
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK',
     'WORCA_PROJECTS_ROOT']) prev[k] = process.env[k];
@@ -48,7 +48,7 @@ const post = (root) => fetch(`${base}/api/settings`, {
 });
 
 test('POST sets the root; GET reflects it; empty resets it', async () => {
-  const target = await mkdtemp(join(tmpdir(), 'worca-cc-setapi-tgt-'));
+  const target = tmpDir('worca-cc-setapi-tgt-');
   assert.equal((await (await post(target)).json()).root, target);
   assert.equal((await (await fetch(`${base}/api/settings`)).json()).root, target);
   assert.equal((await (await post('')).json()).root, '');
@@ -89,7 +89,7 @@ test('GET /api/settings: debugSpawnEffective is {false, settings} by default and
 });
 
 test('POST sets debugSpawnEnabled; GET reflects it; does not touch root', async () => {
-  const target = await mkdtemp(join(tmpdir(), 'worca-cc-setapi-dbgroot-'));
+  const target = tmpDir('worca-cc-setapi-dbgroot-');
   try {
     const before = await (await post(target)).json();
     assert.equal(before.root, target); // sanity: root is genuinely non-empty going in
@@ -303,7 +303,7 @@ test('a mixed POST whose root is unusable answers 400 with neither the debug tog
 test('every SETTINGS_POST_KEYS key is exempt from the legacy "no known key clears root" fallback', async () => {
   const { SETTINGS_POST_KEYS } = await import('../src/core/settings.mjs');
   assert.ok(SETTINGS_POST_KEYS.includes('debugSpawnEnabled'), 'the new key is registered beside its setter');
-  const target = await mkdtemp(join(tmpdir(), 'worca-cc-setapi-keys-'));
+  const target = tmpDir('worca-cc-setapi-keys-');
   try {
     assert.equal((await (await post(target)).json()).root, target);
     // A body carrying only a non-root known key must not clear root — one probe per
@@ -374,7 +374,7 @@ test('GET /api/settings carries app identity: version + a browsable repo URL', a
 });
 
 test('POST { theme } stores the mode, answers the full shape, does not touch root; the default deletes the key', async () => {
-  const target = await mkdtemp(join(tmpdir(), 'worca-cc-setapi-themeroot-'));
+  const target = tmpDir('worca-cc-setapi-themeroot-');
   try {
     const first = await (await post(target)).json();   // not `before`: that name is the node:test hook imported above
     assert.equal(first.root, target);

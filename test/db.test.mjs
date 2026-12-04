@@ -1,9 +1,8 @@
 // test/db.test.mjs
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, realpath } from 'node:fs/promises';
+import { rm, realpath } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
@@ -13,6 +12,7 @@ import { worcaHome } from '../src/core/projects.mjs';
 import { _migrateFromFsCallCount, _resetMigrateFromFsCallCount } from '../src/core/migrate-fs-to-db.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // Each test gets its own WORCA_HOME so the singleton DB path is fresh and
 // isolated; _resetForTests() drops the cached handle so the next getDb() reopens
@@ -21,7 +21,7 @@ import { checkRows } from './helpers/rows.mjs';
 // symlinks on macOS) agrees with worcaHome() (which does not canonicalize).
 const homes = [];
 async function freshHome() {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), 'worca-cc-db-')));
+  const dir = await realpath(tmpDir('worca-cc-db-'));
   homes.push(dir);
   _resetForTests();
   _resetMigrateFromFsCallCount();

@@ -84,7 +84,13 @@ test('History › Overview: the saved record\'s card', async () => {
   const card = secOf(ctx.window.document, 'overview').querySelector('.hd-ov-skills');
   assert.ok(card, 'the card is on the saved run\'s Overview');
   assert.match(card.textContent, /general:graphify/);
+  // Run page restyle run 08 (D22): in the host the live page fills, its card shell, carrying the Advanced level itself.
+  const host = card.parentElement;
+  assert.ok(host.matches('.rd-sheet-nav > .hd-ov > .hd-ov-skills-host.rov-card.rov-extra'));
+  assert.equal(host.dataset.minLevel, 'advanced');
+  assert.equal(host.hidden, false);
   const none = await bootDetail();
   await openDetail(none, 'details/overview');
   assert.equal(secOf(none.window.document, 'overview').querySelector('.hd-ov-skills'), null);
+  assert.equal(secOf(none.window.document, 'overview').querySelector('.hd-ov-skills-host').hidden, true, 'an empty host shows no shell');
 });

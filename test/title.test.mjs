@@ -3,11 +3,11 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { sanitizeTitle, clipTitle, generateTitle, isRefusalTitle } from '../src/core/title.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fakeCodex } from './helpers/fake-codex.mjs';
 import { CODEX_DEFAULT_MODEL } from '../src/core/engines/codex.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX_SHIM = { skip: process.platform === 'win32' ? 'fake claude shim is a POSIX shell script (no .exe stand-in on Windows)' : false };
 
@@ -92,7 +92,7 @@ test('generateTitle returns "" when the model asks for context instead of titlin
   const { mkdtemp, writeFile, chmod, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-title-refusal-'));
+  const dir = tmpDir('worca-cc-title-refusal-');
   const bin = join(dir, 'fake-claude-refusal.sh');
   const frameFile = join(dir, 'frame.json');
   await writeFile(frameFile, JSON.stringify({
@@ -116,7 +116,7 @@ test('generateTitle forwards envScrub/envAllowlist to the spawn (no leak during 
   const { mkdtemp, writeFile, readFile, chmod, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-title-env-'));
+  const dir = tmpDir('worca-cc-title-env-');
   const out = join(dir, 'env.txt');
   const bin = join(dir, 'fake-claude-env.sh');
   await writeFile(bin, '#!/bin/sh\nenv > ' + JSON.stringify(out) + '\necho t\nexit 0\n', 'utf8');
@@ -163,7 +163,7 @@ test('a "[mock] …" reply from the engine is refused; a real title passes', asy
 });
 
 test('generateTitle on codex: one codex spawn, read-only, codex\'s default model and no Claude title model', POSIX_SHIM, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-title-codex-'));
+  const dir = tmpDir('worca-title-codex-');
   const codex = fakeCodex(dir, 'Add Billing Export');
   const prev = process.env.WORCA_TITLE_MODEL;
   process.env.WORCA_TITLE_MODEL = 'claude-haiku-4-5';   // a Claude override must not reach codex
@@ -184,7 +184,7 @@ test('generateTitle on codex: one codex spawn, read-only, codex\'s default model
 });
 
 test('a failing codex title keeps the provisional title and says which engine failed', POSIX_SHIM, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-title-codex-fail-'));
+  const dir = tmpDir('worca-title-codex-fail-');
   const codex = fakeCodex(dir, null, { fail: '401 Unauthorized' });
   const errors = [];
   const title = await generateTitle('fix the login form', { engine: 'codex', bin: codex.bin, cwd: dir, onError: (e) => errors.push(e) });
@@ -212,7 +212,7 @@ describe('the title call is priced as its model (a {free} title model books $0, 
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
     const { addGlobalModel } = await import('../src/core/settings.mjs');
-    home = await mkdtemp(join(tmpdir(), 'worca-title-free-'));
+    home = tmpDir('worca-title-free-');
     for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prev[k] = process.env[k];
     process.env.HOME = home; process.env.USERPROFILE = home;
     process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';            // the catalog reads the sandboxed settings.json

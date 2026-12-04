@@ -1,13 +1,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { setNodeModel, setWireCycles } from '../src/core/config.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { writeGraphWorkflow, resolveGraph } from '../src/core/workflows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 // setNodeModel validates its model against listModels() -> readSettings() -> HOME/settings.json:
@@ -16,7 +14,7 @@ useTempHome(after);
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-rga-home-'));
+  sandboxHome = tmpDir('worca-rga-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 });
@@ -24,7 +22,7 @@ after(async () => {
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) { if (prevEnv[k] === undefined) delete process.env[k]; else process.env[k] = prevEnv[k]; }
   await rm(sandboxHome, { recursive: true, force: true });
 });
-const projectDir = mkdtempSync(join(tmpdir(), 'worca-cc-rga-'));
+const projectDir = tmpDir('worca-cc-rga-');
 const REG = () => loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
 const GRAPH = {
   id: 'wf_rga', name: 'RGA', domain: 'coding',

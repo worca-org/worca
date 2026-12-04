@@ -1,14 +1,14 @@
 // test/memory-health.test.mjs — memoryHealth (pure, agent-memory-design.md §8) + memoryScopeReport (fs).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   memoryHealth, memoryScopeReport, GLOBAL_SCOPE, projectScope, scopeDir,
   writeMemory, bumpScopeState, readScopeState, renderDefragBrief, DEFRAG_BRIEF_HEADING,
 } from '../src/core/memory-store.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const CAPS = { softBytesPerFile: 100, hardBytesPerFile: 200, maxFilesPerScope: 10, hookMaxChars: 160, defrag: { writes: 4, files: 5, bytesPct: 60, alwaysOnBytes: 300 } };
 const NOW = '2026-09-09T10:00:00.000Z';
@@ -140,7 +140,7 @@ test('names are capped at three, then an ellipsis; caps without a defrag block f
 
 const roots = [];
 after(() => Promise.all(roots.map((d) => rm(d, { recursive: true, force: true }))));
-async function root() { const d = await mkdtemp(join(tmpdir(), 'worca-mem-health-')); roots.push(d); return d; }
+async function root() { const d = tmpDir('worca-mem-health-'); roots.push(d); return d; }
 
 test('memoryScopeReport: entries + state + health from disk', async () => {
   const r = await root();

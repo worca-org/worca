@@ -2,14 +2,13 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { app, runs } from '../ui/server.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { recordCostDelta } from '../src/core/cost-budget.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let srv, base, home, sandboxHome, seededProjectDir;
 const prevEnv = {};
@@ -22,10 +21,10 @@ function postJson(p, body) {
 const postSettings = (body) => postJson('/api/settings', body);
 
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-budget-api-'));
+  home = tmpDir('worca-cc-budget-api-');
   // settings sandbox: settingsFile() resolves under HOME, not WORCA_HOME. WORCA_HOME
   // stays set so the DB stays pinned to the temp home for the whole suite.
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-cost-'));
+  sandboxHome = tmpDir('worca-cost-');
   for (const k of ['WORCA_HOME', 'HOME', 'USERPROFILE']) prevEnv[k] = process.env[k];
   process.env.WORCA_HOME = home;        // store.mjs appends '.worca-cc'
   process.env.HOME = sandboxHome;
@@ -33,7 +32,7 @@ before(async () => {
   _resetForTests();                     // DB singleton opens under this home
   // Any real directory works as a run/seed target: POST /api/run never consults
   // the projects registry, and the resume gates below fire before its lookup.
-  seededProjectDir = await mkdtemp(join(tmpdir(), 'worca-cc-budget-proj-'));
+  seededProjectDir = tmpDir('worca-cc-budget-proj-');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;

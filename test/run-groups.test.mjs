@@ -14,9 +14,8 @@ import { verifyStop, checkRowWords } from '../src/shared/shape/verifier.mjs';
 import { checkRowsOf, startVerifyCheck } from '../src/core/shape/verifier.mjs';
 import { JSDOM } from 'jsdom';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const PROJECT = '/tmp/rg-proj';
@@ -364,7 +363,7 @@ const featureGroup = (id, flag = true) => withSmallRuns(flag, () => listRunGroup
  *  so the view reads passed and no round is awaited. Without it a passed check on these done runs is the moved-head
  *  window, which now lists a pending round. */
 function coveredHead(t, f) {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-rg-cover-'));
+  const dir = tmpDir('worca-rg-cover-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   git('init', '-q', '-b', 'main');
@@ -898,7 +897,7 @@ test('next: a canceled marked feature lists next kind closed; a re-planned one s
 /** A marked 2-run feature in a real repository whose clean Verifier check covers the head: ready to ship, 1 mark open. */
 function readyFeature() {
   n += 1;
-  const dir = mkdtempSync(join(tmpdir(), 'worca-rg-next-'));
+  const dir = tmpDir('worca-rg-next-');
   const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   git('init', '-q', '-b', 'main');
   git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base');

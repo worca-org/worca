@@ -1,11 +1,10 @@
 // test/ask-api-codex-turn.test.mjs — a Codex chat end to end under the mock (cascading-settings-design.md §8 tests 14, 18).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { CODEX_ASK_LOCKDOWN } from '../src/core/engines/codex.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 // Task 0 (a) was NOT CONFIRMED on codex-cli 0.146 (plans/ask-on-codex-spike.md): CODEX_ASK_LOCKDOWN is null, the catalog
@@ -20,7 +19,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const PDF = Buffer.from('%PDF-1.4\n%âã\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n', 'latin1').toString('base64');
 
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-ask-codex-turn-home-'));
+  sandboxHome = tmpDir('worca-ask-codex-turn-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';

@@ -7,9 +7,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -20,6 +19,7 @@ import { egressChildEnv } from '../src/core/egress-policy.mjs';
 import { startProxyNet, setProxyEnv, assertProxyRouting, NO_PROXY_HOST } from './helpers/proxy-net.mjs';
 import { importClosure } from './helpers/import-closure.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 // The developer's own proxy variables never reach these real children (the proxy
@@ -280,7 +280,7 @@ const SERVER = fileURLToPath(new URL('../ui/server.mjs', import.meta.url));
 const freePort = () => new Promise((r) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)); }); });
 
 test('the UI server says it at boot, before any plugin spawn could spend it unseen', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'worca-proxy-boot-'));
+  const home = tmpDir('worca-proxy-boot-');
   // The corporate proxy turned off by hand: otherwise the login in HTTPS_PROXY starts it (egress-policy.mjs).
   mkdirSync(join(home, '.worca-cc'), { recursive: true });
   writeFileSync(join(home, '.worca-cc', 'settings.json'), JSON.stringify({ networkProxy: { enabled: false } }));
@@ -560,7 +560,7 @@ test('corporate proxy: the credential-free loopback URL reaches plugins, nothing
 
 test('A6.1 mock answers (D18): search, a ticket, a gone key, a download into dest, too large and gone', async () => {
   process.env.WORCA_MOCK = '1';
-  const dir = mkdtempSync(join(tmpdir(), 'worca-shim-dl-'));
+  const dir = tmpDir('worca-shim-dl-');
   const call = (op, args) => callSource({ plugin: 'x', sourceId: 'x', op, args });
   try {
     assert.deepEqual((await call('importOptions', {})).projects.map((p) => p.label), ['SHOP — Shop web', 'OPS — Operations']);

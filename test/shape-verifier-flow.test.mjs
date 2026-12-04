@@ -6,7 +6,6 @@ import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
@@ -37,6 +36,7 @@ import { createCommandRouter } from '../src/core/chat/command-router.mjs';
 import { createChatContext } from '../src/core/chat/chat-context.mjs';
 import { writePluginConfig } from '../src/core/plugin-config.mjs';
 import { EventEmitter } from 'node:events';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-verifier-');
 const flags = process.env.WORCA_FLAGS;
@@ -44,8 +44,8 @@ process.env.WORCA_FLAGS = 'shaperSmallRuns';
 after(() => { if (flags === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = flags; });
 
 const git = (cwd, ...args) => { const r = spawnSync('git', args, { cwd, encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
-const root = mkdtempSync(join(tmpdir(), 'worca-verifier-proj-'));
-const runDirs = mkdtempSync(join(tmpdir(), 'worca-verifier-runs-'));
+const root = tmpDir('worca-verifier-proj-');
+const runDirs = tmpDir('worca-verifier-runs-');
 after(() => { rmSync(root, { recursive: true, force: true }); rmSync(runDirs, { recursive: true, force: true }); });
 before(() => {
   getDb();

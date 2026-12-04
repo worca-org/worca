@@ -3,9 +3,7 @@
 // and asserts equal results: the fixed point later slices prove "flag off = dev" against.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync, rmSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { getDb, closeDb } from '../src/core/db.mjs';
@@ -16,10 +14,11 @@ import { checkSlices } from '../src/shared/shape/slices.mjs';
 import { shaperSmallRunsOn, splitRulesOptions, splitRules, smallRunsAtStart, smallRunsOfPipeline, smallRunsOfFeature, careOfPipeline, careOfFeature, prototypeOfPipeline, prototypeOfFeature } from '../src/core/shape/small-runs.mjs';
 import { buildShapeStats, shapeRecordFrom } from '../src/core/shape/stats.mjs';
 import { resolveShapeRequest } from '../src/core/shape/run.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-shape-small-runs-');
 
-const root = mkdtempSync(join(tmpdir(), 'worca-shape-small-runs-proj-'));
+const root = tmpDir('worca-shape-small-runs-proj-');
 after(() => rmSync(root, { recursive: true, force: true }));
 before(() => { getDb(); });
 

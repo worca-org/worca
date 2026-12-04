@@ -7,8 +7,7 @@ import http from 'node:http';
 import { PassThrough } from 'node:stream';
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -18,6 +17,7 @@ import { getSetView } from '../src/core/mcp/views.mjs';
 import { withBillTo } from '../src/core/billing.mjs';
 import { copyName, secretEnvName } from '../src/core/mcp/identity.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // P1 putMember takes the server's definition; these memberships are all of manual servers.
 const putMember = async (setId, serverId, patch) => storePut(setId, serverId, patch, { def: (await readMcpStore()).manual[serverId.slice(7)] });
@@ -25,8 +25,8 @@ const putMember = async (setId, serverId, patch) => storePut(setId, serverId, pa
 useTempHome(after);
 const FIXTURE = fileURLToPath(new URL('./fixtures/mcp/stdio-server.mjs', import.meta.url));
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const scratch = mkdtempSync(join(tmpdir(), 'mcp-test-'));
-const fakeHome = mkdtempSync(join(tmpdir(), 'mcp-test-home-'));
+const scratch = tmpDir('mcp-test-');
+const fakeHome = tmpDir('mcp-test-home-');
 after(() => { for (const d of [scratch, fakeHome]) rmSync(d, { recursive: true, force: true }); });
 const SECRET = 'fixture-secret-7f3a9c';
 const def = (mode, extra = []) => ({

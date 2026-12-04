@@ -6,11 +6,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import {
-  mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readdirSync,
-  readlinkSync, lstatSync, readFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, rmSync, existsSync, readdirSync, readlinkSync, lstatSync, readFileSync } from 'node:fs';
 import { join, dirname, isAbsolute, resolve } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -25,6 +21,7 @@ import {
   listOrphanPluginData, purgePluginData, pluginReferences,
   pythonNoticeFor, pythonProbeOrNull, PYTHON_MISSING_NOTICE,
 } from '../src/core/plugin-store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 // plugin-shim.mjs (Task 11) may or may not exist while this file runs. When it
@@ -41,7 +38,7 @@ const curTarget = (name, sha7) =>
   process.platform === 'win32'
     ? resolve(pluginDir(name), 'versions', sha7)
     : join('versions', sha7);
-const scratch = mkdtempSync(join(tmpdir(), 'worca-cc-store-'));
+const scratch = tmpDir('worca-cc-store-');
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 async function git(cwd, ...args) {

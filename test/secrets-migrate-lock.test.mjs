@@ -5,7 +5,6 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fileFakeOsStore, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
@@ -15,10 +14,11 @@ import { acquireLock } from '../src/core/metrics/lock.mjs';
 import { MIGRATE_LOCK_FILE, VAULT_FILE } from '../src/core/secrets/files.mjs';
 import { osItemName } from '../src/core/secrets/os-store.mjs';
 import { createVault } from '../src/core/secrets/vault.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const REPO = fileURLToPath(new URL('../', import.meta.url));
 const CHILD = fileURLToPath(new URL('./fixtures/secrets/settings-child.mjs', import.meta.url));
-const ROOT = mkdtempSync(join(tmpdir(), 'worca-migrate-lock-'));
+const ROOT = tmpDir('worca-migrate-lock-');
 after(() => rmSync(ROOT, { recursive: true, force: true, maxRetries: 5 }));
 const SECRETS = secretSlots().length;
 

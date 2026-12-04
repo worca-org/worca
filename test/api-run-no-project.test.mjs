@@ -3,9 +3,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -15,6 +14,7 @@ import { countProjects, worcaHome } from '../src/core/projects.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { graphResumePoint } from './helpers/graph-templates.mjs';
 import { createTicket, cancelTicket } from '../src/core/scheduler.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);   // outer isolation: /api/run finishes ASYNC in-process (api-run-memory-scope pattern)
 
@@ -56,7 +56,7 @@ async function untilLanded(runId, ms = 120000) {
 }
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-np-api-'));
+  homeDir = tmpDir('worca-cc-np-api-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';

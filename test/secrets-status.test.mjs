@@ -3,7 +3,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createFakeOsStore } from './helpers/os-store-fake.mjs';
 import { snapshotTree, diffTrees } from './helpers/flag-off.mjs';
@@ -13,8 +12,9 @@ import { createVault, vaultFile } from '../src/core/secrets/vault.mjs';
 import {
   secretsStatus, resetVault, statusLines, doctorLine, createStatusCache, unavailableStatus,
 } from '../src/core/secrets/status.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
-const ROOT = mkdtempSync(join(tmpdir(), 'worca-secrets-status-'));
+const ROOT = tmpDir('worca-secrets-status-');
 after(() => rmSync(ROOT, { recursive: true, force: true, maxRetries: 5 }));
 let n = 0;
 const newHome = () => mkdtempSync(join(ROOT, `h${++n}-`));

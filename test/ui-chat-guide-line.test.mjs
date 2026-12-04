@@ -166,7 +166,7 @@ function setup({ flag = true, prefs = {}, load = null, save = null, pin = null, 
   /** Let `ms` pass on the injected timer, then let the promises run. */
   const wait = async (ms = 2000) => { timers.advance(ms); await settle(); };
   /** What Refiner announced: the shared spy also hears the intent chip say "Shaper" when the pin is set. */
-  const spoken = () => p.said.filter((t) => t !== 'Shaper');
+  const spoken = () => p.said.filter((t) => t !== 'Shape a plan');
   return { ...p, state, calls, stored, intent, ctl, handle, setFlag, shaper, timers, checks: checks.calls, wait, spoken };
 }
 

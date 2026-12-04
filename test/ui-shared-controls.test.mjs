@@ -446,19 +446,18 @@ test('fields: the workflow name is the 32px field, the Library search the 28px o
 
 test('headings: section titles and sub-heads use the shared classes, with no size of their own', () => {
   const emit = (p, cls, shared) => assert.match(code(read(p)), new RegExp(`['"\`][^'"\`]*${cls}[^'"\`]*${shared}|${shared}[^'"\`]*${cls}`), `${p} ${cls}`);
-  emit('ui/public/chat/home.mjs', 'chat-home-promos-h', 'section-title');
   emit('ui/public/chat/home-presets.mjs', 'chat-home-presets-h', 'section-title');
   emit('ui/public/workflows/library.mjs', 'wfl-title', 'section-title');
   emit('ui/public/extension-settings-view.mjs', 'xi-head', 'subsection-title');
   assert.match(code(read('ui/public/night-mode-form.mjs')), /'h3', 'subsection-title'/);
-  for (const s of ['.chat-home-promos-h', '.chat-home-presets-h', '.wfl-title', '.xi-head', '.away-basic h3']) {
+  for (const s of ['.chat-home-presets-h', '.wfl-title', '.xi-head', '.away-basic h3']) {
     assert.deepEqual(decls(bodyOf(s), 'font(?:-size|-weight)?'), [], s);
   }
 });
 
 const PAGE_CARDS = ['.chart-card', '.sched-feed', '.tp-ov-card', '.rd-sheet', '.hd-ov-card', '.pd-ov-card', '.hd-cl-card', '.run-task', '.run-setup',
   '.tp-editor .card.tp-group-card', '.tp-editor details.card', '.tm-empty .card', '.mv-providers', '.settings-card'];
-const TILES = ['.stat-tile', '.chat-run-tile'];
+const TILES = ['.stat-tile'];
 test('cards: every page card pads --pad-card, every tile --pad-tile', () => {
   for (const s of PAGE_CARDS) assert.match(bodyOf(s), /padding:var\(--pad-card\)/, s);
   for (const s of TILES) assert.match(bodyOf(s), /padding:var\(--pad-tile\)/, s);

@@ -4,12 +4,12 @@
 // Every case only sends GETs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 let sandboxHome, srv, base, writeProjectSettings;
@@ -20,7 +20,7 @@ const gate = async (q = '') => (await get(`/api/run-defaults${q}`)).body.chatSou
 const byDir = (dir) => `?projectDir=${encodeURIComponent(dir)}`;
 
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-cc-rundef-home-'));
+  sandboxHome = tmpDir('worca-cc-rundef-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK', 'WORCA_GIT']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -33,8 +33,8 @@ before(async () => {
   const { addProject, getProjectByPath } = await import('../src/core/projects.mjs');
   const { createWorkspace } = await import('../src/core/workspaces.mjs');
   dirA = gitDir('rundef-api'); dirB = gitDir('rundef-web');
-  folderDir = mkdtempSync(join(tmpdir(), 'worca-cc-rundef-folder-'));
-  plainDir = mkdtempSync(join(tmpdir(), 'worca-cc-rundef-plain-'));
+  folderDir = tmpDir('worca-cc-rundef-folder-');
+  plainDir = tmpDir('worca-cc-rundef-plain-');
   await addProject({ name: 'api', path: dirA }); await addProject({ name: 'web', path: dirB });
   await addProject({ name: 'notes', path: folderDir });
   [keyA, keyB, folderKey] = [dirA, dirB, folderDir].map((d) => getProjectByPath(d).key);

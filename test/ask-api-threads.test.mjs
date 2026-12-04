@@ -3,7 +3,7 @@
 // on the MODULE server so /ws upgrades work).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +11,7 @@ import { WebSocket } from 'ws';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -18,7 +19,7 @@ let homeDir, srv, base, wsBase, mod, prevHome;
 const JSONH = { 'Content-Type': 'application/json' };
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askthreads-'));
+  homeDir = tmpDir('worca-cc-askthreads-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
@@ -364,7 +365,7 @@ test('chips over the API: page chips accumulate/dedupe across turns and PATCH; a
       await idle();
       const { addProject } = await import('../src/core/projects.mjs');
       const { getDb } = await import('../src/core/db.mjs');
-      const projDir = await mkdtemp(join(tmpdir(), 'worca-cc-askchips-'));
+      const projDir = tmpDir('worca-cc-askchips-');
       const project = (await addProject({ name: 'chips-demo', path: projDir })).find((p) => p.name === 'chips-demo');
       getDb().prepare("INSERT INTO pipelines (id, project_key, target, title, status) VALUES ('5e6f7081', ?, 'project', 'Fix login', 'done')").run(project.key);
       const msgs = [];
@@ -893,7 +894,7 @@ test('#948 s2: PATCH archived / pinned validation, the paged list shapes, Show =
 test('the list says what each chat did: runs it started from a card, runs it only tracked (a re-track keeps a started run started), a workflow card in any state', async () => {
   const store = await import('../src/core/ask/store.mjs');
   const { seedPipeline } = await import('./helpers/db-seed.mjs');
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-askthreads-kind-'));
+  const dir = tmpDir('worca-cc-askthreads-kind-');
   try {
     const { id: startedPid } = await seedPipeline(dir, { title: 'Started run', status: 'done', steps: [] });
     const { id: trackedPid } = await seedPipeline(dir, { title: 'Tracked run', status: 'done', steps: [] });

@@ -4,15 +4,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename } from 'node:path';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { createProposalValidator, isSyntacticRef, PROPOSAL_ERRORS, pickCardAttachments, cardEngineRefusal, cardGuardrails } from '../src/core/ask/proposal.mjs';
 import { GRAPH_SHAPE_REQ_WORKFLOW, GRAPH_SHAPE_UX_REQ_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
-const dirA = mkdtempSync(join(tmpdir(), 'worca-ask-prop-a-'));
-const dirB = mkdtempSync(join(tmpdir(), 'worca-ask-prop-b-'));
+const dirA = tmpDir('worca-ask-prop-a-');
+const dirB = tmpDir('worca-ask-prop-b-');
 const existing = new Set([dirA, dirB, '/p/demo', '/p/notes']);
 const folders = new Set(['/p/notes']);
 const gitRepos = new Set([dirA, dirB]);
