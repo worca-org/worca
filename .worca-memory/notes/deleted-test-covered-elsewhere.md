@@ -1,7 +1,7 @@
 ---
 name: deleted-test-covered-elsewhere
 description: Read when a plan deletes or moves a test (a host page's view test too) because the new module's tests cover it: its guards can lose their only pin
-updated: 2026-12-04T14:52:10.145Z
+updated: 2026-12-04T15:33:44.714Z
 author: Denislav Prinov
 ---
 
@@ -65,3 +65,11 @@ acorn pass over `ast.body`, then drop top-level declarations left unreferenced, 
 feature arm of `landingFor` (`src/shared/shape/landing.mjs`) calls the same `round()` with a slice's RAW
 `pipelines.branch`, and still offered a round on the dropped name. When a rule guards a shared leaf (`round`,
 `roundHead`, `liveFeature`), grep every caller of the leaf, not only the function the plan names.
+
+**A slice's G5 list names line numbers, and the case beside a named one can be the only pin (08-5, 2026-12-04).** 08-5
+moved `api-shape-first:150` and `:173` (`POST /api/runs/:id/answer`). The next case in that file, "an answer that
+throws STALE gets 409 … any other error is still 500", was the only pin of the kept STALE→409 mapping in
+`ui/routes/runs/control.mjs`, and the slice did not name it. Before deleting a whole file, grep every case's route or
+error code (`git grep -n "STALE" -- test`) across the files that stay, not only the cases the list names.
+A sweep red from a FIRED TICKET never shows a 400: the gate's sentence sits in the ticket's `failReason`, and the
+test only reads `'failed' !== 'fired'`. Print `getTicket(id).failReason` before you rule a case deleted or a defect.
