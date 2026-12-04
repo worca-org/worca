@@ -166,15 +166,21 @@ A model pick can name the harness it runs on: `engine` beside `model` (`claude`,
 ## The Catalogue tab
 
 **Models › Catalogue** lists the catalog, one group per harness. Claude Code,
-OpenAI Codex and GitHub Copilot ship built-in models, so they always have a
-group; another harness gets one once it has a model (**Add model** › *A sign-in*
-adds the first). A model that runs on two harnesses shows in both groups and is
+OpenAI Codex and GitHub Copilot ship built-in models; another harness gets a group
+once it has a model (**Add model** › *A sign-in* adds the first), or before that
+while it is ready (its CLI runs here), folded, saying it has no models yet. A
+harness that is not ready is left out while it holds only built-ins nothing uses:
+it stays when it is the default for new runs, holds a model you added, has a model
+in use (its state says why runs on it fail), or while a search or filter finds one
+of its models. A model that runs on two harnesses shows in both groups and is
 counted once.
 
 - **A group's head** names the harness, its counts (built-in, *custom*, *built-in
-  hidden*), the chips *Default* and *Beta*, and its state, *Ready* or *Not ready*.
-  Claude Code starts open and the others folded; a fold is kept until the page
-  reloads.
+  hidden*), the chips *Default* and *Beta*, and its state: *Ready*, or why it is
+  not, in short (*Not installed*, *Can't run*, *Not signed in*, *Locked*, else
+  *Not ready*; the full reason is the tooltip). The default harness for new runs
+  starts open (Claude Code when none is set) and the others folded; a fold is kept
+  until the page reloads.
 - **Inside a group**, one sub-header per way of reaching models: the harness's
   sign-in, *Custom endpoint*, *GitHub Copilot*, *OpenRouter*, *OpenAI-compatible*,
   *Anthropic-compatible*, and last the built-ins as *Built in · <sign-in>* (for
@@ -256,7 +262,10 @@ model*. Step 1 ([Three ways a model connects](#three-ways-a-model-connects)):
   state. The model runs on Claude Code; on an OpenAI Responses endpoint it runs on
   Codex too.
 - **A sign-in**: a CLI you are signed in to, one tile per harness, each *Ready*
-  or *Not ready*. The dialog opens here, on Claude Code.
+  or why it is not, in short (*Not installed*, *Can't run*, *Not signed in*,
+  *Locked*, else *Not ready*; the full reason is the tile's tooltip, as is the
+  warning of a ready one, such as a signed-out OpenCode that runs only Zen's free
+  models). The dialog opens here, on Claude Code.
 - **A custom endpoint**: set by env vars, Claude Code only.
 
 **Picking from a provider's list.** For a provider, step 2 is that provider's own
@@ -335,7 +344,8 @@ and **3 Plugin** (*Plugin name*, *Version*, *Description*, *Destination folder*)
 **Models › Jobs** says which model does which job, one harness at a time.
 
 - **Harness:** a tile per harness, Claude Code's marked *Best performance* and the
-  others *Beta*, each *Ready*, *Not ready* or *Ready · Default for new runs*. Pick
+  others *Beta*, each *Ready*, *Ready · Default for new runs*, or why it is not
+  ready in short (*Not installed*, *Not signed in*, …). Pick
   one to see its jobs. Under the tiles, a line says why that harness cannot start
   runs, beside **Default for new runs**.
 - **Roles:** three tiles, **Deep thinking** (plans and reviews), **Everyday
@@ -1378,7 +1388,7 @@ worca can run pipelines on [Goose](https://github.com/aaif-goose/goose)'s headle
 worca can run pipelines on [OpenCode](https://opencode.ai) (`opencode run`), both the 1.x and the 2.x line. OpenCode is in beta in worca. Chat runs on OpenCode 1.19.4 or newer (1.x) or 2.3.2 or newer (2.x), locked down to worca's own tools (see the end of this section). Checked against opencode 1.18.23 (1.x, npm `opencode-ai`) and opencode 2.3.2 (2.x, npm `@opencode/cli` and Homebrew's `opencode` formula). worca reads the binary's major version once and runs each line its own way; the differences are noted below.
 
 1. Install OpenCode (`npm install -g @opencode/cli` for 2.x, or `brew install opencode`) and make sure worca finds it: on `PATH`, or `WORCA_OPENCODE_BIN=/path/to/opencode` in worca's environment. On Windows an npm install needs no `WORCA_*_BIN`: worca runs the package's native `.exe` when it finds one next to npm's `.cmd` shim, else `node <entry script>` from the shim (never a shell), and the variable may point at a `.exe` or a `.cmd`. worca supports OpenCode 1.x (npm `opencode-ai`) and 2.x (npm `@opencode/cli`, and Homebrew's `opencode` formula).
-2. Connect a provider once in a terminal: `opencode auth login`, or set the provider's key (for example `ANTHROPIC_API_KEY`) in worca's own environment. `opencode providers list` (1.x) or `opencode auth list` (2.x) shows what OpenCode sees. Without either, only OpenCode Zen's free models run, and they send the code to opencode.ai, so Models › Jobs shows OpenCode as *Not ready* and a run is refused, unless every step names its model or you opt in (below). worca checks the credentials in the environment the agent gets: under a set that scrubs the environment, a key only worca has does not count. For Google models, set `GOOGLE_GENERATIVE_AI_API_KEY`: OpenCode 1.18 lists a `GEMINI_API_KEY` under `providers list` but does not use it, so a run stops with "Google Generative AI API key is missing".
+2. Connect a provider once in a terminal: `opencode auth login`, or set the provider's key (for example `ANTHROPIC_API_KEY`) in worca's own environment. `opencode providers list` (1.x) or `opencode auth list` (2.x) shows what OpenCode sees. Without either, only OpenCode Zen's free models run, and they send the code to opencode.ai: OpenCode still reads *Ready* (with that warning), so you can add a Zen model (`opencode/…`), but a run is refused unless every step names its model or you opt in (below). worca checks the credentials in the environment the agent gets: under a set that scrubs the environment, a key only worca has does not count. For Google models, set `GOOGLE_GENERATIVE_AI_API_KEY`: OpenCode 1.18 lists a `GEMINI_API_KEY` under `providers list` but does not use it, so a run stops with "Google Generative AI API key is missing".
 3. Pick OpenCode per run on New run, or as a default with **Default for new runs** (Models › Catalogue or Models › Jobs).
 
 **Models.** worca ships no OpenCode models. With no model set, OpenCode runs its own default (your `opencode.json` `model`, else its first provider's), which can be a free OpenCode Zen model that sends the code to opencode.ai. So worca refuses a run in which any step names no model, and never starts OpenCode without one. A run with no model at all takes your OpenCode chat model (else the OpenCode everyday role), or the catalogue's OpenCode model when it holds exactly one; with several and no role set, worca does not choose between them, and the run log lists them. To run on OpenCode's own default anyway, set `WORCA_OPENCODE_ALLOW_DEFAULT_MODEL=1` in worca's environment. To pick one, use **Add model** › *A sign-in* › **OpenCode** with the id `opencode models` lists, `provider/model` (for example `anthropic/claude-sonnet-4-5`). An OpenCode model takes no env and no endpoint: OpenCode's own providers connect it. Its efforts are OpenCode's reasoning variants (`minimal`, `low`, `medium`, `high`, `max`), passed as `--variant` on 1.x and as part of the model reference (`provider/model#variant`) on 2.x; a variant the model does not have is ignored by OpenCode without a word.

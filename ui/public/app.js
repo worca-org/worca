@@ -241,7 +241,7 @@ import { parseModelsParam, modelsHash, renderModelsTabs, paintModelsTabs } from 
 import { renderProvidersTab, toggleProviderRow } from './models/providers-tab.mjs';
 import { providerModelCounts, providerState } from './models/provider-state.mjs';
 import { renderAddStep1, collectAddStep1, renderAddStep2, addStep2Plan, paintAddSelection, paintAddList } from './models/add-model-dialog.mjs';
-import { buildCatalogue, buildModelPanel, CATALOGUE_VIEW_DEFAULT } from './models/catalogue-model.mjs';
+import { buildCatalogue, buildModelPanel, catalogueFolded, CATALOGUE_VIEW_DEFAULT } from './models/catalogue-model.mjs';
 import { renderCatalogue, renderModelPanel } from './models/catalogue-view.mjs';
 import { buildJobs, jobsSaved, jobsSaveBody, jobsDirty } from './models/jobs-model.mjs';
 import { renderJobs, openOverrideMenu } from './models/jobs-view.mjs';
@@ -20653,7 +20653,7 @@ const mvState = {
   // The Providers tab's unfolded rows, by row name: kept through every redraw (a head click, a link, a failure).
   pvOpen: {},
   // The Catalogue's view state, kept for the session (catalogue-model.mjs): the search, one chip, the Source select,
-  // which harness groups are folded (Claude Code starts open, the others folded) and the row the side panel shows.
+  // which harness groups are folded (the default harness starts open, the others folded) and the row the side panel shows.
   // A copy: the default is frozen. `count` is the listed models (the tab's pill; null until the catalogue drew) and
   // `runEngine` the default harness for new runs (GET /api/settings; null reads as Claude Code).
   cat: { ...CATALOGUE_VIEW_DEFAULT, fold: { ...CATALOGUE_VIEW_DEFAULT.fold } }, count: null, runEngine: null,
@@ -20691,7 +20691,9 @@ function catalogueData() {
     providers: mvState.providers ?? null,
     legacy: pp ? list(state.config?.customModels) : [],
     projectName: pp ? pp.split('/').pop() : '',
-    engines: ready === null ? null : MODEL_ENGINE_NAMES.map((name) => ({ name, ready: ready.includes(name) })),
+    // The raw rows, so a not-ready head words its cause (harness-state.mjs); one the answer leaves out is not ready.
+    engines: ready === null ? null : MODEL_ENGINE_NAMES.map((name) => (engineReadyRows || []).find((r) => r && r.name === name)
+      || { name, ready: ready.includes(name) }),
     runEngine: mvState.runEngine,
     engineLocks: MODEL_ENGINE_NAMES.filter((name) => engineLock(name) !== null).map((name) => ({ name, reason: 'Off while the credential broker is on' })),
     justImported: mvState.justImported ?? null,
@@ -22668,7 +22670,7 @@ function onModelsToolbarClick(t) {
   const engine = t.closest('.mdl-grp[data-engine]')?.dataset.engine || '';
   if (t.classList.contains('mdl-grp-toggle') && engine) {
     const fold = mvState.cat.fold;
-    mvState.cat.fold = { ...fold, [engine]: !(fold[engine] ?? engine !== 'claude') };
+    mvState.cat.fold = { ...fold, [engine]: !catalogueFolded(fold, engine, mvState.runEngine) };
     redrawCatalogue((root) => [...root.querySelectorAll('.mdl-grp[data-engine]')].find((n) => n.dataset.engine === engine)?.querySelector('.mdl-grp-toggle'));
     return true;
   }

@@ -498,7 +498,7 @@ test('declining the switch sends no commit and keeps the engine', async () => {
 
 test('a refused switch keeps the chat on its engine and says why', async () => {
   const posts = [];
-  const ctx = await openCodexChat({ fetchHandler: switchHandler({ posts, refuse: { error: 'Claude Code is not signed in — run claude, then /login', code: 'claude-signed-out' } }) });
+  const ctx = await openCodexChat({ fetchHandler: switchHandler({ posts, refuse: { error: 'Claude Code is not signed in; run claude, then /login', code: 'claude-signed-out' } }) });
   ctx.doc.getElementById('toasts')?.replaceChildren();
   modelBtn(ctx).click(); await ctx.tick();
   row(ctx, 'Opus 5.5').click();

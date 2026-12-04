@@ -48,6 +48,16 @@ test('harnessTree: the listed harnesses in order; providers are modelGroups of w
   assert.deepEqual(provs(t, 'copilot'), [['Copilot sign-in', null, ['copilot/claude-sonnet-5-5|Claude Sonnet 5.5||false']]], 'no readiness row: no word');
   assert.equal(of(t, 'claude').providers[3].models[1].title, 'Its provider is not set up yet. Set it up on the Providers tab.');
 });
+test('harnessTree: a not-ready sign-in words the readiness row\'s cause in short (harness-state.mjs), the full reason in its title', () => {
+  const engines = (codex) => [ENGINES[0], { name: 'codex', label: 'OpenAI Codex', ready: false, ...codex }];
+  const word = (codex) => of(tree({ engines: engines(codex), defaultEngine: 'codex' }), 'codex').providers[0].status;
+  assert.deepEqual(word({ reason: 'codex is not signed in; run `codex login`', cause: 'signin' }),
+    { word: 'Not signed in', tone: 'off', title: 'codex is not signed in; run `codex login`' });
+  assert.equal(word({ reason: 'cannot run codex (ENOENT)', cause: 'missing' }).word, 'Not installed');
+  assert.equal(word({ reason: 'cannot run codex (EACCES)', cause: 'cli' }).word, "Can't run");
+  assert.equal(word({ reason: 'off while the credential broker is on', broker: true }).word, 'Locked');
+  assert.equal(word({ reason: 'odd' }).word, 'Not ready', 'no cause: as before');
+});
 test('harnessTree: a broker-locked harness blocks its models with the reason; no readiness, no sign-in word; hidden only when picked; a lost pick listed first', () => {
   const t = harnessTree([...CAT, { id: 'cur-1', label: 'Cur One', engine: 'cursor', connection: sign('cursor'), harnesses: ['cursor'] }], { engines: ENGINES, current: { model: 'cur-1', engine: 'cursor' } });
   assert.equal(of(t, 'cursor').locked, 'cursor is off while the credential broker is on');

@@ -1115,7 +1115,7 @@ test('… unticked or Cancel posts nothing more, shows the error, re-enables Sca
 
 test('a 409 not overridable shows the error and posts once', async () => {
   const posts = [];
-  const refusal = { code: 'engine-refused', overridable: false, error: 'engine codex: codex is not signed in — run `codex login`' };
+  const refusal = { code: 'engine-refused', overridable: false, error: 'engine codex: codex is not signed in; run `codex login`' };
   const { window } = await boot({ fetchHandler: withEngine(posts, CLAUDE_SETTINGS, () => ({ status: 409, body: refusal })) });
   goCreate(window);
   await tick(); await tick(); await tick();
