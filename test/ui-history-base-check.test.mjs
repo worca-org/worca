@@ -411,19 +411,19 @@ test('1692 conflicts, no pull request: the lines on the branch row; the row that
   const ctx = await bootBase({ ...CONFLICTS, at: now(-3 * 60_000) }, { more: publishArm('published'),
     answer: (action) => (action === 'resolve-terminal' ? ok({ ok: true, session: { id: 's1' }, conflicts: ['a.js', 'b.js'] }) : ok({ ok: true })) });
   const row = current(ctx);
-  // Run page restyle run 07 (S16): the head has no button left (Try it and Create PR step aside, Fix conflicts is the
-  // row's), so its group goes home, hidden, and the route row holds none.
+  // Run page restyle run 07 (S16): Create PR steps aside and Fix conflicts is the row's; Try it stays in the header's
+  // group, so the route row holds no button.
   assert.equal(row.className, 'rd-route-row is-problem');
   // Run page restyle run 08 (C8): the branch line's parts, the first capitalised.
   assert.equal(row.querySelector('.rd-route-second').firstChild.textContent, 'Changes done');
   assert.match(row.querySelector('.rd-route-second').textContent, /^Changes done · published to origin/);
   assert.deepEqual(lines(row), ['Conflicts in 2 files', 'a.js', 'b.js']);
   assert.match(row.querySelector('.rd-route-check').title, /checked 3 min ago/);
-  assert.deepEqual(headIds(ctx), [], 'Try it and Create PR step aside; Fix conflicts is the row\'s');
-  // Run page restyle 10 (C6): Try it and the control would be the header group's; it stays empty and hidden.
+  assert.deepEqual(headIds(ctx), [], 'Create PR steps aside; Fix conflicts is the row\'s');
+  // Run page restyle 10 (C6): Try it is the header group's, and it stays beside the conflicts: the branch holds the work.
   const group = doc(ctx).querySelector('#hist-detail .hd-header .rd-bar-end > .rd-bar-result');
-  assert.equal(group.hidden, true, 'the header group has nothing');
-  assert.equal(group.querySelector('[data-head]'), null);
+  assert.equal(group.hidden, false, 'the header group keeps Try it');
+  assert.deepEqual([...group.querySelectorAll('[data-head]')].map((b) => b.dataset.head), ['try']);
   const acts = glance(ctx).querySelector('.rd-head-acts');
   assert.equal(acts.hidden, true);
   assert.equal(acts.parentNode, glance(ctx).querySelector('.rd-sheet-head'));
@@ -432,7 +432,7 @@ test('1692 conflicts, no pull request: the lines on the branch row; the row that
   const rowActs = [...need.querySelectorAll('[data-act]')].map((b) => b.dataset.act);
   assert.deepEqual(rowActs, ['base-pipeline', 'base-pipeline-more']);
   // The state line says the run's state; the conflicts are the row that needs you's (run 07). Run page restyle 10: the
-  // head's group is home and hidden, so the head has nothing left and is bare.
+  // head's own buttons are none, so the head row is bare.
   const line = doc(ctx).querySelector('#hist-detail .hd-header > .run-state-line');
   assert.equal(line.dataset.text, 'Ready to ship · not in feat/log-ux yet');
   assert.equal(glance(ctx).querySelector('.rd-sheet-head').classList.contains('is-bare'), true, 'its hidden group is home: no button in the head row');

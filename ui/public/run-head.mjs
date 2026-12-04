@@ -195,9 +195,9 @@ function withBranchActs(head, f) {
       // the terminal stays here. Fix conflicts in a fix run is then offered nowhere (S16 + D1).
       after.push(terminal);
     } else {
-      // No pull request yet: the row's Fix conflicts is the one way on, so Try it and Create PR step aside until it is done.
-      const keep = before.filter((b) => b.group !== 'try');
-      return { ...head, before: keep, cta: head.cta && head.cta.state === 'create' ? null : head.cta, after };
+      // No pull request yet: the row's Fix conflicts is the way to a PR, so Create PR steps aside until it is done. Try it
+      // stays: the branch holds all the work, and trying it never needs the base merged in.
+      return { ...head, before, cta: head.cta && head.cta.state === 'create' ? null : head.cta, after };
     }
   }
   return { ...head, before, after };
