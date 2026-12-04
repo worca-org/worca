@@ -1,7 +1,7 @@
 ---
 name: deleted-test-covered-elsewhere
 description: Read when a plan deletes or moves a test (a host page's view test too) because the new module's tests cover it: its guards can lose their only pin
-updated: 2026-12-04T12:14:15.921Z
+updated: 2026-12-04T13:10:14.253Z
 author: Denislav Prinov
 ---
 
@@ -55,3 +55,9 @@ deleted whole because its name says "shape", but its case "takesPlan rides onlyâ
 that line to `{}` was red at the checkpoint and green on all 168 tests of the slice's catalog and prompt files.
 Before a later 08-x slice deletes a file, grep each case's assertions for the kept-neighbour names in the plan's
 "untouched" list (`takesPlan`, `replaces`, `plan`, `named`, `warning`), and mutate each one in the remaining files.
+
+**A rule fixed in one half of a split helper is not fixed in the other (M4 review cycle 2, 2026-12-04).** Î”10 made
+`runLanding` (`src/shared/run-landing.mjs`) refuse a round on a branch dropped as unchanged (`branchDeleted`). The
+feature arm of `landingFor` (`src/shared/shape/landing.mjs`) calls the same `round()` with a slice's RAW
+`pipelines.branch`, and still offered a round on the dropped name. When a rule guards a shared leaf (`round`,
+`roundHead`, `liveFeature`), grep every caller of the leaf, not only the function the plan names.
