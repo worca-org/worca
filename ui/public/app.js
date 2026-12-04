@@ -29589,10 +29589,8 @@ function hdSetArchiveGate(btn, retained, checkout = null) {
 }
 /** Slice 2, run page restyle 09 (C5, D8): the run page's one ⋯, live and saved, every level. Its groups, in the canvas's
  *  order, a separator only between two groups that both have items: Save as preset, Rerun and `extra` (the saved page's
- *  Use as test example); `away` (the live page's Away mode header and options, while the run goes); the tools, only off
- *  the Chat panel and only while the run screen is narrow (the bar's tool group hides there, C3): one item per kind
- *  icon the strip shows (its `hidden` attribute, never layout), which it clicks; then Report this run, and Archive
- *  (danger) or Restore. */
+ *  Use as test example); `away` (the live page's Away mode header and options, while the run goes); then Report this
+ *  run, and Archive (danger) or Restore. The tools are never items: the bar's tool group shows at every width. */
 function runMoreItems(screen, { away = [], extra = [] } = {}) {
   const offered = (sel) => { const b = screen.querySelector(sel); return b && !b.hidden ? b : null; };
   const own = [];
@@ -29601,17 +29599,6 @@ function runMoreItems(screen, { away = [], extra = [] } = {}) {
   const rerun = offered('.hd-rerun, .rd-rerun');
   if (rerun) own.push({ label: 'Rerun', icon: RUN_ICON, disabled: rerun.disabled, title: rerun.title, ...(rerun.dataset.hint ? { hint: rerun.dataset.hint } : {}), onSelect: () => rerun.click() });
   own.push(...extra);
-  // The Chat panel lists no tool at any width (D3): its chat's header has the strip, or the run is inside the tool panel.
-  const tools = [];
-  if (screen.dataset.presentation !== 'panel' && runScreenNarrow(screen)) {
-    for (const b of screen.querySelectorAll('.rd-bar-end > .tool-icons > .tool-icon[data-tool-kind]:not([hidden])')) {
-      const hint = toolKinds.get(b.dataset.toolKind)?.shortcut?.label;
-      // A click on the icon is the strip's own (tool-panel.mjs's document listener): it shows the kind, or does nothing
-      // while the icon is disabled.
-      tools.push({ label: b.getAttribute('aria-label') || b.dataset.toolKind, ...(hint ? { hint } : {}),
-        ...(b.disabled ? { disabled: true, title: b.title } : {}), onSelect: () => b.click() });
-    }
-  }
   const report = offered('.hd-report, .rd-report');
   const archive = offered('.hd-archive, .rd-archive');
   const restore = offered('.hd-restore');
@@ -29619,7 +29606,7 @@ function runMoreItems(screen, { away = [], extra = [] } = {}) {
   if (report) run.push({ label: 'Report this run', onSelect: () => report.click() });
   if (archive) run.push({ label: 'Archive', danger: true, disabled: archive.disabled, title: archive.title, onSelect: () => archive.click() });
   else if (restore) run.push({ label: 'Restore', onSelect: () => restore.click() });
-  return [own, away, tools, run].filter((g) => g.length).flatMap((g, i) => (i ? [{ sep: true }, ...g] : g));
+  return [own, away, run].filter((g) => g.length).flatMap((g, i) => (i ? [{ sep: true }, ...g] : g));
 }
 /** The run page's one Archive (slice 2): confirm, DELETE, toast. `btn` is the hidden carrier the ⋯ item clicks; it
  *  holds the gate and the busy label. `rec` is the History row (id, projectKey, projectDir, title); `run` is the

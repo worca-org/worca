@@ -386,13 +386,19 @@ test('run page restyle 10 (C6): in the chat panel the group is a wrapping row un
   document.body.innerHTML = '';
 });
 
-test('run page restyle 09 (C3, S2): the tool group hides under 760px of the rd container, never by the window; the panel shows none', () => {
-  const cond = (r) => r.parentRule?.conditionText || r.parentRule?.media?.mediaText || r.parentRule?.cssText?.split('{')[0] || '';
+test('run page header: the tool group shows at every width (no container or viewport hide); the panel shows none', () => {
+  // The group never hides by width: when the title row has no room the controls wrap under the title instead.
   const hide = flat.filter((r) => r.parentRule && r.style.getPropertyValue('display') === 'none' && sels(r).some((s) => /\.rd-bar-end > \.tool-icons$/.test(s)));
-  assert.equal(hide.length, 1, hide.map((r) => r.selectorText).join(' | '));
-  assert.match(cond(hide[0]), /^(@container\s+)?rd \(max-width: ?759\.98px\)\s*$/);
-  assert.deepEqual(flat.filter((r) => /\.tool-icons/.test(r.selectorText) && /max-width:\s*760px/.test(cond(r))).map((r) => r.selectorText), [], 'no viewport rule');
-  // I17: no display on the group outside the container hide, so the panel's own hide still wins.
+  assert.deepEqual(hide.map((r) => r.selectorText), [], 'no width rule hides the run page\'s tool group');
+  // In the header's title row the controls wrap (right-aligned) when even their own row is too narrow: no button cut.
+  for (const k of ['rd', 'hd']) {
+    document.body.innerHTML = `<div class="${k}"><header class="${k}-header"><div class="${k}-row1"><h1 class="${k}-title"></h1>`
+      + '<span class="rd-bar-end"><span class="tool-icons" data-tool-icons></span></span></div></header></div>';
+    const end = document.querySelector('.rd-bar-end');
+    assert.equal(winning(end, 'flex-wrap').value, 'wrap', `${k}: the title row's controls wrap (by "${winning(end, 'flex-wrap').by}")`);
+    assert.equal(winning(end, 'justify-content').value, 'flex-end', `${k}: right-aligned`);
+  }
+  // I17: no display on the group, so the panel's own hide still wins.
   document.body.innerHTML = '<div class="crp"><div class="rd"><div class="rd-bar"><span class="rd-bar-end"><span class="tool-icons" data-tool-icons></span></span></div></div></div>';
   const group = document.querySelector('.tool-icons');
   assert.equal(winning(group, 'display').value, 'none', `the panel hides the tools (by "${winning(group, 'display').by}")`);

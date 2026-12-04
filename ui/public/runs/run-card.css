@@ -28,10 +28,11 @@
 /* The title shares its row with the controls, so a long name wraps to a second line instead of cutting off. */
 :is(.rd-row1 > .rd-title,.hd-row1 > .hd-title){white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;}
 :is(.rd-row1,.hd-row1):has(> .rd-bar-end){align-items:flex-start;}
-/* The title keeps a readable width: once it and the controls no longer fit one row, the controls move under it. */
+/* The title keeps a readable width: once it and the controls no longer fit one row, the controls move under it. Under
+   the title, when even their own row is too narrow, they wrap (right-aligned) rather than hide or cut a button. */
 :is(.rd-row1,.hd-row1):has(> .rd-bar-end){flex-wrap:wrap;row-gap:10px;}
 :is(.rd-row1 > .rd-title,.hd-row1 > .hd-title){flex:1 1 330px;}
-:is(.rd-row1,.hd-row1) > .rd-bar-end{flex-wrap:nowrap;}
+:is(.rd-row1,.hd-row1) > .rd-bar-end{flex-wrap:wrap;row-gap:8px;}
 /* The state line under the title (paintStateLine): dot or symbol, state word, step, on every tab. One line; the step
    gives way first. While a question waits it is a way to it (is-link). */
 .run-state-line{display:flex;align-items:center;min-width:0;margin-top:6px;font-size:var(--fs-body);line-height:var(--lh-body);}
