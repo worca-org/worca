@@ -261,3 +261,19 @@ test('level and git markers', () => {
   assert.equal(s.card('security').dataset.minLevel, 'simple');
   assert.deepEqual(all.filter((c) => c.needsGit).map((c) => c.id), ['diff']);
 });
+
+test('the Design tab ends with a Your designs link to #chat/new/design/all; other tabs and design off have none', () => {
+  const s = setup();
+  for (const t of ['build', 'review', 'automate']) {
+    s.block.select(t);
+    assert.equal(s.block.el.querySelector('.chat-feat-designs'), null, t);
+  }
+  s.block.select('design');
+  const a = s.block.el.querySelector('#chat-feat-panel').lastElementChild;
+  assert.equal(a.className, 'chat-feat-designs');
+  assert.equal(a.tagName, 'A');
+  assert.equal(a.textContent, 'Your designs');
+  assert.equal(a.getAttribute('href'), '#chat/new/design/all');
+  s.block.setDesignOn(false);
+  assert.equal(s.block.el.querySelector('.chat-feat-designs'), null);
+});

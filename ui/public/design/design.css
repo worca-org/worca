@@ -417,6 +417,10 @@ input.dsc-sound-key:focus-visible,input.dsc-sound-music:focus-visible{outline:2p
 /* A design card in the chat's transcript (design/chat-cards.mjs): the dock's card looks, outside the dock. */
 .dsc-card-host{display:block;min-width:0;}
 .dsc-card-host .dsc-round{color:var(--ink-2);font-size:var(--fs-meta);}
+/* The design-gate card (design/gate-card.mjs): one line and its buttons, in the chat's own row. */
+.dsc-gate{display:flex;flex-direction:column;gap:8px;}
+.dsc-gate .ask-card-note{color:var(--ink);font-size:var(--fs-body);}
+.dsc-gate .ask-mcard-actions{display:flex;gap:8px;flex-wrap:wrap;}
 .dsc-round-box{display:flex;flex-direction:column;gap:8px;}
 .dsc-card-host .chat-q .chat-rc-q-head{font-size:var(--fs-section);margin-bottom:10px;}
 .dsc-card-host .chat-rc-q .qblock{padding:14px;}

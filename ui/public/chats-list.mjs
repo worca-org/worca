@@ -9,7 +9,7 @@ import { chatBusyReason, CHAT_BUSY, chatGroupBusyText } from '../../src/shared/c
 
 export const CHATS_VIEW_KEY = 'worca-cc.chats.view';
 export const CHATS_LIST_W_KEY = 'worca-cc.chats.listWidth';
-export const CHATS_SHOW = Object.freeze([['all', 'All'], ['needs', 'Needs you'], ['archived', 'Archived']]);
+export const CHATS_SHOW = Object.freeze([['all', 'All'], ['needs', 'Needs you'], ['archived', 'Archived'], ['designs', 'Designs']]);
 export const CHATS_SORT = Object.freeze([['activity', 'Recent', 'Last activity'], ['created', 'Created'], ['title', 'A–Z', 'Title A–Z'], ['cost', 'Cost']]);
 // Date's third entry is its segment title in the View menu. The Runs list's Group by uses the same order and title.
 export const CHATS_GROUP = Object.freeze([['date', 'Date', DATE_GROUP_TITLE], ['project', 'Project'], ['topic', 'Topic'], ['none', 'None']]);
@@ -27,12 +27,15 @@ const pick = (list, v, d) => (list.some(([id]) => id === v) ? v : d);
 const labelOf = (list, id) => (list.find(([k]) => k === id) || [id, id])[1];
 /** A list entry's full name: its title when it has one ("Title A–Z"), else its label. */
 const fullName = (list, id) => { const e = list.find(([k]) => k === id); return e ? e[2] || e[1] : id; };
-export function cleanChatsView(v) {
-  return { show: pick(CHATS_SHOW, v?.show, 'all'), sort: pick(CHATS_SORT, v?.sort, 'activity'), groupBy: pick(CHATS_GROUP, v?.groupBy, 'date'),
+/** `designOn` false (the design flag is off): a stored Designs view reads as All. Nothing is written back, so the
+ *  person's pick returns with the flag. */
+export function cleanChatsView(v, { designOn = true } = {}) {
+  const show = pick(CHATS_SHOW, v?.show, 'all');
+  return { show: show === 'designs' && !designOn ? 'all' : show, sort: pick(CHATS_SORT, v?.sort, 'activity'), groupBy: pick(CHATS_GROUP, v?.groupBy, 'date'),
     runs: pick(CHATS_RUNS, v?.runs, 'nested') };
 }
-export function loadChatsView(storage) {
-  try { const raw = storage.getItem(CHATS_VIEW_KEY); return raw ? cleanChatsView(JSON.parse(raw)) : { ...DEFAULT_CHATS_VIEW }; } catch { return { ...DEFAULT_CHATS_VIEW }; }
+export function loadChatsView(storage, opts) {
+  try { const raw = storage.getItem(CHATS_VIEW_KEY); return raw ? cleanChatsView(JSON.parse(raw), opts) : { ...DEFAULT_CHATS_VIEW }; } catch { return { ...DEFAULT_CHATS_VIEW }; }
 }
 export function saveChatsView(storage, v) {
   try { storage.setItem(CHATS_VIEW_KEY, JSON.stringify(cleanChatsView(v))); } catch { /* private mode: the view lasts the session */ }
@@ -49,8 +52,8 @@ export function chatsViewChip(v, { shown = 0 } = {}) {
   return parts.join(' · ');
 }
 
-export function chatsViewMenuItems(v, counts, { onPick, mac = false }) {
-  return viewMenuItems(v, counts, { onPick, mac, showOpts: CHATS_SHOW, sortOpts: CHATS_SORT, groupOpts: CHATS_GROUP,
+export function chatsViewMenuItems(v, counts, { onPick, mac = false, designOn = true }) {
+  return viewMenuItems(v, counts, { onPick, mac, showOpts: designOn ? CHATS_SHOW : CHATS_SHOW.filter(([id]) => id !== 'designs'), sortOpts: CHATS_SORT, groupOpts: CHATS_GROUP,
     extraSegments: [{ label: 'Runs', key: 'runs', opts: CHATS_RUNS }] });
 }
 
