@@ -2,11 +2,11 @@
   "landed": [
     "08-1",
     "08-2",
-    "08-3"
+    "08-3",
+    "08-4"
   ],
   "files": {
     "src/cli/worca-cc.mjs": "08-12a",
-    "src/core/ask/proposal.mjs": "08-4",
     "src/core/ask/shape-tool-deps.mjs": "08-5",
     "src/core/chat/command-router.mjs": "08-8a",
     "src/core/chat/renderers.mjs": "08-8a",
@@ -18,6 +18,7 @@
     "src/core/pr-auto.mjs": "08-8b",
     "src/core/run-groups.mjs": "08-8b",
     "src/core/run-harness.mjs": "08-11",
+    "src/core/run-sequence-prepare.mjs": "08-8b",
     "src/shared/pr-auto.mjs": "08-8b",
     "src/shared/run-model.mjs": "08-7a",
     "ui/public/answerer.mjs": "08-12a",

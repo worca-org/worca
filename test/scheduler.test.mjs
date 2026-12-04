@@ -598,6 +598,12 @@ test('previousBranchesOf: a member whose branch was dropped (unchanged) chains f
   assert.deepEqual(previousBranchesOf('w0000009'), { sourceBranchByKey: { 'proj-a': 'worca/ws-a', 'proj-b': 'dev' } });
 });
 
+test('previousBranchesOf: a single-project run whose branch was dropped chains from its source', () => {
+  seedPipelineRow({ id: 'p000000d', title: 'Dropped', status: 'done', startedAt: new Date(T0).toISOString(),
+    branch: { source: 'main', feature: 'worca/x', branchKept: false, branchDeleted: { reason: 'unchanged' } } });
+  assert.deepEqual(previousBranchesOf('p000000d'), { sourceBranch: 'main' });
+});
+
 // Ship reads the same rule to follow a feature's branches. Imported here, so a missing export fails only this test.
 test('workBranchOf: the feature branch, or the source once the branch was dropped as unchanged', async () => {
   const { workBranchOf } = await import('../src/core/scheduler.mjs');
@@ -1324,6 +1330,16 @@ test('runChains({ keepDone }): a finished chain with a run that can have no PR i
   assert.equal(runChains({ keepDone: true, now: T0 }).some((c) => c.id === 'p:kn00000a'), false);
   const c = runChains({ keepDone: 'all', now: T0 }).find((x) => x.id === 'p:kn00000a');
   assert.deepEqual(c.members.map((m) => [m.canPr, m.stacks]), [[true, false], [false, true]]);
+});
+
+test('runChains: a member whose branch was dropped as unchanged (07-3 C14) keeps its name but can have no PR', () => {
+  chainRun('kd00000a', 'main', 'feat/kd-a');
+  seedPipelineRow({ id: 'kd00000b', title: 'kd00000b', status: 'done', startedAt: new Date(T0).toISOString(),
+    branch: { source: 'main', feature: 'feat/kd-b', branchKept: false, branchDeleted: { reason: 'unchanged', at: '2026-06-02T01:00:00Z' } } });
+  chainFire('kd00000b', { kind: 'pipeline', id: 'kd00000a' });
+  const c = runChains({ keepDone: 'all', now: T0 }).find((x) => x.id === 'p:kd00000a');
+  assert.deepEqual(c.members.map((m) => m.canPr), [true, false]);
+  assert.equal(runChains({ keepDone: true, now: T0 }).some((x) => x.id === 'p:kd00000a'), false, 'a finished chain that cannot ship is not listed');
 });
 
 // ── scheduled resume (v44) ──────────────────────────────────────────────────

@@ -675,51 +675,35 @@ test('s18: the guide and the design system say a failed Verifier round or an ope
   assert.deepEqual(missing(design, [/failed Verifier round or an open confirmation outranks In review/i]), [], 'design-system.md');
 });
 
-test('ask screens s2 (R-po-6): Requirements first describes the flag-on card and Settings › Chat "Your role", and keeps the flag-off sentence; Who is asking points there', () => {
+test('ask screens s2 (R-po-6): Requirements first describes the flag-on card and keeps the flag-off sentence; no Settings › Chat role and no Who is asking (plan 08, 08-4)', () => {
   const requirements = flat(section(read('shape-it-first.md'), 'Requirements first'));
   assert.ok(requirements.includes('You lead as'), 'the flag-off sentence stays');
-  for (const term of ['shaperSmallRuns', 'Your role', 'Supported by', 'Settings › Chat', 'Shape requirements', 'saved lead, else Product']) {
+  for (const term of ['shaperSmallRuns', 'Your role', 'Supported by', 'Shape requirements', 'saved lead, else Product']) {
     assert.ok(requirements.includes(term), `"${term}" in Requirements first`);
   }
-  const small = section(read('shape-it-first.md'), 'Small runs (`shaperSmallRuns`)');
-  const asking = flat((small.split('\n**Who is asking.**')[1] || '').split('\n### ')[0]);
-  assert.ok(asking.includes('(#requirements-first)'), 'the Who is asking paragraph points at the card');
+  assert.ok(!requirements.includes('Settings › Chat'), 'the Settings › Chat "Your role" row left');
+  assert.ok(!requirements.includes('Who is asking'), 'no pointer to the removed paragraph');
+  assert.ok(!read('shape-it-first.md').includes('**Who is asking.**'), 'the composer\'s role button left');
 });
 
-// Shaper ask screens, slice 3: the Guide job on Models, and the Guide switch and line in the composer.
-test('ask screens s3 (R-arch-3): docs/models.md names the Guide job with its flag, under Helper jobs\' wording', () => {
-  const blocks = read('models.md').split(/\n\n+/);
-  assert.ok(blocks.some((b) => /\bRefiner\b/.test(b) && b.includes('shaperSmallRuns')), 'a paragraph names Refiner and shaperSmallRuns together');
-  assert.match(read('models.md'), /^\|[^\n]*Helper jobs › Refiner\b[^\n]*\|/m, 'a Refiner row in the models table');
-});
-
-test('Refiner (R-arch-3): the Refiner paragraph of docs/models.md names the switch and the job, and says the setting, fields and codes keep guide', () => {
+// Plan 08, 08-4: the Refiner job row and the composer's switch left; the setting and the code name stay.
+test('R-arch-3 (plan 08, 08-4): docs/models.md has no Refiner job row and no Refiner switch; its paragraph says the setting and the code name stay', () => {
+  const doc = read('models.md');
+  assert.doesNotMatch(doc, /Helper jobs › (Refiner|Guide)\b/, 'no Refiner row in the models table or the text');
+  assert.doesNotMatch(doc, /Refiner switch|role picker/);
   const text = guideJob();
   assert.ok(text, 'a "*Refiner* is" paragraph, before the Requirements interview one');
-  assert.deepEqual(missing(text, ["composer's Refiner switch", 'Helper jobs › Refiner',
-    'The setting is stored as `guideModel`, and its API fields and error codes keep the `guide` name.']), []);
-  assert.doesNotMatch(text, /Guide switch|Helper jobs › Guide/);
+  assert.deepEqual(missing(text, ['no row under Helper jobs', 'no switch in the chat composer', 'stored as `guideModel`',
+    'its API fields and error codes keep the `guide` name']), []);
 });
 
-test('Refiner (R-arch-3): a Refiner paragraph, right after Who is asking, names the switch, the job and its messages and says guide stays in code', () => {
-  const small = section(read('shape-it-first.md'), 'Small runs (`shaperSmallRuns`)');
-  const paragraphs = small.split(/\n\s*\n/).map((p) => p.trim());
-  const who = paragraphs.findIndex((p) => p.startsWith('**Who is asking.**'));
-  assert.ok(who >= 0, 'the "**Who is asking.**" paragraph');
-  const text = flat(paragraphs[who + 1] || '');
-  assert.ok(text.startsWith('**Refiner.**'), 'a "**Refiner.**" paragraph after **Who is asking.**');
-  assert.deepEqual(missing(text, [/\bswitch\b/i, 'Models › Jobs', /\bmessages\b/i, /\bfields\b/i, /error codes/i, /CSS classes/i, '`guide`']), []);
+test('Refiner (R-arch-3): the Refiner paragraph keeps the messages and the code name, and names no switch, no Models › Jobs row and no role button', () => {
+  const text = flat(smallParagraphs().find((p) => p.startsWith('**Refiner.**')) || '');
+  assert.ok(text, 'the "**Refiner.**" paragraph');
+  assert.deepEqual(missing(text, [/\bmessages\b/i, /\bfields\b/i, /error codes/i, /CSS classes/i, '`guide`',
+    'no role button and no Refiner switch any more', 'Models › Jobs has no Refiner row']), []);
+  assert.doesNotMatch(text, /\.ask-guide-sw|composer's bar|before the model picker|Runs on /);
   assert.doesNotMatch(text, HOME_PATH);
-});
-
-// Shaper ask screens, slice 4: what the Guide job is asked and what it returns.
-test('slice 4: the Guide paragraph of docs/models.md says what Guide is asked, what it returns and the 8000 limit', () => {
-  const doc = read('models.md');
-  const at = doc.indexOf('\n*Refiner* is ');
-  const end = doc.indexOf('\nThe *Requirements interview* helper', at);
-  assert.ok(at >= 0 && end > at, 'the Refiner paragraph, before the Requirements interview one');
-  assert.deepEqual(missing(flat(doc.slice(at, end)), [/\bfive\b|\b5\b/i, /\bcovered\b/i, /\bquestion\b/i, /\bplain\b/i, /\btechnical\b/i,
-    /\bsmall\b/i, /\bmedium\b/i, /\blarge\b/i, /\b8,?000\b/]), []);
 });
 
 // The quiet composer: nothing from Refiner before Send, and its switch in the composer's bar.
@@ -745,34 +729,27 @@ test('quiet composer: a Quiet composer paragraph after Refiner says nothing show
   assert.deepEqual(['Write it out', 'Checking your prompt', 'the composer says the size in words'].filter((t) => whole.includes(t)), []);
 });
 
-test('Refiner: the paragraph names the switch in the bar before the model picker and quotes both tip sentences', () => {
-  const text = flat(smallParagraphs().find((p) => p.startsWith('**Refiner.**')) || '');
-  assert.ok(text, 'the "**Refiner.**" paragraph');
-  assert.deepEqual(missing(text, [/composer's bar/i, /before the model picker/i, TIP_START, ...TIP_ENDS]), []);
+test('Refiner: no doc quotes the switch\'s tip any more (plan 08, 08-4)', () => {
+  for (const name of ['shape-it-first.md', 'models.md', 'chat-home.md', 'design-system.md']) {
+    const text = flat(read(name));
+    assert.deepEqual([TIP_START, ...TIP_ENDS].filter((t) => text.includes(t)), [], name);
+  }
 });
 
-test('design system: Composer bar describes the switch before the model picker with its wrapping tip, and no Guide line or rows', () => {
+test('design system: Composer bar has no Refiner switch and no role picker, and no Guide line or rows (plan 08, 08-4)', () => {
   const bar = designPart('Composer bar');
-  assert.deepEqual(missing(bar, ['.ask-guide-sw', '[data-ask-model-btn]', /flex:\s?none/, 'data-tip', 'aria-description']), []);
+  assert.deepEqual(missing(bar, ['data-tip', 'The lead row above the field holds the intent pin, and nothing else.']), []);
+  assert.deepEqual(['.ask-guide-sw', 'Refiner switch', 'role picker', '.is-folded'].filter((t) => bar.includes(t)), []);
   assert.deepEqual(['.ask-guide-rows', '.ask-guide-t', '.ask-guide-fold', '.ask-guide-do', '.ask-guide-ans', 'Sending works as it is.', 'Write it out']
     .filter((t) => bar.includes(t)), []);
   assert.doesNotMatch(bar, HOME_PATH);
 });
 
-test('chat-home\'s Guide bullet names the switch in the docked bar and nothing before Send', () => {
-  const bullet = flat(section(read('chat-home.md'), 'Ask worca beside the page')
-    .split(/\n(?=- |\n|## )/).find((b) => /^- \*\*(Guide|Refiner)\.\*\*/.test(b)) || '');
-  assert.ok(bullet, 'a "- **Guide.**" bullet');
-  assert.deepEqual(missing(bullet, [/\bswitch\b/i, /\bbar\b/i, /before (you press )?Send/i, /\bnothing\b|\bno\b[^.]*\b(call|line)/i]), []);
-  assert.deepEqual(['Write it out', 'Undo', 'Add on a gap row', 'Large: several runs', '2 seconds'].filter((t) => bullet.includes(t)), []);
-  assert.doesNotMatch(bullet, HOME_PATH);
-});
-
-test('models.md\'s Refiner paragraph says the composer makes no Refiner call before Send', () => {
-  const text = guideJob();
-  assert.ok(text, 'the "*Refiner* is" paragraph');
-  assert.deepEqual(missing(text, [/composer makes no Refiner call before (you press )?Send/i]), []);
-  assert.deepEqual(['Write it out', 'Add on a gap row', 'composer shows the size'].filter((t) => text.includes(t)), []);
+test('chat-home has no Guide or Refiner bullet and no "Your role" beside the page (plan 08, 08-4)', () => {
+  const part = section(read('chat-home.md'), 'Ask worca beside the page');
+  assert.ok(part, 'the section');
+  assert.equal(part.split(/\n(?=- |\n|## )/).some((b) => /^- \*\*(Guide|Refiner)\.\*\*/.test(b)), false);
+  assert.doesNotMatch(part, /Your role|Refiner switch/);
 });
 
 /** The `*Refiner* is …` paragraph of docs/models.md, up to the Requirements interview one (flattened), or ''. */

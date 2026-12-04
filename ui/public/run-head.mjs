@@ -194,7 +194,10 @@ function runHead(f) {
   if (f.kept) {
     const act = !f.kept.provisional;
     // A failed run keeps its failure line (the bigger news) and its Report; any other run reads the amber kept line.
-    const status = m.state === 'failed' ? (failed ? { line: failed } : null) : { ...AMBER, line: 'Needs you · the changes could not be committed' };
+    // 07-3 C18.11: a run whose steps do not change the project left its files uncommitted on purpose.
+    const keptLine = f.kept.notWritten ? 'Needs you · the changes were left uncommitted: this run\'s steps do not change the project'
+      : 'Needs you · the changes could not be committed';
+    const status = m.state === 'failed' ? (failed ? { line: failed } : null) : { ...AMBER, line: keptLine };
     return { key: 'kept', status, cta: null,
       before: act ? [btn('discard-kept', 'Discard', { title: 'Save a patch of anything uncommitted, then remove the local copy. The branch is kept.' })] : [],
       after: [...(act ? [btn('apply-kept', 'Apply to branch', { primary: true, title: 'Commit the kept work onto the branch, then remove the local copy' })] : []), ...report] };

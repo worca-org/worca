@@ -61,6 +61,8 @@ project's working tree, so nothing is ever committed to your repo.
                                         per chat; NULL = none).
                                         v113: the built-in Build a plan workflow (wf_build_plan), seeded once
                                         like Promo video; refreshed on later bumps only while untouched.
+                                        v115: the built-in Shaper workflow (wf_plans), seeded once like
+                                        Build a plan; refreshed on later bumps only while untouched.
   backup-<ts>/                          legacy JSON archived on first upgrade (see below)
   store/no-project-00000000/            runs without a project: one store, the History group "No project";
                                         a run's work/ moves into its pipeline folder as work/ when it ends

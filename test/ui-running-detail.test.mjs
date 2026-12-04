@@ -318,6 +318,17 @@ test('retained work renders from branch.commitFailed and binds Discard exactly o
     detail: 'Nothing uncommitted needed saving.', action: '' }, 'no Details when no patch was saved');
 });
 
+test('07-3 C18.11: a live run whose steps do not change the project reads the left-uncommitted line', async () => {
+  const { window, recv } = await openDetail();
+  window.__np.getRun(ID).pipelineId = P1;
+  recv({ type: 'state', runId: ID, status: 'done', steps: [],
+    branch: { source: 'main', feature: 'worca-cc/auth', worktreeDir: '/tmp/wt',
+      commitFailed: { code: 'not_written', step: 'not-written', message: "This run's steps do not change the project." } } });
+  await settle(window);
+  assert.equal(window.document.querySelector('#run-detail .rd-sheet .run-status').dataset.line,
+    'Needs you · the changes were left uncommitted: this run\'s steps do not change the project');
+});
+
 // The success path of setupDiscardWorktreeButton was written for History, which
 // rebuilds its whole screen afterwards. The Running detail reuses the button and
 // derives retention from r.branch.commitFailed — which the server clears only in
@@ -2273,6 +2284,21 @@ async function openChainRoute(ctx) {
   await settle(ctx.window, 8);
   return ctx.window.document.querySelector('#run-detail .rd-route');
 }
+
+// 07-3 C14 reach: a run that changed nothing keeps its feature name in the state frame, but its branch was dropped at
+// teardown. The live route never names it (nor offers to copy it) while no History row names a branch.
+test('live: a finished run whose branch was dropped as unchanged names no branch on its route', async () => {
+  const ctx = await bootRunning({ rows: [] });
+  frame(ctx, { type: 'run-created', runId: R2, title: 'Two', projectDir: PROJECT, status: 'running', startedAt: '2026-08-19T10:00:00Z', kind: 'run' });
+  frame(ctx, { type: 'state', runId: R2, id: P2, status: 'done', stepper: GLANCE_MANIFEST, active: [], steps: GLANCE_STEPS(), subAgents: [],
+    totalCostUsd: 0.5, branch: { source: 'main', feature: 'feat/gone-c14', branchKept: false, worktreeRemoved: true,
+      branchDeleted: { reason: 'unchanged', at: '2026-08-19T10:05:00Z' } } });
+  go(ctx.window, `running/${R2}`);
+  await settle(ctx.window, 8);
+  const route = ctx.window.document.querySelector('#run-detail .rd-route');
+  assert.ok(route && route.querySelector('.rd-route-row'), 'the route is painted');
+  assert.doesNotMatch(route.textContent, /feat\/gone-c14/);
+});
 
 test('s2: a deep-linked live chain run builds on Run 1 and lands when the chain ships; one /api/schedules ask', async () => {
   const ctx = await bootRunning({ rows: [RUN1_ROW()] });

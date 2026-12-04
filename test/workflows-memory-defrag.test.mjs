@@ -75,7 +75,7 @@ test('Auto never mints the id; the Ask catalog lists the built-ins default first
     loadAgentRegistry: () => loadAgentRegistry(),
   });
   const cat = await buildCatalog();
-  assert.deepEqual(cat.workflows.map((w) => w.id), [GRAPH_DEFAULT_WORKFLOW.id, 'wf_lean_build', 'wf_memory_defrag', 'wf_shape', 'wf_x'], 'a stored twin of the built-in id is dropped');
+  assert.deepEqual(cat.workflows.map((w) => w.id), [GRAPH_DEFAULT_WORKFLOW.id, 'wf_lean_build', 'wf_memory_defrag', 'wf_x'], 'a stored twin of the built-in id is dropped');
   assert.equal(cat.workflows[2].name, 'Memory defragment');
   assert.deepEqual(cat.workflows[2].steps, [[{ nodeId: 'n_defrag', key: 'memoryDefragmenter', displayName: 'Memory defragment', description: 'Restructures one memory scope: merges duplicates, splits overgrown topics, drops stale rules, tightens hooks.' }]]);
   assert.ok(!cat.workflows.some((w) => w.id === AUTO_WORKFLOW_ID), 'Auto stays out of the catalog');

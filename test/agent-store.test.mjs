@@ -194,6 +194,14 @@ test('a complete v2 PUT CLEARS the optional capability surface', async () => {
   assert.equal(partial.meta.description, 'partial edit');
 });
 
+test('07-3: writesProject:false is cleared by a complete v2 PUT and kept by a body-only or partial save', async () => {
+  const on = await updateAgent('docsWriter', { meta: { ...META, writesProject: false } });
+  assert.equal(on.meta.writesProject, false);
+  assert.equal((await updateAgent('docsWriter', { markdown: `${MD}\nbody\n` })).meta.writesProject, false, 'a body-only save keeps it');
+  assert.equal((await updateAgent('docsWriter', { meta: { description: 'partial' } })).meta.writesProject, false, 'a partial meta save keeps it');
+  assert.equal((await updateAgent('docsWriter', { meta: { ...META } })).meta.writesProject, undefined, 'the editor turning it off clears it');
+});
+
 test('an unknown mockRole is a warning, not a 400', async () => {
   const { meta } = await createAgent({
     meta: { ...META, displayName: 'Mocky', mockRole: 'no-such-role' }, markdown: MD,

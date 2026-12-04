@@ -104,6 +104,27 @@ test('done with no commits ahead: nothing opened', async () => {
   assert.deepEqual(logTexts(w), ['Pull request not opened: the run committed no work on feat/x']);
 });
 
+test('a branch dropped as unchanged (07-3 C14) opens nothing, though a newer run reuses its name with commits', async () => {
+  const w = world({ runs: { r1: { pa: PA() } } });   // branchExists and commitsAhead both answer yes: the reused name
+  await w.fin.afterSettled(st({ branch: { feature: 'feat/x', source: 'main', branchKept: false, branchDeleted: { reason: 'unchanged', at: 'x' } } }));
+  assert.equal(w.opened.length, 0);
+  assert.deepEqual(logTexts(w), ['Pull request not opened: the run committed no work on a branch']);
+});
+
+test('a branch record whose commitFailed.code is not_written records \'the run committed no work\', and a commit_failed one keeps \'the run kept uncommitted work\'', async () => {
+  const notWritten = world({ runs: { r1: { pa: PA() } } });
+  notWritten.commits = false;   // the branch never moved: the kept checkout holds it with no commit
+  await notWritten.fin.afterSettled(st({ branch: { feature: 'feat/x', source: 'main',
+    commitFailed: { code: 'not_written', step: 'not-written', message: 'This run\'s steps do not change the project. 1 changed file was left uncommitted: src/x.js' } } }));
+  assert.equal(notWritten.opened.length, 0);
+  assert.deepEqual(logTexts(notWritten), ['Pull request not opened: the run committed no work on feat/x']);
+  assert.equal(outcomeOf(notWritten).final, true);
+  const failed = world({ runs: { r1: { pa: PA() } } });
+  await failed.fin.afterSettled(st({ branch: { feature: 'feat/x', source: 'main', commitFailed: { code: 'commit_failed', step: 'commit' } } }));
+  assert.equal(failed.opened.length, 0);
+  assert.deepEqual(logTexts(failed), ['Pull request not opened: the run kept uncommitted work (commit failed at git commit)']);
+});
+
 test('already has a PR: nothing opened (a closed one does not count)', async () => {
   const w = world({ runs: { r1: { pa: PA() } } });
   w.prs.r1 = { url: 'https://github.com/o/r/pull/5', state: 'OPEN' };
@@ -885,6 +906,16 @@ test('sequence, one: a member with a failed commit blocks the PR with its notice
   assert.deepEqual(w.notifs.map((n) => [n.kind, n.pipelineId, n.message]), [['pr_auto', 'm2', text]]);
   assert.deepEqual(w.logs.filter((l) => l.text === text).map((l) => l.id), ['m2']);
   assert.deepEqual(seqOutcomes(w), [['skipped', true], ['skipped', true], ['skipped', true], ['skipped', true]], 'Δ3: no member waits forever');
+});
+
+test('a sequence whose member is kept for not_written still refuses its one pull request', async () => {
+  const w = seqWorld();
+  w.states.m2 = member(2, { branch: { feature: 'feat/m2', source: 'main', commitFailed: { code: 'not_written', step: 'not-written' } } });
+  for (const k of [1, 2, 3, 4]) await w.fin.afterSettled(member(k));
+  await w.fin.onSequenceEnded(SEQ);
+  assert.equal(w.seqOpened.length, 0, 'never the member\'s empty branch as the head of the one PR');
+  const text = 'One pull request for “Team accounts” was not opened: run 2 kept uncommitted work, so the last branch does not hold every run\'s work. Create each run\'s PR from its page.';
+  assert.deepEqual(w.notifs.map((n) => [n.kind, n.pipelineId, n.message]), [['pr_auto', 'm2', text]]);
 });
 
 test('one: the working member ends after Cancel the rest and no pull request opens', async () => {

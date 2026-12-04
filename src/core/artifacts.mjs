@@ -26,7 +26,7 @@ import { branchExists, diffShortstat, anyPrHost, commitsAhead, withRefSnapshot }
 import { readPrStatusFor } from './pr-status-read.mjs';
 import { getDb, tx } from './db.mjs';
 import { cleanOutcome } from './run-rounds.mjs';
-import { rollupMemberPrs, workspaceMembers, changedFileCount } from './workspace-prs.mjs';
+import { rollupMemberPrs, workspaceMembers, changedFileCount, liveFeature } from './workspace-prs.mjs';
 import { RUN_LOG_FILE } from './run-log.mjs';
 import { readRunLedger } from './metrics/ledger.mjs';
 import { readPolicyState } from './policy/state.mjs';
@@ -2596,7 +2596,10 @@ function wireRoundOf(m) {
 
 async function rowToHistoryEntry(row, repoDir = null, opts = {}) {
   const branchObj = j(row.branch, null);
-  const feature = branchObj?.feature ?? (typeof branchObj === 'string' ? branchObj : null);
+  // 07-3 C14: a single run that changed nothing keeps its feature name in the record, but its branch was dropped at
+  // teardown: the entry names no branch (as membersOfRow's branchOf), so nothing offers or diffs a branch that is gone.
+  const dropped = !!branchObj?.branchDeleted && row.target !== 'workspace';
+  const feature = dropped ? null : branchObj?.feature ?? (typeof branchObj === 'string' ? branchObj : null);
   const source = branchObj?.source ?? null;
   const results = opts.lite ? null : await readResultsJson(row.dir);
   const frozen = frozenDiffCounts(results);
@@ -2958,7 +2961,7 @@ export function prTargetsOfRun(pipelineId) {
     }
   }
   const branch = j(row.branch, null);
-  const head = branch?.feature ?? (typeof branch === 'string' ? branch : null);
+  const head = branch && typeof branch === 'object' ? liveFeature(branch) : (typeof branch === 'string' ? branch : null);   // 07-3 C14
   const projectDir = isWs ? readStoreMeta(row.workspace_key)?.projectPaths?.[0] : projectDirOfRow(row);
   return projectDir && head ? [{ projectDir, head, prUrl: row.pr_url || null }] : [];
 }

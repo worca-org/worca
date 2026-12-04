@@ -34,6 +34,14 @@ test('the round card carries the same branch and the same PR; Start starts the r
   assert.deepEqual(started[0].extra, { _roundOf: { pipelineId: 'aaaa0002', round: 2, request: 'make it blue' } });
 });
 
+test('the changes card of a dropped branch: sourceBranch is the source, no sameAsSource', () => {
+  const card = runChangesCard({ text: 'make it blue', run: { ...RUN, pr: null,
+    branch: { ...RUN.branch, branchKept: false, branchDeleted: { reason: 'unchanged', at: 'x' } } } });
+  assert.equal(card.landing.kind, 'follow-up');
+  assert.equal(card.run.sourceBranch, 'dev');
+  assert.equal('sameAsSource' in card.run, false, 'never "same branch" on a branch that is gone');
+});
+
 test('the round number is read at Start: a fix round that ran since the card was posted moves it on', async () => {
   const card = runChangesCard({ text: 'make it blue', run: RUN });
   const started = [];

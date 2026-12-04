@@ -244,7 +244,7 @@ import { buildJobs, jobsSaved, jobsSaveBody, jobsDirty } from './models/jobs-mod
 import { renderJobs, openOverrideMenu } from './models/jobs-view.mjs';
 import { openModelPicker } from './models/model-picker.mjs';
 import { modelTrigger, columnsValue } from './models/model-columns.mjs';
-import { renderChatSettings, collectChatSettings, renderScriptToolsToggle, collectScriptToolsToggle, renderSuggestionsToggle, collectSuggestionsToggle, renderSummariesToggle, collectSummariesToggle, renderAskWebFields, collectAskWebFields, mountRoleSetting } from './chat-settings-view.mjs';
+import { renderChatSettings, collectChatSettings, renderScriptToolsToggle, collectScriptToolsToggle, renderSuggestionsToggle, collectSuggestionsToggle, renderSummariesToggle, collectSummariesToggle, renderReplyToRunsToggle, collectReplyToRunsToggle, renderAskWebFields, collectAskWebFields } from './chat-settings-view.mjs';
 import { renderCredentials } from './credentials-view.mjs';
 import { renderExtensionPairings, browserLabel, formatPairCode, renderExtensionInstall, selectInstallBrowser, detectBrowser } from './extension-settings-view.mjs';
 import { mountNetworkProxyCard } from './settings-network-proxy.mjs';
@@ -396,8 +396,6 @@ import { pageTitle } from './topnav.mjs';
 import { activityCounts } from './activity-model.mjs';
 import { createChatHome, findFollowingThread } from './chat/home.mjs';
 import { installIntentAddon } from './chat/intent.mjs';
-import { installRolePicker } from './chat/role-picker.mjs';
-import { installGuideLine, refreshGuideLine } from './chat/guide-line.mjs';
 import { needsYouItems as chatNeedsYouItems } from './runs-list.mjs';
 import { createActivityMenu } from './activity-menu.mjs';
 import { createAwayScreensaver } from './away-screensaver.mjs';
@@ -551,7 +549,6 @@ let chatPanelRouter = null;    // (segments: ['<runId>', '<tab>'?]) => void — 
 let chatPanelContext = null;   // () => ({ runId?, pipelineId?, projectDir?, projectKey?, workspaceId?, runPage?, diffPath? })
 let chatEntryPending = false;  // openChat() is routing to a bare #chat: enterChatView reopens the LAST chat, not an unread one
 let chatComposerAdd = null;    // openChat()'s {quote, text} while it routes: enterChatView adds it to the chat that opens
-let pendingShapeEntry = null;   // the New run link (§3.6): {text}, armed once Chat home is open
 const chatDeps = {
   openRunPanel: (ref, opts) => chatOpenRunPage(ref, opts),
   openArtifact: (ref, artifact) => chatDeps.openRunPanel(ref, { tab: 'artifacts' }),
@@ -8131,14 +8128,6 @@ el.mdFile.addEventListener('change', async () => {
   } catch (e) {
     el.mdFileName.textContent = `failed to read: ${e.message}`;
   }
-});
-
-// Shape it first's New run link (§3.6): the Markdown goes to the Chat home with Shaper armed.
-document.getElementById('shapeChatLinkBtn')?.addEventListener('click', () => {
-  pendingShapeEntry = { text: el.promptMarkdown ? el.promptMarkdown.value.trim() : '' };
-  // The link lives on #new, and enterChatView swaps #chat/new to #chat at once, so the address is never already
-  // #chat/new here: this always fires a hashchange. Home: `head` is set, so no last-chat pick.
-  location.hash = 'chat/new';
 });
 
 // Selected extra files live in this array, not in the <input>: a FileList is
@@ -18520,6 +18509,8 @@ function paintAskSettings(data) {
   if (scriptHost) scriptHost.replaceChildren(renderScriptToolsToggle({ prefs: data.chat || {} }, { doc: document }));
   const suggestHost = document.getElementById('ask-suggestions-host');
   if (suggestHost) suggestHost.replaceChildren(renderSuggestionsToggle({ prefs: data.chat || {} }, { doc: document }));
+  const runRepliesHost = document.getElementById('ask-run-replies-host');
+  if (runRepliesHost) runRepliesHost.replaceChildren(renderReplyToRunsToggle({ prefs: data.chat || {} }, { doc: document }));
   const summariesHost = document.getElementById('ask-summaries-host');
   if (summariesHost) summariesHost.replaceChildren(renderSummariesToggle({ prefs: data.chat || {} }, { doc: document }));
   setChatSummariesPref(data.chat);
@@ -18574,10 +18565,12 @@ function saveAskLimits(e) {
   const askWebBody = webHost ? collectAskWebFields(webHost) : null;   // null = the web fields were not touched
   const suggestHost = document.getElementById('ask-suggestions-host');
   const summariesHost = document.getElementById('ask-summaries-host');
+  const runRepliesHost = document.getElementById('ask-run-replies-host');
   const chat = {
     ...(scriptHost ? collectScriptToolsToggle(scriptHost) : {}),
     ...(suggestHost ? collectSuggestionsToggle(suggestHost) : {}),
     ...(summariesHost ? collectSummariesToggle(summariesHost) : {}),
+    ...(runRepliesHost ? collectReplyToRunsToggle(runRepliesHost) : {}),
   };
   postAskLimits({ askMaxTurns, askMaxBudgetUsd,
     ...(Object.keys(chat).length ? { chat } : {}),
@@ -21248,7 +21241,7 @@ function jobsData() {
   }
   return {
     settings: j.settings || {}, steps: j.config?.steps || [], catalog: j.config?.catalog || [], engines: j.engines, locks: addEngineLocks(),
-    flags: { requirements: flagOn('requirements'), design: flagOn('design'), smartRunNaming: flagOn('smartRunNaming'), commandSummaries: flagOn('commandSummaries'), shaperSmallRuns: flagOn('shaperSmallRuns') },
+    flags: { requirements: flagOn('requirements'), design: flagOn('design'), smartRunNaming: flagOn('smartRunNaming'), commandSummaries: flagOn('commandSummaries') },
     testable,
   };
 }
@@ -21404,7 +21397,6 @@ async function saveJobs(btn) {
   syncRunEngine(j.settings);
   reportStatus(el.modelsJobsMsg, 'form-msg', 'Saved.', 'ok');
   renderJobsTab();
-  refreshGuideLine();   // the composer's Refiner tip names the model just picked
 }
 
 /** The tab's clicks (one delegate on #jobs-root): the harness tiles, Default for new runs, the role tiles and row
@@ -29630,7 +29622,9 @@ function paintHdBanners(screen, record, data) {
     recoveryPatch: recoveryPatchKind(data.artifacts),
   });
   const cur = () => hdCurrentRecord(record);
-  screen._headKept = model && model.kind === 'retained' ? { provisional: !!provisional, recovery: recoveryLinkOf(record.projectDir || null, record, model),
+  // 07-3 C18.11: notWritten picks the run head's kept line for a run whose steps do not change the project.
+  screen._headKept = model && model.kind === 'retained' ? { provisional: !!provisional, notWritten: model.members.every((m) => m.code === 'not_written'),
+    recovery: recoveryLinkOf(record.projectDir || null, record, model),
     commands: retainedCommands(model), onApply: (btn) => applyRetainedFlow(btn, cur(), model),
     onDiscard: (btn) => discardRetainedWorktree(btn, cur().projectDir || null, cur()) } : null;
   paintHdHead(screen, cur(), data);
@@ -29796,7 +29790,8 @@ function hdBaseMembers(record, data) {
   }
   const br = st.branch || {};
   if (BASE_PR_FINAL.has(prStateOf(record && record.pr))) return [];
-  return br.feature ? [{ key: null, name: null, rec: newerBaseCheck(br.baseCheck, record && record.baseCheck),
+  // 07-3 C14: a single run's branch dropped as unchanged is gone, as a dropped member's is above.
+  return br.feature && !br.branchDeleted ? [{ key: null, name: null, rec: newerBaseCheck(br.baseCheck, record && record.baseCheck),
     published: br.published || null, resolving: !!br.baseResolve, prOpen: prStateOf(record && record.pr) === 'OPEN' }] : [];
 }
 
@@ -41489,7 +41484,8 @@ function paintRdHead(screen, r, m = rdModel(r)) {
     m: pageModel(m), mode, gitChrome: gitOn() && isGitRun(r), kept, repaint,
     // A live run has no History row yet: the state frame keeps its branch record and the sticky source (onState).
     liveSource: r.branchSource || (r.branch && typeof r.branch === 'object' && r.branch.source) || '',
-    liveBranch: (r.branch && typeof r.branch === 'object' && r.branch.feature) || r.branchFeature || '',
+    // 07-3 C14: a run that changed nothing keeps its feature name, but its branch was dropped at teardown.
+    liveBranch: (r.branch && typeof r.branch === 'object' && !r.branch.branchDeleted && r.branch.feature) || (r.branch && r.branch.branchDeleted ? '' : r.branchFeature) || '',
     pipelineId: r.pipelineId || '',
     folder: bar ? { state: bar.state, total: changesCounts(changes).total, dir: r.projectDir || '' } : null,
     canTry: !!(rec && rec.branch) && terminal && !kept && !!r.pipelineId,
@@ -41756,7 +41752,7 @@ function paintRdWorktreeNotice(screen, r) {
     if (open && runDetailState.runId === r.runId) paintRdBanners(open, r);
   };
   // Slice 3 (D13): the card head carries Discard · Apply to branch, the route the patch and the commands.
-  screen._headKept = model && model.kind === 'retained' ? { provisional: !!model.provisional,
+  screen._headKept = model && model.kind === 'retained' ? { provisional: !!model.provisional, notWritten: model.members.every((m) => m.code === 'not_written'),
     recovery: r.pipelineId ? recoveryLinkOf(r.projectDir || null, rdNoticeCarrier(r), model) : null, commands: retainedCommands(model),
     onApply: (btn) => applyRetainedFlow(btn, rdNoticeCarrier(r), model, () => { r._retainedApplied = true; repaint(); }),
     onDiscard: (btn) => discardRetainedWorktree(btn, r.projectDir || null, rdNoticeCarrier(r), () => { r._retainedDiscarded = true; repaint(); }) } : null;
@@ -43678,7 +43674,6 @@ function showSettingsTab(param = '') {
   if (tab === 'presets') void loadPresetsView();
   if (tab === 'automations') void loadAutomationsView();
   if (tab === 'ask') void paintAskMcpBlock(document.getElementById('ask-mcp-host'), { api: mcpApi });
-  if (tab === 'ask') chatRoleRow.refresh();
   if (tab === 'guardrails') loadGuardrailsView(sub);
   if (tab === 'memory') loadMemoryTab(sub);
   if (tab === 'experimental') loadFlagsTab(sub);
@@ -44182,12 +44177,6 @@ function enterChatView(param = '', prevView = null) {
     const add = chatComposerAdd;
     chatComposerAdd = null;
     chatAddToComposer(add);
-  }
-  // The New run link's entry: consumed on ANY Chat entry, so a stale one (home never reached) can't arm a later visit.
-  if (pendingShapeEntry) {
-    const { text } = pendingShapeEntry;
-    pendingShapeEntry = null;
-    if (!threadId && chatIntent.set('shape', { focus: true }) && text) chatPrefill(text);
   }
   if (typeof chatPanelRouter === 'function') {
     try { chatPanelRouter(parts[1] === 'run' ? parts.slice(2) : []); } catch (e) { console.warn('[worca] the chat panel route failed', e); }
@@ -45579,9 +45568,6 @@ const chatHomeTimers = {
   clearTimeout: (t) => clearTimeout(t),
 };
 const chatIntent = installIntentAddon({ onSend: () => { chatHome?.armFlip(); } });
-const chatRole = installRolePicker({ intent: chatIntent });
-installGuideLine({ intent: chatIntent });
-const chatRoleRow = mountRoleSetting(document.getElementById('chatRoleHost'), chatRole, { doc: document });
 
 // ── Chat home (worca Chat P6) ──────────────────────────────────────────────────────────────────────────────
 // The hero, quick actions, Needs you / Running / Recent chats / Workflows and the promos, inside the Chat page's

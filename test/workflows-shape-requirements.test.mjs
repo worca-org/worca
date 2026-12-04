@@ -140,7 +140,7 @@ test('readWorkflow resolves both ids; save and delete refuse them; never listed,
   assert.ok(!(await listWorkflows()).some((w) => SHAPE_REQ_WORKFLOW_IDS.includes(w.id)));
   const listed = await (await fetch(`${base}/api/workflows`)).json();
   const ids = (Array.isArray(listed) ? listed : listed.workflows || []).map((w) => w.id);
-  assert.ok(ids.includes('wf_shape'), 'the listing answered');
+  assert.ok(ids.includes('wf_default'), 'the listing answered');
   assert.equal(ids.some((id) => SHAPE_REQ_WORKFLOW_IDS.includes(id)), false);
   assert.equal((await autoCandidates()).some((w) => SHAPE_REQ_WORKFLOW_IDS.includes(w.id)), false);
 });

@@ -8,7 +8,7 @@ import * as ShipCard from '../ui/public/shape/ship-card.mjs';
 // Slice 7: the judged ledger, as the server builds it with the flag on.
 import { shipLedger } from '../src/shared/shape/ship-ledger.mjs';
 import { icon } from '../ui/public/icons.mjs';
-import { ROLE_ICONS, NO_ROLE_ICON } from '../ui/public/chat/role-picker.mjs';
+import { ROLE_ICONS, NO_ROLE_ICON } from '../ui/public/shape/role-icons.mjs';
 import { perspectiveOfRole } from '../src/shared/shape/feature-record.mjs';
 import { readFileSync } from 'node:fs';
 import { cssRules } from './helpers/css-rules.mjs';

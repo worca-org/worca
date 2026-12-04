@@ -72,6 +72,7 @@ import { askLimits, ASK_LIMITS } from './limits.mjs';
 import { chatDescriptor, chatEngineGate } from '../engines/chat.mjs';
 import { chatModelRates } from './chat-price.mjs';
 import { codexMemoryLine } from './prompt.mjs';
+import { RUN_EVENT_NOT_APPLIED, RUN_EVENT_PARENT_REFUSED, capTurnLimits } from './run-events.mjs';
 import { resolveJobModel } from '../model-roles.mjs';
 import { mentionedRefs } from './contexts.mjs';
 import {
@@ -89,8 +90,7 @@ const TERMINAL = new Set(['done', 'stopped', 'error']);
 // worca Chat P2 (review P2-1): what a sub-agent's chat-action call asked for, in the "Not applied: …" notice.
 const SUB_ACTION_WORDS = Object.freeze({ change_setting: 'change a setting', pause_run: 'pause a run', resume_run: 'resume a run',
   propose_stop_run: 'stop a run', send_direction: 'send a direction to a run', propose_pull_request: 'create a PR',
-  propose_changes: 'propose changes', route_message: 'route a message',
-  change_requirement: 'change a requirement' });
+  propose_changes: 'propose changes' });
 
 // The classified notice's raw-detail cap — the runner's own reject is already
 // tail-capped tighter than this; the slice(-N) here only bounds the unusual
@@ -167,6 +167,7 @@ class AskTurn extends EventEmitter {
     suggest = false,
     widgets = false,
     turnOrigin = null,
+    limitsCap = null,
     deps = {},
   } = {}) {
     super();
@@ -223,6 +224,8 @@ class AskTurn extends EventEmitter {
     // 'person', 'event', 'run-event'). Both reach the tool server: the per-turn config, or the relay under isolation.
     this.widgets = widgets === true;
     this.turnOrigin = typeof turnOrigin === 'string' && turnOrigin ? turnOrigin : null;
+    // Plan 06 C13: a woken turn's cap on the chat's limits (RUN_EVENT_LIMITS: toolCalls, budgetUsd); null = the chat's own.
+    this.limitsCap = limitsCap && typeof limitsCap === 'object' ? limitsCap : null;
     this.suggestionPromise = Promise.resolve();   // stored for test determinism, never awaited by run()
     this._replyText = '';                         // the finished reply's text (set in _complete), the suggestion's input
     this.commands = null;
@@ -576,6 +579,12 @@ class AskTurn extends EventEmitter {
     let out = null;
     try { out = JSON.parse(text); } catch { out = null; }
     if (!out || out.ok !== true) return;
+    // Plan 06 C11: a turn a run event woke never acts, whatever the tool child answered.
+    if (this.turnOrigin === 'run-event' && RUN_EVENT_PARENT_REFUSED.includes(name)) {
+      const notice = this.reducer.addBlock({ kind: 'notice', text: RUN_EVENT_NOT_APPLIED });
+      if (notice) this._persistBlocks();
+      return;
+    }
     const scheduleVerb = name === 'pause_schedule' || name === 'resume_schedule';
     if (sub && !scheduleVerb) {
       const notice = this.reducer.addBlock({ kind: 'notice', text: `Not applied: a sub-agent asked to ${SUB_ACTION_WORDS[name] || 'act'} — ask again in this chat` });
@@ -1637,7 +1646,9 @@ class AskTurn extends EventEmitter {
       // flag-first is kept as defensive style (plugin-shim.mjs:164 precedent).
       timer = d.setTimeout(() => { this.timedOut = true; try { this.abort.abort(); } catch { /* ignore */ } }, d.limits.turnTimeoutMs);
       // D12: read fresh every turn. The pinned project's team policy may start the limits off (team-policy §5).
-      const limitsNow = d.askLimits({ projectKey: this.pinnedScope?.projectKey || null });
+      const limitsAsked = d.askLimits({ projectKey: this.pinnedScope?.projectKey || null });
+      // Plan 06 C13: a woken turn's cap; an engine worca has no price for keeps its own budget.
+      const limitsNow = this.limitsCap ? capTurnLimits(limitsAsked, this.limitsCap, { priced: !this.lockedDown || !!this._ratesFor(this.model) }) : limitsAsked;
       if (this.lockedDown) {
         out = await this._engineGate(limitsNow);
         // A refused turn never starts the engine — not even for the title, which falls back to the prompt's own words,

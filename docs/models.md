@@ -496,7 +496,6 @@ their factory default applies to role reviews only:
 | Models › Jobs › Steps › Requirements Review | role reviews of the requirements (Shaper with requirements first) | Sonnet 5.5 · medium |
 | Models › Jobs › Helper jobs › Second-opinion reviewer | the one role a role review names as its second opinion (Shaper's Product reviewer) | Opus 5.5 · medium |
 | Models › Jobs › Helper jobs › Memory defragment | the Memory defragment run | Sonnet 5 |
-| Models › Jobs › Helper jobs › Refiner | the quick check of a Shaper prompt in the chat composer (`shaperSmallRuns`) | your Quick jobs role (else Haiku 5.5) |
 | Settings › Runs › Workspaces | the workspace scan | on Claude Code: your Everyday tasks role (else Sonnet 5 · medium), project agents `sonnet` · medium; on another engine: the engine's Workspace scan helper slot, then its Everyday tasks role, then its Worca default, else the scan asks for a model, and the project agents run on the scan model |
 
 **Which engine a workspace scan runs on.** The wizard, the pick-a-model window and Settings › Runs › Workspaces
@@ -857,17 +856,9 @@ free model touching only the pipeline steps. Command summaries' redaction is bes
 switch in Settings › Chat turns the job off. A changed Command summaries model applies to new
 commands within a minute, while lines already written stay until a restart.
 
-*Refiner* is the quick check of a Shaper prompt from the chat composer, made after you press Send, listed under Helper jobs only
-while the shaperSmallRuns flag is on (`shaperSmallRuns`). It takes a model and an effort, on the
-Claude Code tile only (`guideModel`, user-level); unset, it follows the Quick jobs role, else Worca's
-Quick default; when neither can run, Refiner makes no call. Change it at Models › Jobs › Helper jobs › Refiner: the composer's Refiner switch
-names the model in its tooltip and follows a save without a reload. Refiner is asked the prompt
-alone: no chat, no files, no role name and no tools, from an empty folder. It checks five things in
-the asker's wording, plain for Product, UX and Compliance and technical otherwise: who it is for,
-what they get, what starts it, its limits and how you know it worked. For each check it returns
-covered or one open question, plus a size of small, medium or large. A prompt over 8000 characters
-is not sent, and with the Refiner switch off nothing is sent. The check's wording follows the role picked in the
-composer's role picker. The composer makes no Refiner call before you press Send. The setting is stored as `guideModel`, and its API fields and error codes keep the `guide` name.
+*Refiner* is the old Shaper's story check. It has no row under Helper jobs and no switch in the chat composer any more
+(plan 08): the chat no longer sends a prompt to it. Its setting stays stored as `guideModel` until the old Shaper
+leaves, and its API fields and error codes keep the `guide` name.
 
 The *Requirements interview* helper (the Requirements page's product briefs, code looks and interview
 rounds) runs on Claude only and is set per user. Unlike Memory defragment, it takes an effort without a

@@ -455,29 +455,10 @@ export function createAskTools(deps) {
     return deps.design;
   };
 
-  // No perspective keys means no shape fields: an empty enum would accept no perspective at all.
-  const shapeOn = Array.isArray(deps.perspectiveKeys) && deps.perspectiveKeys.length > 0;
-  const PERSPECTIVE_LIST = { type: 'array', items: { type: 'string', enum: [...(deps.perspectiveKeys || [])] } };
-  const SHAPE_PROPS = shapeOn ? {
-    shape: { type: 'object', additionalProperties: false,
-      description: 'Shaper: the run asks at most 3 questions, writes the plan for these perspectives and waits for the user to approve it before anything is built. The workflow is picked for you: leave workflowId out. Never with when, every or after.',
-      properties: {
-        perspectives: { ...PERSPECTIVE_LIST, description: 'product is always on; add the 2–4 that fit the task' },
-        slices: { type: 'string', enum: ['auto', 'off'], description: 'plan in slices: "auto" (the default) lets the run cut a large task into 2–5 sequential slices, each its own run and pull request; "off" plans it as one' },
-      } },
-    assess: { type: 'object', additionalProperties: false, required: ['size', 'openDecisions'],
-      description: 'your judgement of the task, on every coding run; on a shaped run only `size` is read: the card offers Shaper when it is large or leaves 2+ decisions open',
-      properties: {
-        size: { type: 'string', enum: ['small', 'medium', 'large'] },
-        openDecisions: { type: 'array', items: { type: 'string' }, maxItems: 6,
-          description: 'decisions the brief leaves open that change what gets built and the repo cannot answer; [] when none' },
-        perspectives: { ...PERSPECTIVE_LIST, description: 'the perspectives you would pick if it were shaped' },
-      } },
-  } : {};
-  // Shaper (ordinary stays ordinary): propose_changes / route_message, listed only with the chatActions bundle, the gate
-  // and a thread that follows a run or a feature (shape-tool-deps.mjs). The child checks; the PARENT posts the card.
+  // Ask for changes on a finished run (plan 08, D4): propose_changes, listed only with the chatActions bundle, the gate
+  // and a thread that follows a run (shape-tool-deps.mjs). The child checks; the PARENT posts the card.
   const shapeTools = deps.shapeTools && typeof deps.shapeTools.check === 'function' ? deps.shapeTools : null;
-  const shapeToolsOn = shapeOn && !!deps.chatActions && !!shapeTools && typeof shapeTools.follows === 'function' && shapeTools.follows() === true;
+  const changesOn = !!deps.chatActions && !!shapeTools && typeof shapeTools.follows === 'function' && shapeTools.follows() === true;
 
   // Tool families in their own modules (security-tools.mjs): each gets this closure's helpers and adds its defs and
   // handlers, listed and called like the rest (no import: deps.toolFamilies carries them).
@@ -557,10 +538,9 @@ export function createAskTools(deps) {
         sourceBranchByKey: { type: 'object', description: 'workspace only: per-member source branch overrides keyed by project key', additionalProperties: { type: 'string' } },
         commentIds: { type: 'array', items: { type: 'string' },
           description: 'diff comment ids (dc_…) this run is meant to address. They are stamped with the run id once the user confirms the card AND the run actually starts; nothing is resolved.' },
-        ...SHAPE_PROPS,
         pr: { type: 'object', additionalProperties: false,
-          description: 'open a pull request when the run finishes — only when the user asks. open: none | draft | ready; slices (project runs, planned by Shaper): each = a stacked PR per slice, one = one PR for the whole feature. Omit it to follow the project\'s or workspace\'s setting (the card shows it).',
-          properties: { open: { type: 'string', enum: ['none', 'draft', 'ready'] }, slices: { type: 'string', enum: ['each', 'one'] } } },
+          description: 'open a pull request when the run finishes — only when the user asks. open: none | draft | ready. Omit it to follow the project\'s or workspace\'s setting (the card shows it).',
+          properties: { open: { type: 'string', enum: ['none', 'draft', 'ready'] } } },
         ...SCHEDULE_FIELDS,
         replaces: SCHEMA.s('the card id (card_…) of your own open proposal in this chat that this one revises: that card steps back') }, ['brief']) },
     { name: 'propose_workflow',
@@ -1118,21 +1098,11 @@ export function createAskTools(deps) {
         description: 'Offer a pull request for a finished run with changes: puts a card in the chat whose button opens the Create PR dialog, where the user reviews the description and opens the pull request — nothing is pushed until they do. Never claim a pull request was opened — the card says so. Only from your own turn.',
         inputSchema: CHAT_RUN_REF },
     ] : []),
-    ...(shapeToolsOn ? [
+    ...(changesOn ? [
       { name: 'propose_changes',
-        description: 'Shaper: when the user asks to change the work of a finished run or a finished feature this chat follows, put a Changes card in the chat. worca picks where it lands: a new round on the same branch (and the same pull request), before Ship, or a follow-up run from the base once merged. Nothing starts until the user presses the card\'s button. Never for a question, a summary or thanks; never while a Plan or Split step is open (it is answered on its step card). A feature with runs still to go takes route_message instead. Returns {ok:true} or {ok:false, error} saying why not. Only from your own turn.',
-        inputSchema: SCHEMA.obj({ pipelineId: SCHEMA.s('the run (8-hex id) this chat follows, or any run of its feature'),
+        description: 'When the user asks to change the work of a finished run this chat follows, put a Changes card in the chat. worca picks where it lands: a new round on the same branch (and the same pull request), or a follow-up run from the base once merged. Nothing starts until the user presses the card\'s button. Never for a question, a summary or thanks. Returns {ok:true} or {ok:false, error} saying why not. Only from your own turn.',
+        inputSchema: SCHEMA.obj({ pipelineId: SCHEMA.s('the run (8-hex id) this chat follows'),
           request: SCHEMA.s('the change, in the user\'s words') }, ['pipelineId', 'request']) },
-      { name: 'route_message',
-        description: 'Shaper: when the user brings a new idea or change while the feature this chat follows still has runs to go, put a "Where does this go?" card in the chat: Add to the feature, Own run now (from the base, its own pull request) or Save for later. An edit to an agreed requirement\'s text (an R-id) takes change_requirement when it is listed. guess = your pick (add, own or save), reason = one short line why; the user can pick another. Never for a question, a summary or thanks; never while a Plan or Split step is open. Returns {ok:true} or {ok:false, error}. Only from your own turn.',
-        inputSchema: SCHEMA.obj({ featureId: SCHEMA.s('the feature this chat follows'), text: SCHEMA.s('the idea, in the user\'s words'),
-          guess: { type: 'string', enum: ['add', 'own', 'save'], description: 'add | own | save' },
-          reason: SCHEMA.s('one short line: why this guess') }, ['featureId', 'text', 'guess', 'reason']) },
-      // Small runs C4 (D13): only with Shaper small runs on.
-      ...(shapeTools.smallRuns === true ? [{ name: 'change_requirement',
-        description: 'For a Shaper feature whose runs own its requirements: when the user asks to change the text of an agreed requirement (an R-id such as R-po-3) of the feature this chat follows, put a requirement-change card in the chat. text = the requirement\'s new text (300 characters at most), reason = one short line why. worca lands it by where the run that owns the requirement is: not started, running, or finished (a small change run). Nothing changes until the user presses the card\'s button. A new idea is not a requirement change: use route_message for it. Never while a Plan or Split step is open. Returns {ok:true} or {ok:false, error}. Only from your own turn.',
-        inputSchema: SCHEMA.obj({ featureId: SCHEMA.s('the feature this chat follows'), requirement: SCHEMA.s('the agreed requirement id, e.g. R-po-3'),
-          text: SCHEMA.s('the requirement\'s new text'), reason: SCHEMA.s('one short line: why it changes') }, ['featureId', 'requirement', 'text', 'reason']) }] : []),
     ] : []),
     ...(deps.chatQuestions ? [{ name: 'ask_question',
       description: 'Ask the user ONE question that the chat shows as native controls (this chat is a chat-channel conversation, e.g. Discord). answer "choice": 2–25 options, each {id, label, description?} — the user picks exactly one. answer "text": the user types a short answer (no options). Use it only when you cannot continue without the answer and the answer is a bounded pick or a short text; never to confirm a run (propose_run makes its own card) and never to ask several things at once. It decides nothing: END YOUR TURN right after it. The app sends "[worca event] question card <id> answered: …" with the answer; continue from it. Returns {ok:true, card} or {ok:false, errors}.',
@@ -1281,7 +1251,8 @@ export function createAskTools(deps) {
       startedAt: row.started_at ?? null,
       updatedAt: row.updated_at ?? null,
       // A run on its source branch that merged back: its work is ON the source, its own branch is gone.
-      branch: (branch.sameAsSource === true && branch.mergeBack?.merged === true ? branch.source : branch.feature) ?? null,
+      // A run that changed nothing (07-3 C14): its branch was dropped at teardown, so it names none.
+      branch: (branch.branchDeleted ? null : branch.sameAsSource === true && branch.mergeBack?.merged === true ? branch.source : branch.feature) ?? null,
       sourceBranch: branch.source ?? null,
       ...(branch.sameAsSource === true ? { onSourceBranch: true, mergedBack: branch.mergeBack ? branch.mergeBack.merged === true : null } : {}),
       // #527: the commit the run actually started from (only runs that recorded one).
@@ -1923,9 +1894,9 @@ export function createAskTools(deps) {
     if (!deps.chatActions || typeof deps.chatActions !== 'object') throw new AskToolError(`${tool}: unavailable`);
     return deps.chatActions;
   };
-  const SHAPE_CARD_NOTE = 'worca puts the card in the chat right after this call, or a notice says why not. Nothing starts until the user presses its button: never say it started.';
-  const shapeToolOf = (tool) => {
-    if (!shapeToolsOn) throw new AskToolError(`${tool}: unavailable`);   // not listed: gate off, no thread, or none followed
+  const CHANGES_CARD_NOTE = 'worca puts the card in the chat right after this call, or a notice says why not. Nothing starts until the user presses its button: never say it started.';
+  const changesToolOf = (tool) => {
+    if (!changesOn) throw new AskToolError(`${tool}: unavailable`);   // not listed: gate off, no thread, or none followed
     return shapeTools;
   };
   async function chatRunOf(input, tool) {
@@ -3365,7 +3336,8 @@ export function createAskTools(deps) {
         if (!CHAT_DONE.has(String(row.status))) return { ok: false, error: `the run is ${row.status}; a pull request is for a finished run` };
         if (row.target !== 'workspace') {      // a workspace run keeps its branches per member (workspace_meta)
           const branch = parseJson(row.branch, null);
-          if (!branch || !branch.feature) return { ok: false, error: 'the run has no feature branch' };
+          // 07-3 C14: a run that changed nothing keeps its feature name, but its branch was dropped at teardown.
+          if (!branch || !branch.feature || branch.branchDeleted) return { ok: false, error: 'the run has no feature branch' };
           // Merged back into its source: the work is already on the source (head == base), there is nothing to review in a PR.
           if (branch.sameAsSource === true && branch.mergeBack?.merged !== false) {
             return { ok: false, error: branch.mergeBack?.merged === true
@@ -3379,26 +3351,11 @@ export function createAskTools(deps) {
       return { ok: true, requested: { kind: 'pull-request', runId }, note: 'A card offers it; the user opens the pull request from its Create PR dialog. Never say one was opened.' };
     },
     async propose_changes(input) {
-      const st = shapeToolOf('propose_changes');
+      const st = changesToolOf('propose_changes');
       const req = { pipelineId: str(input.pipelineId), request: str(input.request) };
       const r = st.check('changes', req);
       if (!r || r.ok !== true) return { ok: false, error: (r && r.error) || 'not available here' };
-      return { ok: true, requested: { kind: 'changes', ...req }, note: SHAPE_CARD_NOTE };
-    },
-    async change_requirement(input) {
-      const st = shapeToolOf('change_requirement');
-      if (st.smallRuns !== true) throw new AskToolError('change_requirement: unavailable');
-      const req = { featureId: str(input.featureId), requirement: str(input.requirement), text: str(input.text), reason: str(input.reason) };
-      const r = st.check('requirement', req);
-      if (!r || r.ok !== true) return { ok: false, error: (r && r.error) || 'not available here' };
-      return { ok: true, requested: { kind: 'requirement', ...req }, note: SHAPE_CARD_NOTE };
-    },
-    async route_message(input) {
-      const st = shapeToolOf('route_message');
-      const req = { featureId: str(input.featureId), text: str(input.text), guess: str(input.guess), reason: str(input.reason) };
-      const r = st.check('route', req);
-      if (!r || r.ok !== true) return { ok: false, error: (r && r.error) || 'not available here' };
-      return { ok: true, requested: { kind: 'route', ...req }, note: SHAPE_CARD_NOTE };
+      return { ok: true, requested: { kind: 'changes', ...req }, note: CHANGES_CARD_NOTE };
     },
   };
 
@@ -3408,6 +3365,9 @@ export function createAskTools(deps) {
     list: () => defs.filter((d) => (!composerMode || COMPOSER_ALLOW.has(d.name))
       && !(gitOff() && GIT_ONLY_ASK_TOOLS.includes(d.name))).map((d) => ({ ...d })),
     async call(name, input) {
+      // Plan 06 C11: a turn a run event woke may call only its allow list (run-events.mjs, merged into the deps by
+      // createAskToolServer); every other name, one in neither list too, is refused. Missing deps refuse everything.
+      if (deps.turnOrigin === 'run-event' && !(typeof deps.runEventToolAllowed === 'function' && deps.runEventToolAllowed(name))) throw new AskToolError(deps.runEventNotApplied || 'Not applied.');
       if (gitOff() && GIT_ONLY_ASK_TOOLS.includes(name)) throw new AskToolError(`${name}: git is not installed on this machine`);
       if (composerMode && !COMPOSER_ALLOW.has(name)) throw new AskToolError(`${name}: not available in the Workflows chat`);
       if (!deps.design && DESIGN_TOOLS.has(name)) throw new AskToolError(`${name}: only a chat with a design builds a design`);

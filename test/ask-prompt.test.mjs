@@ -1009,37 +1009,28 @@ test('the composer prompt names every placeable agent (all domains, no cap); Ask
   assert.doesNotMatch(buildSystemPrompt(cat, {}), /\n- deckBuilder "/, 'Ask\'s propose_workflow list stays the coding vocabulary');
 });
 
-// ── Shape it first (spec D9) ─────────────────────────────────────────────────
+// ── Plan 08, 08-4: the old Shaper left the chat ─────────────────────────────────
 
-test('shape section: after mcp and before commands, only with shape; the default prompt is unchanged', async () => {
-  const { renderShapeSection } = await import('../src/core/ask/prompt.mjs');
+test('the prompt has no "## Shaper" heading for any options, and no export renders one', async () => {
+  const mod = await import('../src/core/ask/prompt.mjs');
+  assert.equal('renderShapeSection' in mod, false);
   const cat = { projects: [], workspaces: [], workflows: [] };
   const plain = buildSystemPrompt(cat);
-  assert.equal(buildSystemPrompt(cat, { shape: false }), plain);
-  assert.equal(buildSystemPrompt(cat, { shape: true }), `${plain}\n\n${renderShapeSection()}`);
-  assert.equal(buildSystemPrompt(cat, { shape: true, commands: true }), `${plain}\n\n${renderShapeSection()}\n\n${renderCommandsSection()}`, 'commands stay last');
-  const s = renderShapeSection();
-  assert.match(s, /^## Shaper\n/);
-  for (const phrase of ['shape: { perspectives }', 'at most 3 questions', 'Shape this task first', 'assess: { size, openDecisions, perspectives }',
-    'Never give workflowId, when, every or after with shape']) assert.ok(s.includes(phrase), `states: ${phrase}`);
-  for (const phrase of ['planned in slices', "`slices: 'auto'`", "`slices: 'off'`", 'On every propose_run for a coding task, shaped or not',
-    'on a shaped run only its size is read']) assert.ok(s.includes(phrase), `states: ${phrase}`);
-  for (const phrase of ['propose_changes', 'route_message', 'never takes either tool', 'answered on its step card']) assert.ok(s.includes(phrase), `states: ${phrase}`);
-  assert.ok(s.includes('An edit to the text of an agreed requirement (an R-id) takes change_requirement when it is listed; a new idea takes route_message.'), 'C4: route or change');
-  assert.ok(!s.includes('On every other propose_run'), 'the old contradicting opening is gone');
-  assert.ok(!/^\s*\d+\. /m.test(s), 'not a numbered rule');
-  for (const key of ['implementer', 'planner', 'refiner', 'reviewer', 'clarify', 'decomposer']) assert.ok(!s.includes(key), `no agent key (${key})`);
+  for (const opts of [{ shape: true }, { shape: true, commands: true }, { shape: true, chat: { platform: 'discord' } }, { commands: true, tabs: true, widgets: true }]) {
+    const p = buildSystemPrompt(cat, opts);
+    assert.doesNotMatch(p, /^## Shaper$/m, JSON.stringify(opts));
+    for (const w of ['route_message', 'change_requirement', 'assess: {']) assert.ok(!p.includes(w), `${JSON.stringify(opts)}: ${w}`);
+  }
+  assert.equal(buildSystemPrompt(cat, { shape: true }), plain, 'shape is no option: the prompt is byte-identical');
 });
 
-test('Shaper thread facts: a feature line and a followed-run line; none without ctx.shape', () => {
+test('thread facts: a followed-run line; a feature gives no line; none without ctx.shape', () => {
   const f = buildContextHeader({ shape: { feature: { id: 'f1', title: 'Charts', status: 'active', next: 3, shipPr: null,
     runs: [{ index: 1, state: 'done', pr: { number: 7, state: 'open' } }, { index: 2, state: 'running', pr: null }, { index: 3, state: 'planned', pr: null }],
     open: { index: 2, step: 'Plan' } } } });
-  assert.match(f, /^feature f1 "Charts" active: run 1 done PR #7 open, run 2 running, run 3 planned · next run 3 · open step: Plan of run 2 \(answered on its step card\)$/m);
+  assert.ok(!/^feature /m.test(f), 'the feature branch is gone');
   const r = buildContextHeader({ shape: { run: { id: 'aaaa0002', title: 'Add a chart', status: 'done', finished: true, pr: { number: 41, state: 'open' }, rounds: 2 } } });
   assert.match(r, /^followed run aaaa0002 "Add a chart" done PR #41 open · 2 rounds$/m);
-  const rp = buildContextHeader({ shape: { feature: { id: 'f1', title: 'Charts', status: 'active', next: null, shipPr: null, runs: [], open: { index: null, step: 'Plan' } } } });
-  assert.match(rp, /· open step: Plan of the re-plan \(answered on its step card\)$/m, 'a re-plan ask has no run index');
   assert.ok(!/^(feature|followed run) /m.test(buildContextHeader({})));
 });
 
@@ -1100,21 +1091,20 @@ test('rule 19 points PR lookups at list_runs pr', () => {
 
 // ── Freeform chat: a thread mirrored to a chat app ──────────────────────────────
 
-test('chat channel section: only for a mirrored thread, after shape and before commands; names only buttons that exist there', async () => {
-  const { renderShapeSection } = await import('../src/core/ask/prompt.mjs');
+test('chat channel section: only for a mirrored thread, after mcp and before commands; names only buttons that exist there', async () => {
   const cat = { projects: [], workspaces: [], workflows: [] };
-  const plain = buildSystemPrompt(cat, { shape: true });
-  assert.equal(buildSystemPrompt(cat, { shape: true, chat: null }), plain, 'an unbound thread is byte-identical');
+  const plain = buildSystemPrompt(cat);
+  assert.equal(buildSystemPrompt(cat, { chat: null }), plain, 'an unbound thread is byte-identical');
   const s = renderChatChannelSection({ platform: 'discord' });
-  assert.equal(buildSystemPrompt(cat, { shape: true, chat: { platform: 'discord' } }), `${plain}\n\n${s}`);
-  assert.equal(buildSystemPrompt(cat, { shape: true, commands: true, chat: { platform: 'discord' } }),
+  assert.equal(buildSystemPrompt(cat, { chat: { platform: 'discord' } }), `${plain}\n\n${s}`);
+  assert.equal(buildSystemPrompt(cat, { commands: true, chat: { platform: 'discord' } }),
     `${plain}\n\n${s}\n\n${renderCommandsSection()}`, 'commands stay last');
-  assert.ok(buildSystemPrompt(cat, { shape: true }).includes(renderShapeSection()));
   assert.match(s, /^## Chat channel\n/);
   assert.match(s, /a Discord thread/);
   assert.match(renderChatChannelSection({}), /a chat-app thread/);
   assert.match(s, /Start run, Not now and Request changes there, also when it carries `source`/);
-  for (const k of ['presetId', 'when, every or after', 'a shape', 'attachmentIds']) assert.ok(s.includes(k), k);
+  assert.ok(s.includes('A card with presetId, a schedule (when, every or after) or attachmentIds shows no Start button there'), 'the chat channel sentence names presetId, a schedule and attachmentIds only');
+  assert.ok(!s.includes('a shape'));
   assert.ok(s.includes('A propose_run_sequence card shows no Start button there: it is started in worca.'), '05-5 (C15): card-render gives it no Start');   // card-render NATIVE_RUN_EXCLUDES + attachments
   assert.match(s, /A typed "ok", "yes" or "go" is a message, not an approval: nothing starts from text/);
   assert.doesNotMatch(s, /press Start(?! run)/i);
@@ -1221,4 +1211,14 @@ test('context header: the widgets line', () => {
   const shed = buildContextHeader(ctx, { maxChars: h.length - 1 });
   assert.ok(!shed.includes('widgets:'), 'then shed last');
   assert.ok(shed.endsWith('[/worca context]'));
+});
+
+test('rule 4 carries the planning sentence once, word for word C17, and no workflow id', () => {
+  const C17 = 'A workflow whose agents only write plans suits work that is worth planning before it is built; its plans are built by later runs.';
+  const rule4 = ASK_SYSTEM_RULES.split('\n').find((l) => l.startsWith('4. '));
+  assert.ok(rule4, 'rule 4 is there');
+  assert.equal(ASK_SYSTEM_RULES.split(C17).length - 1, 1, 'the sentence is in the rules once');
+  assert.ok(rule4.includes('only a complete plan from the user that already lists every reader may skip it. ' + C17),
+    'it follows the readers sentence, one space after it');
+  assert.doesNotMatch(rule4, /\bwf_[a-z0-9_]+/, 'rule 4 names no workflow id');
 });

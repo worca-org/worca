@@ -71,6 +71,7 @@ import {
   RETAIN_REASONS, removeRunMcpConfig,
 } from './run-manifest.mjs';
 import { removeRunScratch } from './run-manifest.mjs';
+import { writesProjectOf, notWrittenText } from '../shared/graph/writes-project.mjs';
 import { manifestEngines, manifestWithoutEngines } from '../shared/graph/manifest.mjs';
 import { assembleRunContext, renderContextAudit, renderSkillAudit, MCP_GRANT_MODE, discoverProjectSettings, skillsRelFor, realDirsBelow } from './run-context.mjs';
 import { createRunLogWriter, RUN_LOG_FILE, RUN_LOG_KIND } from './run-log.mjs';
@@ -6157,7 +6158,8 @@ export class RunHarness extends EventEmitter {
       return;
     }
     // branch:null — the branch is kept (done/error/stopped alike), except after a merge back:
-    // the source then holds the same commit and the hidden branch is redundant.
+    // the source then holds the same commit and the hidden branch is redundant. A branch this run
+    // created and never moved is dropped below (C14).
     const res = await removeWorktree({
       projectDir: this.projectDir,
       worktreeDir: info.worktreeDir,
@@ -6168,16 +6170,18 @@ export class RunHarness extends EventEmitter {
     for (const s of res.steps.filter((x) => !x.ok)) {
       this._log('worktree', 'warn', `teardown ${s.step} failed: ${s.stderr || 'unknown error'}`, errStreamAttr(s.stderr));
     }
+    // C14: a branch this run created and never moved carries no change: dropped, as the detached teardown does.
+    const dropped = !merged && await this._dropUnchangedMemberBranch(key, info, this.state.branch);
     if (this.pipeline) {
       await appendAudit(
         this.pipeline.dir,
-        `Worktree removed at \`${info.worktreeDir}\` (${merged ? 'deleted' : 'kept'} branch \`${info.branch}\`).`,
+        `Worktree removed at \`${info.worktreeDir}\` (${dropped ? `deleted branch \`${info.branch}\` — no changes` : `${merged ? 'deleted' : 'kept'} branch \`${info.branch}\``}).`,
       ).catch(() => {});
     }
     // Reflect the post-teardown reality in state for any late observer.
     if (this.state.branch) {
       this.state.branch.worktreeRemoved = true;
-      this.state.branch.branchKept = !merged;
+      this.state.branch.branchKept = !merged && !dropped;
     }
     this.workDir = this.projectDir;
     await this._persist().catch(() => {});
@@ -6556,8 +6560,9 @@ export class RunHarness extends EventEmitter {
   async _recordCommitFailure(result, { key = null, info, branchRecord } = {}) {
     if (result?.ok !== false) return false;
     const message = result.message || `git ${result.step || 'commit'} failed`;
+    const notWritten = result.code === RETAIN_REASONS.NOT_WRITTEN;   // 07-3 C18.8: nothing failed, the run kept its files
     const record = {
-      code: RETAIN_REASONS.COMMIT_FAILED,
+      code: result.code || RETAIN_REASONS.COMMIT_FAILED,
       step: result.step,
       message,
       at: new Date().toISOString(),
@@ -6584,12 +6589,13 @@ export class RunHarness extends EventEmitter {
     target.worktreeRemoved = false;
     target.branchKept = true;
     const prefix = key ? `${key}: ` : '';
-    this._log('git', 'warn',
-      `${prefix}commit failed at git ${result.step} (${message}) — KEEPING the worktree at ${info?.worktreeDir}`,
+    this._log('git', 'warn', notWritten
+      ? `${prefix}${message} — keeping the checkout at ${info?.worktreeDir}`
+      : `${prefix}commit failed at git ${result.step} (${message}) — KEEPING the worktree at ${info?.worktreeDir}`,
       result.fromStderr ? ERR_STREAM : null);
     if (this.pipeline) {
-      await appendAudit(this.pipeline.dir,
-        `Commit FAILED for \`${info?.branch || '(unknown)'}\` at git ${result.step}: ${message}. ` +
+      await appendAudit(this.pipeline.dir, notWritten ? message
+        : `Commit FAILED for \`${info?.branch || '(unknown)'}\` at git ${result.step}: ${message}. ` +
         `Worktree RETAINED at \`${info?.worktreeDir || '(unknown)'}\`.`).catch(() => {});
     }
     // Persist NOW. The callers' later _persist() is best-effort/swallowed; the
@@ -6687,9 +6693,10 @@ export class RunHarness extends EventEmitter {
   }
 
   /**
-   * "Affected projects only" (workspace runs): at TERMINAL teardown — after the commit
-   * step, on the non-retained path, once the checkout is gone — a member branch this run
-   * CREATED and never moved carries no change, so it is deleted instead of left behind.
+   * At TERMINAL teardown — after the commit step, on the non-retained path, once the checkout
+   * is gone — a branch this run CREATED and never moved carries no change, so it is deleted
+   * instead of left behind: a workspace member ("affected projects only") and a single-project
+   * run alike (07-3 C14), done, stopped or failed.
    * `baseSha` is the "this run created it" proof: it is stamped only on a fresh start
    * (_setupRunRoot), never on a pre-existing/reused branch, and survives resume via
    * workspace_meta. (`reusedExisting` is NOT usable: a setup replay re-attaches the
@@ -6698,7 +6705,7 @@ export class RunHarness extends EventEmitter {
    * branch was deleted; any doubt keeps it. Never throws.
    */
   async _dropUnchangedMemberBranch(key, info, branchRecord) {
-    if (!this.isWorkspace || this._isWorkspaceScan()) return false;
+    if (this._isWorkspaceScan()) return false;
     const sha = branchRecord?.baseSha;
     if (!sha || !info?.branch) return false;
     const projectDir = resolve(this.memberByKey.get(key)?.projectDir || this.projectDir);
@@ -6722,14 +6729,16 @@ export class RunHarness extends EventEmitter {
 
   /** Keep the scalar `state.branch` (the `pipelines.branch` column) coherent after a
    *  non-retaining teardown. On a workspace run it mirrors the PRIMARY member's real
-   *  outcome — kept, or dropped as unchanged; a single-project run keeps today's stamp. */
+   *  outcome — kept, or dropped as unchanged; a single-project run is kept unless merged back or dropped as
+   *  unchanged (C14: its own record already carries branchDeleted). */
   _mirrorPrimaryBranchTeardown() {
     if (!this.state.branch) return;
     this.state.branch.worktreeRemoved = true;
     const primary = this.isWorkspace ? this.state.branches?.[this.members[0]?.projectKey] : null;
     this.state.branch.branchKept = primary && typeof primary.branchKept === 'boolean'
       ? primary.branchKept
-      : !this._isWorkspaceScan() && this.state.branch.mergeBack?.merged !== true;   // merged back: the hidden branch is gone
+      : !this._isWorkspaceScan() && this.state.branch.mergeBack?.merged !== true   // merged back: the hidden branch is gone
+        && !this.state.branch.branchDeleted;                                         // C14: dropped as unchanged
     if (primary?.branchDeleted) this.state.branch.branchDeleted = primary.branchDeleted;
   }
 
@@ -6776,7 +6785,8 @@ export class RunHarness extends EventEmitter {
    *   array (a refused mount) still reproduces the bare `git add -A`. The detached
    *   `_teardownRunRoot` path commits through this same method, so it is covered too.
    * @returns {Promise<{ok:true,committed:boolean,sha:string|null}|
-   *                   {ok:false,step:'status'|'add'|'commit',message:string,fromStderr:boolean}>}
+   *                   {ok:false,step:'status'|'add'|'commit',message:string,fromStderr:boolean}|
+   *                   {ok:false,step:'not-written',code:'not_written',message:string,files:string[],fromStderr:false}>}
    *   `fromStderr` records whether `message` embeds real stderr bytes (vs. the
    *   `exit N` fallback), so the caller's warn can tag its provenance truthfully.
    */
@@ -6801,6 +6811,17 @@ export class RunHarness extends EventEmitter {
       const message = status.stderr.trim() || `exit ${status.code}`;
       this._log('git', 'warn', `commit skipped: git status failed: ${message}`, errStreamAttr(status.stderr));
       return { ok: false, step: 'status', message, fromStderr: !!status.stderr.trim() };
+    }
+    // 07-3 C18.7 (S29): a run whose agent steps all say writesProject: false (asked of its own manifest, so a resumed run
+    // answers as it started) stages and commits nothing. A file changed anyway is kept uncommitted in the checkout.
+    if (!writesProjectOf(this.state.stepper)) {
+      const changed = await this._changedProjectFiles(cwd, { excludePathspecs, unstagePaths });
+      if (changed === null) return { ok: false, step: 'status', message: 'git status failed', fromStderr: false };
+      if (!changed.length) {
+        this._log('git', 'info', 'Nothing to commit: this run\'s steps do not change the project.');
+        return { ok: true, committed: false, sha: null };
+      }
+      return { ok: false, step: 'not-written', code: RETAIN_REASONS.NOT_WRITTEN, message: notWrittenText(changed), files: changed, fromStderr: false };
     }
     if (!status.stdout.trim() && !forcePaths.length) {   // porcelain never lists an ignored deliverable (forcePaths)
       this._log('git', 'info', 'No changes to commit (working tree clean).');
@@ -8561,6 +8582,29 @@ export class RunHarness extends EventEmitter {
     return [...(Array.isArray(entries) ? entries : [])
       .filter((e) => e && e.path && e.kind !== 'claudeMdSection' && e.kind !== 'engineConfig')
       .map((e) => `:(exclude)${e.path}`), ...setup, ...plugins];
+  }
+
+  /**
+   * 07-3 C18.7: the project files a run left changed, as the end-of-run commit would see them — never the run's injected
+   * set (`excludePathspecs`: the memory mount and the other mounts), Worca's own engine config (`unstagePaths`) or a
+   * file git ignores (porcelain never lists it). A rename counts by its new path only. Stages nothing.
+   * @returns {Promise<string[]|null>} null when git status fails
+   */
+  async _changedProjectFiles(cwd, { excludePathspecs = [], unstagePaths = [] } = {}) {
+    const gitOpts = { cwd, ignoreAbort: true };   // Δ11: the checkout's own git options, as _commitWork's
+    const addEx = await this._addableExcludes(excludePathspecs, gitOpts);
+    const res = await this._git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.', ...addEx,
+      ...unstagePaths.map((p) => `:(exclude,literal)${p}`)], gitOpts);
+    if (!res.ok) return null;
+    const parts = res.stdout.split('\0');
+    const paths = [];
+    for (let i = 0; i < parts.length; i++) {
+      const e = parts[i];
+      if (e.length < 4) continue;
+      paths.push(e.slice(3));
+      if ('RC'.includes(e[0]) || 'RC'.includes(e[1])) i++;   // -z: the original path follows as its own entry (staged or not)
+    }
+    return paths;
   }
 
   /** `ex` (`:(exclude)path` pathspecs) minus the paths an ignore rule already covers, which `git add` refuses (withoutIgnored). */

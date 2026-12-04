@@ -17,14 +17,16 @@ export function round({ origin, label, rounds = 1, pr, before = false }) {
 }
 
 /**
- * A finished plain run: a round on its branch, or once its PR is merged a follow-up from its base. Null while it is
- * still going or when no branch landed (a scan, a workspace run).
+ * A finished plain run: a round on its branch, or once its PR is merged a follow-up from its base. A branch dropped at
+ * teardown because the run changed nothing (branchDeleted, 07-3 C14) is gone too: a follow-up from its base, unless the
+ * run worked on its source branch (its rounds land there). Null while it is still going or when no branch landed (a
+ * scan, a workspace run).
  * @param {{pipelineId: string, title: string, label?: string, finished?: boolean, branch: object|null, pr: object|null, rounds?: number}|null} run
  * @returns {{kind: 'round'|'follow-up', title: string, start: string, target: object}|null}
  */
 export function runLanding(run) {
   if (!run || run.finished === false || !roundHead(run.branch)) return null;
-  if (isMerged(run.pr)) {
+  if (isMerged(run.pr) || (run.branch.branchDeleted && !run.branch.sameAsSource)) {
     const base = run.branch.source || 'the base';
     return { kind: 'follow-up', title: `Follow-up to ${run.title} · from ${base}, own PR`, start: 'Start follow-up',
       target: { featureId: null, sourceBranch: run.branch.source || null, index: null } };

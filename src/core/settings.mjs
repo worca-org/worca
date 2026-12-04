@@ -1209,8 +1209,9 @@ const CHAT_NOTIFY_EVENTS = ['done', 'error', 'question', 'paused', 'away', 'prWa
  * chat's "Create and run scripts" switch and defaults ON, so only a stored false ever
  * takes save_script / test_script away. `suggestions` is Ask Worca's next-prompt ghost text after
  * each reply (one cheap model call per reply), default ON as well. `summariseCommands` (#911, flag
- * commandSummaries) shows chat commands as one-line rows, default ON too.
- * @returns {{notify: Record<string, boolean>, channels: Record<string, {enabled: boolean}>, scriptTools: boolean, suggestions: boolean, summariseCommands: boolean}}
+ * commandSummaries) shows chat commands as one-line rows, default ON too. `replyToRuns` (plan 06 C16, flag chatRunReplies)
+ * lets the chat reply by itself when a run it started asks or ends, default ON; the flag gates the whole wake.
+ * @returns {{notify: Record<string, boolean>, channels: Record<string, {enabled: boolean}>, scriptTools: boolean, suggestions: boolean, summariseCommands: boolean, replyToRuns: boolean}}
  */
 export function chatPrefs() {
   const raw = readSettings().chat;
@@ -1224,7 +1225,7 @@ export function chatPrefs() {
   // `suggestions`: Ask Worca's next-prompt ghost text after each reply — default ON, only a stored false stops it.
   // `summariseCommands` (#911, flag commandSummaries): chat commands as one-line rows — default ON.
   return { notify, channels, scriptTools: chat.scriptTools !== false, suggestions: chat.suggestions !== false,
-    summariseCommands: chat.summariseCommands !== false };
+    summariseCommands: chat.summariseCommands !== false, replyToRuns: chat.replyToRuns !== false };
 }
 
 /** "Chat runs: source branch" input for a project: one of the modes, or null (no own value). Throws the shared sentence. */
@@ -1236,8 +1237,8 @@ export function assertChatSourceBranchInput(value) {
 /**
  * Merge-patch the chat prefs: {notify?: {done?, error?, question?, paused?, away?},
  * channels?: {"<plugin>/<id>"?: {enabled: boolean}}, scriptTools?: boolean, suggestions?: boolean,
- * summariseCommands?: boolean}.
- * Unknown notify keys and a non-boolean scriptTools / suggestions / summariseCommands are rejected (400 at the API layer);
+ * summariseCommands?: boolean, replyToRuns?: boolean}.
+ * Unknown notify keys and a non-boolean scriptTools / suggestions / summariseCommands / replyToRuns are rejected (400 at the API layer);
  * channels merge per key. A sourceBranch key is refused whatever its value: that setting is per project.
  */
 export async function setChatPrefs(patch = {}) {
@@ -1251,6 +1252,8 @@ export async function setChatPrefs(patch = {}) {
   if (hasSuggestions && typeof patch.suggestions !== 'boolean') throw new Error('chat suggestions must be true or false');
   const hasSummaries = Object.prototype.hasOwnProperty.call(patch, 'summariseCommands');
   if (hasSummaries && typeof patch.summariseCommands !== 'boolean') throw new Error('chat summariseCommands must be true or false');
+  const hasReplyToRuns = Object.prototype.hasOwnProperty.call(patch, 'replyToRuns');
+  if (hasReplyToRuns && typeof patch.replyToRuns !== 'boolean') throw new Error('chat replyToRuns must be true or false');
   if (Object.prototype.hasOwnProperty.call(patch, 'sourceBranch')) throw new Error(SOURCE_BRANCH_TEXT.perProject);
   const settings = readSettings();
   const cur = settings.chat && typeof settings.chat === 'object' ? settings.chat : {};
@@ -1266,6 +1269,7 @@ export async function setChatPrefs(patch = {}) {
     ...(hasScriptTools ? { scriptTools: patch.scriptTools } : {}),
     ...(hasSuggestions ? { suggestions: patch.suggestions } : {}),
     ...(hasSummaries ? { summariseCommands: patch.summariseCommands } : {}),
+    ...(hasReplyToRuns ? { replyToRuns: patch.replyToRuns } : {}),
   };
   await persistSettings(settings);
   return chatPrefs();

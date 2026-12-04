@@ -10,7 +10,7 @@ import { readWorkflow as realReadWorkflow, assertRunnableWorkflow as realAssertR
 import { readGuardrailSet as realReadGuardrailSet } from '../guardrail-store.mjs';
 import { validateMemoryScope } from '../memory-sync.mjs';
 import { checkRunPrBody } from '../pr-auto.mjs';
-import { isWorkspaceScanWorkflow, GRAPH_SHAPE_WORKFLOW, GRAPH_SHAPE_UX_WORKFLOW, GRAPH_SHAPE_REQ_WORKFLOW, GRAPH_SHAPE_UX_REQ_WORKFLOW, AUTO_WORKFLOW_ID, SHAPE_UX_WORKFLOW_ID } from '../graph/builtin-workflows.mjs';
+import { isWorkspaceScanWorkflow } from '../graph/builtin-workflows.mjs';
 import { sanitizeBranchName } from '../worktree.mjs';
 import { deriveBranchName } from '../naming.mjs';
 import { flagEnabled } from '../flags.mjs';
@@ -45,13 +45,7 @@ import { listPriceFor } from '../list-prices.mjs';
 
 // What a premium-tier pick is priced against on the card: Opus 5.5, the top tier's flagship (output USD per Mtok).
 const OPUS_LIST_OUTPUT = (listPriceFor('claude-opus-5-5') || {}).output || 20;
-import { resolveShapeRequest, isShapeWorkflowId } from '../shape/run.mjs';
-import { nudgeFor } from '../shape/nudge.mjs';
-import { shapeRequirementsEligible } from '../../shared/shape/requirements.mjs';
-import { estimateChoices } from '../shape/estimate.mjs';
-import { DEFAULT_PERSPECTIVES, withProjectFit } from '../../shared/review/perspectives.mjs';
 import { NO_PROJECT_ERRORS } from '../../shared/no-project.mjs';
-import { ensureHouseBrief } from '../house-brief.mjs';
 import { presetProposalInput, PRESET_PROPOSAL_ERRORS } from './proposal-preset.mjs';
 import { proposalWarning } from './proposal-warning.mjs';
 import { readPreset as readPresetRow } from '../run-presets-store.mjs';
@@ -103,7 +97,6 @@ export const PROPOSAL_ERRORS = Object.freeze({
   noProjectType: 'noProject must be true',
   noProjectSchedule: NO_PROJECT_ERRORS.schedule,
   noProjectMemory: NO_PROJECT_ERRORS.memory,
-  noProjectSlices: NO_PROJECT_ERRORS.slices,
   unknownProject: (key) => `unknown projectKey "${key}"`,
   projectPathMissing: (path) => `project path is missing: ${path}`,
   workspaceNotFound: 'workspace not found',
@@ -132,8 +125,6 @@ export const PROPOSAL_ERRORS = Object.freeze({
   // Chat runs: source branch = Only when the chat names one: the assistant must ask the user first.
   sourceRequired: proposalSourceRequired,
   sourceRequiredMembers: proposalSourceRequiredMembers,
-  shapeSlices: 'shape.slices must be "auto" or "off"',
-  shapeScheduled: 'Shaper starts now and waits for the user to approve its plan: drop when / every / after',
   nodesAuto: 'nodes needs a saved workflow — Auto (wf_auto) picks its agents and their models when the run starts',
   nodesDefrag: 'the Memory defragment workflow takes its model from Settings › Memory — omit nodes',
   // An engine that owns no catalog models runs its own: no pick can ever run on it (every engine has some today).
@@ -220,7 +211,7 @@ function safeIds(plugin) { try { return realListProfileIds(plugin); } catch { re
 const given = (v) => v !== undefined && v !== null && v !== '';
 
 /**
- * @param {{listProjects?:Function, readWorkspace?:Function, readWorkflow?:Function, assertRunnableWorkflow?:Function, readGuardrailSet?:Function, isGitRepo?:Function, pathExists?:Function, estimate?:Function|null}} [deps]
+ * @param {{listProjects?:Function, readWorkspace?:Function, readWorkflow?:Function, assertRunnableWorkflow?:Function, readGuardrailSet?:Function, isGitRepo?:Function, pathExists?:Function}} [deps]
  */
 export function createProposalValidator({
   listProjects = realListProjects,
@@ -244,12 +235,6 @@ export function createProposalValidator({
   // validator built on fake dirs never asks git; the module singleton below binds the real one.
   resolveSourceRef = null,
   remoteName = () => 'origin',
-  // Shape it first: the gate (spec D12), and the nudge's as-is / shaped estimates — null by default, so a
-  // validator built on fake readers never reads run history; the module singleton below binds the real one.
-  estimate = null,
-  // Project fit (slice 3): ({projectKey, projectDir}) → true when the project has a house brief. False by default, so a
-  // validator built on fake readers never scans a repo; the module singleton below binds the real one.
-  hasHouseBrief = async () => false,
   // Per-agent picks (`nodes`, docs/models.md "Per-agent models for one run"): the catalog, the run's engine when the
   // proposal names none (the same cascade POST /api/run and the card's /api/run-defaults use), Claude Code's sign-in,
   // the team policy (cache only) and the entries' own cost. Read ONLY for a proposal that carries `nodes`.
@@ -411,45 +396,8 @@ export function createProposalValidator({
       target = { target: 'workspace', projectKey: null, projectName: null, projectDir: null,
         workspaceId: ws.id, workspaceName: ws.name, members };
     }
-    // Project fit is on by default only with a house brief; a failed check is "no brief", never an error.
-    let briefMemo = null;
-    const briefOn = () => (briefMemo ??= (async () => {
-      if (target.target !== 'project') return false;
-      try { return (await hasHouseBrief({ projectKey: target.projectKey, projectDir: target.projectDir })) === true; } catch { return false; }
-    })());
-
-    // ── Shape it first (spec D9): the card proposes wf_shape (wf_shape_ux with UX); the gate refuses it when off ──
-    let shape = null;
-    let shapedWorkflowId = null;
-    if (inp.shape != null || isShapeWorkflowId(str(inp.workflowId))) {   // null = absent, as for the other optional fields
-      let shapeIn = inp.shape;
-      if (shapeIn && typeof shapeIn === 'object' && !Array.isArray(shapeIn)) {
-        const { slices, ...rest } = shapeIn;
-        if (slices !== undefined && slices !== 'auto' && slices !== 'off') errors.push(PROPOSAL_ERRORS.shapeSlices);
-        shapeIn = slices === 'auto' || slices === 'off' ? { ...rest, slices } : rest;
-      }
-      // L14: on a shaped proposal the model's assess.size tells the Planner the task was judged large.
-      const size = inp.assess && ['small', 'medium', 'large'].includes(inp.assess.size) ? inp.assess.size : undefined;
-      if (size && shapeIn && typeof shapeIn === 'object' && !Array.isArray(shapeIn) && shapeIn.size === undefined) shapeIn = { ...shapeIn, size };
-      // The UX variant named with no perspectives (no shape, or shape: {slices}): keep UX, or resolveShapeRequest's
-      // defaults would quietly drop to wf_shape.
-      if (str(inp.workflowId) === SHAPE_UX_WORKFLOW_ID
-        && (shapeIn === undefined || (shapeIn && typeof shapeIn === 'object' && !Array.isArray(shapeIn) && !('perspectives' in shapeIn)))) {
-        shapeIn = { ...(shapeIn || {}), perspectives: [...DEFAULT_PERSPECTIVES, 'ux'] };
-      }
-      const r = resolveShapeRequest({ shape: shapeIn, workflowId: inp.workflowId }, { proposal: true });
-      if (!r.ok) errors.push(r.error);
-      else { shape = { ...r.shape, perspectives: withProjectFit(r.shape.perspectives, await briefOn()) }; shapedWorkflowId = r.workflowId; }
-      // L7: a run without a project is never planned in slices (POST /api/run refuses 'auto' the same); its shaped run
-      // runs with slices off (U13: the Shaper itself still runs with No project).
-      if (none && shape) {
-        if (shape.slices === 'auto') errors.push(PROPOSAL_ERRORS.noProjectSlices);
-        else shape = { ...shape, slices: 'off' };
-      }
-    }
-
     // ── workflow ───────────────────────────────────────────────────────────
-    const workflowId = shapedWorkflowId || str(inp.workflowId) || 'wf_default';
+    const workflowId = str(inp.workflowId) || 'wf_default';
     let wf = null;
     try { wf = await assertRunnableWorkflow(workflowId); }
     catch (err) { errors.push(err && err.message ? err.message : PROPOSAL_ERRORS.unknownWorkflow(workflowId)); }
@@ -685,24 +633,6 @@ export function createProposalValidator({
     // Run tags (#718): the one normaliser; the card carries the clean list. A proposal writes tags: key:value only.
     const tagCheck = normaliseTags(inp.tags, { strict: true });
     for (const e of tagCheck.errors) errors.push(`tags: ${e}`);
-    if (shape && spec.schedule) errors.push(PROPOSAL_ERRORS.shapeScheduled);
-    // No nudge on a card without a project: Shape it first offers a plan in slices, which it cannot have yet (L7, P3-D17).
-    // Nor on a card with a plan (plan 03 C9): it is built as written, and a nudged card keeps the old form, whose Start
-    // sends no plan.
-    const nudgeBase = !none && !shape && !spec.schedule && !cardPlan ? nudgeFor(inp.assess) : null;
-    let nudge = null;
-    if (nudgeBase && !errors.length) {
-      let estimates = { asIs: null, shaped: null };
-      // The shaped run would be wf_shape_ux when the nudge picks UX (resolveShapeRequest); it has the manual-test agents.
-      // A medium or large task runs its requirements variant: its estimate counts those agents.
-      const req = shapeRequirementsEligible({ size: nudgeBase.size });
-      const ux = nudgeBase.perspectives.includes('ux');
-      const shapedWf = req ? (ux ? GRAPH_SHAPE_UX_REQ_WORKFLOW : GRAPH_SHAPE_REQ_WORKFLOW) : (ux ? GRAPH_SHAPE_UX_WORKFLOW : GRAPH_SHAPE_WORKFLOW);
-      if (typeof estimate === 'function') {
-        try { estimates = (await estimate({ asIs: wf, shaped: shapedWf })) || estimates; } catch { /* no history here (MCP child): no numbers */ }
-      }
-      nudge = { ...nudgeBase, perspectives: withProjectFit(nudgeBase.perspectives, await briefOn()), estimates, asIsAuto: wf?.id === AUTO_WORKFLOW_ID };
-    }
 
     if (errors.length) return fail();
     // 05-1 (C2): what the proposal itself set, read after the preset's fill, in this order; and the person's one sentence.
@@ -750,9 +680,6 @@ export function createProposalValidator({
         ...(cardWarnings.length ? { warnings: cardWarnings } : {}),
         // Only a card proposing a run on its source branch carries the key (run cards are pinned).
         ...(sameAsSource ? { sameAsSource: true } : {}),
-        // Only a shaped card / a nudged card carries these (run cards are pinned).
-        ...(shape ? { shape } : {}),
-        ...(nudge ? { nudge } : {}),
         // Only a card proposed from a run preset: what Start adds (applyPresetStart, src/shared/run-presets.mjs).
         ...(cardPreset ? { preset: cardPreset } : {}),
         // Only a proposal that set something (named) or picked a premium or off-policy model (warning).
@@ -768,9 +695,7 @@ export const validateProposal = createProposalValidator({
   resolveSourceRef: (dir, name, { projectKey } = {}) =>
     resolveGitSourceRef(dir, name, { remote: effectiveSyncSettings(projectKey).remote }),
   remoteName: (projectKey) => effectiveSyncSettings(projectKey).remote,
-  estimate: (wfs) => estimateChoices(wfs),
   readPreset: async (id, opts) => readPresetRow(id, opts),
-  hasHouseBrief: async ({ projectKey, projectDir }) => (await ensureHouseBrief({ projectKey, projectDir })).words > 0,
   sourceBranchNeeds: async (target, branches) => branchNeeds(
     await targetsForBody(target.target === 'workspace' ? { workspaceId: target.workspaceId } : { projectDir: target.projectDir }), branches)
     .filter((n) => n.mode === 'require'),

@@ -35,6 +35,7 @@ const TABLE = {
   merged: [F({ m: M('merged', { dot: 'violet' }), pr: { ...OPEN, state: 'MERGED' } }), 'merged', 'Merged', []],
   kept: [F({ kept: { provisional: false } }), 'kept', 'Needs you · the changes could not be committed', ['discard-kept', 'apply-kept']],
   'kept provisional': [F({ kept: { provisional: true } }), 'kept', 'Needs you · the changes could not be committed', []],
+  'kept, not written': [F({ kept: { provisional: false, notWritten: true } }), 'kept', 'Needs you · the changes were left uncommitted: this run\'s steps do not change the project', ['discard-kept', 'apply-kept']],
   'not merged back': [F({ notMergedBack: true }), 'not-merged-back', 'Needs you · not merged back into main', ['how-to-merge']],
   folder: [F({ mode: 'folder', gitChrome: false, folder: { state: 'pending', total: 14 } }), 'folder', 'Ready · 14 files changed in a copy', ['discard-folder', 'apply-folder']],
   failed: [F({ m: FAILED }), 'failed', 'Failed · Build · Implementation', ['report']],

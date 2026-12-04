@@ -50,7 +50,6 @@ const BASELINE = {
   'test/ui-history-detail.test.mjs': 48,
   'test/ui-limit-reset.test.mjs': 20,
   'test/ui-log-filter-session.test.mjs': 11,
-  'test/ui-newpipeline-shape-link.test.mjs': 7,
   'test/ui-no-project-run-page.test.mjs': 11,
   'test/ui-plan-panel.test.mjs': 16,
   'test/ui-question-panel.test.mjs': 4,
@@ -87,7 +86,6 @@ const BATCHES = {
     'test/ui-history-detail.test.mjs',
     'test/ui-limit-reset.test.mjs',
     'test/ui-log-filter-session.test.mjs',
-    'test/ui-newpipeline-shape-link.test.mjs',
     'test/ui-no-project-run-page.test.mjs',
     'test/ui-one-model.test.mjs',
     'test/ui-plan-panel.test.mjs',
@@ -135,10 +133,14 @@ const offenders = () => JSON.parse(readFileSync(join(ROOT, 'test', 'suite-guard-
 // A sibling boots through the shared helper, is neither one of slice 11's files (read from the committed record, since
 // CI checkouts are shallow) nor a BASELINE key, and belongs only to the longest converted stem it starts with.
 let siblingInputs = null;
+// Files of the committed record that were deleted with the feature they tested (the record's list is sha256-pinned, so
+// it keeps them): plan 08, 08-4 removed the New run Shape link.
+const RETIRED = new Set(['test/ui-newpipeline-shape-link.test.mjs']);
 function siblings(file) {
   if (!siblingInputs) {
     assert.ok(!speedup.error, `tools/ui-boot-speedup.mjs loads: ${speedup.error?.message}`);
-    const record = JSON.parse(readFileSync(join(ROOT, 'test', 'ui-boot-speedup.json'), 'utf8'));
+    const committed = JSON.parse(readFileSync(join(ROOT, 'test', 'ui-boot-speedup.json'), 'utf8'));
+    const record = { ...committed, files: committed.files.filter((f) => !RETIRED.has(f)) };
     siblingInputs = {
       converted: speedup.convertedFiles(record, offenders(), (f) => existsSync(join(ROOT, f))),
       excluded: new Set([...record.files, ...Object.keys(BASELINE)]),
@@ -249,9 +251,9 @@ const importedBoots = (file) => imports(file).flatMap((i) => i.specifiers
   .filter((s) => HELPER_BOOTS.includes(s.imported?.name) || (s.imported?.name === 'boot' && /-boot\.mjs$/.test(i.source.value)))
   .map((s) => `imports ${s.imported.name} from ${i.source.value}`));
 
-test('batch 1 is the 33 run-page and history files, each with its test count in BASELINE', () => {
+test('batch 1 is the 32 run-page and history files, each with its test count in BASELINE', () => {
   const batch = BATCHES['run-page and history families'];
-  assert.equal(new Set(batch).size, 33);
+  assert.equal(new Set(batch).size, 32);
   assert.equal(new Set(batchFiles()).size, batchFiles().length, 'no file is in two batches');
   assert.deepEqual(batchFiles().filter((f) => !(f in BASELINE) || !topLevel.includes(f)), []);
 });

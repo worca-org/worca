@@ -11,7 +11,6 @@ import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { createProposalValidator, isSyntacticRef, PROPOSAL_ERRORS, pickCardAttachments, cardEngineRefusal, cardGuardrails } from '../src/core/ask/proposal.mjs';
 import { readRunPlan, RunPlanError } from '../src/core/run-plan.mjs';
 import { RUN_PLAN_ERRORS } from '../src/shared/plan-input.mjs';
-import { GRAPH_SHAPE_REQ_WORKFLOW, GRAPH_SHAPE_UX_REQ_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
 
 const dirA = mkdtempSync(join(tmpdir(), 'worca-ask-prop-a-'));
 const dirB = mkdtempSync(join(tmpdir(), 'worca-ask-prop-b-'));
@@ -33,7 +32,6 @@ const deps = {
           ? { id, name: 'Mixed', description: '', projectPaths: [dirA, '/p/notes'], projectKeys: ['alpha-00000001', 'notes-00000004'], exists: [true, true] }
           : null),
   readWorkflow: async (id) => (id === 'wf_default' ? { id, name: 'Default' } : id === 'wf_review' ? { id, name: 'Review only' }
-    : id === 'wf_shape' || id === 'wf_shape_ux' ? { id, name: 'Shaper' }
     : id === 'wf_memory_defrag' ? { id: 'wf_memory_defrag', name: 'Memory defragment', version: 2, domain: 'shared', nodes: [], wires: [] } : null),
   // The runnable gate rides the same seam: derive it from the fake reader so the
   // two can never disagree about which ids exist.
@@ -286,83 +284,31 @@ test('sameAsSource: a card carries it only when true; a non-boolean is an error'
   assert.ok(bad.errors.some((e) => /sameAsSource/.test(e)));
 });
 
-// Shape it first (spec D9): `shape` proposes wf_shape (wf_shape_ux with UX); `assess` nudges a plain card.
-test('Shape it first: shape / slices / schedule refusal, and the assess nudge with its estimates', async () => {
-  const on = (extra = {}) => createProposalValidator({ ...deps, ...extra }).validateProposal;
+// Plan 08, 08-4: the old Shaper left the chat. A model that still sends `shape` or `assess` gets a plain card.
+test('a propose_run input carrying shape and assess gives a card with no shape and no nudge key', async () => {
+  let asked = 0;
+  const v = createProposalValidator({ ...deps, estimate: async () => { asked += 1; return null; }, hasHouseBrief: async () => { asked += 1; return true; } }).validateProposal;
   const base = { projectKey: 'demo-00000001', brief: 'x' };
-  const large = { size: 'large', openDecisions: [] };
+  const large = { size: 'large', openDecisions: ['a', 'b', 'c'], perspectives: ['product', 'ux'] };
   await checkRows([
-    { name: 'shape → card shape and wf_shape; ux in perspectives → wf_shape_ux', run: async () => {
-      const card = ok(await on()({ ...base, shape: {} }));
-      assert.equal(card.workflowId, 'wf_shape');
-      assert.deepEqual(card.shape, { perspectives: ['product', 'architect', 'qa'] });
-      const ux = ok(await on()({ ...base, shape: { perspectives: ['product', 'ux'] } }));
-      assert.equal(ux.workflowId, 'wf_shape_ux');
-      assert.ok(ux.shape.perspectives.includes('ux'));
-    } },
-    { name: 'workflowId wf_shape_ux without perspectives keeps the UX variant (no shape, or shape {slices})', run: async () => {
-      for (const extra of [{}, { shape: { slices: 'off' } }]) {
-        const card = ok(await on()({ ...base, workflowId: 'wf_shape_ux', ...extra }));
-        assert.equal(card.workflowId, 'wf_shape_ux', JSON.stringify(extra));
-        assert.ok(card.shape.perspectives.includes('ux'), JSON.stringify(extra));
-      }
-    } },
-    { name: 'slices: "off" / "auto" ride the card; anything else refused', run: async () => {
-      for (const slices of ['off', 'auto']) {
-        const card = ok(await on()({ ...base, shape: { slices } }));
-        assert.equal(card.shape.slices, slices);
-        assert.equal(card.workflowId, 'wf_shape');
-      }
-      assert.deepEqual(errs(await on()({ ...base, shape: { slices: 'yes' } })), [PROPOSAL_ERRORS.shapeSlices]);
-    } },
-    { name: 'a shaped proposal carries assess.size on card.shape; without assess or on a bad size there is none', run: async () => {
-      const card = ok(await on()({ ...base, shape: {}, assess: large }));
-      assert.equal(card.shape.size, 'large');
-      assert.equal('size' in ok(await on()({ ...base, shape: {} })).shape, false);
-      assert.equal('size' in ok(await on()({ ...base, shape: {}, assess: { size: 'huge', openDecisions: [] } })).shape, false);
-      const both = ok(await on()({ ...base, shape: { slices: 'off' }, assess: { size: 'medium', openDecisions: [] } }));
-      assert.deepEqual([both.shape.slices, both.shape.size], ['off', 'medium']);
-    } },
-    { name: 'shape + when is refused: a shaped run waits for the user', run: async () => {
-      assert.deepEqual(errs(await on()({ ...base, shape: {}, when: '+90m' })), [PROPOSAL_ERRORS.shapeScheduled]);
-    } },
-    { name: 'shape + workflowId wf_default is refused', run: async () => {
-      assert.deepEqual(errs(await on()({ ...base, shape: {}, workflowId: 'wf_default' })),
-        ['a shaped run uses the Shaper workflow (wf_shape), not "wf_default"']);
-    } },
-    { name: 'assess large → card nudge with the injected estimates; a throwing estimate → nulls', run: async () => {
-      const est = { asIs: { costUsd: 1, minutes: 5, samples: 3 }, shaped: { costUsd: 2, minutes: 9, samples: 3 } };
-      const card = ok(await on({ estimate: async () => est })({ ...base, assess: large }));
-      assert.equal(card.nudge.reason, 'large');
-      assert.deepEqual(card.nudge.estimates, est);
-      assert.equal(card.nudge.asIsAuto, false);
-      assert.equal('shape' in card, false);
-      const thrown = ok(await on({ estimate: async () => { throw new Error('no history'); } })({ ...base, assess: large }));
-      assert.deepEqual(thrown.nudge.estimates, { asIs: null, shaped: null });
-    } },
-    { name: 'assess.perspectives with ux → the estimate is asked for GRAPH_SHAPE_UX_REQ_WORKFLOW; otherwise GRAPH_SHAPE_REQ_WORKFLOW', run: async () => {
-      const seen = [];
-      const v = on({ estimate: async (wfs) => { seen.push(wfs); return null; } });
-      ok(await v({ ...base, assess: { ...large, perspectives: ['product', 'ux'] } }));
-      ok(await v({ ...base, assess: large }));
-      assert.equal(seen[0].shaped, GRAPH_SHAPE_UX_REQ_WORKFLOW);
-      assert.equal(seen[1].shaped, GRAPH_SHAPE_REQ_WORKFLOW);
-      assert.equal(seen[1].asIs.id, 'wf_default');
-    } },
-    { name: 'no nudge for a scheduled card, nor for a failing one', run: async () => {
-      let n = 0;
-      const v = on({ estimate: async () => { n += 1; return null; } });
-      assert.equal('nudge' in ok(await v({ ...base, assess: large, when: '+90m' })), false);
-      errs(await v({ ...base, assess: large, guardrailsId: 'permissive' }));
-      assert.equal(n, 0);
-    } },
-    { name: 'shape: null is absent: a plain run card, no error', run: async () => {
-      const card = ok(await on()({ ...base, shape: null }));
+    { name: 'shape and assess: a plain run card on wf_default', run: async () => {
+      const card = ok(await v({ ...base, shape: { perspectives: ['product', 'ux'], slices: 'auto' }, assess: large }));
       assert.equal(card.workflowId, 'wf_default');
       assert.equal('shape' in card, false);
+      assert.equal('nudge' in card, false);
     } },
-    { name: 'the pinned key set is unchanged without shape / assess', run: async () => {
-      const card = ok(await on()(base));
+    { name: 'what the Shaper refused is a plain card now: a schedule, a bad slices, no project', run: async () => {
+      assert.equal('shape' in ok(await v({ ...base, shape: {}, when: '+90m' })), false);
+      assert.equal('shape' in ok(await v({ ...base, shape: { slices: 'yes' } })), false);
+      const none = ok(await v({ noProject: true, brief: 'x', shape: { slices: 'auto' }, assess: large }));
+      assert.deepEqual([none.target, none.workflowId, 'shape' in none, 'nudge' in none], ['none', 'wf_default', false, false]);
+    } },
+    { name: 'no estimate and no house brief is asked', run: async () => {
+      ok(await v({ ...base, assess: large }));
+      assert.equal(asked, 0);
+    } },
+    { name: 'the pinned key set is the same with shape / assess', run: async () => {
+      const card = ok(await v({ ...base, shape: {}, assess: large }));
       assert.deepEqual(Object.keys(card).sort(), ['attachments', 'brief', 'featureBranch', 'guardrailsId', 'members', 'memoryScope', 'note', 'projectDir', 'projectKey', 'projectName',
         'sourceBranch', 'sourceBranchByKey', 'target', 'title', 'workflowId', 'workflowName', 'workspaceId', 'workspaceName']);
     } },
@@ -389,13 +335,6 @@ test('P3 noProject: a card with no project keeps the pinned key set; its refusal
   }
   assert.ok(errs(await validateProposal({ noProject: true, brief: 'x', workflowId: 'wf_memory_defrag', memoryScope: 'project' })).includes('memoryScope needs a project'));
   assert.equal(ok(await validateProposal({ noProject: true, brief: 'x', workflowId: 'wf_memory_defrag', memoryScope: 'global' })).memoryScope, 'global', 'U13: Memory defragment runs on global memory with no project');
-  const plain = ok(await validateProposal({ noProject: true, brief: 'x', shape: {} }));
-  assert.deepEqual([plain.target, plain.workflowId, plain.shape.slices], ['none', 'wf_shape', 'off'], 'U13: with no project a shaped run is never sliced');
-  assert.ok(errs(await validateProposal({ noProject: true, brief: 'x', shape: { slices: 'auto' } })).includes('a run without a project cannot be planned in slices yet'));
-  const shaped = ok(await validateProposal({ noProject: true, brief: 'x', shape: { slices: 'off' } }));
-  assert.deepEqual([shaped.target, shaped.workflowId, shaped.shape.slices], ['none', 'wf_shape', 'off']);
-  assert.equal(ok(await validateProposal({ noProject: true, brief: 'x', assess: { size: 'large', openDecisions: [] } })).nudge, undefined,
-    'no Shape-it-first nudge: its shaped run would be sliced');
 });
 
 test('workspace target: a Folder member is accepted (not a git repo), named folder on the card; a source branch for it is refused', async () => {
@@ -506,8 +445,7 @@ test('require: a proposal with no source branch is refused and tells the assista
       const afterRef = (id) => (id === 'abcd1234' ? { kind: 'pipeline', id, title: 'Prev', status: 'running', pipelineId: id, projectKey: 'demo-00000001', workspaceId: null, scheduleId: null } : null);
       ok(await v(['demo-00000001'], { afterRef })({ ...P, after: 'abcd1234', sourceFromPrevious: true }));
     } },
-    { name: 'a Shaper proposal and a tracker task proposal are refused too', run: async () => {
-      assert.ok(errs(await v(['demo-00000001'])({ ...P, shape: {} })).includes(PROPOSAL_ERRORS.sourceRequired('Demo')));
+    { name: 'a tracker task proposal is refused too', run: async () => {
       const SRC = [{ type: 'plugin', plugin: 'gh', sourceId: 'gh', displayName: 'GitHub', inputs: [], multiProfile: false, profiles: [] }];
       const tracker = v(['demo-00000001'], { listTaskSources: () => SRC });
       const r = await tracker({ projectKey: 'demo-00000001', source: { plugin: 'gh', sourceId: 'gh', taskId: '1' } }, { lookupTask: async () => ({ title: 'T', url: 'https://x/1' }) });
@@ -630,11 +568,6 @@ test('plan on a proposal: card.plan for each form, the brief may be empty, the t
   assert.equal(text.title, 'Invites');
   const plain = ok(await v({ projectKey: 'demo-00000001', brief: 'x' }));
   assert.equal('plan' in plain, false, 'a card with no plan keeps its pinned key set');
-  // A plan is built as written: no Shape-it-first nudge, whose card keeps the old form that would start without the plan.
-  const LARGE = { size: 'large', openDecisions: ['a', 'b', 'c'] };
-  assert.ok(ok(await v({ projectKey: 'demo-00000001', brief: 'x', assess: LARGE })).nudge, 'the same assess nudges a card with no plan');
-  assert.equal('nudge' in ok(await v({ projectKey: 'demo-00000001', workflowId: 'wf_build_plan', assess: LARGE,
-    plan: { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } } })), false);
   assert.deepEqual(errs(await v({ projectKey: 'demo-00000001', brief: '' })), [PROPOSAL_ERRORS.briefRequired], 'no plan: the brief is still required');
 });
 

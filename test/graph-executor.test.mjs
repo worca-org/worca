@@ -534,6 +534,7 @@ test('15 prompt hints substitute {pipelineDir}, {cycle} and {diffInstruction}; t
 
 test('16 a composite slice renders the shared-working-tree block', () => {
   const p = buildAgentPrompt(ctx8({
+    meta: { ...CUSTOM, sideEffect: 'code' },
     slice: { id: 'p1t1', title: 'One', phase: 1, path: '/abs/t1.md', index: 0, siblings: [{ id: 'p1t2', title: 'Two', file: 'tasks/p1-t2.md' }] },
   }));
   assert.ok(p.includes('## Parallel siblings — shared working tree'));
@@ -543,6 +544,20 @@ test('16 a composite slice renders the shared-working-tree block', () => {
   const solo = buildAgentPrompt(ctx8({ slice: { id: 'p2t1', title: 'Three', phase: 2, path: '/abs/t3.md', index: 0, siblings: [] } }));
   assert.ok(!solo.includes('## Parallel siblings'));
   assert.ok(!solo.includes('\n\n\n\n'), 'a solo slice adds no stray blank line');
+});
+
+test('16b buildAgentPrompt: a slice of an agent with no sideEffect gets the writer note; an implementer slice gets the code note', () => {
+  const slice = { id: 'p1t1', title: 'One', phase: 1, path: '/abs/t1.md', index: 0, siblings: [{ id: 'p1t2', title: 'Two', file: 'tasks/p1-t2.md' }] };
+  const writer = buildAgentPrompt(ctx8({ slice }));
+  assert.ok(writer.includes('## Working side by side'), 'no sideEffect: the writer note');
+  assert.ok(writer.includes('- p1t2 "Two" (tasks/p1-t2.md)'));
+  assert.ok(!writer.includes('## Parallel siblings'));
+  assert.ok(writer.indexOf('## Working side by side') < writer.indexOf('## Ports (this run)'));
+  const memory = buildAgentPrompt(ctx8({ meta: { ...CUSTOM, sideEffect: 'memory' }, slice }));
+  assert.ok(memory.includes('## Working side by side') && !memory.includes('## Parallel siblings'), 'only code edits get the code note');
+  const code = buildAgentPrompt(ctx8({ meta: { ...CUSTOM, sideEffect: 'code' }, slice }));
+  assert.ok(code.includes('## Parallel siblings — shared working tree'));
+  assert.ok(!code.includes('## Working side by side'));
 });
 
 test('17 runAgentExecution spawns through runOpts, returns the same prompt it built, and captures the session id', async () => {

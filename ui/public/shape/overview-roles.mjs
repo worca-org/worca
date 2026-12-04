@@ -6,7 +6,7 @@
 import { ledgerEntries, markOpen } from './feature-view.mjs';
 import { runStatus } from '../../../src/shared/shape/run-status.mjs';
 import { CONFIRM_ROLES, perspectiveOfRole } from '../../../src/shared/shape/feature-record.mjs';
-import { ROLE_ICONS, NO_ROLE_ICON } from '../chat/role-picker.mjs';
+import { ROLE_ICONS, NO_ROLE_ICON } from './role-icons.mjs';
 import { paintStatusDot } from '../status-dot.mjs';
 import { icon } from '../icons.mjs';
 import { criteriaCount } from '../../../src/shared/shape/stored-words.mjs';

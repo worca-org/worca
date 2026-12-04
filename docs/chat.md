@@ -103,6 +103,18 @@ plan or a tracker task, not both. Chat checks that the plan is there and fits be
 and copies it when it starts. In a chat app the card names the plan on its own line (`Plan: p1t1-plan.md — from "Plan
 the Copy link button"`), and **Start run** starts it with the plan there too.
 
+### Planning a large task
+
+A large task is worth planning before it is built. For one, Chat proposes a run of the built-in **Shaper** workflow
+on the ordinary run card, and says why in one line. **Split** reads the task and decides how many plans it takes;
+when it makes several, it asks once, with the plans in the question, and the question card shows in the chat.
+**Plan** writes each plan, and **Sweep** reads them together and asks in one batch what the planners left open.
+
+The run changes no code: it commits nothing, opens no pull request and leaves no branch. Its plans and their index,
+`plans.json`, are files of the run. When it ends, ask Chat to build them: one plan with **Build a plan**, or all of
+them in a row. With the Labs switch **Chat replies to runs** on, Chat can reply by itself when the run asks or
+ends (see below). More in [Shaper](workflows.md#shaper).
+
 ### Following a run from the chat
 
 An answered proposal card folds into one line, in place:
@@ -138,6 +150,32 @@ A run the chat only follows (track_run), a Requirements feature's run, a pull re
 card started with Shape first) keep the run card's own question and the waiting line. A chat channel shows such a
 card as its heading in bold and "Answer it in worca.", with **Open run**. The chat itself sees the card
 on its `cards:` line as `run-question <id> <state> "<heading>"`; only the person answers it.
+
+**The chat replies when a run asks or ends** (Labs: the `chatRunReplies` flag, off by default). With the flag on, a
+run started from a proposal card in this chat wakes the chat by itself: when the run asks a question, and when it
+finishes, fails or is stopped by Worca. The chat answers in a sentence or two (or says nothing, and then nothing is
+drawn; the reply's cost still counts in the chat's totals), and its reply carries the unread mark like any other.
+It is not woken:
+
+- for a run you stopped or paused, or a run the chat only follows with track_run;
+- for a question Away mode answers, or a recovery question;
+- in an archived chat or a chat bound to a chat channel;
+- once the total cost limit is reached.
+
+A run sequence started from a card in this chat wakes it once when the line of runs stops, and once when it is done.
+A member's own question wakes it as any run's does, but a member that finishes, fails or is stopped wakes nothing by
+itself: the stop says it ("stopped at run 2 of 4, "Invites": it failed.", with how many runs after it wait, and the
+note that its card offers Retry, Skip and Cancel the rest, which only the person decides), and so does the end ("is
+done: 4 of 4 runs built.", with how many were skipped). A member you stopped, and a sequence that was canceled, wake
+nothing. After a restart Worca no longer knows who stopped a member, and treats it as stopped by you.
+
+A woken reply may read (runs, their files and diffs, the chat's own files, Worca's setup), post cards and set
+widgets. Every other tool answers "Not applied: a reply to a run event does not act. Ask again in this chat.", and no
+MCP server is loaded. Each reply takes at most 12 steps and $0.50; a run wakes its chat at most 6 times an hour, and
+a chat wakes at most 20 times an hour. Events that come while the chat is replying wait for it, and a newer event of
+the same run takes the place of an older one still waiting. When every chat slot is busy the reply waits up to 10
+minutes for one, then the chat says it could not reply. Turn the replies off with Settings › Chat › **Reply when a run
+asks or ends** (on by default; shown only while the flag is on).
 
 A pull request opened from a chat card keeps reporting there. The card shows its Watch PR status. Each fix run that
 Watch PR or Resolve starts on it appears in the chat as a live run card, with what started it and how it ended.

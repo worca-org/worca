@@ -21,8 +21,9 @@ import { withBillTo, normalizeBillTo } from './billing.mjs';
 import { asPersonMode } from './github-credentials.mjs';
 import { personGithubToken } from './broker-client.mjs';
 import { forgeOf, parseRemoteUrl } from './forge.mjs';
-import { workspaceMembers } from './workspace-prs.mjs';
+import { workspaceMembers, liveFeature } from './workspace-prs.mjs';
 import { readRunSequence, sequenceOfPipeline, sequenceOwner, setSequencePrUrl } from './run-sequences.mjs';
+import { RETAIN_REASONS } from './run-manifest.mjs';
 
 const SETTLED = new Set(['done', 'error', 'stopped']);
 const NOT_OPENED = 'Pull request not opened';
@@ -66,6 +67,11 @@ const DEFAULTS = {
 const urlsOf = (r) => (Array.isArray(r.prs) ? r.prs.filter((p) => p.url && !p.existed).map((p) => p.url) : [r.url]);
 const stepOf = (c) => (c && c.step ? ` at git ${c.step}` : '');
 const keptBranch = (st) => (st ? [st.branch, ...Object.values(st.branches || {})].find((b) => b && b.commitFailed) : null);
+/** 07-3 C18.10 (Δ3): "PR when done" only — a record kept because the run's steps do not change the project failed no
+ *  commit, so `gate` goes on to its "no commits ahead" arm. keptBranch stays as it is: a sequence's one PR and a feature's
+ *  ship still refuse such a member, whose branch holds none of its files. */
+const commitFailedBranch = (st) => (st ? [st.branch, ...Object.values(st.branches || {})]
+  .find((b) => b && b.commitFailed && b.commitFailed.code !== RETAIN_REASONS.NOT_WRITTEN) : null);
 
 /**
  * @param {object} deps  the server's: openRunPrs(pipelineId, { draft, actor, onDraftFallback }), openMemberPr(pipelineId, {…}),
@@ -115,14 +121,14 @@ export function createPrAutoFinisher(deps = {}) {
   /** Steps 6-10 shared by a run and an `each` slice: null when the PR may be opened, else the outcome that stops it. */
   async function gate(st, final) {
     if (st.status !== 'done') return record(st.id, outcome('skipped', false, { reason: `the run ended with status ${st.status}` }));
-    const failed = keptBranch(st);
+    const failed = commitFailedBranch(st);
     if (failed) return record(st.id, outcome('skipped', final, { reason: `the run kept uncommitted work (commit failed${stepOf(failed.commitFailed)})` }));
     const had = d.readPrState(st.id);
     const memberPrs = Object.values(d.readMemberPrStates(st.id) || {});
     const live = [had, ...memberPrs].find((p) => p && p.url && p.state !== 'CLOSED');
     if (live) return record(st.id, outcome('skipped', final, { reason: `the run already has one (${live.url})` }));
     if (st.target !== 'workspace') {
-      const feature = st.branch?.feature;
+      const feature = liveFeature(st.branch);   // 07-3 C14: a dropped name may be a newer run's branch
       if (!feature || !(await d.branchExists(st.projectDir, feature)) || !((await d.commitsAhead(st.projectDir, st.branch.source, feature)) > 0)) {
         return record(st.id, outcome('skipped', final, { reason: `the run committed no work on ${feature || 'a branch'}` }));
       }

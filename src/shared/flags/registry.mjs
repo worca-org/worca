@@ -197,6 +197,18 @@ export const FLAGS = Object.freeze([
     reviewBy: '2027-03-03',
     docs: 'docs/chat.md',
   }),
+  entry({
+    key: 'chatRunReplies',
+    title: 'Chat replies to runs',
+    description: 'The chat answers by itself, in a sentence or two, when a run started from it asks a question, fails or finishes. Settings › Chat › Reply when a run asks or ends turns it off.',
+    stage: 'experimental',
+    default: false,
+    owner: 'denislavprinov',
+    since: '1.22.0',
+    added: '2026-12-04',
+    reviewBy: '2027-03-04',
+    docs: 'docs/chat.md',
+  }),
 ]);
 
 const BY_KEY = new Map(FLAGS.map((f) => [f.key, f]));

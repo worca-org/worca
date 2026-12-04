@@ -94,11 +94,11 @@ function fakePlanRun(id, answer) {
   runs.set(id, { id, kind: 'run', status: 'running', events: [], orch: { answer }, pendingQuestion: { id: 'plan-n_refine-1', kind: 'plan' } });
 }
 
-test('hello carries no shapeFirst flag and wf_shape follows Memory defragment', async () => {
+test('hello carries no shapeFirst flag, and GET /api/workflows/wf_shape still answers 200', async () => {
   assert.equal('shapeFirst' in (await hello()).flags, false);
-  const { workflows } = await (await fetch(`${base}/api/workflows`)).json();
-  const ids = workflows.map((w) => w.id);
-  assert.equal(ids.indexOf('wf_shape'), ids.indexOf('wf_memory_defrag') + 1);
+  const r = await fetch(`${base}/api/workflows/wf_shape`);
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).id, 'wf_shape');
 });
 
 test('an unknown perspective is a 400 naming it, and the shape workflows cannot be deleted', async () => {

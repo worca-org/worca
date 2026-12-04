@@ -907,17 +907,7 @@ button keeps its `aria-label` and has no `title`, so the browser's own tooltip n
 above the button on hover or keyboard focus after .3s, and never while a menu of the row is open. Only the
 composer row draws it (the rule is scoped to that row). A tip is `display:none` at rest, never a box laid out at
 opacity 0.
-The lead row above the field holds the intent pin; with the Shaper pinned (and the `shaperSmallRuns` flag on) the role picker sits
-right after it: a `btn btn-sm btn-quiet` with the role's 14px icon, its name and a 12px `chevron-down`, opening the
-app menu. When the lead row would wrap, it folds to its icon and arrow (`.is-folded`); its name stays in `aria-label` and `title`.
-The Refiner switch (the app's switch, `.ask-guide-sw`, labelled "Refiner") sits in the compact bar right before the
-model picker (`[data-ask-model-btn]`), at every level. It is `flex:none`, so it never folds out of the bar; the fit
-tiers make room around it. Its label is `--fs-meta`, its height the small button's 28px (40px on a coarse pointer). Its
-tip uses the bar's `data-tip` rule on an `aria-hidden` `.ask-guide-sw-tip` span inside the switch, never on the label
-(generated content there would join the switch's name). The span is static, so the tip is placed against the bar from
-its left edge, wraps (`white-space:normal`, at most `min(320px, 100%)`) and shows on hover or keyboard focus within the
-switch. The switch's input carries the same sentence as `aria-description`. Between the field and the bar there is
-nothing: the composer says nothing from Refiner before Send.
+The lead row above the field holds the intent pin, and nothing else. Between the field and the bar there is nothing.
 #### Lock tip
 A locked small-runs **Create N PRs** says why in `.rd-tip` (`role="tooltip"`, named by the button's
 `aria-describedby`), never a native `title`, which opens over the status line. It has the Composer bar tip's look

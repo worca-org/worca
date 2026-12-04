@@ -4,14 +4,14 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, realpath, mkdir, writeFile } from 'node:fs/promises';
 import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { tmpdir, hostname } from 'node:os';
 import { join, resolve, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { createWorktree } from '../src/core/worktree.mjs';
-import { _resetForTests } from '../src/core/db.mjs';
+import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -207,6 +207,103 @@ test('doctor runs the reconcile + sweep pair and exits 0 on an empty home', asyn
   assert.match(r.stdout, /legacy worktrees: skipped/, 'and the legacy sweep reports itself skipped');
 });
 
+// Plan 08, C6 (08-4): the doctor counts the old Shaper work still open and changes nothing.
+test('doctor prints "old Shaper work: none" on an empty home', async () => {
+  const home = await freshHome();
+  const r = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy' } });
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^old Shaper work: none$/m);
+  assert.doesNotMatch(r.stderr, /old Shaper check failed/);
+});
+
+test('doctor prints the count line for a home with old Shaper work, and changes no row', async () => {
+  const home = await freshHome();
+  const TABLES = ['shape_features', 'pipelines', 'scheduled_runs', 'schedules', 'run_presets', 'project_config', 'workflows'];
+  const withHome = (fn) => {
+    const prevHome = process.env.WORCA_HOME;
+    process.env.WORCA_HOME = home;
+    _resetForTests();
+    try { return fn(getDb()); } finally { process.env.WORCA_HOME = prevHome; _resetForTests(); }
+  };
+  const dump = (db) => JSON.stringify(TABLES.map((t) => db.prepare(`SELECT * FROM ${t} ORDER BY 1`).all()));
+  const now = new Date().toISOString();
+  const before = withHome((db) => {
+    const feature = db.prepare(`INSERT INTO shape_features (id, title, project_dir, origin_pipeline_id, outline, workflow_id, status, ship_mode,
+      ship_pr_url, release_version, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
+    feature.run('f_open', 'Invites', '/p/app', 'r_paused', '{}', 'wf_shape', 'active', null, null, null, now, now);
+    feature.run('f_replan', 'Charts', '/p/app', 'r_paused', '{}', 'wf_shape', 'replanning', null, null, null, now, now);
+    feature.run('f_release', 'Billing', '/p/app', 'r_done', '{}', 'wf_shape', 'active', 'one', 'https://x/pull/41', '1.4.0', now, now);
+    feature.run('f_shipped', 'Search', '/p/app', 'r_done', '{}', 'wf_shape', 'active', 'one', null, null, now, now);
+    // Δ10: neither the reconcile (a live owner, a fresh heartbeat) nor the v1 sweep (no resume point) touches a row.
+    const run = db.prepare(`INSERT INTO pipelines (id, project_key, status, phase, started_at, updated_at, shape_stats, pr_url, resume_point,
+      owner_pid, owner_host, heartbeat_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
+    run.run('r_paused', 'app-00000001', 'paused', 'plan', now, now, '{}', null, null, null, null, null);
+    run.run('r_interrupted', 'app-00000001', 'interrupted', 'plan', now, now, '{}', null, null, null, null, null);
+    run.run('r_running', 'app-00000001', 'running', 'plan', now, now, '{}', null, null, process.pid, hostname(), now);
+    run.run('r_done', 'app-00000001', 'done', 'done', now, now, '{}', 'https://x/pull/41', null, null, null, null);
+    run.run('r_plain', 'app-00000001', 'paused', 'plan', now, now, null, null, null, null, null, null);
+    const ticket = db.prepare('INSERT INTO scheduled_runs (id, run_at, request, status, created_at, updated_at) VALUES (?,?,?,?,?,?)');
+    ticket.run('t_shape', now, JSON.stringify({ shape: {} }), 'scheduled', now, now);
+    ticket.run('t_id', now, JSON.stringify({ workflowId: 'wf_shape_req' }), 'scheduled', now, now);
+    ticket.run('t_missed', now, JSON.stringify({ workflowId: 'wf_shape' }), 'missed', now, now);
+    ticket.run('t_fired', now, JSON.stringify({ workflowId: 'wf_shape' }), 'fired', now, now);
+    ticket.run('t_mine', now, JSON.stringify({ workflowId: 'wf_shaper' }), 'scheduled', now, now);
+    db.prepare("INSERT INTO schedules (id, title, request, rule, status, created_at, updated_at) VALUES ('s_old', 'Nightly', ?, '{}', 'active', ?, ?)")
+      .run(JSON.stringify({ shape: {} }), now, now);
+    db.prepare("INSERT INTO run_presets (id, name, setup, created_at, updated_at) VALUES ('rp_000000000001', 'Shape UX', ?, ?, ?)")
+      .run(JSON.stringify({ workflowId: 'wf_shape_ux' }), now, now);
+    db.prepare("INSERT INTO project_config (project_key, active_workflow_id) VALUES ('app-00000001', 'wf_shape')").run();
+    db.prepare("INSERT INTO workflows (id, name, version, graph, created_at, updated_at) VALUES ('wf_mine_1', 'My Shaper', 2, ?, ?, ?)")
+      .run(JSON.stringify({ nodes: [{ id: 'n_v', kind: 'agent', key: 'featureVerifier', config: {} }], wires: [] }), now, now);
+    return dump(db);
+  });
+  const r = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy' } });
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /reconciled 0 stale running record\(s\)/);
+  const line = r.stdout.split('\n').find((l) => l.startsWith('old Shaper work'));
+  assert.equal(line, 'old Shaper work still open: 2 features, 3 runs, 3 queued runs, 1 schedule. A later version of Worca closes it at start-up.'
+    + ' Finished runs, branches and pull requests stay. 1 preset and 1 project default name the old Shaper.'
+    + ' 1 saved workflow uses a step that leaves with it: "My Shaper".');
+  assert.equal(withHome(dump), before, 'the doctor changes no row');
+});
+
+test('doctor with no old Shaper work open but 2 presets and 2 saved workflows naming it: a sentence each, plural', async () => {
+  const home = await freshHome();
+  const prevHome = process.env.WORCA_HOME;
+  process.env.WORCA_HOME = home;
+  _resetForTests();
+  try {
+    const db = getDb();
+    const now = new Date().toISOString();
+    const preset = db.prepare('INSERT INTO run_presets (id, name, setup, created_at, updated_at) VALUES (?, ?, ?, ?, ?)');
+    preset.run('rp_000000000001', 'Shape UX', JSON.stringify({ workflowId: 'wf_shape_ux' }), now, now);
+    preset.run('rp_000000000002', 'Shape', JSON.stringify({ workflowId: 'wf_shape' }), now, now);
+    const wf = db.prepare('INSERT INTO workflows (id, name, version, graph, created_at, updated_at) VALUES (?, ?, 2, ?, ?, ?)');
+    for (const [id, name] of [['wf_mine_1', 'Mine A'], ['wf_mine_2', 'Mine B']]) {
+      wf.run(id, name, JSON.stringify({ nodes: [{ id: 'n_v', kind: 'agent', key: 'requirementsRefiner', config: {} }], wires: [] }), now, now);
+    }
+  } finally { process.env.WORCA_HOME = prevHome; _resetForTests(); }
+  const r = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy' } });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout.split('\n').find((l) => l.startsWith('old Shaper work')),
+    'old Shaper work: none. 2 presets name the old Shaper. 2 saved workflows use a step that leaves with it: "Mine A", "Mine B".');
+});
+
+test('doctor with one preset naming the old Shaper and nothing else: singular "names"', async () => {
+  const home = await freshHome();
+  const prevHome = process.env.WORCA_HOME;
+  process.env.WORCA_HOME = home;
+  _resetForTests();
+  try {
+    const now = new Date().toISOString();
+    getDb().prepare('INSERT INTO run_presets (id, name, setup, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+      .run('rp_000000000001', 'Shape', JSON.stringify({ workflowId: 'wf_shape' }), now, now);
+  } finally { process.env.WORCA_HOME = prevHome; _resetForTests(); }
+  const r = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy' } });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout.split('\n').find((l) => l.startsWith('old Shaper work')), 'old Shaper work: none. 1 preset names the old Shaper.');
+});
+
 test('doctor reports node-pty spawn-helper state (or that node-pty is absent) and still exits 0', async () => {
   const home = await freshHome();
   const r = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy' } });
@@ -294,6 +391,16 @@ test('workflow list prepends the graph built-ins (Default, Lean, then Memory def
   const ids = r.stdout.trim().split('\n').filter(Boolean).map((l) => l.split('\t')[0]);
   assert.deepEqual(ids.slice(0, 3), ['wf_default', 'wf_lean_build', 'wf_memory_defrag'], r.stdout);
   assert.match(r.stdout, /wf_memory_defrag\tMemory defragment\tshared/);
+});
+
+test('workflow list shows wf_plans as Shaper under coding, and not wf_shape', async () => {
+  const home = await freshHome();
+  const r = await run(['workflow', 'list'], { home });
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^wf_plans\tShaper\tcoding$/m);
+  const ids = r.stdout.trim().split('\n').filter(Boolean).map((l) => l.split('\t')[0]);
+  assert.ok(!ids.includes('wf_shape'), r.stdout);
+  assert.equal(r.stdout.split('\n').filter((l) => l.split('\t')[1] === 'Shaper').length, 1, r.stdout);
 });
 
 test('#693: a run in a sub-folder of a git repository fails with the clear message; nothing is git-inited', async () => {

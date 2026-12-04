@@ -50,13 +50,19 @@ test('buildCatalog/shapeWorkflow: contract shape, wf_default first once, names f
       assert.deepEqual(cat.projects, [{ key: 'demo-00000001', name: 'Demo', path: '/p/demo' }, { key: 'gone-00000002', name: 'Gone', path: '/p/gone' }]);
       assert.deepEqual(cat.workspaces, [{ id: 'wks-team-0000abcd', name: 'Team', projectKeys: ['a-00000001', 'b-00000002'] }]);
       assert.notEqual(cat.workspaces[0].projectKeys, srcKeys, 'projectKeys is copied, never aliased to the reader\'s array');
-      assert.deepEqual(cat.workflows.map((w) => w.id), ['wf_default', 'wf_lean_build', 'wf_memory_defrag', 'wf_shape', 'wf_review'], 'built-ins first, a stored twin of a built-in id is dropped');
+      assert.deepEqual(cat.workflows.map((w) => w.id), ['wf_default', 'wf_lean_build', 'wf_memory_defrag', 'wf_review'], 'built-ins first, a stored twin of a built-in id is dropped');
       assert.equal(cat.workflows[0].name, 'Default');
       assert.equal(cat.workflows[0].steps.length, 5);
       assert.equal(cat.workflows[0].steps[1][0].key, 'planner');
       assert.equal(cat.workflows[0].steps[1][0].displayName, 'Planner');
       assert.equal(cat.workflows[1].id, 'wf_lean_build');
       assert.equal(cat.workflows[2].id, 'wf_memory_defrag');
+    } },
+    // 07-4 reach (p8): the chat's list of workflows, from the seeded rows, holds exactly one "Shaper": the new one.
+    { name: 'buildCatalog (real readers): exactly one workflow named Shaper, id wf_plans; no old Shaper id', run: async () => {
+      const cat = await buildCatalog();
+      assert.deepEqual(cat.workflows.filter((w) => w.name === 'Shaper').map((w) => w.id), ['wf_plans']);
+      assert.ok(!cat.workflows.some((w) => /^wf_shape(_|$)/.test(w.id)), cat.workflows.map((w) => w.id).join(', '));
     } },
     { name: 'buildCatalog survives a throwing registry loader (names fall back to keys)', run: async () => {
       const { buildCatalog: build } = createCatalog({
@@ -133,4 +139,32 @@ test('buildCatalog carries allAgents beside agents: the Workflows chat\'s placea
   assert.ok(keys.includes('deckBuilder') && keys.includes('planner'));
   assert.ok(cat.agents.every((a) => keys.includes(a.key)), 'agents is a subset');
   assert.equal(cat.agents.some((a) => a.key === 'deckBuilder'), false, 'agents stays Auto\'s coding vocabulary');
+});
+
+// Moved from test/ask-catalog-shape.test.mjs (deleted with the old Shaper): the only pin of catalog.mjs's takesPlan.
+test('takesPlan rides only a workflow whose Task step seeds the plan store', async () => {
+  const graph = (seed) => ({
+    id: seed ? 'wf_takes' : 'wf_plain', name: seed ? 'Takes' : 'Plain', version: 2, domain: 'coding',
+    nodes: [
+      { id: 'n_task', kind: 'task', x: 0, y: 0, config: seed ? { planStoreSeed: true } : {} },
+      { id: 'n_end', kind: 'end', x: 100, y: 0, config: {} },
+    ],
+    wires: [{ id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_end', port: 'result' } }],
+  });
+  assert.equal(shapeWorkflow(graph(true)).takesPlan, true);
+  assert.equal('takesPlan' in shapeWorkflow(graph(false)), false, 'absent, never false, when it does not take a plan');
+  // planStoreSeed on a non-task node, or a string flag, does not count (workflowTakesPlan reads the graph only).
+  const off = graph(false);
+  assert.equal('takesPlan' in shapeWorkflow({ ...off, nodes: [...off.nodes, { id: 'n_x', kind: 'end', x: 0, y: 0, config: { planStoreSeed: true } }] }), false);
+  assert.equal('takesPlan' in shapeWorkflow({ ...off, nodes: [{ ...off.nodes[0], config: { planStoreSeed: 'true' } }, off.nodes[1]] }), false);
+  // A v1 row (steps, no graph) never carries it.
+  assert.equal('takesPlan' in shapeWorkflow({ id: 'wf_v1', name: 'Old', steps: [], feedbacks: [] }), false);
+
+  const cat = await createCatalog({ listProjects: async () => [], listWorkspaces: async () => [],
+    listWorkflows: async () => [graph(true), graph(false)], loadAgentRegistry: () => ({}) }).buildCatalog();
+  const by = Object.fromEntries(cat.workflows.map((w) => [w.id, w]));
+  assert.equal(by.wf_takes.takesPlan, true);
+  for (const id of ['wf_default', 'wf_lean_build', 'wf_memory_defrag', 'wf_plain']) {
+    assert.equal('takesPlan' in by[id], false, id);
+  }
 });

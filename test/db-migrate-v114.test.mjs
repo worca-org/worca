@@ -23,7 +23,7 @@ const assertTables = (db) => {
 
 test('v114: a database at 113 gains run_sequences and run_sequence_members with their two indexes; a second open changes nothing', () => {
   const db = new DatabaseSync(':memory:'); migrate(db);
-  assert.equal(SCHEMA_VERSION, 114);
+  assert.ok(SCHEMA_VERSION >= 114);
   db.exec('DROP TABLE run_sequence_members; DROP TABLE run_sequences; PRAGMA user_version = 113');
   db.prepare(`INSERT INTO scheduled_runs (id, title, project_key, project_dir, run_at, request, status, created_at, updated_at)
     VALUES ('t-1', 'Roles', 'proj-00000001', '/p', '2026-12-03T10:00:00.000Z', '{}', 'scheduled', '2026-12-03T09:00:00.000Z', '2026-12-03T09:00:00.000Z')`).run();

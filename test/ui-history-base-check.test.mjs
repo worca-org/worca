@@ -253,6 +253,17 @@ test('auto check on open: a branch never checked is checked once, quietly, and r
   assert.equal(ctx.posts.length, 1);
 });
 
+// 07-3 C14 reach: a single run that changed nothing keeps its feature name, but its branch was dropped at teardown
+// (as a workspace member's is): there is no branch to check.
+test('a run whose branch was dropped as unchanged: no line and no automatic check', async () => {
+  const detail = { ...DETAIL, state: { ...DETAIL.state, branch: { ...DETAIL.state.branch, baseCheck: null, branchKept: false,
+    branchDeleted: { reason: 'unchanged', at: AT } } } };
+  const ctx = await bootBase(null, { detail, answer: (action) => (action === 'base-check'
+    ? ok({ ok: true, members: [{ projectKey: KEY, baseCheck: CONFLICTS }], settled: {} }) : null) });
+  assert.deepEqual(ctx.posts, []);
+  assert.equal(items(ctx).length, 0);
+});
+
 test('a merged or closed PR is final: no line and no automatic check, even for a stale "behind" check', async () => {
   const old = { ...CLEAN, at: new Date(Date.now() - 10 * 60_000).toISOString() };
   for (const state of ['MERGED', 'CLOSED']) {

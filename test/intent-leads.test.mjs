@@ -6,8 +6,10 @@ import { INTENT_LEADS, stripIntentLead } from '../src/shared/intent-leads.mjs';
 import { answererLeadKeys } from '../src/shared/answerer.mjs';
 import { INTENTS, workflowLead } from '../ui/public/chat/intent.mjs';
 
-test('the composer sends exactly the shared leads', () => {
-  assert.deepEqual(Object.keys(INTENTS).sort(), Object.keys(INTENT_LEADS).sort());
+// Plan 08, 08-4: the composer no longer offers the Shaper; its lead stays shared for the old story reader until 08-12a.
+test('the composer sends exactly the shared leads, the Shaper\'s aside', () => {
+  assert.equal(INTENTS.shape, undefined);
+  assert.deepEqual(Object.keys(INTENTS).sort(), Object.keys(INTENT_LEADS).filter((id) => id !== 'shape').sort());
   for (const [id, it] of Object.entries(INTENTS)) assert.equal(it.lead, INTENT_LEADS[id], id);
 });
 

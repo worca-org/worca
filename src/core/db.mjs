@@ -36,6 +36,8 @@ import { GRAPH_PROMO_VIDEO_WORKFLOW, promoVideoGraphFingerprint, PROMO_VIDEO_SHI
   from './graph/promo-video-workflow.mjs';
 import { GRAPH_BUILD_PLAN_WORKFLOW, buildPlanGraphFingerprint, BUILD_PLAN_SHIPPED_FINGERPRINTS }
   from './graph/build-plan-workflow.mjs';
+import { GRAPH_SHAPER_WORKFLOW, shaperGraphFingerprint, SHAPER_SHIPPED_FINGERPRINTS }
+  from './graph/shaper-workflow.mjs';
 
 const _require = createRequire(import.meta.url);
 let _DatabaseSync; // cached node:sqlite DatabaseSync ctor (lazy-loaded once)
@@ -68,7 +70,7 @@ const OPEN_BACKOFF_MS = 15;
 /** Latest schema version. Bump + append a new migration step when the DDL grows.
  *  Exported so migration tests assert "reached the module's current version"
  *  instead of hardcoding the number — a schema bump then touches no test file. */
-export const SCHEMA_VERSION = 114;
+export const SCHEMA_VERSION = 115;
 
 /** store_meta row holding the install's default guardrail set id (JSON string). */
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
@@ -2261,6 +2263,11 @@ function applySchemaV113(db) {
   seedShippedWorkflow(db, GRAPH_BUILD_PLAN_WORKFLOW);
 }
 
+/** v115: seed the shipped Shaper workflow (wf_plans): V55's shape for one more shipped graph. */
+function applySchemaV115(db) {
+  seedShippedWorkflow(db, GRAPH_SHAPER_WORKFLOW);
+}
+
 /** INSERT OR IGNORE one shipped v2 workflow row (see applySchemaV41). */
 function seedShippedWorkflow(db, t) {
   if (!presentationSeedable(db)) return;
@@ -2309,6 +2316,11 @@ function refreshPromoVideoSeed(db) {
 /** The Build a plan seed's refresh — the same rules, its own shipped shapes. */
 function refreshBuildPlanSeed(db) {
   refreshShippedSeed(db, GRAPH_BUILD_PLAN_WORKFLOW, buildPlanGraphFingerprint, BUILD_PLAN_SHIPPED_FINGERPRINTS);
+}
+
+/** The Shaper seed's refresh: the same rules, its own shipped shapes. */
+function refreshShaperSeed(db) {
+  refreshShippedSeed(db, GRAPH_SHAPER_WORKFLOW, shaperGraphFingerprint, SHAPER_SHIPPED_FINGERPRINTS);
 }
 
 /** The pure half of refreshShippedSeed: the shipped shape `t` with the user's settings carried over from the
@@ -2802,6 +2814,81 @@ export function sweepV1Runs(db = getDb()) {
   return rows.map((r) => r.id);
 }
 
+export const OLD_SHAPER_IDS = Object.freeze(['wf_shape', 'wf_shape_ux', 'wf_shape_req', 'wf_shape_ux_req',
+  'wf_shape_slice_req', 'wf_shape_ux_slice_req', 'wf_shape_verify']);   // literals: the ladder outlives the constants
+// The agents 08-12a deletes: a saved workflow placing one is named (R8), never changed.
+const OLD_SHAPER_AGENTS = Object.freeze(['featureVerifier', 'requirementsDrafter', 'requirementsReviewer', 'requirementsRefiner']);
+
+/**
+ * Plan 08, C6/C7: the old Shaper work still open, read before 08-5 closes it. Reads only. Never throws: a table or a
+ * column that is not there makes that read empty (hand-seeded test schemas, a database from before a Shaper column).
+ * Old ids match exactly, never by prefix: a person's own workflow may be `wf_shaper`, the new one is `wf_plans`.
+ * @returns {{ features: {id:string, title:string, status:string}[], runs: {id:string, status:string}[],
+ *   tickets: {id:string, status:string}[], schedules: {id:string, title:string}[],
+ *   presets: {id:string, name:string, workflowId:string}[], projects: {key:string, workflowId:string}[],
+ *   releases: {featureId:string, version:string, runId:string|null}[], workflows: {id:string, name:string, agents:string[]}[],
+ *   total: number }} total = features + runs + tickets + schedules
+ */
+export function oldShaperWork(db = getDb()) {
+  const colsOf = (table) => {
+    try { return hasSqliteTable(db, table) ? new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name)) : null; }
+    catch { return null; }
+  };
+  const has = (table, ...cols) => { const c = colsOf(table); return !!c && cols.every((n) => c.has(n)); };
+  const read = (ok, fn) => { if (!ok) return []; try { return fn(); } catch { return []; } };
+  const OLD = `(${OLD_SHAPER_IDS.map((id) => `'${id}'`).join(', ')})`;
+  const named = (x) => `(json_valid(${x}) AND (json_extract(${x}, '$.shape') IS NOT NULL OR json_extract(${x}, '$.workflowId') IN ${OLD}))`;
+  const shipCols = has('shape_features', 'ship_mode');
+  // R1: open features. Without ship_mode every active feature counts as open.
+  const features = read(has('shape_features', 'id', 'title', 'status'), () => db.prepare(`SELECT id, title, status FROM shape_features
+    WHERE status IN ('active', 'replanning')${shipCols ? ' AND ship_mode IS NULL' : ''} ORDER BY id`).all()
+    .map((r) => ({ id: r.id, title: r.title, status: r.status })));
+  // R2: Shaper runs that have not ended (shape_stats is written on every save of a Shaper run).
+  const runs = read(has('pipelines', 'id', 'status', 'shape_stats'), () => db.prepare(`SELECT id, status FROM pipelines
+    WHERE shape_stats IS NOT NULL AND status NOT IN ('done', 'stopped', 'error') ORDER BY id`).all()
+    .map((r) => ({ id: r.id, status: r.status })));
+  // R3, R4: tickets and schedules that would start one.
+  const tickets = read(has('scheduled_runs', 'id', 'status', 'request'), () => db.prepare(`SELECT id, status FROM scheduled_runs
+    WHERE status IN ('scheduled', 'firing', 'missed') AND ${named('request')} ORDER BY id`).all()
+    .map((r) => ({ id: r.id, status: r.status })));
+  const schedules = read(has('schedules', 'id', 'title', 'status', 'request'), () => db.prepare(`SELECT id, title FROM schedules
+    WHERE status <> 'ended' AND ${named('request')} ORDER BY id`).all()
+    .map((r) => ({ id: r.id, title: r.title })));
+  // R5, R6: presets and project defaults that name an old id.
+  const presets = read(has('run_presets', 'id', 'name', 'setup'), () => db.prepare(`SELECT id, name, json_extract(setup, '$.workflowId') AS wf
+    FROM run_presets WHERE json_valid(setup) AND json_extract(setup, '$.workflowId') IN ${OLD} ORDER BY id`).all()
+    .map((r) => ({ id: r.id, name: r.name, workflowId: r.wf })));
+  const projects = read(has('project_config', 'project_key', 'active_workflow_id'), () => db.prepare(`SELECT project_key, active_workflow_id
+    FROM project_config WHERE active_workflow_id IN ${OLD} ORDER BY project_key`).all()
+    .map((r) => ({ key: r.project_key, workflowId: r.active_workflow_id })));
+  // R7: promised draft releases, with the run their ship pull request belongs to (else the run of the highest slice
+  // with a pull request) when that run has no release of its own.
+  const releases = read(shipCols && has('shape_features', 'release_version', 'release_at', 'ship_pr_url'), () => {
+    const runCols = colsOf('pipelines');
+    const byPr = runCols && runCols.has('pr_url') && runCols.has('release_version')
+      ? db.prepare('SELECT id, release_version FROM pipelines WHERE pr_url = ? ORDER BY id LIMIT 1') : null;
+    const bySlice = byPr && has('shape_feature_slices', 'feature_id', 'idx', 'pipeline_id')
+      ? db.prepare(`SELECT p.id, p.release_version FROM shape_feature_slices s JOIN pipelines p ON p.id = s.pipeline_id
+          WHERE s.feature_id = ? AND p.pr_url IS NOT NULL ORDER BY s.idx DESC LIMIT 1`) : null;
+    return db.prepare(`SELECT id, release_version, ship_pr_url FROM shape_features
+      WHERE release_version IS NOT NULL AND ship_mode IS NOT NULL AND release_at IS NULL ORDER BY id`).all().map((f) => {
+      let run = null;
+      try { run = (f.ship_pr_url && byPr ? byPr.get(f.ship_pr_url) : null) || (bySlice ? bySlice.get(f.id) : null) || null; } catch { run = null; }
+      return { featureId: f.id, version: f.release_version, runId: run && run.release_version == null ? run.id : null };
+    });
+  });
+  // R8: live saved workflows that place an agent 08-12a deletes.
+  const workflows = read(has('workflows', 'id', 'name', 'graph', 'archived_at'), () => db.prepare(`SELECT id, name, graph FROM workflows
+    WHERE archived_at IS NULL AND graph IS NOT NULL ORDER BY id`).all().flatMap((r) => {
+    let nodes = [];
+    try { const g = JSON.parse(r.graph); nodes = Array.isArray(g?.nodes) ? g.nodes : []; } catch { nodes = []; }
+    const agents = [...new Set(nodes.map((n) => n && n.key).filter((k) => OLD_SHAPER_AGENTS.includes(k)))];
+    return agents.length ? [{ id: r.id, name: r.name, agents }] : [];
+  }));
+  return { features, runs, tickets, schedules, presets, projects, releases, workflows,
+    total: features.length + runs.length + tickets.length + schedules.length };
+}
+
 /**
  * Idempotent, versioned, CONCURRENCY-SAFE schema migration. Fast-path no-op when
  * PRAGMA user_version already == SCHEMA_VERSION. Otherwise it takes the write lock
@@ -3081,9 +3168,12 @@ export function migrate(db) {
     // v112 (chat widgets): ask_threads.widgets — INCREMENTAL_COLUMNS
     // v113 (plan 03 C8): the shipped Build a plan workflow: one-shot seed at its own rung, refresh on every bump
     // (the Presentation seed's two halves, above).
+    // v115 (plan 07 C15): the shipped Shaper workflow, seeded and refreshed the same way (data only, no incremental entry).
     if (current < 113) applySchemaV113(db);
     if (current < 114) db.exec(RUN_SEQUENCES_DDL);   // v114 (plan 04 C1): run_sequences + run_sequence_members, in INCREMENTAL_TABLES
+    if (current < 115) applySchemaV115(db);
     if (current < SCHEMA_VERSION) refreshBuildPlanSeed(db);
+    if (current < SCHEMA_VERSION) refreshShaperSeed(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

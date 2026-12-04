@@ -1748,54 +1748,6 @@ test('ask-panel-card: Shape it first on the run proposal card', async () => {
   ]);
 });
 
-// Shaper (D21): the intent lead goes to the model; the person's bubble shows the chip and their own text.
-const LEAD = 'Shape this task first: propose a run with `shape`.';
-async function openThread(messages) {
-  const base = apiHandler({});
-  const snap = { thread: { id: TID, title: 'T', createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} },
-    messages, attachments: [], runLinks: [], inFlight: null };
-  const ctx = makePanel({ fetchHandler: (url, opts) => (url === `/api/ask/threads/${TID}` && (opts.method || 'GET').toUpperCase() === 'GET'
-    ? { ok: true, status: 200, json: async () => snap } : base(url, opts)) });
-  ctx.storage.setItem('worca-cc.ask.thread', TID);
-  ctx.panel.open();
-  await settleCard(ctx);
-  return ctx;
-}
-const userMsg = (seq, text) => ({ id: `askm_u000000${seq}`, threadId: TID, seq, role: 'user', text, blocks: [], status: null, createdAt: 't' });
-
-test('a stored Shaper message shows the chip and the person\'s text, never the lead', async () => {
-  const ctx = await openThread([userMsg(1, `${LEAD}\n\nUploads fail on large files`), userMsg(2, LEAD), userMsg(3, 'plain')]);
-  const rows = [...ctx.doc.querySelectorAll('.ask-msg-user')];
-  assert.equal(rows[0].querySelector('.ask-user-intent').textContent, 'Shaper');
-  assert.equal(rows[0].querySelector('.ask-user-bubble').textContent, 'Uploads fail on large files');
-  assert.equal(rows[1].querySelector('.ask-user-bubble'), null, 'a lead-only message has no empty bubble');
-  assert.equal(rows[2].querySelector('.ask-user-intent'), null);
-  assert.equal(rows[2].querySelector('.ask-user-bubble').textContent, 'plain');
-  assert.doesNotMatch(ctx.doc.querySelector('.ask-transcript').textContent, /Shape this task first/);
-});
-
-test('a live send that carries the lead renders without it', async () => {
-  const bodies = [];
-  const base = apiHandler({});
-  const ctx = makePanel({ fetchHandler: (url, opts) => {
-    if (url === `/api/ask/threads/${TID}/messages` && (opts.method || '').toUpperCase() === 'POST') {
-      bodies.push(JSON.parse(opts.body));
-      return { ok: true, status: 202, json: async () => ({ userMessageId: 'askm_u0000001', assistantMessageId: MID }) };
-    }
-    return base(url, opts);
-  } });
-  ctx.storage.setItem('worca-cc.ask.thread', TID);
-  ctx.panel.open();
-  await settleCard(ctx);
-  ctx.doc.querySelector('.ask-input').value = `${LEAD}\n\nUploads fail`;   // what transformSend produces
-  ctx.doc.querySelector('[data-ask-send]').click();
-  for (let i = 0; i < 4; i++) await ctx.tick();
-  ctx.flush();
-  assert.equal(bodies[0].text, `${LEAD}\n\nUploads fail`, 'the model still gets the lead');
-  assert.equal(ctx.doc.querySelector('.ask-msg-user .ask-user-bubble').textContent, 'Uploads fail');
-  assert.ok(ctx.doc.querySelector('.ask-msg-user .ask-user-intent'));
-});
-
 // ── Ask Worca's per-agent picks (card.nodes) ride the lane as THIS run's overlay — never a config write ──
 const NODES_CARD = { ...PROJECT_CARD, workflowId: 'wf_review', workflowName: 'Review only',
   nodes: {

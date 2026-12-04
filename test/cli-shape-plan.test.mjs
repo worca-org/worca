@@ -58,9 +58,3 @@ test('the CLI question handler pauses on a `plan` ask, ahead of the auto/no-read
   assert.match(armBody, /orch\.pause\(\)/);
   assert.doesNotMatch(armBody, /orch\.stop\(\)|orch\.answer\(/);
 });
-
-test('worca workflow list shows wf_shape', () => {
-  const r = runCli(['workflow', 'list']);
-  assert.equal(r.status, 0, r.stderr + r.stdout);
-  assert.match(r.stdout, /^wf_shape\t/m);
-});

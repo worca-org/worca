@@ -201,6 +201,9 @@ const MOCK_ROLES = {
   requirementsDrafter: 'requirements-draft', requirementsReviewer: 'requirements-review', requirementsRefiner: 'requirements-refine', featureVerifier: 'feature-verifier',
   // Shaper small runs' Test writer is post-v1: the generic writer.
   testWriter: 'generic-producer',
+  // The three planning agents are post-v1: Split writes the list on the decomposer writer, Plan and Sweep on the
+  // generic writer.
+  planSizer: 'decomposer', planWriter: 'generic-producer', planSweep: 'generic-producer',
 };
 
 test('every builtin pins its v1 MOCK_ROLE and names its allocated outputs absolutely', () => {

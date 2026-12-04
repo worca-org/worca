@@ -27,7 +27,6 @@ import { getDb } from '../db.mjs';
 import { listProjects, displayPath } from '../projects.mjs';
 import { runStatusLine } from '../run-status.mjs';
 import { readNightDecisions } from '../night/store.mjs';
-import { PERSPECTIVE_KEYS } from '../../shared/review/perspectives.mjs';
 import { listPresets } from '../run-presets-store.mjs';
 import { defaultGuardrailSetId } from '../guardrail-store.mjs';
 import { REMOTE_ENGINES } from '../../shared/exec-env.mjs';
@@ -155,8 +154,6 @@ export function defaultToolDeps({ threadId, viewer = null }) {
     // converter). Injected, never imported — tools.mjs stays import-free by house rule.
     htmlToText,
     validateProposal,
-    // Shape it first (spec D9, D12): the propose_run schema's perspective keys. Injected: tools.mjs stays import-free.
-    perspectiveKeys: PERSPECTIVE_KEYS,
     // The run card's attachment pills (propose_run attachmentIds): the ledger of
     // the owning thread only — never another thread's files. An unreadable DB means
     // "no attachments", never an error: tools.call does not catch handler throws, so

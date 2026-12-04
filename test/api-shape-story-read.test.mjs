@@ -559,16 +559,6 @@ async function startsUnread(card, calls) {
     assert.deepEqual(log.filter((t) => t.startsWith('Refiner:')), [], 'no Refiner read entry in the run log');
   });
 }
-/** Start from `card` and expect the one read. */
-async function startsRead(card, calls) {
-  await sending(runBody(card), async (ask, runId) => {
-    assert.equal(calls.length, 1, 'exactly 1 Refiner call');
-    assert.ok(ask.care.story, 'a story is shown');
-    const log = runs.get(runId).events.filter((ev) => ev.type === 'log').map((ev) => String(ev.text || ''));
-    assert.ok(log.some((t) => t.startsWith('Refiner:')), 'the read is in the run log');
-  });
-}
-
 test('R-sec-2 (example) / R-qa-7: send off, turn the switch on, press Start: 0 Refiner calls, no story key, and no Refiner read entry in the run log', on(async () => {
   const calls = stub();
   try {
@@ -580,23 +570,6 @@ test('R-sec-2 (example) / R-qa-7: send off, turn the switch on, press Start: 0 R
   } finally { await switchTo(true); }
 }));
 
-test('R-qa-9 / R-qa-10: a POST with storySwitch:true and the switch on writes exactly one story-switch block, and Start makes 1 call', on(async () => {
-  const calls = stub();
-  const card = await sendMessageThenCard({ storySwitch: true });
-  assert.deepEqual(stampsOf(card.askThreadId), [STAMP]);
-  await startsRead(card, calls);
-}));
-
-test('R-qa-9 / R-arch-8: with an attached file the rewritten user row still carries exactly one story-switch block, and Start makes 1 call', on(async () => {
-  const calls = stub();
-  const card = await sendMessageThenCard({ storySwitch: true,
-    attachments: [{ name: 'notes.md', dataBase64: Buffer.from('# notes').toString('base64') }] });
-  const kinds = (sentRow(card.askThreadId).blocks || []).map((b) => b.kind);
-  assert.ok(kinds.includes('attachment'), `the attachments rewrite ran: ${kinds}`);
-  assert.deepEqual(stampsOf(card.askThreadId), [STAMP]);
-  await startsRead(card, calls);
-}));
-
 test('R-qa-9: a POST without the field, with the saved switch on, writes no block and Start makes 0 calls', on(async () => {
   const calls = stub();
   await switchTo(true);
@@ -605,8 +578,8 @@ test('R-qa-9: a POST without the field, with the saved switch on, writes no bloc
   await startsUnread(card, calls);
 }));
 
-test('R-arch-8: a storySwitch that is not the boolean true writes no block', on(async () => {
-  for (const storySwitch of ['true', 1, { on: true }]) {
+test('R-arch-8: no storySwitch writes a block, the boolean true included (plan 08, 08-4: the chat no longer reads it)', on(async () => {
+  for (const storySwitch of ['true', 1, { on: true }, true]) {
     const card = await sendMessageThenCard({ storySwitch });
     assert.deepEqual(stampsOf(card.askThreadId), [], JSON.stringify(storySwitch));
   }
@@ -623,24 +596,10 @@ test('R-qa-9: a POST carrying its own story-switch blocks and storySwitch:true, 
   } finally { await switchTo(true); }
 }));
 
-test('R-qa-10: send on, then switch off, then Start makes 0 calls', on(async () => {
-  const calls = stub();
-  try {
-    const card = await sendMessageThenCard({ storySwitch: true });
-    assert.deepEqual(stampsOf(card.askThreadId), [STAMP], 'sent on');
-    await switchTo(false);
-    await startsUnread(card, calls);
-  } finally { await switchTo(true); }
-}));
-
-test('R-arch-10: with the flag off a sent row carries no story-switch block, though the same POST is stamped with it on', async () => {
+test('R-arch-10: with the flag off a sent row carries no story-switch block', async () => {
   await withFlags(undefined, async () => {
     const card = await sendMessageThenCard({ storySwitch: true });
     assert.deepEqual(sentRow(card.askThreadId).blocks || [], [], 'today\'s blocks');
-  });
-  await withFlags('shaperSmallRuns', async () => {
-    const card = await sendMessageThenCard({ storySwitch: true });
-    assert.deepEqual(stampsOf(card.askThreadId), [STAMP], 'the control: flag on');
   });
 });
 

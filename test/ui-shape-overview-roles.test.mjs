@@ -11,7 +11,7 @@ import { cssRules } from './helpers/css-rules.mjs';
 import { buildGroupPage, paintGroupPage } from '../ui/public/group-page.mjs';
 import { stopLinesOf } from '../ui/public/shape/stop-list.mjs';
 import { icon } from '../ui/public/icons.mjs';
-import { ROLE_ICONS, NO_ROLE_ICON } from '../ui/public/chat/role-picker.mjs';
+import { ROLE_ICONS, NO_ROLE_ICON } from '../ui/public/shape/role-icons.mjs';
 import { rowOf, featureOf } from './helpers/shape-overview-card.mjs';
 
 // Loaded per test, so a missing module fails each test by name instead of the whole file at once.

@@ -66,7 +66,7 @@ function setup({ view = 'home', runs = RUNS(), threads = [], workflows = null, f
     threadForRun: async (ref) => { calls.push(['threadForRun', ref]); await Promise.resolve(); return threadId; },
     openThread: (id) => calls.push(['openThread', id]),
     openRunPanel: (ref, opts) => calls.push(['openRunPanel', ref, opts]),
-    pins: async () => (pins === undefined ? ['wf_shape'] : pins),           // null = the GET failed
+    pins: async () => (pins === undefined ? [] : pins),                     // null = the GET failed
     savePins: async (list) => { calls.push(['savePins', list]); return savePins ? savePins(list) : list; },
     // a third element only when opts were passed: the two-element assertions elsewhere in this file stay
     setIntent: (id, opts) => calls.push(opts === undefined ? ['setIntent', id] : ['setIntent', id, opts]),
@@ -629,10 +629,12 @@ test('a visit loads the pins with the workflows; a pinned workflow tile arms New
     ['setIntent', 'run', { workflow: { id: 'wf_pay', name: 'Payroll close' } }]);
 });
 
-test('pins that fail to load fall back to the default (Shaper)', async () => {
+test('pins that fail to load fall back to no pins (plan 08, 08-4: no default pin)', async () => {
   const s = setup({ pins: null });
   await settle(s.window);
-  assert.ok(s.host.querySelector('.chat-home-act[data-pin="wf_shape"][data-intent="shape"]'));
+  assert.equal(s.host.querySelector('.chat-home-act[data-pin]'), null);
+  assert.equal(s.host.querySelector('.chat-home-act[data-intent="shape"]'), null);
+  assert.equal(s.host.querySelectorAll('.chat-home-act').length, 8);
 });
 
 test('update({ workflows }) hands the new list to the row', async () => {

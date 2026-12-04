@@ -104,7 +104,6 @@ export const HELPER_JOBS = Object.freeze({
     helper('claude', 'agentGen', 'Agent generation'),
     helper('claude', 'naming', 'Run naming', { flag: 'smartRunNaming' }),
     helper('claude', 'commandSummary', 'Command summaries', { flag: 'commandSummaries' }),
-    helper('claude', 'guide', 'Refiner', { flag: 'shaperSmallRuns', offLabel: 'Guide' }),
     helper('claude', 'secondOpinion', 'Second-opinion reviewer'),
     helper('claude', 'requirementsInterview', 'Requirements interview', { flag: 'requirements' }),
   ]),

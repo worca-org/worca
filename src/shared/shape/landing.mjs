@@ -31,7 +31,11 @@ export function landingFor({ run = null, feature = null } = {}) {
       return { kind: 'next-plan', title: `Changes to ${feature.title} · into Run ${next.index}'s plan`,
         start: `Add to Run ${next.index}'s plan`, target: { featureId: feature.id, index: next.index } };
     }
-    if (!allDone) {
+    // 07-3 C14: a last run whose branch was dropped as unchanged has no branch to take a round (the name may be gone or
+    // reused by a newer run): one more run after it, which chains from the feature's latest work. A run that worked on
+    // its source branch keeps its rounds there (runLanding's rule).
+    const dropped = !!(last.branch && last.branch.branchDeleted && !last.branch.sameAsSource);
+    if (!allDone || dropped) {
       const going = [...slices].reverse().find((s) => s.state !== 'done') || last;
       return { kind: 'extra-run', title: `Changes to ${feature.title} · as Run ${n + 1} after Run ${going.index}`,
         start: `Add Run ${n + 1}`, target: { featureId: feature.id, index: n + 1 } };

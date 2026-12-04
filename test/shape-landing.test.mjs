@@ -55,3 +55,18 @@ test('already merged → a follow-up run from dev, added to the same feature, ow
   assert.deepEqual(l.target, { featureId: 'feat-1', sourceBranch: 'dev', index: 3 });
   assert.equal('roundOf' in l.target, false, 'a follow-up is a new member, not a round');
 });
+
+test('a feature whose last run\'s branch was dropped as unchanged: never a round on it, one more run after it', () => {
+  const dropped = { source: 'worca/c-1', feature: 'worca/c-2', branchKept: false, branchDeleted: { reason: 'unchanged', at: 't' } };
+  const l = landingFor({ feature: FEAT([S(1, 'done'), S(2, 'done', { branch: dropped })]) });
+  assert.equal(l.kind, 'extra-run');
+  assert.equal(l.title, 'Changes to Charts · as Run 3 after Run 2');
+  assert.equal(l.start, 'Add Run 3');
+  assert.deepEqual(l.target, { featureId: 'feat-1', index: 3 });
+  assert.doesNotMatch(JSON.stringify(l), /worca\/c-2/, 'the dropped name is never a target');
+  // A run that worked on its source branch keeps its rounds there.
+  const onSource = { source: 'dev', feature: 'worca/c-2', sameAsSource: true, branchDeleted: { reason: 'unchanged', at: 't' } };
+  const r = landingFor({ feature: FEAT([S(1, 'done'), S(2, 'done', { branch: onSource })]) });
+  assert.equal(r.kind, 'round');
+  assert.equal(r.target.sourceBranch, 'dev');
+});

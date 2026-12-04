@@ -23,7 +23,8 @@ import { tmpdir } from 'node:os';
 export const RUN_MANIFEST_FILE = 'run.json';
 
 /** Stable machine-readable reasons why a terminal run root must be retained. */
-export const RETAIN_REASONS = Object.freeze({ COMMIT_FAILED: 'commit_failed', CHECKOUT: 'checkout', FOLDER_APPLY: 'folder-apply', WORK_COPY_FAILED: 'work_copy_failed' });
+export const RETAIN_REASONS = Object.freeze({ COMMIT_FAILED: 'commit_failed', CHECKOUT: 'checkout', FOLDER_APPLY: 'folder-apply', WORK_COPY_FAILED: 'work_copy_failed',
+  NOT_WRITTEN: 'not_written' });   // 07-3 C18.8: a run whose steps do not change the project left files changed anyway
 
 /** Entries worca-cc itself owns at a run root. Anything else there is a STRAY (§8.11).
  *  `.cursor`, `.gemini`: a Cursor or Gemini CLI run's engine config at a workspace run root (engines/project-files.mjs,

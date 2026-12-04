@@ -824,7 +824,7 @@ export function runChains({ isLive = null, keepDone = false, now = Date.now() } 
       prUrl: row && typeof row.pr_url === 'string' && PR_URL_RE.test(row.pr_url) ? row.pr_url : null,
       prState: row && row.pr_state ? String(row.pr_state).toUpperCase() : null, archived: !!(row && row.archived_at),
       // One ship flow: Create PR needs a project run on its own branch; `stacks` = it started from the previous run's.
-      canPr: !!(branch && branch.feature), stacks: !!(t && t.source_from_previous),
+      canPr: !!(branch && branch.feature && !branch.branchDeleted), stacks: !!(t && t.source_from_previous),
       endedAt: (row && (row.updated_at || row.started_at)) || null,
       // The `#history/<key>/<id>` key, exactly as listAllPipelines builds it (artifacts.mjs ~2339).
       historyKey: !row ? null : row.target === 'workspace' && row.workspace_key ? `workspaces/${row.workspace_key}` : row.project_key || null,

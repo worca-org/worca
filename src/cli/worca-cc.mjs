@@ -1418,6 +1418,21 @@ async function cmdDoctor() {
     process.stderr.write(`worca doctor: v1-run sweep failed: ${err?.message || err}\n`);
   }
   try {
+    // Plan 08, C6: how much old Shaper work is open. Read only; a later version closes it at start-up (08-5).
+    const { oldShaperWork } = await import('../core/db.mjs');
+    const w = oldShaperWork();
+    const n = (k, one, many = `${one}s`) => (k ? [`${k} ${k === 1 ? one : many}`] : []);
+    const open = [...n(w.features.length, 'feature'), ...n(w.runs.length, 'run'), ...n(w.tickets.length, 'queued run'), ...n(w.schedules.length, 'schedule')];
+    const naming = [...n(w.presets.length, 'preset'), ...n(w.projects.length, 'project default')];
+    const many = naming.length > 1 || w.presets.length + w.projects.length > 1;
+    const tail = (naming.length ? ` ${naming.join(' and ')} ${many ? 'name' : 'names'} the old Shaper.` : '')
+      + (w.workflows.length ? ` ${n(w.workflows.length, 'saved workflow')[0]} ${w.workflows.length === 1 ? 'uses' : 'use'} a step that leaves with it: ${w.workflows.map((x) => `"${x.name}"`).join(', ')}.` : '');
+    out((w.total ? `old Shaper work still open: ${open.join(', ')}. A later version of Worca closes it at start-up. Finished runs, branches and pull requests stay.` : `old Shaper work: none${tail ? '.' : ''}`)
+      + tail);
+  } catch (err) {
+    process.stderr.write(`worca doctor: old Shaper check failed: ${err?.message || err}\n`);
+  }
+  try {
     // The injected callbacks THROW on a DB failure instead of reporting "no row"
     // (artifacts.mjs#runRootSweepLookups); the sweep records each throw in `failed`
     // and leaves that run root untouched, so a broken sqlite file can never be read
@@ -2755,7 +2770,7 @@ async function cmdWorkflow(argv) {
       case 'list': {
         // The built-ins (Default, Lean, Memory defragment) are not in the user store, so
         // prepend them — mirrors the server/UI, which always show them first.
-        const items = [wf.GRAPH_DEFAULT_WORKFLOW, wf.GRAPH_LEAN_WORKFLOW, wf.GRAPH_MEMORY_DEFRAG_WORKFLOW, wf.GRAPH_SHAPE_WORKFLOW, ...(await wf.listWorkflows())];
+        const items = [wf.GRAPH_DEFAULT_WORKFLOW, wf.GRAPH_LEAN_WORKFLOW, wf.GRAPH_MEMORY_DEFRAG_WORKFLOW, ...(await wf.listWorkflows())];
         for (const w of items) out(`${w.id}\t${w.name}\t${(w.domain || 'general')}`);
         return 0;
       }

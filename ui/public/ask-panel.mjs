@@ -58,12 +58,11 @@ import { gitOn } from './git-gate.mjs';
 import { chatMark, platformName } from './chat-origin.mjs';
 import { NO_PROJECT_KEY, NO_PROJECT_NAME, NEEDS_REPO_NOTE } from '../../src/shared/no-project.mjs';
 import { RUN_QUESTION_TYPE, runQuestionsAsCards } from '../../src/shared/run-question.mjs';
+import { isSilentRunReply } from '../../src/shared/run-replies.mjs';
 import { scheduleFieldsOf } from '../../src/shared/run-card-body.mjs';
 import { postRunStart } from './chat/run-start.mjs';
 import { RUN_PROPOSAL_BUILDER, createCardHolds } from './chat/run-proposal-card.mjs';
 import { createTagInput, fetchTagVocabulary, createTagRulesLine } from './tag-input.mjs';
-import { INTENTS, splitIntentLead } from './chat/intent.mjs';
-import { homeIcon } from './chat/home-icons.mjs';
 import { mountMomentTrack, momentKeyAction } from './chat/moments.mjs';
 import { NO_PROJECT_LABEL, scopeFromContext, scopeKind, scopeIcon, kindChip, projectKind } from './chat/scope-ui.mjs';
 import { icon, ICONS as ICON_NAMES, runIcon, setRunButton } from './icons.mjs';
@@ -1105,7 +1104,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     Promise.resolve()
       // Another send is out (the queue draining at the turn's end that a merge stopped): the words wait behind it.
       .then(() => (st.sending && el.input.value.trim()
-        ? enqueueDraft({ text: el.input.value.trim(), quote: st.quote, files: st.pendingFiles, ...takeVoiceFields(), ...addonsSendFields() })
+        ? enqueueDraft({ text: el.input.value.trim(), quote: st.quote, files: st.pendingFiles, ...takeVoiceFields() })
         : sendMessage()))
       .catch(() => false)                          // sendMessage can throw on a malformed response body
       .then((ok) => {
@@ -1132,7 +1131,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    */
   async function sendMessage(queued = null) {
     if (st.sending || st.destroyed) return false;
-    const draft = queued || { text: el.input.value.trim(), quote: st.quote, files: st.pendingFiles, requirements: [], ...takeVoiceFields(), ...addonsSendFields() };
+    const draft = queued || { text: el.input.value.trim(), quote: st.quote, files: st.pendingFiles, requirements: [], ...takeVoiceFields() };
     let text = draft.text;
     if (!text) return false;
     // Pinpoint (#669): the quote chip rides as a blockquote above the text — for an add-on's direction too.
@@ -1243,8 +1242,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         ...(extNow && typeof extNow.payload === 'function' ? (extNow.payload() || {}) : {}),
         // Flag off: no field at all (a queued item that waited past a flag flip drops it too).
         ...(requirementsOn() && draft.requirements && draft.requirements.length ? { requirements: draft.requirements } : {}),
-        // The Refiner switch as it was at Send (a queued item keeps it): only ever true, never false.
-        ...(draft.storySwitch === true ? { storySwitch: true } : {}),
       };
       const model = st.model;
       if (sendId) st.echo = { sendId, quoted, requirements: payload.requirements, cleared: false, owner: id, text: draft.text };
@@ -1546,7 +1543,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // Ask worca beside the page: the page it was typed on rides with it — the person may be elsewhere when it sends.
     const item = { key: `q${++queueSeq}`, text: draft.text, quote: draft.quote || null, files: draft.files.slice(), requirements: (draft.requirements || []).slice(), features: (draft.features || []).map((f) => ({ ...f })), page: draft.page || pageContext(),
       ...(draft.voice ? { voice: true } : {}), ...(draft.supersedes ? { supersedes: draft.supersedes } : {}),
-      ...(draft.voiceSendId ? { voiceSendId: draft.voiceSendId } : {}), ...(draft.storySwitch === true ? { storySwitch: true } : {}) };
+      ...(draft.voiceSendId ? { voiceSendId: draft.voiceSendId } : {}) };
     q.items.push(item);
     if (st.draftFor === id) {
       el.input.value = '';
@@ -8140,6 +8137,19 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (entry) entry.update(row);
   }
 
+  /**
+   * Plan 06 C14 (D17): a woken turn's reply that said nothing is not drawn; its cost stays in the chat's totals. Only
+   * an assistant row is touched (a quiet user row hides itself in buildMessage). `prev` is the row before it. A row
+   * turns `done` only through a structural repaint (ask-model finalizeDone, upsertRow), so renderTranscript's row
+   * loop, which also refreshes a kept row in place, is the one caller.
+   */
+  function paintRunReply(row, prev) {
+    if (!row || row.role !== 'assistant') return;
+    const entry = st.rowEls.get(row.id);
+    const silent = isSilentRunReply(row, prev);
+    if (entry && entry.el.hidden !== silent) entry.el.hidden = silent;
+  }
+
   const isLiveRow = (row) => !!(row && st.model && st.model.live() && st.model.live().messageId === row.id);
 
   /**
@@ -8458,15 +8468,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         for (const b of synthetic) if (!b.quiet) wrap.appendChild(buildNotice(b));
         if (synthetic.every((b) => b.quiet)) wrap.hidden = true;
       } else {
-        // Shaper (D21): the lead went to the model; the bubble shows the intent chip and the person's own text.
-        const own = splitIntentLead(row.text || '');
-        if (own.intent) {
-          const chip = make('div', 'ask-user-intent');
-          chip.append(homeIcon(doc, INTENTS[own.intent].icon, 14), make('span', null, INTENTS[own.intent].label));
-          wrap.appendChild(chip);
-        }
         // Pinpoint (#669): a message that opens with a blockquote shows it as a quote card above the bubble.
-        const { quote, rest } = parseQuotedMessage(own.text);
+        const { quote, rest } = parseQuotedMessage(row.text || '');
         if (quote) {
           const card = make('div', 'ask-user-quote');
           card.append(make('div', 'ask-user-quote-h', quote.src ? `From ${quote.src}` : 'Quoted'), make('div', 'ask-user-quote-t', quote.text));
@@ -8475,9 +8478,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         // Freeform chat: the quoted reply / history a chat message brought, collapsed above the person's own words.
         const chatCtx = (row.blocks || []).find((b) => b && b.kind === 'chat-context');
         if (chatCtx) wrap.appendChild(buildChatContext(chatCtx));
-        const bubbleText = quote ? rest : own.text;
+        const bubbleText = quote ? rest : (row.text || '');
         // A chat message with only a reply or files has no words of its own: no empty bubble under its context.
-        if (bubbleText || (!quote && !own.intent && !chatCtx)) wrap.appendChild(make('div', 'ask-user-bubble', bubbleText));
+        if (bubbleText || (!quote && !chatCtx)) wrap.appendChild(make('div', 'ask-user-bubble', bubbleText));
         const atts = (row.blocks || []).filter((b) => b && b.kind === 'attachment');
         if (atts.length) {
           const pills = make('div', 'extras-pills ask-user-pills');
@@ -8698,12 +8701,15 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     st.cardMemo = new Map();
     try {
       for (const [id, entry] of prev) if (!ids.has(id)) entry.el.remove();
+      let before = null;
       for (const row of rows) {
         const kept = prev.get(row.id);
         if (kept) {
           kept.refresh(row);                         // a rebuilt user/system row (update) stores its fresh entry itself
           if (!st.rowEls.has(row.id)) st.rowEls.set(row.id, kept);
         } else st.rowEls.set(row.id, buildMessage(row));
+        paintRunReply(row, before);                  // plan 06 C14: a silent woken reply is not drawn
+        before = row;
         // The entry animation belongs to a message this transcript has never shown (a row update() rebuilt too). The
         // ledger is written at the END of a flush, not here: see flush().
         if (!st.seenRows.has(row.id)) st.rowEls.get(row.id).el.setAttribute('data-ask-enter', '');
@@ -9334,16 +9340,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       } catch (err) { console.warn(`[worca] composer add-on "${a.id}" transformSend failed`, err); }
     }
     return out;
-  }
-  /** CONTRACT §2 (sendFields): the fields an add-on adds to the draft as it is built at Send. Only the Refiner add-on
-   *  (id 'guide', GUIDE_ADDON_ID) is asked, and only `storySwitch: true` is kept; a missing or throwing hook is `{}`. */
-  function addonsSendFields() {
-    const a = st.addons.find((x) => x.id === 'guide');
-    if (!a || typeof a.handle.sendFields !== 'function') return {};
-    try {
-      const f = a.handle.sendFields();
-      return f && f.storySwitch === true ? { storySwitch: true } : {};
-    } catch (err) { console.warn(`[worca] composer add-on "${a.id}" sendFields failed`, err); return {}; }
   }
   function destroyAddons() {
     for (const a of st.addons.splice(0)) {

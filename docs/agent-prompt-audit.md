@@ -58,6 +58,9 @@ Ratings are **blocking**, **major** and **minor**. `ok` means no finding, and `n
 | promo-setup | n/a | n/a | n/a | n/a | n/a | n/a |
 | promo-voice | n/a | n/a | n/a | n/a | n/a | n/a |
 | promo-writer | ok | minor | n/a | n/a | ok | ok |
+| plan-sizer | ok | ok | n/a | ok | ok | ok |
+| plan-writer | ok | minor | n/a | ok | ok | n/a |
+| plan-sweep | ok | ok | ok | ok | ok | n/a |
 
 There are no blocking findings. Each major finding lets a run finish with a gap that no later step is asked to look for. None of them stops a run.
 

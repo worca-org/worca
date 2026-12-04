@@ -712,7 +712,7 @@ test('without smallRuns, a hold carrying R-comp-1 draws no "Compliance" and toda
 
 // ── Run 13 (R-ux-3, brief F5): the step's role folds draw the role icons, named by the role ───────────────────────────
 test('s13: flag on, the step\'s role folds draw the role icons named by the role; flag off keeps the letter box', async () => {
-  const { ROLE_ICONS, NO_ROLE_ICON } = await import('../ui/public/chat/role-picker.mjs');
+  const { ROLE_ICONS, NO_ROLE_ICON } = await import('../ui/public/shape/role-icons.mjs');
   const { icon } = await import('../ui/public/icons.mjs');
   const WANT = [['Product', ROLE_ICONS.product], ['Engineering', ROLE_ICONS.architect], ['Design', ROLE_ICONS.ux], ['DevOps', ROLE_ICONS.devops],
     ['Security', ROLE_ICONS.security], ['Compliance', ROLE_ICONS.compliance], ['QA', ROLE_ICONS.qa], ['Release', NO_ROLE_ICON]];

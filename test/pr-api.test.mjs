@@ -630,6 +630,39 @@ test('chain ship: a run with no branch of its own answers 409 before any PR is c
   assert.equal(prCreates(seen).length, 0, 'no PR is created part-way');
 });
 
+// 07-3 C14 reach: a run that changed nothing keeps its `feature` name in the record, but the branch was dropped.
+test('chain ship: a run whose branch was dropped as unchanged answers 409 before any PR is created', async () => {
+  const { r1, r2 } = await chain2('cd');
+  const r3 = (await seedPipeline(betaRepo, { title: 'cd3', status: 'done', startedAt: '2026-06-02T00:00:00Z',
+    branch: { source: 'worca-cc/cd2', feature: 'worca-cc/cd3', branchKept: false,
+      branchDeleted: { reason: 'unchanged', at: '2026-06-02T01:00:00Z' } } })).id;
+  const t = createTicket({ projectDir: betaRepo, title: 'last', request: { projectDir: betaRepo, prompt: 'last' },
+    after: { kind: 'pipeline', id: r2 }, sourceFromPrevious: true });
+  markTicketFired(t.id, { pipelineId: r3 });
+  for (const mode of ['stacked', 'one']) {
+    const seen = [];
+    stubForkRepo(seen);
+    const r = await shipChain(`p:${r1}`, { mode });
+    assert.equal(r.status, 409, mode);
+    assert.match((await r.json()).error, /run 3 has no branch to ship|the last run has no branch to ship/, mode);
+    assert.equal(prCreates(seen).length, 0, `${mode}: no PR is created part-way`);
+    assert.equal(seen.filter((c) => c[0] === 'git' && c[1] === 'push').length, 0, `${mode}: nothing is pushed`);
+  }
+});
+
+test('POST /api/pr on a run whose branch was dropped as unchanged: 400 before anything is pushed', async () => {
+  const { id } = await seedPipeline(betaRepo, { title: 'Dropped', status: 'done', startedAt: '2026-06-02T00:00:00Z',
+    branch: { source: 'main', feature: 'worca-cc/dropped-pp', branchKept: false,
+      branchDeleted: { reason: 'unchanged', at: '2026-06-02T01:00:00Z' } } });
+  const seen = [];
+  stubForkRepo(seen);
+  const r = await post({ projectKey: betaKey, id });
+  assert.equal(r.status, 400);
+  assert.match((await r.json()).error, /no branch info to create a PR/);
+  assert.equal(seen.filter((c) => c[0] === 'git' && c[1] === 'push').length, 0, 'nothing is pushed');
+  assert.equal(prCreates(seen).length, 0);
+});
+
 test('chain ship: two ships at once — one runs, the other answers 409 "already shipping"', async () => {
   const { id } = await chain2('cc');
   const seen = [];
@@ -755,6 +788,20 @@ test('user group ship, separate: a run with no branch of its own answers 409 bef
   const r = await shipGroup(gid, { mode: 'separate' });
   assert.equal(r.status, 409);
   assert.match((await r.json()).error, /un 2 has no branch to ship here/);
+  assert.equal(prCreates(seen).length, 0, 'no PR is created part-way');
+  assert.equal(readPrState(pids[0]), null);
+});
+
+test('user group ship, separate: a run whose branch was dropped as unchanged answers 409 before any PR is created', async () => {
+  const { pids, gid } = await userGroup3('ud');
+  const br = JSON.parse(getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(pids[1]).branch);
+  getDb().prepare('UPDATE pipelines SET branch = ? WHERE id = ?')
+    .run(JSON.stringify({ ...br, branchKept: false, branchDeleted: { reason: 'unchanged', at: '2026-06-02T01:00:00Z' } }), pids[1]);
+  const seen = [];
+  stubForkRepo(seen, { create: nth });
+  const r = await shipGroup(gid, { mode: 'separate' });
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /ud 2 has no branch to ship here/);
   assert.equal(prCreates(seen).length, 0, 'no PR is created part-way');
   assert.equal(readPrState(pids[0]), null);
 });

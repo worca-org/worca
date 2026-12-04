@@ -170,3 +170,10 @@ test('GET /api/ask/runs/:id: a finished run whose PR was never read says prUnkno
   const extras = await read();
   assert.deepEqual([extras.pr, extras.prUnknown], [null, true]);
 });
+
+test('prTargetsOfRun: a branch dropped as unchanged (07-3 C14) is no PR target (a newer run may reuse its name)', async () => {
+  const projectDir = await makeProjectDir();
+  const { id } = await seedPipeline(projectDir, { title: 'Dropped', status: 'error', steps: [],
+    branch: { source: 'main', feature: 'worca-cc/dropped', branchKept: false, branchDeleted: { reason: 'unchanged', at: 'x' } } });
+  assert.deepEqual(prTargetsOfRun(id), []);
+});

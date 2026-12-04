@@ -311,3 +311,20 @@ test('slice 19: each change run\'s goal starts with GOAL_SENTENCES[2].old, and t
   assert.ok(Array.isArray(STORED.GOAL_SENTENCES), 'stored-words.mjs exports GOAL_SENTENCES');
   for (const goal of goals(true)) assert.equal(goal.split('\n')[0], STORED.GOAL_SENTENCES[2].old);
 });
+
+test('a feature whose last run\'s branch was dropped as unchanged: the card names no dropped branch and Start appends a run', async () => {
+  const dropped = { source: 'worca/c-1', feature: 'fix/login', branchKept: false, branchDeleted: { reason: 'unchanged', at: 't' } };
+  const facts = { feature: { id: 'f1', title: 'Charts', base: 'dev', projectDir: '/p', shipPr: null,
+    slices: [{ index: 1, state: 'done', pipelineId: 'p1', branch: { source: 'dev', feature: 'worca/c-1' }, pr: null, rounds: 1 },
+      { index: 2, state: 'done', pipelineId: 'p2', branch: dropped, pr: null, rounds: 1 }] } };
+  const card = changesCard({ text: 'make it blue', facts });
+  assert.equal(card.landing.kind, 'extra-run');
+  assert.equal('run' in card, false, 'no round body');
+  assert.doesNotMatch(JSON.stringify(card), /fix\/login/, 'no part of the card names the dropped branch');
+  const appended = []; const started = [];
+  const deps = { appendRun: (id, o) => { appended.push([id, o]); return { index: 3, ticketId: 't3' }; }, tick: () => {},
+    startRun: async (b) => { started.push(b); return { status: 200, body: { runId: 'r' } }; } };
+  assert.deepEqual(await applyChanges(card, deps), { ok: true, result: { index: 3, ticketId: 't3' } });
+  assert.equal(appended[0][1].kind, 'extra');
+  assert.equal(started.length, 0, 'never a round on the dropped name');
+});

@@ -1,11 +1,11 @@
 # Workflows, agents and scripts
 
 A workflow is a graph of agent and script cards. This page covers the agents Worca ships, script cards, the
-workflow editor, and the built-in Presentation, Architecture (C4), Promo video and Build a plan workflows.
+workflow editor, and the built-in Presentation, Architecture (C4), Promo video, Build a plan and Shaper workflows.
 
 ## Agents
 
-### 32 built-in agents
+### 35 built-in agents
 
 Every agent is data: a markdown prompt plus a metadata sidecar that declares its typed input and output ports. A
 new agent drops in without any engine change, and your own agents and plugin agents load the same way.
@@ -22,7 +22,13 @@ The built-in agents, by group:
 - **Architecture**: C4: setup (the form for which file and which bands) and C4: architect (reads the code and
   writes the LikeC4 model).
 - **Video**: Promo: setup, explore, script, voice, capture, mascot, scenes and review.
+- **Planning**: Split, Plan and Sweep. Split sizes a task into plans and writes a brief per plan; Plan writes one
+  plan per brief, side by side; Sweep reads them together and writes the plan index.
 - **Memory defragment**: restructures one memory scope.
+
+An agent may say `"writesProject": false` in its sidecar. A run whose agent steps all say so, and that has no script
+step, commits nothing: if a file in the project changed anyway, it is left uncommitted in the kept checkout and the
+run names it. No pull request opens. Split, Plan and Sweep say so: they write plans, not code.
 
 ### Agents in the Library
 
@@ -284,3 +290,21 @@ or any workflow of yours with that switch on, takes a plan too. Auto takes one a
 own plan, such as Default, refuses one.
 
 The chat sees which workflows take a plan: its list of workflows ends each such line with `takes a plan`.
+
+## Shaper
+
+### Plans before code
+
+The built-in **Shaper** workflow turns a large task into plans and changes no code. Run it from the chat, from
+New run, or with `worca --workflow wf_plans --prompt "…"`.
+
+**Split** reads the task, the files you attached and the code, and decides how many plans it takes: one, unless
+more buys something. When it makes several, it asks once, "Write these four plans?", with the plans in the
+question. **Plan** writes each plan with its own agent, up to four at once; a plan that builds on another waits
+for it. **Sweep** reads the plans together, fixes what does not agree, and asks you in one batch what the
+planners left open.
+
+The plans and their index, `plans.json`, are files of the run. Open them from the run's files. Build one plan
+with "Build a plan", or all of them in a row from the chat. Its three agents do not write the project, so the
+run commits nothing, opens no pull request and leaves no branch; a file one of them changed anyway is kept aside,
+uncommitted, and the run says which. To stop at the question, stop the run.

@@ -2,7 +2,7 @@
 // Add project and More, in the mockup's order. An intent tile only ARMS the composer (deps.setIntent: the intent chip and
 // its placeholder); nothing is sent until the user sends. Add project opens the Add project dialog (deps.addProject). Track a run / Explain a diff also open a run picker (Live / Finished) whose pick prefills a
 // mention of that run. Every action is a real Ask Worca capability (src/core/ask/tools.mjs):
-//   run propose_run · pinned workflow propose_run (workflowId); Shaper pin propose_run (shape) · workflow propose_workflow · schedule preview_schedule + propose_run · track list_runs + track_run
+//   run propose_run · pinned workflow propose_run (workflowId) · workflow propose_workflow · schedule preview_schedule + propose_run · track list_runs + track_run
 //   diff get_run + get_run_diff · script draft_script (+ save_script / test_script) · project the Add project dialog (New · Folder · Clone from URL; chat: propose_project_change / propose_clone_project) · away set_away_now
 //   metrics get_team_metrics · model list_models + propose_model_change · workspace propose_workspace_change
 //   remember remember · tasks list_task_sources + find_tasks
@@ -12,7 +12,7 @@ import { INTENTS } from './intent.mjs';
 import { homeIcon } from './home-icons.mjs';
 import { DEFAULT_HOME_PINS, visiblePins, splitPins, unpinWorkflow } from '../../../src/shared/home-pins.mjs';
 
-// Shaper is no longer a built-in tile: it is the default PIN (src/shared/home-pins.mjs).
+// Pinned workflows come after the built-in tiles (src/shared/home-pins.mjs); none is pinned by default.
 export const TILE_INTENTS = Object.freeze(['run', 'workflow', 'schedule', 'track', 'diff', 'script']);
 /** Tiles that do something other than arm an intent: Add project opens the dialog on New (deps.addProject). */
 export const TILE_ACTIONS = Object.freeze(['project']);
@@ -21,7 +21,7 @@ export const MORE_INTENTS = Object.freeze(['away', 'metrics', 'model', 'workspac
 /** The interface mode each action belongs to: the level of the page or surface that owns the feature
  *  (app.js VIEW_MIN_LEVEL / SETTINGS_TAB_MIN_LEVEL, docs/ui-levels.md). */
 export const ACTION_LEVEL = Object.freeze({
-  run: 'simple', shape: 'simple', workflow: 'simple', schedule: 'advanced', track: 'simple', diff: 'advanced', script: 'simple', project: 'simple',
+  run: 'simple', workflow: 'simple', schedule: 'advanced', track: 'simple', diff: 'advanced', script: 'simple', project: 'simple',
   away: 'simple', metrics: 'expert', model: 'expert', workspace: 'advanced', remember: 'advanced', tasks: 'advanced', more: 'simple',
 });
 /** Actions a server-side switch can take away: action → key of the flags the home loads (deps.flags). */
@@ -60,7 +60,7 @@ export function createQuickActions({ doc, deps, getRuns = () => ({ live: [], fin
   let flags = { ...DEFAULT_FLAGS };
   let menu = null;
   let pins = [...DEFAULT_HOME_PINS];
-  let workflows = null;           // GET /api/workflows rows; null = not loaded (only Shaper can show)
+  let workflows = null;           // GET /api/workflows rows; null = not loaded (no pin shows)
   let pinEls = [];
 
   function tile(id, label, icon, badge) {
@@ -95,7 +95,6 @@ export function createQuickActions({ doc, deps, getRuns = () => ({ live: [], fin
   function current() { return splitPins(visiblePins({ pins, workflows })); }
 
   function armPin(p) {
-    if (p.shaper) { arm('shape'); return; }
     deps.setIntent('run', { workflow: { id: p.id, name: p.name } });
   }
   /** Opens, never toggles, when this tile's menu is already up: in Chromium on Windows and Linux, Shift+F10 and the
@@ -115,10 +114,7 @@ export function createQuickActions({ doc, deps, getRuns = () => ({ live: [], fin
     if (!Array.isArray(saved)) { pins = before; renderPins(); }
   }
   function pinTile(p) {
-    const b = p.shaper
-      ? tile('shape', INTENTS.shape.label, INTENTS.shape.icon, INTENTS.shape.badge)
-      : tile('pin', p.name, 'workflow');
-    if (p.shaper) b.dataset.intent = 'shape';
+    const b = tile('pin', p.name, 'workflow');
     b.dataset.pin = p.id;
     b.dataset.minLevel = 'simple';
     b.classList.add('is-pin');

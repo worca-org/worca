@@ -1283,13 +1283,28 @@ export function buildClarifyPrompt(ctx, opts = {}) {
  * siblings. Parallel implementers share ONE tree with no locking, so the block
  * pins down the only safe behaviors: own files only, scoped tests, no tree-wide
  * git ops. Empty string when there are no siblings (solo task in its phase).
+ * `code: false` is the note for agents that write only their own output files (no
+ * code edits): their outputs only, the siblings' task files readable, nothing in the
+ * project changed. The default keeps the implementer's wording byte for byte.
  * @param {Array<{id:string,title?:string,file?:string}>|undefined} siblings
+ * @param {{ code?: boolean }} [opts]
  */
-export function siblingsBlock(siblings) {
+export function siblingsBlock(siblings, { code = true } = {}) {
   if (!Array.isArray(siblings) || !siblings.length) return '';
   const lines = siblings
     .map((s) => `- ${s.id}${s.title ? ` "${s.title}"` : ''}${s.file ? ` (${s.file})` : ''}`)
     .join('\n');
+  if (!code) {
+    return (
+      `\n## Working side by side\n\n` +
+      `${siblings.length} other agent(s) are writing their own files right now, each from its own task file:\n` +
+      `${lines}\n\n` +
+      `Rules:\n` +
+      `1. Write only the files your outputs name. Never create, edit or delete another agent's file.\n` +
+      `2. You may read their task files to keep names and boundaries the same. Their outputs may not exist yet: do not wait for them.\n` +
+      `3. Change nothing in the project: no edits, no new files, no git command that changes the working tree, the index or a branch.\n`
+    );
+  }
   return (
     `\n## Parallel siblings — shared working tree\n\n` +
     `${siblings.length} other implementer(s) are editing THIS SAME working tree right now, each on its own task:\n` +

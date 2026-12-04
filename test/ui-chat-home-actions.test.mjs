@@ -1,5 +1,5 @@
 // test/ui-chat-home-actions.test.mjs — worca Chat P6: the home's quick actions. Seven intent tiles, one pinned
-// workflow (Shaper by default, src/shared/home-pins.mjs) + More in the mockup's order, each gated like the page that
+// workflow (none by default, src/shared/home-pins.mjs) + More in the mockup's order, each gated like the page that
 // owns its feature; a tile only arms the composer; Track a run and Explain a diff open a Live / Finished run picker
 // whose pick prefills a run mention; switched-off features hide; the other pins sit in More under Pinned.
 import { test, afterEach } from 'node:test';
@@ -39,12 +39,17 @@ const win = (s) => s.doc.defaultView;   // setup() returns no dom: build events 
 const WF = [{ id: 'wf_default', name: 'Default' }, { id: 'wf_pay', name: 'Payroll close' }, { id: 'wf_post', name: 'Social post' }];
 const pinTiles = (s) => [...s.doc.querySelectorAll('.chat-home-act[data-pin]')];
 
-test('nine tiles by default — six intents, the Shaper pin, Add project and More — each naming its interface level', () => {
+test('eight tiles by default — six intents, Add project and More, no pin (plan 08, 08-4) — each naming its interface level', () => {
   const s = setup();
   const tiles = [...s.doc.querySelectorAll('.chat-home-act')];
-  assert.deepEqual(tiles.map((b) => b.textContent), ['New run', 'Shaper', 'Build workflow', 'Schedule a run', 'Track a run',
+  assert.deepEqual([...DEFAULT_HOME_PINS], []);
+  assert.deepEqual(tiles.map((b) => b.textContent), ['New run', 'Build workflow', 'Schedule a run', 'Track a run',
     'Explain a diff', 'Write a script', 'Add project', 'More']);
-  assert.deepEqual(tiles.map((b) => b.dataset.minLevel), ['simple', 'simple', 'simple', 'advanced', 'simple', 'advanced', 'simple', 'simple', 'simple']);
+  assert.deepEqual(tiles.map((b) => b.dataset.minLevel), ['simple', 'simple', 'advanced', 'simple', 'advanced', 'simple', 'simple', 'simple']);
+  assert.equal(s.tile('shape'), null, 'no Shaper tile');
+  assert.equal('shape' in ACTION_LEVEL, false);
+  s.actions.setPins({ pins: ['wf_shape'], workflows: WF });
+  assert.deepEqual(pinTiles(s), [], 'a stored wf_shape pin shows nothing');
   assert.ok(tiles.every((b) => b.type === 'button' && b.querySelector('.chat-ic svg')));
   assert.ok(tiles.every((b) => b.classList.contains('btn') && b.classList.contains('btn-lg')), 'F-15: a tile wears the one button, large');
   assert.equal(s.actions.el.getAttribute('role'), 'group');
@@ -140,25 +145,6 @@ test('switches: script tools off hides Write a script; Add project has no off sw
   assert.equal(actionAvailable('script', {}), true);
 });
 
-test('default pin: Shaper is the 2nd tile (right after New run), with no badge, and arms the shape intent', () => {
-  const s = setup();
-  s.actions.setPins({ pins: DEFAULT_HOME_PINS, workflows: WF });
-  const t = s.tile('shape');
-  assert.equal(t.dataset.pin, 'wf_shape');
-  assert.equal(t.dataset.minLevel, 'simple');
-  assert.equal(t.querySelector('.chat-home-act-l').textContent, 'Shaper');
-  assert.equal(t.querySelector('.chat-home-act-help'), null);
-  assert.equal(t.querySelector('.chat-home-act-badge'), null, 'Shaper is no longer beta');
-  assert.equal(s.tile('run').querySelector('.chat-home-act-badge'), null);
-  assert.equal(t.previousElementSibling, s.tile('run'), 'pins sit right after New run (priority order)');
-  t.click();
-  assert.deepEqual(s.calls, [['setIntent', 'shape', null]]);
-  s.actions.setFlags({ scripts: false, tasks: true });
-  assert.ok(s.tile('shape'), 'a flag push keeps the Shaper pin');
-  assert.equal(actionAvailable('shape', {}), true);
-  assert.ok(!MORE_INTENTS.includes('shape'), 'a pin, never also a built-in More item');
-});
-
 test('a pinned workflow tile shows its name and icon and arms New run with that workflow — nothing sent', () => {
   const s = setup();
   s.actions.setPins({ pins: ['wf_pay'], workflows: WF });
@@ -175,8 +161,8 @@ test('a pinned workflow tile shows its name and icon and arms New run with that 
 
 test('one pin inline; the rest go into More under Pinned in pin order; a deleted pin never shows', () => {
   const s = setup();
-  s.actions.setPins({ pins: ['wf_gone', 'wf_shape', 'wf_post', 'wf_pay'], workflows: WF });
-  assert.deepEqual(pinTiles(s).map((b) => b.dataset.pin), ['wf_shape']);
+  s.actions.setPins({ pins: ['wf_gone', 'wf_default', 'wf_post', 'wf_pay'], workflows: WF });
+  assert.deepEqual(pinTiles(s).map((b) => b.dataset.pin), ['wf_default']);
   assert.equal(s.doc.querySelectorAll('.chat-home-act').length, 9, 'the row keeps today\'s width');
   s.more().click();
   const labels = [...s.doc.querySelectorAll('.wfv-menu [role="menuitem"], .wfv-menu-h')].map((n) => n.textContent);
@@ -302,13 +288,13 @@ function fakeLayout(s, rowWidth) {
 
 test('one row: tiles that do not fit move into the top of More, from the end of the row; New run, the pin and More stay', () => {
   const s = setup();
-  s.actions.setPins({ pins: DEFAULT_HOME_PINS, workflows: WF });
+  s.actions.setPins({ pins: ['wf_pay'], workflows: WF });
   fakeLayout(s, 700);                                 // 9 tiles × 100px in 700px: 2 have to go
   s.actions.fit();
   const hidden = [...s.doc.querySelectorAll('.chat-home-act[data-overflow]')].map((b) => b.dataset.intent || b.dataset.action);
   assert.deepEqual(hidden, ['script', 'project'], 'the tail goes first');
   assert.equal(s.tile('run').dataset.overflow, undefined);
-  assert.equal(s.tile('shape').dataset.overflow, undefined, 'a pin never overflows');
+  assert.equal(pinTiles(s)[0].dataset.overflow, undefined, 'a pin never overflows');
   s.more().click();
   assert.deepEqual(s.items().slice(0, 2).map((i) => i.textContent), ['Write a script', 'Add project'], 'overflowed tiles lead More, in row order');
   s.items()[1].click();

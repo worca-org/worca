@@ -7,7 +7,7 @@ import { currentPass } from '../../../src/shared/shape/role-review.mjs';
 import { findingList } from '../ask/role-fold.mjs';
 import { buildCheckFold, buildCheckRows, checkMark, iconCell } from './check-row.mjs';
 import { perspectiveByKey } from '../../../src/shared/shape/perspectives.mjs';
-import { ROLE_ICONS, NO_ROLE_ICON } from '../chat/role-picker.mjs';
+import { ROLE_ICONS, NO_ROLE_ICON } from './role-icons.mjs';
 
 /** The role fold left for ui/public/ask/role-fold.mjs (plan 08, slice 08-2). */
 export { findingList, buildRoleFold } from '../ask/role-fold.mjs';

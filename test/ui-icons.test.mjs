@@ -76,18 +76,12 @@ test('R-arch-6: scale (Compliance) and person (no role) are in the set, as the m
   }
 });
 
-test('R-po-1: the 8 role picker icons are distinct, in the set, and none is a Chat home pin or the Shaper pin icon', async () => {
-  const { ROLE_ICONS, NO_ROLE_ICON } = await import('../ui/public/chat/role-picker.mjs');
-  const { INTENTS } = await import('../ui/public/chat/intent.mjs');
+test('R-po-1: the 8 role icons are distinct and in the set', async () => {
+  const { ROLE_ICONS, NO_ROLE_ICON } = await import('../ui/public/shape/role-icons.mjs');
   const names = [...Object.values(ROLE_ICONS), NO_ROLE_ICON];
   assert.deepEqual(names, ['briefcase', 'terminal', 'design', 'eye', 'shield', 'cloud', 'scale', 'person']);
   for (const name of names) assert.ok(Object.hasOwn(ICONS, name), name);
   assert.equal(new Set(names.map((n) => ICONS[n])).size, 8, 'distinct glyphs');
-  const pins = new Set([...Object.values(INTENTS).map((i) => i.icon), 'shape']);
-  for (const name of names) {
-    assert.ok(!pins.has(name), `${name} is a pin icon`);
-    assert.ok(![...pins].some((p) => ICONS[p] === ICONS[name]), `${name} draws a pin icon`);
-  }
 });
 
 test('no icon key is written twice (a later one would silently replace the earlier glyph)', () => {

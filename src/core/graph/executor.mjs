@@ -642,8 +642,9 @@ export function buildAgentPrompt(ctx) {
   // Spec §3: a role reviewer's prompt carries ITS role brief only (ctx.role is set per composite slice); a provider's
   // brief carries the house brief for the role that wants it.
   const roleBrief = ctx.role ? roleBriefFor(ctx) : '';
-  // The siblings block is for implementer tasks sharing a tree; other reviewers are not shown (spec §3).
-  const siblings = ctx.slice && !ctx.role ? siblingsBlock(ctx.slice.siblings) : '';
+  // The siblings block is for slices sharing a run; other reviewers are not shown (spec §3). An agent that edits code
+  // gets the shared-tree rules; any other gets the note for writers of their own files (C12).
+  const siblings = ctx.slice && !ctx.role ? siblingsBlock(ctx.slice.siblings, { code: meta.sideEffect === 'code' }) : '';
   const answersBlock = (ports.inputs || []).some((p) => p?.as === 'answers')
     ? '## Clarifications already answered\n\n' + renderAnswers(ctx.priorAnswers || []) + '\n'
     : '';

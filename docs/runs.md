@@ -197,10 +197,16 @@ job that is stuck, is stopped as before.
 
 ### Isolated worktrees
 
-Each run works in its own git worktree on its own `worca-cc/…` branch. Agents never edit your checkout, and runs
-side by side don't collide. When a run ends, its work is committed to that branch and the worktree is removed. The
-branch stays. A worktree isolates changes, not the host: natively, agents run as your user and can reach whatever
-you can (see [Guardrails](guardrails.md)).
+Each run works in its own git worktree on its own `worca-cc/…` branch. Agents never edit your checkout, and runs side
+by side don't collide. When a run ends, its work is committed to that branch and the worktree is removed. The branch
+stays. A run that changed no file in the project leaves no branch behind. A worktree isolates changes, not the host:
+natively, agents run as your user and can reach whatever you can (see [Guardrails](guardrails.md)).
+
+A run whose agent steps all say `"writesProject": false` in their sidecars, and that has no script step, commits
+nothing and opens no pull request. If a file in the project changed anyway, it is left uncommitted in the kept
+checkout and the run's Log names it. The run's page then reads "Needs you · the changes were left uncommitted: this
+run's steps do not change the project", with **Discard** and **Apply to branch**. Discard drops the files and the
+branch; Apply to branch commits them onto it.
 
 If agents read or wrote files outside the run's checkout, the run's page shows one quiet line under its banners, such as
 "3 steps touched 4 files outside the checkout". It is information, not an error. Click **Details** to see the paths

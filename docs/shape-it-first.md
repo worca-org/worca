@@ -546,12 +546,11 @@ Shaper's Requirements step is a hold, like the plan approval, and it has its own
   sentence and **Shape requirements** when medium or large, and it has no **Run as is**; a small or unsized one keeps
   its fields and **Start planning**, with the facts line.
 - **With `shaperSmallRuns` on**, the Shaper card asks no role sentence. Under the facts line it shows two fact rows:
-  `Your role` and `Supported by`. A message sent with a role (see Who is asking under Small runs) shows that role as
+  `Your role` and `Supported by`. A message sent with a role shows that role as
   plain text in the `Your role` row, and the supporters picker is the card's only control; the card reads no profile
   and that role stays the card's lead for its whole life. With no role sent, the `Your role` row holds the lead picker,
   preset to the role you used last time. **Shape requirements** never waits for a role: started with no pick, the run
-  leads as your saved lead, else Product. A pick on the card is remembered when you click it. You can also set or clear
-  the role in Settings › Chat, in the `Your role` row (Advanced and up); a card built earlier keeps its role.
+  leads as your saved lead, else Product. A pick on the card is remembered when you click it; a card built earlier keeps its role.
 - **The Requirements card.** `3 decisions need you · as Product`, then the decisions the perspectives could not settle,
   then the agreed requirements folded away, then the foot. Each decision is one question with its answers stacked under
   it, Worca's pick already chosen and marked `recommended`; change any of them. An answer a perspective asked for says who
@@ -630,22 +629,9 @@ requirement change on a feature that "has no runs that own its requirements", or
 because "the Shaper Labs switch is off". With the flag off, a marked feature's Ship dialog keeps its old One reason, and
 a stored old outcome reads "each run of this feature ships its own pull request".
 
-**Who is asking.** With the Shaper pinned in the Chat composer, a small role button sits right after the pin and asks
-who is asking: one of the seven roles (Product, Engineering, Design, QA, Security, DevOps, Compliance) or "No role".
-The button reads "As Engineering" ("Your role" while none is picked). The
-pick is remembered in the person's answerer profile; "No role" clears it. The role rides the sent Shaper message as one
-line after the Shaper lead, for the model only: the bubble and the chat title never show it. Sending never needs a
-role, and with no role the message is sent as before. The Shaper card reads the role sent with the message (see
-[Requirements first](#requirements-first)), and Settings › Chat › Your role sets or clears it.
-
-**Refiner.** On screen the composer's prompt helper is named Refiner: its switch, its job at Models › Jobs › Helper jobs
-and its messages when a change is refused. Stored and API fields, error codes and CSS classes keep the code name `guide`
-(`guideModel`, `GUIDE_*`, `.ask-guide-sw`). With the Shaper pinned, the switch sits in the composer's bar, right before
-the model picker, at every level. Its tip, on hover and on keyboard focus, reads "Refiner fills in what your message
-leaves open, on the feature's card. Applies from your next message. Runs on Sonnet 5.5 (change it in Models › Jobs)."
-with the model it runs on, or "Runs on no model yet (pick one in Models › Jobs)." when there is none; a screen reader
-hears the same sentence as the switch's description. A change applies from your next message and is announced once:
-"Refiner on." or "Refiner off.", or, when it cannot be saved, "Refiner stays on: the change was not saved."
+**Refiner.** On screen the story helper is named Refiner, also in its messages when a change is refused. Stored and API
+fields, error codes and CSS classes keep the code name `guide` (`guideModel`, `GUIDE_*`). The chat composer has no role
+button and no Refiner switch any more, and Models › Jobs has no Refiner row (plan 08).
 
 **Refiner reads after Send.** With the switch on, starting a Shaper chat card reads the message you sent once, before
 the first step opens: one call, with a 10 s limit, under the same cost limit, model and rate as the switch's job. The

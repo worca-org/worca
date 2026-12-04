@@ -570,6 +570,26 @@ test('chat.summariseCommands defaults on, saves false, rejects a non-boolean (#9
   assert.equal(typeof body.error, 'string');
 });
 
+test('chat.replyToRuns round-trips and refuses a non-boolean with chat replyToRuns must be true or false', async () => {
+  let s = await (await fetch(`${base}/api/settings`)).json();
+  assert.equal(s.chat.replyToRuns, true, 'on by default (plan 06 C16)');
+  let r = await postJson({ chat: { replyToRuns: false } });
+  assert.equal(r.status, 200);
+  s = await (await fetch(`${base}/api/settings`)).json();
+  assert.equal(s.chat.replyToRuns, false);
+  assert.equal(s.chat.suggestions, true, 'the other chat prefs are kept');
+  r = await postJson({ chat: { replyToRuns: 'no' } });
+  assert.equal(r.status, 400);
+  const body = await r.json();
+  assert.equal(body.field, 'chat');
+  assert.equal(typeof body.error, 'string');   // settingsErrorReply's words; the core's own are pinned on setChatPrefs below
+  const { setChatPrefs } = await import('../src/core/settings.mjs');
+  await assert.rejects(setChatPrefs({ replyToRuns: 'no' }), { message: 'chat replyToRuns must be true or false' });
+  r = await postJson({ chat: { replyToRuns: true } });
+  assert.equal(r.status, 200);
+  assert.equal((await (await fetch(`${base}/api/settings`)).json()).chat.replyToRuns, true);
+});
+
 test('chat.sourceBranch at user level is refused: 400 on field chat.sourceBranch, names the project\'s Settings, writes nothing', async () => {
   const file = join(home, '.worca-cc', 'settings.json');
   await postJson({ enforceTags: false });   // the file exists before the byte comparison

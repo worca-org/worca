@@ -10,7 +10,7 @@ import { ledgerCheck } from '../../../src/shared/shape/acceptance.mjs';
 import { CONFIRM_REASON_MAX, MARK_WORDS, shippedGapLine, findingsReason, findingsState } from '../../../src/shared/shape/ship-ledger.mjs';
 import { flagOn } from '../flags.mjs';
 import { renderStopActions } from './stop-anatomy.mjs';
-import { ROLE_ICONS, NO_ROLE_ICON } from '../chat/role-picker.mjs';
+import { ROLE_ICONS, NO_ROLE_ICON } from './role-icons.mjs';
 import { describeStop } from '../../../src/shared/shape/stop-description.mjs';
 import { shipStop, shipCounts, shipCountLine, shipSectionCount } from '../../../src/shared/shape/ship-stops.mjs';
 import { perspectiveOfRole } from '../../../src/shared/shape/feature-record.mjs';

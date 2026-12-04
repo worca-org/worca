@@ -54,6 +54,7 @@ import { defaultChatActionDeps } from './chat-action-deps.mjs';
 import { gitAvailable, gitState } from '../git-available.mjs';
 import { defaultShapeToolDeps } from './shape-tool-deps.mjs';
 import { defaultWidgetDeps } from './widget-deps.mjs';
+import { runEventToolDeps } from './run-events.mjs';
 
 // The JSON-RPC server itself lives in rpc-server.mjs (re-exported: tests and the Codex file tools use it).
 export { createRpcServer } from './rpc-server.mjs';
@@ -150,6 +151,8 @@ export function createAskToolServer({ threadId, reader = null, signal, write, lo
   const deps = Object.assign({}, ...bundles);
   deps.toolFamilies = [...new Set(bundles.flatMap((b) => (b && Array.isArray(b.toolFamilies) ? b.toolFamilies : [])))];
   deps.turnOrigin = turnOriginOf(turnOrigin ?? env.WORCA_ASK_TURN);
+  // Plan 06 C11: what a woken turn may call, merged after the bundles so that extraDeps cannot replace the check.
+  Object.assign(deps, runEventToolDeps());
   return createRpcServer({
     tools: createAskTools(deps),
     write,

@@ -293,3 +293,15 @@ test('--json carries shapeStats for a shaped run (Shaper D28) and no shapeStats 
   const plain = JSON.parse((await run(['runs', 'show', 'fff50002', '--json'])).stdout);
   assert.equal('shapeStats' in plain, false);
 });
+
+test('detail: a branch dropped as unchanged (07-3 C14) is not printed as the run\'s branch', async () => {
+  insertPipeline({ id: 'c7d30001', projectKey: 'proj-a', title: 'dropped branch run', status: 'error', minutesAgo: 5,
+    branch: JSON.stringify({ source: 'dev', feature: 'fix/login', branchKept: false, branchDeleted: { reason: 'unchanged', at: 'x' } }) });
+  const r = await run(['runs', 'c7d30001']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /branch\s+from dev\n/);
+  assert.doesNotMatch(r.stdout, /fix\/login/);
+  const d = JSON.parse((await run(['runs', 'show', 'c7d30001', '--json'])).stdout);
+  assert.equal(d.featureBranch, null);
+  assert.equal(d.sourceBranch, 'dev');
+});

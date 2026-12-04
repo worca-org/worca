@@ -155,7 +155,7 @@ test('buildRequirementRoleFolds lists open objections through findingList, statu
 // ---- Run 13 (R-ux-3): the role's icon in place of the letter box, and the Requirements tab's rows on the Ship grid ----
 const srcRoles = async () => {
   const { buildRequirementRoleFolds } = await import('../ui/public/shape/role-rows.mjs');
-  const { ROLE_ICONS, NO_ROLE_ICON } = await import('../ui/public/chat/role-picker.mjs');
+  const { ROLE_ICONS, NO_ROLE_ICON } = await import('../ui/public/shape/role-icons.mjs');
   const { CONFIRM_ROLES, perspectiveOfRole } = await import('../src/shared/shape/feature-record.mjs');
   const { icon } = await import('../ui/public/icons.mjs');
   return { buildRequirementRoleFolds, ROLE_ICONS, NO_ROLE_ICON, CONFIRM_ROLES, perspectiveOfRole, icon };

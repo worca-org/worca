@@ -84,10 +84,6 @@ back. Workflows has its own chat and no button.
   takes this chat to the Chat page, and **Hide chat** closes the column. Open or hidden is
   remembered across pages and reloads. A dot on the **Ask worca** button means a new reply: the
   button opens that chat, as the Chat row does.
-- **Refiner.** The docked composer follows the same rule as Chat's: its lead row carries the same role picker
-  ("Your role"), and with the Shaper pin set its bar carries the same Refiner switch right before the model picker,
-  with the same tip. Before you press Send it shows nothing from Refiner and makes no call. With no Shaper pin there is
-  no switch and it asks nothing.
 
 ## Scope from a pasted link
 

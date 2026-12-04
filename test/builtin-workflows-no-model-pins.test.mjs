@@ -7,6 +7,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { readWorkflow } from '../src/core/workflows.mjs';
 import { RESERVED_WORKFLOW_IDS, SHAPE_REQ_WORKFLOW_IDS, SHAPE_SLICE_REQ_WORKFLOW_IDS, AUTO_WORKFLOW_ID } from '../src/core/graph/builtin-workflows.mjs';
 import { BUILD_PLAN_WORKFLOW_ID } from '../src/core/graph/build-plan-workflow.mjs';
+import { SHAPER_WORKFLOW_ID } from '../src/core/graph/shaper-workflow.mjs';
 
 useTempHome(after);
 
@@ -26,9 +27,10 @@ function* walk(value, path) {
 }
 
 test('no built-in agent config names a model or an effort (Lean\'s planner sub-agent alias excepted)', async () => {
-  // The seeded rows a fresh home holds (Build a plan, plan 03 C8) are walked too: readWorkflow reads them from the DB.
+  // The seeded rows a fresh home holds (Build a plan, plan 03 C8; Shaper, plan 07 C15) are walked too: readWorkflow reads
+  // them from the DB.
   const ids = [...RESERVED_WORKFLOW_IDS.filter((id) => id !== AUTO_WORKFLOW_ID), ...SHAPE_REQ_WORKFLOW_IDS, ...SHAPE_SLICE_REQ_WORKFLOW_IDS,
-    BUILD_PLAN_WORKFLOW_ID];
+    BUILD_PLAN_WORKFLOW_ID, SHAPER_WORKFLOW_ID];
   const hits = [];
   let agents = 0;
   for (const id of ids) {

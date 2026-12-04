@@ -33,6 +33,16 @@ test('a plain run that is merged → a follow-up from its base, outside any grou
   assert.deepEqual(l.target, { featureId: null, sourceBranch: 'dev', index: null });
 });
 
+test('a plain run whose branch was dropped as unchanged: a follow-up from its base', () => {
+  const dropped = { ...RUN, pr: null, branch: { ...RUN.branch, branchKept: false, branchDeleted: { reason: 'unchanged', at: 'x' } } };
+  const l = runLanding(dropped);
+  assert.equal(l.kind, 'follow-up', 'no round on a branch that is gone');
+  assert.equal(l.title, 'Follow-up to Add a chart · from dev, own PR');
+  assert.deepEqual(l.target, { featureId: null, sourceBranch: 'dev', index: null });
+  const same = { ...dropped, branch: { ...dropped.branch, sameAsSource: true } };
+  assert.equal(runLanding(same).kind, 'round', 'a run on its source branch still rounds on the source');
+});
+
 test('no branch landed (a scan, a workspace run) → null', () => {
   assert.equal(runLanding({ ...RUN, branch: { source: 'dev', feature: null } }), null);
 });

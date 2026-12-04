@@ -441,22 +441,42 @@ test('list(): forty-five tools with JSON-Schema inputs', () => {
   assert.deepEqual(tools.list().find((d) => d.name === 'propose_run').inputSchema.required, ['brief']);
 });
 
-test('Shaper tools: listed only with chatActions and a followed thread; the child\'s refusal is the model\'s result', async () => {
-  const { PERSPECTIVE_KEYS } = await import('../src/shared/shape/perspectives.mjs');
+test('call() reads deps.turnOrigin: run-event checks the allow list, any other origin does not', async () => {
+  const { runEventToolDeps, RUN_EVENT_NOT_APPLIED } = await import('../src/core/ask/run-events.mjs');
+  const UUID = '0b3c1a2e-4f5d-4e6a-8b7c-9d0e1f2a3b4c';
+  const woken = createAskTools({ ...fake, turnOrigin: 'run-event', ...runEventToolDeps() });
+  assert.deepEqual(woken.list(), tools.list(), 'the tool list does not change, so the cached prompt does not');
+  assert.deepEqual(await woken.call('list_projects', {}), await tools.call('list_projects', {}), 'an allowed tool answers as today');
+  await assert.rejects(woken.call('track_run', { id: UUID }), (err) => err instanceof AskToolError && err.message === RUN_EVENT_NOT_APPLIED);
+  await assert.rejects(woken.call('track_run', 'not an object'), (err) => err.message === RUN_EVENT_NOT_APPLIED, 'refused before the input is read');
+  for (const turnOrigin of ['person', 'event']) {
+    const t = createAskTools({ ...fake, turnOrigin, ...runEventToolDeps() });
+    assert.deepEqual(await t.call('track_run', { id: UUID }), { ok: true, tracked: { id: UUID, resolved: false } }, `${turnOrigin}: as today`);
+  }
+});
+
+test('propose_changes is listed when the chat follows a run, with no perspectiveKeys, and not when it follows none; route_message and change_requirement are in no tool list', async () => {
   const seen = [];
   const shapeTools = (follows, verdict) => ({ follows: () => follows, check: (kind, input) => { seen.push([kind, input]); return verdict; } });
-  const on = { perspectiveKeys: PERSPECTIVE_KEYS, chatActions: {} };
-  const names = (deps) => createAskTools({ ...fake, ...deps }).list().map((d) => d.name).filter((n) => n === 'propose_changes' || n === 'route_message');
-  assert.deepEqual(names({ ...on, shapeTools: shapeTools(true, { ok: true }) }), ['propose_changes', 'route_message']);
+  const on = { chatActions: {} };
+  const names = (deps) => createAskTools({ ...fake, ...deps }).list().map((d) => d.name).filter((n) => ['propose_changes', 'route_message', 'change_requirement'].includes(n));
+  assert.deepEqual(names({ ...on, shapeTools: shapeTools(true, { ok: true }) }), ['propose_changes']);
+  assert.deepEqual(names({ ...on, shapeTools: { ...shapeTools(true, { ok: true }), smallRuns: true } }), ['propose_changes'], 'no change_requirement, whatever the bundle says');
   assert.deepEqual(names({ ...on, shapeTools: shapeTools(false, { ok: true }) }), [], 'a thread that follows nothing');
-  assert.deepEqual(names({ perspectiveKeys: PERSPECTIVE_KEYS, shapeTools: shapeTools(true, { ok: true }) }), [], 'no chatActions bundle');
+  assert.deepEqual(names({ shapeTools: shapeTools(true, { ok: true }) }), [], 'no chatActions bundle');
+  const def = createAskTools({ ...fake, ...on, shapeTools: shapeTools(true, { ok: true }) }).list().find((d) => d.name === 'propose_changes');
+  assert.equal(def.description, 'When the user asks to change the work of a finished run this chat follows, put a Changes card in the chat. worca picks where it lands: a new round on the same branch (and the same pull request), or a follow-up run from the base once merged. Nothing starts until the user presses the card\'s button. Never for a question, a summary or thanks. Returns {ok:true} or {ok:false, error} saying why not. Only from your own turn.');
+  assert.equal(def.inputSchema.properties.pipelineId.description, 'the run (8-hex id) this chat follows');
   await assert.rejects(createAskTools({ ...fake, ...on }).call('propose_changes', { pipelineId: 'aaaa0001', request: 'x' }), /propose_changes: unavailable/);
+  for (const n of ['route_message', 'change_requirement']) {
+    await assert.rejects(createAskTools({ ...fake, ...on, shapeTools: { ...shapeTools(true, { ok: true }), smallRuns: true } }).call(n, {}), new RegExp(`unknown tool: ${n}`));
+  }
   const ok = await createAskTools({ ...fake, ...on, shapeTools: shapeTools(true, { ok: true }) }).call('propose_changes', { pipelineId: 'aaaa0001', request: 'make it blue' });
   assert.deepEqual([ok.ok, ok.requested], [true, { kind: 'changes', pipelineId: 'aaaa0001', request: 'make it blue' }]);
   const no = await createAskTools({ ...fake, ...on, shapeTools: shapeTools(true, { ok: false, error: 'the run is still going' }) })
-    .call('route_message', { featureId: 'f1', text: 'x', guess: 'add', reason: 'r' });
+    .call('propose_changes', { pipelineId: 'aaaa0001', request: 'x' });
   assert.deepEqual(no, { ok: false, error: 'the run is still going' });
-  assert.deepEqual(seen.at(-1), ['route', { featureId: 'f1', text: 'x', guess: 'add', reason: 'r' }]);
+  assert.deepEqual(seen.at(-1), ['changes', { pipelineId: 'aaaa0001', request: 'x' }]);
 });
 
 test('list_projects / list_workflows come from the shared catalog', async () => {
@@ -1386,45 +1406,24 @@ test('isByteArtifact agrees with the shared artifact-kind table', () => {
   assert.equal(isByteArtifact('shots/S01.PNG'), true, 'the extension match is case-insensitive');
 });
 
-// ── Shape it first (spec D9, D12): propose_run's shape/assess fields ride the injected gate ──
-
-test('propose_run: shape and assess exist only with the perspective keys', async () => {
+test('propose_run has no shape and no assess, and pr describes no slices', async () => {
   const { PERSPECTIVE_KEYS } = await import('../src/shared/shape/perspectives.mjs');
   const schemaOf = (deps) => createAskTools({ ...fake, ...deps }).list().find((d) => d.name === 'propose_run').inputSchema;
   const today = schemaOf({});
   assert.deepEqual(Object.keys(today.properties), ['projectKey', 'workspaceId', 'noProject', 'workflowId', 'presetId', 'brief', 'source', 'plan', 'title', 'guardrailsId', 'tags', 'memoryScope',
     'engine', 'execEnv', 'sourceBranch', 'featureBranch', 'sameAsSource', 'note', 'nodes', 'attachmentIds', 'sourceBranchByKey', 'commentIds', 'pr',
-    'when', 'every', 'until', 'count', 'overlap', 'maxFailures', 'after', 'afterPolicy', 'sourceFromPrevious', 'replaces'], 'no deps: today\'s schema');
+    'when', 'every', 'until', 'count', 'overlap', 'maxFailures', 'after', 'afterPolicy', 'sourceFromPrevious', 'replaces'], 'the schema');
   assert.deepEqual(today.required, ['brief']);
-  await checkRows([
-    { name: 'empty perspectiveKeys: no shape fields', run: () => {
-      assert.deepEqual(schemaOf({ perspectiveKeys: [] }), today);
-    } },
-    { name: 'with perspectiveKeys: shape and assess, required unchanged', run: () => {
-      const s = schemaOf({ perspectiveKeys: PERSPECTIVE_KEYS });
-      assert.deepEqual(s.required, ['brief']);
-      assert.equal(s.additionalProperties, false);
-      const keys = Object.keys(s.properties);
-      assert.deepEqual(keys.slice(keys.indexOf('commentIds'), keys.indexOf('commentIds') + 3), ['commentIds', 'shape', 'assess'], 'right after commentIds');
-      assert.equal(s.properties.shape.additionalProperties, false);
-      assert.deepEqual(s.properties.shape.properties.perspectives.items.enum, [...PERSPECTIVE_KEYS]);
-      assert.deepEqual(s.properties.shape.properties.slices.enum, ['auto', 'off']);
-      assert.match(s.properties.shape.properties.slices.description, /2–5 sequential slices/);
-      assert.doesNotMatch(s.properties.shape.properties.slices.description, /not available yet/);
-      assert.match(s.properties.assess.description, /on every coding run; on a shaped run only `size` is read/);
-      assert.equal(s.properties.assess.additionalProperties, false);
-      assert.deepEqual(s.properties.assess.required, ['size', 'openDecisions']);
-      assert.deepEqual(s.properties.assess.properties.size.enum, ['small', 'medium', 'large']);
-      assert.equal(s.properties.assess.properties.openDecisions.maxItems, 6);
-      assert.deepEqual(s.properties.assess.properties.perspectives.items.enum, [...PERSPECTIVE_KEYS]);
-    } },
-    { name: 'defaultToolDeps carries the perspective keys', run: () => {
-      const d = defaultToolDeps({ threadId: null });
-      assert.ok(Array.isArray(d.perspectiveKeys) && d.perspectiveKeys.length > 0);
-          assert.ok(Array.isArray(d.perspectiveKeys) && d.perspectiveKeys.length > 0);
-      assert.deepEqual([...d.perspectiveKeys], [...PERSPECTIVE_KEYS]);
-    } },
-  ]);
+  assert.equal(today.additionalProperties, false);
+  for (const deps of [{}, { perspectiveKeys: PERSPECTIVE_KEYS }, { perspectiveKeys: [] }]) {
+    const s = schemaOf(deps);
+    assert.equal('shape' in s.properties, false);
+    assert.equal('assess' in s.properties, false);
+    assert.deepEqual(s, today, 'perspective keys change nothing');
+  }
+  assert.deepEqual(Object.keys(today.properties.pr.properties), ['open']);
+  assert.doesNotMatch(today.properties.pr.description, /slices|Shaper/);
+  assert.equal('perspectiveKeys' in defaultToolDeps({ threadId: null }), false, 'defaultToolDeps adds no perspective keys');
 });
 
 test('an Ask chat with a composer bundle lists the drafts and the graph proposal right after its other tools — never the canvas tools', () => {
@@ -1542,22 +1541,6 @@ test('read_attachment: a generic binary returns a path on Claude, and neither a 
   assert.deepEqual(Object.getOwnPropertySymbols(l), [], 'no MCP content block');
   assert.equal(Object.keys(l).includes('content'), false);
   assert.match(l.note, /not an image or a PDF/);
-});
-
-test('Small runs C4: change_requirement is listed only with the small-runs bundle key; the flag-off list is unchanged', async () => {
-  const { PERSPECTIVE_KEYS } = await import('../src/shared/shape/perspectives.mjs');
-  const seen = [];
-  const st = (extra) => ({ follows: () => true, check: (kind, input) => { seen.push([kind, input]); return { ok: true }; }, ...extra });
-  const on = { perspectiveKeys: PERSPECTIVE_KEYS, chatActions: {} };
-  const names = (deps) => createAskTools({ ...fake, ...deps }).list().map((d) => d.name).filter((n) => ['propose_changes', 'route_message', 'change_requirement'].includes(n));
-  assert.deepEqual(names({ ...on, shapeTools: st({}) }), ['propose_changes', 'route_message'], 'flag off: as before');
-  assert.deepEqual(names({ ...on, shapeTools: st({ smallRuns: true }) }), ['propose_changes', 'route_message', 'change_requirement']);
-  await assert.rejects(createAskTools({ ...fake, ...on, shapeTools: st({}) }).call('change_requirement', { featureId: 'f1', requirement: 'R-po-1', text: 'x', reason: 'r' }),
-    /change_requirement: unavailable/);
-  const ok = await createAskTools({ ...fake, ...on, shapeTools: st({ smallRuns: true }) })
-    .call('change_requirement', { featureId: 'f1', requirement: 'R-po-1', text: 'retry once', reason: 'r' });
-  assert.deepEqual([ok.ok, ok.requested], [true, { kind: 'requirement', featureId: 'f1', requirement: 'R-po-1', text: 'retry once', reason: 'r' }]);
-  assert.deepEqual(seen.at(-1), ['requirement', { featureId: 'f1', requirement: 'R-po-1', text: 'retry once', reason: 'r' }]);
 });
 
 test('05-1 propose_run: replaces is checked in the child with C3\'s words; guardrailsId and note say when to give them', async () => {

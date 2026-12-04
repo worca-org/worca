@@ -4300,8 +4300,8 @@ export class GraphOrchestrator extends RunHarness {
     // Ids collide, escape the pipeline dir or fan out without bound: refuse, never run it half-right.
     const problems = decompositionProblems(doc.raw, this.pipeline.dir);
     if (problems.length) {
-      throw Object.assign(new Error(`${node.id}: the decomposition on "${args.expandsPort}" cannot be fanned out — ${problems.join('; ')}`),
-        { code: 'BAD_DECOMPOSITION', errorClass: null });
+      throw markTerminal(Object.assign(new Error(`${node.id}: the decomposition on "${args.expandsPort}" cannot be fanned out — ${problems.join('; ')}`),
+        { code: 'BAD_DECOMPOSITION', errorClass: null }));
     }
     if (!phases.length) {
       this._log(node.id, 'warn',
