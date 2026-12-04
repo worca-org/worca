@@ -17,7 +17,7 @@
 :is(.rd,.hd) .rd-bar-end > .tool-icons > .tool-icon[data-tool-kind]:last-child{border-top-right-radius:var(--r-sm);border-bottom-right-radius:var(--r-sm);}
 /* A focused icon is lifted, so its right neighbour does not paint over the ring. */
 :is(.rd,.hd) .rd-bar-end > .tool-icons > .tool-icon:focus-visible{position:relative;z-index:1;}
-@container rd (max-width: 759.98px){ :is(.rd,.hd) .rd-bar-end > .tool-icons{display:none;} }
+/* The group shows at every width: when the title row has no room, the controls wrap under the title (run-card.css). */
 
 /* D5: Stop is a plain .btn with a red glyph (the svg is fill="currentColor"). */
 :is(.rd-stop,.hd-stop) > svg{color:var(--red-ink);}
