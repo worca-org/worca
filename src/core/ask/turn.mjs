@@ -35,7 +35,8 @@ import { materializeSkillMount } from '../skills-registry/mount.mjs';
 import { SIDELOAD_REFUSAL_RE as SIDELOAD_REFUSED_RE } from '../skills-registry/host.mjs';
 import { renderSkillsSection, renderCodexSkillsSection, codexSkillNames } from './prompt.mjs';
 import { validateProposal, proposalClaudeAuth } from './proposal.mjs';
-import { createProposalChecker, replacesRefused } from './proposal-check.mjs';
+import { createProposalChecker, replacesRefused, PROPOSAL_TOOLS } from './proposal-check.mjs';
+import { validateRunSequence } from './sequence-proposal.mjs';
 import { validateQuestion } from './question-card.mjs';
 import { validateMetricsChange } from './metrics-deps.mjs';
 import { validateAwayChange } from './away-deps.mjs';
@@ -271,6 +272,7 @@ class AskTurn extends EventEmitter {
       // probe only when the catalog holds a Claude-run routed model).
       claudeAuthState: deps.claudeAuthState ?? proposalClaudeAuth,
       validateProposal: deps.validateProposal ?? validateProposal,
+      validateRunSequence: deps.validateRunSequence ?? validateRunSequence,   // 05-5 (C15): propose_run_sequence's check
       // P4: the member projects of a workspace scope (the _onProposal gate); its caller catches a throw.
       workspaceMemberKeys: deps.workspaceMemberKeys ?? (async (id) => [...((await readWorkspace(id))?.projectKeys || [])]),
       revalidateWorkflow: deps.revalidateWorkflow ?? revalidateWorkflowProposal,
@@ -408,8 +410,9 @@ class AskTurn extends EventEmitter {
     catch { /* thread may be gone — the terminal write is equally guarded */ }
   }
 
-  async _onProposal(input, childOk = null) {
+  async _onProposal(input, childOk = null, tool = 'propose_run') {
     const d = this.deps;
+    const name = PROPOSAL_TOOLS.includes(tool) ? tool : 'propose_run';
     const cardId = d.newAskId('card');
     const raw = input && typeof input === 'object' ? input : {};
     // 05-1 (C1): the one check (proposal-check.mjs), with this turn's own values. P4 (CONTRACT §4): a named target outside
@@ -417,14 +420,14 @@ class AskTurn extends EventEmitter {
     // proposes noProject). A scope or replaces refusal gets a notice only when the MCP child did not refuse: then the
     // model was already told.
     const checker = createProposalChecker({
-      validate: { propose_run: d.validateProposal }, workspaceMemberKeys: d.workspaceMemberKeys,
+      validate: { propose_run: d.validateProposal, propose_run_sequence: d.validateRunSequence }, workspaceMemberKeys: d.workspaceMemberKeys,
       listAttachments: d.store.listAttachments, scheduleDefaults: d.scheduleDefaults, lookupTask: d.lookupTask, now: d.now,
       getThread: d.store.getThread, findCard: d.store.findCard,
     });
     let r;
     try {
       // The sign-in answer this turn handed its MCP child (run()): the card is checked as the model's own call was.
-      r = await checker.checkThreadProposal({ threadId: this.threadId, tool: 'propose_run', input: raw, cardId, viewer: this.reader || null,
+      r = await checker.checkThreadProposal({ threadId: this.threadId, tool: name, input: raw, cardId, viewer: this.reader || null,
         turn: { scope: this.pinnedScope, gated: this.scopeGated, timeZone: this.timeZone, claudeAuth: this.claudeAuth } });
     } catch (err) {
       r = { ok: false, errors: [String(err?.message || err)] };
@@ -1161,7 +1164,7 @@ class AskTurn extends EventEmitter {
       // still reports a hallucinated propose_run as an is_error result — which onProposal re-validates into a
       // "Proposal rejected: …" notice — and a propose_workflow tool_use opens a building card before any result.
       // (onWorkflowResult needs the card onWorkflowStart made, so it stays inert there.)
-      onProposal: this.surfaceLocked ? null : ({ input, childOk }) => this._onProposal(input, childOk),
+      onProposal: this.surfaceLocked ? null : ({ input, childOk, tool }) => this._onProposal(input, childOk, tool),
       onWorkflowStart: this.surfaceLocked ? null : ({ toolUseId, input }) => this._onWorkflowStart(toolUseId, input),
       onWorkflowResult: ({ toolUseId, text, isError }) => this._onWorkflowResult(toolUseId, text, isError),   // the hook's `input` is not needed here: the card is rebuilt from `out`
       onComposerResult: ({ name, text, isError }) => this._onComposerResult(name, text, isError),

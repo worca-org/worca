@@ -11,7 +11,8 @@ import { getDb } from '../src/core/db.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { recordArtifact, listRunArtifacts, writeDecomposition, listTasks } from '../src/core/artifacts.mjs';
-import { runFactsOf, stepFactsOf, fileFactsOf, taskEntryOf } from '../src/shared/chat-widgets/facts.mjs';
+import { runFactsOf, stepFactsOf, fileFactsOf, taskEntryOf, groupFactsOf } from '../src/shared/chat-widgets/facts.mjs';
+import { createRunSequence, newSequenceId, readRunSequence } from '../src/core/run-sequences.mjs';
 import { rawRunOf, serverFacts, loadServerFacts, tierOfFor } from '../src/core/chat-widgets/server-facts.mjs';
 import { EMPTY_WIDGET_DOC } from '../src/core/chat-widgets/store.mjs';
 
@@ -112,8 +113,17 @@ test('loadServerFacts loads every target of every widget', async () => {
   assert.equal(typeof (await loadServerFacts(null)), 'function');
 });
 
-test('a group is null before 01-4', () => {
-  assert.equal(serverFacts('group', 'seq_0123456789ab'), null);
+test('a group reads its sequence', () => {
+  const id = newSequenceId();
+  createRunSequence({ id, title: 'Two in a row', projectKey: 'k', projectDir, sourceBranch: 'main',
+    members: ['One', 'Two'].map((title) => ({ title, request: { projectDir, title, prompt: title }, dependsOn: [] })) });
+  const facts = serverFacts('group', id);
+  assert.deepEqual(facts, groupFactsOf(readRunSequence(id)));
+  assert.deepEqual({ ...facts, members: facts.members.map((m) => m.title) },
+    { id, title: 'Two in a row', state: facts.state, done: 0, total: 2, members: ['One', 'Two'] });
+  assert.equal(typeof facts.state, 'string');
+  assert.equal(serverFacts('group', 'seq_0123456789ab'), null, 'no such sequence');
+  assert.equal(serverFacts('group', 'grp_5b7c9d1e'), null, 'not a sequence id');
 });
 
 test('tierOfFor: a widget bound to a working run is 2, a finished one 3, one with a button 1', async () => {

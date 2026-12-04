@@ -406,6 +406,30 @@ test('R-A: a valid proposal persists a card mid-turn before ask-done; an invalid
   ]);
 });
 
+test('05-5 (C15): a mcp__worca__propose_run_sequence block stores a sequence card, checked by validateRunSequence, never by validateProposal', async () => {
+  const s = seed();
+  const card = { type: 'run-sequence', title: 'Team accounts', projectKey: 'demo-00000001', members: [] };
+  const seen = { seq: [], run: 0 };
+  const { turn, frames } = makeTurn(s, {}, {
+    validateProposal: async () => { seen.run += 1; return { ok: true, card: { target: 'project' } }; },
+    validateRunSequence: async (input, { cardId }) => { seen.seq.push({ input, cardId }); return { ok: true, card }; },
+    runClaudeImpl: async (opts) => {
+      push(opts.onEvent, { type: 'assistant', parent_tool_use_id: null, message: { id: 'msg_1', content: [{ type: 'tool_use', id: 'toolu_1', name: 'mcp__worca__propose_run_sequence', input: { fromRun: 'a1b2c3d4' } }] } });
+      push(opts.onEvent, { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: '{"ok":true}' }] }, tool_use_result: '{"ok":true}' });
+      await new Promise((r) => setImmediate(r));
+      push(opts.onEvent, RESULT());
+      return { text: '', exitCode: 0 };
+    },
+  });
+  await turn.run();
+  assert.equal(seen.run, 0);
+  assert.equal(seen.seq.length, 1);
+  assert.equal(seen.seq[0].input.fromRun, 'a1b2c3d4');
+  const block = getMessage(s.asst.id).blocks.find((b) => b.kind === 'card');
+  assert.deepEqual(block, { kind: 'card', id: seen.seq[0].cardId, state: 'proposed', card });
+  assert.ok(frames.some((f) => f.type === 'ask-card' && f.block.card.type === 'run-sequence'));
+});
+
 test('card proposals (metrics, workspace, away, web): the parent re-validates the INPUT (pin replayed where it applies) and mints the card; a refusal is a notice; a child error is nothing', async () => {
   await checkRows([
     { name: 'propose_metrics_change: the parent re-validates the INPUT (pinned default replayed) and mints the card; a refusal is a notice; a child error is nothing', run: async () => {

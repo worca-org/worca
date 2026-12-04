@@ -11,6 +11,14 @@
 .rpc-issue{display:flex;align-items:center;gap:8px;margin:2px 0 0;min-width:0;}
 .rpc-issue .rpc-chip{flex-shrink:0;}
 .rpc-issue-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+/* C12: a plan in the brief's place. One chip (a run's file is a link that opens it), then where it is from; pasted text
+   reads its first sentence with More. */
+.rpc-plan{display:flex;align-items:center;gap:8px;margin:2px 0 0;min-width:0;}
+.rpc-plan .rpc-chip,.rpc-card .rpc-plan-open{flex-shrink:0;}
+.rpc-card .rpc-plan-open{display:inline-flex;align-items:center;gap:4px;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.rpc-plan-from{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.rpc-plan.rpc-brief-wrap{align-items:flex-start;}
+.rpc-plan.rpc-brief-wrap > .rpc-more{align-self:flex-end;}
 .rpc-meta{display:flex;flex-wrap:wrap;align-items:center;column-gap:8px;row-gap:4px;margin:8px 0 0;font-size:var(--fs-meta);line-height:16px;color:var(--ink-2);}
 .rpc-sep{color:var(--ink-3);}
 .rpc-target,.rpc-wf{display:inline-flex;align-items:center;gap:4px;min-width:0;}
@@ -35,6 +43,15 @@
 .rpc-start[data-busy] .rpc-progress{animation:rpc-fill 1400ms cubic-bezier(.23,1,.32,1) forwards;}
 @keyframes rpc-fill{to{transform:scaleX(1);}}
 .rpc-card[data-state="starting"] .rpc-actions .btn:not([data-busy]),.rpc-card[data-state="starting"] .rpc-more{color:var(--ink-3);pointer-events:none;}
+/* C15: several runs in a row. More opens the members under line 2: one row per run, at least 32px, a hairline between
+   rows; the number, the title, then what it builds on and its files. Line 4 names the branches after the source. */
+.rpc-members{list-style:none;margin:8px 0 0;padding:0;}
+.rpc-member{display:grid;grid-template-columns:18px minmax(0,1fr) auto;column-gap:10px;align-items:center;min-height:32px;}
+.rpc-member + .rpc-member{border-top:1px solid var(--line);}
+.rpc-member-n,.rpc-member-facts{font-size:var(--fs-meta);color:var(--ink-3);}
+.rpc-member-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;}
+.rpc-member-facts{white-space:nowrap;}
+.rpc-seq-branches{min-width:0;overflow:hidden;text-overflow:ellipsis;font-family:var(--sans);}
 /* The one line after an answer (C10): the run's dot and word, Declined, Superseded, Scheduled or Not started, the title and
    one action. A declined or superseded card steps back: no fill, no shadow, the title in the quiet ink. */
 .rpc-line{display:flex;align-items:center;gap:8px;min-height:40px;padding-inline:16px;margin:0;font-size:var(--fs-body);line-height:18px;}

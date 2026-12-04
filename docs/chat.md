@@ -70,6 +70,14 @@ preset). When **Chat runs: source branch** asks you to choose and the proposal n
 on the branch line and Start waits for your pick. **Advanced** opens New run with everything the card holds, to change
 anything before you start. A proposal that suggests shaping the work first keeps the editable form.
 
+Several plans to build one after another become one **card for several runs**: the title, the plans (**More** lists
+each run with what it builds on and its files), the project, the number of runs and the workflow, and the branch line
+(the first run starts from the source branch, each later run on the branch of the run before). Chips name a pull
+request per run or none, and what else the proposal changes from your defaults. **Start N runs** starts the
+[run sequence](run-sequences.md#from-a-chat), and **Decline** sets it aside. After Start the card keeps one line: the
+sequence's state and **View runs**, which opens its group on the Runs list. A sequence card has no **Advanced** and
+cannot be scheduled. In a chat app it shows the runs and says it is started in worca.
+
 Ask for "auto", or for work that no saved workflow fits, and Chat drafts a **workflow card** you tune and **Save as
 workflow**. When the work needs a script, a gate or a new agent, you get a graph card with **draft cards** for the
 new agents and scripts.
@@ -80,6 +88,20 @@ changes, creating, adding or cloning a project, and reading a new website.
 In Telegram, Slack, Discord and Teams, a chat app can also hold a freeform chat in a thread, once you turn on
 **Freeform chat** for that plugin. A run proposal there is a card with a **Start run** button. Setup is in
 [Plugins](plugins.md).
+
+### A proposal with a plan
+
+When a plan is already written, Chat can propose a run that builds it as written instead of planning again. The plan
+is one of three things: a file another run left (Chat finds its path among that run's files, and can name some of
+that run's attached files to go with it, at most 8), a file inside the project, such as `plans/billing-page.md`, or
+the plan itself as text (at most 32,000 characters in a proposal; a longer plan is named as a file). A request beside
+the plan is optional; with none, the run takes the plan's title.
+
+The workflow must take a plan: Auto, or a workflow whose list line in the chat says "takes a plan", such as **Build a
+plan**. Any other workflow refuses with one sentence naming it. A plan cannot repeat on a schedule, and a run takes a
+plan or a tracker task, not both. Chat checks that the plan is there and fits before it shows the card; the run reads
+and copies it when it starts. In a chat app the card names the plan on its own line (`Plan: p1t1-plan.md — from "Plan
+the Copy link button"`), and **Start run** starts it with the plan there too.
 
 ### Following a run from the chat
 
@@ -249,6 +271,11 @@ turn it back on.
 - **Bound rows** follow a run by themselves: its state, its steps or its files. Worca fills them in from the run and
   keeps them current while the run goes on, with no turn of the chat. A row can only name a run the chat can see and a
   file that is there; the chat is told what to fix otherwise, and nothing is stored.
+- **A button offers a run: pressing it posts its card; you start it there.** A widget has up to 2 buttons, each
+  carrying a run proposal (one run, or several in a row) that is checked when the chat writes it and again when you
+  press. A press posts "You pressed" and the proposal card, and starts no turn of the chat. While the card is open the
+  button reads "Waiting for your answer"; once you start it, the button becomes a live row of the run (or of the run
+  sequence). Decline the card and the button is ready again; a new press then replaces the declined card.
 - **Fold and hide are yours.** Click a widget's title to fold it, and again to unfold it. The × hides it. A widget you
   hid stays hidden when the chat writes its widgets again: only you bring it back, by asking for it in a message.
 - An event (a run that ended, a scheduled run) can change the widgets too, but never brings back one you hid.
@@ -275,6 +302,20 @@ to open the cards in a sheet over the right side of the chat; Escape, a click be
   again. A chat you folded this way stays folded until you open it; the browser keeps the last 200 such chats. Where
   the column has no room, the button opens the sheet. The button is not there while the chat has no widget, or in the
   side column.
+- A run sequence the chat bound to a card shows one row per run, in order, each with its state; a row opens that
+  run's page. A step that runs once per item (a step that splits its work into tasks) shows one line per item under
+  it, with the item's state, once the step has split; the lines follow the run as it goes.
+- **Buttons.** A card can end with up to 2 buttons; the first is the card's main one. A press posts the run proposal
+  into the chat and scrolls to its card (it waits a few seconds for the card to show). While the card waits for you
+  the button reads "Waiting for your answer"; while its run starts, "Starting…"; once you schedule it, "Scheduled".
+  A button that cannot be pressed stays in the tab order and says so to a screen reader, and a second press while the
+  first is out does nothing. When the chat is replying, a press says "The chat is replying. Try again in a moment."; a
+  proposal that no longer holds says why it can't be started any more. A button the chat removed meanwhile just
+  reloads the cards. A press answered after you moved to another chat shows nothing there.
+- On the strip, the first card's first button sits beside the titles (shared with the card: one press, one post).
+- **A screen reader hears** "Shown beside the chat: {title}" the first time a card shows in a chat, and
+  "{label}: waiting for your answer" (or starting, scheduled, ready) when a button changes state. Rows that only
+  move say nothing. Tab goes through a card's fold button, its ×, the rows that open, then its buttons.
 
 ## Memory
 

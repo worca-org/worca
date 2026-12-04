@@ -3,6 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createPrAutoFinisher, accountCheck } from '../src/core/pr-auto-finish.mjs';
+import { PR_SEQUENCE_WAITING } from '../src/shared/pr-auto.mjs';
+import { sequencePrBody } from '../src/core/run-sequence-pr.mjs';
 
 const OK = { ok: true, url: 'https://github.com/o/r/pull/1', fellBack: false };
 
@@ -36,6 +38,7 @@ function world({ runs = {}, features = {}, flag = true } = {}) {
     readPrState: (id) => w.prs[id] || null,
     readState: (id) => w.states?.[id] || null,
     readMemberPrStates: () => ({}),
+    sequenceOfPipeline: () => null,
     branchExists: async () => true,
     commitsAhead: async () => (w.commits ? 2 : 0),
     flagEnabled: () => w.flag,
@@ -758,4 +761,230 @@ test('slice 12: one, a marked feature with the flag on: the held notice waits fo
   const tail = 'to be marked (2 left). It opens when the last one is marked, or ship it from the Ship card.';
   assert.equal(await noticeOf(true), `The feature's pull request waits for every agreed criterion ${tail}`);
   assert.equal(await noticeOf(false), `The feature's pull request waits for every agreed requirement ${tail}`);
+});
+
+// ── Run sequences (plan 04 C11, README S18, 04-4): the sequence owns the pull request ──────────────────────────────────
+
+const SEQ = 'seq_0123456789ab';
+const FOUR = ['Roles and permissions', 'Invites', 'Billing data', 'Billing page'];
+const MEMBER_PIDS = FOUR.map((_, i) => `m${i + 1}`);
+const NO_RUN = new Set(['waiting', 'canceled']);
+/** The sequence's view as readRunSequence answers it, from the world's sequence. */
+function seqView(w) {
+  const s = w.seq;
+  const members = FOUR.map((title, i) => ({ position: i + 1, title, state: s.states[i], run: NO_RUN.has(s.states[i]) ? null : MEMBER_PIDS[i], dependsOn: [], attempts: 0 }));
+  const state = s.canceledAt ? 'canceled' : members.every((m) => m.state === 'done' || m.state === 'skipped') ? 'done' : 'working';
+  return { id: SEQ, title: 'Team accounts', state, done: members.filter((m) => m.state === 'done').length, total: 4, members,
+    pr: { open: s.open, mode: s.mode, url: s.url }, sourceBranch: 'main', projectKey: 'k', askThreadId: null, askCardId: null, stop: null,
+    canceledAt: s.canceledAt, endedAt: null, createdAt: '2026-01-01T00:00:00.000Z' };
+}
+/** A world with one four-member sequence whose members are runs m1..m4, each with its own pr_auto. */
+function seqWorld({ mode = 'one', open = 'draft', canceledAt = null, states = ['done', 'done', 'done', 'done'], pa = () => PA() } = {}) {
+  const w = world({ runs: Object.fromEntries(MEMBER_PIDS.map((p) => [p, { pa: pa(p) }])) });
+  w.seq = { mode, open, canceledAt, url: null, states: [...states] };
+  w.seqOpened = []; w.noted = 0;
+  w.states = Object.fromEntries(MEMBER_PIDS.map((p) => [p, st({ id: p, branch: { feature: `feat/${p}`, source: 'main' } })]));
+  Object.assign(w.deps, {
+    sequenceOfPipeline: (id) => (MEMBER_PIDS.includes(id) ? { id: SEQ, title: 'Team accounts', position: MEMBER_PIDS.indexOf(id) + 1, total: 4 } : null),
+    readRunSequence: (id) => (id === SEQ ? seqView(w) : null),
+    sequenceOwner: (id) => (id === SEQ ? { createdBy: 'ana@acme.test', projectDir: '/p' } : null),
+    setSequencePrUrl: (id, url) => { w.seq.url = url; return true; },
+    noteSequenceStates: async () => { w.noted++; },
+    openSequencePr: async (view, o) => {
+      w.seqOpened.push({ view, ...o, who: w.billed.at(-1) });
+      return w.seqResult ? w.seqResult(view, o) : { ok: true, url: 'https://github.com/o/r/pull/77', newDraft: !!o.draft };
+    },
+  });
+  w.fin = createPrAutoFinisher(w.deps);
+  return w;
+}
+const member = (k, over = {}) => st({ id: `m${k}`, branch: { feature: `feat/m${k}`, source: 'main' }, ...over });
+const seqOutcomes = (w) => MEMBER_PIDS.map((p) => (w.runs[p].pa.outcome ? [w.runs[p].pa.outcome.status, w.runs[p].pa.outcome.final] : null));
+
+test('sequence, one: each member records waiting; the ended event opens one PR from the last finished member into the source branch', async () => {
+  const w = seqWorld();
+  for (const k of [1, 2, 3, 4]) await w.fin.afterSettled(member(k));
+  assert.deepEqual(seqOutcomes(w), [['waiting', false], ['waiting', false], ['waiting', false], ['waiting', false]]);
+  assert.equal(w.runs.m2.pa.outcome.reason, PR_SEQUENCE_WAITING);
+  assert.equal(PR_SEQUENCE_WAITING, 'This run opens no PR of its own: the run sequence opens one pull request when every run is done.');
+  assert.deepEqual(logTexts(w), MEMBER_PIDS.map(() => PR_SEQUENCE_WAITING));
+  assert.deepEqual([w.opened.length, w.members.length, w.seqOpened.length], [0, 0, 0]);
+  assert.equal(w.noted, 4, 'every member settle reads the sequences\' states (the last member has no dependents to nudge a tick)');
+  // The ended event, twice at once: one pull request (the busy guard), then none (the URL is stored).
+  await Promise.all([w.fin.onSequenceEnded(SEQ), w.fin.onSequenceEnded(SEQ)]);
+  await w.fin.onSequenceEnded(SEQ);
+  assert.equal(w.seqOpened.length, 1);
+  const call = w.seqOpened[0];
+  assert.deepEqual([call.view.id, call.view.sourceBranch, call.actor, call.draft, call.who], [SEQ, 'main', 'ana@acme.test', true, 'ana@acme.test']);
+  assert.equal(typeof call.onDraftFallback, 'function');
+  assert.deepEqual([w.accountArgs.startedBy, w.pushDirs], ['ana@acme.test', ['/p']]);
+  assert.equal(w.seq.url, 'https://github.com/o/r/pull/77');
+  assert.deepEqual(seqOutcomes(w), [['opened', true], ['opened', true], ['opened', true], ['opened', true]]);
+  assert.deepEqual(w.runs.m1.pa.outcome.urls, ['https://github.com/o/r/pull/77']);
+  assert.equal(logTexts(w).at(-1), 'Opened a draft pull request: https://github.com/o/r/pull/77');
+  assert.equal(w.logs.at(-1).id, 'm4', 'the opened line is on the last finished member');
+  assert.ok(w.changed.includes('pipelines-changed'));
+});
+
+test('sequence, one: a member that did not end well records skipped, not final, and still reads the states', async () => {
+  const w = seqWorld({ states: ['done', 'failed', 'waiting', 'waiting'] });
+  await w.fin.afterSettled(member(2, { status: 'error' }));
+  assert.deepEqual(seqOutcomes(w)[1], ['skipped', false]);
+  assert.equal(w.runs.m2.pa.outcome.reason, 'the run ended with status error');
+  assert.equal(w.noted, 1);
+  await w.fin.onSequenceEnded(SEQ);   // not done: nothing
+  assert.equal(w.seqOpened.length, 0);
+});
+
+test('sequence, one: a skipped last member still ends the sequence and the PR opens; the body says Skipped.', async () => {
+  const w = seqWorld({ states: ['done', 'done', 'done', 'skipped'] });
+  w.seqResult = (view) => { w.body = sequencePrBody(view, {}); return { ok: true, url: 'https://github.com/o/r/pull/78', newDraft: true }; };
+  for (const k of [1, 2, 3]) await w.fin.afterSettled(member(k));
+  await w.fin.onSequenceEnded(SEQ);
+  assert.equal(w.seqOpened.length, 1);
+  assert.ok(w.body.endsWith('## 4. Billing page\n\nSkipped.'), w.body);
+  assert.deepEqual(seqOutcomes(w), [['opened', true], ['opened', true], ['opened', true], null]);
+});
+
+test('sequence, stacked: each member opens its own PR as it settles', async () => {
+  const w = seqWorld({ mode: 'stacked', open: 'ready' });
+  for (const k of [1, 2]) await w.fin.afterSettled(member(k));
+  assert.deepEqual(w.members.map((m) => [m.id, m.draft, m.actor, m.who]), [['m1', false, 'ann@acme.test', 'ann@acme.test'], ['m2', false, 'ann@acme.test', 'ann@acme.test']]);
+  assert.equal(typeof w.members[0].onDraftFallback, 'function');
+  assert.deepEqual(seqOutcomes(w).slice(0, 2), [['opened', true], ['opened', true]]);
+  assert.deepEqual(w.runs.m2.pa.outcome.urls, ['https://github.com/o/r/pull/m2']);
+  assert.equal(w.noted, 2);
+  await w.fin.onSequenceEnded(SEQ);
+  assert.equal(w.seqOpened.length, 0, 'stacked opens no one PR at the end');
+  // The gate still holds: no work, no PR.
+  const none = seqWorld({ mode: 'stacked' });
+  none.commits = false;
+  await none.fin.afterSettled(member(1));
+  assert.equal(none.members.length, 0);
+  assert.deepEqual(seqOutcomes(none)[0], ['skipped', true]);
+});
+
+test('sequence, none: no PR, no log line', async () => {
+  const w = seqWorld({ open: 'none' });
+  for (const k of [1, 2, 3, 4]) await w.fin.afterSettled(member(k));
+  assert.deepEqual([w.opened.length, w.members.length], [0, 0]);
+  assert.deepEqual(w.logs, []);
+  assert.deepEqual(seqOutcomes(w), [['skipped', true], ['skipped', true], ['skipped', true], ['skipped', true]]);
+  assert.equal(w.runs.m1.pa.outcome.reason, "the run sequence's setting is Don't create a PR");
+  await w.fin.onSequenceEnded(SEQ);
+  assert.equal(w.seqOpened.length, 0);
+});
+
+test('sequence, one: a member with a failed commit blocks the PR with its notice', async () => {
+  const w = seqWorld();
+  w.states.m2 = member(2, { branch: { feature: 'feat/m2', source: 'main', commitFailed: { step: 'commit' } } });
+  for (const k of [1, 2, 3, 4]) await w.fin.afterSettled(member(k));
+  await w.fin.onSequenceEnded(SEQ);
+  assert.equal(w.seqOpened.length, 0);
+  const text = 'One pull request for “Team accounts” was not opened: run 2 kept uncommitted work, so the last branch does not hold every run\'s work. Create each run\'s PR from its page.';
+  assert.deepEqual(w.notifs.map((n) => [n.kind, n.pipelineId, n.message]), [['pr_auto', 'm2', text]]);
+  assert.deepEqual(w.logs.filter((l) => l.text === text).map((l) => l.id), ['m2']);
+  assert.deepEqual(seqOutcomes(w), [['skipped', true], ['skipped', true], ['skipped', true], ['skipped', true]], 'Δ3: no member waits forever');
+});
+
+test('one: the working member ends after Cancel the rest and no pull request opens', async () => {
+  const w = seqWorld({ states: ['done', 'working', 'waiting', 'waiting'] });
+  await w.fin.afterSettled(member(1));
+  assert.deepEqual(seqOutcomes(w)[0], ['waiting', false]);
+  // Cancel the rest: the route tells the finisher, and the done member's wait ends (Δ3).
+  w.seq.canceledAt = '2026-01-01T00:00:00.000Z';
+  w.seq.states = ['done', 'working', 'canceled', 'canceled'];
+  await w.fin.onSequenceEnded(SEQ);
+  assert.deepEqual(seqOutcomes(w)[0], ['skipped', true]);
+  assert.equal(w.runs.m1.pa.outcome.reason, 'the run sequence was canceled');
+  // The working member ends well later: skipped, final, quiet.
+  w.seq.states[1] = 'done';
+  await w.fin.afterSettled(member(2));
+  assert.deepEqual(seqOutcomes(w).slice(0, 2), [['skipped', true], ['skipped', true]]);
+  assert.equal(w.runs.m2.pa.outcome.reason, 'the run sequence was canceled');
+  assert.deepEqual([w.seqOpened.length, w.members.length, w.opened.length], [0, 0, 0]);
+  assert.ok(!logTexts(w).some((t) => t.includes('canceled')), 'quiet');
+});
+
+test('stacked: the working member ends well after Cancel the rest and its own pull request opens', async () => {
+  const w = seqWorld({ mode: 'stacked', canceledAt: '2026-01-01T00:00:00.000Z', states: ['done', 'done', 'canceled', 'canceled'] });
+  await w.fin.afterSettled(member(2));
+  assert.deepEqual(w.members.map((m) => m.id), ['m2']);
+  assert.deepEqual(seqOutcomes(w)[1], ['opened', true]);
+  await w.fin.onSequenceEnded(SEQ);
+  assert.equal(w.seqOpened.length, 0);
+});
+
+test('a member never opens its own PR, whatever its run\'s pr setting', async () => {
+  // Its run says ready, the sequence says one: no PR of the run's own.
+  const one = seqWorld({ pa: () => PA({ open: 'ready' }) });
+  await one.fin.afterSettled(member(1));
+  assert.deepEqual([one.opened.length, one.members.length], [0, 0]);
+  assert.deepEqual(seqOutcomes(one)[0], ['waiting', false]);
+  // Its run says none, the sequence says stacked draft: the sequence's PR opens, as a draft.
+  const stacked = seqWorld({ mode: 'stacked', pa: () => PA({ open: 'none' }) });
+  await stacked.fin.afterSettled(member(1));
+  assert.deepEqual([stacked.opened.length, stacked.members.length, stacked.members[0].draft], [0, 1, true]);
+  // An exempt run that is a member still follows its sequence.
+  const exempt = seqWorld({ pa: () => PA({ exempt: 'automation' }) });
+  await exempt.fin.afterSettled(member(1));
+  assert.deepEqual(seqOutcomes(exempt)[0], ['waiting', false]);
+});
+
+test('Δ3: every ended arm that opens no PR gives each done member a final outcome with its reason', async () => {
+  const done = async (w) => { for (const k of [1, 2, 3, 4]) await w.fin.afterSettled(member(k)); await w.fin.onSequenceEnded(SEQ); return w; };
+  // The account check fails.
+  const account = seqWorld();
+  account.accountResult = { ok: false, reason: 'ana has no usable GitHub account' };
+  await done(account);
+  assert.equal(account.seqOpened.length, 0);
+  assert.deepEqual(seqOutcomes(account), [['failed', true], ['failed', true], ['failed', true], ['failed', true]]);
+  assert.equal(account.runs.m3.pa.outcome.reason, 'ana has no usable GitHub account');
+  assert.deepEqual(account.notifs.map((n) => n.message), ['Pull request not opened for “Team accounts”: ana has no usable GitHub account']);
+  // The PR is refused.
+  const refused = seqWorld();
+  refused.seqResult = () => ({ ok: false, error: 'This project has no git remote' });
+  await done(refused);
+  assert.deepEqual(seqOutcomes(refused), [['failed', true], ['failed', true], ['failed', true], ['failed', true]]);
+  assert.deepEqual(refused.notifs.map((n) => [n.kind, n.message]), [['pr_auto', 'Pull request not opened for “Team accounts”: This project has no git remote']]);
+  assert.equal(refused.seq.url, null);
+  // No run committed work: skipped, no notification.
+  const empty = seqWorld();
+  empty.seqResult = () => ({ ok: false, error: 'the runs committed no work' });
+  await done(empty);
+  assert.deepEqual(seqOutcomes(empty), [['skipped', true], ['skipped', true], ['skipped', true], ['skipped', true]]);
+  assert.equal(empty.runs.m1.pa.outcome.reason, 'the runs committed no work');
+  assert.deepEqual(empty.notifs, []);
+});
+
+test('Δ6: onSequenceEnded never rejects; a throwing openSequencePr gives the members a failed outcome', async () => {
+  const w = seqWorld();
+  for (const k of [1, 2, 3, 4]) await w.fin.afterSettled(member(k));
+  w.seqResult = () => { throw new Error('boom'); };
+  const unhandled = [];
+  const onUnhandled = (e) => unhandled.push(e);
+  process.on('unhandledRejection', onUnhandled);
+  const errors = [];
+  const was = console.error;
+  console.error = (...a) => errors.push(a.join(' '));
+  try {
+    assert.doesNotThrow(() => { void w.fin.onSequenceEnded(SEQ); });
+    await w.fin.onSequenceEnded(SEQ);   // the busy guard answers the second at once
+    await new Promise((r) => setTimeout(r, 20));
+  } finally { console.error = was; process.off('unhandledRejection', onUnhandled); }
+  assert.deepEqual(unhandled, []);
+  assert.deepEqual(seqOutcomes(w), [['failed', true], ['failed', true], ['failed', true], ['failed', true]]);
+  assert.match(w.runs.m1.pa.outcome.reason, /boom/);
+  assert.ok(errors.some((e) => e.includes('boom')));
+});
+
+test('Δ7: a draft the host refuses falls back to ready: the fallback is logged and recorded', async () => {
+  const w = seqWorld();
+  for (const k of [1, 2, 3, 4]) await w.fin.afterSettled(member(k));
+  w.seqResult = (_view, o) => { o.onDraftFallback({ memberKey: null, error: 'draft PRs are not supported' }); return { ok: true, url: 'https://github.com/o/r/pull/79', fellBack: true }; };
+  await w.fin.onSequenceEnded(SEQ);
+  assert.ok(logTexts(w).includes('Draft pull requests are not available for “Team accounts” (draft PRs are not supported): opened it ready for review instead.'));
+  assert.equal(w.runs.m1.pa.outcome.fellBack, true);
+  assert.equal(w.runs.m1.pa.outcome.draft, false);
+  assert.equal(logTexts(w).at(-1), 'Opened a pull request ready for review: https://github.com/o/r/pull/79');
 });

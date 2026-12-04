@@ -14,8 +14,10 @@
 // (overviewRuns), `history` = History rows { id, projectKey, title, status, … }, `active` = the same
 // item shape for every run liveRuns() holds, `designs` = the open Design builds { designId, title,
 // status, waiting } (design/activity.mjs items()); tickets and series as GET /api/schedules sends them.
-// Row: { kind: 'run'|'design'|'ticket'|'series', key, href, title, time, sub, tone: 'need'|'run'|'idle' }.
-import { needsYouItems, liveRow, histRow, cmpNeeds } from './runs-list.mjs';
+// Row: { kind: 'run'|'group'|'design'|'ticket'|'series', key, href, title, time, sub, tone: 'need'|'run'|'idle' }; a
+// `group` row is a stopped run sequence (plan 04 Δ1: one stop, one item, the Runs badge's needsYouStops).
+import { needsYouItems, needsYouStops, liveRow, histRow, cmpNeeds } from './runs-list.mjs';
+import { sequenceStopHead } from '../../src/shared/run-sequence-words.mjs';
 import { zonedParts, formatInstant } from '../../src/shared/schedule/recurrence.mjs';
 
 export const ACTIVITY_TABS = Object.freeze(['needs', 'running', 'scheduled']);
@@ -35,7 +37,8 @@ function splitRuns({ live = [], history = [], active = [], groups = [] } = {}) {
   // Slice 16: a run held for its turn (flag on: app.js passes `groups`) is not in Needs you; a live one lists as Running.
   const needs = needsYouItems({ live, history, groups });
   const asking = new Set(needs.live.map((it) => it.runId));
-  return { needs, running: active.filter((it) => it && !asking.has(it.runId)) };
+  // Plan 04 Δ1: a stopped run sequence is one more item (app.js passes the sequences whatever the flag).
+  return { needs, stops: needsYouStops({ groups }, needs), running: active.filter((it) => it && !asking.has(it.runId)) };
 }
 
 const DESIGN_LIVE = ['planning', 'building', 'integrating'];
@@ -60,12 +63,13 @@ function designRows(designs = []) {
 
 /** The two numbers the badge shows, from the light items app.js builds on every frame
  *  (live: { runId, pipelineId, status, ask, unread }, history: { id, status }, active: { runId }),
- *  plus the Design builds (designs: { designId, status, waiting }). */
+ *  plus the stopped run sequences (groups: GET /api/run-groups' groups) and the Design builds (designs: { designId,
+ *  status, waiting }). */
 export function activityCounts(src = {}) {
-  const { needs, running } = splitRuns(src);
+  const { needs, stops, running } = splitRuns(src);
   const design = designRows(src.designs);
   return {
-    needs: needs.live.length + needs.history.length + design.needs.length,
+    needs: needs.live.length + needs.history.length + stops.length + design.needs.length,
     running: running.length + design.running.length,
   };
 }
@@ -106,6 +110,14 @@ export function schedDayGroup(ms, now = Date.now(), tz = undefined) {
   if (diff <= 0) return 'today';
   if (diff === 1) return 'tomorrow';
   return diff <= 6 - ((n.dow + 6) % 7) ? 'week' : 'later';
+}
+
+/** Plan 04 Δ1: a stopped run sequence's row opens its group page; under it, the stop's head. */
+function stopRow(g, place) {
+  return {
+    kind: 'group', key: `group:${g.id}`, href: `#group/${encodeURIComponent(g.id)}`, title: String(g.title || 'Run sequence'),
+    time: '', sub: [place, sequenceStopHead(g.stop)].filter(Boolean).join(' · '), tone: 'need',
+  };
 }
 
 function runRow(r, tone) {
@@ -169,10 +181,10 @@ export function activityModel({
   live = [], history = [], active = [], designs = [], tickets = null, schedules = null, now = Date.now(), tz = undefined,
   placeOf = (x) => x.projectKey || '', groups = [],
 } = {}) {
-  const { needs, running } = splitRuns({ live, history, active, groups });
+  const { needs, stops, running } = splitRuns({ live, history, active, groups });
   const design = designRows(designs);
   const needRows = [...needs.live.map((it) => liveRow(it, now)), ...needs.history.map((p) => histRow(p, now))]
-    .sort(cmpNeeds).map((r) => runRow(r, 'need')).concat(design.needs);
+    .sort(cmpNeeds).map((r) => runRow(r, 'need')).concat(stops.map((g) => stopRow(g, placeOf(g))), design.needs);
   const runRows = running.map((it) => runRow(liveRow(it, now), 'run')).concat(design.running);
   const scheduled = scheduledGroups(tickets, schedules, { now, tz, placeOf });
   return {

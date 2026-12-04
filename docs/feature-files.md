@@ -137,6 +137,8 @@ and pinned routes). See [split-by-feature.md](split-by-feature.md).
 | `ui/routes/runs/publish.mjs` | 117 |
 | `ui/routes/runs/report.mjs` | 95 |
 | `ui/routes/runs/run-groups.mjs` | 185 |
+| `ui/routes/runs/run-sequences.mjs` | 77 |
+| `ui/routes/runs/run-tasks.mjs` | 21 |
 | `ui/routes/runs/runs.mjs` | 403 |
 
 ## history

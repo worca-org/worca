@@ -8,6 +8,7 @@ import { SEED_TEMPLATES } from '../src/core/graph/seed-templates.mjs';
 import { GRAPH_ARCHITECTURE_WORKFLOW } from '../src/core/graph/architecture-workflow.mjs';
 import { GRAPH_PRESENTATION_WORKFLOW } from '../src/core/graph/presentation-workflow.mjs';
 import { GRAPH_PROMO_VIDEO_WORKFLOW } from '../src/core/graph/promo-video-workflow.mjs';
+import { GRAPH_BUILD_PLAN_WORKFLOW } from '../src/core/graph/build-plan-workflow.mjs';
 import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { loadScriptRegistry } from '../src/core/script-registry.mjs';
@@ -25,7 +26,7 @@ const ports = registryPortsFn(
 
 const SHIPPED = [
   ...Object.values(builtins).filter((v) => Array.isArray(v?.nodes)),
-  ...SEED_TEMPLATES, GRAPH_ARCHITECTURE_WORKFLOW, GRAPH_PRESENTATION_WORKFLOW, GRAPH_PROMO_VIDEO_WORKFLOW,
+  ...SEED_TEMPLATES, GRAPH_ARCHITECTURE_WORKFLOW, GRAPH_PRESENTATION_WORKFLOW, GRAPH_PROMO_VIDEO_WORKFLOW, GRAPH_BUILD_PLAN_WORKFLOW,
 ];
 const REQ_VARIANTS = [
   requirementsVariant(builtins.GRAPH_SHAPE_WORKFLOW, SHAPE_REQ_WORKFLOW_ID),

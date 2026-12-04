@@ -97,6 +97,7 @@
     "chat/ask-worca-live.css",
     "chat/run-proposal.css",
     "chat/run-proposal-card.css",
+    "chat/sequence-stop-card.css",
     "chat/metrics-card.css",
     "chat/auto-proposal.css",
     "chat/workflow-card.css",

@@ -9,8 +9,10 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { recordArtifact } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
-import { createThread, appendMessage, addAttachment } from '../src/core/ask/store.mjs';
+import { createThread, appendMessage, addAttachment, updateThread } from '../src/core/ask/store.mjs';
+import { createRunSequence, newSequenceId } from '../src/core/run-sequences.mjs';
 import { widgetTargetReaders } from '../src/core/chat-widgets/readers.mjs';
+import { createPreset } from '../src/core/run-presets-store.mjs';
 
 useTempHome(after);
 const projectDir = mkdtempSync(join(tmpdir(), 'worca-widget-readers-'));
@@ -60,8 +62,36 @@ test('an attachment only in its own chat, and only under the store\'s id form', 
   assert.equal(r.attachment(own.id, 7), false);
 });
 
-test('groups and proposals: none until 01-4', async () => {
+test("groups and proposals: the readers' real answers", async () => {
+  // A sequence (S16): there when readRunSequence reads it; another id, or another form (grp_, 8 hex), is not.
+  const seq = createRunSequence({ id: newSequenceId(), title: 'Two in a row', projectKey: 'k', projectDir, sourceBranch: 'main',
+    members: ['One', 'Two'].map((title) => ({ title, request: { projectDir, title, prompt: title }, dependsOn: [] })) });
+  assert.equal(r.sequence(seq.id), true);
   assert.equal(r.sequence('seq_0123456789ab'), false);
-  assert.deepEqual(await r.proposal('ask_00000000', 'propose_run', {}),
-    { ok: false, errors: ['buttons are not available yet; leave buttons out'] });
+  for (const bad of ['grp_5b7c9d1e', `${seq.id}x`, 'SEQ_0123456789ab', 7, null]) assert.equal(r.sequence(bad), false, String(bad));
+  // A proposal: checkThreadProposal with no turn (S9), its answer cut to ok and errors.
+  const t = createThread();
+  assert.deepEqual(await r.proposal(t.id, 'propose_run', { brief: 'x', replaces: 'card_00000001' }),
+    { ok: false, errors: ["replaces is only for the chat's own proposals"] });
+  assert.deepEqual(await r.proposal(t.id, 'propose_workflow', {}), { ok: false, errors: ['unknown proposal tool "propose_workflow"'] });
+  assert.deepEqual(await r.proposal('ask_00000000', 'propose_run', { brief: 'x' }), { ok: false, errors: ['chat not found'] });
+  updateThread(t.id, { context: { pinned: true, projectKey: 'gone-00000009' } });
+  const gone = await r.proposal(t.id, 'propose_run', { brief: 'x' });
+  assert.equal(gone.ok, false);
+  assert.deepEqual(Object.keys(gone), ['ok', 'errors']);
+  assert.match(gone.errors.join('; '), /gone-00000009/, "the validator's own words");
+});
+
+test("the chat's reader reaches the proposal check: another person's preset is not found (M13)", async () => {
+  const t = createThread();
+  const preset = createPreset({ name: 'Theirs', scope: { kind: 'global' }, setup: {} }, { owner: 'owner@example.com' });
+  const input = { brief: 'x', presetId: preset.id };
+  const notFound = new RegExp(`preset ${preset.id} not found`);
+  const other = await widgetTargetReaders({ viewer: 'someone@example.com' }).proposal(t.id, 'propose_run', input);
+  assert.equal(other.ok, false);
+  assert.match(other.errors.join('; '), notFound, 'a reader who cannot see the preset is refused');
+  for (const reader of [widgetTargetReaders({ viewer: 'owner@example.com' }), widgetTargetReaders()]) {
+    const own = await reader.proposal(t.id, 'propose_run', input);
+    assert.doesNotMatch((own.errors || []).join('; '), notFound, 'its owner, or the local install, sees it');
+  }
 });

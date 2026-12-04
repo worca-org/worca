@@ -21,7 +21,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
 const SOON = new Date(Date.now() + 2 * 3600 * 1000).toISOString();
 
-async function boot() {
+async function boot({ runGroups = null } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
   const { window } = dom;
   window.Element.prototype.scrollIntoView = function () {};
@@ -34,6 +34,7 @@ async function boot() {
     calls.push(url);
     const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
     if (url.includes('/api/projects')) return json({ projects: [{ name: 'proj', path: PROJECT, exists: true }] });
+    if (runGroups && url.endsWith('/api/run-groups')) return json({ groups: runGroups });
     if (url.endsWith('/api/schedules')) {
       return json({ schedules: [], tickets: [{ id: 't1', scheduleId: null, title: 'Upgrade', status: 'scheduled', runAt: SOON, projectDir: PROJECT }], counts: {}, defaults: {} });
     }
@@ -207,4 +208,27 @@ test('a Design build started in another tab reads "Design" until its title loads
   assert.equal(title(), 'Design');
   await settle();
   assert.deepEqual([title(), asked], ['Landing page', ['/api/design/d_000000000002']], 'the open list repaints with the loaded title');
+});
+
+test('flag off: a stopped run sequence counts once in the Activity badge and the Runs badge, and its row opens the group page', async () => {
+  // Plan 04 Δ1: app.js hands the run sequences to Needs you whatever the small-runs flag (off here: no flags set).
+  const stop = { position: 1, title: 'Invites', reason: 'failed', waiting: 2, alsoSkips: [], ticketId: 't1' };
+  const seq = { id: 'seq_0a1b2c3d', kind: 'sequence', title: 'Onboarding', projectKey: 'proj', planning: null, state: 'stopped', stop,
+    members: [{ position: 1, title: 'Invites', pipelineId: 'p1', ticketId: 't1', status: 'error' },
+      { position: 2, title: 'Billing', pipelineId: null, ticketId: 't2', status: null, after: 1 }] };
+  const { window, $, click, recv } = await boot({ runGroups: [seq] });
+  recv({ type: 'hello', runs: [live('r1')] });
+  recv({ type: 'run-groups-changed' });
+  await settle();
+  assert.equal($('#nav-needs-count').textContent, '1', 'the Runs badge counts the stop');
+  assert.deepEqual([$('#topnav-activity-n').textContent, $('#topnav-activity-n').dataset.tone], ['1', 'need']);
+  click('#topnav-activity');
+  await settle();
+  assert.equal($('#activity-tab-needs').getAttribute('aria-selected'), 'true');
+  const rows = [...$('#activity-panel').querySelectorAll('.activity-row')];
+  assert.deepEqual(rows.map((a) => [a.getAttribute('href'), a.querySelector('.activity-row-title').textContent, a.querySelector('.activity-row-sub').textContent]),
+    [['#group/seq_0a1b2c3d', 'Onboarding', 'proj · “Invites” failed']]);
+  click(rows[0]);
+  await settle();
+  assert.equal(window.location.hash, '#group/seq_0a1b2c3d');
 });

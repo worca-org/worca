@@ -2,6 +2,7 @@
 // card and for chat channels: the POST /api/run body of a run proposal, from the card's persisted fields only. It
 // sends only what the card named; the server takes the default of the moment for the rest. Pure, browser-safe.
 import { applyPresetStart } from './run-presets.mjs';
+import { planInputOfCard } from './plan-input.mjs';
 
 /** The named keys in C2's order. */
 const NAMED_ORDER = ['engine', 'execEnv', 'guardrails', 'models', 'pr', 'attachments', 'tags', 'preset'];
@@ -74,6 +75,11 @@ export function runBodyFromCard(card, { threadId, cardId, projectDirOf = null } 
   // A tracker task is sent as its reference, never as a prompt (POST /api/run takes source OR prompt); the run fetches
   // the task itself when it starts.
   if (card.source) { delete body.prompt; body.source = runSourceOf(card.source); }
+  // Plan 03 C9: a card's plan is sent as the request's Plan; with no request beside it there is no prompt to send.
+  if (card.plan) {
+    body.plan = planInputOfCard(card.plan);
+    if (!body.prompt) delete body.prompt;
+  }
   // The proposed per-agent picks apply only to the workflow they were proposed for.
   const nodes = {};
   if (card.workflowId === body.workflowId && isObject(card.nodes)) {

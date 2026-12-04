@@ -12,8 +12,10 @@ export const PR_EXEMPT = Object.freeze(['automation', 'pr-watch', 'round', 'reso
 
 const SOURCE_TEXT = Object.freeze({
   run: 'This run', project: 'Project setting', workspace: 'Workspace setting',
-  team: 'Team default', default: 'Worca default', feature: 'From the feature',
+  team: 'Team default', default: 'Worca default', feature: 'From the feature', sequence: 'From the run sequence',
 });
+/** A run sequence member's PR under "one pull request at the end" (plan 04 C11 step 6): its run-log line and its fact. */
+export const PR_SEQUENCE_WAITING = 'This run opens no PR of its own: the run sequence opens one pull request when every run is done.';
 const EXEMPT_TEXT = Object.freeze({
   automation: "The Git automation opens this run's PR",
   'pr-watch': 'A PR-watch run never creates a PR of its own',

@@ -256,7 +256,9 @@ export function renderSchedule(n = {}) {
   const title = String(n.title || 'Scheduled run').trim();
   const name = title.length > 60 ? `${title.slice(0, 60)}…` : title;
   const msg = String(n.message || '');
-  const label = String(n.kind || '').startsWith('automation_') ? 'Automation' : 'Schedule';   // #711 rides the same feed
+  const kind = String(n.kind || '');
+  // #711 rides the same feed; so does a stopped run sequence's one notice (plan 04 C8).
+  const label = kind.startsWith('automation_') ? 'Automation' : kind === 'sequence_stopped' ? 'Run sequence' : 'Schedule';
   return mdMsg(`${icon} **${label}:** ${name}\n   ${msg.length > 300 ? `${msg.slice(0, 300)}…` : msg}`, n.severity === 'info' ? 'info' : 'warning');
 }
 

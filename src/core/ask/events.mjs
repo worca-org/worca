@@ -51,6 +51,8 @@ const COMMENT_WRITE_TOOLS = new Set([
 const WORKTREE_TOOLS = new Set(['mcp__worca__open_worktree', 'mcp__worca__remove_worktree', 'mcp__worca__git']);
 // The environment cards' tools (env-proposal.mjs ENV_PROPOSAL_TOOLS; events.mjs imports no proposal module).
 const ENV_PROPOSAL_NAMES = new Set(['mcp__worca__propose_environment_spec_change', 'mcp__worca__propose_environment_build']);
+// The proposal cards' tools: a run and several runs in a row (proposal-check.mjs PROPOSAL_TOOLS, 05-5).
+const PROPOSAL_NAMES = new Set(['mcp__worca__propose_run', 'mcp__worca__propose_run_sequence']);
 const GIT_NAV_SUBCOMMANDS = new Set(['checkout', 'switch', 'fetch']);
 // The memory writers (agent-memory-design.md §9.1): a successful remember/forget in the CHILD
 // becomes the same `memory-changed` broadcast the REST routes emit (ui/server.mjs emitMemoryChanged).
@@ -196,6 +198,7 @@ export function labelForTool(name, input = {}, attachmentNames = {}) {
     case 'list_projects': return 'Looking at projects';
     case 'list_branches': return 'Looking at branches';
     case 'propose_run': return 'Preparing a run';
+    case 'propose_run_sequence': return 'Preparing runs';
     case 'propose_workflow': return 'Building a workflow';
     case 'get_canvas': return 'Reading the canvas';
     case 'edit_canvas': return 'Changing the canvas';
@@ -360,7 +363,7 @@ export function scriptResultNote(name, text, isError = false) {
  * @param {()=>number} [o.now]
  * @param {Function} [o.setTimeout]  (fn, ms) => id
  * @param {Function} [o.clearTimeout]
- * @param {(p:{toolUseId:string, input:object, childOk:boolean|null})=>void} [o.onProposal]
+ * @param {(p:{toolUseId:string, input:object, childOk:boolean|null, tool:string})=>void} [o.onProposal]  `tool`: the proposal tool's short name
  * @param {(p:{runId:string})=>void} [o.onCommentMutation]  a successful MCP-side comment write
  * @param {(p:{tool:string})=>void} [o.onWorktreeMutation]  a successful MCP-side worktree open/remove/navigate
  * @param {(usage:object)=>number|null} [o.estimateLiveCost]  DISPLAY-ONLY $ estimate of the running usage (null = no estimate)
@@ -874,11 +877,11 @@ export function createTurnReducer({
       const widgetNote = widgetResultNote(b.name, text, c.is_error);
       if (widgetNote) b.widgets = widgetNote;                                     // D13: changed, unchanged or refused (codes)
       upsertBlock(b);
-      if (b.name === 'mcp__worca__propose_run' && typeof onProposal === 'function') {
+      if (PROPOSAL_NAMES.has(b.name) && typeof onProposal === 'function') {
         let childOk = null;
         try { const parsed = JSON.parse(text); childOk = typeof parsed?.ok === 'boolean' ? parsed.ok : null; } catch { childOk = null; }
         try {
-          const ret = onProposal({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, childOk });
+          const ret = onProposal({ toolUseId: b.id, input: fullInputs.get(b.id) ?? {}, childOk, tool: short(b.name) });
           if (ret && typeof ret.then === 'function') pendingHooks.push(ret.then(() => {}, () => { reducerErrors += 1; }));
         } catch { reducerErrors += 1; }
       }

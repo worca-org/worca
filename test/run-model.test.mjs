@@ -159,6 +159,24 @@ test('group: a held current member reads "Run 3 of 3 · waiting", never the stal
   assert.ok(!g.actions.includes('start-now'));
 });
 
+test('a waiting run sequence member offers no Start now and no Cancel: its ticket moves only from its sequence (plan 04 D17)', () => {
+  const wait = { ticket: { status: 'scheduled', after: { index: 1 }, sequence: true } };
+  const m = runModel(wait, OPTS);
+  assert.deepEqual([m.state, m.line, m.actions], ['waiting', 'Waiting · starts after run 1', []]);
+  assert.deepEqual(runModel({ ticket: { ...wait.ticket, held: true } }, OPTS).actions, [], 'held on a stopped sequence too');
+  assert.deepEqual(runModel({ ticket: { status: 'scheduled', after: { index: 1 } } }, OPTS).actions, ['start-now', 'cancel'], 'a chain member keeps both');
+});
+
+test('group: a run sequence offers no Create PR (it opens its own, plan 04 C11), nor Start now or Cancel while its current member waits', () => {
+  const ready = groupModel({ kind: 'sequence', members: [DONE, DONE] }, OPTS);
+  assert.deepEqual([ready.kind, ready.state, ready.actions], ['sequence', 'ready', []]);
+  assert.deepEqual(groupModel({ kind: 'chain', members: [DONE, DONE] }, OPTS).actions, ['ship'], 'a chain still ships');
+  const waiting = groupModel({ kind: 'sequence', members: [{ ticket: { status: 'scheduled', sequence: true } },
+    { ticket: { status: 'scheduled', after: { index: 1 }, sequence: true } }] }, OPTS);
+  assert.deepEqual([waiting.state, waiting.actions], ['waiting', []]);
+  assert.deepEqual(groupModel({ kind: 'sequence', members: [DONE, R(inBuild)] }, OPTS).actions, ['pause', 'stop'], 'a working member keeps its own');
+});
+
 test('group: hold keeps a ready group waiting: the reason is its line, no action; any other state and no hold are unchanged', () => {
   const REASON = 'R-ops-1 is owned by no run and confirmed by no person';
   const g = groupModel({ kind: 'feature', members: [DONE, DONE], hold: REASON }, OPTS);

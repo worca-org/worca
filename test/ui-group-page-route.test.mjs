@@ -2784,3 +2784,127 @@ test('s7 a plain-wording lead repaints the Runs list feature row with the run\'s
     _resetAnswerer();
   }
 });
+
+test('plan 04 C10: a run sequence lists as one group row; a waiting member opens #group/<id>, its ⋯ has no Start now, Cancel or group moves, and its page reads Run sequence', async () => {
+  // The server's shape (src/core/run-groups.mjs sequenceGroup): run 1 saved, runs 2 and 3 waiting after the one before.
+  const wait = (n) => ({ position: n, title: `Step ${n}`, pipelineId: null, ticketId: `t${n}`, status: null, pr: null,
+    ticket: { status: 'scheduled', runAt: '9999-01-01T00:00:00.000Z', after: { kind: 'run', id: `p${n - 1}` } }, after: n - 1, adhoc: false });
+  const SEQ = { id: 'seq_0a1b2c3d', kind: 'sequence', title: 'Invites', projectKey: 'acme', planning: null, state: 'running', stop: null,
+    members: [{ position: 1, title: 'Step 1', pipelineId: 'p1', ticketId: 't1', status: 'done', pr: null, ticket: null, after: null, adhoc: false }, wait(2), wait(3)],
+    cost: { usd: 0, byPipeline: {} } };
+  const saved = [{ id: 'p1', projectKey: 'acme', title: 'Step 1', status: 'done', mtime: Date.now() }];
+  const ctx = await boot((url, o) => (url.startsWith('/api/run-groups') ? json({ groups: [SEQ] })
+    : url.startsWith('/api/history') ? json({ pipelines: saved }) : handler(url, o)));
+  const doc = ctx.window.document;
+  doc.documentElement.dataset.level = 'expert';                  // "Add to group…" and "Remove from group" are Advanced
+  doc.dispatchEvent(new ctx.window.Event('worca:level'));
+  ctx.go('runs');
+  await ctx.settle(8);
+  const list = () => doc.getElementById('runs-list');
+  const tops = [...list().querySelectorAll('.runs-item[data-level="top"]')].map((n) => n.dataset.rowKey);
+  assert.deepEqual(tops.filter((k) => k.includes('seq_0a1b2c3d') || k.endsWith(':p1') || k.endsWith(':t2') || k.endsWith(':t3')), ['chain:seq_0a1b2c3d'],
+    'one group row; run 1 folds into it');
+  const top = list().querySelector('.runs-item[data-row-key="chain:seq_0a1b2c3d"]');
+  assert.equal(top.querySelector('a.runs-row').getAttribute('href'), '#group/seq_0a1b2c3d');
+  const toggle = top.querySelector('.runs-expand');
+  if (toggle && toggle.getAttribute('aria-expanded') !== 'true') {
+    toggle.dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true }));
+    await ctx.settle(6);
+  }
+  const members = () => [...list().querySelectorAll('.runs-item[data-row-key="chain:seq_0a1b2c3d"] > .runs-members > .runs-item')];
+  const member = (n) => members().find((m) => m.querySelector('.runs-row-title').textContent === `${n} · Step ${n}`);
+  assert.equal(members().length, 3, members().map((m) => m.textContent).join(' | '));
+  assert.equal(member(1).querySelector('a.runs-row').getAttribute('href'), '#history/acme/p1');
+  for (const n of [2, 3]) {
+    assert.equal(member(n).querySelector('a.runs-row').getAttribute('href'), '#group/seq_0a1b2c3d', `run ${n} opens the sequence, not #schedules/once`);
+    assert.match(member(n).textContent, new RegExp(`starts after run ${n - 1}`));
+  }
+  const menuOf = async (item) => {
+    for (const m of doc.querySelectorAll('body > .wfv-menu')) m.remove();
+    item.querySelector('.runs-more').click();
+    await ctx.settle(2);
+    const labels = [...doc.querySelectorAll('.wfv-menu [role^="menuitem"]')].map((x) => (x.querySelector('.wfv-menu-l') || x).textContent);
+    item.querySelector('.runs-more').click();                     // close it through its anchor (menu.mjs keeps `current`)
+    await ctx.settle(2);
+    return labels;
+  };
+  const waiting = await menuOf(member(2));
+  for (const no of ['Start now', 'Cancel', 'Remove from group', 'Add to group…']) assert.ok(!waiting.includes(no), `waiting run: no ${no} (${waiting})`);
+  const ran = await menuOf(member(1));
+  assert.ok(ran.includes('Select'), `run 1's menu opened: ${ran}`);
+  for (const no of ['Remove from group', 'Add to group…']) assert.ok(!ran.includes(no), `run 1: no ${no} (${ran})`);
+  ctx.go('group/seq_0a1b2c3d');
+  await ctx.settle(8);
+  const gp = pageOf(ctx).querySelector('.gpage');
+  assert.ok(gp, 'the sequence page rendered');
+  assert.equal(gp.querySelector('.kind-chip').textContent, 'Run sequence');
+});
+
+test('plan 04 Δ7: a stopped sequence\'s group page head posts seq-retry to /api/run-sequences/<id>/retry; a refusal is a toast', async () => {
+  const STOP = { position: 2, title: 'Invites', reason: 'failed', waiting: 1, alsoSkips: [] };
+  const SEQ = { id: 'seq_0a1b2c3d', kind: 'sequence', title: 'Onboarding', projectKey: 'acme', planning: null, state: 'stopped', stop: STOP,
+    members: [
+      { position: 1, title: 'Roles', pipelineId: 'p1', ticketId: 't1', status: 'done', pr: null, ticket: null, after: null, adhoc: false },
+      { position: 2, title: 'Invites', pipelineId: 'p2', ticketId: 't2', status: 'error', pr: null, ticket: null, after: null, adhoc: false },
+      { position: 3, title: 'Billing page', pipelineId: null, ticketId: 't3', status: null, pr: null,
+        ticket: { status: 'scheduled', runAt: '9999-01-01T00:00:00.000Z', after: { kind: 'ticket', id: 't2', policy: 'hold' }, held: true }, after: 2, adhoc: false }],
+    cost: { usd: 0, byPipeline: {} } };
+  const posts = [];
+  let refuse = '';
+  const saved = [{ id: 'p1', projectKey: 'acme', title: 'Roles', status: 'done', mtime: Date.now() }, { id: 'p2', projectKey: 'acme', title: 'Invites', status: 'error', mtime: Date.now() }];
+  const ctx = await boot((url, o) => {
+    if (url.startsWith('/api/run-sequences/') && o && o.method === 'POST') {
+      posts.push({ url, body: o.body });
+      return refuse ? json({ error: refuse }, 409) : json({ ok: true });
+    }
+    return url.startsWith('/api/run-groups') ? json({ groups: [SEQ] }) : url.startsWith('/api/history') ? json({ pipelines: saved }) : handler(url, o);
+  });
+  const doc = ctx.window.document;
+  ctx.go('group/seq_0a1b2c3d');
+  await ctx.settle(8);
+  const gp = pageOf(ctx).querySelector('.gpage');
+  assert.ok(gp, 'the sequence page rendered');
+  const acts = gp.querySelector('.gpage-card .rd-head-acts');
+  assert.deepEqual([...acts.querySelectorAll('[data-head]')].map((b) => b.dataset.head), ['seq-cancel', 'seq-skip', 'seq-retry']);
+  assert.equal(acts.querySelector('[data-head="seq-retry"]').textContent, 'Retry');
+  assert.equal(gp.querySelector('.gpage-card .run-status').dataset.text, '“Invites” failed. 1 run after it is waiting.', 'the stop line');
+  assert.equal(gp.querySelector('.gpage-card .rd-pr-slot [data-rd-cta="create"]'), null, 'a sequence draws no Create PR');
+  acts.querySelector('[data-head="seq-retry"]').click();
+  await ctx.settle(4);
+  assert.deepEqual(posts.map((p) => [p.url, JSON.parse(p.body)]), [['/api/run-sequences/seq_0a1b2c3d/retry', {}]]);
+  doc.getElementById('toasts')?.replaceChildren();
+  refuse = 'This run sequence is busy. Try again in a moment.';
+  gp.querySelector('.gpage-card .rd-head-acts [data-head="seq-skip"]').click();
+  await ctx.settle(4);
+  assert.equal(posts.at(-1).url, '/api/run-sequences/seq_0a1b2c3d/skip');
+  const toast = doc.getElementById('toasts').textContent;
+  assert.match(toast, /Could not skip/);
+  assert.match(toast, /This run sequence is busy\. Try again in a moment\./);
+  assert.equal(gp.querySelector('.gpage-card .rd-head-acts [data-head="seq-skip"]').disabled, false, 'the refusal frees the button');
+});
+
+test('plan 04 C10: the Schedules feed\'s sequence_stopped item opens its group page, found from the run groups by its member\'s run', async () => {
+  const STOP = { position: 1, title: 'Invites', reason: 'failed', waiting: 1, alsoSkips: [] };
+  const SEQ = { id: 'seq_0a1b2c3d', kind: 'sequence', title: 'Onboarding', projectKey: 'acme', planning: null, state: 'stopped', stop: STOP,
+    members: [{ position: 1, title: 'Invites', pipelineId: 'p_inv', ticketId: 't_inv', status: 'error', pr: null, ticket: null, after: null, adhoc: false },
+      { position: 2, title: 'Billing', pipelineId: null, ticketId: 't_bil', status: null, pr: null, ticket: null, after: 1, adhoc: false }],
+    cost: { usd: 0, byPipeline: {} } };
+  const at = new Date(Date.now() - 60_000).toISOString();
+  const note = (id, extra) => ({ id, scope: 'schedule', kind: 'sequence_stopped', severity: 'problem', scheduleId: null, projectDir: '/p', title: 'Onboarding',
+    message: '“Invites” failed. 1 run after it is waiting.', createdAt: at, readAt: null, resolvedAt: null, unread: false, ...extra });
+  // One by its run, one by its ticket (no run), one whose group is gone.
+  const feed = [note(3, { pipelineId: 'p_inv', ticketId: 't_old' }), note(2, { pipelineId: null, ticketId: 't_bil' }), note(1, { pipelineId: 'p_gone', ticketId: 't_gone' })];
+  const ctx = await boot((url, o) => (url.startsWith('/api/run-groups') ? json({ groups: [SEQ] })
+    : url.startsWith('/api/notifications') ? json({ notifications: feed, unread: 0 })
+      : url.startsWith('/api/schedules') ? json({ schedules: [], tickets: [], counts: {}, defaults: {} }) : handler(url, o)));
+  ctx.go('schedules/activity');
+  await ctx.settle(10);
+  const doc = ctx.window.document;
+  const item = (id) => doc.querySelector(`#schedules-feed .sched-feed-item[data-id="${id}"]`);
+  assert.ok(item(3), 'the feed painted');
+  const opens = (id) => [...item(id).querySelectorAll('.sched-feed-open')].map((b) => b.textContent);
+  assert.deepEqual([opens(3), opens(2), opens(1)], [['Open'], ['Open'], []]);
+  item(2).querySelector('.sched-feed-open').click();
+  await ctx.settle(4);
+  assert.equal(ctx.window.location.hash, '#group/seq_0a1b2c3d');
+});

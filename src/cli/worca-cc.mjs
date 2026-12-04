@@ -61,6 +61,7 @@ import { cmdSetup } from './setup.mjs';
 import { cmdE2b } from './e2b.mjs';
 import { cmdExecEnv } from './exec-env.mjs';
 import { cmdRun } from './run-preset.mjs';
+import { planFromFlags } from './run-plan-flags.mjs';
 import {
   DEFAULT_UI_HOST, DEFAULT_UI_PORT, probeUi, stopUi, readUiInstance, uiUrl, waitForUiState,
 } from '../core/ui-instance.mjs';
@@ -174,6 +175,8 @@ function parseArgs(argv) {
     '--branch',
     '--memory-scope',
     '--reason',
+    '--plan',
+    '--plan-run',
     ...Object.keys(SCHEDULE_VALUE_FLAGS),
   ]);
   const map = {
@@ -195,6 +198,8 @@ function parseArgs(argv) {
     '--branch': 'featureBranch',
     '--memory-scope': 'memoryScope',
     '--reason': 'reason',
+    '--plan': 'plan',          // plan 03 C12: one of the two at most (planFromFlags)
+    '--plan-run': 'planRun',
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -325,7 +330,7 @@ Subcommands:
   resume <pipelineId>         Continue a paused pipeline (re-attaches Claude sessions).
     [--ignore-cost-cap]       Resume past this pipeline's cost cap (persists on the run).
     [--past-team-cap]         Continue past a TEAM cap (soft; recorded to team metrics). Add --reason "<why>".
-  run --preset <name> --prompt "…"
+  run --preset <name> --prompt "…" | --plan PATH
                               Start a run from a run preset, through the running server
                               (needs: worca ui). See: worca run help
   runs [list|show|<id>]       List pipeline runs across projects, or show one in detail
@@ -382,6 +387,8 @@ Options:
   --project <dir>          Target project directory (default: cwd)
   --prompt <text>          Task prompt text
   --file <md>              Markdown file used as the prompt (alternative to --prompt)
+  --plan PATH              build this file of the project as written (with --workflow auto, or a workflow that takes a plan)
+  --plan-run ID:PATH       build this file of an ended run as written
   --title <text>           Human-readable run title
   --tag <tag>              tag the run for cost allocation, e.g. --tag client:acme (repeatable)
   --extras <paths>         Extra files copied into the pipeline's extras/ folder
@@ -3910,6 +3917,8 @@ async function main() {
   if (flags.memoryScope && !flags.prompt && !flags.file && !flags._.length) {
     flags.prompt = flags.memoryScope === 'global' ? 'Defragment global memory.' : 'Defragment the memory of this project.';
   }
+  // A plan alone is a task: the agents build it as written (plan 03 C12); with --prompt or --file, that is the request.
+  const givesPlan = flags.plan !== undefined || flags.planRun !== undefined;
   if (!flags.prompt && !flags.file) {
     // Allow a bare positional prompt: `worca "do the thing"`. A lone token that
     // near-misses a subcommand, or a group word before a verb (`projects list`), is a
@@ -3919,7 +3928,7 @@ async function main() {
       const mistyped = mistypedCommand(flags._);
       if (mistyped) fail(mistyped);
       flags.prompt = flags._.join(' ');
-    } else {
+    } else if (!givesPlan) {
       fail('Provide a task with --prompt "<text>" or --file <markdown>. See --help.');
     }
   }
@@ -3943,6 +3952,10 @@ async function main() {
       fail(err && err.message ? err.message : String(err));
     }
   }
+  // --plan / --plan-run (plan 03 C12): the shape now; the file is read below, after the workflow check.
+  const planIn = planFromFlags(flags, { projectDir, cwd: process.cwd() });
+  if (planIn.error) fail(planIn.error);
+  const planKey = cliMode.projectKey ?? projectKey(projectDir);
   // Resolve extras against the shell cwd so relative paths are unambiguous.
   const extras = (flags.extras || []).map((p) => resolve(process.cwd(), p));
 
@@ -3998,6 +4011,18 @@ async function main() {
       fail(`workflow "${flags.workflow}" is started from the worca app (POST /api/run with shape), not the CLI`);
     }
   }
+  // A plan needs a workflow that takes one (C12, 03-6 Δ3): no --workflow means Default, which writes its own plan.
+  let planRow = row;
+  if (planIn.plan) {
+    const { workflowPlanRefusal } = await import('../shared/plan-input.mjs');
+    if (!planRow) {
+      const { assertRunnableWorkflow } = await import('../core/workflows.mjs');
+      try { planRow = await assertRunnableWorkflow(undefined); }
+      catch (err) { fail(`${err && err.message ? err.message : String(err)}`); }
+    }
+    const refusal = workflowPlanRefusal(planRow);
+    if (refusal) fail(refusal);
+  }
   // --guardrails: an unknown set would silently run on Permissive (_resolveGuardrails' fallback).
   if (flags.guardrailsId) {
     const { readGuardrailSet } = await import('../core/guardrail-store.mjs');
@@ -4026,23 +4051,44 @@ async function main() {
       const { readPromptFile } = await import('../core/artifacts.mjs');
       promptText = await readPromptFile(projectDir, flags.file);
     }
-    const made = await createFromFlags(flags, { projectDir, extras, promptText, spec, out, c });
+    const made = await createFromFlags(flags, { projectDir, extras, promptText, spec, out, c, fail, planKey });
     if (!flags.wait) return 0;
     waitTicketId = made.ticket.id;
+  }
+  // A bare run's plan (C12): read once, safely, and copied into a folder of its own, removed after the run. A --wait
+  // run never reads the project's file again: it runs from the copy its ticket staged (03-6 Δ2, in drive below).
+  let planRun = null;   // { dir, extras, ref, title }
+  if (planIn.plan && !scheduling) {
+    const { readRunPlan, stageRunPlan, planRefOf } = await import('../core/run-plan.mjs');
+    const { planTitle } = await import('../shared/plan-input.mjs');
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    let read;
+    try { read = await readRunPlan(planIn.plan, { projectDir, projectKey: planKey }); }
+    catch (err) { fail(err && err.message ? err.message : String(err)); }
+    const dir = await mkdtemp(join(tmpdir(), 'worca-plan-'));
+    try {
+      const { planPath, filePaths } = await stageRunPlan(read, dir);
+      planRun = { dir, extras: [...extras, ...filePaths, planPath], ref: planRefOf(read), title: planTitle(read.text, read.name) };   // the copy last
+    } catch (err) {
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+      fail(err && err.message ? err.message : String(err));
+    }
   }
   const runEngine = resolveRunEngine({ explicit: flags.engine || null, projectDir }).engine;
   // Where agent and script steps execute (docs/e2b.md); local adds nothing to the orchestrator options.
   const execResolved = resolveRunExecEnv({ explicit: flags.execEnv || null, projectDir, engine: runEngine, workMode: cliMode.workMode });
   if (execResolved.fallback) process.stderr.write(`worca: ${execResolved.fallback}.\n`);
   const execEnv = selectExecEnv(execResolved.execEnv);
-  const buildOrch = async () => (await import('../core/engine-select.mjs')).createOrchestratorFor({
+  const buildOrch = async (plan = planRun) => (await import('../core/engine-select.mjs')).createOrchestratorFor({
     projectDir,
     workMode: cliMode.workMode,
     ...(cliMode.projectKey ? { projectKey: cliMode.projectKey } : {}),
     prompt: flags.prompt || undefined,
     promptFile: flags.file || undefined,
-    title: flags.title || undefined,
-    extras,
+    title: flags.title || plan?.title || undefined,
+    extras: plan ? plan.extras : extras,
+    ...(plan ? { planRef: plan.ref, titleLocked: true } : {}),   // D9: a plan's title is kept
     workflowId: flags.workflow || undefined,
     template: row,
     memoryScope: flags.memoryScope || undefined,
@@ -4069,7 +4115,22 @@ async function main() {
       ticketId: waitTicketId, tz: spec.tz, out, c,
       retag: (tags) => { flags.tags = tags; },
       drive: async (onPipelineId) => {
-        const o = await buildOrch();
+        let plan = null;
+        if (planIn.plan) {
+          // The fired ticket's copy, as the server reads one: its own stage folder, named for its planRef (C7).
+          const { getTicket } = await import('../core/scheduler.mjs');
+          const { planAtStart } = await import('../core/run-plan-start.mjs');
+          const t = getTicket(waitTicketId, { withRequest: true });
+          const stored = (t && t.request && t.request.internal) || {};
+          const got = await planAtStart(t.request, { internal: { ticket: t }, stored, runId: t.id, workflow: planRow,
+            target: { noProject: false, projectDir, projectKey: planKey, workspaceId: null } });
+          if (got.refusal) {
+            process.stderr.write(`worca: ${got.refusal}\n`);
+            return { code: 2, status: 'error', pipelineId: null, detail: got.refusal };
+          }
+          plan = { extras: [...(Array.isArray(stored.extrasPaths) ? stored.extrasPaths : []), ...got.plan.extras], ref: got.plan.ref, title: got.plan.title };
+        }
+        const o = await buildOrch(plan);
         o.on('state', (st) => { if (st && typeof st.id === 'string' && st.id) onPipelineId(st.id); });
         out(c('bold', `orchestrator — project: ${projectDir}`));
         if (flags.mock) out(c('yellow', 'mock mode: no claude will be spawned'));
@@ -4081,12 +4142,18 @@ async function main() {
     await drainTeamPushes();
     return code;
   }
-  const orch = await buildOrch();
+  let code;
+  try {
+    const orch = await buildOrch();
 
-  out(c('bold', `orchestrator — project: ${projectDir}`));
-  if (flags.mock) out(c('yellow', 'mock mode: no claude will be spawned'));
+    out(c('bold', `orchestrator — project: ${projectDir}`));
+    if (flags.mock) out(c('yellow', 'mock mode: no claude will be spawned'));
 
-  const code = await attachAndDrive(orch, flags, () => orch.run());
+    code = await attachAndDrive(orch, flags, () => orch.run());
+  } finally {
+    // The run copied the plan into its own folder when it started; resume reads that copy, never this one.
+    if (planRun) await (await import('node:fs/promises')).rm(planRun.dir, { recursive: true, force: true }).catch(() => {});
+  }
   await drainTeamPushes();
   return code;
 }

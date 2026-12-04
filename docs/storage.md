@@ -59,6 +59,8 @@ project's working tree, so nothing is ever committed to your repo.
                                         sequence, track, feature or fix; NULL = track).
                                         v112: ask_threads.widgets (the chat's widget column, one JSON document
                                         per chat; NULL = none).
+                                        v113: the built-in Build a plan workflow (wf_build_plan), seeded once
+                                        like Promo video; refreshed on later bumps only while untouched.
   backup-<ts>/                          legacy JSON archived on first upgrade (see below)
   store/no-project-00000000/            runs without a project: one store, the History group "No project";
                                         a run's work/ moves into its pipeline folder as work/ when it ends
@@ -79,7 +81,9 @@ project's working tree, so nothing is ever committed to your repo.
       skipped/           the run's version of files Apply to folder skipped
       skills/            the run's set skills (docs/skills.md): one generated plugin per set, passed
                          with --plugin-dir; rebuilt on resume, never inside a checkout
-      extras/            any optional extra files you attached (a Requirements start's switched-on files too)
+      extras/            any optional extra files you attached (a Requirements start's switched-on files too);
+                         a run given a plan keeps its copy here too, worca-plan-<first 8 of sha256>.md
+                         (indexed as kind `plan`, not `extra`; never under a folder named plans/)
                          Internal, line-anchored review comments on that diff are DB
                          rows (diff_comments), never files; ask_card_comments carries
                          a proposal's comment ids from propose_run through to launch.
@@ -103,6 +107,9 @@ project's working tree, so nothing is ever committed to your repo.
                                         notifications (see scheduled-runs.md).
                                         (v34: after_kind/after_id/after_policy/
                                         source_from_previous — a run that waits for another run.)
+  sequences/<id>/<position>/            a run sequence member's plan and files, copied when the sequence is created
+                                        (see run-sequences.md); the rows are run_sequences and
+                                        run_sequence_members (v114)
   ask/<threadId>/att/<attachmentId>.<ext>  Chat attachment bodies — .txt for text kinds,
                                         the sniffed type's extension for images/PDFs (threads, messages and
                                         run links live in the DB: ask_threads, ask_messages,
@@ -458,10 +465,30 @@ The Runs list's groups (runs redesign §3.3) are the one new named state of the 
   its id, title and source. Nothing about Undo is stored; a restart drops the tokens.
 - `pipelines.deleted_at` marks a run deleted from the Runs list. Delete keeps an anonymised row (title "deleted run",
   no prompt, no starter, no tags, no group) so its cost stays in Statistics; every feed skips it.
+- `pipelines.plan_ref` (plan 03; no version of its own, added like `rerun_of` with the incremental columns) names the
+  plan a run was given, as JSON: `{ from: 'run'|'file'|'text', run?, path?, name, bytes, sha256 }`; NULL = none. It is
+  written when the row is created and never changed; archive and delete keep it, as they keep `extras_names`. The plan
+  itself is the run's copy in `extras/` (above), which every agent reads as the task (resume reads the copy again), and
+  which archive deletes with the run folder. `pipelines.prompt` keeps only the person's own request, `''` when none.
 - `pipelines.pr_verdict` is the last CI, mergeability, draft and review verdict the PR refresh read for an open GitHub
   PR (JSON). The Runs list's PR chip ("Checks failing", "Conflicts", …) reads it through `readPrState`.
 - `run_labels` (v67): one row per (run, label), `added_at` keeps the order on the run; survives archive and restore,
   removed with the run on a hard delete; never read by Statistics or the team metrics record.
+
+### Run sequences (v114)
+
+A [run sequence](run-sequences.md) is two tables:
+
+- `run_sequences`: one row per sequence (`seq_` + 12 hex): its title, project key and folder, the branch it started
+  from, its pull request setting (`pr_open`, `pr_mode`, `pr_url`), the chat card that started it (NULL over the API),
+  who started it and when, and `canceled_at` / `ended_at`.
+- `run_sequence_members`: one row per run, keyed by `(sequence_id, position)`: its title, the members it builds on
+  (`depends_on`, JSON), the run request its scheduled run replays (`request`, JSON), the current `ticket_id`, the
+  `pipeline_id` its run became (written once, as soon as it is known), earlier attempts and `skipped_at`.
+
+Each member's ticket is an ordinary `scheduled_runs` row; member 2 and on carry `after_policy = 'hold'`. A sequence's
+state (waiting, working, needs you, stopped, done, canceled) is read from these rows and its runs, never stored. Its files live in
+`sequences/<id>/` (above).
 
 ## Resolution rules
 

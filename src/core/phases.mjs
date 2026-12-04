@@ -1472,10 +1472,25 @@ export function renderAttachmentsBlock(extras = []) {
 /**
  * Render the markdown a seeded artifact channel holds: the user's request stands in
  * for the missing upstream artifact, with any attached files listed by path.
+ * With a `plan` (plan 03 C5, the run's copy of the plan it was given) the document is the plan of record:
+ * `## Request` (only when the person added one), `## Plan`, then the other attached files. With `plan` null
+ * the bytes are the request-only document's.
  * @param {string} promptText
  * @param {Array<{name:string,path:string}>} [extras]
+ * @param {{text:string}|null} [plan]
  */
-export function renderPromptArtifact(promptText, extras = []) {
+export function renderPromptArtifact(promptText, extras = [], plan = null) {
+  if (plan) {
+    const request = (promptText || '').trim();
+    return (
+      `# Task (the plan of record)\n\n` +
+      `This is the task and its plan. Build it as written. Do not plan again. If the code makes a step impossible, ` +
+      `do the nearest thing that works and say so in your summary.\n\n` +
+      (request ? `## Request\n\n${request}\n\n` : '') +
+      `## Plan\n\n${String(plan.text || '').trim()}\n` +
+      renderAttachmentsBlock(extras)
+    );
+  }
   const body = (promptText || '').trim() || '(no prompt text)';
   return (
     `# Task (from the user prompt)\n\n` +

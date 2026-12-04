@@ -310,6 +310,14 @@ test('renderSchedule: problem vs info, clipped', () => {
   assert.match(JSON.stringify(i.body), /…/);
 });
 
+test('renderSchedule labels a sequence_stopped notice Run sequence', () => {
+  const m = renderSchedule({ kind: 'sequence_stopped', severity: 'problem', title: 'Team accounts', message: '“Invites” failed. 2 runs after it are waiting.' });
+  assert.equal(m.severity, 'warning');
+  assert.match(JSON.stringify(m.body), /Run sequence:\*\* Team accounts/);
+  assert.match(JSON.stringify(m.body), /“Invites” failed\. 2 runs after it are waiting\./);
+  assert.match(JSON.stringify(renderSchedule({ kind: 'automation_failed', title: 'x', message: 'y' }).body), /Automation:/);
+});
+
 test('renderDone: a usage limit an engine hit also offers /resume on each other engine', () => {
   const limit = renderDone(META, { status: 'paused', reason: 'usage_limit', detail: "You've hit your usage limit", limitEngine: 'codex' });
   assert.equal(isValidMessage(limit), true);

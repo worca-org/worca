@@ -200,6 +200,8 @@ export function chipPickerTop({ top, bottom, panelH, sheetH, gap = 6 }) {
 // worca Chat: a followed run's question notice (ask-message) can turn a dot amber; a new title renames a row.
 const THREADS_REFRESH_FRAMES = new Set(['ask-run-status', 'ask-start', 'ask-done', 'ask-error', 'ask-message', 'ask-title']);
 const THREADS_REFRESH_MS = 250;
+/** How long revealCard waits for a card whose frame has not been painted yet (plan 02 C7, 02-4). */
+const REVEAL_WAIT_MS = 5000;
 /** The History column (worca Chat P1): the user's open/closed choice (open by default), and the width
  *  below which it is an overlay with a scrim (style.css @media (max-width:1099px)). */
 const HISTORY_KEY = 'worca-cc.chat.history';
@@ -270,6 +272,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     commandGroupOf: new Map(),   // blockId → its group { ids, box, live } (#911), for the head's live total
     moments: null,         // the moment track beside the conversation (chat/moments.mjs)
     widgets: null,         // the chat's widgets beside the conversation (chatWidgets.mount, chat/widgets-column.mjs)
+    revealCard: null,      // { id, at } a card revealCard waits for until a flush paints it (02-4); a newer call replaces it
     momentHit: null,       // { el, timer } while a jump's target wears its ring
     pinned: true,
     leftAt: null,          // #958: { threadId, top, pinned } recorded when the page hides; read on the next show
@@ -7562,6 +7565,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // The four-line run proposal card (plan 05, C11, 05-2b).
     cardHolds: proposalHolds,
     startRun: (body) => postRunStart(body, { fetch, chooseSyncRefusal, askTwoChoice }),
+    // Several runs in a row (plan 05 C15, 05-5): plan 04's card door, and the sequence the answered line reads.
+    startSequence: (block, opts) => postSequenceStart(block, opts),
+    readSequence: (id) => cardJson(`/api/run-sequences/${encodeURIComponent(id)}`),
     runDefaults: (target) => cardRunDefaults(target),
     tagRules: (target) => cardJson(`/api/tag-dimensions${cardTargetQuery(target)}`),
     branchesOf: (projectDir) => cardBranches(projectDir),
@@ -7574,17 +7580,33 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     openSchedules: (tab) => goToPage(`#schedules/${tab === 'repeating' ? 'repeating' : 'once'}`),
   };
   /** C11 (05-3): scroll a card of the open chat to the middle and focus its first enabled button. False when the card
-   *  is not on screen (02-4 adds waiting for one not painted yet). */
+   *  is not on screen. A card with no element yet (a widget's press answers before its `ask-message` frame lands) is
+   *  waited for: the end of flush() reveals it once painted, for REVEAL_WAIT_MS at most (02-4, C7). One wait at a time:
+   *  any later call replaces it; a switch to another chat ends it (loadThread). */
+  function cardOnScreen(cardId) {
+    const host = el.transcript;
+    if (!host) return null;
+    return [...host.querySelectorAll('[data-card-id]')].find((n) => n.dataset.cardId === String(cardId)) || null;
+  }
   function revealCard(cardId) {
     const host = el.transcript;
     if (!cardId || !host) return false;
-    const card = [...host.querySelectorAll('[data-card-id]')].find((n) => n.dataset.cardId === String(cardId));
-    if (!card || card.closest('[hidden]')) return false;
+    const card = cardOnScreen(cardId);
+    if (!card) { st.revealCard = { id: String(cardId), at: now() }; return false; }
+    st.revealCard = null;
+    if (card.closest('[hidden]')) return false;
     if (typeof card.scrollIntoView === 'function') card.scrollIntoView({ block: 'center' });
     const btn = [...card.querySelectorAll('button')].find((b) => !b.disabled && b.getAttribute('aria-disabled') !== 'true' && !b.closest('[hidden]'));
     if (btn) btn.focus();
     else { if (!card.hasAttribute('tabindex')) card.tabIndex = -1; card.focus(); }
     return true;
+  }
+  /** The end of a flush: the card revealCard waits for, once a frame painted it. */
+  function revealWaiting() {
+    const w = st.revealCard;
+    if (!w) return;
+    if (now() - w.at > REVEAL_WAIT_MS) { st.revealCard = null; return; }
+    if (cardOnScreen(w.id)) revealCard(w.id);
   }
   /** `?projectDir=…` or `?workspaceId=…` of a card's target; '' for No project (the user's defaults). */
   function cardTargetQuery(target) {
@@ -7592,6 +7614,21 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (t.workspaceId) return `?workspaceId=${encodeURIComponent(t.workspaceId)}`;
     if (t.projectDir) return `?projectDir=${encodeURIComponent(t.projectDir)}`;
     return '';
+  }
+  /** ctx.startSequence (05-5): POST plan 04's card door with the card's chat and id, and the branch picked on its line 4.
+   *  → { ok: true, id } or { ok: false, status, error, code?, members? }; a network failure carries `cause`. */
+  async function postSequenceStart(block, { sourceBranch = '' } = {}) {
+    const body = { askThreadId: st.threadId, askCardId: block && block.id };
+    if (sourceBranch) body.sourceBranch = sourceBranch;
+    let res;
+    try {
+      res = await fetch('/api/run-sequences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    } catch (err) { return { ok: false, error: 'network error', cause: err }; }
+    let out = null;
+    try { out = await res.json(); } catch { out = null; }
+    if (res.ok) return { ok: true, id: out && out.id };
+    return { ok: false, status: res.status, error: (out && out.error) || `request failed (${res.status})`,
+      ...(out && out.code ? { code: out.code } : {}), ...(out && Array.isArray(out.members) ? { members: out.members } : {}) };
   }
   /** A GET's JSON body, or null on any failure. */
   async function cardJson(url) {
@@ -7692,7 +7729,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (card.type === PROGRESS_CARD_TYPE) return true;
     if (card.type && chatCardBuilder(card.type)) return false;      // an extension type is never a run card, whatever its state
     if (ASK_COMPOSER_CARD_TYPES.includes(card.type)) return false;   // Ask's draft / graph cards are never run cards
-    if (card.type === COMMAND_CARD_TYPE || card.type === 'workflow' || card.type === 'metrics' || card.type === 'policy' || card.type === 'schedule' || card.type === 'model' || card.type === 'clone' || card.type === 'web' || card.type === 'workspace' || card.type === 'actions' || card.type === 'mcp' || card.type === 'away' || card.type === 'project' || card.type === 'proxy' || card.type === SCRIPT_APPROVAL_TYPE) return false;
+    if (card.type === COMMAND_CARD_TYPE || card.type === 'workflow' || card.type === 'metrics' || card.type === 'policy' || card.type === 'schedule' || card.type === 'model' || card.type === 'clone' || card.type === 'web' || card.type === 'workspace' || card.type === 'actions' || card.type === 'mcp' || card.type === 'away' || card.type === 'project' || card.type === 'proxy' || card.type === 'run-sequence' || card.type === SCRIPT_APPROVAL_TYPE) return false;
     return block.state === 'started' || (block.state === 'failed' && !!block.runId);
   }
   // #958: one build per card per reconcile. renderTranscript asks for a card twice (is it away? then the tail paint);
@@ -8708,7 +8745,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // its new rows, and one never shown rises in whole. A resync or a reconnect re-loads the SAME thread and keeps it
     // too: those repaint rows the user is already reading, mid-turn.
     const switched = st.threadId !== id;
-    if (switched) { stopVoice(); st.voiceSent = null; }
+    if (switched) { stopVoice(); st.voiceSent = null; st.revealCard = null; }   // 02-4 Δ1: a reveal is its own chat's
     st.threadId = id;
     onToolScope();
     if (st.open && st.unread && st.unreadThread === id) setUnread(false);   // the dot's chat is on screen now
@@ -9091,6 +9128,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // structural flush behind it repaints immediately, and the browser only ever
     // shows the second element — a freshly loaded thread would never rise in.
     if (st.rowEls) for (const id of st.rowEls.keys()) st.seenRows.add(id);
+    revealWaiting();
   }
 
   // #958: only the reader's own scroll UP (wheel, touch, a press on the transcript or its scrollbar, a key on the

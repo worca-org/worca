@@ -15,6 +15,7 @@ import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { createAskTools } from '../src/core/ask/tools.mjs';
 import { RECIPE_GUIDE, WORKSPACE_GUIDE } from '../src/core/auto/recipes.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { chatActionSummary } from '../src/core/ask/receipt.mjs';
 
 // Everything that can start a new line in a rendered prompt: C0 + DEL, the C1
 // range (U+0085 NEL among them) and the Unicode line separators.
@@ -122,6 +123,23 @@ test('system prompt: every interpolated name is capped, so one plugin name canno
     assert.ok(line.length <= 8 * ASK_LIMITS.titleMaxChars, `line of ${line.length} chars: ${line.slice(0, 60)}`);
   }
   assert.ok(catalog.length < 8000, `catalog is ${catalog.length} chars, not ~50 KB`);
+});
+
+test('a workflow that takes a plan ends its catalog line with takes a plan', () => {
+  const buildPlan = { id: 'wf_build_plan', name: 'Build a plan', domain: 'coding', origin: null, takesPlan: true,
+    steps: [[{ nodeId: 'n_impl', key: 'implementer', displayName: 'Implementer', description: 'Implements' }],
+      [{ nodeId: 'n_review', key: 'reviewer', displayName: 'Reviewer', description: 'Reviews the diff' }]],
+    feedbacks: [{ id: 'w4', from: 'n_review', to: 'n_impl' }] };
+  const lines = buildSystemPrompt({ ...CATALOG, workflows: [...CATALOG.workflows, buildPlan] }).split('\n');
+  assert.ok(lines.includes('- wf_build_plan "Build a plan" domain=coding takes a plan'), 'the marked line');
+  assert.ok(lines.includes('- wf_default "Default" domain=coding'), 'Default\'s line is unchanged');
+  assert.ok(lines.includes('- wf_review "Review only" domain=coding'), 'a workflow that does not take a plan has no mark');
+  assert.equal(lines.filter((l) => l.endsWith(' takes a plan')).length, 1);
+  // A truthy non-true value is no mark: only the catalog's `takesPlan: true` is.
+  const loose = buildSystemPrompt({ ...CATALOG, workflows: [{ ...buildPlan, takesPlan: 'yes' }] });
+  assert.ok(!loose.includes(' takes a plan'));
+  // Without any plan-taking workflow the catalog is byte-identical to before.
+  assert.equal(buildSystemPrompt(CATALOG).includes(' takes a plan'), false);
 });
 
 test('validateClientContext: schema, unknown keys dropped, invalid keys rejected', () => {
@@ -315,6 +333,15 @@ test('context header: the spec layout, exactly — plus the [pinned by the user]
     } },
     { name: 'P4: a scope-switch card names its summary on the cards: line', run: async () => { assert.ok(buildContextHeader({ view: 'chat', noProject: true, cards: [{ id: 'card_0000ab01', type: 'scope-switch', state: 'answered', summary: 'Shop Android / Shop IOS' }], now: CTX.now }).includes('\ncards: scope-switch card_0000ab01 answered "Shop Android / Shop IOS"\n')); } },
     { name: 'plan 06: a run-question card names its summary on the cards: line', run: async () => { assert.ok(buildContextHeader({ view: 'chat', noProject: true, cards: [{ id: 'card_0000ab0e', type: 'run-question', state: 'proposed', summary: 'A question from Split' }], now: CTX.now }).includes('\ncards: run-question card_0000ab0e proposed "A question from Split"\n')); } },
+    { name: 'the context header names a sequence-stop card with its head while proposed and Retried: Invites once applied', run: async () => {
+      const cards = [{ id: 'card_0000ab51', type: 'sequence-stop', state: 'proposed', summary: chatActionSummary({ type: 'sequence-stop', title: 'Invites', reason: 'failed' }) },
+        { id: 'card_0000ab52', type: 'sequence-stop', state: 'applied', summary: chatActionSummary({ type: 'sequence-stop', title: 'Invites', reason: 'failed', result: { verb: 'retry' } }) }];
+      assert.ok(buildContextHeader({ view: 'chat', noProject: true, cards, now: CTX.now }).includes('\ncards: sequence-stop card_0000ab51 proposed "“Invites” failed", sequence-stop card_0000ab52 applied "Retried: Invites"\n'));
+    } },
+    { name: '05-5 (C15): a run-sequence card names its count and project on the cards: line, never a workflow id', run: async () => {
+      const cards = [{ id: 'card_0000ab5e', type: 'run-sequence', state: 'started', count: 4, targetName: 'acme-web' }];
+      assert.ok(buildContextHeader({ view: 'chat', noProject: true, cards, now: CTX.now }).includes('\ncards: card_0000ab5e started (sequence of 4 on acme-web)\n'));
+    } },
     { name: 'P2: a project card names its summary on the cards: line', run: async () => { assert.ok(buildContextHeader({ view: 'chat', noProject: true, cards: [{ id: 'card_0000ab09', type: 'project', state: 'applied', summary: 'Create site' }], now: CTX.now }).includes('\ncards: project card_0000ab09 applied "Create site"\n')); } },
     { name: 'P5: a design card names its type, state and summary on the cards: line, never the run-card shape', run: async () => {
       const h = buildContextHeader({ view: 'chat', noProject: true, now: CTX.now, cards: [
@@ -578,7 +605,7 @@ test('system rules: rule 1 advertises every model tool (compare against the mcp-
     } },
     { name: 'SANDBOX_NOTE keeps sub-agents out of memory, proposal and script writes', run: () => {
       assert.ok(SANDBOX_NOTE.includes('Never call remember or forget'), 'sub-agents never write memory');
-      assert.ok(SANDBOX_NOTE.includes('Never call propose_workflow or propose_run'), 'sub-agents are told the two proposal tools are the assistant\'s alone');
+      assert.ok(SANDBOX_NOTE.includes('Never call propose_workflow, propose_run or propose_run_sequence yourself'), 'sub-agents are told the three proposal tools are the assistant\'s alone (05-5)');
       assert.ok(SANDBOX_NOTE.includes('Never call save_script or test_script'), 'a sub-agent never writes or runs a script');
       assert.ok(SANDBOX_NOTE.includes('Never call propose_scope_switch yourself'));
     } },
@@ -1087,7 +1114,8 @@ test('chat channel section: only for a mirrored thread, after shape and before c
   assert.match(s, /a Discord thread/);
   assert.match(renderChatChannelSection({}), /a chat-app thread/);
   assert.match(s, /Start run, Not now and Request changes there, also when it carries `source`/);
-  for (const k of ['presetId', 'when, every or after', 'a shape', 'attachmentIds']) assert.ok(s.includes(k), k);   // card-render NATIVE_RUN_EXCLUDES + attachments
+  for (const k of ['presetId', 'when, every or after', 'a shape', 'attachmentIds']) assert.ok(s.includes(k), k);
+  assert.ok(s.includes('A propose_run_sequence card shows no Start button there: it is started in worca.'), '05-5 (C15): card-render gives it no Start');   // card-render NATIVE_RUN_EXCLUDES + attachments
   assert.match(s, /A typed "ok", "yes" or "go" is a message, not an approval: nothing starts from text/);
   assert.doesNotMatch(s, /press Start(?! run)/i);
 });
@@ -1144,7 +1172,7 @@ test('05-1 (C5): rule 3 leaves guardrails to the install default and asks for a 
 });
 
 // Chat widgets (plan 01 C9, 01-3): the section only for widgets: true, the context line, and its drop.
-const WIDGETS_SECTION = "## Widgets\nYou have set_widgets and get_widgets (worca tools): small cards beside this chat, in the Worca app, that you keep current.\n- Write a row only if it changes when you speak. For what moves by itself (a run, its steps, its files, a run sequence), bind the row: the app keeps it current.\n- A widget never holds the only copy of something the person must know: say it in your message too.\n- Raise a widget only for something worth keeping in view while the work goes on, never for what your message says in one line.\n- Never a widget for cost or spend.\n- A widget the person hid stays hidden. Bring it back only when the person asks for it in their message.\n- Widgets show in the Worca app only, never in a chat app.";
+const WIDGETS_SECTION = "## Widgets\nYou have set_widgets and get_widgets (worca tools): small cards beside this chat, in the Worca app, that you keep current.\n- Write a row only if it changes when you speak. For what moves by itself (a run, its steps, its files, a run sequence), bind the row: the app keeps it current.\n- A widget never holds the only copy of something the person must know: say it in your message too.\n- Raise a widget only for something worth keeping in view while the work goes on, never for what your message says in one line.\n- Never a widget for cost or spend.\n- A widget the person hid stays hidden. Bring it back only when the person asks for it in their message.\n- A button carries a proposal and starts nothing: a press posts the proposal's card, and the person starts it there.\n- Widgets show in the Worca app only, never in a chat app.";
 
 test('buildSystemPrompt: widgets off is byte-identical', () => {
   assert.equal(buildSystemPrompt(CATALOG, { widgets: false }), buildSystemPrompt(CATALOG));
@@ -1159,9 +1187,9 @@ test('buildSystemPrompt: widgets off is byte-identical', () => {
   assert.equal(rule1(buildSystemPrompt(CATALOG, { widgets: true })), rule1(buildSystemPrompt(CATALOG)), 'rule 1 is unchanged');
 });
 
-test('renderWidgetsSection says the seven things in order', () => {
+test('renderWidgetsSection says the eight things in order (01-4: the button line before the last)', () => {
   assert.equal(renderWidgetsSection(), WIDGETS_SECTION);
-  assert.equal(renderWidgetsSection().split('\n').length, 8);
+  assert.equal(renderWidgetsSection().split('\n').length, 9);
 });
 
 test('context header: the widgets line', () => {

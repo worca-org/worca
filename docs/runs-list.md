@@ -28,6 +28,11 @@ another moves it, and the toast has an **Undo**. **Remove from group** in the ru
 Click a group's row to open its page, with its runs and their combined status. Worca's own groups, such as a
 [Shaper feature](shape-it-first.md) and its runs, show up in the list the same way.
 
+A [run sequence](run-sequences.md) shows the same way: its runs in order, the waiting ones too. A waiting run reads
+"starts after run N" and opens the sequence's page. Its **⋯** has no **Start now** or **Cancel**, and a run of a
+sequence never joins or leaves a group: the sequence starts, retries and skips its runs itself, and it opens its own
+pull request, so its row has no **Create PR**.
+
 ### Create PR for a group
 
 A group whose runs have finished has **Create PR** on its page, on the status line. Once there are

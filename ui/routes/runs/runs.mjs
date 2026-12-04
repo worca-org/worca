@@ -11,6 +11,7 @@ import { workModeOfRow } from '../../../src/core/project-kind.mjs';
 import { runOnboarded } from '../../../src/core/projects.mjs';
 import { runBulk } from '../../../src/core/run-bulk.mjs';
 import { groupMembers } from '../../../src/core/run-groups.mjs';
+import { SEQUENCE_TICKET_REFUSAL, sequenceOfTicket } from '../../../src/core/run-sequences.mjs';
 import { runModelFor } from '../../../src/core/run-status.mjs';
 import { cancelTicket, getTicket, listTickets } from '../../../src/core/scheduler.mjs';
 import { openTraceFile, sessionsReport } from '../../../src/core/session-trace.mjs';
@@ -230,7 +231,8 @@ app.post('/api/runs/bulk', async (req, res) => {
       archive: audited(archivePipeline),
       restore: audited(restorePipeline),
       delete: audited(purgePipeline),
-      cancel: (t) => !!cancelTicket(t.ticketId, { by }),
+      // A run sequence's member ticket is changed only from its sequence (plan 04 D17): reported as skipped.
+      cancel: (t) => { if (sequenceOfTicket(t.ticketId)) throw new Error(SEQUENCE_TICKET_REFUSAL); return !!cancelTicket(t.ticketId, { by }); },
       afterGroupStop: (g) => { cancelRest(g.id, { by }); broadcastFeature(g.id); },   // a non-active feature returns {status:409}: nothing to do
     });
     broadcast({ type: 'pipelines-changed', action: `bulk-${action}`, removedRunIds });

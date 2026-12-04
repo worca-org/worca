@@ -51,6 +51,21 @@ test('a plain Run-after chain is sent as a group with its member refs, so the se
     members: [{ pipelineId: 'p1', runId: 'r1', ticketId: null }, { pipelineId: null, runId: null, ticketId: 't2' }] }] });
 });
 
+test('a run sequence\'s waiting member is never counted for Stop or Delete: the bar skips it, as the server does (integration reach)', () => {
+  const waiting = { state: 'waiting' };
+  const seq = rowTarget({ kind: 'chain', key: 'chain:seq_1', title: 'Team accounts', model: { state: 'working' }, groupId: 'seq_1', groupKind: 'sequence', members: [
+    { key: 'member:seq_1/p1', kind: 'live', title: 'Roles', pipelineId: 'p1', runId: 'r1', model: { state: 'working' }, run: { status: 'running' } },
+    { key: 'member:seq_1/t2', kind: 'sched', ticketId: 't2', title: 'Invites', model: waiting, run: { ticket: { status: 'scheduled', sequence: true } } }] });
+  const bar = barModel([seq]);
+  assert.equal(bar.stop.count, 1, 'the running member is stopped; the waiting one is left to the sequence');
+  assert.equal(bar.delete.count, 0);
+  assert.equal(bar.delete.title, 'Skipped 1 still running — stop it first: Roles. Skipped 1 part of a run sequence: Invites.');
+  // The same member alone (its row's ⋯ menu) is skipped too.
+  assert.equal(barModel([rowTarget({ kind: 'sched', key: 'sched:t2', ticketId: 't2', title: 'Invites', model: waiting, run: { ticket: { sequence: true } } })]).delete.count, 0);
+  // A plain chain's waiting member is still cancelled.
+  assert.equal(barModel([{ ...seq, groupKind: 'chain', members: seq.members.map(({ sequence, ...m }) => m) }]).delete.count, 1);
+});
+
 test('rangeKeys (A11, spec §3.2): Shift-click selects the visible keys from the anchor through the key, either way', () => {
   assert.deepEqual(rangeKeys(['a', 'b', 'c', 'd'], 'b', 'd'), ['b', 'c', 'd']);
   assert.deepEqual(rangeKeys(['a', 'b', 'c', 'd'], 'd', 'b'), ['b', 'c', 'd']);

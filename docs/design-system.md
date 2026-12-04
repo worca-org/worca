@@ -874,6 +874,15 @@ in once per chat and page, as a new chat row does (`wr-rise`, 10px, .2s), and no
 drawn as text.
 Keyboard: the cards top to bottom; in a card its fold button, its ×, then its rows that open. A hide moves the focus
 to the next card's fold button, else to the composer.
+Buttons (C12): a card's buttons sit after its rows in `.chat-widget-btns`, drawn while the card is folded too. The
+first is `.btn.btn-primary.btn-block`, the second `.btn.btn-block`, and each keeps its class in every state: ready
+(its own label), waiting ("Waiting for your answer"), starting ("Starting…") and scheduled ("Scheduled"). A button that
+cannot be pressed (held by its card, or its press in flight) is `aria-disabled="true"`, never `disabled`, so the focus
+stays on it; a press in flight adds `aria-busy="true"`. One guard per chat and button refuses a second press, from the
+card or the chip alike. On the chip, the first card's first button is a `.btn.btn-sm`, `.btn-primary` while ready.
+Screen reader (C13): the column says "Shown beside the chat: {title}" the first time a card shows in a chat, and
+"{label}: waiting for your answer | starting | scheduled | ready" when a button's state changes; nothing else is
+announced. A card's tab order is its fold button, its ×, its rows that open, then its buttons.
 When the column has no room (`data-widgets="chip"`: a narrow window, a phone, the side column, or a chat the person
 closed), the cards fold to the chip: `.chat-widgets-chip` in the composer, right before the queue, capped at the text
 column (`--ask-col-max`). It is a group named "Widgets" holding one `button.chat-widgets-chip-open` (32px high, a 1px

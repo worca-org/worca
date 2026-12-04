@@ -5,7 +5,8 @@ const $$ = (sel, root = document) => [...(root || document).querySelectorAll(sel
 
 // The client-side Auto entry (D24): /api/workflows never lists wf_auto and the
 // row stub has no graph, so the picker owns this one constant.
-const AUTO_WORKFLOW = Object.freeze({ id: 'wf_auto', name: 'Auto' });
+// `auto: true` is the server stub's own flag (AUTO_WORKFLOW_STUB): what a plan check reads (acceptsPlan), never the id.
+const AUTO_WORKFLOW = Object.freeze({ id: 'wf_auto', name: 'Auto', auto: true });
 const AUTO_WORKFLOW_ID = AUTO_WORKFLOW.id;
 // The reserved Memory defragment workflow (agent-memory-design.md §7.2): the picker shows a
 // Memory scope control for it and the run body carries `memoryScope`. Built-in, never a saved row.
@@ -46,6 +47,7 @@ const state = {
   presets: [],    // GET /api/presets (run presets, #712)
   rerun: null,    // Rerun: { runId, label, setup, broken[], modified, applying } while the form holds an earlier run's setup (no preset id, no chip)
   preset: null,   // the applied preset: { id, name, scope, setup, modified, applying, broken[] } — preset mode
+  askLink: null,  // 05-6: { threadId, cardId } of the chat card whose Advanced filled this visit of New run; Start sends it
   presetWorkflowNames: null,   // { id: name } from GET /api/workflows for preset summaries (run-presets-names.mjs); null = unknown
   guardrailSets: [], // GET /api/guardrails cache for the picker + hint
   agents: {}, // registry { [key]: AgentMeta }, lazily loaded from /api/agents
@@ -218,6 +220,7 @@ import {
 import { groupCommentThreads, commentWhen } from './comment-thread.mjs';
 import { createMarkdownRenderer } from './ask-markdown.mjs';
 import { runSetupModel, renderRunSetup } from './run-setup-view.mjs';
+import { runPlanModel, renderRunPlan } from './run-plan-view.mjs';
 import { exportSlugPreview } from './export-slug.mjs';
 import { fillMarketplaceSelect, marketplaceExportBody, marketplaceNameProblem, marketplacePlanExtras, marketplaceDoneView,
   renderMarketplaceSkipped, marketplaceLoadError, syncMarketplaceButtons, requestTicket, ticketIsCurrent } from './export-marketplace.mjs';
@@ -417,6 +420,8 @@ import { renderAttachedCards } from './requirements-attach/cards.mjs';
 import { guardScopeChange } from './requirements-attach/scope-guard.mjs';
 import { createProjectChange } from './requirements-attach/target-change.mjs';
 import { suggestTitle } from './requirements-attach/title.mjs';
+import { createPlanPane } from './new-run/plan-pane.mjs';
+import { workflowPlanRefusal } from '../../src/shared/plan-input.mjs';
 import { attachHashSearch } from './requirements-attach/hash-search.mjs';
 import { revalidate as revalidateAttached } from './requirements-attach/revalidate.mjs';
 import { renderPlanBody } from './shape/plan-body.mjs';
@@ -950,6 +955,8 @@ const el = {
   sourceRadios: $$('input[name="source"]'),
   promptPane: $('#prompt-pane'),
   markdownPane: $('#markdown-pane'),
+  planPane: $('#plan-pane'),
+  planWorkflowNote: $('#planWorkflowNote'),
   sourceSeg: $('#source-seg'),
   pluginSourcePane: $('#plugin-source-pane'),
   prompt: $('#prompt'),
@@ -1813,7 +1820,8 @@ function applyBudgetToNewView() {
   const blocked = !!(b && b.blocked);
   const tagReason = runTagGate();
   const presetReason = presetBlockReason();   // a preset with a broken reference (#712)
-  start.disabled = blocked || startSubmitInFlight || !!tagReason || !!presetReason;
+  const planReason = state.planRefusal || '';   // the Plan source with a workflow that writes its own plan
+  start.disabled = blocked || startSubmitInFlight || !!tagReason || !!presetReason || !!planReason;
   note.hidden = !blocked;
   if (blocked) {
     const w = b.resetPeriod === 'weekly' ? 'week' : 'month';
@@ -1823,7 +1831,7 @@ function applyBudgetToNewView() {
     note.textContent = msg;
     start.title = msg;
   } else {
-    start.title = presetReason || tagReason || '';
+    start.title = presetReason || tagReason || planReason || '';
   }
 }
 
@@ -3419,6 +3427,7 @@ function onState(r, msg) {
   // Guard: id-less pre-createPipeline snapshots must not clobber a captured id.
   if (typeof msg.id === 'string' && msg.id) r.pipelineId = msg.id;
   if (msg.rerunOf && typeof msg.rerunOf === 'object') r._rerunOf = msg.rerunOf;   // Rerun: the harness mirrors the source onto its state
+  if (msg.planRef && typeof msg.planRef === 'object') r._planRef = msg.planRef;   // plan 03 C4: the plan the run was given (the Task tab)
   dropSupersededPaused(r);
   if (msg && msg.branch && typeof msg.branch === 'object') {
     // Keep the WHOLE branch record, not just .feature: the detail header's
@@ -4884,6 +4893,7 @@ async function loadGuardrailsInto(selectId) {
 // node row per node and a cycle input per feedback.
 async function renderWorkflowConfig(workflowId) {
   const isAuto = workflowId === AUTO_WORKFLOW_ID;
+  void refreshPlanRefusal(workflowId);   // the Plan source: does this workflow take a plan
   const notesGen = (state.sessionNotesGen = (state.sessionNotesGen || 0) + 1);   // only the newest call paints the notice
   // A newly picked workflow's notice waits for its own fetch: the last one's never stands in for it meanwhile.
   if (state.sessionNoteArgs && state.sessionNoteArgs.workflowId !== workflowId) paintSessionNotes(null);
@@ -7727,13 +7737,41 @@ function onError(r) {
 // ---------------------------------------------------------------------------
 // Form: source toggle, file loading
 // ---------------------------------------------------------------------------
+// The Plan source (plan 03 C11, docs/runs.md "Build from a plan"): where the plan is, and the request beside it.
+const planPane = createPlanPane(document, { fetchJson: (u) => fetch(u).then((r) => (r.ok ? r.json() : null)) });
+if (el.planPane) el.planPane.appendChild(planPane.el);
+const planRequestEl = planPane.el.querySelector('[data-plan-request]');
+
+/** The workflow refusal while the Plan source is on (workflowPlanRefusal): shown under the picker, and Start is off. */
+let planRefusalGen = 0;
+async function refreshPlanRefusal(workflowId = state.workflowId) {
+  const my = ++planRefusalGen;
+  const src = (el.sourceRadios.find((r) => r.checked) || {}).value || 'prompt';
+  let reason = '';
+  if (src === 'plan' && !state.activePluginSource) {
+    const id = workflowId || 'wf_default';
+    // Auto has no row to fetch; its stub carries `auto`. A workflow that cannot be read is left to the server's check.
+    const tpl = id === AUTO_WORKFLOW_ID ? AUTO_WORKFLOW : (await getWorkflowApi(id)) || (id === 'wf_default' ? DEFAULT_WF_TOPOLOGY : null);
+    if (my !== planRefusalGen) return;
+    reason = tpl ? workflowPlanRefusal(tpl) || '' : '';
+  }
+  state.planRefusal = reason;
+  if (el.planWorkflowNote) {
+    el.planWorkflowNote.textContent = reason;
+    el.planWorkflowNote.hidden = !reason;
+  }
+  applyBudgetToNewView();
+}
+
 function syncSourceToggle() {
   const val = (el.sourceRadios.find((r) => r.checked) || {}).value || 'prompt';
   const plugin = !!state.activePluginSource;
   el.promptPane.classList.toggle('hidden', plugin || val !== 'prompt');
   el.markdownPane.classList.toggle('hidden', plugin || val !== 'markdown');
+  if (el.planPane) el.planPane.classList.toggle('hidden', plugin || val !== 'plan');
   if (el.pluginSourcePane) el.pluginSourcePane.classList.toggle('hidden', !plugin);
   refreshMentionHighlights();
+  void refreshPlanRefusal();
 }
 el.sourceRadios.forEach((r) => r.addEventListener('change', syncSourceToggle));
 
@@ -8166,11 +8204,13 @@ function snapshotTask() {
     source: (el.sourceRadios.find((r) => r.checked) || {}).value || 'prompt',
     title: el.title.value, prompt: el.prompt.value, markdown: el.promptMarkdown.value,
     mdFileName: el.mdFileName.textContent, extras: [...extrasFiles],
+    plan: planPane.value(), planRequest: planRequestEl.value,
     // Run on the source branch goes with the task: a cleared form never silently commits the next run onto its source.
     sameAsSource: !!el.sameAsSource?.checked,
   };
 }
 const sameTask = (a, b) => a.title === b.title && a.prompt === b.prompt && a.markdown === b.markdown
+  && JSON.stringify(a.plan || null) === JSON.stringify(b.plan || null) && (a.planRequest || '') === (b.planRequest || '')
   && a.extras.length === b.extras.length && a.extras.every((f, i) => f === b.extras[i]);
 function setTask(t) {
   el.title.value = t.title;
@@ -8178,6 +8218,8 @@ function setTask(t) {
   el.promptMarkdown.value = t.markdown;
   el.mdFileName.textContent = t.mdFileName;
   el.mdFile.value = '';
+  planPane.set(t.plan || null);
+  planRequestEl.value = t.planRequest || '';
   extrasFiles = [...t.extras];
   renderExtrasPills();
   if (el.sameAsSource && el.sameAsSource.checked !== !!t.sameAsSource) { el.sameAsSource.checked = !!t.sameAsSource; paintSameAsSource(); }
@@ -8207,11 +8249,11 @@ el.reuseTaskBtn.addEventListener('click', () => {
   if (!t) return;
   lastTask = null;
   el.reuseTask.hidden = true;
-  if (t.source === 'prompt' || t.source === 'markdown') $(`#source-seg button[data-src="${t.source}"]`)?.click();
+  if (t.source === 'prompt' || t.source === 'markdown' || t.source === 'plan') $(`#source-seg button[data-src="${t.source}"]`)?.click();
   setTask(t);
 });
 // Typing a new task retires the offer, so Reuse can never overwrite it.
-for (const f of [el.title, el.prompt, el.promptMarkdown]) f.addEventListener('input', () => { el.reuseTask.hidden = true; });
+for (const f of [el.title, el.prompt, el.promptMarkdown, planPane.el]) f.addEventListener('input', () => { el.reuseTask.hidden = true; });
 
 // ---------------------------------------------------------------------------
 // @-mention autocomplete: typing "@" in a prompt textarea pops up the attached
@@ -16719,13 +16761,23 @@ el.form.addEventListener('submit', async (e) => {
   } else if (source === 'markdown') {
     if (!mdText && !attachedItems.length) return fieldError(el.promptMarkdown, 'Provide markdown text or load a .md file.');
     if (mdText) body.promptMarkdown = mdText;
+  } else if (source === 'plan') {
+    // A sibling of the prompt and markdown branches: the plan, and the request beside it as the prompt (C11).
+    const planError = planPane.error() || state.planRefusal;
+    if (planError) return cardAlert(newFormCard(), { title: 'Run not started', detail: planError });
+    body.plan = planPane.value();
+    const request = planPane.request();
+    if (request) body.prompt = request;
   } else {
     if (!promptText && !attachedItems.length) return fieldError(el.prompt, 'Provide a prompt describing the task.');
     if (promptText) body.prompt = promptText;
   }
   if (attachedItems.length) {
     body.requirements = attachedItems.map((i) => ({ seq: i.seq }));
-    if (!title) body.title = suggestTitle(attachedItems);
+    // Beside a plan the plan's title stands (D9): no title is suggested from the requirements.
+    if (!body.plan) {
+      if (!title) body.title = suggestTitle(attachedItems);
+    }
   }
 
   // A time picked earlier (Schedule… in the split menu, Schedules › Schedule a run, Change…)
@@ -16760,6 +16812,15 @@ el.form.addEventListener('submit', async (e) => {
   }
   const rerunHeld = state.rerun;   // the form this Start came from: a reply may land after another Rerun opened
   if (rerunHeld && rerunHeld.runId) body.rerunOf = rerunHeld.runId;
+  // 05-6: a form a chat card's Advanced filled starts that card; the server flips it as for the card's own Start. The
+  // Runs in pick is named even at the default: with no execEnv key the server would take the card's.
+  const askHeld = state.askLink;
+  if (askHeld) {
+    body.askThreadId = askHeld.threadId;
+    body.askCardId = askHeld.cardId;
+    if (!('execEnv' in body)) body.execEnv = state.execEnv || runExecEnvDefault();
+  }
+  const dropAskLink = () => { if (askHeld && state.askLink === askHeld) state.askLink = null; };
 
   // #555: withButton owns #start-btn from here, and reads undefined as success, so every exit
   // returns an explicit { ok }. A failed or cancelled start never shows "Started".
@@ -16873,6 +16934,11 @@ el.form.addEventListener('submit', async (e) => {
       if (!res.ok && data && (data.code === 'FOLDER_TOO_BIG' || data.code === 'FOLDER_IS_WORCA_HOME')) { startSubmitInFlight = false; fieldError(target === 'workspace' ? el.workspaceSelect : el.projectSelect, data.error || 'This folder is too big to copy.'); return { ok: false }; }   // P5: a workspace's Folder member — the project select is hidden then
       if (!res.ok || !data.runId) {
         startSubmitInFlight = false;
+        // The card was answered elsewhere (started, scheduled, declined): keep the form, drop only the link.
+        if (res.status === 409 && askHeld && /^card is /.test(String((data && data.error) || ''))) {
+          dropAskLink();
+          return notStarted('This run is no longer linked to the proposal in Chat: it was answered there meanwhile. Press Start again to start it on its own.');
+        }
         // The alert title already says "Run not started" / "Not scheduled".
         if (data.error === 'rerun-source-not-found' && rerunHeld && state.rerun === rerunHeld) {
           // The earlier run is gone: keep everything the form holds, drop only the link, so the next Start is a plain new run.
@@ -16891,6 +16957,7 @@ el.form.addEventListener('submit', async (e) => {
         showEngineRefusal(null);
         clearTask(submittedTask);
         clearRerun();
+        dropAskLink();
         if (attachedItems.length) newRunAttachStore.clear();   // the server accepted the run: the features it took are spent
         applyPresetSwitches();   // clearTask unchecks Run on the source branch (#688); a preset keeps its own
         // Keep the warn tone when the server attached a budget warning. The Schedules page already
@@ -16911,6 +16978,7 @@ el.form.addEventListener('submit', async (e) => {
       showEngineRefusal(null);
       clearTask(submittedTask);
       clearRerun();
+      dropAskLink();
       if (attachedItems.length) newRunAttachStore.clear();   // the server accepted the run: the features it took are spent
       applyPresetSwitches();
       // D6: the user is on the run's page now, so the result is a toast, not a #form-msg line.
@@ -16936,7 +17004,7 @@ el.form.addEventListener('submit', async (e) => {
       return notStarted(`Error: ${err.message}`);
     }
   }, { busy: scheduling ? 'Scheduling…' : 'Starting…', done: scheduling ? 'Scheduled' : 'Started',
-    idleDisabled: () => !!budgetState.budget?.blocked || startSubmitInFlight || !!runTagGate() || !!presetBlockReason() });
+    idleDisabled: () => !!budgetState.budget?.blocked || startSubmitInFlight || !!runTagGate() || !!presetBlockReason() || !!state.planRefusal });
 });
 
 // #555: card alerts for New pipeline go into #run-form, directly above its own action row
@@ -32341,8 +32409,9 @@ function hdAgentsMerged(st) {
 }
 
 /** The Task tab: the run's prompt in full, rendered as the markdown it was written in, under the run's place (project,
- *  source branch, sub-agents). `chips`: those words, empty ones dropped. */
-function runTaskCard(prompt, chips) {
+ *  source branch, sub-agents). `chips`: those words, empty ones dropped. `plan`: the run was given a plan, which the
+ *  tab shows (paintTaskTab), so a run with no request of its own says nothing about a missing prompt. */
+function runTaskCard(prompt, chips, { plan = false } = {}) {
   const card = document.createElement('div');
   card.className = 'run-task';
   const tags = document.createElement('div');
@@ -32358,6 +32427,7 @@ function runTaskCard(prompt, chips) {
   const body = document.createElement('div');
   body.className = 'run-task-body';
   const text = String(prompt || '').trim();
+  if (!text && plan) return card;   // a plan-only run: the plan is the task
   if (!text) body.textContent = '(no prompt recorded)';
   else if (!bindMarkdown(body, text)) void bindMarkdownReady().then((ok) => { if (ok && body.isConnected) bindMarkdown(body, text); });
   card.appendChild(body);
@@ -32390,8 +32460,16 @@ function loadRunSetup(pipelineId) {
   }
   return runSetupCache.get(pipelineId);
 }
-/** The Task tab's body: the prompt, and beside it (under it when narrow) the choices the run started with. */
+/** The Task tab's body: the plan the run was given (plan 03 C11) first, the prompt, and beside them (under them when
+ *  narrow) the choices the run started with. `state`: the saved state (`planRef`) or the live run (`_planRef`). */
 function paintTaskTab(sec, card, pipelineId, state) {
+  const planRef = state && (state.planRef || state._planRef);
+  const runId = state && typeof state.runId === 'string' ? state.runId : null;
+  const plan = renderRunPlan(document, runPlanModel(planRef), {
+    onOpen: (m) => { void openRunArtifactPopup({ pipelineId, ...(runId ? { runId } : {}) }, { relPath: `extras/${m.copy}`, kind: 'plan' }); },
+  });
+  // Inside the task card, first: the tab's two-column grid keeps the card beside the setup.
+  if (plan) card.prepend(plan);
   const wrap = document.createElement('div');
   wrap.className = 'run-task-tab';
   const side = document.createElement('div');
@@ -32417,7 +32495,7 @@ function buildHdTask(sec, record, data) {
     record.projectName || record.projectKey || '',
     (st.branch && typeof st.branch === 'object' ? st.branch.source : '') || record.sourceBranch || '',
     taskSubWord(st.subAgents),
-  ]), record.id, st);
+  ], { plan: !!st.planRef }), record.id, st);
 }
 
 // One sub-agent's wall time. `durationMs` is authoritative when the orchestrator
@@ -33793,16 +33871,20 @@ function buildRdTask(sec, ctx) {
   // rather than letting projectName() print "(no project)".
   const project = isNoProjectRun(r) ? 'No project'   // P3-D10: its work folder is not a project name
     : r.projectDir ? projectName(r.projectDir) : (Array.isArray(r.projectNames) ? r.projectNames.join(' · ') : '');
-  const paint = () => paintTaskTab(sec, runTaskCard(r.prompt, [project, r.branchSource || '', taskSubWord(r.subAgents)]), r.pipelineId, r);
+  const paint = () => paintTaskTab(sec, runTaskCard(r.prompt, [project, r.branchSource || '', taskSubWord(r.subAgents)], { plan: !!r._planRef }), r.pipelineId, r);
   paint();
-  // The prompt rides state snapshots, and a run parked on a question sends none after the page opens: read it (and
-  // the source branch) from the run's saved state instead.
+  // The prompt and the plan ride state snapshots, and a run parked on a question sends none after the page opens: a run
+  // with no prompt reads them (and the source branch) from its saved state instead (a plan-only run has no prompt).
   if (String(r.prompt || '').trim()) return;
   const wrap = sec.firstElementChild;
   void rdLoadData(r).then((data) => {
     const st = data && data.state;
-    if (!st || !String(st.prompt || '').trim() || sec.firstElementChild !== wrap) return;
-    r.prompt = st.prompt;
+    if (!st || sec.firstElementChild !== wrap) return;
+    const gotPlan = !r._planRef && st.planRef && typeof st.planRef === 'object';
+    const gotPrompt = !String(r.prompt || '').trim() && !!String(st.prompt || '').trim();
+    if (!gotPlan && !gotPrompt) return;
+    if (gotPlan) r._planRef = st.planRef;
+    if (gotPrompt) r.prompt = st.prompt;
     if (!r.branchSource && st.branch && typeof st.branch === 'object' && st.branch.source) r.branchSource = st.branch.source;
     paint();
   });
@@ -36836,6 +36918,15 @@ const schedulesView = createSchedulesView({
       if (proj && pipelineId) location.hash = `history/${histDetailParam({ id: pipelineId, projectKey: proj.key })}`;
       else goRunsList();
     },
+    // Plan 04 C10: a stopped run sequence's feed item opens its group page: the group one of whose members has the notice's
+    // run or ticket. None found (the groups not loaded, the member retried since), no Open.
+    groupHrefOf: (n) => {
+      const pid = n && n.pipelineId;
+      const tid = n && n.ticketId;
+      const g = (state.runGroups || []).find((x) => x && Array.isArray(x.members)
+        && x.members.some((m) => m && ((pid && m.pipelineId === pid) || (tid && m.ticketId === tid))));
+      return g ? `${g.kind === 'feature' ? '#feature' : '#group'}/${encodeURIComponent(g.id)}` : null;
+    },
     // A resume ticket names its target: "Resumes '<title>' · paused".
     labelResumeTarget: (pipelineId) => {
       const row = (state.historyAll || []).find((p) => p && p.id === pipelineId);
@@ -37155,7 +37246,7 @@ const withChainPr = (x, m) => (x && !x.pr && m.prUrl && isTerminalStatus(x.statu
 
 /** A group (a Run-after chain from schedulesView, or a feature / user group from /api/run-groups) as the list's group
  *  item: members carry their raw run from this tab's live map, else memberRun, else their ticket. */
-function runsGroupItem({ id, groupKind, title, members, cost = null, planning = null, smallRuns = false, hold = null, checks = null, next = null }) {
+function runsGroupItem({ id, groupKind, title, members, cost = null, planning = null, smallRuns = false, hold = null, checks = null, next = null, stop = null }) {
   // /api/run-groups members carry no projectKey / historyKey (src/core/run-groups.mjs member()), so a finished member's
   // href would fall back to the group page itself: the History row knows the project.
   const histPk = (pid) => (pid ? (((state.historyAll || []).find((p) => p && p.id === pid)) || {}).projectKey || '' : '');
@@ -37173,10 +37264,14 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
       : { ticket: { status: m.ticket ? m.ticket.status : 'scheduled', runAt: m.ticket && !m.ticket.after ? m.ticket.runAt : null,
         // #1096: a chain root that only waits for another run names that run ("starts after <title>").
         after: m.after ? { index: m.after } : m.waitsFor && m.waitsFor.title ? { title: m.waitsFor.title } : null,
-        held: !!(m.ticket && m.ticket.held) } });
+        held: !!(m.ticket && m.ticket.held),
+        // Plan 04 D17: a run sequence's waiting member is started, canceled and changed only from its sequence.
+        ...(groupKind === 'sequence' ? { sequence: true } : {}) } });
     const pk = m.historyKey || m.projectKey || histPk(m.pipelineId);
     const href = r ? `#running/${r.runId}` : m.pipelineId && pk ? `#history/${pk}/${m.pipelineId}`
-      : groupKind === 'feature' ? `#feature/${encodeURIComponent(id)}` : m.ticketId ? '#schedules/once' : '#runs';
+      : groupKind === 'feature' ? `#feature/${encodeURIComponent(id)}`
+      // Plan 04 C10: a run sequence's waiting member opens the sequence's page, where its tickets are handled.
+      : groupKind === 'sequence' ? `#group/${encodeURIComponent(id)}` : m.ticketId ? '#schedules/once' : '#runs';
     return { position: m.position || i + 1, title: m.title, adhoc: !!m.adhoc, href, pipelineId: m.pipelineId || (r && r.pipelineId) || null,
       projectKey: m.projectKey || pk || null,   // one ship flow: the chain dialog's GET /api/pr/remotes
       stacks: m.stacks,                         // one ship flow: a chain run started from the previous run's branch
@@ -37231,6 +37326,7 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
     .map((x) => [x.pipelineId, x.run.totalCostUsd]));
   return { id, groupKind, title, members: items, planning: planningItem, groupKey: g.key, groupName: g.name, memo: memoFor(`group:${id}:${sig}`),
     cost, liveCost, costMemo: memoFor(`cost:${id}:${sig}`), ...(smallRuns ? { smallRuns: true } : {}), ...(hold ? { hold } : {}),   // D2 (D1)
+    ...(stop ? { stop } : {}),   // plan 04 C10: a stopped run sequence's stop, as the server sends it
     working: words, plain: words && stopLead.plain(),   // slice 7 (D11): the working words, in the reader's wording
     ...(checkItems && checkItems.length ? { checks: checkItems } : {}),
     // One next step (R-po-5, D2): the server's step in the reader's wording; a marked feature with the flag on only.
@@ -37239,7 +37335,7 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
 function runsGroupItems() {
   const owned = new Set((state.runGroups || []).flatMap((g) => g.members.flatMap((m) => [m.pipelineId && `p:${m.pipelineId}`, m.ticketId && `t:${m.ticketId}`])).filter(Boolean));
   const own = (state.runGroups || []).map((g) => runsGroupItem({ id: g.id, groupKind: g.kind, title: g.title, members: g.members, cost: g.cost || null, planning: g.planning || null,
-    smallRuns: g.smallRuns === true, hold: (flagOn('shaperSmallRuns') && g.hold) || null, checks: g.checks || null, next: g.next || null }));
+    smallRuns: g.smallRuns === true, hold: (flagOn('shaperSmallRuns') && g.hold) || null, checks: g.checks || null, next: g.next || null, stop: g.stop || null }));
   // A run group stands for any chain that shares a member with it (a feature's Run-after chain).
   const chains = schedulesView.chains()
     .filter((c) => !c.members.some((m) => owned.has(`p:${m.pipelineId}`) || owned.has(`t:${m.ticketId}`)))
@@ -37478,7 +37574,8 @@ function paintGroupPageNow() {
       const had = inHead(document.activeElement);
       paintPrCta(slot, { ...(head.cta || { state: 'none' }), onClick: () => groupAction(row, 'ship', null) });
       slot._prMenu = (anchor) => openGroupPrMenu(row, anchor);
-      renderHeadButtons(acts, head, slot, { onHead: (id, b) => (id === 'ship' ? groupAction(row, 'ship', b) : undefined) });
+      renderHeadButtons(acts, head, slot, { onHead: (id, b) => (id === 'ship' ? groupAction(row, 'ship', b)
+        : SEQUENCE_HEAD_VERBS[id] ? answerSequenceStop(row, SEQUENCE_HEAD_VERBS[id], b) : undefined) });
       if (had && !inHead(document.activeElement)) focusGroupHead();
     },
     labelChip: (d, l) => labelChip(d, l, {}),
@@ -37759,6 +37856,20 @@ function paintGroupQuestion(slot, mb) {
   chatPaintQuestion({ runId: r.runId, pipelineId: r.pipelineId }, slot);
 }
 /** D6: one handler for a group's actions, from the group page and from a group's chat card (chatRunControls.act). */
+/** Plan 04 C10: the group page head's answers to a stopped run sequence → the verb routes of C4. */
+const SEQUENCE_HEAD_VERBS = Object.freeze({ 'seq-cancel': 'cancel', 'seq-skip': 'skip', 'seq-retry': 'retry' });
+const SEQUENCE_VERB_FAIL = Object.freeze({ cancel: 'Could not cancel the rest', skip: 'Could not skip', retry: 'Could not retry' });
+/** Posts one answer with no card named (the route flips the sequence's open stop cards itself); a refusal is a toast.
+ *  The button is held while the request is out; the sequence's run-groups-changed frame repaints the head. */
+async function answerSequenceStop(row, verb, btn) {
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
+  const res = await fetch(`/api/run-sequences/${encodeURIComponent(row.groupId)}/${verb}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).catch(() => null);
+  const out = res ? await res.json().catch(() => ({})) : {};
+  if (btn) btn.disabled = false;
+  if (!res || !res.ok) notify({ tone: 'err', title: SEQUENCE_VERB_FAIL[verb], detail: (out && out.error) || (res ? '' : 'Could not reach worca.'), key: 'sequence-stop' });
+}
+
 function groupAction(row, id, btn) {
   const all = [...(row.planning ? [row.planning] : []), ...row.members];
   const cur = all.find((mb) => mb.model === row.model.current) || null;
@@ -37767,6 +37878,8 @@ function groupAction(row, id, btn) {
   switch (id) {
     case 'stop': case 'archive': return runBulkAction(id, [rowTarget(row)]);
     case 'ship': {
+      // Plan 04 C11: a run sequence opens its own PR; its row offers no Create PR, and a stray press opens nothing.
+      if (row.groupKind === 'sequence') return undefined;
       // One ship flow: a feature, a chain and a user group ship through the group Create PR dialog.
       if (row.groupKind === 'feature' || row.groupKind === 'chain' || row.groupKind === 'user') {
         // The slot's own Create PR passes no button; a head button (a partly shipped group) passes itself.
@@ -38529,7 +38642,8 @@ function openAddToGroup(anchor, items, rowKey) {
   if (!items.length) return;
   const pids = items.map((x) => x.pipelineId);
   const own = items.length === 1 ? groupOfRun(pids[0])?.id : '';
-  const groups = (state.runGroups || []).filter((g) => g.id !== own).map((g) => {
+  // A run sequence takes no other runs (plan 04 Δ8): the picker never offers one.
+  const groups = (state.runGroups || []).filter((g) => g.id !== own && g.kind !== 'sequence').map((g) => {
     const it = runsGroupItem({ id: g.id, groupKind: g.kind, title: g.title, members: g.members });
     return { id: g.id, title: g.title, model: groupModel({ kind: g.kind === 'feature' ? 'feature' : 'chain', title: g.title, members: it.members.map((x) => x.run),
       hold: (flagOn('shaperSmallRuns') && g.hold) || null }) };
@@ -42004,8 +42118,14 @@ function runsNeedsInput() {
     // Slice 7 (owner direction): a feature held for your confirmation counts in the Runs badge, flag on only.
     // Activity's lists and count read needsYouItems / activityCounts: they leave out a run held for its turn (slice 16)
     // and ignore the held-for-confirmation groups.
-    groups: flagOn('shaperSmallRuns') ? state.runGroups || [] : [],
+    // Plan 04 Δ1: a stopped run sequence needs you whatever the flag (one stop, one item).
+    groups: needsYouGroups(),
   };
+}
+/** The run groups the Needs you and Activity lists read: every one with the small-runs flag on, else the run sequences. */
+function needsYouGroups() {
+  const all = Array.isArray(state.runGroups) ? state.runGroups : [];
+  return flagOn('shaperSmallRuns') ? all : all.filter((g) => g && g.kind === 'sequence');
 }
 function runsNeedsCount() {
   return countNeedsYou(runsNeedsInput());
@@ -43328,7 +43448,7 @@ function showView(name, param = '') {
     param = settingsParamFor(tab, sub);
   }
   const prevView = currentShownView;
-  if (prevView === 'new' && name !== 'new') { setFormMsg(''); clearRerun(); newFormVisit++; }
+  if (prevView === 'new' && name !== 'new') { setFormMsg(''); clearRerun(); state.askLink = null; newFormVisit++; }
   if (name !== 'new') newPipelinePrefill = null;   // a prefill (a Rerun, an Ask handoff) is for the New run it opened, not a later visit
   // The schedule sheet and the Start menu are body-level overlays of the view that opened them.
   if (prevView !== name) { closeScheduleSheet(); closeStartMenu(); }
@@ -43889,8 +44009,9 @@ activityMenu = $('#topnav-activity') ? createActivityMenu({
     history: (Array.isArray(state.historyAll) ? state.historyAll : []).filter(Boolean).map(runsHistItem),
     active: liveRuns().sort(cmpTabRuns).map(runsLiveItem),
     designs: flagOn('design') ? designActivity.items() : [],
-    // Slice 16: a run held for its turn is not in Needs you, as on the Runs badge (flag on only).
-    groups: flagOn('shaperSmallRuns') ? state.runGroups || [] : [],
+    // Slice 16: a run held for its turn is not in Needs you, as on the Runs badge (flag on only); plan 04 Δ1: a stopped
+    // run sequence is, whatever the flag.
+    groups: needsYouGroups(),
   }),
   loadSchedules: async () => {
     await withWorkspaces();                              // a workspace's ticket names its workspace
@@ -44380,6 +44501,7 @@ function getPageScope(ctx) {
 
 function openNewPipeline(prefill) {
   newPipelinePrefill = prefill || null;
+  state.askLink = null;   // a card link belongs to the hand-off that brought it (applyAskPrefill sets it again)
   // Run tags (#718): marked dirty, so the project defaults loaded by the prefill's project switch keep off them.
   if (prefill?.tags?.length) runTagInput.set(prefill.tags, { dirty: true });
   // hash already #new fires no hashchange — call showView directly (the
@@ -44406,12 +44528,16 @@ async function applyAskPrefill() {
   if (!p) return;
   const visit = newFormVisit;   // a rerun hold belongs to this visit of the form only
   newPipelinePrefill = null;
+  // 05-6: a chat card's link, for this visit only (leaving the form, another hand-off or a start drops it).
+  state.askLink = p.askLink && typeof p.askLink.threadId === 'string' && typeof p.askLink.cardId === 'string'
+    ? { threadId: p.askLink.threadId, cardId: p.askLink.cardId } : null;
   state.pinWorkflowId = p.pinWorkflow ? p.workflowId : null;
   const targetLoad = setRunTarget(p.target === 'workspace' ? 'workspace' : p.target === 'none' ? 'none' : 'project');
   // The card's engine pick (none: the defaults the project change loads decide). Touched, so they keep off it.
   if (p.engine) { state.engineTouched = true; setRunEngine(p.engine); }
-  // pick the source from the prefill (a Markdown handoff, else the prompt) — the three-step reset of the segment handler
-  const src = typeof p.promptMarkdown === 'string' ? 'markdown' : 'prompt';
+  // pick the source from the prefill (a plan, a Markdown handoff, else the prompt) — the three-step reset of the segment handler
+  const hasPlan = !!(p.plan || p.planShow);   // a Rerun whose plan is gone sends only planShow: the Plan source, asking for one
+  const src = hasPlan ? 'plan' : typeof p.promptMarkdown === 'string' ? 'markdown' : 'prompt';
   state.activePluginSource = null;
   el.sourceRadios.forEach((r) => { r.checked = r.value === src; });
   document.querySelectorAll('#source-seg button[data-src]').forEach((b) => {
@@ -44443,8 +44569,13 @@ async function applyAskPrefill() {
   } else if (p.pinWorkflow) await targetLoad;   // U-T4: its config tail must land before the chosen workflow is set
   // The card's Runs in pick, AFTER the target change (it clears the touched flag); touched, so the defaults keep off it.
   if (p.execEnv) { state.execEnvTouched = true; setRunExecEnv(p.execEnv); }
+  // Its engine again, for the same reason: the change cleared engineTouched, and its defaults read would swap it (05-6).
+  if (p.engine) { state.engineTouched = true; setRunEngine(p.engine); }
   el.prompt.value = src === 'prompt' ? (p.prompt || '') : '';
   if (el.promptMarkdown) el.promptMarkdown.value = src === 'markdown' ? p.promptMarkdown : el.promptMarkdown.value;
+  // The plan, and the request beside it in the pane's own field (never the Prompt field), on every way back in.
+  planPane.set(hasPlan ? p.plan || null : null, hasPlan && p.planShow ? p.planShow : {});
+  planRequestEl.value = hasPlan ? (p.prompt || '') : '';
   refreshMentionHighlights();
   const titleInput = document.getElementById('title');
   if (titleInput) titleInput.value = p.title || '';
@@ -44492,7 +44623,70 @@ async function applyAskPrefill() {
     }
   }
   if (p.sameAsSource && el.sameAsSource) { el.sameAsSource.checked = true; paintSameAsSource(); }
+  await applyCardSettings(p, visit);
   if (p.rerun) await applyRerun(p.rerun, visit);
+}
+
+/** A card's own picks (what its Start sends) over the preset applyPreset just put on the form (M10): the preset fills
+ *  the rest. A pick that differs from the preset marks it modified, as the person changing it would. */
+async function applyPicksOverPreset(c, visit) {
+  const s = (state.preset && state.preset.setup) || {};
+  let differs = false;
+  if (c.workflowId && c.workflowId !== state.workflowId) { differs = true; await loadWorkflowsInto(c.workflowId); }
+  if (visit !== newFormVisit) return;
+  if (c.guardrailsId && el.guardrailsSelect && el.guardrailsSelect.value !== c.guardrailsId) {
+    differs = true;
+    await loadGuardrailsInto(c.guardrailsId);
+  }
+  if (visit !== newFormVisit) return;
+  if (c.engine && c.engine !== state.engine) { differs = true; state.engineTouched = true; setRunEngine(c.engine); }
+  if (c.execEnv && c.execEnv !== state.execEnv) { differs = true; state.execEnvTouched = true; setRunExecEnv(c.execEnv); }
+  if (Array.isArray(c.tags) && JSON.stringify(c.tags) !== JSON.stringify(s.tags || [])) { differs = true; applyRunTagsFromPreset(c.tags); }
+  if (state.runTarget === 'workspace') {
+    const byKey = c.sourceBranchByKey || {};
+    for (const sel of el.wsSourceBranches ? el.wsSourceBranches.querySelectorAll('select.ws-src-select') : []) {
+      const want = byKey[sel.dataset.projectKey];
+      if (want && sel.value !== want) { differs = true; setSelectValueAdding(sel, want); }
+    }
+  } else if (c.sourceBranch && el.sourceBranch && el.sourceBranch.value !== c.sourceBranch) {
+    differs = true;
+    setSelectValueAdding(el.sourceBranch, c.sourceBranch);
+  }
+  if (c.sameAsSource && el.sameAsSource && !el.sameAsSource.checked) { el.sameAsSource.checked = true; paintSameAsSource(); }
+  else if (c.featureBranch && el.featureBranch) el.featureBranch.value = c.featureBranch;
+  if (differs) notePresetChange();
+}
+
+/** The rest of a chat card's settings (05-6, C14), after the fields applyAskPrefill fills: its preset (which wins over a
+ *  models hold, so the card sends none with it), its PR choice and its schedule (a card's hand-off owns both: one that
+ *  names neither leaves neither from an earlier card), and the chat's requirements where that flag is on. */
+async function applyCardSettings(p, visit) {
+  const card = !!state.askLink;
+  if (p.presetId) {
+    if (!state.presets.some((x) => x && x.id === p.presetId)) await loadPresets();
+    if (visit !== newFormVisit || currentShownView !== 'new') return;
+    await applyPreset(p.presetId);
+    if (visit !== newFormVisit || currentShownView !== 'new') return;
+    await applyPicksOverPreset(p.overPreset || {}, visit);
+    if (visit !== newFormVisit || currentShownView !== 'new') return;
+  }
+  if (p.pr && typeof p.pr === 'object') runPrFields().apply(p.pr);
+  else if (card && !state.preset) runPrFields().apply(null);
+  if (p.schedule || card) {
+    const { sourceFromPrevious: chains, ...pick } = p.schedule || {};
+    setPendingSchedule(p.schedule ? pick : null);
+    // An after-run card that does not chain keeps its own source branch: a new pick defaults to the run before it.
+    if (pick.after && !chains) {
+      if (state.runTarget === 'workspace' && el.wsSourcePrevious) el.wsSourcePrevious.dataset.off = '1';
+      else if (p.sourceBranch && el.sourceBranch) setSelectValueAdding(el.sourceBranch, p.sourceBranch);
+      syncPreviousBranchEverywhere();
+    }
+  }
+  const reqs = Array.isArray(p.requirements) ? p.requirements.filter((r) => r && Number.isInteger(r.seq)) : [];
+  if (reqs.length && flagOn('requirements')) {
+    newRunAttachStore.replace({ items: reqs.map((r) => ({ seq: r.seq })), scope: newRunAttachStore.get().scope });
+    restoreNewRunAttach();   // the server names each one (and its state) in place of the bare seq
+  }
 }
 
 // ---- Run presets (#712, docs/run-presets.md) --------------------------------
@@ -44857,7 +45051,10 @@ async function applyRerun(r, visit) {
   const held = { runId: r.runId, label: r.label, setup: structuredClone(r.setup || {}), unrecorded: !r.setup, broken: [...r.broken], modified: false, applying: true };
   state.rerun = held;
   try {
-    if (r.setup) await applySetupToForm(held.setup);
+    // A chat card's models (05-6) are a hold with no run id over a form its prefill already filled: the setup names only
+    // the models, so laying it over the form would reset the card's engine, workflow, guardrails and PR choice.
+    if (r.setup && r.runId) await applySetupToForm(held.setup);
+    else if (r.setup) await renderWorkflowConfig(state.workflowId);
   } finally {
     held.applying = false;
   }

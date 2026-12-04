@@ -78,6 +78,27 @@ test('a run in no group shows "Add to group…" at Advanced, which opens the pic
   applyLevel('expert', doc);
 });
 
+test('Add to group never offers a run sequence: a sequence takes no other runs (plan 04 Δ8, integration reach)', async () => {
+  const member = (i, pid) => ({ position: i, title: `Run ${i}`, pipelineId: pid, ticketId: null, status: 'done', pr: null, ticket: null, adhoc: false, after: null });
+  const groups = { groups: [
+    { id: 'grp_1', kind: 'user', title: 'Release prep', projectKey: null, planning: null, members: [member(1, 'u1')], cost: { usd: 0, byPipeline: {} } },
+    { id: 'seq_000000000001', kind: 'sequence', title: 'Team accounts', projectKey: null, planning: null, state: 'done', stop: null,
+      members: [member(1, 's1'), member(2, 's2')], cost: { usd: 0, byPipeline: {} } }] };
+  const ctx = await bootApp({ fetchHandler: handler(groups) });
+  const doc = ctx.window.document;
+  applyLevel('advanced', doc);
+  helloRun(ctx, { runId: 'r8', pipelineId: 'p8' });
+  ctx.go('running/r8');
+  await ctx.settle(4);
+  doc.querySelector('#run-detail .rd-kv [data-fact="group"] .rd-group-add').click();
+  await ctx.settle();
+  const picker = doc.querySelector('.group-picker');
+  assert.ok(picker, 'the picker opened');
+  assert.match(text(picker), /Release prep/, 'a user group is offered');
+  assert.doesNotMatch(text(picker), /Team accounts/, 'the run sequence is not');
+  applyLevel('expert', doc);
+});
+
 test('the finished page has no Group row and no kind chip: its breadcrumb links the group', async () => {
   const groups = { groups: [{ ...GROUPS.groups[0], planning: null,
     members: GROUPS.groups[0].members.map((m, i) => (i === 1 ? { ...m, pipelineId: ROW.id } : m)) }] };

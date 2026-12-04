@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { createPipeline } from '../src/core/artifacts.mjs';
-import { inheritedSetup, inheritFromRun, stagedFilesOf, stageInheritedFiles, stageFeatureFiles, removeFeatureFiles, featureFilesDir, INHERITED_SETUP_KEYS } from '../src/core/run-inherit.mjs';
+import { inheritedSetup, inheritFromRun, stagedFilesOf, stageInheritedFiles, stageFeatureFiles, removeFeatureFiles, featureFilesDir, INHERITED_SETUP_KEYS, runFileNames, stageRunFiles } from '../src/core/run-inherit.mjs';
 import { scheduleStageDir } from '../src/core/scheduler.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { requestOptions } from '../src/core/shape/features.mjs';
@@ -237,4 +237,60 @@ test("a refused round drops the copies of the origin's files at once", async () 
   assert.equal(r.ok, false);
   assert.equal(typeof handed._dropOnceCopied, 'function');
   assert.equal(existsSync(handed._extrasPaths[0]), false);
+});
+
+// Plan 03 C3: a file of one run reaches another run by name (O12: some of one run's files go with one plan).
+async function runWithThreeFiles() {
+  const projectDir = gitDir('run-inherit');
+  const scratch = await mkdtemp(join(tmpdir(), 'worca-run-inherit-files-'));
+  dirs.push(projectDir, scratch);
+  const files = [];
+  for (const [name, body] of [['a.fig', 'fig\n'], ['b.md', '# b\n'], ['c.png', 'png\n']]) {
+    const f = join(scratch, name);
+    await writeFile(f, body);
+    files.push(f);
+  }
+  return createPipeline(projectDir, { prompt: 'Plan the billing page', title: 'Planning run', extras: files });
+}
+
+test('stageRunFiles: copies only the names asked for; an unknown or linked name is in missing', async () => {
+  const p = await runWithThreeFiles();
+  const dest = await mkdtemp(join(tmpdir(), 'worca-run-inherit-dest-'));
+  dirs.push(dest);
+  const got = await stageRunFiles(p.id, ['a.fig', 'z.md'], dest);
+  assert.deepEqual(got, { paths: [join(dest, 'a.fig')], missing: ['z.md'] });
+  assert.equal(await readFile(join(dest, 'a.fig'), 'utf8'), 'fig\n');
+  assert.equal(existsSync(join(dest, 'b.md')), false, 'a name not asked for is not copied');
+  assert.equal(existsSync(join(dest, 'c.png')), false, 'a name not asked for is not copied');
+  // A link or a hard link put in the run's extras folder, even under a name the run lists, is never copied.
+  await plantLinks(runDirOf(p));
+  getDb().prepare('UPDATE pipelines SET extras_names = ? WHERE id = ?').run(JSON.stringify(['a.fig', 'b.md', 'c.png', 'linked.txt', 'hard.txt']), p.id);
+  const dest2 = join(dest, 'second');
+  assert.deepEqual(await stageRunFiles(p.id, ['linked.txt', 'b.md', 'hard.txt'], dest2),
+    { paths: [join(dest2, 'b.md')], missing: ['linked.txt', 'hard.txt'] });
+  assert.equal(existsSync(join(dest2, 'linked.txt')), false);
+  assert.equal(existsSync(join(dest2, 'hard.txt')), false);
+  // A file on disk in extras/ that the run never listed is not one of its files.
+  getDb().prepare('UPDATE pipelines SET extras_names = ? WHERE id = ?').run(JSON.stringify(['a.fig']), p.id);
+  assert.deepEqual(await stageRunFiles(p.id, ['b.md'], join(dest, 'third')), { paths: [], missing: ['b.md'] });
+  // No run, a deleted run, a bad id or bad names: everything asked for is missing; it never throws.
+  assert.deepEqual(await stageRunFiles('ffffffff', ['a.fig'], dest), { paths: [], missing: ['a.fig'] });
+  assert.deepEqual(await stageRunFiles(null, ['a.fig'], dest), { paths: [], missing: ['a.fig'] });
+  assert.deepEqual(await stageRunFiles(p.id, null, dest), { paths: [], missing: [] });
+  assert.deepEqual(await stageRunFiles(p.id, ['../a.fig'], join(dest, 'fourth')), { paths: [], missing: ['../a.fig'] });
+  getDb().prepare('UPDATE pipelines SET deleted_at = ? WHERE id = ?').run(new Date().toISOString(), p.id);
+  assert.deepEqual(await stageRunFiles(p.id, ['a.fig'], join(dest, 'fifth')), { paths: [], missing: ['a.fig'] });
+  assert.equal(existsSync(join(dest, 'fifth')), false);
+});
+
+test('runFileNames: extras_names first, else the extra rows', async () => {
+  const p = await runWithThreeFiles();
+  const row = () => getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(p.id);
+  assert.deepEqual((await runFileNames(row())).sort(), ['a.fig', 'b.md', 'c.png']);
+  getDb().prepare('UPDATE pipelines SET extras_names = ? WHERE id = ?').run(JSON.stringify(['b.md', '', 7]), p.id);
+  assert.deepEqual(await runFileNames(row()), ['b.md'], 'the kept list wins, and only its names');
+  getDb().prepare('UPDATE pipelines SET extras_names = NULL WHERE id = ?').run(p.id);
+  assert.deepEqual((await runFileNames(row())).sort(), ['a.fig', 'b.md', 'c.png'], 'a run from before the column: its extra rows');
+  getDb().prepare('UPDATE pipelines SET extras_names = ? WHERE id = ?').run('not json', p.id);
+  assert.deepEqual((await runFileNames(row())).sort(), ['a.fig', 'b.md', 'c.png'], 'a broken list: its extra rows');
 });

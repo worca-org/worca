@@ -411,7 +411,7 @@ test('catalogue: the chat widgets row names the column, the strip above the mess
   const rows = doc.split('\n').filter((l) => l.startsWith('| Chat: widgets'));
   assert.equal(rows.length, 1, 'the catalogue has one widgets row');
   const [row] = rows;
-  assert.match(row, /widgets beside the conversation \(cards, their rows, fold, hide\)/);
+  assert.match(row, /widgets beside the conversation \(cards, their rows, fold, hide, their buttons\)/);
   assert.match(row, /the strip above the message box/, 'the chip (02-3) is in the row');
   assert.match(row, /the chat head's Widgets button/, 'the head\'s button (02-3) is in the row');
   assert.match(row, /\|\s*S — behind the `chatWidgets` flag\s*\|\s*$/);

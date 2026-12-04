@@ -55,6 +55,9 @@ import { ensureHouseBrief } from '../house-brief.mjs';
 import { presetProposalInput, PRESET_PROPOSAL_ERRORS } from './proposal-preset.mjs';
 import { proposalWarning } from './proposal-warning.mjs';
 import { readPreset as readPresetRow } from '../run-presets-store.mjs';
+import { normalizeRunPlan, readRunPlan } from '../run-plan.mjs';
+import { findPipelineRowById } from '../artifacts.mjs';
+import { RUN_PLAN_CARD_TEXT_MAX, RUN_PLAN_ERRORS, planFirstSentence, planTitle, workflowPlanRefusal } from '../../shared/plan-input.mjs';
 
 /** The set a Chat-card start uses instead of a Permissive it did not pick (permissiveCardNote). */
 export const CARD_FALLBACK_GUARDRAILS = 'normal';
@@ -274,6 +277,10 @@ export function createProposalValidator({
   // refusals (Docker not running, E2B not configured, the engine's key missing on the server, a legacy run root). Null by
   // default, so a validator built on fakes never probes Docker; the module singleton below binds the real one.
   execEnvReady = null,
+  // Plan 03 C9: a proposal's `plan` is read once (readRunPlan: the same safe readers as the run start) to check that it
+  // resolves and fits; `runTitleOf` names the run a plan file came from on the card.
+  readPlan = readRunPlan,
+  runTitleOf = (id) => { try { return findPipelineRowById(id)?.title ?? null; } catch { return null; } },
 } = {}) {
   /** propose_run `nodes` → { nodes, errors, warnings, picks }: the run API's check (run-overlay.mjs) on the catalog the run's
    *  engine runs, plus Ask's own: signed out, every agent node needs a model the install can run (auto/runnable.mjs,
@@ -554,7 +561,7 @@ export function createProposalValidator({
     const brief = String(inp.brief ?? '').trim();
     if (runSource || (inp.source !== undefined && inp.source !== null)) {
       if (brief) errors.push(PROPOSAL_ERRORS.briefAndSource);
-    } else if (!brief) errors.push(PROPOSAL_ERRORS.briefRequired);
+    } else if (!brief && (inp.plan === undefined || inp.plan === null)) errors.push(PROPOSAL_ERRORS.briefRequired);
     else if (brief.length > ASK_LIMITS.briefMaxChars) errors.push(PROPOSAL_ERRORS.briefTooLong);
 
     // ── branches (syntactic only) ──────────────────────────────────────────
@@ -586,10 +593,41 @@ export function createProposalValidator({
       }
     }
 
+    // ── plan (plan 03 C9): a plan to build as written; read only for a proposal not refused so far ──
+    let cardPlan = null;
+    let planRead = null;
+    if (inp.plan !== undefined && inp.plan !== null) {
+      const n = normalizeRunPlan(inp.plan);
+      if (!n.ok) errors.push(n.error);
+      else {
+        if ('text' in n.plan && n.plan.text.trim().length > RUN_PLAN_CARD_TEXT_MAX) errors.push(RUN_PLAN_ERRORS.cardText);
+        if (inp.source !== undefined && inp.source !== null) errors.push(RUN_PLAN_ERRORS.tracker);
+        if (str(inp.every)) errors.push(RUN_PLAN_ERRORS.repeat);
+        const refusal = wf ? workflowPlanRefusal(wf) : null;
+        if (refusal) errors.push(refusal);
+      }
+      if (n.ok && !errors.length) {
+        try {
+          planRead = await readPlan(n.plan, { projectDir: target.projectDir, projectKey: target.projectKey, workspaceId: target.workspaceId });
+        } catch (err) { errors.push(err && err.message ? err.message : RUN_PLAN_ERRORS.shape); }
+      }
+      if (planRead) {
+        const r = planRead;
+        const runTitle = r.from === 'run' ? runTitleOf(r.run) : null;
+        cardPlan = { from: r.from, name: r.name,
+          ...(r.from === 'run' ? { run: r.run, ...(typeof runTitle === 'string' && runTitle ? { runTitle } : {}) } : {}),
+          ...(r.from !== 'text' ? { path: r.path } : {}),
+          files: (Array.isArray(r.files) ? r.files : []).map((f) => f.name),
+          ...(r.from === 'text' ? { first: planFirstSentence(r.text), text: r.text } : {}) };
+      }
+    }
+
     // ── title + feature branch ─────────────────────────────────────────────
+    // D9: with no request beside it, the run is named by its plan.
     const title = sanitizeTitle(typeof inp.title === 'string' ? inp.title : '')
       || sanitizeTitle(brief.split(/\r?\n/)[0].slice(0, 80))
       || (runSource ? sanitizeTitle(runSource.title || `${runSource.taskId}`) : '')
+      || (planRead ? sanitizeTitle(planTitle(planRead.text, planRead.name)) : '')
       || 'Proposed run';
     let featureBranch = none ? null : typeof inp.featureBranch === 'string' ? sanitizeBranchName(inp.featureBranch) : '';
     // Smart run naming: a branch derived here (not given by the model or the person) is marked, so Start can tell the
@@ -649,7 +687,9 @@ export function createProposalValidator({
     for (const e of tagCheck.errors) errors.push(`tags: ${e}`);
     if (shape && spec.schedule) errors.push(PROPOSAL_ERRORS.shapeScheduled);
     // No nudge on a card without a project: Shape it first offers a plan in slices, which it cannot have yet (L7, P3-D17).
-    const nudgeBase = !none && !shape && !spec.schedule ? nudgeFor(inp.assess) : null;
+    // Nor on a card with a plan (plan 03 C9): it is built as written, and a nudged card keeps the old form, whose Start
+    // sends no plan.
+    const nudgeBase = !none && !shape && !spec.schedule && !cardPlan ? nudgeFor(inp.assess) : null;
     let nudge = null;
     if (nudgeBase && !errors.length) {
       let estimates = { asIs: null, shaped: null };
@@ -693,6 +733,8 @@ export function createProposalValidator({
         ...(tagCheck.tags.length ? { tags: tagCheck.tags } : {}),
         // Likewise a proposal whose task is a plugin task (an issue), not a brief.
         ...(runSource ? { source: runSource } : {}),
+        // Likewise a proposal with a plan to build as written (plan 03 C9).
+        ...(cardPlan ? { plan: cardPlan } : {}),
         ...(sourceWarning ? { sourceWarning } : {}),
         // Only a proposal that names an engine: the card otherwise starts on the default, like New pipeline.
         ...(engine ? { engine } : {}),

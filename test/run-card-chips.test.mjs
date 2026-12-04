@@ -40,6 +40,16 @@ test('the table of C8: icon, exact label, title', () => {
   assert.equal(one({ ...PROJECT_CARD, preset: { id: 'rp_1', name: 'Night' }, named: ['preset'] }).label, 'Preset Night');
 });
 
+// 05-4 (plan 05 C12, Δ3): a plan's files join the attachments row: one "<n> files" chip, the names in its title.
+test('a plan\'s files join the files chip, beside the attachments the card named', () => {
+  const plan = { from: 'run', name: 'p1t1-plan.md', run: '3f9a1c2e', path: 'p1t1-plan.md', files: ['team-accounts.fig'] };
+  assert.deepEqual(one({ ...PROJECT_CARD, plan }), { key: 'attachments', icon: 'attach', label: '1 file', title: 'team-accounts.fig' });
+  assert.deepEqual(one({ ...PROJECT_CARD, plan: { ...plan, files: ['a.fig', 'b.png'] }, attachments: [{ id: 'att_1', name: 'notes.md' }], named: ['attachments'] }),
+    { key: 'attachments', icon: 'attach', label: '3 files', title: 'notes.md, a.fig, b.png' });
+  assert.deepEqual(chips({ ...PROJECT_CARD, plan: { ...plan, files: [] } }), [], 'a plan with no files: no chip');
+  assert.deepEqual(chips({ ...PROJECT_CARD, plan: { from: 'text', name: 'plan.md', first: 'Do it.', text: 'Do it.' } }), [], 'no files list');
+});
+
 test('only named keys make chips; an old card is read through namedOf', () => {
   assert.deepEqual(chips({ ...PROJECT_CARD, engine: 'codex', named: ['pr'] }), [], 'a value the card did not name');
   assert.equal(one({ ...PROJECT_CARD, engine: 'codex' }).label, 'Codex', 'an old card with no named list');

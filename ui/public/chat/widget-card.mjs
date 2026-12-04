@@ -1,20 +1,33 @@
 // ui/public/chat/widget-card.mjs — one widget card on screen (plan 02 C5, README S26): the head (an h3 holding the fold
 // button, and a quiet × that hides), then the rows. It paints a view of src/shared/chat-widgets/view.mjs and nothing
 // else: no network, no panel. Every text goes in through textContent. A repaint updates the same nodes in place, so
-// the focus and the ids stay. Buttons are painted from 02-4.
+// the focus and the ids stay. Then the buttons (C12): a button that cannot be pressed (held by its card, or its press in
+// flight) is `aria-disabled`, never `disabled`, so the focus is never dropped (Δ2); its click still reaches `press`,
+// and the column's guard refuses it.
 import { paintStatusDot, DONE_CHECK } from '../status-dot.mjs';
 import { icon } from '../icons.mjs';
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
 
 /** A view row's mark → the shared status dot's model. RUN_STATES entries hold no `state`; paintStatusDot writes
- *  `data-state` from it, so each carries its own (as ask-command-card.mjs does). */
-const MARK_DOTS = Object.freeze({
+ *  `data-state` from it, so each carries its own (as ask-command-card.mjs does). Exported: the run sequence's stop card
+ *  (chat/sequence-stop-card.mjs) paints its stateMark mark with the same dots (plan 04 C9). */
+export const MARK_DOTS = Object.freeze({
   done: DONE_CHECK,
   work: Object.freeze({ ...RUN_STATES.working, state: 'working' }),
   ask: Object.freeze({ ...RUN_STATES['needs-you'], state: 'needs-you' }),
   wait: Object.freeze({ ...RUN_STATES.waiting, state: 'waiting' }),
   failed: Object.freeze({ ...RUN_STATES.failed, state: 'failed' }),
 });
+/** A button's words per state (C12); `ready` reads the button's own label. */
+const HELD_LABELS = Object.freeze({ waiting: 'Waiting for your answer', starting: 'Starting…', scheduled: 'Scheduled' });
+/** What a widget button reads: the card's and the chip's (widgets-column.mjs) one wording. */
+export function buttonLabel(button) {
+  const b = button || {};
+  return Object.hasOwn(HELD_LABELS, b.state) ? HELD_LABELS[b.state] : String(b.label ?? '');
+}
+/** Pressable: ready and no press of it in flight (`busy`, the column's guard). */
+export const buttonPressable = (button) => !!button && (button.state || 'ready') === 'ready' && !button.busy;
+
 /** Marks that keep their spoken name even with an end word beside them. */
 const NAMED = new Set(['ask', 'failed']);
 
@@ -62,8 +75,9 @@ function build(doc) {
   const ul = make(doc, 'ul', 'chat-widget-rows');
   ul.id = `cwg-${n}-r`;
   el.append(head, ul);
+  const btns = make(doc, 'div', 'chat-widget-btns');   // appended while the view has buttons
 
-  const state = { parts: { fold, name, sub, hide, ul }, view: null, handlers: {} };
+  const state = { parts: { fold, name, sub, hide, ul, btns }, view: null, handlers: {} };
   cards.set(el, state);
   const call = (fn, ...args) => { if (typeof state.handlers[fn] === 'function') state.handlers[fn](...args); };
   fold.addEventListener('click', () => call('fold', state.view));
@@ -79,6 +93,13 @@ function build(doc) {
     const i = [...ul.children].indexOf(btn.parentElement);
     const row = v.rows[i];
     if (row && row.opens) call('open', row.opens, v);
+  });
+  btns.addEventListener('click', (ev) => {
+    const b = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+    if (!b || b.parentElement !== btns) return;
+    const v = state.view;
+    const button = (Array.isArray(v.buttons) ? v.buttons : [])[[...btns.children].indexOf(b)];
+    if (button) call('press', v, button);
   });
   return el;
 }
@@ -134,11 +155,27 @@ function paintMore(doc, li, view) {
   setText(r, `+${view.more} more`);
 }
 
+/** One widget button, built or kept: the first is the card's primary (C12), the class kept in every state. */
+function paintButton(doc, box, i, button) {
+  let b = box.children[i];
+  if (!b) { b = make(doc, 'button'); b.type = 'button'; box.append(b); }
+  const cls = i === 0 ? 'btn btn-primary btn-block' : 'btn btn-block';
+  if (b.className !== cls) b.className = cls;
+  setAttr(b, 'data-button', String(button.id ?? ''));
+  setText(b, buttonLabel(button));
+  if (buttonPressable(button)) {
+    if (b.hasAttribute('aria-disabled')) b.removeAttribute('aria-disabled');
+  } else setAttr(b, 'aria-disabled', 'true');
+  if (button.busy) setAttr(b, 'aria-busy', 'true');
+  else if (b.hasAttribute('aria-busy')) b.removeAttribute('aria-busy');
+}
+
 /**
  * Paint one widget card.
  * @param {Document} doc
  * @param {HTMLElement|null} el  a card this function returned before (repainted in place), or null for a new one
- * @param {{ id, title, sub, folded, rows: Array<{ mark, text, end, child, opens }>, more, moreOpens }} view
+ * @param {{ id, title, sub, folded, rows: Array<{ mark, text, end, child, opens }>, more, moreOpens,
+ *   buttons?: Array<{ id, label, state, busy? }> }} view  `busy` is the column's: a press of that button is in flight
  * @param {{ open?(target, view), fold?(view), hide?(view), press?(view, button) }} handlers
  * @returns {HTMLElement} the `section`
  */
@@ -147,7 +184,7 @@ export function paintWidget(doc, el, view, handlers) {
   const state = cards.get(card);
   state.view = view;
   state.handlers = handlers || {};
-  const { fold, name, sub, hide, ul } = state.parts;
+  const { fold, name, sub, hide, ul, btns } = state.parts;
   const title = String(view.title ?? '');
 
   setAttr(card, 'data-widget', String(view.id ?? ''));
@@ -168,5 +205,13 @@ export function paintWidget(doc, el, view, handlers) {
   while (ul.children.length < want) ul.append(doc.createElement('li'));
   rows.forEach((row, i) => paintRow(doc, ul.children[i], row));
   if (view.more > 0) paintMore(doc, ul.children[rows.length], view);
+
+  // The buttons stay drawn while the card is folded (W39).
+  const buttons = Array.isArray(view.buttons) ? view.buttons.filter(Boolean) : [];
+  flag(card, 'data-btns', buttons.length > 0);
+  while (btns.children.length > buttons.length) btns.lastElementChild.remove();
+  buttons.forEach((b, i) => paintButton(doc, btns, i, b));
+  if (buttons.length && btns.parentNode !== card) card.append(btns);
+  else if (!buttons.length && btns.parentNode) btns.remove();
   return card;
 }

@@ -258,3 +258,73 @@ test('card: text is text', () => {
   assert.equal(el.querySelector('.chat-widget-end').textContent, evil);
   assert.equal(el.querySelector('.chat-widget-hide').getAttribute('aria-label'), `Hide ${evil}`);
 });
+
+// ---- buttons (02-4, C12; Δ2: a button that cannot be pressed stays focusable, aria-disabled, never `disabled`) ----
+
+const btn = (id, label, state = 'ready', extra = {}) => ({ id, label, state, ...extra });
+const buttonsOf = (el) => [...el.querySelectorAll(':scope > .chat-widget-btns > button')];
+
+test('card: a folded card keeps its buttons, enabled (W39)', () => {
+  const { log, handlers } = calls();
+  const el = paintWidget(doc, null, plans({ folded: true, buttons: [btn('build-all', 'Build all in a row')] }), handlers);
+  assert.equal(el.querySelector('ul.chat-widget-rows').hidden, true);
+  const [b] = buttonsOf(el);
+  assert.ok(b, 'the button is drawn below the folded rows');
+  assert.equal(b.dataset.button, 'build-all');
+  assert.equal(b.type, 'button');
+  assert.equal(b.textContent, 'Build all in a row');
+  assert.equal(b.disabled, false);
+  assert.equal(b.hasAttribute('aria-disabled'), false);
+  b.click();
+  assert.deepEqual(log, [['press', 'plans', btn('build-all', 'Build all in a row')]]);
+});
+
+test('card: buttons in their states', () => {
+  const { log, handlers } = calls();
+  const view = (a, b) => plans({ buttons: [btn('build-all', 'Build all in a row', a), btn('one', 'Build one', b)] });
+  const el = paintWidget(doc, null, view('ready', 'ready'), handlers);
+  assert.equal(el.hasAttribute('data-btns'), true, 'a card with buttons');
+  const box = el.querySelector(':scope > .chat-widget-btns');
+  assert.equal(box.previousElementSibling, el.querySelector('ul.chat-widget-rows'), 'after the rows');
+  let [first, second] = buttonsOf(el);
+  assert.equal(first.className, 'btn btn-primary btn-block');
+  assert.equal(second.className, 'btn btn-block');
+  assert.deepEqual([first.textContent, second.textContent], ['Build all in a row', 'Build one']);
+  for (const [state, label] of [['waiting', 'Waiting for your answer'], ['starting', 'Starting…'], ['scheduled', 'Scheduled']]) {
+    const again = paintWidget(doc, el, view(state, 'ready'), handlers);
+    assert.equal(again, el);
+    [first, second] = buttonsOf(el);
+    assert.equal(first.textContent, label, state);
+    assert.equal(first.className, 'btn btn-primary btn-block', `${state}: the same class`);
+    assert.equal(first.getAttribute('aria-disabled'), 'true', `${state}: not pressable`);
+    assert.equal(first.disabled, false, `${state}: focusable, never disabled (Δ2)`);
+    assert.equal(first.hasAttribute('aria-busy'), false);
+    assert.equal(second.hasAttribute('aria-disabled'), false, 'the other button stays ready');
+  }
+  // A press in flight (the column's guard): aria-busy, aria-disabled, the label kept.
+  paintWidget(doc, el, plans({ buttons: [btn('build-all', 'Build all in a row', 'ready', { busy: true })] }), handlers);
+  [first] = buttonsOf(el);
+  assert.equal(buttonsOf(el).length, 1, 'a button that went is removed');
+  assert.equal(first.textContent, 'Build all in a row');
+  assert.equal(first.getAttribute('aria-busy'), 'true');
+  assert.equal(first.getAttribute('aria-disabled'), 'true');
+  assert.equal(first.disabled, false);
+  // Ready again: both attributes go.
+  paintWidget(doc, el, view('ready', 'ready'), handlers);
+  [first, second] = buttonsOf(el);
+  assert.equal(first.hasAttribute('aria-busy'), false);
+  assert.equal(first.hasAttribute('aria-disabled'), false);
+  second.click();
+  assert.deepEqual(log, [['press', 'plans', btn('one', 'Build one')]], 'the press names its own button');
+  // No buttons: the box and data-btns go.
+  paintWidget(doc, el, plans(), handlers);
+  assert.equal(el.querySelector('.chat-widget-btns'), null);
+  assert.equal(el.hasAttribute('data-btns'), false);
+});
+
+test('card: a held button still reports its click; the column decides (Δ2)', () => {
+  const { log, handlers } = calls();
+  const el = paintWidget(doc, null, plans({ buttons: [btn('build-all', 'Build all in a row', 'waiting')] }), handlers);
+  buttonsOf(el)[0].click();
+  assert.deepEqual(log, [['press', 'plans', btn('build-all', 'Build all in a row', 'waiting')]]);
+});

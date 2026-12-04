@@ -39,6 +39,7 @@ import { insertRunLabels, readLabelsFor, readRunLabels } from './run-labels-stor
 import { workInBase } from './in-base.mjs';
 import { readNightDecisions } from './night/store.mjs';
 import { planVersionOf } from '../shared/plan-version.mjs';
+import { parsePlanRef, planCopyName } from '../shared/plan-input.mjs';
 
 // ── DB row <-> state object mapping (Phase 3) ──────────────────────────────────
 // JSON columns are TEXT; (de)serialize at THIS boundary only. Reads are fail-safe:
@@ -1212,6 +1213,8 @@ export async function readPromptFile(projectDir, promptFile) {
  * @param {string|null} [opts.runSetup] JSON of the run's setup (pipelines.run_setup, v62); never on the state object
  * @param {object|null} [opts.prAuto] the run's PR-when-done decision (pipelines.pr_auto, v86); same rule as runSetup
  * @param {string|null} [opts.rerunOf] the id of the run this one was copied from (pipelines.rerun_of); same rule as runSetup
+ * @param {object|null} [opts.planRef] the plan the run was given (pipelines.plan_ref, plan 03 C4: PlanRef); its copy, the
+ *   extra named planCopyName(planRef.sha256), is indexed as kind `plan` in place of `extra`
  * @param {string[]} [opts.extras]    paths to extra files copied into dir/extras
  * @param {string} [opts.title]       human title (defaults to derived text)
  * @param {string} [opts.workspaceKey]   opt-in: route to the workspace store
@@ -1219,13 +1222,13 @@ export async function readPromptFile(projectDir, promptFile) {
  * @param {string} [opts.workspaceName]
  * @param {string} [opts.workspaceDescription]  frozen verbatim (no cap)
  * @param {Array<{projectKey,projectDir,projectName}>} [opts.projects]  sorted members
- * @returns {Promise<{id:string, dir:string, promptText:string}>}
+ * @returns {Promise<{id:string, dir:string, promptText:string, planRef:object|null}>}
  */
 export async function createPipeline(projectDir, opts = {}) {
   const {
     prompt, promptFile, extras = [], title, isTest = false,
     promptText: precomputedPromptText = null, sourceType = null, sourceMeta = null,
-    guardrailsId = null, startedBy = null, prWatchRunId = null, tags = [], labels = [], runSetup = null, prAuto = null, rerunOf = null,
+    guardrailsId = null, startedBy = null, prWatchRunId = null, tags = [], labels = [], runSetup = null, prAuto = null, rerunOf = null, planRef = null,
     workspaceKey = null, workspaceId = null, workspaceName = null,
     workspaceDescription = '', projects = null,
   } = opts;
@@ -1377,16 +1380,18 @@ export async function createPipeline(projectDir, opts = {}) {
   // no more state.json on disk. writeState also seeds the dir->id cache
   // (rememberDir) so appendAudit resolves this run without any call-site change
   // (A4). recordArtifact runs AFTER the row exists (FK -> pipelines).
-  await writeState(dir, state, { prWatchRunId, runSetup, prAuto, isTest, rerunOf, extrasNames: [...new Set(copiedExtras.map((rel) => basename(rel)))] });   // two sources with one name share one file
+  await writeState(dir, state, { prWatchRunId, runSetup, prAuto, isTest, rerunOf, planRef, extrasNames: [...new Set(copiedExtras.map((rel) => basename(rel)))] });   // two sources with one name share one file
   // Run tags (#718): written once, after the row exists (FK) and after writeState's tx has
   // committed (tx cannot nest). writeState updates never touch them.
   insertRunTags(id, tags);
   insertRunLabels(id, labels);   // s2: an inherited run's labels, written once like its tags
   recordArtifact(id, 'prompt', 'prompt.md');
   if (workspaceKey) recordArtifact(id, 'workspace-description', 'workspace-description.md');
-  for (const rel of copiedExtras) recordArtifact(id, 'extra', rel);
+  // Plan 03 (C4): the plan's copy is one of the run's attached files, indexed once, as `plan`.
+  const planCopy = planRef ? join('extras', planCopyName(planRef.sha256)) : null;
+  for (const rel of copiedExtras) recordArtifact(id, rel === planCopy ? 'plan' : 'extra', rel);
 
-  return { id, dir, promptText };
+  return { id, dir, promptText, planRef: planRef || null };
 }
 
 function firstMeaningfulLine(text) {
@@ -1509,7 +1514,7 @@ function rememberDir(dir, id) { if (dir && id) _dirIdCache.set(resolve(dir), id)
  * @param {object} stateObj
  * @returns {Promise<object>}
  */
-export async function writeState(pipelineDir, stateObj, { prWatchRunId = null, runSetup = null, prAuto = null, isTest = false, rerunOf = null, extrasNames = null } = {}) {
+export async function writeState(pipelineDir, stateObj, { prWatchRunId = null, runSetup = null, prAuto = null, isTest = false, rerunOf = null, planRef = null, extrasNames = null } = {}) {
   const obj = { ...stateObj, updatedAt: new Date().toISOString() };
   const id = obj.id;
   if (!id) return obj; // pre-id state (constructor default): nothing to persist yet
@@ -1519,12 +1524,12 @@ export async function writeState(pipelineDir, stateObj, { prWatchRunId = null, r
       INSERT INTO pipelines (id, project_key, workspace_key, target, title, base_name,
         date_prefix, status, phase, cycle, started_at, updated_at, total_cost_usd,
         total_active_ms, prompt, branch, workspace_meta, stepper, tools, resume_point,
-        source_type, source_ref, guardrails_id, outcome, human_hours, started_by, shape_stats, run_size, run_setup, review_stats, pr_auto, rerun_of, extras_names, is_test,
+        source_type, source_ref, guardrails_id, outcome, human_hours, started_by, shape_stats, run_size, run_setup, review_stats, pr_auto, rerun_of, plan_ref, extras_names, is_test,
         elapsed_ms, elapsed_since, finished_at)
       VALUES (@id,@project_key,@workspace_key,@target,@title,@base_name,@date_prefix,
         @status,@phase,@cycle,@started_at,@updated_at,@total_cost_usd,@total_active_ms,
         @prompt,@branch,@workspace_meta,@stepper,@tools,@resume_point,
-        @source_type,@source_ref,@guardrails_id,@outcome,@human_hours,@started_by,@shape_stats,@run_size,@run_setup,@review_stats,@pr_auto,@rerun_of,@extras_names,@is_test,
+        @source_type,@source_ref,@guardrails_id,@outcome,@human_hours,@started_by,@shape_stats,@run_size,@run_setup,@review_stats,@pr_auto,@rerun_of,@plan_ref,@extras_names,@is_test,
         COALESCE(@elapsed_ms, 0),@elapsed_since,
         CASE WHEN @status = 'done' THEN @updated_at END)
       ON CONFLICT(id) DO UPDATE SET
@@ -1546,6 +1551,7 @@ export async function writeState(pipelineDir, stateObj, { prWatchRunId = null, r
         date_prefix=COALESCE(excluded.date_prefix, date_prefix)
     `).run({ ...toPipelineRow(obj), run_setup: typeof runSetup === 'string' ? runSetup : null, pr_auto: prAuto ? JSON.stringify(prAuto) : null,
       rerun_of: typeof rerunOf === 'string' ? rerunOf : null,
+      plan_ref: planRef ? JSON.stringify(planRef) : null,   // plan 03 C4: written once, like rerun_of
       extras_names: Array.isArray(extrasNames) ? JSON.stringify(extrasNames) : null, is_test: isTest ? 1 : null });
 
     // A Watch PR fix run (#619): ownership lands in the same transaction that creates the row.
@@ -3101,6 +3107,12 @@ function stepRowToStep(r) {
  */
 export const bareWorkspaceKey = (row) => (row.workspace_key ? String(row.workspace_key).replace(/^workspaces\//, '') : null);
 
+/** Plan 03 C4: a run's PlanRef as its state shows it, with the source run (`resolveRerunOf`) when it came from one.
+ *  One shape for rowToState and the live harness. */
+export function planRefState(ref) {
+  return { ...ref, ...(ref.run ? { source: resolveRerunOf(ref.run) } : {}) };
+}
+
 /**
  * Rerun: the run a rerun was copied from, as the run page links it. `exists` is false for a deleted run (its row is
  * anonymised, so no title or key is given) and for an id with no row; an archived source still exists and opens.
@@ -3187,6 +3199,10 @@ function rowToState(row) {
   // Shaper D28: only a shaped run carries shapeStats (run_size is write-only: Statistics reads the column)
   if (row.shape_stats) state.shapeStats = j(row.shape_stats, null);
   if (row.rerun_of) state.rerunOf = resolveRerunOf(row.rerun_of);   // one lookup, only for a rerun; a source never lists its reruns
+  if (row.plan_ref) {   // plan 03 C4: the plan the run was given; an unreadable value reads as none
+    const ref = parsePlanRef(row.plan_ref);
+    if (ref) state.planRef = planRefState(ref);
+  }
   const execEnv = execEnvOfRow(row);
   if (execEnv) state.execEnv = execEnv;
   const outcome = j(row.outcome, null);

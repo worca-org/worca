@@ -54,6 +54,21 @@ test('renderRunPrFact: normal / slice (from the feature, read-only) / exempt / o
 const OLD_REASON = 'small runs ship a PR per run';
 const NEW_LINE = 'Not opened: each run of this feature ships its own pull request';
 
+test('a member\'s PR fact reads From the run sequence', () => {
+  const w = dom();
+  const seq = { id: 'seq_0123456789ab', title: 'Team accounts', position: 2, total: 4 };
+  const waiting = renderRunPrFact(w.document, { open: 'draft', slices: null, source: { open: 'sequence' }, readOnly: true, sequence: seq,
+    outcome: { status: 'waiting', final: false, reason: PR_AUTO.PR_SEQUENCE_WAITING } });
+  assert.equal(PR_AUTO.prSourceText('sequence'), 'From the run sequence');
+  assert.equal(text(waiting), `Create a draft PR · From the run sequence ${PR_AUTO.PR_SEQUENCE_WAITING}`);
+  assert.equal(waiting.querySelector('.hd-pr-auto-outcome').className, 'hd-pr-auto-outcome waiting');
+  // Δ5: a slice still waits for its feature.
+  const slice = renderRunPrFact(w.document, { open: 'draft', slices: 'one', source: { open: 'feature' }, feature: { id: 'f1', source: { open: 'team' } }, outcome: { status: 'waiting' } });
+  assert.match(text(slice), /Waiting for the feature$/);
+  const opened = renderRunPrFact(w.document, { open: 'ready', source: { open: 'sequence' }, sequence: seq, outcome: { status: 'opened', final: true, urls: ['https://github.com/o/r/pull/9'] } });
+  assert.equal(text(opened), 'Create a PR ready for review · From the run sequence Opened: https://github.com/o/r/pull/9');
+});
+
 test('outcomeReasonText: the old reason maps to the new words; any other reason, and an empty one, pass through', () => {
   assert.equal(PR_AUTO.outcomeReasonText(OLD_REASON), 'each run of this feature ships its own pull request');
   assert.equal(PR_AUTO.outcomeReasonText('the run ended with status error'), 'the run ended with status error');

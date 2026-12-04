@@ -1,7 +1,7 @@
 # Workflows, agents and scripts
 
 A workflow is a graph of agent and script cards. This page covers the agents Worca ships, script cards, the
-workflow editor, and the built-in Presentation, Architecture (C4) and Promo video workflows.
+workflow editor, and the built-in Presentation, Architecture (C4), Promo video and Build a plan workflows.
 
 ## Agents
 
@@ -265,3 +265,22 @@ A setup form asks for tone, length, pace, mascots and audio. The film is either 
 where you pick a voice from playable previews. The key is never stored.
 
 Capture and render need Chrome or Edge and ffmpeg on the host. Without them, Worca refuses the run up front.
+
+## Build a plan
+
+### A plan built as written
+
+The built-in **Build a plan** workflow builds a plan that already exists, with no planning step: Implementation
+builds it, and Review Implementation checks the work against it and sends it back up to 3 times. Give it the plan
+when you start the run ([Build from a plan](runs.md#build-from-a-plan)). It pins no model, and like every built-in
+seed it is yours to edit or delete: an edited copy stays as you left it, and a deleted one does not come back.
+
+### Workflows that take a plan
+
+A workflow takes a plan when its **Task** card has **Seed the plan store** on (the card's **More**, at Expert). The
+run's request is then the plan itself: the plan goes into the plan store as version 1, and the agents that read
+`plan` get it as written. Nothing else decides it, neither the workflow's name nor its id, so a copy of Build a plan,
+or any workflow of yours with that switch on, takes a plan too. Auto takes one as well. A workflow that writes its
+own plan, such as Default, refuses one.
+
+The chat sees which workflows take a plan: its list of workflows ends each such line with `takes a plan`.

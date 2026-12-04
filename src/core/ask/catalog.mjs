@@ -10,6 +10,7 @@ import { listWorkflows as realListWorkflows, GRAPH_DEFAULT_WORKFLOW, GRAPH_LEAN_
 import { classifyLoops } from '../../shared/graph/loops.mjs';
 import { rankNodes } from '../../shared/graph/layout.mjs';
 import { registryPortsFn } from '../graph/registry-ports.mjs';
+import { workflowTakesPlan } from '../../shared/graph/takes-plan.mjs';
 import { listModels as realListModels, modelCostConfig } from '../config.mjs';
 import { modelFacts } from '../model-tiers.mjs';
 
@@ -79,6 +80,9 @@ export function shapeWorkflow(tpl, registry = {}) {
       })),
       feedbacks: (tpl.wires || []).filter((w) => w && loopWireIds.has(w.id))
         .map((w) => ({ id: w.id, from: w.from.node, to: w.to.node })),
+      // Plan 03 C8: the chat finds a workflow that takes a plan by this mark (its Task step seeds the plan store), never
+      // by its id or name. Absent, never false, so a catalog with no such workflow keeps its bytes.
+      ...(workflowTakesPlan(tpl) ? { takesPlan: true } : {}),
     };
   }
   const steps = Array.isArray(tpl.steps) ? tpl.steps : [];

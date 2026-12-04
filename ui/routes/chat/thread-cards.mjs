@@ -957,8 +957,9 @@ async function askCardHandler(req, res) {
       const turn = await startMetricsEventTurn(id, block);
       return res.json({ block, turn });
     }
-    // 05-1 (C4): a run proposal (no card.type) is declined and can be undone; every flip goes through flipCard.
-    if (!(found.block.card && found.block.card.type)) {
+    // 05-1 (C4): a run proposal (no card.type), or several runs in a row (05-5, C15), is declined and can be undone;
+    // every flip goes through flipCard.
+    if (!(found.block.card && found.block.card.type) || found.block.card.type === 'run-sequence') {
       if (body.state !== 'dismissed' && body.state !== 'proposed') return badRequest(res, 'state must be "dismissed" or "proposed"');
       const from = found.block.state;
       const undo = body.state === 'proposed';
@@ -967,6 +968,11 @@ async function askCardHandler(req, res) {
       // Decline keeps the card's parked comment ids, so Undo gives the card back whole (D9); a superseded card drops them.
       const block = flipCard(id, cardId, { state: body.state });
       return res.json({ block });
+    }
+    // A stopped run sequence's one message (plan 04 C8) is answered through its sequence's verbs, never dismissed:
+    // the stop is told once, so a dismissed card would leave the sequence stopped with nothing to answer it.
+    if (found.block.card && found.block.card.type === 'sequence-stop') {
+      return res.status(409).json({ error: 'Answer it with Retry, Skip or Cancel the rest.' });
     }
     if (!(found.block.card && found.block.card.type === 'workflow')) {
       if (body.state !== 'dismissed') return badRequest(res, 'state must be "dismissed"');

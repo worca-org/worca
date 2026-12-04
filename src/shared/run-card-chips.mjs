@@ -41,10 +41,13 @@ export function proposalChips(card, defaults = {}, labels = {}) {
   if (named.has('pr') && prOpen && prOpen !== defaults.prOpen) {
     out.push({ key: 'pr', icon: 'pull-request', label: PR_WORDS[prOpen] || prOpen });
   }
-  const files = Array.isArray(card.attachments) ? card.attachments.filter(Boolean) : [];
-  if (named.has('attachments') && files.length) {
-    out.push({ key: 'attachments', icon: 'attach', label: count(files.length, 'file', 'files'),
-      title: files.map((a) => String(a.name ?? a.id ?? '')).join(', ') });
+  // The files the run is given: the attachments the card named, then its plan's files (plan 05 C12), in one chip.
+  const files = named.has('attachments') && Array.isArray(card.attachments)
+    ? card.attachments.filter(Boolean).map((a) => String(a.name ?? a.id ?? '')) : [];
+  const plan = card.plan && typeof card.plan === 'object' ? card.plan : null;
+  if (plan && Array.isArray(plan.files)) files.push(...plan.files.filter((f) => typeof f === 'string' && f));
+  if (files.length) {
+    out.push({ key: 'attachments', icon: 'attach', label: count(files.length, 'file', 'files'), title: files.join(', ') });
   }
   const tags = Array.isArray(card.tags) ? card.tags.filter((t) => typeof t === 'string') : [];
   if (named.has('tags') && tags.length) {

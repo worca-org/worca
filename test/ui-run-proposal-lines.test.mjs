@@ -471,6 +471,7 @@ function switchApi(rec) {
     const path = url.split('?')[0];
     if (path === '/api/run-defaults') return json({ engine: { value: 'claude' }, execEnv: { value: 'local' }, pr: { open: { value: 'draft' } }, chatSourceBranch: { mode: 'current', needs: [] } });
     if (path === '/api/run' && method === 'POST') { (rec.runs ||= []).push(JSON.parse(opts.body)); return held('runAnswer'); }
+    if (path === '/api/run-sequences' && method === 'POST') { (rec.seqs ||= []).push(JSON.parse(opts.body)); return held('seqAnswer'); }
     if (/\/cards\/card_/.test(url) && method === 'POST') { (rec.cardBodies ||= []).push(JSON.parse(opts.body)); return held('cardAnswer'); }
     if (/\/attachments\/att_/.test(path)) {
       (rec.files ||= []).push(path);
@@ -669,6 +670,74 @@ test('hold: a refusal parked while away is dropped once the card draws its line;
   assert.equal(q(ctx, '.rpc-line'), null);
   assert.doesNotMatch((q(ctx, '.rpc-extra') || { textContent: '' }).textContent, /the workflow is gone/);
   assert.equal(q(ctx, '.rpc-start-label').textContent, 'Start');
+  ctx.panel.destroy();
+});
+
+// M3 review cycle 1, M11: the sequence card keeps the same panel hold (createCardHolds) as the run card.
+const SEQ_CARD = Object.freeze({
+  type: 'run-sequence', title: 'Two in a row', projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/repos/proj',
+  workflowId: 'wf_default', workflowName: 'Default', steps: ['Implementer'], sourceBranch: 'dev', pr: { open: null, mode: 'one' }, named: [],
+  members: [{ position: 1, title: 'One', brief: 'Do one', dependsOn: [] }, { position: 2, title: 'Two', brief: 'Do two', dependsOn: [1] }],
+});
+
+test('sequence hold: a Start held across a chat switch: the rebuilt card reads busy and a press posts nothing (M11)', async () => {
+  const rec = { card: SEQ_CARD };
+  const ctx = await openSwitch(rec);
+  const first = q(ctx, '.rpc-seq');
+  assert.equal(q(ctx, '.rpc-start-label').textContent, 'Start 2 runs');
+  q(ctx, '.rpc-start').click();
+  await ctx.tick(); await ctx.tick();
+  assert.equal(rec.seqs.length, 1);
+  await away(ctx);
+  assert.notEqual(q(ctx, '.rpc-seq'), first, 'the chat switch rebuilt the card');
+  assert.equal(q(ctx, '.rpc-start-label').textContent, 'Starting…');
+  assert.equal(q(ctx, '.rpc-start').getAttribute('aria-disabled'), 'true');
+  pressRaw(q(ctx, '.rpc-start'));
+  pressRaw(q(ctx, '.rpc-decline'));
+  await ctx.tick(); await ctx.tick();
+  assert.equal(rec.seqs.length, 1, 'a press posts nothing');
+  assert.equal((rec.cardBodies || []).length, 0, 'nor a Decline');
+  rec.seqAnswer(409, { error: 'the plans moved on' });
+  for (let i = 0; i < 6; i += 1) await ctx.tick();
+  ctx.flush();
+  assert.match(q(ctx, '.rpc-extra').textContent, /the plans moved on/);
+  assert.equal(q(ctx, '.rpc-start-label').textContent, 'Start 2 runs');
+  ctx.panel.destroy();
+});
+
+test('sequence hold: a refusal that lands while the chat is away shows on the card when it comes back (M11)', async () => {
+  const rec = { card: SEQ_CARD };
+  const ctx = await openSwitch(rec);
+  q(ctx, '.rpc-start').click();
+  await ctx.tick(); await ctx.tick();
+  await openChat(ctx, TID2);
+  rec.seqAnswer(409, { error: 'the plans moved on' });
+  for (let i = 0; i < 6; i += 1) await ctx.tick();
+  await openChat(ctx, TID);
+  for (let i = 0; i < 6; i += 1) await ctx.tick();
+  ctx.flush();
+  assert.match(q(ctx, '.rpc-extra').textContent, /the plans moved on/);
+  assert.equal(q(ctx, '.rpc-start-label').textContent, 'Start 2 runs');
+  ctx.panel.destroy();
+});
+
+test('sequence hold: Decline accepted while the chat is away, Undo elsewhere, back: the card is live and a press posts (M11)', async () => {
+  const rec = { card: SEQ_CARD };
+  const ctx = await openSwitch(rec);
+  q(ctx, '.rpc-decline').click();
+  await ctx.tick(); await ctx.tick();
+  await openChat(ctx, TID2);
+  rec.cardAnswer(200, { ok: true });
+  for (let i = 0; i < 6; i += 1) await ctx.tick();
+  rec.state = 'proposed';   // declined, then undone, while this tab showed another chat
+  await openChat(ctx, TID);
+  for (let i = 0; i < 6; i += 1) await ctx.tick();
+  ctx.flush();
+  assert.equal(q(ctx, '.rpc-line'), null);
+  assert.equal(q(ctx, '.rpc-start').getAttribute('aria-disabled'), null);
+  pressRaw(q(ctx, '.rpc-start'));
+  await ctx.tick(); await ctx.tick();
+  assert.equal((rec.seqs || []).length, 1, 'a press posts');
   ctx.panel.destroy();
 });
 

@@ -125,9 +125,8 @@ test('chip: one widget reads "Show widgets: {title}"; no +N; no mark for written
   r.handle.destroy();
 });
 
-test('chip: no button when no widget has one (Δ6: none can before 01-4)', async () => {
-  const withButton = { ...PLANS, buttons: [{ id: 'go', label: 'Go', propose: { title: 'Go' } }] };
-  const r = rig({ docs: { [A]: doc0([withButton]) } });
+test('chip: no button when no widget has one', async () => {
+  const r = rig({ docs: { [A]: doc0([PLANS]) } });
   r.handle.relayout();
   await settle();
   assert.equal(r.chip.hidden, false);

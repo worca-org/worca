@@ -13,12 +13,14 @@ import { renderStatusDot } from '../status-dot.mjs';
 import { QUESTION_TYPE } from './question-card.mjs';
 import { SCOPE_SWITCH_TYPE } from './scope-switch-card.mjs';
 import { RUN_QUESTION_TYPE } from '../../../src/shared/run-question.mjs';
+import { SEQUENCE_VERB_DONE } from '../../../src/shared/run-sequence-words.mjs';
 
 /** Every card type is in one of these two lists, and a test fails for a new type in neither. A card with no type is a
  *  run proposal. These ask for something or stand for work: one colours its turn's tick and adds the card's status line. */
 export const MOMENT_CARD_TYPES = new Set([PROGRESS_CARD_TYPE, QUESTION_TYPE, RUN_QUESTION_TYPE, ...ASK_COMPOSER_CARD_TYPES, SCOPE_SWITCH_TYPE,
   'ship', 'pull-request', 'run-stop', 'changes', 'route', 'req-change', 'metrics', 'policy', 'proxy', 'away', 'schedule',
-  'model', 'web', 'clone', 'project', 'workspace', 'actions', 'mcp', 'workflow', 'script-approval', 'environment']);
+  'model', 'web', 'clone', 'project', 'workspace', 'actions', 'mcp', 'workflow', 'script-approval', 'environment',
+  'sequence-stop', 'run-sequence']);
 /** And these never show on a moment: receipts and file lists only show what happened; commands are too many to say
  *  anything; a canvas edit is the Workflows chat's and a design card a design chat's, and neither chat has the track. */
 export const NOT_MOMENT_CARD_TYPES = new Set(['receipt', 'files', 'command', 'canvas-edit', 'design-round', 'design-questions',
@@ -26,6 +28,8 @@ export const NOT_MOMENT_CARD_TYPES = new Set(['receipt', 'files', 'command', 'ca
 const GONE_STATES = new Set(['declined', 'dismissed', 'superseded']);   // Declined, or a newer proposal replaced it: nothing on its moment
 const DONE_STATES = new Set(['applied', 'saved', 'started', 'scheduled', 'answered']);
 const RUN_DONE = new Set(['ready', 'in-review', 'merged']);
+/** A run sequence's state (plan 04) → the run state its mark takes on a moment (05-5): a stop is on a failure. */
+const SEQUENCE_RUN = Object.freeze({ working: 'working', 'needs-you': 'needs-you', waiting: 'waiting', stopped: 'failed', canceled: 'stopped', done: 'ready' });
 
 const firstLine = (text) => (String(text ?? '').split('\n').find((l) => l.trim()) || '').replace(/\s+/g, ' ').trim();
 const cardTitle = (card, word) => firstLine(card.title || card.summary || card.brief || card.name) || word;
@@ -121,6 +125,13 @@ export function cardStatus({ block, el }) {
       line: (status && status.dataset.text) || (feature ? 'Feature' : 'Run'),
       mark: unknown ? { ...markOf(run), ...PR_UNKNOWN_LOOK } : markOf(run) };
   }
+  // Several runs in a row that started (05-5, C15): the card's one line carries the sequence's state and word.
+  if (card.type === 'run-sequence' && state === 'started') {
+    const status = el && typeof el.querySelector === 'function' ? el.querySelector('.rpc-line[data-line="started"]') : null;
+    const run = (status && Object.hasOwn(SEQUENCE_RUN, status.dataset.state) && SEQUENCE_RUN[status.dataset.state]) || '';
+    const tone = run === 'needs-you' ? 'wait' : run === 'failed' ? 'fail' : run === 'ready' ? 'ok' : 'other';
+    return { tone, name: firstLine(card.title) || 'Runs', line: (status && status.dataset.text) || 'Runs', mark: markOf(run) };
+  }
   const made = (tone, name, line, mark = null) => (tone === 'wait' ? { tone, name, line: 'Waiting for you', mark: toneMark('wait') } : { tone, name, line, mark });
   if (card.type === QUESTION_TYPE) {
     const tone = toneOf(state);
@@ -129,6 +140,12 @@ export function cardStatus({ block, el }) {
   if (card.type === RUN_QUESTION_TYPE) {   // a run's question (plan 06): its heading; answered by you or elsewhere, else closed
     const tone = toneOf(state);
     return made(tone, firstLine(card.summary) || 'Question', state === 'answered' ? 'Answered' : 'Not answered', toneMark(tone));
+  }
+  if (card.type === 'sequence-stop') {   // plan 04 C9: a stopped run sequence waits for you; answered, it says how
+    const name = firstLine(card.title) || 'Run sequence';
+    if (state === 'proposed') return made('wait', name, '');
+    const verb = card.result && Object.hasOwn(SEQUENCE_VERB_DONE, card.result.verb) ? card.result.verb : 'none';
+    return made(verb === 'none' ? 'other' : 'ok', name, SEQUENCE_VERB_DONE[verb]);
   }
   if (state === 'failed') return made('fail', cardTitle(card, 'Proposal'), 'Failed', markOf('failed'));
   if (card.type === 'workflow-build') return made(toneOf(state), cardTitle(card, 'Plan'), 'Plan');

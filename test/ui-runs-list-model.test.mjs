@@ -332,6 +332,28 @@ test('a chain member that needs you raises its group row into Needs you (needs b
   assert.equal(countNeedsYou({ live: [{ pipelineId: 'p2', status: 'running', ask: true }] }), 1);
 });
 
+test('a sequence group row folds its runs and its waiting tickets, and a waiting member\'s href is #group/seq_…', () => {
+  // Plan 04 C10: app.js runsGroupItem sends a waiting member's href as the sequence's own page and marks its ticket.
+  const wait = (n) => ({ position: n, title: `Run ${n}`, pipelineId: null, ticketId: `t${n}`, kind: 'sched', href: '#group/seq_1',
+    run: { ticket: { status: 'scheduled', runAt: null, after: { index: n - 1 }, held: false, sequence: true } } });
+  const groups = [{ id: 'seq_1', groupKind: 'sequence', title: 'Invites', members: [
+    { position: 1, title: 'Run 1', pipelineId: 'p1', runId: 'r1', kind: 'live', href: '#running/r1', run: { status: 'running' } }, wait(2), wait(3)] }];
+  const scheduled = [2, 3].map((n) => ({ id: `t${n}`, title: `Run ${n}`, status: 'scheduled', after: { kind: 'run', id: `p${n - 1}` }, groupKey: 'g', groupName: 'G' }));
+  const m = buildRunsModel({ live: [liveIt('r1', { pipelineId: 'p1' })], scheduled, groups, now: NOW });
+  assert.deepEqual(keysOf(m), ['chain:seq_1'], 'one group row: the run and both waiting tickets fold into it');
+  const g = rowsOf(m)[0];
+  assert.deepEqual([g.groupKind, g.href, g.count], ['sequence', '#group/seq_1', '0/3']);
+  assert.deepEqual(g.members.map((mb) => [mb.href, mb.model.state, mb.model.line, mb.model.actions]), [
+    ['#running/r1', 'starting', 'Starting', ['stop']],
+    ['#group/seq_1', 'waiting', 'Waiting · starts after run 1', []],
+    ['#group/seq_1', 'waiting', 'Waiting · starts after run 2', []]]);
+  // Plan 04 C11: the sequence opens its own PR, so a finished sequence row offers no Create PR (a chain does).
+  const done = (n) => ({ position: n, title: `Run ${n}`, pipelineId: `p${n}`, kind: 'hist', run: { status: 'done' } });
+  const finished = { id: 'seq_2', groupKind: 'sequence', title: 'Done', members: [done(1), done(2)] };
+  assert.deepEqual([groupRow(finished, { now: NOW }).model.state, groupRow(finished, { now: NOW }).model.actions], ['ready', []]);
+  assert.deepEqual(groupRow({ ...finished, groupKind: 'chain' }, { now: NOW }).model.actions, ['ship']);
+});
+
 test('one ship flow (D8): a kept all-done chain without PRs adds 0 to Needs you', () => {
   const history = [histIt('k1', { pr: null, run: { status: 'done' } }), histIt('k2', { pr: null, run: { status: 'done' } })];
   const groups = [{ id: 'p:k1', groupKind: 'chain', title: 'Kept', members: [
@@ -1424,9 +1446,10 @@ test('s7 owner direction: the Runs badge counts a feature held for your confirma
   assert.equal(model.sections.find((s) => s.id === 'needs')?.rows.length || 0, 0);
   // A stale hold on an unmarked group is never counted.
   assert.equal(countNeedsYou({ history, groups: [{ ...plain, hold }] }), 0, 'unmarked: not counted');
-  // app.js passes the groups only while the flag is on.
+  // app.js passes the groups only while the flag is on; plan 04 Δ1: the run sequences (a stop) whatever the flag.
   const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  assert.match(app, /groups: flagOn\('shaperSmallRuns'\) \? state\.runGroups \|\| \[\] : \[\]/);
+  assert.match(app, /groups: needsYouGroups\(\),/);
+  assert.match(app, /return flagOn\('shaperSmallRuns'\) \? all : all\.filter\(\(g\) => g && g\.kind === 'sequence'\);/);
 });
 
 // ── Slice 9 (owner direction): a feature waiting only for a Verifier note's Acknowledge needs you, as a confirmation does ──
@@ -2207,4 +2230,34 @@ test('s9: finished rounds keep their outcome words and draw no stage block, even
     assert.equal(item.querySelector('.runs-row-sub').textContent, word);
     assert.equal(item.querySelector('.runs-stage'), null, word);
   }
+});
+
+test('a stopped sequence\'s row is in Needs you and reads “Invites” failed', () => {
+  // Plan 04 C10 / Δ1: a stopped run sequence (GET /api/run-groups' group, kind sequence) is ONE Needs you item, in the
+  // list, the Runs badge and Activity, whatever the small-runs flag; its row's line is the stop's head.
+  const stop = { position: 2, title: 'Invites', reason: 'failed', waiting: 1, alsoSkips: [], ticketId: 't2' };
+  const server = { id: 'seq_0a1b2c3d', kind: 'sequence', title: 'Onboarding', projectKey: 'k', planning: null, state: 'stopped', stop,
+    members: [{ position: 1, title: 'Roles', pipelineId: 'p1', ticketId: 't1', status: 'done' },
+      { position: 2, title: 'Invites', pipelineId: 'p2', ticketId: 't2', status: 'error' },
+      { position: 3, title: 'Billing', pipelineId: null, ticketId: 't3', status: null, after: 2 }] };
+  const item = { id: server.id, groupKind: 'sequence', title: server.title, stop, members: [
+    { position: 1, title: 'Roles', pipelineId: 'p1', kind: 'hist', run: { status: 'done' } },
+    { position: 2, title: 'Invites', pipelineId: 'p2', kind: 'hist', run: { status: 'error' } }] };
+  const row = groupRow(item, { now: NOW });
+  assert.equal(row.stop, stop);
+  assert.deepEqual([row.needs, row.needsIcon], [true, 'fail']);
+  assert.equal(listLine(row, { time: '14:59' }), '“Invites” failed · 14:59');
+  assert.equal(listLine(row, { section: 'needs', time: '14:59' }), '“Invites” failed · 14:59', 'in Needs you too');
+  assert.equal(listLine(groupRow({ ...server, groupKind: 'sequence', stop: { ...stop, reason: 'stopped' } }, { now: NOW })), '“Invites” was stopped');
+  const m = buildRunsModel({ history: [histIt('p1', { status: 'done' }), histIt('p2', { status: 'error' })], groups: [item], now: NOW });
+  assert.deepEqual(m.sections.find((s) => s.id === 'needs').rows.map((r) => r.key), ['chain:seq_0a1b2c3d']);
+  assert.equal(m.counts.needs, 1);
+  // The badge: one stop, one item; none without the stop; none when the stopped member is already counted (its own item).
+  assert.equal(countNeedsYou({ groups: [server] }), 1);
+  assert.equal(countNeedsYou({ groups: [{ ...server, stop: null }] }), 0);
+  assert.equal(countNeedsYou({ live: [{ runId: 'r2', pipelineId: 'p2', status: 'error', unread: true }], groups: [server] }), 1,
+    'the failed run is counted live: the stop adds nothing');
+  assert.equal(countNeedsYou({ live: [{ runId: 'r1', pipelineId: 'p1', status: 'error', unread: true }], groups: [server] }), 2,
+    'another member counted does not count for the stop');
+  assert.deepEqual(RL.needsYouStops({ groups: [server, { ...server, id: 'seq_2', stop: null }] }).map((g) => g.id), ['seq_0a1b2c3d']);
 });

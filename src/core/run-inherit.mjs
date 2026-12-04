@@ -13,7 +13,7 @@ import { createWriteStream, rmSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { findPipelineRowById, listArtifacts, openArtifactUnder, resolveIndexedArtifactFileForRow } from './artifacts.mjs';
+import { findPipelineRowById, listArtifacts, openArtifactUnder, resolveIndexedArtifactFileForRow, runDirForRow } from './artifacts.mjs';
 import { readRunSetup } from './run-presets-store.mjs';
 import { scheduleStageDir } from './scheduler.mjs';
 import { OLD_SHAPER_WORKFLOW_IDS } from './graph/builtin-workflows.mjs';
@@ -78,7 +78,7 @@ function keepsEngineConsent(pipelineId, body) {
 }
 
 /** The names of a run's attached files: the ones kept at the start (they survive Archive), else its `extra` artifacts. */
-async function extrasNamesOf(row) {
+export async function runFileNames(row) {
   if (typeof row.extras_names === 'string') {
     try { const v = JSON.parse(row.extras_names); if (Array.isArray(v)) return v.filter((n) => typeof n === 'string' && n); } catch { /* fall through */ }
   }
@@ -110,6 +110,38 @@ export async function copyRunFiles(runDir, names, destDir) {
 }
 
 /**
+ * The named attached files of run `pipelineId`, copied into `destDir` (plan 03 C3, O12: the files that go with one
+ * plan). The run folder is found from the row (runDirForRow); each copy goes through copyRunFiles (no link, a regular
+ * file, one hard link only). A name that is not one of the run's files (runFileNames), or whose copy failed, is in
+ * `missing`. Never throws.
+ * @returns {Promise<{ paths: string[], missing: string[] }>}
+ */
+export async function stageRunFiles(pipelineId, names, destDir) {
+  const asked = Array.isArray(names) ? names : [];
+  const paths = [];
+  const missing = [];
+  let row = null;
+  let known = new Set();
+  let runDir = null;
+  try {
+    row = typeof pipelineId === 'string' && pipelineId ? findPipelineRowById(pipelineId) : null;
+    if (row && !row.deleted_at) {
+      known = new Set(await runFileNames(row));
+      runDir = await runDirForRow(row);
+    }
+  } catch { runDir = null; }
+  for (const name of asked) {
+    let copied = [];
+    if (runDir && typeof name === 'string' && known.has(name)) {
+      try { copied = await copyRunFiles(runDir, [name], destDir); } catch { copied = []; }
+    }
+    if (copied.length) paths.push(copied[0]);
+    else missing.push(name);
+  }
+  return { paths, missing };
+}
+
+/**
  * The origin run's attached files, copied into a folder worca owns for one derived start. `drop` removes that folder:
  * the caller calls it once the new run has its own copy (invokeStartRun's staging copies them before it returns;
  * startRunAs's `_dropOnceCopied` waits for the new run's createPipeline). Empty when the run has none, is gone, or
@@ -121,7 +153,7 @@ export async function stageInheritedFiles(pipelineId) {
   try {
     const row = typeof pipelineId === 'string' && pipelineId ? findPipelineRowById(pipelineId) : null;
     if (!row || row.deleted_at) return none;
-    const names = await extrasNamesOf(row);
+    const names = await runFileNames(row);
     let runDir = null;
     for (const name of names) {
       const hit = await resolveIndexedArtifactFileForRow(row, `extras/${name}`);

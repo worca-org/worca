@@ -40,6 +40,7 @@ import { paintWorkLine } from './shape/work-line.mjs';
 import { effortOn } from './shape/effort-word.mjs';
 import { memberStatusOf, HELD_TURN_WORD } from '../../src/shared/shape/run-status.mjs';
 import { isNeedsYouHold } from '../../src/shared/shape/ship-ledger.mjs';
+import { sequenceStopHead } from '../../src/shared/run-sequence-words.mjs';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -322,6 +323,7 @@ const holdNeedsYou = (g) => isNeedsYouHold(g.hold) && isNeedsYouHold(groupModelO
  *  round holding it, a confirmation or notes hold needs you (confirmHeldCount). groupModel runs only when the server
  *  sent checks. */
 function groupNeedsYou(g, counted) {
+  if (g && g.stop) return sequenceStopNeedsYou(g, counted);
   if (!g || !g.smallRuns) return false;
   const model = Array.isArray(g.checks) && g.checks.length ? groupModelOf(g) : null;
   if (!model) return holdNeedsYou(g);
@@ -334,9 +336,25 @@ function groupNeedsYou(g, counted) {
  *  features a failed or asking Verifier round holds. */
 export function countNeedsYou(src = {}) {
   const { live, history } = needsYouItems(src);
-  const counted = new Set([...live.map((r) => r.pipelineId), ...history.map((p) => p.id)].filter(Boolean).map(String));
+  const counted = countedPipelines({ live, history });
   const groups = (Array.isArray(src.groups) ? src.groups : []).filter((g) => groupNeedsYou(g, counted)).length;
   return live.length + history.length + groups;
+}
+
+/** The pipeline ids Needs you already lists on their own (needsYouItems' live items and History rows). */
+const countedPipelines = ({ live, history }) => new Set([...live.map((r) => r.pipelineId), ...history.map((p) => p.id)].filter(Boolean).map(String));
+
+/** Plan 04 Δ1: a stopped run sequence (GET /api/run-groups' group with a `stop`) needs you once, whatever the small-runs
+ *  flag, unless the member that stopped is already counted on its own (one stop, one item). Positions are 1-based. */
+function sequenceStopNeedsYou(g, counted) {
+  const mb = (Array.isArray(g.members) ? g.members : []).find((m) => m && Number(m.position) === Number(g.stop.position));
+  return !(mb && mb.pipelineId && counted.has(String(mb.pipelineId)));
+}
+
+/** The stopped run sequences Needs you lists as their own items (the top bar's Activity rows; countNeedsYou counts them). */
+export function needsYouStops(src = {}, items = needsYouItems(src)) {
+  const counted = countedPipelines(items);
+  return (Array.isArray(src.groups) ? src.groups : []).filter((g) => g && g.stop && sequenceStopNeedsYou(g, counted));
 }
 
 function baseRow(kind, st, fields, when, now) {
@@ -584,6 +602,8 @@ export function listLine(row, { section = '', time = '' } = {}) {
     // One next step (R-po-5, D10): a marked feature's step, said once as text with the row's own time and its project;
     // a paused feature reads its pause, whatever an earlier run's reason line would say.
     if (isYourTurn(row.next)) return and(row.next.title, time, row.groupName);
+    // Plan 04 C10: a stopped run sequence says its stop's head, in every section.
+    if (row.stop) return and(sequenceStopHead(row.stop), time);
     // Slice 22 (D5): a re-planning or closed feature says its step's own words, never "Stopped at run N".
     if (row.next && row.next.state) return and(row.next.detail, time, row.groupName);
     if (row.next && row.next.kind === 'paused') {
@@ -670,6 +690,10 @@ export function costTitle(r) {
   return r.cost == null ? 'Cost unknown' : `Cost ${fmtUsd(r.cost)}`;
 }
 
+/** The group model's kind: a feature and a run sequence keep theirs (a sequence offers no chain Create PR, plan 04 C11);
+ *  a user group and a Run-after chain read as a chain. */
+const modelKind = (k) => (k === 'feature' || k === 'sequence' ? k : 'chain');
+
 /** One group (chain, feature or user group) as a list row. Members keep their order; `count` is "2/3". */
 /** A server group's groupModel, as its list row reads it (groupRow, and the badge's groupNeedsYou). */
 function groupModelOf(g, { now = Date.now() } = {}) {
@@ -677,7 +701,7 @@ function groupModelOf(g, { now = Date.now() } = {}) {
   const runOf = (mb) => mb.run || (mb.status ? { status: mb.status } : {});
   const raw = (g.members || []).map((mb) => ({ ...runOf(mb), memo: mb.memo || null, ...(heldForTurn(mb) ? { heldTurn: true } : {}) }));
   const planningRaw = g.planning ? { ...runOf(g.planning), memo: g.planning.memo || null } : null;
-  return groupModel({ kind: g.groupKind === 'feature' ? 'feature' : 'chain', title: g.title, members: raw,
+  return groupModel({ kind: modelKind(g.groupKind), title: g.title, members: raw,
     planning: planningRaw, pr: g.pr || null, memo: g.memo || null, hold: g.hold || null, ...(Array.isArray(g.checks) ? { checks: g.checks } : {}) }, { now });
 }
 
@@ -709,9 +733,10 @@ export function groupRow(g, { now = Date.now() } = {}) {
     runId: (cur && cur.runId) || '', pipelineId: (cur && cur.pipelineId) || '', projectKey: '',
     title: String(g.title || '(untitled)'), status: '', groupKey: String(g.groupKey || ''), groupName: String(g.groupName || ''),
     // Slice 7 (D3): a feature held for your confirmation sits in Needs you too (no member asks: no icon).
-    by: '', unread: false, needs: members.some((mb) => mb.needs) || isNeedsYouHold(model.hold) || !!checkNeeds || yourTurn, time: '', sortMs: now, dispatchMs: firstAt, open: false,   // set by buildRunsModel (D29)
+    by: '', unread: false, needs: members.some((mb) => mb.needs) || isNeedsYouHold(model.hold) || !!checkNeeds || yourTurn || !!g.stop, time: '', sortMs: now, dispatchMs: firstAt, open: false,   // set by buildRunsModel (D29)
     // cmpNeeds ranks by needsIcon || icon (ask, paused, fail); a group takes its most urgent member's.
-    needsIcon: NEEDS_ICON.find((ic) => members.some((mb) => mb.needs && NEEDS_ICON_OF[mb.model.state] === ic)) || checkNeeds || '',
+    // Plan 04 C10: a stopped run sequence takes the failed icon when no member says more.
+    needsIcon: NEEDS_ICON.find((ic) => members.some((mb) => mb.needs && NEEDS_ICON_OF[mb.model.state] === ic)) || checkNeeds || (g.stop ? NEEDS_ICON_OF.failed : ''),
     model, count: model.count.text, members,
     costUsd: groupCostUsd(g, g.liveCost || {}, g.costMemo || null),
     // The planning run's keys too, so its own list row folds into the group.
@@ -723,6 +748,8 @@ export function groupRow(g, { now = Date.now() } = {}) {
     ...(g.working ? { working: true, plain: !!g.plain } : {}),
     // One next step (R-po-5): the feature's step in the reader's wording; a step that waits on the person needs you.
     ...(g.next ? { next: g.next } : {}),
+    // Plan 04 C10: a stopped run sequence's stop ({ position, title, reason, waiting, alsoSkips }): Needs you and its line.
+    ...(g.stop ? { stop: g.stop } : {}),
   };
 }
 
@@ -922,7 +949,7 @@ export function buildRunsModel({
     const row = groupRow(g, { now });
     // A live round runs its member (D5), but rounds are not members: the count ("3/3") is the members' own runs'.
     if (g !== groups[gi] && g.members.some((mb) => mb.roundsLive)) {
-      row.count = groupModel({ kind: g.groupKind === 'feature' ? 'feature' : 'chain', members: groups[gi].members.map((mb) => mb.run || {}) }, { now }).count.text;
+      row.count = groupModel({ kind: modelKind(g.groupKind), members: groups[gi].members.map((mb) => mb.run || {}) }, { now }).count.text;
     }
     for (const mb of row.members) {
       if (!mb.rounds || !mb.rounds.length) continue;

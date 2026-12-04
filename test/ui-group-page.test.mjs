@@ -96,6 +96,27 @@ test('runReceipts: plan and review receipts from the recorded run, no fetch; non
   assert.deepEqual(runReceipts({ status: 'done', pr: null }), []);
 });
 
+test('plan 04 C10: a stopped run sequence\'s head carries Cancel the rest, Skip, Retry and no Create PR; its line says the stop', () => {
+  const doc = trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
+  const stop = { position: 2, title: 'Invites', reason: 'failed', waiting: 1, alsoSkips: [] };
+  const seq = (over = {}) => groupRow({ id: 'seq_0a1b2c3d', groupKind: 'sequence', title: 'Onboarding', stop, members: [
+    { position: 1, title: 'Roles', pipelineId: 'p1', status: 'done' },
+    { position: 2, title: 'Invites', pipelineId: 'p2', status: 'error' },
+    { position: 3, title: 'Billing page', pipelineId: null, ticketId: 't3', status: null, ticket: { status: 'scheduled', held: true, sequence: true } }], ...over }, { now: NOW });
+  const paint = (r) => { const heads = []; const root = buildGroupPage(doc);
+    paintGroupPage(root, { row: r, project: 'p', tab: 'runs' }, { ...NOOP, paintHead: (acts, slot, head) => heads.push(head) });
+    return { root, head: heads.at(-1) }; };
+  const { root, head } = paint(seq());
+  assert.equal(head.cta, null, 'owned: no Create PR');
+  assert.deepEqual(head.after.map((b) => b.id), ['seq-cancel', 'seq-skip', 'seq-retry']);
+  assert.equal(root.querySelector('.gpage-card .run-status').dataset.text, '“Invites” failed. 1 run after it is waiting.');
+  // Answered (no stop): no answers, and a done sequence still draws no Create PR.
+  const settled = paint(seq({ stop: null, members: [{ position: 1, title: 'Roles', pipelineId: 'p1', status: 'done' }] }));
+  assert.deepEqual(settled.head.after, []);
+  assert.equal(settled.head.cta, null);
+  assert.notEqual(settled.root.querySelector('.gpage-card .run-status').dataset.text, '“Invites” failed. 1 run after it is waiting.');
+});
+
 test('one ship flow: PR controls sit on the status line, never in the bar; Create PR, View PR ▾ or View PRs ▾', () => {
   const doc = trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
   const gh = (n) => ({ url: `https://github.com/o/r/pull/${n}`, number: n, state: 'OPEN' });

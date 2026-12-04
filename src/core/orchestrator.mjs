@@ -106,7 +106,9 @@ import { assembleShape, normalizeShape, ShapeError } from '../shared/graph/assem
 import { blockingIssues } from '../shared/graph/verdict.mjs';
 import { RECIPE_SHAPES } from './auto/recipes.mjs';
 import { fingerprintProject, fingerprintWorkspace } from './auto/fingerprint.mjs';
-import { classifyTask, ClassifierError } from './auto/classify.mjs';
+import { classifyTask, ClassifierError, TASK_TEXT_CAP } from './auto/classify.mjs';
+import { readPlanCopy } from './run-plan.mjs';
+import { PLAN_ONLY_REQUEST, planCopyName } from '../shared/plan-input.mjs';
 import { autoCandidates, findEquivalentWorkflow } from './auto/match.mjs';
 import { buildProposal, sanitizeProposalAnswer, remapTunables, mintAutoWorkflowId } from './auto/proposal.mjs';
 import { resolveAutoModel } from './auto/model.mjs';
@@ -565,7 +567,9 @@ export class GraphOrchestrator extends RunHarness {
       : await fingerprintProject(this.projectDir);
     this._log('orchestrator', 'info', `auto: fingerprint ${Buffer.byteLength(fingerprint, 'utf8')} B`);
     const extras = await this._autoExtras();
-    const taskText = this.pipeline?.promptText || this.opts.prompt || '';
+    // Plan 03 (03-1b Δ3): a plan-only run has no request; the plan, capped like any task text, is what Auto classifies.
+    const taskText = this.pipeline?.promptText || this.opts.prompt
+      || ((await readPlanCopy(this.pipeline, await this._collectExtras()))?.text || '').slice(0, TASK_TEXT_CAP);
     const classify = this._classify || ((input) => classifyTask(input));
     for (;;) {
       this._checkAbort();
@@ -662,6 +666,8 @@ export class GraphOrchestrator extends RunHarness {
       engine: helper,                                  // the classifier's own spawn: Claude on a Cursor run
       domain: 'coding',                                // the domain the assembler stamps: coding + shared + general agents are offered
       humanInLoop: this.humanInLoop, feedback: [...this._auto.feedback], priorShape: this._auto.prior,
+      // Plan 03 C6: a run given a plan answers Auto's own recipe in its first round; after Revise the classifier decides.
+      givenPlan: !!this.pipeline?.planRef && this._auto.feedback.length === 0,
       // D6 amendment (2026-09-07): the classifier may Grep/Glob/Read the RUN'S OWN checkout to
       // size the change — this.runCwd is set by _setupRunRoot before the run() hook
       // and rehydrated by _reattachCheckouts before the resume() hook. It is never the
@@ -922,7 +928,10 @@ export class GraphOrchestrator extends RunHarness {
   /** Attached files as the classifier sees them: names, plus the first 2 KB of text files. */
   async _autoExtras() {
     const out = [];
+    // Plan 03 (03-1b Δ4): the plan's copy is the task, not an attached file: Auto never sees the plan twice.
+    const planCopy = this.pipeline?.planRef ? planCopyName(this.pipeline.planRef.sha256) : null;
     for (const f of await this._collectExtras()) {
+      if (f.name === planCopy) continue;
       const ext = extname(f.name).toLowerCase();
       let text;
       if (['.md', '.txt', '.json', '.yaml', '.yml', '.csv', '.toml'].includes(ext)) {
@@ -1157,14 +1166,18 @@ export class GraphOrchestrator extends RunHarness {
     // Shaper small runs B2 (D5, D9): the Start step, before any node runs (a fresh run, or a resume at S0).
     if (!resume || !this._resumeSnapshot) await this._careStart({ fresh: !resuming });
     const { ports, loops } = this.resolved;
-    this.extrasFiles = await this._collectExtras();
+    // Plan 03 C5: a run given a plan reads its copy on every _engineRun (a resumed run renders the same bytes); the
+    // copy is the document's ## Plan, so it is left out of the attached files. A missing copy stops the run.
+    const allExtras = await this._collectExtras();
+    const plan = await readPlanCopy(this.pipeline, allExtras);
+    this.extrasFiles = plan ? allExtras.filter((e) => e.path !== plan.path) : allExtras;
     // The task document is pre-rendered ONCE: the Task card publishes it and
     // every entry agent binds that same file. Byte-identical to v1's seeded task
     // file (the same renderer), so the Task card's document matches what v1
     // handed its entry node.
     // A Memory defragment run appends the scope's health (run-harness.mjs _defragBrief — '' on
     // every other run, so their document stays byte-identical).
-    this._taskArtifact = { text: renderPromptArtifact(this.pipeline.promptText, this.extrasFiles) + await this._defragBrief() };
+    this._taskArtifact = { text: renderPromptArtifact(this.pipeline.promptText, this.extrasFiles, plan) + await this._defragBrief() };
     // Requirements features attached at start: nothing runs until the person agrees to every one that is not Ready.
     await this._attachedAgreementGate();
     // Session groups (Task 45): one SessionHost per session the gate resolved; the kill switch builds nothing (C36).
@@ -3297,7 +3310,8 @@ export class GraphOrchestrator extends RunHarness {
       repos: this._reposCtx(),
       pipelineDir: this.pipeline.dir,
       pipelineId: this.pipeline.id,
-      taskPrompt: this.pipeline.promptText,
+      // Plan 03 C5: with a plan and no request, an agent's own request reads PLAN_ONLY_REQUEST.
+      taskPrompt: this.pipeline.promptText || (this.pipeline.planRef ? PLAN_ONLY_REQUEST : ''),
       toolInstruction: this.toolInstruction,
       shape: this.runShape,
       claudeSettingSources: this._claudeSettingSources(),   // #943 C3: ['project'], or null = every source (opt-in / sign-in)

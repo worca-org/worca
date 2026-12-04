@@ -15,6 +15,7 @@ test('group chip: the kind word', () => {
   assert.equal(groupKindWord({ groupKind: 'feature' }), 'Feature');
   assert.equal(groupKindWord({ groupKind: 'chain' }), 'Chain');
   assert.equal(groupKindWord({ groupKind: 'user' }), 'Group');
+  assert.equal(groupKindWord({ groupKind: 'sequence' }), 'Run sequence');
 });
 
 test('pageModel strips the one PR reference from the line, and only that', () => {
@@ -38,6 +39,13 @@ test('crumbs: Runs › group › Run 2 for a member, Runs › group for a group 
   assert.equal(nav.querySelectorAll('.rd-crumb-sep svg').length, 2);   // the chevron icon, never a typed "›"
   paintCrumbs(nav, []);
   assert.equal(nav.hidden, true);
+});
+
+test('runCrumbs for a sequence member: Runs › Team accounts › Run 2 of 4', () => {
+  const seq = home({ row: { groupKind: 'sequence', groupId: 'seq_0123456789ab', title: 'Team accounts' }, position: 2, total: 4 });
+  assert.deepEqual(runCrumbs(seq), [{ label: 'Runs', href: '#runs' }, { label: 'Team accounts', href: '#group/seq_0123456789ab' }, { label: 'Run 2 of 4' }]);
+  assert.equal(runCrumbs(home({ position: 2, total: 4 })).at(-1).label, 'Run 2', 'every other group reads Run {k}');
+  assert.equal(runCrumbs({ ...seq, position: null }).at(-1).label, 'Run');
 });
 
 test('facts block: one row per fact, hidden while empty', () => {

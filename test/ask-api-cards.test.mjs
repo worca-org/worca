@@ -390,6 +390,30 @@ test('undo: dismissed → proposed; proposed → proposed is 409 card is propose
   ]);
 });
 
+test('05-5 (C4, C15): a run-sequence card declines and undoes as a run proposal; its context line names the count and project', async () => {
+  const store = await import('../src/core/ask/store.mjs');
+  const t = await newThread();
+  const id = 'card_0000a5e1';
+  const card = { type: 'run-sequence', title: 'Team invites', projectKey, projectName: 'demo', projectDir, workflowId: 'wf_default',
+    workflowName: 'Default', steps: [], sourceBranch: null, pr: { open: null, mode: 'one' }, named: [],
+    members: [{ position: 1, title: 'A', brief: 'a', dependsOn: [] }, { position: 2, title: 'B', brief: 'b', dependsOn: [1] }] };
+  store.appendMessage(t.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id, state: 'proposed', card }] });
+  const flip = (state) => post(`/api/ask/threads/${t.id}/cards/${id}`, { state });
+  const ctx = await mod._testing.resolveAskContext(t.id, {}, []);
+  assert.deepEqual((ctx.cards || []).find((c) => c.id === id), { id, type: 'run-sequence', state: 'proposed', count: 2, targetName: 'demo' });
+  const dis = await flip('dismissed');
+  assert.equal(dis.status, 200);
+  assert.equal((await dis.json()).block.state, 'dismissed');
+  const back = await flip('proposed');
+  assert.equal(back.status, 200, 'Undo brings a declined sequence card back');
+  assert.equal((await back.json()).block.state, 'proposed');
+  const again = await flip('proposed');
+  assert.deepEqual([again.status, (await again.json()).error], [409, 'card is proposed']);
+  store.updateCardBlock(t.id, id, { state: 'started', sequenceId: 'seq_0123456789ab' });
+  const started = await flip('dismissed');
+  assert.deepEqual([started.status, (await started.json()).error], [409, 'card is started']);
+});
+
 test('a superseded card cannot start (409), and no run is created', async () => {
   const { updateCardBlock } = await import('../src/core/ask/store.mjs');
   const { thread, card } = await proposeCard({ projectKey }, 'propose one to supersede');

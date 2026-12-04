@@ -2,10 +2,11 @@
 // "Create a PR when a run finishes": the server-side step that runs once a run has settled (after teardown committed its
 // work). It reads the decision the run saved at its start (pipelines.pr_auto, src/core/pr-auto.mjs) and opens the PR through
 // the server's own PR paths, attributed to the person who started the run. A Shaper feature's slices follow the feature's
-// copy: `each` opens a stacked PR per slice, `one` opens a single PR once the whole feature is done.
+// copy: `each` opens a stacked PR per slice, `one` opens a single PR once the whole feature is done. A run sequence's member
+// follows its sequence (plan 04 C11): `stacked` opens a PR per member, `one` opens one PR when the sequence ends.
 // Nothing here changes a run's status or throws into the caller: every problem becomes a recorded, logged outcome.
 
-import { PR_OPEN_LABELS, prExemptText } from '../shared/pr-auto.mjs';
+import { PR_OPEN_LABELS, PR_SEQUENCE_WAITING, prExemptText } from '../shared/pr-auto.mjs';
 import { LEGACY_PER_RUN_REASON } from '../shared/shape/ship-ledger.mjs';
 import { noteHoldText, fixRunHoldText, fixRunPending } from '../shared/shape/note-answers.mjs';
 import { readRunPrAuto, setRunPrOutcome, featurePrSetting, setFeaturePrOutcome, logToRun } from './pr-auto.mjs';
@@ -21,9 +22,13 @@ import { asPersonMode } from './github-credentials.mjs';
 import { personGithubToken } from './broker-client.mjs';
 import { forgeOf, parseRemoteUrl } from './forge.mjs';
 import { workspaceMembers } from './workspace-prs.mjs';
+import { readRunSequence, sequenceOfPipeline, sequenceOwner, setSequencePrUrl } from './run-sequences.mjs';
 
 const SETTLED = new Set(['done', 'error', 'stopped']);
 const NOT_OPENED = 'Pull request not opened';
+const SEQUENCE_CANCELED = 'the run sequence was canceled';
+/** openSequencePr's answer when no finished member kept a branch (recorded as skipped, not failed). */
+export const NO_WORK = 'the runs committed no work';
 
 /**
  * Can the starter's own GitHub account push? Only asked when PRs must go out as a person (WORCA_GH_AS_PERSON) and a target
@@ -53,6 +58,7 @@ const DEFAULTS = {
   featureOfPipeline, featureView, featureThread, featureRootSource, featureBase, acceptanceRefusal, roundOrigin, verifyCheckOfPipeline, smallRunsOfFeature,
   smallRunsOn: () => shaperSmallRunsOn(),
   readPrState, readMemberPrStates, readState: readPipelineStateById, branchExists, commitsAhead, addNotification, withBillTo, accountCheck,
+  readRunSequence, sequenceOfPipeline, sequenceOwner, setSequencePrUrl, noteSequenceStates: async () => {},
   now: () => new Date().toISOString(),
   pushRemoteUrls: async () => [], live: () => null, changed: () => {}, postNotice: () => {},
 };
@@ -63,13 +69,15 @@ const keptBranch = (st) => (st ? [st.branch, ...Object.values(st.branches || {})
 
 /**
  * @param {object} deps  the server's: openRunPrs(pipelineId, { draft, actor, onDraftFallback }), openMemberPr(pipelineId, {…}),
- *   shipFeatureNow(featureId, 'one', {…}), postNotice(threadId, text), live(pipelineId), changed(kind),
+ *   shipFeatureNow(featureId, 'one', {…}), openSequencePr(view, { actor, draft, onDraftFallback }), noteSequenceStates(),
+ *   postNotice(threadId, text), live(pipelineId), changed(kind),
  *   pushRemoteUrls(repoDirs) → Promise<string[]>; any core dep above can be replaced (tests).
  */
 export function createPrAutoFinisher(deps = {}) {
   const d = { ...DEFAULTS, ...deps };
   const runsBusy = new Set();
   const featuresBusy = new Set();
+  const sequencesBusy = new Set();
   const outcome = (status, final, extra = {}) => ({ status, final, ...extra, at: d.now() });
   // Run-log lines are appended in order, and each entry point waits for them before it settles.
   let logChain = Promise.resolve();
@@ -147,25 +155,48 @@ export function createPrAutoFinisher(deps = {}) {
     return record(st.id, outcome('failed', true, { reason: r.error }));
   }
 
+  /** A stacked member's own PR (a feature's `each` slice, a stacked sequence's member), on its stacked base. */
+  async function openOwnMemberPr(st, wantDraft, final) {
+    const stopped = await gate(st, final);
+    if (stopped) return stopped;
+    const r = await d.withBillTo(st.startedBy, () => d.openMemberPr(st.id, { actor: st.startedBy || 'worca', draft: wantDraft, onDraftFallback: draftFallbackLogger(st.id) }));
+    if (!r.ok) {
+      notifyProblem({ pipelineId: st.id, projectDir: st.projectDir, message: r.error });
+      return record(st.id, outcome('failed', final, { reason: r.error }));
+    }
+    if (r.existed || r.pr?.existed) return record(st.id, outcome('skipped', final, { reason: `the run already has one (${r.pr.url})` }));
+    const draft = !!r.newDraft;
+    say(st.id, 'info', openedLine(draft, r.pr.url));
+    d.changed('pipelines-changed');
+    return record(st.id, outcome('opened', final, { urls: [r.pr.url], draft, fellBack: !!r.fellBack }));
+  }
+
+  /** Plan 04 C11: a run sequence's member follows the sequence's setting, never its own; then the sequences' states are
+   *  read (the last member has no dependents to nudge a tick). */
+  async function settleSequenceMember(st, seq) {
+    try { return await sequenceMemberOutcome(st, d.readRunSequence(seq.id)); }
+    finally {
+      try { await d.noteSequenceStates(); } catch { /* the next tick reads them */ }
+    }
+  }
+
+  async function sequenceMemberOutcome(st, v) {
+    if (st.status !== 'done') return record(st.id, outcome('skipped', false, { reason: `the run ended with status ${st.status}` }));
+    if (!v) return null;
+    if (v.pr.open === 'none') return record(st.id, outcome('skipped', true, { reason: `the run sequence's setting is ${PR_OPEN_LABELS.none}` }), { quiet: true });
+    if (v.pr.mode === 'stacked') return openOwnMemberPr(st, v.pr.open === 'draft', true);   // canceled or not (D10)
+    if (v.canceledAt) return record(st.id, outcome('skipped', true, { reason: SEQUENCE_CANCELED }), { quiet: true });
+    const o = outcome('waiting', false, { reason: PR_SEQUENCE_WAITING });
+    d.setRunPrOutcome(st.id, o);
+    say(st.id, 'info', PR_SEQUENCE_WAITING);
+    return o;
+  }
+
   async function settleSlice(st, { featureId, idx }) {
     const final = st.status === 'done';
     const f = d.featurePrSetting(featureId);
     if (!f || f.open === 'none') return record(st.id, outcome('skipped', final, { reason: `the feature's setting is ${PR_OPEN_LABELS.none}` }), { quiet: true });
-    if (f.slices === 'each') {
-      const stopped = await gate(st, final);
-      if (stopped) return stopped;
-      const wantDraft = f.open === 'draft';
-      const r = await d.withBillTo(st.startedBy, () => d.openMemberPr(st.id, { actor: st.startedBy || 'worca', draft: wantDraft, onDraftFallback: draftFallbackLogger(st.id) }));
-      if (!r.ok) {
-        notifyProblem({ pipelineId: st.id, projectDir: st.projectDir, message: r.error });
-        return record(st.id, outcome('failed', final, { reason: r.error }));
-      }
-      if (r.existed || r.pr?.existed) return record(st.id, outcome('skipped', final, { reason: `the run already has one (${r.pr.url})` }));
-      const draft = !!r.newDraft;
-      say(st.id, 'info', openedLine(draft, r.pr.url));
-      d.changed('pipelines-changed');
-      return record(st.id, outcome('opened', final, { urls: [r.pr.url], draft, fellBack: !!r.fellBack }));
-    }
+    if (f.slices === 'each') return openOwnMemberPr(st, f.open === 'draft', final);
     // Feature D1 (D6): with the Shaper small runs flag off, a marked feature ships a PR per run from its Ship card, never
     // as one PR: skip quietly. With it on, a marked feature ships as one PR like any other.
     if (d.smallRunsOfFeature(featureId) && !d.smallRunsOn()) return record(st.id, outcome('skipped', final, { reason: LEGACY_PER_RUN_REASON }), { quiet: true });
@@ -194,6 +225,8 @@ export function createPrAutoFinisher(deps = {}) {
     if (!pa || pa.outcome?.final) return null;
     // The settled state, with the starter the row holds when a resumed run's in-memory state has none.
     const st = settled.startedBy ? settled : { ...settled, startedBy: d.readState(settled.id)?.startedBy ?? null };
+    const seq = d.sequenceOfPipeline(st.id);
+    if (seq) return settleSequenceMember(st, seq);
     if (pa.exempt) {
       const final = st.status === 'done';
       // A Watch PR fix round carries both markers, so it is classified pr-watch: it still releases a feature's one-PR ship.
@@ -319,6 +352,67 @@ export function createPrAutoFinisher(deps = {}) {
     return finish(outcome(r.status === 409 ? 'blocked' : 'failed', true, { reason }), text, { problem: text });
   }
 
+  /**
+   * Plan 04 C11: a sequence ended (its `ended` event) or was canceled (Cancel the rest). Under "one pull request at the end"
+   * it opens the one PR from the last finished member, or gives every done member a final outcome saying why not (Δ3).
+   * Never rejects: nothing awaits the event (Δ6).
+   */
+  async function onSequenceEnded(id) {
+    if (!id || sequencesBusy.has(id)) return null;
+    sequencesBusy.add(id);
+    let done = [];
+    try {
+      const v = d.readRunSequence(id);
+      if (!v || v.pr.mode !== 'one' || v.pr.open === 'none' || v.pr.url) return null;
+      done = v.members.filter((m) => m.state === 'done' && m.run);
+      return await endSequence(v, done);
+    } catch (err) {
+      console.error(`[worca] run sequence ${id}: the pull request step failed: ${err?.message || err}`);
+      try { return settleMembers(done, outcome('failed', true, { reason: `the pull request step failed: ${err?.message || err}` })); } catch { return null; }
+    } finally { sequencesBusy.delete(id); await logChain; }
+  }
+
+  function settleMembers(members, o, opts) {
+    for (const m of members) record(m.run, o, opts);
+    return o;
+  }
+
+  async function endSequence(v, done) {
+    if (v.canceledAt) return settleMembers(done, outcome('skipped', true, { reason: SEQUENCE_CANCELED }), { quiet: true });
+    if (v.state !== 'done' || !done.length) return null;
+    const owner = d.sequenceOwner(v.id) || {};
+    const logTo = done[done.length - 1].run;
+    const kept = done.find((m) => keptBranch(d.readState(m.run)));
+    if (kept) {
+      const why = `run ${kept.position} kept uncommitted work, so the last branch does not hold every run's work. Create each run's PR from its page.`;
+      const text = `One pull request for “${v.title}” was not opened: ${why}`;
+      notifyProblem({ pipelineId: kept.run, projectDir: owner.projectDir || null, message: text });
+      say(kept.run, 'warn', text);
+      return settleMembers(done, outcome('skipped', true, { reason: why }), { quiet: true });
+    }
+    const starter = owner.createdBy || null;   // the one PR is pushed as the person who started the sequence
+    const account = await d.accountCheck({ startedBy: starter, repoUrls: await d.pushRemoteUrls(owner.projectDir ? [owner.projectDir] : []) });
+    if (!account.ok) {
+      notifyProblem({ pipelineId: logTo, projectDir: owner.projectDir || null, message: `${NOT_OPENED} for “${v.title}”: ${account.reason}` });
+      return settleMembers(done, outcome('failed', true, { reason: account.reason }));
+    }
+    let fellBack = false;
+    const r = await d.withBillTo(starter, () => d.openSequencePr(v, { actor: starter || 'worca', draft: v.pr.open === 'draft',
+      onDraftFallback: (e) => { fellBack = true; draftFallbackLogger(logTo)({ ...e, name: `“${v.title}”` }); } }));
+    if (r && r.ok) {
+      d.setSequencePrUrl(v.id, r.url);
+      const draft = !!r.newDraft;
+      say(logTo, 'info', openedLine(draft, r.url));
+      d.changed('pipelines-changed');
+      d.changed('run-groups-changed');
+      return settleMembers(done, outcome('opened', true, { urls: [r.url], draft, fellBack: fellBack || !!r.fellBack }), { quiet: true });
+    }
+    const reason = r?.error || 'the pull request could not be opened';
+    if (reason === NO_WORK) return settleMembers(done, outcome('skipped', true, { reason }));
+    notifyProblem({ pipelineId: logTo, projectDir: owner.projectDir || null, message: `${NOT_OPENED} for “${v.title}”: ${reason}` });
+    return settleMembers(done, outcome('failed', true, { reason }));
+  }
+
   async function onAcceptanceChanged(featureId) {
     try {
       if (d.featurePrSetting(featureId)?.outcome?.status === 'held') await maybeShipOne(featureId);
@@ -335,5 +429,5 @@ export function createPrAutoFinisher(deps = {}) {
     } catch { /* a stale held label is the worst outcome */ }
   }
 
-  return { afterSettled, onAcceptanceChanged, onShipped, maybeShipOne };
+  return { afterSettled, onAcceptanceChanged, onShipped, maybeShipOne, onSequenceEnded };
 }

@@ -10,6 +10,7 @@ import { isNeedsYouHold } from '../../src/shared/shape/ship-ledger.mjs';
 import { detailOf } from '../../src/shared/shape/next-step.mjs';
 import { icon } from './icons.mjs';
 import { groupHead } from './run-head.mjs';
+import { sequenceStopHead, sequenceStopLine } from '../../src/shared/run-sequence-words.mjs';
 import { answerFieldOpen } from './shape/step-card.mjs';
 import { needYouText } from './shape/feature-card.mjs';
 import { bindRunLinks } from './run-links.mjs';
@@ -607,7 +608,10 @@ export function paintGroupPage(root, view, deps) {
   // Small runs slice 7 (D9): a marked feature's state line says which runs work and which goes next. Shaper slice 7
   // (D7): a confirmation hold wins over it, and in the feature layout its reason links to the Ship card.
   const confirm = isNeedsYouHold(m.hold);   // slice 9: the notes hold links to the Ship card too
-  const shown = view.stateLine && !confirm ? { ...pageModel(m), line: view.stateLine, lineSaysState: false } : pageModel(m);
+  // Plan 04 C10: a stopped run sequence says its stop as the notice does: "{head}. {line}".
+  const stopLine = row.stop ? `${sequenceStopHead(row.stop)}. ${sequenceStopLine(row.stop.waiting)}` : '';
+  const shown = stopLine ? { ...pageModel(m), line: stopLine, lineSaysState: false }
+    : view.stateLine && !confirm ? { ...pageModel(m), line: view.stateLine, lineSaysState: false } : pageModel(m);
   paintNeed(root.querySelector('.gpage-head .kind-chip'), needYouText(view.needCount || 0));
   // Small runs: a disabled Create N PRs says why on the page, not only in its tooltip. A held group's line already does,
   // and so does the tab with the Ship card (Requirements in the feature layout, else Overview).
@@ -675,7 +679,8 @@ export function paintGroupPage(root, view, deps) {
   } else if (deps.paintHead) {
     paintNextMain(card.querySelector('.rd-head-acts'), null);   // a head that was in the layout drops its main
     deps.paintHead(root.querySelector('.gpage-card .rd-head-acts'), root.querySelector('.gpage-card .rd-pr-slot'),
-      groupHead({ state: m.state, prs: groupPrList(row), unmarked: view.unmarked || 0, ship: view.ship || null }));
+      groupHead({ state: m.state, prs: groupPrList(row), unmarked: view.unmarked || 0, ship: view.ship || null,
+        stop: row.stop || null, owned: row.groupKind === 'sequence' }));
   }
   // Small runs D3 (D7): the Requirements tab exists only while `view.requirements` (a marked feature, flag on); slice 6
   // (D2): so does the whole feature layout.

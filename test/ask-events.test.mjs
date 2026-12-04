@@ -365,11 +365,19 @@ test('proposal hook: full input after the propose_run result, addBlock/updateBlo
       h.push(atool('msg_1', 'toolu_p', 'mcp__worca__propose_run', input));
       assert.equal(h.frames.at(-1).block.input._truncated, true);
       h.push(uresult('toolu_p', [{ type: 'text', text: JSON.stringify({ ok: true, card: {} }) }]));
-      assert.deepEqual(seen, [{ toolUseId: 'toolu_p', input, childOk: true }]);
+      assert.deepEqual(seen, [{ toolUseId: 'toolu_p', input, childOk: true, tool: 'propose_run' }]);
       h.push(atool('msg_1', 'toolu_q', 'mcp__worca__propose_run', { brief: '' }), uresult('toolu_q', JSON.stringify({ ok: false, errors: ['brief is required'] })));
       assert.equal(seen[1].childOk, false);
       h.push(atool('msg_1', 'toolu_r', 'mcp__worca__propose_run', { brief: 'x' }), uresult('toolu_r', 'error: boom', { isError: true }));
       assert.equal(seen[2].childOk, null, 'unparseable result → null');
+      // 05-5 (C15): the sequence tool reaches the same hook, named by its short name; any other tool never does.
+      {
+        const seq = [];
+        const h2 = harness({ onProposal: (p) => seq.push(p) });
+        h2.push(atool('msg_1', 'toolu_s', 'mcp__worca__propose_run_sequence', { plans: [] }), uresult('toolu_s', JSON.stringify({ ok: true, card: {} })));
+        h2.push(atool('msg_1', 'toolu_w', 'mcp__worca__propose_workflow', { name: 'x' }), uresult('toolu_w', JSON.stringify({ ok: true })));
+        assert.deepEqual(seq, [{ toolUseId: 'toolu_s', input: { plans: [] }, childOk: true, tool: 'propose_run_sequence' }]);
+      }
       const card = { kind: 'card', id: 'card_00000001', state: 'proposed', card: { target: 'project', projectKey: 'p-00000001' } };
       assert.deepEqual(h.r.addBlock(card), card);
       assert.deepEqual(h.frames.at(-1), { type: 'ask-card', block: card });

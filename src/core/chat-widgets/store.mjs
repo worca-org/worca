@@ -209,9 +209,18 @@ export function setHoldState(threadId, cardId, state) {
   });
 }
 
+/** Widget `w` with its button `bid` turned into the row `{ bind, label }`, or null when it has no such button. */
+function withButtonSwapped(w, bid, bind) {
+  const button = w ? buttonsOf(w).find((b) => b.id === bid) : null;
+  if (!button) return null;
+  return { ...w, rows: [...(Array.isArray(w.rows) ? w.rows : []), { bind, label: button.label }], buttons: buttonsOf(w).filter((b) => b.id !== bid) };
+}
+
 /**
- * The card's hold ends; when its widget is shown and still has the button, the button becomes the row
- * `{ bind, label: <the button's label> }` after the widget's last row (a 13th row is allowed, W35), ordered again.
+ * The card's hold ends; when its widget still has the button, the button becomes the row
+ * `{ bind, label: <the button's label> }` after the widget's last row (a 13th row is allowed, W35): ordered again when
+ * shown, and inside the copy kept for Undo when hidden (M12: else Undo brings back a ready button for a card that started,
+ * and a press posts a second card and a second run).
  * @param {{ run: string } | { group: string }} bind
  * @returns {{ changed: boolean, doc: object }}
  */
@@ -223,12 +232,14 @@ export function swapButton(threadId, cardId, bind, { tierOf = null } = {}) {
       const wid = widgetIdOfKey(key);
       const bid = key.slice(wid.length + 1);
       const i = doc.widgets.findIndex((w) => w.id === wid);
-      const button = i >= 0 ? buttonsOf(doc.widgets[i]).find((b) => b.id === bid) : null;
-      if (button) {
-        const w = doc.widgets[i];
-        doc.widgets[i] = { ...w, rows: [...(Array.isArray(w.rows) ? w.rows : []), { bind, label: button.label }],
-          buttons: buttonsOf(w).filter((b) => b.id !== bid) };
+      const shown = i >= 0 ? withButtonSwapped(doc.widgets[i], bid, bind) : null;
+      if (shown) {
+        doc.widgets[i] = shown;
         doc.widgets = ordered(doc.widgets, tierFn(tierOf, doc));
+      } else if (i < 0) {
+        const j = doc.hidden.findIndex((h) => h.id === wid && h.was);
+        const kept = j >= 0 ? withButtonSwapped(doc.hidden[j].was, bid, bind) : null;
+        if (kept) doc.hidden = doc.hidden.map((h, n) => (n === j ? { ...h, was: kept } : h));
       }
     }
     return { doc, answer: (changed, d) => ({ changed, doc: d }) };

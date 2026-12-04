@@ -220,6 +220,7 @@ test('kindLabel, member rows and ship lines for a feature group', () => {
   assert.equal(kindLabel(row), 'Feature · 3 runs');
   assert.equal(FEATURE_KIND, 'Feature', 'B1: the one source of the word');
   assert.equal(kindLabel({ ...row, groupKind: 'chain' }), 'Chain · 3 runs');
+  assert.equal(kindLabel({ ...row, groupKind: 'sequence' }), 'Run sequence · 3 runs', 'a run sequence names its kind (integration reach)');
   const ol = renderMemberRows(doc, row);
   assert.ok(ol.classList.contains('is-table'), 'one layout for the group page and the chat card');
   const lis = [...ol.querySelectorAll('li.run-member')];

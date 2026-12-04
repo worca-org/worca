@@ -22,7 +22,7 @@ useTempHome(after);
 
 const SCHEMA = [{ key: 'notifyChatIds', type: 'text', label: 'Notify', secret: false, required: false }];
 
-async function fixture({ prefs, whereToAnswer } = {}) {
+async function fixture({ prefs, whereToAnswer, skipNotice } = {}) {
   await writePluginConfig('tg-chat', SCHEMA, { notifyChatIds: '100, 200' });
   const sent = [];
   const channelHost = {
@@ -35,7 +35,7 @@ async function fixture({ prefs, whereToAnswer } = {}) {
   const chatContext = createChatContext(join(worcaHome(), `cc-${Math.random().toString(36).slice(2)}.json`));
   const state = { prefs: prefs ?? { notify: { done: true, error: true, question: true, paused: true }, channels: {} } };
   const notifier = createNotifier({ channelHost, getPrefs: () => state.prefs, chatContext, logger: () => {},
-    ...(whereToAnswer ? { whereToAnswer } : {}) });
+    ...(whereToAnswer ? { whereToAnswer } : {}), ...(skipNotice ? { skipNotice } : {}) });
   const orch = new EventEmitter();
   orch.state = { totalCostUsd: 0.5, totalActiveMs: 60000 };
   const entry = { title: 'Notify me' };
@@ -337,4 +337,37 @@ test('Story edit: the re-emitted care-1 frame sends no chat message; the first c
   first.orch.emit('question', { id: 'care-1', kind: 'care', care, version: 3, storyEdit: true });
   await first.settle();
   assert.equal(first.sent.length, 0, 'no message for a repaint');
+});
+
+// Plan 04 D20 (04-3a): a stop is heard once in a channel that is both a notification target and the chat the sequence's
+// chat is bound to: skipNotice(notification, dest) keeps the notice out of that one destination.
+test('a schedule notice that skipNotice names for one destination is not sent there and is sent to the others', async () => {
+  const asked = [];
+  const skipNotice = (n, dest) => { asked.push({ kind: n.kind, ...dest }); return n.kind === 'sequence_stopped' && dest.chatId === '100'; };
+  const { notifier, sent, settle } = await fixture({ skipNotice });
+  notifier.notifySchedule({ kind: 'sequence_stopped', severity: 'problem', title: 'Team accounts', message: '“Invites” failed. 2 runs after it are waiting.' });
+  await settle();
+  assert.deepEqual(sent.map((s) => s.chatId), ['200']);
+  assert.match(JSON.stringify(sent[0].message.body), /Run sequence:\*\* Team accounts/);
+  assert.deepEqual(asked, [{ kind: 'sequence_stopped', plugin: 'tg-chat', channelId: 'main', chatId: '100' },
+    { kind: 'sequence_stopped', plugin: 'tg-chat', channelId: 'main', chatId: '200' }], 'asked once per destination, outbound channels only');
+  // A notice no skipNotice names reaches every channel as today.
+  sent.length = 0;
+  notifier.notifySchedule({ kind: 'missed', severity: 'problem', title: 'Nightly', message: 'was missed.' });
+  await settle();
+  assert.deepEqual(sent.map((s) => s.chatId).sort(), ['100', '200']);
+});
+
+test('a skipNotice that throws still sends, with no unhandled rejection', async () => {
+  const rejections = [];
+  const onRejection = (e) => rejections.push(e);
+  process.on('unhandledRejection', onRejection);
+  try {
+    const { notifier, sent, settle } = await fixture({ skipNotice: () => { throw new Error('boom'); } });
+    notifier.notifySchedule({ kind: 'sequence_stopped', severity: 'problem', title: 'Team accounts', message: 'x' });
+    await settle();
+    assert.deepEqual(sent.map((s) => s.chatId).sort(), ['100', '200']);
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(rejections, []);
+  } finally { process.off('unhandledRejection', onRejection); }
 });

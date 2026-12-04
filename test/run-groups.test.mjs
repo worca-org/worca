@@ -1330,3 +1330,85 @@ test('s9: checkRowsOf without a verify keeps today\'s rows; with one it appends 
     assert.deepEqual(checkRowsOf(f.id, {}, verify('verifying')), []);
   });
 });
+
+// ── Run sequences (plan 04 C10, 04-1a) ──────────────────────────────────────────────────────────────────────────────
+
+const SEQ_DIR = '/tmp/rg-seq-proj';
+const SEQ_FOUR = [['Roles and permissions', []], ['Invites', [1]], ['Billing data', [1]], ['Billing page', [3]]];
+let seqN = 0;
+async function teamAccounts() {
+  const { createRunSequence, newSequenceId } = await import('../src/core/run-sequences.mjs');
+  seqN += 1;
+  const made = createRunSequence({ id: newSequenceId(), title: 'Team accounts', projectKey: 'rg-seq-proj-00000001', projectDir: SEQ_DIR,
+    sourceBranch: 'main', pr: { open: 'draft', mode: 'one' }, actor: 'ana', now: NOW,
+    members: SEQ_FOUR.map(([title, dependsOn]) => ({ title, dependsOn, request: { projectDir: SEQ_DIR, title, prompt: title } })) });
+  const run1 = `seq-run1-${seqN}`;
+  seedPipelineRow({ id: run1, title: 'Roles and permissions', status: 'running' });
+  getDb().prepare("UPDATE scheduled_runs SET status = 'fired', pipeline_id = ? WHERE id = ?").run(run1, made.members[0].ticketId);
+  return { ...made, run1 };
+}
+const seqGroup = (id, opts) => listRunGroups(opts).find((g) => g.id === id);
+
+test('a run sequence lists as kind sequence: four members, the first with its run, the others waiting after run 1, 2, 3', async () => {
+  const s = await teamAccounts();
+  const g = seqGroup(s.id);
+  assert.equal(g.kind, 'sequence');
+  assert.equal(g.title, 'Team accounts');
+  assert.equal(g.projectKey, 'rg-seq-proj-00000001');
+  assert.equal(g.planning, null);
+  assert.equal(g.state, 'working');
+  assert.equal(g.stop, null);
+  assert.deepEqual(g.members.map((m) => [m.position, m.title, m.pipelineId, m.status, m.ticket ? m.ticket.status : null, m.after, m.adhoc]), [
+    [1, 'Roles and permissions', s.run1, 'running', null, null, false],
+    [2, 'Invites', null, null, 'scheduled', 1, false],
+    [3, 'Billing data', null, null, 'scheduled', 2, false],
+    [4, 'Billing page', null, null, 'scheduled', 3, false],
+  ]);
+  assert.deepEqual(g.members.map((m) => m.ticketId), s.members.map((m) => m.ticketId));
+  assert.equal(g.members[1].ticket.held, false, 'waiting its turn, not held');
+  assert.deepEqual(Object.keys(g.cost).sort(), ['byPipeline', 'usd'].sort());
+});
+
+test('a run sequence: a finishing done member reads working, then done (Δ1: finishing is the liveness probe)', async () => {
+  const s = await teamAccounts();
+  getDb().prepare("UPDATE pipelines SET status = 'done' WHERE id = ?").run(s.run1);
+  assert.equal(seqGroup(s.id, { finishing: (id) => id === s.run1 }).state, 'working');
+  assert.equal(seqGroup(s.id).state, 'waiting');
+});
+
+test('a member of a run sequence cannot join a user group, nor leave its sequence', async () => {
+  const s = await teamAccounts();
+  seedPipelineRow({ id: `seq-loose-${seqN}`, title: 'Loose', status: 'done' });
+  const grp = createRunGroup({ title: 'Billing', pipelineId: `seq-loose-${seqN}` });
+  const r = addRunsToGroup({ groupId: grp.id, pipelineIds: [s.run1] });
+  assert.deepEqual(r.skipped, [{ pipelineId: s.run1, reason: 'sequence' }]);
+  assert.throws(() => addToGroup({ groupId: grp.id, pipelineId: s.run1 }),
+    (e) => e instanceof RunGroupError && e.code === 'IN_GROUP' && e.status === 409 && e.message === 'the run is part of a run sequence');
+  assert.throws(() => createRunGroup({ title: 'New', pipelineId: s.run1 }), (e) => e.code === 'IN_GROUP');
+  assert.throws(() => removeFromGroup({ pipelineId: s.run1 }),
+    (e) => e instanceof RunGroupError && e.code === 'NATIVE_MEMBER' && e.message === 'a run of a run sequence cannot leave it');
+  // Δ8: Add to group never reaches a sequence, whatever runs it names.
+  assert.throws(() => addRunsToGroup({ groupId: s.id, pipelineIds: [`seq-loose-${seqN}`] }),
+    (e) => e instanceof RunGroupError && e.code === 'SEQUENCE' && e.status === 409);
+  assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM run_group_members WHERE group_id = ?').get(s.id).n, 0);
+});
+
+test("a stopped sequence's waiting members carry ticket.held, and the group carries stop", async () => {
+  const s = await teamAccounts();
+  getDb().prepare("UPDATE pipelines SET status = 'error' WHERE id = ?").run(s.run1);
+  const g = seqGroup(s.id);
+  assert.equal(g.state, 'stopped');
+  assert.deepEqual(g.stop, { position: 1, title: 'Roles and permissions', reason: 'failed', waiting: 3, alsoSkips: ['Invites', 'Billing data', 'Billing page'] });
+  assert.deepEqual(g.members.slice(1).map((m) => m.ticket.held), [true, true, true]);
+  assert.equal(g.members[0].ticket, null, 'a member with a run has no ticket');
+});
+
+test("a run sequence's cost includes its members' earlier attempts", async () => {
+  const s = await teamAccounts();
+  seedPipelineRow({ id: `seq-old-${seqN}`, title: 'Roles (try 1)', status: 'error', totalCostUsd: 2 });
+  getDb().prepare('UPDATE pipelines SET total_cost_usd = 1 WHERE id = ?').run(s.run1);
+  getDb().prepare('UPDATE run_sequence_members SET attempts = ? WHERE sequence_id = ? AND position = 1').run(JSON.stringify([`seq-old-${seqN}`]), s.id);
+  const g = seqGroup(s.id);
+  assert.ok(`seq-old-${seqN}` in g.cost.byPipeline, JSON.stringify(g.cost));
+  assert.ok(s.run1 in g.cost.byPipeline);
+});

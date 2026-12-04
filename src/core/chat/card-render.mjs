@@ -3,6 +3,7 @@
 // prose. Pure: ids for refs come from the injected `issue(action, cardId, state)`.
 import { cardTarget, namedOf } from '../../shared/run-card-body.mjs';
 import { RUN_QUESTION_TYPE } from '../../shared/run-question.mjs';
+import { SEQUENCE_VERB_DONE, sequenceStopAlso, sequenceStopHead, sequenceStopLine } from '../../shared/run-sequence-words.mjs';
 
 /** Run-card fields only worca can start. A task source (`source`, an issue-backed proposal) is NOT one: chat sends its
  *  reference exactly as the browser does (runBodyFromCard). src/core/ask/prompt.mjs renderChatChannelSection tells the
@@ -76,6 +77,14 @@ function runCardText(block) {
   const lines = [`**Proposed run** — ${clip(c.title || c.brief || 'run', 120)}`,
     // 05-2a (C16): guardrails only when the card named them; otherwise the run takes the install's default.
     `${where} · workflow ${c.workflowName || c.workflowId || 'wf_default'}${namedOf(c).includes('guardrails') && c.guardrailsId ? ` · guardrails ${c.guardrailsId}` : ''}${branch}`];
+  // Plan 03 C9: a card with a plan names it after the second line; a text plan is quoted by its first sentence.
+  const p = c.plan && typeof c.plan === 'object' ? c.plan : null;
+  if (p) {
+    const from = p.from === 'run'
+      ? (typeof p.runTitle === 'string' && p.runTitle ? ` — from "${clip(p.runTitle, 120)}"` : ` — from run ${clip(p.run, 8)}`)
+      : p.from === 'file' ? ' — in the project' : null;
+    lines.push(from === null ? `Plan: ${clip(p.first || p.name || 'plan', 200)}` : `Plan: ${clip(p.name, 120)}${from}`);
+  }
   if (c.brief) lines.push(`> ${clip(c.brief, 600).replace(/\n/g, '\n> ')}`);
   // An issue-backed card has no brief: show which task the run reads, as the browser card does. The card's title can be
   // the model's own (proposal.mjs prefers inp.title), so the task's title is shown when it differs; so is the profile.
@@ -138,6 +147,26 @@ export function renderCardPost(block, { issue, links }) {
     // Plan 06 (C4): a run's question is answered in worca (the run page's own renderers); a channel gets one plain line.
     return { state, text: `**${clip(c.summary || 'A question', 300)}**\n${state === 'proposed' ? 'Answer it in worca.' : `_${state}_`}`,
       controls: state === 'proposed' && links.run && c.runId ? [{ kind: 'link', label: 'Open run', url: links.run(c.runId) }] : [] };
+  }
+  // Plan 05 C16 (05-5): several runs in a row are started in worca only: the runs in order, then "needs worca".
+  if (c.type === 'run-sequence') {
+    const members = Array.isArray(c.members) ? c.members.filter((m) => m && typeof m === 'object') : [];
+    const name = clip(c.title || '', 120);
+    if (state === 'proposed') {
+      const rows = members.slice(0, 20).map((m, i) => `${i + 1}. ${clip(m.title || '', 120)}`);
+      return { state, text: [`**Proposed: ${members.length} runs in a row** — ${name}`, ...rows, '_This needs worca to start._'].join('\n')
+        + (open.length ? '' : `\n${NO_LINK_HINT}`), controls: open };
+    }
+    const tail = state === 'started' ? 'Started.' : state === 'superseded' ? '_Replaced by a newer proposal._' : state === 'dismissed' ? '_Declined._' : `_${state}_`;
+    return { state, text: `**${members.length} runs in a row** — ${name}\n${tail}`, controls: open };
+  }
+  // Plan 04 C8: a stopped run sequence is answered in worca only (Retry, Skip, Cancel the rest): its text and the link.
+  if (c.type === 'sequence-stop') {
+    const verb = c.result && Object.hasOwn(SEQUENCE_VERB_DONE, c.result.verb) ? SEQUENCE_VERB_DONE[c.result.verb] : null;
+    if (state !== 'proposed' && verb) return { state, text: `${verb}: ${clip(c.title || '', 120)}`, controls: open };
+    const lines = [`**${sequenceStopHead({ title: clip(c.title || '', 120), reason: c.reason })}**`, sequenceStopLine(c.waiting),
+      sequenceStopAlso((Array.isArray(c.alsoSkips) ? c.alsoSkips : []).map((t) => clip(t, 120))), 'Choose in worca: Retry, Skip or Cancel the rest.'];
+    return { state, text: lines.filter(Boolean).join('\n'), controls: open };
   }
   if (c.type === 'progress') {
     return { state, text: `**Run** ${clip(c.title || c.label || c.runId || '', 120)} — ${c.status || 'tracking'}`,

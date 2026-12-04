@@ -67,3 +67,17 @@ test('pipelines has rerun_of and extras_names on a fresh DB and on a current DB 
   assert.ok(cols(db).includes('rerun_of') && cols(db).includes('extras_names'));
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
 });
+
+// Plan 03 (C4): pipelines.plan_ref is healed the same way, with no version bump.
+test('pipelines has plan_ref on a fresh DB and on a current DB missing it; the stamp stays SCHEMA_VERSION', () => {
+  const fresh = new DatabaseSync(':memory:');
+  migrate(fresh);
+  assert.ok(cols(fresh).includes('plan_ref'));
+
+  const db = new DatabaseSync(':memory:');
+  migrate(db);
+  db.exec('ALTER TABLE pipelines DROP COLUMN plan_ref');
+  migrate(db);
+  assert.ok(cols(db).includes('plan_ref'));
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
+});

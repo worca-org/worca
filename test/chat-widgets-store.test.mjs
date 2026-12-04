@@ -262,14 +262,16 @@ test('swap: a widget with 12 rows gets a 13th; order again with the tiers of now
   assert.deepEqual(r.doc.widgets.map((w) => w.id), ['plans', 'notes']);
 });
 
-test('swap on a hidden widget only ends the hold', () => {
+test('swap on a hidden widget ends the hold and swaps the button in the copy kept for Undo (M12)', () => {
   writeWidgetList(thread, canon(P, A), { tierOf: tier3 });
   holdButton(thread, 'plans', 'build-all', 'card_1a2b3c4d');
   setWidgetHidden(thread, 'plans', true, { tierOf: tier3 });
   const r = swapButton(thread, 'card_1a2b3c4d', { run: '3f9a1c2e' }, { tierOf: tier3 });
   assert.equal(r.changed, true);
   assert.deepEqual(r.doc.holds, {});
-  assert.deepEqual(r.doc.hidden[0].was.buttons.length, 1);
+  assert.deepEqual(r.doc.hidden[0].was.buttons, []);
+  assert.deepEqual(r.doc.hidden[0].was.rows.at(-1), { bind: { run: '3f9a1c2e' }, label: 'Build all in a row' });
+  assert.deepEqual(r.doc.widgets.map((w) => w.id), ['notes'], 'it stays hidden');
 });
 
 test('setHoldState: starting, scheduled, null; an unknown card changes nothing', () => {

@@ -14,6 +14,7 @@ import { buildChangesChatCard, buildReqChangeChatCard } from '../shape/changes-c
 import { buildRouteChatCard } from '../shape/route-card.mjs';
 import { prWatchTooltip } from './pr-watch-words.mjs';
 import { renderAskChanges } from './ask-changes.mjs';
+import { buildSequenceStopCard, SEQUENCE_STOP_TYPE } from './sequence-stop-card.mjs';
 
 export const RECEIPT_CHIPS = Object.freeze({
   setting: 'Setting', pause: 'Paused', resume: 'Resumed', 'away-now': 'Away mode', 'run-away': 'Away mode',
@@ -315,4 +316,5 @@ export function registerChatActionCards() {
   registerChatCard('changes', (block, ctx) => buildChangesChatCard(block, ctx));   // Shaper s5 (ui/public/shape/changes-card.mjs)
   registerChatCard('route', (block, ctx) => buildRouteChatCard(block, ctx));       // Shaper s5 (ui/public/shape/route-card.mjs)
   registerChatCard('req-change', (block, ctx) => buildReqChangeChatCard(block, ctx));   // small runs C4 (ui/public/shape/changes-card.mjs)
+  registerChatCard(SEQUENCE_STOP_TYPE, (block, ctx) => buildSequenceStopCard(block, ctx));   // plan 04 C9 (chat/sequence-stop-card.mjs)
 }

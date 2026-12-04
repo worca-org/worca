@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { runBodyFromCard } from '../src/shared/run-card-body.mjs';
+import { runBodyFromCard, scheduleFieldsOf } from '../src/shared/run-card-body.mjs';
 import { SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
 import { NEEDS_REPO_NOTE } from '../src/shared/no-project.mjs';
 import { RUN_PROPOSAL_BUILDER, buildRunProposalCard, prefillFromProposal, registerRunProposalCard } from '../ui/public/chat/run-proposal-card.mjs';
@@ -267,6 +267,108 @@ test('issue: the #517 chip and the task title, no More', async () => {
   assert.equal(plainId.q('.rpc-issue a'), null, 'no link to a non-http url');
 });
 
+// 05-4 (plan 05 C12, PC12): a plan stands in for the brief on line 2, the way an issue does.
+const RUN_PLAN = Object.freeze({ from: 'run', name: 'p1t1-plan.md', run: '3f9a1c2e', runTitle: 'Plan the Copy link button',
+  path: 'p1t1-plan.md', files: [] });
+const FILE_PLAN = Object.freeze({ from: 'file', name: 'billing-page.md', path: 'plans/billing-page.md', files: [] });
+const PLAN_TEXT = '# Billing page\n\nAdd the billing page to the account settings. It lists the invoices.\n\n## Steps\n\n1. The route.';
+const TEXT_PLAN = Object.freeze({ from: 'text', name: 'plan.md', files: [], first: 'Add the billing page to the account settings.', text: PLAN_TEXT });
+const planCard = (plan, over = {}) => ({ ...PROJECT_CARD, brief: '', title: 'Billing page', plan, ...over });
+
+test('a run\'s plan: chip p1t1-plan.md, "from Plan the Copy link button", the chip opens the file', async () => {
+  const opened = [];
+  const c = await paint(planCard(RUN_PLAN, { brief: 'Build it as written.' }));
+  c.ctx.openArtifact = (ref, artifact) => opened.push([ref, artifact]);
+  assert.equal(c.q('.rpc-brief'), null, 'the plan is line 2, in place of the brief');
+  assert.equal(c.q('.rpc-more'), null);
+  const open = c.q('.rpc-plan .rpc-plan-open');
+  assert.equal(open.tagName, 'BUTTON', 'a run\'s file opens: the chip is pressable');
+  assert.equal(open.type, 'button');
+  assert.equal(open.classList.contains('badge'), false, 'a pressable chip is a link, never a button.badge (Δ3)');
+  assert.ok(open.classList.contains('link-btn'));
+  assert.ok(open.querySelector('.ic'), 'the file icon');
+  assert.equal(open.textContent, 'p1t1-plan.md');
+  assert.equal(c.q('.rpc-plan-from').textContent, 'from Plan the Copy link button');
+  click(open);
+  assert.deepEqual(opened, [[{ pipelineId: '3f9a1c2e' }, { relPath: 'p1t1-plan.md', kind: 'plan' }]]);
+  const untitled = await paint(planCard({ ...RUN_PLAN, runTitle: undefined }));
+  assert.equal(untitled.q('.rpc-plan-from').textContent, 'from run 3f9a1c2e');
+});
+
+test('a file plan: in the checkout', async () => {
+  const c = await paint(planCard(FILE_PLAN));
+  assert.equal(c.q('.rpc-plan-open'), null, 'no run yet: the name is plain text');
+  const chip = c.q('.rpc-plan .rpc-chip');
+  assert.ok(chip.classList.contains('badge'));
+  assert.ok(chip.querySelector('.ic'));
+  assert.equal(chip.textContent, 'billing-page.md');
+  assert.equal(c.q('.rpc-plan-from').textContent, 'in the checkout');
+  assert.equal(c.q('.rpc-more'), null);
+  assert.equal(c.q('.rpc-brief'), null);
+});
+
+test('a text plan: chip Plan, its first sentence, More shows the text', async () => {
+  const c = await paint(planCard(TEXT_PLAN));
+  assert.equal(c.q('.rpc-plan .rpc-chip').textContent, 'Plan');
+  assert.equal(c.q('.rpc-plan-open'), null);
+  const text = c.q('.rpc-plan-text');
+  assert.equal(text.textContent, TEXT_PLAN.first);
+  const more = c.q('.rpc-plan .rpc-more');
+  assert.equal(more.getAttribute('aria-controls'), text.id);
+  assert.equal(text.id, 'card_00a0c001-plan');
+  click(more);
+  assert.equal(text.textContent, PLAN_TEXT);
+  assert.equal(more.textContent, 'Less');
+  assert.equal(more.getAttribute('aria-expanded'), 'true');
+  assert.ok(c.el.hasAttribute('data-expanded'));
+  click(more);
+  assert.equal(text.textContent, TEXT_PLAN.first);
+  assert.equal(more.textContent, 'More');
+  assert.equal(more.getAttribute('aria-expanded'), 'false');
+  // A plan that is its first sentence has nothing more to show.
+  const short = await paint(planCard({ ...TEXT_PLAN, first: 'Do it.', text: 'Do it.' }));
+  assert.equal(short.q('.rpc-more'), null);
+  assert.equal(short.q('.rpc-plan-text').textContent, 'Do it.');
+});
+
+test('1 file chip from plan.files', async () => {
+  const c = await paint(planCard({ ...RUN_PLAN, files: ['team-accounts.fig'] }));
+  const chips = c.qa('.rpc-chips .rpc-chip');
+  assert.deepEqual(chips.map((x) => x.textContent), ['1 file']);
+  assert.equal(chips[0].title, 'team-accounts.fig');
+});
+
+test('05-6: Advanced shows on a plan card and hands the plan over, its brief as the pane\'s Request', async () => {
+  const sends = { run: { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' }, files: ['team-accounts.fig'] }, file: { file: 'plans/billing-page.md' }, text: { text: PLAN_TEXT } };
+  const shows = { run: { name: 'p1t1-plan.md', runTitle: 'Plan the Copy link button' }, file: { name: 'billing-page.md' }, text: { name: 'plan.md' } };
+  for (const plan of [{ ...RUN_PLAN, files: ['team-accounts.fig'] }, FILE_PLAN, TEXT_PLAN]) {
+    const c = await paint(planCard(plan, { brief: 'Leave out the invoices.' }));
+    assert.deepEqual(c.qa('.rpc-actions button').map((b) => b.textContent), ['Advanced', 'Decline', 'Start'], plan.from);
+    click(c.q('.rpc-adv'));
+    await settle();
+    assert.equal(c.rec.opened.length, 1, plan.from);
+    const p = c.rec.opened[0];
+    assert.deepEqual(p.plan, sends[plan.from], plan.from);
+    assert.deepEqual(p.planShow, shows[plan.from], plan.from);
+    assert.equal(p.prompt, 'Leave out the invoices.', 'the brief rides as the request beside the plan');
+  }
+  // A plan card with no brief hands over no request.
+  const bare = await paint(planCard(FILE_PLAN));
+  click(bare.q('.rpc-adv'));
+  await settle();
+  assert.equal(bare.rec.opened[0].prompt, '');
+});
+
+test('Start on a plan card posts runBodyFromCard: the plan, no prompt', async () => {
+  const card = planCard(RUN_PLAN);
+  const c = await paint(card);
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.deepEqual(c.rec.starts, [runBodyFromCard(card, { threadId: TID, cardId: 'card_00a0c001' })]);
+  assert.deepEqual(c.rec.starts[0].plan, { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } });
+  assert.equal('prompt' in c.rec.starts[0], false);
+});
+
 test('workspace: shareloom · 3 repos with the members in title; its source "current branches"', async () => {
   const c = await paint({ ...WORKSPACE_CARD, sourceBranch: null });
   assert.equal(c.q('.rpc-target').textContent, 'shareloom · 3 repos');
@@ -410,7 +512,7 @@ test('git off, or a Folder project: no branch line', async () => {
   assert.equal((await paint(PROJECT_CARD, { vcs: 'none' })).q('.rpc-branch'), null);
 });
 
-test('Advanced opens New run with the C14 05-2b keys; a card with nodes asks first', async () => {
+test('Advanced opens New run with the C14 keys and the card link; a card with nodes no longer asks', async () => {
   const card = { ...PROJECT_CARD, tags: ['kind:spike'], attachments: [{ id: 'att_00000001', name: 'notes.md', bytes: 5 }] };
   const c = await paint(card);
   click(c.q('.rpc-adv'));
@@ -419,16 +521,62 @@ test('Advanced opens New run with the C14 05-2b keys; a card with nodes asks fir
     target: 'project', workflowId: IMPLEMENT_REVIEW.id, guardrailsId: 'normal', prompt: PROJECT_CARD.brief, title: PROJECT_CARD.title,
     featureBranch: 'fix/duplicate-invites', memoryScope: null, engine: null, execEnv: null, tags: ['kind:spike'],
     sourceBranch: 'main', projectDir: '/repos/shareloom-app', extras: [{ name: 'notes.md', dataBase64: 'eA==' }],
+    askLink: { threadId: TID, cardId: 'card_00a0c001' },
   }]);
   assert.equal(c.rec.confirms.length, 0);
+  // 05-6: the model picks come along as a rerun hold with no run id, so the question that said they would not goes.
   const m = await paint(MODELS_CARD, { confirm: false });
   click(m.q('.rpc-adv'));
   await settle();
-  assert.equal(m.rec.confirms.length, 1);
-  assert.equal(m.rec.confirms[0].title, 'Open New run without the agent picks?');
-  assert.equal(m.rec.confirms[0].confirmLabel, 'Open New run');
-  assert.match(m.rec.confirms[0].message, /models picked on this card do not come along/);
-  assert.equal(m.rec.opened.length, 0, 'declined: nothing opens');
+  assert.equal(m.rec.confirms.length, 0);
+  assert.equal(m.rec.opened.length, 1);
+  assert.deepEqual(m.rec.opened[0].rerun, {
+    runId: null, label: null, setup: { workflowId: IMPLEMENT_REVIEW.id, overlay: { nodes: MODELS_CARD.nodes } },
+    broken: [], missing: [], extrasLost: false, restored: [], lost: [],
+  });
+});
+
+test('05-6 keys: the PR choice with its slices, the schedule through scheduleFieldsOf, the requirements', async () => {
+  const { ctx } = makeCtx({ requirements: [{ seq: 7 }, { seq: 9 }] });
+  const p = await prefillFromProposal(proposalBlock({ ...SCHEDULED_CARD, pr: { open: 'draft', slices: 'one' }, named: ['pr'] }), ctx);
+  assert.deepEqual(p.pr, { open: 'draft', slices: 'one' });
+  assert.deepEqual(p.schedule, scheduleFieldsOf(SCHEDULED_CARD.schedule));
+  assert.deepEqual(p.requirements, [{ seq: 7 }, { seq: 9 }]);
+  assert.equal('rerun' in p, false, 'no picks: no hold');
+  assert.equal('presetId' in p, false);
+  // A workspace keeps the open choice only (slices are a project's); No project has no PR at all.
+  const ws = await prefillFromProposal(proposalBlock({ ...WORKSPACE_CARD, pr: { open: 'ready', slices: 'one' } }), ctx);
+  assert.deepEqual(ws.pr, { open: 'ready' });
+  const none = await prefillFromProposal(proposalBlock({ ...PROJECT_CARD, target: 'none', projectKey: null, projectDir: null, pr: { open: 'draft' } }), ctx);
+  assert.equal('pr' in none, false);
+  // A card with neither: no keys.
+  const plain = await prefillFromProposal(proposalBlock(PROJECT_CARD), makeCtx().ctx);
+  for (const k of ['pr', 'schedule', 'requirements', 'rerun', 'presetId', 'plan']) assert.equal(k in plain, false, k);
+});
+
+test('05-6 keys: a card with a preset hands over the preset alone, no models hold', async () => {
+  const { ctx } = makeCtx();
+  const card = { ...MODELS_CARD, preset: { id: 'rp_0a1b2c3d', workflowId: IMPLEMENT_REVIEW.id, setup: { overlay: { nodes: { n_impl: { model: 'claude-opus-5-5', effort: 'high' } } } } }, named: ['models', 'preset'] };
+  const p = await prefillFromProposal(proposalBlock(card), ctx);
+  assert.equal(p.presetId, 'rp_0a1b2c3d');
+  assert.equal('rerun' in p, false);
+});
+
+test('05-6 keys: the card link names the chat read before the first await; the requirements too', async () => {
+  let thread = TID;
+  let reqThread = null;
+  const { ctx } = makeCtx();
+  ctx.threadId = () => thread;
+  ctx.requirementsFor = () => { reqThread = thread; return [{ seq: 3 }]; };
+  let release;
+  ctx.runDefaults = () => new Promise((r) => { release = () => r(DEFAULTS); });
+  const pending = prefillFromProposal(proposalBlock(PROJECT_CARD), ctx);
+  thread = 'ask_00000002';   // a chat switch while the defaults read is out
+  release();
+  const p = await pending;
+  assert.deepEqual(p.askLink, { threadId: TID, cardId: 'card_00a0c001' });
+  assert.equal(reqThread, TID, 'the requirements are read in the card\'s chat');
+  assert.deepEqual(p.requirements, [{ seq: 3 }]);
 });
 
 test('prefillFromProposal: a named guardrail set rides as named; a workspace; No project has no feature branch', async () => {

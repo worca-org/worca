@@ -401,6 +401,18 @@ test('propose_run explains the "Chat runs: source branch" modes and says to ask 
   assert.match(def.description, /never guess/i);
 });
 
+test('propose_run lists plan with its description', () => {
+  const schema = tools.list().find((d) => d.name === 'propose_run').inputSchema;
+  assert.deepEqual(schema.properties.plan, { type: 'object', additionalProperties: true,
+    description: 'a plan to build as written, instead of planning again: {artifact: {run, path}, files?} is a file another run left '
+      + '(list_run_artifacts names its path; files are names of that run\'s attached files that go with it, at most 8), {file} is a path '
+      + 'inside the project, {text} is the plan itself (at most 32000 characters). Give brief only as a short request beside it, or \'\'. '
+      + 'The workflow must take a plan (its catalog line says "takes a plan") or be wf_auto.' });
+  const keys = Object.keys(schema.properties);
+  assert.equal(keys[keys.indexOf('source') + 1], 'plan', 'beside source, the other task that is not a brief');
+  assert.deepEqual(schema.required, ['brief'], 'brief may be \'\' beside a plan; it stays required');
+});
+
 test('propose_run says the source-branch setting is the project\'s, set in its Settings › Chat', () => {
   const text = tools.list().find((d) => d.name === 'propose_run').inputSchema.properties.sourceBranch.description;
   assert.match(text, /the project's "Chat runs: source branch" setting/);
@@ -1380,7 +1392,7 @@ test('propose_run: shape and assess exist only with the perspective keys', async
   const { PERSPECTIVE_KEYS } = await import('../src/shared/shape/perspectives.mjs');
   const schemaOf = (deps) => createAskTools({ ...fake, ...deps }).list().find((d) => d.name === 'propose_run').inputSchema;
   const today = schemaOf({});
-  assert.deepEqual(Object.keys(today.properties), ['projectKey', 'workspaceId', 'noProject', 'workflowId', 'presetId', 'brief', 'source', 'title', 'guardrailsId', 'tags', 'memoryScope',
+  assert.deepEqual(Object.keys(today.properties), ['projectKey', 'workspaceId', 'noProject', 'workflowId', 'presetId', 'brief', 'source', 'plan', 'title', 'guardrailsId', 'tags', 'memoryScope',
     'engine', 'execEnv', 'sourceBranch', 'featureBranch', 'sameAsSource', 'note', 'nodes', 'attachmentIds', 'sourceBranchByKey', 'commentIds', 'pr',
     'when', 'every', 'until', 'count', 'overlap', 'maxFailures', 'after', 'afterPolicy', 'sourceFromPrevious', 'replaces'], 'no deps: today\'s schema');
   assert.deepEqual(today.required, ['brief']);
@@ -1592,4 +1604,16 @@ test('05-1 propose_run: replaces is checked in the child with C3\'s words; guard
       assert.equal(await defaultToolDeps({ threadId: createThread().id }).replacesCheck({ replaces: 'card_0000beef' }), REPLACES_ERRORS.notYours('card_0000beef'), 'another chat\'s card');
     } },
   ]);
+});
+
+test('get_schedule: a run sequence member shows after.policy hold, and the tool says what hold means (04-1a Δ6)', async () => {
+  const held = { id: '22222222-3333-4444-5555-666666666666', kind: 'once', scheduleId: null, title: 'Invites', projectKey: 'demo-00000001', workspaceId: null,
+    runAt: '9999-12-31T00:00:00.000Z', status: 'scheduled', after: { kind: 'ticket', id: '11111111-2222-3333-4444-555555555555', policy: 'hold' },
+    sourceFromPrevious: true, failReason: null, pipelineId: null, attempts: 0, ifMissed: 'run', graceMin: 360, summary: null };
+  const t = createAskTools({ ...fake, schedules: { get: (id) => (id === held.id ? { kind: 'once', item: held, history: [], notifications: [] } : null), timeZone: () => 'UTC', when: (iso) => iso } });
+  const got = await t.call('get_schedule', { id: held.id });
+  assert.deepEqual(got.after, { kind: 'ticket', id: held.after.id, policy: 'hold' });
+  assert.equal(got.when, 'after another run');
+  const def = t.list().find((d) => d.name === 'get_schedule');
+  assert.match(def.description, /hold \(a run of a run sequence: it waits while the run before it failed or stopped, and only its sequence changes it\)/);
 });

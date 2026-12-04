@@ -2,7 +2,7 @@
 // "Create a PR when a run finishes" in the browser: the New run form's two fields, the read-only line on a run's page,
 // the Workspace page's setting and the Schedules row. app.js only calls these; the logic lives here.
 
-import { PR_OPEN, PR_OPEN_LABELS, PR_SLICES, PR_SLICES_LABELS, prSourceText, prExemptText, outcomeReasonText } from '../../src/shared/pr-auto.mjs';
+import { PR_OPEN, PR_OPEN_LABELS, PR_SEQUENCE_WAITING, PR_SLICES, PR_SLICES_LABELS, prSourceText, prExemptText, outcomeReasonText } from '../../src/shared/pr-auto.mjs';
 import { notify, cardAlert } from './feedback.mjs';
 import { flagOn } from './flags.mjs';
 
@@ -44,7 +44,8 @@ const OUTCOME_TEXT = {
   failed: (o, doc) => ({ prefix: 'Not opened: ', text: reasonOf(o, doc) }),
   blocked: (o, doc) => ({ prefix: 'Not opened: ', text: reasonOf(o, doc) }),
   held: () => ({ prefix: '', text: 'Waiting for the requirements to be marked' }),
-  waiting: () => ({ prefix: '', text: 'Waiting for the feature' }),
+  // A run sequence's member waits for the sequence's one PR (plan 04 C11 step 6), a slice for its feature's.
+  waiting: (_o, _doc, prAuto) => ({ prefix: '', text: prAuto && prAuto.sequence ? PR_SEQUENCE_WAITING : 'Waiting for the feature' }),
 };
 
 /** The run's saved decision, read-only: the value and where it came from, then what happened. @returns {HTMLElement} div.hd-pr-auto */
@@ -57,7 +58,7 @@ export function renderRunPrFact(doc, prAuto) {
   if (prAuto.feature && prAuto.slices && prAuto.open !== 'none') parts.push(PR_SLICES_LABELS[prAuto.slices]);
   box.append(node(doc, 'span', 'hd-pr-auto-value', `${parts.join(' · ')} · ${source}`));
   const outcome = (prAuto.slices === 'one' && prAuto.feature && prAuto.feature.outcome) || prAuto.outcome;
-  const shown = outcome && OUTCOME_TEXT[outcome.status] ? OUTCOME_TEXT[outcome.status](outcome, doc) : null;
+  const shown = outcome && OUTCOME_TEXT[outcome.status] ? OUTCOME_TEXT[outcome.status](outcome, doc, prAuto) : null;
   if (shown && prAuto.open !== 'none') {
     const line = node(doc, 'div', `hd-pr-auto-outcome ${outcome.status}`, shown.prefix);
     if (shown.urls) for (const [i, url] of shown.urls.entries()) {

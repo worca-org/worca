@@ -17,12 +17,14 @@ import { actionError } from '../action-errors.mjs';
 import { sourceRefNote } from '../branch-sync.mjs';
 import { execEnvLabel } from '../exec-envs.mjs';
 import { engineLabel } from '../../../src/shared/engine-switch.mjs';
-import { cardTarget, namedOf, runBodyFromCard } from '../../../src/shared/run-card-body.mjs';
+import { cardTarget, namedOf, runBodyFromCard, scheduleFieldsOf } from '../../../src/shared/run-card-body.mjs';
+import { planInputOfCard } from '../../../src/shared/plan-input.mjs';
 import { proposalChips, shownChips } from '../../../src/shared/run-card-chips.mjs';
 import { scheduleShortText, workflowStepNames, splitBranchTail } from '../../../src/shared/run-card-words.mjs';
 import { SOURCE_BRANCH_TEXT } from '../../../src/shared/chat-source-branch.mjs';
 import { NO_PROJECT_KEY, NO_PROJECT_NAME, NEEDS_REPO_NOTE } from '../../../src/shared/no-project.mjs';
-import { runModel, isFinishedState } from '../../../src/shared/run-model.mjs';
+import { runModel, isFinishedState, RUN_STATES } from '../../../src/shared/run-model.mjs';
+import { stateMark } from '../../../src/shared/chat-widgets/view.mjs';
 import { formatInstant } from '../../../src/shared/schedule/recurrence.mjs';
 import { tagsProblemText } from '../../../src/shared/tag-dimensions.mjs';
 
@@ -30,19 +32,18 @@ import { tagsProblemText } from '../../../src/shared/tag-dimensions.mjs';
 // proposal has no type and is a moment card by cardStatus's rule for typeless cards (chat/moments.mjs); the moments
 // test reads every `*_TYPE = '…'` of a registering file as a card type and would demand a list entry that means nothing.
 export const RUN_PROPOSAL_BUILDER = 'run-proposal';
+/** Several runs in a row (plan 05 C15): a real `card.type`, one of the chat's moment cards (chat/moments.mjs). */
+export const SEQUENCE_CARD_TYPE = 'run-sequence';
 
-/** Register the four-line card under RUN_PROPOSAL_BUILDER. app.js calls this beside registerChatRunCard. */
+/** Register the four-line card under RUN_PROPOSAL_BUILDER, and the sequence card under its type. app.js calls this
+ *  beside registerChatRunCard. */
 export function registerRunProposalCard() {
   registerChatCard(RUN_PROPOSAL_BUILDER, buildRunProposalCard);
+  registerChatCard(SEQUENCE_CARD_TYPE, buildRunSequenceCard);
 }
 
 const BRIEF_MORE_CHARS = 140;
 const MAX_STEP_DOTS = 8;
-const NEW_RUN_PICKS = Object.freeze({
-  title: 'Open New run without the agent picks?',
-  message: 'New run starts from the project\'s saved agent settings, so the models picked on this card do not come along. Start the run from the card to use them.',
-  confirmLabel: 'Open New run',
-});
 const NETWORK_NEXT = 'Nothing was started. Try again once the connection is back.';
 /** A started line re-reads its run this often while the run is not finished (C10). */
 export const RUN_REREAD_MS = 30_000;
@@ -63,7 +64,6 @@ export function lineKindOf(block) {
 }
 const isScheduled = (card) => Boolean(card.schedule && ['once', 'repeat', 'after'].includes(card.schedule.kind));
 const chainsOnPrevious = (card) => Boolean(card.schedule && card.schedule.kind === 'after' && card.schedule.sourceFromPrevious);
-const modelPicks = (card) => (isObject(card.nodes) ? Object.values(card.nodes).filter((p) => p && typeof p.model === 'string' && p.model) : []);
 
 /** The target a defaults or tags read is asked for: `{ projectDir }`, `{ workspaceId }`, or `{}` (No project). */
 function targetQuery(card) {
@@ -84,17 +84,17 @@ function failureText(what, r) {
 }
 
 /**
- * New run's prefill from the stored card (C14, 05-2b keys). A card with per-agent picks asks first: New run starts
- * from the saved agent settings. `sourceBranch` is a branch the person picked on the card.
- * @returns {Promise<object|null>} null when the person declined the question
+ * New run's prefill from the stored card (C14: the 05-2b and 05-6 keys). Every setting the proposal holds comes along:
+ * the per-agent models as a rerun hold with no run id (the run-only lane, never `rerunOf`), or the preset alone when
+ * the card names one; the PR choice, the schedule, the plan, the chat's requirements, and the card link, so a start
+ * there marks the card started. `sourceBranch` is a branch the person picked on the card.
+ * @returns {Promise<object>}
  */
 export async function prefillFromProposal(block, ctx, { sourceBranch = '' } = {}) {
   const card = (block && block.card) || {};
-  const threadId = typeof ctx.threadId === 'function' ? ctx.threadId() : undefined;   // the card's chat, before any await
-  if (modelPicks(card).length && typeof ctx.confirm === 'function') {
-    const ok = await ctx.confirm({ ...NEW_RUN_PICKS });
-    if (!ok) return null;
-  }
+  // The card's chat and its requirements, before any await: by then the panel may show another chat.
+  const threadId = typeof ctx.threadId === 'function' ? ctx.threadId() : undefined;
+  const reqs = !card.source && typeof ctx.requirementsFor === 'function' ? (ctx.requirementsFor(block.id) || []) : [];
   const target = cardTarget(card) || 'project';
   const p = { target, workflowId: card.workflowId || 'wf_default' };
   // Only a set the card named; otherwise the install's default of the moment (New run keeps its last pick without one).
@@ -125,6 +125,32 @@ export async function prefillFromProposal(block, ctx, { sourceBranch = '' } = {}
     if (ex && ex.error) throw new Error(ex.error);
     if (ex && Array.isArray(ex.extras) && ex.extras.length) p.extras = ex.extras;
   }
+  // What Start would send for the models and the PR choice (runBodyFromCard), so New run gets the same, slices included.
+  const sent = runBodyFromCard(card, { threadId, cardId: block.id }) || {};
+  if (isObject(card.preset) && card.preset.id) {
+    p.presetId = card.preset.id;   // the preset lane wins over a hold
+    // The card's own picks, as its Start sends them: New run puts them back over what the preset fills (M10, C14).
+    const over = {};
+    for (const k of ['workflowId', 'guardrailsId', 'engine', 'execEnv', 'tags', 'sourceBranch', 'sourceBranchByKey', 'featureBranch', 'sameAsSource']) {
+      if (sent[k] !== undefined) over[k] = Array.isArray(sent[k]) ? sent[k].slice() : isObject(sent[k]) ? { ...sent[k] } : sent[k];
+    }
+    p.overPreset = over;
+  }
+  else if (sent.overlay && isObject(sent.overlay.nodes)) {
+    p.rerun = { runId: null, label: null, setup: { workflowId: p.workflowId, overlay: { nodes: sent.overlay.nodes } },
+      broken: [], missing: [], extrasLost: false, restored: [], lost: [] };
+  }
+  if (isObject(sent.pr)) p.pr = { ...sent.pr };
+  const schedule = scheduleFieldsOf(card.schedule);
+  if (schedule) p.schedule = schedule;
+  if (reqs.length) p.requirements = reqs.map((r) => ({ ...r }));
+  // A plan card: the plan as New run's Plan source, its brief as the pane's Request (`prompt` above).
+  const plan = isObject(card.plan) ? card.plan : null;
+  if (plan) {
+    p.plan = planInputOfCard(plan);
+    p.planShow = { name: String(plan.name || ''), ...(plan.from === 'run' && plan.runTitle ? { runTitle: plan.runTitle } : {}) };
+  }
+  if (typeof threadId === 'string' && threadId && block && block.id) p.askLink = { threadId, cardId: block.id };
   return p;
 }
 
@@ -195,9 +221,10 @@ export function buildRunProposalCard(block, ctx) {
   title.title = card.title || '';
   full.appendChild(title);
 
-  // Line 2: the brief with More, or a tracker task's chip and title.
+  // Line 2: the brief with More, a tracker task's chip and title, or the plan the run builds (C12) in the brief's place.
   let brief = null;
   let more = null;
+  const plan = isObject(card.plan) ? card.plan : null;
   if (card.source && card.source.type === 'plugin') {
     const line = make('p', 'rpc-issue');
     const id = String(card.source.taskId || '');
@@ -214,26 +241,65 @@ export function buildRunProposalCard(block, ctx) {
       line.appendChild(a);
     } else line.appendChild(make('span', 'rpc-issue-title', name));
     full.appendChild(line);
+  } else if (plan) {
+    full.appendChild(planLine());
   } else if (card.brief) {
     const wrap = make('div', 'rpc-brief-wrap');
     brief = make('p', 'rpc-brief', String(card.brief));
     brief.id = `${block.id}-brief`;
     wrap.appendChild(brief);
-    if (String(card.brief).length > BRIEF_MORE_CHARS || /\n/.test(card.brief)) wrap.appendChild(makeMore());
+    if (String(card.brief).length > BRIEF_MORE_CHARS || /\n/.test(card.brief)) wrap.appendChild(makeMore(brief));
     full.appendChild(wrap);
   }
-  function makeMore() {
+  /** More for `target`; `onToggle(open)` swaps what it shows (a text plan's first sentence and its whole text). */
+  function makeMore(target, onToggle = null) {
     more = button('link-btn rpc-more', 'More');
     more.setAttribute('aria-expanded', 'false');
-    more.setAttribute('aria-controls', brief.id);
+    more.setAttribute('aria-controls', target.id);
     more.addEventListener('click', () => {
       if (st.starting) return;
       const open = !root.hasAttribute('data-expanded');
       root.toggleAttribute('data-expanded', open);
       more.textContent = open ? 'Less' : 'More';
       more.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (onToggle) onToggle(open);
     });
     return more;
+  }
+  /** C12's three forms: a run's file (pressable: it opens that run's file), a file in the checkout, or pasted text. */
+  function planLine() {
+    const name = String(plan.name || '');
+    const fileIcon = () => icon(doc, 'file', 12);
+    if (plan.from === 'text') {
+      const wrap = make('div', 'rpc-brief-wrap rpc-plan');
+      const chip = make('span', 'badge grey rpc-chip');
+      chip.append(fileIcon(), 'Plan');
+      const first = String(plan.first || '');
+      const whole = String(plan.text || '');
+      const text = make('p', 'rpc-brief rpc-plan-text', first);
+      text.id = `${block.id}-plan`;
+      wrap.append(chip, text);
+      if (whole.trim() && whole.trim() !== first.trim()) {
+        wrap.appendChild(makeMore(text, (open) => { text.textContent = open ? whole : first; }));
+      }
+      return wrap;
+    }
+    const line = make('p', 'rpc-plan');
+    const run = plan.from === 'run' && typeof plan.run === 'string' && plan.run ? plan.run : '';
+    if (run) {
+      // A pressable chip is a link, never a button.badge (an 18px chip is not a control).
+      const open = button('link-btn rpc-plan-open');
+      open.append(fileIcon(), name);
+      open.addEventListener('click', () => call(ctx.openArtifact, { pipelineId: run }, { relPath: String(plan.path || ''), kind: 'plan' }));
+      line.appendChild(open);
+    } else {
+      const chip = make('span', 'badge grey rpc-chip');
+      chip.append(fileIcon(), name);
+      line.appendChild(chip);
+    }
+    const from = run ? `from ${plan.runTitle || `run ${run}`}` : 'in the checkout';
+    line.appendChild(make('span', 'rpc-plan-from', from));
+    return line;
   }
 
   // Line 3: the target, a separator, the step dots and the workflow's name.
@@ -262,7 +328,7 @@ export function buildRunProposalCard(block, ctx) {
 
   // The actions row: Advanced, the chips, then Decline and the primary at the end.
   let adv = null;
-  if (!card.source && !card.plan) {
+  if (!card.source) {   // a tracker task picks its own task on New run; a plan card hands its plan over (05-6)
     adv = button('btn btn-sm btn-quiet rpc-adv');
     adv.append(icon(doc, 'sliders', 14), 'Advanced');
     adv.addEventListener('click', pressAdvanced);
@@ -811,13 +877,485 @@ export function buildRunProposalCard(block, ctx) {
     relayout() {
       if (!brief || root.hasAttribute('data-expanded') || !brief.clientHeight) return;
       const over = brief.scrollHeight > brief.clientHeight + 1;
-      if (over && !more) brief.parentNode.appendChild(makeMore());
+      if (over && !more) brief.parentNode.appendChild(makeMore(brief));
       else if (!over && more) { more.remove(); more = null; }
     },
   };
   return {
     el: root,
     handle,
+    dispose() {
+      st.dead = true;
+      stopFollow();
+      if (st.menu && st.menu.el && st.menu.el.isConnected) st.menu.close();
+      st.menu = null;
+    },
+  };
+}
+
+// ---- several runs in a row (plan 05 C15, 05-5; README S19) ----
+
+/** A `run-sequence` card's line dot (C15): the run state whose look a sequence state takes. */
+const SEQ_DOT = Object.freeze({ working: 'working', 'needs-you': 'working', waiting: 'working', stopped: 'stopped', canceled: 'stopped', done: 'ready' });
+/** A sequence in one of these is never read again. */
+const SEQ_FINAL = new Set(['done', 'canceled']);
+const SEQ_LINE_ACT = Object.freeze({ started: 'View runs', dismissed: 'Undo', superseded: 'See newer' });
+const SEQ_CHIP_KEYS = new Set(['engine', 'execEnv', 'guardrails', 'models', 'tags']);
+const joinAnd = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+/** Which one line a sequence card shows, or null while it is proposed. */
+function sequenceLineKind(block) {
+  const state = block && block.state;
+  return state === 'started' || state === 'failed' || state === 'dismissed' || state === 'superseded' ? state : null;
+}
+/** A member row's third column: `builds on <k>` / `builds on <k> and <m>` and `1 file` / `<n> files`, joined ` · `. */
+function memberFacts(m) {
+  const out = [];
+  const deps = Array.isArray(m.dependsOn) ? m.dependsOn.filter((d) => Number.isInteger(d)) : [];
+  if (deps.length) out.push(`builds on ${joinAnd(deps.map(String))}`);
+  const files = m.plan && Array.isArray(m.plan.files) ? m.plan.files.length : 0;
+  if (files) out.push(files === 1 ? '1 file' : `${files} files`);
+  return out.join(' · ');
+}
+
+/**
+ * C15: the card for several runs in a row → { el, handle, dispose }. The four lines (the title; the plans, with More
+ * opening the members; the project, the count and the workflow; the source and the branches), the chips, Decline and
+ * `Start <n> runs` to plan 04's door (`ctx.startSequence`); no Advanced (D13). After an answer the one line: the
+ * sequence's word (`stateMark`), the title and View runs, read with `ctx.readSequence`; Declined with Undo, Superseded.
+ */
+export function buildRunSequenceCard(block, ctx) {
+  const { doc } = ctx;
+  const card = (block && block.card) || {};
+  const members = Array.isArray(card.members) ? card.members.filter(isObject) : [];
+  const n = members.length;
+  const holds = ctx.cardHolds || createCardHolds();
+  const st = { dead: false, starting: false, declining: false, refusal: '', forced: false, picked: '', menu: null,
+    gate: undefined, defaults: undefined, current: '', branches: null };
+  const make = (tag, cls, text) => {
+    const el = doc.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+  };
+  const button = (cls, text) => { const b = make('button', cls, text); b.type = 'button'; return b; };
+  const need = (fn, ...a) => (typeof ctx[fn] === 'function' ? Promise.resolve().then(() => ctx[fn](...a)).catch(() => null) : Promise.resolve(null));
+
+  let cur = block;
+  const root = make('article', 'rpc-card rpc-seq');
+  root.dataset.state = String(block.state || 'proposed');
+  root.dataset.cardId = block.id;
+  root.setAttribute('aria-label', `Proposal for ${n} runs: ${card.title || ''}`);
+  const full = make('div', 'rpc-full');
+  root.appendChild(full);
+  const title = make('p', 'rpc-title', card.title || '');
+  title.title = card.title || '';
+  full.appendChild(title);
+
+  // Line 2: the plans in order, with More opening one row per member under it.
+  const titles = members.map((m) => String(m.title || ''));
+  const wrap = make('div', 'rpc-brief-wrap');
+  const plans = make('p', 'rpc-brief rpc-seq-plans', titles.length ? `${titles[0]}${titles.length > 1 ? `, then ${titles.slice(1).join(', ')}` : ''}.` : '');
+  const list = make('ol', 'rpc-members');
+  list.id = `${block.id}-members`;
+  list.hidden = true;
+  members.forEach((m, i) => {
+    const row = make('li', 'rpc-member');
+    row.append(make('span', 'rpc-member-n', String(m.position || i + 1)), make('span', 'rpc-member-title', String(m.title || '')),
+      make('span', 'rpc-member-facts', memberFacts(m)));
+    list.appendChild(row);
+  });
+  const more = button('link-btn rpc-more', 'More');
+  more.setAttribute('aria-expanded', 'false');
+  more.setAttribute('aria-controls', list.id);
+  more.addEventListener('click', () => {
+    if (st.starting) return;
+    const open = list.hidden;
+    list.hidden = !open;
+    root.toggleAttribute('data-expanded', open);
+    more.textContent = open ? 'Less' : 'More';
+    more.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+  wrap.append(plans, more);
+  full.append(wrap, list);
+
+  // Line 3: the project, the count, the step dots and the workflow's name.
+  const meta = make('p', 'rpc-meta');
+  const sep = () => { const s = make('span', 'rpc-sep', '·'); s.setAttribute('aria-hidden', 'true'); return s; };
+  const wf = make('span', 'rpc-wf');
+  const steps = make('span', 'rpc-steps');
+  steps.setAttribute('aria-hidden', 'true');
+  const names = (Array.isArray(card.steps) ? card.steps.filter((s) => typeof s === 'string' && s) : []).slice(0, MAX_STEP_DOTS);
+  steps.replaceChildren(...Array.from({ length: Math.max(1, names.length) }, () => make('i', 'rpc-dot')));
+  steps.title = names.length ? names.join(', ') : (card.workflowName || '');
+  wf.append(steps, card.workflowName || card.workflowId || '');
+  meta.append(make('span', 'rpc-target', card.projectName || ''), sep(), make('span', 'rpc-seq-count', `${n} runs`), sep(), wf);
+  full.appendChild(meta);
+
+  // Line 4 (C9b): the source, then one branch per run, each on the one before; the extra line (C9c).
+  const branch = make('p', 'rpc-branch');
+  const extra = make('p', 'rpc-extra');
+  const actions = make('div', 'rpc-actions');
+  full.appendChild(actions);
+  const chips = make('span', 'rpc-chips');
+  chips.setAttribute('role', 'list');
+  chips.setAttribute('aria-label', 'Changed from the defaults');
+  const answer = make('span', 'rpc-answer');
+  const decline = button('btn btn-sm btn-quiet rpc-decline', 'Decline');
+  decline.addEventListener('click', pressDecline);
+  const start = button('btn btn-sm btn-primary rpc-start');
+  const startLabel = make('span', 'rpc-start-label');
+  const progress = make('span', 'rpc-progress');
+  progress.setAttribute('aria-hidden', 'true');
+  start.append(startLabel, progress);
+  start.addEventListener('click', pressStart);
+  answer.append(decline, start);
+  actions.appendChild(answer);
+
+  const target = card.projectDir ? { projectDir: card.projectDir } : {};
+  need('runDefaults', target).then((d) => {
+    if (st.dead) return;
+    st.defaults = d || null;
+    const g = d && d.chatSourceBranch;
+    st.gate = g && Array.isArray(g.needs) ? g : null;
+    if (gateApplies() && !needsPick()) {
+      need('branchesOf', card.projectDir).then((b) => {
+        if (st.dead || !b || !b.current || b.current === 'HEAD') return;
+        st.current = b.current;
+        paint();
+      });
+    }
+    paint();
+  });
+
+  function branchShown() { return Boolean(card.projectDir) && gitOn(doc); }
+  /** "Chat runs: source branch" reaches the card when it names no branch (plan 04's door applies it at Start). */
+  function gateApplies() { return branchShown() && !card.sourceBranch; }
+  function gateLoading() { return gateApplies() && st.gate === undefined && !st.forced; }
+  function needsPick() {
+    if (!gateApplies()) return false;
+    if (st.forced) return true;
+    if (st.gate === undefined) return false;
+    return st.gate === null || st.gate.needs.length > 0;
+  }
+  async function openPicker(anchor) {
+    if (st.starting) return;
+    if (!st.branches) st.branches = need('branchesOf', card.projectDir);
+    const b = await st.branches;
+    if (st.dead || !anchor.isConnected) return;
+    const list = b && Array.isArray(b.branches) ? b.branches : [];
+    const items = list.length
+      ? list.map((name) => ({ label: name, checked: name === st.picked, onSelect: () => { st.picked = name; st.forced = false; paint(); } }))
+      : [{ label: b && b.status === 'empty' ? SOURCE_BRANCH_TEXT.empty : SOURCE_BRANCH_TEXT.failed, disabled: true }];
+    st.menu = toggleMenu({ doc, anchor, items, label: 'Source branch' });
+  }
+  function paintBranch() {
+    if (!branchShown()) { branch.remove(); return; }
+    const picking = gateApplies() && (needsPick() || st.picked);
+    const sourceText = card.sourceBranch || (picking ? st.picked : (st.current || 'current branch'));
+    const parts = [icon(doc, 'git', 14)];
+    if (picking) {
+      const pick = button('link-btn rpc-pick-branch', st.picked || 'Pick a branch');
+      pick.setAttribute('aria-haspopup', 'menu');
+      pick.addEventListener('click', () => openPicker(pick));
+      parts.push(pick);
+    } else parts.push(make('span', 'rpc-branch-from', sourceText));
+    const arrow = make('span', 'rpc-branch-arrow', '→');
+    arrow.setAttribute('aria-hidden', 'true');
+    const runs = `${n} branches, each on the one before`;
+    parts.push(arrow, make('span', 'sr-only', ' to '), make('span', 'rpc-seq-branches', runs));
+    branch.title = `${sourceText || 'Pick a branch'} → ${runs}`;
+    const live = branch.querySelector('.rpc-pick-branch');
+    if (live && picking && live.textContent === parts[1].textContent && doc.activeElement === live) return;
+    branch.replaceChildren(...parts);
+    if (!branch.isConnected) meta.after(branch);
+  }
+  function extraLine() {
+    if (st.refusal) return { text: st.refusal, tone: 'warn', status: true };
+    if (needsPick() && !st.picked) return { text: SOURCE_BRANCH_TEXT.pick, tone: 'warn' };
+    if (card.warning) return { text: String(card.warning), tone: 'warn' };
+    if (card.note) return { text: String(card.note), tone: 'note' };
+    return null;
+  }
+  function paintExtra() {
+    const x = extraLine();
+    if (!x) { extra.remove(); return; }
+    extra.className = `rpc-extra ${x.tone === 'note' ? 'is-note' : 'is-warn'}`;
+    if (x.status) extra.setAttribute('role', 'status'); else extra.removeAttribute('role');
+    extra.replaceChildren(icon(doc, x.tone === 'note' ? 'info' : 'alert', 14), make('span', null, x.text));
+    if (!extra.isConnected) actions.before(extra);
+  }
+  /** C15's chips: A PR per run, No PR while the default opens one, then C8's named settings. */
+  function paintChips() {
+    const d = st.defaults || {};
+    const pr = isObject(card.pr) ? card.pr : {};
+    const list = [];
+    if (pr.mode === 'stacked') list.push({ key: 'stacked', icon: 'pull-request', label: 'A PR per run' });
+    if (pr.open === 'none' && d.prOpen !== 'none') list.push({ key: 'pr', icon: 'pull-request', label: 'No PR' });
+    list.push(...proposalChips(card, d, { engine: engineLabel, execEnv: execEnvLabel }).filter((c) => SEQ_CHIP_KEYS.has(c.key)));
+    const shown = shownChips(list);
+    if (!shown.length) { chips.remove(); return; }
+    chips.replaceChildren(...shown.map((c) => {
+      const chip = make('span', 'badge grey rpc-chip');
+      chip.setAttribute('role', 'listitem');
+      if (c.title) chip.title = c.title;
+      if (c.icon) chip.appendChild(icon(doc, c.icon, 12));
+      chip.append(c.label);
+      return chip;
+    }));
+    if (!chips.isConnected) answer.before(chips);
+  }
+  function blocked() { return gateLoading() || (needsPick() && !st.picked); }
+  function paintStart() {
+    startLabel.textContent = st.starting ? 'Starting…' : `Start ${n} runs`;
+    start.toggleAttribute('data-busy', st.starting);
+    if (st.starting || blocked()) start.setAttribute('aria-disabled', 'true');
+    else start.removeAttribute('aria-disabled');
+  }
+  function paint() {
+    if (st.dead || sequenceLineKind(cur)) return;
+    root.dataset.state = st.starting ? 'starting' : String(cur.state || 'proposed');
+    paintBranch();
+    paintExtra();
+    paintChips();
+    paintStart();
+  }
+
+  // ---- the presses: the hold is the panel's (createCardHolds), as the run card's ----
+  function settle(hold, r) {
+    if (r && r.ok) { hold.done = true; return; }   // the flip frame turns the card into its line
+    if (holds.get(block.id) !== hold) return;
+    holds.release(hold);
+    if (!(typeof hold.owner === 'function' && hold.owner(hold.which, r))) holds.park(block.id, { which: hold.which, r });
+  }
+  function ended() {
+    if (st.dead || sequenceLineKind(cur)) return;
+    st.starting = false;
+    st.declining = false;
+    paint();
+  }
+  function refused(which, r) {
+    if (st.dead) return false;
+    if (which === 'decline') {
+      st.declining = false;
+      const e = actionError('decline the proposal', r && r.cause);
+      st.refusal = `${e.title}: ${e.detail}`;
+    } else if (r && r.code === 'source-branch-required') {
+      st.starting = false;
+      st.forced = true;
+      st.picked = '';
+    } else {
+      st.starting = false;
+      st.refusal = failureText('start the runs', r);
+    }
+    paint();
+    return true;
+  }
+  async function pressStart() {
+    if (st.dead || st.starting || st.declining || blocked()) return;
+    const hold = holds.take(block.id, 'start');
+    hold.owner = refused;
+    hold.ended = ended;
+    st.starting = true;
+    st.refusal = '';
+    paint();
+    ctx.announce(`Starting ${n} runs`);
+    const opts = !card.sourceBranch && st.picked ? { sourceBranch: st.picked } : {};
+    let r;
+    try { r = await ctx.startSequence(block, opts); } catch (err) { r = { ok: false, error: 'network error', cause: err }; }
+    settle(hold, r && typeof r === 'object' ? r : { ok: false, error: 'The start was not answered.' });
+  }
+  async function pressDecline() {
+    if (st.dead || st.starting || st.declining) return;
+    const hold = holds.take(block.id, 'decline');
+    hold.owner = refused;
+    hold.ended = ended;
+    st.declining = true;
+    st.refusal = '';
+    paint();
+    let r;
+    try { await ctx.postCard(block, { state: 'dismissed' }); r = { ok: true }; } catch (err) { r = { ok: false, cause: err }; }
+    settle(hold, r);
+    if (r.ok && !st.dead) ctx.announce('Proposal declined');
+  }
+
+  // ---- the one line after an answer ----
+  const ln = { el: null, kind: null, mark: null, word: null, title: null, act: null, error: '', undoing: false,
+    view: null, reading: false, unsub: null, timer: null };
+  const win = ctx.win || (typeof window !== 'undefined' ? window : null);
+  function stopTimer() {
+    if (ln.timer !== null && win) win.clearInterval(ln.timer);
+    ln.timer = null;
+  }
+  function stopFollow() {
+    if (ln.unsub) { try { ln.unsub(); } catch { /* a gone store */ } }
+    ln.unsub = null;
+    stopTimer();
+  }
+  /** One read of the sequence; again every 30s (RUN_REREAD_MS) until done or canceled. */
+  async function read() {
+    const id = cur.sequenceId;
+    if (ln.reading || !id || typeof ctx.readSequence !== 'function') return;
+    ln.reading = true;
+    let v = null;
+    try { v = await ctx.readSequence(id); } catch { v = null; }
+    ln.reading = false;
+    if (st.dead || sequenceLineKind(cur) !== 'started') return;
+    if (isObject(v) && (!v.id || v.id === id)) ln.view = v;
+    paintLine();
+    if (ln.view && SEQ_FINAL.has(ln.view.state)) stopTimer();
+    else if (ln.timer === null && win) ln.timer = win.setInterval(tick, RUN_REREAD_MS);
+  }
+  function memberRun(id) {
+    const runs = ln.view && Array.isArray(ln.view.members) ? ln.view.members.map((m) => m && m.run).filter(Boolean) : [];
+    if (!id || !runs.length) return false;
+    if (runs.includes(id)) return true;
+    const s = ctx.runStore && typeof ctx.runStore.get === 'function' ? ctx.runStore.get(id) : null;
+    return Boolean(s && s.pipelineId && runs.includes(s.pipelineId));
+  }
+  function follow() {
+    if (!ln.unsub && ctx.runStore && typeof ctx.runStore.subscribe === 'function') {
+      ln.unsub = ctx.runStore.subscribe((id, type) => {
+        if (st.dead || type === 'log' || sequenceLineKind(cur) !== 'started' || !memberRun(id)) return;
+        read();
+      });
+    }
+    if (!ln.view) read();
+  }
+  function tick() {
+    if (st.dead || sequenceLineKind(cur) !== 'started') { stopTimer(); return; }
+    if (root.closest('.hidden, [hidden]')) return;
+    read();
+  }
+  function buildLine(kind) {
+    if (!ln.el) { ln.el = make('p', 'rpc-line'); root.appendChild(ln.el); }
+    ln.kind = kind;
+    ln.error = '';
+    ln.el.dataset.line = kind;
+    ln.mark = null;
+    if (kind === 'started') { ln.mark = make('span', 'status-dot'); ln.mark.setAttribute('aria-hidden', 'true'); }
+    ln.word = make('span', 'rpc-line-word');
+    ln.title = make('span', 'rpc-line-title');
+    ln.act = null;
+    if (kind === 'started' && cur.sequenceId) {
+      ln.act = make('a', 'link-btn rpc-line-act', SEQ_LINE_ACT.started);
+      ln.act.href = `#group/${encodeURIComponent(cur.sequenceId)}`;
+    } else if (SEQ_LINE_ACT[kind] && kind !== 'started') {
+      ln.act = button('link-btn rpc-line-act', SEQ_LINE_ACT[kind]);
+      ln.act.addEventListener('click', pressLine);
+    }
+    ln.el.replaceChildren(...[ln.mark, ln.word, ln.title, ln.act].filter(Boolean));
+  }
+  function paintLine() {
+    const kind = sequenceLineKind(cur);
+    if (!kind || st.dead) return;
+    if (ln.kind !== kind) buildLine(kind);
+    let word;
+    if (kind === 'started') {
+      const state = ln.view ? String(ln.view.state || '') : '';
+      const key = state ? (SEQ_DOT[state] || 'working') : 'starting';
+      paintStatusDot(ln.mark, { state: key, ...RUN_STATES[key] });
+      ln.el.dataset.state = state || 'starting';
+      word = state ? stateMark(state).word : RUN_STATES.starting.word;
+    } else {
+      word = LINE_WORD[kind];
+      delete ln.el.dataset.state;
+    }
+    ln.el.dataset.text = word;
+    if (ln.word.textContent !== word) ln.word.textContent = word;
+    const name = (cur.card && cur.card.title) || card.title || '';
+    if (ln.title.textContent !== name) ln.title.textContent = name;
+    const tip = ln.error || (kind === 'failed' ? String(cur.error || '') : '');
+    if (tip) ln.el.title = tip; else ln.el.removeAttribute('title');
+  }
+  async function pressLine() {
+    const kind = ln.kind;
+    if (st.dead || !kind) return;
+    if (kind === 'superseded') {
+      if (cur.supersededBy && typeof ctx.revealCard === 'function') ctx.revealCard(cur.supersededBy);
+      return;
+    }
+    if (kind !== 'dismissed' || ln.undoing) return;
+    ln.undoing = true;
+    try {
+      await ctx.postCard(cur, { state: 'proposed' });
+    } catch (err) {
+      if (st.dead) return;
+      let text;
+      if (err && err.status) text = String(err.message || '');
+      else { const e = actionError('undo the decline', err); text = `${e.title}: ${e.detail}`; }
+      ctx.announce(text);
+      if (sequenceLineKind(cur) === 'dismissed') { ln.error = text; paintLine(); }
+    } finally {
+      ln.undoing = false;
+    }
+  }
+  let focusWithin = false;
+  root.addEventListener('focusin', () => { focusWithin = true; });
+  root.addEventListener('focusout', (e) => { if (e.relatedTarget && !root.contains(e.relatedTarget)) focusWithin = false; });
+  function focusOwn(el) {
+    const go = () => {
+      if (st.dead || !el.isConnected) return;
+      const a = doc.activeElement;
+      if (a && a !== doc.body && !root.contains(a)) return;
+      el.focus();
+    };
+    if (root.isConnected) go(); else queueMicrotask(go);
+  }
+  /** Draw the state the block is in: the four lines while proposed, else the one line; the element stays. */
+  function renderView() {
+    const kind = sequenceLineKind(cur);
+    const a = doc.activeElement;
+    const hadFocus = Boolean(a && a !== doc.body && root.contains(a)) || (focusWithin && (!a || a === doc.body));
+    const before = ln.kind;
+    if (kind !== 'started') stopFollow();
+    if (!kind) {
+      if (ln.el) { ln.el.remove(); ln.el = null; ln.kind = null; }
+      full.hidden = false;
+      paint();
+      if (before && hadFocus) focusOwn(start);
+      return;
+    }
+    st.starting = false;
+    st.declining = false;
+    st.refusal = '';
+    holds.releaseId(block.id);
+    if (st.menu && st.menu.el && st.menu.el.isConnected) st.menu.close();
+    full.hidden = true;
+    list.hidden = true;
+    root.removeAttribute('data-expanded');
+    more.textContent = 'More';
+    more.setAttribute('aria-expanded', 'false');
+    root.dataset.state = String(cur.state);
+    paintLine();
+    if (kind === 'started') follow();
+    if (hadFocus && before !== kind) {
+      if (!ln.act) root.tabIndex = -1;
+      focusOwn(ln.act || root);
+    }
+  }
+
+  const held = sequenceLineKind(cur) ? null : holds.get(block.id);
+  if (held) {
+    if (held.which === 'start') st.starting = true; else st.declining = true;
+    held.owner = refused;
+    held.ended = ended;
+  }
+  const late = sequenceLineKind(cur) ? null : holds.takeParked(block.id);
+  if (late) refused(late.which, late.r);
+  if (sequenceLineKind(cur)) renderView();
+  else paint();
+
+  return {
+    el: root,
+    handle: {
+      statesInPlace: true,
+      blockChanged(next) {
+        if (st.dead || !next) return;
+        cur = next;
+        renderView();
+      },
+      relayout() {},
+    },
     dispose() {
       st.dead = true;
       stopFollow();

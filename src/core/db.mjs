@@ -34,6 +34,8 @@ import { GRAPH_ARCHITECTURE_WORKFLOW, architectureGraphFingerprint, ARCHITECTURE
   from './graph/architecture-workflow.mjs';
 import { GRAPH_PROMO_VIDEO_WORKFLOW, promoVideoGraphFingerprint, PROMO_VIDEO_SHIPPED_FINGERPRINTS }
   from './graph/promo-video-workflow.mjs';
+import { GRAPH_BUILD_PLAN_WORKFLOW, buildPlanGraphFingerprint, BUILD_PLAN_SHIPPED_FINGERPRINTS }
+  from './graph/build-plan-workflow.mjs';
 
 const _require = createRequire(import.meta.url);
 let _DatabaseSync; // cached node:sqlite DatabaseSync ctor (lazy-loaded once)
@@ -66,7 +68,7 @@ const OPEN_BACKOFF_MS = 15;
 /** Latest schema version. Bump + append a new migration step when the DDL grows.
  *  Exported so migration tests assert "reached the module's current version"
  *  instead of hardcoding the number — a schema bump then touches no test file. */
-export const SCHEMA_VERSION = 112;
+export const SCHEMA_VERSION = 114;
 
 /** store_meta row holding the install's default guardrail set id (JSON string). */
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
@@ -884,6 +886,7 @@ const INCREMENTAL_COLUMNS = {
                             finished_at: 'TEXT',      // v100: when the run first reached done (set once, a rename never moves it); NULL = not done yet or before v100, readers use COALESCE(finished_at, updated_at)
                             credit_key: 'TEXT',       // v100: the run's level-credit key, written once credit is booked; NULL = none
                             rerun_of: 'TEXT',         // Rerun, no version of its own: the id of the run this one was copied from (set at insert, never changed); NULL = not a rerun
+                            plan_ref: 'TEXT',         // plan 03: the plan the run was given (JSON PlanRef, src/shared/plan-input.mjs); NULL = none
                             extras_names: 'TEXT',     // Rerun: JSON array of the basenames of the files attached at the start (archive wipes the artifacts rows); NULL = before this column (an archived run's attachments are then unknown); '[]' = none attached
                             is_test: 'INTEGER' },     // v103 (workflow tests D21/D22): 1 = a test try, hidden from lists, Statistics, metrics; NULL = a normal run
   pipeline_steps:         { session_id: 'TEXT', skills: 'TEXT', graphify_count: 'INTEGER',
@@ -1671,6 +1674,44 @@ CREATE TABLE IF NOT EXISTS design_pictures (
 CREATE INDEX IF NOT EXISTS design_pictures_design ON design_pictures(design_id, round, id);
 `;
 
+// v114 Run sequences (plan 04 C1, README S16): a stored list of run requests, 2 to 20, for one Git project, and one row
+// per member. A member's ticket and run are found from the member, never only through the ticket (tickets are purged
+// after 30 days). States are derived, never stored. Reconcile-safe: IF NOT EXISTS + INCREMENTAL_TABLES.
+const RUN_SEQUENCES_DDL = `
+CREATE TABLE IF NOT EXISTS run_sequences (
+  id            TEXT PRIMARY KEY,
+  title         TEXT NOT NULL,
+  project_key   TEXT NOT NULL,
+  project_dir   TEXT NOT NULL,
+  source_branch TEXT NOT NULL,
+  pr_open       TEXT NOT NULL DEFAULT 'none',
+  pr_mode       TEXT NOT NULL DEFAULT 'one',
+  pr_url        TEXT,
+  stop_key      TEXT,
+  ended_at      TEXT,
+  canceled_at   TEXT,
+  ask_thread_id TEXT,
+  ask_card_id   TEXT,
+  created_by    TEXT,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS run_sequence_members (
+  sequence_id TEXT NOT NULL REFERENCES run_sequences(id) ON DELETE CASCADE,
+  position    INTEGER NOT NULL,
+  title       TEXT NOT NULL,
+  depends_on  TEXT NOT NULL DEFAULT '[]',
+  request     TEXT NOT NULL,
+  ticket_id   TEXT,
+  pipeline_id TEXT,
+  skipped_at  TEXT,
+  attempts    TEXT NOT NULL DEFAULT '[]',
+  PRIMARY KEY (sequence_id, position)
+);
+CREATE INDEX IF NOT EXISTS idx_run_sequence_members_ticket ON run_sequence_members (ticket_id);
+CREATE INDEX IF NOT EXISTS idx_run_sequence_members_pipeline ON run_sequence_members (pipeline_id);
+`;
+
 const INCREMENTAL_TABLES = {
   config_workflow_wires: CONFIG_WORKFLOW_WIRES_DDL,
   step_questions:    STEP_QUESTIONS_DDL,
@@ -1737,6 +1778,8 @@ const INCREMENTAL_TABLES = {
   design_pictures:    DESIGN_PICTURES_DDL,  // v94
   tool_tabs: TOOL_TABS_DDL,  // v97 (#1064)
   shape_feature_figures: SHAPE_FIGURES_DDL,  // v107 (Shaper small runs A4)
+  run_sequences:        RUN_SEQUENCES_DDL,  // v114 (plan 04, run sequences)
+  run_sequence_members: RUN_SEQUENCES_DDL,  // v114
 };
 
 /**
@@ -2213,6 +2256,11 @@ function applySchemaV60(db) {
   seedShippedWorkflow(db, GRAPH_PROMO_VIDEO_WORKFLOW);
 }
 
+/** v113 (plan 03 C8): seed the shipped Build a plan workflow — V41's shape for a fifth shipped graph. */
+function applySchemaV113(db) {
+  seedShippedWorkflow(db, GRAPH_BUILD_PLAN_WORKFLOW);
+}
+
 /** INSERT OR IGNORE one shipped v2 workflow row (see applySchemaV41). */
 function seedShippedWorkflow(db, t) {
   if (!presentationSeedable(db)) return;
@@ -2256,6 +2304,11 @@ function refreshArchitectureSeed(db) {
 /** The Promo video seed's refresh — the same rules, its own shipped shapes. */
 function refreshPromoVideoSeed(db) {
   refreshShippedSeed(db, GRAPH_PROMO_VIDEO_WORKFLOW, promoVideoGraphFingerprint, PROMO_VIDEO_SHIPPED_FINGERPRINTS);
+}
+
+/** The Build a plan seed's refresh — the same rules, its own shipped shapes. */
+function refreshBuildPlanSeed(db) {
+  refreshShippedSeed(db, GRAPH_BUILD_PLAN_WORKFLOW, buildPlanGraphFingerprint, BUILD_PLAN_SHIPPED_FINGERPRINTS);
 }
 
 /** The pure half of refreshShippedSeed: the shipped shape `t` with the user's settings carried over from the
@@ -3026,6 +3079,11 @@ export function migrate(db) {
     // v110 (several designs per chat): ask_threads.active_design_id — INCREMENTAL_COLUMNS
     // v111 (plan 06): ask_run_links.origin — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps
     // v112 (chat widgets): ask_threads.widgets — INCREMENTAL_COLUMNS
+    // v113 (plan 03 C8): the shipped Build a plan workflow: one-shot seed at its own rung, refresh on every bump
+    // (the Presentation seed's two halves, above).
+    if (current < 113) applySchemaV113(db);
+    if (current < 114) db.exec(RUN_SEQUENCES_DDL);   // v114 (plan 04 C1): run_sequences + run_sequence_members, in INCREMENTAL_TABLES
+    if (current < SCHEMA_VERSION) refreshBuildPlanSeed(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

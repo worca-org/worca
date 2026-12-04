@@ -42,6 +42,7 @@ import { defaultActionsDeps } from './actions-deps.mjs';
 import { defaultMcpServerDeps } from './mcp-deps.mjs';
 import { defaultProxyDeps } from './proxy-deps.mjs';
 import { defaultSecurityDeps } from './security-deps.mjs';
+import { defaultSequenceDeps } from './sequence-deps.mjs';
 import { defaultTabDeps } from './tab-deps.mjs';
 import { defaultWebDeps } from './web-deps.mjs';
 import { defaultFileDeps } from './file-deps.mjs';
@@ -117,6 +118,8 @@ export function createAskToolServer({ threadId, reader = null, signal, write, lo
     // Security setups and sandboxes (docs/chat.md "Security and sandboxes"): the posture, the execution environments, a
     // project's sandbox environment, get_run's sandbox state, and the environment cards (security-tools.mjs).
     defaultSecurityDeps({ env }),
+    // Several runs in a row (docs/chat.md "Several runs in a row"): propose_run_sequence, checked only (sequence-deps.mjs).
+    defaultSequenceDeps(),
     // Chat widgets (docs/chat.md "Widgets beside the chat"): set_widgets / get_widgets, only with WORCA_ASK_WIDGETS=1 and a
     // thread (widget-deps.mjs); they write through the widget store, here or in the server under the relay.
     defaultWidgetDeps({ threadId, env, viewer: reader }),

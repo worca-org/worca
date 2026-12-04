@@ -9,7 +9,7 @@ export const GROUP_FACTS = Object.freeze([['project', 'Project'], ['runs', 'Runs
 /** The group page's kind chip (clarify answer): the group's kind. */
 export function groupKindWord(row) {
   const k = row && row.groupKind;
-  return k === 'feature' ? 'Feature' : k === 'user' ? 'Group' : 'Chain';
+  return k === 'feature' ? 'Feature' : k === 'user' ? 'Group' : k === 'sequence' ? 'Run sequence' : 'Chain';
 }
 
 export const groupHrefOf = (row) => `${row.groupKind === 'feature' ? '#feature' : '#group'}/${encodeURIComponent(row.groupId)}`;
@@ -24,10 +24,12 @@ export function pageModel(m) {
   return { ...m, line: m.line.split(` · PR #${n}`).join('') };
 }
 
-/** "Runs › Run tags › Run 2" for a grouped run; [] for a single run (the bar keeps no crumbs then). */
+/** "Runs › Run tags › Run 2" for a grouped run, "… › Run 2 of 4" for a run sequence's member (plan 04 CC8); [] for a
+ *  single run (the bar keeps no crumbs then). */
 export function runCrumbs(home) {
   if (!home || !home.row) return [];
-  const last = home.planning ? 'Planning' : home.position != null ? `Run ${home.position}` : 'Run';
+  const of = home.row.groupKind === 'sequence' && home.total != null ? ` of ${home.total}` : '';
+  const last = home.planning ? 'Planning' : home.position != null ? `Run ${home.position}${of}` : 'Run';
   return [{ label: 'Runs', href: '#runs' }, { label: home.row.title, href: groupHrefOf(home.row) }, { label: last }];
 }
 

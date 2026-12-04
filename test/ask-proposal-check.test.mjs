@@ -16,7 +16,9 @@ function rig({ thread = { id: TID, context: { pinned: true, projectKey: 'demo-00
     listAttachments: (id) => (id === TID ? [{ id: 'att_1', name: 'a.txt' }] : []),
     findCard: (id, cardId) => (id === TID && cards[cardId] ? { message: { id: 'askm_1', blocks: [cards[cardId]] }, block: cards[cardId] } : null),
     workspaceMemberKeys: async (id) => members[id] || [],
-    validate: { propose_run: validate || (async (input, opts) => { calls.validate.push([input, opts]); return { ok: true, card: { ...input } }; }) },
+    // A map is the checker's own (both tools); a function is propose_run's validator.
+    validate: validate && typeof validate === 'object' ? validate
+      : { propose_run: validate || (async (input, opts) => { calls.validate.push([input, opts]); return { ok: true, card: { ...input } }; }) },
     scheduleDefaults: () => ({ ifMissed: 'skip' }),
     lookupTask: 'LOOKUP',
     newCardId: () => { calls.minted += 1; return 'card_1234abcd'; },
@@ -27,9 +29,37 @@ function rig({ thread = { id: TID, context: { pinned: true, projectKey: 'demo-00
 }
 const TURN = { scope: { projectKey: 'demo-00000001' }, gated: true, timeZone: 'America/New_York', claudeAuth: 'signed-in' };
 
-test('PROPOSAL_TOOLS is propose_run alone (05-5 adds the sequence)', () => {
-  assert.deepEqual(PROPOSAL_TOOLS, ['propose_run']);
+test('PROPOSAL_TOOLS is propose_run and propose_run_sequence (05-5)', () => {
+  assert.deepEqual(PROPOSAL_TOOLS, ['propose_run', 'propose_run_sequence']);
   assert.equal(Object.isFrozen(PROPOSAL_TOOLS), true);
+});
+
+test('the sequence tool: checked by its own validator, with the same scope steps and opts; the default map holds both', async () => {
+  const seqCalls = [];
+  const runCalls = [];
+  const { check } = rig({ validate: {
+    propose_run: async (input) => { runCalls.push(input); return { ok: true, card: { ...input } }; },
+    propose_run_sequence: async (input, opts) => { seqCalls.push([input, opts]); return { ok: true, card: { type: 'run-sequence', ...input } }; },
+  } });
+  const plans = [{ title: 'A', brief: 'a' }, { title: 'B', brief: 'b' }];
+  const r = await check({ threadId: TID, tool: 'propose_run_sequence', input: { plans }, turn: TURN });
+  assert.deepEqual(r, { ok: true, card: { type: 'run-sequence', plans, projectKey: 'demo-00000001' }, cardId: 'card_1234abcd' });
+  assert.equal(runCalls.length, 0);
+  assert.equal(seqCalls[0][1].cardId, 'card_1234abcd');
+  assert.equal(seqCalls[0][1].timeZone, 'America/New_York');
+  const out = await check({ threadId: TID, tool: 'propose_run_sequence', input: { plans, projectKey: 'other-00000002' } });
+  assert.equal(out.outOfScope, true);
+  // The real default map: a sequence with one plan is refused by validateRunSequence's own words.
+  const real = createProposalChecker({ getThread: () => ({ id: TID, context: { pinned: true, projectKey: 'demo-00000001' } }), listAttachments: () => [], scheduleDefaults: () => ({}) });
+  assert.deepEqual(await real.checkThreadProposal({ threadId: TID, tool: 'propose_run_sequence', input: { plans: [plans[0]] }, turn: TURN }),
+    { ok: false, errors: ['One plan is one run. Use propose_run with plan.'] });
+});
+
+test('replaces may name a run-sequence card of this chat; another typed card is not one of yours', () => {
+  const seq = cardBlock({}, { type: 'run-sequence' });
+  assert.equal(replacesError({ replaces: OLD }, { message: {}, block: seq }), null);
+  assert.equal(replacesError({ replaces: OLD }, { message: {}, block: cardBlock({ state: 'started' }, { type: 'run-sequence' }) }), `replaces: ${OLD} is started; propose without replaces`);
+  assert.equal(replacesError({ replaces: OLD }, { message: {}, block: cardBlock({}, { type: 'sequence-stop' }) }), `replaces: ${OLD} is not one of your proposals in this chat`);
 });
 
 test('an unknown tool is refused; a chat that is gone is refused', async () => {

@@ -142,7 +142,7 @@ export const FEATURE_KIND = 'Feature';
 export function kindLabel(row) {
   if (!row || row.kind !== 'chain' || !row.model) return 'Run';
   const n = row.model.count.total;
-  const kind = row.groupKind === 'feature' ? FEATURE_KIND : row.groupKind === 'user' ? 'Group' : 'Chain';
+  const kind = row.groupKind === 'feature' ? FEATURE_KIND : row.groupKind === 'user' ? 'Group' : row.groupKind === 'sequence' ? 'Run sequence' : 'Chain';
   return `${kind} · ${n} run${n === 1 ? '' : 's'}`;
 }
 

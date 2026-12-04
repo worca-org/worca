@@ -3,12 +3,14 @@
 // set_widgets and get_widgets on a temp home, the families joined after every spread, and deps.turnOrigin.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
-import { createThread, deleteThread } from '../src/core/ask/store.mjs';
+import { createThread, deleteThread, updateThread } from '../src/core/ask/store.mjs';
+import { addProject } from '../src/core/projects.mjs';
 import { createAskToolServer, turnOriginOf } from '../src/core/ask/mcp-stdio.mjs';
 import { securityToolFamily } from '../src/core/ask/security-tools.mjs';
 import { chatWidgetsToolFamily } from '../src/core/ask/widget-tools.mjs';
@@ -190,15 +192,44 @@ test('show is refused outside a person\'s turn', async () => {
   assert.equal(ok.ok, true, 'a person\'s turn may name show');
 });
 
-test('buttons are refused in 01-3', async () => {
-  const t = createThread();
-  const P = { id: 'plans', title: 'Plans', rows: [{ label: 'Draft', state: 'done' }, { label: 'Review' }],
-    buttons: [{ id: 'build-all', label: 'Build all in a row', propose: { tool: 'propose_run', input: { title: 'Build all' } } }] };
-  const r = await toolServer({ threadId: t.id }).call('set_widgets', { widgets: [P] });
+test("set_widgets' description names buttons (01-4), before the text rule", () => {
+  const defs = chatWidgetsToolFamily({ deps: { chatWidgets: { set() {}, get() {} } }, SCHEMA: { obj: (p, r) => ({ type: 'object', properties: p, required: r }) }, AskToolError: Error }).defs;
+  const d = defs.find((x) => x.name === 'set_widgets').description;
+  const BUTTONS = 'Up to 2 buttons: { id, label (at most 28), propose: { tool: propose_run | propose_run_sequence, input } }, input exactly what that tool takes. The proposal is checked now; a press posts its card for the person to confirm and starts nothing.';
+  assert.ok(d.includes(`current. ${BUTTONS} Text is plain, on one line.`), d);
+});
+
+test('a set_widgets with a button checks it as the tool would', async () => {
+  const P = (input) => ({ id: 'plans', title: 'Plans', rows: [{ label: 'Draft', state: 'done' }, { label: 'Review' }],
+    buttons: [{ id: 'build', label: 'Build all in a row', propose: { tool: 'propose_run', input } }] });
+  const pinned = (projectKey) => { const t = createThread(); updateThread(t.id, { context: { pinned: true, projectKey } }); return t.id; };
+  // propose_run on a missing project: refused with the tool's own words.
+  const missing = pinned('gone-00000009');
+  const r = await toolServer({ threadId: missing }).call('set_widgets', { widgets: [P({ title: 'Build all', brief: 'Build the plans' })] });
   assert.equal(r.ok, false);
-  assert.deepEqual(r.errors.map((e) => [e.code, e.message]), [['proposal_refused',
-    'The button "build-all" of "plans" carries a proposal that does not hold: buttons are not available yet; leave buttons out.']]);
-  assert.equal(readWidgetDoc(t.id).rev, 0);
+  assert.deepEqual(r.errors.map((e) => e.code), ['proposal_refused']);
+  assert.match(r.errors[0].message, /^The button "build" of "plans" carries a proposal that does not hold: .*gone-00000009.*\.$/);
+  assert.equal(readWidgetDoc(missing).rev, 0);
+  // replaces is only for a turn's own proposals.
+  const repo = mkdtempSync(join(tmpdir(), 'worca-widget-tools-repo-'));
+  after(() => rmSync(repo, { recursive: true, force: true }));
+  const g = (a) => spawnSync('git', a, { cwd: repo });
+  g(['init', '-q', '-b', 'main']); g(['config', 'user.email', 't@t']); g(['config', 'user.name', 't']);
+  writeFileSync(join(repo, 'README.md'), '# x\n');
+  g(['add', '-A']); g(['commit', '-qm', 'init']);
+  const key = (await addProject({ name: 'widget-repo', path: repo })).find((p) => p.name === 'widget-repo').key;
+  const t = pinned(key);
+  const srv = toolServer({ threadId: t });
+  const replaces = await srv.call('set_widgets', { widgets: [P({ title: 'Build all', brief: 'Build the plans', replaces: 'card_00000001' })] });
+  assert.deepEqual(replaces.errors.map((e) => [e.code, e.message]), [['proposal_refused',
+    'The button "build" of "plans" carries a proposal that does not hold: replaces is only for the chat\'s own proposals.']]);
+  assert.equal(readWidgetDoc(t).rev, 0);
+  // A valid one is stored, its proposal kept as written.
+  const ok = await srv.call('set_widgets', { widgets: [P({ title: 'Build all', brief: 'Build the plans' })] });
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  assert.deepEqual(ok.shown, ['plans']);
+  const stored = readWidgetDoc(t).widgets[0];
+  assert.deepEqual(stored.buttons, [{ id: 'build', label: 'Build all in a row', propose: { tool: 'propose_run', input: { title: 'Build all', brief: 'Build the plans' } } }]);
 });
 
 test('a deleted chat', async () => {

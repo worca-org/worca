@@ -1,7 +1,8 @@
 // test/ui-chat-widgets-app.test.mjs — a chat's widgets in the real app (plan 02, 02-2a2 Δ6): app.js makes the column's
 // host and passes it to the panel as `chatWidgets`. The jsdom column tests inject their deps, so only a boot sees the
 // wiring line. ONE test() (one app.js boot per file, test/suite-guard.test.mjs); 02-2b and 02-3 add their real-app
-// checks to it (02-3: the run panel's Escape arm stands down while the widgets' sheet is open, Δ2).
+// checks to it (02-3: the run panel's Escape arm stands down while the widgets' sheet is open, Δ2; 02-4 Δ3: a row bound
+// to a run sequence opens its group page through openGroup).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootChat, ok, fail, pageOf, hello, liveRun, screenOf, esc, click } from './helpers/chat-panel-boot.mjs';
@@ -12,6 +13,9 @@ const said = { id: 'askm_u0000001', threadId: TID, seq: 1, role: 'user', text: '
 const ATT = 'att_0000a001';
 const ATT_ROW = { id: ATT, name: 'notes.md', bytes: 12, kind: 'markdown', mime: 'text/markdown' };
 const PLANS = { id: 'plans', title: 'Plans', rows: [{ label: 'p1t1-plan.md', state: 'done', open: { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } } }] };
+const SEQ = 'seq_5b7c9d1e0f12';
+const SEQ_VIEW = { id: SEQ, title: 'Build all in a row', state: 'working', pr: null, stop: null, canceledAt: null, endedAt: null,
+  dependsOn: [], attempts: {}, members: [{ title: 'Roles and permissions', state: 'working', run: null }, { title: 'Invites', state: 'waiting', run: null }] };
 
 test('app: with chatWidgets on, a chat\'s stored widget shows in the column beside the conversation', async () => {
   let stored = { rev: 1, widgets: [PLANS], folded: [], hidden: [], holds: {} };
@@ -21,6 +25,7 @@ test('app: with chatWidgets on, a chat\'s stored widget shows in the column besi
     if (opts.method === 'POST' && path.startsWith(`/api/ask/threads/${TID}/widgets/`)) return hideFails ? fail(500, { error: 'disk full' }) : ok({ ok: true });
     if (path === `/api/ask/threads/${TID}/widgets`) return ok(stored);
     if (path === `/api/ask/threads/${TID}`) return ok({ thread: chatRow, messages: [said], attachments: [ATT_ROW], runLinks: [], inFlight: null });
+    if (path === `/api/run-sequences/${SEQ}`) return ok(SEQ_VIEW);
     return null;
   };
   const ctx = await bootChat({ flags: ['toolPanel', 'chatWidgets'], arms });
@@ -80,7 +85,7 @@ test('app: with chatWidgets on, a chat\'s stored widget shows in the column besi
   esc(ctx, ctx.window.document.body);
   await ctx.settle(4);
   assert.equal(ctx.window.location.hash, `#chat/${TID}`, 'the next Escape closes the run panel');
-  // One real-app row per wiring line of app.js's createChatWidgets({ … }); openGroup has no row until group facts (02-4).
+  // One real-app row per wiring line of app.js's createChatWidgets({ … }).
   const doc = ctx.window.document;
   const urls = (from) => ctx.calls.slice(from).map((c) => c.url);
   const widgetGets = () => ctx.calls.filter((c) => c.url.split('?')[0] === `/api/ask/threads/${TID}/widgets` && !(c.opts && c.opts.method)).length;
@@ -163,4 +168,16 @@ test('app: with chatWidgets on, a chat\'s stored widget shows in the column besi
   await ctx.settle(6);
   assert.equal(widgetGets(), gets + 1, 'onFlag(true) reloads');
   assert.ok(cardOf('plans'), 'back');
+
+  // 02-4 Δ3: openGroup → the run sequence's group page. The row is bound to the sequence, read over its own route.
+  stored = { ...stored, rev: 5, widgets: [...stored.widgets, { id: 'build-all', title: 'Build', rows: [{ label: 'Build all in a row', bind: { group: SEQ } }] }] };
+  ctx.dispatch({ type: 'ask-widgets', threadId: TID, rev: 5 });
+  await ctx.settle(8);
+  assert.ok(ctx.calls.some((c) => c.url.split('?')[0] === `/api/run-sequences/${SEQ}`), 'the sequence is read');
+  const seqRow = cardOf('build-all').querySelector('button.chat-widget-row');
+  assert.ok(seqRow, 'the sequence row opens something');
+  assert.equal(seqRow.getAttribute('aria-label'), 'Open Build all in a row');
+  assert.equal(seqRow.querySelector('.chat-widget-word').textContent, '0 of 2');
+  click(ctx, seqRow);
+  assert.equal(ctx.window.location.hash, `#group/${SEQ}`, 'openGroup');
 });

@@ -218,3 +218,67 @@ test('plan 06 (C4): a run-question card is one plain line with the Open run link
   assert.equal(closed.text, '**A question from Split**\n_closed_');
   assert.equal(renderCardPost({ id: 'card_0000000e', kind: 'card', state: 'proposed', card }, { issue, links: { thread: null } }).controls.length, 0);
 });
+
+// 03-4 (plan 03 C9): a plan needs no browser, so a plan card stays native (NATIVE_RUN_EXCLUDES unchanged, Δ3).
+test('a plan card starts from a chat platform with its plan, and its text names the plan', () => {
+  const PLANNED = { ...RUN, workflowId: 'wf_build_plan', workflowName: 'Build a plan', brief: '', title: 'Copy link button',
+    plan: { from: 'run', name: 'p1t1-plan.md', run: '3f9a1c2e', runTitle: 'Plan the Copy link button', path: 'p1t1-plan.md', files: [] } };
+  assert.equal(isNativeRunCard(PLANNED), true);
+  const post = renderCardPost({ id: 'card_00000011', kind: 'card', state: 'proposed', card: PLANNED }, { issue, links });
+  assert.deepEqual(post.controls.map((c) => c.label), ['Start run', 'Not now', 'Request changes', 'Open in worca']);
+  assert.equal(post.text.split('\n')[2], 'Plan: p1t1-plan.md — from "Plan the Copy link button"', 'after the second line');
+  const body = runBodyFromCard(PLANNED, opts);
+  assert.deepEqual(body.plan, { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } });
+  assert.equal('prompt' in body, false);
+  const file = renderCardPost({ id: 'card_00000012', kind: 'card', state: 'proposed',
+    card: { ...PLANNED, brief: 'Keep the old icon', plan: { from: 'file', name: 'billing-page.md', path: 'plans/billing-page.md', files: [] } } }, { issue, links });
+  assert.deepEqual(file.text.split('\n').slice(2, 4), ['Plan: billing-page.md — in the project', '> Keep the old icon']);
+  const text = renderCardPost({ id: 'card_00000013', kind: 'card', state: 'proposed',
+    card: { ...PLANNED, plan: { from: 'text', name: 'plan.md', files: [], first: 'Send invites by email.', text: '# Invites\n\nSend invites by email.' } } }, { issue, links });
+  assert.equal(text.text.split('\n')[2], 'Plan: Send invites by email.');
+  const untitled = renderCardPost({ id: 'card_00000014', kind: 'card', state: 'proposed',
+    card: { ...PLANNED, plan: { ...PLANNED.plan, runTitle: undefined } } }, { issue, links });
+  assert.equal(untitled.text.split('\n')[2], 'Plan: p1t1-plan.md — from run 3f9a1c2e');
+  for (const p of [post, file, text, untitled]) {
+    assert.equal(isValidMessage({ title: null, severity: 'info', body: [{ kind: 'markdown', value: p.text }], controls: p.controls }), true);
+  }
+});
+
+test('renderCardPost (05-5, C16): a run-sequence card lists its runs and needs worca to start; started, declined and replaced in one line', () => {
+  const card = { type: 'run-sequence', title: 'Team invites and billing', projectName: 'acme-web',
+    members: [{ position: 1, title: 'Roles and permissions' }, { position: 2, title: 'Invites' }, { position: 3, title: 'Billing data' }] };
+  const block = { id: 'card_0000005f', kind: 'card', state: 'proposed', card };
+  const before = issued.length;
+  const p = renderCardPost(block, { issue, links });
+  assert.equal(p.text, '**Proposed: 3 runs in a row** — Team invites and billing\n1. Roles and permissions\n2. Invites\n3. Billing data\n_This needs worca to start._');
+  assert.deepEqual(p.controls, [{ kind: 'link', label: 'Open in worca', url: links.thread }]);
+  assert.equal(issued.length, before, 'no Start, no action issued');
+  assert.equal(isNativeRunCard(card), false);
+  const noLink = renderCardPost(block, { issue, links: { thread: null } });
+  assert.equal(noLink.text, `${p.text}\n${NO_LINK_HINT}`);
+  assert.deepEqual(noLink.controls, []);
+  const started = renderCardPost({ ...block, state: 'started', sequenceId: 'seq_0123456789ab' }, { issue, links });
+  assert.equal(started.text, '**3 runs in a row** — Team invites and billing\nStarted.');
+  assert.deepEqual(started.controls, [{ kind: 'link', label: 'Open in worca', url: links.thread }]);
+  assert.equal(renderCardPost({ ...block, state: 'dismissed' }, { issue, links }).text, '**3 runs in a row** — Team invites and billing\n_Declined._');
+  assert.equal(renderCardPost({ ...block, state: 'superseded' }, { issue, links }).text, '**3 runs in a row** — Team invites and billing\n_Replaced by a newer proposal._');
+  for (const x of [p, noLink, started]) assert.equal(isValidMessage({ title: null, severity: 'info', body: [{ kind: 'markdown', value: x.text }], controls: x.controls }), true);
+});
+
+test('renderCardPost: a sequence-stop card is its text with Open in worca and no button', () => {
+  const block = { id: 'card_0000005e', kind: 'card', state: 'proposed', card: { type: 'sequence-stop', sequenceId: 'seq_0123456789ab', position: 3,
+    title: 'Billing data', reason: 'failed', waiting: 1, alsoSkips: ['Billing page'] } };
+  const before = issued.length;
+  const p = renderCardPost(block, { issue, links });
+  assert.equal(p.text, '**“Billing data” failed**\n1 run after it is waiting.\nSkip also leaves out: Billing page.\nChoose in worca: Retry, Skip or Cancel the rest.');
+  assert.deepEqual(p.controls, [{ kind: 'link', label: 'Open in worca', url: links.thread }]);
+  assert.equal(p.state, 'proposed');
+  assert.equal(issued.length, before, 'no action is issued: nothing is answered from the channel');
+  const last = renderCardPost({ ...block, card: { ...block.card, reason: 'stopped', waiting: 0, alsoSkips: [] } }, { issue, links });
+  assert.equal(last.text, '**“Billing data” was stopped**\nIt was the last run.\nChoose in worca: Retry, Skip or Cancel the rest.');
+  const noLink = renderCardPost(block, { issue, links: { thread: null } });
+  assert.deepEqual(noLink.controls, []);
+  const applied = renderCardPost({ ...block, state: 'applied', card: { ...block.card, result: { verb: 'skip', at: 'x' } } }, { issue, links });
+  assert.equal(applied.text, 'Skipped: Billing data');
+  assert.deepEqual(applied.controls, [{ kind: 'link', label: 'Open in worca', url: links.thread }]);
+});

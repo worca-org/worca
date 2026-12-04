@@ -45,6 +45,7 @@ another system is referenced, and read when the run starts.
 | Inline prompt, title, markdown | stored on the ticket | used as stored |
 | Prompt from a file (`--file`, `source.promptFile`) | the file's **content** is stored | used as stored |
 | Uploaded / `--extras` files | copied to `<worcaHome>/scheduled/<id>/extras` | handed to the pipeline; removed after a one-off run, kept for a series |
+| A plan (`plan`, see [Build from a plan](runs.md#build-from-a-plan)) | read once and copied, with the files that go with it, to `<worcaHome>/scheduled/<id>/plan`; the request keeps the reference | the run builds that copy and never reads the source again, so a source run archived or a file rewritten meanwhile changes nothing; a copy that is gone fails the run with "This scheduled run lost the copy of its plan. Schedule it again." A plan cannot repeat on a schedule |
 | External task (plugin source, e.g. a GitHub issue) | reference only | fetched through `getTask`, as every run does; network / rate-limit / timeout errors retry with backoff inside the grace window, anything else fails at once |
 | Workflow, guardrail set | validated, id stored | validated again, current definition used |
 | Source branch | ref validated | worktree cut from the tip at start |
@@ -119,6 +120,11 @@ one left.
 - **Entry points.** **Run after** (*Schedule a run after this*) on a run's page;
   *Schedule next…* on a scheduled run's card; the **After a run** side of the schedule sheet's kind switch.
   All open New run with the pick made (`#new/after/<id>`).
+- **A run of a run sequence.** The runs of a [run sequence](run-sequences.md) wait under a third policy, `hold`,
+  that only a sequence sets: when the run before ends badly they keep waiting instead of being marked missed, and no
+  notice is sent for each. Their *If it fails* row reads *Wait for its run sequence*. Such a run is changed only from
+  its sequence: *Run now*, *Cancel* and *Change…*, `worca schedule run-now|cancel|move` and the chat's schedule
+  changes refuse it.
 
 An older worca on the same home never starts an after-run early: until its gate opens the
 ticket's time is the year 9999, which that build shows as a run "in 7973 years". Run one
@@ -183,6 +189,7 @@ worca --memory-scope global --workflow wf_memory_defrag --every "day 03:30"
 worca --prompt "…" --cron "0 2 * * 1-5"                          # cron subset (*/N, ranges, lists)
 worca --prompt "Add tests" --after 1a2b3c4d --source-from-previous   # when that run ends, on its branch
 worca --prompt "Docs" --after 1a2b3c4d --after-any                    # even if it fails or is stopped
+worca --plan plans/billing.md --workflow auto --at "tomorrow 02:00"   # build a plan as written, once
 
 worca schedule list | show <id> | run-now <id> | move <id> --at "…"
 worca schedule move <id> --after <id>
@@ -201,6 +208,12 @@ it but never starts it while the owner is alive), polls the row so **Run now**,
 the server on Ctrl+C. `--model`, `--permission-mode` and `--yes` survive the wait.
 `--engine`, `--allow-unguarded-engine` and `--exec-env` are stored with the run, so a
 run the server fires starts on that engine and in that environment too.
+
+`--plan PATH` and `--plan-run ID:PATH` work with `--at` and `--after`, never with
+`--every` or `--cron` (a plan is built once). The plan is read and copied when the
+ticket is made, as a ticket made in the app is: a run the server fires, and a `--wait`
+run, build that copy, so editing the file afterwards changes nothing. A plan that
+cannot be read is refused then, with nothing written.
 
 `worca schedule show` on an after-run prints `after`, `on error` (start anyway / do not
 start) and `source` instead of `when` and `if missed`. `worca schedule cancel` has no

@@ -253,6 +253,12 @@ test('receipt helpers: the card shape, its context line, the actor, the same-val
     "Changes to Charts · into Run 3's plan: Added to Run 3's plan");
   assert.equal(chatActionSummary({ type: 'route', text: 'make the legend smaller' }), 'Where does this go: make the legend smaller');
   assert.equal(chatActionSummary({ type: 'route', text: 'x', result: { verb: 'save' } }), 'Where does this go: x: Saved for the next checkpoint');
+  // Plan 04 C8: a stopped run sequence's card reads its head while proposed, then the answer and the member's title.
+  assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Invites', reason: 'failed' }), '“Invites” failed');
+  assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Invites', reason: 'not-started' }), '“Invites” could not start');
+  assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Invites', reason: 'failed', result: { verb: 'retry', at: 'x' } }), 'Retried: Invites');
+  assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Billing data', reason: 'stopped', result: { verb: 'cancel' } }), 'Canceled the rest: Billing data');
+  assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Invites', reason: 'failed', result: { verb: 'none' } }), 'No longer stopped: Invites');
   assert.throws(() => receiptCard({ kind: 'nope' }), /unknown receipt kind/);
   assert.equal(askActorFor('ada@example.com'), 'ada@example.com via worca chat');
   assert.equal(askActorFor('local'), 'worca chat');

@@ -360,6 +360,8 @@ import { mcpEventPrompt, mcpNoticeText } from '../src/core/ask/mcp-proposal.mjs'
 import { webEventPrompt, webNoticeText, chatWebHosts } from '../src/core/ask/web-proposal.mjs';
 import { createConversationBridge } from '../src/core/chat/conversation-bridge.mjs';
 import { widgetHeaderFacts } from '../src/core/chat-widgets/store.mjs';
+import { widgetCardFlipped, widgetRunKnown } from '../src/core/chat-widgets/holds.mjs';
+import { chatWidgetsOn } from '../src/core/chat-widgets/flag.mjs';
 import { fetchChatFiles, fitChatContext, chatContextBlock } from '../src/core/chat/inbound-context.mjs';
 import { createReceipts, commandOutcome } from '../src/core/chat/receipts.mjs';
 import { conversationForThread, listActiveConversations } from '../src/core/chat/conversations.mjs';
@@ -498,6 +500,8 @@ import { generateOverview } from '../src/core/overview-agent.mjs';
 import { generatePrDescription, resolvePrDescriptionModel, PR_BODY_MAX } from '../src/core/pr-description.mjs';
 import { triagePrComment } from '../src/core/pr-comment-triage.mjs';
 import { projectKey, PROJECT_KEY_RE } from '../src/core/store.mjs';
+import { planAtStart, stagePlanForTicket } from '../src/core/run-plan-start.mjs';   // plan 03 C7: `plan` at the run's doors
+import { noteSequenceStatesNow, noteSequenceTick, openSequencePr, sequenceNoticeSkip, sequenceRunKnown, sequenceTicketRefused, SEQUENCE_TICKET_REFUSAL } from './routes/runs/run-sequences.mjs';   // plan 04 C5
 import { runProjectDir, noProjectWorkDir, isNoProjectWorkDir, isNoProjectKey, NO_PROJECT_KEY } from '../src/core/store.mjs';   // P3 — its own line: test/api-memory.test.mjs pins the one above
 import { WORK_ARTIFACT_KIND } from '../src/core/no-project-work.mjs';
 import { NO_PROJECT_NAME, NO_PROJECT_ERRORS } from '../src/shared/no-project.mjs';
@@ -1666,6 +1670,7 @@ function wireRun(entry) {
           // Scheduled runs: the ticket learns the pipeline it became (provenance columns).
           if (first && entry.ticketId) {
             try { setTicketPipeline(entry.ticketId, payload.id); } catch (err) { console.error(`[worca-ui] ticket link failed: ${err && err.message ? err.message : err}`); }
+            sequenceRunKnown(entry, payload.id);   // a run sequence's member names its run (never throws)
           }
         }
       }
@@ -2588,6 +2593,7 @@ function attachAskFollower(orch, { threadId, runId, cardId, quiet = false }) {
         if (linkPatch.pipelineId && row && row.commentIds.length) {
           try { stampSentRunId(row.commentIds, linkPatch.pipelineId); } catch { /* best effort */ }
         }
+        if (linkPatch.pipelineId && row && row.cardId) { const w = widgetRunKnown(threadId, row.cardId, linkPatch.pipelineId); if (w.changed && chatWidgetsOn()) broadcast({ type: 'ask-widgets', threadId, rev: w.rev }); }
         if (patch.cardFailed && cardId) {
           flipCard(threadId, cardId, { state: 'failed', error: patch.cardFailed });
         }
@@ -2869,6 +2875,7 @@ const startRunHandler = async (req, res) => {
       if (!askGetThread(body.askThreadId)) return badRequest(res, 'unknown askThreadId');
       const found = askFindCard(body.askThreadId, body.askCardId);
       if (!found) return badRequest(res, 'unknown askCardId');
+      if (['run-sequence', 'sequence-stop'].includes(found.block.card?.type)) return badRequest(res, `card is a ${found.block.card.type} card`); // its own door (plan 04)
       const ownScheduledCard = internal && found.block.state === 'scheduled' && found.block.runId === internal.ticket.id;
       if (found.block.state !== 'proposed' && !ownScheduledCard) {
         return res.status(409).json({ error: `card is ${found.block.state}` });
@@ -2960,7 +2967,7 @@ const startRunHandler = async (req, res) => {
     }
     const effectivePrompt = prompt || promptMarkdown;
     if (source && effectivePrompt) return badRequest(res, 'provide source OR prompt/promptMarkdown, not both');
-    if (!source && !effectivePrompt) return badRequest(res, 'prompt or promptMarkdown is required');
+    if (!source && !effectivePrompt && body.plan == null) return badRequest(res, 'prompt or promptMarkdown is required');
 
     // UI Markdown runs carry provenance (spec §10): absent an explicit
     // body.source, a promptMarkdown-only body maps to the markdown source type.
@@ -3141,7 +3148,8 @@ const startRunHandler = async (req, res) => {
     }
 
     const runId = internal ? internal.ticket.id : (req._runId || randomUUID());
-    const title = (typeof body.title === 'string' && body.title.trim()) || fallbackRunTitle(effectivePrompt, source);
+    const planStart = await planAtStart(body, { internal, stored, sched, runId, workflow: workflowRow, target: { noProject, projectDir: execProjectDir, workspaceId: hasWorkspace ? body.workspaceId.trim() : null, projectKey: body.plan != null && execProjectDir ? (execWorkMode !== 'git' && getProjectByPath(execProjectDir)?.key) || projectKey(execProjectDir) : null } }); if (planStart.refusal) return badRequest(res, planStart.refusal);   // plan 03 C7: read now, copied by stage() below
+    const title = (typeof body.title === 'string' && body.title.trim()) || planStart.plan?.title || fallbackRunTitle(effectivePrompt, source);
 
     // Materialize any uploaded extra files to a temp dir; the orchestrator's
     // createPipeline copies them into <pipeline>/extras/.
@@ -3151,9 +3159,9 @@ const startRunHandler = async (req, res) => {
     // only, never from HTTP, like _roundOf); they replace body.extras.
     // `sched` would drop them, but never meets them: a requirements start's body carries no schedule fields.
     const handed = Array.isArray(req._extrasPaths) ? req._extrasPaths.filter((x) => typeof x === 'string' && fs.existsSync(x)) : null;
-    const extras = internal
+    const extras = [...(internal
       ? (Array.isArray(stored.extrasPaths) ? stored.extrasPaths.filter((x) => typeof x === 'string' && fs.existsSync(x)) : [])
-      : (sched ? [] : handed || await writeExtras(runId, body.extras));
+      : (sched ? [] : handed || await writeExtras(runId, body.extras))), ...(planStart.plan?.extras ?? [])];   // the plan's copy last
 
     // #620 Resolve in a pipeline: the run it resolves. Set in-process by /resolve-pipeline only, never from HTTP.
     const resolveOf = req._resolveOf && typeof req._resolveOf === 'object' && typeof req._resolveOf.runId === 'string' ? req._resolveOf : null;
@@ -3171,7 +3179,7 @@ const startRunHandler = async (req, res) => {
     const prExempt = workflowTest ? 'workflow-test' : req._automation ? 'automation' : req._prWatchRunId || startedBy === 'pr-watch' ? 'pr-watch' : roundOf ? 'round' : shape?.verify ? 'verify' : resolveOf ? 'resolve' : scanTarget || memoryScope || workflowId === MEMORY_DEFRAG_WORKFLOW_ID ? 'no-work' : sameAsSource ? 'same-as-source' : null;
     // Smart run naming: a title that was given is kept (typed, or suggested on the form); read at start and at fire time.
     const smartNamingOn = flagEnabled('smartRunNaming');
-    const titleLocked = smartNamingOn && typeof body.title === 'string' && !!body.title.trim();
+    const titleLocked = (smartNamingOn && typeof body.title === 'string' && !!body.title.trim()) || !!planStart.plan;   // D9: a plan's title is kept
     const branch = {
       source: typeof body.sourceBranch === 'string' && body.sourceBranch.trim()
         ? body.sourceBranch.trim() : null,
@@ -3220,7 +3228,7 @@ const startRunHandler = async (req, res) => {
         projectDir, pipelineId, projectKey: NO_PROJECT_KEY, workMode: 'none',
         prompt: effectivePrompt,
         ...(effectiveSource ? { source: effectiveSource } : {}),
-        title, extras, agentsDir: AGENTS_DIR, workflowId, template: workflowRow, guardrailsId,
+        title, extras, agentsDir: AGENTS_DIR, workflowId, template: workflowRow, guardrailsId, ...(planStart.plan ? { planRef: planStart.plan.ref } : {}),
         ...(mcpOptOut.length ? { mcpOptOut } : {}),
         startedBy,
         humanInLoop: bodyHumanInLoop ?? true,
@@ -3328,7 +3336,7 @@ const startRunHandler = async (req, res) => {
         });
         const refused = await scheduledStartRefusal(probe, runEngine, presetRow);
         if (refused) return res.status(409).json(refused);
-        const made = await scheduleRequest({ body: runOverlay ? { ...body, overlay: runOverlay } : body, sched, title, askLink, budget, workspaceId: ws.id, projectDir: projects[0].projectDir, startedBy,
+        const made = await scheduleRequest({ body: runOverlay ? { ...body, overlay: runOverlay } : body, sched, title, askLink, budget, plan: planStart.plan?.read ?? null, workspaceId: ws.id, projectDir: projects[0].projectDir, startedBy,
           preset: presetRow ? { id: presetRow.id, name: presetRow.name, owner: presetOwner, overrides: overriddenKeys(body, presetRow.setup) } : null });
         return made.refused ? res.status(409).json({ error: made.refused }) : res.status(202).json(made);
       }
@@ -3351,7 +3359,7 @@ const startRunHandler = async (req, res) => {
 
       const prAuto = await resolveRunPr({ pr: prBody.pr, shape, workspaceId: ws.id, exempt: prExempt });
       orch = await createOrchestratorFor({
-        prAuto,
+        prAuto, ...(planStart.plan ? { planRef: planStart.plan.ref } : {}),
         workspace: {
           id: ws.id,
           key: ws.id, // ws.id === workspaceKey(ws); routes artifacts to its store
@@ -3509,7 +3517,7 @@ const startRunHandler = async (req, res) => {
         });
         const refused = await scheduledStartRefusal(probe, runEngine, presetRow);
         if (refused) return res.status(409).json(refused);
-        const made = await scheduleRequest({ body: storedBody, sched, title, askLink, budget, projectDir, startedBy,
+        const made = await scheduleRequest({ body: storedBody, sched, title, askLink, budget, plan: planStart.plan?.read ?? null, projectDir, startedBy,
           preset: presetRow ? { id: presetRow.id, name: presetRow.name, owner: presetOwner, overrides: overriddenKeys(body, presetRow.setup) } : null });
         return made.refused ? res.status(409).json({ error: made.refused }) : res.status(202).json(made);
       }
@@ -3532,7 +3540,7 @@ const startRunHandler = async (req, res) => {
 
       const prAuto = await resolveRunPr({ pr: prBody.pr, shape, projectDir, exempt: prExempt });
       orch = await createOrchestratorFor({
-        prAuto,
+        prAuto, ...(planStart.plan ? { planRef: planStart.plan.ref } : {}),
         projectDir,
         workMode,
         ...(projectRow && workMode !== 'git' ? { projectKey: projectRow.key } : {}),   // S52 / S68: git runs keep projectKey(dir)
@@ -3597,17 +3605,18 @@ const startRunHandler = async (req, res) => {
     // The e2b preflight (single-project, a remote engine and its sign-in, …): refused here, before anything is announced.
     const execRefusal = orch.execEnvStartRefusal();
     if (execRefusal) return res.status(409).json({ error: execRefusal, code: 'exec-env-refused' });
+    const staged = planStart.plan ? await planStart.plan.stage() : {}; if (staged.refusal) return badRequest(res, staged.refusal);   // D16: copied after the last refusal that awaits; dropped on each 409 below
 
     if (internal) {
       entry.ticketId = internal.ticket.id;
       entry.scheduleId = internal.ticket.scheduleId || null;
       entry.scheduledFor = internal.ticket.runAt;
     }
-    const shipping = roundWhileShipping(roundOf?.pipelineId); if (shipping) return res.status(409).json(shipping);   // asked again, right before Ship can see the round (shipBusy) and its row is written
+    const shipping = roundWhileShipping(roundOf?.pipelineId); if (shipping) { void planStart.plan?.drop(); return res.status(409).json(shipping); }   // asked again, right before Ship can see the round (shipBusy) and its row is written
     if (workflowTest) entry.isTest = true;   // D21: hidden from every tab, list and chat
     runs.set(runId, entry);
     wireRun(entry);
-    try { holdTryOrch(workflowTest, orch, runId); } catch (err) { runs.delete(runId); syncKeepAwake(); throw err; }   // correction 7
+    try { holdTryOrch(workflowTest, orch, runId); } catch (err) { runs.delete(runId); void planStart.plan?.drop(); syncKeepAwake(); throw err; }   // correction 7
     if (askLink) {
       // Card-state TOCTOU: awaits (source-ref check, budget) sit between Hunk
       // B's `proposed` check and here — a concurrent Start may have flipped
@@ -3617,7 +3626,7 @@ const startRunHandler = async (req, res) => {
       const still = askFindCard(askLink.threadId, askLink.cardId);
       const stillOwn = internal && still && still.block.state === 'scheduled' && still.block.runId === runId;
       if (!still || (still.block.state !== 'proposed' && !stillOwn)) {
-        runs.delete(runId);
+        runs.delete(runId); void planStart.plan?.drop();
         syncKeepAwake();
         return res.status(409).json({ error: `card is no longer proposed (${still ? still.block.state : 'gone'})` });
       }
@@ -3662,6 +3671,7 @@ const startRunHandler = async (req, res) => {
       })
       // #620: the harness's post-run base check landed after the run's last frame; History re-reads it.
       .finally(() => { entry.settled = true; if (entry.setupClashHeld) Promise.resolve().then(() => archivePipeline({ projectDir: entry.projectDir, id: entry.pipelineId, by: 'worca' })).catch((err) => console.error(`[worca-ui] setup-clash attempt not archived: ${err?.message || err}`)); emitChanged('pipelines-changed', 'updated'); afterRunSettled(orch); });
+    if (planStart.plan && !internal) dropStagedOnceCopied(runId, planStart.plan.drop);   // after launch: a run ending before its pipeline drops it too
 
     // A scan's launcher needs the card attribution the wizard cannot compute (the key is a hash).
     res.json(scanTarget
@@ -3898,7 +3908,7 @@ async function validateResumeTarget(pipelineId) {
 }
 
 /** The request a ticket stores: the validated body minus schedule fields and uploads. */
-async function storedRequestOf(body, stageId, projectDir, startedBy = null, preset = null) {
+async function storedRequestOf(body, stageId, projectDir, startedBy = null, preset = null, plan = null) {
   const request = { ...body };
   // presetId: the link lives in the ticket's preset_id column (v63), never in the replayed body.
   for (const k of ['scheduledFor', 'repeat', 'after', 'afterPolicy', 'sourceFromPrevious', 'ifMissed', 'graceMin', 'extras', 'internal', 'presetId', ...(body.repeat ? ['rerunOf'] : [])]) delete request[k];   // a one-off fire keeps rerunOf; a repeat's fires are not reruns
@@ -3913,11 +3923,11 @@ async function storedRequestOf(body, stageId, projectDir, startedBy = null, pres
   request.internal = { extrasPaths, ...(startedBy ? { startedBy } : {}),
     ...(preset ? { presetName: preset.name, ...(typeof preset.owner === 'string' && preset.owner ? { presetOwner: preset.owner } : {}),
       ...(Array.isArray(preset.overrides) && preset.overrides.length ? { presetOverrides: preset.overrides } : {}) } : {}) };
-  return request;
+  return plan ? stagePlanForTicket(request, plan, path.join(scheduleStageDir(stageId), 'plan')) : request;   // plan 03 C7: read and copied now
 }
 
 /** Turn a validated run request into a ticket (or a recurring schedule). 202 body. */
-async function scheduleRequest({ body, sched, title, askLink, budget, projectDir, workspaceId = null, startedBy = null, preset = null }) {
+async function scheduleRequest({ body, sched, title, askLink, budget, projectDir, workspaceId = null, startedBy = null, preset = null, plan = null }) {
   const target = workspaceId ? { workspaceId } : { projectDir };
   let ticket, schedule = null;
   // The card can move during storedRequestOf's awaits (a supersede, a Decline): re-read it with no await before scheduling.
@@ -3925,7 +3935,7 @@ async function scheduleRequest({ body, sched, title, askLink, budget, projectDir
     fs.rmSync(scheduleStageDir(id), { recursive: true, force: true }); return { refused: `card is no longer proposed (${still ? still.block.state : 'gone'})` }; };
   if (sched.repeat) {
     const id = `sch_${randomBytes(4).toString('hex')}`;
-    const request = await storedRequestOf(body, id, projectDir, startedBy, preset);
+    const request = await storedRequestOf(body, id, projectDir, startedBy, preset, plan);
     const moved = cardMoved(id); if (moved) return moved;
     ({ schedule, ticket } = createSchedule({
       id, title, ...target, request, rule: sched.repeat.rule, overlap: sched.repeat.overlap,
@@ -3940,7 +3950,7 @@ async function scheduleRequest({ body, sched, title, askLink, budget, projectDir
     }
   } else {
     const id = randomUUID();
-    const request = await storedRequestOf(body, id, projectDir, startedBy, preset);
+    const request = await storedRequestOf(body, id, projectDir, startedBy, preset, plan);
     const moved = cardMoved(id); if (moved) return moved;
     // Both arms carry ifMissed / graceMin: parseScheduleRequest filled them with the Settings defaults
     // (an after body may not name them), and a chained ticket later moved to a time shows them.
@@ -4277,6 +4287,7 @@ export async function schedulerTick({ now = Date.now() } = {}) {
       staggerMs: SCHEDULER_STAGGER_MS, hold: featureHoldsTicket, chainGate: smallRunsChainGate(liveSliceOf), // hold: "Ask me before each run" waits for Start now
     });
     for (const id of [...out.failed, ...out.missed, ...out.skipped]) releaseAskCard(getTicket(id));
+    noteSequenceTick(out);   // never throws
     const newlyHeld = out.held.filter((id) => !_schedulerHeld.has(id)); // a held card repaints once, when it becomes held
     _schedulerHeld = new Set(out.held);
     broadcastFeaturesOf(() => featuresOfTickets([...out.fired, ...out.missed, ...out.failed, ...out.skipped, ...newlyHeld]));
@@ -4443,6 +4454,7 @@ async function scheduleVerb(verb, id, body = {}, { by = null } = {}) {
   const found = findScheduleItem(id);
   const out = (status, payload) => ({ status, body: payload });
   if (!found) return out(404, { error: 'schedule not found' });
+  if (found.kind === 'once' && sequenceTicketRefused(found.item.id)) return out(409, { error: SEQUENCE_TICKET_REFUSAL });
   if (verb === 'patch') {
     try {
       if (found.kind === 'once') {
@@ -4876,7 +4888,7 @@ const channelHost = createChannelHost({
 const chatNotifier = createNotifier({
   channelHost, whereToAnswer: chatActions.whereToAnswer,
   getPrefs: chatPrefs,
-  chatContext,
+  chatContext, skipNotice: sequenceNoticeSkip,
   logger: (level, msg) => console.error(`[worca-ui] chat ${level}: ${msg}`),
 });
 
@@ -6636,7 +6648,7 @@ const automations = createAutomationEngine({
 });
 const kickAutomations = () => { void automations.runner.kick(); };
 // PR when a run finishes (src/core/pr-auto-finish.mjs): the server's PR paths and notices, plugged in once.
-setPrAutoFinisher(createPrAutoFinisher({ openRunPrs: automationDraftPr, openMemberPr, shipFeatureNow, postNotice: postAskSystemNotice, live: liveSliceOf, changed: emitChanged,
+setPrAutoFinisher(createPrAutoFinisher({ openRunPrs: automationDraftPr, openMemberPr, shipFeatureNow, openSequencePr, noteSequenceStates: noteSequenceStatesNow, postNotice: postAskSystemNotice, live: liveSliceOf, changed: emitChanged,
   pushRemoteUrls: async (dirs) => (await Promise.all(dirs.map((dir) => pickPrRemotes({}, dir).catch(() => ({}))))).map((p) => p.pushR?.pushUrl || p.pushR?.fetchUrl).filter(Boolean) }));
 for (const mod of ROUTE_SEGMENTS[0]) mod.register(app);   // feature routes (#919), segment 0 of 5: before app.use('/api/automations', requireFlag('gitAutomations')); …
 
@@ -9310,8 +9322,7 @@ async function resolveAskContext(threadId, ctx = {}, listedAttachments = [], cur
       if (!Array.isArray(m.blocks)) continue;
       for (const b of m.blocks) {
         if (!(b && b.kind === 'card')) continue;
-        // P3 (PD25): a workflow card names the workflow it proposes and only owns a
-        // workflowId once the user saved it; a run card keeps its pre-P3 line byte for byte.
+        // P3 (PD25): a workflow card names its workflow, its id once saved; a run card keeps its pre-P3 line.
         const wf = !!(b.card && b.card.type === 'workflow');
         if (wf && b.state === 'building') continue;   // transient (no name yet) — never worth a header line
         // Workflows chat (D13): a composer card names its type, state and name — never the run-card shape.
@@ -9321,13 +9332,14 @@ async function resolveAskContext(threadId, ctx = {}, listedAttachments = [], cur
           cards.push({ id: b.id, type: b.card.type, state: b.state, summary: b.card.summary || '' });
           continue;
         }
+        if (b.card && b.card.type === 'run-sequence') { cards.push({ id: b.id, type: 'run-sequence', state: b.state, count: Array.isArray(b.card.members) ? b.card.members.length : 0, targetName: b.card.projectName || '' }); continue; }   // 05-5 (C15)
         if (b.card && b.card.type === 'schedule') {
           cards.push({ id: b.id, type: 'schedule', state: b.state, summary: b.card.summary || '' });
           continue;
         }
         // worca Chat P2: a receipt, a stop warning or a pull-request offer in one line — the next turn sees a revert.
         if (b.card && (b.card.type === 'receipt' || b.card.type === 'run-stop' || b.card.type === 'pull-request' || b.card.type === 'ship'
-          || b.card.type === 'changes' || b.card.type === 'route' || b.card.type === 'req-change')) {
+          || b.card.type === 'changes' || b.card.type === 'route' || b.card.type === 'req-change' || b.card.type === 'sequence-stop')) {
           cards.push({ id: b.id, type: b.card.type, state: b.state, summary: chatActionSummary(b.card) });
           continue;
         }
@@ -9855,6 +9867,7 @@ function askShapeAction(req, threadId) {
 function flipCard(threadId, cardId, patch) {
   const block = askUpdateCardBlock(threadId, cardId, patch);
   if (!block) return null;
+  if (block.from) { const w = widgetCardFlipped(threadId, block); if (w.changed && chatWidgetsOn()) broadcast({ type: 'ask-widgets', threadId, rev: w.rev }); }
   const job = askInFlight(threadId);
   // The store SHALLOW-merges `patch.card` on a workflow card; the reducer's
   // updateBlock replaces `card` wholesale — hand it the MERGED one (PD23),
@@ -10888,7 +10901,7 @@ if (isMain) {
 }
 
 export { app, server, runs, reqChanges };
-export { AGENTS_DIR, APP_INFO, APP_REPO_URL, ASK_DEFERRED_REPLIES_MAX, ASK_SCOPE_BUSY, ASK_TEXT_PREVIEW_MAX, BRANCH_SETTLED, BUGS_SLUG, CLONE_JOBS, DEPLOYMENT, HOST, MARKETPLACE_ID_RE, MARKET_JOBS, NO_PR_HOST, PKG_VERSION, PLAN_TEXT_MAX, PLUGIN_NAME_RE, PORT, PREVIEW_REFUSED, PROJECT_ROOT, PR_TITLE_MAX, REMOTE_MODE, RUNNING_VERSION, ResumeError, SETTLED_RUN, SETUP_AGENT_TEXT, SETUP_JOBS, SKILLS_DIR, SKILL_FOLDER_IMPORTS, SKILL_MD_UNREACHABLE, STOPS_IN_FLIGHT, STORE_ERROR_CODES, TOOL_RUN_ENDED, actions, actionsEnabledHere, activeActionSnaps, adoWebhookSecret, afterMembersChanged, afterProjectRegistered, agentErrorStatus, agentMayBeCaller, answerRun, applyProjectSettingsPatch, applySettingsPatch, askBusyReason, askChatActions, askChatEngine, askChatEngineGate, askCommandBridges, askCommands, askCommandsEnabled, askContextTokens, askCredentialGate, askDeferred, askDeferredReplies, askDeleting, askEngineSwitchText, askEventPick, askFilesRunDir, askFilesStoreDir, askFollowers, askGroupFor, askGroupThreads, askIdParam, askInFlight, askLinkIsPrFix, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askSharedOwner, askSignedIn, askSupersedePrecheck, askSwitchTranscript, askTabBridges, askTabsEnabled, askThreadVisible, askTrackingCount, askTurnEngine, askValidateScope, askViewer, askWebAccessFor, askWorktreesEnvelope, attachAskFollower, autoDetectedBuiltins, automationWorkspaceMembers, automations, awayPersonOf, badRequest, bareWorkspaceKey, bearerMatches, broadcast, broadcastDesignAttached, broadcastFeature, brokerStartRefusal, builtins, busyActionRunIds, channelHost, chatGroupError, chatLinkRoots, chatLinks, chatNotifier, chatRefusals, chatToolFolder, checkoutRecOf, closeChatTerminals, commentIdParam, commentsCreate, commentsDelete, commentsFail, commentsList, commentsPatch, commentsReply, createRunPr, crosslinkMemberPrs, currentUpdateEligibility, defaultPrRemotes, deleteAskThreadFully, designApi, designBuilds, designChatActions, detectSystemProxyImpl, detectTeamMemorySoon, drainServer, effectiveUiLevel, egressNow, emitAskWorktrees, emitChanged, emitMemoryChanged, emitPluginsChanged, ensureSetup, extensionPairing, factDeps, failedEventTurn, featureShipping, findScheduleItem, findShipCardIn, flipCard, followCloneCard, followedRunOf, forkPrRefusal, frameCheck, fsAllowedRoots, fsLimitedHere, gitMissing, invokeStartRun, isFinishingRun, isFreshInstall, isLiveRun, isPlainObject, isPrStoreKey, isTruthy, kickAutomations, kickPrWatch, labelsOn, lastUpdateResult, liveActionsOf, liveAutoRescan, liveDefragRun, liveDiffOf, livePr, liveProbe, liveRunEntry, liveRunIds, liveSliceOf, marketJobFailure, mcpRunPreview, mcpTargetOf, memberFor, memoryError, modelTestsInFlight, namingBucket, namingCatalog, namingOn, namingPick, noRawCommand, notifReader, openMemberPr, ownsWorkspaceTarget, parseMcpOptOut, pauseRun, pickPrRemotes, pinUiLevel, postAskSystemNotice, postDirection, prTargetFor, prWatchFrame, prWatcher, prWatcherDeps, presetCheckCtx, presetScopeOf, previewPortMode, previewProxy, previewRefusal, previewTokens, primaryMemberOf, projectAutomationRepo, projectDirForKey, projectSettingsState, proxyHost, pruneMarketJobs, prunedNote, publicCloneJob, rawOpts, readInstalledManifest, refuseAgentCaller, refuseSignedOutClaude, registeredProjectForDir, rejectRawTerminalFields, removeRecommendation, requireActions, requireFsAllowed, requireTerminal, resolvePending, resolvePrPipeline, resolveProjectDir, resolveRunScope, resumeEngineOpts, resumeRun, resumeTargetDirs, runGroupIds, runRowForScope, runSourceIssue, runSyncOpts, scanModelsFor, scanRequest, scheduleVerb, sendArtifactRaw, sendCheckoutError, sendMetricsError, sendOfficePdf, sendPolicyError, sendPresetError, sendRawFile, serveAskFile, serverMockMode, settleShipped, setupJobs, setupLate, setupProbesOverride, shipChainNow, shipCtxOf, shipFeatureNow, skillRunPreview, snapshotFor, sockets, soundCards, stackStates, stackTokens, startAgentGen, startAskTurn, startCloneJob, startMetricsEventTurn, startOrQueue, startRunAs, startRunHandler, startScopeEventTurn, startScriptBench, stopCheckoutServices, stopMemberServices, stopPausedPipeline, stopRun, switchThreadScope, syncMode, syncPrecheck, syncProjectAction, syncRoute, tabFailure, tabOwnerOf, tabTools, teamOriginOk, teamWarn, terminalCallerOk, terminalEnabledHere, terminalError, terminalSameOrigin, terminals, tmProject, toolPanelOn, toolTabs, uiControl, unsyncableBlock, updateChecker, updatePort, updatePreview, validateResumeTarget, versionLister, versionPayload, webhookSecret, withAfter, workspaceMembersBusy };
+export { AGENTS_DIR, APP_INFO, APP_REPO_URL, ASK_DEFERRED_REPLIES_MAX, ASK_SCOPE_BUSY, ASK_TEXT_PREVIEW_MAX, BRANCH_SETTLED, BUGS_SLUG, CLONE_JOBS, DEPLOYMENT, DRAIN, DRAIN_REFUSAL, HOST, MARKETPLACE_ID_RE, MARKET_JOBS, NO_PR_HOST, PKG_VERSION, PLAN_TEXT_MAX, PLUGIN_NAME_RE, PORT, PREVIEW_REFUSED, PROJECT_ROOT, PR_TITLE_MAX, REMOTE_MODE, RUNNING_VERSION, ResumeError, SETTLED_RUN, SETUP_AGENT_TEXT, SETUP_JOBS, SKILLS_DIR, SKILL_FOLDER_IMPORTS, SKILL_MD_UNREACHABLE, STOPS_IN_FLIGHT, STORE_ERROR_CODES, TOOL_RUN_ENDED, actions, actionsEnabledHere, activeActionSnaps, adoWebhookSecret, afterMembersChanged, afterProjectRegistered, agentErrorStatus, agentMayBeCaller, answerRun, applyProjectSettingsPatch, applySettingsPatch, askBusyReason, askChatActions, askChatEngine, askChatEngineGate, askCommandBridges, askCommands, askCommandsEnabled, askContextTokens, askCredentialGate, askDeferred, askDeferredReplies, askDeleting, askEngineSwitchText, askEventPick, askFilesRunDir, askFilesStoreDir, askFollowers, askGroupFor, askGroupThreads, askIdParam, askInFlight, askLinkIsPrFix, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askSharedOwner, askSignedIn, askSupersedePrecheck, askSwitchTranscript, askTabBridges, askTabsEnabled, askThreadVisible, askTrackingCount, askTurnEngine, askValidateScope, askViewer, askWebAccessFor, askWorktreesEnvelope, attachAskFollower, autoDetectedBuiltins, automationWorkspaceMembers, automations, awayPersonOf, badRequest, bareWorkspaceKey, bearerMatches, broadcast, broadcastDesignAttached, broadcastFeature, brokerStartRefusal, builtins, busyActionRunIds, channelHost, chatGroupError, chatLinkRoots, chatLinks, chatNotifier, chatRefusals, chatToolFolder, checkoutRecOf, closeChatTerminals, commentIdParam, commentsCreate, commentsDelete, commentsFail, commentsList, commentsPatch, commentsReply, createRunPr, crosslinkMemberPrs, currentUpdateEligibility, defaultPrRemotes, deleteAskThreadFully, designApi, designBuilds, designChatActions, detectSystemProxyImpl, detectTeamMemorySoon, drainServer, effectiveUiLevel, egressNow, emitAskWorktrees, emitChanged, emitMemoryChanged, emitPluginsChanged, ensureSetup, extensionPairing, factDeps, failedEventTurn, featureShipping, findScheduleItem, findShipCardIn, flipCard, followCloneCard, followedRunOf, forkPrRefusal, frameCheck, fsAllowedRoots, fsLimitedHere, gitMissing, invokeStartRun, isFinishingRun, isFreshInstall, isLiveRun, isPlainObject, isPrStoreKey, isTruthy, kickAutomations, kickPrWatch, labelsOn, lastUpdateResult, liveActionsOf, liveAutoRescan, liveDefragRun, liveDiffOf, livePr, liveProbe, liveRunEntry, liveRunIds, liveSliceOf, marketJobFailure, mcpRunPreview, mcpTargetOf, memberFor, memoryError, modelTestsInFlight, namingBucket, namingCatalog, namingOn, namingPick, noRawCommand, notifReader, openMemberPr, ownsWorkspaceTarget, parseMcpOptOut, pauseRun, pickPrRemotes, pinUiLevel, postAskSystemNotice, postDirection, prTargetFor, prWatchFrame, prWatcher, prWatcherDeps, presetCheckCtx, presetScopeOf, previewPortMode, previewProxy, previewRefusal, previewTokens, primaryMemberOf, projectAutomationRepo, projectDirForKey, projectSettingsState, proxyHost, pruneMarketJobs, prunedNote, publicCloneJob, rawOpts, readInstalledManifest, refuseAgentCaller, refuseSignedOutClaude, registeredProjectForDir, rejectRawTerminalFields, removeRecommendation, requireActions, requireFsAllowed, requireTerminal, resolvePending, resolvePrPipeline, resolveProjectDir, resolveRunScope, resumeEngineOpts, resumeRun, resumeTargetDirs, runGroupIds, runRowForScope, runEngineOpts, runSourceIssue, runSyncOpts, scanModelsFor, scanRequest, scheduleVerb, scheduledStartRefusal, sendArtifactRaw, sendCheckoutError, sendMetricsError, sendOfficePdf, sendPolicyError, sendPresetError, sendRawFile, serveAskFile, serverMockMode, settleShipped, setupJobs, setupLate, setupProbesOverride, shipChainNow, shipCtxOf, shipFeatureNow, skillRunPreview, snapshotFor, sockets, soundCards, stackStates, stackTokens, startAgentGen, startAskTurn, startCloneJob, startMetricsEventTurn, startOrQueue, startRunAs, startRunHandler, startScopeEventTurn, startScriptBench, stopCheckoutServices, stopMemberServices, stopPausedPipeline, stopRun, storedDefaultTags, switchThreadScope, syncMode, syncPrecheck, syncProjectAction, syncRoute, tabFailure, tabOwnerOf, tabTools, teamOriginOk, teamWarn, terminalCallerOk, terminalEnabledHere, terminalError, terminalSameOrigin, terminals, tmProject, toolPanelOn, toolTabs, uiControl, unsyncableBlock, updateChecker, updatePort, updatePreview, validateResumeTarget, versionLister, versionPayload, webhookSecret, withAfter, workspaceMembersBusy };
 export const _testing = {
   toolTabs, tabTools, askTabBridge, previewTokens, setPageCapture: (c) => { pageCapture = c || createPageCapture(); },
   chatBridge, invokeAskCard, askBus, chatAgentModeFor, chatTurnIdentity, settleStaleParkedEntries,

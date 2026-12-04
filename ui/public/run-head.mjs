@@ -7,6 +7,7 @@ import { copyButton } from './copy-button.mjs';
 import { CREATE_PR_LABEL, createPrLabel, VIEW_PRS_LABEL, viewPrLabel } from './ship-words.mjs';
 import { isSafeHref } from './actions-view.mjs';
 import { prExemptText } from '../../src/shared/pr-auto.mjs';
+import { sequenceStopAlso } from '../../src/shared/run-sequence-words.mjs';
 
 // Watch PR (#619), moved from app.js: the route and the Overview's PR rows read one wording.
 export const HD_PR_WATCH_ACTIVE = new Set(['starting', 'fixing', 'publishing']);
@@ -267,19 +268,28 @@ function workspaceHead(f) {
  *  groupPrList(row). Create PR while no run has a PR; View PR ▾ for one PR, View PRs ▾ for several; while the group
  *  is still ready (a partly shipped chain) Create PR stays as a head button beside them. Shaper requirements s3:
  *  `unmarked` (a feature's unmarked agreed requirements) locks every Create PR, as the Ship card's ledger does. `ship`
- *  (a small-runs feature: {n, blocked, reason} of its ledger) names the N PRs and locks with the ledger's reason instead. */
-export function groupHead({ state, prs, unmarked = 0, ship = null }) {
-  const ready = state === 'ready';
+ *  (a small-runs feature: {n, blocked, reason} of its ledger) names the N PRs and locks with the ledger's reason instead.
+ *  Plan 04 C10: `owned` (a run sequence, whose pull request the sequence opens) draws no Create PR; View PR still shows
+ *  when a member has one. `stop` (the sequence's stop: { alsoSkips }) adds its three answers after the PR control:
+ *  Cancel the rest (quiet), Skip (titled with what it also leaves out), Retry (the primary). */
+export function groupHead({ state, prs, unmarked = 0, ship = null, stop = null, owned = false }) {
+  const ready = state === 'ready' && !owned;
   const label = ship ? createPrLabel(ship.n) : CREATE_PR_LABEL;
   const lock = ship ? (ship.blocked ? ship.reason || '' : '') : unmarked > 0 ? `Mark every requirement before you create the PR · ${unmarked} left` : '';
   // Shaper slice 7 (D8): a small-runs lock travels as `tip` (a styled tip, drawn above the button), never a native title.
   const how = ship ? 'tip' : 'title';
-  if (!prs.length) return { ...NONE, key: 'group', cta: ready ? { state: 'create', ...(ship ? { label } : {}), ...(lock ? { disabled: true, quiet: true, [how]: lock } : {}) } : null };
+  const also = stop ? sequenceStopAlso(stop.alsoSkips) : '';
+  const answers = stop ? [btn('seq-cancel', 'Cancel the rest', { quiet: true }), btn('seq-skip', 'Skip', also ? { title: also } : {}),
+    btn('seq-retry', 'Retry', { primary: true })] : [];
+  if (!prs.length) {
+    return { ...NONE, key: 'group', cta: ready ? { state: 'create', ...(ship ? { label } : {}), ...(lock ? { disabled: true, quiet: true, [how]: lock } : {}) } : null,
+      ...(answers.length ? { after: answers } : {}) };
+  }
   const cta = prs.length === 1
     ? { state: prs[0].merged ? 'merged' : 'view', href: prs[0].url, menu: true }
     : { state: 'view', label: VIEW_PRS_LABEL, menu: true, ws: true };
   return { ...NONE, key: 'group', cta,
-    after: ready ? [btn('ship', label, lock ? { disabled: true, [how]: lock, icon: 'pr-create' } : { primary: true, icon: 'pr-create' })] : [] };
+    after: [...answers, ...(ready ? [btn('ship', label, lock ? { disabled: true, [how]: lock, icon: 'pr-create' } : { primary: true, icon: 'pr-create' })] : [])] };
 }
 
 /** The route's Watch words (D16): status only; the ▾ menu edits Watch. */
@@ -347,7 +357,8 @@ export function landingOf(f) {
  */
 export function routeGroupOf(home, { sourceBranch = '', histOf = () => null } = {}) {
   const grp = home && home.row;
-  if (!grp || !home.member || (grp.groupKind !== 'feature' && grp.groupKind !== 'chain')) return null;
+  // A run sequence's member 2+ starts from the run before it, as a chain's stacked run does (plan 04).
+  if (!grp || !home.member || !['feature', 'chain', 'sequence'].includes(grp.groupKind)) return null;
   const members = grp.members;
   const i = members.indexOf(home.member);
   const prev = i > 0 ? members[i - 1] : null;
@@ -433,7 +444,10 @@ function prRoute(f) {
   const pr = !live && f.pr && f.pr.url ? f.pr : null;
   const s = upper(pr);
   const landing = landingOf(f);
-  const target = landing ? mono(landing) : txt(g ? `The ${g.kind}'s base branch` : 'The base branch');
+  // A run sequence opens its pull request(s) itself (plan 04 C11): no Ship card, and its name is two words.
+  const seq = !!g && g.kind === 'sequence';
+  const kindWord = seq ? 'run sequence' : g ? g.kind : '';
+  const target = landing ? mono(landing) : txt(g ? `The ${kindWord}'s base branch` : 'The base branch');
   // In its base without a PR of its own: never for a run that builds on another run's branch, nor while that is not
   // known yet (D2).
   const merged = s === 'MERGED' || (!pr && m.state === 'merged' && !(g && g.buildsOn !== false) && !(!g && f.groupPending));
@@ -449,17 +463,19 @@ function prRoute(f) {
       : sep(txt(s === 'MERGED' ? 'Merged' : 'Closed without merging'), note,
         st.resolveError ? [{ kind: 'text', text: st.resolveError, tone: 'bad', line: true }] : []);
     rows.push(row('pr', s === 'MERGED' ? 'done' : s === 'CLOSED' ? 'closed' : m.prNeeds || watchStopped(m) ? 'problem' : 'review',
-      [{ kind: 'text', text: one ? `The ${g.kind}'s pull request` : 'Pull request' }, { kind: 'link', text: prRef(pr), href: pr.url }], second));
+      [{ kind: 'text', text: one ? `The ${kindWord}'s pull request` : 'Pull request' }, { kind: 'link', text: prRef(pr), href: pr.url }], second));
   } else {
     const line = ended || merged ? 'Not opened'
-      : g ? `Opens from the ${g.kind}'s Ship card once all ${g.total} runs are done`
+      : seq ? 'Opened by the run sequence'
+        : g ? `Opens from the ${g.kind}'s Ship card once all ${g.total} runs are done`
         : live ? 'Opens when the changes are done'
           : f.prInput === 'PENDING' ? 'Opening' : f.prInput === 'UNKNOWN' ? 'PR status unknown' : f.noRemote ? 'Needs a git remote' : f.canCreatePr ? (f.baseLine && f.baseLine.canResolve ? 'Opens once the conflicts are resolved' : 'Not opened yet') : 'Not opened';
     rows.push(row('pr', 'future', txt('Pull request'), txt(line)));
   }
   const tLine = merged ? 'Merged here'
     : ended || s === 'CLOSED' ? 'Not merged'
-      : g && !pr ? `Lands here when the ${g.kind} ships`
+      : seq && !pr ? "Lands here when the run sequence's pull request is merged"
+        : g && !pr ? `Lands here when the ${g.kind} ships`
         : stackedOn ? `Lands here after ${g.prev.label}'s pull request merges`
           : 'Lands here when the pull request is merged';
   rows.push(row('target', merged ? 'merged' : 'future', target, txt(tLine)));
@@ -760,7 +776,7 @@ export function renderHeadButtons(host, head, slot, h = {}) {
     }
     const el = doc.createElement(b.href ? 'a' : 'button');
     if (b.href) { el.href = b.href; el.target = '_blank'; el.rel = 'noopener noreferrer'; } else el.type = 'button';
-    el.className = b.primary ? 'btn btn-primary rd-head-btn' : 'btn rd-head-btn';
+    el.className = b.primary ? 'btn btn-primary rd-head-btn' : b.quiet ? 'btn btn-quiet rd-head-btn' : 'btn rd-head-btn';
     el.dataset.head = b.id;
     if (b.group) el.dataset.headGroup = b.group;
     if (b.icon) el.append(b.icon === RUN_ICON ? runIcon(doc) : icon(doc, b.icon, 16));

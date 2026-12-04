@@ -4,11 +4,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { createProposalValidator, isSyntacticRef, PROPOSAL_ERRORS, pickCardAttachments, cardEngineRefusal, cardGuardrails } from '../src/core/ask/proposal.mjs';
+import { readRunPlan, RunPlanError } from '../src/core/run-plan.mjs';
+import { RUN_PLAN_ERRORS } from '../src/shared/plan-input.mjs';
 import { GRAPH_SHAPE_REQ_WORKFLOW, GRAPH_SHAPE_UX_REQ_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
 
 const dirA = mkdtempSync(join(tmpdir(), 'worca-ask-prop-a-'));
@@ -573,4 +575,92 @@ test('warning on a premium pick; none without picks', async () => {
   assert.equal(off.warning, "Implementer uses Claude Opus 5.5: outside your team's model policy.");
   const two = ok(await policy({ projectKey: 'demo-00000001', brief: 'x', workflowId: 'wf_review', nodes: { n_impl: { model: 'claude-opus-5-5' }, n_rev: { model: 'claude-fable-5-1' } } }));
   assert.equal(two.warning, "2 agents use models that are premium or outside your team's model policy.");
+});
+
+// 03-4 (plan 03 C9): `plan` on a proposal. The card carries `plan` only when given; a plan needs a workflow that takes
+// one (Auto, or a Task step that seeds the plan store), and is read once to check it resolves and fits.
+const PLAN_DIR = mkdtempSync(join(tmpdir(), 'worca-ask-prop-plan-'));
+mkdirSync(join(PLAN_DIR, 'plans'));
+writeFileSync(join(PLAN_DIR, 'plans', 'billing-page.md'), '# Billing page\n\nBuild the billing page. Then the invoices.\n');
+existing.add(PLAN_DIR);
+const BUILD_WF = { id: 'wf_build_plan', name: 'Build a plan', version: 2, domain: 'coding',
+  nodes: [{ id: 'n_task', kind: 'task', config: { planStoreSeed: true } }, { id: 'n_impl', kind: 'agent', key: 'implementer', config: {} }], wires: [] };
+const AUTO_WF = { id: 'wf_auto', name: 'Auto', auto: true };
+const RUN_READ = { text: '# Copy link button\n\nAdd the button.\n', name: 'p1t1-plan.md', bytes: 36, sha256: 'a'.repeat(64),
+  from: 'run', run: '3f9a1c2e', path: 'p1t1-plan.md', files: [] };
+function planValidator(over = {}) {
+  const calls = [];
+  const v = createProposalValidator({ ...deps,
+    listProjects: async () => [...await deps.listProjects(), { key: 'plan-00000005', name: 'Planned', path: PLAN_DIR, exists: true }],
+    assertRunnableWorkflow: async (id) => (id === BUILD_WF.id ? BUILD_WF : id === AUTO_WF.id ? AUTO_WF : deps.assertRunnableWorkflow(id)),
+    readPlan: async (plan, target) => {
+      calls.push({ plan, target });
+      if (plan && plan.artifact) return { ...RUN_READ, files: (plan.files || []).map((name) => ({ name, path: `/runs/x/extras/${name}` })) };
+      return readRunPlan(plan, target);
+    },
+    runTitleOf: (id) => (id === '3f9a1c2e' ? 'Plan the Copy link button' : null),
+    ...over }).validateProposal;
+  return { v, calls };
+}
+
+test('plan on a proposal: card.plan for each form, the brief may be empty, the title falls back to the plan\'s', async () => {
+  const { v, calls } = planValidator();
+  const run = ok(await v({ projectKey: 'demo-00000001', workflowId: 'wf_build_plan', brief: '', plan: { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } } }));
+  assert.deepEqual(run.plan, { from: 'run', name: 'p1t1-plan.md', run: '3f9a1c2e', runTitle: 'Plan the Copy link button', path: 'p1t1-plan.md', files: [] });
+  assert.equal(run.brief, '');
+  assert.equal(run.title, 'Copy link button', 'D9: with no request the title is the plan\'s');
+  assert.equal('named' in run, false, 'a plan is not one of the named settings');
+  assert.deepEqual(calls[0].target, { projectDir: '/p/demo', projectKey: 'demo-00000001', workspaceId: null });
+  const withFiles = ok(await v({ projectKey: 'demo-00000001', workflowId: 'wf_auto', brief: 'Keep the old icon',
+    plan: { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' }, files: ['team-accounts.fig'] } }));
+  assert.deepEqual(withFiles.plan.files, ['team-accounts.fig']);
+  assert.equal(withFiles.brief, 'Keep the old icon');
+  assert.equal(withFiles.title, 'Keep the old icon', 'a request beside the plan names the run, as today');
+  const noTitle = ok(await planValidator({ runTitleOf: () => null }).v({ projectKey: 'demo-00000001', workflowId: 'wf_build_plan', title: 'Mine',
+    plan: { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } } }));
+  assert.equal('runTitle' in noTitle.plan, false, 'no source title, no key');
+  assert.equal(noTitle.title, 'Mine');
+  const file = ok(await v({ projectKey: 'plan-00000005', workflowId: 'wf_build_plan', plan: { file: 'plans/billing-page.md' } }));
+  assert.deepEqual(file.plan, { from: 'file', name: 'billing-page.md', path: 'plans/billing-page.md', files: [] });
+  assert.equal(file.title, 'Billing page');
+  assert.equal(file.brief, '');
+  const text = ok(await v({ projectKey: 'demo-00000001', workflowId: 'wf_build_plan', plan: { text: '  # Invites\n\nSend invites by email. Then remind.\n' } }));
+  assert.deepEqual(text.plan, { from: 'text', name: 'plan.md', files: [], first: 'Send invites by email.',
+    text: '# Invites\n\nSend invites by email. Then remind.' });
+  assert.equal(text.title, 'Invites');
+  const plain = ok(await v({ projectKey: 'demo-00000001', brief: 'x' }));
+  assert.equal('plan' in plain, false, 'a card with no plan keeps its pinned key set');
+  // A plan is built as written: no Shape-it-first nudge, whose card keeps the old form that would start without the plan.
+  const LARGE = { size: 'large', openDecisions: ['a', 'b', 'c'] };
+  assert.ok(ok(await v({ projectKey: 'demo-00000001', brief: 'x', assess: LARGE })).nudge, 'the same assess nudges a card with no plan');
+  assert.equal('nudge' in ok(await v({ projectKey: 'demo-00000001', workflowId: 'wf_build_plan', assess: LARGE,
+    plan: { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } } })), false);
+  assert.deepEqual(errs(await v({ projectKey: 'demo-00000001', brief: '' })), [PROPOSAL_ERRORS.briefRequired], 'no plan: the brief is still required');
+});
+
+test('plan refusals on a proposal', async () => {
+  const E = RUN_PLAN_ERRORS;
+  const { v, calls } = planValidator();
+  const P = { projectKey: 'demo-00000001', workflowId: 'wf_build_plan', brief: '' };
+  assert.deepEqual(errs(await v({ ...P, workflowId: 'wf_default', plan: { text: 'x' } })), [E.workflowPlans('Default')]);
+  assert.deepEqual(errs(await v({ ...P, plan: { text: 'x'.repeat(32001) } })), [E.cardText]);
+  ok(await v({ ...P, plan: { text: 'x'.repeat(32000) } }));
+  assert.deepEqual(errs(await v({ ...P, plan: { text: 'x' }, every: 'day 03:30' })), [E.repeat]);
+  assert.deepEqual(errs(await v({ ...P, plan: { nope: 1 } })), [E.shape]);
+  assert.deepEqual(errs(await v({ ...P, plan: '' })), [E.shape], 'only null or a missing key is no plan');
+  assert.deepEqual(errs(await v({ ...P, plan: { text: 'x', files: ['a.fig'] } })), [E.filesShape]);
+  assert.deepEqual(errs(await v({ projectKey: 'plan-00000005', workflowId: 'wf_build_plan', plan: { file: 'plans/missing.md' } })),
+    [E.fileNotThere('plans/missing.md')], 'the reader\'s own text');
+  assert.deepEqual(errs(await v({ ...P, plan: { text: '   ' } })), [E.empty]);
+  assert.deepEqual(errs(await planValidator({ readPlan: async () => { throw new RunPlanError('archived', E.archived('3f9a1c2e')); } })
+    .v({ ...P, plan: { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } } })), [E.archived('3f9a1c2e')]);
+  // Δ2: a tracker task is its own task, so nothing is read for a proposal that will be refused.
+  const SRC = [{ type: 'plugin', plugin: 'gh', sourceId: 'gh', displayName: 'GitHub', inputs: [], multiProfile: false, profiles: [] }];
+  const tracker = planValidator({ listTaskSources: () => SRC });
+  assert.deepEqual(errs(await tracker.v({ ...P, source: { plugin: 'gh', sourceId: 'gh', taskId: '1' }, plan: { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } } },
+    { lookupTask: async () => ({ title: 'T', url: 'https://x/1' }) })), [E.tracker]);
+  assert.equal(tracker.calls.length, 0, 'no file is read for a proposal with a tracker task');
+  calls.length = 0;
+  await v({ ...P, workflowId: 'wf_default', plan: { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } } });
+  assert.equal(calls.length, 0, 'nor for one whose workflow writes its own plan');
 });

@@ -60,6 +60,9 @@ const ACTIONS = Object.freeze({
   'in-review': ['open-pr'], merged: ['archive'],
 });
 
+/** What a run sequence's group row never offers: its own PR is the sequence's (plan 04 C11), its tickets are its own (D17). */
+const SEQUENCE_OWNS = new Set(['ship', 'start-now', 'cancel']);
+
 // The pause reasons (src/core/failure-policy.mjs REASON) that ui/public/runs-list.mjs PAUSE_WORDS names, lower-cased.
 // Every other reason (error, recoverable, night_guardrail) and a person's own pause read plain "paused", as the list does.
 const PAUSE_WORD = Object.freeze({
@@ -333,6 +336,8 @@ export function runModel(run, opts = {}) {
     // An interrupted run is never stopped: it archives, and resumes too unless it never can (no resume point, its project gone).
     : r.status === 'interrupted' ? (r.resumable === false ? ['archive'] : ['resume', 'archive'])
     // D18: a held run's start is the feature's one Start now, so its member row offers none of its own.
+    // Plan 04 D17: a run sequence member's ticket is started, canceled and changed only from its sequence.
+    : r.ticket && r.ticket.sequence ? ACTIONS[state].filter((a) => a !== 'start-now' && a !== 'cancel')
     : r.ticket && r.ticket.held ? ACTIONS[state].filter((a) => a !== 'start-now') : ACTIONS[state];
   const base = fin ? fin.line : prUnknown ? 'PR status unknown' : state === 'starting' && mode === 'folder' ? 'Copying the folder'
     : watchNeeds ? watch.line : prNeeds ? prReasonLine(pr) : singleLine(state, r, prog, pr, opts);
@@ -447,6 +452,8 @@ export function groupModel(group, opts = {}) {
   return { kind: g.kind || 'chain', title: g.title || '', state, ...meta, symbol, line, actions: verifier ? []
       : prNeedsCurrent ? [...current.actions]
       // D18: a held current run's start is the feature's one Start now: the group row offers none either.
+      // Plan 04: a run sequence opens its own PR (C11) and moves its tickets only from its own page (D17).
+      : g.kind === 'sequence' ? ACTIONS[state].filter((a) => !SEQUENCE_OWNS.has(a))
       : current && current.held ? ACTIONS[state].filter((a) => a !== 'start-now') : hold && state !== 'in-review' ? [] : [...ACTIONS[state]],
     prNeeds: prNeedsCurrent && all.every(doneLike), pr, prCount, prUrl, count: { done, total, text: `${done}/${total}` }, progress, current, members, planning,
     ...(hold ? { hold } : {}),

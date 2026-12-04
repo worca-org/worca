@@ -58,7 +58,9 @@ work is committed to its own `worca-cc/…` branch, ready for **Create PR**.
 Every finished run keeps its full record, with one tab for each part:
 
 - **Overview**: the review verdict and its findings, time and cost, and how many files changed.
-- **Task**: the task the run was started with.
+- **Task**: the task the run was started with. A run given a plan shows it first: the plan file's name, where it came
+  from (*from* the run that wrote it, linked; *in the project*; *pasted*; or *from a run that no longer exists*), and
+  **Open the plan**, which opens the run's own copy. A run given only a plan shows no prompt.
 - **Diff**: every changed file with its +/− and patch. It takes line comments ([Diff comments](diff-comments.md)).
 - **Artifacts**: the plans, reviews and other files the steps wrote.
 - **Actions**.
@@ -82,6 +84,52 @@ the Runs list.
 
 ![A finished run, "CSV export for contacts", on its Diff tab: 4 files changed (+36 −0) in a file tree beside the highlighted patch of src/routes/contacts.js, with the run's worca-cc/ branch, its time and cost, and the Create PR and Publish branch buttons](screenshots/run-detail.png)
 
+## Build from a plan
+
+A run can be given a plan that already exists, and it builds that plan as written: its agents are told not to plan
+again. The plan is one of three things:
+
+- **a file another run left**: `{ "artifact": { "run": "<8-character run id>", "path": "<the file's path in that run>" } }`.
+  The run must be of the same project or workspace, must have ended (done, stopped or in error), and must not be
+  archived. `"files": ["<name>", …]` adds up to 8 of that run's attached files to the new run.
+- **a file in the project**: `{ "file": "plans/billing-page.md" }`, read from the project's folder when the run starts
+  (in a workspace, `"<projectKey>:plans/billing-page.md"`). It must be a plain file inside the project: no absolute
+  path, no `..`, no link out of the project.
+- **the text itself**: `{ "text": "# Billing page\n…" }`.
+
+At most 524,288 characters. Over the API it is the `plan` field of `POST /api/run`, beside or instead of `prompt`:
+
+```json
+{ "projectDir": "/code/shop", "workflowId": "wf_auto",
+  "plan": { "artifact": { "run": "3f9a1c2e", "path": "p1t1-plan.md" }, "files": ["team-accounts.fig"] } }
+```
+
+- The plan is read once and copied into the run as one of its attached files, `worca-plan-<first 8 of its sha256>.md`.
+  Archiving the run it came from, or editing the file, changes nothing for a run that already has its copy. A start
+  refused after the plan was read leaves no copy behind.
+- With no `prompt`, the run's title is the plan's first line (its heading), and the title is kept.
+- The workflow must take a plan: **Auto** does, and builds it as written without planning again, and so does a
+  workflow whose Task step seeds the plan store. A workflow that writes its own plan, such as Default, refuses with
+  `"Default" writes its own plan, so it cannot take one. Pick a workflow that takes a plan, or Auto.`
+- A plan goes with `prompt` or `promptMarkdown`, never with `source` or a tracker task. A run with no project takes
+  a plan as text only.
+- A scheduled run or a run after another reads and copies the plan when it is queued, and builds that copy when it
+  starts ([Scheduled runs](scheduled-runs.md#what-is-stored-and-what-is-read-at-start)). A plan cannot repeat on a
+  schedule.
+
+On **New run**, pick **Plan** as the task source (Advanced, beside Prompt and Markdown). Then say where the plan is:
+
+- **From a run**: type the run's 8-character id, pick its file (its `.md` files are listed), and tick the files that
+  go with the plan among the ones attached to that run (**Goes with the plan**).
+- **From the project**: the file's path in the project, such as `plans/billing-page.md`.
+- **Paste**: the plan itself.
+
+Under all three, **Request (optional)** is anything to add to the plan, such as what to leave out; it is sent as the
+run's prompt. Start stays off, with the reason under the workflow picker, while the workflow writes its own plan, and
+a wrong run id, a path outside the project or an empty plan stops Start with the reason. Attached Requirements are still
+sent beside a plan; the run's title is then the plan's own title, not one made from them. A plan handed to the form
+(a Rerun, a chat card) keeps the Plan source on screen at every level, and its request stays in the Request field.
+
 ## Rerun a finished run
 
 Open **⋯ › Rerun** on a run that is done, stopped or in error (an archived one too). **New run** opens filled in from
@@ -97,6 +145,12 @@ it as a new run, without the link.
 
 On a run that is still going, paused or interrupted, **Rerun** is greyed with the reason; use **Resume** to continue
 those.
+
+A run given a plan reruns with it. When its source still reads the same (the same file in the project, or the same
+file of the run that wrote it), the rerun is given that source again. When the source changed or is gone, the form gets
+the copy the earlier run was given, as pasted text, and says so: *The plan's source has changed or is gone: this run
+gets the copy the earlier run was given.* When the copy is gone too, the form says *The earlier run's plan is gone.
+Choose a plan before you start.* The run's request stays beside the plan, and the copy is not listed among its files.
 
 What a rerun does not copy:
 

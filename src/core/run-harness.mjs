@@ -28,7 +28,7 @@ import {
   createPipeline, updatePipelineTitle, appendAudit, appendAuditById, writeState, artifactPaths, slugify, today,
   recordArtifact, writeClarify, readPipelineExtras, claimPipelineOwnership, touchHeartbeat,
   clearPipelineOwnership, HEARTBEAT_INTERVAL_MS, upsertSubAgent, newestPlanPath, pipelineRowStamp,
-  claimPausedForStop, claimForResume, findPipelineRowById, readPipelineForResume, isTestPipeline, resolveRerunOf,
+  claimPausedForStop, claimForResume, findPipelineRowById, readPipelineForResume, isTestPipeline, resolveRerunOf, planRefState,
 } from './artifacts.mjs';
 import { diffNameStatus, diffNumstat, diffPatch, untrackedFiles, untrackedPatch } from './git-info.mjs';
 import { clearStaleGitLocks, staleGitLockNote } from './git-lock.mjs';
@@ -40,6 +40,7 @@ import {
 import { reportedAuditLine, reportRunEvent, resolveTaskInput, retryWriteback, sourcePlaceholderTitle, ticketRunTitle } from './sources.mjs';
 import { projectKey, projectStorePath, workspaceStorePath, noProjectWorkDir, isNoProjectWorkDir } from './store.mjs';
 import { NO_PROJECT_KEY, NO_PROJECT_NAME, NO_PROJECT_ERRORS, WORK_DIR_NAME, isNoProjectKey } from '../shared/no-project.mjs';
+import { parsePlanRef } from '../shared/plan-input.mjs';
 import { harvestWork, ownWorkDir, WORK_ARTIFACT_KIND } from './no-project-work.mjs';
 import { appendDirection, readDirections, pendingDirections, DIRECTIONS_FILE, DIRECTIONS_KIND, DIRECTIONS_CLOSED } from './directions.mjs';
 import { worcaHome, getProjectByPath, enclosingRepoOf, nestedInRepoMessage, worcaNestedRepoOf, worcaNestedRepoHint } from './projects.mjs';
@@ -1851,6 +1852,7 @@ export class RunHarness extends EventEmitter {
         runSetup: typeof this.opts.runSetup === 'string' ? this.opts.runSetup : null,
         prAuto: this.opts.prAuto ?? null,
         rerunOf: typeof this.opts.rerunOf === 'string' ? this.opts.rerunOf : null,
+        planRef: this.opts.planRef ?? null,   // plan 03 C4: the plan the run was given (pipelines.plan_ref)
         ...(this.opts.workflowTest === true ? { isTest: true } : {}),   // D21/D22: a test try, marked once
         ...(this.workMode === 'none' ? { id: this.opts.pipelineId } : {}),
         ...(this.isWorkspace ? {} : { projectKey: this.members[0].projectKey, ...(this.workMode !== 'git' ? { workMode: this.workMode } : {}) }),
@@ -1886,6 +1888,8 @@ export class RunHarness extends EventEmitter {
       // Rerun: the source as rowToState shows it, so a live rerun's page links back without reading the saved run.
       // toPipelineRow keeps no such key: rerun_of was written by createPipeline above.
       if (typeof this.opts.rerunOf === 'string') this.state.rerunOf = resolveRerunOf(this.opts.rerunOf);
+      // Plan 03 (C4): the plan the run was given, as rowToState shows it; plan_ref was written by createPipeline above.
+      if (this.pipeline.planRef) this.state.planRef = planRefState(this.pipeline.planRef);
       // Workspace: mirror the §5.2 superset onto the live state and FREEZE the
       // description now (read from the pipeline's frozen state.json snapshot, never
       // re-read from workspaces.json), so later registry edits never alter this run.
@@ -2273,9 +2277,12 @@ export class RunHarness extends EventEmitter {
       if (saved.state?.sessionHosts && typeof saved.state.sessionHosts === 'object') this.state.sessionHosts = saved.state.sessionHosts;
       // Rerun: the link run() mirrors at start, so a resumed rerun's live page still links back.
       if (row.rerun_of) this.state.rerunOf = resolveRerunOf(row.rerun_of);
+      // Plan 03 (C4): a resumed run keeps its plan, or _engineRun renders a task document without it.
+      const planRef = parsePlanRef(row.plan_ref);
+      if (planRef) this.state.planRef = planRefState(planRef);
       this.baseName = row.base_name;
       this.planDatePrefix = row.date_prefix;
-      this.pipeline = { id: row.id, dir: rp.pipelineDir, promptText: row.prompt || '' };
+      this.pipeline = { id: row.id, dir: rp.pipelineDir, promptText: row.prompt || '', planRef };
       this.state.pipelineDir = rp.pipelineDir;
       // Ownership starts at the claim (claimForResume above; nothing awaited since): beat from here,
       // so no liveness sweep reads the rehydrating row as dead, and drop the store commands aimed at
@@ -2806,7 +2813,7 @@ export class RunHarness extends EventEmitter {
         // Only what failed is lost: e.g. a checkout that was not re-attached stays where it is
         // (Archive reclaims it).
         this.state.id = row.id;
-        if (!this.pipeline) this.pipeline = { id: row.id, dir: rp.pipelineDir, promptText: row.prompt || '' };
+        if (!this.pipeline) this.pipeline = { id: row.id, dir: rp.pipelineDir, promptText: row.prompt || '', planRef: parsePlanRef(row.plan_ref) };
         if (this.state.lastAction?.kind !== 'stop') this._recordAction('stop', by);
         this._log('orchestrator', 'warn', `stop: the run could not be fully restored (${err?.message || err}) — settling it as stopped anyway`);
       }
@@ -2843,7 +2850,7 @@ export class RunHarness extends EventEmitter {
     this.baseName = row.base_name;
     this.planDatePrefix = row.date_prefix;
     this.workflowId = rp.workflowId || this.workflowId;
-    this.pipeline = { id: row.id, dir: rp.pipelineDir, promptText: row.prompt || '' };
+    this.pipeline = { id: row.id, dir: rp.pipelineDir, promptText: row.prompt || '', planRef: parsePlanRef(row.plan_ref) };
     this.state.pipelineDir = rp.pipelineDir;
     this._nightSyncCounts();                   // the Away mode counters the stopped frame reports
     this.logWriter.bind(rp.pipelineDir);

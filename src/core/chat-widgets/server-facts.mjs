@@ -9,12 +9,15 @@
 // It is synchronous, so `tierOfFor` can run inside the store's transaction; a run's files need an index read, so
 // they are only loaded by `loadServerFacts`.
 import { findPipelineRowById, readPipelineStateById, readPrState, listTasks, listRunArtifacts } from '../artifacts.mjs';
-import { runPrUnknown } from '../run-status.mjs';
-import { runFactsOf, stepFactsOf, fileFactsOf, taskEntryOf } from '../../shared/chat-widgets/facts.mjs';
+import { runPrUnknown, runModelFor } from '../run-status.mjs';
+import { readRunSequence } from '../run-sequences.mjs';
+import { runFactsOf, stepFactsOf, fileFactsOf, taskEntryOf, groupFactsOf } from '../../shared/chat-widgets/facts.mjs';
 import { bindTargets, widgetView, widgetTier } from '../../shared/chat-widgets/view.mjs';
 
 /** A run's 8-hex pipeline id (README S3). */
 const RUN_ID_RE = /^[0-9a-f]{8}$/;
+/** A run sequence's id (S16). */
+const SEQ_ID_RE = /^seq_[0-9a-f]{12}$/;
 /** As many files as the browser's reader shows (02-2b). */
 const FILES_LIMIT = 200;
 
@@ -45,7 +48,10 @@ export function rawRunOf(id) {
  * @returns {*} the facts; null for a target that is gone; undefined for files (loaded by loadServerFacts only)
  */
 export function serverFacts(kind, id) {
-  if (kind === 'group') return null;   // run sequences land in 01-4 (S16)
+  if (kind === 'group') {
+    const view = typeof id === 'string' && SEQ_ID_RE.test(id) ? readRunSequence(id) : null;
+    return view ? groupFactsOf(view, { runState: (pid) => runModelFor(pid)?.state }) : null;
+  }
   if (kind !== 'run' && kind !== 'steps' && kind !== 'files') return undefined;
   const hit = runOf(id);
   if (!hit) return null;

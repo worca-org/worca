@@ -34,16 +34,18 @@ function stubWidgets() {
   return { host, log, count, sheet };
 }
 
-function rig({ widgets = stubWidgets(), innerWidth = 1440, resizeObserver = false } = {}) {
+/** `more[threadId]`: rows the chat's GET answers after its first message (a card a press posted, 02-4). */
+function rig({ widgets = stubWidgets(), innerWidth = 1440, resizeObserver = false, now = undefined, more = {} } = {}) {
   const ctx = makePanel({
     innerWidth,
     resizeObserver,
+    ...(now ? { now } : {}),
     deps: widgets ? { chatWidgets: widgets.host } : {},
     fetchHandler: (url, opts) => {
       const method = (opts.method || 'GET').toUpperCase();
       const id = url.match(/^\/api\/ask\/threads\/(ask_[0-9a-f]{8})$/)?.[1];
       if (id && method === 'GET') {
-        return reply(200, { thread: chatRow(id), messages: [said(id)], attachments: id === CHAT_A ? [ATT] : [], runLinks: [], inFlight: null });
+        return reply(200, { thread: chatRow(id), messages: [said(id), ...(more[id] || [])], attachments: id === CHAT_A ? [ATT] : [], runLinks: [], inFlight: null });
       }
       if (url.startsWith('/api/ask/threads')) return reply(200, { threads: [chatRow(CHAT_A), chatRow(CHAT_B)] });
       return reply(200);
@@ -238,5 +240,102 @@ test('panel: Escape closes the sheet first, before the Chats overlay', async () 
   assert.equal(page.dataset.history, 'open', 'one Escape closes one thing');
   esc();
   assert.equal(page.dataset.history, 'closed', 'the next Escape closes the overlay');
+  ctx.panel.destroy();
+});
+
+// ---- 02-4: the wait inside revealCard (C7, README S10; Δ1) ----
+
+const PROPOSAL = {
+  target: 'project', projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/repos/proj',
+  workspaceId: null, workspaceName: null, members: null,
+  workflowId: 'wf_default', workflowName: 'Default', guardrailsId: 'normal',
+  brief: 'Build the plans', title: 'Build all', sourceBranch: 'dev', featureBranch: 'worca/build-all', sourceBranchByKey: null,
+  note: '', attachments: [],
+};
+/** The assistant row a press posts (S11 step 5): one proposed card, marked with its button. */
+const pressed = (threadId, cardId, n) => ({
+  id: `askm_a${String(n).padStart(7, '0')}`, threadId, seq: 1 + n, role: 'assistant', text: '', status: 'done', createdAt: 't',
+  blocks: [{ kind: 'card', id: cardId, state: 'proposed', card: PROPOSAL, from: { widget: 'plans', button: 'build-all' } }],
+});
+/** Records every scrollIntoView by the card id it was called on (jsdom draws nothing). */
+function scrolls(ctx) {
+  const seen = [];
+  ctx.window.HTMLElement.prototype.scrollIntoView = function scrollIntoView() { seen.push(this.dataset.cardId || this.className); };
+  return seen;
+}
+const cardEl = (ctx, id) => ctx.doc.querySelector(`[data-card-id="${id}"]`);
+async function post(ctx, message) {
+  ctx.panel.pushServerFrame({ type: 'ask-message', threadId: message.threadId, message });
+  ctx.flush();
+  await ctx.tick(); await ctx.tick();
+  ctx.flush();
+}
+
+test('panel: revealCard waits for the card\'s first paint', async () => {
+  const clock = { t: 1_000_000 };
+  const ctx = rig({ now: () => clock.t });
+  await openChat(ctx, CHAT_A);
+  const seen = scrolls(ctx);
+  const reveal = ctx.widgets.log.mounts[0].ctx.revealCard;
+  assert.equal(reveal('card_1a2b3c4d'), false, 'the card\'s frame has not come yet');
+  ctx.flush();
+  assert.deepEqual(seen, []);
+  await post(ctx, pressed(CHAT_A, 'card_1a2b3c4d', 1));
+  assert.deepEqual(seen, ['card_1a2b3c4d'], 'scrolled to after the flush that built it');
+  const card = cardEl(ctx, 'card_1a2b3c4d');
+  const first = [...card.querySelectorAll('button')].find((b) => !b.disabled && b.getAttribute('aria-disabled') !== 'true' && !b.closest('[hidden]'));
+  assert.ok(first, 'the card has a control to focus');
+  assert.equal(ctx.doc.activeElement, first, 'its first button focused');
+  ctx.doc.querySelector('textarea')?.focus();
+  await post(ctx, { ...said(CHAT_A), id: 'askm_u0000009', seq: 9, text: 'later' });
+  assert.deepEqual(seen, ['card_1a2b3c4d'], 'once: a later flush does not scroll to it again');
+
+  // A card built after 5,000ms is not revealed.
+  assert.equal(reveal('card_2b3c4d5e'), false);
+  clock.t += 5001;
+  await post(ctx, pressed(CHAT_A, 'card_2b3c4d5e', 2));
+  assert.ok(cardEl(ctx, 'card_2b3c4d5e'), 'built');
+  assert.deepEqual(seen, ['card_1a2b3c4d'], 'too late: not scrolled to');
+
+  // Within the window still: 4,999ms later it is.
+  assert.equal(reveal('card_3c4d5e6f'), false);
+  clock.t += 4999;
+  await post(ctx, pressed(CHAT_A, 'card_3c4d5e6f', 3));
+  assert.deepEqual(seen, ['card_1a2b3c4d', 'card_3c4d5e6f']);
+
+  // A second call replaces the first.
+  reveal('card_4d5e6f70');
+  reveal('card_5e6f7081');
+  await post(ctx, pressed(CHAT_A, 'card_4d5e6f70', 4));
+  await post(ctx, pressed(CHAT_A, 'card_5e6f7081', 5));
+  assert.deepEqual(seen, ['card_1a2b3c4d', 'card_3c4d5e6f', 'card_5e6f7081'], 'only the newer call is kept');
+  // A card already painted is revealed at once and ends any wait.
+  reveal('card_6f708192');
+  assert.equal(reveal('card_1a2b3c4d'), true);
+  await post(ctx, pressed(CHAT_A, 'card_6f708192', 6));
+  assert.deepEqual(seen, ['card_1a2b3c4d', 'card_3c4d5e6f', 'card_5e6f7081', 'card_1a2b3c4d'], 'the wait ended with it');
+  ctx.panel.destroy();
+});
+
+test('panel: a waiting reveal ends on a switch to another chat and survives a reload of the same chat (Δ1)', async () => {
+  const more = {};
+  const ctx = rig({ more });
+  await openChat(ctx, CHAT_A);
+  const seen = scrolls(ctx);
+  const reveal = ctx.widgets.log.mounts[0].ctx.revealCard;
+  // Press, switch, release: chat A's card is in its snapshot when A opens again, and is not scrolled to.
+  reveal('card_1a2b3c4d');
+  await openChat(ctx, CHAT_B);
+  more[CHAT_A] = [pressed(CHAT_A, 'card_1a2b3c4d', 1)];
+  await openChat(ctx, CHAT_A);
+  assert.ok(cardEl(ctx, 'card_1a2b3c4d'), 'the card is painted');
+  assert.deepEqual(seen, [], 'the switch ended the wait');
+  // Press, reload, release: the same chat read again (a reconnect) keeps the wait.
+  reveal('card_2b3c4d5e');
+  more[CHAT_A].push(pressed(CHAT_A, 'card_2b3c4d5e', 2));
+  ctx.panel.onHello([]);
+  await ctx.tick(); await ctx.tick(); ctx.flush();
+  await ctx.tick(); ctx.flush();
+  assert.deepEqual(seen, ['card_2b3c4d5e'], 'revealed after the reload painted it');
   ctx.panel.destroy();
 });

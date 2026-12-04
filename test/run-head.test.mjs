@@ -351,6 +351,35 @@ test('groupHead (one ship flow): Create PR, View PR ▾, View PRs ▾; a partly 
   assert.equal(groupHead({ state: 'working', prs: [] }).cta, null);
 });
 
+test('groupHead with stop draws Cancel the rest, Skip with its title, Retry; with owned it draws no Create PR', () => {
+  const pr = (n, o = {}) => ({ key: `p${n}`, name: `Run ${n}`, number: n, url: `u${n}`, open: true, merged: false, ...o });
+  const stop = { position: 2, title: 'Invites', reason: 'failed', waiting: 2, alsoSkips: ['Billing page', 'Emails'] };
+  const three = (h) => h.after.map((b) => [b.id, b.label, !!b.primary, !!b.quiet, b.title || '']);
+  // A sequence (owned) with no PR yet: no Create PR, the three answers in the head (the no-PR arm, Δ5).
+  const bare = groupHead({ state: 'failed', prs: [], stop, owned: true });
+  assert.equal(bare.cta, null);
+  assert.deepEqual(three(bare), [['seq-cancel', 'Cancel the rest', false, true, ''],
+    ['seq-skip', 'Skip', false, false, 'Skip also leaves out: Billing page, Emails.'], ['seq-retry', 'Retry', true, false, '']]);
+  assert.equal(three(groupHead({ state: 'failed', prs: [], stop: { ...stop, alsoSkips: [] }, owned: true }))[1][4], '', 'Skip has no title when it leaves out nothing else');
+  // Owned: never a Create PR, ready or not; View PR still shows when a member has one.
+  assert.equal(groupHead({ state: 'ready', prs: [], owned: true }).cta, null);
+  assert.deepEqual(groupHead({ state: 'ready', prs: [], owned: true }).after, []);
+  const shipped = groupHead({ state: 'ready', prs: [pr(1)], owned: true });
+  assert.deepEqual(shipped.cta, { state: 'view', href: 'u1', menu: true });
+  assert.deepEqual(shipped.after, []);
+  assert.deepEqual(three(groupHead({ state: 'failed', prs: [pr(1)], stop, owned: true })).map((b) => b[0]), ['seq-cancel', 'seq-skip', 'seq-retry']);
+  // Without stop and owned every other group reads as before.
+  assert.deepEqual(groupHead({ state: 'ready', prs: [], stop: null, owned: false }), groupHead({ state: 'ready', prs: [] }));
+  assert.deepEqual(groupHead({ state: 'ready', prs: [pr(1)], stop: null, owned: false }), groupHead({ state: 'ready', prs: [pr(1)] }));
+  // The quiet one is drawn quiet; the primary in ink.
+  const d = new JSDOM('<!doctype html><body><div class="rd-head-acts"></div></body>').window.document;
+  const host = d.querySelector('.rd-head-acts');
+  renderHeadButtons(host, bare, null, {});
+  assert.deepEqual([...host.querySelectorAll('button')].map((b) => [b.dataset.head, b.className]), [['seq-cancel', 'btn btn-quiet rd-head-btn'],
+    ['seq-skip', 'btn rd-head-btn'], ['seq-retry', 'btn btn-primary rd-head-btn']]);
+  assert.equal(host.querySelector('[data-head="seq-skip"]').title, 'Skip also leaves out: Billing page, Emails.');
+});
+
 test('groupHead: a feature with unmarked requirements locks every Create PR (disabled, not primary, "N left")', () => {
   const pr = (n) => ({ key: `p${n}`, name: `Run ${n}`, number: n, url: `u${n}`, open: true, merged: false });
   const why = 'Mark every requirement before you create the PR · 3 left';
@@ -546,6 +575,18 @@ test('route: a feature run built on Run 1\'s branch never reads "Merged into" th
   assert.equal(headModel(conf).status.line, `Needs you · conflicts with ${prev}`);
 });
 
+test('route: a run sequence member lands in the sequence\'s base, its PR is opened by the sequence, never a Ship card (integration reach)', () => {
+  const SEQ = (extra = {}) => FEATURE({ kind: 'sequence', ...extra });
+  const prev = 'feat/command-summaries-in-chat-911';
+  const ready = routeModel(F({ m: M('ready'), ...RUN2, group: SEQ() }));
+  assert.deepEqual(shape(ready).rows.slice(1), [['pr', 'future', 'Pull request', 'Opened by the run sequence'],
+    ['target', 'future', 'dev', 'Lands here when the run sequence\'s pull request is merged']]);
+  assert.ok(!JSON.stringify(shape(ready)).includes(prev), 'never the previous run\'s branch');
+  assert.equal(placeOf(routeModel(F({ m: M('ready'), ...RUN2, group: SEQ({ root: '' }) })).rows[2].place), "The run sequence's base branch");
+  const one = routeModel(F({ m: M('in-review'), ...RUN2, pr: PR(920), group: SEQ({ shipMode: 'one' }) }));
+  assert.equal(placeOf(one.rows[1].place), "The run sequence's pull request worca/worka-cc#920");
+});
+
 test('route: stacked lands after Run N\'s PR merges, then when its own PR merges', () => {
   const f = (prevPrMerged) => F({ m: M('in-review'), ...RUN2, pr: PR(916), group: FEATURE({ shipMode: 'stacked', prevPrMerged }) });
   assert.equal(say(routeModel(f(false)).rows[2].second), "Lands here after Run 1's pull request merges");
@@ -575,6 +616,9 @@ test('routeGroupOf: previous run, builds-on, the feature\'s base and ship mode f
   assert.equal(routeGroupOf(home(), { sourceBranch: src, histOf: only2 }).buildsOn, null, 'no previous row, no flag: unknown');
   assert.equal(routeGroupOf(home('chain', 1, { stacks: false }), { sourceBranch: src, histOf: only2 }).buildsOn, false, 'the chain flag decides');
   assert.equal(routeGroupOf(home('user'), { sourceBranch: src, histOf: H() }), null);
+  // A run sequence's member 2+ starts from the run before it (plan 04): it lands in the sequence's source, never in that branch.
+  assert.deepEqual(routeGroupOf(home('sequence'), { sourceBranch: src, histOf: H() }), { kind: 'sequence', position: 2, total: 3,
+    prev: { label: 'Run 1', href: '#history/w/p1' }, buildsOn: true, root: 'dev', shipMode: null, prevPrMerged: false });
   assert.equal(routeGroupOf(home('feature', 0), { sourceBranch: 'dev', histOf: H() }).root, 'dev');
   assert.equal(routeGroupOf(null), null);
 });

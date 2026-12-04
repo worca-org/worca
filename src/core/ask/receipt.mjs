@@ -1,8 +1,9 @@
 // src/core/ask/receipt.mjs
 // worca Chat P2 (U1, R6–R9): the chat's action cards as data — the receipt a direct action posts (applied →
 // reverted), one-line summaries for the [worca context] block, the actor a chat action is recorded as, and
-// POST /api/pr's ask-link rules for the pull-request card. Pure and import-free: settings-registry.mjs,
-// action-deps.mjs and ui/server.mjs share it.
+// POST /api/pr's ask-link rules for the pull-request card. Pure: settings-registry.mjs, action-deps.mjs and
+// ui/server.mjs share it. Its one import is the stopped run sequence's words (plan 04 C8, the `sequence-stop` card).
+import { SEQUENCE_VERB_DONE, sequenceStopHead } from '../../shared/run-sequence-words.mjs';
 
 export const RECEIPT_KINDS = Object.freeze(['setting', 'pause', 'resume', 'away-now', 'run-away', 'schedule-pause', 'schedule-resume', 'direction']);
 
@@ -19,7 +20,8 @@ export function receiptCard({ kind, label, target = {}, before = '', after = '',
   };
 }
 
-/** The [worca context] line of a receipt, a stop warning, a pull-request offer or a Ship card (ui/server.mjs resolveAskContext). */
+/** The [worca context] line of a receipt, a stop warning, a pull-request offer, a Ship card or a stopped run sequence's card
+ *  (`sequence-stop`: its head while proposed, then "{answer}: {title}") (ui/server.mjs resolveAskContext). */
 /** Shaper s5: an applied changes card's outcome. A round's number is the one taken at Start (result.round). */
 function changesDone(c) {
   const r = c.result || {};
@@ -47,6 +49,11 @@ export function chatActionSummary(card) {
   if (c.type === 'route') return `Where does this go: ${c.text || ''}${c.result ? `: ${routeDone(c.result)}` : ''}`;
   // Small runs C4: a requirement-change card; its new text shows only while it is proposed.
   if (c.type === 'req-change') return c.result ? `Changed: ${c.requirement || ''}` : `Change ${c.requirement || ''}: ${c.to || ''}`;
+  // Plan 04 C8: a stopped run sequence's one message.
+  if (c.type === 'sequence-stop') {
+    const verb = c.result && Object.hasOwn(SEQUENCE_VERB_DONE, c.result.verb) ? SEQUENCE_VERB_DONE[c.result.verb] : null;
+    return verb ? `${verb}: ${c.title || ''}` : sequenceStopHead({ title: c.title || '', reason: c.reason });
+  }
   return '';
 }
 

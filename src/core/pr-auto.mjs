@@ -13,6 +13,7 @@ import { fieldsForRun } from './policy/effective.mjs';
 import { findPipelineRowById, runDirForRow } from './artifacts.mjs';
 import { appendRunLog } from './run-log.mjs';
 import { featureOfPipeline } from './shape/features.mjs';
+import { readRunSequence, sequenceOfPipeline } from './run-sequences.mjs';
 
 /** @typedef {'run'|'project'|'workspace'|'team'|'default'|'feature'} PrSource */
 /** @typedef {{ status:'opened'|'skipped'|'failed'|'waiting'|'held'|'blocked', final:boolean, reason?:string, urls?:string[],
@@ -130,6 +131,10 @@ export function setFeaturePrOutcome(featureId, outcome) {
 export function prAutoView(pipelineId) {
   const pa = readRunPrAuto(pipelineId);
   if (!pa) return null;
+  // Plan 04 C11: a run sequence's member shows the sequence's value; its own is never read.
+  const seq = sequenceOfPipeline(pipelineId);
+  const v = seq ? readRunSequence(seq.id) : null;
+  if (v) return { ...pa, open: v.pr.open, source: { open: 'sequence' }, readOnly: true, sequence: { id: seq.id, title: seq.title, position: seq.position, total: seq.total } };
   const at = featureOfPipeline(pipelineId);
   const f = at ? featurePrSetting(at.featureId) : null;
   if (!f) return { ...pa, readOnly: true };

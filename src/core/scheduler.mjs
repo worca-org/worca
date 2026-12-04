@@ -41,6 +41,9 @@ export const TICKET_STATUSES = ['scheduled', 'firing', 'fired', 'canceled', 'ski
 /** An after-ticket's run_at until its gate opens: an older build's dueTickets never sees it (spec D11). */
 export const AFTER_RUN_AT = '9999-12-31T00:00:00.000Z';
 export const AFTER_POLICIES = ['done', 'any'];
+/** What a ticket may store (plan 04 C2): the HTTP doors keep checking AFTER_POLICIES, so only core writes `hold` (a run
+ *  sequence's later members). Under hold a bad or gone run before keeps the ticket waiting instead of missing it. */
+export const TICKET_AFTER_POLICIES = Object.freeze([...AFTER_POLICIES, 'hold']);
 const AFTER_KINDS = ['ticket', 'pipeline'];
 /** Ticket states that still occupy their schedule's single "next occurrence" slot. */
 const OPEN_TICKET = ['scheduled', 'firing'];
@@ -53,7 +56,7 @@ export const LATE_NOTICE_MS = 5 * 60_000;
 /** Pipeline statuses under which a previous occurrence still counts as overlapping. */
 const LIVE_PIPELINE = ['created', 'starting', 'running', 'pausing'];
 /** A fired ticket whose pipeline id is not known yet counts as live this long. */
-const FIRED_UNKNOWN_LIVE_MS = 3 * 60_000;
+export const FIRED_UNKNOWN_LIVE_MS = 3 * 60_000;
 export const TICKET_RETENTION_DAYS = 30;
 /** Another host's owner is trusted while it keeps touching its ticket. */
 const FOREIGN_OWNER_FRESH_MS = 2 * 60_000;
@@ -255,7 +258,7 @@ export function createTicket({
     normPolicy(ifMissed, MISSED_POLICIES, 'run'), normGrace(graceMin), ownerPid, ownerPid != null ? (ownerHost || hostname()) : null,
     askThreadId, askCardId, forced ? 1 : 0,
     // A resume continues on its own branch: never "from the previous run's branch".
-    chained ? chained.kind : null, chained ? chained.id : null, normPolicy(afterPolicy, AFTER_POLICIES, 'done'), chained && sourceFromPrevious && !resumePipelineId ? 1 : 0,
+    chained ? chained.kind : null, chained ? chained.id : null, normPolicy(afterPolicy, TICKET_AFTER_POLICIES, 'done'), chained && sourceFromPrevious && !resumePipelineId ? 1 : 0,
     resumePipelineId ? resumePipelineId.trim() : null, presetId || null, ts, ts, byOf(createdBy), byOf(createdBy));
   return getTicket(id);
 }
@@ -331,7 +334,7 @@ export function updateTicket(id, { runAtMs, ifMissed, graceMin, after, afterPoli
   // A policy only rides with (or on) a predecessor. On a move to a time it is dropped, never pushed:
   // a second `after_policy = ?` in the same SET would win over the reset above (SQLite keeps the LAST
   // assignment of a repeated column), and the stale `any` the reset exists to clear would survive.
-  if (afterPolicy !== undefined && !Number.isFinite(runAtMs) && AFTER_POLICIES.includes(afterPolicy)) { sets.push('after_policy = ?'); args.push(afterPolicy); }
+  if (afterPolicy !== undefined && !Number.isFinite(runAtMs) && TICKET_AFTER_POLICIES.includes(afterPolicy)) { sets.push('after_policy = ?'); args.push(afterPolicy); }
   if (sourceFromPrevious !== undefined && !t.resumePipelineId && (chained || (t.after && !Number.isFinite(runAtMs)))) { sets.push('source_from_previous = ?'); args.push(sourceFromPrevious ? 1 : 0); }
   if (ifMissed !== undefined) { sets.push('if_missed = ?'); args.push(normPolicy(ifMissed, MISSED_POLICIES, t.ifMissed)); }
   if (graceMin !== undefined) { sets.push('grace_min = ?'); args.push(normGrace(graceMin, t.graceMin)); }
@@ -1060,7 +1063,8 @@ export function deleteSchedule(id) {
 export function cancelForTarget({ projectDir = null, workspaceId = null } = {}) {
   let n = 0;
   for (const s of listSchedules({ projectDir, workspaceId })) { if (deleteSchedule(s.id)) n++; }
-  for (const t of listTickets({ projectDir, workspaceId, oneShotOnly: true })) { if (cancelTicket(t.id)) n++; }
+  // A held member of a run sequence is left to the sequence: it fires later, fails on the missing target, and stops it.
+  for (const t of listTickets({ projectDir, workspaceId, oneShotOnly: true })) { if (!(t.after && t.after.policy === 'hold') && cancelTicket(t.id)) n++; }
   return n;
 }
 
@@ -1227,7 +1231,7 @@ export async function runDueTickets({
   now = Date.now(), start, isLive = null, pid = process.pid, host = hostname(), pidAlive = defaultPidAlive,
   onlyOwned = false, staggerMs = 0, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), hold = null, chainGate = null,
 } = {}) {
-  const out = { fired: [], missed: [], skipped: [], failed: [], retried: [], waiting: [], held: [] };
+  const out = { fired: [], missed: [], skipped: [], failed: [], retried: [], waiting: [], held: [], blocked: [] };
   let startedAny = false;
   for (const t of dueTickets({ now })) {
     const mine = t.ownerPid === pid && t.ownerHost === host;
@@ -1250,6 +1254,9 @@ export async function runDueTickets({
       const p = g ? g : predecessorState(t.after, { policy: t.after.policy, now, isLive });
       if (!t.forced) {
         if (p.state === 'waiting') { out.waiting.push(t.id); continue; }
+        // A run sequence's member (`hold`): the run before ended badly or is gone, so it waits, unwritten and untold; the
+        // sequence tells the stop once and owns Retry, Skip and Cancel the rest.
+        if ((p.state === 'bad' || p.state === 'gone') && t.after.policy === 'hold') { out.blocked.push(t.id); continue; }
         if (p.state !== 'ok') { missAfter(t, now, p); out.missed.push(t.id); continue; }
         // A caller's hold (Shaper's "Ask me before each run"): the ticket stays scheduled and unwritten, asked again each tick.
         if (hold && safeHold(hold, t)) { out.held.push(t.id); continue; }

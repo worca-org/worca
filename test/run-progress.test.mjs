@@ -15,6 +15,7 @@ import {
 import { GRAPH_ARCHITECTURE_WORKFLOW } from '../src/core/graph/architecture-workflow.mjs';
 import { GRAPH_PRESENTATION_WORKFLOW } from '../src/core/graph/presentation-workflow.mjs';
 import { GRAPH_PROMO_VIDEO_WORKFLOW } from '../src/core/graph/promo-video-workflow.mjs';
+import { GRAPH_BUILD_PLAN_WORKFLOW } from '../src/core/graph/build-plan-workflow.mjs';
 import { SEED_TEMPLATES } from '../src/core/graph/seed-templates.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
@@ -127,6 +128,7 @@ test('shipped workflows built from the real sidecars: staged ones get stages, th
     { name: 'wf_shape_ux', run: () => assert.equal(modeOf(GRAPH_SHAPE_UX_WORKFLOW), 'stages') },
     { name: 'wf_pr_fix', run: () => assert.equal(modeOf(GRAPH_PR_FIX_WORKFLOW), 'stages') },
     { name: 'wf_architecture_c4', run: () => assert.equal(modeOf(GRAPH_ARCHITECTURE_WORKFLOW), 'stages') },
+    { name: 'wf_build_plan', run: () => assert.equal(modeOf(GRAPH_BUILD_PLAN_WORKFLOW), 'stages') },
     { name: 'wf_memory_defrag', run: () => assert.equal(modeOf(GRAPH_MEMORY_DEFRAG_WORKFLOW), 'nodes') },
     { name: 'wf_workspace_scan', run: () => assert.equal(modeOf(GRAPH_WORKSPACE_SCAN_WORKFLOW), 'nodes') },
     { name: 'wf_presentation', run: () => assert.equal(modeOf(GRAPH_PRESENTATION_WORKFLOW), 'nodes') },
@@ -136,7 +138,7 @@ test('shipped workflows built from the real sidecars: staged ones get stages, th
 // Known bugs 1 and 2 over every shipped workflow's real step list.
 const SHIPPED = () => [GRAPH_DEFAULT_WORKFLOW, GRAPH_PR_FIX_WORKFLOW, GRAPH_ARCHITECTURE_WORKFLOW, GRAPH_SHAPE_WORKFLOW,
   GRAPH_SHAPE_UX_WORKFLOW, ...SEED_TEMPLATES, GRAPH_MEMORY_DEFRAG_WORKFLOW, GRAPH_WORKSPACE_SCAN_WORKFLOW,
-  GRAPH_PRESENTATION_WORKFLOW, GRAPH_PROMO_VIDEO_WORKFLOW];
+  GRAPH_PRESENTATION_WORKFLOW, GRAPH_PROMO_VIDEO_WORKFLOW, GRAPH_BUILD_PLAN_WORKFLOW];
 
 test('every shipped workflow: each staged step reports its own stage, and no step repeats its stage (Known bugs 1, 2)', async () => {
   const registry = loadAgentRegistry(undefined, { userAgentsDir: null });

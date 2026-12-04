@@ -146,3 +146,24 @@ test('runSourceOf: the POST /api/run source of a card\'s reference', () => {
   assert.deepEqual(runSourceOf({ type: 'plugin', plugin: 'p', sourceId: 's', taskId: 't', profile: 'x', inputs: { a: 1 }, title: 'shown only' }),
     { type: 'plugin', plugin: 'p', sourceId: 's', taskId: 't', profile: 'x', inputs: { a: 1 } });
 });
+
+// 03-4 (plan 03 C9): a card's plan reaches POST /api/run as the request's Plan; a plan with no request sends no prompt.
+test('runBodyFromCard sends card.plan through planInputOfCard', () => {
+  const RUN_PLAN = { from: 'run', name: 'p1t1-plan.md', run: '3f9a1c2e', runTitle: 'Plan the Copy link button', path: 'p1t1-plan.md', files: [] };
+  const run = runBodyFromCard({ ...RUN, brief: '', plan: RUN_PLAN }, opts);
+  assert.deepEqual(run.plan, { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } });
+  assert.equal('prompt' in run, false, 'no empty prompt beside a plan (Δ4)');
+  assert.deepEqual(runBodyFromCard({ ...RUN, plan: { ...RUN_PLAN, files: ['team-accounts.fig'] } }, opts).plan,
+    { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' }, files: ['team-accounts.fig'] });
+  const file = runBodyFromCard({ ...RUN, plan: { from: 'file', name: 'billing-page.md', path: 'plans/billing-page.md', files: [] } }, opts);
+  assert.deepEqual(file.plan, { file: 'plans/billing-page.md' });
+  assert.equal(file.prompt, 'Fix the login bug', 'a request beside the plan is sent as the prompt');
+  assert.deepEqual(runBodyFromCard({ ...NONE, brief: '', plan: { from: 'text', name: 'plan.md', files: [], first: 'Do it.', text: '# P\n\nDo it.' } },
+    { ...opts, projectDirOf: () => null }),
+  { workflowId: 'wf_default', title: 'Scratch', mock: false, ...ids, noProject: true, plan: { text: '# P\n\nDo it.' } });
+  for (const card of [RUN, { ...RUN, plan: null }]) {
+    const body = runBodyFromCard(card, opts);
+    assert.equal('plan' in body, false);
+    assert.equal(body.prompt, 'Fix the login bug');
+  }
+});
