@@ -1784,8 +1784,12 @@ export function parseGhInclude(out) {
  * Never throws: { ok, status, json, etag, link, notModified? } | { ok:false, status, class: 'rate-limit'|'auth'|'failed', error }.
  * `link` is the Link header (pagination), or null.
  */
-/** `asPerson: false` keeps a call on Worca's OWN credential even with "push as me" on (who Worca itself is). */
-export async function ghApi({ role = 'read', repo = null, method = 'GET', path, body = null, etag = null, timeout = 30_000, asPerson = true } = {}) {
+/** The media types ghApi may ask for: GitHub's JSON, and its `full` form (body_html, whose private-repository picture
+ *  links are signed). Anything else is refused, so a caller can never put another header on the command line.
+ *  `asPerson: false` keeps a call on Worca's OWN credential even with "push as me" on (who Worca itself is). */
+const GH_ACCEPT = new Set(['application/vnd.github+json', 'application/vnd.github.full+json']);
+export async function ghApi({ role = 'read', repo = null, method = 'GET', path, body = null, etag = null, timeout = 30_000, asPerson = true, accept = 'application/vnd.github+json' } = {}) {
+  if (!GH_ACCEPT.has(accept)) return { ok: false, status: null, class: 'failed', error: 'unsupported Accept type' };
   if (!path) return { ok: false, status: null, class: 'failed', error: 'path is required' };
   const cred = await githubEnv(role, { repo: ownerRepo(repo), asPerson });
   if (cred.error) return { ok: false, status: null, class: 'auth', error: cred.error };
@@ -1795,7 +1799,7 @@ export async function ghApi({ role = 'read', repo = null, method = 'GET', path, 
     const blocked = limitBlocked(key);
     if (blocked) return { ok: false, status: null, class: 'rate-limit', error: heldText(key, blocked.until), resetAt: blocked.until };
   }
-  const args = ['api', '--include', '-X', method, '-H', 'Accept: application/vnd.github+json', path];
+  const args = ['api', '--include', '-X', method, '-H', `Accept: ${accept}`, path];
   if (etag) args.push('-H', `If-None-Match: ${etag}`);
   let dir = null;
   if (body != null) {

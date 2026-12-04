@@ -174,6 +174,20 @@ export function createAzureAutomationHost({ env = () => process.env, fetchHead, 
         return { ok: true };
       } catch (e) { return failure(e); }
     },
+    /** Remove one tag from a work item (a triage round's exclusive label group): the tags are read, then replaced. */
+    async removeLabel({ repo, number, label }) {
+      try {
+        const c = coords(repo);
+        const url = `${projectBase(c)}/_apis/wit/workitems/${Number(number)}`;
+        const { json } = await wi('read', `${url}?fields=System.Tags`);
+        const have = String(json?.fields?.['System.Tags'] || '').split(';').map((t) => t.trim()).filter(Boolean);
+        const keep = have.filter((t) => t.toLowerCase() !== String(label).toLowerCase());
+        if (keep.length === have.length) return { ok: true };
+        await adoFetch('write', url, { env: E(), method: 'PATCH', body: [{ op: 'add', path: '/fields/System.Tags', value: keep.join('; ') }],
+          auth: { ...boards('write'), 'content-type': 'application/json-patch+json' } });
+        return { ok: true };
+      } catch (e) { return failure(e); }
+    },
     /** A work item comment, in markdown. */
     async comment({ repo, number, body }) {
       try {

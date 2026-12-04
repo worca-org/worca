@@ -45633,11 +45633,18 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
           { value: 'issue.opened:propose', text: 'An issue is opened → triage, then propose a fix or a plan', group: 'Issues' },
           { value: 'issue.opened:fix', text: 'An issue is opened → full fix, draft PR', group: 'Issues' },
           { value: 'issue.opened:run', text: 'An issue is opened → run a workflow', group: 'Issues' },
+          { value: 'issue.opened:triage', text: 'An issue is opened → run a workflow, post one comment and set labels', group: 'Issues' },
           { value: 'pr.opened:review', text: 'A PR is created or ready → review it', group: 'Pull requests' },
           { value: 'pr.opened:run', text: 'A PR is created or ready → run a workflow', group: 'Pull requests' }] },
-        { id: 'workflowId', label: 'Workflow (for "run a workflow")', value: 'wf_default',
+        { id: 'workflowId', label: 'Workflow (for "run a workflow"; for the comment and labels rule, Default is the ready-made triage workflow)', value: 'wf_default',
           options: [{ value: 'wf_default', text: 'Default' }, ...workflows.filter((w) => w.id !== 'wf_default').map((w) => ({ value: w.id, text: w.name }))] },
         { id: 'labels', label: 'Only with these labels', placeholder: 'bug, regression', hint: 'Comma separated; empty: any.' },
+        { id: 'excludeLabels', label: 'Skip issues with these labels', placeholder: 'status: in progress, wontfix', hint: 'Comma separated. Any one of them stops the rule.' },
+        { id: 'comments', label: 'Run again on new comments (issues, run a workflow)', value: 'no', options: [{ value: 'no', text: 'No' }, { value: 'yes', text: 'Yes, a trusted author\'s new comment starts another round' }] },
+        { id: 'debounceMinutes', label: 'Wait for quiet (minutes)', placeholder: '3 with comments, else 0', hint: 'A run starts only after this long without a new issue or trusted comment.' },
+        { id: 'labelMap', label: 'Labels for the workflow\'s values (comment and labels rule)', placeholder: 'needs-info = status: needs clarification; S = size: S',
+          hint: 'value = label name, separated by ; (size=M = size: M when a value means different things).' },
+        { id: 'labelGroups', label: 'Label groups, one label each', placeholder: 'status:; size:', hint: 'Prefixes separated by ;. Setting a label of a group removes the others of that group.' },
         { id: 'triggerLabel', label: 'Trigger label', value: 'worca', hint: 'A maintainer adds it to let an outsider\'s issue start. Empty: outsiders never start one.' },
         { id: 'allowLogins', label: 'Also trust these logins', placeholder: 'octocat' },
         { id: 'dailyRuns', label: 'Runs per day', value: String(lim.dailyRuns ?? 10) },
@@ -45645,9 +45652,18 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
         { id: 'maxConcurrent', label: `Runs at a time in ${where}`, value: String(lim.maxConcurrent ?? 1) }] });
       if (!v) return;
       const [event, action] = v.when.split(':');
+      const labelMap = Object.fromEntries(String(v.labelMap || '').split(/[;\n]/).map((x) => /^\s*([^=→]+?)\s*(?:=|→)\s*(.+?)\s*$/.exec(x))
+        .filter(Boolean).map((m) => [m[1], m[2]]));
+      const labelGroups = String(v.labelGroups || '').split(/[;\n]/).map((x) => x.trim()).filter(Boolean);
+      const options = event === 'issue.opened' ? {
+        ...(v.comments === 'yes' && (action === 'run' || action === 'triage') ? { comments: true } : {}),
+        ...(String(v.debounceMinutes || '').trim() ? { debounceMinutes: v.debounceMinutes } : {}),
+        ...(action === 'triage' ? { labelMap, labelGroups } : {}),
+      } : {};
       const res = await mcpApi('POST', '/api/automations/rules', { ...target, event, action,
-        ...(action === 'run' ? { workflowId: v.workflowId } : {}),
-        filter: { labels: v.labels, triggerLabel: v.triggerLabel, allowLogins: v.allowLogins },
+        ...(action === 'run' || (action === 'triage' && v.workflowId !== 'wf_default') ? { workflowId: v.workflowId } : {}),
+        options,
+        filter: { labels: v.labels, excludeLabels: v.excludeLabels, triggerLabel: v.triggerLabel, allowLogins: v.allowLogins },
         limits: { dailyRuns: v.dailyRuns, maxCostUsd: v.maxCostUsd, maxConcurrent: v.maxConcurrent } });
       fail(res, 'Could not add the rule');
       await reload();

@@ -282,8 +282,8 @@ import { freeDailyStatus } from '../src/core/openrouter-free.mjs';
 import { checkBrokerAtBoot } from '../src/core/broker-boot.mjs';
 import { secretFileRefusals } from '../src/core/secret-files.mjs';
 import { sealGithubAppKey, loadAppConfig, appBotLogin } from '../src/core/github-app.mjs';
-import { newestItems } from '../src/core/automation-github.mjs';
 import { createOwnIdentityResolver } from '../src/core/automation-identity.mjs';
+import { createGithubIssuePictures, githubLabelOps, newestItems } from '../src/core/automation-github.mjs';
 import { modelSlot, missingCredentials, describeMissing, workflowNeedsModel } from '../src/core/broker-routing.mjs';
 import { syncPluginSlots } from '../src/core/plugin-broker-slots.mjs';
 import { planClone, cloneProject, CloneError } from '../src/core/clone-project.mjs';
@@ -6539,6 +6539,7 @@ const automationHost = {
   },
   ownLogins: (repo) => automationOwnIdentity(repo),
   addLabels: ({ repo, number, labels }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/issues/${Number(number)}/labels`, body: { labels } }),
+  ...githubLabelOps(ghApi),
   // When `label` was last added: the issue's label events, oldest first, so the newest are on the last page.
   labeledAt: async ({ repo, number, label }) => {
     const path = `repos/${repo}/issues/${Number(number)}/events?per_page=100`;
@@ -6557,6 +6558,7 @@ const automationHost = {
     return { ok: true, at };
   },
 };
+const automationIssuePictures = createGithubIssuePictures({ ghApi, fetch });   // an issue's pictures, under the outbound policy
 /** Triage's one cheap model call (the Smart run naming model: the Models page's Run naming pick, else the cheapest
  *  ready Claude model at its lowest effort). Recorded as utility spend `triage`: never billed to a run. Null when the
  *  total budget is spent or the model gives no usable answer; the engine then proposes a root-cause plan as before. */
@@ -6593,8 +6595,8 @@ const automations = createAutomationEngine({
   ensureTemplate: (action, { triage = null, approved = false } = {}) => ensureAutomationTemplate(
     action === 'propose' && triage === 'feature' ? 'planOnly' : action === 'fix' && approved ? 'approvedFix' : TEMPLATE_FOR_ACTION[action] || 'fix'),
   classify: automationClassify,
-  startRun: async (body, { startedBy, trigger }) => {
-    const out = await invokeStartRun(body, null, { startedBy, automation: true });
+  startRun: async (body, { startedBy, trigger, extrasFiles = null }) => {
+    const out = await invokeStartRun(body, null, { startedBy, automation: true, extrasFiles });
     if (out.status === 200 && out.body?.runId) {
       const entry = runs.get(out.body.runId);
       if (entry) entry.automationTrigger = trigger;
@@ -6624,6 +6626,7 @@ const automations = createAutomationEngine({
     if (runId) await stopRun(runId, 'automation');
   },
   planText: automationPlanText,
+  issuePictures: (a) => (/^dev\.azure\.com\//i.test(String(a.repo || '')) ? null : automationIssuePictures(a)),   // GitHub only
   reviews: (pipelineId) => readPipelineExtras(pipelineId).reviews.filter((r) => r.kind === 'impl' || r.kind === 'impl-review' || !r.kind),
   openDraftPr: (pipelineId) => automationDraftPr(pipelineId),
   workspaceMembers: (id) => automationWorkspaceMembers(id),

@@ -105,7 +105,7 @@ app.patch('/api/automations/rules/:id', syncRoute(async (req, res) => {
     patch.options = b.options || {};
   }
   if (b.workflowId !== undefined) {
-    if (cur.action !== 'run') return badRequest(res, 'only a "run" rule names its workflow');
+    if (cur.action !== 'run' && cur.action !== 'triage') return badRequest(res, 'only a "run" or "triage" rule names its workflow');
     try { await assertRunnableWorkflow(b.workflowId); } catch (err) { return badRequest(res, err.message); }
     patch.workflowId = b.workflowId;
   }

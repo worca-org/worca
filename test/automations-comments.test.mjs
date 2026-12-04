@@ -19,6 +19,7 @@ const REPO = 'example-org/example-repo';
 const T0 = Date.parse('2026-10-22T10:00:00Z');
 const MIN = 60_000;
 const iso = (ms) => new Date(ms).toISOString();
+const NO_LABELS = { labelMap: {}, labelGroups: [], createLabels: true };
 
 beforeEach(() => {
   getDb().exec('DELETE FROM automation_rules; DELETE FROM automation_events; DELETE FROM automation_cursors; DELETE FROM automation_deliveries');
@@ -71,8 +72,8 @@ function harness({ clock = { t: T0 + MIN } } = {}) {
 const target = (r) => ({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });
 
 test('options: comments only on "Issue opened → run a workflow"; the debounce range; the defaults', () => {
-  assert.deepEqual(normalizeOptions(), { comments: false, debounceMinutes: null });
-  assert.deepEqual(normalizeOptions({ comments: true, debounceMinutes: '5' }), { comments: true, debounceMinutes: 5 });
+  assert.deepEqual(normalizeOptions(), { comments: false, debounceMinutes: null, ...NO_LABELS });
+  assert.deepEqual(normalizeOptions({ comments: true, debounceMinutes: '5' }), { comments: true, debounceMinutes: 5, ...NO_LABELS });
   assert.equal(normalizeOptions({ debounceMinutes: 999 }).debounceMinutes, null);
   assert.equal(optionsError({ comments: true }, { event: 'issue.opened', action: 'run' }), null);
   assert.match(optionsError({ comments: true }, { event: 'issue.opened', action: 'propose' }), /run a workflow/);
@@ -82,7 +83,7 @@ test('options: comments only on "Issue opened → run a workflow"; the debounce 
   assert.match(optionsError([], {}), /object/);
   assert.match(validateRule({ event: 'issue.opened', action: 'fix', options: { comments: true } }).error, /run a workflow/);
   assert.deepEqual(validateRule({ event: 'issue.opened', action: 'run', workflowId: 'wf_x', options: { comments: true } }).rule.options,
-    { comments: true, debounceMinutes: null });
+    { comments: true, debounceMinutes: null, ...NO_LABELS });
   // A rule that re-runs on comments waits 3 minutes by default; any rule can set its own; others start at once.
   assert.equal(DEFAULT_DEBOUNCE_MINUTES, 3);
   assert.equal(debounceMsOf({ event: 'issue.opened', options: { comments: true, debounceMinutes: null } }), 3 * MIN);
@@ -92,8 +93,8 @@ test('options: comments only on "Issue opened → run a workflow"; the debounce 
   assert.equal(debounceMsOf({ event: 'pr.opened', options: { debounceMinutes: 5 } }), 0);
   // Stored and patched: a patch merges into the rule's options.
   const r = rule();
-  assert.deepEqual(r.options, { comments: true, debounceMinutes: null });
-  assert.deepEqual(updateRule(r.id, { options: { debounceMinutes: 7 } }).options, { comments: true, debounceMinutes: 7 });
+  assert.deepEqual(r.options, { comments: true, debounceMinutes: null, ...NO_LABELS });
+  assert.deepEqual(updateRule(r.id, { options: { debounceMinutes: 7 } }).options, { comments: true, debounceMinutes: 7, ...NO_LABELS });
 });
 
 test('isTriggerComment: a trusted author\'s comment; never Worca\'s own, an outsider\'s or an approval', () => {

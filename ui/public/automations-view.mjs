@@ -23,7 +23,7 @@ const WORKSPACE_HELP = Object.freeze({
 const EVENT_NOUNS = Object.freeze({ 'issue.opened': 'new issues', 'pr.opened': 'new pull requests' });
 
 const EVENT_WORDS = Object.freeze({ 'issue.opened': 'Issue opened', 'pr.opened': 'PR created or ready' });
-const ACTION_WORDS = Object.freeze({ run: 'Run a workflow', propose: 'Triage and propose', fix: 'Full fix (draft PR)', review: 'Review the PR' });
+const ACTION_WORDS = Object.freeze({ run: 'Run a workflow', triage: 'Run a workflow → one comment and labels', propose: 'Triage and propose', fix: 'Full fix (draft PR)', review: 'Review the PR' });
 const TRIAGE_WORDS = Object.freeze({ bug: 'bug', feature: 'feature request', question: 'question', unclear: 'unclear' });
 const STATUS = Object.freeze({
   skipped: ['Skipped', 'grey'], debouncing: ['Waiting for quiet', 'grey'], queued: ['Queued', 'grey'], starting: ['Starting', 'blue'], running: ['Running', 'blue'],
@@ -54,7 +54,9 @@ const isAzure = (repo) => /^dev\.azure\.com\//i.test(String(repo || ''));
 
 /** "Issue opened → Triage and propose", its filter in one line (`detail`) and its limits in another (`limits`). */
 export function ruleSummary(rule, workflowNames = {}) {
-  const what = rule.action === 'run' ? `Run ${workflowNames[rule.workflowId] || rule.workflowId}` : ACTION_WORDS[rule.action] || rule.action;
+  const what = rule.action === 'run' ? `Run ${workflowNames[rule.workflowId] || rule.workflowId}`
+    : rule.action === 'triage' ? `Run ${rule.workflowId ? workflowNames[rule.workflowId] || rule.workflowId : 'the triage workflow'} → one comment and labels`
+      : ACTION_WORDS[rule.action] || rule.action;
   const f = rule.filter || {};
   const bits = [];
   if (f.labels?.length) bits.push(`labels ${f.labels.join(', ')}`);
@@ -65,6 +67,9 @@ export function ruleSummary(rule, workflowNames = {}) {
   if (o.comments) bits.push('re-runs on comments');
   const quiet = typeof o.debounceMinutes === 'number' ? o.debounceMinutes : o.comments ? 3 : 0;
   if (quiet > 0) bits.push(`starts after ${quiet} min quiet`);
+  const mapped = Object.entries(o.labelMap || {});
+  if (mapped.length) bits.push(`labels ${mapped.slice(0, 4).map(([k, v]) => `${k} → “${v}”`).join(', ')}${mapped.length > 4 ? ` +${mapped.length - 4}` : ''}`);
+  if (o.labelGroups?.length) bits.push(`one label per group ${o.labelGroups.map((g) => `“${g.trim()}…”`).join(', ')}`);
   return { title: `${EVENT_WORDS[rule.event] || rule.event} → ${what}`, detail: bits.join(' · '), limits: limitsLine(rule.limits) };
 }
 

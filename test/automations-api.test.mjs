@@ -188,10 +188,10 @@ test('rule options: comment rounds and a debounce on a run rule; refused elsewhe
     options: { comments: true } });
   assert.equal(c.status, 201);
   const { rule } = await c.json();
-  assert.deepEqual(rule.options, { comments: true, debounceMinutes: null });
+  assert.deepEqual(rule.options, { comments: true, debounceMinutes: null, labelMap: {}, labelGroups: [], createLabels: true });
   const p = await call('PATCH', `/api/automations/rules/${rule.id}`, { options: { debounceMinutes: 10 } });
   assert.equal(p.status, 200);
-  assert.deepEqual((await p.json()).rule.options, { comments: true, debounceMinutes: 10 });
+  assert.deepEqual((await p.json()).rule.options, { comments: true, debounceMinutes: 10, labelMap: {}, labelGroups: [], createLabels: true });
   assert.equal((await call('PATCH', `/api/automations/rules/${rule.id}`, { options: { debounceMinutes: 600 } })).status, 400);
   assert.equal((await call('PATCH', `/api/automations/rules/${rule.id}`, { options: 'x' })).status, 400);
 });
