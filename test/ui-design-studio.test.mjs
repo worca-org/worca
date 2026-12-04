@@ -11,10 +11,11 @@ import { fakeClock } from './helpers/design-clock.mjs';
 import { DID, BID, A1, build, plan, agent, snapshot } from './helpers/design-stage-frames.mjs';
 import { createDesignStudio, createDesignStartPage } from '../ui/public/design/studio.mjs';
 import { takeStart } from '../ui/public/design/library.mjs';
+import { createDesignStartSettings, _resetDesignStartSettings } from '../ui/public/design/start-settings.mjs';
 
 const trackDom = useDomRelease(afterEach);
 const mounted = [];
-afterEach(() => { while (mounted.length) mounted.pop().destroy(); });
+afterEach(() => { while (mounted.length) mounted.pop().destroy(); _resetDesignStartSettings(); });
 
 const NS = 'worca-design';
 const NEW_ID = 'd_0000000000aa';
@@ -363,6 +364,19 @@ test('the start\'s Build fast label reads the server\'s cap', async () => {
   s.doc.body.append(ext.endNodes[0]);
   ext.endNodes[0].querySelector('.dz-fast-input').click();
   assert.equal(cap().hidden, true);
+});
+test('a pick made on another start-settings instance shows on the start\'s gear, and the start sends it', async () => {
+  const other = rig({ start: true, setComposer: () => null });
+  const gear = createDesignStartSettings({ doc: other.doc, win: other.win, fetch: async () => ({ ok: false, status: 404, json: async () => ({}) }) });
+  other.doc.body.append(gear.el);
+  const box = gear.el.querySelector('.dz-fast-input');
+  box.click();                                       // Build fast off, on the Chat home's gear
+  let ext = null;
+  const s = rig({ start: true, setComposer: (e) => { ext = e; return null; } });
+  await s.tick();
+  assert.equal(ext.endNodes[0].querySelector('.dz-fast-input').checked, false, 'the start\'s gear shows the pick');
+  await ext.send({ text: 'A page', files: [], projectKey: null });
+  assert.equal(s.posts.find((p) => p.url === '/api/design').body.fast, false);
 });
 const READY = { configured: true, settable: true, keyMissing: false, model: 'gpt-image-2.6-flare' };
 const gated = [409, { error: 'Codex runs unguarded.', code: 'engine-gated', overridable: true, engine: 'codex', label: 'Codex', reasons: ['Codex runs unguarded.'], notes: [] }];

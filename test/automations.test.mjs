@@ -8,7 +8,7 @@ import { getDb } from '../src/core/db.mjs';
 import {
   validateRule, normalizeFilter, normalizeLimits, decide, isTrusted, limitDecision, verifyGithubSignature, webhookEvents,
   issueEvent, prEvent, subjectFor, buildTask, buildReview, foldReview, isApproval, planComment, createRule, updateRule, listRules,
-  claimEvent, getEvent, listEvents, recordDelivery, setAutoHandle, autoHandleState, pollTargets, createAutomationEngine, createAutomationRunner,
+  claimEvent, getEvent, listEvents, recordDelivery, hasTriggerLabel, labelGoAhead, setAutoHandle, autoHandleState, pollTargets, createAutomationEngine, createAutomationRunner,
   setCursor,
   AUTOMATION_MARKER, MISSED_GRACE_MS, DEFAULT_GUARDRAILS, MAX_QUEUED_PER_RULE,
 } from '../src/core/automations.mjs';
@@ -71,6 +71,27 @@ test('decide: trusted authors act; outsiders wait for the trigger label; own, ol
   // A look again (a label added later) is not a backlog replay.
   assert.equal(decide(r, ev, { now: T0 + MISSED_GRACE_MS + 120_000, seen: true }).act, true);
   assert.equal(decide(r, { ...ev, state: 'closed' }, { now: T0 }).reason, 'closed');
+});
+
+test('decide: the trigger label added since the rule is the go-ahead for an issue from before it, or from while Worca was off', () => {
+  const r = { enabledAt: iso(T0), filter: normalizeFilter({ excludeLabels: ['wontfix'] }), action: 'run' };
+  const old = issueEvent(REPO, issue(1, { created_at: iso(T0 - 86_400_000), labels: [{ name: 'worca' }] }));
+  assert.equal(decide(r, old, { now: T0 + 60_000 }).reason, 'before-rule');
+  assert.deepEqual(decide(r, old, { now: T0 + 60_000, labelGo: true }), { act: true });
+  const missed = issueEvent(REPO, issue(2, { labels: [{ name: 'worca' }] }));
+  assert.equal(decide(r, missed, { now: T0 + MISSED_GRACE_MS + 120_000 }).reason, 'missed');
+  assert.equal(decide(r, missed, { now: T0 + MISSED_GRACE_MS + 120_000, labelGo: true }).act, true);
+  // The go-ahead lifts only the age checks: closed, Worca's own and a skip label still win.
+  assert.equal(decide(r, { ...old, state: 'closed' }, { now: T0, labelGo: true }).reason, 'closed');
+  assert.equal(decide(r, { ...old, body: AUTOMATION_MARKER }, { now: T0, labelGo: true }).reason, 'own');
+  assert.equal(decide(r, { ...old, labels: ['worca', 'wontfix'] }, { now: T0, labelGo: true }).reason, 'filtered');
+  // Which label, and when it counts.
+  assert.equal(hasTriggerLabel(old, r.filter), true);
+  assert.equal(hasTriggerLabel({ ...old, labels: ['Triage'] }, normalizeFilter({ triggerLabel: 'triage' })), true);
+  assert.equal(hasTriggerLabel({ ...old, labels: ['bug'] }, r.filter), false);
+  assert.equal(labelGoAhead(r, iso(T0 + 1000)), true);
+  assert.equal(labelGoAhead(r, iso(T0 - 1000)), false, 'a label already there when the rule was turned on is no decision');
+  assert.equal(labelGoAhead(r, null), false);
 });
 
 test('decide: label filters, and a review rule skips drafts and Worca\'s own PRs', () => {
@@ -778,4 +799,63 @@ test('engine: the trigger label covers the head it was given for, not a later pu
   await h.engine.handleEvent(prEvent(REPO, outsider('bbb2222')));
   assert.equal(h.calls.start.length, 2);
   assert.equal(listEvents().find((e) => e.headSha === 'bbb2222').status, 'starting');
+});
+
+test('engine: the trigger label starts an issue from before the rule, once; a label from before the rule does not', async () => {
+  const h = harness();
+  const r = rule({ filter: { triggerLabel: 'triage', excludeLabels: ['no-triage'] } });
+  const asked = [];
+  let labelAt = null;
+  h.deps.host.labeledAt = async (a) => { asked.push(a); return { ok: true, at: labelAt }; };
+  const old = (over = {}) => issue(1, { created_at: iso(T0 - 86_400_000), updated_at: iso(h.clock.t), ...over });
+  // Unlabelled: skipped for its age, never logged, and the host is not asked about labels.
+  await h.engine.handleEvent(issueEvent(REPO, old()));
+  assert.equal(h.calls.start.length, 0);
+  assert.equal(listEvents().length, 0);
+  assert.equal(asked.length, 0);
+  // Labelled before the rule was turned on: still nothing.
+  labelAt = iso(T0 - 1000);
+  await h.engine.handleEvent(issueEvent(REPO, old({ labels: [{ name: 'triage' }] })));
+  assert.equal(h.calls.start.length, 0);
+  assert.equal(listEvents().length, 0);
+  assert.deepEqual(asked.map((a) => [a.number, a.label]), [[1, 'triage']]);
+  // A skip label wins over the go-ahead.
+  labelAt = iso(h.clock.t);
+  await h.engine.handleEvent(issueEvent(REPO, old({ labels: [{ name: 'triage' }, { name: 'no-triage' }] })));
+  assert.equal(h.calls.start.length, 0);
+  assert.equal(listEvents()[0].reason, 'filtered');
+  // Labelled since: one run, through the poll as for a new issue.
+  await h.engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });   // the first poll stores a cursor
+  h.clock.t += 60_000;
+  h.gh.items.push(old({ labels: [{ name: 'triage' }], updated_at: iso(h.clock.t) }));
+  labelAt = iso(h.clock.t);
+  await h.engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });
+  assert.equal(h.calls.start.length, 1);
+  assert.equal(listEvents()[0].status, 'starting');
+  // Later edits with the label still on never start it again.
+  h.clock.t += 60_000;
+  await h.engine.handleEvent(issueEvent(REPO, old({ labels: [{ name: 'triage' }] })));
+  h.finish(1);
+  await h.engine.tick();
+  await h.engine.handleEvent(issueEvent(REPO, old({ labels: [{ name: 'triage' }] })));
+  assert.equal(h.calls.start.length, 1);
+  assert.equal(listEvents().length, 1);
+});
+
+test('engine: an issue skipped as missed starts once the trigger label is added; a debounce counts from the label', async () => {
+  const h = harness();
+  rule({ options: { comments: true, debounceMinutes: 3 } });
+  const late = (over = {}) => issue(2, { created_at: iso(T0 + 60_000), ...over });
+  h.clock.t = T0 + MISSED_GRACE_MS + 120_000;
+  await h.engine.handleEvent(issueEvent(REPO, late()));
+  assert.equal(listEvents()[0].reason, 'missed');
+  h.deps.host.labeledAt = async () => ({ ok: true, at: iso(h.clock.t) });
+  await h.engine.handleEvent(issueEvent(REPO, late({ labels: [{ name: 'worca' }] })));
+  const ev = listEvents()[0];
+  assert.equal(ev.status, 'debouncing', JSON.stringify(ev));
+  assert.equal(ev.dueAt, iso(h.clock.t + 3 * 60_000), 'quiet is counted from the label, not the opening hours ago');
+  h.gh.issues.set(2, late({ labels: [{ name: 'worca' }] }));
+  h.clock.t += 3 * 60_000 + 1000;
+  await h.engine.tick({ force: true });
+  assert.equal(h.calls.start.length, 1);
 });

@@ -314,7 +314,7 @@ gated: the view shows the same controls at every level.
 |---|---|
 | The canvas, the top bar (Back, Workflows ▾ with New canvas, Open…, Import… and Export…, the name and its validation chip, the Library toggle, Save), Auto-layout and the zoom menu | all |
 | The "+" menu: Task, End, AND, OR, Combine, Agent…, Script…, New agent…, New script… | all |
-| The selection toolbar and its More / Params popover: model, effort, fan-out, ask questions, await all inputs, input count, seed the plan store, loop max cycles; a script's params, timeout and port editor | all |
+| The selection toolbar and its More / Params popover: model, effort, fan-out, ask questions, await all inputs, an agent's time limit and idle limit, input count, seed the plan store, loop max cycles; a script's params, timeout and port editor | all |
 | The Library: its Workflows / Agents / Scripts selector with each registry count, the domain folders that expand in place (Flow; Workflows' Yours, Built-in and Archived), the header search, every row action (Add to canvas, View, Edit, Duplicate, Delete, Open, Use as template, Export), New agent and New script, legacy and archived rows | all |
 | The canvas badge beside the name: Editing / Unsaved copy / Built-in / Not saved | all |
 | The agent sheet: the full agent form (runner type, ports, side effect, mock role, workspace variants) and the agent wizard | all |
@@ -490,7 +490,7 @@ missing (`data-needs-git`), at every level.
 | Ask: files card (show_files): image tiles, file rows, viewer | S: an answer is never hidden (rule 4) |
 | Ask: the context ring and its popover's window fill and topics | S |
 | Ask: the chat scope pill and its menu (No project, projects, workspaces, Add project…) | S |
-| Ask: model picker (with its harness marks, a not-installed engine's *not installed* tag and Set up row, and *Set up a harness* when no engine is installed), cost meter, tool rows, branches, guardrails, "Open in New run" | A |
+| Ask: model picker (with its harness marks, a not-installed engine's *not installed* tag and Set up row, a model the engine's chat cannot run greyed out with its *not for chat* tag and reason, and *Set up a harness* when no engine is installed), cost meter, tool rows, branches, guardrails, "Open in New run" | A |
 | Ask: the project switch card ("Your turn: pick a project") and the "Switched to …" divider | all (rule 4) |
 | Ask: the chevron on a reply's activity line (`Done · 7.4s · …`) | A when it opens tool rows, E when it opens only sub-agents; the line itself shows at every level |
 | Ask: per-agent lane, the context popover's Agents and Worktrees sections, sub-agent logs | E; a run card carrying Chat's per-agent picks shows its lane at every mode (the picks apply at Start) |

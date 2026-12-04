@@ -335,3 +335,27 @@ test('signInMessage: the default reader finds an OpenRouter model by its catalog
     await rm(join(sandboxHome, '.worca-cc', 'settings.json'), { force: true });
   }
 });
+
+// A model its engine's chat descriptor rules out (OpenCode Zen's free models) is not a row a chat can take, but the
+// picker shows it greyed out with the reason (`unavailable`), so the model the Models page lists is not just missing.
+const ZEN_ROW = { id: 'opencode/deepseek-v4.1-flash-free', label: 'deepseek-v4.1-flash-free (OpenCode)', efforts: [], custom: 'global', hasEnv: false, engine: 'opencode' };
+const zenCatalog = (rows, deps = {}) => createAskModels({
+  listModels: async () => [...FAKE, ...rows], pluginModels: () => PLUGIN_MODELS, secretStatus: (name) => SECRET_STATUS[name] || [],
+  askPrefs: () => ({ engine: 'claude', slots: {} }), opencodeAvailable: () => true, notInstalled: () => null, ...deps,
+});
+
+test('askCatalog: an OpenCode Zen model is unavailable with the reason, never a row; a chat cannot take it', async () => {
+  const m = zenCatalog([ZEN_ROW]);
+  const cat = await m.askCatalog();
+  assert.equal(cat.models.some((x) => x.id === ZEN_ROW.id), false, 'not a row a chat can take');
+  assert.equal(cat.defaults.opencode, null, 'never a default');
+  assert.deepEqual(cat.unavailable, [{ id: ZEN_ROW.id, label: ZEN_ROW.label, engine: 'opencode',
+    reason: "OpenCode Zen's free models refuse a request without the shell, and a chat has none", short: "Needs a shell tool, which a chat doesn't have" }]);
+  assert.deepEqual(await m.validateModelEffort(ZEN_ROW.id, 'medium', { engine: 'opencode' }), { ok: false, error: `unknown model "${ZEN_ROW.id}"` });
+});
+
+test('askCatalog: no unavailable field without such a model, nor when its engine cannot run a chat at all', async () => {
+  assert.equal('unavailable' in await zenCatalog([]).askCatalog(), false, "today's payload");
+  assert.equal('unavailable' in await zenCatalog([ZEN_ROW], { opencodeAvailable: () => false }).askCatalog(), false);
+  assert.equal('unavailable' in await zenCatalog([{ ...ZEN_ROW, hidden: true }]).askCatalog(), false, 'a hidden row stays hidden');
+});

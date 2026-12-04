@@ -25,16 +25,16 @@ const MAX_PAGE = 200;
 
 export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = () => Date.now(), level = () => 'simple',
   scopeName = () => '', currentId = () => null, onOpen, onRename, onDelete, onHelp = () => {},
-  flagOn = () => false, confirm = async () => false, onChatsGone = () => {}, onChatsArchived = () => {}, requestRefresh = null, onThreads = () => {}, newButton = null, howtoButton = null,
+  flagOn = () => false, confirm = async () => false, onChatsGone = () => {}, onChatsArchived = () => {}, requestRefresh = null, onThreads = () => {}, onDesignsView = () => {}, newButton = null, howtoButton = null,
   runRows = null, onOpenRun = () => {}, openRun = () => null }) {
   const doc = host.ownerDocument;
   const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   // focusKey uses list-dom.mjs's navKey form (`row:chat:ID`, `sec:older`), as runsUi does.
-  const st = { view: loadChatsView(storage), threads: [], cursor: null, total: null, counts: {}, gen: 0, olderOpen: false,
+  const st = { view: loadChatsView(storage, { designOn: flagOn('design') }), threads: [], cursor: null, total: null, counts: {}, gen: 0, olderOpen: false,
     collapsed: new Set(), sel: createRunsSelection(), selecting: false, anchorKey: null, focusKey: null, near: [], byKey: new Map(),
     model: null, timer: null, cmd: new Map(), destroyed: false, loaded: false, failed: false,
     groups: [], toggled: new Map(),   // #948 s3: the topic groups (GET /api/ask/groups) and the person's ⌄ per group row
-    designs: false };                 // only chats with a design: the list beside Design (setDesigns)
+    designs: false };                 // View › Show › Designs is on (derived from the view: syncDesigns)
 
   // Head, chip, list, bar: the Runs markup (index.html #runs-list-pane and #runs-bulk), built here because ask-panel
   // builds the whole aside in JS.
@@ -96,7 +96,7 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
   // ---- data ----
   const sortOf = () => (st.view.groupBy === 'date' && st.view.show === 'all' ? 'activity' : st.view.sort);
   const query = (extra = {}) => new URLSearchParams({ show: st.view.show, sort: sortOf(),
-    limit: String(extra.limit || CHATS_PAGE), ...(extra.cursor ? { cursor: extra.cursor } : {}), ...(st.designs ? { designs: '1' } : {}) }).toString();
+    limit: String(extra.limit || CHATS_PAGE), ...(extra.cursor ? { cursor: extra.cursor } : {}), }).toString();
   async function load({ cursor = null } = {}) {
     const gen = ++st.gen;
     const limit = cursor ? CHATS_PAGE : Math.min(MAX_PAGE, Math.max(CHATS_PAGE, st.threads.length));
@@ -494,12 +494,21 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
       if (p.select) { st.selecting = true; paint(); return; }
       if (p.shortcuts) { onHelp(viewBtn); return; }
       setView(p);
-    } }) });
+    }, designOn: flagOn('design') }) });
   });
   reset.addEventListener('click', () => setView({ ...DEFAULT_CHATS_VIEW }));
+  /** The derived Designs flag: View › Show is Designs (and the design flag is on). It hands the change to the host
+   *  (ask-panel keeps "New design" on the list's New button). */
+  function syncDesigns() {
+    const on = st.view.show === 'designs';
+    if (on === st.designs) return;
+    st.designs = on;
+    onDesignsView(on);
+  }
   function setView(p) {
     st.view = { ...st.view, ...p };
     saveChatsView(storage, st.view);
+    syncDesigns();
     if (Object.keys(p).every((k) => k === 'runs')) { paint(); return; }   // Runs only arranges the rows on hand
     restart();
     void refresh();
@@ -539,6 +548,7 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
     return JSON.stringify(out);
   }
 
+  syncDesigns();   // a stored Designs view names New as New design from the start
   paint();   // "Loading chats…" until the first answer
   return {
     refresh,
@@ -573,16 +583,13 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
       return k ? k.slice('chat:'.length) : null;
     },
     focusTarget: () => rove.rove() || viewBtn,
-    /** Only chats with a design (`on`, the list beside Design), or every chat. A change empties the list and drops a
-     *  load in flight; the caller fetches the new set (true = changed). */
-    setDesigns(on) {
-      if (!!on === st.designs) return false;
-      st.designs = !!on;
-      st.gen += 1;
-      title.textContent = st.designs ? 'Design chats' : 'Chats';
-      list.setAttribute('aria-label', title.textContent);
-      restart();
-      return true;
+    /** The design flag flipped: a stored Designs view reads as All while it is off (and comes back with it). */
+    refreshFlags() {
+      const view = loadChatsView(storage, { designOn: flagOn('design') });
+      const changed = view.show !== st.view.show;
+      st.view = { ...st.view, show: view.show };
+      syncDesigns();
+      if (changed) { restart(); void refresh(); }
     },
     /** Whether the list's row for chat `id` says it has a design (false for a chat the list does not hold). */
     hasDesign: (id) => st.threads.some((t) => t.id === id && typeof t.designId === 'string' && !!t.designId),

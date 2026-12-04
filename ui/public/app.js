@@ -365,7 +365,7 @@ import { describeRun, describeNewRun, describeAwayRow } from '../../src/shared/a
 import { createSchedulesView } from './schedules-view.mjs';
 import { createRunPrFields, mountWorkspacePrSetting, knownPrExempt, loadRunPrAuto, knownPrAuto, prAutoOutcome } from './pr-auto-view.mjs';
 import { createRequirementsView } from './requirements-view.mjs';
-import { mountDesignView, pushDesignFrame, designHello, designNavCount, paintDesignNav } from './design/view.mjs';
+import { mountDesignView } from './design/view.mjs';
 import { createDesignChat } from './design/chat.mjs';
 import { startDesign } from './design/library.mjs';
 import { registerDesignChatCards } from './design/chat-cards.mjs';
@@ -402,6 +402,7 @@ import { activityModel } from './activity-model.mjs';
 import { createChatHome, findFollowingThread } from './chat/home.mjs';
 import { installIntentAddon } from './chat/intent.mjs';
 import { installDesignFormatAddon } from './chat/design-format.mjs';
+import { createDesignStartSettings } from './design/start-settings.mjs';
 import { installRolePicker } from './chat/role-picker.mjs';
 import { installGuideLine, refreshGuideLine } from './chat/guide-line.mjs';
 import { createActivityMenu } from './activity-menu.mjs';
@@ -897,10 +898,19 @@ function readyEngineRows(onLoad) {
   return engineReadyRows;
 }
 /** The Models view with Add model on `engine`'s sign-in. OpenCode lists its own models, so it opens at that list;
- *  every other sign-in opens at step 1 with the harness picked. */
-function addModelOn(engine) {
-  mvState.openEditorOnLoad = engine === 'opencode' ? { step: 2, where: 'signin', engine } : { where: 'signin', engine };
+ *  every other sign-in opens at step 1 with the harness picked. A model added there goes back to the page that asked
+ *  (the chat, a run card, a workflow); a dialog closed without one stays in Models. */
+function addModelOn(engine, { onAdded = null } = {}) {
+  const back = { hash: location.hash.replace(/^#/, '') || 'chat', onAdded };
+  mvState.openEditorOnLoad = engine === 'opencode' ? { step: 2, where: 'signin', engine, back } : { where: 'signin', engine, back };
   showView('models');
+}
+/** Back to the page a picker's Add model came from, its `onAdded` told the ids that landed (the chat picks one). */
+function returnAfterAdd(back, ids) {
+  location.hash = back.hash;
+  if (typeof back.onAdded === 'function' && ids.length) {
+    try { void Promise.resolve(back.onAdded(ids)).catch(() => { /* the page's own trouble */ }); } catch { /* the page's own trouble */ }
+  }
 }
 /** Readiness only matters to a usage-limit pause an engine hit: any other run never asks. */
 const readyFor = (pause, onLoad) => (pause?.reason === 'usage_limit' && pause?.limitEngine ? readyEngines(onLoad) : null);
@@ -1476,13 +1486,12 @@ function applySidebarCollapsed() {
   // `data-rail-title` marks the ones WE wrote, so expanding removes only those.
   // Runs is excluded — updateNavCounts owns its title (the needs-you/live
   // counts). It has not run yet at the boot call below; showView does.
-  // Design is excluded too: paintDesignNav (below) owns its title and live count.
   // `:scope >` mirrors the CSS rule exactly: only the label span is a direct child.
   // The dataset.nav fallback can only fire if a button ever loses its label
   // span; an empty title would otherwise leave the button both tooltip-less and
   // silently "handled".
   // The rail's own squares only (children of .nav).
-  for (const b of $$('.nav > button[data-nav]:not([data-nav="runs"]):not([data-nav="design"])')) {
+  for (const b of $$('.nav > button[data-nav]:not([data-nav="runs"])')) {
     if (collapsed) {
       if (!b.dataset.railTitle) {
         const t = b.querySelector(':scope > span:not(.nav-count):not(.nav-rollup)');
@@ -1494,8 +1503,6 @@ function applySidebarCollapsed() {
       delete b.dataset.railTitle;
     }
   }
-  // One call covers boot, repaintNavMode and the Ask side's onLayout: the rail state just moved.
-  paintDesignNav(document, designNavCount());
 }
 
 /** Everything that renders differently on the rail: one call after the rail state moves
@@ -2127,9 +2134,9 @@ function handleServerMessage(msg) {
   }
 
   // Design frames are tagged by designId + buildId (no runId) and reach every socket: the Design view keeps the
-  // nav count and the open stage. Handle them BEFORE the !msg.runId early-return below.
+  // open stage and the Activity menu its rows. Handle them BEFORE the !msg.runId early-return below.
   if (msg.type === 'design-attached') { askPanel?.setDesign(msg.threadId, msg.designId); return; }   // start_design: the design opens beside its chat
-  if (typeof msg.type === 'string' && msg.type.startsWith('design-')) { pushDesignFrame(msg); designStudio?.studio.pushFrame(msg); pushPrototypeFrame(msg); if (msg.type === 'design-build' && designActivity.frame(msg)) updateNavCounts(); return; }
+  if (typeof msg.type === 'string' && msg.type.startsWith('design-')) { designStudio?.studio.pushFrame(msg); pushPrototypeFrame(msg); if (msg.type === 'design-build' && designActivity.frame(msg)) updateNavCounts(); return; }
 
   // Ask Worca frames are tagged by threadId (job frames also carry messageId +
   // seq) and ride the same broadcast socket. Handle them BEFORE the
@@ -2708,7 +2715,6 @@ function onHello(msg) {
   pokeAskRuns(null, 'hello');
   askPanel?.onHello(msg.ask);
   wfvChat?.onHello();
-  designHello(msg.design ?? [], { rebooted });   // the live builds (an older server's hello has none)
   designStudio?.studio.onHello({ rebooted });    // the open design chat: its stage re-mints, its dock and pictures reload
   designActivity.hello(msg.design);              // Activity's builds, paused ones too (refreshAllCounts below repaints)
 
@@ -20641,7 +20647,9 @@ const mvState = {
   // Importing is step 2 of Add model (models-menu P5): its state lives in `dlg`, not here. copilotModels stays —
   // it feeds the editor's upstream-id datalist. justImported filters the list to what just landed.
   // openEditorOnLoad: Add model's options ({ where, engine }) from a picker on another page, opened once the catalog is here.
-  providers: null, signIn: null, copilotModels: [], justImported: null, openEditorOnLoad: null,
+  // returnAfterAdd: { hash, onAdded } of a picker's Add model on another page (addModelOn, through openAddModelDialog's
+  // `back`); the dialog's close hands it to a save, or goes back there on a cancel.
+  providers: null, signIn: null, copilotModels: [], justImported: null, openEditorOnLoad: null, returnAfterAdd: null,
   // The model dialog while it is open (one modal, one screen at a time), else null:
   // { screen: 'step1'|'list'|'form'|'share', add: { where, provider, engine }, list: { provider, baseUrl, apiKey, ticked: Set,
   //   filter, payload: { endpoint, data, baseUrl, apiKey } | null } (provider: whose list it is; baseUrl/apiKey: what the
@@ -20825,7 +20833,7 @@ const modelDialogBusy = () => !!mvState.dlg?.busy || !!el.modelEditorModal?.quer
 // and so does a form left by Back with changes). Cancel and Close close at once — never ask; a successful Save (or an
 // export) closes it too. One guard, installed once; each open hands it that open's rules (modelGuardOptions).
 const modelEditorGuard = el.modelEditorModal ? guardModal(el.modelEditorModal, {
-  kind: 'form', close: () => closeModelEditorDialog(), discardMessage: 'This model has unsaved changes.',
+  kind: 'form', close: () => leaveModelDialog(), discardMessage: 'This model has unsaved changes.',
 }) : null;
 
 /** This open's guard rules: `busy` keeps the default check (a withButton Save) beside an import in flight, and the dirty rule
@@ -20919,8 +20927,12 @@ function openModelEditorDialog() {
   showModelForm(editor, { mode: mvState.editing ? 'edit' : pre ? 'copy' : 'add' });
 }
 
+/** Closes the model dialog. Returns where a picker's Add model came from (addModelOn's { hash, onAdded }, once: a later
+ *  close has none), for a save to go back to; a close that saves nothing drops it. */
 function closeModelEditorDialog() {
-  if (!el.modelEditorModal || el.modelEditorModal.classList.contains('hidden')) return;
+  if (!el.modelEditorModal || el.modelEditorModal.classList.contains('hidden')) return null;
+  const back = mvState.returnAfterAdd;
+  mvState.returnAfterAdd = null;
   el.modelEditorModal.classList.add('hidden');
   el.modelEditorHost?.replaceChildren();
   mvState.editing = null; mvState.prefill = null;
@@ -20928,6 +20940,7 @@ function closeModelEditorDialog() {
   mvState.dlg = null;
   modelDlgSeq += 1;
   try { mvEditor.lastFocus?.focus(); } catch { /* the opener may be gone */ }
+  return back;
 }
 
 // "Hide built-in models" per harness (#422; models-menu P4), saved on change: Claude Code's is the `hideBuiltinModels`
@@ -21921,14 +21934,16 @@ const addEngineLocks = () => MODEL_ENGINE_NAMES.filter((name) => engineLock(name
  * (`engines: null`), then again when this open's one GET /api/engines answers (the app's readyEngines cache keeps only
  * the ready names; the tiles want each harness's reason too).
  */
-function openAddModelDialog({ step = 1, where = 'signin', provider = 'copilot', engine = 'claude', baseUrl = '' } = {}) {
+function openAddModelDialog({ step = 1, where = 'signin', provider = 'copilot', engine = 'claude', baseUrl = '', back = null } = {}) {
   if (!el.modelEditorModal || !el.modelEditorHost) return;
+  mvState.returnAfterAdd = back;   // addModelOn's page to go back to; every other open stays in Models
   mvState.editing = null;
   mvState.prefill = null;
   // An engine's own list (OpenCode) opens straight at step 2 keeping its sign-in; the provider-based lists stand on
   // the provider card, whose select names them.
   const w = step === 2 && engine !== 'opencode' ? 'provider' : where;
   const dlg = beginModelDialog({ where: w, provider, engine: engine || 'claude' }, { baseUrl });
+  dlg.entry = step === 2 ? 'list' : 'step1';   // the screen it opened at: Back there leaves (modelDialogBack)
   void loadAddEngines(dlg);
   if (step === 2) showAddList();
   else showAddStep1();
@@ -22154,6 +22169,7 @@ function mountAddSheet(card, { endpoint, source, data }) {
   paintAddTicks(card);
   const rows = sheet.querySelectorAll('.mvi-cb:not([disabled])').length;
   if (endpoint && Array.isArray(data.models) && !data.models.length) setAddListMsg(card, 'This endpoint lists no models.', 'err');
+  else if (!rows && sheet.querySelector('.mvi-cb') && !sheet.querySelector('.mvi-cb:not([data-in-catalog])')) setAddListMsg(card, 'Every model here is already in the catalogue.', '');
   else setAddListMsg(card, rows ? '' : 'Nothing here can be imported.', rows ? '' : 'err');
 }
 
@@ -22249,6 +22265,8 @@ function addManualForm() {
 function modelDialogBack() {
   const dlg = mvState.dlg;
   if (!dlg) return;
+  // Opened by a picker on another page at this screen (the chat's OpenCode list): Back goes back to that page.
+  if (mvState.returnAfterAdd && dlg.entry && dlg.screen === dlg.entry) { leaveModelDialog(); return; }
   if (dlg.screen === 'form') {
     dlg.formDirty = dlg.formDirty || !!modelEditorGuard?.changed();
     if (dlg.from === 'list') showAddList();
@@ -22257,6 +22275,13 @@ function modelDialogBack() {
     keepAddList(addListCard());
     showAddStep1();
   }
+}
+
+/** The dialog left without adding (Cancel, Close, Escape, Back on the screen it opened at): a picker's Add model on
+ *  another page (the chat) goes back there, picking nothing; one opened in Models stays. */
+function leaveModelDialog() {
+  const back = closeModelEditorDialog();
+  if (back) location.hash = back.hash;
 }
 
 /** The blocked box's button: a provider that cannot list is fixed where it is fixed, with the dialog closed — Copilot
@@ -22330,7 +22355,15 @@ async function importAddModelsFlow() {
     // A local server's rows can be skipped for a reason worth reading (an embedding model, no tools).
     const why = endpoint && Array.isArray(data.skipped) ? data.skipped.filter((s) => s && s.why).map((s) => `${s.id}: ${s.why}`) : [];
     dlg.busy = false;
-    if (live) closeModelEditorDialog();
+    const back = live ? closeModelEditorDialog() : null;
+    const summary = `Imported from ${endpoint ? (data.serverLabel || 'the endpoint') : opencode ? 'OpenCode' : 'Copilot'}: ${parts.join(', ') || 'nothing changed'}.${why.length ? ` ${why.join('; ')}` : ''}`;
+    // Opened from a picker on another page (the chat): back there, where the picker now lists what was imported.
+    if (back) {
+      await refreshModelsEverywhere();
+      returnAfterAdd(back, [...(data.created || []), ...(data.updated || [])]);
+      notify({ tone: 'ok', title: summary });
+      return;
+    }
     showAllModels();
     // Land ON what was imported: the list filters to the new ids until the filter is cleared.
     const fresh = [...(data.created || []), ...(data.updated || [])];
@@ -22340,7 +22373,7 @@ async function importAddModelsFlow() {
     mvState.cat.fold = { ...mvState.cat.fold, [opencode ? 'opencode' : 'claude']: false };
     if (currentModelsTab() !== 'catalogue') showView('models');
     await refreshModelsEverywhere();
-    setModelsMsg(`Imported from ${endpoint ? (data.serverLabel || 'the endpoint') : opencode ? 'OpenCode' : 'Copilot'}: ${parts.join(', ') || 'nothing changed'}.${why.length ? ` ${why.join('; ')}` : ''}`, 'ok');
+    setModelsMsg(summary, 'ok');
   } catch (e) {
     if (mvState.dlg === dlg) setAddListMsg(card, e.message, 'err');
     else notify({ tone: 'err', title: 'Not imported', detail: e.message });
@@ -22477,8 +22510,14 @@ async function saveModelEditorFlow() {
     return;
   }
   // Saved work is no longer unsaved work: the dialog closes without asking.
-  if (live) closeModelEditorDialog();
+  const back = live ? closeModelEditorDialog() : null;
   await refreshModelsEverywhere();
+  // Opened from a picker on another page (the chat): back there, where the picker now lists the new model.
+  if (back && !editing) {
+    returnAfterAdd(back, [body.id]);
+    notify({ tone: 'ok', title: `Model added: ${body.id}.` });
+    return;
+  }
   // A new model shows where it landed (FRM-7): every narrowing cleared, its group unfolded, its side panel open. After
   // the reload: the panel is built from the loaded catalogue, which did not hold the id before.
   if (!editing) openModelFromAddress(body.id);
@@ -36976,7 +37015,7 @@ const requirementsView = createRequirementsView({
 // Turning the flag off while the page is open leaves it for Chat (a hidden page must not stay up).
 onFlagChange('requirements', (on) => { if (!on && currentView() === 'requirements') showView('chat', ''); });
 
-// Design (behind the design flag): the page module owns the nav row's live count and `#design/<id>`; `#design` itself is
+// Design (behind the design flag): the page module owns `#design/<id>`; `#design` itself is
 // the design start with every design shown (#chat/new/design/all, showView). app.js routes and relays the design-*
 // frames and hello's design list. A design opens as its chat (docs/design.md, "In the chat"): the Chat page's design
 // slot holds its dock, the tool panel's Design tab its stage.
@@ -37036,7 +37075,7 @@ const designView = mountDesignView({ doc: document, win: window,
 let designStudio = null;
 let designKind = null;   // the tool panel's Design tab (tool-design.mjs), registered with the panel's kinds
 // The proof hook (tools/verify-design-stage-cdp.mjs): a frame as the socket would push it; the open design chat's stage.
-window.__design = { view: designView, pushFrame: (f) => { pushDesignFrame(f); designStudio?.studio.pushFrame(f); }, stage: () => designStudio?.studio.stage() || null };
+window.__design = { view: designView, pushFrame: (f) => { designStudio?.studio.pushFrame(f); }, stage: () => designStudio?.studio.stage() || null };
 /** One Design tab per design (design/design-tabs.mjs): which tab a design shows in, and the tabs of designs that left. */
 const designTabs = createDesignTabs({ panel: () => toolPanel, model: () => toolModel });
 /** A design's title from the chat's designs on screen, else null. */
@@ -37059,7 +37098,7 @@ const designChatHost = {
     // the Design tab of this design takes its stage, and it comes forward (the chat's active design is the tab in front).
     designTabs.sync(threadId, designs, { keep: designId });
     designStudio = { threadId, studio, designs };
-    repaintChatNav();                 // a design chat is the sidebar's Design
+    repaintChatNav();                 // a design chat: the how-it-works area follows it
     designKind?.ready(threadId);      // a Design tab the panel mounted before the studio existed, or this design's own
     toolPanel?.onContextChange();     // a design chat's tools open in its design's folder (toolPageContext chatDesign)
     void showDesignStage(threadId, designId);   // the design shows beside its chat, in its own tab
@@ -37099,6 +37138,7 @@ function designStartRoute(all) {
 }
 // Turning the flag off leaves the Design page and the design start for the Chat home (a hidden page must not stay up).
 onFlagChange('design', (on) => {
+  askPanel?.refreshChatFlags();
   if (!on && (currentView() === 'design' || (currentView() === 'chat' && /^#chat\/new\/design(\/|$)/.test(location.hash)))) showView('chat', '');
   updateNavCounts();
 });
@@ -43604,7 +43644,7 @@ const VIEW_TITLES = Object.freeze({
   guardrails: 'Guardrails', memory: 'Memory', ask: 'Chat', tags: 'Labels & cost tags',
   marketplace: 'Marketplace', connectors: 'Connectors', models: 'Models',
   schedules: 'Schedules', presets: 'Presets',
-  requirements: 'Requirements', design: 'Design',
+  requirements: 'Requirements', design: 'Chat',
 });
 function pageMinLevel() {
   if (currentShownView === 'settings') return { key: currentSettingsTab, min: SETTINGS_TAB_MIN_LEVEL[currentSettingsTab] || 'simple' };
@@ -43893,8 +43933,8 @@ function showView(name, param = '') {
 
   views.forEach((v) => v.classList.toggle('hidden', v.dataset.view !== viewSection(name)));
   paintNav(name, param);
-  // The design start is the sidebar's Design: its How it works is the Design guide.
-  howItWorks.syncRoute(navSectionOf(name, param) === 'design' ? 'design' : name);
+  // The design start and a design chat are Design routes: their How it works is the Design guide.
+  howItWorks.syncRoute(isDesignRoute(name, param) ? 'design' : name);
   setMobileNavOpen(false);   // any route (a drawer tap, back/forward, a deep link) puts the drawer away
   // Any route puts the Actions flyout away (a click inside it already did).
   sideActionsFlyout?.close();
@@ -44352,41 +44392,40 @@ for (const t of ['input', 'change', 'click']) {
   document.getElementById('run-form')?.addEventListener(t, () => setTimeout(paintHiddenSettings, 0));
 }
 
-/** The sidebar row a route lights. A design lives on the Chat page but is the sidebar's Design: a new design's start
- *  (#chat/new/design) and a chat whose design is on screen light Design and title the page Design, not Chat. */
-function navSectionOf(name, param) {
-  if (name !== 'chat') return viewSection(name);
+/** A design lives on the Chat page: a new design's start (#chat/new/design) and a chat whose design is on screen are
+ *  Design routes. Only How it works follows this (the sidebar has no Design row). */
+function isDesignRoute(name, param) {
+  if (name !== 'chat') return false;
   const p = String(param || '');
-  if (/^new\/design(?:\/|$)/.test(p)) return 'design';
+  if (/^new\/design(?:\/|$)/.test(p)) return true;
   const thread = p.split('/')[0];
-  // A design chat still loading reads its chats-list row, so Design stays lit from one design chat to the next.
-  return thread && (designStudio?.threadId === thread || askPanel?.designChatLoading(thread)) ? 'design' : 'chat';
+  // A design chat still loading reads its chats-list row, so the Design guide stays from one design chat to the next.
+  return Boolean(thread && (designStudio?.threadId === thread || askPanel?.designChatLoading(thread)));
 }
 function paintNav(name, param) {
-  const navSection = navSectionOf(name, param);
-  askPanel?.setListDesigns(name === 'chat' && navSection === 'design');   // beside Design, the chats list holds design chats only
+  const navSection = viewSection(name);
   navLinks.forEach((b) => {
     const on = b.dataset.nav === navSection;
     b.classList.toggle('active', on);
     if (on) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   });
-  paintTopnavTitle(navSection === 'design' ? 'design' : name);
+  paintTopnavTitle(name);
 }
-/** A design chat's design mounted or left after the route painted (the chat loads first): light the row again, and
+/** A design chat's design mounted or left after the route painted (the chat loads first): light the nav again, and
  *  name How it works for it, as showView does. Only while Chat shows, so the route How it works holds is Chat's. */
 function repaintChatNav() {
   if (currentShownView !== 'chat') return;
   const param = parseHash()[1];
   paintNav('chat', param);
-  howItWorks.syncRoute(navSectionOf('chat', param) === 'design' ? 'design' : 'chat');
+  howItWorks.syncRoute(isDesignRoute('chat', param) ? 'design' : 'chat');
 }
 
 // Nav clicks only update the hash; the single hashchange listener drives
 // showView so each navigation runs it exactly once (no double /api/runs fetch).
 navLinks.forEach((b) =>
   b.addEventListener('click', () => {
-    const name = b.dataset.hash || b.dataset.nav;   // data-hash: a row that opens a route of another page (Design: a new design chat)
+    const name = b.dataset.hash || b.dataset.nav;   // data-hash: a row that opens a route of another page (a row that opens a route of another page)
     // If hash already equals target, no hashchange fires — call showView directly.
     if (location.hash.slice(1) === name) showView(...splitRoute(name));
     else location.hash = name;
@@ -44556,7 +44595,7 @@ function enterChatView(param = '', prevView = null) {
   let threadId = CHAT_THREAD_RE.test(head) ? head : null;
   // Home's own address is #chat: a typo'd or stale chat id, and a bare #chat/new (the worca logo), land there.
   // Every swap below also moves the Workflows view's Back target (showView recorded the address before the swap).
-  // #chat/new/design (the sidebar's Design): a new design chat; #chat/new/design/all shows every design. Any other tail
+  // #chat/new/design (the Chat home's Design tab): a new design chat; #chat/new/design/all shows every design. Any other tail
   // (a hand-typed address) is the plain start, and the address says so: Show all designs and a tile that cannot be read
   // act on the start's own two addresses only (designStartRoute, openDesignChat).
   const designStart = head === 'new' && parts[1] === 'design' && flagOn('design');
@@ -44612,7 +44651,7 @@ function chatRoute(threadId, { replace = false, design = false } = {}) {
   const [, cur] = parseHash();
   const parts = String(cur || '').split('/');
   const tail = replace && parts[1] === 'run' ? `/${parts.slice(1).join('/')}` : '';
-  // design: a new design's start (the chats list's New beside Design), as the sidebar's Design opens it.
+  // design: a new design's start (the chats list's New under View › Show › Designs), as the Design tab opens it.
   const target = design ? 'chat/new/design' : threadId ? `chat/${threadId}${tail}` : (tail ? `chat/new${tail}` : 'chat');
   if (location.hash.slice(1) === target) return;
   if (replace) {
@@ -45909,7 +45948,7 @@ registerScopeSwitchCard();
 registerEnvironmentCard();   // the environment card: a project's spec, build or sandbox settings (docs/environment-spec.md)
 registerQuestionCard();   // freeform chat D5: the ask_question card (Open in worca parity)
 // A chat's design cards (rounds, design questions, sound): drawn by the design open beside the chat (designChatHost).
-const designChatCards = registerDesignChatCards({ doc: document, studio: () => designStudio?.studio || null });
+const designChatCards = registerDesignChatCards({ doc: document, studio: () => designStudio?.studio || null, enabled: () => flagOn('design') });
 // The chat files card (show_files) and its built-in file renderers, registered before the chat mounts too.
 registerFilesCard();
 
@@ -45930,7 +45969,10 @@ const chatIntent = installIntentAddon({ onSend: () => { chatHome?.armFlip(); } }
 // A design send starts a design through the Design start path (startDesign), never a chat message.
 const chatDesignFormat = installDesignFormatAddon({
   enabled: () => flagOn('design'),
-  start: ({ kind, text, projectKey }) => startDesign({ doc: document, fetch: (...a) => fetch(...a), navigate: (h) => { location.hash = h; }, kind, text, projectKey }),
+  start: ({ kind, text, projectKey, files, fast, models, pictures, engine }) => startDesign({ doc: document, fetch: (...a) => fetch(...a), navigate: (h) => { location.hash = h; },
+    kind, text, projectKey, files, ...(fast === undefined ? {} : { fast, models, pictures, engine }) }),
+  // The gear beside the armed chip: the design start's own (design/start-settings.mjs, one session state with it).
+  settings: (doc, { projectKey }) => createDesignStartSettings({ doc, win: window, fetch: (...a) => fetch(...a), projectKey }),
 });
 // One chip at a time: a format clears the intent and the reverse; the hero names the format's verb.
 chatDesignFormat.onChange(() => { if (chatDesignFormat.current()) chatIntent.clear(); chatHome?.setDesignVerb(!!chatDesignFormat.current()); });
@@ -46146,7 +46188,8 @@ askPanel = createAskPanel({
   openEngineSetup: (engine) => { openEngineSetup(engine); },
   // The picker's "More harnesses": the Models view with Add model on that harness. OpenCode lists its own models, so
   // it opens at that list; every other sign-in opens at step 1 with the harness picked.
-  openAddModel: (engine) => { askSide?.uncover(); addModelOn(engine); },
+  // A model added there becomes the chat's pick on the way back.
+  openAddModel: (engine) => { askSide?.uncover(); addModelOn(engine, { onAdded: (ids) => askPanel?.pickAddedModel(ids, engine) }); },
   // The run card's model pickers read readiness (status words, broker locks) from the same cache as the resume menus.
   engineRows: readyEngineRows,
   loadMarkdown: loadAskMarkdown,

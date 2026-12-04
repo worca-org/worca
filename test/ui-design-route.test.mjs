@@ -7,7 +7,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
-import { createDesignLive } from '../ui/public/design/view.mjs';
+import { chatCardBuilder } from '../ui/public/chat/extensions.mjs';
+import { DESIGN_GATE_OFF_LINE } from '../ui/public/design/gate-card.mjs';
 
 const trackDom = useDomRelease(afterEach);
 // boot() points globalThis.fetch at the test window's fake; put Node's own back after each test.
@@ -74,39 +75,11 @@ test('flag off: a deep link lands on Chat', async () => {
   assert.equal(hidden(doc, 'design'), true);
   assert.equal(hidden(doc, 'chat'), false);
 });
-test('Design sits directly under Chat, Simple level, behind its flag, with a hidden grey count', () => {
+test('the sidebar has no Design row; the design view\'s host stays in the page', () => {
   const doc = new JSDOM(readIndexHtml()).window.document;
-  const row = doc.querySelector('.nav > button[data-nav="design"]');
-  assert.equal(row.previousElementSibling.dataset.nav, 'chat');
-  assert.equal(row.nextElementSibling.dataset.nav, 'runs');
-  assert.deepEqual([row.dataset.minLevel, row.dataset.flag, row.hasAttribute('data-flag-chip')], ['simple', 'design', true]);
-  const n = row.querySelector('#nav-design-count');
-  assert.deepEqual([n.className, n.hidden], ['nav-count n-grey', true]);
+  assert.equal(doc.querySelector('.nav button[data-nav="design"]'), null);
+  assert.equal(doc.getElementById('nav-design-count'), null);
   assert.equal(doc.querySelectorAll('section.view[data-view="design"] #design-host').length, 1);
-});
-test('the grey count: hello sets it, design-build moves it, zero hides it, the name says it', async () => {
-  const { doc, recv } = await boot({ design: true }, { design: [{ designId: 'd_a', buildId: 'b_a', title: 'A', status: 'building', waiting: 0 }] });
-  const n = doc.getElementById('nav-design-count');
-  const row = doc.querySelector('.nav button[data-nav="design"]');
-  assert.deepEqual([n.textContent, n.hidden, row.getAttribute('aria-label')], ['1', false, 'Design: 1 live']);
-  recv({ type: 'design-build', designId: 'd_b', buildId: 'b_b', seq: 1, ts: 1, status: 'planning', stats: {} });
-  assert.equal(n.textContent, '2');
-  recv({ type: 'design-build', designId: 'd_a', buildId: 'b_a', seq: 2, ts: 1, status: 'done', stats: {} });
-  recv({ type: 'design-build', designId: 'd_b', buildId: 'b_b', seq: 2, ts: 1, status: 'paused', stats: {} });
-  assert.deepEqual([n.hidden, row.getAttribute('aria-label')], [true, null]);
-});
-test('a design-delta frame (no status) leaves the count unchanged', async () => {
-  const { doc, recv } = await boot({ design: true }, { design: [{ designId: 'd_a', buildId: 'b_a', title: 'A', status: 'building', waiting: 0 }] });
-  const n = doc.getElementById('nav-design-count');
-  recv({ type: 'design-delta', designId: 'd_a', buildId: 'b_a', seq: 3, ts: 1, agentId: 'a1', path: 'sections/hero.html', sectionId: 'hero', part: 'html', rev: 1, splice: { at: 0, del: 0, text: '<h1>' } });
-  assert.deepEqual([n.textContent, n.hidden], ['1', false]);
-});
-test('createDesignLive counts planning, building and integrating only', () => {
-  const live = createDesignLive();
-  live.hello(['planning', 'building', 'integrating', 'paused'].map((status, i) => ({ designId: `d${i}`, status })));
-  assert.equal(live.count(), 3);
-  live.hello([]);
-  assert.equal(live.count(), 0);
 });
 test('parts: design.css, then the compact composer bar, then the last-in-file card nesting; design has no dirs entry', () => {
   const parts = JSON.parse(readFileSync(new URL('../ui/public/parts.json', import.meta.url), 'utf8'));
@@ -131,8 +104,8 @@ test('flag on: #design is the design start with every design shown, swapped in p
   assert.equal(window.location.hash, '#chat/new/design/all');
   assert.equal(window.history.length, depth + 1, 'the redirect replaces #design: one entry, not two');
   assert.deepEqual([hidden(doc, 'design'), hidden(doc, 'chat')], [true, false]);
-  assert.equal(doc.getElementById('topnav-title').textContent, 'Design');
-  assert.equal(doc.querySelector('.nav button[data-nav="design"]').getAttribute('aria-current'), 'page');
+  assert.equal(doc.getElementById('topnav-title').textContent, 'Chat');
+  assert.equal(doc.querySelector('.nav button[data-nav="chat"]').getAttribute('aria-current'), 'page');
   const slot = doc.querySelector('.chat-page[data-view="design"] [data-chat-design]');
   assert.deepEqual([slot.querySelectorAll('.dz-designs a.dz-tile').length, slot.querySelector('[data-dz-show-all]').textContent], [10, 'Show fewer'], 'all reaches the grid');
 });
@@ -148,7 +121,7 @@ test('turning the flag off while the design start is open leaves it for the Chat
 });
 test('turning the flag off while the plain design start (#chat/new/design) is open leaves it for the Chat home too', async () => {
   const { window, doc, recv } = await boot({ design: true });
-  doc.querySelector('.nav button[data-nav="design"]').click();
+  window.location.hash = '#chat/new/design';
   await settle();
   assert.equal(window.location.hash, '#chat/new/design', 'precondition: the plain start, not /all');
   recv({ type: 'flags', flags: { design: false } });
@@ -193,7 +166,7 @@ test('a junk tail on #chat/new/design/<x> is the plain start, and the address sa
 });
 test('Show all designs moves the Workflows view\'s Back target with the address', async () => {
   const { window, doc } = await boot({ design: true }, {}, { answer: tenDesigns });
-  doc.querySelector('.nav button[data-nav="design"]').click();
+  window.location.hash = '#chat/new/design';
   await settle();
   doc.querySelector('.chat-page[data-view="design"] [data-chat-design] [data-dz-show-all]').click();
   await settle();
@@ -297,7 +270,7 @@ test('in the real app: the sidebar\'s Design starts a new design with its kind b
   const chat = designChatAnswer();
   const answer = (url, init = {}) => tenDesigns(url, init) ?? chat(url, init);
   const { window, doc } = await boot({ design: true }, {}, { answer, raf: true });
-  doc.querySelector('.nav button[data-nav="design"]').click();
+  window.location.hash = '#chat/new/design';
   await settle();
   assert.equal(window.location.hash, '#chat/new/design');
   const slot = doc.querySelector('.chat-page[data-view="design"] [data-chat-design]');
@@ -345,7 +318,7 @@ test('in the real app: a design that cannot be read leaves the start as it was; 
     return tenDesigns(url, init) ?? chat(url, init);
   };
   const { window, doc } = await boot({ design: true }, {}, { answer, raf: true });
-  doc.querySelector('.nav button[data-nav="design"]').click();
+  window.location.hash = '#chat/new/design';
   await settle();
   const slot = doc.querySelector('.chat-page[data-view="design"] [data-chat-design]');
   const page = slot.querySelector('.dz-start-in-chat');
@@ -412,7 +385,7 @@ test('in the real app: a chat with a design draws its replies and its round card
   assert.deepEqual(errors, [], 'no listener threw');
 });
 
-test('in the real app: the sidebar\'s Design is lit and named in the bar, and the chats list stays as the person left it', async () => {
+test('in the real app: the design start lights Chat and is named Chat in the bar, and the chats list stays as the person left it', async () => {
   const { window, doc } = await boot({ design: true }, {}, { answer: designChatAnswer(), raf: true });
   const page = doc.querySelector('[data-chat-page]');
   Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });   // a push column, not the overlay
@@ -420,19 +393,19 @@ test('in the real app: the sidebar\'s Design is lit and named in the bar, and th
   window.location.hash = '#chat'; await settle();
   if (page.dataset.history !== 'open') { doc.querySelector('[data-ask-threads-btn]').click(); await settle(); }
   assert.equal(page.dataset.history, 'open', 'precondition: the list is open on Chat');
-  doc.querySelector('.nav button[data-nav="design"]').click();
+  window.location.hash = '#chat/new/design';
   await settle();
   assert.equal(window.location.hash, '#chat/new/design');
-  assert.equal(page.dataset.history, 'open', 'Design keeps the chats list open');
-  assert.deepEqual([...doc.querySelectorAll('.nav button.active')].map((x) => x.dataset.nav), ['design'], 'the sidebar lights Design, not Chat');
-  assert.equal(doc.querySelector('.nav button[data-nav="design"]').getAttribute('aria-current'), 'page');
-  assert.equal(doc.getElementById('topnav-title').textContent, 'Design');
+  assert.equal(page.dataset.history, 'open', 'the design start keeps the chats list open');
+  assert.deepEqual([...doc.querySelectorAll('.nav button.active')].map((x) => x.dataset.nav), ['chat'], 'the sidebar lights Chat');
+  assert.equal(doc.querySelector('.nav button[data-nav="chat"]').getAttribute('aria-current'), 'page');
+  assert.equal(doc.getElementById('topnav-title').textContent, 'Chat');
   doc.querySelector('.nav button[data-nav="chat"]').click();
   await settle();
   assert.deepEqual([...doc.querySelectorAll('.nav button.active')].map((x) => x.dataset.nav), ['chat'], 'back on Chat, Chat is lit');
   assert.equal(page.dataset.history, 'open', 'back on Chat, the list is still open');
 });
-test('in the real app: a design\'s chat is the sidebar\'s Design too: Design lit and named beside the open chats list; a chat with no design lights Chat', async () => {
+test('in the real app: a design\'s chat lights Chat and is named Chat beside the open chats list, as a chat with no design is', async () => {
   const { window, doc } = await boot({ design: true }, {}, { answer: designChatAnswer(), raf: true });
   const page = doc.querySelector('[data-chat-page]');
   Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });   // a push column, not the overlay
@@ -443,8 +416,8 @@ test('in the real app: a design\'s chat is the sidebar\'s Design too: Design lit
   await openFromLibrary(window, doc);
   assert.equal(window.location.hash, `#chat/${APP_TID}`);
   const lit = () => [...doc.querySelectorAll('.nav button.active')].map((x) => x.dataset.nav);
-  assert.deepEqual(lit(), ['design'], 'the design\'s chat lights Design, not Chat');
-  assert.equal(doc.getElementById('topnav-title').textContent, 'Design');
+  assert.deepEqual(lit(), ['chat'], 'the design\'s chat lights Chat');
+  assert.equal(doc.getElementById('topnav-title').textContent, 'Chat');
   assert.equal(page.dataset.history, 'open', 'the chats list stays open beside a design');
   window.location.hash = '#chat/new';                                // a new chat (the worca logo's route)
   await settle();
@@ -452,23 +425,19 @@ test('in the real app: a design\'s chat is the sidebar\'s Design too: Design lit
   assert.equal(doc.getElementById('topnav-title').textContent, 'Chat');
   assert.equal(page.dataset.history, 'open', 'and the list is still open');
 });
-test('in the real app: beside Design the chats list holds design chats only; a design chat picked from the list lights Design while it loads', async () => {
+test('in the real app: the design routes no longer switch the chats list to design chats; View › Show › Designs does, and a design chat picked from the list opens', async () => {
   const at = new Date().toISOString();
   const row = (id, o = {}) => ({ id, title: `Chat ${id}`, createdAt: at, updatedAt: at, totals: { costUsd: 0 }, scope: null, inFlight: false,
     waiting: false, tracking: false, trackingRuns: 0, commands: 0, archived: false, ...o });
   const PLAIN = 'ask_00000002';
-  let release = null;
-  const gate = new Promise((r) => { release = r; });
   const base = designChatAnswer();
   const answer = (url, init = {}) => {
     const reply = (body) => ({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) });
     if (url.startsWith('/api/ask/threads?')) {
-      const threads = url.includes('designs=1') ? [row(APP_TID, { designId: APP_DID })] : [row(APP_TID, { designId: APP_DID }), row(PLAIN)];
-      return reply({ threads, cursor: null, total: threads.length, counts: { all: threads.length, needs: 0, archived: 0 } });
+      const threads = url.includes('show=designs') ? [row(APP_TID, { designId: APP_DID })] : [row(APP_TID, { designId: APP_DID }), row(PLAIN)];
+      return reply({ threads, cursor: null, total: threads.length, counts: { all: 2, needs: 0, archived: 0, designs: 1 } });
     }
-    const own = base(url, init);
-    if (own && url === `/api/ask/threads/${APP_TID}`) return gate.then(() => own);   // the design chat loads when the test says
-    return own;
+    return base(url, init);
   };
   const { window, doc, urls } = await boot({ design: true }, {}, { answer, raf: true });
   const page = doc.querySelector('[data-chat-page]');
@@ -478,58 +447,45 @@ test('in the real app: beside Design the chats list holds design chats only; a d
   if (page.dataset.history !== 'open') { doc.querySelector('[data-ask-threads-btn]').click(); await settle(); }
   const title = () => doc.querySelector('[data-chat-history] .runs-head-title').textContent;
   const rows = () => [...doc.querySelectorAll('[data-chat-history] a.runs-row')].map((a) => a.dataset.rowKey);
-  const lit = () => [...doc.querySelectorAll('.nav button.active')].map((x) => x.dataset.nav);
   const lastList = () => urls.filter((u) => u.startsWith('/api/ask/threads?')).at(-1);
-  assert.equal(title(), 'Chats');
   assert.deepEqual(rows(), [`chat:${APP_TID}`, `chat:${PLAIN}`], 'Chat lists every chat');
-  doc.querySelector('.nav button[data-nav="design"]').click();
+  window.location.hash = '#chat/new/design';
   await settle();
-  assert.equal(window.location.hash, '#chat/new/design');
-  assert.match(lastList(), /[?&]designs=1(&|$)/, 'Design asks for design chats only');
-  assert.equal(title(), 'Design chats');
+  assert.equal(title(), 'Chats', 'the design start keeps the title');
+  assert.deepEqual(rows(), [`chat:${APP_TID}`, `chat:${PLAIN}`], 'and every chat');
+  assert.doesNotMatch(lastList(), /designs/);
+  doc.querySelector('#chats-view-btn').click();
+  [...doc.querySelectorAll('.wfv-menu [role="menuitemradio"]')].find((b) => b.querySelector('.wfv-menu-l').textContent === 'Designs').click();
+  await settle();
+  assert.match(lastList(), /[?&]show=designs(&|$)/, 'the Designs view asks for design chats only');
   assert.deepEqual(rows(), [`chat:${APP_TID}`], 'the chat with a design, alone');
-  doc.querySelector('.nav button[data-nav="chat"]').click();
-  await settle();
-  assert.equal(title(), 'Chats', 'back on Chat, every chat');
-  assert.doesNotMatch(lastList(), /designs=/);
   doc.querySelector(`[data-chat-history] a.runs-row[data-row-key="chat:${APP_TID}"]`).click();
-  await settle();
-  assert.equal(window.location.hash, `#chat/${APP_TID}`);
-  assert.deepEqual(lit(), ['design'], 'still loading, the design chat\'s row lights Design');
-  assert.equal(title(), 'Design chats');
-  release();
   await settle(); await settle();
-  assert.deepEqual(lit(), ['design'], 'loaded, its design keeps Design lit');
-  assert.equal(doc.getElementById('topnav-title').textContent, 'Design');
-  assert.equal(title(), 'Design chats');
-  window.location.hash = '#chat/new';
-  await settle();
-  assert.deepEqual(lit(), ['chat']);
-  assert.equal(title(), 'Chats', 'a new chat: every chat again');
+  assert.equal(window.location.hash, `#chat/${APP_TID}`);
+  assert.deepEqual([...doc.querySelectorAll('.nav button.active')].map((x) => x.dataset.nav), ['chat']);
+  assert.equal(doc.getElementById('topnav-title').textContent, 'Chat');
 });
-test('in the real app: from a design chat the chats list\'s New starts a new design: the design start, Design still lit, the list still design chats', async () => {
+test('in the real app: under View › Show › Designs the chats list\'s New starts a new design: the design start, Chat lit', async () => {
   const { window, doc } = await boot({ design: true }, {}, { answer: designChatAnswer(), raf: true });
   const page = doc.querySelector('[data-chat-page]');
   window.location.hash = '#chat'; await settle();
-  await openFromLibrary(window, doc);
-  assert.equal(window.location.hash, `#chat/${APP_TID}`, 'precondition: the design\'s chat');
   const btn = doc.querySelector('[data-chat-history] .runs-head > .chat-list-new');
+  assert.match(btn.getAttribute('aria-label'), /^New chat /);
+  doc.querySelector('#chats-view-btn').click();
+  [...doc.querySelectorAll('.wfv-menu [role="menuitemradio"]')].find((b) => b.querySelector('.wfv-menu-l').textContent === 'Designs').click();
+  await settle();
   assert.equal(btn.getAttribute('aria-label'), 'New design');
   btn.click();
   await settle();
   assert.equal(window.location.hash, '#chat/new/design');
   assert.equal(page.dataset.view, 'design', 'the design start shows');
-  assert.deepEqual([...doc.querySelectorAll('.nav button.active')].map((x) => x.dataset.nav), ['design']);
-  assert.equal(doc.querySelector('[data-chat-history] .runs-head-title').textContent, 'Design chats');
-  doc.querySelector('.nav button[data-nav="chat"]').click();
-  await settle();
-  assert.match(btn.getAttribute('aria-label'), /^New chat /, 'on Chat it starts a chat again');
+  assert.deepEqual([...doc.querySelectorAll('.nav button.active')].map((x) => x.dataset.nav), ['chat']);
 });
-test('in the real app: the sidebar\'s Chat after Design shows the Chat home, not the design start under Chat\'s name', async () => {
+test('in the real app: Chat after the design start shows the Chat home, not the design start under Chat\'s name', async () => {
   const { window, doc } = await boot({ design: true }, {}, { answer: designChatAnswer(), raf: true });
   const page = doc.querySelector('[data-chat-page]');
   window.location.hash = '#chat'; await settle();
-  doc.querySelector('.nav button[data-nav="design"]').click();
+  window.location.hash = '#chat/new/design';
   await settle();
   assert.equal(page.dataset.view, 'design', 'precondition: the design start shows');
   doc.querySelector('.nav button[data-nav="chat"]').click();
@@ -914,4 +870,65 @@ test('in the real app: a design deleted elsewhere while its refused tab is in fr
   assert.equal((designTabs(doc).find(([, on]) => on) || [null])[0], 'Apsida landing page', 'A, the design the chat works on, is in front');
   assert.equal(doc.activeElement, input, 'the keyboard focus stays in the composer, never on the neighbour\'s tab');
   assert.deepEqual(errors, []);
+});
+
+const listRow = (id, o = {}) => { const at = new Date().toISOString(); return { id, title: `Chat ${id}`, createdAt: at, updatedAt: at, totals: { costUsd: 0 }, scope: null, inFlight: false,
+  waiting: false, tracking: false, trackingRuns: 0, commands: 0, archived: false, ...o }; };
+
+test('in the real app: a design chat picked from the list, still loading, names How Design works (designChatLoading)', async () => {
+  let release = null;
+  const gate = new Promise((r) => { release = r; });
+  const base = designChatAnswer();
+  const answer = (url, init = {}) => {
+    const reply = (body) => ({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) });
+    if (url.startsWith('/api/ask/threads?')) {
+      const threads = [listRow(APP_TID, { designId: APP_DID }), listRow('ask_00000002')];
+      return reply({ threads, cursor: null, total: 2, counts: { all: 2, needs: 0, archived: 0, designs: 1 } });
+    }
+    const own = base(url, init);
+    if (own && url === `/api/ask/threads/${APP_TID}`) return gate.then(() => own);
+    return own;
+  };
+  const { window, doc } = await boot({ design: true }, {}, { answer, raf: true });
+  const page = doc.querySelector('[data-chat-page]');
+  Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+  window.dispatchEvent(new window.Event('resize'));
+  window.location.hash = '#chat'; await settle();
+  if (page.dataset.history !== 'open') { doc.querySelector('[data-ask-threads-btn]').click(); await settle(); }
+  const howto = () => [...doc.querySelectorAll('.page-howto')].filter((b) => !b.hidden && !b.closest('.hidden, [hidden], .chat-page[data-history="closed"] .chat-history')).map((b) => b.title);
+  assert.deepEqual(howto(), ['How Chat works'], 'precondition: Chat\'s guide');
+  doc.querySelector(`[data-chat-history] a.runs-row[data-row-key="chat:${APP_TID}"]`).click();
+  await settle();
+  assert.equal(window.location.hash, `#chat/${APP_TID}`);
+  assert.deepEqual(howto(), ['How Design works'], 'still loading, the row says it holds a design');
+  release();
+  await settle(); await settle();
+});
+
+test('in the real app: turning Design off refreshes the chats list: a stored Designs view then asks show=all', async () => {
+  const seed = { 'worca-cc.chats.view': JSON.stringify({ show: 'designs', sort: 'activity', groupBy: 'date', runs: 'nested' }) };
+  const answer = (url) => (url.startsWith('/api/ask/threads?')
+    ? { ok: true, status: 200, json: async () => ({ threads: [], cursor: null, total: 0, counts: { all: 0, needs: 0, archived: 0, designs: 0 } }) } : undefined);
+  const { window, doc, recv, urls } = await boot({ design: true }, {}, { answer, raf: true, seed });
+  const page = doc.querySelector('[data-chat-page]');
+  Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+  window.dispatchEvent(new window.Event('resize'));
+  window.location.hash = '#chat'; await settle();
+  if (page.dataset.history !== 'open') { doc.querySelector('[data-ask-threads-btn]').click(); await settle(); }
+  const lastList = () => urls.filter((u) => u.startsWith('/api/ask/threads?')).at(-1);
+  assert.match(lastList(), /[?&]show=designs(&|$)/, 'precondition: the stored view asks designs');
+  recv({ type: 'flags', flags: { design: false } });
+  await settle(); await settle();
+  assert.match(lastList(), /[?&]show=all(&|$)/, 'the flag flip re-reads the list as All');
+});
+
+test('in the real app: a design-gate card built through the registered builder reads the flag: off, it is the plain line', async () => {
+  await boot({ design: false });
+  const build = chatCardBuilder('design-gate');
+  assert.equal(typeof build, 'function', 'registered by the app');
+  const doc = new JSDOM('<!doctype html><body></body>').window.document;
+  const built = build({ id: 'card_00000001', state: 'gated', card: { type: 'design-gate', kind: 'web', engine: 'codex', label: 'OpenAI Codex', overridable: true, reasons: [], notes: [] } },
+    { doc, postCard: async () => ({}), announce: () => {} });
+  assert.equal(built.el.textContent, DESIGN_GATE_OFF_LINE);
+  assert.equal(built.el.querySelector('[data-ds-gate-review]'), null);
 });

@@ -595,6 +595,7 @@ export const gooseChat = makeChatDescriptor({
   resumeNotFound: (err) => GOOSE_RESUME_NOT_FOUND_RE.test(String((err && err.message) || err || '')),
   metaTools: GOOSE_ASK_LOCKDOWN.metaTools,
   modelProblem: gooseChatModelProblem,
+  modelProblemShort: (id) => (gooseChatModelProblem(id) ? 'Its provider runs its own tools' : null),
   signIn: (model) => ['GOOSE_', ...providerEnvPrefixes(model)],
   listRates: providerListRates,
   prompt: { cli: "Goose with Goose's own providers" },

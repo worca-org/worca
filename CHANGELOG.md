@@ -11,6 +11,10 @@
 - The built-in plugin marketplace moves with the repo. Plugins installed from it keep their update notices.
 - To check an image signature, accept both repositories: see [Verify](docs/docker.md).
 
+### Git automations: the trigger label starts an earlier issue
+
+- **Add the rule's trigger label to an issue from before the rule, or from while Worca was off, and the rule starts it.** It used to be skipped for its age with no way to start it. The label must be added after the rule was turned on (Worca reads the issue's label events); a label already on the issue starts nothing. The issue then gets the normal first look: skip labels still win, a debounce counts from the label, and the rule's limits apply, so labelling many old issues queues them under the daily cap. It starts once. Issues only, not pull requests. See [Delivery](docs/git-automations.md#delivery).
+
 ### Git automations: a rule that answers with one comment and labels
 
 - **New rule: run a workflow → one comment and labels** (`action: "triage"`). The workflow's result is posted as one issue comment, and its abstract values (`status: needs-info`, `size: M`, in a fenced `worca-triage` block) become labels. No branch, no pull request, and `/worca approve` does nothing on its issues. With re-runs on comments, each round is one more comment. Without a workflow of its own the rule uses the ready-made **Issue → triage comment and labels**. See [Comment and labels](docs/git-automations.md#comment-and-labels).
@@ -26,6 +30,9 @@
 
 - A GitHub App token never asks for more than the installation grants. Before, every token asked for Contents and Pull requests, so an App without Pull requests (one that only triages issues, say) could not even clone.
 - Write tokens now include Issues: read and write, when the App has it, so automations can comment on and label issues with an App.
+### Outbound network policy: plain-HTTP hosts reachable again on Node 24
+
+- **Under `WORCA_EGRESS_MODE=allow` or `block`, an allowed `http://` host (the credential broker's private URL, `ANTHROPIC_BASE_URL=http://broker.example.internal:8080/p/anthropic`) answered every agent with `502 bad gateway: <host> did not answer`**, while `https://` hosts and Worca's own calls to the same broker worked. On a Node with `http.setGlobalProxyFromEnv` (the image's Node 24) Worca installs `HTTP_PROXY` as its process-wide proxy, and that is the policy proxy itself: its plain-HTTP relay went back into the proxy instead of to the host, looping until the connection limit. The proxy now relays through its own agent and never the process-wide one. The policy is unchanged: a host off the list still gets `403`. A new image is enough; no setting changes. See [Outbound network policy](docs/remote-access.md#outbound-network-policy-hosting-platform).
 
 ### Set up any chat engine from Chat
 

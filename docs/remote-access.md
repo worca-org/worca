@@ -346,7 +346,9 @@ process at boot, before anything else, and sets `HTTPS_PROXY`, `HTTP_PROXY` and 
 forms to it for every process it starts: agents, tools, the terminal, actions, MCP servers, plugin
 task sources and chat channels, and a `worca` CLI started under it. `NO_PROXY` is replaced with
 loopback only, so no other host goes around the proxy. worca's own outbound calls (`fetch`) go
-through it too. The overlay's default allowlist never applies under a mode. If the proxy can't
+through it too. The proxy itself connects to an allowed host directly, never through that
+process-wide proxy setting, so a plain `http://` host on the list (the credential broker's private
+URL, which agents get as `ANTHROPIC_BASE_URL`) is reached the same way as an `https://` one. The overlay's default allowlist never applies under a mode. If the proxy can't
 start, worca does not start (exit 78). `open` or no mode: no proxy, nothing changes.
 
 In `allow` mode worca also adds the GitHub Copilot **GHE.com tenant** configured on its Providers

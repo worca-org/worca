@@ -204,7 +204,13 @@ export function createFeatureBlock({ doc, deps, getRuns = () => ({ live: [], fin
       b.classList.toggle('is-on', on);
     }
     panel.setAttribute('aria-labelledby', `chat-feat-tab-${tab}`);
-    panel.replaceChildren(...FEATURE_CARDS[tab].map(buildCard));
+    const nodes = FEATURE_CARDS[tab].map(buildCard);
+    if (tab === 'design') {
+      const lib = h('a', 'chat-feat-designs', 'Your designs');
+      lib.setAttribute('href', '#chat/new/design/all');
+      nodes.push(lib);
+    }
+    panel.replaceChildren(...nodes);
     if (focus) tabBtns.get(tab).focus({ preventScroll: true });
   }
   function select(t, { user = false, focus = false } = {}) {
