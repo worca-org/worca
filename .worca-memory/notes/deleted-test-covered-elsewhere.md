@@ -1,7 +1,7 @@
 ---
 name: deleted-test-covered-elsewhere
 description: Read when a plan deletes or moves a test (a host page's view test too) because the new module's tests cover it: its guards can lose their only pin
-updated: 2026-12-04T13:10:14.253Z
+updated: 2026-12-04T14:52:10.145Z
 author: Denislav Prinov
 ---
 
@@ -55,6 +55,10 @@ deleted whole because its name says "shape", but its case "takesPlan rides onlyâ
 that line to `{}` was red at the checkpoint and green on all 168 tests of the slice's catalog and prompt files.
 Before a later 08-x slice deletes a file, grep each case's assertions for the kept-neighbour names in the plan's
 "untouched" list (`takesPlan`, `replaces`, `plan`, `named`, `warning`), and mutate each one in the remaining files.
+Same shape in M5 slice 05-7 (2026-12-04): the task said "delete `test/ask-panel-card.test.mjs`" (the old proposal
+form's file), but 29 of its 105 cases are the panel's only pins of the KEPT workflow, schedule, typed, Ask draft/graph
+and project cards. List a file's `test(` titles before deleting it; trim by top-level `test(` statement instead (an
+acorn pass over `ast.body`, then drop top-level declarations left unreferenced, repeat until stable).
 
 **A rule fixed in one half of a split helper is not fixed in the other (M4 review cycle 2, 2026-12-04).** Î”10 made
 `runLanding` (`src/shared/run-landing.mjs`) refuse a round on a branch dropped as unchanged (`branchDeleted`). The
