@@ -442,6 +442,16 @@ test('a live run buffers only its newest state frame; seq keeps counting and oth
   }
 });
 
+test('replayEntry sends the run once: a buffered state frame is skipped when the closing snapshot follows', () => {
+  const sent = (entry) => { const out = []; _testing.replayEntry({ readyState: 1, OPEN: 1, send: (s) => out.push(JSON.parse(s)) }, entry); return out.map((f) => [f.type, f.phase || f.line]); };
+  const events = [{ type: 'log', line: 'a', seq: 1 }, { type: 'state', phase: 'old', seq: 2 }];
+  const live = makeEntry({ id: 'uuid-REPLAY-1', events });
+  live.orch.state = { phase: 'now' }; live.orch.getState = () => ({ phase: 'now' });
+  assert.deepEqual(sent(live), [['log', 'a'], ['state', 'now']]);
+  // No snapshot to send (an entry whose orch keeps no state): the buffered frame is all there is.
+  assert.deepEqual(sent(makeEntry({ id: 'uuid-REPLAY-2', events })), [['log', 'a'], ['state', 'old']]);
+});
+
 // Session groups (Task 43): a session's transitions reach the browser live, tagged like every run event.
 test("wireRun forwards 'sessionHost' events verbatim, tagged with the run UUID, status unchanged", () => {
   const entry = makeEntry({ id: 'uuid-SH1' });

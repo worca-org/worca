@@ -1266,10 +1266,13 @@ function sendStateSnapshot(ws, entry) {
 // state over an already-running pipeline and routes its answer to a no-longer-
 // pending id ("answer() ignored"). So a question whose id no longer matches the
 // active pending question is skipped on replay; every other event passes through.
+// A buffered `state` frame is skipped when the closing snapshot will be sent: it is the same run, only older.
 function replayEntry(ws, entry) {
   const pendingId = (entry.pendingQuestion && entry.pendingQuestion.id) || null;
+  const snapshots = !!(entry.orch && entry.orch.state && typeof entry.orch.getState === 'function');
   for (const ev of entry.events) {
     if (ev.type === 'question' && ev.id !== pendingId) continue;
+    if (ev.type === 'state' && snapshots) continue;
     send(ws, ev);
   }
   sendStateSnapshot(ws, entry);
@@ -10927,7 +10930,7 @@ export const _testing = {
   setUpdateMockOverride: (v) => { updateMockOverride = typeof v === 'boolean' ? v : null; },
   resetUpdateRequest: () => { updateRequested = false; },
   pkgVersion: RUNNING_VERSION,
-  wireRun, summarizeRuns, scanRequest, fireTicket, afterMembersChanged, markResumedRescan, wireAgentGen, startAgentGen, wireScriptBench, startScriptBench,
+  wireRun, summarizeRuns, replayEntry, scanRequest, fireTicket, afterMembersChanged, markResumedRescan, wireAgentGen, startAgentGen, wireScriptBench, startScriptBench,
   chatActions, chatRouter, channelHost, handleChatInbound, enqueueChatWork, answerRun,
   chatNotifier, resumeRun, resolveHljsAssets, resolveBrandIconsDir, resolveEsmAsset, askJobs, startAskTurn, askAgentRelay, askFollowers, askDeleting, resolveAskContext, flipCard, askWebAccessFor, switchThreadScope,
   startCloneJob, followCloneCard, CLONE_JOBS, GIT_ONLY_ROUTES, MARKET_JOBS, pruneMarketJobs, marketJobFailure,
