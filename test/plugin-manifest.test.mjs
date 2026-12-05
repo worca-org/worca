@@ -1,8 +1,7 @@
 // test/plugin-manifest.test.mjs — worca-cc-plugin.json parsing/validation (spec §4.1, §6.6).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -10,10 +9,11 @@ import {
   declaredApi, dataContractIssues, apiMismatch, NOT_META_V2, NOT_GRAPH_V2,
 } from '../src/core/plugin-manifest.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const WIN_SYMLINK = { skip: process.platform === 'win32' ? 'creating symlinks needs a privilege (Developer Mode / admin) on Windows' : false };
 
-const scratch = mkdtempSync(join(tmpdir(), 'worca-cc-manifest-'));
+const scratch = tmpDir('worca-cc-manifest-');
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 let n = 0;

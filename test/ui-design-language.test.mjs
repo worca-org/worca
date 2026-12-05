@@ -3,14 +3,14 @@
 // gradients or accent borders.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, statSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, rmSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { cssRules as rules } from './helpers/css-rules.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 // Comments blanked but newlines kept, so a rule's line number is its real line.
@@ -44,11 +44,28 @@ test('radius tokens (decided 2026-10-19): xs 4, sm 6, md 8, lg 12, pill; card = 
     /--r-card:var\(--r-md\);/, /--r-ctrl:var\(--r-sm\);/]) assert.match(root, re);
 });
 
-test('--r-pill only on the switch track, --r-lg only on the chat composer shell and the raised chat card', () => {
+// The run page's status line (`.rl-`, docs/design-system.md › Corners) draws its track, fills, bubble, task cells and
+// round chip as pills too (Q4): a part passes when its last compound carries an `.rl-` class of its own (not one named
+// inside `:not/:has/:is/:where(…)` or an attribute value).
+const rlPart = (s) => /\.rl-[\w-]/.test(s.replace(/:(?:not|has|is|where)\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\]/g, '')
+  .split(/\s*[>+~]\s*|\s+/).at(-1));
+// --r-lg (run page restyle C14, S13): the chat composer shell and the run page's cards, by exact name: every top-level part
+// ENDS in `.ask-composer-box`, `.rov-card` or `.rov-strip` (`.rov .rov-card` passes; `.rov-card.rov-extra`, `.rov-card:hover`
+// and `:is(.rov-card, .rov-strip)` do not).
+const lgPart = (s) => /(?:\.ask-composer-box|\.rov-card|\.rov-strip)$/.test(s);
+test('--r-pill only on the switch track and the run status line (.rl-), --r-lg only on the chat composer shell, the raised chat card and the run page\'s cards', () => {
   const uses = (tok) => ALL.filter((r) => decls(r.body, 'border-radius').some(([, v]) => v.includes(`var(--r-${tok})`)));
-  assert.deepEqual(uses('pill').filter((r) => !splitTop(r.sel).every((s) => /^\.switch$/.test(s))).map((r) => where(r, 'pill')), []);
+  assert.deepEqual(uses('pill').filter((r) => !splitTop(r.sel).every((s) => /^\.switch$/.test(s) || rlPart(s))).map((r) => where(r, 'pill')), []);
+  assert.deepEqual(['.rl-track', '.rl[data-tone="x"] .rl-ink', '.rl-cell.is-now', '.rl .bar', '.rl-x .bar', '.btn:not(.rl-x)',
+    '.card:has(.rl-pill)', '.chip:is(.rl-a, .x)', '.mk-tile[data-x=".rl-a"]'].map(rlPart), [true, true, true, false, false, false, false,
+    false, false]);
   // Raised chat cards (design-system › Raised chat cards): the run proposal's shell, exactly `.rpc-card`.
-  assert.deepEqual(uses('lg').filter((r) => !splitTop(r.sel).every((s) => /\.ask-composer-box$/.test(s) || s === '.rpc-card')).map((r) => where(r, 'lg')), []);
+  assert.deepEqual(uses('lg').filter((r) => !splitTop(r.sel).every((s) => s === '.rpc-card' || lgPart(s))).map((r) => where(r, 'lg')), []);
+  assert.deepEqual(['.rov .rov-card', '.rov-card.rov-extra', '.rov-card:hover', ':is(.rov-card, .rov-strip)'].map((s) => splitTop(s).every(lgPart)),
+    [true, false, false, false]);
+  for (const end of ['.rov-card', '.rov-strip']) {
+    assert.ok(uses('lg').some((r) => splitTop(r.sel).some((s) => s.endsWith(end))), `a rule ending in ${end} has border-radius:var(--r-lg)`);
+  }
 });
 
 test('every border-radius in style.css is a token, 0, inherit, or 50% on a dot/avatar/knob/spinner/radio', () => {
@@ -103,8 +120,7 @@ const REMOVED = ['btn-go', 'btn-ghost', 'btn-mini', 'btn-clear', 'btn-expand', '
   'wfv-btn', 'wfv-btn-primary', 'wfv-icon-btn', 'apv-btn', 'apv-btn-primary', 'pp-btn', 'chat-rc-btn', 'ask-icon-btn'];
 // D5: single-element hooks that stay for JS and tests, with layout only.
 const HOOKS = ['stop-confirm', 'stop-cancel', 'shipit-ok', 'guide-next', 'mc-btn', 'pp-send', 'gv-nav-btn', 'ask-cmd-stop',
-  'sync-check-now', 'hd-stop', 'rd-stop', 'rd-pause', 'topnav-new', 'ask-card-not-now', 'btn-split-more',
-  'chat-home-act', 'chat-run-tile-open'];
+  'sync-check-now', 'hd-stop', 'rd-stop', 'rd-pause', 'topnav-new', 'ask-card-not-now', 'btn-split-more'];
 // A whole class token: not part of a longer class or of a data- attribute (data-ask-card-start stays).
 const classRe = (c) => new RegExp(`(?<![\\w-])${c}(?![\\w-])`);
 
@@ -169,10 +185,12 @@ test('no resting drop shadows: rings, insets and the floating tokens only (spec 
 
 // D15: functional textures, by exact selector. Dot grids, loading shimmers and sweeps, hatching, scroll fades.
 const GRADIENT_OK = new Set(['.wf-pop-canvas', '.run-flow-wrap', '.ask-wfcard-graph', '.ask-rc-graph', '.gv-canvas',
-  '.chat-home-wf-tb', '.skel', '.ws-sum-pending', '.shipit-desc-field.is-generating .shipit-desc-busy::before',
+  '.skel', '.ws-sum-pending', '.shipit-desc-field.is-generating .shipit-desc-busy::before',
   '.shipit-desc-busy-label', '.ask-thinking-label', '.ask-wfcard-step.is-live .st-label', '.wfc-act-l', '.pp-shimmer',
   '.ask-ctx-bar-buffer', '.ask-ctx-stat[data-stat="buffer"] .ask-ctx-swatch', '.chat-dock::before',
   '.plan-md.collapsed::after', '.sn-adorn.sn-loading .input', '.rs-hand', '.dz-trail',
+  // The Live workflow card's step view: the dotted ground under its host, faded as drawn (run page restyle 12).
+  '.rwf[data-view="step"] .rwf-well::before',
   '[data-view="settings"] > .settings-tabs::before', '[data-view="settings"] > .settings-tabs::after',
   // Brand gradients, not textures: the Models page's own/plugin mark tile and its Best chip.
   '.mdl-mark.own', '.mdl-best']);
@@ -245,7 +263,7 @@ test('ui/public no longer defines or uses mv-filter, wfl-chip, proj-fchip or mcp
   assert.deepEqual(REMOVED_CHIPS.flatMap((c) => scan(classRe(c)).map((h) => `${c} — ${h}`)), []);
 });
 test('the removed-selector scan flags a reappearance (self-test)', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'wdl-'));
+  const dir = tmpDir('wdl-');
   const f = join(dir, 'x.css');
   writeFileSync(f, '/* .runs-search in a comment is fine */\n.runs-search { display: flex; }\n.run-prog { }\n');
   try {
@@ -282,7 +300,7 @@ test('the floating shadow tokens only on floating surfaces (A2)', () => {
 });
 
 // One tab style (review A3, B4): .tab is underline; per-view tab classes keep spacing only.
-const TAB_HOOKS = ['rd-tab', 'hd-tab', 'pd-tab', 'tp-tab', 'chat-home-tab', 'wfl-tab', 'af-tab', 'md-tab', 'hd-cmt-tab', 'activity-tab', 'mdl-tab'];
+const TAB_HOOKS = ['rd-tab', 'hd-tab', 'pd-tab', 'tp-tab', 'wfl-tab', 'af-tab', 'md-tab', 'hd-cmt-tab', 'mdl-tab'];
 const TAB_SKIN = /^(?:height|min-height|border(?:-[a-z]+)*|background(?:-[a-z]+)?|color|font(?:-[a-z]+)?|box-shadow|letter-spacing|text-transform|line-height)$/;
 test('tabs: one underline .tab at 32px; no boxed or per-view tab skin (A3)', () => {
   const tab = (ALL.find((r) => r.sel === '.tab') || {}).body || '';
@@ -330,7 +348,7 @@ test('every role="tab" / role="tablist" emitter adds .tab / .tabs (impl review 1
   assert.deepEqual(tabEmitterHits(FILES), []);
 });
 test('the tab-emitter scan flags a bare per-view tab (self-test)', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'tab-emit-'));
+  const dir = tmpDir('tab-emit-');
   try {
     const f = join(dir, 'x.mjs');
     writeFileSync(f, "const bar = h(doc, 'div', 'tp-tabs tp-edit-tabs'); bar.setAttribute('role', 'tablist');\n"
@@ -494,14 +512,11 @@ test('badges never truncate: no text-overflow on a badge class', () => {
   assert.deepEqual(bad, []);
 });
 
-// QA 8: narrow layouts follow their own container: the run page's stat boxes (.rd-facts), the group page's table
-// (.gpage-runs), and the facts block (.rd-kv, run 3 D8) in a narrow card.
-test('narrow layouts: stat boxes 2 per row, the facts block stacks label over value, group page rows put chip and cost under the title', () => {
-  assert.ok(ALL.some((r) => r.sel === '.rd-facts' && /container:rd-facts \/ inline-size/.test(r.body)), 'the facts are a container');
-  const facts = css.match(/@container rd-facts \(max-width:420px\)\{([^\n]*)\}/);
-  assert.ok(facts, 'the narrow stat boxes block exists');
-  assert.match(facts[1], /\.rd-stats\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\);\}/);
-  assert.match(facts[1], /\.rd-stats\[data-n="3"\] > div:last-child\{grid-column:1 \/ -1;\}/);
+// QA 8: narrow layouts follow their own container: the Progress card's numerals (the run card under 760px, run page
+// restyle run 06), the group page's table (.gpage-runs), and the facts block (.rd-kv, run 3 D8) in a narrow card.
+test('narrow layouts: the Progress numerals take the stat size, the facts block stacks label over value, group page rows put chip and cost under the title', () => {
+  assert.ok(ALL.some((r) => r.sel === '.rov-num-v' && r.media === '@container rd (max-width: 759.98px)'
+    && /(^|;)\s*font-size:var\(--fs-stat\)\s*(;|$)/.test(r.body)), 'the narrow numerals are --fs-stat');
   assert.ok(ALL.some((r) => r.sel === '.rd-kv' && /container:rd-kv \/ inline-size/.test(r.body)), 'the facts block is a container');
   const kv = css.match(/@container rd-kv \(max-width:420px\)\{([^\n]*)\}/);
   assert.ok(kv, 'the narrow facts block exists');
@@ -870,7 +885,7 @@ const SLICE1_TYPE = new RegExp('(?:^|[\\s(,>+~])(?:' + [
   '\\.wf-pop-', '\\.wf-preview-hint', '\\.agent-type-pill', '\\.sub-model-pill', '\\.skill-pill', '\\.graphify-pill',
   '\\.gpage', '\\.feature-page', '\\.shape-', '\\.run-member', '\\.run-status', '\\.chat-rc-shaped', '\\.ask-mcard-',          // group, feature
   '\\.ask-shipcard-', '\\.plan-(?:body|meta|check-ok|tag|ground)', '\\.outline-est', '\\.ask-rp-shape-what', '\\.ask-md a\\.ask-ref-chip',
-  '\\.chat-home', '\\.chat-run-tile', '\\.ask-composer', '\\.chat-head',                                                                       // Chat home
+  '\\.chat-home', '\\.ask-composer', '\\.chat-head',                                                                       // Chat home
   '\\.agents-wf', '\\.agent-(?:mod|origin|row)', '\\.wf-engine-hints', '\\.step-(?:config|current)', '\\.branches-', '\\.bt-',   // New run
   '\\.sp-', '\\.pl-profile-bar', '\\.src-badge', '\\.btn-split-menu',
 ].join('|') + ')');
@@ -895,7 +910,7 @@ test('type: pxOf reads font-size and the font shorthand; relative sizes are not 
 test('type: the guide\'s Type table is the :root --fs-* set; titles 1.25, the rest 1.5; body is 13 / 1.5', () => {
   const g = readFileSync(GUIDE, 'utf8');
   const rows = [...g.matchAll(/^\| `(--fs-[a-z]+)` \| (\d+)px \| ([\d.]+) \|/gm)].map((m) => [m[1], Number(m[2]), m[3]]);
-  assert.deepEqual(rows.map(([, px]) => px), [11, 12, 13, 15, 18, 22, 22, 32]);
+  assert.deepEqual(rows.map(([, px]) => px), [11, 12, 13, 15, 18, 22, 22, 28, 32]);
   const root = ALL.find((r) => r.sel === ':root').body;
   for (const [tok, px, lh] of rows) {
     assert.match(root, new RegExp(`${tok}:${px}px;`), `${tok} is ${px}px in style.css`);
@@ -974,7 +989,8 @@ test('no glyph at the edge of a visible string; use icon(doc, …) (F-12)', () =
 // Marketplace kind colours give the chat kind its violet tile and facet dot (docs/design-system.md › Marketplace exceptions). Exact selectors, no substring match.
 const VIOLET_OK = new Set(['.badge.flag-stage-experimental', '.status-dot.is-violet', '.rg-orb-merged .rg-orb-bg', '.rg-orb-merged .rg-orb-line',
   '.sn-chip', '.sn-adorn.sn-loading .input', '.mk-t-chat', '.mk-dot-chat', '.rd-route-dot.is-merged',
-  '.rd-fact-tx.is-merged', '.wft-crit-meta.is-exact', '.wft-sugg', '.wft-sugg-tag', '.wft-exact']);   // workflow tests Part 4 (board 2): violet = an exact check, without AI
+  '.rd-fact-tx.is-merged', '.wft-crit-meta.is-exact', '.wft-sugg', '.wft-sugg-tag', '.wft-exact',   // workflow tests Part 4 (board 2): violet = an exact check, without AI
+  '.rl[data-tone="merged"] .rl-ink']);   // the run status line's merged fill (its only violet)
 test('violet only inside Labs selectors and the merged dot and orb (F-13)', () => {
   const bad = ALL.filter((r) => r.sel !== ':root' && /var\(--violet/.test(r.body) && !splitTop(r.sel).every((s) => VIOLET_OK.has(s.trim())))
     .map((r) => where(r, 'violet'));
@@ -1061,7 +1077,6 @@ test('chat cards: one width rule — no card kind sets a width in the conversati
 const WELL_HOSTS = {
   'chat-rc-well': ['ui/public/chat/run-card.mjs', /mountRunGraph\(graphHost, \{ mode: 'card'/],
   'ask-wfcard-graph': ['ui/public/auto-proposal.mjs', /mountProposalGraph\(graphHost,/],
-  'chat-run-tile-well': ['ui/public/chat/home-run-tile.mjs', /mountRunGraph\(host, \{ mode: TILE_GRAPH_MODE/],
 };
 test('chat graph wells: every well that clips its graph is fitted by its host (#959)', () => {
   const clipped = new Set(ALL.filter((r) => decls(r.body, 'overflow(?:-x)?').some(([, v]) => v === 'hidden'))
@@ -1129,9 +1144,7 @@ test('the green check: 16px, --green, the glyph in --on-signal, no animation', (
 // ---- Stat tiles (R-arch-3): the shared builder's guide entry ----------------------------------------------------------
 const TILES_MODULE = 'ui/public/stat-tiles.mjs';
 const TILES_HEADING = '### Stat tiles (checked)';
-const TILES_OWN = ['rd-stats', 'rd-stat-link', 'run-time', 'fc-tile'];
-// The run page's ticking hooks: a guide row each, no tile rule of their own.
-const TILES_HOOKS = ['run-time'];
+const TILES_OWN = ['rd-stats', 'rd-stat-link'];
 
 test('gallery: Stat tiles: stat-tiles.mjs has its guide entry', async () => {
   const missing = [];
@@ -1140,7 +1153,7 @@ test('gallery: Stat tiles: stat-tiles.mjs has its guide entry', async () => {
   const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
   if (at < 0) missing.push(`guide: the section "${TILES_HEADING}"`);
   else if (at < guide.indexOf('\n### Effort line (checked)\n')) missing.push('guide: the section comes after "Effort line (checked)"');
-  for (const file of [TILES_MODULE, 'test/ui-stat-tiles.test.mjs', 'test/stat-tiles-run-page-snapshot.test.mjs', 'ui/public/app.js']) {
+  for (const file of [TILES_MODULE, 'test/ui-stat-tiles.test.mjs']) {
     if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
   }
   // M5: every file the section names exists (the feature page's Overview card left with the old Shaper).
@@ -1152,25 +1165,21 @@ test('gallery: Stat tiles: stat-tiles.mjs has its guide entry', async () => {
     ['2 × 2', /2\s*(?:×|x|by)\s*2|two by two/i], ['no cost tile before there is a cost', /no cost tile/i]]) {
     if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
   }
-  // The classes the real builder emits: a ticking row, a folder changes tile and a linked files tile.
+  // The classes the real builder emits: a plain tile and a tile wrapped as a link (no page passes one since run 06).
   const emitted = new Set();
   try {
-    const { glanceTiles } = await import(`../${TILES_MODULE}`);
+    const { statTiles } = await import(`../${TILES_MODULE}`);
     const doc = new JSDOM('<!doctype html><body></body>').window.document;
-    const fmt = { duration: (ms) => `${ms}ms`, usd: (n) => `$${n}`, fileCounts: (d) => d.createElement('span') };
-    for (const opts of [{ activeMs: 1, ticking: true, cost: 1, changes: { added: 1 } }, { summary: { filesNew: 1 }, diffHref: '#d' }]) {
-      const row = glanceTiles(doc, opts, fmt);
-      for (const el of [row, ...row.querySelectorAll('*')]) {
-        if (el.closest('.fc-counts')) continue;   // the counts node is folder-changes.mjs's part
-        for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c && !/^is-[\w-]+$/.test(c)) emitted.add(c);
-      }
+    const row = statTiles(doc, [{ value: '3 of 5', label: 'runs done' }, { value: '2', label: 'files', href: '#d' }]);
+    for (const el of [row, ...row.querySelectorAll('*')]) {
+      for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c && !/^is-[\w-]+$/.test(c)) emitted.add(c);
     }
   } catch (e) { missing.push(`module: ${TILES_MODULE} does not paint (${e.message.split('\n')[0]})`); }
   for (const c of TILES_OWN) if (!emitted.has(c)) missing.push(`painter: .${c} not emitted`);
   // (.gpage-tiles, the feature card's host, left with the feature page in plan 08, slice 08-7a.)
   for (const c of new Set([...TILES_OWN, ...emitted])) {
     if (!new RegExp(`^\\|[^|\\n]*\\|\\s*\`\\.${c}\`\\s*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
-    if (!TILES_HOOKS.includes(c) && !ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
+    if (!ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
   }
   assert.deepEqual(missing, []);
 });

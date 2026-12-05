@@ -3,9 +3,8 @@
 // with no profile yet. Guards, 502 with A6's sentence, 409 without the capability, 404 with the flag off.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdir, writeFile, rm } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -13,6 +12,7 @@ import { linkPlugin } from '../src/core/plugin-store.mjs';
 import { createProfile, writePluginConfig, readTicketUpdates, writeTicketUpdates } from '../src/core/plugin-config.mjs';
 import { setMockSourceResponses, PluginOpError } from '../src/core/plugin-shim.mjs';
 import { WebSocket } from 'ws';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-tu-api-');
 const prev = { flags: process.env.WORCA_FLAGS, mock: process.env.WORCA_MOCK };
@@ -31,7 +31,7 @@ before(async () => {
   createProfile('jira-source', 'acme', 'Acme');
   createProfile('jira-source', 'beta', 'Beta');
   await writePluginConfig('jira-source', SCHEMA, { baseUrl: 'https://acme.atlassian.net', email: 'ann@example.test', token: 'tok-SECRET-1234' }, 'acme');
-  fixtureDir = await mkdtemp(join(tmpdir(), 'worca-tu-fixture-'));
+  fixtureDir = tmpDir('worca-tu-fixture-');
   await writeFile(join(fixtureDir, 'worca-cc-plugin.json'), JSON.stringify(FIXTURE, null, 2));
   await mkdir(join(fixtureDir, 'connector'), { recursive: true });
   await writeFile(join(fixtureDir, 'connector', 'index.mjs'),

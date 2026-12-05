@@ -35,7 +35,7 @@ function api(rec) {
     const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
     if (path === '/api/run-defaults') return json({ engine: { value: 'codex', source: 'user' }, execEnv: { value: 'local', source: 'default' },
       pr: { scope: 'project', open: { value: 'draft', source: 'default' }, slices: null },
-      chatSourceBranch: { mode: 'current', source: 'default', needs: [] } });
+      chatSourceBranch: { mode: 'current', source: 'default', branch: null, needs: [] } });
     if (url === '/api/guardrails') return json({ guardrails: [{ id: 'normal', name: 'Normal' }, { id: 'secure', name: 'Strict' }], default: 'secure' });
     if (url === '/api/projects') return json({ projects: [{ name: 'proj', path: '/repos/proj', exists: true }] });
     if (url === '/api/workflows') return json({ workflows: [{ id: 'wf_default', name: 'Default' }] });
@@ -273,9 +273,10 @@ test('the card ctx\'s 05-2b members', async () => {
   let clock = t;
   const { ctx, rec } = await openWith(CARD, { overrides: { deps: { openNewPipeline: (p) => opened.push(p), now: () => clock } } });
   assert.ok(cctx, 'the builder got the ctx');
-  // runDefaults: the run-defaults values and /api/guardrails' default, kept 60s per target.
+  // runDefaults: the run-defaults values and /api/guardrails' default, kept 60s per target (the gate's Fixed branch
+  // rides along since the #1820 merge: null outside `fixed`).
   const want = { engine: 'codex', execEnv: 'local', prOpen: 'draft', guardrails: 'secure',
-    chatSourceBranch: { mode: 'current', source: 'default', needs: [] } };
+    chatSourceBranch: { mode: 'current', source: 'default', branch: null, needs: [] } };
   assert.deepEqual(await cctx.runDefaults({ projectDir: '/repos/proj' }), want);
   const reads = () => rec.calls.filter((c) => c.startsWith('GET /api/run-defaults')).length;
   const before = reads();

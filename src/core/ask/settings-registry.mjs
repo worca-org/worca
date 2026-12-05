@@ -21,7 +21,7 @@ import { DEFAULT_E2B_MAX_SANDBOXES, DEFAULT_E2B_MAX_WAIT_MIN } from '../exec-env
 import { DEFAULT_DOCKER_MAX_SANDBOXES, DEFAULT_DOCKER_MAX_WAIT_MIN, DEFAULT_RESOURCES as DOCKER_DEFAULT_RESOURCES } from '../exec-env/backends/docker.mjs';
 import { receiptCard } from './receipt.mjs';
 import { WORKSPACE_SCAN_DEFAULT_MODELS } from '../factory-models.mjs';
-import { CHAT_SOURCE_BRANCH_ID, CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_MODES, CHAT_SOURCE_BRANCH_LABELS } from '../../shared/chat-source-branch.mjs';
+import { CHAT_SOURCE_BRANCH_ID, CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_MODES, CHAT_SOURCE_BRANCH_LABELS, CHAT_SOURCE_BRANCH_FIXED_ID, CHAT_SOURCE_BRANCH_FIXED_LABEL } from '../../shared/chat-source-branch.mjs';
 
 /** What the chat never reads or changes, and why (list_settings returns `what`; a refused change names `why`). */
 export const SETTING_EXCLUSIONS = Object.freeze([
@@ -93,6 +93,7 @@ const PROJECT_ONLY = Object.freeze({
   skillMount: { label: 'Skill mount', group: 'Runs', fmt: MOUNT.fmt, allowed: MOUNT.allowed },
   watchNewPrs: { label: 'Watch new pull requests', group: 'Runs', fmt: onOff, allowed: 'true | false' },
   [CHAT_SOURCE_BRANCH_ID]: { label: CHAT_SOURCE_BRANCH_SETTING, group: 'Runs', fmt: SOURCE_BRANCH.fmt, allowed: SOURCE_BRANCH.allowed },
+  [CHAT_SOURCE_BRANCH_FIXED_ID]: { label: CHAT_SOURCE_BRANCH_FIXED_LABEL, group: 'Runs', fmt: (v) => (v == null ? 'Default' : String(v)), allowed: 'a branch name, local or on the remote' },
   runUserClaudeSettings: { label: 'Runs load my Claude Code setup', group: 'Runs', fmt: onOff, allowed: 'true | false' },
   'memory.softBytesPerFile': { label: 'Memory: flag files above', group: 'Memory', fmt: bytes, allowed: 'a whole number of bytes' },
   'memory.maxBytesPerFile': { label: 'Memory: largest file', group: 'Memory', fmt: bytes, allowed: 'a whole number of bytes' },

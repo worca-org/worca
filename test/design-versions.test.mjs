@@ -5,11 +5,11 @@
 // One in-process server on the mock engine (test/helpers/design-chat-boot.mjs); its temp home serves the store rows.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bootDesignChat } from './helpers/design-chat-boot.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const { call, openWs, waitFrame, mod } = await bootDesignChat(after);
 // After the boot, so these open the boot's WORCA_HOME.
@@ -191,7 +191,7 @@ test('copyLatestVersionInto: null with no kept version; a link in the version is
   const dst = createDesign({ kind: 'video', title: 'Film' }, { by: 'local' });
   assert.equal(copyLatestVersionInto({ sourceId: src.id, targetId: dst.id, parts: ['.from'], limits: BIG }), null);
   const n = await snapshotVersion({ designId: src.id });
-  const outside = mkdtempSync(join(tmpdir(), 'worca-from-outside-'));
+  const outside = tmpDir('worca-from-outside-');
   writeFileSync(join(outside, 'secret.txt'), 'secret');
   try {
     symlinkSync(outside, join(designDir(src.id), `versions/${n}/linked`));
@@ -219,7 +219,7 @@ test('copyLatestVersionInto: a folder of the version swapped for a link while it
   const { d: src } = seed();
   const n = await snapshotVersion({ designId: src.id });
   const sections = join(designDir(src.id), `versions/${n}/sections`);
-  const outside = mkdtempSync(join(tmpdir(), 'worca-from-swap-'));
+  const outside = tmpDir('worca-from-swap-');
   const fs = createRequire(import.meta.url)('node:fs');
   const orig = fs.readdirSync;
   fs.readdirSync = (p, ...a) => {

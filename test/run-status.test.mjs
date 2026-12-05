@@ -2,18 +2,18 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const CLI = fileURLToPath(new URL('../src/cli/worca-cc.mjs', import.meta.url));
 useTempHome(after);
 let home;
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-runstatus-home-'));
+  home = tmpDir('worca-runstatus-home-');
   process.env.HOME = home; process.env.USERPROFILE = home;
 });
 after(async () => { await rm(home, { recursive: true, force: true }); });

@@ -41,7 +41,7 @@ export function table(before, after) {
 function measure() {
   const hs = (sel) => [...new Set([...document.querySelectorAll(sel)].map((e) => Math.round(e.getBoundingClientRect().height)).filter((h) => h > 0))];
   const h1 = document.querySelector('.rd-page-title, .gpage-title');
-  return { tab: hs('.tab'), seg: hs('.seg button'), tile: hs('.chat-home-act'), infoTip: hs('.info-tip'),
+  return { tab: hs('.tab'), seg: hs('.seg button'), tile: hs('.chat-feat-card'), infoTip: hs('.info-tip'),
     h1: h1 && h1.getBoundingClientRect().height > 0 ? getComputedStyle(h1).fontSize : null };
 }
 

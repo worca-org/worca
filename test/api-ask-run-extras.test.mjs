@@ -3,8 +3,7 @@
 // GET /api/ask/runs/:id carries it as `extras` with the last (newest) artifacts and the PR — null while a run is not over.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
@@ -14,6 +13,7 @@ import { recordArtifact, persistPrState, prTargetsOfRun } from '../src/core/arti
 import { markUnread, prStatusKey } from '../src/core/pr-status-cache.mjs';
 import { noProjectWorkDir } from '../src/core/store.mjs';
 import { runCardResults, lastArtifactsWindow, RUN_CARD_ARTIFACTS } from '../src/core/ask/run-card-extras.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);                       // WORCA_HOME is a temp dir from here on; db.mjs opens lazily
 let mod, srv, base;
@@ -30,7 +30,7 @@ after(async () => {
   closeDbForTests();
   for (const d of tmpDirs) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
 });
-async function makeProjectDir() { const d = await mkdtemp(join(tmpdir(), 'worca-cc-ask-extras-')); tmpDirs.push(d); return d; }
+async function makeProjectDir() { const d = tmpDir('worca-cc-ask-extras-'); tmpDirs.push(d); return d; }
 
 const RESULTS = {
   summary: { filesNew: 1, filesChanged: 2, filesDeleted: 0, linesAdded: 40, linesRemoved: 7, blockingIssues: 0, nitpicks: 0 },

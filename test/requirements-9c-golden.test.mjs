@@ -3,8 +3,7 @@
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { realpathSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -13,6 +12,7 @@ import { startOrientation, submitAnswers, settled } from '../src/core/requiremen
 import { makeBrief, briefSettled } from '../src/core/requirements/brief-job.mjs';
 import { addAttachments, readsSettled } from '../src/core/requirements/attachment-job.mjs';
 import { sendMessage } from '../src/core/requirements/helper.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 beforeEach(() => { delete process.env.WORCA_MOCK; delete process.env.ORCH_MOCK; });
@@ -36,7 +36,7 @@ function normalize(o) {
 
 const scratch = [];
 after(() => { for (const d of scratch) { try { rmSync(d, { recursive: true, force: true, maxRetries: 3 }); } catch { /* best effort */ } } });
-const tmp = (p) => { const d = realpathSync(mkdtempSync(join(tmpdir(), p))); scratch.push(d); return d; };
+const tmp = (p) => { const d = realpathSync(tmpDir(p)); scratch.push(d); return d; };
 
 /** A fake runner that records every call's options and answers the queued replies (objects are sent as JSON). A guarded
  *  call (readGuard set) shows one Read of its copy on the stream and returns the guard's decision for it, as the real runner would. */

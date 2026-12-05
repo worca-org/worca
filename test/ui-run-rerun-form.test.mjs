@@ -84,7 +84,7 @@ test('⋯ lists Rerun right after Save as preset on a saved run', async () => {
   assert.equal(labels[labels.indexOf('Save as preset') + 1], 'Rerun', labels.join(', '));
   assertRunMenuIcon(rows[labels.indexOf('Rerun')]);
   assert.equal(rows[labels.indexOf('Save as preset')].querySelector('.wfv-menu-ic'), null);
-  assert.ok(labels.indexOf('Rerun') < labels.indexOf('Terminal'));
+  assert.equal(labels.includes('Terminal'), false, 'a wide page lists no tool: the bar shows them (run page restyle 09, C5)');
   assert.deepEqual(labels.slice(-2), ['Report this run', 'Archive']);
 });
 

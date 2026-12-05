@@ -8,6 +8,7 @@ import { appServer } from './helpers/app-server.mjs';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const HOME = useTempHome(after);
 const REAL = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
@@ -876,7 +877,7 @@ test('flag on: Setup stores the OpenAI key as a reference', async () => {
   const { tmpdir } = await import('node:os');
   const { writeFakeState } = await import('./helpers/os-store-fake.mjs');
   const { isVaultRef } = await import('../src/core/secrets/refs.mjs');
-  const state = join(mkdtempSync(join(tmpdir(), 'worca-setup-fake-')), 'state.json');
+  const state = join(tmpDir('worca-setup-fake-'), 'state.json');
   writeFakeState(state, { state: 'available' });
   const prev = { WORCA_FLAGS: process.env.WORCA_FLAGS, WORCA_TEST_OS_STORE: process.env.WORCA_TEST_OS_STORE };
   Object.assign(process.env, { WORCA_FLAGS: 'secretVault', WORCA_TEST_OS_STORE: state });
@@ -899,7 +900,7 @@ test('flag on, store locked before vaulting: a reference that appears before the
   const { mkdtempSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { writeFakeState } = await import('./helpers/os-store-fake.mjs');
-  const dir = mkdtempSync(join(tmpdir(), 'worca-setup-locked-'));
+  const dir = tmpDir('worca-setup-locked-');
   const state = join(dir, 'state.json');
   writeFakeState(state, { state: 'locked' });
   const prev = { WORCA_FLAGS: process.env.WORCA_FLAGS, WORCA_TEST_OS_STORE: process.env.WORCA_TEST_OS_STORE, WORCA_HOME: process.env.WORCA_HOME };

@@ -6,11 +6,11 @@
 // (settings.json) + WORCA_HOME (DB).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { readFileSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let srv, base, mod, homeDir, worcaHomeDir;
 const prevEnv = {
@@ -21,8 +21,8 @@ const JSONH = { 'Content-Type': 'application/json' };
 const MODEL = { model: 'claude-opus-5-5', effort: 'high' };
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askmodel-home-'));
-  worcaHomeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askmodel-whome-'));
+  homeDir = tmpDir('worca-cc-askmodel-home-');
+  worcaHomeDir = tmpDir('worca-cc-askmodel-whome-');
   process.env.HOME = homeDir; process.env.USERPROFILE = homeDir; process.env.WORCA_HOME = worcaHomeDir;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_MOCK = '1';

@@ -4,21 +4,21 @@
 // sidecar still loads (it just carries no ports, and resolveGraph refuses it).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { writeFileSync, rmSync } from 'node:fs';
 import { readdirSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { validateMetaV2, DEFAULT_ORDER } from '../src/shared/graph/agent-meta.mjs';
 import { MOCK_WRITER_ROLES } from '../src/core/claude-runner.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const AGENTS_DIR = fileURLToPath(new URL('../agents/', import.meta.url));
 const rawSidecars = () => readdirSync(AGENTS_DIR).filter((f) => f.endsWith('.meta.json'))
   .map((f) => JSON.parse(readFileSync(join(AGENTS_DIR, f), 'utf8')));
 
 const scratch = [];
-function tmp() { const d = mkdtempSync(join(tmpdir(), 'worca-cc-schema-')); scratch.push(d); return d; }
+function tmp() { const d = tmpDir('worca-cc-schema-'); scratch.push(d); return d; }
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true }); });
 
 function writeMeta(dir, key, fields) {

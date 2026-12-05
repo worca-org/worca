@@ -7,7 +7,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
@@ -17,6 +17,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const CLI = resolve(fileURLToPath(import.meta.url), '..', '..', 'src', 'cli', 'worca-cc.mjs');
 
@@ -264,7 +265,7 @@ test('--memory-scope global with --workflow wf_memory_defrag runs a mock defragm
 // Settings › Memory: the CLI start path constructs the same orchestrator, so the defragment pair is
 // resolved there too — no CLI-side code. --model is the pair named at start and wins.
 test('a CLI defragment run picks up the Settings › Memory pair; --model named at start wins and drops the setting\'s effort', () => {
-  const home = mkdtempSync(join(tmpdir(), 'worca-cc-cliargs-dmhome-'));
+  const home = tmpDir('worca-cc-cliargs-dmhome-');
   scratch.push(home);
   mkdirSync(join(home, '.worca-cc'), { recursive: true });
   writeFileSync(join(home, '.worca-cc', 'settings.json'), JSON.stringify({ memory: { defrag: { model: 'claude-haiku-4-5', effort: 'high' } } }));

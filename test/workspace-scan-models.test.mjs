@@ -4,9 +4,7 @@
 // HOME, so HOME is sandboxed and the test runner's HOME guard lifted.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm, readFile } from 'node:fs/promises';
 
 import { WORKSPACE_SCAN_DEFAULT_MODELS } from '../src/core/graph/builtin-workflows.mjs';
 import {
@@ -14,10 +12,11 @@ import {
 } from '../src/core/settings.mjs';
 import { resolveScanModels, describeScanModels } from '../src/core/workspace-scan-run.mjs';
 import { jobScanModels, resolveJobModel } from '../src/core/model-roles.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let home; const prev = {};
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-wsscan-models-'));
+  home = tmpDir('worca-wsscan-models-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prev[k] = process.env[k];
   process.env.HOME = home; process.env.USERPROFILE = home;
   delete process.env.WORCA_HOME;

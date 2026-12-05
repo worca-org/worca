@@ -16,7 +16,7 @@ import { applyTagRules } from '../../../src/core/tag-dimensions.mjs';
 import { runExecEnvOpts } from '../../../src/core/settings-cascade.mjs';
 import { normaliseLabels } from '../../../src/shared/run-labels.mjs';
 import { normaliseTags } from '../../../src/shared/run-tags.mjs';
-import { branchNeeds, sourceBranchRefusal, targetsForBody } from '../../../src/core/chat-source-branch-gate.mjs';
+import { chatCardBranchGate, fixedBranchRef } from '../../../src/core/chat-source-branch-gate.mjs';
 import { gitAvailable } from '../../../src/core/git-available.mjs';
 import { actorOf } from '../../../src/core/identity.mjs';
 import { scopePrSetting } from '../../../src/core/pr-auto.mjs';
@@ -30,6 +30,9 @@ import { createRunSequence, noteMemberPipeline, prepareRunSequence, readRunSeque
 import { sequenceStopHead, sequenceStopLine } from '../../../src/shared/run-sequence-words.mjs';
 import { assertRunnableWorkflow, readWorkflow } from '../../../src/core/workflows.mjs';
 import { currentBranch, isValidSourceRef } from '../../../src/core/worktree.mjs';
+import { isSafeBranchName, resolveSourceRef } from '../../../src/core/git-sync.mjs';
+import { effectiveSyncSettings } from '../../../src/core/project-sync.mjs';
+import { projectKey } from '../../../src/core/store.mjs';
 import { AGENTS_DIR, DRAIN, DRAIN_REFUSAL, ResumeError, attachAskFollower, badRequest, broadcast, emitChanged, flipCard, liveProbe, liveAskOf, projectDirForKey, resumeRun,
   runEngineOpts, scheduledStartRefusal, schedulerTick, serverMockMode, storedDefaultTags } from '../../server.mjs';
 
@@ -136,7 +139,14 @@ const prepareDeps = () => ({
   projectDirOf: (key) => projectDirForKey(key),
   workModeOf: async (projectDir) => workModeForStart({ projectDir }, { getProjectByPath, gitAvailable }),
   currentBranch: (projectDir) => currentBranch(projectDir),
-  branchExists: (projectDir, ref) => isValidSourceRef(projectDir, ref),
+  // POST /api/run's rule: a ref that resolves here, or a branch only on the project's sync remote (the harness makes the
+  // local branch, _ensureLocalSource). A Fixed branch the card's gate filled passes the same way (fixedBranchRef).
+  branchExists: async (projectDir, ref) => {
+    if (await isValidSourceRef(projectDir, ref)) return true;
+    if (!isSafeBranchName(ref)) return false;
+    const r = await resolveSourceRef(projectDir, ref, { remote: effectiveSyncSettings(projectKey(projectDir)).remote });
+    return !!(r && r.ok && r.remoteOnly);
+  },
   readWorkflow: (id) => readWorkflow(id),
   // The start's own workflow gate (assertRunnableWorkflow: archived, a disabled plugin's, an invalid graph) runs on every fire.
   runnableRefusal: async (id) => { try { await assertRunnableWorkflow(id); return null; } catch (err) { return { error: err && err.message ? err.message : String(err), code: err && err.code }; } },
@@ -187,14 +197,17 @@ async function startFromCard(req, res, b) {
   if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
   const key = `${threadId}:${cardId}`;
   if (cardsStarting.has(key)) return res.status(409).json({ error: 'This card is being started.' });
-  const picked = b.sourceBranch === undefined || b.sourceBranch === null ? null : b.sourceBranch;
+  let picked = b.sourceBranch === undefined || b.sourceBranch === null ? null : b.sourceBranch;
   const cardBranch = typeof card.sourceBranch === 'string' && card.sourceBranch.trim() ? card.sourceBranch : null;
   if (cardBranch && picked !== null) return badRequest(res, 'This card already names its branch.');
   cardsStarting.add(key);   // set before the first await: a second press meets it
   try {
     if (!cardBranch && picked === null) {
-      const needs = branchNeeds(await targetsForBody({ projectDir: card.projectDir }), {});
-      if (needs.length) return res.status(400).json(sourceBranchRefusal(needs));
+      // The run card's gate (#1820): `require` refuses, a Fixed branch fills in (or refuses when it is gone).
+      const asked = { projectDir: card.projectDir };
+      const refused = await chatCardBranchGate(asked, { resolveRef: fixedBranchRef });
+      if (refused) return res.status(400).json(refused);
+      picked = asked.sourceBranch ?? null;
     }
     const r = await prepareRunSequence(sequenceInputFromCard(card, { threadId, cardId, actor: actorOf(req), sourceBranch: picked }), prepareDeps());
     if (!r.ok) return refuse(res, r);

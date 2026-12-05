@@ -1,9 +1,8 @@
 // test/workflow-live-version.test.mjs — D2: once a workflow has versions, new runs use the version in use.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
+import { tmpDir } from './helpers/tmp.mjs';
 
 process.env.WORCA_FLAGS = 'workflowTests';          // before the flag module is first read
 const { writeGraphWorkflow, readRunnableWorkflow, assertRunnableWorkflow, resolveGraph } = await import('../src/core/workflows.mjs');
@@ -13,7 +12,7 @@ const { loadAgentRegistry } = await import('../src/core/agent-registry.mjs');
 
 const homes = [];
 beforeEach(async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-wflive-'));
+  const dir = tmpDir('worca-cc-wflive-');
   homes.push(dir); _resetForTests(); process.env.WORCA_HOME = dir;
 });
 after(async () => { _resetForTests(); delete process.env.WORCA_HOME; delete process.env.WORCA_FLAGS; await Promise.all(homes.map((d) => rm(d, { recursive: true, force: true }))); });

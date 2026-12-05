@@ -4,8 +4,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { writeFileSync, readFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync, readFileSync, existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { createFakeE2b } from '../src/core/exec-env/e2b-fake.mjs';
 import { E2bExecEnv } from '../src/core/exec-env/e2b-env.mjs';
@@ -15,6 +14,7 @@ import { scratchDirs, fixture, makeEnvOpts, git } from './helpers/e2b-fixture.mj
 import { worcaHome } from '../src/core/projects.mjs';
 import { cursorReplyLines } from './helpers/fake-cursor.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'e2b mode is POSIX-only' : false };
 const { tmp, cleanup } = scratchDirs(); after(cleanup);
@@ -295,7 +295,7 @@ test('codex runs in the sandbox: the template CLI, the relay provider with a dum
 
 test('codex without a server key is refused, even with a ChatGPT sign-in (auth.json) on this machine: none goes into a sandbox', POSIX, () =>
   withEnv({ ...HOSTILE, OPENAI_API_KEY: undefined, CODEX_API_KEY: undefined }, async () => {
-    const hostHome = mkdtempSync(join(tmpdir(), 'worca-codex-home-')); writeFileSync(join(hostHome, 'auth.json'), '{"tokens":{"refresh_token":"rt-host"}}');
+    const hostHome = tmpDir('worca-codex-home-'); writeFileSync(join(hostHome, 'auth.json'), '{"tokens":{"refresh_token":"rt-host"}}');
     let ran = false;
     const { f, env } = await started({ env: { CODEX_HOME: hostHome } }, { onCommand: (cmd) => { if (cmd.startsWith("'codex'")) ran = true; return null; } });
     await assert.rejects(runClaude({ engine: 'codex', cwd: f.repo, prompt: 'hello', execEnv: env, bin: '/nonexistent/codex' }),

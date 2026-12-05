@@ -315,7 +315,7 @@ function api(rec) {
     const method = (opts.method || 'GET').toUpperCase();
     const path = url.split('?')[0];
     const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
-    if (path === '/api/run-defaults') return json({ engine: { value: 'claude' }, execEnv: { value: 'local' }, pr: { open: { value: 'draft' } }, chatSourceBranch: { mode: 'current', needs: [] } });
+    if (path === '/api/run-defaults') return json({ engine: { value: 'claude' }, execEnv: { value: 'local' }, pr: { open: { value: 'draft' } }, chatSourceBranch: rec.gate || { mode: 'current', needs: [] } });
     if (/\/cards\/card_/.test(url) && method === 'POST') { (rec.cardBodies ||= []).push(JSON.parse(opts.body)); return json({ ok: true }); }
     if (url.startsWith(`/api/ask/threads/${TID}`) && method === 'GET') return json({ thread: THREAD, messages: [], attachments: [], runLinks: [], inFlight: null });
     return json({});
@@ -412,6 +412,15 @@ test('Decline on the panel: the dismissed line\'s Undo takes the focus, whether 
     assert.equal(q(ctx, '.rpc-line-act').textContent, 'Undo');
     ctx.panel.destroy();
   }
+});
+
+test('cardRunDefaults carries the Fixed branch: the card names it (#1820)', async () => {
+  registerRunProposalCard();
+  seq = 3;
+  const { ctx } = await openWith({ ...CARD, sourceBranch: null }, { rec: { gate: { mode: 'fixed', source: 'project', branch: 'release/x', needs: [] } } });
+  assert.equal(q(ctx, '.rpc-branch-from').textContent, 'Fixed branch: release/x');
+  assert.equal(q(ctx, '.rpc-pick-branch'), null);
+  ctx.panel.destroy();
 });
 
 test('routing: a started plain card is the one line in place, not the progress card', async () => {

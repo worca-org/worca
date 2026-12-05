@@ -112,19 +112,25 @@ app.get('/api/ask/threads', (req, res) => {
     // #948 s2: the Chats column pages (show / sort / cursor). Without them the answer keeps today's top-level keys.
     const cursor = typeof req.query.cursor === 'string' && req.query.cursor ? req.query.cursor : null;
     // A cursor alone pages Show = All, so `total` and the rows describe the same set.
-    const show = ['all', 'needs', 'archived'].includes(req.query.show) ? req.query.show : (cursor ? 'all' : null);
+    const designsOn = flagEnabled('design');
+    // show=designs: the chats with a design (the View menu's Designs). With the design flag off it reads as All.
+    const asked = req.query.show === 'designs' && !designsOn ? 'all' : req.query.show;
+    const show = ['all', 'needs', 'archived', 'designs'].includes(asked) ? asked : (cursor ? 'all' : null);
     if (show) {
       const sort = THREAD_SORTS.includes(req.query.sort) ? req.query.sort : 'activity';
       const needIds = [...askFollowers.keys()].filter((tid) => askWaitingCount(tid) > 0);
-      // designs=1: the column beside Design lists only chats with a design; `total` and `counts` count those too.
+      // show=designs lists only chats with a design (`counts.designs`); the other counts stay over every chat. The old designs=1 narrows them all.
       const base = { visibleTo, mode, query, designs: req.query.designs === '1' };
-      const page = askListThreadsPage({ ...base, limit, sort, cursor, show: show === 'needs' ? 'all' : show, ids: show === 'needs' ? needIds : null });
+      const pageBase = { ...base, designs: show === 'designs' || base.designs };
+      const pageShow = show === 'needs' || show === 'designs' ? 'all' : show;
+      const page = askListThreadsPage({ ...pageBase, limit, sort, cursor, show: pageShow, ids: show === 'needs' ? needIds : null });
       const counts = {
         all: askCountThreads({ ...base, show: 'all' }),
         needs: askCountThreads({ ...base, show: 'all', ids: needIds }),
         archived: askCountThreads({ ...base, show: 'archived' }),
+        ...(designsOn ? { designs: askCountThreads({ visibleTo, mode, query, designs: true, show: 'all' }) } : {}),
       };
-      return res.json({ threads: withOrigins(page.threads), cursor: page.cursor, total: counts[show], counts });
+      return res.json({ threads: withOrigins(page.threads), cursor: page.cursor, total: counts[show] ?? counts.all, counts });
     }
     const threads = withOrigins(askListThreads({ limit, visibleTo, mode, query }));
     // total = EVERY saved chat (the History popover's meter), not the capped page above; while searching, the chats

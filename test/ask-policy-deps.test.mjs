@@ -5,9 +5,7 @@
 // the workspace policy home, routing — plus defaultPolicyDeps().policy.read.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { git, makeOrigin, cloneAs, useGitSandbox } from './helpers/metrics-git.mjs';
 import { addProject, listProjects } from '../src/core/projects.mjs';
@@ -17,9 +15,10 @@ import { POLICY_BRANCH, POLICY_FILE, publishPolicy, resolveProjectPolicy, policy
 import { _testing as metricsTesting } from '../src/core/metrics/sync.mjs';
 import { validatePolicyChange, applyPolicyChange, defaultPolicyDeps } from '../src/core/ask/policy-deps.mjs';
 import { scopePolicyValue } from '../src/core/policy/scope.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const skip = process.platform === 'win32' ? 'pre-receive hooks / sh not portable to win32' : false;
-const root = mkdtempSync(join(tmpdir(), 'worca-ask-policy-deps-'));
+const root = tmpDir('worca-ask-policy-deps-');
 useGitSandbox(before, after);
 useTempHome(after);
 after(() => rmSync(root, { recursive: true, force: true }));

@@ -1,11 +1,11 @@
 // test/secrets-flag.test.mjs — the secretVault flag: the one gate later slices call; in this slice it changes nothing.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, statSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, readdirSync, statSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpDir } from './helpers/tmp.mjs';
 
-const HOME = mkdtempSync(join(tmpdir(), 'worca-secrets-flag-'));
+const HOME = tmpDir('worca-secrets-flag-');
 const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK, FLAGS: process.env.WORCA_FLAGS };
 process.env.HOME = HOME;
 process.env.USERPROFILE = HOME;

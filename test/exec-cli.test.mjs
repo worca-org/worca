@@ -2,11 +2,11 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { execCli, cliRefusal, _testing } from '../src/core/engines/exec-cli.mjs';
+import { writeFileSync, rmSync } from 'node:fs';
+import { execCli, cliRefusal, cliCause, _testing } from '../src/core/engines/exec-cli.mjs';
 import { _testing as resolverTesting } from '../src/core/cli-resolve.mjs';
 import { GEMINI_CLI } from '../src/core/engines/cli-specs.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const savedPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
 const savedPath = process.env.PATH;
@@ -25,6 +25,12 @@ test('off win32 the bin and args go to execFile as given, with windowsHide', asy
   _testing.set({ execFile: (file, args, options, cb) => { calls.push([file, args, options]); cb(null, 'ok', ''); } });
   await run('gemini', ['--version'], { timeout: 5 });
   assert.deepEqual(calls, [['gemini', ['--version'], { windowsHide: true, timeout: 5 }]]);
+});
+
+test('cliCause: not there (ENOENT) is missing; there but not runnable is cli', () => {
+  assert.equal(cliCause({ code: 'ENOENT' }), 'missing');
+  for (const code of ['EACCES', 'EINVAL', 127, undefined]) assert.equal(cliCause({ code }), 'cli', String(code));
+  assert.equal(cliCause(null), 'cli');
 });
 
 test('an ENOENT is tagged with the resolver explanation, and cliRefusal replaces the install tail with it', async () => {
@@ -57,7 +63,7 @@ test('win32 pure-JS shim: execFile receives node + the entry script + the args',
   resolverTesting.set({ readFile: () => shimText });
   const seen = [];
   _testing.set({ execFile: (f, a, o, cb) => { seen.push([f, a, o.windowsHide]); cb(null, '', ''); } });
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-execcli-'));
+  const dir = tmpDir('worca-cc-execcli-');
   try {
     writeFileSync(join(dir, 'gemini.cmd'), '');
     writeFileSync(join(dir, 'g.js'), '');

@@ -4,9 +4,8 @@
 // chat and no brief loads it until a person approves it in the Memory view (Save re-stamps it `user`).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, readFile, readdir } from 'node:fs/promises';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rm, writeFile, readFile, readdir } from 'node:fs/promises';
+import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
@@ -26,6 +25,7 @@ import { RESULTS_FILE } from '../src/core/results.mjs';
 import { RUN_LOG_FILE } from '../src/core/run-log.mjs';
 import { memoryUsageRoot } from '../src/core/memory-usage.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'e2b mode is POSIX-only' : false, timeout: 180_000 };
 const CAPS = { softBytesPerFile: 8192, hardBytesPerFile: 32768, maxFilesPerScope: 50, hookMaxChars: 160 };
@@ -33,7 +33,7 @@ const NOW = '2026-10-21T10:00:00.000Z';
 const KEY = 'beta-2222bbbb';
 useTempHome(after, 'worca-mem-held-home-');
 // Settings live under $HOME/.worca-cc: never the developer's real file.
-const userHome = mkdtempSync(join(tmpdir(), 'worca-mem-held-user-'));
+const userHome = tmpDir('worca-mem-held-user-');
 const prevHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 process.env.HOME = userHome; process.env.USERPROFILE = userHome;
 after(() => {
@@ -43,7 +43,7 @@ after(() => {
 });
 const dirs = [];
 after(() => Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))));
-const tmp = async (p = 'worca-mem-held-') => { const d = await mkdtemp(join(tmpdir(), p)); dirs.push(d); return d; };
+const tmp = async (p = 'worca-mem-held-') => { const d = tmpDir(p); dirs.push(d); return d; };
 const one = [{ projectKey: KEY, projectName: 'Beta' }];
 
 async function seeded() {

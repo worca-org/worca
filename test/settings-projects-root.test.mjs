@@ -17,8 +17,7 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm, mkdir, writeFile, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,6 +36,7 @@ import { _resetForTests } from '../src/core/db.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { existsSync } from 'node:fs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let home, srv, apiBase;
 const prev = {};
@@ -45,7 +45,7 @@ const projectsHome = () => join(home, '.worca-cc', 'projects');
 
 /** A throwaway directory (registered for cleanup). */
 async function tmp(prefix = 'worca-cc-pr-') {
-  const dir = await mkdtemp(join(tmpdir(), prefix));
+  const dir = tmpDir(prefix);
   scratch.push(dir);
   return dir;
 }
@@ -79,7 +79,7 @@ async function withWarnings(fn) {
 }
 
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-projroot-'));
+  home = tmpDir('worca-cc-projroot-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK',
     'WORCA_PROJECTS_ROOT']) prev[k] = process.env[k];
   process.env.HOME = home;

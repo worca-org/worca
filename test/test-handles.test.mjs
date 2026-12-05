@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const rmOpts = { recursive: true, force: true, maxRetries: 10, retryDelay: 50 };
 const H = () => import('../tools/test-handles.mjs');
@@ -27,7 +27,7 @@ test('handleWarning is the exact warning line', async () => {
 
 test('sidecarName is stable for a path and its symlinked alias', async () => {
   const { sidecarName } = await H();
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-handles-'));
+  const dir = tmpDir('worca-cc-handles-');
   try {
     const f = join(dir, 'a.test.mjs');
     writeFileSync(f, '');
@@ -45,7 +45,7 @@ test('preloadUrl carries the directory in the query', async () => {
 
 test('readHandles: null for a missing or garbage sidecar, the list (then deletes it) for a valid one', async () => {
   const { readHandles, sidecarName } = await H();
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-handles-'));
+  const dir = tmpDir('worca-cc-handles-');
   try {
     const f = join(dir, 'a.test.mjs');
     writeFileSync(f, '');
@@ -68,7 +68,7 @@ test('the preload acts in the test file\'s own process only: a forked child and 
   const { preloadUrl } = await H();
   const { spawnSync } = await import('node:child_process');
   const { readdirSync } = await import('node:fs');
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-handles-'));
+  const dir = tmpDir('worca-cc-handles-');
   try {
     const handles = join(dir, 'handles');
     mkdirSync(handles);
@@ -91,7 +91,7 @@ test('the preload acts in the test file\'s own process only: a forked child and 
 
 test('readHandles: a sidecar naming anything but plain handle type names is ignored', async () => {
   const { readHandles, sidecarName } = await H();
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-handles-'));
+  const dir = tmpDir('worca-cc-handles-');
   try {
     const f = join(dir, 'a.test.mjs');
     writeFileSync(f, '');

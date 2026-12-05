@@ -166,6 +166,25 @@ test('Escape on a button of a half-answered waiting question keeps the panel and
   assert.equal(notes.value, 'half a thought');
 });
 
+test('Escape on the Send button of the row\'s Ask for changes field keeps the panel and the draft', async () => {
+  // Run page restyle run 07: the row that needs you opens chat/ask-changes.mjs's field under it; Send is a button, not
+  // a text field, and the draft lives in the input beside it.
+  const { renderAskChanges } = await import('../ui/public/chat/ask-changes.mjs');
+  const ctx = await bootLive();
+  const screen = await openPanel(ctx, 'r1');
+  const field = renderAskChanges(ctx.window.document, { onSend: async () => {} });
+  screen.querySelector('.rov-lead > .rov-need').append(field.el);
+  const input = field.el.querySelector('input');
+  input.value = 'Rename the flag';
+  input.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
+  const send = field.el.querySelector('.ask-changes-send');
+  send.focus();
+  esc(ctx, send);
+  await ctx.settle();
+  assert.equal(panelOf(ctx).hidden, false);
+  assert.equal(input.value, 'Rename the flag');
+});
+
 test('Escape is taken (defaultPrevented) and hands focus back to the opener', async () => {
   const ctx = await bootLive();
   const doc = ctx.window.document;

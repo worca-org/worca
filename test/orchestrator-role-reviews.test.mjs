@@ -6,9 +6,8 @@
 // It needs the orchestrator and a git dir (no browser, no server).
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { rm, readFile } from 'node:fs/promises';
 import { mkdirSync, readFileSync, writeFileSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -23,6 +22,8 @@ import { GRAPH_DEFAULT_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs'
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { DEFAULT_PERSPECTIVES, roleLabelOf } from '../src/shared/review/perspectives.mjs';
 import { roundCounts } from '../src/shared/review/findings.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
+import { checkoutNameIn } from '../src/core/worktree.mjs';
 
 useTempHome(after);
 
@@ -30,7 +31,7 @@ let sandboxHome;
 const prevEnv = {};
 const ENV = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK_ROLE_REVIEW'];
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-roles-home-'));
+  sandboxHome = tmpDir('worca-roles-home-');
   for (const k of ENV) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;
@@ -200,10 +201,11 @@ function parityNormalizer(orch, dir) {
   pairs.sort((a, b) => b[0].length - a[0].length);
   const id = orch.getState().id;
   const key = basename(storeDir);
+  const checkout = checkoutNameIn(key, dir);   // #411: the checkout dir, shortened on a long path
   return (s) => {
     let t = String(s);
     for (const [v, name] of pairs) t = t.split(v).join(name);
-    return t.split(id).join('$RUN').split(key).join('$KEY').replace(/\b\d\d-\d\d-\d\d-/g, '$TS-');
+    return t.split(id).join('$RUN').split(key).join('$KEY').split(`repos/${checkout}`).join('repos/$KEY').replace(/\b\d\d-\d\d-\d\d-/g, '$TS-');
   };
 }
 const sortKeys = (v) => (Array.isArray(v) ? v.map(sortKeys)

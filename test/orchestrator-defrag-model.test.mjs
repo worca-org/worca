@@ -5,9 +5,8 @@
 // pair the run started with. Mock runs; settings.json lives under a sandboxed HOME.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile, mkdir } from 'node:fs/promises';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rm, readFile, writeFile, mkdir } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -18,14 +17,15 @@ import { projectKey } from '../src/core/store.mjs';
 import { setNodeModel } from '../src/core/config.mjs';
 import { RUN_LOG_FILE } from '../src/core/run-log.mjs';
 import { readPipelineByKey, readPipelineForResume } from '../src/core/artifacts.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 // settings.json resolves under HOME; the detached run context reads the root layer at
 // WORCA_PROJECTS_ROOT — both pinned hermetic, as test/orchestrator-memory.test.mjs does.
 let sandboxHome; const prevEnv = {};
-const HERMETIC_ROOT = mkdtempSync(join(tmpdir(), 'worca-dmodel-proot-'));
+const HERMETIC_ROOT = tmpDir('worca-dmodel-proot-');
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-dmodel-home-'));
+  sandboxHome = tmpDir('worca-dmodel-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_PROJECTS_ROOT', 'WORCA_RUN_ROOT']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';

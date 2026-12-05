@@ -21,7 +21,7 @@ import { cardTarget, namedOf, runBodyFromCard, scheduleFieldsOf } from '../../..
 import { planInputOfCard } from '../../../src/shared/plan-input.mjs';
 import { proposalChips, shownChips } from '../../../src/shared/run-card-chips.mjs';
 import { scheduleShortText, workflowStepNames, splitBranchTail } from '../../../src/shared/run-card-words.mjs';
-import { SOURCE_BRANCH_TEXT } from '../../../src/shared/chat-source-branch.mjs';
+import { SOURCE_BRANCH_TEXT, fixedBranchLabel } from '../../../src/shared/chat-source-branch.mjs';
 import { NO_PROJECT_KEY, NO_PROJECT_NAME, NEEDS_REPO_NOTE } from '../../../src/shared/no-project.mjs';
 import { runModel, isFinishedState, RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { stateMark } from '../../../src/shared/chat-widgets/view.mjs';
@@ -357,7 +357,7 @@ export function buildRunProposalCard(block, ctx) {
     st.defaults = d || null;
     const g = d && d.chatSourceBranch;
     st.gate = g && Array.isArray(g.needs) ? g : null;
-    if (branchShown() && !card.sourceBranch && target === 'project' && !needsPick()) loadCurrent();
+    if (branchShown() && !card.sourceBranch && target === 'project' && !needsPick() && !fixedSource()) loadCurrent();
     paint();
   });
   need('cardOptions').then((o) => {
@@ -391,20 +391,21 @@ export function buildRunProposalCard(block, ctx) {
   /** "Chat runs: source branch" reaches this card: it names no branch and does not start on the run before it. */
   function gateApplies() { return branchShown() && !card.sourceBranch && !chainsOnPrevious(card); }
   function gateLoading() { return gateApplies() && st.gate === undefined && !st.forced; }
+  /** #1820: a failed defaults read (null) asks for nothing; the server checks the branch again at Start. */
   function needsPick() {
     if (target !== 'project' || !gateApplies()) return false;
     if (st.forced) return true;
-    if (st.gate === undefined) return false;
-    return st.gate === null || st.gate.needs.length > 0;
+    return Boolean(st.gate) && st.gate.needs.length > 0;
   }
+  /** #1820 "Fixed branch": the project's Fixed branch starts this card (the server fills it in at Start). */
+  function fixedSource() { return target === 'project' && gateApplies() && Boolean(st.gate) && st.gate.mode === 'fixed'; }
   function memberNeeds() {
     if (target !== 'workspace' || !gateApplies()) return [];
     const members = Array.isArray(card.members) ? card.members : [];
     const nameOf = (key) => (members.find((m) => m && m.projectKey === key) || {}).name || key;
     let needs;
     if (st.forced) needs = st.forced.map((k) => (typeof k === 'string' ? { key: k, name: nameOf(k) } : k));
-    else if (st.gate === undefined) return [];
-    else if (st.gate === null) needs = members.map((m) => ({ key: m.projectKey, name: m.name }));
+    else if (!st.gate) return [];   // loading, or a failed read (#1820: the server checks again at Start)
     else needs = st.gate.needs;
     const byKey = isObject(card.sourceBranchByKey) ? card.sourceBranchByKey : {};
     return needs.filter((n) => n && !(n.key && byKey[n.key])).map((n) => n.name || n.key);
@@ -436,6 +437,7 @@ export function buildRunProposalCard(block, ctx) {
     if (card.sourceBranch) source = sourceText = card.sourceBranch;
     else if (target === 'workspace') sourceText = 'current branches';
     else if (needsPick() || (st.picked && gateApplies())) source = sourceText = st.picked;
+    else if (fixedSource()) sourceText = fixedBranchLabel(st.gate.branch);
     else sourceText = st.current || 'current branch';
     const parts = [icon(doc, 'git', 14)];
     if (target === 'project' && !card.sourceBranch && gateApplies() && (needsPick() || st.picked)) {
@@ -1017,7 +1019,7 @@ export function buildRunSequenceCard(block, ctx) {
     st.defaults = d || null;
     const g = d && d.chatSourceBranch;
     st.gate = g && Array.isArray(g.needs) ? g : null;
-    if (gateApplies() && !needsPick()) {
+    if (gateApplies() && !needsPick() && !fixedSource()) {
       need('branchesOf', card.projectDir).then((b) => {
         if (st.dead || !b || !b.current || b.current === 'HEAD') return;
         st.current = b.current;
@@ -1031,12 +1033,14 @@ export function buildRunSequenceCard(block, ctx) {
   /** "Chat runs: source branch" reaches the card when it names no branch (plan 04's door applies it at Start). */
   function gateApplies() { return branchShown() && !card.sourceBranch; }
   function gateLoading() { return gateApplies() && st.gate === undefined && !st.forced; }
+  /** #1820: a failed defaults read (null) asks for nothing; the door checks the branch again at Start. */
   function needsPick() {
     if (!gateApplies()) return false;
     if (st.forced) return true;
-    if (st.gate === undefined) return false;
-    return st.gate === null || st.gate.needs.length > 0;
+    return Boolean(st.gate) && st.gate.needs.length > 0;
   }
+  /** #1820 "Fixed branch": member 1 starts from the project's Fixed branch (the door fills it in at Start). */
+  function fixedSource() { return gateApplies() && Boolean(st.gate) && st.gate.mode === 'fixed'; }
   async function openPicker(anchor) {
     if (st.starting) return;
     if (!st.branches) st.branches = need('branchesOf', card.projectDir);
@@ -1051,7 +1055,7 @@ export function buildRunSequenceCard(block, ctx) {
   function paintBranch() {
     if (!branchShown()) { branch.remove(); return; }
     const picking = gateApplies() && (needsPick() || st.picked);
-    const sourceText = card.sourceBranch || (picking ? st.picked : (st.current || 'current branch'));
+    const sourceText = card.sourceBranch || (picking ? st.picked : fixedSource() ? fixedBranchLabel(st.gate.branch) : (st.current || 'current branch'));
     const parts = [icon(doc, 'git', 14)];
     if (picking) {
       const pick = button('link-btn rpc-pick-branch', st.picked || 'Pick a branch');

@@ -135,7 +135,7 @@ test('sequenceInputFromCard: members in position order, a plan through planInput
 let started = null; // the first test's sequence and chat, followed by the link test
 
 test('the card door builds the members from the card, starts them, and flips the card to started with sequenceId', async () => {
-  mode('ask');
+  mode('require');
   const link = sequenceCard({ sourceBranch: branch, named: ['guardrails', 'pr'], guardrailsId: 'permissive', pr: { open: 'none', mode: 'one' } });
   const r = await door(link);
   assert.equal(r.status, 201, JSON.stringify(r.body));
@@ -283,7 +283,7 @@ test('the card door type-checks its ids before any read (Δ1): a non-string or i
 });
 
 test('two presses at the same moment start one sequence: the second answers 409 This card is being started.', async () => {
-  mode('ask');
+  mode('require');
   const link = sequenceCard({ sourceBranch: branch });
   const ws = new WebSocket(`${wsBase}?threadId=${link.askThreadId}`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const frames = [];
@@ -314,7 +314,7 @@ test('two presses at the same moment start one sequence: the second answers 409 
 });
 
 test('the picked branch is used when the card names none', async () => {
-  mode('ask');
+  mode('require');
   const link = sequenceCard();
   const r = await door({ ...link, sourceBranch: PICKED });
   assert.equal(r.status, 201, JSON.stringify(r.body));
@@ -335,9 +335,9 @@ test('a card that names a branch refuses another in the body', async () => {
   assert.deepEqual(counts(), before);
 });
 
-test("no branch under 'Ask me on the card' is refused with sourceBranchRefusal, and nothing is queued", async () => {
+test("no branch under 'Chat asks me' is refused with sourceBranchRefusal, and nothing is queued", async () => {
   const before = counts();
-  for (const m of ['ask', 'require']) {
+  for (const m of ['require']) {
     mode(m);
     const link = sequenceCard();
     const r = await door(link);
@@ -356,10 +356,10 @@ test("no branch under 'Ask me on the card' is refused with sourceBranchRefusal, 
   const again = await door({ ...link, sourceBranch: PICKED });
   assert.equal(again.status, 201, JSON.stringify(again.body));
   assert.equal(cardOf(link).sequenceId, again.body.id);
-  mode('ask');
+  mode('require');
 });
 
-test("no branch under 'Current (checked out)' starts from the checked-out branch", async () => {
+test("no branch under 'Auto (HEAD)' starts from the checked-out branch", async () => {
   mode('current');
   try {
     const link = sequenceCard();
@@ -367,7 +367,80 @@ test("no branch under 'Current (checked out)' starts from the checked-out branch
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(seqRow(r.body.id).source_branch, branch);
     assert.equal(cardOf(link).state, 'started');
-  } finally { mode('ask'); }
+  } finally { mode('require'); }
+});
+
+// Merge (#1820 × plan 04): a card with no branch on a Fixed branch project starts member 1 from that branch, as a run
+// card's Start does (chatCardBranchGate fills it in); a Fixed branch that is gone refuses before anything is queued.
+const fixedMode = (name) => writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': 'fixed', 'chat.sourceBranchFixed': name });
+test("fixed: member 1 starts from the project's Fixed branch", async () => {
+  fixedMode(PICKED);
+  try {
+    const link = sequenceCard();
+    const r = await door(link);
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(seqRow(r.body.id).source_branch, PICKED);
+    assert.equal(ticketRequest(memberRows(r.body.id)[0].ticket_id).sourceBranch, PICKED);
+    assert.equal(cardOf(link).state, 'started');
+  } finally { writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': 'require', 'chat.sourceBranchFixed': null }); }
+});
+
+test('fixed branch gone: 400 source-branch-fixed-missing, and nothing is queued', async () => {
+  fixedMode('release/gone');
+  try {
+    const link = sequenceCard();
+    const before = counts();
+    const r = await door(link);
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.equal(r.body.code, 'source-branch-fixed-missing');
+    assert.match(r.body.error, /release\/gone/);
+    assert.deepEqual(counts(), before, 'nothing is staged or queued');
+    assert.equal(cardOf(link).state, 'proposed');
+  } finally { writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': 'require', 'chat.sourceBranchFixed': null }); }
+});
+
+// Merge review cycle 1, M1: a branch that is only on the project's sync remote (a fresh clone that never checked out
+// `release/x`) starts, as POST /api/run accepts it (the harness makes the local branch). Both doors share prepare's
+// branch check: a Fixed branch the gate filled on the card's door, a branch named on the API door.
+test('a branch only on the remote starts: the Fixed branch on the card door, a named one on the API door; a nowhere branch is still refused', async () => {
+  const bare = await mkdtemp(join(tmpdir(), 'worca-cc-seq-card-origin-'));
+  const ticketIds = [];
+  try {
+    execFileSync('git', ['init', '-q', '--bare', bare]);
+    execFileSync('git', ['remote', 'add', 'origin', bare], { cwd: dir });
+    for (const name of ['release/x', 'release/y']) execFileSync('git', ['push', '-q', 'origin', `HEAD:refs/heads/${name}`], { cwd: dir });
+    for (const name of ['release/x', 'release/y']) {
+      assert.equal(execFileSync('git', ['branch', '--list', name], { cwd: dir, encoding: 'utf8' }).trim(), '', `${name} is not a local branch`);
+    }
+    fixedMode('release/x');
+    const link = sequenceCard();
+    const r = await door(link);
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(seqRow(r.body.id).source_branch, 'release/x');
+    const t1 = memberRows(r.body.id)[0].ticket_id;
+    ticketIds.push(t1);
+    assert.equal(ticketRequest(t1).sourceBranch, 'release/x');
+    assert.ok(runs.get(t1), "member 1's ticket fired: the start accepted the remote-only branch");
+    assert.equal(cardOf(link).state, 'started');
+
+    const api = { title: 'Remote base', projectKey: gitKey, workflowId: 'wf_default', mock: true,
+      members: [{ title: 'One', prompt: 'One' }, { title: 'Two', prompt: 'Two', dependsOn: [1] }] };
+    const named = await door({ ...api, sourceBranch: 'release/y' });
+    assert.equal(named.status, 201, JSON.stringify(named.body));
+    assert.equal(seqRow(named.body.id).source_branch, 'release/y');
+    ticketIds.push(memberRows(named.body.id)[0].ticket_id);
+    const before = counts();
+    const nowhere = await door({ ...api, sourceBranch: 'release/nowhere' });
+    assert.equal(nowhere.status, 400);
+    assert.match(nowhere.body.error, /^The branch release\/nowhere does not exist in /);
+    assert.deepEqual(counts(), before, 'nothing is staged or queued');
+  } finally {
+    await stopAndSettle(runs, (e) => ticketIds.includes(e.id));
+    writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': 'require', 'chat.sourceBranchFixed': null });
+    execFileSync('git', ['remote', 'remove', 'origin'], { cwd: dir });
+    for (const name of ['release/x', 'release/y']) { try { execFileSync('git', ['branch', '-D', name], { cwd: dir, stdio: 'ignore' }); } catch { /* never made locally */ } }
+    await rmWithRetry(bare);
+  }
 });
 
 /** The install default set to Permissive (an install from before v81) for one block. */
@@ -395,7 +468,7 @@ test('D9 / R-sec-2: on a Permissive install default, a card that names no set st
     const plain = await door(sequenceCard());
     assert.equal(plain.status, 201, JSON.stringify(plain.body));
     assert.equal(ticketRequest(memberRows(plain.body.id)[0].ticket_id).guardrailsId, 'normal');
-  } finally { mode('ask'); }
+  } finally { mode('require'); }
 });
 
 test('D9: a card moved to Normal on an engine Normal cannot hold is refused 409 GUARDRAILS_CARD_ENGINE, nothing created', async () => {
@@ -411,7 +484,7 @@ test('D9: a card moved to Normal on an engine Normal cannot hold is refused 409 
       assert.deepEqual(counts(), before);
       assert.equal(cardOf(link).state, 'proposed');
     });
-  } finally { mode('ask'); }
+  } finally { mode('require'); }
 });
 
 test('the card door against the card started elsewhere during its awaits: 409, nothing is created', async () => {
@@ -434,7 +507,7 @@ test('the card door against the card started elsewhere during its awaits: 409, n
       return;
     }
     assert.fail('the probe never met the first press inside its awaits');
-  } finally { mode('ask'); }
+  } finally { mode('require'); }
 });
 
 /** A sequence made in the core, linked to `threadId`, with a fake member run whose ticket is member 1's. */

@@ -5,15 +5,14 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { resolve, join } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { listSubAgents } from '../src/core/artifacts.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const CLI = resolve(fileURLToPath(import.meta.url), '..', '..', 'src', 'cli', 'worca-cc.mjs');
 const home = useTempHome(after, 'worca-cc-cliauto-home-');
@@ -113,7 +112,7 @@ test('finding 4: --no-human with an unanswerable stdin is refused BEFORE any row
 
 test('--night --yes: night mode owns the answers and prints each decision', async () => {
   // settings.json is read from $HOME: a clean one, so only the per-run opt-in makes the run eligible.
-  const userHome = mkdtempSync(join(tmpdir(), 'worca-cc-cliauto-night-home-'));
+  const userHome = tmpDir('worca-cc-cliauto-night-home-');
   scratch.push(userHome);
   const r = spawnSync(process.execPath, [CLI, '--project', freshRepo(), '--prompt', 'demo task', '--yes', '--night'],
     { env: { ...process.env, WORCA_HOME: home, WORCA_MOCK: '1', HOME: userHome, USERPROFILE: userHome }, encoding: 'utf8' });

@@ -3,15 +3,15 @@
 // own. Pure over temp dirs: the store root, the frozen set, the writable copy and the rules copy are all injected.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile, mkdir, unlink, readdir } from 'node:fs/promises';
+import { rm, readFile, writeFile, mkdir, unlink, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { mountMemory, readFrozenSet, frozenManifest, writeFrozenCopies, renderRoleNotes, syncHash } from '../src/core/memory-sync.mjs';
 import { captureProposals, listProposals, approveProposal, rejectProposal, proposalsDir } from '../src/core/memory-proposals.mjs';
 import { writeMemory, readMemory, listMemory, GLOBAL_SCOPE, projectScope } from '../src/core/memory-store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const cleanup = [];
@@ -28,7 +28,7 @@ const sha256 = (t) => createHash('sha256').update(t, 'utf8').digest('hex');
 const refs = (list) => list.map((r) => `${r.scope}/${r.name}:${r.kind}`).sort();
 
 async function tmp(prefix) {
-  const d = await mkdtemp(join(tmpdir(), prefix));
+  const d = tmpDir(prefix);
   cleanup.push(d);
   return d;
 }

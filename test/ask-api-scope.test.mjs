@@ -1,15 +1,15 @@
 // test/ask-api-scope.test.mjs — P4 chat scope on the server (CONTRACT §4). Harness = ask-api-threads.test.mjs's.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { scopeRefusalText, noProjectRunText, scopeEventPrompt } from '../src/core/ask/scope.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -17,15 +17,15 @@ let homeDir, srv, base, wsBase, mod, prevHome;
 const JSONH = { 'Content-Type': 'application/json' };
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askscope-'));
+  homeDir = tmpDir('worca-cc-askscope-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   mod = await import('../ui/server.mjs');
   store = await import('../src/core/ask/store.mjs');
   const { addProject } = await import('../src/core/projects.mjs');
-  androidDir = await mkdtemp(join(tmpdir(), 'worca-cc-askscope-android-'));
-  iosDir = await mkdtemp(join(tmpdir(), 'worca-cc-askscope-ios-'));
+  androidDir = tmpDir('worca-cc-askscope-android-');
+  iosDir = tmpDir('worca-cc-askscope-ios-');
   android = (await addProject({ name: 'Shop Android', path: androidDir })).find((p) => p.name === 'Shop Android');
   ios = (await addProject({ name: 'Shop IOS', path: iosDir })).find((p) => p.name === 'Shop IOS');
   srv = mod.server;
@@ -126,7 +126,8 @@ test('P4 No project: a new chat starts in it; pinned:false strips every page tar
       await post(`/api/ask/threads/${t2.id}/messages`, { text: 'hi', ...MODEL, context: { view: 'new', projectDir: android.path } });
       assert.deepEqual(store.getThread(t2.id).context, { view: 'new', pinned: false });
       const legacy = await mod._testing.resolveAskContext(t2.id, { view: 'new', projectKey: android.key }, []);
-      assert.deepEqual([legacy.project, legacy.pinned], [{ name: 'Shop Android', key: android.key }, true]);
+      assert.deepEqual([legacy.project, legacy.pinned], [{ name: 'Shop Android', key: android.key, sourceBranch: { mode: 'current', source: 'default', branch: null } }, true]);
+      assert.deepEqual(legacy.project.sourceBranch, { mode: 'current', source: 'default', branch: null }, 'a fresh project reads Auto (HEAD)');
       const wsCtx = await mod._testing.resolveAskContext(t2.id, { view: 'new', pinned: true, workspaceId: 'wks-shop-0000abcd' }, []);
       assert.deepEqual([wsCtx.pinned, wsCtx.noProject], [true, undefined], 'a workspace scope is not No project');
     } },
@@ -419,7 +420,7 @@ test('the project or workspace page on screen: named apart from the scope, a top
   const h = await mod._testing.resolveAskContext(t.id, stored, []);
   assert.deepEqual([h.pageProject, h.project, h.noProject], [{ name: 'Shop IOS', key: ios.key }, undefined, true]);
   const same = await mod._testing.resolveAskContext(t.id, { view: 'project-detail', pinned: true, projectKey: ios.key, pageProjectKey: ios.key }, []);
-  assert.deepEqual([same.project, same.pageProject], [{ name: 'Shop IOS', key: ios.key }, undefined], "the scope's own page adds nothing");
+  assert.deepEqual([same.project, same.pageProject], [{ name: 'Shop IOS', key: ios.key, sourceBranch: { mode: 'current', source: 'default', branch: null } }, undefined], "the scope's own page adds nothing");
   const onWs = await mod._testing.resolveAskContext(t.id, { view: 'workspaces', pinned: true, projectKey: android.key, pageWorkspaceId: ws.id }, []);
   assert.deepEqual(onWs.pageWorkspace, { name: 'Shop on screen', id: ws.id });
   const wsScope = await mod._testing.resolveAskContext(t.id, { view: 'workspaces', pinned: true, workspaceId: ws.id, pageWorkspaceId: ws.id }, []);
@@ -436,7 +437,7 @@ test('scope from a pasted link: a No-project send switches to the one project th
   const { addProject } = await import('../src/core/projects.mjs');
   const dirs = [];
   const projectWith = async (name, origin) => {
-    const dir = await mkdtemp(join(tmpdir(), 'worca-cc-askscope-link-'));
+    const dir = tmpDir('worca-cc-askscope-link-');
     dirs.push(dir);
     await mkdir(join(dir, '.git'));
     if (origin === 'config-dir') await mkdir(join(dir, '.git', 'config'));

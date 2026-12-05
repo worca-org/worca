@@ -4,8 +4,7 @@
 import * as job from '../src/core/requirements/attachment-job.mjs';
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -18,6 +17,7 @@ import { REQUIREMENTS_READ_DENY_RULES } from '../src/core/ask/deny-rules.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
 import { getDb, prepare } from '../src/core/db.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-req-attjob-');
 beforeEach(() => { delete process.env.WORCA_MOCK; delete process.env.ORCH_MOCK; delete process.env.WORCA_MOCK_READ_MS; });
@@ -237,7 +237,7 @@ test('an inline read whose stream shows a tool call is discarded as UNCHECKED, t
 /** A node fake claude for the real runner: reports a Read of the copy on the stream, running the '*' PreToolUse hook
  *  for it (as Claude Code would: sh -c, the payload on stdin) only when `runHook`. */
 function fakeClaudeBin(runHook) {
-  const dir = mkdtempSync(join(tmpdir(), 'req-attjob-bin-'));
+  const dir = tmpDir('req-attjob-bin-');
   const bin = join(dir, 'fake-claude.mjs');
   writeFileSync(bin, `#!${process.execPath}
 import { spawnSync } from 'node:child_process';

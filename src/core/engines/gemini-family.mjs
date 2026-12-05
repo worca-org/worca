@@ -9,7 +9,7 @@
 // Verified on gemini 0.63.0 (its policy file also on 0.71.1) and qwen 0.25.0 (test/fixtures/gemini/README.md,
 // test/fixtures/qwen/README.md).
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { execCli, cliRefusal } from './exec-cli.mjs';
+import { execCli, cliRefusal, cliCause } from './exec-cli.mjs';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, relative, resolve, sep, isAbsolute } from 'node:path';
@@ -182,12 +182,12 @@ export function familyPreflight({ bin, cli, env = process.env, timeoutMs = 10000
     execCli(cli, bin, ['--version'], { timeout: timeoutMs, env: { ...process.env, ...env } }, (err) => {
       if (err && typeof err.code !== 'number') {
         resolve(/^(ENOENT|EACCES|EINVAL)$/.test(String(err.code))
-          ? { refusal: cliRefusal({ bin, err, install: `install ${label}, or point ${binEnv} at it` }) }
+          ? { refusal: cliRefusal({ bin, err, install: `install ${label}, or point ${binEnv} at it` }), cause: cliCause(err) }
           : { warning: `could not run ${bin} --version (${err.message})` });
         return;
       }
       if (err) { resolve({ warning: `${bin} --version exited with code ${err.code}` }); return; }
-      resolve(signedIn(env) ? {} : { refusal: `${bin} is not signed in — ${signInHint}` });
+      resolve(signedIn(env) ? {} : { refusal: `${bin} is not signed in — ${signInHint}`, cause: 'signin' });
     });
   });
 }

@@ -4,8 +4,7 @@
 // submitted — the text only fills the modal's textarea. `runClaudeImpl` is injected.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, mkdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   PR_DESCRIPTION_SYSTEM_PROMPT, DESCRIPTION_CAP, buildPrDescriptionPrompt, sanitizePrDescription,
@@ -17,11 +16,12 @@ import { persistResults, persistDiffPatch } from '../src/core/results.mjs';
 import { writeReview } from '../src/core/artifacts.mjs';
 import { AUX_EFFORT } from '../src/core/model-env.mjs';
 import { buildClaudeArgs } from '../src/core/claude-runner.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const MODELS = [{ id: 'claude-opus-5-5' }, { id: 'claude-sonnet-5-5' }, { id: 'claude-sonnet-5' }, { id: 'claude-sonnet-4-6' }, { id: 'claude-haiku-4-5' }];
 
 async function withRun(state, fn) {
-  const home = await mkdtemp(join(tmpdir(), 'worca-cc-prdesc-'));
+  const home = tmpDir('worca-cc-prdesc-');
   const prev = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
   _resetForTests();
   try {

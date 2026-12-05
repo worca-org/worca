@@ -5,8 +5,7 @@
 // WORCA_CODEX_LIVE_BIN names one (it serves the Responses API from test/helpers/fake-openai-responses.mjs).
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { addGlobalModel, updateProvider, setUtilityModels } from '../src/core/settings.mjs';
@@ -16,10 +15,11 @@ import { testModel, CODEX_ENDPOINT_NETWORK_HINT } from '../src/core/model-test.m
 import { fakeCodex } from './helpers/fake-codex.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { startFakeResponses, FAKE_RESPONSES_KEY } from './helpers/fake-openai-responses.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = { skip: process.platform === 'win32' };
 const dirs = [];
-const tmp = () => { const d = realpathSync(mkdtempSync(join(tmpdir(), 'codex-ep-'))); dirs.push(d); return d; };
+const tmp = () => { const d = realpathSync(tmpDir('codex-ep-')); dirs.push(d); return d; };
 const keep = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK, KEY: process.env.CX_EP_KEY };
 beforeEach(() => {
   const home = tmp();

@@ -4,8 +4,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
-import { existsSync, readFileSync, statSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, statSync, rmSync } from 'node:fs';
 import { resolve as pathResolve, join } from 'node:path';
 import { projectKey } from '../src/core/store.mjs';
 import { addProject, displayPath } from '../src/core/projects.mjs';
@@ -20,6 +19,7 @@ import {
 } from '../src/core/ask/store.mjs';
 import { proposalFor } from './helpers/auto-proposal-fixture.mjs';
 import { scopeRefusalText } from '../src/core/ask/scope.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -2543,7 +2543,7 @@ test('P3: a noProject proposal in a pinned chat is validated without the pin and
 });
 
 test('P4: the default workspaceMemberKeys reads the real workspace registry (a member proposal lands, a non-member is rejected)', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-askturn-wsm-'));
+  const dir = tmpDir('worca-askturn-wsm-');
   const WS = 'wks-real-0000abcd';
   getDb().prepare("INSERT INTO workspaces (id, name, description, created_at, updated_at) VALUES (?, 'Real', '', '2026-10-18T00:00:00Z', '2026-10-18T00:00:00Z')").run(WS);
   getDb().prepare('INSERT INTO workspace_projects (workspace_id, project_key, ordinal) VALUES (?, ?, 0)').run(WS, dir);
@@ -2600,7 +2600,7 @@ test('P4 propose_scope_switch RESULT: a child ok mints ONE proposed scope-switch
       assert.ok(!(getMessage(s.asst.id).blocks || []).some((b) => b.kind === 'card' || b.kind === 'notice'));
     } },
     { name: 'the default parent check (no injected validator) reads the registry and carries the display path (S22/S45)', run: async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'worca-ask-turn-scope-'));
+      const dir = tmpDir('worca-ask-turn-scope-');
       try {
         const p = (await addProject({ name: 'scopeturn', path: dir })).find((x) => x.name === 'scopeturn');
         const s = seed();
@@ -2611,7 +2611,7 @@ test('P4 propose_scope_switch RESULT: a child ok mints ONE proposed scope-switch
       } finally { rmSync(dir, { recursive: true, force: true }); }
     } },
     { name: 'the default parent check refuses what the child may not have seen: a turn that started with a scope (D6), and a project this chat already had a card about (U14)', run: async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'worca-ask-turn-scope-'));
+      const dir = tmpDir('worca-ask-turn-scope-');
       try {
         const p = (await addProject({ name: 'scopeturn2', path: dir })).find((x) => x.name === 'scopeturn2');
         const scoped = seed();

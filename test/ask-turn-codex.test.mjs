@@ -1,17 +1,16 @@
 // test/ask-turn-codex.test.mjs — an Ask turn on Codex (cascading-settings-design.md §4.6, D13, D15, §8 tests 16–17).
 import { test, after } from 'node:test';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createAskTurn, CODEX_NOT_READY_CODE, CODEX_SETUP_DOCS_URL } from '../src/core/ask/turn.mjs';
 import { createThread, appendMessage, getMessage, getThread } from '../src/core/ask/store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 // settings.json lives under $HOME/.worca-cc (the Ask slot, the Ask caps): HOME is a scratch dir too.
 const prevHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
-const scratchHome = mkdtempSync(join(tmpdir(), 'worca-2b-home-'));
+const scratchHome = tmpDir('worca-2b-home-');
 process.env.HOME = scratchHome; process.env.USERPROFILE = scratchHome; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 after(() => {
   for (const [k, v] of [['HOME', prevHome.HOME], ['USERPROFILE', prevHome.USERPROFILE], ['WORCA_TEST_ALLOW_HOME_FALLBACK', prevHome.ALLOW]]) {

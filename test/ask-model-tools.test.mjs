@@ -6,8 +6,7 @@
 // sandboxed HOME — which must never write.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { createModelChangeValidator, mergeEditPatch, maskEntry, LOCAL_MIN_WINDOW, MODEL_CHANGE_KINDS, MODEL_ERRORS } from '../src/core/ask/model-proposal.mjs';
@@ -15,6 +14,7 @@ import { applyModelChange, defaultModelDeps, validateModelChange } from '../src/
 import { createAskTools } from '../src/core/ask/tools.mjs';
 import { ASK_SYSTEM_RULES } from '../src/core/ask/prompt.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const LLAMA = { provider: 'openai', api: 'openai-chat', model: 'qwen', baseUrl: 'http://127.0.0.1:8080/v1', capabilities: { maxPromptTokens: 65536, maxOutputTokens: 8192 } };
 
@@ -404,7 +404,7 @@ test('rule 18 names the Models tabs and the OpenRouter row; no rule names the ol
 });
 
 // ── the setters' dry run, against a sandboxed HOME ───────────────────────────
-const home = mkdtempSync(join(tmpdir(), 'worca-cc-askmodel-home-'));
+const home = tmpDir('worca-cc-askmodel-home-');
 const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 after(() => {
   for (const [k, v] of [['HOME', prev.HOME], ['USERPROFILE', prev.USERPROFILE], ['WORCA_TEST_ALLOW_HOME_FALLBACK', prev.ALLOW]]) {

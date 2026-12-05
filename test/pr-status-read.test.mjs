@@ -5,8 +5,7 @@
 // stores live in a temp dir with a faked clock.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { readPrStatusFor, lookupHostOf, prUnknownFromStore, onRunEnded } from '../src/core/pr-status-read.mjs';
 import { pushBranch, createPr, markPrReady, closePr, lookupPrForBranch, _testing as gitInfo } from '../src/core/git-info.mjs';
@@ -16,6 +15,7 @@ import * as azurePr from '../src/core/pr/azure.mjs';
 import * as bitbucketPr from '../src/core/pr/bitbucket.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { withEnv } from './helpers/with-env.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const NOW = Date.parse('2026-11-15T12:00:00Z');
@@ -67,7 +67,7 @@ function host({ remote = 'git@github.com:o/r.git', upstream = null, pushed = tru
     if (args[1] === 'create') return ok(`${URL_}\n`);
     return ok('');
   });
-  const dir = mkdtempSync(join(tmpdir(), 'worca-prread-'));
+  const dir = tmpDir('worca-prread-');
   dirs.push(dir);
   store.useDir(dir); limits.useDir(dir);
   store.setNow(() => clock); limits.setNow(() => clock);

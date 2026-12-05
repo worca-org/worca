@@ -5,7 +5,7 @@
 // test-guard opt-in (WORCA_TEST_ALLOW_HOME_FALLBACK), like model-cost-override-surfaces.test.mjs.
 import { test, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -14,11 +14,12 @@ import { setNightMode, setNightModeToggle, addGlobalModel, setModelRoles } from 
 import { createPipeline } from '../src/core/artifacts.mjs';
 import { prepare } from '../src/core/db.mjs';
 import { readNightDecisions } from '../src/core/night/store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);                                  // sqlite under WORCA_HOME
 let home; const prev = {};
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-night-dm-'));
+  home = tmpDir('worca-night-dm-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prev[k] = process.env[k];
   process.env.HOME = home; process.env.USERPROFILE = home;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';    // the catalog reads the sandboxed settings.json
@@ -246,7 +247,7 @@ test('a review books aux "away" on the asking step, names its cost on the record
 test('a resumed run (a new harness on the SAME pipeline) never overwrites the first review\'s row', async () => {
   await setNightMode({ enabled: true, strategy: 'analysis', graceMinutes: 1 });
   await setNightModeToggle('on');
-  const dir = await mkdtemp(join(tmpdir(), 'night-aux2-'));
+  const dir = tmpDir('night-aux2-');
   try {
     const pipeline = await createPipeline(dir, { prompt: 'resume twice' });
     for (const qid of ['c2a', 'c2b']) {                           // first run, then the resumed harness
@@ -532,7 +533,7 @@ test('a project\'s team Deep role reaches the decider', async () => {
   await setNightMode({ enabled: true, strategy: 'analysis', graceMinutes: 1 });
   await setNightModeToggle('on');
   _resetRoleAuthForTests();
-  const proj = mkdtempSync(join(tmpdir(), 'worca-night-team-'));
+  const proj = tmpDir('worca-night-team-');
   await addProject({ name: 'night-team', path: proj });
   writeTeamPolicyPrefs(projectKey(proj), { present: true, hasOrigin: true, docKnown: true, slug: 'acme/gateway', headSha: 'abc1234', delegateTo: null,
     unknownSchema: false, warnings: [], checkedAt: new Date().toISOString(),

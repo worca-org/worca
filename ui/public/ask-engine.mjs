@@ -37,6 +37,13 @@ export function engineRefusalText(catalog, engine) {
   const r = catalog && catalog.refusals && typeof catalog.refusals === 'object' ? catalog.refusals[engine] : null;
   return r && typeof r.message === 'string' && r.message ? r.message : null;
 }
+/** The catalog's models a chat on `engine` cannot take (GET /api/ask/models `unavailable`: its chat descriptor rules
+ *  them out, as OpenCode Zen's free models): `[{id, label, engine, reason, short}]`, shown greyed out with `short`
+ *  (the row's words) and `reason` (its tip). */
+export function unavailableModels(catalog, engine) {
+  const list = catalog && Array.isArray(catalog.unavailable) ? catalog.unavailable : [];
+  return list.filter((m) => m && typeof m.id === 'string' && m.engine === engine);
+}
 /** The model button's words when the catalog names engines not installed here and no engine in the picker has a model
  *  a new chat can take (the rest have none yet): its menu lists the harnesses to set up instead. */
 export const SET_UP_HARNESS = 'Set up a harness';

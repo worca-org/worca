@@ -63,7 +63,7 @@ function sourceBranchGate(recorder, q) {
   const raw = recorder.sourceBranchMode ?? 'current';
   const mode = typeof raw === 'function' ? raw(q.get('projectDir') || q.get('workspaceId') || '') : raw;
   const source = recorder.sourceBranchSource || 'user';
-  if (mode === 'current') return { mode, source, needs: [] };
+  if (mode !== 'require') return { mode, source, branch: recorder.sourceBranchFixed || null, needs: [] };
   if (q.get('workspaceId')) {
     const keys = recorder.sourceBranchNeeds || ['proj-00000001', 'lib-00000002'];
     const sources = recorder.sourceBranchSources || {};

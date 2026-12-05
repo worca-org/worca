@@ -7,6 +7,7 @@
 //    message, built from server-resolved rows only, clipped to ≈1 KB.
 //  - attachment inlining and the DB-replay restore prompt.
 import { WORKSPACE_KEY_RE } from '../workspaces.mjs';
+import { CHAT_SOURCE_BRANCH_LABELS } from '../../shared/chat-source-branch.mjs';
 import { tabAddress } from '../../shared/preview-url.mjs';
 import { ASK_LIMITS } from './limits.mjs';
 import { GIT_ONLY_ASK_TOOLS } from './tools.mjs';
@@ -582,12 +583,13 @@ const VIEW_RE = /^[a-z][a-z0-9-]{0,31}$/i;
 const DIFF_PATH_MAX = 512;
 // A run page's parts (ui/public/app.js RD_TABS / HD_TABS): the glance, then each Details tab.
 // History calls its Q&A tab `clarify`; the Running page calls it `qa`.
-// Ask worca beside the page: Changes (a Folder run) and Actions are Details tabs too — a message sent from them was a 400.
-export const RUN_PAGE_PARTS = ['glance', 'overview', 'diff', 'changes', 'artifacts', 'actions', 'workflow', 'qa', 'clarify', 'logs', 'sessions', 'agents'];
+// Ask worca beside the page: Changes (a Folder run) and Actions are Details tabs too — a message sent from them was a 400;
+// so were Task and Memory (run page restyle 11, D23).
+export const RUN_PAGE_PARTS = ['glance', 'overview', 'task', 'diff', 'changes', 'artifacts', 'memory', 'actions', 'workflow', 'qa', 'clarify', 'logs', 'sessions', 'agents'];
 const RUN_PAGE_LABEL = {
   glance: 'the run summary (status, time, cost, changes, one row per tab)',
-  overview: 'Details › Overview tab', diff: 'Details › Diff tab', changes: 'Details › Changes tab', artifacts: 'Details › Artifacts tab',
-  actions: 'Details › Actions tab',
+  overview: 'Details › Overview tab', task: 'Details › Task tab', diff: 'Details › Diff tab', changes: 'Details › Changes tab', artifacts: 'Details › Artifacts tab',
+  memory: 'Details › Memory tab', actions: 'Details › Actions tab',
   workflow: 'Details › Workflow tab', qa: 'Details › Q&A tab', clarify: 'Details › Q&A tab',
   logs: 'Details › Logs tab', sessions: 'Details › Sessions tab', agents: 'Details › Agents tab',
 };
@@ -705,6 +707,7 @@ export function buildContextHeader(ctx = {}, { maxChars = ASK_LIMITS.contextHead
     if (ctx.view) push(`view: ${clip(ctx.view, 32)}`);
     if (ctx.project) push(`project: ${clip(ctx.project.name, titleMax)} (key ${label(ctx.project.key)})${pin}`);
     else if (ctx.noProject) push('project: - [No project]');
+    const sourceBranchText = (sb) => (CHAT_SOURCE_BRANCH_LABELS[sb?.mode] ? `${CHAT_SOURCE_BRANCH_LABELS[sb.mode]}${sb.mode === 'fixed' && sb.branch ? ` ${label(sb.branch)}` : ''}` : null);
     // A No-project chat's scope from a pasted link (thread-turns.mjs, scope-links.mjs): worca switched it, or the links
     // matched 2–3 projects. Server-made; never shed. The hint names keys only: a candidate's user-authored name would
     // be free text inside this trusted block, and propose_scope_switch takes keys (its card shows the names).
@@ -714,6 +717,9 @@ export function buildContextHeader(ctx = {}, { maxChars = ASK_LIMITS.contextHead
       const c = ctx.scopeNote.candidates;
       push(`scope hint: links in this message match ${c.length} projects: ${c.map((x) => label(x.projectKey)).join(', ')}; if you ask, propose_scope_switch with only these`);
     }
+    // Chat runs: source branch, as the server resolved it (Chat decides: the chat may name a branch itself). Never shed.
+    const projectSb = ctx.project ? sourceBranchText(ctx.project.sourceBranch) : null;
+    if (projectSb) push(`source branch: ${projectSb}`);
     if (ctx.run) {
       push(`run: ${label(ctx.run.id)} "${clip(ctx.run.title, titleMax)}" status=${label(ctx.run.status ?? '-')} started=${day(ctx.run.startedAt)} branch=${label(ctx.run.branch ?? '-')}`);
     }
@@ -724,6 +730,9 @@ export function buildContextHeader(ctx = {}, { maxChars = ASK_LIMITS.contextHead
     push(ctx.workspace
       ? `workspace: ${clip(ctx.workspace.name, titleMax)} (${label(ctx.workspace.id)}) members: ${(ctx.workspace.members || []).map(label).join(', ') || '-'}${pin}`
       : 'workspace: -');
+    const memberSb = Array.isArray(ctx.workspace?.sourceBranches)
+      ? ctx.workspace.sourceBranches.map((m) => (sourceBranchText(m) ? `${label(m.key)} ${sourceBranchText(m)}` : null)).filter(Boolean) : [];
+    if (memberSb.length) push(`source branch: ${memberSb.join('; ')}`);
     // The project / workspace page on screen when it is not the scope (resolveAskContext drops the scope's own). Never shed.
     if (ctx.pageProject) push(`on screen: project ${clip(ctx.pageProject.name, titleMax)} (key ${label(ctx.pageProject.key)}), the page the user is looking at, not this chat's scope`);
     if (ctx.pageWorkspace) push(`on screen: workspace ${clip(ctx.pageWorkspace.name, titleMax)} (${label(ctx.pageWorkspace.id)}), the page the user is looking at, not this chat's scope`);

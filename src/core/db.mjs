@@ -948,6 +948,10 @@ const INCREMENTAL_COLUMNS = {
                             preset_id: 'TEXT' },   // v63: the run preset this run follows (read at fire time); NULL = none
   projects:               { vcs: 'TEXT' },   // v69: 'git' | 'none' (CONTRACT §1); NULL reads as 'git'
   wf_test_example_projects: { project_name: 'TEXT' },   // v104 (3a): the pinned project's name, for a project no longer registered
+  // Issue comments as an automation event, no version of their own; reconcileSchema adds them (the base DDL carries them)
+  automation_rules:       { options: 'TEXT' },   // JSON { comments, debounceMinutes }; NULL = none (no comment rounds, no debounce)
+  automation_events:      { due_at: 'TEXT', activity_at: 'TEXT',   // debounce: when a quiet item starts; the newest activity it accounts for
+                            follow_up: 'INTEGER NOT NULL DEFAULT 0' },   // 1 = one more round is owed after the run in progress
   tool_tabs:              { target: 'TEXT' },   // #1064 chat links: a Files tab's target — heals a tool_tabs table an earlier numbering (v84, v87) made without it
 };
 
@@ -1194,6 +1198,7 @@ CREATE TABLE IF NOT EXISTS automation_rules (
   workflow_id   TEXT,                                -- action run: the workflow it starts
   filter        TEXT NOT NULL DEFAULT '{}',          -- JSON { labels, excludeLabels, triggerLabel, allowLogins }
   limits        TEXT NOT NULL DEFAULT '{}',          -- JSON { dailyRuns, maxCostUsd, maxConcurrent }
+  options       TEXT,                                -- JSON { comments, debounceMinutes } (normalizeOptions); NULL = none
   guardrails_id TEXT NOT NULL DEFAULT 'secure',
   origin        TEXT NOT NULL DEFAULT 'rule',        -- rule | auto-handle
   enabled       INTEGER NOT NULL DEFAULT 1,
@@ -1208,7 +1213,7 @@ CREATE TABLE IF NOT EXISTS automation_events (
   rule_id     TEXT NOT NULL,
   project_key TEXT NOT NULL,
   repo        TEXT,
-  subject     TEXT NOT NULL,                         -- issue:o/r#42 | pr:o/r#7 | pr:o/r#7@<head sha> (review)
+  subject     TEXT NOT NULL,                         -- issue:o/r#42 | issue:o/r#42~r2 (a comment's round) | pr:o/r#7 | pr:o/r#7@<head sha> (review)
   kind        TEXT NOT NULL,                         -- issue | pr
   number      INTEGER,
   url         TEXT,
@@ -1218,7 +1223,7 @@ CREATE TABLE IF NOT EXISTS automation_events (
   action      TEXT,
   phase       TEXT,                                  -- propose: plan, then fix once approved
   via         TEXT NOT NULL,                         -- poll | webhook
-  status      TEXT NOT NULL,                         -- skipped | queued | starting | running | awaiting-approval | done | failed
+  status      TEXT NOT NULL,                         -- skipped | debouncing | queued | starting | running | awaiting-approval | done | failed
   reason      TEXT,
   run_id      TEXT,
   pipeline_id TEXT,
@@ -1228,6 +1233,9 @@ CREATE TABLE IF NOT EXISTS automation_events (
   posted      INTEGER NOT NULL DEFAULT 0,
   approved_by TEXT,
   cost_usd    REAL,
+  due_at      TEXT,                                  -- status debouncing: when the item has been quiet long enough to start
+  activity_at TEXT,                                  -- the newest activity (opened, trusted comment, start) this row accounts for
+  follow_up   INTEGER NOT NULL DEFAULT 0,            -- 1 = a trusted comment came in during the run: one more round after it
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL,
   UNIQUE (rule_id, subject)
@@ -1245,6 +1253,12 @@ CREATE TABLE IF NOT EXISTS automation_cursors (
 CREATE TABLE IF NOT EXISTS automation_deliveries (
   delivery_id TEXT PRIMARY KEY,
   received_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS automation_posted_comments (
+  repo        TEXT NOT NULL,                         -- lower-case owner/name, or the Azure DevOps repository slug
+  comment_id  TEXT NOT NULL,                         -- the id the host gave the comment Worca posted
+  posted_at   TEXT NOT NULL,
+  PRIMARY KEY (repo, comment_id)
 );
 `;
 
@@ -1651,6 +1665,7 @@ const INCREMENTAL_TABLES = {
   automation_events:     AUTOMATIONS_DDL,
   automation_cursors:    AUTOMATIONS_DDL,
   automation_deliveries: AUTOMATIONS_DDL,
+  automation_posted_comments: AUTOMATIONS_DDL,   // the comments Worca posted (comment rounds: Worca's own, by id)
   run_groups:        RUN_GROUPS_DDL,
   run_group_members: RUN_GROUPS_DDL,
   ask_chat_groups:   ASK_CHAT_GROUPS_DDL,      // v76 (#948 s3)
@@ -2223,9 +2238,13 @@ function refreshShaperSeed(db) {
   refreshShippedSeed(db, GRAPH_SHAPER_WORKFLOW, shaperGraphFingerprint, SHAPER_SHIPPED_FINGERPRINTS);
 }
 
+/** Agent-only config keys a seed refresh keeps on a card that is still an agent (see mergeShippedSeed). */
+const NODE_KEPT_AGENT_KEYS = ['session', 'timeLimitMinutes', 'idleLimitMinutes'];
+
 /** The pure half of refreshShippedSeed: the shipped shape `t` with the user's settings carried over from the
- *  `stored` row. Carried: the AGENT_TUNABLES and `config.session` on cards that are still agents (membership is
- *  the user's setting; the fingerprint cannot see config, and a session is never topology the refresh owns), the
+ *  `stored` row. Carried: the AGENT_TUNABLES, and `config.session` and the node limits (`timeLimitMinutes`,
+ *  `idleLimitMinutes`) on cards that are still agents (membership and limits are the user's settings; the
+ *  fingerprint cannot see config, and neither is topology the refresh owns), the
  *  stored viewport VERBATIM, and the other template extras (codeGraph, the session settings). A session the new
  *  structure leaves with one step, or non-consecutive, is kept on purpose: the composer shows its V26/V27 issue and
  *  Split, never a silent drop. */
@@ -2234,7 +2253,7 @@ export function mergeShippedSeed(stored, t) {
   const merged = t.nodes.map((n) => {
     const prev = storedNodes.get(n.id);
     if (!prev || !prev.config) return n;
-    const carry = (k) => AGENT_TUNABLES.includes(k) || (k === 'session' && n.kind === 'agent');
+    const carry = (k) => AGENT_TUNABLES.includes(k) || (NODE_KEPT_AGENT_KEYS.includes(k) && n.kind === 'agent');
     const kept = Object.fromEntries(Object.entries(prev.config).filter(([k]) => carry(k)));
     return Object.keys(kept).length ? { ...n, config: { ...(n.config || {}), ...kept } } : n;
   });
@@ -3266,7 +3285,13 @@ export function migrate(db) {
     if (current < 113) applySchemaV113(db);
     if (current < 114) db.exec(RUN_SEQUENCES_DDL);   // v114 (plan 04 C1): run_sequences + run_sequence_members, in INCREMENTAL_TABLES
     if (current < 115) applySchemaV115(db);
-    if (current < 116) closeOldShaperWork(db);   // v116 (plan 08, C7): the old Shaper work still open is closed, once
+    // v111/v112 had two meanings: dev's #1829 old-Shaper run-group indexes and Shaper pick home, never released, are
+    // not in this ladder. A database dev stamped 112 runs 113–116, the hoisted repairSchemaGaps adds origin, widgets
+    // and run_sequences, and v116 drops the two indexes. Its moved wf_shape node rows stay, unread.
+    if (current < 116) {   // v116 (plan 08, C7): the old Shaper work still open is closed, once
+      closeOldShaperWork(db);
+      db.exec('DROP INDEX IF EXISTS idx_scheduled_runs_slice_feature; DROP INDEX IF EXISTS idx_scheduled_runs_verify_feature');
+    }
     if (current < SCHEMA_VERSION) refreshBuildPlanSeed(db);
     if (current < SCHEMA_VERSION) refreshShaperSeed(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);

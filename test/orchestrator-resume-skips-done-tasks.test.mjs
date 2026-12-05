@@ -4,10 +4,9 @@
 // does one whose edits a `git checkout .` / `git stash` took away during the pause.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, appendFile, writeFile } from 'node:fs/promises';
+import { rm, appendFile, writeFile } from 'node:fs/promises';
 import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -16,6 +15,7 @@ import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { runAgentExecution } from '../src/core/graph/executor.mjs';
 import { readPipelineForResume, listTasks } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -23,7 +23,7 @@ useTempHome(after);
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-skipdone-home-'));
+  sandboxHome = tmpDir('worca-skipdone-home-');
   for (const k of ['HOME', 'USERPROFILE']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;

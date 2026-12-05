@@ -5,9 +5,8 @@
 // empty-prompt degradation. Mock mode, per-test temp home + throwaway git repo.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
@@ -16,14 +15,15 @@ import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { readPluginsLock, writePluginsLock, pluginDir } from '../src/core/plugins-lock.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const prevHome = process.env.WORCA_HOME;
 let home, proj;
 beforeEach(async () => {
   _resetForTests();
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-preflight-home-'));
+  home = tmpDir('worca-cc-preflight-home-');
   process.env.WORCA_HOME = home;
-  proj = await mkdtemp(join(tmpdir(), 'worca-cc-preflight-proj-'));
+  proj = tmpDir('worca-cc-preflight-proj-');
   await writeFile(join(proj, 'README.md'), '# demo\n', 'utf8');
   execFileSync('git', ['init', '-q'], { cwd: proj });
   execFileSync('git', ['add', '-A'], { cwd: proj });

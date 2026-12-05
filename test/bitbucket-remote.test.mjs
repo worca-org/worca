@@ -64,7 +64,7 @@ test('parseBitbucketIssueUrl: /issues/N with and without a slug tail; a pull-req
 
 // Moved from the old Shaper's shape-follow-ups.test.mjs (plan 08, 08-12a): the forges whose PR bodies are edited
 // over REST, not by `gh`.
-test('REST_PR_FORGES: Azure and Bitbucket', () => {
+test('REST_PR_FORGES: Azure, Bitbucket and Bitbucket Server', () => {
   assert.ok(REST_PR_FORGES instanceof Set);
-  assert.deepEqual([...REST_PR_FORGES].sort(), ['azure', 'bitbucket']);
+  assert.deepEqual([...REST_PR_FORGES].sort(), ['azure', 'bitbucket', 'bitbucket-server']);
 });

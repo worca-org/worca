@@ -178,21 +178,20 @@ test('Run page: the after button appears once the pipeline id is known, deep-lin
   assert.equal(window.location.hash, '#new/after/p1a2b3c4');
 });
 
-// Run after is a quick button on both run pages' bars, beside the Resume split and Stop: no rule folds it into ⋯, and
-// ⋯ does not repeat it there. (08-7b: no bar is marked shaped any more; shape-it.css's `[data-shaped]` fold leaves
-// with that file in 08-12a.)
-test('Run after sits on the bar, not in ⋯: no rule hides it on an unshaped bar, and the run page\'s ⋯ leaves it out', async () => {
+// Run after is a quick button on both run pages' bars, beside the Resume split and Stop: no rule folds it into ⋯ (run
+// page restyle 09, D4), and ⋯ does not repeat it.
+test('Run after sits on the bar, not in ⋯: no rule hides it on any bar, and the run page\'s ⋯ leaves it out', async () => {
   const css = readStyleCss();
   const { document: cssDoc } = new JSDOM(`<style>${css}</style>`).window;
   const folds = [];
   (function walk(list) {
     for (const rule of list) {
       if (typeof rule.selectorText === 'string' && rule.style.display === 'none' && /\.(rd|hd)-after\b/.test(rule.selectorText)
-        && !/\[hidden\]|\[data-shaped\]/.test(rule.selectorText)) folds.push(rule.selectorText);
+        && !/\[hidden\]/.test(rule.selectorText)) folds.push(rule.selectorText);
       if (rule.cssRules?.length) walk(rule.cssRules);
     }
   })(cssDoc.styleSheets[0].cssRules);
-  assert.deepEqual(folds, [], 'Run after is never folded off an unshaped bar');
+  assert.deepEqual(folds, [], 'Run after is never folded off a bar');
 
   const { window } = await bootLive();
   window.document.documentElement.dataset.level = 'advanced';
@@ -207,7 +206,8 @@ test('Run after sits on the bar, not in ⋯: no rule hides it on an unshaped bar
   assert.equal(bar.querySelector('.rd-after').hidden, false);
   bar.querySelector('.rd-bar-more').click();
   const labels = [...window.document.querySelectorAll('.wfv-menu .wfv-menu-item .wfv-menu-l')].map((n) => n.textContent);
-  assert.ok(labels.includes('Terminal'), `⋯ opened: ${labels}`);
+  assert.ok(labels.length, `⋯ opened: ${labels}`);
+  assert.ok(!labels.includes('Terminal'), 'a wide page lists no tool (run page restyle 09, C5)');
   assert.ok(!labels.includes('Run after'), 'Run after is the bar\'s own button, not a ⋯ item');
 });
 

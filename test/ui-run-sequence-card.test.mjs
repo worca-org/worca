@@ -37,7 +37,7 @@ const block = (card = SEQ, extra = {}) => ({ kind: 'card', id: 'card_00a0c501', 
 function makeCtx(over = {}) {
   const dom = new JSDOM('<!doctype html><html><body><main id="m"></main></body></html>', { url: 'http://localhost/' });
   const doc = dom.window.document;
-  const rec = { starts: [], posts: [], announced: [], reads: [], intervals: [], cleared: [], subs: 0, unsubs: 0 };
+  const rec = { starts: [], posts: [], announced: [], reads: [], intervals: [], cleared: [], subs: 0, unsubs: 0, branchReads: 0 };
   const listeners = new Set();
   dom.window.setInterval = (fn, ms) => { rec.intervals.push({ fn, ms }); return rec.intervals.length; };
   dom.window.clearInterval = (n) => { rec.cleared.push(n); };
@@ -49,7 +49,7 @@ function makeCtx(over = {}) {
     startSequence: async (b, opts) => { rec.starts.push({ id: b.id, opts }); return over.startSequence ? over.startSequence(opts, rec.starts.length) : { ok: true, id: SEQ_ID }; },
     readSequence: async (id) => { rec.reads.push(id); return over.readSequence ? over.readSequence(id) : null; },
     runDefaults: async () => (over.runDefaults ? over.runDefaults() : DEFAULTS),
-    branchesOf: async () => ({ status: 'ok', branches: ['main', 'dev'], current: 'main' }),
+    branchesOf: async () => { rec.branchReads += 1; return { status: 'ok', branches: ['main', 'dev'], current: 'main' }; },
     revealCard: () => true,
     runStore: { get: () => null, subscribe: (fn) => { rec.subs += 1; listeners.add(fn); return () => { rec.unsubs += 1; listeners.delete(fn); }; } },
   };
@@ -142,7 +142,7 @@ test('Start posts the two ids, and the picked branch when the card named none', 
   click(c.q('.rpc-start'));
   await settle();
   assert.deepEqual(c.rec.starts, [{ id: 'card_00a0c501', opts: {} }], 'a card that names dev sends no branch');
-  const gate = { ...DEFAULTS, chatSourceBranch: { mode: 'ask', source: 'project', needs: ['acme-web'] } };
+  const gate = { ...DEFAULTS, chatSourceBranch: { mode: 'require', source: 'project', needs: ['acme-web'] } };
   const p = await paint({ ...SEQ, sourceBranch: null }, { runDefaults: () => gate });
   assert.equal(p.q('.rpc-pick-branch').textContent, 'Pick a branch');
   assert.equal(p.q('.rpc-start').getAttribute('aria-disabled'), 'true', 'blocked until a branch is picked');
@@ -159,6 +159,22 @@ test('Start posts the two ids, and the picked branch when the card named none', 
   click(p.q('.rpc-start'));
   await settle();
   assert.deepEqual(p.rec.starts, [{ id: 'card_00a0c501', opts: { sourceBranch: 'dev' } }]);
+});
+
+test('fixed mode: the card names the Fixed branch, asks nothing, and Start sends no branch (#1820)', async () => {
+  const fixed = { ...DEFAULTS, chatSourceBranch: { mode: 'fixed', source: 'project', branch: 'release/x', needs: [] } };
+  const p = await paint({ ...SEQ, sourceBranch: null }, { runDefaults: () => fixed });
+  assert.equal(p.q('.rpc-branch-from').textContent, 'Fixed branch: release/x');
+  assert.equal(p.q('.rpc-pick-branch'), null);
+  assert.equal(p.rec.branchReads, 0, 'the checked-out branch is never read');
+  assert.equal(p.q('.rpc-branch').title, 'Fixed branch: release/x → 4 branches, each on the one before');
+  assert.equal(p.q('.rpc-start').getAttribute('aria-disabled'), null);
+  click(p.q('.rpc-start'));
+  await settle();
+  assert.deepEqual(p.rec.starts, [{ id: 'card_00a0c501', opts: {} }]);
+  const failed = await paint({ ...SEQ, sourceBranch: null }, { runDefaults: () => null });
+  assert.equal(failed.q('.rpc-pick-branch'), null, 'a failed defaults read asks for nothing');
+  assert.equal(failed.q('.rpc-start').getAttribute('aria-disabled'), null);
 });
 
 test('Start 4 runs reads Starting… and a second press posts nothing', async () => {

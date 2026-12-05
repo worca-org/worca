@@ -5,9 +5,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, realpathSync } from 'node:fs';
+import { mkdirSync, writeFileSync, realpathSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -18,6 +17,7 @@ import { createRpcServer, parseArgv, main } from '../src/core/ask/mcp-stdio.mjs'
 import { scriptBaseEnv } from '../src/core/graph/script-runner.mjs';
 import { Readable, Writable } from 'node:stream';
 import { AskToolError } from '../src/core/ask/tools.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const home = useTempHome(after);
 const SCRIPT = fileURLToPath(new URL('../src/core/ask/mcp-stdio.mjs', import.meta.url));
@@ -112,7 +112,7 @@ function runChild(args, lines, { env = {} } = {}) {
 }
 
 test('real child: handshake, seeded rows readable, thread-scoped attachment, proposal, clean stdout, exit 0 on stdin end', async () => {
-  const projectDir = mkdtempSync(join(tmpdir(), 'worca-ask-mcp-proj-'));
+  const projectDir = tmpDir('worca-ask-mcp-proj-');
   const [project] = await addProject({ name: 'mcpdemo', path: projectDir });
   const seeded = await seedPipeline(projectDir, { title: 'Seeded', status: 'done', prompt: 'seed prompt' });
   await writeFile(join(seeded.dir, 'diff-patch.patch'), 'diff --git a/a.txt b/a.txt\n+++ b/a.txt\n+hello\n', 'utf8');

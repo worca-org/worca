@@ -3,15 +3,15 @@
 // the output it always did.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { rm, readFile, writeFile } from 'node:fs/promises';
 import { readdirSync, statSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runMock, mockChecklistPrefixes, mockPlanMarkdown } from '../src/core/engines/mock.mjs';
 import { extractChecklist } from '../src/shared/review/checklist.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const scratch = [];
-const tmp = async () => { const d = await mkdtemp(join(tmpdir(), 'worca-mock-cl-')); scratch.push(d); return d; };
+const tmp = async () => { const d = tmpDir('worca-mock-cl-'); scratch.push(d); return d; };
 after(async () => { for (const d of scratch) await rm(d, { recursive: true, force: true }); });
 
 // The checklist lines a Perspectives block asked for (its builder left with the old Shaper, plan 08 08-12a).

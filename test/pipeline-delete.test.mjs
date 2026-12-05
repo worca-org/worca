@@ -1,7 +1,7 @@
 // test/pipeline-delete.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, readdir, chmod, rename } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, rm, readdir, chmod, rename } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,6 +21,7 @@ import { deleteWorkspace } from '../src/core/workspaces.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX_SHIM = { skip: process.platform === 'win32' ? 'fake claude shim is a POSIX shell script (no .exe stand-in on Windows)' : false };
 
@@ -44,7 +45,7 @@ async function freshRepo() {
 // the durable record is the DB pipelines row + the artifacts index pointing at
 // those store-root-relative paths.
 async function freshStore(repoDir, { id, base, datePrefix, status, branch, title }) {
-  const home = await mkdtemp(join(tmpdir(), 'worca-cc-del-store-'));
+  const home = tmpDir('worca-cc-del-store-');
   created.push(home);
   _resetForTests(); process.env.WORCA_HOME = home;           // DB opens under this home
   const key = 'proj-00000001';
@@ -78,7 +79,7 @@ async function freshStore(repoDir, { id, base, datePrefix, status, branch, title
 // The ws row stores branches/projects in the workspace_meta JSON column; the
 // reconstructed state.branches/state.projects drive the per-member teardown.
 async function freshWorkspaceStore({ wkey, id, base, datePrefix, status, title, members }) {
-  const home = await mkdtemp(join(tmpdir(), 'worca-cc-del-ws-'));
+  const home = tmpDir('worca-cc-del-ws-');
   created.push(home);
   _resetForTests(); process.env.WORCA_HOME = home;           // DB opens under this home
   const root = join(home, '.worca-cc', 'store', 'workspaces', wkey);

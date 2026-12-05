@@ -6,9 +6,8 @@
 // mock pipeline runs for real).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { WebSocket } from 'ws';
@@ -19,6 +18,7 @@ import { setCurrentSourceBranch, useSandboxHome } from './helpers/source-branch-
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { holdMockTurn, isToolResult } from './helpers/ask-hold.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 useSandboxHome(after);
@@ -38,10 +38,10 @@ function gitInit(dir) {
 }
 
 before(async () => {
-  cwdSandbox = mkdtempSync(join(tmpdir(), 'worca-cc-askcards-cwd-'));
+  cwdSandbox = tmpDir('worca-cc-askcards-cwd-');
   gitInit(cwdSandbox);
   process.chdir(cwdSandbox);
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askcards-'));
+  homeDir = tmpDir('worca-cc-askcards-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
@@ -55,9 +55,9 @@ before(async () => {
   // POST /api/workspaces takes `projectPaths` and rejects fewer than 2 members
   // ("a workspace needs at least 2 member projects"), so a second registered
   // project is part of the fixture (dry-run-verified).
-  projectDir = mkdtempSync(join(tmpdir(), 'worca-cc-askcards-proj-'));
+  projectDir = tmpDir('worca-cc-askcards-proj-');
   gitInit(projectDir);
-  projectDir2 = mkdtempSync(join(tmpdir(), 'worca-cc-askcards-proj2-'));
+  projectDir2 = tmpDir('worca-cc-askcards-proj2-');
   gitInit(projectDir2);
   const { addProject, listProjects } = await import('../src/core/projects.mjs');
   await addProject({ name: 'demo', path: projectDir });

@@ -242,7 +242,7 @@ test('scheduled: Schedule · Weekdays 02:00, busy Scheduling…', async () => {
 test('after the run before it, on its branch: no picker, no branch row, no branch in the body', async () => {
   const card = { ...PROJECT_CARD, sourceBranch: null,
     schedule: { kind: 'after', after: { kind: 'run', id: 'p_1', title: 'Bump deps' }, policy: 'done', sourceFromPrevious: true } };
-  const c = await paint(card, { runDefaults: () => ({ ...DEFAULTS, chatSourceBranch: { mode: 'ask', source: 'project', needs: [{ key: 'k', name: 'shareloom-app' }] } }) });
+  const c = await paint(card, { runDefaults: () => ({ ...DEFAULTS, chatSourceBranch: { mode: 'require', source: 'project', needs: [{ key: 'k', name: 'shareloom-app' }] } }) });
   assert.equal(c.q('.rpc-pick-branch'), null);
   assert.equal(c.q('.rpc-extra'), null);
   assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), null);
@@ -414,7 +414,7 @@ test("warning: the card's sentence in amber above the buttons, Start on", async 
 });
 
 test('a branch needed: Pick a branch, the warning line, Start aria-disabled; a pick sends sourceBranch', async () => {
-  const ask = { ...DEFAULTS, chatSourceBranch: { mode: 'ask', source: 'project', needs: [{ key: 'shareloom-app-0a1b2c3d', name: 'shareloom-app' }] } };
+  const ask = { ...DEFAULTS, chatSourceBranch: { mode: 'require', source: 'project', needs: [{ key: 'shareloom-app-0a1b2c3d', name: 'shareloom-app' }] } };
   const c = await paint({ ...PROJECT_CARD, sourceBranch: null }, { runDefaults: () => ask });
   const pick = c.q('.rpc-pick-branch');
   assert.ok(pick);
@@ -441,7 +441,8 @@ test('a branch needed: Pick a branch, the warning line, Start aria-disabled; a p
   assert.equal(c.rec.starts[0].sourceBranch, 'dev');
 });
 
-test('the branch gate: Start waits while it loads, and a failed read asks for a pick', async () => {
+// #1820: a failed defaults read holds nothing back; the server checks the source branch again at Start.
+test('the branch gate: Start waits while it loads; a failed defaults read asks for nothing, and Start still sends no branch', async () => {
   let answer;
   const c = await paint({ ...PROJECT_CARD, sourceBranch: null }, { runDefaults: () => new Promise((r) => { answer = r; }) });
   assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), 'true', 'loading: Start waits');
@@ -450,10 +451,29 @@ test('the branch gate: Start waits while it loads, and a failed read asks for a 
   assert.equal(c.rec.starts.length, 0);
   answer(null);
   await settle();
-  assert.ok(c.q('.rpc-pick-branch'), 'a failed read: pick one');
-  assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), 'true');
+  assert.equal(c.q('.rpc-pick-branch'), null, 'a failed read: no picker');
+  assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), null);
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.rec.starts.length, 1);
+  assert.equal(c.rec.starts[0].sourceBranch, undefined, 'no branch: the server decides');
   const named = await paint(PROJECT_CARD, { runDefaults: () => new Promise(() => {}) });
   assert.equal(named.q('.rpc-start').getAttribute('aria-disabled'), null, 'a named branch never waits for the gate');
+});
+
+test('fixed mode names the fixed branch and asks nothing; Start sends no branch (the server fills it)', async () => {
+  const fixed = { ...DEFAULTS, chatSourceBranch: { mode: 'fixed', source: 'project', branch: 'release/x', needs: [] } };
+  const c = await paint({ ...PROJECT_CARD, sourceBranch: null }, { runDefaults: () => fixed });
+  assert.equal(c.q('.rpc-branch-from').textContent, 'Fixed branch: release/x');
+  assert.equal(c.q('.rpc-pick-branch'), null);
+  assert.deepEqual(c.rec.branchReads, [], 'the checked-out branch is never read');
+  assert.match(c.q('.rpc-branch').title, /^Fixed branch: release\/x → /);
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.rec.starts.length, 1);
+  assert.equal(c.rec.starts[0].sourceBranch, undefined);
+  const named = await paint(PROJECT_CARD, { runDefaults: () => fixed });
+  assert.equal(named.q('.rpc-branch-from').textContent, 'main', 'a card that names its branch keeps it');
 });
 
 test('no need: the source is the checked-out branch, "current branch" until it lands', async () => {
@@ -476,7 +496,7 @@ test('a source-branch-required refusal shows the pick state instead of the error
 });
 
 test('a workspace needing member branches sends the person to Advanced', async () => {
-  const needs = { ...DEFAULTS, chatSourceBranch: { mode: 'ask', source: 'project', needs: [
+  const needs = { ...DEFAULTS, chatSourceBranch: { mode: 'require', source: 'project', needs: [
     { key: 'shareloom-ios-0a1b2c3e', name: 'shareloom-ios' }, { key: 'shareloom-api-0a1b2c3f', name: 'shareloom-api' }] } };
   const c = await paint({ ...WORKSPACE_CARD, sourceBranch: null, sourceBranchByKey: { 'shareloom-api-0a1b2c3f': 'release' } }, { runDefaults: () => needs });
   assert.equal(c.q('.rpc-extra').textContent, 'Pick a source branch for: shareloom-ios. Advanced has the branches.');
@@ -484,6 +504,11 @@ test('a workspace needing member branches sends the person to Advanced', async (
   assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), 'true');
   const ok = await paint(WORKSPACE_CARD, { runDefaults: () => needs });
   assert.equal(ok.q('.rpc-extra'), null, 'the card names a branch for all');
+
+  // #1820: a failed defaults read asks no member for a branch; the server checks again at Start.
+  const failed = await paint({ ...WORKSPACE_CARD, sourceBranch: null }, { runDefaults: () => null });
+  assert.equal(failed.q('.rpc-extra'), null, 'a failed read names no member');
+  assert.equal(failed.q('.rpc-start').getAttribute('aria-disabled'), null);
 });
 
 test('enforced tags missing: the line and Start off', async () => {
@@ -610,14 +635,14 @@ test('no Shaper control anywhere: no button whose text names Shape or Shaper', a
 });
 
 test('Tab order: More, the branch button, Advanced, Decline, Start', async () => {
-  const ask = { ...DEFAULTS, chatSourceBranch: { mode: 'ask', source: 'project', needs: [{ key: 'k', name: 'shareloom-app' }] } };
+  const ask = { ...DEFAULTS, chatSourceBranch: { mode: 'require', source: 'project', needs: [{ key: 'k', name: 'shareloom-app' }] } };
   const c = await paint({ ...PROJECT_CARD, sourceBranch: null }, { runDefaults: () => ask });
   assert.deepEqual(c.qa('button').map((b) => b.className.split(' ').find((x) => x.startsWith('rpc-'))),
     ['rpc-more', 'rpc-pick-branch', 'rpc-adv', 'rpc-decline', 'rpc-start']);
 });
 
 test('dispose closes an open branch menu', async () => {
-  const ask = { ...DEFAULTS, chatSourceBranch: { mode: 'ask', source: 'project', needs: [{ key: 'k', name: 'shareloom-app' }] } };
+  const ask = { ...DEFAULTS, chatSourceBranch: { mode: 'require', source: 'project', needs: [{ key: 'k', name: 'shareloom-app' }] } };
   const c = await paint({ ...PROJECT_CARD, sourceBranch: null }, { runDefaults: () => ask });
   click(c.q('.rpc-pick-branch'));
   await settle();

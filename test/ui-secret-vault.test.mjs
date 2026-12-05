@@ -17,6 +17,7 @@ import { sidecarMode, VAULT_LOGIN_NOTE, SIDECAR_NOTE } from '../ui/public/settin
 import { keyStoreHint, vaultOffer } from '../src/core/secrets/offer.mjs';
 import { planSetupApply } from '../src/core/setup/apply.mjs';
 import { cmdSetup } from '../src/cli/setup.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const trackDom = useDomRelease(afterEach);
 const counts = (vault = {}, files = {}) => ({ vault: { settings: 0, mcp: 0, plugin: 0, proxy: 0, ...vault }, files: { settings: 0, mcp: 0, plugin: 0, proxy: 0, ...files } });
@@ -159,7 +160,7 @@ test('worca setup: asks once when there is something to move; y adds the vault-m
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const { Readable, Writable } = await import('node:stream');
-  const file = join(mkdtempSync(join(tmpdir(), 'worca-setup-vault-')), 'team.json');
+  const file = join(tmpDir('worca-setup-vault-'), 'team.json');
   writeFileSync(file, JSON.stringify({ version: 1, fields: {} }));
   const asked = [];
   const prompt = new Writable({ write(c, _e, cb) { asked.push(String(c)); cb(); } });

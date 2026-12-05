@@ -5,13 +5,13 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { isVaultRef } from '../src/core/secrets/refs.mjs';
 import { dropItem, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
 import { osItemName } from '../src/core/secrets/os-store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const KEYS = ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_PROJECTS_ROOT', 'WORCA_FLAGS', 'WORCA_TEST_OS_STORE', 'WORCA_TEST_STORE_TIMEOUT_MS', 'WORCA_CONTAINER'];
 const KEY = 'sk-acme-vault-ui-0001';
@@ -20,7 +20,7 @@ const prev = {};
 const settingsFile = () => join(userHome, '.worca-cc', 'settings.json');
 
 before(async () => {
-  root = mkdtempSync(join(tmpdir(), 'worca-vault-actions-'));
+  root = tmpDir('worca-vault-actions-');
   for (const k of KEYS) prev[k] = process.env[k];
   userHome = join(root, 'home');
   const worca = userHome;   // the default Worca home owns settings.json (settings-vault.mjs ownsSettingsHome)

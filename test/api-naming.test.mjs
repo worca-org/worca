@@ -2,11 +2,11 @@
 // project overrides, the fallback hint, and the body mapping of the form's markers (via the stored schedule request).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 let sandboxHome, srv, base, runs, projectDir;
@@ -18,7 +18,7 @@ const call = async (method, path, body) => {
 };
 
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-cc-naming-home-'));
+  sandboxHome = tmpDir('worca-cc-naming-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK', 'WORCA_FLAGS']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -149,7 +149,7 @@ test('a project\'s team Quick role reaches run naming through the route; a call 
   const { projectKey } = await import('../src/core/store.mjs');
   process.env.WORCA_FLAGS = 'smartRunNaming';
   // A recording `claude` ahead of the suite's PATH guard: it logs its argv and says nothing, so each suggestion falls back.
-  const bin = mkdtempSync(join(tmpdir(), 'worca-naming-bin-'));
+  const bin = tmpDir('worca-naming-bin-');
   const log = join(bin, 'argv.log');
   writeFileSync(join(bin, 'claude'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexit 0\n`);
   chmodSync(join(bin, 'claude'), 0o755);

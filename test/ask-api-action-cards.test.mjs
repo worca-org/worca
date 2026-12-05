@@ -3,14 +3,14 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 let osHome, mod, store, srv, base, project;
@@ -22,7 +22,7 @@ let n = 0;
 const nextCardId = () => `card_${String(++n).padStart(8, '0')}`;
 
 before(async () => {
-  osHome = await mkdtemp(join(tmpdir(), 'worca-cc-actcards-os-'));   // settings.json lives under the OS home
+  osHome = tmpDir('worca-cc-actcards-os-');   // settings.json lives under the OS home
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK']) prevEnv[k] = process.env[k];
   process.env.HOME = osHome; process.env.USERPROFILE = osHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';

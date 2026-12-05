@@ -387,3 +387,27 @@ test('R-arch-9: a send answered 409 "turn in flight" is re-queued and sent again
   assert.deepEqual(posted.map((b) => b.text), ['met a running turn', 'met a running turn']);
   assert.ok(posted.every((b) => !Object.hasOwn(b, 'storySwitch')), 'no Refiner switch rides the POST');
 });
+
+test('addonCtx.attachedFileData returns copies of the chips\' files as { name, dataBase64 }; clearAttachedFiles empties the chips', async () => {
+  let actx = null;
+  registerComposerAddon({ id: 'probe', mount: (_lead, c) => { actx = c; return {}; } });
+  const c = await openThread({});
+  const files = [new c.window.File(['one'], 'a.md', { type: 'text/plain' }), new c.window.File(['two'], 'b.txt', { type: 'text/plain' })];
+  const input = c.doc.querySelector('input[type="file"]');
+  Object.defineProperty(input, 'files', { value: files, configurable: true });
+  input.dispatchEvent(new c.window.Event('change'));
+  for (let i = 0; i < 6; i += 1) await c.tick();
+  assert.equal(actx.attachedFiles(), 2);
+  const data = actx.attachedFileData();
+  assert.deepEqual(data.map((f) => Object.keys(f).sort()), [['dataBase64', 'name'], ['dataBase64', 'name']]);
+  assert.deepEqual(data.map((f) => f.name), ['a.md', 'b.txt']);
+  assert.equal(Buffer.from(data[0].dataBase64, 'base64').toString(), 'one');
+  data[0].name = 'changed';
+  assert.equal(actx.attachedFileData()[0].name, 'a.md', 'a fresh array of copies each time');
+  actx.clearAttachedFiles(actx.attachedFileData().slice(0, 1));
+  assert.deepEqual(actx.attachedFileData().map((f) => f.name), ['b.txt'], 'only the sent file goes: the other stays');
+  actx.clearAttachedFiles();
+  assert.equal(actx.attachedFiles(), 0);
+  assert.deepEqual([...c.doc.querySelectorAll('.ask-chip-name')], [], 'the chips go');
+  assert.deepEqual(actx.attachedFileData(), []);
+});

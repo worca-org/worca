@@ -1,15 +1,13 @@
 // test/phases-cold-redispatch.test.mjs — a cold sub-agent is told what happened, never "this session was resumed".
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { runOpts, RESUME_HEADER, COLD_REDISPATCH_HEADER, COLD_FOLLOWUP_HEADER, promptHeaderFor, READ_WRITE_TOOLS } from '../src/core/phases.mjs';
 import { makeCtxFor } from './helpers/prompt-ctx.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-const ctxFor = makeCtxFor({ pipelineDir: mkdtempSync(join(tmpdir(), 'cold-p-')), projectDir: mkdtempSync(join(tmpdir(), 'cold-w-')) });
+const ctxFor = makeCtxFor({ pipelineDir: tmpDir('cold-p-'), projectDir: tmpDir('cold-w-') });
 const opts = (over) => runOpts({ ...ctxFor('implementer'), ...over }, { role: 'r', prompt: 'TASK', systemPrompt: 'S', allowedTools: READ_WRITE_TOOLS });
 
 test('no resume id: no header in any mode (byte-identical prompt)', () => {

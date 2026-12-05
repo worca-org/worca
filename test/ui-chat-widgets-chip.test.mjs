@@ -307,8 +307,9 @@ test('chip: the chip\'s button and the head\'s are a .btn or a control the butto
   assert.match(ICONS['panel-right'], /^<rect [^>]*rx="2"><\/rect><path d="M[\d.]+ [\d.]+v[\d.]+"><\/path>$/);
   assert.equal(Object.keys(ICONS).find((k) => ICONS[k] === ICONS['panel-right']), 'panel-right', 'copies no earlier glyph');
   const keys = Object.keys(ICONS);
-  assert.equal(keys[keys.indexOf('panel-right') + 1], 'briefcase', 'between issue and briefcase');
+  // Right after issue, and before briefcase (dev's run-page and Chat home glyphs sit between them since the merge).
   assert.equal(keys[keys.indexOf('panel-right') - 1], 'issue');
+  assert.ok(keys.indexOf('panel-right') < keys.indexOf('briefcase'), 'between issue and briefcase');
   assert.match(r.toggle().innerHTML, /M[\d.]+ [\d.]+v[\d.]+/, 'the toggle draws it');
   r.handle.destroy();
 });

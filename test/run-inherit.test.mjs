@@ -2,9 +2,8 @@
 // (src/core/run-inherit.mjs), while the workflow it ran on still exists. A mockup attached to run 1 must reach runs 2..N.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { link, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -15,6 +14,7 @@ import { getDb } from '../src/core/db.mjs';
 import { runBodyFromCard } from '../src/core/chat/card-render.mjs';
 import { applyRunChanges } from '../src/core/run-changes.mjs';
 import { writeGraphWorkflow, GRAPH_DEFAULT_WORKFLOW } from '../src/core/workflows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-run-inherit-');
 
@@ -32,7 +32,7 @@ const setPicked = (id, runOverlay) => setManifest(id, { runOverlay });
 const runDirOf = (p) => p.dir;   // createPipeline's run folder
 /** A file outside the run folder its agent could not read, and links to it put in the run's extras folder. */
 async function plantLinks(runDir) {
-  const scratch = await mkdtemp(join(tmpdir(), 'worca-run-inherit-secret-'));
+  const scratch = tmpDir('worca-run-inherit-secret-');
   dirs.push(scratch);
   const secret = join(scratch, 'secret.txt');
   await writeFile(secret, 'not for the agent\n');
@@ -50,7 +50,7 @@ const SETUP = {
 
 async function runWithFiles(setup = SETUP) {
   const projectDir = gitDir('run-inherit');
-  const scratch = await mkdtemp(join(tmpdir(), 'worca-run-inherit-files-'));
+  const scratch = tmpDir('worca-run-inherit-files-');
   dirs.push(projectDir, scratch);
   const mockup = join(scratch, 'mockup.html');
   await writeFile(mockup, '<h1>mockup</h1>\n');
@@ -77,7 +77,7 @@ test('a run whose person picked no agent models passes on no picks, even with a 
 
 /** A folder worca owns, for copies of a run's files. */
 async function stageDest() {
-  const dest = await mkdtemp(join(tmpdir(), 'worca-run-inherit-stage-'));
+  const dest = tmpDir('worca-run-inherit-stage-');
   dirs.push(dest);
   return join(dest, 'extras');
 }
@@ -101,7 +101,7 @@ test("copyRunFiles: an extras folder swapped for the agent's own, holding a link
   const { rename, mkdir } = await import('node:fs/promises');
   await rename(join(runDir, 'extras'), join(runDir, 'extras-moved'));
   await mkdir(join(runDir, 'extras'));
-  const scratch = await mkdtemp(join(tmpdir(), 'worca-run-inherit-secret-'));
+  const scratch = tmpDir('worca-run-inherit-secret-');
   dirs.push(scratch);
   await writeFile(join(scratch, 'secret.txt'), 'secret\n');
   await symlink(join(scratch, 'secret.txt'), join(runDir, 'extras', 'mockup.html'));
@@ -229,7 +229,7 @@ test("a refused round drops the copies of the origin's files at once", async () 
 // Plan 03 C3: a file of one run reaches another run by name (O12: some of one run's files go with one plan).
 async function runWithThreeFiles() {
   const projectDir = gitDir('run-inherit');
-  const scratch = await mkdtemp(join(tmpdir(), 'worca-run-inherit-files-'));
+  const scratch = tmpDir('worca-run-inherit-files-');
   dirs.push(projectDir, scratch);
   const files = [];
   for (const [name, body] of [['a.fig', 'fig\n'], ['b.md', '# b\n'], ['c.png', 'png\n']]) {
@@ -242,7 +242,7 @@ async function runWithThreeFiles() {
 
 test('stageRunFiles: copies only the names asked for; an unknown or linked name is in missing', async () => {
   const p = await runWithThreeFiles();
-  const dest = await mkdtemp(join(tmpdir(), 'worca-run-inherit-dest-'));
+  const dest = tmpDir('worca-run-inherit-dest-');
   dirs.push(dest);
   const got = await stageRunFiles(p.id, ['a.fig', 'z.md'], dest);
   assert.deepEqual(got, { paths: [join(dest, 'a.fig')], missing: ['z.md'] });

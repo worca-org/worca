@@ -11,9 +11,10 @@ import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { createProposalValidator, isSyntacticRef, PROPOSAL_ERRORS, pickCardAttachments, cardEngineRefusal, cardGuardrails } from '../src/core/ask/proposal.mjs';
 import { readRunPlan, RunPlanError } from '../src/core/run-plan.mjs';
 import { RUN_PLAN_ERRORS } from '../src/shared/plan-input.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
-const dirA = mkdtempSync(join(tmpdir(), 'worca-ask-prop-a-'));
-const dirB = mkdtempSync(join(tmpdir(), 'worca-ask-prop-b-'));
+const dirA = tmpDir('worca-ask-prop-a-');
+const dirB = tmpDir('worca-ask-prop-b-');
 const existing = new Set([dirA, dirB, '/p/demo', '/p/notes']);
 const folders = new Set(['/p/notes']);
 const gitRepos = new Set([dirA, dirB]);
@@ -596,4 +597,39 @@ test('plan refusals on a proposal', async () => {
   calls.length = 0;
   await v({ ...P, workflowId: 'wf_default', plan: { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } } });
   assert.equal(calls.length, 0, 'nor for one whose workflow writes its own plan');
+});
+
+// Chat runs: source branch — `fixed` refuses a branchless proposal when the stored branch is gone, through fixedSourceProblems.
+test('fixed: a missing stored branch refuses the proposal; named branches, sourceFromPrevious, a clean dep and a throwing dep pass', async () => {
+  const calls = [];
+  const problem = (key) => async (target, branches) => {
+    calls.push({ target: target.target, branches });
+    if (branches.sourceBranch || key === null) return [];
+    return [PROPOSAL_ERRORS.fixedMissing(target.projectName, 'release/x')];
+  };
+  const v = (fixedSourceProblems, extra = {}) => createProposalValidator({ ...deps, fixedSourceProblems, ...extra }).validateProposal;
+  const P = { projectKey: 'demo-00000001', brief: 'x' };
+  await checkRows([
+    { name: 'refused with the assistant text naming the branch and the setting', run: async () => {
+      const e = errs(await v(problem('demo'))(P));
+      assert.deepEqual(e, [PROPOSAL_ERRORS.fixedMissing('Demo', 'release/x')]);
+      assert.match(e[0], /"release\/x" of "Demo" no longer exists/);
+      assert.match(e[0], /propose again with sourceBranch/);
+    } },
+    { name: 'the dep receives the proposal\'s own branches; a named branch passes', run: async () => {
+      calls.length = 0;
+      ok(await v(problem('demo'))({ ...P, sourceBranch: 'dev' }));
+      assert.deepEqual(calls, [{ target: 'project', branches: { sourceBranch: 'dev', sourceBranchByKey: null } }]);
+    } },
+    { name: 'sourceFromPrevious skips require and fixed', run: async () => {
+      const afterRef = (id) => (id === 'abcd1234' ? { kind: 'pipeline', id, title: 'Prev', status: 'running', pipelineId: id, projectKey: 'demo-00000001', workspaceId: null, scheduleId: null } : null);
+      ok(await v(problem('demo'), { afterRef, sourceBranchNeeds: async () => [{ key: 'demo-00000001', name: 'Demo' }] })({ ...P, after: 'abcd1234', sourceFromPrevious: true }));
+    } },
+    { name: 'no problem, a throwing dep and no dep → ok', run: async () => {
+      ok(await v(problem(null))(P));
+      ok(await v(async () => { throw new Error('boom'); })(P));
+      ok(await validateProposal(P));
+    } },
+    { name: 'decide: a branchless proposal is accepted (no dep refuses it)', run: async () => { ok(await v(async () => [])(P)); } },
+  ]);
 });

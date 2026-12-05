@@ -2,7 +2,7 @@
 // spawn recipe, model, deny-rule and builder-cap resolution (src/core/design/spawn-options.mjs). SPEC C-2, C-3, M5, M13.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -22,6 +22,7 @@ import { GUARDRAILS_DEFAULT_META_KEY, prepare } from '../src/core/db.mjs';
 import { resolveModelEnv } from '../src/core/config.mjs';
 import { addGlobalModel, updateProvider } from '../src/core/settings.mjs';
 import { stopBridge } from '../src/core/bridge/server.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const D = 'd_0123456789ab'; const W = () => designWorkDir(D);
@@ -56,7 +57,7 @@ test('C1: no CLAUDE.md under the design library loads into any agent, inline and
     assert.ok(o.extraSettings.claudeMdExcludes.every((p) => typeof p === 'string' && !p.includes('\\')), 'an array of strings, forward slashes only');
     assert.deepEqual(buildSettingsPayload(null, { extraSettings: o.extraSettings }).settings.claudeMdExcludes, EXCLUDES());
   }
-  const dir = mkdtempSync(join(tmpdir(), 'dso-staged-'));
+  const dir = tmpDir('dso-staged-');
   try {
     const plan = planClaudeInvocation({ ...opts[2], prompt: 'p'.repeat(50) }, { dir, limit: 10 });
     assert.equal(plan.staged, true);
@@ -183,7 +184,7 @@ test('the mock marker is the first line, over the same prompt a real spawn gets'
 });
 test('model roles: a set slot gives its model and effort, an unset effort the role default; a catalog model brings its env, a bridged one the agent tag', async (t) => {
   const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
-  const home = mkdtempSync(join(tmpdir(), 'worca-design-roles-'));
+  const home = tmpDir('worca-design-roles-');
   t.after(async () => {
     await stopBridge();
     for (const [k, v] of [['HOME', prev.HOME], ['USERPROFILE', prev.USERPROFILE], ['WORCA_TEST_ALLOW_HOME_FALLBACK', prev.ALLOW]]) if (v === undefined) delete process.env[k]; else process.env[k] = v;

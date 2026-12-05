@@ -28,7 +28,8 @@ POST /api/run-sequences
   that names a later one is refused ("Run 2 builds on run 3, which does not come before it. List the runs in build
   order.").
 - `sourceBranch` is where run 1 starts; without it, the branch checked out in the project. A project with a detached
-  HEAD and no `sourceBranch` is refused.
+  HEAD and no `sourceBranch` is refused. As for `POST /api/run`, it may be a branch that is only on the project's
+  remote (run 1 makes the local branch); one that is nowhere answers 400 "The branch … does not exist in …".
 - The run settings (`guardrailsId`, `engine`, `execEnv`, `tags`, `labels`, `nightMode`, `mock`) go to every member;
   `overlay` only to the members that run the sequence's own `workflowId`.
 - The answer is 201 `{ "id": "seq_<12 hex>" }`, 400 `{ "error" }` with the first refusal, or 503 while Worca is
@@ -56,10 +57,19 @@ POST /api/run-sequences
   answers 409 "This card is being started.", so two presses start one sequence.
 - **The branch rule.** `sourceBranch` is taken only when the card names no branch; a card that names one and a body
   that names another (or the same one) answers 400 "This card already names its branch." When neither names one, the
-  project's **Chat runs: source branch** setting decides, as for a run card's Start: under "Ask me on the card" (the
-  default) or "Only when the chat names one" the door answers 400 with `code: "source-branch-required"` and the
-  project's key in `members`, and nothing is queued; under "Current (checked out)" the sequence starts from the branch
-  checked out in the project.
+  project's **Chat runs: source branch** setting ([Runs](runs.md#chat-runs-source-branch)) decides, as for a run
+  card's Start:
+  - **Auto (HEAD)** (the default) and **Chat decides**: the sequence starts from the branch checked out in the
+    project.
+  - **Chat asks me**: the door answers 400 with `code: "source-branch-required"` and the project's key in `members`,
+    and nothing is queued.
+  - **Fixed branch**: the sequence starts from the project's fixed branch (a local branch, or one that is only on the
+    remote). When that branch no longer exists, the door answers 400 with `code: "source-branch-fixed-missing"` and a
+    message that names the branch and points at the setting; with no branch picked for the option it answers the
+    same code. Nothing is queued.
+
+  A branch named on the card or picked for it may also be one that is only on the project's remote, as for a run
+  card's Start: run 1 makes the local branch.
 - The answer is 201 `{ "id" }`, and the card turns `started` and names the sequence (`sequenceId`). Run 1 starts by
   Worca's next scheduler pass, usually at once.
 

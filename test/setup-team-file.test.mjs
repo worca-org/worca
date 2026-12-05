@@ -3,13 +3,13 @@
 // a warning, the hash only follows the Setup fields, and a shared draft passes the same reader.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-const home = mkdtempSync(join(tmpdir(), 'worca-team-file-'));
+const home = tmpDir('worca-team-file-');
 const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, T: process.env.WORCA_TEAM_SETUP };
 process.env.HOME = home; process.env.USERPROFILE = home; delete process.env.WORCA_TEAM_SETUP;
 after(() => {

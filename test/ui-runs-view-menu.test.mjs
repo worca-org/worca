@@ -81,3 +81,13 @@ test('#948 s2 + compact menu: Group by and Sort by are segmented items; titles c
   assert.deepEqual(runs.find((i) => i.segmented).options.map((o) => [o.id, o.title || '']),
     [['date', group.options[0].title], ['project', ''], ['none', '']], 'Runs: the Chats order and Date title, less Topic');
 });
+
+test('the Chats View menu shows Designs in Show only while the design flag is on', () => {
+  const v = { show: 'all', sort: 'activity', groupBy: 'date' };
+  const show = (designOn) => chatsViewMenuItems(v, { all: 3, designs: 1 }, { onPick() {}, designOn }).filter((i) => i.checked !== undefined).map((i) => i.label);
+  assert.deepEqual(show(true), ['All', 'Needs you', 'Archived', 'Designs']);
+  assert.deepEqual(show(false), ['All', 'Needs you', 'Archived']);
+  let picked = null;
+  chatsViewMenuItems(v, {}, { onPick: (p) => { picked = p; } }).find((i) => i.label === 'Designs').onSelect();
+  assert.deepEqual(picked, { show: 'designs' });
+});

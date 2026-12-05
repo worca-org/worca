@@ -3,9 +3,8 @@
 // named, roles keep their own pin, a pinned workflow pick counts as set for the step slots, and Auto drops a pin.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { setNodeModel } from '../src/core/config.mjs';
@@ -14,11 +13,12 @@ import { writeGraphWorkflow, resolveGraph } from '../src/core/workflows.mjs';
 import { pickDropWarnings } from '../src/shared/graph/role-slots.mjs';
 import { createOrchestrator, resolvedFromManifest } from '../src/core/orchestrator.mjs';
 import { buildGraphManifest } from '../src/shared/graph/manifest.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 let sandboxHome;
 const prevEnv = {};
-const projectDir = mkdtempSync(join(tmpdir(), 'worca-cc-rgh-'));
+const projectDir = tmpDir('worca-cc-rgh-');
 const REG = () => loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
 const GRAPH = {
   id: 'wf_rgh', name: 'RGH', domain: 'coding',
@@ -42,7 +42,7 @@ const GRAPH_SOFT = withConfig('wf_rgh_soft', 'n_plan', { model: 'claude-opus-5-5
 const slot = (obj) => { mkdirSync(join(sandboxHome, '.worca-cc'), { recursive: true }); writeFileSync(join(sandboxHome, '.worca-cc', 'settings.json'), JSON.stringify(obj)); };
 
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-rgh-home-'));
+  sandboxHome = tmpDir('worca-rgh-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   for (const g of [GRAPH, GRAPH_ROLES, GRAPH_PIN, GRAPH_SOFT]) await writeGraphWorkflow(structuredClone(g));

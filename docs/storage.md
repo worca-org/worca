@@ -67,6 +67,9 @@ project's working tree, so nothing is ever committed to your repo.
                                         canceled, its runs stopped, tickets canceled, schedules paused, presets
                                         and project defaults reset), after a copy at worca-cc.db.pre-v116.bak;
                                         store_meta "old-shaper-closed" records every row it changed.
+                                        A database a dev build stamped 112 (#1829's old-Shaper run-group
+                                        indexes and Shaper pick home, never released) runs 113–116; v116
+                                        drops the two indexes.
   backup-<ts>/                          legacy JSON archived on first upgrade (see below)
   store/no-project-00000000/            runs without a project: one store, the History group "No project";
                                         a run's work/ moves into its pipeline folder as work/ when it ends

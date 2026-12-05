@@ -17,7 +17,7 @@ export const INTENT_ADDON_ID = 'intent';
 /** Each intent: chip label + icon, the placeholder while it is set, the sentence the sent text starts with, and —
  *  where the composer could not be sent empty otherwise — the text a quick action leaves in it (`prefill`). A tile's
  *  `badge` shows under its label on the home.
- *  Every one is a real Ask Worca capability (src/core/ask/tools.mjs — the map is in home-actions.mjs). */
+ *  Every one is a real Ask Worca capability (src/core/ask/tools.mjs — the map is in home-features.mjs). */
 export const INTENTS = Object.freeze({
   run: Object.freeze({ label: 'New run', icon: 'run', placeholder: 'Describe the task…', lead: INTENT_LEADS.run }),
   workflow: Object.freeze({ label: 'Build workflow', icon: 'workflow', placeholder: 'Describe the workflow…', lead: INTENT_LEADS.workflow }),

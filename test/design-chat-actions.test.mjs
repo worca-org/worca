@@ -4,10 +4,9 @@
 // request into designBuilds.start plus a running design-round card, or a notice and no card.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, existsSync, writeFileSync, mkdirSync, symlinkSync, rmSync, lstatSync, readdirSync, chmodSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync, mkdirSync, symlinkSync, rmSync, lstatSync, readdirSync, chmodSync } from 'node:fs';
 import { copyFile, lstat, mkdir, open, readdir, rm } from 'node:fs/promises';
 import { join, dirname, basename } from 'node:path';
-import { tmpdir } from 'node:os';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { safeAttachmentName, copyThreadAttachments } from '../src/core/design/attachments.mjs';
 import { createDesignChatActions } from '../src/core/design/chat-actions.mjs';
@@ -25,6 +24,7 @@ import { createDesignBuilds } from '../src/core/design/registry.mjs';
 import { stageDesignKit } from '../src/core/design/kit.mjs';
 import { DesignRefusal } from '../src/core/design/build.mjs';
 import { patchFs } from './helpers/fs-gate.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 test('safeAttachmentName: nothing leaves the folder or collides, on any OS', () => {
@@ -40,7 +40,7 @@ test('copyThreadAttachments: uploads only, stable across rounds, names returned'
   addAttachment(t.id, m.id, { name: 'logo.png', kind: 'image', mime: 'image/png', data: Buffer.from('b') });
   addAttachment(t.id, m.id, { name: 'brief.md', text: 'hello' });
   addAttachment(t.id, null, { name: 'shown.txt', text: 'no' });
-  const work = mkdtempSync(join(tmpdir(), 'dca-'));
+  const work = tmpDir('dca-');
   const names = await copyThreadAttachments({ threadId: t.id, workDir: work });
   assert.deepEqual(names, await copyThreadAttachments({ threadId: t.id, workDir: work }));
   assert.equal(names.length, 3);
@@ -226,7 +226,7 @@ test('A7: a throw while the card is made leaves no hold: the next start returns 
 // Rows beyond the plan's: each pins a guard the rows above leave open.
 const scratch = [];
 after(() => { for (const p of scratch) rmSync(p, { recursive: true, force: true }); });
-const scratchDir = (prefix) => { const p = mkdtempSync(join(tmpdir(), prefix)); scratch.push(p); return p; };
+const scratchDir = (prefix) => { const p = tmpDir(prefix); scratch.push(p); return p; };
 
 test('safeAttachmentName: accents fold to ASCII, a cut never ends on a separator, a device stem before a dot is prefixed', () => {
   const taken = new Set();
@@ -334,7 +334,7 @@ test('M-1: a folder planted at an upload\'s name is a taken name, and a link at 
 function oneUpload() {
   const t = createThread({ title: 'x' });
   addAttachment(t.id, appendMessage(t.id, { role: 'user', text: 'x' }).id, { name: 'brief.md', text: 'hello' });
-  const work = mkdtempSync(join(tmpdir(), 'dca-'));
+  const work = tmpDir('dca-');
   after(() => rmSync(work, { recursive: true, force: true }));
   const att = join(work, 'assets', 'att');
   mkdirSync(att, { recursive: true });
@@ -382,7 +382,7 @@ test('major 1: folders planted at an upload\'s next names are listed once: one l
 
 /** Whether this disk finds `Brief.md` under `brief.md` (macOS and Windows by default). */
 function caseInsensitiveDisk() {
-  const dir = mkdtempSync(join(tmpdir(), 'dca-case-'));
+  const dir = tmpDir('dca-case-');
   try {
     mkdirSync(join(dir, 'Brief.md'));
     return existsSync(join(dir, 'brief.md'));
