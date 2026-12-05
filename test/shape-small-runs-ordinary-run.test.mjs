@@ -121,6 +121,6 @@ test("an ordinary run's start and run page data are the same with shaperSmallRun
   const on = await ordinaryRun('shaperSmallRuns', true);
   assert.notEqual(off.flagOn, on.flagOn, 'the flag state differed between the two runs');
   assert.equal(off.collected.start[0], 200);
-  assert.deepEqual(off.collected.slice, [404, { error: 'not a slice' }]);
+  assert.deepEqual(off.collected.slice, [200, { slice: null }]);
   assert.deepEqual(on.collected, off.collected);
 });
