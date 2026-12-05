@@ -387,7 +387,10 @@ import { renderPresetsList } from './run-presets-view.mjs';
 import { renderAutomations, renderAutomationsOverview } from './automations-view.mjs';
 import { presetSetupSummary, presetSavedNote, workflowNamesFrom } from './run-presets-names.mjs';
 import { setupFromBody } from '../../src/shared/run-presets.mjs';
-import { createTagInput, tagChip, fetchTagVocabulary, createDimensionSlots, createDimensionEditor, missingSlot } from './tag-input.mjs';
+import { createTagInput, fetchTagVocabulary, createDimensionSlots, createDimensionEditor } from './tag-input.mjs';
+import { renderTagLine, keyCapChip } from './tag-line.mjs';
+import { openTagPicker, openTagFilter } from './tag-picker.mjs';
+import { tagGroups, tagLineModel, filterGroups } from '../../src/shared/tag-groups.mjs';
 import { normaliseTags, formatTag, parseTag } from '../../src/shared/run-tags.mjs';
 import { prefillTags, splitByDimensions, tagsProblemText } from '../../src/shared/tag-dimensions.mjs';
 import { createFlagsView, bindFlagSwitch } from './flags-view.mjs';
@@ -1661,7 +1664,7 @@ if (topnavSearchRoot) createTopnavSearch({
   navigate: (href) => { location.hash = href; },
   openWorkflow: (id) => { void openWorkflowFromAsk(id); },
   openSetting: (row) => { if (row.locks && row.locks.length) searchUnlock.arm(row); else gotoHash(row.href); },
-  // D17: "Runs labelled hotfix" adds the word to the Runs list label filter and opens the Runs LIST: a bare #runs
+  // D17: "Runs tagged hotfix" adds the word to the Runs list label filter and opens the Runs LIST: a bare #runs
   // reopens the remembered run (D6), which may sit outside the filter, so go through goRunsList.
   onLabel: (label) => {
     if (!runsUi.view.labels.includes(label)) setRunsView({ labels: [...runsUi.view.labels, label] });
@@ -5564,6 +5567,7 @@ function paintEngineHints() {
 // project's default tags; once the person edits it, later project changes leave it alone.
 // s2: suggestions follow the project and the target's policy dimensions.
 const runTagInput = createTagInput(document, {
+  label: 'Tags',
   suggest: () => fetchTagVocabulary(state.runTarget === 'workspace' ? null : state.projectDir),
   dims: () => state.tagDims?.dims || [],
 });
@@ -5605,7 +5609,7 @@ function paintRunTagDims(info, tags) {
   // The policy (Settings › Tags "Require mandatory tags", or team policy) decides: on with a tag ticked Mandatory, the
   // field says so and Start waits for it; off, tags are optional.
   const opt = document.querySelector('.run-tags-field .opt');
-  if (opt) opt.textContent = state.tagDims.enforce && dims.some((d) => d.required) ? '· mandatory cost tags required' : '(optional)';
+  if (opt) opt.textContent = state.tagDims.enforce && dims.some((d) => d.required) ? '· a value for each required key' : '(optional)';
   paintRunTagDimsWarn();
 }
 runTagInput.onChange(() => paintRunTagDimsWarn());
@@ -18196,7 +18200,7 @@ function paintTagDimsSettings(data) {
   tagsLocal = { tagDimensions: Array.isArray(data?.tagDimensions) ? data.tagDimensions : [], enforceTags: data?.enforceTags === true };
   paintTagsTab();
 }
-// s2 (D2, D21): Settings › Labels & cost tags › Labels. Re-read on every visit to the tab.
+// s2 (D2, D21): Settings › Tags › Free tags. Re-read on every visit to the tab.
 async function loadLabelsSection() {
   const host = document.getElementById('labelsSettingsList');
   if (!host || !flagOn('runLabels')) return;
@@ -18213,23 +18217,23 @@ function labelSettingsError(msg) {
 async function labelSettingsAct(act) {
   labelSettingsError('');
   const r = await act();
-  if (r && !r.ok) labelSettingsError((await r.json().catch(() => ({}))).error || `Could not change the label (${r.status}).`);
+  if (r && !r.ok) labelSettingsError((await r.json().catch(() => ({}))).error || `Could not change the tag (${r.status}).`);
   if (r) await loadLabelsSection();
   // The closing modal releases focus only at the next frame (as presetMenuAct): then move it onto the first row's ⋯.
   await new Promise((res) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => res()) : setTimeout(res, 0)));
   document.querySelector('#labelsSettingsList .lbl-set-more')?.focus();
 }
 async function renameLabelFlow(row, labels) {
-  const v = await promptModal({ title: 'Rename label', fields: [{ id: 'label', label: 'Label', value: row.label, required: true }] });
+  const v = await promptModal({ title: 'Rename tag', fields: [{ id: 'label', label: 'Tag', value: row.label, required: true }] });
   if (!v) return null;
   const to = normaliseLabel(v.label).label;   // undefined for a bad name: the server answers 400 with the reason
   if (to === row.label) return null;
   if (to && labels.some((l) => l.label === to)
-    && !(await confirmModal({ title: 'Merge labels', message: `Merge “${row.label}” into “${to}” on ${runCount(row.count)}?`, confirmLabel: 'Merge' }))) return null;
+    && !(await confirmModal({ title: 'Merge tags', message: `Merge “${row.label}” into “${to}” on ${runCount(row.count)}?`, confirmLabel: 'Merge' }))) return null;
   return fetch('/api/labels/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from: row.label, to: v.label }) });
 }
 async function deleteLabelFlow(row) {
-  const ok = await confirmModal({ title: 'Delete label', message: `Remove “${row.label}” from ${runCount(row.count)}?`, confirmLabel: 'Delete label', danger: true });
+  const ok = await confirmModal({ title: 'Delete tag', message: `Remove “${row.label}” from ${runCount(row.count)}?`, confirmLabel: 'Delete tag', danger: true });
   if (!ok) return null;
   return fetch(`/api/labels/${encodeURIComponent(row.label)}`, { method: 'DELETE' });
 }
@@ -23008,7 +23012,7 @@ function costReportFor() {
   });
   return costReport;
 }
-const statsTagInput = createTagInput(document, { suggest: fetchTagVocabulary, placeholder: 'Filter: client:acme…', strict: false });
+const statsTagInput = createTagInput(document, { suggest: fetchTagVocabulary, placeholder: 'Filter by tags: client:acme…', strict: false, label: 'Filter by tags (key:value)' });
 document.getElementById('stats-tags')?.appendChild(statsTagInput.el);
 statsTagInput.onChange((tags) => { statsState.tags = tags; loadStatsView(); });
 
@@ -25314,7 +25318,7 @@ function renderTeamMetrics() {
   if (tmState.tag) {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'chip tm-filter-chip'; b.dataset.dim = 'tag';
-    b.textContent = `cost tag: ${tmState.tag} ×`;
+    b.textContent = `tag: ${tmState.tag} ×`;
     chips.append(b);
   }
 }
@@ -28350,7 +28354,6 @@ function paintHdGlance(screen, record, data) {
   const home = groupHomeOf(record.id || '');
   paintGroupLine(glance.querySelector('.rd-kv .rd-group-line'), record.id || '', record.title || '', home);
   paintRunPlace(screen, home);
-  paintRunLabels(glance.querySelector('.rd-kv [data-fact="labels"] > .rd-kv-v'), { pipelineId: data.state.id, labels: data.state.labels, onSaved: (l) => { data.state.labels = l; } });
   // C8: the route's PR stop reads the run's PR policy; a new answer repaints the head while this run is still the one shown.
   const hdPrAuto = JSON.stringify(knownPrAuto(data.state.id));
   void loadRunPrAuto(data.state.id, st.status).then((a) => {
@@ -29035,27 +29038,15 @@ function hdDot() {
   return d;
 }
 
-// Run tags on the finished run page (#718): chips plus "Edit tags" (or "Add tags"), or the open editor,
-// in the facts block's Cost tags row and in Details › Overview. The editor stays in the head it was
-// opened from; the element itself survives a header repaint, so its uncommitted chips are kept.
-let hdTagEditor = null;   // { pipelineId, el, input, host }
-// The finished page's Progress numerals and Cost tags cell (also repainted after a cost tag Save, and when the run's
-// dimensions answer: D18).
+// The finished page's Progress numerals (the tag line paints beside the state line: paintRunTagLine).
 function paintHdFacts(screen, record, data) {
   const glance = screen && screen.querySelector('.hd-glance');
   if (!glance || !data || !data.state) return;
   const st = data.state;
-  const tags = costTagsFact(st.tags, record && record.projectDir, () => { if (screen.isConnected) paintHdGlance(screen, record, data); }, record && record.target);
   paintHdCards(screen, record, data);
   // Where its agents ran: the Details strip's Sandbox cell (C9), from the saved state's execution environment.
   paintSandboxCell(glance.querySelector('.rd-kv [data-fact="sandbox"]'),
     runExecEnvSeg({ execEnv: st.execEnv }, { label: execEnvLabel, titleWithArticle: execEnvTitleWithArticle }));
-  // D16: a finished run always has the row, so "Add cost tags" stays reachable.
-  paintCostTagsCell(screen, tags || { tags: [], missing: [] });
-  // Only when the row was rebuilt (its control is gone): re-appending on every glance repaint would move an open
-  // editor's input out of the DOM and back, dropping focus and the caret while someone types.
-  const row = screen.querySelector('.rd-kv [data-fact="tags"] .rd-cost-row');
-  if (row && !row.querySelector(':scope > .hd-tags')) paintHdTags(screen, record, data);
 }
 /** Run page restyle run 06 (C2): the saved page's Progress numerals, from the saved state (the page never re-reads its
  *  detail). Time is the saved elapsed clock (an old run: its summed time). Changes only once the
@@ -29104,77 +29095,6 @@ function paintHdCards(screen, record, data) {
     artifactsLevel: isNoProjectRun({ ...(record || {}), state: st }) ? '' : 'advanced',
   });
 }
-function paintHdTags(screen, record, data) {
-  // D16: the glance's control is the last item of the Cost tags row, on every screen with a glance (run page restyle 09,
-  // S17: the row itself is the host, now that the Project cell is gone).
-  const hosts = { glance: screen.querySelector('.hd-glance .rd-kv [data-fact="tags"] .rd-cost-row'), row2: screen.querySelector('.hd-row2') };
-  const st = data.state;
-  // The open editor already in its host is left in place: moving it out and back drops focus and the caret.
-  const held = (where, host) => hdTagEditor && hdTagEditor.pipelineId === st.id && hdTagEditor.host === where
-    && hdTagEditor.el.parentElement?.parentElement === host;
-  for (const [where, host] of Object.entries(hosts)) if (host && !held(where, host)) host.querySelector('.hd-tags')?.remove();
-  const repaint = () => { paintHdTags(screen, record, data); paintHdFacts(screen, record, data); };
-  for (const [where, host] of Object.entries(hosts)) {
-    if (!host || held(where, host)) continue;
-    const box = document.createElement('span');
-    box.className = 'hd-tags';
-    if (hdTagEditor && hdTagEditor.pipelineId === st.id && hdTagEditor.host === where) {
-      box.appendChild(hdTagEditor.el);
-      host.appendChild(box);
-      continue;
-    }
-    const tags = st.tags || [];
-    // The Cost tags row already shows the chips; Details (row2) shows its own beside the button.
-    if (where !== 'glance') box.append(...tags.map((t) => tagChip(document, t)));
-    const edit = document.createElement('button');
-    edit.type = 'button';
-    edit.className = 'btn btn-sm btn-quiet hd-tags-edit';
-    // Run 3 (D8): the facts row's dt says "Cost tags", so its control is one word; Details keeps the long one.
-    const words = tags.length ? 'Edit cost tags' : 'Add cost tags';
-    if (where === 'glance' && !tags.length) {
-      // Slice 3 (D18): as the Labels row, the empty row says None and its Add leads with the plus.
-      box.append(Object.assign(document.createElement('span'), { className: 'rd-kv-none', textContent: 'None' }));
-      edit.append(icon(document, 'plus', 12), 'Add');
-    } else edit.textContent = where === 'glance' ? 'Edit' : words;
-    if (where === 'glance') edit.setAttribute('aria-label', words);
-    edit.addEventListener('click', () => { hdTagEditor = { ...hdTagEditorFor(st, repaint, record), host: where }; repaint(); });
-    box.appendChild(edit);
-    host.appendChild(box);
-  }
-}
-function hdTagEditorFor(st, repaint, record) {
-  const el = document.createElement('span');
-  el.className = 'hd-tags-editor';
-  // s2: `st` (data.state) has no projectDir; the record has. A cache entry is a pending object until its fetch answers.
-  const input = createTagInput(document, { value: st.tags || [], suggest: () => fetchTagVocabulary(record?.projectDir || null),
-    dims: () => { const g = runTagDimsCache.get(record?.projectDir); return Array.isArray(g) ? g : []; } });
-  const save = document.createElement('button');
-  save.type = 'button';
-  save.className = 'btn btn-primary btn-sm hd-tags-save';
-  save.textContent = 'Save';
-  const cancel = document.createElement('button');
-  cancel.type = 'button';
-  cancel.className = 'link-btn hd-tags-cancel';
-  cancel.textContent = 'Cancel';
-  const hint = input.el.querySelector('.tag-input-hint');
-  save.addEventListener('click', async () => {
-    save.disabled = true;
-    try {
-      const res = await fetch(`/api/runs/${encodeURIComponent(st.id)}/tags`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tags: input.get() }),
-      });
-      const json = await safeJson(res);
-      if (res.ok) { st.tags = (json && json.tags) || []; hdTagEditor = null; repaint(); return; }
-      hint.textContent = res.status === 404 ? 'This run no longer exists.' : ((json && json.error) || `Could not save (HTTP ${res.status})`);
-    } catch (err) {
-      hint.textContent = err && err.message ? err.message : 'Could not save';
-    } finally { save.disabled = false; }
-  });
-  cancel.addEventListener('click', () => { hdTagEditor = null; repaint(); });
-  el.append(input.el, save, cancel);
-  return { pipelineId: st.id, el, input };
-}
-
 function paintHdHeaderMeta(screen, record, data) {
   const st = data.state;
   paintAutoBadge(screen.querySelector('.hd-row1 .auto-badge'), st && st.stepper);
@@ -29255,7 +29175,6 @@ function paintHdHeaderMeta(screen, record, data) {
   chips?.querySelector(':scope > .person-chip')?.remove();
   const by = personShown(st.startedBy) || personShown(record && record.startedBy);
   if (by && chips) chips.prepend(personChip(by, st.scheduledFor ? 'Scheduled by' : 'Started by'));
-  paintHdTags(screen, record, data);
   // spec §8: the End card's result chip, repeated in the header meta (History D5
   // untouched — no model/effort). A path links through the keyed artifact route.
   if (st.endReached === true && st.result) {
@@ -38177,6 +38096,7 @@ function paintRunsList() {
     groups: runsGroupItems(),
     person: viewer.shared ? runsUi.view.person : '',
     labels: flagOn('runLabels') ? runsUi.view.labels : [],
+    tags: runsUi.view.tags || [],
     show: runsUi.view.show, groupBy: runsUi.view.groupBy, collapsed: runsUi.collapsed, toggled: runsUi.groupsToggled,
     recentShown: runsUi.recentShown, archivedCount: state.historyArchived ? state.historyArchived.length : null, now: Date.now(),
     archivedIds: new Set((state.historyArchived || []).map((p) => p && p.id).filter(Boolean)),   // D4: an archived run's rounds stay out
@@ -38385,7 +38305,7 @@ document.getElementById('runs-view-btn')?.addEventListener('click', (e) => {
   const archived = runsUi.lastModel?.counts.archived ?? runsUi.archivedTotal;
   openMenu({ doc: document, anchor: btn, align: 'end', label: 'View', className: 'wfv-view-menu',
     items: viewMenuItems(runsUi.view, { ...(runsUi.listCounts || {}), archived },
-      { people: viewer.shared ? runsPeople() : [], onPick: setRunsView, mac: isMac(window) }) });
+      { people: viewer.shared ? runsPeople() : [], onPick: setRunsView, mac: isMac(window), onTags: () => void openRunsTagFilter() }) });
 });
 function paintRunsChip(model) {
   const chip = document.getElementById('runs-view-chip');
@@ -38394,10 +38314,10 @@ function paintRunsChip(model) {
   const text = viewChip(flagOn('runLabels') ? runsUi.view : { ...runsUi.view, labels: [] }, { shown: model.shown, total: (runsUi.listCounts || model.counts).all, personName: person ? person.name : '' });
   chip.hidden = !text;
   chip.querySelector('.runs-view-chip-t').textContent = text;
-  paintRunsLabelFilter();
+  paintRunsTagFilter();
 }
 // The × clears what the chip names (the filter); the grouping is not on the chip, so it stays.
-document.querySelector('#runs-view-chip .runs-view-reset')?.addEventListener('click', () => setRunsView({ show: 'all', person: '', labels: [] }));
+document.querySelector('#runs-view-chip .runs-view-reset')?.addEventListener('click', () => setRunsView({ show: 'all', person: '', labels: [], tags: [] }));
 
 // ── Run labels (slice 1): the Label filter, the selection bar's Label action ──
 async function sendJson(method, url, body) {
@@ -38414,13 +38334,32 @@ function applyLabelsLocally(list) {
   scheduleRunsPaint();
 }
 
-// Runs head: the label filter chips (a word is chosen from the top search, D17).
-function paintRunsLabelFilter() {
+// Runs head: the tag filter chips (key-cap chips for a key or a key:value, label chips for free tags; a word is also chosen from the top search).
+function paintRunsTagFilter() {
   const box = document.getElementById('runs-label-filter');
   if (!box) return;
-  const chosen = flagOn('runLabels') ? runsUi.view.labels : [];
-  box.hidden = !chosen.length;
-  box.replaceChildren(...chosen.map((l) => labelChip(document, l, { onRemove: () => setRunsView({ labels: chosen.filter((x) => x !== l) }) })));
+  const tags = runsUi.view.tags || [];
+  const labels = flagOn('runLabels') ? runsUi.view.labels : [];
+  box.hidden = !tags.length && !labels.length;
+  box.replaceChildren(
+    ...tags.map((t) => {
+      const [key, ...rest] = t.split(':');
+      return keyCapChip(document, key, rest.join(':'), { onRemove: () => setRunsView({ tags: tags.filter((x) => x !== t) }) });
+    }),
+    ...labels.map((l) => labelChip(document, l, { onRemove: () => setRunsView({ labels: labels.filter((x) => x !== l) }) })),
+  );
+}
+
+// View › Tags: the grouped filter. The keys come from Settings plus those the listed runs carry; no per-run fetch.
+async function openRunsTagFilter() {
+  const dims = await loadAllTagDims();
+  const rows = [...overviewRuns(), ...(state.historyAll || []), ...(state.historyArchived || [])];
+  const labelsOn = flagOn('runLabels');
+  const known = labelsOn ? (await fetchLabels()).map((x) => x.label) : [];
+  openTagFilter({ doc: document, anchor: () => document.getElementById('runs-view-btn'),
+    groups: filterGroups({ dims, rows, chosen: runsUi.view.tags || [] }),
+    labels: labelsOn ? { known, chosen: runsUi.view.labels } : null, chosen: runsUi.view.tags || [],
+    onChange: ({ tags, labels }) => setRunsView(labelsOn ? { tags, labels } : { tags }) });
 }
 
 // Selection bar: the Label action.
@@ -38429,14 +38368,14 @@ async function openRunsLabelPicker(anchor) {
   const targets = labelTargets(selectedTargets());
   if (!targets.length) return;
   const used = await fetchLabels();
-  openLabelPicker({ doc: document, anchor, used, mode: 'up', title: 'Label selected runs',
+  openLabelPicker({ doc: document, anchor, used, mode: 'up', title: 'Tag selected runs',
     states: labelStates(targets.map((t) => t.labels)),
     onToggle: async (label, on) => {
       try {
         const out = await sendJson('POST', '/api/runs/bulk/labels', { pipelineIds: targets.map((t) => t.pipelineId), [on ? 'add' : 'remove']: [label] });
         for (const t of targets) t.labels = applyLabelChange(t.labels, on ? { add: [label] } : { remove: [label] });
         applyLabelsLocally(out.runs);
-      } catch (err) { notify(actionError('label the selected runs', err)); }
+      } catch (err) { notify(actionError('tag the selected runs', err)); }
     } });
 }
 
@@ -38613,7 +38552,7 @@ function paintRunsBar() {
   const labelBtn = bar.querySelector('[data-bulk="label"]');
   if (labelBtn) {
     labelBtn.disabled = !labelTargets(selectedTargets()).length;
-    if (labelBtn.disabled) labelBtn.title = 'None of the selected runs can be labelled yet'; else labelBtn.removeAttribute('title');
+    if (labelBtn.disabled) labelBtn.title = 'None of the selected runs can be tagged yet'; else labelBtn.removeAttribute('title');
   }
 }
 async function postBulk(body) {
@@ -39727,7 +39666,7 @@ function presentRunScreenInPanel(screen) {
   // other mover, runs on the full page alone).
   const result = end && end.querySelector(':scope > .rd-bar-result');
   const stateLine = screen.querySelector(':is(.rd-header,.hd-header) > .run-state-line');
-  if (result && stateLine) stateLine.after(result);
+  if (result && stateLine) (stateLine.nextElementSibling?.classList.contains('tag-line') ? stateLine.nextElementSibling : stateLine).after(result);
   // Below a 560px panel the bar goes icon-only (style.css): Stop, the one bar button with neither a title nor an
   // aria-label, keeps its own label as a tooltip.
   for (const stop of screen.querySelectorAll('.rd-stop, .hd-stop')) if (!stop.title) stop.title = stop.textContent.trim();
@@ -40510,8 +40449,7 @@ function paintRdGlance(screen, r) {
     if (asking) link.setAttribute('aria-label', [link.dataset.text, 'Go to the questions'].filter(Boolean).join('. '));
   }
 
-  // The Details strip's Cost tags cell, then the Progress card's numerals and the Now card (run page restyle runs 06, 08).
-  paintCostTagsCell(screen, costTagsFact(r.tags, r.projectDir, () => rdRepaintOpenGlance(r.pipelineId), r.workspaceId ? 'workspace' : 'project'));
+  // The Progress card's numerals and the Now card (run page restyle runs 06, 08).
   paintRdCards(screen, live, m);
   const rdFm = rdFolderMembers(live);   // P5: a workspace run applies per member (its Changes tab)
   paintFolderBars(screen, { pipelineId: live.pipelineId, status: live.status, changes: live.kind === 'workspace-run' ? null : fchanges });
@@ -40663,35 +40601,67 @@ function runRequiredKeys(projectDir, onLoad) {
     });
   return [];
 }
-// D8: a workspace run has no single project, so it gets chips but never a missing slot (pass target 'workspace').
-const costTagsFact = (tags, projectDir, onLoad, target = 'project') => {
-  const have = new Set((tags || []).map((t) => parseTag(t).tag?.key));
-  const missing = (target === 'workspace' ? [] : runRequiredKeys(projectDir, onLoad)).filter((k) => !have.has(k));
-  return (tags || []).length || missing.length ? { tags: tags || [], missing } : null;
-};
-
-// The run's cost tags in the facts block's Cost tags row (D15, run 3 D8; its dt is the label). The chips, then a dashed
-// slot per missing required key; on a finished run paintHdTags appends its Add / Edit control last (D16).
-function costTagsRow(doc, { tags, missing }) {
-  const row = doc.createElement('div');
-  row.className = 'rd-cost-row';
-  row.append(...tags.map((t) => tagChip(doc, t)), ...missing.map((k) => missingSlot(doc, k)));
-  return row;
+/** The run's tags a change confirmed by the server, patched into this tab at once (the History rows and the live entries). */
+function applyTagsLocally(id, tags) {
+  for (const p of [...(state.historyAll || []), ...(state.historyArchived || [])]) if (p && p.id === id) p.tags = tags;
+  for (const r of runs.values()) if (r.pipelineId === id) r.tags = tags;
+  scheduleRunsPaint();
 }
 
-// The facts block's Cost tags cell (run 3 D8: the facts block's last row), on both run screens. Replaced only when its
-// text changes, so an open editor (paintHdTags) and its control survive a repaint; the rows are synced on every call
-// (I17). `screen`: the run screen (in the Chat run panel the card is the Overview section's, still inside it).
-function paintCostTagsCell(screen, costTags) {
-  if (!screen) return;
-  const cell = screen.querySelector('.rd-kv [data-fact="tags"] > .rd-kv-v');
-  const row = costTags ? costTagsRow(document, costTags) : null;
-  const sig = row ? `+${row.textContent}` : '';   // an empty row (a finished run's "Add") is still a row
-  if (cell && cell.dataset.sig !== sig) {
-    cell.dataset.sig = sig;
-    cell.replaceChildren(...[row].filter(Boolean));
-  }
-  syncFacts(screen.querySelector('.rd-kv'));
+/** The run's dimensions: the cache entry when answered, else one fetch (a workspace run has no project: the machine-wide list). */
+async function runDimsFor(projectDir, workspace) {
+  if (workspace || !projectDir) return loadAllTagDims();
+  const got = runTagDimsCache.get(projectDir);
+  if (Array.isArray(got)) return got;
+  const info = await fetch(`/api/tag-dimensions?projectDir=${encodeURIComponent(projectDir)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const dims = Array.isArray(info?.dims) ? info.dims : [];
+  runTagDimsCache.set(projectDir, dims);
+  return dims;
+}
+
+/**
+ * The tag line under a run page's state line (both pages, and the Chat run panel: same templates). `screen` holds the
+ * line; get() answers the run's current { tags, labels }; patch(p) stores a confirmed change on that source.
+ */
+function paintRunTagLine(screen, { pipelineId, projectDir, workspace, get, patch }) {
+  const host = screen && screen.querySelector('.tag-line');
+  if (!host) return;
+  const repaint = () => { if (screen.isConnected) paintRunTagLine(screen, { pipelineId, projectDir, workspace, get, patch }); };
+  const cur = get() || {};
+  const dimsKnown = !workspace && Array.isArray(runTagDimsCache.get(projectDir)) ? runTagDimsCache.get(projectDir) : [];
+  const required = workspace ? [] : runRequiredKeys(projectDir, repaint);
+  const model = tagLineModel({ tags: cur.tags || [], labels: cur.labels || [], required, labelsOn: flagOn('runLabels'), keyOrder: dimsKnown.map((d) => d.key) });
+  const open = async ({ focusKey = null } = {}) => {
+    if (host._opening) return;
+    host._opening = true;
+    try {
+      const dims = await runDimsFor(projectDir, workspace);
+      const vocab = await fetchTagVocabulary(workspace ? null : projectDir || null).catch(() => null);
+      const labelsOn = flagOn('runLabels');
+      const known = labelsOn ? (await fetchLabels()).map((x) => x.label) : null;
+      const now = get() || {};
+      const sendKey = async (change) => {
+        try {
+          const out = await sendJson('PUT', `/api/runs/${encodeURIComponent(pipelineId)}/tags`, change);
+          patch({ tags: out.tags }); applyTagsLocally(pipelineId, out.tags); repaint();
+        } catch (err) {
+          notify(err && err.status === 404 ? { tone: 'err', title: 'Could not change the tags', detail: 'This run no longer exists.' } : actionError('change the tags', err));
+          throw err;
+        }
+      };
+      const sendLabel = async (label, on) => {
+        try {
+          const out = await sendJson('POST', '/api/runs/bulk/labels', { pipelineIds: [pipelineId], [on ? 'add' : 'remove']: [label] });
+          const next = out.runs[0]?.labels || [];
+          patch({ labels: next }); applyLabelsLocally([{ id: pipelineId, labels: next }]); repaint();
+        } catch (err) { notify(actionError('change the tags', err)); throw err; }
+      };
+      openTagPicker({ doc: document, anchor: () => host._tagBtn, groups: tagGroups({ dims, vocab, runTags: now.tags || [] }),
+        labels: labelsOn ? { known, chosen: now.labels || [] } : null, focusKey, onSetKey: sendKey, onToggleLabel: sendLabel });
+    } finally { host._opening = false; }
+  };
+  renderTagLine(document, host, model, { onOpen: (o) => { void open(o); },
+    disabled: pipelineId ? null : { title: 'Tags can be set once the run has started.' } });
 }
 
 /** Run page restyle run 06 (C2): the live screen's Progress numerals. `r` is the live run; an ended one reads its saved
@@ -41153,6 +41123,8 @@ function paintHdHead(screen, record, data) {
   h.needFacts = (ff) => rovNeedFacts(screen, ff, { record, data });
   h.needHandlers = (ff) => rovNeedHandlers(screen, ff, h);
   paintRunHead(glance, f, h);
+  paintRunTagLine(screen, { pipelineId: record.id, projectDir: record.projectDir, workspace: record.target === 'workspace' || st.target === 'workspace',
+    get: () => data.state, patch: (p) => Object.assign(data.state, p) });
 }
 
 /** Issue 1692: the run's stored base check as the route shows it (run-head.mjs baseLines), or null: a workspace keeps
@@ -42142,6 +42114,8 @@ function paintRdHead(screen, r, m = rdPageModel(r)) {
   h.needFacts = (ff) => rovNeedFacts(screen, ff, { run: runs.get(r.runId) || r });
   h.needHandlers = (ff) => rovNeedHandlers(screen, ff, h);
   paintRunHead(screen, f, h);
+  paintRunTagLine(screen, { pipelineId: r.pipelineId || '', projectDir: r.projectDir, workspace: !!r.workspaceId,
+    get: () => runs.get(r.runId) || r, patch: (p) => Object.assign(runs.get(r.runId) || r, p) });
 }
 
 // Every tab (Activity) always (the card head carries the pull request, paintRdHead; the Progress card carries Time and
@@ -42361,55 +42335,6 @@ function rdDot() {
   return s;
 }
 
-// Run labels in the facts block's Labels row (slice 1, run 3 D8). `host` is that row's dd; one .rd-labels in it,
-// rebuilt on every header paint. A saved change stores the new set (onSaved: data only) and repaints just this row (D18).
-function paintRunLabels(host, { pipelineId, labels, onSaved = () => {} }) {
-  if (!host) return;
-  host.querySelector(':scope > .rd-labels')?.remove();
-  if (!flagOn('runLabels')) { syncFacts(host.closest('.rd-kv')); return; }
-  const row = document.createElement('div');
-  row.className = 'rd-labels';
-  row.setAttribute('aria-label', 'Labels');
-  const done = (next) => {
-    applyLabelsLocally([{ id: pipelineId, labels: next }]);
-    onSaved(next);
-    if (host.isConnected) paintRunLabels(host, { pipelineId, labels: next, onSaved });
-  };
-  // The chip ×: replace the set (PUT). A picker toggle: a delta for this one run (D17), so quick toggles never race.
-  const remove = async (l) => {
-    try { done((await sendJson('PUT', `/api/runs/${encodeURIComponent(pipelineId)}/labels`, { labels: list.filter((x) => x !== l) })).labels); }
-    catch (err) { notify(actionError('change the labels', err)); }
-  };
-  const toggle = async (label, on) => {
-    try {
-      const out = await sendJson('POST', '/api/runs/bulk/labels', { pipelineIds: [pipelineId], [on ? 'add' : 'remove']: [label] });
-      done(out.runs[0]?.labels || []);
-    } catch (err) { notify(actionError('change the labels', err)); }
-  };
-  const list = labels || [];
-  row.append(...list.map((l) => labelChip(document, l, pipelineId ? { onRemove: remove } : {})));
-  // Run 4 (D12): with no labels the row states it, so "Add" is not alone on its row.
-  if (!list.length && pipelineId) row.append(Object.assign(document.createElement('span'), { className: 'rd-labels-none', textContent: 'None' }));
-  if (pipelineId) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'btn btn-sm btn-quiet rd-labels-edit';
-    b.append(icon(document, 'plus', 12), 'Add');
-    b.setAttribute('aria-label', list.length ? 'Edit labels' : 'Add a label');
-    b.setAttribute('aria-haspopup', 'dialog');
-    b.addEventListener('click', async () => {
-      if (closeLabelPickerFor(document, b)) return;
-      // A toggle repaints this row (done), so the picker follows the current button rather than this one.
-      const anchor = () => (host.isConnected && host.querySelector(':scope > .rd-labels > .rd-labels-edit')) || b;
-      openLabelPicker({ doc: document, anchor, used: await fetchLabels(), title: 'Labels',
-        states: new Map(list.map((l) => [l, 'all'])), onToggle: toggle });
-    });
-    row.append(b);
-  }
-  if (row.childElementCount) host.append(row);
-  syncFacts(host.closest('.rd-kv'));
-}
-
 function paintRdHeader(screen, r) {
   screen.querySelector('.rd-title').textContent = r.title || r.runId;
   screen.querySelector('.rd-bar-title').textContent = r.title || r.runId;
@@ -42438,7 +42363,6 @@ function paintRdHeader(screen, r) {
   chips?.querySelector(':scope > .person-chip')?.remove();
   const starter = personShown(r.startedBy);
   if (starter && chips) chips.prepend(personChip(starter));
-  paintRunLabels(screen.querySelector('.rd-glance .rd-kv [data-fact="labels"] > .rd-kv-v'), { pipelineId: r.pipelineId || '', labels: r.labels, onSaved: (l) => { r.labels = l; } });
   // Run page restyle run 08 (C8): the route's PR stop reads the run's PR policy; a new answer repaints the head while this
   // run is still the one shown.
   const rdPrAuto = JSON.stringify(knownPrAuto(r.pipelineId));
@@ -43742,7 +43666,7 @@ const SETTINGS_TAB_MIN_LEVEL = Object.freeze({ ask: 'advanced', guardrails: 'adv
 const VIEW_TITLES = Object.freeze({
   chat: 'Chat', stats: 'Statistics', workflows: 'Workflows', workspaces: 'Workspaces', 'workspace-create': 'Workspaces',
   'team-metrics': 'Team metrics', 'team-policy': 'Team policy',
-  guardrails: 'Guardrails', memory: 'Memory', ask: 'Chat', tags: 'Labels & cost tags',
+  guardrails: 'Guardrails', memory: 'Memory', ask: 'Chat', tags: 'Tags',
   marketplace: 'Marketplace', connectors: 'Connectors', models: 'Models',
   schedules: 'Schedules', presets: 'Presets',
   requirements: 'Requirements', design: 'Chat',

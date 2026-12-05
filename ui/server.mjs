@@ -428,7 +428,7 @@ import { hasGh, pushBranch, createPr, createIssue, prMergeable, listRemotes, lis
   prProviderFor, prHostsAvailable, anyPrHost, issueClosingLine, parseGithubIssueUrl, FORK_REFUSALS,
   prWatchSnapshot, prChecks, prWatchJobLog, prWatchRerun, prWatchReply, prWatchComment, commitSubjects, checkConflictMerge,
   markPrReady, closePr, uncommittedPatch, ghItemSummaries, ghApi, branchExists, commitsAhead } from '../src/core/git-info.mjs';
-import { prNumberFromUrl, watchablePrUrl, forgeOfPrUrl, FORGE_LABEL, REST_PR_FORGES } from '../src/core/forge.mjs';
+import { prNumberFromUrl, forgeOfPrUrl, FORGE_LABEL, REST_PR_FORGES } from '../src/core/forge.mjs';
 import { getWatch, setWatch, createPrWatcher, watchActive, FIX_WORKFLOW_ID, stoppedWatchFact } from '../src/core/pr-watch.mjs';
 import { onRunEnded } from '../src/core/pr-status-read.mjs';
 import {
@@ -3180,7 +3180,7 @@ const startRunHandler = async (req, res) => {
     // A Workspace scan or a memory defragment lands no work: the flag does not apply there.
     const sameAsSource = body.sameAsSource === true && !scanTarget && !memoryScope;
     // PR when the run finishes: these runs never open one through the finisher (src/shared/pr-auto.mjs PR_EXEMPT); the Verifier's run and a test try never do.
-    const prExempt = workflowTest ? 'workflow-test' : req._automation ? 'automation' : req._prWatchRunId || startedBy === 'pr-watch' ? 'pr-watch' : roundOf ? 'round' : shape?.verify ? 'verify' : resolveOf ? 'resolve' : scanTarget || memoryScope || workflowId === MEMORY_DEFRAG_WORKFLOW_ID ? 'no-work' : sameAsSource ? 'same-as-source' : null;
+    const prExempt = workflowTest ? 'workflow-test' : req._automation ? 'automation' : req._prWatchRunId || startedBy === 'pr-watch' ? 'pr-watch' : resolveOf ? 'resolve' : roundOf ? 'round' : shape?.verify ? 'verify' : scanTarget || memoryScope || workflowId === MEMORY_DEFRAG_WORKFLOW_ID ? 'no-work' : sameAsSource ? 'same-as-source' : null;
     // Smart run naming: a title that was given is kept (typed, or suggested on the form); read at start and at fire time.
     const smartNamingOn = flagEnabled('smartRunNaming');
     const titleLocked = smartNamingOn && typeof body.title === 'string' && !!body.title.trim();
@@ -6512,7 +6512,7 @@ async function automationDraftPr(pipelineId, { draft = true, actor = 'automation
   if (!base) return { ok: false, error: 'the run has no base branch' };
   const out = await createPrWithDraftRetry(createRunPr, { id: pipelineId, state, target, base, draft, actor }, onDraftFallback);
   if (!out.ok) return { ok: false, error: out.error };
-  if (!out.pr.existed && watchablePrUrl(out.pr.url)) {   // a PR a person already opened keeps its own Watch state
+  if (!out.pr.existed && forgeOfPrUrl(out.pr.url)) {   // a PR a person already opened keeps its own Watch state
     try {
       setWatch({ prUrl: out.pr.url, pipelineId: out.pipelineIdForPr, memberKey: '', pushRemote: out.pushRemote, enabled: true, enabledBy: actor });
       broadcast(prWatchFrame(out.pipelineIdForPr, null));
@@ -6522,7 +6522,7 @@ async function automationDraftPr(pipelineId, { draft = true, actor = 'automation
   return { ok: true, url: out.pr.url, fellBack: !!out.fellBack, existed: !!out.pr.existed, newDraft: !!out.newDraft };
 }
 /** A workspace run's PRs, one per changed member (src/core/workspace-prs.mjs openWorkspaceRunPrs). */
-const automationWorkspacePrs = (id, state, opts) => openWorkspaceRunPrs(id, state, opts, { prStateMembers, branchExists, commitsAhead, prTargetFor, createRunPr, watchablePrUrl, setWatch, broadcast, prWatchFrame, kickPrWatch, crosslinkMemberPrs, readPipelineStateById, appendAuditById });
+const automationWorkspacePrs = (id, state, opts) => openWorkspaceRunPrs(id, state, opts, { prStateMembers, branchExists, commitsAhead, prTargetFor, createRunPr, forgeOfPrUrl, setWatch, broadcast, prWatchFrame, kickPrWatch, crosslinkMemberPrs, readPipelineStateById, appendAuditById });
 const automationHost = {
   listIssues: async ({ repo, since, etag }) => {
     const q = new URLSearchParams({ state: 'open', sort: 'updated', direction: 'asc', since, per_page: '50' });

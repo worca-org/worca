@@ -15,7 +15,7 @@ Start with the [project README](../README.md) for what Worca is and a quick star
 ## Runs and workflows
 
 - [Runs](runs.md): Auto, the Default workflow, a run's record, pause and resume, worktrees, pull requests and Watch PR
-- [The Runs list](runs-list.md): find, group, label, sort and archive runs, ship a group with one Create PR, and act on several at once
+- [The Runs list](runs-list.md): find, group, tag, sort and archive runs, ship a group with one Create PR, and act on several at once
 - [Diff comments](diff-comments.md): notes and replies on single lines of a run's diff, kept in Worca
 - [Sync before run](sync-before-run.md): bringing the source branch up to date before a run, and what to do when it is Diverged
 - [Workflows, agents and scripts](workflows.md): the built-in agents, the workflow editor and composer chat, sharing, and the Presentation, Architecture (C4) and Promo video workflows
@@ -65,7 +65,7 @@ Start with the [project README](../README.md) for what Worca is and a quick star
 ## Governance and costs
 
 - [Guardrails](guardrails.md): per-run policy sets (Permissive, Normal, Strict), enforcement, honest limitations
-- [Costs and budgets](costs.md): cost per run, hard limits and cost tags
+- [Costs and budgets](costs.md): cost per run, hard limits and tags
 - [Usage limits](usage-limits.md): how close each provider is to its cap, and what a run that hits one does
 - [Statistics](statistics.md): spend and outcomes by range, person and tag, CSV export and the API
 - [Team metrics](team-metrics.md): git-backed, team-wide records of finished runs on a `worca-metrics` branch ([record format](team-metrics-record-v1.md))

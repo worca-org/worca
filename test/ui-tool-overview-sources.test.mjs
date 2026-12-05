@@ -202,6 +202,15 @@ test('runs: auto-fix runs are indented child rows under their run (↳, dot, Aut
   assert.deepEqual(o.rows('runs')[2], ['Auto-fix 2', 'Running · $0.30'], 'a live fix run redraws from the store');
 });
 
+test('runs: a conflict-fix run is worded as one, never as a PR auto-fix', async () => {
+  const { deps, state } = makeDeps();
+  state.overview.runs[0].fixes = [fix('bbbb0001', 1, { by: 'resolve' })];
+  state.overview.runs[1].fixes = [fix('bbbb0003', 1, { by: 'resolve' }), fix('bbbb0004', 2, { by: 'resolve' }), fix('bbbb0005', 3, { by: 'resolve' })];
+  const o = mount(CHAT_VIEW, deps);
+  await tick();
+  assert.deepEqual(o.rows('runs').map((r) => r[0]), ['First', 'Resolve conflicts 1', 'Second', '3 conflict fixes']);
+});
+
 test('mentioned: a quiet group after Runs, collapsed by default with a count; status, no cost; a mentioned run\'s auto-fixes under it; rows route', async () => {
   const { deps, calls, state } = makeDeps();
   state.overview.mentioned = [

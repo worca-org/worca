@@ -61,9 +61,9 @@ test('locks: a mode lock below the effective mode, a flag lock per Labs feature 
   const labels = SETTING_ENTRIES.find((e) => e.id === 'card:labels-settings-card');
   assert.deepEqual(locksFor(labels, { level: 'simple', flags: {} }).map((l) => l.key), ['runLabels']);
   assert.deepEqual(locksFor(labels, { level: 'simple', flags: { runLabels: true } }), []);
-  assert.equal(lockNote(locksFor(labels, { level: 'simple', flags: {} })), 'Turn on Labs: Run labels');
-  assert.equal(lockNote([{ type: 'mode', min: 'advanced' }, { type: 'flag', key: 'runLabels', title: 'Run labels' }]),
-    'Switch to Advanced mode · Turn on Labs: Run labels');
+  assert.equal(lockNote(locksFor(labels, { level: 'simple', flags: {} })), 'Turn on Labs: Free tags');
+  assert.equal(lockNote([{ type: 'mode', min: 'advanced' }, { type: 'flag', key: 'runLabels', title: 'Free tags' }]),
+    'Switch to Advanced mode · Turn on Labs: Free tags');
   const debug = SETTING_ENTRIES.find((e) => e.id === 'card:debug-spawn-settings-card');
   assert.equal(lockNote(locksFor(debug, { level: 'advanced', flags: {} })), 'Switch to Expert mode');
 });
@@ -173,4 +173,12 @@ test('Appearance is found by screensaver, screen saver, idle', async () => {
     const ids = searchRows({ level: 'simple', flags: {} }, q).settings.map((r) => r.id);
     assert.ok(ids.includes('card:appearance-card'), `${q}: ${ids.join(', ')}`);
   }
+});
+
+test('the old words "labels" and "cost tags" still find the Tags page cards', () => {
+  const keys = SETTING_ENTRIES.find((e) => e.id === 'card:tag-dims-settings-card');
+  const free = SETTING_ENTRIES.find((e) => e.id === 'card:labels-settings-card');
+  assert.ok(keys.alts.includes('cost tags'));
+  assert.ok(free.alts.includes('labels'));
+  assert.ok(searchRows({ level: 'expert', flags: { runLabels: true } }, 'cost tags').settings.some((r) => r.href?.includes('tags') || /tag/i.test(r.title || r.label || '')));
 });

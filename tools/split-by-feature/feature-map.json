@@ -622,7 +622,8 @@
           ".runs-label-filter",
           ".rd-labels",
           ".chat-rc-labels",
-          ".lp-"
+          ".lp-",
+          ".tg-"
         ],
         "feature": "runs",
         "name": "tags-and-labels"

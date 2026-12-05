@@ -142,11 +142,18 @@ What works on Bitbucket Server:
   already-open PR for the same source+destination branch pair is reused, never duplicated. Draft PRs
   work.
 - **Mark ready / Close** from the run page (draft → ready; decline).
+- **Checks and Watch PR**: the PR card's checks are the commit's build statuses
+  (`/rest/build-status/latest/commits/{sha}`, what Jenkins and other CI tools post), and mergeability is
+  the PR's merge check (`…/pull-requests/{id}/merge`). Watch PR follows a Server PR as it does a Cloud
+  one: a failed build status or a merge conflict starts a fix run, and **Resolve** works. A PR-level
+  comment counts as a change request only when its author is on the project's trusted reviewers. Each
+  poll reads the newest 500 rows of the PR's activity feed, which covers every comment posted since
+  Watch was turned on unless a PR gets more than 500 activities between two polls.
 
-What does not work on Bitbucket Server (yet): **Watch PR**, the PR card's **checks**, **comments** and
-**threads**, and **forks** (a PR between two repositories is refused). The Runs list's **mergeable**
-chip reads *unknown* (Bitbucket Server exposes no synchronous mergeability). A Server PR URL is
-recognized by host allowlist only; a URL for a non-listed host is not treated as a pull request.
+What does not work on Bitbucket Server (yet): replying to **comments** and **threads**, reading a
+failed build's **log** or **re-running** it (build statuses link out to the CI tool instead), and
+**forks** (a PR between two repositories is refused). A Server PR URL is recognized by host allowlist
+only; a URL for a non-listed host is not treated as a pull request.
 
 **Supported setup.** The server must be reachable over plain **HTTPS on port 443 at the host root** (no port, no
 context path): `https://<host>/scm/...` and `https://<host>/rest/api/1.0/...`. A host serving the `scm` or REST

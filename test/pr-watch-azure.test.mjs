@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import * as az from '../src/core/pr/azure.mjs';
 import { prWatchSnapshot, prWatchJobLog, prWatchRerun, prWatchReply, prWatchComment, prChecks, PR_WATCH_LOG_BYTES,
   _testing as gitInfo } from '../src/core/git-info.mjs';
-import { watchablePrUrl } from '../src/core/forge.mjs';
+import { forgeOfPrUrl } from '../src/core/forge.mjs';
 import { collectTriggers, buildFixTask } from '../src/core/pr-watch.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 
@@ -96,11 +96,17 @@ const settledSnapshot = async (opts) => {
 // Every build check re-run once already: what the watcher sees after its re-runs failed again.
 const rerunDone = (pr) => pr.contexts.filter((c) => c.type === 'check').map((c) => `rerun:check:${c.name}@${pr.headSha}`);
 
-test('watchablePrUrl takes github.com and Azure DevOps PRs only', () => {
-  assert.equal(watchablePrUrl(PR), true);
-  assert.equal(watchablePrUrl('https://acme.visualstudio.com/Shop/_git/api/pullrequest/3'), true);
-  assert.equal(watchablePrUrl('https://github.com/acme/app/pull/7'), true);
-  for (const bad of ['https://ghe.corp/acme/app/pull/7', 'https://gitlab.com/a/b/-/merge_requests/1', null]) assert.equal(watchablePrUrl(bad), false, String(bad));
+test('forgeOfPrUrl is the Watch gate: every forge with a watch client is named (github, Azure, Bitbucket Cloud, allow-listed Server)', () => {
+  assert.equal(forgeOfPrUrl(PR), 'azure');
+  assert.equal(forgeOfPrUrl('https://acme.visualstudio.com/Shop/_git/api/pullrequest/3'), 'azure');
+  assert.equal(forgeOfPrUrl('https://github.com/acme/app/pull/7'), 'github');
+  assert.equal(forgeOfPrUrl('https://bitbucket.org/acme/api/pull-requests/12'), 'bitbucket');
+  const prev = process.env.WORCA_BB_SERVER_HOSTS; process.env.WORCA_BB_SERVER_HOSTS = 'bbs.example.com';
+  try { assert.equal(forgeOfPrUrl('https://bbs.example.com/projects/PROJ/repos/api/pull-requests/7'), 'bitbucket-server', 'a Server PR on an allow-listed host'); }
+  finally { if (prev === undefined) delete process.env.WORCA_BB_SERVER_HOSTS; else process.env.WORCA_BB_SERVER_HOSTS = prev; }
+  // Not watchable: an unknown host's Server URL (not allow-listed), a GHE host, GitLab, nothing.
+  assert.equal(forgeOfPrUrl('https://bbs.example.com/projects/PROJ/repos/api/pull-requests/7'), null, 'Server host not allow-listed here');
+  for (const bad of ['https://ghe.corp/acme/app/pull/7', 'https://gitlab.com/a/b/-/merge_requests/1', null]) assert.equal(forgeOfPrUrl(bad), null, String(bad));
 });
 
 test('snapshot: PR facts, live base, policy checks, statuses, unresolved threads and rejecting votes in the watcher\'s shape', async () => {

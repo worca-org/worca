@@ -252,7 +252,7 @@ try {
         return {
           rd: rr.w,
           bar, tools: { shown: shown(tools), icons },
-          panelEnds: panel ? { lastIsPanel: bar.length > 0 && /crp-bar-btns/.test(bar[bar.length - 1].cls), resultAfterLine: !!stateLine && !!result && stateLine.nextElementSibling === result } : null,
+          panelEnds: panel ? { lastIsPanel: bar.length > 0 && /crp-bar-btns/.test(bar[bar.length - 1].cls), resultAfterLine: !!stateLine && !!result && (stateLine.nextElementSibling?.classList.contains('tag-line') ? stateLine.nextElementSibling.nextElementSibling : stateLine.nextElementSibling) === result } : null,
           stop: !!root.querySelector('.rd-stop, .hd-stop') && shown(root.querySelector('.rd-stop, .hd-stop')),
           pause: [...root.querySelectorAll('.rd-pause, .hd-pause')].some(shown),
           answer: inBar.filter((b) => /^Answer\b/i.test(words(b)) || /^Answer\b/i.test(b.getAttribute('aria-label') || '')).length,

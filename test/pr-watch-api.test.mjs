@@ -7,6 +7,7 @@ import { rm } from 'node:fs/promises';
 import { app, runs, _testing as server } from '../ui/server.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import * as azurePr from '../src/core/pr/azure.mjs';
+import * as serverPr from '../src/core/pr/bitbucket-server.mjs';
 import { noteLimited, limitBlocked, _testing as hostLimits } from '../src/core/host-rate-limit.mjs';
 import { _testing as gitSync } from '../src/core/git-sync.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
@@ -165,26 +166,43 @@ test('an open Azure DevOps PR is watchable, reads its checks line, and Resolve n
 });
 
 const SERVER = 'https://bbs.example.com/projects/PROJ/repos/api/pull-requests/7';
-test('a Bitbucket Server PR reads checks gracefully and is refused for Watch and Resolve (bb-server-pr)', async () => {
-  const prev = process.env.WORCA_BB_SERVER_HOSTS; process.env.WORCA_BB_SERVER_HOSTS = 'bbs.example.com';
+test('a Bitbucket Server PR reads its checks and is watchable (bb-server-pr follow-up)', async () => {
+  const prevHosts = process.env.WORCA_BB_SERVER_HOSTS; process.env.WORCA_BB_SERVER_HOSTS = 'bbs.example.com';
+  const prevTok = process.env.WORCA_BB_SERVER_TOKEN; process.env.WORCA_BB_SERVER_TOKEN = 'tok';
+  // The Server client's REST reads, faked: the checks line reads a passing CI build, and Watch can turn on.
+  serverPr._testing.setFetch(async (url) => {
+    const u = String(url);
+    const ok = (body) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => body, text: async () => JSON.stringify(body) });
+    if (/\/pull-requests\/7$/.test(u)) return ok({ id: 7, state: 'OPEN', version: 1, title: 'T', draft: false,
+      fromRef: { id: 'refs/heads/feat/x', latestCommit: 'a'.repeat(40), repository: { slug: 'api', project: { key: 'PROJ' } } },
+      toRef: { id: 'refs/heads/main', latestCommit: 'b'.repeat(40) }, author: { user: { name: 'ann' } }, reviewers: [] });
+    if (/\/pull-requests\/7\/merge$/.test(u)) return ok({ canMerge: true, conflicted: false, outcome: 'CLEAN', vetoes: [] });
+    if (/rest\/build-status\/latest\/commits\//.test(u)) return ok({ values: [{ state: 'SUCCESSFUL', name: 'CI', key: 'k', url: 'https://j/x', description: 'ok', dateAdded: 1 }], isLastPage: true });
+    if (/activities/.test(u)) return ok({ values: [], isLastPage: true });
+    if (/compare/.test(u)) return ok({ size: 0, isLastPage: true });
+    throw new Error(`unrouted ${u}`);
+  });
   try {
     persistPrState(seeded.id, { url: SERVER, number: 7, state: 'OPEN' });
-    // The checks read passes the gate and answers 200 { checks:null, mergeable:UNKNOWN, watch:null } — not the 400
-    // the card painted as "could not read this pull request's status".
+    // The checks read is a real Server snapshot now: a passing check, the merge check's verdict, a Watch switch
+    // offered and off.
     let r = await fetch(`${base}/api/pr/checks?${new URLSearchParams(scope())}`);
     let out = await r.json();
     assert.equal(r.status, 200, JSON.stringify(out));
-    assert.deepEqual([out.checks, out.mergeable, out.watch], [null, 'UNKNOWN', null]);
-    // Watch and Resolve answer the explicit unsupported refusal, and no watch row is created.
+    assert.equal(typeof out.checks, 'object');
+    assert.equal(out.checks.failed, 0);
+    assert.equal(out.mergeable, 'MERGEABLE', 'the card reads the PR merge check');
+    assert.equal(out.watch.watching, false);
+    // Watch turns on for a Bitbucket Server PR (no more "not supported").
     r = await post('/api/pr/watch', { ...scope(), watch: true });
     out = await r.json();
-    assert.deepEqual([r.status, out.error], [400, 'PR Watch is not supported on Bitbucket Server']);
-    assert.equal(getWatch(SERVER), null);
-    r = await post('/api/pr/resolve', scope());
-    out = await r.json();
-    assert.deepEqual([r.status, out.error], [400, 'Resolving merge conflicts is not supported on Bitbucket Server']);
+    assert.deepEqual([r.status, out.watching, out.status], [200, true, 'watching']);
+    assert.equal(getWatch(SERVER).pipelineId, seeded.id);
+    await (await post('/api/pr/watch', { ...scope(), watch: false })).json();
   } finally {
-    if (prev === undefined) delete process.env.WORCA_BB_SERVER_HOSTS; else process.env.WORCA_BB_SERVER_HOSTS = prev;
+    serverPr._testing.reset();
+    if (prevHosts === undefined) delete process.env.WORCA_BB_SERVER_HOSTS; else process.env.WORCA_BB_SERVER_HOSTS = prevHosts;
+    if (prevTok === undefined) delete process.env.WORCA_BB_SERVER_TOKEN; else process.env.WORCA_BB_SERVER_TOKEN = prevTok;
   }
 });
 

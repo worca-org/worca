@@ -5,9 +5,10 @@
 // module's shapes and export names.
 //
 // Auth (bitbucket-server-credentials.mjs): the Bearer HTTP access token from WORCA_BB_SERVER_TOKEN (or split
-// _READ_TOKEN/_WRITE_TOKEN); the header only ever goes to an allow-listed Bitbucket Server host. Deliberate scope:
-// no fork PRs, no PR watch / checks / comments (those methods answer an explicit "not supported" — a Server PR URL
-// never reaches the gh path or a missing method). Server exposes no synchronous mergeability, so mergeable is UNKNOWN.
+// _READ_TOKEN/_WRITE_TOKEN); the header only ever goes to an allow-listed Bitbucket Server host. Scope: no fork
+// PRs, and no comment/thread WRITE side (replyToThread, prComment answer "not supported"), but PR Watch and the
+// checks read ARE implemented (#1792) from the PR detail, the per-commit build status, the activities feed,
+// /compare/commits and the PR's merge check (mergeability).
 //
 // /** @typedef {import('./azure.mjs').PrCreateResult} PrCreateResult */
 import { readBitbucketServerCredentials, bitbucketServerHosts, isBitbucketServerHost } from '../bitbucket-server-credentials.mjs';
@@ -37,11 +38,18 @@ const apiRepo = (c, tail = '') => `https://${c.host}/rest/api/1.0/projects/${enc
 
 function fail(kind, message, extra = {}) { const e = new Error(message); Object.assign(e, { kind }, extra); return e; }
 
+// Merge-check verdicts per commit pair: a bounded memo, like pr/bitbucket.mjs, so a watch poll does not ask again
+// for an unchanged PR.
+const MEMO_MAX = 500;
+const mergeMemo = new Map();
+const remember = (map, key, value) => { if (map.size >= MEMO_MAX) map.clear(); map.set(key, value); return value; };
+const SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
+
 let _fetch = (...a) => globalThis.fetch(...a);
 export const _testing = {
   // A scripted fetch sees today's calls: no limit window, unless a test names a dir (host-rate-limit useDir).
-  setFetch(fn) { _fetch = fn; limitsTesting.suspendUnlessDir(); },
-  reset() { _fetch = (...a) => globalThis.fetch(...a); limitsTesting.resume(); },
+  setFetch(fn) { _fetch = fn; mergeMemo.clear(); limitsTesting.suspendUnlessDir(); },
+  reset() { _fetch = (...a) => globalThis.fetch(...a); mergeMemo.clear(); limitsTesting.resume(); },
 };
 
 /**
@@ -96,7 +104,7 @@ const toPr = (coords, pr) => ({
   url: bitbucketServerPrUrl(coords, pr?.id),
   number: Number.isInteger(pr?.id) ? pr.id : null,
   isDraft: pr?.draft === true,
-  mergeable: 'UNKNOWN',   // Server exposes no synchronous mergeability on the bare PR object
+  mergeable: 'UNKNOWN',   // the bare PR object carries none: `withMergeable` asks the merge check (mergeableOf)
 });
 
 const headRef = (head) => `refs/heads/${head}`;
@@ -199,9 +207,31 @@ function lookupFailure(e, strict) {
   throw e?.kind ? e : fail('failed', e?.message || String(e));
 }
 
+/**
+ * MERGEABLE | CONFLICTING | UNKNOWN for an OPEN PR: Server's merge check (GET …/pull-requests/{id}/merge, REPO_READ)
+ * at the PR's current head and base commits. `outcome` CONFLICTED (or `conflicted`) is a conflict and CLEAN is
+ * mergeable; `canMerge` is not read, because a veto (missing approvals, a failing build) is not a conflict. A verdict
+ * is kept per commit pair. Throws only a 429 (the watcher backs off on it); any other failure, including the 409 for a
+ * PR that is no longer open, is UNKNOWN.
+ */
+async function mergeableOf(c, number, headSha, baseSha, token, env) {
+  if (!Number.isSafeInteger(number) || number <= 0) return 'UNKNOWN';
+  if (!SHA_RE.test(String(headSha || '')) || !SHA_RE.test(String(baseSha || ''))) return 'UNKNOWN';
+  const key = `${c.host}/${c.key}/${c.slug}#${number}@${headSha}..${baseSha}`.toLowerCase();
+  if (mergeMemo.has(key)) return mergeMemo.get(key);
+  try {
+    const { json } = await request(apiRepo(c, `/pull-requests/${number}/merge`), { token, env });
+    if (json?.conflicted === true || json?.outcome === 'CONFLICTED') return remember(mergeMemo, key, 'CONFLICTING');
+    return json?.outcome === 'CLEAN' ? remember(mergeMemo, key, 'MERGEABLE') : 'UNKNOWN';
+  } catch (e) {
+    if (e?.status === 429) throw e;
+    return 'UNKNOWN';
+  }
+}
+
 /** { state: OPEN|MERGED|CLOSED, url, number, isDraft, mergeable } | null — never throws, unless `strict` (then only a
- *  404 is null and every other failure throws its request() error). `withMergeable` is accepted but Server exposes no
- *  synchronous mergeability, so mergeable stays UNKNOWN. */
+ *  404 is null and every other failure throws its request() error). `withMergeable` asks an OPEN PR's merge check
+ *  (one more call); otherwise mergeable is UNKNOWN. */
 export async function viewPr({ prUrl, withMergeable = false, env = process.env, strict = false } = {}) {
   const p = parseBitbucketServerPrUrl(prUrl);
   if (!p) return null;
@@ -210,13 +240,14 @@ export async function viewPr({ prUrl, withMergeable = false, env = process.env, 
     const { json } = await request(`${apiRepo(p, `/pull-requests/${p.number}`)}`, { token, env });
     const pr = toPr(p, json);
     if (!pr.state || pr.number == null) throw fail('failed', 'malformed Bitbucket Server pull request');
-    return pr;
+    return withMergeable && pr.state === 'OPEN'
+      ? { ...pr, mergeable: await mergeableOf(p, pr.number, json.fromRef?.latestCommit, json.toRef?.latestCommit, token, env) } : pr;
   } catch (e) { return lookupFailure(e, strict); }
 }
 
 /** { state: OPEN|MERGED, url, number, isDraft, mergeable } | null — OPEN first, then MERGED, `includeClosed` adds
  *  DECLINED (CLOSED). Server's `state` query takes ONE value, so this asks `state=ALL` for the branch and matches
- *  client-side (Superseded does not exist on Server). Never throws, unless `strict` (see viewPr). */
+ *  client-side (Superseded does not exist on Server). `withMergeable` as in viewPr. Never throws, unless `strict`. */
 export async function findPrForBranch({ head, baseRepo, includeClosed = false, withMergeable = false, env = process.env, strict = false } = {}) {
   const coords = coordsOf(baseRepo);
   if (!head || !coords.host || !coords.key || !coords.slug) return null;
@@ -228,7 +259,10 @@ export async function findPrForBranch({ head, baseRepo, includeClosed = false, w
       .filter((p) => p?.fromRef?.id === headRef(head) && ownSource(p, coords) && want.includes(p?.state));
     const pick = (st) => list.find((p) => p?.state === st);
     const hit = pick('OPEN') || pick('MERGED') || (includeClosed && pick('DECLINED')) || null;
-    return hit ? toPr(coords, hit) : null;
+    if (!hit) return null;
+    const pr = toPr(coords, hit);
+    return withMergeable && pr.state === 'OPEN'
+      ? { ...pr, mergeable: await mergeableOf(coords, pr.number, hit.fromRef?.latestCommit, hit.toRef?.latestCommit, token, env) } : pr;
   } catch (e) { return lookupFailure(e, strict); }
 }
 
@@ -271,18 +305,173 @@ export async function closePr({ prUrl, comment = '', env = process.env } = {}) {
   } catch (e) { return { ok: false, error: (e && e.message) || String(e) }; }
 }
 
-// PR watch / checks / comments are not implemented on Bitbucket Server (deliberate scope). Explicit unsupported
-// answers keep the Runs page, the PR card and Watch out of the gh path and out of "missing method" crashes; each is
-// the same shape the provider's real answer would carry (see pr/bitbucket.mjs).
-/** The PR card's raw facts. null = checks unavailable (prChecks in git-info turns null into an unavailable card). */
-export function prCheckFacts() { return null; }
-/** @returns {Promise<{ok:false, class:'failed', error}>} — the Watch tab shows the reason. */
-export function prWatchSnapshot() { return { ok: false, class: 'failed', error: 'PR Watch is not supported on Bitbucket Server' }; }
-/** @returns {Promise<{ok:false, error}>} */
-export function failedBuildLog() { return { ok: false, error: 'PR checks are not supported on Bitbucket Server' }; }
-/** @returns {Promise<{ok:false, error}>} */
-export function requeueEvaluation() { return { ok: false, error: 'PR checks are not supported on Bitbucket Server' }; }
-/** @returns {Promise<{ok:false, error}>} */
+// ── PR Watch + checks (#1792) ────────────────────────────────────────────────
+// The snapshot shape pr-watch.mjs's collectTriggers reads, in the gh field names, so the watcher stays forge-blind.
+// REST 1.0 sources: the PR detail (state, fromRef/toRef with their latestCommit, author, reviewers), the per-commit
+// build status (GET /rest/build-status/latest/commits/{sha} — host-wide, no project/repo path; anything that posts
+// there, typically Jenkins, becomes a check), the PR activities feed (PR-level and inline comments plus approvals —
+// /comments needs a `path`, so activities doubles for both), /compare/commits for how far behind the head is, and the
+// PR's merge check for conflicts (mergeableOf). Server has no "changes requested", so the review list stays empty
+// (the card's reviewDecision is null, like Cloud without changes_requested). Writing comments/threads
+// (replyToThread, prComment, failedBuildLog, requeueEvaluation) stays unsupported — the watcher aborts a fix run
+// gracefully when those cannot help.
+const STATUS_STATE = { SUCCESSFUL: 'SUCCESS', FAILED: 'FAILURE', INPROGRESS: 'PENDING' };
+/** A best-effort read (a missing base or compare answer never fails the snapshot); a 429 is never swallowed. */
+const opt = (promise, fallback) => promise.catch((e) => { if (e?.status === 429) throw e; return fallback; });
+const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
+/** Every PAGE of /rest/build-status/latest/commits/{sha}, then one status per build `key` — the newest update (build
+ *  tools re-report a commit; only its latest state matters). `key` is the build's identity on Server; `name` is an
+ *  optional display label, so a status without one still counts. Throws on a failed read: the caller decides whether
+ *  that read is best-effort (the base tip) or not (the PR head, where "no statuses" would hide a failure). */
+async function buildStatusesAt(host, sha, token, env) {
+  const all = [];
+  let start = 0; const seen = new Set();
+  for (let guard = 0; guard < 100 && all.length < 10_000; guard++) {
+    if (seen.has(start)) break; seen.add(start);
+    const { json } = await request(`https://${host}/rest/build-status/latest/commits/${sha}?start=${start}`, { token, env });
+    const values = Array.isArray(json?.values) ? json.values : [];
+    all.push(...values);
+    if (json?.isLastPage !== false) break;
+    const next = Number.isSafeInteger(json?.nextPageStart) && json.nextPageStart >= 0 ? json.nextPageStart : start + values.length;
+    if (next === start) break;
+    start = next;
+  }
+  const newest = new Map();
+  for (const s of all) {
+    const id = s?.key || s?.name;
+    if (!id) continue;
+    const prev = newest.get(id);
+    if (!prev || (s.dateAdded || 0) >= (prev.dateAdded || 0)) newest.set(id, s);
+  }
+  return [...newest.values()];
+}
+/** Build statuses as GitHub StatusContexts (one per build key, shown by name, else key; no Job log or re-run — those
+ *  need comments/jobs APIs). */
+function statusContexts(statuses, headSha) {
+  return (statuses || []).map((s) => ({ __typename: 'StatusContext', type: 'status', context: s.name || s.key || 'build',
+    state: STATUS_STATE[s.state] || 'PENDING', description: s.description || null, targetUrl: s.url || null,
+    isRequired: false, headSha }));
+}
+const failedContext = (c) => c.state === 'FAILURE' || c.state === 'ERROR';
+const NO_BASE = Object.freeze({ baseFailing: [], basePassing: [], basePending: [], baseSettled: true });
+/** The base branch head's build statuses, by the same names; `settled` once none still runs. */
+function baseResultsOf(statuses) {
+  const sets = { failing: new Set(), passing: new Set(), pending: new Set() };
+  for (const s of statuses || []) {
+    const st = STATUS_STATE[s.state] || 'PENDING';
+    sets[st === 'PENDING' ? 'pending' : st === 'SUCCESS' ? 'passing' : 'failing'].add(s.name || s.key || 'build');
+  }
+  return { baseFailing: [...sets.failing], basePassing: [...sets.passing], basePending: [...sets.pending], baseSettled: sets.pending.size === 0 };
+}
+/** How many base commits the PR head lacks. /compare/commits lists the commits reachable from `from` but not from
+ *  `to`, so it is from=base&to=head (from=head&to=base would count the head's own commits, which every PR has). One
+ *  page, so at most 100; 0 when unknown, like Cloud's include/exclude read. Only read to sort a finished failure. */
+async function behindOf(coords, baseSha, headSha, token, env) {
+  const { json } = await request(`${apiRepo(coords, `/compare/commits?from=${enc(baseSha)}&to=${enc(headSha)}&limit=100`)}`, { token, env });
+  return Array.isArray(json?.values) ? json.values.length : 0;
+}
+/** The PR's activities feed, newest first, paged like listPrs (nextPageStart; start+size on older servers), at most
+ *  ACTIVITY_PAGES pages. Watch only counts a comment posted (or edited, which adds a new row on top) after it was
+ *  turned on, so the newest rows are the ones it needs; a long-lived PR no longer costs its whole history per poll. */
+const ACTIVITY_PAGES = 5;
+async function activitiesOf(coords, number, token, env) {
+  const out = [];
+  let start = 0; const seen = new Set();
+  for (let guard = 0; guard < ACTIVITY_PAGES; guard++) {
+    if (seen.has(start)) break; seen.add(start);
+    const { json } = await request(`${apiRepo(coords, `/pull-requests/${number}/activities?limit=100&start=${start}`)}`, { token, env });
+    const values = Array.isArray(json?.values) ? json.values : [];
+    out.push(...values);
+    if (json?.isLastPage === true) break;
+    const next = Number.isSafeInteger(json?.nextPageStart) && json.nextPageStart >= 0 ? json.nextPageStart : start + values.length;
+    if (next === start) break;
+    start = next;
+  }
+  return out;
+}
+// A comment's activity row only ever adds text (Server overwrites on edit, bumping `version` and `updatedDate`);
+// GitHub keeps ONE object per PR comment, its version in lastEditedAt — dedupe to the newest per id to match. A
+// comment with a DELETED row (`commentAction`) is gone: a withdrawn request never starts a fix run.
+const NO_USER = '(unknown user)';
+function commentsOf(acts) {
+  const best = new Map();
+  const deleted = new Set();
+  for (const a of acts || []) {
+    const c = a?.comment;
+    if (!c || !Number.isSafeInteger(c.id) || a?.action !== 'COMMENTED') continue;   // not a comment, or an approval/other
+    if (a.commentAction === 'DELETED') { deleted.add(c.id); continue; }
+    const user = c.author?.name || a.user?.name || (c.author?.user && c.author.user.name) || null;
+    const item = { databaseId: c.id, body: c.text || '', author: { login: user || NO_USER },
+      authorAssociation: 'MEMBER',   // an internal Server repo: anyone who can read it is a member (D3)
+      createdAt: iso(c.createdDate), updatedAt: iso(c.updatedDate), lastEditedAt: iso(c.updatedDate), isMinimized: false };
+    const prev = best.get(c.id);
+    if (!prev || (item.updatedAt || '') >= (prev.updatedAt || '')) best.set(c.id, item);
+  }
+  return [...best.values()].filter((c) => !deleted.has(c.databaseId));
+}
+
+/** The PR and everything watch/checks read. null on a malformed PR (no state, refs or commit id) or a fork row, so a
+ *  fix run never pushes to a repository the PR does not come from. Both commit ids are checked once here before any
+ *  URL is built from them. `comments: false` (the checks card) skips the activities feed. */
+async function snapshotFacts(coords, number, env, { comments: withComments = true } = {}) {
+  const token = readBitbucketServerCredentials(env).read;
+  const { json } = await request(`${apiRepo(coords, `/pull-requests/${number}`)}`, { token, env });
+  const state = STATE[json?.state];
+  const branch = json?.fromRef?.id ? json.fromRef.id.replace(/^refs\/heads\//, '') : null;
+  const base = json?.toRef?.id ? json.toRef.id.replace(/^refs\/heads\//, '') : null;
+  const headSha = SHA_RE.test(String(json?.fromRef?.latestCommit || '')) ? json.fromRef.latestCommit : null;
+  if (!state || !branch || !base || !headSha || !ownSource(json, coords)) return null;
+  const baseSha = SHA_RE.test(String(json?.toRef?.latestCommit || '')) ? json.toRef.latestCommit : null;
+  const facts = { url: bitbucketServerPrUrl(coords, json.id), state, branch, headSha, base, baseSha,
+    author: { login: json?.author?.user?.name || (json?.author && json.author.id) || null },
+    draft: json?.draft === true, mergeable: 'UNKNOWN', behindBy: 0,
+    baseFailing: [], basePassing: [], basePending: [], baseSettled: true };
+  if (state !== 'OPEN') return { facts, contexts: [], comments: [], closed: true };
+  const [statuses, mergeable] = await Promise.all([
+    buildStatusesAt(coords.host, headSha, token, env),   // not best-effort: a failed read fails the snapshot
+    mergeableOf(coords, number, headSha, baseSha, token, env),
+  ]);
+  const contexts = statusContexts(statuses, headSha);
+  // The base tip's results and how far behind the PR is only sort a finished failure (collectTriggers, the checks
+  // line's "also failing on main"): without one, both reads are skipped to keep the poll small.
+  const sortFailure = contexts.some(failedContext) && baseSha;
+  const [acts, baseRes, behind] = await Promise.all([
+    withComments ? activitiesOf(coords, number, token, env) : [],
+    sortFailure ? opt(buildStatusesAt(coords.host, baseSha, token, env).then((s) => baseResultsOf(s)), NO_BASE) : NO_BASE,
+    sortFailure ? opt(behindOf(coords, baseSha, headSha, token, env), 0) : 0,
+  ]);
+  return { facts: { ...facts, ...baseRes, behindBy: behind, mergeable }, contexts, comments: commentsOf(acts), closed: false };
+}
+
+/** { ok, pr } for a watched Bitbucket Server PR, in the gh snapshot shape collectTriggers reads. Failures are
+ *  { ok:false, class:'rate-limit'|'auth'|'failed', error }, like the gh and Azure adapters'. */
+export async function prWatchSnapshot({ prUrl, env = process.env } = {}) {
+  const p = parseBitbucketServerPrUrl(prUrl);
+  if (!p) return { ok: false, class: 'failed', error: 'invalid Bitbucket Server pull request URL' };
+  try {
+    const r = await snapshotFacts(p, p.number, env);
+    if (!r) return { ok: false, class: 'failed', error: 'malformed Bitbucket Server pull request (or a pull request from a fork)' };
+    return { ok: true, pr: { ...r.facts, contexts: r.contexts, threads: [], comments: r.comments, reviews: [] } };
+  } catch (e) {
+    return { ok: false, class: e?.status === 429 ? 'rate-limit' : e?.kind === 'auth' ? 'auth' : 'failed', error: e?.message || String(e) };
+  }
+}
+/** The PR card's raw facts, in GitHub's terms. null on any failure (prChecks turns null into an unavailable card). */
+export async function prCheckFacts({ prUrl, env = process.env } = {}) {
+  const p = parseBitbucketServerPrUrl(prUrl);
+  if (!p) return null;
+  try {
+    const r = await snapshotFacts(p, p.number, env, { comments: false });
+    if (!r || r.closed) return null;
+    return { items: r.contexts, mergeable: r.facts.mergeable, mergeState: null, reviewDecision: null,
+      draft: r.facts.draft === true, base: r.facts.base, baseFailing: r.facts.baseFailing };
+  } catch { return null; }
+}
+/** @returns {Promise<{ok:false, error}>} — reading a build's log needs the jobs API, which Worca does not use. */
+export function failedBuildLog() { return { ok: false, error: 'PR job logs are not supported on Bitbucket Server' }; }
+/** @returns {Promise<{ok:false, error}>} — Server build status has no re-run endpoint Worca can reach. */
+export function requeueEvaluation() { return { ok: false, error: 'Re-running checks is not supported on Bitbucket Server' }; }
+/** @returns {Promise<{ok:false, error}>} — inline threads are write-side; read-side they arrive via activities. */
 export function replyToThread() { return { ok: false, error: 'PR threads are not supported on Bitbucket Server' }; }
-/** @returns {Promise<{ok:false, error}>} */
+/** @returns {Promise<{ok:false, error}>} — posting comments stays deliberately unsupported. */
 export function prComment() { return { ok: false, error: 'PR comments are not supported on Bitbucket Server' }; }

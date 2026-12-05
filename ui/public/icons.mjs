@@ -21,6 +21,8 @@ export const ICONS = Object.freeze({
   workspace: '<rect x="3" y="3" width="7" height="7" rx="1.6"></rect><rect x="14" y="3" width="7" height="7" rx="1.6"></rect><rect x="3" y="14" width="7" height="7" rx="1.6"></rect><path d="M14 17.5h7M17.5 14v7"></path>',
   remember: '<path d="M7 4.5h10v15l-5-3.5-5 3.5z"></path>',
   tasks: '<path d="M10 7h10M10 12h10M10 17h10M4 7l1.2 1.2L7.5 6M4 12l1.2 1.2 2.3-2.2M4 17l1.2 1.2 2.3-2.2"></path>',
+  // The one tag glyph: the tag line, the picker, Settings › Tags and the top search's tag rows.
+  tag: '<path d="M3 11V4h7l10.5 10.5-7 7z"></path><circle cx="7.5" cy="8" r="1.2"></circle>',
   x: '<path d="M7 7l10 10M17 7 7 17"></path>',
   // A Story part's Change button (shape/story-fold.mjs).
   pencil: '<path d="M4 20h4L19 9a2.83 2.83 0 0 0-4-4L4 16z"></path><path d="M13.5 6.5l4 4"></path>',

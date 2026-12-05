@@ -64,9 +64,10 @@ Every finished run keeps its full record, with one tab for each part:
   lands, every stop shown; before a pull request opens its stop says what the run's PR policy does, "Not opened by
   this run · Worca default"), **Now** says what runs, one row per task or step with its time and model, and once the
   run finished its work **Result** gives the review's verdict, the tasks done, the files changed and the artifacts,
-  each a way into its tab. The **Details** strip holds the labels, cost tags, group, where the agents ran
+  each a way into its tab. The **Details** strip holds the group, where the agents ran
   (Sandbox), what it reran and, at Expert, its worktree (the line under the run's title names its project and when it
-  started); the findings, the Perspective checklists and the skills follow, each in its own card. The **Live
+  started); the findings, the Perspective checklists and the skills follow, each in its own card.
+  Under the run's state line sits the **tag line**: the tag button ("Add tags", or just the tag icon once the run has tags), then the run's tags with a key (`client:acme`), a dashed slot for each mandatory key it still lacks, and its free tags. Click the button, or a dashed slot, to set tags: each key takes one value and every change applies at once. The **Live
   workflow** card ends it (**Workflow** once the run ended): the run's workflow graph, with a switch to show or hide it
   that is remembered for every run.
 - **Task**: the task the run was started with.

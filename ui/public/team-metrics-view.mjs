@@ -522,7 +522,7 @@ export function renderGroupBySelect(groupBy, scopeKind, { doc = globalThis.docum
   // The same three for both scope kinds: spend is never split across the projects a run touched.
   // Tag keys stack too: a run carries one value per key.
   const opts = ['workflow', 'result', 'actor'].map((v) => [v, v])
-    .concat(tagKeys.map((k) => [`tag:${k}`, dimensionLabel(dims, k) || `cost tag: ${k}`]));
+    .concat(tagKeys.map((k) => [`tag:${k}`, dimensionLabel(dims, k) || `key: ${k}`]));
   for (const [v, text] of opts) { const o = h(doc, 'option', null, text); o.value = v; o.selected = v === groupBy; sel.append(o); }
   wrap.append(sel);
   label.append(wrap);
@@ -533,8 +533,8 @@ export function renderGroupBySelect(groupBy, scopeKind, { doc = globalThis.docum
 export function renderTagFilterSelect(records, current, { doc = globalThis.document } = {}) {
   const tags = [...new Set(records.flatMap(recordTags))].sort();
   const sel = h(doc, 'select', 'select select-sm');
-  sel.id = 'tm-tag'; sel.setAttribute('aria-label', 'Filter by cost tag'); sel.hidden = !tags.length;
-  for (const [v, text] of [['', 'All cost tags'], ...tags.map((t) => [t, t])]) { const o = h(doc, 'option', null, text); o.value = v; o.selected = v === current; sel.append(o); }
+  sel.id = 'tm-tag'; sel.setAttribute('aria-label', 'Filter by key'); sel.hidden = !tags.length;
+  for (const [v, text] of [['', 'All tags'], ...tags.map((t) => [t, t])]) { const o = h(doc, 'option', null, text); o.value = v; o.selected = v === current; sel.append(o); }
   return sel;
 }
 
@@ -584,16 +584,16 @@ export function renderHeatGrid(grid, { doc = globalThis.document, fmt = TM_FMT, 
   return card;
 }
 
-/** Team metrics › Cost: runs missing a required cost tag key, per person (cost-facts.mjs missingKeyTodos). null without required keys. */
+/** Team metrics › Cost: runs missing a required tag key, per person (cost-facts.mjs missingKeyTodos). null without required keys. */
 export function renderMissingTagsStrip(todo, { doc = globalThis.document, fmt = TM_FMT, dims = [] } = {}) {
   if (!todo || !todo.keys.length) return null;
   const name = (k) => dimensionLabel(dims, k) || k;
   const card = h(doc, 'section', 'card tm-todo');
   const head = h(doc, 'div', 'card-head');
-  head.append(h(doc, 'h2', null, 'Missing cost tags'), h(doc, 'small', 'hint', `Required: ${todo.keys.map(name).join(', ')}`));
+  head.append(h(doc, 'h2', null, 'Missing tags'), h(doc, 'small', 'hint', `Required: ${todo.keys.map(name).join(', ')}`));
   card.append(head);
   if (!todo.rows.length) {
-    card.append(h(doc, 'p', 'hint tm-todo-done', 'Every run in this view carries the required cost tags.'));
+    card.append(h(doc, 'p', 'hint tm-todo-done', 'Every run in this view carries the required tags.'));
     return card;
   }
   const list = h(doc, 'ul', 'tm-todo-list');

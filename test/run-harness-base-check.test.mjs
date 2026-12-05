@@ -100,3 +100,12 @@ test('a workspace scan run is never checked', async () => {
   await orch._checkBaseAfterRun();
   assert.ok(logs.some((t) => /base check skipped/.test(t)), 'the same harness, not a scan, does run the check');
 });
+
+test('a round / resolve run carries its markers on state.branch from the start, before its worktree exists; a plain run has none', () => {
+  const key = 'k';
+  const mk = (branch) => engine.create({ projectDir: scratch, prompt: 'x', auto: true, claude: { mock: true }, branch });
+  const roundOf = { pipelineId: 'aaaa0001', round: 2, request: 'Resolve conflicts with dev', by: 'resolve' };
+  const orch = mk({ source: 'dev', feature: 'feat', resolves: { runId: 'aaaa0001', member: key }, roundOf });
+  assert.deepEqual(orch.state.branch, { resolves: { runId: 'aaaa0001', member: key }, roundOf });
+  assert.equal(mk({ source: 'dev', feature: 'feat' }).state.branch, null);
+});

@@ -2,7 +2,8 @@
 // Self-hosted Bitbucket Server (Data Center) support: the shared URL parser, the credentials module
 // (host allowlist, Bearer token → per-call git http.extraHeader, strip), the forge routing, host-credentials'
 // gitEnvFor arm, and the PR REST client (via an injectable fetch) — create (reuse/fork/404), view, find-by-branch,
-// available, and the explicit unsupported answers for watch/checks. Offline.
+// available, the PR Watch snapshot + checks read (#1792, faked REST against the live contract we probed), and the
+// explicit unsupported answers for comment/thread writes. Offline.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as shared from '../src/shared/bitbucket-server-remote.mjs';
@@ -10,6 +11,7 @@ import * as cred from '../src/core/bitbucket-server-credentials.mjs';
 import * as forge from '../src/core/forge.mjs';
 import { gitEnvFor, stripHostCredentials, hostLookupNeeded } from '../src/core/host-credentials.mjs';
 import * as serverPr from '../src/core/pr/bitbucket-server.mjs';
+import { collectTriggers } from '../src/core/pr-watch.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 
 const HOSTS = { WORCA_BB_SERVER_HOSTS: 'bbs.example.com,bbs.test' };
@@ -392,17 +394,270 @@ test('pr client: an open limit window holds lookups, never the reads inside a wr
   }
 });
 
-test('pr client: available mirrors config; watch/check methods answer unsupported, not a crash', async () => {
+test('pr client: available mirrors config; comment/thread writes answer unsupported, not a crash', async () => {
   assert.equal((await serverPr.available({ env: ENV })).ok, true);
   assert.equal((await serverPr.available({ env: { WORCA_BB_SERVER_TOKEN: 't' } })).ok, false);
   assert.equal((await serverPr.available({ env: { WORCA_BB_SERVER_HOSTS: 'bbs.example.com' } })).ok, false);
-  assert.equal(serverPr.prCheckFacts(), null);
-  assert.equal(serverPr.prWatchSnapshot().ok, false);
   assert.equal((await serverPr.failedBuildLog()).ok, false);
   assert.equal((await serverPr.requeueEvaluation()).ok, false);
   assert.equal((await serverPr.replyToThread()).ok, false);
   assert.equal((await serverPr.prComment()).ok, false);
   await withEnv(ENV, async () => assert.equal((await serverPr.available()).ok, true));
+});
+
+// ── PR Watch + checks (#1792): the live REST contract, faked ────────────────
+// PR detail: /pull-requests/7 (fromRef/toRef carry latestCommit); head/base build status on
+// /rest/build-status/latest/commits/{sha}; comments+approvals on /pull-requests/7/activities; behind on
+// /compare/commits?from=BASE&to=HEAD (the base commits the head lacks); mergeability on /pull-requests/7/merge.
+const HEAD = 'a'.repeat(40); const BASE = 'b'.repeat(40);
+const watchPr = (extra = {}) => ({ id: 7, state: 'OPEN', version: 3, title: 'T', draft: false,
+  fromRef: { id: 'refs/heads/feat/x', latestCommit: HEAD, repository: { slug: 'api', project: { key: 'PROJ' } } },
+  toRef: { id: 'refs/heads/main', latestCommit: BASE }, author: { user: { name: 'JDOE', slug: 'jdoe' } },
+  reviewers: [], ...extra });
+const status = (state, name = 'CI') => ({ state, name, key: `${name}-k`, url: `https://jenkins.example/job/${name}`,
+  description: `${name} ${state}`, dateAdded: 1_700_000_000_000 });
+const page = (values) => ({ values, isLastPage: true, size: values.length, start: 0 });
+const commit = (n) => ({ id: String(n).repeat(40).slice(0, 40) });
+const WATCH_ROUTES = [
+  { match: /pull-requests\/7$/, reply: res(200, watchPr()) },
+  { match: /pull-requests\/7\/merge$/, reply: res(200, { canMerge: true, conflicted: false, outcome: 'CLEAN', vetoes: [] }) },
+  { match: /rest\/build-status\/latest\/commits\/aaaa/, reply: res(200, page([status('FAILED')])) },
+  { match: /rest\/build-status\/latest\/commits\/bbbb/, reply: res(200, page([status('SUCCESSFUL')])) },
+  // The base commits the head lacks: from=BASE&to=HEAD. The other direction (the head's own commits) answers
+  // differently, so a swapped query shows in behindBy.
+  { match: new RegExp(`compare/commits\\?from=${BASE}&to=${HEAD}&`), reply: res(200, page([commit(1), commit(2)])) },
+  { match: /compare\/commits/, reply: res(200, page([commit(3), commit(4), commit(5), commit(6), commit(7)])) },
+  { match: /pull-requests\/7\/activities/, reply: res(200, page([
+    { id: 11, action: 'COMMENTED', createdAt: 1_700_000_000_000, user: { name: 'reviewbot' },
+      comment: { id: 21, version: 1, text: 'please fix the widget',
+        author: { name: 'reviewbot', user: { name: 'reviewbot' } }, createdDate: 1_700_000_000_000, updatedDate: 1_700_000_000_000 } },
+    { id: 12, action: 'APPROVED', createdAt: 1_700_000_000_000, user: { name: 'ann' } },
+  ])) },
+];
+
+test('prWatchSnapshot: PR detail + build status + activities feed the gh snapshot shape', async () => {
+  serverPr._testing.setFetch(fakeFetch(WATCH_ROUTES));
+  const snap = await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV });
+  assert.equal(snap.ok, true, snap.error);
+  const pr = snap.pr;
+  assert.deepEqual(
+    { state: pr.state, branch: pr.branch, headSha: pr.headSha, base: pr.base, baseSha: pr.baseSha,
+      author: pr.author.login, mergeable: pr.mergeable, behindBy: pr.behindBy },
+    { state: 'OPEN', branch: 'feat/x', headSha: HEAD, base: 'main', baseSha: BASE,
+      author: 'JDOE', mergeable: 'MERGEABLE', behindBy: 2 });
+  assert.deepEqual(pr.baseFailing, [], 'the base head passes, so nothing is inherited');
+  assert.deepEqual(pr.basePassing, ['CI']);
+  assert.equal(pr.baseSettled, true);
+  assert.equal(pr.contexts.length, 1);
+  const c = pr.contexts[0];
+  assert.deepEqual(
+    { type: c.type, context: c.context, state: c.state, isRequired: c.isRequired, headSha: c.headSha, targetUrl: c.targetUrl },
+    { type: 'status', context: 'CI', state: 'FAILURE', isRequired: false, headSha: HEAD, targetUrl: 'https://jenkins.example/job/CI' });
+  assert.equal(pr.comments.length, 1, 'the COMMENTED activity becomes one PR comment (the APPROVED one does not)');
+  assert.deepEqual(
+    { id: pr.comments[0].databaseId, body: pr.comments[0].body, login: pr.comments[0].author.login, association: pr.comments[0].authorAssociation },
+    { id: 21, body: 'please fix the widget', login: 'reviewbot', association: 'MEMBER' });
+  assert.equal(pr.threads.length, 0);
+  assert.equal(pr.reviews.length, 0, 'Server has no changes-requested, so a review never fires on its own');
+});
+
+// The AI-PR-reviewer contract seen on a live Server: the author's own tool posts two PR-level comments as the author
+// account — a "/ai-review" command and an "## AI Review - <sha>" report (markdown body, no anchor/thread). Both
+// are COMMENTED activities, so both arrive as PR comments; they trigger a fix run only through the project's
+// trusted-reviewer allowlist (a PR-level comment the author's account posts is discussion by default).
+const AI_REVIEW_COMMENT = (id, text) => ({ action: 'COMMENTED', createdAt: 1_700_000_010_000,
+  user: { name: 'JDOE', slug: 'jdoe' },
+  comment: { id, version: 0, text, author: { name: 'JDOE', slug: 'jdoe', user: { name: 'JDOE', slug: 'jdoe' } },
+    createdDate: 1_700_000_010_000, updatedDate: 1_700_000_010_000 } });
+
+test('prWatchSnapshot: the AI-PR-reviewer comments (posted as the author) stay readable and reach the allowlisted triage', async () => {
+  const review = '## AI Review - 51515151\n\n### Issues found\n\n1. handle the missing edge case in `parse()`';
+  serverPr._testing.setFetch(fakeFetch([
+    { match: /pull-requests\/7$/, reply: res(200, watchPr()) },
+    { match: /rest\/build-status\//, reply: res(200, page([])) },
+    { match: /\/activities/, reply: res(200, page([AI_REVIEW_COMMENT(501, review), AI_REVIEW_COMMENT(502, '/ai-review')])) },
+  ]));
+  const snap = await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV });
+  assert.equal(snap.ok, true, snap.error);
+  // Both the command and the report arrive as PR comments, authored as the PR author (normLogin folds the case).
+  assert.deepEqual(snap.pr.comments.map((c) => [c.databaseId, c.author.login, c.authorAssociation]), [
+    [501, 'JDOE', 'MEMBER'], [502, 'JDOE', 'MEMBER']]);
+  assert.equal(snap.pr.comments[0].body, review, 'markdown body passes through untouched');
+  // Default (no allowlist): the author's own PR-level comments are discussion — nothing fires.
+  assert.equal(collectTriggers(snap.pr, []).fire, false, 'unlisted by default');
+  // Option 2: the user's Server login on watch.trustedReviewers — each comment goes to the change-request triage.
+  const allowed = collectTriggers(snap.pr, [], { trustedLogins: ['JDOE'] });
+  assert.equal(allowed.fire, true);
+  assert.deepEqual(allowed.comments.map((c) => c.databaseId), [501, 502]);
+  assert.deepEqual(collectTriggers(snap.pr, [], { trustedLogins: ['jdoe'] }).comments.map((c) => c.databaseId),
+    [501, 502], 'Server slugs/names compare case-insensitively');
+});
+
+test('prWatchSnapshot: a closed PR answers minimal facts; the checks read refuses it', async () => {
+  serverPr._testing.setFetch(fakeFetch([
+    { match: /pull-requests\/7$/, reply: res(200, { ...watchPr(), state: 'MERGED', fromRef: { ...watchPr().fromRef }, toRef: { ...watchPr().toRef } }) },
+  ]));
+  const snap = await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV });
+  assert.equal(snap.ok, true, snap.error);
+  assert.equal(snap.pr.state, 'MERGED');
+  assert.deepEqual(snap.pr.contexts, []);
+  assert.deepEqual(snap.pr.comments, []);
+  assert.equal(await serverPr.prCheckFacts({ prUrl: PR_URL, env: ENV }), null, 'a closed PR has no checks');
+});
+
+test('prCheckFacts: the card rolls up build statuses; draft and base are named', async () => {
+  const calls = fakeFetch(WATCH_ROUTES);
+  serverPr._testing.setFetch(calls);
+  const f = await serverPr.prCheckFacts({ prUrl: PR_URL, env: ENV });
+  assert.equal(calls.calls.some((c) => /\/activities/.test(c.url)), false, 'the card does not page the comment feed');
+  assert.deepEqual(
+    { mergeable: f.mergeable, mergeState: f.mergeState, reviewDecision: f.reviewDecision, draft: f.draft, base: f.base },
+    { mergeable: 'MERGEABLE', mergeState: null, reviewDecision: null, draft: false, base: 'main' });
+  assert.deepEqual(f.baseFailing, []);
+  assert.equal(f.items.length, 1);
+  assert.equal(f.items[0].state, 'FAILURE');
+});
+
+// Routes with one route replaced (same `match` source) or added in front.
+const watchRoutes = (...over) => [...over, ...WATCH_ROUTES.filter((r) => !over.some((o) => String(o.match) === String(r.match)))];
+const MERGE = /pull-requests\/7\/merge$/;
+
+test('prWatchSnapshot: a conflicted merge check is CONFLICTING and fires the conflict trigger; the verdict is kept per commit pair', async () => {
+  const f = fakeFetch(watchRoutes({ match: MERGE, reply: res(200, { canMerge: false, conflicted: true, outcome: 'CONFLICTED', vetoes: [] }) }));
+  serverPr._testing.setFetch(f);
+  const snap = await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV });
+  assert.equal(snap.ok, true, snap.error);
+  assert.equal(snap.pr.mergeable, 'CONFLICTING');
+  const t = collectTriggers(snap.pr, []);
+  assert.equal(t.fire, true);
+  assert.deepEqual(t.conflict, { base: 'main', baseSha: BASE });
+  await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV });
+  assert.equal(f.calls.filter((c) => /\/merge$/.test(c.url)).length, 1, 'the same head and base are not asked twice');
+  assert.equal((await serverPr.viewPr({ prUrl: PR_URL, env: ENV, withMergeable: true })).mergeable, 'CONFLICTING',
+    'prMergeable (create and Resolve) reads the same verdict');
+});
+
+test('mergeability: vetoes alone are not a conflict; a refused or failed check is UNKNOWN; a 429 is not swallowed', async () => {
+  const outcome = async (reply) => {
+    serverPr._testing.setFetch(fakeFetch(watchRoutes({ match: MERGE, reply })));
+    return (await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV })).pr?.mergeable;
+  };
+  assert.equal(await outcome(res(200, { canMerge: false, conflicted: false, outcome: 'CLEAN', vetoes: [{ summaryMessage: 'needs 2 approvals' }] })),
+    'MERGEABLE', 'a missing approval is a veto, not a conflict');
+  assert.equal(await outcome(res(200, { canMerge: false, conflicted: false, outcome: 'UNKNOWN' })), 'UNKNOWN');
+  assert.equal(await outcome(res(409, { errors: [{ message: 'not open' }] })), 'UNKNOWN');
+  assert.equal(await outcome(res(500, {})), 'UNKNOWN');
+  serverPr._testing.setFetch(fakeFetch(watchRoutes({ match: MERGE, reply: res(429, {}) })));
+  assert.equal((await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV })).class, 'rate-limit');
+  // findPrForBranch reads it from the listing row's commits, like viewPr.
+  serverPr._testing.setFetch(fakeFetch(watchRoutes(
+    { match: /pull-requests\?state=ALL&/, reply: res(200, page([watchPr()])) },
+    { match: MERGE, reply: res(200, { canMerge: false, conflicted: true, outcome: 'CONFLICTED' }) })));
+  assert.equal((await serverPr.findPrForBranch({ head: 'feat/x', baseRepo: REPO, env: ENV, withMergeable: true })).mergeable, 'CONFLICTING');
+  assert.equal((await serverPr.findPrForBranch({ head: 'feat/x', baseRepo: REPO, env: ENV })).mergeable, 'UNKNOWN', 'only when asked');
+});
+
+test('prWatchSnapshot: behindBy counts the base commits the head lacks (from=base&to=head), one page at most', async () => {
+  const f = fakeFetch(WATCH_ROUTES);
+  serverPr._testing.setFetch(f);
+  const snap = await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV });
+  assert.equal(snap.pr.behindBy, 2, 'the base commits, not the head\'s own');
+  const compare = f.calls.find((c) => /compare\/commits/.test(c.url));
+  assert.match(compare.url, new RegExp(`from=${BASE}&to=${HEAD}&limit=100$`));
+  // An up-to-date head lacks no base commit: behindBy 0, so the "merge the base in first" path stays quiet.
+  serverPr._testing.setFetch(fakeFetch(watchRoutes({ match: new RegExp(`compare/commits\\?from=${BASE}&to=${HEAD}&`), reply: res(200, page([])) })));
+  assert.equal((await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV })).pr.behindBy, 0);
+});
+
+test('prWatchSnapshot: a network failure is a failed read; a 429 is a rate limit; a bad URL is refused', async () => {
+  serverPr._testing.setFetch(fakeFetch([{ match: /pull-requests\/7$/, reply: () => { throw new Error('boom'); } }]));
+  const net = await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV });
+  assert.equal(net.ok, false);
+  assert.equal(net.class, 'failed');
+  serverPr._testing.setFetch(fakeFetch([{ match: /pull-requests\/7$/, reply: res(429, { errors: [{ message: 'slow down' }] }) }]));
+  const lim = await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV });
+  assert.equal(lim.ok, false);
+  assert.equal(lim.class, 'rate-limit');
+  const bad = await serverPr.prWatchSnapshot({ prUrl: 'https://bitbucket.org/x/y/pull-requests/7', env: ENV });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.class, 'failed');
+});
+
+const HEAD_STATUS = /rest\/build-status\/latest\/commits\/aaaa/;
+const BASE_STATUS = /rest\/build-status\/latest\/commits\/bbbb/;
+
+test('build statuses: one per build key, the newest; a status without a name still counts', async () => {
+  serverPr._testing.setFetch(fakeFetch(watchRoutes({ match: HEAD_STATUS, reply: res(200, page([
+    { state: 'INPROGRESS', name: 'CI', key: 'CI-k', url: 'https://ci.example/1', dateAdded: 1 },
+    { state: 'SUCCESSFUL', name: 'CI', key: 'CI-k', url: 'https://ci.example/2', dateAdded: 2 },
+    { state: 'FAILED', key: 'lint-42', url: 'https://ci.example/lint', dateAdded: 1 },
+    { state: 'FAILED', name: 'CI', key: 'CI-nightly', url: 'https://ci.example/n', dateAdded: 1 },
+  ])) })));
+  const snap = await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV });
+  assert.equal(snap.ok, true, snap.error);
+  assert.deepEqual(snap.pr.contexts.map((c) => [c.context, c.state]), [['CI', 'SUCCESS'], ['lint-42', 'FAILURE'], ['CI', 'FAILURE']],
+    'a re-reported key keeps its newest state; a key-only status and a second build sharing a name are both kept');
+  assert.equal(collectTriggers(snap.pr, []).fire, true, 'the nameless failure reaches Watch');
+});
+
+test('a failed head build-status read fails the snapshot and the card; the base read stays best-effort', async () => {
+  serverPr._testing.setFetch(fakeFetch(watchRoutes({ match: HEAD_STATUS, reply: res(500, {}) })));
+  const failed = await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV });
+  assert.deepEqual([failed.ok, failed.class], [false, 'failed'], 'never "no checks"');
+  assert.equal(await serverPr.prCheckFacts({ prUrl: PR_URL, env: ENV }), null, 'the card reads unavailable');
+  serverPr._testing.setFetch(fakeFetch(watchRoutes({ match: HEAD_STATUS, reply: res(403, {}) })));
+  assert.equal((await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV })).class, 'auth');
+  // A later page failing is a failure too, not a partial list.
+  serverPr._testing.setFetch(fakeFetch(watchRoutes({ match: HEAD_STATUS, reply: (u) => (/start=0$/.test(u)
+    ? res(200, { values: [status('SUCCESSFUL')], isLastPage: false, nextPageStart: 25 }) : res(500, {})) })));
+  assert.equal((await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV })).ok, false);
+  // The base tip only sorts a failure: its failed read leaves the snapshot whole.
+  serverPr._testing.setFetch(fakeFetch(watchRoutes({ match: BASE_STATUS, reply: res(500, {}) })));
+  const snap = await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV });
+  assert.equal(snap.ok, true, snap.error);
+  assert.deepEqual([snap.pr.contexts.length, snap.pr.baseFailing, snap.pr.basePassing, snap.pr.baseSettled], [1, [], [], true]);
+});
+
+test('a fork PR or a malformed commit id is never watched or checked', async () => {
+  const fork = watchPr({ fromRef: { ...watchPr().fromRef, repository: { slug: 'api', project: { key: '~JDOE' } } } });
+  const f = fakeFetch(watchRoutes({ match: /pull-requests\/7$/, reply: res(200, fork) }));
+  serverPr._testing.setFetch(f);
+  const snap = await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV });
+  assert.deepEqual([snap.ok, snap.class], [false, 'failed']);
+  assert.equal(await serverPr.prCheckFacts({ prUrl: PR_URL, env: ENV }), null);
+  assert.equal(f.calls.some((c) => /build-status|\/merge$|activities/.test(c.url)), false, 'nothing past the PR detail');
+  // A head commit id that is not a SHA is malformed; a bad base id only skips the base reads.
+  serverPr._testing.setFetch(fakeFetch(watchRoutes({ match: /pull-requests\/7$/,
+    reply: res(200, watchPr({ fromRef: { ...watchPr().fromRef, latestCommit: '../../admin' } })) })));
+  assert.equal((await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV })).ok, false);
+  const g = fakeFetch(watchRoutes({ match: /pull-requests\/7$/, reply: res(200, watchPr({ toRef: { id: 'refs/heads/main', latestCommit: 'main?x=1' } })) }));
+  serverPr._testing.setFetch(g);
+  const noBase = await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV });
+  assert.equal(noBase.ok, true, noBase.error);
+  assert.deepEqual([noBase.pr.baseSha, noBase.pr.mergeable, noBase.pr.behindBy], [null, 'UNKNOWN', 0]);
+  assert.equal(g.calls.some((c) => /compare|\/merge$|commits\/main/.test(c.url)), false, 'no URL is built from the bad id');
+});
+
+test('a comment with a DELETED activity is gone; its sibling stays', async () => {
+  const row = (id, commentAction, text) => ({ action: 'COMMENTED', commentAction, user: { name: 'reviewbot' },
+    comment: { id, version: 0, text, author: { name: 'reviewbot' }, createdDate: 1_700_000_000_000, updatedDate: 1_700_000_000_000 } });
+  serverPr._testing.setFetch(fakeFetch(watchRoutes({ match: /pull-requests\/7\/activities/, reply: res(200, page([
+    row(21, 'DELETED', 'please fix the widget'), row(21, 'ADDED', 'please fix the widget'), row(22, 'ADDED', 'and the gadget'),
+  ])) })));
+  const snap = await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV });
+  assert.equal(snap.ok, true, snap.error);
+  assert.deepEqual(snap.pr.comments.map((c) => c.databaseId), [22]);
+});
+
+test('activities: a poll reads at most 5 pages, newest first', async () => {
+  const f = fakeFetch(watchRoutes({ match: /pull-requests\/7\/activities/, reply: (u) => {
+    const start = Number(new URL(u).searchParams.get('start'));
+    return res(200, { values: [{ id: start, action: 'APPROVED', user: { name: 'ann' } }], isLastPage: false, nextPageStart: start + 100 });
+  } }));
+  serverPr._testing.setFetch(f);
+  const snap = await serverPr.prWatchSnapshot({ prUrl: PR_URL, env: ENV });
+  assert.equal(snap.ok, true, snap.error);
+  assert.equal(f.calls.filter((c) => /activities/.test(c.url)).length, 5);
 });
 
 

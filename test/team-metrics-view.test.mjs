@@ -458,3 +458,10 @@ test('record-sourced names stay text in the leaderboard and the level column', (
   const agg = aggregate(recs, { range: 'this-month', now: NOW });
   assert.equal(renderBreakdownTable('actor', agg.breakdowns.actor, { doc, levelFor: unknown }).querySelector('img'), null);
 });
+
+test('the tag filter reads "All tags" and is named "Filter by key"', async () => {
+  const { readFileSync } = await import('node:fs');
+  assert.match(readFileSync(new URL('../ui/public/team-metrics-view.mjs', import.meta.url), 'utf8'), /\['', 'All tags'\]/);
+  assert.match(readFileSync(new URL('../ui/public/team-metrics-view.mjs', import.meta.url), 'utf8'), /aria-label', 'Filter by key'/);
+  assert.match(readFileSync(new URL('../ui/public/team-metrics/team-metrics.html', import.meta.url), 'utf8'), /id="tm-tag"[^>]*aria-label="Filter by key"/);
+});

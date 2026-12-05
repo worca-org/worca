@@ -102,7 +102,7 @@ test('the Tags label follows the policy: "(optional)" while it is off, "mandator
   assert.equal(opt(off), '(optional)', 'policy off: optional, even with a tag ticked Mandatory');
   const on = await bootForm({ dims: () => ({ source: 'settings', home: null, enforce: true, dims: cc }) });
   flagsOn(on.window);
-  assert.equal(opt(on), '· mandatory cost tags required', 'policy on: the field says so');
+  assert.equal(opt(on), '· a value for each required key', 'policy on: the field says so');
   const onNoneTicked = await bootForm({ dims: () => ({ source: 'settings', home: null, enforce: true, dims: [{ ...cc[0], required: false }] }) });
   flagsOn(onNoneTicked.window);
   assert.equal(opt(onNoneTicked), '(optional)', 'policy on but no tag ticked Mandatory: still optional');

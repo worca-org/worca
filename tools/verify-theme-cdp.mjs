@@ -477,48 +477,41 @@ const states = [
   ['history-list', async () => { await ev(`localStorage.removeItem('worca-cc.lingerRuns');0`); await go('runs'); await until(`document.querySelector('#runs-list .runs-row[data-kind="hist"]')`, 'a finished run row'); }],
   // History opens on the glance (like the Running detail); Details is its own state.
   ['history-detail', async () => { await go(`history/${projectKey}/${pipelineId}`); await until(`document.querySelector('.hd-glance:not([hidden]) .hd-result .rd-sgroup')`, 'the history glance'); }],
-  // D15/D16: the Details strip's Cost tags cell in the run card (run 08, C9); the label over the chips, the control last, no sideways scroll.
   // The run header's ⋯ menu, open (measured by CONTROL_CHECKS; the page behind it is audited as history-detail-details). (the shared .menu: 8px corner, the menu shadow, rows of 30px or more).
   // The ⋯ lives in the Details pane. Its trigger and rows stay hidden for a run that can be neither archived nor reported (app.js setupHdActions): the
   // proof un-hides them to measure the menu's CSS.
   ['history-menu', async () => { await go(`history/${projectKey}/${pipelineId}/details`); await until(`document.querySelector('.hd-details:not([hidden]) .hd-tabs .hd-tab')`, 'history tabs'); await clickSel('#hist-detail .hd-bar-more'); await until(`document.querySelector('body > .wfv-menu')`, 'the ⋯ menu'); },
     async () => { await ev(`document.querySelector('#hist-detail .hd-bar-more').click()`); }],
+  // The tag line under the run's state line: key-cap chips and the icon button, the picker open; no sideways scroll, the popover inside the screen.
   ['history-detail-cost-tags', async () => {
     const json = { 'content-type': 'application/json' };
     await api(`/api/runs/${encodeURIComponent(pipelineId)}/tags`, { method: 'PUT', headers: json, body: JSON.stringify({ tags: ['client:northwind', 'team:docs'] }) });
     await go(`history/${projectKey}/${pipelineId}`);
-    await until(`document.querySelector('#hist-detail .rd-kv [data-fact="tags"] .rd-cost-row .hd-tags-edit')`, 'the Cost tags row');
-    // prepare() runs before auditCurrent's theme loop, so the cell is measured in light and dark here (R-ux-5). Run page
-    // restyle run 08 (C9): the facts block is the Details strip, and its .rd-cost-row is display:contents there (no box),
-    // so the cell itself is measured: the label over the chips, the control last, inside the strip.
+    await until(`document.querySelector('#hist-detail .tag-line .tag-kv')`, 'the tag line');
+    // prepare() runs before auditCurrent's theme loop, so the line is measured in light and dark here (R-ux-5).
     for (const theme of THEMES.slice(0, 2)) for (const width of [1440, 375, 290]) {
       await setTheme(theme);
       await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
       await freeze(`cost-tags-${theme[0]}-${width}`);
-      const m = await ev(`(() => { const cell = document.querySelector('#hist-detail .rov-strip > .rd-kv-row[data-fact="tags"]'); const v = cell.querySelector(':scope > .rd-kv-v');
-        const strip = cell.closest('.rov-strip'); const box = strip ? strip.getBoundingClientRect() : null; const r = cell.getBoundingClientRect();
-        const k = cell.querySelector(':scope > .rd-kv-k').getBoundingClientRect(); const ctl = v.querySelector('.hd-tags-edit'); const cr = ctl.getBoundingClientRect();
-        const chips = [...v.querySelectorAll('.tag-chip')];
-        return { label: cell.querySelector('.rd-kv-k').textContent, chips: chips.length,
-          inCard: !!box && r.left >= box.left - 0.5 && r.right <= box.right + 0.5 && cr.right <= box.right + 0.5,
-          labelOver: chips.every((c) => c.getBoundingClientRect().top >= k.bottom - 0.5),
-          last: [...v.querySelectorAll('.tag-chip, .hd-tags-edit')].pop() === ctl && chips.every((c) => c.getBoundingClientRect().right <= cr.left + 0.5),
+      const m = await ev(`(() => { const line = document.querySelector('#hist-detail .tag-line'); const btn = line.querySelector('.tag-line-btn');
+        const chips = [...line.querySelectorAll('.tag-kv')]; const r = line.getBoundingClientRect(); const host = line.parentElement.getBoundingClientRect();
+        return { chips: chips.length, btn: btn.getAttribute('aria-label'), inHost: r.left >= host.left - 0.5 && r.right <= host.right + 0.5,
           scroll: document.scrollingElement.scrollWidth, client: document.scrollingElement.clientWidth }; })()`);
-      designChecks.push({ what: `cost tags cell (${theme[0]}) at ${width}px: the Details strip's Cost tags cell, its label over the chips, the control last, no sideways scroll`,
-        ok: m.label === 'Cost tags' && m.chips === 2 && m.inCard && m.labelOver && m.last && m.scroll === m.client, got: m });
+      designChecks.push({ what: `tag line (${theme[0]}) at ${width}px: the key-cap chips and the Edit tags button inside the page, no sideways scroll`,
+        ok: m.chips === 2 && m.btn === 'Edit tags' && m.inHost && m.scroll === m.client, got: m });
     }
     await setTheme(THEMES[0]);
-    // The inline editor opens inside the row: at 290px (still emulated) it must not push the page sideways either.
-    await ev(`document.querySelector('#hist-detail .rd-kv [data-fact="tags"] .rd-cost-row .hd-tags-edit').click();0`);
-    await until(`document.querySelector('#hist-detail .rd-kv [data-fact="tags"] .rd-cost-row .hd-tags .tag-input-text')`, 'the cost tags editor');
+    // The picker opens from the button: at 290px (still emulated) it stays inside the screen and the page does not scroll sideways.
+    await ev(`document.querySelector('#hist-detail .tag-line .tag-line-btn').click();0`);
+    await until(`document.querySelector('.tag-picker')`, 'the tag picker');
     await freeze('cost-tags-editor-290');
-    const ed = await ev(`({ scroll: document.scrollingElement.scrollWidth, client: document.scrollingElement.clientWidth,
-      inRow: !!document.querySelector('#hist-detail .rov-strip > .rd-kv-row[data-fact="tags"] .rd-cost-row .tag-input-text') })`);
-    designChecks.push({ what: 'cost tags cell at 290px: the open editor stays in the cell, no sideways scroll',
-      ok: ed.inRow && ed.scroll === ed.client, got: ed });
-    // Close it without saving (a reload drops the unsaved editor), so the audits below see the resting row.
+    const ed = await ev(`(() => { const r = document.querySelector('.tag-picker').getBoundingClientRect();
+      return { left: r.left, right: r.right, vw: window.innerWidth, scroll: document.scrollingElement.scrollWidth, client: document.scrollingElement.clientWidth }; })()`);
+    designChecks.push({ what: 'tag picker at 290px: the open picker stays inside the screen, no sideways scroll',
+      ok: ed.left >= -0.5 && ed.right <= ed.vw + 0.5 && ed.scroll === ed.client, got: ed });
+    // Close it (a reload drops the open picker), so the audits below see the resting line.
     await go(`history/${projectKey}/${pipelineId}`);
-    await until(`document.querySelector('#hist-detail .rd-kv [data-fact="tags"] .rd-cost-row .hd-tags-edit')`, 'the Cost tags row');
+    await until(`document.querySelector('#hist-detail .tag-line .tag-kv')`, 'the tag line');
     await cdp('Emulation.clearDeviceMetricsOverride');
     await freeze('cost-tags');
   }, async () => {
@@ -945,7 +938,7 @@ const CONTROL_CHECKS = {
   'settings-tags': async () => {
     // The proof's home has no cost tags: add two rows to the (unsaved) editor so the table has rows to measure.
     await ev(`(() => { const b = document.querySelector('#tagDimsEditor .tag-dim-add'); if (b) { b.click(); b.click(); } return 1; })()`);
-    await switchCheck('Settings › Labels & cost tags', '#tag-dims-settings-card')();
+    await switchCheck('Settings › Tags', '#tag-dims-settings-card')();
     const t = await ev(`(() => { const rows = [...document.querySelectorAll('#tagDimsEditor tr.tag-dim-row')];
       return rows.map((r) => { const d = r.querySelector('.tag-dim-default'); const k = r.querySelector('.tag-dim-key-small'); const kc = k && getComputedStyle(k);
         return { def: d.tagName === 'SELECT' ? d.options[0].textContent : d.placeholder, sw: !!r.querySelector('td[data-label="Mandatory"] .switch'), mono: kc && /mono/i.test(kc.fontFamily), size: kc && kc.fontSize }; }); })()`);
@@ -1104,7 +1097,7 @@ try {
     console.log(`${c.ok ? 'PASS' : 'FAIL'} ${c.what}`);
     if (!c.ok) { failed += 1; console.log(JSON.stringify(c.got)); }
   }
-  const missing = ['project Back', 'filter chip', 'table', 'divided row', 'cost tags cell', 'no sideways scroll', 'fresh load', 'stats range at 290px', 'settings field at',
+  const missing = ['project Back', 'filter chip', 'table', 'divided row', 'tag line', 'no sideways scroll', 'fresh load', 'stats range at 290px', 'settings field at',
     'divided rows', 'quiet chip', 'grey badge', 'team policy type', 'page intro', 'dialog', 'Q&A count'].filter((w) => !designChecks.some((c) => c.what.startsWith(w)))
     // Run 1 (shared controls): matched as `name:` prefixes, so `chip` cannot be satisfied by an unrelated line starting with chip.
     .concat(['switch', 'checkbox ink', 'menu', 'badge slate', 'no ring on load', 'labels table', 'chip', 'card padding', 'scope label'].filter((w) => !designChecks.some((c) => c.what.startsWith(`${w}:`))));

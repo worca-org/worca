@@ -149,7 +149,7 @@ export const WORK_GUIDES = {
         'Pick a date range, then switch between Overview, By person and Cost.',
       ] },
       { id: 'filters', title: 'Filters', paras: [
-        'Filter by cost tag or by person to narrow the numbers.',
+        'Filter by a tag or by person to narrow the numbers.',
         'Runs without that tag, or from someone else, are left out of the totals you see.',
       ] },
       { id: 'export', title: 'Take it with you', paras: [

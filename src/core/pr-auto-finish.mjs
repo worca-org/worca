@@ -196,8 +196,8 @@ export function createPrAutoFinisher(deps = {}) {
     const st = settled.startedBy ? settled : { ...settled, startedBy: d.readState(settled.id)?.startedBy ?? null };
     if (pa.exempt) {
       const final = st.status === 'done';
-      // A Watch PR fix round carries both markers, so it is classified pr-watch: it still releases a feature's one-PR ship.
-      if (pa.exempt === 'round' || pa.exempt === 'pr-watch') {
+      // A Watch PR fix round carries both markers, so it is classified pr-watch: it still releases a feature's one-PR ship. A conflict-fix run (resolve) is a round of its origin too.
+      if (pa.exempt === 'round' || pa.exempt === 'pr-watch' || pa.exempt === 'resolve') {
         await maybeShipOne(d.featureOfPipeline(d.roundOrigin(st.id))?.featureId, { triggerPipelineId: st.id });
       }
       // Small runs C5 (D11): the Verifier run's settle releases its feature's one-PR ship, as a round's does.
