@@ -1,8 +1,8 @@
 ---
 name: run-resume-persistence-traps
-description: Read before touching resume points, _persist, or agent process kill paths in the run engine (orchestrator.mjs, run-harness.mjs, claude-runner.mjs), or writing a
+description: Read before touching resume points, _persist, pause during resume setup or agent kill paths (orchestrator, run-harness, claude-runner), or their resume tests.
 paths: src/core/orchestrator.mjs, src/core/run-harness.mjs, src/core/claude-runner.mjs, src/core/process-tree.mjs, src/core/graph/scheduler.mjs, test/orchestrator-graph-resume.test.mjs, test/run-harness-hooks.test.mjs, test/server-pause-resume.test.mjs
-updated: 2026-10-21T21:51:53.250Z
+updated: 2026-12-05T13:04:12.367Z
 author: Bulibas
 ---
 
@@ -17,11 +17,9 @@ author: Bulibas
 - The `worca` CLI handles SIGINT and, since #441, SIGTERM (`attachAndDrive`; SIGTERM pauses with reason `terminated` via `pauseForSignal`). SIGHUP still kills it by the default action, which skips `process.on('exit')`. A detached child therefore survives unless a signal fallback kills the tracked trees.
 - A pause during a resume's setup has two traps. `resume()` stays `idle` while it claims the row and reattaches checkouts (seconds), and `pause()` refuses any status but `running`. Then the graph engine's `_restoreFromResumePoint` (orchestrator.mjs) clears the pause reason a SECOND time, after `_resume` already did. A reasoned pause taken in that window (SIGTERM, drain) came back `paused` with reason null, so it did not report to the source. The clear now runs only `if (!this.pauseRequested)`. The test passed alone and failed in the full file (it depends on timing): drive it in-process with `const p = orch.resume(); orch.pauseForSignal('SIGTERM'); await p` (test/writeback.test.mjs).
 - CLI-spawn resume tests must seed with `seedPipeline(realpath'd projDir, {status, resumePoint: graphResumePoint(...)})` and run with `{ cwd: projDir }`. `seedPipelineRow` has no resumePoint and its default projectKey matches no cwd, so the CLI exits at "no resume point" or "not onboarded" before it reaches `createOrchestratorFor`.
-- `tx()` in `db.mjs` is not re-entrant: calling it inside another `tx` throws. `artifacts.mjs` does not import `prepare`; use `getDb().prepare`.
 - `wireRun` in `ui/server.mjs` forces `entry.status = 'error'` on any `error` event. Surface non-fatal problems on a finished run with a different event name.
 - `_resume()` claims the DB ROW (an atomic `paused|interrupted -> running` compare-and-set) BEFORE `_engineRehydrate`. A test that passes a forged `resume: { row: { status: 'paused' } }` needs a matching DB row: `createPipeline` leaves it `created`, so `UPDATE pipelines SET status='paused'` first; a row missing from the DB fails with "not found" before any engine check.
 - `test/server-pause-resume.test.mjs` shares one `runs` Map across tests, and `/api/resume` there starts a REAL resumed run that is still live later in the file. A test that iterates `runs` (e.g. shutdown pausing) must park the other entries aside, or it counts them.
-- `test/host-guard-wiring.test.mjs` fails ("no WORCA_HOST_PID") when the suite is launched from inside a worca-driven agent, which inherits `WORCA_HOST_PID`. Run the suite with `env -u WORCA_HOST_PID npm test` there; it is not a regression.
 - `resume()` calls `_setStatus('running')`, which emits the first `state` event, BEFORE its first `await this._persist()`. A test that reads the `pipelines` row inside the first `state` handler sees the row the pause left, not the resumed state. To assert what the resumed run persists, wrap `orch._persist` on the instance and read the row after the first real call returns.
 - Totals derived from `state.steps` (`totalActiveMs`, `totalCostUsd`) must be recomputed in `resume()` after the steps are rehydrated. Otherwise they start at the constructor's 0 and are written to the row as 0.
 - A plain error thrown during resume setup (e.g. an instance override of `orch._registerEngineConfig`) does NOT end an `auto: true` mock run as `error`: the failure policy parks it and `resume()` resolves `paused` (seen 2026-10-17). To drive the `error` finally (teardown, `_finishExecEnv`), throw `markTerminal(err)` (failure-policy.mjs). A run that re-pauses before it reconnected must keep the saved `resumePoint.execEnv` (orchestrator falls back to `_savedExecEnv`), or its parked E2B sandbox is orphaned.
@@ -30,3 +28,11 @@ author: Bulibas
   restored only in `_restoreFromResumePoint`, inside `_engineRun`. So reassigning `this._savedExecEnv` there does not
   reach the paused point (seen 2026-10-22, E2B resume fix): `rp.execEnv` keeps the old record. A sandbox released
   there stays named in the point; the next resume connects, finds it gone, and starts a fresh one.
+
+**A `_persist()` before `state.target = 'workspace'` (run-harness `run()`, ~:1902) wipes the row's `workspace_meta`.**
+`toPipelineRow` writes it only for `target === 'workspace'`, and the upsert overwrites it with NULL, even though
+`createPipeline` already inserted it. The first safe persist is the one before `_takeRunSlot`, which already runs
+before the run-slot queue and before setup. A fix that added an earlier persist to put a round marker on the row
+cost a review cycle (2026-12-05).
+- An "is this a git branch record" check written as `state.branch && !state.branch.feature` also matches the detached
+  record of every Folder or no-project run.
