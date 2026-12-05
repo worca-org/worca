@@ -374,6 +374,7 @@ import { registerDesignChatCards } from './design/chat-cards.mjs';
 import { createDesignStudio, createDesignStartPage } from './design/studio.mjs';
 import { createDesignKind } from './tool-design.mjs';
 import { createDesignTabs } from './design/design-tabs.mjs';
+import { createDesignMemory } from './design/design-memory.mjs';
 import { createRunKind } from './tool-run.mjs';
 import { createDesignActivity } from './design/activity.mjs';
 import { createLevelController, levelAtLeast, currentLevel, tagLevel, keepVisible, minLevelFor, LEVEL_INFO, UI_LEVELS } from './ui-level.mjs';
@@ -37088,7 +37089,9 @@ let designKind = null;   // the tool panel's Design tab (tool-design.mjs), regis
 // The proof hook (tools/verify-design-stage-cdp.mjs): a frame as the socket would push it; the open design chat's stage.
 window.__design = { view: designView, pushFrame: (f) => { designStudio?.studio.pushFrame(f); }, stage: () => designStudio?.studio.stage() || null };
 /** One Design tab per design (design/design-tabs.mjs): which tab a design shows in, and the tabs of designs that left. */
-const designTabs = createDesignTabs({ panel: () => toolPanel, model: () => toolModel });
+/** What a design chat remembers of its Design tab: seen markers and the stage view (design/design-memory.mjs). */
+const designMemory = createDesignMemory({ storage: localStorage });
+const designTabs = createDesignTabs({ panel: () => toolPanel, model: () => toolModel, memory: designMemory });
 /** A design's title from the chat's designs on screen, else null. */
 const designTitleOf = (designId) => (designStudio?.designs || []).find((d) => d && d.id === designId)?.title || null;
 /** The tool panel's Design tab of design `designId` of this design chat: open, beside the chat. */
@@ -37103,7 +37106,7 @@ const designChatHost = {
     const studio = createDesignStudio({ doc: document, win: window, host: slot, headSlot, designId, designs, onSwitch, fetch: (...a) => fetch(...a), sendWs: designSendWs,
       renderMarkdown: designRenderMarkdown, confirm: (o) => confirmModal(o), prompt: (o) => promptModal(o), navigate: designNavigate,
       createChat: createDesignChat, showStage: () => showDesignStage(threadId, designId), setTitle, setComposer,
-      onCards: () => designChatCards.repaint(), onDeleted: () => askPanel?.refreshDesign(threadId) });
+      onCards: () => designChatCards.repaint(), onDeleted: () => askPanel?.refreshDesign(threadId), memory: designMemory });
     studio.title = (designs.find((d) => d && d.id === designId)?.title) || '';   // a Design tab with no design yet takes it
     // In this order: the tabs of designs that left close while no studio is up (the tab shown next asks for nothing),
     // the Design tab of this design takes its stage, and it comes forward (the chat's active design is the tab in front).
@@ -37112,7 +37115,9 @@ const designChatHost = {
     repaintChatNav();                 // a design chat: the how-it-works area follows it
     designKind?.ready(threadId);      // a Design tab the panel mounted before the studio existed, or this design's own
     toolPanel?.onContextChange();     // a design chat's tools open in its design's folder (toolPageContext chatDesign)
-    void showDesignStage(threadId, designId);   // the design shows beside its chat, in its own tab
+    // The Design tab opens itself only for a design this chat has not shown yet (or a head switch's hand-over); a chat the
+    // person left comes back as they left it, open or closed, and the panel's own follow restores that (design-tabs.remember).
+    void designTabs.remember(threadId, designId, designTitleOf(designId));
   },
   /** A new design chat: the Chat page's start (kind, project, models, files), which creates the design and opens it,
    *  with the designs under it (`all`: every one shown, as `#design` asks). */
