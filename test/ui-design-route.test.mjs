@@ -932,3 +932,92 @@ test('in the real app: a design-gate card built through the registered builder r
   assert.equal(built.el.textContent, DESIGN_GATE_OFF_LINE);
   assert.equal(built.el.querySelector('[data-ds-gate-review]'), null);
 });
+
+// A design chat remembers its Design tab (design-tabs.remember, design-memory.mjs): first visit opens, then it stays as left.
+const MEM = 'worca-cc.design';
+const finishedAnswer = (build = null) => (url, init = {}) => {
+  const method = String(init.method ?? 'GET').toUpperCase();
+  if (method === 'GET' && url === `/api/design/${APP_DID}`) {
+    const body = {
+      design: { id: APP_DID, kind: 'web', title: 'Apsida landing page', version: 1, threadId: APP_TID },
+      plan: { canvas: { w: 1280 }, sections: [{ id: 'a', job: 'A', estHeight: 600 }] }, sections: [], versions: [],
+      build: build ?? { id: APP_BID, designId: APP_DID, round: 1, kind: 'first', status: 'done', reason: null, agentsTotal: 1, layers: 0, costUsd: 0, costKnown: true, startedAt: '2026-11-05T10:00:00Z', endedAt: '2026-11-05T10:01:00Z' },
+    };
+    return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
+  }
+  return designChatAnswer()(url, init);
+};
+const memOf = (window) => JSON.parse(window.localStorage.getItem(MEM) || 'null');
+const panelOpen = (window) => (JSON.parse(window.localStorage.getItem(TOOLS) || 'null')?.open || []).includes(`chat:${APP_TID}`);
+async function chatThere(opts = {}) {
+  const b = await boot({ design: true }, {}, { answer: opts.answer || finishedAnswer(), raf: true, seed: opts.seed });
+  b.window.location.hash = `chat/${APP_TID}`;
+  await settle(); await settle();
+  return b;
+}
+const away = async (window) => { window.location.hash = 'chat/new'; await settle(); window.location.hash = `chat/${APP_TID}`; await settle(); await settle(); };
+
+test('in the real app: the first open of a design chat opens its tab and marks it seen', async () => {
+  const { window, doc } = await chatThere();
+  assert.ok(stageShows(doc));
+  assert.equal(memOf(window).seen.includes(`${APP_TID}|${APP_DID}`), true);
+});
+test('in the real app: a Design tab closed by the person stays closed when the chat is left and entered again', async () => {
+  const { window, doc } = await chatThere();
+  doc.querySelector('.tool-panel .tool-tab-item[data-kind="design"] .tool-tab-close').click();
+  await settle();
+  await away(window);
+  assert.deepEqual(designTabs(doc), []);
+  assert.equal(doc.querySelector('.dz-stage'), null);
+});
+test('in the real app: a hidden panel stays hidden, and an open one comes back with the same tab in front and the stage', async () => {
+  const { window, doc } = await chatThere();
+  assert.equal(panelOpen(window), true);
+  await away(window);
+  assert.deepEqual(designTabs(doc).map((t) => t[1]), [true], 'open: the same tab in front');
+  assert.ok(stageShows(doc));
+  doc.querySelector('.tool-panel .term-hide').click();
+  await settle();
+  assert.equal(panelOpen(window), false, 'precondition: the person hid the panel');
+  await away(window);
+  assert.equal(doc.querySelector('.tool-panel').hidden, true);
+  assert.equal(panelOpen(window), false);
+  assert.equal(doc.querySelector('.dz-stage'), null);
+});
+test('in the real app: the stage view (viewport) comes back after leaving the chat, and after a reload', async () => {
+  const first = await chatThere();
+  first.window.__design.stage().setViewport('phone');
+  await away(first.window);
+  assert.equal(first.window.__design.stage().model().view.viewport, 'phone');
+  first.window.__design.stage().setViewport('tablet');
+  first.window.location.hash = 'chat/new'; await settle();   // the stage is saved as the chat is left
+  const seed = { [TOOLS]: first.window.localStorage.getItem(TOOLS), [MEM]: first.window.localStorage.getItem(MEM) };
+  const again = await boot({ design: true }, {}, { answer: finishedAnswer(), raf: true, seed });
+  again.window.location.hash = `chat/${APP_TID}`;
+  await settle(); await settle();
+  assert.equal(again.window.__design.stage().model().view.viewport, 'tablet');
+});
+test('in the real app: a design deleted through the studio leaves no marker or view behind', async () => {
+  const two = twoDesignAnswer();
+  const b = await boot({ design: true }, {}, { answer: (u, i) => ((i?.method === 'DELETE') ? two.answer(u, i) : two.answer(u, i)), raf: true });
+  b.window.location.hash = `chat/${APP_TID}`;
+  await settle(); await settle();
+  assert.ok(memOf(b.window).seen.includes(`${APP_TID}|${APP_DID}`));
+  b.window.__design.stage()?.setViewport('phone');
+  two.state.ids = [APP_DID2]; two.state.active = APP_DID2;
+  b.recv({ type: 'design-attached', threadId: APP_TID, designId: APP_DID2 });
+  await settle(); await settle();
+  const mem = memOf(b.window);
+  assert.equal(mem.seen.some((k) => k.endsWith(`|${APP_DID}`)), false, 'the design that left has no marker');
+  assert.equal(Object.hasOwn(mem.views || {}, APP_DID), false);
+});
+test('in the real app: a chat whose design is building opens as before, and a saved view leaves its camera following', async () => {
+  const live = { id: APP_BID, designId: APP_DID, round: 1, kind: 'first', status: 'building', reason: null, agentsTotal: 1, layers: 0, costUsd: 0, costKnown: true, startedAt: '2026-11-05T10:00:00Z', endedAt: null };
+  const { window, doc, sent } = await chatThere({ answer: finishedAnswer(live) });
+  assert.ok(stageShows(doc));
+  assert.ok(sent.some((m) => m.type === 'subscribe' && m.designBuildId === APP_BID));
+  window.__design.stage().setViewport('phone');
+  await away(window);
+  assert.equal(window.__design.stage().model().camera.on, true);
+  assert.equal(window.__design.stage().model().view.viewport, 'phone');
+});
