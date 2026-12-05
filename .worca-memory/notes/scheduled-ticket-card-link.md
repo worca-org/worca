@@ -2,7 +2,7 @@
 name: scheduled-ticket-card-link
 description: Read before changing which fired scheduler ticket may start a run linked to a chat card, or any guard keyed on a ticket's card link (ui/server.mjs startRunHandl
 paths: ui/server.mjs, src/core/scheduler.mjs, src/core/ask/proposal.mjs, src/core/run-sequence*.mjs, ui/routes/runs/run-sequences.mjs
-updated: 2026-12-04T02:43:18.920Z
+updated: 2026-12-05T00:32:15.822Z
 author: Denislav Prinov
 ---
 
@@ -57,3 +57,15 @@ card naming no guardrails, on an install whose default (`store_meta` `guardrails
 on `permissive`, where a plain card start runs `normal`. A sequence door must resolve those values at CREATE and store
 them in each member's request. Also: fired tickets skip `checkRunOverlay` and the key:value tag rule
 (`!internal`, `tagExempt`), so a door that stores a request without POST /api/run's checks runs it unchecked.
+
+**A start-door refusal keyed on how a stored card LOOKS also refuses that card's own fired ticket** (M5 review cycle 2,
+2026-12-05). A fired once ticket re-enters `startRunHandler` with the card link, so any new `if (<card predicate>)
+return 409` placed before `ownScheduledCard` fails tickets the person scheduled earlier. Seen: the old-Shaper refusal
+`closedProposal(card)` (shape or `nudge`). Dev-era `nudge` was only advisory, and its card's Schedule… posted a PLAIN
+request (no `shape`, `wf_default`), so the 08-5 migration rightly left the ticket open. After the upgrade, the timed
+fire and Run now failed with "card is from an earlier version of Worca", and `releaseAskCard` put the card back to
+`proposed`.
+- Gate such checks on a fresh press: `!ownScheduledCard && …`, or `state === 'proposed'`. Renderers keyed on the same
+  predicate (`chat/card-render.mjs`, `chat/moments.mjs`) must exempt `scheduled` as they exempt `started`.
+- Kill row: build the card plain, schedule it once, then add the field to the stored block (`ask_messages.blocks` JSON),
+  then `POST /api/schedules/<ticket>/run-now`. Expect the ticket to fire and the card to read `started`.
