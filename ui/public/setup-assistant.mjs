@@ -15,6 +15,7 @@ import { ROLE_LABELS, MODEL_ROLES, ROLE_HARNESSES, isCliDecides, decidesLabel } 
 import { CHAT_ENGINE_NAMES, engineLabel } from '../../src/shared/engine-switch.mjs';
 import { UPSTREAM_TIMEOUTS } from '../../src/shared/proxy-timeouts.mjs';
 import { claudeCheckedWhere } from '../../src/shared/claude-sign-in.mjs';
+import { GHE_COM_ACCOUNT_TYPE, copilotBlockHost } from '../../src/shared/ghe-host.mjs';
 import { WORCA_LEVEL_COUNT } from '../../src/shared/worca-levels.mjs';
 import { whereAgentsRunSection, EXEC_ENV_CHOICES } from './setup-where-agents-run.mjs';
 import { vaultChoiceSection } from './setup-vault-choice.mjs';
@@ -129,6 +130,12 @@ export function initialAnswers({ saved, detect = null, entry = 'first', step = n
 const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** Whether `/api/providers` says Copilot is signed in: here, or on the credential broker's key page. */
 const copilotConnectedIn = (pv) => !!pv?.copilot?.connected || pv?.broker?.providers?.copilot?.state === 'set';
+/** The Copilot account and tenant host answers a saved providers payload stands for. */
+const savedCopilotAnswers = (pv) => ({ copilotAccount: pv?.copilot?.accountType || 'individual', copilotHost: pv?.copilot?.enterpriseHost || '' });
+/** The GitHub host the Copilot answers name, by the server's rule: null for a GHE.com tenant without a valid host. */
+const copilotAnswerHost = (a) => copilotBlockHost({ accountType: a.copilotAccount, enterpriseHost: a.copilotHost });
+/** Whether the answers put Copilot on another GitHub host than `block` (a saved providers.copilot) does. */
+const copilotMoves = (block, a) => copilotAnswerHost(a) !== copilotBlockHost(block);
 function answersFrom(saved, detect, entry, step) {
   const s = saved.settings || {}; const p = saved.proxy?.settings || {}; const pv = saved.providers || {};
   let host = ''; let port = '';
@@ -147,7 +154,7 @@ function answersFrom(saved, detect, entry, step) {
     access: {
       claude: check('claude')?.state === 'ok' || (!cpConnected && !pv.openai?.configured && !pv.anthropic?.configured),
       copilot: cpConnected || (entry === 'fix' && step === 'access'),
-      copilotAccount: pv.copilot?.accountType || 'individual', copilotConnected: cpConnected, copilotLogin: pv.copilot?.login || '',
+      ...savedCopilotAnswers(pv), copilotConnected: cpConnected, copilotLogin: pv.copilot?.login || '',
       openai: !!pv.openai?.configured, openaiUrl: pv.openai?.baseUrl || '', openaiKey: '',
       anthropic: !!pv.anthropic?.configured, anthropicUrl: pv.anthropic?.baseUrl || '', anthropicKey: '',
       importModels: [],
@@ -206,17 +213,22 @@ export function buildApplyBody(saved, answers) {
   if (login) (body.network ||= {}).login = login;
   const a = answers.access; const pv = saved.providers || {};
   const cpSaved = copilotConnectedIn(pv);
-  // The Plan control is hidden for a saved tenant (paintAccess), so the saved account type decides here too: an answer kept across a
-  // re-read of the saved settings (load({ keepAnswers: true })) must not move a tenant saved elsewhere onto a plan.
-  const account = pv.copilot?.accountType === COPILOT_TENANT ? COPILOT_TENANT : a.copilotAccount;
+  // Apply never moves a sign-in, or a saved GHE.com tenant, to another GitHub host: that would sign out with no question.
+  // Sign in moves it, after asking (copilotSignIn). So an answer kept across a re-read of the saved settings
+  // (load({ keepAnswers: true })) never moves a tenant saved elsewhere either. An unchanged account type is left out: the
+  // server re-checks a tenant's host whenever accountType is sent, so a tenant without a usable host would refuse the
+  // whole Apply over an import.
+  const savedType = pv.copilot?.accountType || 'individual';
+  const moves = copilotMoves(pv.copilot, a);
+  const account = moves && (cpSaved || a.copilotConnected || savedType === GHE_COM_ACCOUNT_TYPE) ? {} : {
+    ...(a.copilotAccount !== savedType ? { accountType: a.copilotAccount } : {}),
+    ...(moves && a.copilotAccount === GHE_COM_ACCOUNT_TYPE ? { enterpriseHost: a.copilotHost.trim() } : {}),
+  };
   if (pv.broker?.enabled) {
     // The sign-in is kept on the key page: the server refuses signIn, and the Plan control is hidden, so only the imports ride.
     if (a.copilot && a.importModels.length) body.access = { ...body.access, copilot: { importModels: a.importModels } };
-  } else if (a.copilot && ((a.copilotConnected && !cpSaved) || account !== (pv.copilot?.accountType || 'individual') || a.importModels.length)) {
-    // An unchanged account type is left out: the server re-checks a tenant's host whenever accountType is sent, so a
-    // tenant setting without a usable host would refuse the whole Apply over an import.
-    body.access = { ...body.access, copilot: { ...(account !== (pv.copilot?.accountType || 'individual') ? { accountType: account } : {}), signIn: true,
-      ...(a.importModels.length ? { importModels: a.importModels } : {}) } };
+  } else if (a.copilot && ((a.copilotConnected && !cpSaved) || Object.keys(account).length || a.importModels.length)) {
+    body.access = { ...body.access, copilot: { ...account, signIn: true, ...(a.importModels.length ? { importModels: a.importModels } : {}) } };
   }
   for (const name of ['openai', 'anthropic']) {
     if (!a[name]) continue;
@@ -243,7 +255,9 @@ export function buildApplyBody(saved, answers) {
 export function diffRows(saved, answers, { detect = null } = {}) {
   const body = buildApplyBody(saved, answers); const n = answers.network; const a = answers.access; const w = answers.work;
   const claudeOff = (detect?.checks || []).some((c) => c.id === 'claude' && c.state !== 'ok');
-  const sources = [a.claude && (claudeOff ? 'Claude Code (not signed in)' : 'Claude Code'), a.copilot && 'GitHub Copilot', a.openai && 'OpenAI-compatible', a.anthropic && 'Anthropic-compatible'].filter(Boolean);
+  const tenant = a.copilotAccount === GHE_COM_ACCOUNT_TYPE ? copilotAnswerHost(a) : null;
+  const copilotSource = tenant ? `GitHub Copilot (${tenant})` : 'GitHub Copilot';
+  const sources = [a.claude && (claudeOff ? 'Claude Code (not signed in)' : 'Claude Code'), a.copilot && copilotSource, a.openai && 'OpenAI-compatible', a.anthropic && 'Anthropic-compatible'].filter(Boolean);
   const engineOfRoles = w.runEngine || 'claude';
   const roles = answers.models.modelRoles[engineOfRoles] || {};
   // #1450: a role still on the Worca default it was preselected with reads "Worca's default (…)".
@@ -283,6 +297,12 @@ export function nextGate(step, answers, { saved, tested = null, now = Date.now()
     const a = answers.access;
     if (!a.claude && !a.copilot && !a.openai && !a.anthropic) return { ok: false, reason: 'Pick at least one source' };
     if (a.copilot && !a.copilotConnected) return { ok: false, reason: 'Sign in to GitHub Copilot to continue' };
+    // Signed in, but the answers name another GitHub host: Sign in moves it. With the broker the key page owns the sign-in.
+    const pv = saved?.providers;
+    if (a.copilot && pv && !pv.broker?.enabled && copilotMoves(pv.copilot, a)) {
+      const host = copilotAnswerHost(a);
+      return { ok: false, reason: host ? `Sign in to GitHub Copilot on ${host} to continue` : 'Enter your GHE.com host to continue' };
+    }
     if (a.openai && !a.openaiUrl.trim()) return { ok: false, reason: 'Enter the server address' };
     const claude = (detect?.checks || []).find((c) => c.id === 'claude');
     if (a.claude && claude && claude.state !== 'ok') return { ok: false, reason: 'Run claude /login in a terminal first' };
@@ -333,11 +353,13 @@ const TITLES = Object.freeze({ check: 'Let’s set up Worca', network: 'How does
   models: 'Which models should do the work?', work: 'How do you want to work?', review: 'Check and apply' });
 const CHECK_BADGE = Object.freeze({ ok: ['green', 'OK'], warn: ['amber', 'Check'], no: ['grey', 'No'] });
 const STATE_BADGE = Object.freeze({ ok: ['green', 'Done'], failed: ['red', 'Failed'], skipped: ['grey', 'Skipped'], refused: ['amber', 'Refused'] });
-const COPILOT_PLANS = Object.freeze([['individual', 'Individual'], ['business', 'Business'], ['enterprise', 'Enterprise']]);
-/** The saved account type of a GHE.com tenant. The Plan control has no such plan, so a saved tenant is shown, never re-picked. */
-const COPILOT_TENANT = 'ghe-com';
-/** The line a saved tenant stands in for the Plan control: githubHost is null for a tenant setting without a usable host. */
-const copilotTenantLine = (c) => `GHE.com tenant: ${c.githubHost || 'no valid host saved'}. Change it under Models › Providers.`;
+const COPILOT_PLANS = Object.freeze([['individual', 'Individual'], ['business', 'Business'], ['enterprise', 'Enterprise'], [GHE_COM_ACCOUNT_TYPE, 'GHE.com tenant']]);
+// What a refused tenant host reads: the server's own sentence for it (settings.mjs, through setup/apply.mjs).
+const COPILOT_HOST_FIELD = 'access.copilot.enterpriseHost';
+// The server's refusal of a Copilot write that would sign out another account than the one agreed to.
+const SIGN_IN_CHANGED = 'COPILOT_SIGN_IN_CHANGED';
+const COPILOT_HOST_MISSING = 'Enter your GHE.com host, like acme.ghe.com.';
+const COPILOT_HOST_BAD = '“GHE.com host” must be a GHE.com host like acme.ghe.com, with no path, port or credentials.';
 const TIMEOUTS = Object.freeze([['connectMs', 'Connect timeout (s)'], ['authMs', 'Login timeout (s)'], ['idleMs', 'Idle timeout (s)']]);
 const LEVEL_HINT = 'Finish to earn your first level.';
 const NO_PROVIDER_LINE = 'Sign in to a model provider to earn your first level.';
@@ -389,6 +411,11 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     // Model access with the credential broker: cpChecking while a /api/providers read is in flight, cpChecked the line
     // a manual Check again leaves, provSeq a counter that drops an answer a newer load or read has overtaken.
     cpChecking: false, cpChecked: '', provSeq: 0,
+    // Model access › Copilot: cpStarting from a Sign in click until its code is up (or it failed); cpAsk the sign-out
+    // question { target, login, from } before a signed-in account moves to another GitHub host; cpSavedLine the line once
+    // a host was saved ahead of a sign-in (it takes effect at once, like the network apply on Next); cpWriting while a
+    // save or sign-out that signs Copilot out is in flight, when the dialog does not close.
+    cpStarting: false, cpAsk: null, cpSavedLine: '', cpWriting: false,
     // Model access › Claude › Check again: claudeChecking while /api/setup/detect?recheck=1 is in flight,
     // claudeChecked the line every answer leaves (signed in, still not signed in, or why it failed).
     claudeChecking: false, claudeChecked: '',
@@ -451,9 +478,10 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
   }
   // Apply (and a login Retry after it) is past the point of discarding: its writes are done (architect-1-2).
   const isDirty = () => S.step !== 'apply' && !S.retryLogin && !!S.answers && !!S.opened && JSON.stringify(S.answers) !== S.opened;
-  const guard = guardModal(modal, { kind: 'form', close: () => teardown('later'), busy: () => S.netJob, isDirty });
+  const guard = guardModal(modal, { kind: 'form', close: () => teardown('later'), busy: () => S.netJob || S.cpWriting, isDirty });
   // Cancel / Skip all asks "Discard changes?" once an answer changed, like Escape; untouched it closes at once.
   async function cancel() {
+    if (S.cpWriting) return;                                 // the sign-out lands anyway: no "Discard changes?" over it
     if (isDirty() && !(await askDiscard(doc))) return;      // Keep editing
     if (!closed) guard.cancel();
   }
@@ -463,7 +491,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
   const skipsNetwork = () => entry === 'first' && networkAnswered(S.answers, S.detect);
   const stepAfter = () => (S.step === 'check' && skipsNetwork() ? 'access' : SETUP_STEPS[idx() + 1].id);
   const stepBefore = () => (S.step === 'access' && skipsNetwork() ? 'check' : SETUP_STEPS[idx() - 1].id);
-  function goTo(id) { S.step = SETUP_STEPS.some((s) => s.id === id) ? id : 'check'; S.error = ''; S.errField = null; S.cpChecked = ''; paint(); }
+  function goTo(id) { S.step = SETUP_STEPS.some((s) => s.id === id) ? id : 'check'; S.error = ''; S.errField = null; S.cpChecked = ''; S.cpAsk = null; paint(); }
   // A second openSetup while the dialog is up (A5): the same entry fix as initialAnswers, never mid-apply (architect-2-2).
   function focusStep(id) {
     if (closed || S.step === 'apply' || S.applying || S.retryLogin) return;
@@ -765,32 +793,16 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
         box.append(rows('sa-cp', li));
       }
       else {
-        // A saved GHE.com tenant has no Plan to pick: picking one would move the host and drop the tenant's sign-in
-        // with no warning, so the answer stays the saved account type and Apply sends no account change.
-        if (pv.copilot?.accountType === COPILOT_TENANT) box.append(field('Plan', el('div', 'sa-cp-tenant', copilotTenantLine(pv.copilot)), null));
-        else box.append(field('Plan', seg(COPILOT_PLANS, a.copilotAccount, (v) => { a.copilotAccount = v; paint(); }, { label: 'Plan' }), null));
-        if (a.copilotConnected) {
-          // Use another account: sign out (the endpoint Models › Providers uses), then the device sign-in starts here.
-          const li = row(badge('green', 'OK'), `Connected as @${a.copilotLogin || 'github'}`);
-          if (!S.cpSwitch) li.append(btn('Use another account', 'btn btn-sm btn-quiet sa-cp-switch', () => { S.cpSwitch = true; paint(); }));
-          const list = rows('sa-cp', li);
-          if (S.cpSwitch) {
-            const ask = row(badge('amber', 'Check'), 'Sign out of GitHub Copilot?', 'Models bridged through Copilot stop working until you sign in again.');
-            const go = btn('Sign out and sign in again', 'btn btn-sm sa-cp-switch-go', () => { void copilotSwitch(); });
-            ask.append(go, btn('Cancel', 'btn btn-sm btn-quiet sa-cp-switch-cancel', () => { S.cpSwitch = false; paint(); }));
-            list.append(ask);
-          }
-          box.append(list);
+        box.append(field('Plan', seg(COPILOT_PLANS, a.copilotAccount, (v) => { a.copilotAccount = v; copilotAnswerChanged(); paint(); }, { label: 'Plan' }), null));
+        // Below the pick, in its own box: typing a host redraws it alone, so the host field keeps its focus and caret.
+        const state = el('div', 'sa-step sa-cp-state');
+        if (a.copilotAccount === GHE_COM_ACCOUNT_TYPE) {
+          const host = textInput('text', a.copilotHost, (v) => { a.copilotHost = v; copilotAnswerChanged(); paintCopilotState(state); },
+            { placeholder: 'acme.ghe.com', autocomplete: 'off', spellcheck: 'false' });
+          box.append(field('GHE.com host', host, COPILOT_HOST_FIELD));
         }
-        else {
-          const go = btn('Sign in with GitHub', 'btn btn-sm sa-cp-signin', () => { void copilotSignIn(); });
-          go.disabled = !!S.cpFlow; box.append(go);
-          if (S.cpFlow) {
-            const flow = renderCopilotSignIn(S.cpFlow, { doc });
-            flow.querySelector('.mv-cp-cancel')?.addEventListener('click', () => { S.cpFlow = null; timers.clearTimeout(S.cpT); paint(); });
-            box.append(flow);
-          }
-        }
+        paintCopilotState(state);
+        box.append(state);
       }
       body.append(box);
     }
@@ -815,6 +827,55 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     }
     const vault = vaultChoiceSection({ doc, vault: S.detect?.vault, value: a.vault, onPick: (v) => { a.vault = v; paint(); }, seg, section });
     if (vault) body.append(vault);   // the secretVault flag: one skippable choice (setup-vault-choice.mjs)
+  }
+
+  /** Copilot without the broker: who is signed in and where, the sign-out question, Sign in and the waiting code. */
+  function paintCopilotState(box) {
+    const a = S.answers.access; const cp = S.saved.providers?.copilot;
+    const on = copilotBlockHost(cp);                  // where a sign-in lives: the saved host
+    const moved = copilotMoves(cp, a);
+    const nodes = [];
+    if (!on) nodes.push(el('p', 'hint sa-cp-nohost', 'No valid GHE.com host is saved.'));
+    if (S.cpSavedLine) nodes.push(el('p', 'hint sa-cp-saved', `${S.cpSavedLine} It stays saved if you close setup.`));
+    if (a.copilotConnected) {
+      // Use another account: sign out (the endpoint Models › Providers uses), then the device sign-in starts here.
+      const where = on && on !== 'github.com' ? ` on ${on}` : '';
+      const li = row(badge('green', 'OK'), `Connected as @${a.copilotLogin || 'github'}${where}`);
+      if (!moved && !S.cpSwitch) li.append(btn('Use another account', 'btn btn-sm btn-quiet sa-cp-switch', () => { S.cpSwitch = true; paint(); }));
+      const list = rows('sa-cp', li);
+      if (!moved && S.cpSwitch) {
+        const ask = row(badge('amber', 'Check'), 'Sign out of GitHub Copilot?', 'Models bridged through Copilot stop working until you sign in again.');
+        const go = btn('Sign out and sign in again', 'btn btn-sm sa-cp-switch-go', () => { void copilotSwitch(); });
+        ask.append(go, btn('Cancel', 'btn btn-sm btn-quiet sa-cp-switch-cancel', () => { S.cpSwitch = false; paint(); }));
+        list.append(ask);
+      }
+      nodes.push(list);
+    }
+    if (S.cpAsk) {
+      const { target, login, from } = S.cpAsk;
+      const to = target.body.accountType === GHE_COM_ACCOUNT_TYPE ? target.host : COPILOT_PLANS.find(([v]) => v === target.body.accountType)[1];
+      const ask = row(badge('amber', 'Check'), `Switch to ${to}?`,
+        `This signs you out of GitHub Copilot${login ? ` (@${login})` : ''}, because the sign-in belongs to ${from || 'your GHE.com tenant'}.`);
+      ask.append(btn('Switch and sign out', 'btn btn-sm sa-cp-host-go', () => { void copilotMoveHost(); }),
+        btn('Cancel', 'btn btn-sm btn-quiet sa-cp-host-cancel', () => { S.cpAsk = null; paint(); body.querySelector('.sa-cp-signin')?.focus(); }));
+      nodes.push(rows('sa-cp-host-ask', ask));
+    }
+    if (!a.copilotConnected || moved) {
+      const go = btn('Sign in with GitHub', 'btn btn-sm sa-cp-signin', () => { void copilotSignIn(); });
+      go.disabled = !!(S.cpFlow || S.cpStarting || S.cpAsk); nodes.push(go);
+      if (S.cpFlow) {
+        const flow = renderCopilotSignIn(S.cpFlow, { doc });
+        flow.querySelector('.mv-cp-cancel')?.addEventListener('click', () => { S.cpFlow = null; timers.clearTimeout(S.cpT); paint(); });
+        nodes.push(flow);
+      }
+    }
+    box.replaceChildren(...nodes);
+  }
+  /** The Copilot pick or host changed: an error or question was about the old one, and a waiting code is for the old host. */
+  function copilotAnswerChanged() {
+    S.cpAsk = null; S.cpSwitch = false;
+    if (S.errField === COPILOT_HOST_FIELD) { S.error = ''; S.errField = null; }
+    if (S.cpFlow && S.cpFlow.forHost !== copilotAnswerHost(S.answers.access)) { S.cpFlow = null; timers.clearTimeout(S.cpT); }
   }
 
   // The Team line above a step the team filled, and the roles no source here serves (T18).
@@ -934,8 +995,9 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     const list = el('table', 'sa-review'); const tbody = el('tbody'); list.append(tbody);
     const labelOf = (() => { const all = [...S.saved.catalog, ...pendingCopilotModels(S.copilotModels)]; return (id) => all.find((m) => m.id === id)?.label || id; })();
     for (const r of diffRows(S.saved, S.answers, { detect: S.detect })) {
-      const netSaved = r.group === 'network' && !!S.netSaved && !r.changed;
-      if (entry !== 'first' && !r.changed && !netSaved) continue;
+      // Saved ahead of Apply: the network on Next, a Copilot host at Sign in.
+      const early = !r.changed && !!({ network: S.netSaved, access: S.cpSavedLine })[r.group];
+      if (entry !== 'first' && !r.changed && !early) continue;
       const tr = el('tr'); tr.dataset.group = r.group;
       const what = el('td', 'sa-review-what'); what.append(el('div', 'sa-review-name', r.label));
       if (r.lines) {
@@ -945,7 +1007,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
       } else what.append(el('div', 'sa-review-value', r.value));
       const marks = el('td', 'sa-review-marks');
       if (r.changed) marks.append(badge('amber', 'Changed'));
-      if (netSaved) marks.append(badge('green', 'Saved'));
+      if (early) marks.append(badge('green', 'Saved'));
       if (r.team) marks.append(badge('team', 'Team'));
       const act = el('td', 'sa-review-act'); act.append(btn('Change', 'btn btn-sm btn-quiet sa-change', () => goTo(r.step)));
       tr.append(what, marks, act); tbody.append(tr);
@@ -1051,7 +1113,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     // Every step before Apply can leave the dialog, not only the first. Order: Cancel, then Skip / Use saved values,
     // then Back and Next side by side (the workspace guide's foot), in one group a narrow foot never splits.
     actions.append(btn(entry === 'first' ? 'Skip all' : 'Cancel', 'btn btn-quiet sa-later', () => { void cancel(); }));
-    const gate = S.answers ? nextGate(S.step, S.answers, { saved: S.saved, tested: S.tested, now: now(), detect: S.detect, entry, netSaved: S.netSaved }) : { ok: false, reason: '' };
+    const gate = S.answers ? nextGate(S.step, S.answers, { saved: S.saved, tested: S.tested, now: now(), detect: S.detect, entry, netSaved: savedAhead() }) : { ok: false, reason: '' };
     const skipLabel = S.answers && idx() >= 1 && idx() <= 4 ? skipLabelFor(gate) : null;
     if (skipLabel) actions.append(btn(skipLabel, 'btn btn-quiet sa-skip', () => { void skip(); }));
     const nav = el('span', 'sa-nav');
@@ -1063,10 +1125,12 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     status.className = `hint sa-status${S.error ? ' err' : ''}`; status.textContent = S.error || gate.reason;
   }
 
+  /** What this dialog already saved ahead of Apply, in words; '' when nothing. */
+  const savedAhead = () => [S.netSaved, S.cpSavedLine].filter(Boolean).join(' ');
   /** Finish with nothing to apply: the same ready screen, on the last step with no rows. */
   function finishNothing() {
     S.done = { ok: true, retry: null }; S.step = 'apply'; S.error = ''; S.errField = null;
-    void showReady(!!S.netSaved, false);
+    void showReady(!!savedAhead(), false);
   }
 
   // D17: the saved settings as a team setup draft, downloaded. The server builds it (network and access never read).
@@ -1113,6 +1177,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     if (group) S.answers[group] = saved[group];
     // Picked Copilot models live in access.importModels, so skipping either step drops them (qa-2-2).
     if (group === 'access' || group === 'models') S.answers.access.importModels = [];
+    if (group === 'access') copilotAnswerChanged();
     goTo(SETUP_STEPS[idx() + 1].id);
   }
 
@@ -1134,22 +1199,34 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     if (!keepAnswers || !S.answers) {
       S.answers = initialAnswers({ saved: S.saved, detect: S.detect, entry, step, team: S.team, savedKeys: Array.isArray(t?.savedKeys) ? t.savedKeys : null });
       S.opened = JSON.stringify(S.answers);
-    } else syncBrokerCopilot();
+    } else { followSavedCopilot(); syncCopilotSignIn(); }
     paint();
     guard.markClean();
   }
 
-  // With the credential broker on there is no sign-in in the dialog, so the Copilot answers always follow the saved
-  // providers. True when they changed. A dialog that was clean stays clean: only the baseline moves with the answers.
-  function syncBrokerCopilot() {
+  /** Move values of S.opened, the baseline "changed" compares with: for what is saved already. */
+  function rebase(access) {
+    const base = JSON.parse(S.opened); Object.assign(base.access, access); S.opened = JSON.stringify(base);
+  }
+  // A Copilot account and host the person left alone follow what a re-read finds saved (another tab may have moved them).
+  function followSavedCopilot() {
+    const base = JSON.parse(S.opened).access; const a = S.answers.access;
+    if (a.copilotAccount !== base.copilotAccount || a.copilotHost !== base.copilotHost) return;
+    const now = savedCopilotAnswers(S.saved.providers);
+    Object.assign(a, now); rebase(now);
+  }
+
+  // The sign-in answers are what `/api/providers` says is saved, with or without the broker (another tab or the key page
+  // changes it), so they are never a change to discard. True when they changed.
+  function syncCopilotSignIn() {
     const pv = S.saved?.providers;
-    if (!S.answers || !pv?.broker?.enabled) return false;
-    const a = S.answers.access; const clean = JSON.stringify(S.answers) === S.opened;
+    if (!S.answers || !pv) return false;
+    const a = S.answers.access;
     const connected = copilotConnectedIn(pv); const login = pv.copilot?.login || '';
-    const flipped = a.copilotConnected !== connected; const changed = flipped || a.copilotLogin !== login;
+    const changed = a.copilotConnected !== connected || a.copilotLogin !== login;
     a.copilotConnected = connected; a.copilotLogin = login;
-    if (flipped) { S.copilotModels = []; S.copilotModelsAsked = false; }   // the Models step fetches the list again
-    if (clean) S.opened = JSON.stringify(S.answers);
+    if (changed) { S.copilotModels = []; S.copilotModelsAsked = false; }   // the Models step fetches the list again
+    rebase({ copilotConnected: connected, copilotLogin: login });
     return changed;
   }
   // No refresh while the dialog is closed, still loading, failed to load, or past the point of changing answers.
@@ -1170,7 +1247,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     }
     let changed = JSON.stringify(S.saved.providers) !== JSON.stringify(r.data);
     S.saved.providers = r.data;
-    changed = syncBrokerCopilot() || changed;
+    changed = syncCopilotSignIn() || changed;
     if (manual) S.cpChecked = 'Checked again just now.';
     if (changed || manual) paint();
   }
@@ -1202,8 +1279,24 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
   // Model access › Copilot › Use another account: sign out, then the device sign-in, as on a first connection.
   async function copilotSwitch() {
     const a = S.answers.access;
-    const r = await call('/api/providers/copilot/logout', { method: 'POST', body: {} });
+    if (!copilotTarget()) return;                     // sign out only when a sign-in can follow
+    const named = { host: copilotBlockHost(S.saved.providers?.copilot), login: a.copilotLogin };   // what the row says
+    const now = await call('/api/providers');         // another tab may have signed in another account since the row was drawn
+    if (closed || !S.cpSwitch) return;                // cancelled, or another pick, while the read was out
+    if (!now.ok) { S.error = now.data?.error || "Couldn't check the GitHub Copilot sign-in."; paint(); return; }
+    const cp = now.data?.copilot;
+    // Another account or host: show it, sign nothing out.
+    const showInstead = (providers) => { S.cpSwitch = false; S.saved.providers = providers; followSavedCopilot(); syncCopilotSignIn(); paint(); };
+    if (cp?.connected && ((cp.login || '') !== named.login || copilotBlockHost(cp) !== named.host)) { showInstead(now.data); return; }
+    S.cpWriting = true;
+    const r = await call('/api/providers/copilot/logout', { method: 'POST', body: { agreedSignOut: named } });
+    S.cpWriting = false;
     if (closed) return;
+    if (r.data?.code === SIGN_IN_CHANGED) {           // it changed after that read: the server signed nothing out
+      const again = await call('/api/providers');
+      if (closed) return;
+      if (again.ok) { showInstead(again.data); return; }
+    }
     if (!r.ok) { S.error = r.data?.error || "Couldn't sign out of GitHub Copilot"; paint(); return; }
     S.cpSwitch = false; a.copilotConnected = false; a.copilotLogin = '';
     if (S.saved.providers?.copilot) S.saved.providers.copilot.connected = false;   // a Skip now keeps "signed out", the truth
@@ -1246,20 +1339,100 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     paint();
   }
 
-  // Model access › Copilot: start the device flow, poll on the injected timers (A12).
+  /** What Sign in signs in to: { host, body: the provider patch }, or null with the host field marked. */
+  function copilotTarget() {
+    const a = S.answers.access; const host = copilotAnswerHost(a);
+    if (host) return { host, body: { accountType: a.copilotAccount, ...(a.copilotAccount === GHE_COM_ACCOUNT_TYPE ? { enterpriseHost: a.copilotHost.trim() } : {}) } };
+    S.error = a.copilotHost.trim() ? COPILOT_HOST_BAD : COPILOT_HOST_MISSING; S.errField = COPILOT_HOST_FIELD;
+    paint(); return null;
+  }
+  /** One sign-in start at a time, its button disabled meanwhile. */
+  async function copilotStarting(run) {
+    S.cpStarting = true; S.cpAsk = null; S.error = ''; S.errField = null; paint();
+    try { await run(); } finally {
+      S.cpStarting = false;
+      // A sign-out question takes the focus, on its safe answer.
+      if (!closed) { paint(); body.querySelector('.sa-cp-host-cancel')?.focus(); }
+    }
+  }
+  // Model access › Copilot: Sign in. The server signs in on the SAVED host (provider-ops beginCopilotLogin), so a host
+  // that differs is saved first, as Models › Providers does: after a question when that signs an account out, and never
+  // for a host the server's rule refuses.
   async function copilotSignIn() {
+    if (S.saved.providers?.broker?.enabled || S.cpStarting) return;
+    const target = copilotTarget();
+    if (!target) return;
+    await copilotStarting(() => signInOn(target));
+  }
+  /** The sign-out question's yes: save the new host (the server signs out), then sign in there. */
+  async function copilotMoveHost() {
+    const ask = S.cpAsk;
+    if (!ask || S.cpStarting) return;
+    await copilotStarting(() => signInOn(ask.target, ask));
+  }
+  // Reads who is signed in where now, not at open or when the question was drawn: another tab or the CLI may have
+  // changed it. `agreed` is the question just answered yes: it covers only the account and host it named.
+  async function signInOn(target, agreed = null, again = false) {
+    const r = await call('/api/providers');
+    if (closed || copilotAnswerHost(S.answers.access) !== target.host) return;
+    if (!r.ok) { S.error = r.data?.error || "Couldn't check the GitHub Copilot sign-in."; return; }
+    const cp = r.data?.copilot; const from = copilotBlockHost(cp);
+    if (from !== target.host) {
+      const login = cp?.login || '';
+      if (cp?.connected && !(agreed && agreed.from === from && agreed.login === login)) { S.cpAsk = { target, login, from }; return; }
+      const saved = await saveCopilotHost(target, cp?.connected ? { host: from, login } : null);
+      // The sign-in changed after the read, so nothing was saved: read once more, and ask about what is there now.
+      if (saved === SIGN_IN_CHANGED && !again) { S.error = ''; return signInOn(target, null, true); }
+      if (saved !== true) return;
+    } else if (copilotBlockHost(S.saved.providers?.copilot) !== target.host) {
+      // Moved to this host elsewhere: what the dialog knew about the sign-in belonged to the old host.
+      S.saved.providers = r.data; syncCopilotSignIn();
+      const a = S.answers.access;
+      // The pick is what is saved now, so it is nothing to discard.
+      if (a.copilotAccount === savedCopilotAnswers(r.data).copilotAccount) rebase({ copilotAccount: a.copilotAccount, copilotHost: a.copilotHost });
+      if (a.copilotConnected) return;
+    }
+    await startCopilotFlow(target.host);
+  }
+  /**
+   * PATCH the account and host, as Models › Providers saves them. `agreedSignOut`: the sign-in the person agreed to
+   * drop, or null. True once saved; else nothing was saved: SIGN_IN_CHANGED when another sign-in was there, or false.
+   */
+  async function saveCopilotHost({ host, body: patch }, agreedSignOut) {
+    S.cpWriting = true;
+    const r = await call('/api/providers/copilot', { method: 'PATCH', body: { ...patch, agreedSignOut } });
+    S.cpWriting = false;
+    if (closed) return false;
+    if (!r.ok) {
+      S.error = r.data?.error || "Couldn't save the GitHub Copilot account.";
+      return r.data?.code === SIGN_IN_CHANGED ? SIGN_IN_CHANGED : false;
+    }
+    S.provSeq++; S.saved.providers = r.data;
     const a = S.answers.access;
-    if (S.saved.providers?.broker?.enabled) return;
+    a.copilotConnected = false; a.copilotLogin = ''; S.cpSwitch = false;
+    S.copilotModels = []; S.copilotModelsAsked = false;           // the list belonged to the old account
+    S.cpSavedLine = `GitHub Copilot is saved on ${host}.`;
+    // Saved, so no longer a change to discard (unless another host was typed while the save was out).
+    rebase({ copilotConnected: false, copilotLogin: '', ...(copilotAnswerHost(a) === host ? { copilotAccount: a.copilotAccount, copilotHost: a.copilotHost } : {}) });
+    return true;
+  }
+  /** Start the device flow on `host` and poll it on the injected timers (A12). */
+  async function startCopilotFlow(host) {
+    if (closed || copilotAnswerHost(S.answers.access) !== host) return;
     const start = await call('/api/providers/copilot/login', { method: 'POST', body: {} });
     if (closed) return;
-    if (!start.ok) { S.error = start.data.error || 'Sign-in did not start'; paint(); return; }
-    S.cpFlow = { ...start.data, status: `Waiting for approval on ${start.data.host || 'github.com'}…` }; paint();
+    if (!start.ok) { S.error = start.data.error || 'Sign-in did not start'; return; }
+    if (copilotAnswerHost(S.answers.access) !== host) return;      // the host on screen changed while this was out
+    timers.clearTimeout(S.cpT);
+    const code = start.data.deviceCode;
+    S.cpFlow = { ...start.data, forHost: host, status: `Waiting for approval on ${start.data.host || host}…` };
+    const dropped = () => closed || S.cpFlow?.deviceCode !== code;
     const poll = async () => {
-      if (closed || !S.cpFlow) return;
-      const r = await call(`/api/providers/copilot/login/${encodeURIComponent(S.cpFlow.deviceCode)}`, { method: 'POST', body: {} });
-      if (closed || !S.cpFlow) return;
+      if (dropped()) return;
+      const r = await call(`/api/providers/copilot/login/${encodeURIComponent(code)}`, { method: 'POST', body: {} });
+      if (dropped()) return;
       if (r.data?.ok) {
-        a.copilotConnected = true; a.copilotLogin = r.data.login || ''; S.cpFlow = null;
+        S.answers.access.copilotConnected = true; S.answers.access.copilotLogin = r.data.login || ''; S.cpFlow = null;
         const list = await call('/api/providers/copilot/models');
         if (closed) return;
         S.copilotModels = list.ok && Array.isArray(list.data?.models) ? list.data.models : []; S.copilotModelsAsked = true;
@@ -1370,6 +1543,8 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     delete card.dataset.fbState; S.early = [];
     if (r.status === 400) {
       if (r.data.code === 'UNTESTED') S.tested = null;
+      // Refused for a sign-in made or moved elsewhere: read it, so the step shows who is signed in where.
+      if (r.data.code === 'COPILOT_HOST_MOVE') { S.retryLogin = null; await load({ keepAnswers: true }); if (closed) return; }
       goTo(stepOfField(r.data.field));                  // goTo clears S.error, so the error is set after it
       S.error = r.data.error || 'Check this value.'; S.errField = r.data.field || null;
       paintFoot(); markField(S.errField); return;

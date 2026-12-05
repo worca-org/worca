@@ -106,7 +106,7 @@ The engine is stored in the scan pick, so automatic re-scans reuse it. A non-Cla
 
 Pick **GHE.com tenant**, type `acme.ghe.com` and press **Sign in**: the row is saved with the same checks as **Save**, then the sign-in starts on that host, and the waiting line names it. A save the server refuses shows "Not saved" and starts no sign-in. With nothing changed in the row, Sign in sends no save, as before.
 
-The setup assistant's waiting line now names the host the sign-in started on instead of always saying github.com. A saved GHE.com tenant shows its host there instead of the Plan control, so Apply no longer moves it back to github.com.
+The setup assistant's waiting line now names the host the sign-in started on instead of always saying github.com, and its Apply no longer moves a saved GHE.com tenant back to github.com.
 
 Chips: Models
 
@@ -1137,3 +1137,19 @@ Pull requests (add each number when it opens):
 A card sets up the composer and nothing more: New run, Shape a plan and Schedule arm their chip, Fix an issue, Research and the review cards leave a starter prompt, and a Design card adds a removable format chip so your send starts a design. **More actions** holds Add project, Readiness check, Tidy memory and your pinned workflows. The old quick-action row, the run and chat tabs and the promos are gone from the home, and the home sits a little above the middle of the page.
 
 **Activity** shows Needs you first, then Recent, then **See all activity**, with one badge: the amber Needs you count, else a neutral count of what is new since you last opened it. The Scheduled tab moved out; Schedules stay in the sidebar.
+
+## Set up Copilot on a GHE.com tenant from the setup assistant
+
+**The setup assistant's Model access step now offers GHE.com tenant next to Individual, Business and Enterprise, so a first start can sign in on `<tenant>.ghe.com`.**
+
+Pick **GHE.com tenant**, type your host (`acme.ghe.com`) and press **Sign in with GitHub**: the host is saved and the device flow runs on your tenant, with the code box and the waiting line naming it. A missing or invalid host says so and starts no sign-in. A saved tenant is selected with its host editable. Moving a signed-in account to another GitHub host asks first, and Cancel changes nothing. With the credential broker on, nothing changes.
+
+`POST /api/setup/apply` also accepts `access.copilot.enterpriseHost`, and refuses a change that would move a stored Copilot sign-in to another GitHub host. The sign-out question, here and under Models › Providers, asks again when another account or host is signed in by the time you answer. Worca itself now refuses to sign out any account but the one named, and an Ask Worca provider card applies only if the sign-in is still the one it warned about.
+
+Chips: Setup assistant, Models
+
+Read it: [Setup assistant](../setup-assistant.md#copilot-on-a-ghecom-tenant)
+
+Pull requests (add each number when it opens):
+
+- Setup assistant: GHE.com tenant option for GitHub Copilot

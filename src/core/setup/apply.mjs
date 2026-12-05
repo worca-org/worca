@@ -8,6 +8,7 @@ import {
   nextModelRoles, nextAskModels, nextNetworkProxy, nextProviders,
   nextSyncSettings, nextNetworkWait, assertHideBuiltinModelsInput, DEFAULT_HIDE_BUILTIN_MODELS, assertExecEnvInput, sealSecrets,
 } from '../settings.mjs';
+import { copilotBlockHost } from '../ghe-host.mjs';
 import { settingsErrorReply, userLine, INTERNAL_KEY } from '../settings-errors.mjs';
 import { assertProxyLoginInput, savedLoginRefusal, saveProxyLogin, ProxyLoginError } from '../proxy-credentials.mjs';
 import { brokerRefusal, testProviderConnection, importCopilotModels, importEndpointModels, endpointModelsForImport, pendingImportIds } from '../bridge/provider-ops.mjs';
@@ -24,13 +25,13 @@ export const SETUP_GROUPS = Object.freeze({
     'hideBuiltinModels', 'sync', 'networkWait', 'execEnv']),
 });
 const PROVIDER_FIELDS = Object.freeze({
-  copilot: ['accountType', 'signIn', 'importModels'],
+  copilot: ['accountType', 'enterpriseHost', 'signIn', 'importModels'],
   openai: ['baseUrl', 'apiKey', 'importModels'],
   anthropic: ['baseUrl', 'apiKey'],
 });
 // The labels Models › Providers shows (ui/public/bridge-view.mjs PROVIDER_LABELS and its field labels).
 export const PROVIDER_LABELS = Object.freeze({ copilot: 'GitHub Copilot', openai: 'OpenAI-compatible', anthropic: 'Anthropic-compatible' });
-const PROVIDER_FIELD_LABELS = Object.freeze({ baseUrl: 'Base URL', apiKey: 'API key', accountType: 'Account type', importModels: 'Import models' });
+const PROVIDER_FIELD_LABELS = Object.freeze({ baseUrl: 'Base URL', apiKey: 'API key', accountType: 'Account type', enterpriseHost: 'GHE.com host', importModels: 'Import models' });
 // The Network proxy card's login labels (ui/public/settings-network-proxy.mjs).
 export const LOGIN_LABELS = Object.freeze({ domain: 'Domain', user: 'User name', password: 'Password' });
 const WORK_NEXT = Object.freeze({
@@ -81,11 +82,24 @@ async function check(group, key, fn) {
   try { return await fn(); } catch (err) { throw err instanceof SetupFieldError ? err : settingsFieldError(group, key, err); }
 }
 function providerFieldError(name, err) {
+  // A tenant without a host names the host field, not the account type the settings rule starts with (and no internal key).
+  if (/^accountType ghe-com needs enterpriseHost\b/.test(String(err && err.message))) {
+    return new SetupFieldError(`access.${name}.enterpriseHost`, `“${PROVIDER_LABELS[name]} · ${PROVIDER_FIELD_LABELS.enterpriseHost}” is needed for a GHE.com tenant, like acme.ghe.com.`);
+  }
   const m = /^(\w+)\s+(.*)$/.exec(String(err && err.message || err));
   const key = m && PROVIDER_FIELD_LABELS[m[1]] ? m[1] : null;
   return new SetupFieldError(`access.${name}${key ? `.${key}` : ''}`,
     key ? sentence(`“${PROVIDER_LABELS[name]} · ${PROVIDER_FIELD_LABELS[key]}” ${m[2]}`)
       : userLine(`${PROVIDER_LABELS[name]}: ${err && err.message ? err.message : err}`, PROVIDER_LABELS[name]));
+}
+/**
+ * Apply never signs Copilot out: a patch that moves a stored sign-in to another GitHub host is refused. The dialog
+ * moves a host from Sign in, after asking; this holds when it planned from settings another tab or the CLI changed since.
+ */
+function assertSignInStays(before, after) {
+  const from = copilotBlockHost(before);
+  if (!before?.githubToken || from === copilotBlockHost(after)) return;
+  throw new SetupFieldError('access.copilot', `GitHub Copilot is signed in on ${from || 'your GHE.com tenant'}, and Apply never signs you out. To use another GitHub host, press Sign in with GitHub on Model access.`, 'COPILOT_HOST_MOVE');
 }
 function importIds(name, v) {
   if (!Array.isArray(v) || !v.length || v.length > MAX_IMPORT_IDS || !v.every((x) => typeof x === 'string' && x.trim() && x.length <= 200)) {
@@ -210,6 +224,7 @@ export async function planSetupApply(body, deps = {}) {
     const patch = {};
     if (own(a, 'baseUrl')) patch.baseUrl = a.baseUrl;
     if (own(a, 'accountType')) patch.accountType = a.accountType;
+    if (own(a, 'enterpriseHost')) patch.enterpriseHost = a.enterpriseHost;
     if (own(a, 'apiKey') && !isMaskedEcho(a.apiKey)) {
       const err = typeof a.apiKey === 'string' && a.apiKey.trim() ? d.brokerRefusal('store a provider key') : null;
       if (err) refused.push({ id: `provider-key.${name}`, label: `${PROVIDER_LABELS[name]} · API key`, state: 'refused', line: err.message });
@@ -227,7 +242,9 @@ export async function planSetupApply(body, deps = {}) {
     if (own(a, 'importModels')) imports[name] = importIds(name, a.importModels);
     if (Object.keys(patch).length) {
       assertTestSettingsAccess();
-      try { nextProviders(providers, name, patch); } catch (err) { throw providerFieldError(name, err); }   // validate before sealing
+      let planned;
+      try { planned = nextProviders(providers, name, patch); } catch (err) { throw providerFieldError(name, err); }   // validate before sealing
+      if (name === 'copilot') assertSignInStays(providers?.copilot, planned?.copilot);
       rechecks.push(await sealProviderKey(name, patch, current));
       try { providers = nextProviders(providers, name, patch); } catch (err) { throw providerFieldError(name, err); }
     }

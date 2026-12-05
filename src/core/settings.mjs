@@ -3283,19 +3283,34 @@ export function nextProviders(currentProviders, name, patch) {
 }
 
 /**
+ * A Copilot write may drop only the sign-in its caller was told about: `agreed` is {host, login}, or null for none.
+ * Throws (code COPILOT_SIGN_IN_CHANGED) when `patch` would drop another one than that.
+ */
+function assertAgreedSignOut(providers, patch, agreed) {
+  const raw = isObj(providers) && isObj(providers.copilot) ? providers.copilot : {};
+  const seen = sanitizeProvider('copilot', raw);                                                  // as the caller was told it
+  if (!resolveProviderSecret(seen.githubToken, process.env, 'providers.copilot.githubToken')) return;   // signed out
+  if (mergeProviderBlock(providers, 'copilot', patch).githubToken === raw.githubToken) return;          // it stays
+  if (agreed && agreed.host === copilotBlockHost(seen) && agreed.login === (seen.login || '')) return;
+  throw Object.assign(new Error('GitHub Copilot is signed in with another account or host than the one you agreed to sign out. Nothing was changed.'), { code: 'COPILOT_SIGN_IN_CHANGED' });
+}
+
+/**
  * Patch a provider's stored block. Omitted keys are kept; null/'' deletes a
  * key. Validates the whole patch before writing. `dryRun` returns the
  * would-be effective config without persisting. `expectCopilotHost` (null =
  * github.com, else the tenant) refuses the write with code HOST_CHANGED when the
- * stored GitHub host differs.
+ * stored GitHub host differs. `agreedSignOut` (copilot; undefined = unguarded) is
+ * checked the same way, where the write is made (assertAgreedSignOut).
  * @returns {Promise<object>} the effective config
  * @throws {Error}
  */
-export async function updateProvider(name, patch = {}, { dryRun = false, expectCopilotHost } = {}) {
+export async function updateProvider(name, patch = {}, { dryRun = false, expectCopilotHost, agreedSignOut } = {}) {
   if (!UPSTREAM_PROVIDERS.includes(name)) throw new Error(`unknown provider ${JSON.stringify(name)}`);
   assertTestSettingsAccess();
   assertProviderPatch(name, patch);
-  const hostCheck = (settings) => {
+  const commitCheck = (settings) => {
+    if (name === 'copilot' && agreedSignOut !== undefined) assertAgreedSignOut(settings.providers, patch, agreedSignOut);
     if (expectCopilotHost === undefined) return;
     // A device-flow sign-in commits its token here: refuse when the GitHub host moved since it began.
     const stored = isObj(settings.providers) && isObj(settings.providers.copilot) ? settings.providers.copilot : {};
@@ -3306,11 +3321,11 @@ export async function updateProvider(name, patch = {}, { dryRun = false, expectC
     const block = valueAt(readSettings(), ['providers', name]);
     ({ patch, recheck } = await sealPatch(patch, ([k]) => ({
       field: PROVIDER_SECRET_KEYS[name].includes(k) ? settingsSecretField('providers', name, k) : null, current: valueAt(block, [k]),
-    }), { before: () => hostCheck(readSettings()) }));
+    }), { before: () => commitCheck(readSettings()) }));
   }
   const settings = readSettings();
   recheck(settings);
-  hostCheck(settings);
+  commitCheck(settings);
   if (dryRun) return { ...providerDefaults(name), ...sanitizeProvider(name, mergeProviderBlock(settings.providers, name, patch)) };
   const v = nextProviders(settings.providers, name, patch);
   if (v === undefined) delete settings.providers; else settings.providers = v;
@@ -3683,8 +3698,8 @@ export async function updateOpenRouter(patch = {}, { dryRun = false } = {}) {
 }
 
 /** Forget the Copilot sign-in (token + login). */
-export async function clearCopilotSignIn() {
-  return updateProvider('copilot', { githubToken: null, login: null });
+export async function clearCopilotSignIn({ agreedSignOut } = {}) {
+  return updateProvider('copilot', { githubToken: null, login: null }, { agreedSignOut });
 }
 
 // ── Interface mode (docs/ui-levels.md) ───────────────────────────────────────
