@@ -10,6 +10,7 @@ import { getDb } from './db.mjs';
 import { countProjects } from './projects.mjs';
 import { countWorkspaces } from './workspaces.mjs';
 import { listScopes } from './metrics/read.mjs';
+import { metricsEvents } from './metrics/sync.mjs';
 import { listPolicyScopes } from './policy/sync.mjs';
 import { probeClaudeAuth } from './preflight.mjs';
 import { cliReady, configuredClaudeBin } from './cli-resolve.mjs';
@@ -72,10 +73,7 @@ export async function onboardingStatus({ recheck = false, detect = detectClaude,
     `SELECT COUNT(*) AS n FROM pipelines p WHERE ${REAL_RUN_SQL('p')} AND (? IS NULL OR p.project_key != ?)`, excludeKey, excludeKey);
   const claude = await detect({ recheck });
   const providerSignedIn = (await signedIn({ claudeConnected: claude.connected })).signedIn;
-  let teamMetrics = false;
-  // Cached status only (no discovery): this is read at boot and after every change
-  // broadcast, and the Team metrics page owns the expensive refresh.
-  try { teamMetrics = !!(await listScopes()).anyEnabled; } catch { /* offline / no git: not enabled */ }
+  const teamMetrics = await teamMetricsEnabled();
   // Same for the policy: a project or workspace that RESOLVES a policy (its own home or one it
   // follows) from the cached branch reads — never a discovery.
   let teamPolicy = false;
@@ -99,6 +97,31 @@ export async function onboardingStatus({ recheck = false, detect = detectClaude,
   };
   const done = ONBOARDING_STEPS.filter((id) => steps[id]).length;
   return { steps, done, total: ONBOARDING_STEPS.length, providerSignedIn, claude: { bin: claude.bin, hint: claude.hint, auth: claude.auth, configDirectory: claude.configDirectory }, ...onboardingPrefs() };
+}
+
+// Whether team metrics records anywhere (the teamMetrics step). listScopes reads every project's
+// prefs, records and git facts (about a second on a busy install), and this status is read on every
+// page load (also through /api/worca-level) and after every change broadcast. So the answer is kept
+// until metrics change (metricsEvents) or TEAM_METRICS_TTL_MS passes (removing a project or
+// workspace emits no metrics event). Calls that arrive while one read is in flight share it.
+// Cached status only (no discovery): the Team metrics page owns the expensive refresh.
+export const TEAM_METRICS_TTL_MS = 60_000;
+let teamMetricsMemo = null;   // { at, promise }
+metricsEvents.on('changed', () => { teamMetricsMemo = null; });
+
+/**
+ * @param {{ list?: typeof listScopes, now?: () => number }} [opts]  test seams
+ * @returns {Promise<boolean>}
+ */
+export function teamMetricsEnabled({ list = listScopes, now = Date.now } = {}) {
+  if (teamMetricsMemo && now() - teamMetricsMemo.at < TEAM_METRICS_TTL_MS) return teamMetricsMemo.promise;
+  const memo = { at: now(), promise: null };
+  memo.promise = Promise.resolve().then(() => list()).then((s) => !!s?.anyEnabled, () => {
+    if (teamMetricsMemo === memo) teamMetricsMemo = null;   // offline / no git: not enabled, and asked again next time
+    return false;
+  });
+  teamMetricsMemo = memo;
+  return memo.promise;
 }
 
 /**
