@@ -2,7 +2,7 @@
 name: chat-card-house-parts
 description: Read before planning or reviewing a Chat card that reuses house parts (failure words, schedule confirms, tips, chips, loop rows, the card cache handle, the docs
 paths: ui/public/ask-panel.mjs, ui/public/chat/*.mjs, ui/public/chat/*.css
-updated: 2026-12-05T00:09:15.500Z
+updated: 2026-12-05T21:37:39.635Z
 author: Denislav Prinov
 ---
 
@@ -11,6 +11,11 @@ closed line in `buildCardNow` or a registered builder does not reach `cardStatus
 typeless card falls through to "Proposal", and state `proposed` gives tone `wait`: "Waiting for you" with the amber
 mark on a card with no button. A type in `MOMENT_CARD_TYPES` (`changes`) reads the same. Any change that closes a card
 kind shares ONE predicate between the drawer and `cardStatus` (which returns null for it), with a `chat-moments` row.
+- A panel row on the track (`test/ask-panel-moments.test.mjs`) needs a chat of at least TWO turns: the track hides
+  under 2 (`turns.length < 2`), so a one-message fixture reads `ticks().length 0` (chat flow C4, 2026-12-05).
+- `createRunLineRow` (`chat/run-line-row.mjs`) always builds View run and fixes its ident at build. A state with no
+  run yet (C4's `starting`) draws a plain `.rpc-line` and is rebuilt into the row when that key clears
+  (`paintLine` compares the key, not only `lineKindOf`).
 
 **Fit defects the cycle-1 implementation review flagged (2026-12-01).** Each one recurs on any new card or sheet:
 - **A dialog title on a `div.card` loses to `.card h2`.** That rule is `{margin:0 0 18px}`, 0,1,1
