@@ -342,6 +342,8 @@ test('renderHeadButtons: a rebuild keeps the slot in place, so a focused item in
 
 test('trackerWatchWords: Watching, Fixing, Resolving conflicts and Watch stopped; null when off or idle without the switch', () => {
   assert.deepEqual(trackerWatchWords({ watching: true, status: 'idle' }), { text: 'Watching', tone: '' });
+  // Waiting on a busy checkout shows even where the switch does not live: a fix is due and does not start.
+  assert.deepEqual(trackerWatchWords({ watching: true, status: 'watching', reason: 'waiting-checkout' }, { idle: false }), { text: 'Watch waiting', tone: 'bad' });
   assert.deepEqual(trackerWatchWords({ watching: true, status: 'fixing' }), { text: 'Fixing', tone: 'run' });
   assert.deepEqual(trackerWatchWords({ watching: true, status: 'fixing', resolving: true }), { text: 'Resolving conflicts', tone: 'run' });
   assert.deepEqual(trackerWatchWords({ watching: true, status: 'needs-person' }), { text: 'Watch stopped', tone: 'bad' });

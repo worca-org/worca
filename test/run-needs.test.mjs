@@ -441,6 +441,8 @@ test('checks failing: watch on, off, not read; fixing: resolving, mergingBase, n
   const on = runNeed({ status: 'done', pr, watch: WATCH({ watching: true, status: 'watching' }) });
   assert.equal(on.text, 'Checks are failing on worca#1712. Watch is on.');
   assert.equal(on.actions[0].checked, true);
+  const waiting = runNeed({ status: 'done', pr, watch: WATCH({ watching: true, status: 'watching', reason: 'waiting-checkout' }) });
+  assert.equal(waiting.text, "Checks are failing on worca#1712. Watch is waiting: the run's local copy is in use (an open terminal or a running action).");
   const unread = runNeed({ status: 'done', pr, watch: null });
   assert.equal(unread.text, 'Checks are failing on worca#1712.');
   assert.deepEqual(unread.actions, []);

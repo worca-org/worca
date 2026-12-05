@@ -1518,7 +1518,7 @@ async function watchGraphql(query, vars, { projectDir, repo, role = 'read' }) {
 const BASE_TARGET = 'target{oid ... on Commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}';
 // `compare` against refs/pull/<n>/head (it lives in the base repository, fork or not): behindBy is how
 // many base commits the PR lacks.
-const WATCH_QUERY = `query PrWatch($owner:String!,$repo:String!,$number:Int!,$headRef:String!,$contextsCursor:String,$threadsCursor:String,$commentsCursor:String,$reviewsCursor:String,$withContexts:Boolean!,$withThreads:Boolean!,$withComments:Boolean!,$withReviews:Boolean!,$withBase:Boolean!){repository(owner:$owner,name:$repo){pullRequest(number:$number){url state headRefName headRefOid baseRefName baseRefOid mergeable author{login} statusCheckRollup{contexts(first:100,after:$contextsCursor) @include(if:$withContexts){nodes{__typename ... on CheckRun{databaseId name status conclusion detailsUrl isRequired(pullRequestNumber:$number) checkSuite{workflowRun{databaseId}}} ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number)}} pageInfo{hasNextPage endCursor}}} reviewThreads(first:100,after:$threadsCursor) @include(if:$withThreads){nodes{id isResolved comments(first:100){nodes{databaseId body author{login} authorAssociation} pageInfo{hasNextPage endCursor}}} pageInfo{hasNextPage endCursor}} issueComments:comments(first:100,after:$commentsCursor) @include(if:$withComments){nodes{databaseId body createdAt lastEditedAt updatedAt isMinimized author{login} authorAssociation} pageInfo{hasNextPage endCursor}} reviews(first:100,after:$reviewsCursor) @include(if:$withReviews){nodes{databaseId body state author{login} authorAssociation} pageInfo{hasNextPage endCursor}} baseRef @include(if:$withBase){compare(headRef:$headRef){behindBy} ${BASE_TARGET}}}}}`;
+const WATCH_QUERY = `query PrWatch($owner:String!,$repo:String!,$number:Int!,$headRef:String!,$contextsCursor:String,$threadsCursor:String,$commentsCursor:String,$reviewsCursor:String,$withContexts:Boolean!,$withThreads:Boolean!,$withComments:Boolean!,$withReviews:Boolean!,$withBase:Boolean!){repository(owner:$owner,name:$repo){pullRequest(number:$number){url state headRefName headRefOid baseRefName baseRefOid mergeable author{login} statusCheckRollup{contexts(first:100,after:$contextsCursor) @include(if:$withContexts){nodes{__typename ... on CheckRun{databaseId name status conclusion detailsUrl isRequired(pullRequestNumber:$number)} ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number)}} pageInfo{hasNextPage endCursor}}} reviewThreads(first:100,after:$threadsCursor) @include(if:$withThreads){nodes{id isResolved comments(first:100){nodes{databaseId body author{login} authorAssociation} pageInfo{hasNextPage endCursor}}} pageInfo{hasNextPage endCursor}} issueComments:comments(first:100,after:$commentsCursor) @include(if:$withComments){nodes{databaseId body createdAt lastEditedAt updatedAt isMinimized author{login} authorAssociation} pageInfo{hasNextPage endCursor}} reviews(first:100,after:$reviewsCursor) @include(if:$withReviews){nodes{databaseId body state author{login} authorAssociation} pageInfo{hasNextPage endCursor}} baseRef @include(if:$withBase){compare(headRef:$headRef){behindBy} ${BASE_TARGET}}}}}`;
 const BASE_CHECKS_QUERY = `query PrBaseChecks($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){baseRefName baseRef{${BASE_TARGET}}}}}`;
 const COMMENTS_QUERY = `query PrWatchComments($threadId:ID!,$commentsCursor:String){node(id:$threadId){... on PullRequestReviewThread{comments(first:100,after:$commentsCursor){nodes{databaseId body author{login} authorAssociation} pageInfo{hasNextPage endCursor}}}}}`;
 
@@ -1575,9 +1575,7 @@ export async function ghPrWatchSnapshot({ projectDir, prUrl } = {}) {
     for (const c of cc.nodes) {
       if (typeof c.isRequired !== 'boolean') return { ok: false, class: 'failed', error: 'GitHub omitted isRequired' };
       if (c.__typename === 'StatusContext') { contexts.push({ ...c, type: 'status', headSha: facts.headSha }); continue; }
-      // The Actions workflow run behind a check run, so its failed jobs can be re-run; null for other apps.
-      const { checkSuite, ...run } = c;
-      contexts.push({ ...run, type: 'check', runId: checkSuite?.workflowRun?.databaseId || null });
+      contexts.push({ ...c, type: 'check' });
     }
     for (const t of tt.nodes) {
       if (!t?.id || !t.comments || !Array.isArray(t.comments.nodes) || !pageOk(t.comments.pageInfo)) return { ok: false, class: 'failed', error: 'malformed review thread' };
@@ -1617,15 +1615,6 @@ export async function ghFailedJobLog({ projectDir, prUrl, databaseId } = {}) {
   // `--log-failed` prefixes every line with "<job>\t<step>\t<timestamp> ": keep only the message.
   const text = redactSecrets(String(r.stdout || '').replace(/^[^\t\n]*\t[^\t\n]*\t\uFEFF?(?:\d{4}-\d\d-\d\dT[\d:.]+Z ?)?/gm, ''));
   return { ok: true, text: failedLogTail(text) };
-}
-
-/** Re-run a workflow run's failed jobs once (a flaky check gets one more try before a fix run). */
-export async function ghRerunFailedJobs({ projectDir, prUrl, runId } = {}) {
-  const p = parseGithubPrUrl(prUrl); if (!p || !runId) return { ok: false, class: 'failed', error: 'invalid re-run request' };
-  const repo = `${p.owner}/${p.repo}`; const cred = await githubEnv('write', { repo });
-  if (cred.error) return { ok: false, class: 'auth', error: cred.error };
-  const r = await ghWrite('core', ['run', 'rerun', String(runId), '--failed', '--repo', repo], { cwd: projectDir, env: cred.env });
-  return r.ok ? { ok: true } : { ok: false, class: ghWatchFailure(r), error: (r.stderr || '').trim() || `gh exited ${r.code}` };
 }
 
 export const PR_WATCH_LOG_BYTES = 12 * 1024;
@@ -1671,12 +1660,6 @@ export async function prWatchJobLog(opts = {}) {
   if (!rest) return ghFailedJobLog(opts);
   const r = await rest.failedBuildLog(opts);
   return r.ok ? { ok: true, text: tailBytes(redactSecrets(r.text), PR_WATCH_LOG_BYTES) } : r;
-}
-/** One more try of a failed check: a workflow run's failed jobs on GitHub, a build policy's re-queue on Azure DevOps
- *  (Bitbucket checks carry no runId, so the watcher never asks). */
-export function prWatchRerun(opts = {}) {
-  const rest = restWatch(opts.prUrl);
-  return rest ? rest.requeueEvaluation(opts) : ghRerunFailedJobs(opts);
 }
 export function prWatchReply(opts = {}) {
   const rest = restWatch(opts.prUrl);

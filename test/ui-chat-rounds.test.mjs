@@ -59,3 +59,8 @@ test('a conflict-fix run is listed under the followed run, live and finished', (
   assert.equal(liveRound({ rounds: [done] }), null);
   assert.equal(roundsModel({ title: 'Add a chart', rounds: [done] }).log[1].text, 'Round 2 · Resolve conflicts with dev');
 });
+
+test('a watch waiting on a busy checkout shows on the card like a stopped one', () => {
+  const m = roundsModel({ watch: { prUrl: 'https://github.com/o/r/pull/1', status: 'watching', reason: 'waiting-checkout', fixRuns: 0 } });
+  assert.deepEqual(m.watch, { text: "Watch waiting · the run's local copy is in use (an open terminal or a running action)", prUrl: 'https://github.com/o/r/pull/1' });
+});

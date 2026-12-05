@@ -313,7 +313,7 @@ export async function closePr({ prUrl, comment = '', env = process.env } = {}) {
 // /comments needs a `path`, so activities doubles for both), /compare/commits for how far behind the head is, and the
 // PR's merge check for conflicts (mergeableOf). Server has no "changes requested", so the review list stays empty
 // (the card's reviewDecision is null, like Cloud without changes_requested). Writing comments/threads
-// (replyToThread, prComment, failedBuildLog, requeueEvaluation) stays unsupported — the watcher aborts a fix run
+// (replyToThread, prComment, failedBuildLog) stays unsupported — the watcher aborts a fix run
 // gracefully when those cannot help.
 const STATUS_STATE = { SUCCESSFUL: 'SUCCESS', FAILED: 'FAILURE', INPROGRESS: 'PENDING' };
 /** A best-effort read (a missing base or compare answer never fails the snapshot); a 429 is never swallowed. */
@@ -469,8 +469,6 @@ export async function prCheckFacts({ prUrl, env = process.env } = {}) {
 }
 /** @returns {Promise<{ok:false, error}>} — reading a build's log needs the jobs API, which Worca does not use. */
 export function failedBuildLog() { return { ok: false, error: 'PR job logs are not supported on Bitbucket Server' }; }
-/** @returns {Promise<{ok:false, error}>} — Server build status has no re-run endpoint Worca can reach. */
-export function requeueEvaluation() { return { ok: false, error: 'Re-running checks is not supported on Bitbucket Server' }; }
 /** @returns {Promise<{ok:false, error}>} — inline threads are write-side; read-side they arrive via activities. */
 export function replyToThread() { return { ok: false, error: 'PR threads are not supported on Bitbucket Server' }; }
 /** @returns {Promise<{ok:false, error}>} — posting comments stays deliberately unsupported. */

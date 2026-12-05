@@ -31,8 +31,6 @@ credential for its own host, one call at a time; agents never get it, in any gua
 - **Bitbucket Data Center / Server** (self-hosted, `/scm/` remotes). Only `bitbucket.org`.
 - **App passwords.** Use an access token or an Atlassian API token (below).
 - **"Push as me."** It is GitHub-only; a Bitbucket push uses the deployment's Bitbucket token.
-- **Re-running a failed pipeline** from Worca. Watch PR reads the failed step's log, but never asks
-  Bitbucket for a re-run.
 - **"Ready to merge" and "Review required"** on the pull request row. Bitbucket's merge checks are
   not readable without admin rights, so the row shows checks, conflicts and *Changes requested* only.
 - **Chat chips** for Bitbucket pull request links.
@@ -174,7 +172,6 @@ These are the Bitbucket sources it reads:
 | --- | --- |
 | A check run or commit status on the PR head | A **commit status** on the PR head. A Bitbucket Pipelines build is one check named `Bitbucket Pipelines`, with a readable log; only the newest build of a commit counts, so a passing re-run clears a failure. Other statuses are checks by their own name. |
 | Required (branch protection) | Nothing is required, so every status counts |
-| Re-run the failed jobs once (`gh run rerun --failed`) | Not offered |
 | The failed job's log | The failed steps of the pipeline: each step's name and the last 200 lines of its log, then the last 12 KB |
 | The base head's checks | The commit statuses of the base branch's tip |
 | Behind the base (`compare`) | The commits on the base the PR head lacks (up to 100) |

@@ -399,7 +399,6 @@ test('pr client: available mirrors config; comment/thread writes answer unsuppor
   assert.equal((await serverPr.available({ env: { WORCA_BB_SERVER_TOKEN: 't' } })).ok, false);
   assert.equal((await serverPr.available({ env: { WORCA_BB_SERVER_HOSTS: 'bbs.example.com' } })).ok, false);
   assert.equal((await serverPr.failedBuildLog()).ok, false);
-  assert.equal((await serverPr.requeueEvaluation()).ok, false);
   assert.equal((await serverPr.replyToThread()).ok, false);
   assert.equal((await serverPr.prComment()).ok, false);
   await withEnv(ENV, async () => assert.equal((await serverPr.available()).ok, true));

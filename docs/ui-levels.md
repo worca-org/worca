@@ -280,8 +280,8 @@ it lists has that setting on. Watch PR supports github.com, Azure DevOps
 failed checks, merge conflicts and trusted author, owner, member or collaborator
 feedback into at most three automatic fix runs. Checks that also fail on the base
 branch are skipped, counted apart on the checks line ("· 2 also failing on dev")
-and named in the fix brief as not the PR's to fix. A failed GitHub Actions check is
-re-run (an Azure build policy re-queued) once per PR commit before any fix; a failure the base head has no result for
+and named in the fix brief as not the PR's to fix. A failed check is never re-run on the same
+commit: it goes straight to a fix. A failure the base head has no result for
 yet waits up to 30 minutes for it; and when the PR is behind its base and the base
 head passes the failing check, the base is merged in first. When it merges cleanly
 Worca writes the merge commit itself and pushes it: no agent, and no fix run used.

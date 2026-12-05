@@ -7,6 +7,7 @@ import { copyButton } from './copy-button.mjs';
 import { CREATE_PR_LABEL, createPrLabel, VIEW_PRS_LABEL, viewPrLabel } from './ship-words.mjs';
 import { isSafeHref } from './actions-view.mjs';
 import { prExemptText, prSourceText } from '../../src/shared/pr-auto.mjs';
+import { prWatchWaiting } from './chat/pr-watch-words.mjs';
 
 // Watch PR (#619), moved from app.js: the route and the Overview's PR rows read one wording.
 export const HD_PR_WATCH_ACTIVE = new Set(['starting', 'fixing', 'publishing']);
@@ -303,6 +304,7 @@ export function groupHead({ state, prs, unmarked = 0, ship = null }) {
 export function trackerWatchWords(w, { idle = true } = {}) {
   if (!w) return null;
   if (w.status === 'needs-person') return { text: 'Watch stopped', tone: 'bad' };
+  if (prWatchWaiting(w)) return { text: 'Watch waiting', tone: 'bad' };
   const doing = hdPrWatchLabel(w);
   if (doing) return { text: doing, tone: 'run' };
   return w.watching && idle ? { text: 'Watching', tone: '' } : null;   // idle words only where the switch lives (D16)

@@ -252,7 +252,7 @@ const POLICY = Object.freeze({
   minReviewers: 'fa4e907d-c16b-4a4c-9dfa-4906e5d171dd',   // Minimum number of reviewers
   requiredReviewers: 'fd2167ab-b0be-447a-8ec8-39368250530e',
 });
-const PREVIEW = '7.1-preview.1';                            // policy evaluations: list and requeue
+const PREVIEW = '7.1-preview.1';                            // policy evaluations: list
 const UNRESOLVED = new Set(['active', 'pending']);
 const STATUS_STATE = { succeeded: 'SUCCESS', failed: 'FAILURE', error: 'ERROR', pending: 'PENDING', notSet: 'EXPECTED', notApplicable: 'NEUTRAL' };
 const EVALUATION_STATE = { approved: 'SUCCESS', rejected: 'FAILURE', broken: 'ERROR', queued: 'PENDING', running: 'PENDING' };
@@ -289,8 +289,7 @@ const buildName = (ev) => ev.configuration.settings?.displayName || ev.context?.
 /**
  * The checks of a PR. Azure Repos runs PR builds only through a build validation policy, so its evaluations are
  * the checks (blocking = required); a status check policy makes an external service's status required. Statuses no
- * policy covers are listed as optional. An evaluation with a build is a `check` (its log is readable, and its
- * evaluation re-queues it: `runId`); one without (not queued yet, broken) is a `status` keyed by name and head.
+ * policy covers are listed as optional. An evaluation with a build is a `check` (its log is readable); one without (not queued yet, broken) is a `status` keyed by name and head.
  */
 function checksOf(p, evaluations, statuses, headSha) {
   const contexts = []; const covered = new Set();
@@ -300,7 +299,7 @@ function checksOf(p, evaluations, statuses, headSha) {
     if (cfg.type?.id === POLICY.build) {
       const name = buildName(ev); const buildId = ev.context?.buildId;
       if (Number.isSafeInteger(buildId) && buildId > 0) {
-        contexts.push({ type: 'check', databaseId: buildId, name, isRequired, runId: ev.evaluationId || null,
+        contexts.push({ type: 'check', databaseId: buildId, name, isRequired,
           status: state === 'PENDING' ? 'IN_PROGRESS' : 'COMPLETED', conclusion: state === 'PENDING' ? null : state === 'SUCCESS' ? 'SUCCESS' : 'FAILURE',
           detailsUrl: `https://dev.azure.com/${enc(p.org)}/${enc(p.project)}/_build/results?buildId=${buildId}` });
       } else {
@@ -477,16 +476,6 @@ export async function failedBuildLog({ prUrl, databaseId, env = process.env } = 
       parts.push([`## ${r.name || 'Task'}`, ...issues, log].filter(Boolean).join('\n'));
     }
     return { ok: true, text: parts.join('\n\n') };
-  } catch (e) { return watchFailure(e); }
-}
-
-/** Re-queue a build validation policy (`runId` is its evaluation id): one more build before a fix, like a re-run. */
-export async function requeueEvaluation({ prUrl, runId, env = process.env } = {}) {
-  const p = parseAzurePrUrl(prUrl);
-  if (!p || typeof runId !== 'string' || !/^[0-9a-f-]{36}$/i.test(runId)) return { ok: false, class: 'failed', error: 'invalid re-queue request' };
-  try {
-    await adoFetch('write', `${projectApi(p)}/policy/evaluations/${runId}`, { method: 'PATCH', env, version: PREVIEW });
-    return { ok: true };
   } catch (e) { return watchFailure(e); }
 }
 

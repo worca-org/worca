@@ -256,7 +256,10 @@ between repositories yet: push to the base repository instead.
 ### Watch PR and conflicts
 
 With **Watch PR** on, Worca reads the open PR about once a minute. A failing check, a merge conflict or requested
-change starts a fix run on the PR's branch, which pushes the fix. Review feedback is any unresolved inline thread
+change starts a fix run on the PR's branch, which pushes the fix. A failed check goes straight to a fix run: Worca
+never re-runs CI on the same commit first. When a fix is due but the branch is busy (a run is using it, or a terminal
+or action is open in the run's local copy), the watch says **Watch waiting** with the reason and starts the fix run
+once the branch is free. Review feedback is any unresolved inline thread
 or a review that requests changes from the PR author or a collaborator. A reviewer that is not a collaborator (a
 review bot, usually) counts too once its login is listed in the project's Settings under **Pull requests ›
 Reviewers that may trigger a fix**.
