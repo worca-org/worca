@@ -168,7 +168,7 @@ test('a live run groups with its registered project even before History loads (G
 test('a feature row whose run is not in History names its project; a live run first seen without run-created takes its project from its state frame', async () => {
   const { window, doc, recv } = await boot({
     projects: [{ name: 'proj', path: PROJECT, exists: true, key: KEY }], history: [], storage: VIEW({ groupBy: 'project' }),
-    runGroups: [{ ...FEATURE_GROUP, projectDir: PROJECT }],
+    runGroups: [FEATURE_GROUP],
   });
   recv({ type: 'hello', runs: [live('r-live', { pipelineId: 'p-live' })] });
   go(window, 'runs'); await settle(window);
@@ -186,15 +186,30 @@ test('a feature row whose run is not in History names its project; a live run fi
   assert.equal(row.closest('.runs-sec').dataset.section, `project:${KEY}`);
 });
 
-test('a feature row whose first member is neither in History nor live in this tab takes its project from the group’s own projectDir', async () => {
+const TICKET_FIRST = (extra = {}) => ({ ...FEATURE_GROUP, members: FEATURE_GROUP.members.map((m, i) => (i === 0
+  ? { ...m, pipelineId: null, ticketId: 't1', status: null, ticket: { id: 't1', status: 'scheduled', runAt: null, after: false } }
+  : i === 1 ? { ...m, pipelineId: 'p-live', ticketId: null, status: 'running', ticket: null, ...extra } : m)) });
+
+test('a feature row whose first member is neither in History nor live takes its project from that member’s ticket', async () => {
   const { window, doc, recv } = await boot({
     projects: [{ name: 'proj', path: PROJECT, exists: true, key: KEY }], history: [], storage: VIEW({ groupBy: 'project' }),
-    // The first member is a ticket not started yet; the second one runs in this tab and lists the group.
-    runGroups: [{ ...FEATURE_GROUP, projectDir: PROJECT, members: FEATURE_GROUP.members.map((m, i) => (i === 0
-      ? { ...m, pipelineId: null, ticketId: 't1', status: null, ticket: { id: 't1', status: 'scheduled', runAt: null, after: false } }
-      : i === 1 ? { ...m, pipelineId: 'p-live', ticketId: null, status: 'running', ticket: null } : m)) }],
+    // The first member is a ticket not started yet; the second one runs in this tab, elsewhere: position order wins.
+    runGroups: [TICKET_FIRST()],
+    tickets: [{ id: 't1', scheduleId: null, title: 'Store tags', status: 'scheduled', runAt: null, projectDir: PROJECT }],
   });
   recv({ type: 'hello', runs: [live('r-live', { pipelineId: 'p-live', projectDir: '/tmp/elsewhere' })] });
+  go(window, 'runs'); await settle(window);
+  const g = groupItem(doc, `chain:${FEATURE_GROUP.id}`);
+  assert.ok(g, 'the feature row is listed');
+  assert.equal(g.closest('.runs-sec').dataset.section, `project:${KEY}`);
+});
+
+test('a feature row whose first member is unknown is named by a later live member', async () => {
+  const { window, doc, recv } = await boot({
+    projects: [{ name: 'proj', path: PROJECT, exists: true, key: KEY }], history: [], storage: VIEW({ groupBy: 'project' }),
+    runGroups: [TICKET_FIRST()],
+  });
+  recv({ type: 'hello', runs: [live('r-live', { pipelineId: 'p-live', projectDir: PROJECT })] });
   go(window, 'runs'); await settle(window);
   const g = groupItem(doc, `chain:${FEATURE_GROUP.id}`);
   assert.ok(g, 'the feature row is listed');

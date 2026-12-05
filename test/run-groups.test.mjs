@@ -695,7 +695,7 @@ test("s11: an unmarked feature's group (members, planning, cost, keys) deep-equa
     pr: null, ticket: null, adhoc: false, after: null, ...more });
   const waiting = (position, after) => row(position, `Slice ${position}`, null, ticketId(position), null,
     { ticket: { id: ticketId(position), status: 'scheduled', runAt: null, after: true, held: false }, after });
-  const expected = { id, kind: 'feature', title: 'Plain five', projectKey: null, projectDir: getDb().prepare('SELECT project_dir FROM shape_features WHERE id = ?').get(id).project_dir, planning: null,
+  const expected = { id, kind: 'feature', title: 'Plain five', projectKey: null, planning: null,
     members: [row(1, 'Slice 1', ids[0], null, 'done'), row(2, 'Slice 2', ids[1], ticketId(2), 'done'),
       row(3, 'Slice 3', ids[2], ticketId(3), 'running'), waiting(4, 3), waiting(5, 4),
       row(6, 'Loose fix', 'p-um-loose', null, 'done', { adhoc: true })],
@@ -1393,7 +1393,7 @@ test('indexed lookup: the feature-runs queries use the v111 indexes, never a sca
   for (const d of [...one, ...two]) assert.ok(!/^SCAN scheduled_runs\b/.test(d), d);
 });
 
-test('a marked feature whose latest check was skipped (no criteria) lists noCriteria; the group carries projectDir', async () => {
+test('a marked feature whose latest check was skipped (no criteria) lists noCriteria; the group keeps the base keys (no projectDir)', async () => {
   const { createSliceFeature } = await import('../src/core/shape/features.mjs');
   const n = Math.random().toString(36).slice(2, 8);
   const { id } = createSliceFeature({ pipelineId: `p-nocrit-${n}`, projectDir: PROJECT, title: 'Skip', outline: OUTLINE, perspectives: [], workflowId: 'wf_shape', smallRuns: true });
@@ -1401,7 +1401,7 @@ test('a marked feature whose latest check was skipped (no criteria) lists noCrit
   getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify({ ...JSON.parse(row.outline),
     verify: { checks: [{ round: 1, state: 'clean', skipped: 'no-criteria', ticketId: null, pipelineId: null, result: null }] } }), id);
   const g = listRunGroups().find((x) => x.id === id);
-  assert.equal(g.projectDir, PROJECT);
+  assert.ok(!('projectDir' in g), 'the group record carries no projectDir');
   assert.equal(g.projectKey, null);
   assert.ok(g.noCriteria === true || g.noCriteria === undefined, 'noCriteria only when the view reads the skip');
 });

@@ -37361,9 +37361,25 @@ function memberRun(m) {
 /** A live chain member has no /api/run-groups entry: once it has ended with no History PR, its chain's prUrl fills in. */
 const withChainPr = (x, m) => (x && !x.pr && m.prUrl && isTerminalStatus(x.status) ? { ...x, pr: runPrFor(null, { url: m.prUrl }) } : x);
 
+/** The first candidate (the planning run, then each member in order) whose project the client already knows: its History
+ *  row, its live run's `projectDir`, or its ticket's. The arguments for runsGroupFor, or null. Reads loaded state only. */
+function groupProjectAnchor({ planning = null, members = [] } = {}) {
+  const rows = Array.isArray(state.historyAll) ? state.historyAll : [];
+  const tickets = schedulesView.isLoaded() ? schedulesView.tickets() : [];
+  for (const c of [planning, ...members]) {
+    if (!c) continue;
+    const pid = c.pipelineId || '';
+    if (pid && rows.some((p) => p && p.id === pid && p.projectKey)) return { pipelineId: pid, projectDir: '', workspaceId: '' };
+    const r = pid ? latestPipelineRun(pid) : null;
+    if (r && r.projectDir) return { projectDir: r.projectDir, workspaceId: r.workspaceId || '' };
+    const t = c.ticketId ? tickets.find((x) => x && x.id === c.ticketId) : null;
+    if (t && (t.projectDir || t.workspaceId)) return { projectDir: t.projectDir || '', workspaceId: t.workspaceId || '' };
+  }
+  return null;
+}
 /** A group (a Run-after chain from schedulesView, or a feature / user group from /api/run-groups) as the list's group
  *  item: members carry their raw run from this tab's live map, else memberRun, else their ticket. */
-function runsGroupItem({ id, groupKind, title, members, cost = null, planning = null, smallRuns = false, hold = null, checks = null, next = null, noCriteria = false, projectDir = null }) {
+function runsGroupItem({ id, groupKind, title, members, cost = null, planning = null, smallRuns = false, hold = null, checks = null, next = null, noCriteria = false }) {
   // /api/run-groups members carry no projectKey / historyKey (src/core/run-groups.mjs member()), so a finished member's
   // href would fall back to the group page itself: the History row knows the project.
   const histPk = (pid) => (pid ? (((state.historyAll || []).find((p) => p && p.id === pid)) || {}).projectKey || '' : '');
@@ -37429,7 +37445,9 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
       cost: cost && cost.byPipeline && typeof cost.byPipeline[c.pipelineId] === 'number' ? cost.byPipeline[c.pipelineId] : null };
   }) : null;
   const first = members[0] || {};
-  const g = runsGroupFor({ pipelineId: first.pipelineId || '', projectDir: first.projectDir || projectDir || ((first.pipelineId && latestPipelineRun(first.pipelineId)) || {}).projectDir || '', workspaceId: first.workspaceId || '', projectKey: first.projectKey || '' });
+  let g = runsGroupFor({ pipelineId: first.pipelineId || '', projectDir: first.projectDir || ((first.pipelineId && latestPipelineRun(first.pipelineId)) || {}).projectDir || '', workspaceId: first.workspaceId || '', projectKey: first.projectKey || '' });
+  // The first member names nothing (a ticket not started, a run this tab never saw): the earliest known run or ticket does.
+  if (g.key === '') { const a = groupProjectAnchor({ planning, members }); if (a) g = runsGroupFor(a); }
   // groupProgress keeps the fill monotonic through `memo` (max of every fraction seen). Adding a member lowers the true
   // fraction ((1+f)/2 → (1+f+f')/3), so a memo keyed by the group id alone would pin the old width and the bar would
   // not change (§3.3). The memo is keyed by the member list: monotonic while the membership holds, fresh after a change.
@@ -37447,7 +37465,7 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
 function runsGroupItems() {
   const owned = new Set((state.runGroups || []).flatMap((g) => g.members.flatMap((m) => [m.pipelineId && `p:${m.pipelineId}`, m.ticketId && `t:${m.ticketId}`])).filter(Boolean));
   const own = (state.runGroups || []).map((g) => runsGroupItem({ id: g.id, groupKind: g.kind, title: g.title, members: g.members, cost: g.cost || null, planning: g.planning || null,
-    smallRuns: g.smallRuns === true, hold: (flagOn('shaperSmallRuns') && g.hold) || null, checks: g.checks || null, next: g.next || null, noCriteria: g.noCriteria === true, projectDir: g.projectDir || null }));
+    smallRuns: g.smallRuns === true, hold: (flagOn('shaperSmallRuns') && g.hold) || null, checks: g.checks || null, next: g.next || null, noCriteria: g.noCriteria === true }));
   // A run group stands for any chain that shares a member with it (a feature's Run-after chain).
   const chains = schedulesView.chains()
     .filter((c) => !c.members.some((m) => owned.has(`p:${m.pipelineId}`) || owned.has(`t:${m.ticketId}`)))
