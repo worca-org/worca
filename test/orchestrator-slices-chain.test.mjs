@@ -2,6 +2,13 @@
 // feature and its tickets are created, slice 2 is planned just in time against slice 1's output (L5, L6, L9, D14).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+
+// Shaper small runs are on by default; the tests that do not switch them on test the earlier path, so the file locks the flag off.
+{
+  const was = process.env.WORCA_FLAGS;
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
+  after(() => { if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was; });
+}
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { existsSync, writeFileSync } from 'node:fs';
@@ -308,7 +315,7 @@ function resumeSlice(w, { hold = () => false } = {}) {
   });
   return { orch, asks, done: orch.resume() };
 }
-const SMALL = (on) => { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS; };
+const SMALL = (on) => { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns'; };
 const withFlag = async (on, fn) => { const prev = process.env.WORCA_FLAGS; SMALL(on); try { return await fn(); } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; } };
 
 test('mergesLatestOnResume: slice, single project, flag on only', () => {

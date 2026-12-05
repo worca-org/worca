@@ -26,7 +26,7 @@ const ENV = ['WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_FLAGS', 'WORCA_MOCK', 'WOR
 const prevEnv = Object.fromEntries(ENV.map((k) => [k, process.env[k]]));
 process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 process.env.WORCA_MOCK = '1';
-delete process.env.WORCA_FLAGS;
+process.env.WORCA_FLAGS = '-shaperSmallRuns';
 delete process.env.WORCA_IDENTITY_HEADER;
 delete process.env.WORCA_IDENTITY_TRUSTED_PROXIES;
 
@@ -77,7 +77,7 @@ const send = (method, path, body) => fetch(`${base}${path}`, { method, headers: 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function withFlags(value, fn) {
   const was = process.env.WORCA_FLAGS;
-  if (value === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = value;
+  if (value === undefined) process.env.WORCA_FLAGS = '-shaperSmallRuns'; else process.env.WORCA_FLAGS = value;
   try { await fn(); } finally {
     if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was;
   }

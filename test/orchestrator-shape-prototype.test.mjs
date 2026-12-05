@@ -46,7 +46,7 @@ const auditOf = (orch) => getDb().prepare('SELECT text FROM pipeline_events WHER
 /** A marked small-runs mock run (or unmarked with `smallRuns: false`). `onProto(q, orch)` answers each prototype ask
  *  (default: Worca's pick); every plan ask is approved; `timeline` holds 'ask:<kind>:<moment>' and 'exec:<node>'. */
 function start({ position = 'balanced', smallRuns = true, onProto = null, resume = null, designBuilds = registry() } = {}) {
-  process.env.WORCA_FLAGS = smallRuns ? 'shaperSmallRuns,design' : 'design';
+  process.env.WORCA_FLAGS = smallRuns ? 'shaperSmallRuns,design' : 'design,-shaperSmallRuns';
   const req = resolveShapeRequest({ shape: { size: 'large', lead: 'security' } }, { smallRuns });
   assert.equal(req.ok, true, req.error);
   const dir = gitDir('shapeproto');

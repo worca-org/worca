@@ -9,7 +9,7 @@ request behaves exactly as before.
 Worca shapes a thin or large task first. It asks at most 3 questions, writes a plan
 for the perspectives you pick, waits for your approval, and only then does the run
 build. The decisions are settled before the first line of code, so the run has
-nothing left to guess.
+nothing left to guess. A feature is built as small runs by default ([Small runs](#small-runs-shapersmallruns)).
 
 The plan is checked by rules, not by a model: the shape check reads the plan text
 and tells you what is missing. The approved plan is what the build follows, and the
@@ -615,10 +615,16 @@ API: `pr: { open?, slices? }` in the `POST /api/run` body (a bad value is a 400 
 
 ## Small runs (`shaperSmallRuns`)
 
-With the `shaperSmallRuns` flag on, a Shaper feature is built as small runs: each run owns at most a few requirements,
+The `shaperSmallRuns` flag is in beta and on by default. With it on, a Shaper feature is built as small runs: each run owns at most a few requirements,
 and the feature ships as one PR or as one PR per run, stacked ([Ship](#ship)). The flag is read when the planning run starts, and that run carries a
 small-runs marker. The Split and its Effort table are in [Plan in slices](#plan-in-slices), and the role folds of the
 Requirements card in [Requirements first](#requirements-first).
+
+**Turning it off.** Switch off **Shaper small runs** in Settings › Labs, run `worca flags off shaperSmallRuns`, or start
+Worca with `WORCA_FLAGS=-shaperSmallRuns`. It takes effect for the next Shaper start. A feature already started keeps
+the marker it started with. Its next runs still start from the latest finished run while the flag is on, and a feature
+with no marker started before the flag was on by default now takes its source branch and chain gate from the latest
+finished run too.
 
 The Shaper's items are story criteria; the Requirements feature's items are acceptance criteria. On a feature started
 with the flag, while the flag is on, the step and its tab read "Story criteria", counts read "1 criterion" or

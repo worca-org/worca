@@ -199,7 +199,7 @@ test('R-qa-5: a run with no sent message makes no call and stores no story', { t
 
 test('R-arch-11: with the flag off a run makes no call and stores no story, whatever its shape holds', { timeout: 60000 }, async () => {
   const calls = stub();
-  process.env.WORCA_FLAGS = '';
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
   try {
     const h = start({ onCare: pickCare });
     // No first step with the flag off: stop at the run's next question, or take its end.
@@ -817,7 +817,7 @@ test('with the flag turned off, a first step rebuilt on a resume reads the run\'
   const dir = gitDir('story-size-flag-off');
   const h = await paused({ projectDir: dir, shape: sizedRun('medium') });
   assert.equal(statsOf(pidOf(h)).story.size, 'large', 'a large story is stored');
-  process.env.WORCA_FLAGS = '';
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
   try {
     const again = await resumed(h, dir);
     assert.deepEqual(careSized(again), ['medium', 'medium', 8]);
@@ -1891,7 +1891,7 @@ test('flag off, no story or a slice run: the prompts are unchanged', { timeout: 
   assert.equal((await plainRun.done).status, 'done');
   const noStoryPrompts = prompts.splice(0);
   // The flag off, whatever the shape holds.
-  process.env.WORCA_FLAGS = '';
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
   let offPrompts;
   try {
     const off = requirementsRun('large', { smallRuns: false, onCare: pickCare });
@@ -2009,7 +2009,7 @@ test('E5: no story, Refiner off, Skip, flag off: runShape.size is unchanged; a s
   assert.equal(statsOf(pidOf(small)).story.size, 'large', 'fixture');
   await kept(small, 'small', 'a small run');
   assert.equal(shapeRequirementsEligible(small.orch.runShape), false);
-  process.env.WORCA_FLAGS = '';
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
   try {
     const h = start({ shape: sizedRun('medium'), onCare: pickCare });
     h.orch.on('question', () => setImmediate(() => h.orch.stop()));
@@ -2040,7 +2040,7 @@ test('R-po-6: with the flag off a Start answered on a marked run sends no shape-
   stub();
   const dir = gitDir('story-care-saved-flag-off');
   const h = await paused({ projectDir: dir });
-  process.env.WORCA_FLAGS = '';
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
   try {
     const again = start({ projectDir: dir, resume: readPipelineForResume(pidOf(h)), shape: undefined, onCare: pickCare });
     const frames = careSavedFrames(again);

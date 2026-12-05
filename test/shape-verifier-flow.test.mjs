@@ -41,7 +41,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 useTempHome(after, 'worca-verifier-');
 const flags = process.env.WORCA_FLAGS;
 process.env.WORCA_FLAGS = 'shaperSmallRuns';
-after(() => { if (flags === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = flags; });
+after(() => { if (flags === undefined) process.env.WORCA_FLAGS = '-shaperSmallRuns'; else process.env.WORCA_FLAGS = flags; });
 
 const git = (cwd, ...args) => { const r = spawnSync('git', args, { cwd, encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
 const root = tmpDir('worca-verifier-proj-');
@@ -534,7 +534,7 @@ test('a failed Verifier run records nothing; flag off starts no Verifier', () =>
   const b2 = JSON.stringify(w2.outline());
   w2.verifierSettles(null, 'done');
   assert.equal(JSON.stringify(w2.outline()), b2);
-  process.env.WORCA_FLAGS = '';
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
   try {
     const w3 = world();
     w3.settle(w3.pids[3]);
@@ -547,7 +547,7 @@ test('a failed Verifier run records nothing; flag off starts no Verifier', () =>
 // (the card's Resume) instead of keeping Ship at NOT_READY for good. A run reads done before its commit and teardown: the
 // server's `finishing` probe answers for a run it holds, and the clock (MERGE_BACK_WAIT_MS) only for a run no process holds.
 const aged = (pid, ms) => getDb().prepare('UPDATE pipelines SET updated_at = ? WHERE id = ?').run(new Date(Date.now() - ms).toISOString(), pid);
-const flagOff = (fn) => { process.env.WORCA_FLAGS = ''; try { return fn(); } finally { process.env.WORCA_FLAGS = 'shaperSmallRuns'; } };
+const flagOff = (fn) => { process.env.WORCA_FLAGS = '-shaperSmallRuns'; try { return fn(); } finally { process.env.WORCA_FLAGS = 'shaperSmallRuns'; } };
 const OLD = MERGE_BACK_WAIT_MS + 1000;
 
 test('a Verifier run that settled with the flag off reads halted once the flag is on again; Resume starts a fresh check, then Ready to ship', async () => {

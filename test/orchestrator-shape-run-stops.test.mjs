@@ -3,6 +3,13 @@
 // an unmarked run keeps dev's asks; non-decision pauses are unchanged. Seeded as orchestrator-shape-care-run.test.mjs.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+
+// Shaper small runs are on by default; the tests that do not switch them on test the earlier path, so the file locks the flag off.
+{
+  const was = process.env.WORCA_FLAGS;
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
+  after(() => { if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was; });
+}
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -43,7 +50,7 @@ const CONCERN = { title: 'Store export jobs in the DB, not in memory', detail: '
 const IMPL = /^MOCK_ROLE: implementer$/m;
 async function withFlag(on, fn) {
   const prev = process.env.WORCA_FLAGS;
-  if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+  if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns';
   try { return await fn(); } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
 }
 const auditOf = (pid) => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(pid).map((r) => r.text);

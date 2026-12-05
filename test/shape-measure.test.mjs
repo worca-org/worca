@@ -27,7 +27,7 @@ before(() => { getDb(); });
 async function withSmallRuns(on, fn) {
   const prev = process.env.WORCA_FLAGS;
   try {
-    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns';
     assert.equal(shaperSmallRunsOn(), on);
     return await fn();
   } finally {
@@ -244,7 +244,7 @@ test('flag off: both entry points answer flag-off and write nothing, even for an
   // The test seam wins over the env both ways.
   process.env.WORCA_FLAGS = 'shaperSmallRuns';
   assert.deepEqual(recordFeatureFigures(fid, { deps: { flagEnabled: () => false } }), { recorded: false, reason: 'flag-off' });
-  delete process.env.WORCA_FLAGS;
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
   assert.equal(count(), 0);
 }));
 

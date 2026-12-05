@@ -3,6 +3,20 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Shaper builds features as small runs by default
+
+**Shaper small runs moved from Labs to Beta and are on by default.**
+
+Pick Shaper and a feature is built as small runs: Start with Effort, Story criteria, Runs, a Verifier and Ship, with nothing to switch on first. To go back to the earlier Shaper path, switch off **Shaper small runs** in Settings › Labs or run `worca flags off shaperSmallRuns`. Ordinary runs are not changed.
+
+Chips: Shaper · small runs · beta: on by default
+
+Read it: [Shaper](../shape-it-first.md#small-runs-shapersmallruns)
+
+Pull requests (add each number when it opens):
+
+- Shaper small runs: Beta, on by default
+
 ## Chat runs: source branch gets four options
 
 **A chat run now starts from the checked-out branch by default, and the setting has four options: Auto (HEAD), Chat asks me, Chat decides and Fixed branch.**

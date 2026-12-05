@@ -83,7 +83,7 @@ OUTLINE.slices[0].requirements = ['R-po-1'];
 let project;
 const withFlag = async (on, fn) => {
   const prev = process.env.WORCA_FLAGS;
-  try { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS; return await fn(); }
+  try { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns'; return await fn(); }
   finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
 };
 const feature = async (id, marked) => {

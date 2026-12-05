@@ -358,10 +358,10 @@ test('the unshaped copy of wf_shape stores no checklist and results.json has non
 /** Runs `fn` with WORCA_FLAGS set to `shaperSmallRuns` (on) or unset (off), restoring it afterwards. */
 async function withSmallRuns(on, fn) {
   const prev = process.env.WORCA_FLAGS;
-  if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+  if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns';
   try { return await fn(); } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
 }
-const setFlag = (on) => { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS; };
+const setFlag = (on) => { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns'; };
 const statsOf = (pid) => JSON.parse(getDb().prepare('SELECT shape_stats FROM pipelines WHERE id = ?').get(pid)?.shape_stats || 'null');
 const approveAll = (q, orch) => orch.answer(q.id, { decision: 'approve' });
 const auditOf = (pid) => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(pid).map((r) => r.text);
@@ -726,7 +726,7 @@ test('slice 12: a marked run whose flag goes off while its requirements ask is o
     orch.on('question', (q) => {
       if (q.kind === 'care') setImmediate(() => pickCare(q, orch));
       else if (q.kind === 'plan') {
-        if (q.plan?.criteria || q.plan?.error) delete process.env.WORCA_FLAGS;   // flag off before the answer is audited
+        if (q.plan?.criteria || q.plan?.error) process.env.WORCA_FLAGS = '-shaperSmallRuns';   // flag off before the answer is audited
         setImmediate(() => orch.answer(q.id, { decision: 'approve' }));
       } else if (q.kind === 'clarify' || q.kind === 'questions') setImmediate(() => orch.answer(q.id, { answers: [] }));
     });

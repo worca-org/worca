@@ -68,7 +68,7 @@ test('stripping the role line does not read the flag: the same result with the f
   const text = `${LEAD}\n\nAsking as: compliance.\n\nUploads fail`;
   try {
     for (const flags of [undefined, 'shaperSmallRuns']) {
-      if (flags === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = flags;
+      if (flags === undefined) process.env.WORCA_FLAGS = '-shaperSmallRuns'; else process.env.WORCA_FLAGS = flags;
       assert.equal(stripIntentLead(text), 'Uploads fail', String(flags));
     }
   } finally {

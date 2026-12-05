@@ -229,7 +229,7 @@ test('D9 done runs (slice 8): card, page and sidebar show mark and title, named 
 
 test('acceptance: with the flag off, a marked feature\'s Runs list member rows read as today, with no data-mark', () => withEnvVars(ON, async () => {
   const w = walkWorld(root, walked('stop-open'));
-  await withEnvVars({ WORCA_FLAGS: undefined }, () => {
+  await withEnvVars({ WORCA_FLAGS: '-shaperSmallRuns' }, () => {
     const raw = listRunGroups({ live: w.fx.live }).find((g) => g.id === w.fx.featureId);
     assert.equal(raw.smallRuns, undefined, 'the server marks no group with the flag off');
     const group = groupItem(raw, { flag: false });
@@ -339,7 +339,7 @@ test("R-ux-1 held resume: with run 4 done and no hold, run 6 reads as a plain pa
 
 test("R-ux-1 flag off: run 6's member row has no data-mark and dev's text", () => withEnvVars(ON, async () => {
   const w = walkWorld(root, HELD_RESUME);
-  await withEnvVars({ WORCA_FLAGS: undefined }, () => {
+  await withEnvVars({ WORCA_FLAGS: '-shaperSmallRuns' }, () => {
     const six = w.fx.pipelineOf(6);
     const row6 = (live) => {
       const raw = listRunGroups({ live }).find((g) => g.id === w.fx.featureId);

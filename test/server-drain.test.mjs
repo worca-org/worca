@@ -204,7 +204,7 @@ test('with no WORCA_AUTO_RESUME a start resumes the drained run only, never the 
 // ── Shaper small runs, slice 5: the "being resumed" marks of the boot resume ───────────────────────────────────────
 // Each test seeds its own drain-paused rows and archives them at its end, so no later test sees them as picks.
 const ON = { WORCA_FLAGS: 'shaperSmallRuns' };
-const OFF = { WORCA_FLAGS: undefined };
+const OFF = { WORCA_FLAGS: '-shaperSmallRuns' };
 const RESUMING_OVERLAY = { runId: null, status: 'paused', waiting: false, asking: false, approved: false, ask: null, resuming: true };
 const archive = (...ids) => {
   for (const id of ids) getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), id);

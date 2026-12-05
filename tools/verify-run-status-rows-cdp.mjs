@@ -2551,7 +2551,7 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'cri
   // Flag off: the same marked feature keeps today's words (the server and the page read the flag live).
   const OFF_FLAGS = { shaperSmallRuns: false };
   const was = process.env.WORCA_FLAGS;
-  process.env.WORCA_FLAGS = Object.entries(OFF_FLAGS).filter(([, on]) => on).map(([k]) => k).join(',');
+  process.env.WORCA_FLAGS = Object.entries(OFF_FLAGS).map(([k, on]) => (on ? k : `-${k}`)).join(',');
   await metrics(WIDE);
   for (const theme of THEMES) {
     for (const cell of CRITERIA_OFF_CELLS) {

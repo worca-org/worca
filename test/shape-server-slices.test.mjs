@@ -170,7 +170,7 @@ test("GET feature and the card's feature: dev's exact keys with small runs off, 
     const card = await (await get(`/api/shape/pipelines/${pid}/card`)).json();
     return { api, card: card.feature };
   };
-  const off = await withEnvVars({ WORCA_FLAGS: undefined }, keys);
+  const off = await withEnvVars({ WORCA_FLAGS: '-shaperSmallRuns' }, keys);
   assert.deepEqual(Object.keys(off.api), DEV.api);
   assert.deepEqual(Object.keys(off.card), DEV.view);
   assert.deepEqual(Object.keys(off.api.slices[0]), DEV.slice);
@@ -207,7 +207,7 @@ test('s7 R-arch-4: a feature started without a chat has no chat card', async () 
   // Unmarked with the flag on, and marked with the flag off: dev's keys, no hasChat at all.
   const plain = mk(1, 'done');
   await on(async () => { for (const v of await both(plain.id, plain.pid)) assert.equal('hasChat' in v, false, 'unmarked'); });
-  await withEnvVars({ WORCA_FLAGS: undefined }, async () => {
+  await withEnvVars({ WORCA_FLAGS: '-shaperSmallRuns' }, async () => {
     for (const f of [chatless, chatted]) for (const v of await both(f.id, f.pid)) assert.equal('hasChat' in v, false, 'flag off');
   });
 });
@@ -231,7 +231,7 @@ test('s18 (R-arch-4): featureAnswerPlace answers as the feature view\'s hasChat,
     assert.equal(CHAIN.featureAnswerPlace(plain.pid), null, 'unmarked');
     assert.equal(CHAIN.featureAnswerPlace('no-such'), null, 'unknown pipeline');
   });
-  await withEnvVars({ WORCA_FLAGS: undefined }, async () => {
+  await withEnvVars({ WORCA_FLAGS: '-shaperSmallRuns' }, async () => {
     for (const f of [chatless, chatted]) assert.equal(CHAIN.featureAnswerPlace(f.pid), null, 'flag off');
   });
 });
@@ -1265,7 +1265,7 @@ reqShipT('one: a held feature ships when the last requirement is marked over HTT
 
 // ── Shaper small runs A4: a finished feature's figures, recorded on settle and on an acceptance save ────────────────
 const SMALL_ON = { WORCA_FLAGS: 'shaperSmallRuns' };
-const SMALL_OFF = { WORCA_FLAGS: undefined };
+const SMALL_OFF = { WORCA_FLAGS: '-shaperSmallRuns' };
 const figureRows = (fid) => getDb().prepare('SELECT figures FROM shape_feature_figures WHERE feature_id = ?').all(fid).map((r) => JSON.parse(r.figures));
 const plainSettle = (pid) => ({ runShape: null, getState: () => ({ status: 'done', id: pid }) });
 
