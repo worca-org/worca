@@ -123,7 +123,7 @@ import { outcomeNote } from './run-outcome.mjs';
 import { CREATE_PR_LABEL, CREATE_PR_FAILED, CREATING_PR, VIEW_PR_LABEL, VIEW_PRS_LABEL, viewPrLabel, createPrLabel, doneStatusWord } from './ship-words.mjs';
 import { worktreeNoticeModel, worktreeRowState, retainedCommands, recoveryPatchKind, uncommittedPatchName, applyConfirmMessage, applyOutcome, checkoutRowValue, memberLabel, hasOwnBranch } from './worktree-notice.mjs';
 import { limitNotice, resumeTicketOf, countdownText } from './limit-notice.mjs';
-import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintStageBlocks, paintRowLine, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
+import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintRowLine, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
 import { paintStateLine, stateLineParts, stageBarOf, syncActions, pauseResumeOwn, sliceHeadModel } from './run-status-card.mjs';
 import { paintProgressBar } from './run-progress-bar.mjs';
 import { paintRunLine, lineCache } from './run-line.mjs';
@@ -38066,9 +38066,7 @@ const runsRowSig = (r) => {
       st ? shared(m) : 0, m.cause || '',   // slice 11 of the small runs (D9): the fix run's cause
       m.model.pr ? [m.model.pr.id, m.model.pr.word, m.model.pr.title, m.model.pr.icon, m.model.pr.pending ? 1 : 0] : 0]),
     // Slice 11 of the small runs (D10): each check row's words, so an outcome change repaints it.
-    // Slice 9 of the small runs (D9): a checking round's stage block appears once its run has stages (paintStageBlocks fills it).
-    (r.checks || []).map((c) => [c.key, c.state, c.gaps ?? '', c.outcome ? JSON.stringify(c.outcome) : '', c.record === false ? 0 : 1,
-      c.model && c.model.progress && c.model.progress.mode === 'stages' ? [c.model.progress.stage, c.model.progress.label] : 0])] : 0, (r.labels || []).join('\n')];
+    (r.checks || []).map((c) => [c.key, c.state, c.gaps ?? '', c.outcome ? JSON.stringify(c.outcome) : '', c.record === false ? 0 : 1])] : 0, (r.labels || []).join('\n')];
 };
 // Where focus goes back to after the list is rebuilt under it. A row can change key in the
 // rebuild: opening a finished run acknowledges it, and the same paint turns live:<runId> into
@@ -38174,13 +38172,11 @@ function paintRunsList() {
   }
   paintLanded(host, runsUi);   // Add to group: the moved row keeps its brief fill across repaints (list-dom.mjs)
 }
-/** P2/P7: move every group line to its fraction IN PLACE — a rebuild would restart the glide. A staged row's four-section block
- *  is repainted in place too (paintStageBlocks): its fill is not in the row signature, so no rebuild would carry it (#1067). */
+/** P2/P7: move every group line to its fraction IN PLACE — a rebuild would restart the glide. */
 function paintRunsProgress(host, model) {
-  paintStageBlocks(host, model);
   // #955: an open group's live members draw the same 3px line as their group row.
   const rows = model.sections.flatMap((s) => (s.collapsed ? [] : s.rows))
-    .flatMap((r) => (r.kind === 'chain' ? [r, ...(r.open ? r.members || [] : [])] : []))
+    .flatMap((r) => (r.kind === 'chain' ? [r, ...(r.open ? r.members || [] : [])] : [r]))
     .filter((r) => r.model && r.model.progress);
   for (const r of rows) {
     // Slice 9 of the small runs (D8): a flag-started feature's line is its feature bar (paintRowLine).

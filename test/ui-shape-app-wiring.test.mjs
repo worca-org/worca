@@ -1741,9 +1741,7 @@ test('s9 app wiring: the Verifier check items carry the round\'s fix runs and it
   try {
     assert.ok(w.link().querySelector(':scope > .runs-row-sub').textContent.startsWith(`${S9_CHECKING} · round 2 · after 4 fix runs`),
       w.link().querySelector(':scope > .runs-row-sub').textContent);
-    const block = w.check().querySelector(':scope > a.runs-row > .runs-stage');
-    assert.ok(block, 'the checking round\'s stage block');
-    assert.equal(block.querySelector('.run-prog-sec.is-current')?.dataset.stage, 'review', 'the stage its own run is in');
+    assert.equal(w.check().querySelector('.runs-stage'), null, 'no stage block on the checking round');
     assert.ok(w.check().querySelector('.vmark.is-pulse'));
   } finally { w.done(); }
 });
@@ -1758,18 +1756,6 @@ test('s9 app wiring: a changed fix-run count alone repaints the feature row', as
     await w.ctx.settle(8);
     const sub = w.link().querySelector(':scope > .runs-row-sub').textContent;
     assert.ok(sub.startsWith(`${S9_CHECKING} · round 2 · after 1 fix run`) && !sub.includes('fix runs'), sub);
-  } finally { w.done(); }
-});
-
-test('s9 app wiring: a frame that moves the Verifier run on repaints the checking round\'s stage block', async () => {
-  const w = await openChecking(s9Group(), s9Planning());
-  try {
-    const current = () => w.check().querySelector(':scope > a.runs-row > .runs-stage .run-prog-sec.is-current')?.dataset.stage;
-    assert.equal(current(), 'plan', 'the checking round draws its stage block, at the stage its run is in');
-    // No row text changes with this frame: the list is not rebuilt, so the block must be repainted.
-    w.ctx.dispatch({ type: 'state', runId: 'rs9', id: 'ps9v2', status: 'running', ...s9Checking() });
-    await w.ctx.settle(6);
-    assert.equal(current(), 'review');
   } finally { w.done(); }
 });
 
@@ -1872,6 +1858,34 @@ test('W2: three frames back to back (A, A, B) give one GET per feature and one c
   await ctx.settle(5);
   assert.deepEqual(server.gets.sort(), ['A', 'B']);
   assert.equal(cardGets.length, 1);
+});
+
+// #1067: a top-level live run (no group) draws the 3px line; paintRunsProgress moves it in place, since the row's
+// signature carries the stage and label but not the fraction.
+test('a top-level live run\'s line moves in place when only its fraction changes', async () => {
+  const ctx = await bootApp({ fetchHandler: featureServer().fetchHandler });
+  ctx.wsBox.ws.dispatch('open', {});
+  ctx.dispatch({ type: 'hello', runs: [{ runId: 'rt1', pipelineId: 'pt1', title: 'Top run', projectDir: '/tmp/p', status: 'running',
+    kind: 'run', startedAt: '2026-01-01T01:00:00Z', pendingQuestion: null }] });
+  ctx.go('runs');
+  await ctx.settle(4);
+  const stepper = { version: 2, template: { id: 'wf_t', name: 'T' }, graph: { nodes: [
+    { id: 'n_a', kind: 'agent', key: 'planner', label: 'A', progressStage: 'plan', ports: { inputs: [], outputs: [], await: true } },
+    { id: 'n_b', kind: 'agent', key: 'implementer', label: 'B', progressStage: 'plan', ports: { inputs: [], outputs: [], await: true } },
+  ], wires: [] } };
+  const frame = (aStatus, bStatus) => ({ type: 'state', runId: 'rt1', id: 'pt1', status: 'running', stepper,
+    steps: [{ key: 'x:n_a:1', executionId: 'x:n_a:1', nodeId: 'n_a', ordinal: 1, kind: 'cycle', cycle: 1, status: aStatus },
+      { key: 'x:n_b:1', executionId: 'x:n_b:1', nodeId: 'n_b', ordinal: 1, kind: 'cycle', cycle: 1, status: bStatus }],
+    active: [{ nodeId: aStatus === 'done' ? 'n_b' : 'n_a', executionId: aStatus === 'done' ? 'x:n_b:1' : 'x:n_a:1' }] });
+  ctx.dispatch(frame('start', 'pending'));
+  await ctx.settle(6);
+  const doc = ctx.window.document;
+  const line = () => doc.querySelector('#runs-list .runs-item[data-row-key="live:rt1"] > a.runs-row > .runs-row-prog');
+  assert.ok(line(), 'the top-level row draws the line');
+  const w0 = Number.parseFloat(line().querySelector('i').style.width);
+  ctx.dispatch(frame('done', 'start'));
+  await ctx.settle(6);
+  assert.ok(Number.parseFloat(line().querySelector('i').style.width) > w0, `moved from ${w0}%`);
 });
 
 test('a card:null answer is a miss: never re-read; a burst of frames sends at most one request and one follow-up', async () => {

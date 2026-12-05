@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import {
   rowTime, whenLabel, liveRowState, histRowState, schedRowState, countNeedsYou, needsYouItems,
-  buildRunsModel, isRowSelected, isMemberOpen, renderRunsList, paintStageBlocks, dateBucket, DATE_BUCKETS, DAY_BUCKETS, dayBucket, isFolded, setFolded, listLine, groupRow, rowShow, groupCostUsd, costTitle, memberCostUsd, memberLine,
+  buildRunsModel, isRowSelected, isMemberOpen, renderRunsList, dateBucket, DATE_BUCKETS, DAY_BUCKETS, dayBucket, isFolded, setFolded, listLine, groupRow, rowShow, groupCostUsd, costTitle, memberCostUsd, memberLine,
 } from '../ui/public/runs-list.mjs';
 import { RUN_STATES, groupModel } from '../src/shared/run-model.mjs';
 import { icon } from '../ui/public/icons.mjs';
@@ -486,7 +486,8 @@ test('a group row reads its count once and its bar glides from lineFrom; a singl
   const g = host.querySelector('.runs-item[data-row-key="chain:p:c1"]');
   assert.equal(g.querySelector(':scope > a.runs-row').textContent.split('0/2').length - 1, 1, 'the count once');
   assert.equal(Number.parseFloat(g.querySelector(':scope > a.runs-row > .runs-row-prog > i').style.width), 10);
-  assert.ok(host.querySelector('.runs-item[data-row-key="live:r9"] > a.runs-row > .runs-stage .run-prog-track'));
+  assert.equal(host.querySelector('.runs-stage'), null, 'no four-section block');
+  assert.ok(host.querySelector('.runs-item[data-row-key="live:r9"] > a.runs-row > .runs-row-prog > i'), 'a 3px line');
 });
 
 test('§2.4 cost: a row says its own cost, a group its total; live cost counts; the total never goes down', () => {
@@ -769,7 +770,7 @@ test('#955 a one-line member: PR chip kept with no repeated word, no labels, no 
   assert.equal(live.querySelector(':scope > a.runs-row').dataset.line, liveModel.line, 'data-line keeps the canonical line (D11)');
 });
 
-test('#1012 a staged live member draws the four-section block; a working one names no step, a needing one keeps why', () => {
+test('#1012 a staged live member draws no stage block, only the 3px line, and its line keeps the stage word', () => {
   const run = { status: 'running', steps: [{ nodeId: 'n' }], active: ['n'], stepper: { auto: { status: 'deciding' } } };   // Plan · choosing the workflow
   const chain = { id: 'p:c1012', groupKind: 'chain', title: 'Chain', members: [
     { position: 1, pipelineId: 'p1', runId: 'r1', kind: 'live', run }] };
@@ -777,10 +778,10 @@ test('#1012 a staged live member draws the four-section block; a working one nam
   const host = doc.createElement('div');
   host.append(...renderRunsList(doc, m));
   const row = host.querySelector('.runs-members .runs-item[data-level="member"] > a.runs-row');
-  assert.ok(row.querySelector(':scope > .runs-stage .run-prog-track'), 'the four-section bar');
-  assert.equal(row.querySelector(':scope > .runs-stage .run-prog-mark[data-state="current"]').textContent, 'Plan');
-  assert.equal(row.querySelector(':scope > .runs-row-prog'), null, 'no 3px line beside it');
-  assert.equal(row.querySelector('.runs-row-sub').textContent, '', 'the marks say Plan, the dot says Working: no step');
+  assert.equal(row.querySelector('.runs-stage'), null, 'no four-section block');
+  assert.equal(row.querySelector('.run-prog-marks'), null, 'no Plan / Build / Review / Ready marks');
+  assert.ok(row.querySelector(':scope > .runs-row-prog > i'), 'the 3px line');
+  assert.equal(row.querySelector('.runs-row-sub').textContent, 'Plan · choosing the workflow', 'the line keeps the stage word');
   assert.equal(row.dataset.line, 'Plan · choosing the workflow', 'data-line keeps the canonical line (D11)');
   const asking = { ...run, pendingQuestion: { questions: [{ id: 'q1', question: 'Which?' }] } };
   const m2 = buildRunsModel({ live: [liveIt('r1', { pipelineId: 'p1', run: asking })],
@@ -788,7 +789,7 @@ test('#1012 a staged live member draws the four-section block; a working one nam
   const host2 = doc.createElement('div');
   host2.append(...renderRunsList(doc, m2));
   const sub2 = host2.querySelector('.runs-members .runs-item[data-level="member"] .runs-row-sub').textContent;
-  assert.match(sub2, /^needs you/, 'a state the dot does not say stays, without the stage word');
+  assert.match(sub2, /^Plan · needs you/, 'the stage word stays, then the state the dot does not say');
 });
 
 test('#1012 a member dispatched but not started yet draws no progress at all', () => {
@@ -800,7 +801,7 @@ test('#1012 a member dispatched but not started yet draws no progress at all', (
   const host = doc.createElement('div');
   host.append(...renderRunsList(doc, m));
   const row = host.querySelector('.runs-members .runs-item[data-level="member"] > a.runs-row');
-  assert.equal(row.querySelector(':scope > .runs-stage'), null, 'no four-section block');
+  assert.equal(row.querySelector('.runs-stage'), null, 'no four-section block');
   assert.equal(row.querySelector(':scope > .runs-row-prog'), null, 'no 3px line');
 });
 
@@ -820,24 +821,6 @@ test('#955 a chat inside a one-project topic group does not repeat the project; 
   assert.equal(sub('a'), '$0.40 · 11:00');
   assert.equal(sub('b'), '');
   assert.equal(sub('c'), 'worka-cc · 10:00');
-});
-
-test('#1067 a staged row\'s fill moves in place: the state replay after a first paint from hello alone reaches the bar', () => {
-  // The Runs list rebuilds a row only when its signature (app.js runsRowSig: stage and label, not the fill) changes, so a
-  // row first painted from hello (stepper, no steps: Plan not begun) kept 0% after the replayed state began Plan.
-  const graph = { nodes: [{ id: 'n_clarify', kind: 'agent', progressStage: 'plan' }, { id: 'n_impl', kind: 'agent', progressStage: 'build' }] };
-  const stepper = { version: 2, graph };
-  const pq = { kind: 'clarify', questions: [{ id: 'q1', question: 'Which?' }] };
-  const model = (run) => buildRunsModel({ live: [liveIt('r1', { pipelineId: 'p1', ask: { kind: 'clarify', step: '' }, run })], now: NOW });
-  const before = model({ status: 'running', stepper, steps: [], pendingQuestion: pq });
-  const after = model({ status: 'running', stepper, pendingQuestion: pq,
-    steps: [{ executionId: 'x:n_clarify:1', nodeId: 'n_clarify', status: 'start' }] });
-  const host = doc.createElement('div');
-  host.append(...renderRunsList(doc, before));
-  const fill = () => host.querySelector('.runs-item[data-row-key="live:r1"] .run-prog-sec[data-stage="plan"] .run-prog-fill').style.width;
-  assert.equal(fill(), '0%', 'not begun from hello alone');
-  paintStageBlocks(host, after);
-  assert.equal(fill(), '10%', 'START_SHARE once the clarify row exists');
 });
 
 // ── PR fix rounds stack under their run (plans/pr-fix-rounds-stacking-plan.md, Tasks 1, 3, 4) ──
@@ -1290,12 +1273,10 @@ test('s5 sidebar (R-ux-6): the strips are as before, with run 12 reading "waits 
   for (const [name, list, word, mark, cls] of cases) {
     const items = s5Draw(list);
     const before = s5Draw(list.map(({ slice, ...m }) => m));
-    const stage = (m) => m.get(3).querySelector(':scope > a.runs-row > .runs-stage');
-    assert.ok(stage(before), `${name}: dev draws the strips`);
-    assert.equal(stage(items).outerHTML, stage(before).outerHTML, `${name}: the same strips`);
-    assert.deepEqual([...stage(items).querySelectorAll('.run-prog-mark')].map((x) => x.textContent), ['Plan', 'Build', 'Review', 'Ready'], name);
-    assert.equal(stage(items).dataset.mode, 'stages', name);
-    assert.equal(items.get(3).querySelectorAll('.runs-stage').length, 1, name);
+    const line = (m) => m.get(3).querySelector(':scope > a.runs-row > .runs-row-prog');
+    assert.ok(line(before), `${name}: dev draws the 3px line`);
+    assert.equal(line(items).outerHTML, line(before).outerHTML, `${name}: the same line`);
+    assert.equal(items.get(3).querySelectorAll('.runs-stage').length, 0, `${name}: no stage block`);
     assert.equal(s5Sub(items.get(3)), word, name);
     assert.equal(items.get(3).dataset.mark, mark, name);
     assert.ok(s5Dot(items.get(3)).classList.contains(cls), `${name}: ${s5Dot(items.get(3)).className}`);
@@ -1334,7 +1315,8 @@ test('s5 sidebar: a null word falls back to memberShortWord, then dev\'s line; t
   const items = s5Draw(list);
   const dev = s5Draw(list.map(({ slice, ...m }) => m));
   assert.equal(s5Sub(items.get(1)), s5Sub(dev.get(1)), 'a live run with no snapshot keeps today\'s staged line');
-  assert.equal(items.get(1).querySelector('.runs-stage').outerHTML, dev.get(1).querySelector('.runs-stage').outerHTML);
+  assert.equal(items.get(1).querySelector('.runs-stage'), null);
+  assert.equal(items.get(1).querySelector('.runs-row-prog').outerHTML, dev.get(1).querySelector('.runs-row-prog').outerHTML);
   assert.equal(items.get(1).dataset.mark, 'live');
   // Slice 16 (H5): a run that cannot start now has its own word, the reduced list plus the run that can never finish.
   assert.equal(s5Sub(items.get(2)), 'cannot start · waits for run 3 (was canceled), 8', 'a run that cannot start names its cause');
@@ -2163,31 +2145,25 @@ test('s9 paintRowLine paints a flag-started row\'s width and values from the fea
   assert.doesNotThrow(() => RL.paintRowLine(null, groupRow(checkingFeature(), { now: NOW })));
 });
 
-const stagesOf = (block) => [...block.querySelectorAll('.run-prog-sec')].map((x) => [x.dataset.stage, x.classList.contains('is-current'), x.classList.contains('is-done')]);
 const checkRowIn = (host) => host.querySelector('.runs-item[data-level="check"]');
-const blockIn = (host) => checkRowIn(host).querySelector(':scope > a.runs-row > .runs-stage');
 /** A running run of wf_default in its Build stage, as a member's `run` carries it. */
 const BUILDING = REPLAY_FRAMES[15];
 
-test('s9 R-qa-12: a checking round\'s row draws its run\'s four-part stage block and a pulsing shield, with no word "checking"', () => {
+test('s9 R-qa-12: a checking round\'s row draws a pulsing shield and no stage block, with no word "checking"', () => {
   const host = checkedHost(checkingFeature({ runId: 'rv', href: '#running/rv', run: BUILDING }));
-  const block = blockIn(host);
-  assert.ok(block, 'div.run-prog.runs-stage');
-  assert.ok(block.classList.contains('run-prog'));
-  assert.equal(block.querySelectorAll('.run-prog-sec').length, 4, 'four sections');
-  assert.equal(block.querySelector('.run-prog-sec.is-current')?.dataset.stage, 'build', 'at the stage its own run is in');
+  assert.equal(checkRowIn(host).querySelector('.runs-stage'), null, 'no stage block');
   const item = checkRowIn(host);
   const a = item.querySelector(':scope > a.runs-row');
   assert.equal(a.querySelector('.runs-row-sub').textContent, '');
   assert.equal(a.querySelector('.runs-row-title').textContent, 'Verifier · round 1');
   assert.equal(a.dataset.line, 'Verifier · round 1');
-  assert.doesNotMatch(item.textContent.replace(block.textContent, ''), /checking/);
+  assert.doesNotMatch(item.textContent, /checking/);
   assert.ok(item.querySelector(':scope > .runs-pick > .vmark.is-pulse[data-tone="checking"]'), 'the pulsing shield');
 });
 
 test('s9: a checking round whose run is not known draws no stage block, only its title and the shield', () => {
   const host = checkedHost(checkingFeature());
-  assert.equal(blockIn(host), null);
+  assert.equal(checkRowIn(host).querySelector('.runs-stage'), null);
   assert.equal(checkRowIn(host).querySelector('.runs-row-sub').textContent, '');
   assert.ok(checkRowIn(host).querySelector('.vmark.is-pulse'));
 });
@@ -2256,4 +2232,18 @@ test('tag filter: key, value, AND across keys, with labels; a group stays when a
     { position: 1, title: 'A', pipelineId: 'h1', kind: 'hist', run: { status: 'done' } },
     { position: 2, title: 'B', pipelineId: 'h3', kind: 'hist', run: { status: 'done' } }] };
   assert.deepEqual(keysOf(buildRunsModel({ history, groups: [g], tags: ['team:web'], now: NOW })), ['chain:grp_t']);
+});
+
+test('no live member state draws a stage block: working, paused and needs-you keep the 3px line and the stage word', () => {
+  const base = { steps: [{ nodeId: 'n' }], active: ['n'], stepper: { auto: { status: 'deciding' } } };
+  for (const [name, run] of [['working', { ...base, status: 'running' }], ['paused', { ...base, status: 'paused' }],
+    ['needs you', { ...base, status: 'running', pendingQuestion: { questions: [{ id: 'q1', question: 'Which?' }] } }]]) {
+    const chain = { id: `p:cns-${name}`, groupKind: 'chain', title: 'Chain', members: [{ position: 1, pipelineId: 'p1', runId: 'r1', kind: 'live', run }] };
+    const m = buildRunsModel({ live: [liveIt('r1', { pipelineId: 'p1', run })], groups: [chain], now: NOW });
+    const host = doc.createElement('div');
+    host.append(...renderRunsList(doc, m));
+    assert.equal(host.querySelector('.runs-stage'), null, name);
+    assert.equal(host.querySelector('.run-prog-marks'), null, name);
+    assert.ok(host.querySelector('.runs-members .runs-row > .runs-row-prog'), `${name}: the 3px line`);
+  }
 });

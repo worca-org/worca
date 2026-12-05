@@ -2734,7 +2734,7 @@ const openAgents = async (ctx) => {
   await ctx.settle(4);
 };
 
-test('s7 the Runs list: the feature row reads "Run 2 · Review · fixing 1 finding", its member row beside the bar "fixing 1 finding"', async () => {
+test('s7 the Runs list: the feature row reads "Run 2 · Review · fixing 1 finding", its member row "Review · fixing 1 finding"', async () => {
   const p = await workingApp(1);
   p.ctx.showRunning();
   await p.ctx.settle(10);
@@ -2742,8 +2742,9 @@ test('s7 the Runs list: the feature row reads "Run 2 · Review · fixing 1 findi
   assert.ok(p.featureRow().querySelector('.run-work-stage'), 'painted as the split line');
   const member = p.memberRow();
   assert.ok(member, 'run 2\'s member row');
-  assert.ok(member.querySelector(':scope > a.runs-row > .runs-stage'), 'its stage bar');
-  assert.equal(member.querySelector(':scope > a.runs-row > .runs-row-sub').textContent, 'fixing 1 finding');
+  assert.equal(member.querySelector('.runs-stage'), null, 'no stage block');
+  assert.ok(member.querySelector(':scope > a.runs-row > .runs-row-prog'), 'its 3px line');
+  assert.equal(member.querySelector(':scope > a.runs-row > .runs-row-sub').textContent, 'Review · fixing 1 finding');
 });
 
 test('s7 the feature page\'s Runs tab reads "Review · fixing 1 finding"', async () => {

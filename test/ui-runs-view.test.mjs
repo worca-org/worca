@@ -698,7 +698,7 @@ test('a plain live run with a staged manifest draws its four-section stage block
     active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:1' }], subAgents: [], totalCostUsd: 0 });
   go(window, 'runs'); await settle(window);
   const row = rowEl(doc, '[data-run-id="r1"]');
-  assert.ok(row.querySelector('.runs-stage .run-prog-track'), 'the four-section stage block');
+  assert.equal(row.querySelector('.runs-stage'), null, 'no four-section stage block');
   assert.equal(row.querySelector('.runs-row-sub').textContent, 'Build', 'the Running section already says the state');
 });
 

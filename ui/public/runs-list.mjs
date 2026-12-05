@@ -25,7 +25,7 @@ import { glanceCopy } from './run-glance.mjs';
 import { splitShown, matchesLabels } from '../../src/shared/run-labels.mjs';
 import { matchesTagFilter } from '../../src/shared/tag-groups.mjs';
 import { labelChip } from './label-picker.mjs';
-import { paintProgressBar, renderRowLine, paintBarAria } from './run-progress-bar.mjs';
+import { renderRowLine, paintBarAria } from './run-progress-bar.mjs';
 import { featureBarOf } from '../../src/shared/shape/feature-bar.mjs';
 import { renderStatusDot, markDot, staleLive } from './status-dot.mjs';
 import { fmtUsd } from './graph/run-decor.mjs';
@@ -36,7 +36,7 @@ import { verifierMark } from './shape/verifier-mark.mjs';
 import { kindChip } from './run-kind.mjs';
 import { memberShortWord, runWorking } from '../../src/shared/shape/run-agents.mjs';
 import { plainRunTitle, plainRunNames } from '../../src/shared/shape/stop-description.mjs';
-import { STAGE_LABEL, progressWidth } from '../../src/shared/run-progress.mjs';
+import { progressWidth } from '../../src/shared/run-progress.mjs';
 import { paintWorkLine } from './shape/work-line.mjs';
 import { effortOn } from './shape/effort-word.mjs';
 import { memberStatusOf, HELD_TURN_WORD } from '../../src/shared/shape/run-status.mjs';
@@ -487,9 +487,6 @@ export function memberLine(m, line) {
 }
 // #955 (D8): a chat inside a topic group that names its one project does not repeat it.
 const dropLead = (line, lead) => (!lead ? line : line === lead ? '' : line.startsWith(`${lead} · `) ? line.slice(lead.length + 3) : line);
-/** Slice 7 (D10): a working line beside its stage bar keeps only the detail: any stage word leading it goes (the bar's
- *  memo may be ahead of the snapshot's stage, and the row never says a stage in words). */
-const dropStage = (line) => Object.values(STAGE_LABEL).reduce((l, lead) => dropLead(l, lead), String(line || ''));
 
 /** Slice 7 (D11): a marked feature's current member, live and working, described for the feature row (the flag on:
  *  `row.working`): `{ work, lead }` with runWorking's `featureLine`, in the reader's wording (`row.plain`). Null otherwise. */
@@ -1186,13 +1183,8 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   if (spansProjects && level === 'top' && r.groupName && !isYourTurn(r.next)) line = and(line, r.groupName);
   // #955: a member is one line: no state word its dot says, no project its group names, no label chips.
   if (level === 'member') line = dropLead(memberLine(r.model, line), r.kind === 'chat' ? parentWhere : '');
-  // #1012: a staged member draws the four-section block, whose marks name its stage, so its line drops that word.
-  // A working one names no step either ("Refine Plan"): only a state its dot does not say (needs you, paused) stays.
-  // A member dispatched but not started yet (Starting) has no progress to show: no block, no line.
+  // A member dispatched but not started yet (Starting) has no progress to show: no line.
   const unstarted = level === 'member' && r.model.state === 'starting';
-  const staged = level === 'member' && !unstarted && r.kind !== 'chain' && LIVE_MEMBER.has(r.model.state) && r.model.state !== 'failed'
-    && !r.model.prNeeds && r.model.progress && r.model.progress.mode === 'stages';
-  if (staged) line = DOT_SAYS.has(r.model.state) ? '' : dropLead(line, r.model.progress.label);
   // D2 (owner direction): a small-runs member says the Chat card's short word (done, building, waits for run 2); a run
   // the card has no word for (null: no Care plan, held) keeps dev's line.
   // Shaper small runs s5 (D4): a marked feature's member takes runStatus's word first (a string, '' included), then the
@@ -1201,9 +1193,6 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   const short = smallRuns && level === 'member' && !(st && typeof st.word === 'string') ? memberShortWord(r, { working }) : null;
   if (st && typeof st.word === 'string') line = st.word;
   else if (short) line = short;
-  // Slice 7 (D10): beside its stage bar a working row says only what it does; its title keeps the whole line.
-  const workTitle = working && staged && line && dropStage(line) !== line ? line : '';
-  if (workTitle) line = dropStage(line);
   const runMark = st && st.mark && !staleLive(st, r.model) ? st.mark : null;
   if (runMark) item.dataset.mark = runMark;
   // A run under its chat (chats-list.mjs withRuns) is never selected there: no box, its dot stays in select mode.
@@ -1233,7 +1222,6 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   const lab = level === 'top' ? rowLabels(doc, r.labels) : null;
   const subClass = r.model.prUnknown ? 'runs-row-sub tone-muted' : 'runs-row-sub';   // the muted unknown look
   const sub = bare || doneRow || (stack && !r.roundsOwnLine) ? null : textEl(doc, 'span', subClass, line);
-  if (sub && workTitle) sub.title = workTitle;
   // Slice 7 (G6): a marked working feature's row line is the one split line; "Working · " stays plain text before it.
   const fw = sub && level === 'top' && r.kind === 'chain' ? featureWorkOf(r) : null;
   const at = fw ? line.indexOf(fw.work.featureLine) : -1;
@@ -1263,15 +1251,8 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
     }
   } else if (r.kind !== 'chain' && !unstarted && LIVE_MEMBER.has(r.model.state) && r.model.state !== 'failed' && !r.model.prNeeds && r.model.progress) {
     // A run in Needs you only through its PR (conflicts, failing checks) has finished: no progress bar to draw.
-    if (level === 'member' && !staged) {
-      // #955: a one-line member without stages keeps the list's 3px line; paintRunsProgress (app.js) moves it in place.
-      a.append(renderRowLine(doc, { fraction: r.model.progress.fraction }, (lineFrom && lineFrom.get(r.key)) || ''));
-    } else {
-      const stage = doc.createElement('div');
-      stage.className = 'run-prog runs-stage';
-      paintProgressBar(stage, r.model.progress, { pulse: r.model.pulse });
-      a.append(stage);
-    }
+    // Every live row keeps the list's 3px line (no stage marks here); paintRunsProgress (app.js) moves it in place.
+    a.append(renderRowLine(doc, { fraction: r.model.progress.fraction }, (lineFrom && lineFrom.get(r.key)) || ''));
   }
   const tail = doc.createElement('span');
   tail.className = 'runs-row-tail';
@@ -1361,14 +1342,6 @@ function renderCheckRow(doc, c, { smallRuns = false } = {}) {
   const cost = costTitle({ kind: 'check', cost: typeof c.cost === 'number' ? c.cost : null });
   a.title = smallRuns && c.outcome ? `${words.text} · ${cost}` : cost;
   a.append(textEl(doc, 'span', 'runs-row-title', words.title), textEl(doc, 'span', 'runs-row-sub', words.word));
-  // Small runs slice 9 (D9): its run's four-section stage block, as a staged member draws it (paintStageBlocks repaints it).
-  const progress = checking && c.model ? c.model.progress : null;
-  if (progress && progress.mode === 'stages') {
-    const stage = doc.createElement('div');
-    stage.className = 'run-prog runs-stage';
-    paintProgressBar(stage, progress, { pulse: c.model.pulse });
-    a.append(stage);
-  }
   item.append(pick, a);
   return item;
 }
@@ -1379,24 +1352,6 @@ const SHOW_EMPTY = Object.freeze({ needs: 'Nothing needs you.', running: 'No run
 /** §5a.2: the empty list's note before History has answered, and while the server is unreachable. */
 export const RUNS_LOADING = 'Loading runs…';
 export const RUNS_OFFLINE = "The runs show here once Worca's server is reachable again.";
-
-/** Repaint every staged row's four-section block IN PLACE from `model` (its fill, marks and breakdown). The list rebuilds
- *  a row only when its signature changes (app.js runsRowSig: stage and label), and the fill is not in it: a row first
- *  painted from hello (a stepper, no steps yet) otherwise kept 0% after the replayed state began its stage (#1067). */
-export function paintStageBlocks(host, model) {
-  const byKey = new Map();
-  for (const s of model.sections) {
-    if (s.collapsed) continue;
-    for (const r of s.rows) {
-      byKey.set(r.key, r);
-      if (r.kind === 'chain') for (const m of [...(r.members || []), ...(r.checks || [])]) byKey.set(m.key, m);
-    }
-  }
-  for (const block of host.querySelectorAll('.runs-item > a.runs-row > .runs-stage')) {
-    const r = byKey.get(block.closest('.runs-item').dataset.rowKey);
-    if (r && r.model && r.model.progress && r.model.progress.mode === 'stages') paintProgressBar(block, r.model.progress, { pulse: r.model.pulse });
-  }
-}
 
 export function renderRunsList(doc, model, { checked = new Set(), selecting = false, lineFrom = null, emptyText = 'No runs yet.', note = '',
   loading = false, offline = false, retry = false, emptyByShow = SHOW_EMPTY, loadingText = RUNS_LOADING,

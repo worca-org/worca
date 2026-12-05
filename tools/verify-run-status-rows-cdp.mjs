@@ -16,7 +16,7 @@
 // reads working, an open stop or failed word not in its ink token. A canceled run keeps today's row (no mark).
 // Slice 5 adds two surfaces. `side`: the Runs list at #runs with the feature group expanded, `rows-{world}-side-{theme}.png`
 // and one 360px light shot `rows-busy-side-360-light.png`; every member's word, dot and data-mark equal the card's, the
-// live member keeps its .runs-stage strips (Plan, Build, Review, Ready), the ask and failed words take the card's ink,
+// live member draws no .runs-stage block, the ask and failed words take the card's ink,
 // the dashed ring's centre sits within 1px of a plain dot's, and at 360px each run number and word stays visible. `run`:
 // the run page head (the header's state line) of busy runs 2 (ask), 5 (failed), 6 (live) and held run 4 (after run 3),
 // `rows-{world}-run{n}-{theme}.png`; its word and dot equal the card's, and its detail restates no dev state word.
@@ -590,25 +590,20 @@ const RUN_HEAD = `(() => {
   const said = [step && !step.hidden ? step.textContent.replace(/^ · /, '') : '', detail && !detail.hidden ? detail.textContent : ''].filter(Boolean).join(' · ');
   return { hash: location.hash, word: word ? word.textContent : null, detail: said, sig: SIG(dot), dot: dot ? dot.className : '' };
 })()`;
-/** Slice 7: a working word without its stage lead ("Review · fixing 1 finding" → "fixing 1 finding", "Build" → ''). */
-const STAGE_WORDS = ['Plan', 'Build', 'Review', 'Ready'];
-const withoutStage = (word) => { const w = String(word ?? ''); const lead = STAGE_WORDS.find((x) => w === x || w.startsWith(`${x} · `));
-  return lead ? w.slice(lead.length).replace(/^ · /, '') : w; };
 /** s5: the side list must say what the card says, for the same world, theme and run. */
 function judgeSide(where, side, card) {
   if (!side) { check(false, `${where}: the feature group's member rows are on screen`); return; }
   const cat = (n) => card.rows.find((r) => r.run === n) || {};
   check(side.rows.length === 16, `${where}: 16 member rows (${side.rows.length})`);
-  // Slice 7 (D10): beside its stage bar a working row says the card's word without its stage lead (the bar names it).
-  const said = (r) => (r.stage && r.mark === 'live' ? withoutStage(cat(r.run).word) : cat(r.run).word);
+  // The list draws no stage block, so a working row says the card's word, stage lead included.
+  const said = (r) => cat(r.run).word;
   const diff = side.rows.filter((r) => r.word !== said(r) || r.sig !== cat(r.run).sig || r.mark !== cat(r.run).mark);
-  check(diff.length === 0, `${where}: every member's word (a barred live one without its stage lead), dot and data-mark equal the card's (${JSON.stringify(diff.map((r) => [r.run, r.word, r.sig, r.mark, '≠', cat(r.run).word, cat(r.run).sig, cat(r.run).mark]))})`);
+  check(diff.length === 0, `${where}: every member's word, dot and data-mark equal the card's (${JSON.stringify(diff.map((r) => [r.run, r.word, r.sig, r.mark, '≠', cat(r.run).word, cat(r.run).sig, cat(r.run).mark]))})`);
   const live = side.rows.filter((r) => r.mark === 'live');
-  // A barred working row says only its detail, or nothing: the bar says the stage.
+  // A working row keeps its stage word: it never reads a bare "working".
   check(live.every((r) => !/^working$/i.test(String(r.word || '').trim())), `${where}: a live word is never working (${JSON.stringify(live.map((r) => [r.run, r.word]))})`);
   const staged = live.filter((r) => r.stage);
-  check(live.length === 0 || (staged.length > 0 && staged.every((r) => JSON.stringify(r.stage) === JSON.stringify(['Plan', 'Build', 'Review', 'Ready']))),
-    `${where}: a live member keeps its .runs-stage strips with the four run-prog-mark marks (${JSON.stringify(live.map((r) => [r.run, r.stage]))})`);
+  check(staged.length === 0, `${where}: no live member draws a .runs-stage block with run-prog-mark marks (${JSON.stringify(live.map((r) => [r.run, r.stage]))})`);
   for (const mk of ['ask', 'failed']) {
     const want = (card.rows.find((r) => r.mark === mk) || {}).color;
     for (const r of side.rows.filter((x) => x.mark === mk)) check(r.color === want, `${where}: run ${r.run}'s runs-row-sub "${r.word}" takes the card's ${mk} ink (${r.color} vs ${want})`);
@@ -2065,8 +2060,8 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'log
 }
 
 // ---- Shaper small runs slice 7 (G3, G4, G6): the work surface. Run 9 on its review fix: the Runs list's feature row
-// reads `Run 9 · Review · fixing 2 findings` as one split line, its barred member row `fixing 2 findings` alone (the
-// bar names the stage), the Chat card row `Review · fixing 2 findings` and the run page head `Review` with the step.
+// reads `Run 9 · Review · fixing 2 findings` as one split line, its member row `Review · fixing 2 findings` (the 3px line, no
+// stage block), the Chat card row `Review · fixing 2 findings` and the run page head `Review` with the step.
 // Light and dark at 1280px and 360px, Expert: `work-review-fix-{theme}-{width}.png` (the Runs list group),
 // `work-review-fix-card-{theme}-{width}.png`, `work-review-fix-run-{theme}-{width}.png`. Then plain wording at 360px
 // (`work-review-fix-plain-{theme}-360.png`): the run's long title leads, and the detail is cut first.
@@ -2134,8 +2129,7 @@ if ((!process.env.WORLD && !process.env.SURFACE) || process.env.SURFACE === 'wor
       const m = await ev(WORK_SIDE(routes.featureId));
       results.rows.push({ where, work: m });
       check(!!m && m.feature === wantFeature && m.split, `${where}: the feature row is the split line "${wantFeature}" (${m && m.feature})`);
-      check(!!m && m.bar && m.member === 'fixing 2 findings', `${where}: beside its stage bar run 9's member row reads "fixing 2 findings" alone (${m && m.member})`);
-      check(!!m && m.memberTitle === WORK_LINE, `${where}: the member row's title keeps "${WORK_LINE}" (${m && m.memberTitle})`);
+      check(!!m && !m.bar && m.member === WORK_LINE, `${where}: with no stage block run 9's member row reads "${WORK_LINE}" (${m && m.member})`);
       if (width === SIDE_NARROW) {
         const splits = await ev(WORK_SPLITS(groupSel(routes.featureId)));
         results.rows.push({ where, splits });
