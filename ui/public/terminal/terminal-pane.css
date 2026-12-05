@@ -5,27 +5,27 @@
   background:var(--panel);border-left:1px solid var(--line);}
 .term-pane[hidden]{display:none;}
 /* The terminal's own colours (terminal-pane.mjs themeNow reads each through a probe). Every one is a light-dark() pair, like
-   the theme block's tokens. The surface is --field, one step off the panel: sunken in light, deeper in dark. A hex appears
-   here only where no theme token has that value. "black" and "white" are ink greys, so neither disappears in either theme. */
+   the theme block's tokens. The surface is --field, one step off the panel: sunken in light, deeper in dark. Where no theme
+   token has the value, the arm is a --term-tone-* token (shell/self-hosted.css): no colour literal lives here. "black" and "white" are ink greys, so neither disappears in either theme. */
 .term-pane{
   --term-bg:var(--field);
   --term-edge:light-dark(var(--line-2),var(--line));
   --term-fg:var(--ink);
-  --term-dim:light-dark(#6B6B72,var(--ink-3));                       /* SGR 2 and the "[shell exited…]" line */
+  --term-dim:light-dark(var(--term-tone-dim),var(--ink-3));                       /* SGR 2 and the "[shell exited…]" line */
   --term-focus:var(--ink-2);                                         /* a 2px ring while the shell has the keyboard */
   --term-cursor:var(--ink);
   --term-cursor-text:var(--field);                                   /* the character under the block */
-  --term-selection:light-dark(#D3E5EE,#1E3039);
-  --term-scroll:light-dark(#D4D4D2,var(--line-2));
-  --term-scroll-hover:light-dark(#A9A9A5,#4A4A4A);
-  --term-ansi-black:light-dark(var(--ink),#8A8A8A);                  --term-ansi-bright-black:var(--term-dim);
-  --term-ansi-red:light-dark(var(--red-ink-strong),var(--red));      --term-ansi-bright-red:light-dark(#BF4638,var(--red-ink));
+  --term-selection:var(--term-tone-selection);
+  --term-scroll:light-dark(var(--term-tone-scroll),var(--line-2));
+  --term-scroll-hover:var(--term-tone-scroll-hover);
+  --term-ansi-black:light-dark(var(--ink),var(--term-tone-grey));                  --term-ansi-bright-black:var(--term-dim);
+  --term-ansi-red:light-dark(var(--red-ink-strong),var(--red));      --term-ansi-bright-red:light-dark(var(--term-tone-red),var(--red-ink));
   --term-ansi-green:light-dark(var(--green-ink-strong),var(--green)); --term-ansi-bright-green:var(--green-ink);
-  --term-ansi-yellow:light-dark(var(--amber-ink-strong),var(--amber)); --term-ansi-bright-yellow:light-dark(#9F610F,var(--amber-ink));
-  --term-ansi-blue:light-dark(var(--blue-ink-strong),var(--blue));   --term-ansi-bright-blue:light-dark(#32769D,var(--blue-ink));
-  --term-ansi-magenta:light-dark(var(--pink-ink-strong),var(--pink)); --term-ansi-bright-magenta:light-dark(#B4497A,var(--pink-ink));
-  --term-ansi-cyan:light-dark(var(--teal-ink-strong),var(--teal));   --term-ansi-bright-cyan:light-dark(#26786F,var(--teal-ink));
-  --term-ansi-white:var(--ink-2);                                    --term-ansi-bright-white:light-dark(#3A3A3F,var(--ink));
+  --term-ansi-yellow:light-dark(var(--amber-ink-strong),var(--amber)); --term-ansi-bright-yellow:light-dark(var(--term-tone-yellow),var(--amber-ink));
+  --term-ansi-blue:light-dark(var(--blue-ink-strong),var(--blue));   --term-ansi-bright-blue:light-dark(var(--term-tone-blue),var(--blue-ink));
+  --term-ansi-magenta:light-dark(var(--pink-ink-strong),var(--pink)); --term-ansi-bright-magenta:light-dark(var(--term-tone-magenta),var(--pink-ink));
+  --term-ansi-cyan:light-dark(var(--teal-ink-strong),var(--teal));   --term-ansi-bright-cyan:light-dark(var(--term-tone-cyan),var(--teal-ink));
+  --term-ansi-white:var(--ink-2);                                    --term-ansi-bright-white:light-dark(var(--term-tone-white),var(--ink));
 }
 body.term-open .app{margin-right:var(--term-w,460px);}
 body.term-open .toasts{right:calc(var(--term-w,460px) + 20px);}
