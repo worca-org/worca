@@ -759,3 +759,11 @@ test('slice 12: one, a marked feature with the flag on: the held notice waits fo
   assert.equal(await noticeOf(true), `The feature's pull request waits for every agreed criterion ${tail}`);
   assert.equal(await noticeOf(false), `The feature's pull request waits for every agreed requirement ${tail}`);
 });
+
+test('a conflict-fix (resolve) run settling releases its feature\'s one-PR ship, like a round, and still opens no PR itself', async () => {
+  const w = world({ runs: { s1: { pa: PA() }, s2: { pa: PA() }, rv: { pa: PA({ open: 'none', exempt: 'resolve' }), origin: 's2' } },
+    features: { f1: feature() } });
+  await w.fin.afterSettled(st({ id: 'rv' }));
+  assert.equal(w.ships.length, 1);
+  assert.equal(w.opened.length + w.members.length, 0);
+});

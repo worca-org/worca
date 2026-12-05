@@ -325,6 +325,7 @@ const ROUND_KINDS = new Set(['checks', 'comments', 'changes', 'conflict', 'behin
 const validRoundOf = (r) => {
   if (!(r && typeof r === 'object' && typeof r.pipelineId === 'string' && r.pipelineId && Number.isInteger(r.round) && r.round >= 2)) return null;
   const out = { pipelineId: r.pipelineId, round: r.round, request: typeof r.request === 'string' ? r.request.slice(0, 200) : '' };
+  if (r.by === 'resolve') out.by = 'resolve';
   if (r.by === 'watch') { out.by = 'watch'; out.kinds = (Array.isArray(r.kinds) ? r.kinds : []).filter((k) => ROUND_KINDS.has(k)); }
   const o = cleanOutcome(r.outcome);
   if (o) out.outcome = o;
@@ -1279,7 +1280,7 @@ export class RunHarness extends EventEmitter {
       totalActiveMs: 0, // cumulative active processing time (sum of steps[].activeMs)
       elapsedMs: 0,       // the run clock, folded: 1 s per real second while the run works, parallel work counted once
       elapsedSince: null, // epoch ms the run clock has been running since; null while parked (question, pause, ended)
-      branch: this.workMode !== 'git' ? { workMode: this.workMode, runRootMode: 'detached' } : null,     // { source, feature, worktreeDir, reusedExisting } after _setupRunRoot
+      branch: this.workMode !== 'git' ? { workMode: this.workMode, runRootMode: 'detached' } : this._earlyBranch(),     // { source, feature, worktreeDir, reusedExisting } after _setupRunRoot
       // Per-member maps, initialized HERE (not lazily) so getState()'s snapshot
       // shape is stable across modes and targets. Without this a single-project
       // detached run throws TypeError on the first this.state.branches[key] = … .
@@ -10120,6 +10121,13 @@ export class RunHarness extends EventEmitter {
   }
 
   /** @returns {Promise<boolean>} whether the state reached the row. */
+  /** The round / resolve markers, on state.branch from the first frame and the first save: the Runs list and a chat's run
+   *  card fold a fix run under its origin while its worktree is still being set up (_setupRunRoot replaces this record). */
+  _earlyBranch() {
+    const { roundOf, resolves } = this.branchOpts || {};
+    return roundOf || resolves ? { ...(resolves ? { resolves } : {}), ...(roundOf ? { roundOf } : {}) } : null;
+  }
+
   async _persist() {
     const rpNow = this.state.resumePoint;
     if (rpNow && typeof rpNow === 'object' && this._metricsIv) rpNow.interventions = { ...this._metricsIv };

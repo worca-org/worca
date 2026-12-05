@@ -50,3 +50,12 @@ test('s5: the stopped watch line names the last fix round\'s kinds', () => {
   assert.deepEqual(m.watch, { text: 'Watch stopped · 3 fix runs, checks still failing', prUrl: 'https://x/pull/781' });
   assert.equal(liveRound(snap), null);
 });
+
+test('a conflict-fix run is listed under the followed run, live and finished', () => {
+  const fix = { round: 2, pipelineId: 'rs2', status: 'running', request: 'Resolve conflicts with dev', by: 'resolve' };
+  assert.equal(liveRound({ title: 'Add a chart', rounds: [fix] }, () => live()).r, fix);
+  assert.deepEqual(roundsModel({ title: 'Add a chart', rounds: [fix] }).log.map((l) => l.text), ['Round 1 · Add a chart', 'Round 2 · Resolve conflicts with dev']);
+  const done = { ...fix, status: 'done' };
+  assert.equal(liveRound({ rounds: [done] }), null);
+  assert.equal(roundsModel({ title: 'Add a chart', rounds: [done] }).log[1].text, 'Round 2 · Resolve conflicts with dev');
+});

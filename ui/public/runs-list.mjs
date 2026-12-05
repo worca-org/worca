@@ -579,7 +579,7 @@ export function listLine(row, { section = '', time = '' } = {}) {
     const p = posOf(m);
     // D5: a member's live fix round names itself: "Run 3 · Round 9 · merge dev in".
     const rd = m.current && m.current.state === 'working' ? m.current.round : null;
-    const stage = rd ? and(`Round ${rd.n}`, rd.by === 'watch' ? rd.request : '') : m.current ? STAGED(m.current) : '';
+    const stage = rd ? and(`Round ${rd.n}`, rd.by === 'watch' || rd.by === 'resolve' ? rd.request : '') : m.current ? STAGED(m.current) : '';
     // Slice 7 (D11): a marked working feature names its run, its stage and what the run does; a live fix round wins.
     const fw = rd ? null : featureWorkOf(row);
     const runStage = fw ? fw.work.featureLine : and(p, stage);

@@ -2208,3 +2208,38 @@ test('s9: finished rounds keep their outcome words and draw no stage block, even
     assert.equal(item.querySelector('.runs-stage'), null, word);
   }
 });
+
+// ── a conflict-fix run is a round of the run it resolves (marker by: 'resolve') ──
+const resolveMk = (n, extra = {}) => ({ pipelineId: 'ba22d7fd', round: n, request: 'Resolve conflicts with dev', by: 'resolve', ...extra });
+test('resolve rounds: a finished and a live conflict-fix run fold under the origin; its line names the request; a plain run is unchanged', () => {
+  const done = histIt('res2', { title: 'Resolve conflicts with dev: Route swallowed step failures', roundOf: resolveMk(2), run: { status: 'done', round: resolveMk(2) } });
+  const origin = histIt('ba22d7fd', { title: 'Route swallowed step failures', run: { status: 'done' } });
+  const m = buildRunsModel({ history: [origin, done], now: NOW });
+  assert.deepEqual(rowsOf(m).map((r) => [r.pipelineId, (r.rounds || []).map((rd) => [rd.n, rd.pipelineId])]), [['ba22d7fd', [[2, 'res2']]]]);
+  const lv = liveIt('run3', { pipelineId: 'res3', roundOf: resolveMk(3), run: { status: 'running', branch: { roundOf: resolveMk(3) } } });
+  const m2 = buildRunsModel({ history: [origin, done], live: [lv], now: NOW });
+  assert.deepEqual(rowsOf(m2).map((r) => [r.pipelineId, r.rounds.map((rd) => rd.n)]), [['ba22d7fd', [3, 2]]], 'the live fix run joins the stack, not a Running row');
+  assert.equal(rowsOf(m2)[0].rounds[0].request, 'Resolve conflicts with dev');
+  const plain = buildRunsModel({ history: [origin, histIt('other')], now: NOW });
+  assert.deepEqual(rowsOf(plain).map((r) => [r.pipelineId, r.rounds]), [['ba22d7fd', undefined], ['other', undefined]]);
+});
+test('resolve rounds: an archived origin keeps a live fix run as an orphan stack and drops a finished one', () => {
+  const ids = new Set(['ba22d7fd']);
+  const done = histIt('res2', { roundOf: resolveMk(2), run: { status: 'done', round: resolveMk(2) } });
+  assert.equal(rowsOf(buildRunsModel({ history: [done], archivedIds: ids, now: NOW })).length, 0);
+  const lv = liveIt('run3', { pipelineId: 'res3', roundOf: resolveMk(3), run: { status: 'running', branch: { roundOf: resolveMk(3) } } });
+  const m = buildRunsModel({ history: [done], live: [lv], archivedIds: ids, now: NOW });
+  assert.deepEqual(rowsOf(m).map((r) => r.pipelineId), ['res3']);
+});
+
+test('resolve rounds: a working conflict-fix run names its request in the Running line, the group line and the list line', () => {
+  const mk = resolveMk(3, { pipelineId: 'ba22d7fd' });
+  const run = { status: 'running', steps: [{ nodeId: 'n_impl', status: 'start' }], active: [{ nodeId: 'n_impl' }], branch: { roundOf: mk } };
+  const live = [liveIt('run9', { pipelineId: 'res3', roundOf: mk, run })];
+  const top = buildRunsModel({ live, history: [ORIGIN], now: NOW });
+  assert.equal(rowsOf(top).find((r) => r.pipelineId === 'ba22d7fd').roundsLine, 'Running · Round 3 · Resolve conflicts with dev');
+  const grp = buildRunsModel({ live, history: HIST947, groups: [FEATURE], now: NOW });
+  const g = grp.sections[0].rows[0];
+  assert.equal(g.members.find((x) => x.pipelineId === 'ba22d7fd').roundsLine, 'Running · Round 3 · Resolve conflicts with dev');
+  assert.equal(listLine(g, { section: 'running' }), 'Run 3 · Round 3 · Resolve conflicts with dev');
+});

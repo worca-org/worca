@@ -44,3 +44,27 @@ test('s5: setRoundOutcome writes a fix round\'s outcome once; a plain run or a n
   assert.equal(setRoundOutcome('bbbb0001', { kind: 'pushed', sha: 'x' }), false, 'not a round');
   assert.equal(setRoundOutcome('aaaa0009', { kind: 'pushed', sha: 'x' }), false, 'branch is "not json"');
 });
+
+test('a conflict-fix run is a round of the run it resolves: roundsOf lists it with by: resolve; a plain run and a bad marker are not', () => {
+  seedPipelineRow({ id: 'cccc0001', status: 'done', branch: { source: 'dev', feature: 'feat/c' } });
+  seedPipelineRow({ id: 'cccc0002', status: 'running', branch: { source: 'dev', feature: 'feat/c', resolves: { runId: 'cccc0001', member: 'k' },
+    roundOf: { pipelineId: 'cccc0001', round: 2, request: 'Resolve conflicts with dev', by: 'resolve' } } });
+  seedPipelineRow({ id: 'cccc0003', status: 'done', branch: { source: 'dev', feature: 'feat/c', roundOf: { pipelineId: 'cccc0001', round: 3, request: 'fix', by: 'watch', kinds: ['checks'] } } });
+  seedPipelineRow({ id: 'cccc0004', status: 'done', branch: { source: 'dev', feature: 'feat/plain' } });
+  assert.deepEqual(roundsOf(['cccc0001']).get('cccc0001').map((r) => [r.round, r.pipelineId, r.by]), [[2, 'cccc0002', 'resolve'], [3, 'cccc0003', 'watch']]);
+  assert.equal(roundsOf(['cccc0004']).size, 0, 'a plain run has no rounds');
+  assert.equal(nextRound('cccc0001'), 4, 'never collides with the Watch PR round');
+  assert.equal(roundOrigin('cccc0002'), 'cccc0001');
+});
+
+test('nextRound holds a number it handed out until the row exists: two starts in that window never share one; a failed start gives it back', async () => {
+  const { nextRound: next, releaseRound, _resetRounds } = await import('../src/core/shape/rounds.mjs');
+  _resetRounds();
+  seedPipelineRow({ id: 'dddd0001', status: 'done', branch: { source: 'dev', feature: 'feat/d' } });
+  assert.equal(next('dddd0001'), 2);
+  assert.equal(next('dddd0001'), 3, 'the first start has no row yet');
+  releaseRound('dddd0001', 3);
+  assert.equal(next('dddd0001'), 3, 'a released number is handed out again');
+  assert.equal(next('dddd0001', Date.now() + 10 * 60 * 1000), 2, 'holds expire: with no stored round the count restarts');
+  _resetRounds();
+});
