@@ -1,7 +1,7 @@
 ---
 name: deleted-test-covered-elsewhere
 description: Read when a plan deletes or moves a test (a host page's view test too) because the new module's tests cover it: its guards can lose their only pin
-updated: 2026-12-04T15:33:44.714Z
+updated: 2026-12-05T17:42:22.179Z
 author: Denislav Prinov
 ---
 
@@ -73,3 +73,9 @@ throws STALE gets 409 … any other error is still 500", was the only pin of the
 error code (`git grep -n "STALE" -- test`) across the files that stay, not only the cases the list names.
 A sweep red from a FIRED TICKET never shows a 400: the gate's sentence sits in the ticket's `failReason`, and the
 test only reads `'failed' !== 'fired'`. Print `getTicket(id).failReason` before you rule a case deleted or a defect.
+
+**Registers after a deleted test file: `test/ui-boot-speedup.json` is NOT one (chat flow p1t2, 2026-12-05).** Plans list
+it beside `flaky-register.json`, `suite-guard-offenders.json` and `timings.json` ("their entries go too"). It is slice
+11's frozen CI snapshot: `test/ui-boot-speedup.test.mjs` (~:451) pins `files.length === 196` and a sha256 of the whole
+list, so dropping a deleted file's lines turns it red. Leave it and record a deviation. Edit the other three line by
+line (none of the entries is the array's last) and `JSON.parse` each afterwards.
