@@ -791,10 +791,10 @@ async function askCardHandler(req, res) {
               if (short) rescan = { ...rescan, note: short };
               const what = rescan.mode === 'none' ? 'map pruned, not re-scanned'
                 : rescan.runId ? (rescan.mode === 'partial' ? 'partial re-scan (the overview and notes are rewritten)' : 're-scanning the workspace')
-                : rescan.needsModel ? 'no re-scan (the workspace has no scan model yet — pick one with Re-scan on its page)'
+                : rescan.needsModel ? 'no re-scan (the workspace has no scan model yet; pick one with Re-scan on its page)'
                 : `no re-scan (${rescan.skipped || 'it could not start'})`;
               result = { ...result, rescan: rescan.mode, ...(rescan.runId ? { rescanRunId: rescan.runId } : {}),
-                detail: `${result.detail} · ${what}${rescan.note ? ` — ${rescan.note}` : ''}` };
+                detail: `${result.detail} · ${what}${rescan.note ? `, ${rescan.note}` : ''}` };
             }
           }
           emitChanged('workspaces-changed', card.kind === 'create' ? 'created' : card.kind === 'rename' ? 'renamed' : 'members');

@@ -109,7 +109,7 @@ test('a skill that declares hooks: the library\'s hooks finding becomes a red ba
   await act(m.modal, 'Preview');
   assert.equal(body(m.modal).querySelector('.pl-head .badge.red').textContent, 'declares hooks');
   assert.deepEqual([...body(m.modal).querySelectorAll('.sk-consent-note')].map((p) => [p.textContent, p.classList.contains('err')]),
-    [["This skill declares hooks — they run shell commands outside Worca's guardrails when the skill is used.", true]]);
+    [["This skill declares hooks; they run shell commands outside Worca's guardrails when the skill is used.", true]]);
   const row = [...body(m.modal).querySelectorAll('.sk-tree-row')].find((r) => r.querySelector('.mono').textContent === 'SKILL.md');
   assert.deepEqual([...row.querySelectorAll('.sk-flag')].map((f) => [f.textContent, f.title]), [['declares hooks', SKILL_HOOKS_TEXT]]);
   const plain = harness({ over: { 'POST /api/skills/import/preview': { ok: true, status: 200, data: { stage: STAGE, name: 'x', inspection: { ...INS, shellBlocks: 0 } } } } });
@@ -233,11 +233,11 @@ test('Back and Cancel discard the stage; refusals show in the modal (a taken nam
   assert.ok(taken.modal.opened);
   assert.deepEqual(taken.done, []);
   const damaged = harness({ over: { 'POST /api/skills/import': { ok: false, status: 409,
-    data: { error: 'the skill library file skills/library.json is damaged — fix it or remove it' } } } });
+    data: { error: 'the skill library file skills/library.json is damaged; fix it or remove it' } } } });
   type(body(damaged.modal).querySelector('[data-imp="path"]'), '/src/db-migrations');
   await act(damaged.modal, 'Preview');
   await act(damaged.modal, 'Import');
-  assert.equal(msgOf(damaged.modal).textContent, 'the skill library file skills/library.json is damaged — fix it or remove it',
+  assert.equal(msgOf(damaged.modal).textContent, 'the skill library file skills/library.json is damaged; fix it or remove it',
     'the name advice only for a taken name');
   const bad = harness({ over: { 'POST /api/skills/import/preview': { ok: true, status: 200, data: { stage: STAGE, name: 'db-migrations', inspection: LINKED } } } });
   type(body(bad.modal).querySelector('[data-imp="path"]'), '/src/db-migrations');

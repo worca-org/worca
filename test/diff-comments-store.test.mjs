@@ -77,7 +77,7 @@ test('addDiffComment refusals: body cap/empty/author, no patch, bad anchor are a
         assert.throws(() => addDiffComment({
           storeKey: run.key, pipelineId: run.id, patchText: empty,
           path: 'src/a.js', side: 'new', line: 1, body: 'x', author: 'user',
-        }), { message: 'this run has no stored diff — comments cannot be created on it' });
+        }), { message: 'this run has no stored diff; comments cannot be created on it' });
       }
     } },
     { name: 'addDiffComment: an anchor refusal arrives as a DiffCommentError with the AnchorError text', run: () => {

@@ -248,7 +248,7 @@ function readPortHead(raw, side, seen, err) {
   if (!raw || typeof raw !== 'object') { err(`${side}: each port must be an object`); return null; }
   const id = typeof raw.id === 'string' ? raw.id.trim() : '';
   if (id === RESERVED_PORT_ID) {
-    err(`${side}: port id "${RESERVED_PORT_ID}" is reserved — the engine synthesizes the await gate port on every agent node`);
+    err(`${side}: port id "${RESERVED_PORT_ID}" is reserved; the engine synthesizes the await gate port on every agent node`);
     return null;
   }
   if (!PORT_ID_RE.test(id)) { err(`${side}: bad port id "${id}"`); return null; }
@@ -289,7 +289,7 @@ export function readInputs(raw, err, warn, opts = {}) {
     if (loop) port.loop = true;
     if (opts.noPromptFields) {
       for (const field of ['as', 'directive', 'expands']) {
-        if (p[field] !== undefined) err(`inputs.${port.id}: ${field} is a prompt-side field — a script input does not take it`);
+        if (p[field] !== undefined) err(`inputs.${port.id}: ${field} is a prompt-side field; a script input does not take it`);
       }
       out.push(port);
       continue;

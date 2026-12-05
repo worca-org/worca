@@ -48,7 +48,7 @@ test('an engine outside the offered list is NOT_OFFERED', async () => {
 
 test('a gate refusal is NOT_READY in the D13 words, with the docs link and no spawn', async () => {
   const { run, calls } = runner();
-  const gate = async () => ({ message: 'codex is not signed in — run `codex login`', notReady: true });
+  const gate = async () => ({ message: 'codex is not signed in; run `codex login`', notReady: true });
   await assert.rejects(helperCall({ ...base, engine: 'codex', profile: 'none' }, { run, gate }), (e) => {
     assert.equal(e.code, 'NOT_READY');
     assert.equal(e.message, "OpenAI Codex isn't signed in. Sign in, or change the model.");

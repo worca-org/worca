@@ -2503,7 +2503,7 @@ function renameStoredModelPins(db, from, to) {
 const auditV24 = (msg) => console.warn(`[worca] V24: ${msg}`);
 
 /** The pipeline_events line + stderr audit a swept v1 run gets. VERBATIM. */
-export const V1_RUN_RETIRED = 'paused on the v1 engine before the graph rework — not resumable';
+export const V1_RUN_RETIRED = 'paused on the v1 engine before the graph rework, so it is not resumable';
 
 /** Absolute path of the OPEN handle's main database file ('' for :memory:). */
 function mainDbFile(db) {
@@ -2560,7 +2560,7 @@ function backupBeforeV24(db) {
     if (usableBackup(bak)) return;
     throw new Error(`worca cannot take the pre-v24 database backup at ${bak}: `
       + `${err && err.message ? err.message : err}. The v2 upgrade rewrites saved `
-      + 'pipelines, so it refuses to run without one — free disk space or make '
+      + 'pipelines, so it refuses to run without one. Free disk space or make '
       + `${dirname(file)} writable and start worca again.`, { cause: err });
   }
 }
@@ -2618,7 +2618,7 @@ export function reconcileV1Workflows(db, { seed = false } = {}) {
   for (const row of live) {
     archive.run(now, row.id);
     report.archived.push(row.id);
-    auditV24(`archived v1 workflow ${row.id} (${row.name}) — v1 templates are not runnable on the graph engine`);
+    auditV24(`archived v1 workflow ${row.id} (${row.name}): v1 templates are not runnable on the graph engine`);
   }
 
   // 2) Seeds — EXISTING DBs only (fresh installs keep Default only, decision D7).
@@ -2632,7 +2632,7 @@ export function reconcileV1Workflows(db, { seed = false } = {}) {
       if (row) {
         if (row.archived_at) {
           report.seedsSkipped.push(t.id);
-          auditV24(`seed ${t.id} skipped — id held by an archived template`);
+          auditV24(`seed ${t.id} skipped: id held by an archived template`);
         }
         continue;                            // a LIVE v2 row with that id is the user's own
       }
@@ -2702,7 +2702,7 @@ export function reconcileV1Workflows(db, { seed = false } = {}) {
         const left = dropStale.run(wfId, oldId).changes;   // 0 unless the rename was ignored
         if (left) {
           report.overlaysDisplaced += left;
-          auditV24(`${wfId}: dropped ${left} stale "${oldId}" overlay row(s) — "${newId}" already carries a newer value`);
+          auditV24(`${wfId}: dropped ${left} stale "${oldId}" overlay row(s); "${newId}" already carries a newer value`);
         }
       }
     }
@@ -2732,7 +2732,7 @@ export function reconcileV1Workflows(db, { seed = false } = {}) {
     for (const r of stranded) {
       reset.run(DEFAULT_ID, r.project_key);
       report.activeReset.push(r.project_key);
-      auditV24(`project ${r.project_key}: active pipeline ${r.active_workflow_id} was archived — reset to wf_default`);
+      auditV24(`project ${r.project_key}: active pipeline ${r.active_workflow_id} was archived, reset to wf_default`);
     }
   }
   return report;

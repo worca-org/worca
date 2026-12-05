@@ -186,7 +186,7 @@ ignored and the step runs on the run's harness; a review role set to one turns t
 The CLI does the same with `worca workflow list`, `worca workflow export <id> --format json|claude|plugin` and
 `worca workflow import <file>`.
 
-![The Workflows view with the built-in Default pipeline on the full-screen canvas — Task, Clarify, Plan, Refine Plan, Implementation, Review Implementation and End wired port to port, amber loop wires swooping back under the reviewers with ≤3 pills — beside the Library open on its Workflows tab, its architecture, coding, presentation, video and shared folders with coding opened on Default, with the black + and the composer chat pill at the bottom and Auto-layout and the zoom menu bottom right](screenshots/composer.png)
+![The Workflows view with the built-in Default pipeline on the full-screen canvas (Task, Clarify, Plan, Refine Plan, Implementation, Review Implementation and End wired port to port, amber loop wires swooping back under the reviewers with ≤3 pills) beside the Library open on its Workflows tab, its architecture, coding, presentation, video and shared folders with coding opened on Default, with the black + and the composer chat pill at the bottom and Auto-layout and the zoom menu bottom right](screenshots/composer.png)
 
 ### Tests (Labs)
 

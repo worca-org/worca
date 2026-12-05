@@ -146,7 +146,7 @@ test('Forget: a home still requiring servers keeps what it lists; one this Worca
   cacheUnreadable();
   const unread = await post(`/api/mcp/teams/${enc(HOME)}/forget`);
   assert.equal(unread.status, 409);
-  assert.equal((await unread.json()).error, 'this Worca cannot read every MCP server the policy of acme/platform lists — nothing was removed');
+  assert.equal((await unread.json()).error, 'this Worca cannot read every MCP server the policy of acme/platform lists; nothing was removed');
   assert.ok(file('secrets').sets[setId][GH].token, 'a policy this Worca cannot read removes nothing');
   // Every entry of the cached doc is one this build drops: the set greys (it requires nothing readable), yet the team
   // still lists them — Forget removes nothing either.

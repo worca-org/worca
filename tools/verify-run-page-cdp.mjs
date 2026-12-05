@@ -145,7 +145,7 @@ try {
     const m = JSON.parse(e.data);
     if (m.id != null) { const p = pending.get(m.id); pending.delete(m.id); if (p) (m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result)); return; }
     if (m.method === 'Page.loadEventFired') loads += 1;
-    // As run-monitor listens: Log.entryAdded would count the known /slice 404s.
+    // As run-monitor listens: Log.entryAdded would count the 404s of an unknown id.
     if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
     if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push((m.params.args || []).map((a) => a.value || a.description).join(' '));
   };

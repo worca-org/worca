@@ -54,7 +54,7 @@ test('codexAskSupport: a codex with every lockdown feature passes; one missing a
   const all = CODEX_ASK_FEATURES.map((f) => `${f}  stable  true`).join('\n');
   assert.deepEqual(await codexAskSupport({ bin: bin('new', `cat <<'X'\n${all}\nX`) }), {});
   const old = await codexAskSupport({ bin: bin('old', `cat <<'X'\n${CODEX_ASK_FEATURES.filter((f) => f !== 'view_image').map((f) => `${f} stable true`).join('\n')}\nX`) });
-  assert.match(old.refusal, /cannot switch off view_image for a chat — update codex to 0\.162 or newer/);
+  assert.match(old.refusal, /cannot switch off view_image for a chat; update codex to 0\.162 or newer/);
   assert.match((await codexAskSupport({ bin: bin('ancient', 'echo "unknown subcommand" >&2; exit 2') })).refusal, /update codex/);
   assert.match((await codexAskSupport({ bin: join(dir, 'missing') })).refusal, /cannot run .*ENOENT/);
 });
@@ -173,7 +173,7 @@ test('runCodexProcess: a pipeline spawn attaches its stdio servers, fills ${VAR}
   const args = fake.args();
   assert.ok(args.includes('mcp_servers.pg.required=true'));
   assert.equal(args.some((a) => a.startsWith('mcp_servers.web.')), false, 'codex takes stdio servers only');
-  assert.ok(events.some((e) => e.type === 'stderr' && /not attached on codex — remote, and codex attaches stdio servers only: web$/.test(e.text)));
+  assert.ok(events.some((e) => e.type === 'stderr' && /not attached on codex; remote, and codex attaches stdio servers only: web$/.test(e.text)));
   assert.equal(args.join(' ').includes('tok-SECRET'), false, 'values never ride argv');
   assert.equal(fake.env().MCPCHILD_PGPASS, 'tok-SECRET', 'the reference is filled from the spawn env');
   assert.equal(fake.env().MCPSECRET_PG, undefined, 'the secret reaches codex only through the reference');

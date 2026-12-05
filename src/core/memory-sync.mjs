@@ -370,7 +370,7 @@ async function syncBackUnlocked({ root, mount, dirs, baseline, source, now, caps
     // under one (the writable copy itself, `projects/`), is skipped the same way (C8: every folder from the mount down is
     // reached without following a link), so nothing is imported from where it points.
     const folder = await openFolder(dirname(mount), [basename(mount), ...d.rel.split('/')]).catch(() => null);   // an fs error too
-    if (!folder) { warn(`memory: mount dir ${d.rel} is missing — skipped this sync (nothing deleted)`); continue; }
+    if (!folder) { warn(`memory: mount dir ${d.rel} is missing; skipped this sync (nothing deleted)`); continue; }
     try { await syncDir(d, folder); } finally { await folder.close(); }
   }
   return { baseline: next, added, modified, deleted, rejected, total: added.length + modified.length + deleted.length };
@@ -380,7 +380,7 @@ async function syncBackUnlocked({ root, mount, dirs, baseline, source, now, caps
     const junk = [];
     const current = await listMemoryDir(folder.at(), { hashOf: syncHash, onError: (p, err) => { if (err?.code === 'ENAME') junk.push(p); else onError?.(folder.shown(p), err); } });
     if (!(await folder.same())) {
-      warn(`memory: mount dir ${d.rel} changed while it was synced — the rest of it waits for the next sync (nothing deleted)`);
+      warn(`memory: mount dir ${d.rel} changed while it was synced; the rest of it waits for the next sync (nothing deleted)`);
       return;
     }
     const seen = new Set();
@@ -412,11 +412,11 @@ async function syncBackUnlocked({ root, mount, dirs, baseline, source, now, caps
       try { text = await readRegularText(folder.at(`${e.name}.md`)); }
       catch (err) {
         if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') continue;     // vanished between the listing and the read
-        warn(`memory: cannot read ${key}: ${err?.code || err?.message || err} — skipped this sync`); continue;
+        warn(`memory: cannot read ${key}: ${err?.code || err?.message || err}; skipped this sync`); continue;
       }
       // The bytes must be the ones listed and hashed (the listing read them through the folder checked above): a note
       // rewritten or swapped in between waits for the next sync.
-      if (syncHash(text) !== e.hash) { warn(`memory: ${key} changed while it was synced — skipped this sync`); continue; }
+      if (syncHash(text) !== e.hash) { warn(`memory: ${key} changed while it was synced; skipped this sync`); continue; }
       // B19: a mount file the agent EMPTIED is a deletion request — the memory tool set has
       // no unlink (Write/Edit only), and no legitimate memory file is empty (every writer
       // renders a fence). Hand the key to the deletion pass: it mirrors the removal only
@@ -427,14 +427,14 @@ async function syncBackUnlocked({ root, mount, dirs, baseline, source, now, caps
       // deletion request, never a new file, so a full scope must not turn it into a rejection.
       if (!inStore && store.size >= (caps?.maxFilesPerScope ?? Infinity)) { reject(`scope is full (${caps.maxFilesPerScope} files)`); continue; }
       const declared = parseMemoryFile(text).meta.name;
-      if (declared && declared !== e.name) warn(`memory: ${key} declares name "${declared}" — repaired to the filename stem "${e.name}"`);
+      if (declared && declared !== e.name) warn(`memory: ${key} declares name "${declared}"; repaired to the filename stem "${e.name}"`);
       // C7: the store holds the name but the baseline vouches for no store hash — the run never mounted it (a Chat write
       // or another run added it meanwhile, team-only loading hid it). The run still wins, warned, so two runs that add
       // one name never replace each other's note unseen.
       if (inStore && !storeHash) {
-        warn(`memory: ${key} is already in the store and was not mounted by this run — the run's version wins (the store's version is kept in .history)`);
+        warn(`memory: ${key} is already in the store and was not mounted by this run; the run's version wins (the store's version is kept in .history)`);
       } else if (inStore && store.get(e.name) !== storeHash) {
-        warn(`memory: ${key} changed in the store since this run mounted it — the run's version wins (the store's version is kept in .history)`);
+        warn(`memory: ${key} changed in the store since this run mounted it; the run's version wins (the store's version is kept in .history)`);
       }
       let repaired;
       try {
@@ -460,18 +460,18 @@ async function syncBackUnlocked({ root, mount, dirs, baseline, source, now, caps
       if (!store.has(name)) { delete next[key]; continue; }                   // already gone from the store (or never accepted)
       const storeHash = storeHashOf(baseline[key]);
       if (storeHash === null) {                                               // the store never vouched for this key (P1 marker / invalid name)
-        warn(`memory: ${key} was deleted by the run after a rejected write — the store's version is kept`);
+        warn(`memory: ${key} was deleted by the run after a rejected write; the store's version is kept`);
         delete next[key]; continue;
       }
       if (store.get(name) !== storeHash) {
-        warn(`memory: ${key} was deleted by the run but changed in the store since this run mounted it — kept`);
+        warn(`memory: ${key} was deleted by the run but changed in the store since this run mounted it; kept`);
         delete next[key]; continue;
       }
       // One note the store cannot remove (its snapshot fails, an fs error) never stops the sync: warned, and its key kept so
       // the next sync tries again.
       try { await removeMemory(root, d.scope, name, { source, now, snapshot: snapshotOnce }); }
       catch (err) {
-        warn(`memory: ${key} was deleted by the run, but the store could not remove it (${err?.code || err?.message || err}) — kept; the next sync tries again`);
+        warn(`memory: ${key} was deleted by the run, but the store could not remove it (${err?.code || err?.message || err}); kept; the next sync tries again`);
         continue;
       }
       delete next[key];

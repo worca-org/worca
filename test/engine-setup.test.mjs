@@ -113,8 +113,8 @@ test('the status line: asking, not installed, installed but not ready, a broker 
     { ok: false, text: `${missing} Then check again (restart the UI if PATH changed).` });
   assert.deepEqual(setupStatusLine('qwen', { bin: 'qwen', installed: false, missing: null }),
     { ok: false, text: 'qwen was not found. Install it. Then check again (restart the UI if PATH changed).' }, 'no reason given: still what to do');
-  assert.deepEqual(setupStatusLine('codex', { bin: 'codex', installed: true, ready: false, reason: 'Codex is not signed in — run codex login.' }),
-    { ok: false, text: 'Found codex, but it is not ready yet: Codex is not signed in — run codex login. Sign it in, then check again.' });
+  assert.deepEqual(setupStatusLine('codex', { bin: 'codex', installed: true, ready: false, reason: 'Codex is not signed in; run codex login.' }),
+    { ok: false, text: 'Found codex, but it is not ready yet: Codex is not signed in; run codex login. Sign it in, then check again.' });
   assert.deepEqual(setupStatusLine('goose', { bin: '/opt/goose', installed: true, ready: false, broker: true, reason: 'This worca runs Claude Code only' }),
     { ok: false, text: 'This worca runs Claude Code only.' });
   assert.deepEqual(setupStatusLine('copilot', { bin: 'copilot', installed: true, ready: true, reason: null }), { ok: true, text: 'Found copilot. You\'re set.' });

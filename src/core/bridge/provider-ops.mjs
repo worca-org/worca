@@ -103,7 +103,7 @@ export async function beginCopilotLogin({ fetch: f } = {}) {
 export async function pollCopilotLogin(deviceCode, { fetch: f } = {}) {
   sweepSessions();
   const s = sessions.get(deviceCode);
-  if (!s) return { error: 'unknown or expired sign-in session — start again' };
+  if (!s) return { error: 'unknown or expired sign-in session; start again' };
   const eh = s.enterpriseHost;
   const r = await pollDeviceFlow(deviceCode, { fetch: f, enterpriseHost: eh });
   if (r.pending) { if (r.interval) s.interval = r.interval; return { pending: true, interval: s.interval }; }
@@ -118,7 +118,7 @@ export async function pollCopilotLogin(deviceCode, { fetch: f } = {}) {
   } catch (err) {
     // Nothing is stored on a refusal; the token was never kept, so it is not a "stored token" that "failed".
     if (err && err.code === 'AUTH') return { error: copilotRefusalText({ host: eh || 'github.com', status: err.status, login, github: err.github, via: 'sign-in' }) };
-    return { error: err && err.code === 'EXCHANGE' ? `signed in as ${login || 'GitHub user'}, but the account has no Copilot access — ${err.message}` : (err.message || String(err)) };
+    return { error: err && err.code === 'EXCHANGE' ? `signed in as ${login || 'GitHub user'}, but the account has no Copilot access: ${err.message}` : (err.message || String(err)) };
   }
   try {
     // Re-checks the host where the token is committed: the person may have changed it since the sign-in began.
@@ -422,7 +422,7 @@ export async function endpointModelsForImport({ baseUrl, apiKey: entryKey = '', 
   const base = endpointBase(baseUrl || p.baseUrl);
   const ownKey = typeof entryKey === 'string' ? entryKey.trim() : '';
   if (ownKey && brokerEnabled()) refuseWithBroker('store a model key');
-  if (ownKey && modelEnvRef(ownKey) && !resolveProviderSecret(ownKey, process.env, null)) throw new Error(`${ownKey} is not set in worca's environment — export it where worca starts`);
+  if (ownKey && modelEnvRef(ownKey) && !resolveProviderSecret(ownKey, process.env, null)) throw new Error(`${ownKey} is not set in worca's environment; export it where worca starts`);
   let out;
   const route = brokerEnabled() ? routeUpstream({ provider: 'openai', baseUrl: base }, { slots: (await brokerInfo()).slots || [] }) : null;
   if (route && route.error) throw new Error(route.error);
@@ -667,7 +667,7 @@ export function formatOpenRouterKeyInfo(info) {
  * @returns {Promise<{ok:true, models?:number, openrouter:object, detail:string}|{ok:false, message:string}>}
  */
 async function testOpenRouterKey(base, key, f) {
-  if (!key) return { ok: false, message: 'no API key configured — OpenRouter lists models without one, but every call needs it' };
+  if (!key) return { ok: false, message: 'no API key configured; OpenRouter lists models without one, but every call needs it' };
   try {
     const r = await f(`${base}/models`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000) });
     if (r.status === 401 || r.status === 403) return { ok: false, message: `authentication failed (${r.status})` };
@@ -675,10 +675,10 @@ async function testOpenRouterKey(base, key, f) {
     const j = await r.json().catch(() => null);
     const n = j && Array.isArray(j.data) ? j.data.length : undefined;
     const info = await openRouterKeyInfo(base, key, { fetch: f });
-    if (!info) return { ok: false, message: 'authentication failed — OpenRouter did not accept the key (its /key check failed)' };
+    if (!info) return { ok: false, message: 'authentication failed; OpenRouter did not accept the key (its /key check failed)' };
     return { ok: true, ...(n !== undefined ? { models: n } : {}), openrouter: info, detail: formatOpenRouterKeyInfo(info) };
   } catch (err) {
-    return { ok: false, message: `endpoint unreachable — ${err && err.message ? err.message : String(err)}` };
+    return { ok: false, message: `endpoint unreachable: ${err && err.message ? err.message : String(err)}` };
   }
 }
 
@@ -737,6 +737,6 @@ export async function testProviderConnection(name, { fetch: f = globalThis.fetch
     const n = j && Array.isArray(j.data) ? j.data.length : undefined;
     return { ok: true, ...(n !== undefined ? { models: n } : {}) };
   } catch (err) {
-    return { ok: false, message: `endpoint unreachable — ${err && err.message ? err.message : String(err)}` };
+    return { ok: false, message: `endpoint unreachable: ${err && err.message ? err.message : String(err)}` };
   }
 }

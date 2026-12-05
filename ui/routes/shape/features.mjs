@@ -4,6 +4,7 @@ import { releaseVersionHint } from '../../../src/core/draft-release.mjs';
 import { actorOf } from '../../../src/core/identity.mjs';
 import { cancelRest, clashHoldOf, clashRefusalOf, currentFeatureId, featureShipSuggestion, featureThread, featureView, listShapePlans, rechainWaiting, replanRest, resumeFeature, setApproveEach, setFeatureAcceptance, shaperCard, sliceOfPipeline, storedAgentFacts } from '../../../src/core/shape/features.mjs';
 import { shaperSmallRunsOn } from '../../../src/core/shape/small-runs.mjs';
+import { getDb } from '../../../src/core/db.mjs';
 import { getTicket } from '../../../src/core/scheduler.mjs';
 import { verifyCheckOfPipeline, acknowledgeFinding } from '../../../src/core/shape/verifier.mjs';
 import { normalizeAcceptance } from '../../../src/shared/shape/acceptance.mjs';
@@ -13,9 +14,11 @@ import { SHIP_LOCK, shipLocked } from '../../../src/core/shape/ship-lock.mjs';
 import { prAutoFinisher } from '../../../src/core/pr-auto-finish.mjs';
 import { engineRefusalFor } from '../../../src/shared/engine-switch.mjs';
 import { parseReleaseChoice } from '../../../src/shared/release-version.mjs';
-import { ResumeError, badRequest, broadcastFeature, emitChanged, featureShipping, findShipCardIn, flipCard, isFinishingRun, liveRunEntry, liveSliceOf, resumeRun, scheduleVerb, schedulerTick, shipCtxOf, shipFeatureNow } from '../../server.mjs';
+import { ResumeError, badRequest, broadcastFeature, emitChanged, featureShipping, findShipCardIn, flipCard, isFinishingRun, liveRunEntry, liveSliceOf, offerShipCard, resumeRun, scheduleVerb, schedulerTick, shipCtxOf, shipFeatureNow } from '../../server.mjs';
 
 export function register(app) {
+/** A pipeline row exists: the lookups below tell a plain run (200, empty body) from an id that is not a run (404). */
+const pipelineKnown = (id) => !!getDb().prepare('SELECT 1 FROM pipelines WHERE id = ?').get(String(id));
 /** F29: an async handler never lets a throw escape (Express 4, no unhandledRejection handler). /api/resume's mapping. */
 function shapeRouteError(res, err) {
   if (res.headersSent) return;
@@ -56,7 +59,7 @@ app.get('/api/shape/pipelines/:pid/slice', async (req, res) => {
     if (!out) {
       // A Verifier's run is no slice: with the flag on it answers its feature alone, for its stop's link (no slice fields).
       const check = shaperSmallRunsOn() ? verifyCheckOfPipeline(req.params.pid) : null;
-      if (!check) return res.status(404).json({ error: 'not a slice' });
+      if (!check) return pipelineKnown(req.params.pid) ? res.json({ slice: null }) : res.status(404).json({ error: 'not a slice' });   // a plain run answers 200 and empty
       const featureId = currentFeatureId(check.featureId);
       return res.json({ verifier: true, featureId, threadId: featureThread(featureId)?.threadId || null });
     }
@@ -71,7 +74,7 @@ app.get('/api/shape/pipelines/:pid/card', (req, res) => {
   try {
     // shaped: the entry's in-memory shaping (state.shaping is never persisted). A settled entry still carries it.
     const out = shaperCard(req.params.pid, { live: liveSliceOf, finishing: isFinishingRun, shaped: (pid) => !!liveRunEntry(pid)?.orch?.state?.shaping });
-    if (!out) return res.status(404).json({ error: 'not a shaped run' });
+    if (!out) return pipelineKnown(req.params.pid) ? res.json({ card: null }) : res.status(404).json({ error: 'not a shaped run' });
     res.json(out);
   } catch (err) { shapeRouteError(res, err); }
 });
@@ -99,6 +102,13 @@ app.post('/api/shape/features/:id/resume', async (req, res) => {
     if (out.action === 'none') {
       const verify = featureView(req.params.id, { live: liveSliceOf, finishing: isFinishingRun }).verify;
       return res.status(409).json(verify ? { code: 'NOTHING_TO_RESUME', error: 'nothing to resume now: the Verifier is not stopped, a run or round is not over, or the Shaper Labs switch is off' } : { error: 'no slice is stopped' });
+    }
+    if (out.action === 'verified') {
+      // No criteria left to verify: the skip check is on record, so Ship is offered here (there is no run whose settle would).
+      broadcastFeature(req.params.id);
+      const last = featureView(req.params.id, { live: liveSliceOf, finishing: isFinishingRun })?.slices.at(-1)?.pipelineId || null;
+      await Promise.resolve(offerShipCard(last)).catch((err) => console.error(`[worca-ui] ship card failed: ${err?.message || err}`));
+      return res.json({ ok: true, verified: true });
     }
     let runId = null;
     let held = null;

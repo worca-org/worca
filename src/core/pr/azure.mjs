@@ -95,7 +95,7 @@ export function fitDescription(body, max = DESCRIPTION_MAX) {
 }
 
 export function forkRefusal(baseRepo) {
-  return `Azure DevOps pull requests between repositories (forks) are not supported yet — push to ${baseRepo?.name || 'the base remote'}.`;
+  return `Azure DevOps pull requests between repositories (forks) are not supported yet; push to ${baseRepo?.name || 'the base remote'}.`;
 }
 
 /** { ok } | { ok:false, reason } — no network. */

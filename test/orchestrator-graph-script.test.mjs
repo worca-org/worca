@@ -172,13 +172,13 @@ test('preflight: a script key missing from the registry refuses the run with the
   const orch = createOrchestrator({ projectDir: dir, workflowId, prompt: 'demo', claude: { mock: true }, auto: true, scriptsDir: empty });
   const res = await orch.run();
   assert.equal(res.status, 'error');
-  assert.match(String(res.error), /unknown script "runTests" — no such key in the registry/);
+  assert.match(String(res.error), /unknown script "runTests"; no such key in the registry/);
 });
 
 // ── python cards (workbench spec §7 / W4) ─────────────────────────────────────
 const PROBE = await probePython();
 const pySkip = PROBE.ok ? false : `no python on this host: ${PROBE.reason}`;
-const NO_PYTHON = 'script "runTests" needs python 3.8 or newer — none found on this machine (set WORCA_PYTHON)';
+const NO_PYTHON = 'script "runTests" needs python 3.8 or newer; none found on this machine (set WORCA_PYTHON)';
 
 /** The same gate card, as a PYTHON program. */
 function pythonScriptLayer() {

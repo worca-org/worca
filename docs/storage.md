@@ -258,10 +258,10 @@ project's working tree, so nothing is ever committed to your repo.
 and plugin `secrets.json`, `proxy-login.json`, each 0600), then deletes `worca-vault.enc` and the OS key item (or
 `worca-vault.key`) and `secrets-notice.json`. Moved-aside copies stay. See [Secrets and the vault](secrets.md).
 
-Everything that used to be a per-run `.json`/`.md` control file —
+Everything that used to be a per-run `.json`/`.md` control file (
 `clarify.json`, `clarify-answers.json`, `*-review-cycleN.json`, `state.json`,
 `pipeline.md`, plus `meta.json` and the per-project `config.json` and global
-`workflows/*.json` — is a **row in `worca-cc.db`** instead. Only the
+`workflows/*.json`) is a **row in `worca-cc.db`** instead. Only the
 plan/review **markdown**, `prompt.md`, and `extras/` remain on disk (their
 existence is indexed in the database).
 
@@ -490,22 +490,22 @@ The Runs list's groups (runs redesign §3.3) are the one new named state of the 
 
 Because state is machine-wide and keyed by repo identity, **Runs** in the
 sidebar (and `GET /api/history`) lists live, scheduled and finished runs across
-every project on the machine — backed by indexed SQL queries.
+every project on the machine, backed by indexed SQL queries.
 
-![Runs page — runs from nimbus-crm, lumen-docs and nimbus-web grouped by project, one scheduled and one stopped, with the finished run Paginate the search endpoint open: Ready to ship, 17m 2s, $3.65, +29 −2 across 4 files](screenshots/history.png)
+![Runs page: runs from nimbus-crm, lumen-docs and nimbus-web grouped by project, one scheduled and one stopped, with the finished run Paginate the search endpoint open: Ready to ship, 17m 2s, $3.65, +29 −2 across 4 files](screenshots/history.png)
 
 ## First-launch migration
 
 The first time you run this version, Worca imports any pre-existing JSON state
 **found under `~/.worca-cc`** into `worca-cc.db` (in a single transaction) and
 moves the consumed files into a timestamped `~/.worca-cc/backup-<ts>/`
-directory (mirroring the old layout); this is one-way — the new version reads
+directory (mirroring the old layout); this is one-way; the new version reads
 only the database, so to roll back you stop Worca, restore the files from
 `backup-<ts>/`, and downgrade.
 
 There is **no** migration from the pre-rebrand home directory that older,
 differently-named releases used: this version only ever looks at `~/.worca-cc`,
 so if you are upgrading you must move your old state there **by hand before
-the first launch** — otherwise Worca simply starts up empty, with no warning.
+the first launch**; otherwise Worca simply starts up empty, with no warning.
 (Separately, any very old `<projectDir>/ai-artifacts/` directories from before
 the external-store change are left in place and ignored.)

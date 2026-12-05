@@ -2727,7 +2727,7 @@ test('project card (ChatCreate board): Name / Folder / Kind rows; Create / Decli
   ctx.doc.querySelector('[data-ask-projectcard="proposed"] [data-ask-project-decline]').click(); await ctx.tick();
   assert.deepEqual(rec.cardPosts.at(-1), ['card_00000022', { state: 'declined' }]);
   push('card_00000022', 'declined', {}, 8);
-  assert.ok([...ctx.doc.querySelectorAll('.ask-card-stub')].some((x) => x.textContent === 'Declined — Create landing-page'));
+  assert.ok([...ctx.doc.querySelectorAll('.ask-card-stub')].some((x) => x.textContent === 'Declined: Create landing-page'));
 });
 
 // P5: lib is a Folder member — the card's members carry workMode 'folder', the live list carries vcs.
@@ -3411,6 +3411,15 @@ test('source branch, project card under require: the field asks for a branch, ev
       assert.equal(branchHint(cardEl), null);
       assert.equal(srcSelOf(cardEl).value, 'main');
       assert.equal(cardEl.querySelector('[data-ask-card-start]').disabled, false);
+    } },
+    { name: 'one branch: preselected under require (Start enabled); Auto keeps the placeholder', run: async () => {
+      const req = await openWithCard(PROJECT_CARD, { sourceBranchMode: 'require', branches: ['main'] });
+      const cardEl = req.doc.querySelector('.ask-card');
+      assert.equal(srcSelOf(cardEl).value, 'main');
+      assert.equal(branchHint(cardEl), null);
+      assert.equal(cardEl.querySelector('[data-ask-card-start]').disabled, false);
+      const cur = await openWithCard(PROJECT_CARD, { branches: ['main'] });
+      assert.equal(srcSelOf(cur.doc.querySelector('.ask-card')).value, '');
     } },
     { name: 'the empty and failed hints point to the chat; the project-layer hint names the project Settings', run: async () => {
       const empty = await openWithCard(PROJECT_CARD, { sourceBranchMode: 'require', branches: [] });

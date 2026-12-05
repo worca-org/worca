@@ -77,9 +77,9 @@
     },
     "api: dev run, flag on": {
       "slice": {
-        "status": 404,
+        "status": 200,
         "keys": [
-          "error"
+          "slice"
         ]
       }
     },

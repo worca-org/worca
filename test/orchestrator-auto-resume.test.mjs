@@ -120,7 +120,7 @@ test('a rate-limited classifier call is retried and the run proceeds on its shap
     const res = await orch.run();
     assert.equal(res.status, 'done', res.error);
     assert.equal(calls, 3);
-    assert.equal(logs.filter((l) => /auto: classifier rate_limit — retrying in/.test(l.text || '')).length, 2);
+    assert.equal(logs.filter((l) => /auto: classifier rate_limit; retrying in/.test(l.text || '')).length, 2);
     const st = orch.getState();
     assert.notEqual(st.stepper.auto.via, 'fallback', 'the retried classifier decided the workflow');
     const billed = listSubAgents(st.id).find((s) => s.id === 'auto-classify-1');

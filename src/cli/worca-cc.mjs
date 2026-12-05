@@ -306,7 +306,7 @@ function budgetRefusalDetail(b) {
     + `resets ${when} (in ${days}d ${hours}h)`;
 }
 
-const HELP = `worca — node-graph multi-agent pipelines
+const HELP = `worca: node-graph multi-agent pipelines
 
 Usage:
   worca <subcommand> [args]
@@ -388,7 +388,7 @@ Options:
                            (comma-separated; repeatable)
   --model <m>              Claude model id
   --engine <name>          Agent harness for the pipeline's agent nodes: claude (default) | codex (beta) | copilot (beta) | cursor (beta) | gemini (beta) | goose (beta) | opencode (beta) | qwen (beta)
-  --exec-env <name>        Where agent and script steps execute: local (default) or a registered backend —
+  --exec-env <name>        Where agent and script steps execute: local (default) or a registered backend:
                            e2b (one E2B sandbox per run; docs/e2b.md) | docker (one local container per run;
                            docs/local-sandbox.md). List them: worca exec-env list
   --allow-unguarded-engine Run on an engine that cannot fully enforce the guardrail set's permission rules
@@ -396,10 +396,10 @@ Options:
                            (default: the install's default set, Normal on a new install)
   --permission-mode <m>    Claude permission mode: default | acceptEdits | plan |
                            bypassPermissions (default acceptEdits)
-  --workflow <id>          Saved pipeline template to run (default: wf_default — the built-in graph)
+  --workflow <id>          Saved pipeline template to run (default: wf_default, the built-in graph)
                            auto (= wf_auto) lets worca pick the workflow per task
   --no-human               Auto workflow only: no proposal, no clarify, no agent questions (loop-budget, recovery, cost and error pauses still apply)
-  --memory-scope <s>       Memory defragment workflow only: global | project — the scope the
+  --memory-scope <s>       Memory defragment workflow only: global | project: the scope the
                            run restructures (--workflow wf_memory_defrag needs it; no --prompt needed)
   --no-memory              Run without worca memory: no notes load and none are written (to measure what memory is worth)
   --source-branch <name>   Branch to fork the per-run worktree from (default: current HEAD)
@@ -408,7 +408,7 @@ Options:
                            fast-forwards the source to it when it finishes (not with --branch)
   --mock                   Offline mock mode (no claude, no tokens)
   --at <when>              Run ONCE, later: "02:00", "tomorrow 02:00", "+90m", "2026-09-19 02:00",
-                           or ISO 8601 with an offset. Needs a Worca server up at that time — or --wait
+                           or ISO 8601 with an offset. Needs a Worca server up at that time, or --wait
   --wait                   With --at: hold this terminal and start the run here when it is due
   --every <pattern>        Repeat: "day 03:30", "weekdays 02:00", "day 09:00,17:00", "15m 09:00-18:00 weekdays"
   --cron "<m h dom mon dow>"   Repeat (cron subset: */N, ranges, lists + days of week or one day of month)
@@ -529,7 +529,7 @@ async function askClarify(rl, questions) {
 async function askGate(rl, issues, header) {
   out('');
   // A graph run names the wire and its budget (`? Loop gate · Reviewer → Implementer  3/3 cycles used`).
-  out(c('yellow', c('bold', header || 'Loop gate — maximum cycles reached.')));
+  out(c('yellow', c('bold', header || 'Loop gate: maximum cycles reached.')));
   out(c('yellow', 'Open critical/major issues:'));
   if (!issues || issues.length === 0) {
     out('  (none reported)');
@@ -560,7 +560,7 @@ async function askRecovery(rl, recovery) {
   const rec = recovery || {};
   const options = Array.isArray(rec.options) && rec.options.length ? rec.options : promptOptions({ outcome: 'pause' });
   out('');
-  out(c('yellow', c('bold', `Recoverable ${String(rec.cls || 'error').replace('_', ' ')} error — the pipeline could not reach the model.`)));
+  out(c('yellow', c('bold', `Recoverable ${String(rec.cls || 'error').replace('_', ' ')} error. The pipeline could not reach the model.`)));
   if (rec.message) out(c('gray', `  ${rec.message}`));
   if (rec.network) {
     const until = new Date(rec.network.until).toTimeString().slice(0, 5);
@@ -589,7 +589,7 @@ async function askWorkflow(rl, workflow) {
   out('');
   for (const line of formatWorkflowProposal(workflow)) out(c('yellow', line));
   out('  a) Accept and run');
-  out('  r) Revise — describe what to change');
+  out('  r) Revise: describe what to change');
   out('  c) Cancel the run');
   for (;;) {
     const raw = (await question(rl, c('cyan', 'Choose [a/r/c]: '))).trim().toLowerCase();
@@ -657,7 +657,7 @@ async function attachAndDrive(orch, flags, start) {
     const hint = flags.humanInLoop === false
       ? '--no-human leaves the loop-budget and recovery gates interactive; pass --yes for a non-interactive run.'
       : 'pass --yes for a non-interactive run.';
-    fail(`stdin cannot answer prompts (it is /dev/null or closed) — ${hint}`);
+    fail(`stdin cannot answer prompts (it is /dev/null or closed); ${hint}`);
   }
   const rl = flags.auto ? null : makeRl();
   let answering = false; // serialize interactive prompts vs. log rendering
@@ -672,7 +672,7 @@ async function attachAndDrive(orch, flags, start) {
   const abandonAnswer = (err) => {
     if (orch.pauseRequested || !orch.state || orch.state.status !== 'running') return;
     answerFailure = err;
-    process.stderr.write('worca: cannot continue without an answer — stopping the run. '
+    process.stderr.write('worca: cannot continue without an answer; stopping the run. '
       + 'Use --yes for a non-interactive run.\n');
     // Deferred by ONE microtask, for the same reason answers are: _ask emits
     // `question` BEFORE it parks pendingQuestion, so a SYNCHRONOUS throw in the
@@ -853,7 +853,7 @@ async function attachAndDrive(orch, flags, start) {
   orch.on('recovery-auto', ({ id }) => {
     // The network came back and the harness answered Retry: close the readline prompt it made moot.
     if (promptAbort && promptAbort.questionId === id) promptAbort.abort();
-    out(c('green', 'Network back — retrying.'));
+    out(c('green', 'Network back. Retrying.'));
   });
 
   // Ctrl+C: 1st -> graceful pause (falls back to stop when not pausable);
@@ -893,7 +893,7 @@ async function attachAndDrive(orch, flags, start) {
       process.stderr.write(`worca: the run did not pause within ${Math.round(graceMs / 1000)} s of SIGTERM; exiting\n`);
       process.exit(143);
     }, graceMs).unref();
-    out(c('yellow', '\nSIGTERM received — pausing the run…'));
+    out(c('yellow', '\nSIGTERM received; pausing the run…'));
     orch.pauseForSignal('SIGTERM');
   };
   process.on('SIGTERM', onSigterm);
@@ -926,12 +926,12 @@ async function attachAndDrive(orch, flags, start) {
       if (result.detail) out(c('red', `  ${result.detail}`));
       out(c('yellow', 'Nothing was discarded: the worktree and the run position are kept.'));
     } else if (result.reason === REASON.RECOVERABLE) {
-      out(c('yellow', c('bold', 'Pipeline paused on a recoverable error — resume once it clears.')));
+      out(c('yellow', c('bold', 'Pipeline paused on a recoverable error; resume once it clears.')));
       if (result.detail) out(c('yellow', `  ${result.detail}`));
       out(c('yellow', 'Nothing was discarded: the worktree and the run position are kept.'));
     } else if (result?.reason) {
       const label = describePauseReason(result.reason) || result.reason;
-      out(c('yellow', `Pipeline paused: ${label}${result.detail ? ` — ${result.detail}` : ''}`));
+      out(c('yellow', `Pipeline paused: ${label}${result.detail ? `; ${result.detail}` : ''}`));
     } else {
       out(c('yellow', 'Pipeline paused.'));
     }
@@ -967,7 +967,7 @@ async function attachAndDrive(orch, flags, start) {
 // answering there is the EXPECTED state — print where it is and how to restart
 // it, exit 0. Only a port held by some other program is an error (exit 1).
 
-const UI_HELP = `worca ui — the web UI server
+const UI_HELP = `worca ui: the web UI server
 
 Usage:
   worca ui [start] [--port <n>] [--open] [--mock]   Start the UI (default http://127.0.0.1:${DEFAULT_UI_PORT})
@@ -1098,7 +1098,7 @@ async function uiStop(a, { quiet = false } = {}) {
       if (!quiet) out(`Worca UI is not running on port ${port}.`);
       return 0;
     case 'busy':
-      process.stderr.write(`worca: port ${port} is in use by another program, not a Worca UI — nothing to stop.\n`);
+      process.stderr.write(`worca: port ${port} is in use by another program, not a Worca UI; nothing to stop.\n`);
       return 1;
     case 'timeout':
       process.stderr.write(`worca: the Worca UI on port ${port}${r.pid ? ` (pid ${r.pid})` : ''} did not exit in time.\n`);
@@ -1136,7 +1136,7 @@ async function cmdUi(argv) {
     return 0;
   }
   if (argv[0] && !argv[0].startsWith('-')) {
-    if (!verbs.has(argv[0])) fail(`unknown ui command "${argv[0]}" — expected one of: start, stop, restart, status (see: worca ui help)`);
+    if (!verbs.has(argv[0])) fail(`unknown ui command "${argv[0]}"; expected one of: start, stop, restart, status (see: worca ui help)`);
     verb = argv[0];
     rest = argv.slice(1);
   }
@@ -1211,7 +1211,7 @@ async function teamMemoryHint(dir) {
     const { detectTeamMemory } = await import('../core/memory-team.mjs');
     if (await detectTeamMemory(dir) !== true) return;
     const here = resolve(process.cwd()) === resolve(dir);
-    out(`team memory is available for this repo — \`worca memory team on${here ? '' : ` --project ${JSON.stringify(dir)}`}\``);
+    out(`team memory is available for this repo: \`worca memory team on${here ? '' : ` --project ${JSON.stringify(dir)}`}\``);
   } catch { /* a hint never blocks `worca add` */ }
 }
 
@@ -1484,7 +1484,7 @@ async function cmdDoctor() {
     // even a DB read.
     const mode = runRootMode();
     if (mode !== 'detached') {
-      out(`legacy worktrees: skipped (run-root mode is "${mode}" — that base holds every live and paused run)`);
+      out(`legacy worktrees: skipped (run-root mode is "${mode}"; that base holds every live and paused run)`);
       return 0;
     }
     const projects = await listProjects();
@@ -1703,7 +1703,7 @@ async function cmdResume(argv) {
   if (model) {
     const { catalogHasModel, modelRunsOn, enginesOfModel } = await import('../core/config.mjs');
     const target = engine || saved.resumePoint?.claude?.engine || 'claude';
-    if (!catalogHasModel(model)) { process.stderr.write(`worca resume: unknown model "${model}" — add it to the catalog first\n`); return 1; }
+    if (!catalogHasModel(model)) { process.stderr.write(`worca resume: unknown model "${model}"; add it to the catalog first\n`); return 1; }
     if (modelRunsOn(model, target) === false) {
       process.stderr.write(`worca resume: model "${model}" runs on ${(enginesOfModel(model) || []).join(' or ')}, not on ${target}\n`);
       return 1;
@@ -1797,7 +1797,7 @@ async function cmdResume(argv) {
 // cmdResume) so non-plugin invocations never load the plugin machinery.
 // Exit codes: 0 ok, 1 failure/abort, 2 usage/validation errors (fail()).
 
-const PLUGIN_HELP = `worca plugin — manage worca-cc plugins (task sources, agents, skills, workflows)
+const PLUGIN_HELP = `worca plugin: manage worca-cc plugins (task sources, agents, skills, workflows)
 
 Usage:
   worca plugin add <repo-url>                     Register a plugin marketplace (alias of: worca marketplace add)
@@ -1824,7 +1824,7 @@ Usage:
 Exit codes: 0 ok, 1 failure, 2 usage/validation errors.
 `;
 
-const MARKETPLACE_HELP = `worca marketplace — manage plugin marketplaces (repos whose plugins show up as installable)
+const MARKETPLACE_HELP = `worca marketplace: manage plugin marketplaces (repos whose plugins show up as installable)
 
 Usage:
   worca marketplace add <repo-url|owner/repo|path>   Register + sync a marketplace
@@ -1832,12 +1832,12 @@ Usage:
   worca marketplace refresh [id]                     Re-sync one marketplace (or all)
   worca marketplace remove <id> [--yes]              Unregister (installed plugins remain)
 
-Removing a marketplace only removes discovery — already-installed plugins keep
+Removing a marketplace only removes discovery; already-installed plugins keep
 working, including updates (install provenance lives in plugins.lock.json).
 Exit codes: 0 ok, 1 failure, 2 usage/validation errors.
 `;
 
-const WORKFLOW_HELP = `worca workflow — export a saved workflow (as a Claude Code skill, as
+const WORKFLOW_HELP = `worca workflow: export a saved workflow (as a Claude Code skill, as
 shareable JSON, or as a Worca plugin) and import one shared as JSON
 
 Usage:
@@ -1872,7 +1872,7 @@ Options (plugin):
   --dry-run                Show the classification; write nothing (with --marketplace: also the
                            index change and the PR body; nothing is pushed)
 
-Import: the id is minted from the name; a name already in use gets a " (2)" suffix —
+Import: the id is minted from the name; a name already in use gets a " (2)" suffix;
 nothing is ever overwritten. A workflow that needs agents you do not have is refused;
 ask its author for the plugin export instead.
 
@@ -1948,12 +1948,12 @@ function contribSummary(x) {
 async function printInventory(inv) {
   const i = inv || {};
   for (const s of i.taskSources || []) {
-    out(`  task source: ${s.id} (${s.displayName})${s.secrets?.length ? ` — secrets: ${s.secrets.join(', ')}` : ''}`);
+    out(`  task source: ${s.id} (${s.displayName})${s.secrets?.length ? `, secrets: ${s.secrets.join(', ')}` : ''}`);
   }
   for (const ch of i.chatChannels || []) {
     const dirs = [ch.inbound && 'inbound', ch.outbound && 'outbound'].filter(Boolean).join('+');
-    out(`  chat channel: ${ch.id} (${ch.platform}, ${dirs}, persistent worker)${ch.secrets?.length ? ` — secrets: ${ch.secrets.join(', ')}` : ''}`);
-    if (ch.inbound) out('    WARNING: inbound chat can pause/stop/approve runs — bot token or allowed-chat membership controls worca-cc');
+    out(`  chat channel: ${ch.id} (${ch.platform}, ${dirs}, persistent worker)${ch.secrets?.length ? `, secrets: ${ch.secrets.join(', ')}` : ''}`);
+    if (ch.inbound) out('    WARNING: inbound chat can pause/stop/approve runs; bot token or allowed-chat membership controls worca-cc');
   }
   for (const a of i.agents || []) {
     out(`  agent: ${a.key}${a.tools?.length ? ` (tools: ${a.tools.join(', ')})` : ''}`);
@@ -1961,7 +1961,7 @@ async function printInventory(inv) {
     if (forms.length) {
       const types = Array.isArray(a.fileTypes) ? a.fileTypes : [];
       out(`    ${forms.length} form${forms.length === 1 ? '' : 's'}: ${forms.join(', ')}`
-        + (types.length ? ` — may display ${types.join(', ')} from the run folder` : ''));
+        + (types.length ? `, may display ${types.join(', ')} from the run folder` : ''));
     }
   }
   for (const s of i.scripts || []) {
@@ -1973,7 +1973,7 @@ async function printInventory(inv) {
   if (summary) out(`  ${summary}`);
   const notice = await pythonNoticeFor(i.scripts);
   if (notice) out(c('yellow', `  ${notice}`));
-  for (const s of i.mcpServers || []) out(`  MCP server: ${s.name} (${s.type}) — ${s.command || s.url}`);
+  for (const s of i.mcpServers || []) out(`  MCP server: ${s.name} (${s.type}): ${s.command || s.url}`);
   for (const s of i.skills || []) out(`  skill: ${s}`);
   for (const w of i.workflows || []) out(`  workflow: ${w}`);
   if (i.depCount != null) out(`  npm dependencies: ${i.depCount}`);
@@ -1986,7 +1986,7 @@ function printIgnored(ignored) {
   const list = Array.isArray(ignored) ? ignored : [];
   if (!list.length) return;
   out(c('yellow', `  ${list.length} contribution${list.length > 1 ? 's' : ''} ignored:`));
-  for (const i of list) out(c('yellow', `    ${i.file} — ${i.reason}`));
+  for (const i of list) out(c('yellow', `    ${i.file}: ${i.reason}`));
 }
 
 /** kebab plugin name -> camelCase stem for the scaffolded example agent key. */
@@ -2023,7 +2023,7 @@ async function pluginInit(rest) {
   const manifestObj = {
     name,
     version: '0.1.0',
-    description: 'Scaffolded worca plugin — edit me',
+    description: 'Scaffolded worca plugin: edit me',
     engines: { 'worca-cc-api': '>=4 <5' },
   };
   if (withParts.includes('task-source')) {
@@ -2176,8 +2176,8 @@ async function pluginNewScript(rest) {
   const target = resolve(process.cwd(), a.dir || '.');
   const { existsSync } = await import('node:fs');
   if (!existsSync(join(target, 'worca-cc-plugin.json'))) {
-    process.stderr.write(`worca plugin new-script: ${target} is not a plugin folder (no worca-cc-plugin.json) `
-      + '— scaffold one with: worca plugin init <name>\n');
+    process.stderr.write(`worca plugin new-script: ${target} is not a plugin folder (no worca-cc-plugin.json); `
+      + 'scaffold one with: worca plugin init <name>\n');
     return 2;
   }
 
@@ -2212,12 +2212,12 @@ async function pluginNewScript(rest) {
   const builtinAgent = heldBy(loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false }));
   if (builtinScript || builtinAgent) {
     process.stderr.write(`worca plugin new-script: "${key}" is taken by the built-in ${builtinScript ? 'script' : 'agent'} `
-      + `"${builtinScript || builtinAgent}" — a plugin script with that key is never loaded; pick another key\n`);
+      + `"${builtinScript || builtinAgent}"; a plugin script with that key is never loaded; pick another key\n`);
     return 2;
   }
   if (existsSync(join(target, 'agents', `${key}.meta.json`))) {
-    process.stderr.write(`worca plugin new-script: this plugin already ships an agent "${key}" `
-      + '— scripts and agents share one namespace, so pick another key\n');
+    process.stderr.write(`worca plugin new-script: this plugin already ships an agent "${key}"; `
+      + 'scripts and agents share one namespace, so pick another key\n');
     return 2;
   }
 
@@ -2286,7 +2286,7 @@ async function cmdPlugin(argv) {
         const a = pluginArgs(rest);
         const url = a._[0];
         if (!url) fail('Usage: worca plugin add <repo-url>  (alias of: worca marketplace add)');
-        out('note: `worca plugin add` now registers a marketplace (persisted) — same as `worca marketplace add`');
+        out('note: `worca plugin add` now registers a marketplace (persisted); same as `worca marketplace add`');
         return cmdMarketplace(['add', url]);
       }
 
@@ -2300,7 +2300,7 @@ async function cmdPlugin(argv) {
         let marketplace = a.marketplace || null;
         if (!repoUrl && marketplace) {
           const m = mkt.listMarketplaces().find((x) => x.id === marketplace);
-          if (!m) fail(`unknown marketplace "${marketplace}" — see: worca marketplace list`);
+          if (!m) fail(`unknown marketplace "${marketplace}"; see: worca marketplace list`);
           repoUrl = m.url;
         }
         if (!repoUrl) {
@@ -2311,7 +2311,7 @@ async function cmdPlugin(argv) {
             hit = mkt.resolveInstallSource(name, {});
           }
           if (hit && hit.candidates) {
-            process.stderr.write(`plugin "${name}" exists in ${hit.candidates.length} marketplaces — pass --repo <url> or --marketplace <id>:\n`);
+            process.stderr.write(`plugin "${name}" exists in ${hit.candidates.length} marketplaces; pass --repo <url> or --marketplace <id>:\n`);
             for (const cnd of hit.candidates) process.stderr.write(`  --marketplace ${cnd.marketplace}\t${cnd.repoUrl}\n`);
             return 1;
           }
@@ -2320,7 +2320,7 @@ async function cmdPlugin(argv) {
             marketplace = marketplace ?? hit.marketplace;
           }
         }
-        if (!repoUrl) fail(`plugin "${name}" not found in the lock or any marketplace — pass --repo <url> (or add a marketplace first)`);
+        if (!repoUrl) fail(`plugin "${name}" not found in the lock or any marketplace; pass --repo <url> (or add a marketplace first)`);
         const found = await repoMod.addPluginRepo(repoUrl);
         const entry = found.discovered.find((d) => d.name === name);
         if (!entry) {
@@ -2337,12 +2337,12 @@ async function cmdPlugin(argv) {
         if (m.description) out(`  ${m.description}`);
         for (const s of m.taskSources || []) {
           const secrets = (s.configSchema || []).filter((f) => f.secret).map((f) => f.key);
-          out(`  task source: ${s.id} (${s.displayName})${secrets.length ? ` — requests secrets: ${secrets.join(', ')}` : ''}`);
+          out(`  task source: ${s.id} (${s.displayName})${secrets.length ? `, requests secrets: ${secrets.join(', ')}` : ''}`);
         }
         // MCP servers (registry §13): the honoured block is knowable before export too.
         for (const n of Object.keys(m.mcpServers || {}).sort()) {
           const s = store.mcpInventoryRow(n, m.mcpServers[n]);
-          out(`  MCP server: ${s.name} (${s.type}) — ${s.command || s.url}`);
+          out(`  MCP server: ${s.name} (${s.type}): ${s.command || s.url}`);
         }
         if (m.setup?.node) out('  setup: npm ci --prefix <versionDir> --ignore-scripts --omit=dev');
         if (m.setup?.python) out('  setup: uv sync --project <versionDir>');
@@ -2424,7 +2424,7 @@ async function cmdPlugin(argv) {
         const purge = verb === 'purge' || !!a.purge;
         await store.uninstallPlugin(name, { purge });
         out(`removed ${name}`);
-        out(purge ? 'data/ purged (config, secrets, state)' : `data/ kept — remove it with: worca plugin purge ${name}`);
+        out(purge ? 'data/ purged (config, secrets, state)' : `data/ kept; remove it with: worca plugin purge ${name}`);
         return 0;
       }
 
@@ -2450,7 +2450,7 @@ async function cmdPlugin(argv) {
           const report = await store.doctorPlugin(name);
           out(`${report.ok ? c('green', 'OK  ') : c('red', 'FAIL')} ${name}`);
           for (const check of report.checks) {
-            out(`  ${check.ok ? c('green', '✓') : c('red', '✗')} ${check.id}${check.detail ? c('gray', ` — ${check.detail}`) : ''}`);
+            out(`  ${check.ok ? c('green', '✓') : c('red', '✗')} ${check.id}${check.detail ? c('gray', `: ${check.detail}`) : ''}`);
           }
           if (!report.ok) allOk = false;
         }
@@ -2491,7 +2491,7 @@ async function cmdPlugin(argv) {
         const linked = await store.linkPlugin(v.manifest.name, abs);
         out(`linked ${v.manifest.name} -> ${abs} (dev mode; doctor will warn)`);
         const n = linked.workflows.imported.length;
-        if (n) out(`  imported ${n} pipeline template${n === 1 ? '' : 's'} — edits to them need: worca plugin reimport ${v.manifest.name}`);
+        if (n) out(`  imported ${n} pipeline template${n === 1 ? '' : 's'}; edits to them need: worca plugin reimport ${v.manifest.name}`);
         printIgnored(store.ignoredContributions(v.manifest.name, abs, { workflowSkips: linked.workflows.skipped }));
         return 0;
       }
@@ -2556,7 +2556,7 @@ async function cmdPlugin(argv) {
           out(total ? `${r.passed} passed, ${r.failed} failed, ${r.unchecked} unchecked` : 'no shipped cases');
           if (r.stopped) {
             // Nothing past the stopped case ran: 2, like a stopped `worca script test`.
-            process.stderr.write('worca plugin validate: stopped — the remaining cases did not run\n');
+            process.stderr.write('worca plugin validate: stopped: the remaining cases did not run\n');
             return 2;
           }
           return r.failed ? 1 : 0;
@@ -2605,8 +2605,8 @@ async function cmdPlugin(argv) {
         });
         host.start({ plugin: name, channelId });
         const row = host.status().find((r) => r.plugin === name && r.channelId === channelId);
-        if (!row) { await host.stop(); fail(`no chat channel "${name}/${channelId}" — is the plugin installed and enabled?`); }
-        process.stderr.write(`worker for ${name}/${channelId} running — type text to simulate inbound, Ctrl-C to exit\n`);
+        if (!row) { await host.stop(); fail(`no chat channel "${name}/${channelId}"; is the plugin installed and enabled?`); }
+        process.stderr.write(`worker for ${name}/${channelId} running; type text to simulate inbound, Ctrl-C to exit\n`);
         // A second live worker on the same bot competes with the worca server:
         // Telegram hands each update to ONE poller (the other gets HTTP 409), and the
         // cursor state is shared — commands consumed here never reach the server.
@@ -2695,11 +2695,11 @@ async function cmdMarketplace(argv) {
           return 1;
         }
         mkt.removeMarketplace(id);
-        out(`removed marketplace ${id} — installed plugins remain (managed via worca plugin …)`);
+        out(`removed marketplace ${id}; installed plugins remain (managed via worca plugin …)`);
         return 0;
       }
       default:
-        fail(`unknown marketplace verb "${verb}" — see: worca marketplace help`);
+        fail(`unknown marketplace verb "${verb}"; see: worca marketplace help`);
     }
   } catch (err) {
     const kind = err?.kind ? `[${err.kind}] ` : '';
@@ -2721,7 +2721,7 @@ function printMarketplaceExport(r) {
   if (r.index.added) out(`${c('cyan', 'index')}\tworca-cc-marketplace.json\t+ "${r.subdir}"`);
   for (const w of r.warnings) out(`${c('yellow', 'warn')}\t${w}`);
   if (r.status === 'unchanged') {
-    out(`\nNo changes — ${r.marketplace.name} (${r.base}) already has plugin "${r.name}" (${r.versionText}); no pull request opened`);
+    out(`\nNo changes: ${r.marketplace.name} (${r.base}) already has plugin "${r.name}" (${r.versionText}); no pull request opened`);
     return;
   }
   const via = r.pushTo === 'fork' ? (r.fork ? ` from ${r.fork.repo}` : ' from your fork') : '';
@@ -2776,7 +2776,7 @@ async function cmdWorkflow(argv) {
           // Reaching here means: no script commands, or the user passed the flag after seeing them above.
           const r = await share.importGraphWorkflow(obj, { name: a.name, acceptScripts: a['accept-scripts'] === true });
           out(`imported\t${r.workflow.id}\t${r.workflow.name}`);
-          if (r.renamed) out(c('yellow', `renamed: "${r.requestedName}" was already taken — saved as "${r.workflow.name}"`));
+          if (r.renamed) out(c('yellow', `renamed: "${r.requestedName}" was already taken; saved as "${r.workflow.name}"`));
           for (const w of r.warnings || []) out(`${c('yellow', 'warn')}\t${formatIssue(w)}`);
           return 0;
         } catch (e) {
@@ -2841,7 +2841,7 @@ async function cmdWorkflow(argv) {
           for (const w of r.warnings || []) out(`${c('yellow', 'warn')}\t${w}`);
           for (const p of r.written) out(`${c('green', 'wrote')}\t${p}`);
           if (r.validation && !r.validation.ok) {
-            out(c('yellow', `\nthe plugin folder does not validate — fix the errors above before sharing it`));
+            out(c('yellow', `\nthe plugin folder does not validate; fix the errors above before sharing it`));
             return 1;
           }
           if (!a['dry-run']) {
@@ -2884,7 +2884,7 @@ async function cmdWorkflow(argv) {
         }
         return 0;
       }
-      default: fail(`unknown workflow verb "${verb}" — see: worca workflow help`);
+      default: fail(`unknown workflow verb "${verb}"; see: worca workflow help`);
     }
   } catch (err) {
     process.stderr.write(`worca workflow ${verb}: ${err && err.message ? err.message : err}\n`);
@@ -2900,7 +2900,7 @@ async function cmdWorkflow(argv) {
 // codes are the RUN's verdict (scriptTest, Task 3).
 
 function scriptHelp(runtimes) {
-  return `worca script — registered scripts (script cards): list, author, test
+  return `worca script: registered scripts (script cards): list, author, test
 
 Usage:
   worca script list [--json]                      Every registered script (key, name, origin, runtime, cases)
@@ -3241,7 +3241,7 @@ async function cmdScript(argv) {
           out('');
           process.stdout.write(data.source.endsWith('\n') ? data.source : `${data.source}\n`);
         }
-        if (data.sourceTruncated) out(c('yellow', `(source truncated — read ${data.sourcePath})`));
+        if (data.sourceTruncated) out(c('yellow', `(source truncated; read ${data.sourcePath})`));
         return 0;
       }
 
@@ -3292,7 +3292,7 @@ async function cmdScript(argv) {
         return await scriptTest(rest, store);
 
       default:
-        fail(`unknown script verb "${verb}" — see: worca script help`);
+        fail(`unknown script verb "${verb}"; see: worca script help`);
     }
   } catch (err) {
     process.stderr.write(`worca script ${verb}: ${err && err.message ? err.message : err}\n`);
@@ -3327,7 +3327,7 @@ async function flushed(codePromise) {
 
 // ── metrics subcommand ───────────────────────────────────────────────────────────
 
-const METRICS_HELP = `worca metrics — team metrics (git-backed, team-wide run records)
+const METRICS_HELP = `worca metrics: team metrics (git-backed, team-wide run records)
 
 Usage:
   worca metrics push [--project <path>]   Flush pending run records to their worca-metrics branch.
@@ -3352,7 +3352,7 @@ async function cmdMetrics(argv) {
     switch (verb) {
       case 'push': {
         const a = pluginArgs(rest, ['--project'], []);
-        if (a._.length) fail(`unexpected argument "${a._[0]}" — see: worca metrics help`);
+        if (a._.length) fail(`unexpected argument "${a._[0]}"; see: worca metrics help`);
         // CLI-only machines have no hourly loop: refresh stale discovery caches (TTL-respecting) so a
         // branch a teammate enabled is seen here too. Best-effort; offline keeps the cached verdicts.
         await sync.discoverAll().catch(() => {});
@@ -3364,7 +3364,7 @@ async function cmdMetrics(argv) {
             out(`${c('green', '✓')} ${r.slug}: ${r.pushed ? `pushed ${r.pushed} run(s)` : 'nothing pending'}`);
           } else {
             failed += 1;
-            out(`${c('red', '✗')} ${r.slug ?? '(project)'}: ${r.code}${r.pending ? ` — ${r.pending} run(s) still pending` : ''}`);
+            out(`${c('red', '✗')} ${r.slug ?? '(project)'}: ${r.code}${r.pending ? `, ${r.pending} run(s) still pending` : ''}`);
             if (r.stderr) process.stderr.write(r.stderr.endsWith('\n') ? r.stderr : `${r.stderr}\n`);
             if (r.hint) out(`  hint: ${r.hint}`);
           }
@@ -3373,14 +3373,14 @@ async function cmdMetrics(argv) {
       }
       case 'pr-workflow': {
         const a = pluginArgs(rest, ['--project'], ['--force', '--print']);
-        if (a._.length) fail(`unexpected argument "${a._[0]}" — see: worca metrics help`);
+        if (a._.length) fail(`unexpected argument "${a._[0]}"; see: worca metrics help`);
         const prs = await import('../core/metrics/prs.mjs');
         if (a.print) { process.stdout.write(await prs.prWorkflowText()); return 0; }
         const dir = resolve(a.project || process.cwd());
         const r = await prs.installPrWorkflow(dir, { force: !!a.force });
         const rel = prs.PR_WORKFLOW_PATH;
         if (r.status === 'differs') {
-          process.stderr.write(`worca metrics pr-workflow: ${rel} already exists and differs — re-run with --force to replace it\n`);
+          process.stderr.write(`worca metrics pr-workflow: ${rel} already exists and differs; re-run with --force to replace it\n`);
           return 1;
         }
         out(r.status === 'unchanged' ? `${c('green', '✓')} ${rel} is up to date` : `${c('green', '✓')} ${r.status} ${rel}`);
@@ -3388,7 +3388,7 @@ async function cmdMetrics(argv) {
         return 0;
       }
       default:
-        fail(`unknown metrics verb "${verb}" — see: worca metrics help`);
+        fail(`unknown metrics verb "${verb}"; see: worca metrics help`);
     }
   } catch (err) {
     process.stderr.write(`worca metrics ${verb}: ${err?.message || err}\n`);
@@ -3400,7 +3400,7 @@ async function cmdMetrics(argv) {
 // Team policy (team-policy design §12). Lazy imports like cmdMetrics; the effective
 // table is the same fold the Team policy page shows.
 
-const POLICY_HELP = `worca policy — team policy (git-backed, read from the worca-policy branch)
+const POLICY_HELP = `worca policy: team policy (git-backed, read from the worca-policy branch)
 
 Usage:
   worca policy show [--project <path>] [--json]        The effective policy for a project: team value, yours, what applies.
@@ -3442,10 +3442,10 @@ async function cmdPolicy(argv) {
         const shown = rows.filter((x) => x.shown);
         if (!shown.length) out('  (the policy sets no fields yet)');
         for (const row of shown) {
-          out(`  ${row.label.padEnd(30)} team ${row.team.display} (${row.team.kind})${row.local && row.local.set ? ` · yours ${row.local.display}` : ''} → ${row.effective.display} [${row.effective.source}]${row.note ? ` — ${row.note}` : ''}`);
+          out(`  ${row.label.padEnd(30)} team ${row.team.display} (${row.team.kind})${row.local && row.local.set ? ` · yours ${row.local.display}` : ''} → ${row.effective.display} [${row.effective.source}]${row.note ? `: ${row.note}` : ''}`);
         }
         for (const q of pluginRequirements([{ slug: r.home, doc: r.doc }]).filter((x) => x.state !== 'ok')) {
-          out(c('yellow', `  plugin ${q.name}: ${q.state}${q.minVersion ? ` (expects ≥ ${q.minVersion})` : ''} — see: worca policy setup`));
+          out(c('yellow', `  plugin ${q.name}: ${q.state}${q.minVersion ? ` (expects ≥ ${q.minVersion})` : ''}; see: worca policy setup`));
         }
         return 0;
       }
@@ -3461,7 +3461,7 @@ async function cmdPolicy(argv) {
       case 'init': {
         const a = pluginArgs(rest, ['--project', '--follow', '--title'], ['--here']);
         const projectDir = resolve(a.project || process.cwd());
-        if (!a.here && !a.follow) fail('init needs --here or --follow <slug> — see: worca policy help');
+        if (!a.here && !a.follow) fail('init needs --here or --follow <slug>; see: worca policy help');
         const r = await sync.enableTeamPolicy(projectDir, a.follow ? { mode: 'follow', delegateTo: a.follow } : { mode: 'here', title: a.title || '' });
         out(`${c('green', '✓')} ${r.slug}: ${r.action}${a.follow ? ` (follows ${a.follow})` : ''}`);
         if (r.action === 'created' && !a.follow) out(`  protect the ${sync.POLICY_BRANCH} branch on your git host so only maintainers can push; edit it from the Team policy page`);
@@ -3477,7 +3477,7 @@ async function cmdPolicy(argv) {
         for (const s of seeds) out(`marketplace ${s.url}: to add`);
         const reqs = pluginRequirements(homes);
         for (const q of reqs) out(`plugin ${q.name}${q.minVersion ? ` ≥ ${q.minVersion}` : ''}: ${q.state}${q.installed?.version ? ` (installed ${q.installed.version})` : ''}`);
-        if (!seeds.length && reqs.every((q) => q.state === 'ok')) { out(`${c('green', '✓')} nothing to do — this machine meets ${r.home}'s policy`); return 0; }
+        if (!seeds.length && reqs.every((q) => q.state === 'ok')) { out(`${c('green', '✓')} nothing to do; this machine meets ${r.home}'s policy`); return 0; }
         if (!a.install) { out('run again with --install to add the marketplaces and install or update the plugins above'); return 0; }
         const seeded = await seedPolicyMarketplaces(homes);
         for (const s of seeded) out(`${s.added ? c('green', '✓') : c('red', '✗')} marketplace ${s.url}${s.error ? `: ${s.error}` : ''}`);
@@ -3489,7 +3489,7 @@ async function cmdPolicy(argv) {
           try {
             if (q.state === 'missing') {
               const src = resolveInstallSource(q.name, {});
-              if (!src || src.candidates) { out(`${c('red', '✗')} ${q.name}: ${src?.candidates ? 'found in several marketplaces — install it by hand: worca plugin install ' + q.name + ' --repo <url>' : 'not found in any marketplace'}`); failed++; continue; }
+              if (!src || src.candidates) { out(`${c('red', '✗')} ${q.name}: ${src?.candidates ? 'found in several marketplaces; install it by hand: worca plugin install ' + q.name + ' --repo <url>' : 'not found in any marketplace'}`); failed++; continue; }
               out(`installing ${q.name} from ${src.repoUrl}${src.sha ? ` @ ${String(src.sha).slice(0, 7)}` : ''}`);
               await installPlugin({ repoUrl: src.repoUrl, subdir: src.subdir || '', name: q.name, sha: src.sha || undefined, marketplace: src.marketplace || undefined });
               out(`${c('green', '✓')} ${q.name} installed`);
@@ -3503,7 +3503,7 @@ async function cmdPolicy(argv) {
         return failed ? 1 : 0;
       }
       default:
-        fail(`unknown policy verb "${verb}" — see: worca policy help`);
+        fail(`unknown policy verb "${verb}"; see: worca policy help`);
     }
   } catch (err) {
     process.stderr.write(`worca policy ${verb}: ${err?.message || err}${err?.stderr ? `\n${String(err.stderr).trim()}` : ''}${err?.hint ? `\nhint: ${err.hint}` : ''}\n`);
@@ -3521,7 +3521,7 @@ async function drainTeamPushes() {
   ]);
 }
 
-const MEMORY_HELP = `worca memory — agent memory
+const MEMORY_HELP = `worca memory: agent memory
 
   worca memory proposals [--json]                       Notes from runs in a sandbox and from earlier runs, waiting for you
                                                         (a local run writes memory itself)
@@ -3565,7 +3565,7 @@ async function cmdMemoryProposals(verb, rest) {
   const item = all.find((p) => p.id === rest[0]);
   if (!item) { process.stderr.write(`worca memory proposals ${verb}: no proposal ${rest[0]}\n`); return 1; }
   if (verb === 'show') {
-    out(c('bold', `${item.kind === 'delete' ? 'remove' : 'write'} ${item.scope}/${item.name}.md — proposed by run ${item.runId}${item.agentKey ? ` (${item.agentKey})` : ''}`));
+    out(c('bold', `${item.kind === 'delete' ? 'remove' : 'write'} ${item.scope}/${item.name}.md, proposed by run ${item.runId}${item.agentKey ? ` (${item.agentKey})` : ''}`));
     if (item.text) out(item.text.trimEnd());
     if (item.current) { out(c('gray', '--- the note in memory now ---')); out(c('gray', item.current.trimEnd())); }
     return 0;
@@ -3593,17 +3593,17 @@ async function cmdMemory(argv) {
   const projectDir = resolve(a.project || process.cwd());
   const key = projectKey(projectDir);
   const project = (await listProjects()).find((p) => p.key === key);
-  if (!project) { process.stderr.write(`worca memory team ${verb}: ${projectDir} is not a registered project — run \`worca add\` first\n`); return 1; }
+  if (!project) { process.stderr.write(`worca memory team ${verb}: ${projectDir} is not a registered project; run \`worca add\` first\n`); return 1; }
   try {
     if (verb === 'status') {
       const st = await team.teamMemoryStatus(key);
       if (a.json) { out(JSON.stringify(st, null, 2)); return 0; }
-      out(c('bold', `team memory for ${project.name}: ${st.enabled ? `on — runs and chats load ${st.load === 'team' ? 'team notes only' : 'local and team notes'}` : 'off'}`));
+      out(c('bold', `team memory for ${project.name}: ${st.enabled ? `on; runs and chats load ${st.load === 'team' ? 'team notes only' : 'local and team notes'}` : 'off'}`));
       if (!st.enabled) return 0;
       out(`  branch ${st.branch}: ${st.remote.exists === false ? 'not on origin yet' : (st.remote.headSha || '').slice(0, 7) || 'not fetched yet'}${st.remote.lastError ? c('yellow', ` · last push failed: ${st.remote.lastError.split('\n')[0]}`) : ''}`);
       out(`  ${Object.entries(st.counts).map(([k, n]) => `${n} ${k}`).join(' · ') || 'no notes'}`);
       for (const n of st.notes.filter((x) => x.state === 'blocked')) out(c('yellow', `  ! ${n.name}: ${n.reason}`));
-      for (const n of st.notes.filter((x) => x.state === 'held')) out(c('yellow', `  ~ ${n.name}: differs from the team's version — held until you keep yours or take theirs (\`worca memory team resolve ${n.name}\`)`));
+      for (const n of st.notes.filter((x) => x.state === 'held')) out(c('yellow', `  ~ ${n.name}: differs from the team's version; held until you keep yours or take theirs (\`worca memory team resolve ${n.name}\`)`));
       return 0;
     }
     if (verb === 'on') {
@@ -3612,15 +3612,15 @@ async function cmdMemory(argv) {
       // Already on: only what loads changes (team-memory-load-choice.md) — no switch-on, no fetch.
       if (team.isTeamMemoryOn(key)) {
         writeProjectSettings({ projectDir: project.path }, { 'memory.team': value });
-        out(`team memory is on for ${project.name} — runs and chats load ${loads}`);
+        out(`team memory is on for ${project.name}; runs and chats load ${loads}`);
         return 0;
       }
       await team.switchTeamMemoryOn(key, project.path, () => writeProjectSettings({ projectDir: project.path }, { 'memory.team': value }));
       // On from here: a first fetch that fails is retried by every run start, chat turn and the server's tick.
       const r = await team.teamMemorySettingChanged(key, project.path).catch((err) => ({ error: err }));
-      if (r?.error) out(c('yellow', `team memory is on for ${project.name} — the first fetch failed (${r.error.message || r.error}); it is retried on the next run`));
-      else out(`team memory is on for ${project.name}${r?.snapshot && !r.snapshot.missing ? ` — ${Object.keys(r.snapshot.notes).length} team note(s)` : ' — the first note shared starts the worca-memory branch'}`);
-      if ((await team.readSeedOffer(key)) === 'pending') out(c('gray', '  notes that exist stay on this machine — pick the ones to share in the web UI: the project\'s Memory tab › Team'));
+      if (r?.error) out(c('yellow', `team memory is on for ${project.name}; the first fetch failed (${r.error.message || r.error}); it is retried on the next run`));
+      else out(`team memory is on for ${project.name}${r?.snapshot && !r.snapshot.missing ? `, ${Object.keys(r.snapshot.notes).length} team note(s)` : '; the first note shared starts the worca-memory branch'}`);
+      if ((await team.readSeedOffer(key)) === 'pending') out(c('gray', '  notes that exist stay on this machine; pick the ones to share in the web UI: the project\'s Memory tab › Team'));
       return 0;
     }
     if (verb === 'off') {
@@ -3629,7 +3629,7 @@ async function cmdMemory(argv) {
       out(`team memory is off for ${project.name}: nothing is fetched, loaded or pushed`);
       return 0;
     }
-    if (!team.isTeamMemoryOn(key)) { process.stderr.write(`worca memory team ${verb}: team memory is off for ${project.name} — \`worca memory team on\` first\n`); return 1; }
+    if (!team.isTeamMemoryOn(key)) { process.stderr.write(`worca memory team ${verb}: team memory is off for ${project.name}; \`worca memory team on\` first\n`); return 1; }
     if (verb === 'resolve') return await resolveTeamNote(team, { key, project, name: a._[0], a });
     if (verb === 'rm') {
       const name = a._[0];
@@ -3643,7 +3643,7 @@ async function cmdMemory(argv) {
     if (a.json) out(JSON.stringify({ flush, followed: refresh?.followed || [], removed: refresh?.removed || [], untracked: refresh?.untracked || [], ...(fetchError ? { fetchError } : {}) }, null, 2));
     else {
       out(flush.ok ? `pushed ${flush.pushed} change(s)` : c('red', `push failed (${flush.code}): ${String(flush.stderr).split('\n')[0]}${flush.hint ? `\nhint: ${flush.hint}` : ''}`));
-      if (fetchError) out(c('yellow', `could not fetch the team's notes (${fetchError}) — the last fetched ones stay in use`));
+      if (fetchError) out(c('yellow', `could not fetch the team's notes (${fetchError}); the last fetched ones stay in use`));
     }
     return flush.ok && !(verb === 'sync' && fetchError) ? 0 : 1;
   } catch (err) {
@@ -3661,13 +3661,13 @@ async function resolveTeamNote(team, { key, project, name, a }) {
   const preview = await team.previewTeamSeed(key, { projectDir: project.path, name });
   const note = preview.notes.find((n) => n.name === name) || null;
   const refuse = (msg) => { process.stderr.write(`worca memory team resolve: ${msg}\n`); return 1; };
-  if (!note) return refuse(`${name} is not a local note of ${project.name} that differs from the team's — \`worca memory team status\` lists the notes`);
+  if (!note) return refuse(`${name} is not a local note of ${project.name} that differs from the team's; \`worca memory team status\` lists the notes`);
   if (!note.team) return refuse(`the team holds no note named ${name}: there is nothing to resolve`);
-  if (note.state === 'blocked') return refuse(`${name} is blocked (${note.blocked?.reason || 'the secret check'}) — edit it first`);
+  if (note.state === 'blocked') return refuse(`${name} is blocked (${note.blocked?.reason || 'the secret check'}); edit it first`);
   if (!action) {
     if (a.json) { out(JSON.stringify({ name, state: note.state, fetchError: preview.fetchError, mine: { hash: note.hash, text: note.text }, team: note.team }, null, 2)); return 0; }
-    if (preview.fetchError) out(c('yellow', `could not fetch the team's notes (${preview.fetchError}) — showing the last fetched version`));
-    if (note.team.same) { out(`${name}: your version and the team's are the same — nothing to resolve`); return 0; }
+    if (preview.fetchError) out(c('yellow', `could not fetch the team's notes (${preview.fetchError}); showing the last fetched version`));
+    if (note.team.same) { out(`${name}: your version and the team's are the same; nothing to resolve`); return 0; }
     out(c('bold', `── yours (${name}${note.state === 'held' ? ', held' : ''})`));
     out(String(note.text || '').trimEnd());
     out(c('bold', `── the team's (${note.team.name}${note.team.author ? `, ${note.team.author}` : ''}${note.team.updated ? `, ${note.team.updated}` : ''})`));
@@ -3675,15 +3675,15 @@ async function resolveTeamNote(team, { key, project, name, a }) {
     out(c('gray', `\nkeep yours: worca memory team resolve ${name} --keep-mine · take theirs: worca memory team resolve ${name} --take-team`));
     return 0;
   }
-  if (action === 'share' && note.blocked) return refuse(`your ${name} fails the secret check (${note.blocked.reason}) — edit it first`);
+  if (action === 'share' && note.blocked) return refuse(`your ${name} fails the secret check (${note.blocked.reason}); edit it first`);
   if (action === 'take-team' && note.team.tooBig) return refuse(`the team's ${note.team.name} is over this machine's per-file cap`);
   const r = await team.resolveTeamClash(key, { name, action, hash: note.hash, teamHash: note.team.hash }, { projectDir: project.path });
   if (a.json) { out(JSON.stringify(r, null, 2)); return r.flush && r.flush.ok === false ? 1 : 0; }
-  if (r.tookTeam.length) out(`${name}: took the team's version — your text stays in the project's Memory History`);
-  for (const b of r.blocked) out(c('yellow', `${b.name}: not shared — ${b.reason}`));
+  if (r.tookTeam.length) out(`${name}: took the team's version; your text stays in the project's Memory History`);
+  for (const b of r.blocked) out(c('yellow', `${b.name}: not shared: ${b.reason}`));
   if (r.shared.length) {
-    if (r.flush?.ok === false) { out(c('red', `${name}: queued, but the push failed (${r.flush.code}): ${String(r.flush.stderr).split('\n')[0]} — it is retried later`)); return 1; }
-    out(`${name}: shared — your version replaces the team's`);
+    if (r.flush?.ok === false) { out(c('red', `${name}: queued, but the push failed (${r.flush.code}): ${String(r.flush.stderr).split('\n')[0]}; it is retried later`)); return 1; }
+    out(`${name}: shared; your version replaces the team's`);
   }
   return r.blocked.length ? 1 : 0;
 }
@@ -3759,14 +3759,14 @@ function mistypedCommand(tokens) {
   const meant = nearestSubcommand(first);
   if (meant) {
     if (meant === first) return `"${meant}" is a subcommand and must come first: worca ${meant} [args] (to run a prompt with that word, use --prompt "\u2026")`;
-    return `unknown subcommand "${first}" — did you mean "${meant}"? (to run a prompt, use --prompt "\u2026")`;
+    return `unknown subcommand "${first}"; did you mean "${meant}"? (to run a prompt, use --prompt "\u2026")`;
   }
   const verbs = SUBCOMMAND_GROUPS.get(first);
   if (!verbs) return null;
   // verb + its single argument is 3 tokens; with no verb, only the bare/2-token forms.
   if (tokens.length > 3 || (tokens.length === 3 && !verbs.includes(second))) return null;
   const pick = verbs.includes(second) ? second : 'list';
-  return `unknown subcommand "${tokens.join(' ')}" — did you mean "${pick}"? `
+  return `unknown subcommand "${tokens.join(' ')}"; did you mean "${pick}"? `
     + `The ${first.replace(/s$/, '')} commands are top-level: worca ${verbs.join(' | ')} (to run a prompt, use --prompt "\u2026")`;
 }
 
@@ -4071,7 +4071,7 @@ async function main() {
       drive: async (onPipelineId) => {
         const o = await buildOrch();
         o.on('state', (st) => { if (st && typeof st.id === 'string' && st.id) onPipelineId(st.id); });
-        out(c('bold', `orchestrator — project: ${projectDir}`));
+        out(c('bold', `orchestrator, project: ${projectDir}`));
         if (flags.mock) out(c('yellow', 'mock mode: no claude will be spawned'));
         const exit = await attachAndDrive(o, flags, () => o.run());
         const st = o.state || {};
@@ -4083,7 +4083,7 @@ async function main() {
   }
   const orch = await buildOrch();
 
-  out(c('bold', `orchestrator — project: ${projectDir}`));
+  out(c('bold', `orchestrator, project: ${projectDir}`));
   if (flags.mock) out(c('yellow', 'mock mode: no claude will be spawned'));
 
   const code = await attachAndDrive(orch, flags, () => orch.run());

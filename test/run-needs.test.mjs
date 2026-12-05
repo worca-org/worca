@@ -192,7 +192,7 @@ test('case 14 network: Waiting for the network, until the time the page formatte
 test('case 15 away: Away mode\'s answers, with See the answers', async () => {
   const { runNeed } = await load();
   const n = runNeed({ status: 'done', away: { answers: 5, checks: 0 } });
-  assert.deepEqual([n.id, n.icon, n.text], ['away', 'info', 'Away mode: 5 answers while you were away — nothing to check.']);
+  assert.deepEqual([n.id, n.icon, n.text], ['away', 'info', 'Away mode: 5 answers while you were away, nothing to check.']);
   assert.deepEqual(acts(n), [['away-answers', 'chev', 'See the answers', '', '', false, '']]);
 });
 
@@ -548,7 +548,7 @@ test('notices: sandbox review, network, warnings, scope and away', async () => {
   assert.equal(runNeeds({ status: 'running', scope: { ...SCOPE, groups: [] } }).length, 0, 'no groups: no scope');
   assert.equal(runNeed({ status: 'done', away: { answers: 3, checks: 0 } }).icon, 'info');
   const checks = runNeed({ status: 'done', away: { answers: 3, checks: 2 } });
-  assert.deepEqual([checks.icon, checks.text], ['warn', 'Away mode: 3 answers while you were away — 2 to check.']);
+  assert.deepEqual([checks.icon, checks.text], ['warn', 'Away mode: 3 answers while you were away, 2 to check.']);
   assert.equal(runNeeds({ status: 'done', away: { answers: 0, checks: 0 } }).length, 0);
 });
 

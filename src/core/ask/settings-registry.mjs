@@ -455,11 +455,11 @@ export function createSettingsRegistry(deps = {}) {
     let project = null;
     if (scope === 'project') {
       project = await projectOf(t.projectKey);
-      if (!project) return { ok: false, code: 'CHANGED_SINCE', error: 'Changed since — the project is no longer registered' };
+      if (!project) return { ok: false, code: 'CHANGED_SINCE', error: 'Changed since: the project is no longer registered' };
     }
     let now;
     try { now = current(def, project); } catch (err) { return { ok: false, code: 'REVERT_FAILED', error: String((err && err.message) || err) }; }
-    if (!sameValue(now.unit, raw.after)) return { ok: false, code: 'CHANGED_SINCE', error: 'Changed since — not reverted' };
+    if (!sameValue(now.unit, raw.after)) return { ok: false, code: 'CHANGED_SINCE', error: 'Changed since: not reverted' };
     try { await write(def, project, raw.before ?? null); } catch (err) { return { ok: false, code: 'REVERT_FAILED', error: String((err && err.message) || err) }; }
     return { ok: true, notice: `Reverted: ${card.label}${scope === 'project' && t.title ? ` (${t.title})` : ''} back to ${card.before}` };
   }

@@ -325,17 +325,17 @@ test('leaderboard card: merged-state notes (loading, unreachable) follow the foo
   assert.match(renderLeaderboardCard(b, { doc, levelFor: unknown, now: NOW, mergedState: 'loading' }).querySelector('.tm-lb-foot .tm-lb-merged-note').textContent, /Checking merged pull requests…/);
   const foot = (mergedGaps) => renderLeaderboardCard(b, { doc, levelFor: unknown, now: NOW, mergedGaps }).querySelector('.tm-lb-foot');
   const note = (mergedGaps) => foot(mergedGaps).querySelector('.tm-lb-merged-note').textContent;
-  const TAIL = '— runs whose pull request could not be checked count as not merged.';
-  assert.match(foot({ providers: ['GitHub'], reasons: { GitHub: 'error' }, truncated: [] }).textContent, new RegExp(`spend per run\\. GitHub could not be reached ${TAIL}$`));
-  assert.equal(note({ providers: ['Azure DevOps'], reasons: { 'Azure DevOps': 'missing' }, truncated: [] }), `Azure DevOps has no sign-in on this machine ${TAIL}`);
-  assert.equal(note({ providers: ['Bitbucket'], reasons: { Bitbucket: 'unauthenticated' }, truncated: [] }), `Bitbucket refused the sign-in ${TAIL}`);
-  assert.equal(note({ providers: ['GitHub', 'Azure DevOps', 'Bitbucket'], reasons: { GitHub: 'error', 'Azure DevOps': 'error', Bitbucket: 'error' }, truncated: [] }), `GitHub, Azure DevOps, and Bitbucket could not be reached ${TAIL}`);
+  const TAIL = '. Runs whose pull request could not be checked count as not merged.';
+  assert.match(foot({ providers: ['GitHub'], reasons: { GitHub: 'error' }, truncated: [] }).textContent, new RegExp(`spend per run\\. GitHub could not be reached${TAIL}$`));
+  assert.equal(note({ providers: ['Azure DevOps'], reasons: { 'Azure DevOps': 'missing' }, truncated: [] }), `Azure DevOps has no sign-in on this machine${TAIL}`);
+  assert.equal(note({ providers: ['Bitbucket'], reasons: { Bitbucket: 'unauthenticated' }, truncated: [] }), `Bitbucket refused the sign-in${TAIL}`);
+  assert.equal(note({ providers: ['GitHub', 'Azure DevOps', 'Bitbucket'], reasons: { GitHub: 'error', 'Azure DevOps': 'error', Bitbucket: 'error' }, truncated: [] }), `GitHub, Azure DevOps, and Bitbucket could not be reached${TAIL}`);
   assert.equal(note({ providers: ['GitHub', 'Azure DevOps', 'Bitbucket'], reasons: { GitHub: 'missing', 'Azure DevOps': 'unauthenticated', Bitbucket: 'error' }, truncated: [] }),
-    `GitHub has no sign-in on this machine; Azure DevOps refused the sign-in; Bitbucket could not be reached ${TAIL}`, 'one clause per reason');
-  assert.equal(note({ providers: [], reasons: {}, truncated: [], worcaError: 'HTTP 502' }), 'Worca could not look up pull requests — pull requests it could not check count as not merged.');
+    `GitHub has no sign-in on this machine; Azure DevOps refused the sign-in; Bitbucket could not be reached${TAIL}`, 'one clause per reason');
+  assert.equal(note({ providers: [], reasons: {}, truncated: [], worcaError: 'HTTP 502' }), 'Worca could not look up pull requests; pull requests it could not check count as not merged.');
   assert.doesNotMatch(note({ providers: [], reasons: {}, truncated: [], worcaError: 'HTTP 502' }), /GitHub|Azure|Bitbucket/);
-  assert.match(foot({ providers: [], truncated: ['org/p/r'] }).querySelector('.tm-lb-merged-note').textContent, /^org\/p\/r has more pull requests than one listing covers — older runs there may count as not merged\.$/);
-  assert.match(foot({ providers: ['Bitbucket'], truncated: ['a/b/c', 'd/e/f'] }).textContent, /Bitbucket could not be reached .* a\/b\/c, d\/e\/f have more pull requests/);
+  assert.match(foot({ providers: [], truncated: ['org/p/r'] }).querySelector('.tm-lb-merged-note').textContent, /^org\/p\/r has more pull requests than one listing covers; older runs there may count as not merged\.$/);
+  assert.match(foot({ providers: ['Bitbucket'], truncated: ['a/b/c', 'd/e/f'] }).textContent, /Bitbucket could not be reached\. .* a\/b\/c, d\/e\/f have more pull requests/);
   assert.equal(foot({ providers: [], truncated: [] }).querySelector('.tm-lb-merged-note'), null);
   assert.match(renderLeaderboardCard(b, { doc, levelFor: unknown, now: NOW, mergedState: 'loading', mergedGaps: { providers: ['GitHub'], truncated: [] } }).querySelector('.tm-lb-merged-note').textContent, /^Checking merged pull requests…$/, 'while checking, only the checking note');
 });

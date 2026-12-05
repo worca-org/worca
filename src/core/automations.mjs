@@ -62,7 +62,7 @@ export const MISSED_GRACE_MS = 360 * 60_000;
 /** How many events one rule may hold waiting (over a limit); past it a new one is skipped as `queue-full`. */
 export const MAX_QUEUED_PER_RULE = 100;
 /** A skip that a later look may lift: a maintainer adds the trigger label, a draft is marked ready. */
-const RETRYABLE_SKIPS = new Set(['untrusted-author', 'label-stale', 'draft', 'filtered', 'question', 'needs-info']);
+const RETRYABLE_SKIPS = new Set(['untrusted-author', 'needs-label', 'label-stale', 'draft', 'filtered', 'question', 'needs-info']);
 /** Triage skips, looked at again only once the issue carries a bug or feature signal (a label or type). */
 const TRIAGE_SKIPS = new Set(['question', 'needs-info']);
 const APPROVE_RE = /^\s*\/worca\s+approve\b/im;
@@ -105,7 +105,9 @@ function ruleOf(r) {
 const cleanList = (v, max = 20) => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : [])
   .map((s) => String(s).trim()).filter(Boolean).slice(0, max);
 
-/** Shape-check a rule's filter: { labels, excludeLabels, triggerLabel, allowLogins }. */
+/** Shape-check a rule's filter: { labels, excludeLabels, triggerLabel, allowLogins, untrustedLabels }. `untrustedLabels`:
+ *  an item carrying one of them starts only with the trigger label, whoever opened it (reports a sync files under a
+ *  maintainer's account, for example). */
 export function normalizeFilter(raw = {}) {
   const f = raw && typeof raw === 'object' ? raw : {};
   const trigger = typeof f.triggerLabel === 'string' ? f.triggerLabel.trim().slice(0, 50) : DEFAULT_TRIGGER_LABEL;
@@ -114,6 +116,7 @@ export function normalizeFilter(raw = {}) {
     excludeLabels: cleanList(f.excludeLabels).map((s) => s.slice(0, 50)),
     triggerLabel: trigger,
     allowLogins: cleanList(f.allowLogins, 50).map((s) => s.replace(/^@/, '').slice(0, 39)),
+    untrustedLabels: cleanList(f.untrustedLabels).map((s) => s.slice(0, 50)),
   };
 }
 
@@ -733,7 +736,7 @@ export function decide(rule, ev, { now = Date.now(), ownLogins = [], isOwnPr = f
   if ((f.excludeLabels || []).some((l) => labels.has(l.toLowerCase()))) return skip('filtered');
   if ((f.labels || []).length && !f.labels.some((l) => labels.has(l.toLowerCase()))) return skip('filtered');
   if (ev.kind === 'pr' && ev.draft && rule.action === 'review') return skip('draft');
-  if (!isTrusted(ev, f)) return skip('untrusted-author');
+  if (!isTrusted(ev, f)) return skip(hasUntrustedLabel(ev, f) ? 'needs-label' : 'untrusted-author');
   return { act: true };
 }
 
@@ -780,14 +783,22 @@ export function isTrusted(ev, filter = {}) {
   return !!trustOf(ev, filter);
 }
 
-/** Why the author may start a run: 'association' | 'allowlist' | 'label' (the trigger label only) | null. */
+/** Why the author may start a run: 'association' | 'allowlist' | 'label' (the trigger label only) | null. An item with
+ *  one of the rule's untrusted labels counts as from an outsider: only the trigger label lets it start. */
 export function trustOf(ev, filter = {}) {
-  if (TRUSTED_ASSOCIATIONS.includes(String(ev.authorAssociation || '').toUpperCase())) return 'association';
+  const gated = hasUntrustedLabel(ev, filter);
+  if (!gated && TRUSTED_ASSOCIATIONS.includes(String(ev.authorAssociation || '').toUpperCase())) return 'association';
   const allow = new Set((filter.allowLogins || []).map((s) => s.toLowerCase()));
-  if (ev.author && allow.has(ev.author.toLowerCase())) return 'allowlist';
+  if (!gated && ev.author && allow.has(ev.author.toLowerCase())) return 'allowlist';
   // Only people with triage access can label an issue: the label is a maintainer's go-ahead.
   const trigger = String(filter.triggerLabel ?? DEFAULT_TRIGGER_LABEL).toLowerCase();
   return trigger && ev.labels.some((l) => l.toLowerCase() === trigger) ? 'label' : null;
+}
+
+/** Does the item carry one of the rule's untrusted labels (`filter.untrustedLabels`)? */
+export function hasUntrustedLabel(ev, filter = {}) {
+  const gate = new Set((filter.untrustedLabels || []).map((s) => String(s).toLowerCase()));
+  return gate.size > 0 && (ev.labels || []).some((l) => gate.has(String(l).toLowerCase()));
 }
 
 /** Does the issue carry the rule's trigger label? */
@@ -826,6 +837,7 @@ const SKIP_WORDS = Object.freeze({
   closed: 'it is closed', own: 'Worca opened it', 'before-rule': 'it was opened before the rule was turned on',
   missed: 'it was opened while Worca was not running (missed items are not replayed). A maintainer can add the trigger label to start it', filtered: 'its labels do not match the rule',
   draft: 'it is a draft', 'untrusted-author': 'its author is not a collaborator. A maintainer can add the trigger label to let it start',
+  'needs-label': 'it has a label that needs the trigger label. A maintainer can add the trigger label to let it start',
   'daily-cap': "the rule's daily run limit is reached. It starts the next day (UTC)", concurrency: 'as many event runs as allowed are running. It starts when one ends',
   'queue-full': `the rule already has ${MAX_QUEUED_PER_RULE} events waiting`, removed: 'removed from the queue by hand',
   'cost-cap': "the run passed the rule's cost cap and was stopped", 'start-refused': 'the run could not start',

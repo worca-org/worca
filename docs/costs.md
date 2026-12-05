@@ -60,7 +60,7 @@ checker then adds "the cost of some checks is not known".
 
 Team caps live in [Team policy](team-policy.md).
 
-![Statistics on a range with several days of data — Spent, Saved, Pipeline spend, Chat, Time worked, Pipelines finished and PRs merged tiles above the Spend per day and Runs per day charts, with the Everyone and grouping filters](screenshots/stats.png)
+![Statistics on a range with several days of data: Spent, Saved, Pipeline spend, Chat, Time worked, Pipelines finished and PRs merged tiles above the Spend per day and Runs per day charts, with the Everyone and grouping filters](screenshots/stats.png)
 
 ## Cost tags
 

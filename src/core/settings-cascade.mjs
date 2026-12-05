@@ -201,7 +201,7 @@ function layerValue(entry, layer, raw, ctx) {
   try { valid = !!entry.validate(raw, layer, ctx); } catch {}
   if (valid) return raw;
   const key = `${entry.id}|${layer}|${JSON.stringify(raw)}`;
-  if (!warned.has(key)) { warned.add(key); console.warn(`[worca] ignoring invalid ${entry.id} ${JSON.stringify(raw)} in ${WHERE[layer]} — the next layer applies`); }
+  if (!warned.has(key)) { warned.add(key); console.warn(`[worca] ignoring invalid ${entry.id} ${JSON.stringify(raw)} in ${WHERE[layer]}; the next layer applies`); }
   return undefined;
 }
 const safeRead = (reader, ctx) => { try { return reader ? reader(ctx) : undefined; } catch { return undefined; } };

@@ -1535,7 +1535,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     return h('section', { class: 'req-sect', 'data-section': key },
       h('div', { class: 'req-sect-head' },
         h('h4', {}, title, edited ? h('span', { class: 'req-edited', text: ' · edited by you' }) : null),
-        edited ? h('button', { type: 'button', class: 'link-btn req-rewrite', 'aria-label': `Let Worca rewrite this — ${title}`, onclick: rewrite }, 'Let Worca rewrite this') : null,
+        edited ? h('button', { type: 'button', class: 'link-btn req-rewrite', 'aria-label': `Let Worca rewrite this: ${title}`, onclick: rewrite }, 'Let Worca rewrite this') : null,
         icoBtn('pencil', `Edit ${title}`, () => { briefEditing = key; briefEditVal = null; briefFocusNext = 'brief-edit-text'; redrawBrief(); },
           { cls: null, 'data-ui': `brief-edit-${key}` })),
       body);

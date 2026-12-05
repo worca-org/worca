@@ -42,7 +42,7 @@ test('spawnHelperStatus finds the platform helper and reports its exec bit; doct
   assert.deepEqual(bad, [{ path: helper, executable: false }]);
   assert.equal(
     spawnHelperDoctorLine(bad),
-    `node-pty spawn-helper: NOT executable — fix with: chmod +x '${helper}'`,
+    `node-pty spawn-helper: NOT executable; fix with: chmod +x '${helper}'`,
   );
 
   chmodSync(helper, 0o755);
@@ -58,7 +58,7 @@ test('spawnHelperStatus finds the platform helper and reports its exec bit; doct
 test('spawnHelperDoctorLine single-quotes a path with a quote in it', () => {
   assert.equal(
     spawnHelperDoctorLine([{ path: "/opt/it's/spawn-helper", executable: false }]),
-    `node-pty spawn-helper: NOT executable — fix with: chmod +x '/opt/it'\\''s/spawn-helper'`,
+    `node-pty spawn-helper: NOT executable; fix with: chmod +x '/opt/it'\\''s/spawn-helper'`,
   );
 });
 

@@ -24,6 +24,12 @@ export function normalizeChatSourceBranch(value) {
   return DEFAULT_CHAT_SOURCE_BRANCH;
 }
 
+/** The one branch to preselect on the card: the only branch of the project, when the gate needs a branch (require) and none is
+ *  chosen yet. Auto (HEAD), Fixed and Chat decides never preselect: a pick there would turn "follow HEAD" into a named branch. */
+export function soleBranchPick({ need, branches, want }) {
+  return need === true && !want && Array.isArray(branches) && branches.length === 1 ? branches[0] : want || '';
+}
+
 /** The `current` option and sub-line: names the checked-out branch, never a detached 'HEAD'. */
 export function currentBranchLabel(name) {
   return name && name !== 'HEAD' ? `${CHAT_SOURCE_BRANCH_LABELS.current}: ${name}` : CHAT_SOURCE_BRANCH_LABELS.current;

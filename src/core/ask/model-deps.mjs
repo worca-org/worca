@@ -115,7 +115,7 @@ export async function applyModelChange(card, io = {}) {
       if (r.updated?.length) bits.push(`refreshed ${r.updated.join(', ')}`);
       // The endpoint's skips carry a reason (an embedding model, no tool calls); Copilot's are ids.
       if (r.skipped?.length) bits.push(`skipped ${r.skipped.map((s) => (typeof s === 'string' ? s : `${s.id} (${s.why})`)).join(', ')}`);
-      return { ok: true, detail: `${bits.join(' · ') || 'nothing to import'} — from ${r.serverLabel || r.baseUrl || 'the endpoint'}` };
+      return { ok: true, detail: `${bits.join(' · ') || 'nothing to import'}, from ${r.serverLabel || r.baseUrl || 'the endpoint'}` };
     }
     case 'import_copilot': {
       const r = await (io.importCopilot ?? importCopilotModels)(c.ids || []);

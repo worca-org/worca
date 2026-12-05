@@ -145,7 +145,7 @@ test('4-6. preview writes nothing; apply with its digest imports; the same pick 
 test('7. a taken "as" is refused in the person\'s words; a fresh one imports under that name', async () => {
   const taken = await call('POST', '/api/mcp/import', { servers: [{ id: id('ghx'), as: 'openai' }] });
   assert.deepEqual([taken.status, taken.body.code], [400, 'IMPORT_INVALID']);
-  assert.deepEqual(taken.body.errors, ['the name "openai" is taken — choose another']);
+  assert.deepEqual(taken.body.errors, ['the name "openai" is taken; choose another']);
   const pre = await call('POST', '/api/mcp/import', { servers: [{ id: id('ghx'), as: ' gh-two ' }] });
   assert.equal(pre.status, 200, pre.text);
   assert.deepEqual(pre.body.review.names, ['gh-two']);

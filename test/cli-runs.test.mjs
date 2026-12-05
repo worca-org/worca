@@ -207,7 +207,7 @@ test('refusals: ambiguous prefix (match count), unknown verb/id (one combined er
     { name: 'ambiguous prefix refuses and names the matches count', run: async () => {
       const r = await run(['runs', 'aaa1']);
       assert.equal(r.code, 2);
-      assert.match(r.stderr, /matches 2 runs — use a longer id/);
+      assert.match(r.stderr, /matches 2 runs; use a longer id/);
     } },
     { name: 'unknown verb/id: one combined error, never a silent list', run: async () => {
       const r = await run(['runs', 'lst']);

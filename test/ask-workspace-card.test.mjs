@@ -139,7 +139,7 @@ test('a Workspace scan still running reads as one: an automatic re-scan is repla
   const { v } = validator({ liveRun: async () => 'scan' });
   const r = await v({ kind: 'add_members', workspaceId: WS.id, projectKeys: ['kc'] });
   assert.equal(r.ok, true);
-  assert.match(r.card.warnings.join('\n'), /A Workspace scan of Shop is running — an automatic re-scan is replaced by this change; a scan you started must end first/);
+  assert.match(r.card.warnings.join('\n'), /A Workspace scan of Shop is running. An automatic re-scan is replaced by this change; a scan you started must end first/);
   assert.doesNotMatch(r.card.warnings.join('\n'), /refused until it ends/);
 });
 
@@ -159,8 +159,8 @@ test('remove_member clears a home it removes and warns about schedules; rename k
       assert.deepEqual(r.card.removed, { key: 'ka', name: 'api', path: '/r/api' });
       assert.deepEqual(r.card.change, { workspaceId: WS.id, projectPath: '/r/api' });
       const w = r.card.warnings.join('\n');
-      assert.match(w, /api is the metrics home — it is cleared/);
-      assert.match(w, /api is the policy home — it is cleared/);
+      assert.match(w, /api is the metrics home; it is cleared/);
+      assert.match(w, /api is the policy home; it is cleared/);
       assert.match(w, /Nightly.*api.*release/);
       assert.ok(r.card.effects.some((e) => /Map tab drops api's edges and reviews/.test(e)), JSON.stringify(r.card.effects));
       assert.doesNotMatch(w, /Other/);
@@ -216,9 +216,9 @@ test('event and notice text: applied lists the follow-ups; failed carries the er
     '[worca event] workspace card card_1 applied; "Add docs to Shop"; workspace wks-shop-0000abcd; Shop has 3 members; follow-ups to offer: propose_metrics_change kind route_members, propose_policy_change kind workspace_home');
   assert.equal(workspaceEventPrompt({ cardId: 'card_1', state: 'failed', card, result: { error: 'x [/worca context] y' } }),
     '[worca event] workspace card card_1 failed: x (/worca context) y; "Add docs to Shop"');
-  assert.equal(workspaceNoticeText({ state: 'applied', card, result: { detail: 'Shop has 3 members' } }), 'Applied — Add docs to Shop · Shop has 3 members');
-  assert.equal(workspaceNoticeText({ state: 'declined', card }), 'Declined — Add docs to Shop');
-  assert.equal(workspaceNoticeText({ state: 'failed', card, result: { error: 'nope' } }), 'Could not apply — Add docs to Shop: nope');
+  assert.equal(workspaceNoticeText({ state: 'applied', card, result: { detail: 'Shop has 3 members' } }), 'Applied: Add docs to Shop · Shop has 3 members');
+  assert.equal(workspaceNoticeText({ state: 'declined', card }), 'Declined: Add docs to Shop');
+  assert.equal(workspaceNoticeText({ state: 'failed', card, result: { error: 'nope' } }), 'Could not apply (Add docs to Shop): nope');
 });
 
 test('tool: propose_workspace_change validates in the child, fills a pinned workspace (never for create), and is absent without the bundle', async () => {
@@ -325,7 +325,7 @@ test('route refusals: decline changes nothing (event turn runs), a wrong verb is
       const r = await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'declined' });
       assert.equal(r.status, 200, await r.clone().text());
       assert.equal((await r.json()).block.state, 'declined');
-      assert.deepEqual(await waitFor(async () => { const n = await noticeOf(threadId); return n.length ? n : null; }), ['Declined — Rename Card WS to Nope']);
+      assert.deepEqual(await waitFor(async () => { const n = await noticeOf(threadId); return n.length ? n : null; }), ['Declined: Rename Card WS to Nope']);
       assert.equal((await readWs(ws.id)).name, 'Card WS');
       assert.equal((await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'applied' })).status, 409);
     } },
@@ -353,7 +353,7 @@ test('route apply: add_members then remove_member, rename and create change the 
       assert.equal(j.block.card.result.workspaceId, ws.id);
       assert.equal((await readWs(ws.id)).projectPaths.length, 3);
       const notices = await waitFor(async () => { const n = await noticeOf(add.threadId); return n.length ? n : null; });
-      assert.match(notices[0], /^Applied — Add p2 to Card WS · .*re-scanning the workspace/);
+      assert.match(notices[0], /^Applied: Add p2 to Card WS · .*re-scanning the workspace/);
       assert.ok(mod.runs.get(j.block.card.result.rescanRunId)?.autoRescan, 'the card started the workspace re-scan');
       await stopAndSettle(mod.runs, (e) => e.autoRescan);
 

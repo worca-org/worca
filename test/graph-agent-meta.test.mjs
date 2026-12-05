@@ -36,9 +36,9 @@ test('metaVersion, key, runnerType and order', () => {
 
 test('port ids: reserved await, shape, regex, duplicates, ≤ 8 per side', () => {
   assert.ok(errs(base({ inputs: [{ id: 'await', type: 'md' }] })).includes(
-    'inputs: port id "await" is reserved — the engine synthesizes the await gate port on every agent node'));
+    'inputs: port id "await" is reserved; the engine synthesizes the await gate port on every agent node'));
   assert.ok(errs(base({ outputs: [{ id: 'await', type: 'md', filename: 'a.md' }] })).includes(
-    'outputs: port id "await" is reserved — the engine synthesizes the await gate port on every agent node'));
+    'outputs: port id "await" is reserved; the engine synthesizes the await gate port on every agent node'));
   assert.ok(errs(base({ inputs: [{ id: 'Bad', type: 'md' }] })).includes('inputs: bad port id "Bad"'));
   assert.ok(errs(base({ inputs: [{ id: 'a', type: 'md' }, { id: 'a', type: 'md' }] }))
     .includes('inputs: duplicate port id "a"'));
@@ -180,7 +180,7 @@ test('the port readers are exported for script-meta; noPromptFields refuses as/d
   const err = (m) => errors.push(m);
   const ins = readInputs([{ id: 'plan', type: 'md' }, { id: 'x', type: 'md', as: 'file' }], err, () => {}, { noPromptFields: true });
   assert.deepEqual(ins[0], { id: 'plan', type: 'md', required: true });
-  assert.deepEqual(errors, ['inputs.x: as is a prompt-side field — a script input does not take it']);
+  assert.deepEqual(errors, ['inputs.x: as is a prompt-side field; a script input does not take it']);
   assert.deepEqual(readOutputs([], false, err, { allowEmptyOutputs: true }), []);
   assert.equal(errors.length, 1);
   readOutputs([], false, err, {});

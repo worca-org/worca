@@ -179,7 +179,7 @@ test('a model the upstream serves only through the other API → 400 naming the 
     assert.equal(status, 400);
     const j = JSON.parse(text);
     assert.equal(j.error.type, 'invalid_request_error');
-    assert.equal(j.error.message, 'openai: model "gpt-r" is not accessible via the /chat/completions endpoint — this model needs a different API: change its API in the model editor');
+    assert.equal(j.error.message, 'openai: model "gpt-r" is not accessible via the /chat/completions endpoint; this model needs a different API: change its API in the model editor');
     assert.equal(failures.length, 1);
     assert.equal(failures[0].catalogId, 'oa-chat-legacy');
     assert.equal(failures[0].message, j.error.message);
@@ -221,8 +221,8 @@ test('openai-responses: a context overflow — streamed or buffered — reaches 
     respMode = 'failed';
     const failed = await callMessages('oa-resp', { model: 'oa-resp', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] });
     assert.equal(failed.status, 502);
-    assert.deepEqual(JSON.parse(failed.text).error, { type: 'api_error', message: 'openai: upstream error — the model took too long to respond' });
-    assert.deepEqual(failures, [['oa-resp', 'prompt is too long'], ['oa-resp', 'prompt is too long'], ['oa-resp', 'openai: upstream error — the model took too long to respond']]);
+    assert.deepEqual(JSON.parse(failed.text).error, { type: 'api_error', message: 'openai: upstream error; the model took too long to respond' });
+    assert.deepEqual(failures, [['oa-resp', 'prompt is too long'], ['oa-resp', 'prompt is too long'], ['oa-resp', 'openai: upstream error; the model took too long to respond']]);
   } finally {
     respMode = 'reasoning-tool';
     bridgeEvents.off('failure', onFailure);

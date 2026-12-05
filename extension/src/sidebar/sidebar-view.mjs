@@ -359,11 +359,11 @@ export function fillModelPopover(doc, panel, { catalog, pick, lock, pane = 'main
       if (conns.length > 1) panel.appendChild(make(doc, 'div', 'ask-pop-subgroup', c.label));
       for (const m of c.models) {
         const it = menuItem(doc, 'ask-model-item', m.label || m.id, () => onModel(m.id));
-        if (m.costUnreliable) it.appendChild(tag(doc, '⚠cost', 'is-warn', 'This model reported no cost while consuming tokens — chat spend may not count toward the budget.'));
+        if (m.costUnreliable) it.appendChild(tag(doc, '⚠cost', 'is-warn', 'This model reported no cost while consuming tokens; chat spend may not count toward the budget.'));
         if (Array.isArray(m.secretsMissing) && m.secretsMissing.length) {
-          it.appendChild(tag(doc, 'secret not set', 'is-err', `${m.secretsMissing.join(', ')} is not set — configure it in the ${m.plugin ? `“${m.plugin}” ` : ''}plugin's Model secrets, or this model will fail.`));
+          it.appendChild(tag(doc, 'secret not set', 'is-err', `${m.secretsMissing.join(', ')} is not set; configure it in the ${m.plugin ? `“${m.plugin}” ` : ''}plugin's Model secrets, or this model will fail.`));
         }
-        if (m.needsSignIn) it.appendChild(tag(doc, 'needs sign-in', 'is-err', m.signInMessage || 'The provider behind this model is not usable yet — Models › Providers.'));
+        if (m.needsSignIn) it.appendChild(tag(doc, 'needs sign-in', 'is-err', m.signInMessage || 'The provider behind this model is not usable yet; Models › Providers.'));
         if (g.notReady) it.appendChild(tag(doc, 'not installed', 'is-warn', g.notReady));
         if (pick && m.id === pick.model) it.appendChild(checkMark(doc));
         panel.appendChild(it);

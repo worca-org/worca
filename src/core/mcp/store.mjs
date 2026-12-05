@@ -66,7 +66,7 @@ const testOk = (t) => (t.tools === undefined || (Array.isArray(t.tools) && t.too
 // empty snapshot would replace the file — the orphan sweep would drop every secret, one secret PUT would keep
 // only its own secret, retired ids (§4.2) and bases (§4.4) would be handed out again. A damaged tests.json (the
 // last Test results) is replaced by the next write. A leading BOM (some Windows editors write one) is not damage.
-const damaged = (name) => fail(409, `MCP registry file mcp/${name}.json is damaged — fix it or remove it`);
+const damaged = (name) => fail(409, `MCP registry file mcp/${name}.json is damaged; fix it or remove it`);
 function readJson(name, strict) {
   let text;
   try { text = readFileSync(join(mcpDir(), `${name}.json`), 'utf8'); } catch (e) {
@@ -671,7 +671,7 @@ function checkManual(name, raw) {
 function checkFreeName(s, name, catalogNames) {
   const held = Object.entries(s.bases).some(([id, base]) => base === name && id !== `manual:${name}`);
   if (Object.hasOwn(s.manual, name) || held || catalogNames.includes(name)) {
-    fail(409, `the name "${name}" is taken — choose another`);
+    fail(409, `the name "${name}" is taken; choose another`);
   }
 }
 
@@ -695,7 +695,7 @@ export async function addManualServers(list, { catalogNames = [] } = {}) {
   const defs = list.map((x) => checkManual(x.name, x.def));
   const names = list.map((x) => x.name);
   const twice = names.find((n, i) => names.indexOf(n) !== i);
-  if (twice !== undefined) fail(409, `the name "${twice}" is taken — choose another`);
+  if (twice !== undefined) fail(409, `the name "${twice}" is taken; choose another`);
   return withMcpLock(async (tx) => {
     const s = tx.snapshot;
     for (const n of names) checkFreeName(s, n, catalogNames);
@@ -744,7 +744,7 @@ export async function editManualServer(name, rawDef, { expect } = {}) {
     const s = tx.snapshot;
     if (!Object.hasOwn(s.manual, name)) fail(404, `no manual MCP server "${name}"`);
     // A chat card pins the definition it was made from (docs/mcp-servers.md "Chat"); compared here, under the lock.
-    if (expect !== undefined && defDigest(s.manual[name]) !== expect) fail(409, `${name} changed since this card was made — ask the chat again`);
+    if (expect !== undefined && defDigest(s.manual[name]) !== expect) fail(409, `${name} changed since this card was made; ask the chat again`);
     await writeMigration(tx, migrate(s, `manual:${name}`, def));
     s.manual[name] = def;
     await tx.write('servers');
@@ -766,7 +766,7 @@ export async function removeServerEverywhere(serverId, { expect } = {}) {
       // A chat card removes only the Manual definition it showed (docs/mcp-servers.md "Chat").
       const name = serverId.slice(serverId.indexOf(':') + 1);
       if (!serverId.startsWith('manual:') || !Object.hasOwn(s.manual, name)) fail(404, `no manual MCP server "${name}"`);
-      if (defDigest(s.manual[name]) !== expect) fail(409, `${name} changed since this card was made — ask the chat again`);
+      if (defDigest(s.manual[name]) !== expect) fail(409, `${name} changed since this card was made; ask the chat again`);
     }
     let sets = false;
     for (const set of Object.values(s.sets)) {

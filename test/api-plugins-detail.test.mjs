@@ -138,7 +138,7 @@ test('POST /api/plugins/:name/update: versions, previewedAt and access in the pr
   for (const bad of [v1.slice(0, 7), `x${v2}`]) assert.equal((await call('POST', '/api/plugins/detail-src/update', { confirm: true, candidateSha: bad })).status, 400, bad);
   assert.equal((await call('POST', '/api/plugins/detail-src/update', { candidateSha: 'not-a-sha' })).status, 200, 'a preview never validates candidateSha');
   assert.deepEqual(await call('POST', '/api/plugins/detail-src/update', { confirm: true, candidateSha: v1 }), { status: 409, body: {
-    error: `plugin "detail-src" moved on since the preview (${v1.slice(0, 7)} → ${v2.slice(0, 7)}) — review the update again`,
+    error: `plugin "detail-src" moved on since the preview (${v1.slice(0, 7)} → ${v2.slice(0, 7)}); review the update again`,
     code: 'STALE_PREVIEW', candidateSha: v2 } });
   assert.equal((await call('GET', '/api/plugins/detail-src')).body.sha, v1, 'nothing applied');
   const ok = await call('POST', '/api/plugins/detail-src/update', { confirm: true, candidateSha: v2 });

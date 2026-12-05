@@ -64,7 +64,7 @@ export async function cmdSetup(argv, {
   if (!read.ok) { err(`worca setup: ${read.error}`); return 2; }
   for (const w of read.warnings) err(`worca setup: ${w}`);
   const team = teamValues(read.doc.fields, { catalog: await catalog(), claudeAuth: await claudeAuth() });
-  for (const u of team.unmapped) out(`${ROLE_LABELS[u.role] || u.role}: ${u.upstream} — ${u.line} Your pick is kept.`);
+  for (const u of team.unmapped) out(`${ROLE_LABELS[u.role] || u.role}: ${u.upstream}; ${u.line} Your pick is kept.`);
 
   const current = settings();
   const body = structuredClone(team.values);

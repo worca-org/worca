@@ -152,7 +152,7 @@ export async function generatePrDescription(key, id, {
     ...(setting !== undefined ? { own: typeof setting === 'string' && setting.trim() ? { model: setting.trim() } : null } : {}),
   });
   if (pick.refusal) throw new JobModelRefusal(pick.refusal);
-  if (pick.stale) console.warn(`[worca] prDescriptionModel ${JSON.stringify(pick.stale)} cannot run here — PR descriptions use ${pick.model || 'the CLI default'}`);
+  if (pick.stale) console.warn(`[worca] prDescriptionModel ${JSON.stringify(pick.stale)} cannot run here; PR descriptions use ${pick.model || 'the CLI default'}`);
   const model = pick.model || '';
 
   const patch = await readFile(join(dir, DIFF_PATCH_FILE), 'utf8').catch(() => '');

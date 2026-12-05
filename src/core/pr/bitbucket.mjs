@@ -151,7 +151,7 @@ async function mergeableOf(p, number, src, dst, env) {
 const commitOf = (side) => side?.commit?.hash;
 
 export function forkRefusal(baseRepo) {
-  return `Bitbucket pull requests between repositories (forks) are not supported yet — push to ${baseRepo?.name || 'the base remote'}.`;
+  return `Bitbucket pull requests between repositories (forks) are not supported yet; push to ${baseRepo?.name || 'the base remote'}.`;
 }
 
 /** { ok } | { ok:false, reason } — no network. */

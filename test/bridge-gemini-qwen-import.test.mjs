@@ -121,7 +121,7 @@ test('the bridge: an OpenRouter key on the provider card is never sent to Gemini
   assert.equal(upstreamSettings(gemini).apiKey, '');
   const ready = providerReadiness(gemini);
   assert.equal(ready.ok, false);
-  assert.match(ready.message, /no API key for https:\/\/generativelanguage\.googleapis\.com — the provider's key is for https:\/\/openrouter\.ai/);
+  assert.match(ready.message, /no API key for https:\/\/generativelanguage\.googleapis\.com; the provider's key is for https:\/\/openrouter\.ai/);
   assert.equal(upstreamSettings({ ...gemini, apiKey: '${GEMINI_TEST_KEY}' }).apiKey, 'AIza-from-env');
   assert.equal(providerReadiness({ ...gemini, apiKey: '${GEMINI_TEST_KEY}' }).ok, true);
   const openrouter = { provider: 'openai', api: 'openai-chat', model: 'qwen/qwen3-max' };

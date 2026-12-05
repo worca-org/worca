@@ -102,7 +102,7 @@ export const CODEX_NO_LOCKDOWN_MESSAGE = chatDescriptor('codex').noLockdownMessa
 export const CODEX_MCP_NOTE = 'Your MCP servers are available in Claude chats';
 export const CODEX_SHELL_TRIPPED_MESSAGE = chatDescriptor('codex').shellTrippedMessage;
 /** D13 fail-closed beyond the shell: a locked-down chat may call worca's own tools (mcp__…) only. */
-export const codexToolTrippedMessage = (what, engine = 'codex') => `${engineLabel(engine)} used ${what}, which a chat must not have — worca stopped the turn.`;
+export const codexToolTrippedMessage = (what, engine = 'codex') => `${engineLabel(engine)} used ${what}, which a chat must not have; worca stopped the turn.`;
 export const COPILOT_NOT_READY_CODE = chatDescriptor('copilot').notReady.code;
 export const COPILOT_SETUP_DOCS_URL = chatDescriptor('copilot').notReady.docsUrl;
 export const COPILOT_SHELL_TRIPPED_MESSAGE = chatDescriptor('copilot').shellTrippedMessage;
@@ -133,12 +133,12 @@ const MESSAGE_FOLDER_RE = /^askm_[0-9a-f]{8}$/;
  *  one. Pure, exported for tests. */
 export function humanErrorText(errorClass) {
   switch (errorClass) {
-    case 'model': return "This model isn't available in your environment — Claude Code couldn't use it. Try another model, or add your custom model under Models › Catalogue (Expert mode).";
-    case 'auth': return 'Authentication failed — check the credentials behind this model.';
-    case 'usage_limit': return 'A usage limit was reached — wait for it to reset.';
-    case 'rate_limit': return 'The endpoint is rate-limiting — try again shortly.';
-    case 'quota': return 'A quota/billing problem was reported — check the account behind this model.';
-    case 'network': return 'The endpoint was unreachable — check your connection and retry.';
+    case 'model': return "This model isn't available in your environment. Claude Code couldn't use it. Try another model, or add your custom model under Models › Catalogue (Expert mode).";
+    case 'auth': return 'Authentication failed; check the credentials behind this model.';
+    case 'usage_limit': return 'A usage limit was reached; wait for it to reset.';
+    case 'rate_limit': return 'The endpoint is rate-limiting; try again shortly.';
+    case 'quota': return 'A quota/billing problem was reported; check the account behind this model.';
+    case 'network': return 'The endpoint was unreachable; check your connection and retry.';
     default: return null;
   }
 }
@@ -555,7 +555,7 @@ class AskTurn extends EventEmitter {
     catch (err) { r = { ok: false, error: err?.message || String(err) }; }
     // One closing mark, never two: the paused line already ends "(Marked runs wait too.)".
     const line = String(r?.line ?? '').trim();
-    this.reducer.addBlock({ kind: 'notice', text: r?.ok ? `Done — ${/[.!?)]$/.test(line) ? line : `${line}.`}` : `Could not change Away mode${req.kind === 'run' ? ' on this run' : ''}: ${r?.error || 'unknown error'}` });
+    this.reducer.addBlock({ kind: 'notice', text: r?.ok ? `Done: ${/[.!?)]$/.test(line) ? line : `${line}.`}` : `Could not change Away mode${req.kind === 'run' ? ' on this run' : ''}: ${r?.error || 'unknown error'}` });
     // worca Chat P2 (U1): the switch changed something — a receipt with Revert follows the line.
     if (r?.ok && r.receipt && typeof r.receipt === 'object') this.reducer.addBlock({ kind: 'card', id: this.deps.newAskId('card'), state: 'applied', card: r.receipt });
     this._persistBlocks();
@@ -573,7 +573,7 @@ class AskTurn extends EventEmitter {
     if (!out || out.ok !== true) return;
     const scheduleVerb = name === 'pause_schedule' || name === 'resume_schedule';
     if (sub && !scheduleVerb) {
-      const notice = this.reducer.addBlock({ kind: 'notice', text: `Not applied: a sub-agent asked to ${SUB_ACTION_WORDS[name] || 'act'} — ask again in this chat` });
+      const notice = this.reducer.addBlock({ kind: 'notice', text: `Not applied: a sub-agent asked to ${SUB_ACTION_WORDS[name] || 'act'}; ask again in this chat` });
       if (notice) this._persistBlocks();
       return;
     }
@@ -1283,7 +1283,7 @@ class AskTurn extends EventEmitter {
       this.skills = null;
       this.skillMount = null;
       this._skillsNotices.push(SKILLS_MOUNT_FAILED_NOTICE);
-      console.warn(`[worca-ask] thread ${this.threadId}: skills mount failed (${err?.message || err}) — this turn runs without skills from sets`);
+      console.warn(`[worca-ask] thread ${this.threadId}: skills mount failed (${err?.message || err}); this turn runs without skills from sets`);
       this.reducer.addBlock({ kind: 'notice', text: SKILLS_MOUNT_FAILED_NOTICE });
       this._persistBlocks();
     }
@@ -1312,7 +1312,7 @@ class AskTurn extends EventEmitter {
         const untested = this.mcp.copies.filter((c) => c.untested);
         const sets = [...new Set((untested.length ? untested : this.mcp.copies).map((c) => c.setName))].sort();
         const names = untested.length ? ` (${untested.map((c) => c.name).sort().join(', ')})` : '';
-        this.reducer.addBlock({ kind: 'notice', text: `${MCP_TOOL_NAME_TOO_LONG} — Test the servers in ${sets.join(', ')}${names}` });
+        this.reducer.addBlock({ kind: 'notice', text: `${MCP_TOOL_NAME_TOO_LONG}. Test the servers in ${sets.join(', ')}${names}` });
       }
     }
     if (!this._worktreeMutated || typeof this.deps.mcpJoinNotice !== 'function') return;   // §9.1: only a worktree change
@@ -1620,7 +1620,7 @@ class AskTurn extends EventEmitter {
       try { this.memoryDir = await d.memoryMount({ projectKey: this.memoryProject?.key ?? null, projectName: this.memoryProject?.name ?? null }); }
       catch (err) {
         this.memoryDir = null;
-        console.warn(`[worca-ask] thread ${this.threadId}: memory mount failed (${err?.message || err}) — this turn carries no memory`);
+        console.warn(`[worca-ask] thread ${this.threadId}: memory mount failed (${err?.message || err}); this turn carries no memory`);
       }
       // Skills registry §4.4: this turn's set skills, one generated plugin per set, under the thread's folder and per
       // message like the mcp json (a deferred event turn starts before this turn's finally runs). A turn stopped before
@@ -1859,7 +1859,7 @@ class AskTurn extends EventEmitter {
         // (title.mjs auxTextCall askLockdown), with the Ask slot's model or the chat's own.
         ...(this.lockedDown ? { engine: this.engine, askLockdown: true, model: d.askSlot(this.engine)?.model || this.model } : {}),
         onError: ({ model, error }) => console.warn(
-          `[worca-ask] thread ${this.threadId}: title generation failed (${model ? `model ${model}` : 'the CLI default model'}): ${error?.message || error} — keeping the fallback title`),
+          `[worca-ask] thread ${this.threadId}: title generation failed (${model ? `model ${model}` : 'the CLI default model'}): ${error?.message || error}; keeping the fallback title`),
       })))
       .then((generated) => {
         // The route stamps NOTHING before the 202 (the header reads "Ask Worca"
@@ -1929,7 +1929,7 @@ class AskTurn extends EventEmitter {
             });
           } catch { /* ledger append is best-effort */ }
         },
-        onError: (err) => console.warn(`[worca-ask] thread ${this.threadId}: suggestion failed (model ${model}): ${err?.message || err} — the default placeholder stays`),
+        onError: (err) => console.warn(`[worca-ask] thread ${this.threadId}: suggestion failed (model ${model}): ${err?.message || err}; the default placeholder stays`),
       }))
       .then((text) => {
         if (!text || ctl.signal.aborted) return;

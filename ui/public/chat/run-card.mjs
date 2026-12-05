@@ -1518,7 +1518,7 @@ export function createRunCardController({ controls = {}, runStore = null, now = 
   }
 
   /** Shaper s2 (D12): a shaped run's card is the feature card. ctx.shaperCard(pid, onChange) answers app.js's cached
-   *  GET /api/shape/pipelines/:pid/card (null while it loads, and for a plain run: 404); members' live snapshots come
+   *  GET /api/shape/pipelines/:pid/card (null while it loads, and for a plain run: 200 with `card: null`); members' live snapshots come
    *  from the run store. state.shaping is memory-only (rowToState never reads it), so a REST or terminal snapshot
    *  asks too: a finished planning run, after a reload or a restart, is still its feature's card. */
   function withShaper(entry, snap) {

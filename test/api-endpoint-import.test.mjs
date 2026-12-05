@@ -117,7 +117,7 @@ test('worca models import openai lists the endpoint, then imports a pick', async
   const text = out.join('\n');
   assert.match(text, /^Ollama at http:\/\/127\.0\.0\.1:\d+\/v1 \(pass --all/m);
   assert.match(text, /qwen3-coder:30b\s+66k\s+tools/);
-  assert.match(text, /nomic-embed-text:latest.*\(an embedding model — not a chat model\)/);
+  assert.match(text, /nomic-embed-text:latest.*\(an embedding model, not a chat model\)/);
   assert.match(text, /! Ollama serves a 4096-token window by default/);
   assert.match(text, /\(in catalog\)/, 'the entry imported above is marked');
 

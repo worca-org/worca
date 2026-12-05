@@ -51,8 +51,8 @@ test('harnessTree: the listed harnesses in order; providers are modelGroups of w
 test('harnessTree: a not-ready sign-in words the readiness row\'s cause in short (harness-state.mjs), the full reason in its title', () => {
   const engines = (codex) => [ENGINES[0], { name: 'codex', label: 'OpenAI Codex', ready: false, ...codex }];
   const word = (codex) => of(tree({ engines: engines(codex), defaultEngine: 'codex' }), 'codex').providers[0].status;
-  assert.deepEqual(word({ reason: 'codex is not signed in — run `codex login`', cause: 'signin' }),
-    { word: 'Not signed in', tone: 'off', title: 'codex is not signed in — run `codex login`' });
+  assert.deepEqual(word({ reason: 'codex is not signed in; run `codex login`', cause: 'signin' }),
+    { word: 'Not signed in', tone: 'off', title: 'codex is not signed in; run `codex login`' });
   assert.equal(word({ reason: 'cannot run codex (ENOENT)', cause: 'missing' }).word, 'Not installed');
   assert.equal(word({ reason: 'cannot run codex (EACCES)', cause: 'cli' }).word, "Can't run");
   assert.equal(word({ reason: 'off while the credential broker is on', broker: true }).word, 'Locked');

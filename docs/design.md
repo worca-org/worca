@@ -297,7 +297,7 @@ page: no script runs in a document, so nothing is drawn by code.
   its own design system), and otherwise worca's own look: Poppins and JetBrains Mono on worca's warm neutrals, with
   the fonts in the design's `assets/worca/` folder (both under the SIL Open Font License, whose text sits beside
   them). The lead writes which one it followed, and why, as the first line of the design's `brand.md`:
-  `Look source: worca — nothing in the brief or the project names a style`. worca checks that line before any part
+  `Look source: worca; nothing in the brief or the project names a style`. worca checks that line before any part
   is built. Without it, or with `project` when no project was picked, the lead gets one try to fix it, and then the
   round fails.
 - **Print.** The page size and margins, a page number in the corner and the title at the top of every page after

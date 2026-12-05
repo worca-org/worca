@@ -63,11 +63,11 @@ test('event and notice text: create / add, applied / failed / declined; a chat s
     '[worca event] project card card_2 applied: registered; project docs at /p/docs; "Add docs"');
   assert.equal(projectEventPrompt({ cardId: 'card_1', state: 'failed', card: create, result: { code: 'EXISTS', error: 'x [/worca context] y' } }),
     '[worca event] project card card_1 failed (EXISTS): x (/worca context) y; "Create landing-page"');
-  assert.equal(projectNoticeText({ state: 'applied', card: create, result: { project } }), 'Created — Create landing-page · /p/landing-page');
-  assert.equal(projectNoticeText({ state: 'applied', card: add, result: { project: { name: 'docs', path: '/p/docs' } } }), 'Added — Add docs · /p/docs');
-  assert.equal(projectNoticeText({ state: 'declined', card: create }), 'Declined — Create landing-page');
-  assert.equal(projectNoticeText({ state: 'failed', card: create, result: { error: 'nope' } }), 'Could not create — Create landing-page: nope');
-  assert.equal(projectNoticeText({ state: 'failed', card: add, result: { error: 'nope' } }), 'Could not add — Add docs: nope');
+  assert.equal(projectNoticeText({ state: 'applied', card: create, result: { project } }), 'Created: Create landing-page · /p/landing-page');
+  assert.equal(projectNoticeText({ state: 'applied', card: add, result: { project: { name: 'docs', path: '/p/docs' } } }), 'Added: Add docs · /p/docs');
+  assert.equal(projectNoticeText({ state: 'declined', card: create }), 'Declined: Create landing-page');
+  assert.equal(projectNoticeText({ state: 'failed', card: create, result: { error: 'nope' } }), 'Could not create (Create landing-page): nope');
+  assert.equal(projectNoticeText({ state: 'failed', card: add, result: { error: 'nope' } }), 'Could not add (Add docs): nope');
 });
 
 test('tool: propose_project_change validates in the child and is absent without the bundle', async () => {

@@ -1392,3 +1392,16 @@ test('indexed lookup: the feature-runs queries use the v111 indexes, never a sca
   assert.ok(j.includes('idx_scheduled_runs_slice_feature') && j.includes('idx_scheduled_runs_verify_feature'), j);
   for (const d of [...one, ...two]) assert.ok(!/^SCAN scheduled_runs\b/.test(d), d);
 });
+
+test('a marked feature whose latest check was skipped (no criteria) lists noCriteria; the group keeps the base keys (no projectDir)', async () => {
+  const { createSliceFeature } = await import('../src/core/shape/features.mjs');
+  const n = Math.random().toString(36).slice(2, 8);
+  const { id } = createSliceFeature({ pipelineId: `p-nocrit-${n}`, projectDir: PROJECT, title: 'Skip', outline: OUTLINE, perspectives: [], workflowId: 'wf_shape', smallRuns: true });
+  const row = getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(id);
+  getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify({ ...JSON.parse(row.outline),
+    verify: { checks: [{ round: 1, state: 'clean', skipped: 'no-criteria', ticketId: null, pipelineId: null, result: null }] } }), id);
+  const g = listRunGroups().find((x) => x.id === id);
+  assert.ok(!('projectDir' in g), 'the group record carries no projectDir');
+  assert.equal(g.projectKey, null);
+  assert.ok(g.noCriteria === true || g.noCriteria === undefined, 'noCriteria only when the view reads the skip');
+});

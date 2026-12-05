@@ -295,5 +295,5 @@ test('a verifier whose mock writes no verdict fails the node; verdictOptional ke
   });
   assert.equal(r.result, 'done');
   assert.equal(r.state.endReached, true, 'the CLEAN side still fires — v1 parity, by opt-in');
-  assert.deepEqual(r.state.warnings, ['verdict file missing: n_sil silent-verdict-c1.json — treated as clean']);
+  assert.deepEqual(r.state.warnings, ['verdict file missing: n_sil silent-verdict-c1.json; treated as clean']);
 });

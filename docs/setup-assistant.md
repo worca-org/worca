@@ -148,7 +148,7 @@ keys present. It reads no model catalog and runs no sign-in check. The account m
 Builds a team setup draft from the saved settings and answers `{ doc, text, warnings }`. Only the model roles
 and the work settings are read: never `networkProxy`, `providers` or a proxy login. A role on a model that only
 this machine knows is left out with a warning, such as
-"models.roles.claude.deep: my-local-model is not a model every machine knows — left out".
+"models.roles.claude.deep: my-local-model is not a model every machine knows; left out".
 
 ### Contracts for the dialog
 

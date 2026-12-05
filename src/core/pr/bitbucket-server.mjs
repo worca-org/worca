@@ -26,7 +26,7 @@ const MAX_PAGES = 5;
 
 /** The refusal when a branch would be pushed to another repository than a Bitbucket Server base. */
 export function forkRefusal(baseRepo) {
-  return `Bitbucket Server pull requests between repositories (forks) are not supported yet — push to ${baseRepo?.name || 'the base remote'}.`;
+  return `Bitbucket Server pull requests between repositories (forks) are not supported yet; push to ${baseRepo?.name || 'the base remote'}.`;
 }
 
 /** A base remote (listRemotes: { host, owner, repo, … }) or a parsed PR URL ({ host, key, slug }) → REST coords.

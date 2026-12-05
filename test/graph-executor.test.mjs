@@ -265,7 +265,7 @@ test('8 readVerdict: a MISSING file comes back flagged (the caller decides); a P
   const bad = join(pipelineDir, 'bad.json');
   writeFileSync(bad, 'not json at all', 'utf8');
   await assert.rejects(() => readVerdict(bad), (e) => {
-    assert.equal(e.message, `verdict file is not a review JSON: ${bad} — expected { "issues": [ … ] }`);
+    assert.equal(e.message, `verdict file is not a review JSON: ${bad}: expected { "issues": [ … ] }`);
     assert.equal(e.code, 'BAD_VERDICT');
     return true;
   });
@@ -296,7 +296,7 @@ test('8b E1: a verifier that never wrote its verdict PAUSES the node (VERDICT_MI
   const optional = { ...nodeObj, config: { verdictOptional: true } };
   const r = await runAgentExecution(ctx8({ node: optional, meta, ports: meta }));
   assert.deepEqual(r.verdict.issues, []);
-  assert.deepEqual(r.warnings, ['verdict file missing: n_c custom-review-cycle2.json — treated as clean']);
+  assert.deepEqual(r.warnings, ['verdict file missing: n_c custom-review-cycle2.json; treated as clean']);
   // And the happy path carries no warning at all.
   const ok = await runAgentExecution(ctx8());
   assert.deepEqual(ok.warnings, []);
@@ -308,7 +308,7 @@ test('8c a verdict file that EXISTS but is garbage fails the execution', async (
   try {
     await assert.rejects(() => runAgentExecution(c), (e) => {
       assert.equal(e.code, 'BAD_VERDICT');
-      assert.equal(e.message, `verdict file is not a review JSON: ${c.verdict.path} — expected { "issues": [ … ] }`);
+      assert.equal(e.message, `verdict file is not a review JSON: ${c.verdict.path}: expected { "issues": [ … ] }`);
       return true;
     });
   } finally { _testing.runClaude = null; }
@@ -660,7 +660,7 @@ test('20 an alias pin on a routed node warns on the execution result; auto/inher
   const mk = (over) => ctx8({ node: routedNode(over), meta, ports: meta, claudeOpts: { mock: true, model: 'ds-stable' } });
   const pinned = await runAgentExecution(mk({ subagentModel: 'sonnet' }));
   assert.deepEqual(pinned.warnings, [
-    'sub-agent model pin "sonnet" ignored: custom runs on an endpoint-routed model ("ds-stable") — children run without an explicit model',
+    'sub-agent model pin "sonnet" ignored: custom runs on an endpoint-routed model ("ds-stable"), children run without an explicit model',
   ]);
   const auto = await runAgentExecution(mk({ subagentModel: '' }));
   assert.deepEqual(auto.warnings, [], 'the auto default degrades silently');

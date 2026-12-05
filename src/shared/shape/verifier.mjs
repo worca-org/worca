@@ -311,6 +311,7 @@ export function verifyLines(verify, { owned = null, criteria = false } = {}) {
   const out = [];
   for (const c of checksOf(verify)) {
     const r = c && c.result;
+    if (c && c.skipped) { out.push(`Verifier skipped: no ${criteriaWords(criteria).many} left for a run to verify`); continue; }
     if (!r) continue;
     const held = Array.isArray(r.held) ? r.held.length : 0;
     const g = Array.isArray(r.gaps) ? r.gaps.length : 0;
