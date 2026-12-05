@@ -1,7 +1,7 @@
 ---
 name: deleted-test-covered-elsewhere
 description: Read when a plan deletes or moves a test (a host page's view test too) because the new module's tests cover it: its guards can lose their only pin
-updated: 2026-12-05T17:42:22.179Z
+updated: 2026-12-05T21:21:30.658Z
 author: Denislav Prinov
 ---
 
@@ -79,3 +79,10 @@ it beside `flaky-register.json`, `suite-guard-offenders.json` and `timings.json`
 11's frozen CI snapshot: `test/ui-boot-speedup.test.mjs` (~:451) pins `files.length === 196` and a sha256 of the whole
 list, so dropping a deleted file's lines turns it red. Leave it and record a deviation. Edit the other three line by
 line (none of the entries is the array's last) and `JSON.parse` each afterwards.
+
+**Deleting a test file reddens `test/shared-app-boot-conversions.test.mjs` (chat flow p4t2, 2026-12-05).** Its
+committed record of converted files is sha256-pinned, so a deleted file must join its `RETIRED` set (with the reason in
+the comment above it), and a converted file that loses tests needs its `BASELINE` count lowered (with a line in the
+comment above `BASELINE`). An earlier phase that deleted seven `ui-chat-panel*` files and a `ui-limit-reset` sibling
+left both for the next task: the row is red only once that file is in a scoped run, so a task whose list does not hold
+it never sees it. After deleting any `test/*.test.mjs`, run that file too.

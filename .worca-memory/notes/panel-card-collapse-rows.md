@@ -2,7 +2,7 @@
 name: panel-card-collapse-rows
 description: Writing or reviewing ask-panel rows where two card frames land in one flush, or a rule keyed on a card cache entry field (undoneAt, rev); which frames reach tai
 paths: ui/public/ask-panel.mjs, test/ask-panel-card.test.mjs, test/ui-ask-card.test.mjs
-updated: 2026-12-03T14:41:44.718Z
+updated: 2026-12-05T21:21:30.658Z
 author: Denislav Prinov
 ---
 
@@ -53,3 +53,11 @@ cannot refocus a control the repaint hid. A card that swaps its controls in plac
 from focusin/focusout (relatedTarget outside the root) and focus its new control in a `queueMicrotask` once
 `root.isConnected` again (`run-proposal-card.mjs` `focusWithin`/`focusOwn`). Kill row: `openWith` live turn, focus
 Decline, push dismissed then proposed `ask-card` frames, assert the same element and the focus on Start.
+
+**A registered card reads the real clock, not makePanel's `now` (chat flow p4t2, 2026-12-05).** The panel's built-in
+drawer passes the panel's `now` to the run line; app.js's registered builders (`registerChatRunLine`,
+`registerRunProposalCard`) take none, so the line falls back to `Date.now()`. A tick row that registers a builder
+(`registerChatRunLine({ controls: {}, runStore })` before `makePanel`, `_resetChatExtensions()` in `finally`) and moves
+only the `now` option sees the tick armed but no re-read: stub `Date.now = () => t` for the row and restore it. The
+"a registered line arms the panel tick" call (`made.handle.tick` → `ensureRunTick()`) had no row until then: every panel
+tick row used the built-in drawer.
