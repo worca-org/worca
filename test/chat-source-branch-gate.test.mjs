@@ -107,7 +107,8 @@ test('R-arch-12: one decider — each gate function is called only by its named 
   const callers = (name) => files.filter((f) => readFileSync(f, 'utf8').split('\n')
     .some((line) => line.includes(`${name}(`) && !/export (async )?function/.test(line))).map((f) => relative(root, f).split('\\').join('/')).sort();
   assert.deepEqual(callers('chatSourceBranchMode'), ['src/core/chat-source-branch-gate.mjs']);
-  assert.deepEqual(callers('branchNeeds'), ['src/core/ask/proposal.mjs', 'src/core/chat-source-branch-gate.mjs', 'ui/server.mjs']);
+  // ui/routes/runs/run-sequences.mjs: the run sequence card's door applies the same gate (plan 04 D19, C4 step 4).
+  assert.deepEqual(callers('branchNeeds'), ['src/core/ask/proposal.mjs', 'src/core/chat-source-branch-gate.mjs', 'ui/routes/runs/run-sequences.mjs', 'ui/server.mjs']);
   assert.deepEqual(callers('cardBranchGate'), ['ui/routes/new-run/run-defaults.mjs']);
 });
 

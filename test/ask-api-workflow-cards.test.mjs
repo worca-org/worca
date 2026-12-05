@@ -281,6 +281,9 @@ const WS_PLAN = `build me an auto workflow for this plan and run it:\n# Split th
 const wsCtx = () => ({ pinned: true, workspaceId });
 
 test('workspace chat: the card targets the workspace; Save writes the AUTHORED row (no forced fanOut), the event turn names the workspace and proposes a run on it; a twin is adopted', async () => {
+  // The shipped Build a plan seed (wf_build_plan, plan 03 C8) is an ordinary row with this same implementer + reviewer
+  // shape, so Auto adopts it as the twin. Remove it here so the first Save CREATES the row this case follows.
+  assert.equal((await fetch(`${base}/api/workflows/wf_build_plan`, { method: 'DELETE' })).status, 200);
   const { thread, card } = await proposeWorkflow(wsCtx(), WS_PLAN);
   assert.equal(card.card.workspaceId, workspaceId); assert.equal(card.card.workspaceName, 'Team');
   assert.equal(card.card.projectKey, null); assert.equal(card.card.target, 'workspace');

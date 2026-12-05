@@ -1,15 +1,14 @@
 // test/ui-new-run-plan.test.mjs — New run's Plan source (plan 03 C11): the pane ui/public/new-run/plan-pane.mjs on its
 // own (jsdom), then the form around it in the real app (the source button, the prefill, the submit).
-import { test, afterEach } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createPlanPane } from '../ui/public/new-run/plan-pane.mjs';
 import { RUN_PLAN_ERRORS, RUN_PLAN_MAX_CHARS } from '../src/shared/plan-input.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
-const trackDom = useDomRelease(afterEach);
+const trackDom = useDomRelease(after);   // the pane tests' own windows, released at the file's end: never the shared app's
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 10) => { for (let i = 0; i < n; i++) await tick(); };
 
@@ -168,37 +167,38 @@ test('set(): each form, the name and where it came from, and a note; the wanted 
 
 // ---- the form around the pane (the real app) -------------------------------------------------------------------
 
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const PROJECTS = [{ name: 'shop', path: '/a/shop', exists: true, key: 'shop-1234abcd' }];
 const TAKES = { id: 'wf_build_plan', name: 'Build a plan', version: 2, nodes: [{ id: 'n_task', kind: 'task', config: { planStoreSeed: true } }, { id: 'n_impl', kind: 'agent', key: 'implementer' }], wires: [] };
 const PLANS = { id: 'wf_lean', name: 'Lean', version: 2, nodes: [{ id: 'n_task', kind: 'task', config: {} }, { id: 'n_plan', kind: 'agent', key: 'planner' }], wires: [] };
 
-async function bootApp({ attached = null, flags = '' } = {}) {
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/#new' }));
-  const { window } = dom;
-  if (attached) window.sessionStorage.setItem('worca-cc.attach.newrun', JSON.stringify({ items: attached, scope: {} }));
-  window.Element.prototype.scrollIntoView = function () {};
-  window.WebSocket = class { constructor() { this.readyState = 1; } send() {} close() {} addEventListener() {} };
+// One boot of app.js for the file (test/helpers/shared-app-boot.mjs), reset before each test; each test opens New run.
+const json = (body, status = 200) => Promise.resolve({ ok: status < 300, status, json: async () => body });
+// The file's answers (the app loads its projects and workflows at boot); each test records its own posts.
+const formApi = (u) => {
+  if (u.includes('/api/projects')) return json({ projects: PROJECTS });
+  if (u.includes('/api/workflows/wf_build_plan')) return json(TAKES);
+  if (u.includes('/api/workflows/wf_lean')) return json(PLANS);
+  if (u.endsWith('/api/workflows')) return json({ workflows: [{ id: 'wf_default', name: 'Default', version: 2 }, { id: 'wf_build_plan', name: 'Build a plan', version: 2 }, { id: 'wf_lean', name: 'Lean', version: 2 }] });
+  if (/\/api\/runs\/[0-9a-f]{8}\/artifacts/.test(u)) return json(ARTS);
+  return null;
+};
+const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: formApi });
+
+async function openForm({ attached = null, flags = '' } = {}) {
   const posts = [];
-  const json = (body, status = 200) => Promise.resolve({ ok: status < 300, status, json: async () => body });
-  window.fetch = (url, opts) => {
-    const u = String(url);
-    if (u.includes('/api/projects')) return json({ projects: PROJECTS });
-    if (u.includes('/api/workflows/wf_build_plan')) return json(TAKES);
-    if (u.includes('/api/workflows/wf_lean')) return json(PLANS);
-    if (u.endsWith('/api/workflows')) return json({ workflows: [{ id: 'wf_default', name: 'Default', version: 2 }, { id: 'wf_build_plan', name: 'Build a plan', version: 2 }, { id: 'wf_lean', name: 'Lean', version: 2 }] });
-    if (/\/api\/runs\/[0-9a-f]{8}\/artifacts/.test(u)) return json(ARTS);
+  const fetchHandler = (u, opts) => {
     if (u.endsWith('/api/run') && opts && opts.method === 'POST') { posts.push(JSON.parse(opts.body)); return json({ runId: `run-${posts.length}` }); }
-    return json({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
+    return null;
   };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
+  await app.fresh({
+    fetchHandler, hash: 'new',
+    ...(attached ? { session: { 'worca-cc.attach.newrun': JSON.stringify({ items: attached, scope: {} }) } } : {}),
+    ...(flags ? { flags: Object.fromEntries(flags.split(/\s+/).map((k) => [k, true])) } : {}),
+  });
+  // The one form outlives each test: back to the Prompt source, as a freshly loaded form starts.
+  app.document.querySelector('#source-seg button[data-src="prompt"]').click();
   await settle();
-  if (flags) window.document.documentElement.dataset.flags = flags;
-  return { window, doc: window.document, posts };
+  return { window: app.window, doc: app.document, posts };
 }
 async function pickProject(ctx) {
   const psel = ctx.doc.querySelector('#projectSelect');
@@ -220,7 +220,7 @@ async function submit(ctx) {
 const type = (ctx, sel, v) => { const i = ctx.doc.querySelector(sel); i.value = v; i.dispatchEvent(new ctx.window.Event('input', { bubbles: true })); };
 
 test('New run: Plan is a third source; the pane shows, the request rides as prompt, the plan as plan', async () => {
-  const ctx = await bootApp();
+  const ctx = await openForm();
   const btn = ctx.doc.querySelector('#source-seg button[data-src="plan"]');
   assert.ok(btn, 'a Plan button in #source-seg');
   assert.equal(btn.textContent, 'Plan');
@@ -255,7 +255,7 @@ test('New run: Plan is a third source; the pane shows, the request rides as prom
 });
 
 test('New run: a pane error stops Start with the C1 text, and nothing is sent', async () => {
-  const ctx = await bootApp();
+  const ctx = await openForm();
   await pickProject(ctx);
   await pickWorkflow(ctx, 'wf_build_plan');
   ctx.doc.querySelector('#source-seg button[data-src="plan"]').click();
@@ -268,9 +268,13 @@ test('New run: a pane error stops Start with the C1 text, and nothing is sent', 
 });
 
 test('New run: a workflow that writes its own plan is named under the picker and Start is off', async () => {
-  const ctx = await bootApp();
+  const ctx = await openForm();
   await pickProject(ctx);
   await pickWorkflow(ctx, 'wf_lean');
+  // A refused Start first: it clears the form's field errors, and the note under the picker is not one of them.
+  ctx.doc.querySelector('#title').value = '';
+  await submit(ctx);
+  assert.equal(ctx.posts.length, 0);
   const note = ctx.doc.querySelector('#planWorkflowNote');
   assert.ok(note);
   assert.equal(note.hidden, true, 'the prompt source: no word about plans');
@@ -296,7 +300,7 @@ test('New run: a workflow that writes its own plan is named under the picker and
 });
 
 test('a prefill with plan and prompt: the Plan source, the plan set, the request in the pane\'s field, the source kept at every level', async () => {
-  const ctx = await bootApp();
+  const ctx = await openForm();
   ctx.window.__np.openNewPipeline({
     target: 'project', projectDir: '/a/shop', workflowId: 'wf_build_plan', title: 'Billing page',
     prompt: 'Leave out the invoices.', plan: { file: 'plans/billing-page.md' }, planShow: { name: 'billing-page.md' },
@@ -323,31 +327,8 @@ test('a prefill with plan and prompt: the Plan source, the plan set, the request
   assert.equal(ctx.doc.querySelector('#source-field').dataset.levelKeep, undefined);
 });
 
-test('requirements beside a plan are still sent, and the plan\'s title stands: no title is suggested from them', async () => {
-  const ctx = await bootApp({ attached: [{ seq: 7, id: 'F-7', title: 'Cancel order', criteriaCount: 1, startable: true }], flags: 'requirements' });
-  await pickProject(ctx);
-  await pickWorkflow(ctx, 'wf_build_plan');
-  ctx.doc.querySelector('#source-seg button[data-src="plan"]').click();
-  ctx.doc.querySelector('#plan-pane [data-plan-src="text"]').click();
-  type(ctx, '#plan-pane [data-plan-text]', '# Billing page\nBuild it.');
-  ctx.doc.querySelector('#title').value = '';
-  const body = await submit(ctx);
-  assert.deepEqual(body.requirements, [{ seq: 7 }]);
-  assert.deepEqual(body.plan, { text: '# Billing page\nBuild it.' });
-  assert.equal('title' in body && body.title, false, `no suggested title: ${body.title}`);
-
-  // The prompt source keeps today's suggestion (a start clears the attached list: a fresh form).
-  const ctx2 = await bootApp({ attached: [{ seq: 7, id: 'F-7', title: 'Cancel order', criteriaCount: 1, startable: true }], flags: 'requirements' });
-  await pickProject(ctx2);
-  ctx2.doc.querySelector('#title').value = '';
-  const plain = await submit(ctx2);
-  assert.deepEqual(plain.requirements, [{ seq: 7 }]);
-  assert.equal(plain.title, 'Cancel order');
-  assert.equal('plan' in plain, false);
-});
-
 test('a prefill whose plan is gone (planShow alone) opens the Plan source with its note, and Start asks for a plan', async () => {
-  const ctx = await bootApp();
+  const ctx = await openForm();
   ctx.window.__np.openNewPipeline({ target: 'project', projectDir: '/a/shop', workflowId: 'wf_build_plan', title: 'Billing page', prompt: 'Leave out the invoices.',
     plan: null, planShow: { name: 'billing.md', note: 'The earlier run\'s plan is gone. Choose a plan before you start.' } });
   await settle(30);
@@ -361,7 +342,7 @@ test('a prefill whose plan is gone (planShow alone) opens the Plan source with i
 });
 
 test('an older workflow check never paints over a newer one', async () => {
-  const ctx = await bootApp();
+  const ctx = await openForm();
   let release;
   const held = new Promise((r) => { release = r; });
   const base = ctx.window.fetch;

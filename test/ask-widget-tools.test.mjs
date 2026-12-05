@@ -14,6 +14,7 @@ import { addProject } from '../src/core/projects.mjs';
 import { createAskToolServer, turnOriginOf } from '../src/core/ask/mcp-stdio.mjs';
 import { securityToolFamily } from '../src/core/ask/security-tools.mjs';
 import { chatWidgetsToolFamily } from '../src/core/ask/widget-tools.mjs';
+import { RUN_EVENT_NOT_APPLIED } from '../src/core/ask/run-events.mjs';
 import { readWidgetDoc, setWidgetFolded, setWidgetHidden } from '../src/core/chat-widgets/store.mjs';
 import { getDb } from '../src/core/db.mjs';
 
@@ -100,7 +101,11 @@ test('deps.turnOrigin: a test family in extraDeps.toolFamilies reads it in its h
   const t = createThread();
   const fam = { toolFamilies: [originFamily] };
   assert.deepEqual(await toolServer({ threadId: t.id, extraDeps: fam }).call('read_turn_origin'), { turnOrigin: 'person' }, 'from WORCA_ASK_TURN');
-  assert.deepEqual(await toolServer({ threadId: t.id, env: { ...ON, WORCA_ASK_TURN: 'run-event' }, extraDeps: fam }).call('read_turn_origin'), { turnOrigin: 'run-event' });
+  // A run-event turn calls only the tools of RUN_EVENT_TOOLS_ALLOWED (plan 06-3, README S22): the test tool is refused,
+  // and that refusal is what reading 'run-event' from WORCA_ASK_TURN gives.
+  const refused = await toolServer({ threadId: t.id, env: { ...ON, WORCA_ASK_TURN: 'run-event' }, extraDeps: fam }).raw('read_turn_origin');
+  assert.equal(refused.result.isError, true);
+  assert.ok(refused.result.content[0].text.includes(RUN_EVENT_NOT_APPLIED), refused.result.content[0].text);
   assert.deepEqual(await toolServer({ threadId: t.id, env: {}, extraDeps: fam }).call('read_turn_origin'), { turnOrigin: 'event' }, 'nothing reads as event');
   assert.deepEqual(await toolServer({ threadId: t.id, extraDeps: fam, turnOrigin: 'event' }).call('read_turn_origin'), { turnOrigin: 'event' }, 'the parameter wins over the env');
   assert.deepEqual(await toolServer({ threadId: t.id, extraDeps: { ...fam, turnOrigin: 'person' }, turnOrigin: 'event' }).call('read_turn_origin'), { turnOrigin: 'event' }, 'extraDeps never sets the origin');

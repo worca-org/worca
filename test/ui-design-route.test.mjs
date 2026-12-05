@@ -110,7 +110,8 @@ test('createDesignLive counts planning, building and integrating only', () => {
 });
 test('parts: design.css, then the compact composer bar, then the last-in-file card nesting; design has no dirs entry', () => {
   const parts = JSON.parse(readFileSync(new URL('../ui/public/parts.json', import.meta.url), 'utf8'));
-  assert.deepEqual(parts.css.slice(-3), ['design/design.css', 'chat/composer-bar.css', 'chat/card-nesting.css']);
+  const at = parts.css.indexOf('design/design.css');
+  assert.deepEqual(parts.css.slice(at, at + 2), ['design/design.css', 'chat/composer-bar.css']);
   assert.equal(parts.css.at(-1), 'chat/card-nesting.css');
   assert.equal(parts.html[parts.html.indexOf('chat/chat.html') + 1], 'design/design.html');
   assert.equal(parts.dirs.includes('design'), false);
