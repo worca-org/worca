@@ -423,6 +423,25 @@ test('a finished run drops its buffered state frames; past the cap the oldest fi
   }
 });
 
+// Each `state` frame is a full deep copy of the run (tens of KB). A live run keeps only its newest one, so a page
+// that loads and subscribes is not replayed every snapshot the run ever had (replayEntry sends a fresh one anyway).
+test('a live run buffers only its newest state frame; seq keeps counting and other frames stay in order', () => {
+  const entry = makeEntry({ id: 'uuid-STATE-1' });
+  runs.set(entry.id, entry);
+  try {
+    _testing.wireRun(entry);
+    entry.orch.emit('state', { status: 'running', phase: 'plan' });
+    entry.orch.emit('log', { line: 'a' });
+    entry.orch.emit('state', { status: 'running', phase: 'implement' });
+    entry.orch.emit('log', { line: 'b' });
+    entry.orch.emit('state', { status: 'running', phase: 'review' });
+    const kept = entry.events.map((ev) => [ev.type, ev.phase || ev.line, ev.seq]);
+    assert.deepEqual(kept, [['log', 'a', 2], ['log', 'b', 4], ['state', 'review', 5]]);
+  } finally {
+    runs.delete(entry.id);
+  }
+});
+
 // Session groups (Task 43): a session's transitions reach the browser live, tagged like every run event.
 test("wireRun forwards 'sessionHost' events verbatim, tagged with the run UUID, status unchanged", () => {
   const entry = makeEntry({ id: 'uuid-SH1' });

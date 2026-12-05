@@ -1398,9 +1398,12 @@ function emitDiffCommentsChanged(runId) {
 // `seq` numbers the entry's events so a client that reconnects (and is replayed the whole
 // buffer) skips what it already applied (ui/public/ws-seq.mjs); BOOT_ID in `hello` tells it
 // when a restarted server numbers from 1 again.
+// A `state` frame is a full deep copy of the run (tens of KB, dozens per run): only the newest stays buffered, so a
+// page that loads and subscribes is not replayed every snapshot the run ever had (replayEntry ends with a fresh one).
 function bufferEvent(entry, event) {
   entry.seq = (entry.seq || 0) + 1;
   const tagged = { ...event, runId: entry.id, seq: entry.seq };
+  if (tagged.type === 'state') entry.events = entry.events.filter((ev) => ev.type !== 'state');
   entry.events.push(tagged);
   if (entry.events.length > MAX_BUFFER) entry.events.splice(0, entry.events.length - MAX_BUFFER);
   return tagged;
