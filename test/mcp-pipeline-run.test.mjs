@@ -318,6 +318,21 @@ test('every dispatch whose mcp.json carries a ${MCPSECRET_…} ref gets its env 
   });
 });
 
+test('a pipeline step with ZERO registry servers still gets MCP_TIMEOUT 120000 (worca\'s own wins) in its spawn env', async () => {
+  const { dir, set } = await fixture();
+  const optOut = [`${set.id}|manual:pg`, `${set.id}|manual:sentry`];
+  await withEnv({ MCP_TIMEOUT: undefined }, async () => {
+    const { result } = await createOrchestrator({ projectDir: dir, claude: { mock: true }, mcpOptOut: optOut })._resolveMcp([]);
+    assert.deepEqual(result.copies, [], 'no copy started');
+    assert.equal(result.env.MCP_TIMEOUT, '120000');
+    assert.equal(runOpts({ projectDir: dir, mcpEnv: result.env }, RO).spawnEnv.MCP_TIMEOUT, '120000');
+  });
+  await withEnv({ MCP_TIMEOUT: '300000' }, async () => {
+    const { result } = await createOrchestrator({ projectDir: dir, claude: { mock: true }, mcpOptOut: optOut })._resolveMcp([]);
+    assert.equal(result.env.MCP_TIMEOUT, '300000');
+  });
+});
+
 test('runOpts: a bridged model keeps its own withheld tools beside the registry ones', () => withGw(() => {
   const excl = bridgedModelInfo('gw-gpt').excludeTools;
   assert.ok(excl?.length, 'the bridge withholds tools for this model');

@@ -298,7 +298,7 @@ export function resolveMcpServers({
     }
   }
   const outEnv = Object.assign({}, ...started.map((s) => s.mat.env));
-  if (mcpTimeoutMs != null && started.length) {
+  if (mcpTimeoutMs != null) {   // worca's own MCP server needs the limit too, whether or not a copy started
     const mine = env.MCP_TIMEOUT;
     outEnv.MCP_TIMEOUT = /^\d+$/.test(mine ?? '') && Number(mine) >= 1000 ? mine : String(mcpTimeoutMs);
   }

@@ -387,6 +387,12 @@ test('§9.2 buildAskSpawnOptions registry: ToolSearch, grants, spawnEnv, redactV
   assert.equal(args[args.indexOf('--allowedTools') + 1], 'Task,Read,Grep,Glob,ToolSearch,mcp__worca,mcp__postgres-ro_billing,mcp__sentry_billing');
 });
 
+test('a result with no copies still hands the chat spawn MCP_TIMEOUT (worca\'s own server), and nothing else', () => {
+  const none = { ...EMPTY(), env: { MCP_TIMEOUT: '60000' } };
+  assert.deepEqual(buildAskSpawnOptions({ ...base(), registry: none }).spawnEnv, { MCP_TIMEOUT: '60000' });
+  assert.deepEqual(buildAskSpawnOptions({ ...base(), registry: { ...none, env: { MCP_TIMEOUT: '45000' } } }).spawnEnv, { MCP_TIMEOUT: '45000' });
+});
+
 test('§5.5.1 a stdio copy adds the keep-list names present in worca\'s env to envAllowlist (every LC_*, REQUESTS_CA_BUNDLE); http-only adds none', (t) => {
   const prev = { LC_TIME: process.env.LC_TIME, REQUESTS_CA_BUNDLE: process.env.REQUESTS_CA_BUNDLE };
   t.after(() => { for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
