@@ -378,7 +378,7 @@ test('the View menu: Show and Group by narrow and regroup the list, the chip res
       assert.equal(chip.querySelector('.runs-view-chip-t').textContent, 'Finished · 2 of 3 runs');
       await pickView(window, doc, 'Running');
       assert.deepEqual(titles(), ['r-live']);
-      assert.deepEqual(JSON.parse(window.localStorage.getItem('worca-cc.runs.view')), { show: 'running', groupBy: 'none', person: '', labels: [] });
+      assert.deepEqual(JSON.parse(window.localStorage.getItem('worca-cc.runs.view')), { show: 'running', groupBy: 'none', person: '', labels: [], tags: [] });
       const second = await boot({ storage: { 'worca-cc.runs.view': window.localStorage.getItem('worca-cc.runs.view') } });
       go(second.window, 'runs'); await settle(second.window);
       assert.equal(second.doc.getElementById('runs-view-chip').querySelector('.runs-view-chip-t').textContent, 'Running · 0 of 2 runs', 'the view survives a reload');
@@ -406,13 +406,13 @@ test('the View menu: Show and Group by narrow and regroup the list, the chip res
     { name: 'the old filter / group-by keys migrate once into the one view record', run: async () => {
       const { window, doc } = await boot({ storage: { 'worca-cc.runs.filter': 'live', 'worca-cc.runs.groupBy': 'project' } });
       go(window, 'runs'); await settle(window);
-      assert.deepEqual(JSON.parse(window.localStorage.getItem('worca-cc.runs.view')), { show: 'running', groupBy: 'project', person: '', labels: [] });
+      assert.deepEqual(JSON.parse(window.localStorage.getItem('worca-cc.runs.view')), { show: 'running', groupBy: 'project', person: '', labels: [], tags: [] });
       assert.equal(window.localStorage.getItem('worca-cc.runs.filter'), null);
       assert.equal(doc.querySelector('#runs-view-chip .runs-view-chip-t').textContent, 'Running · 0 of 2 runs', 'the chip names the filter, not the grouping');
       click(window, doc.querySelector('#runs-view-chip .runs-view-reset'));
       await settle(window);
       assert.equal(doc.getElementById('runs-view-chip').hidden, true);
-      assert.deepEqual(JSON.parse(window.localStorage.getItem('worca-cc.runs.view')), { show: 'all', groupBy: 'project', person: '', labels: [] }, 'the × keeps the grouping');
+      assert.deepEqual(JSON.parse(window.localStorage.getItem('worca-cc.runs.view')), { show: 'all', groupBy: 'project', person: '', labels: [], tags: [] }, 'the × keeps the grouping');
     } },
   ]);
 });
@@ -1220,7 +1220,7 @@ test('run labels: the bar\'s Label picker shows a dash for a label some runs car
   assert.equal(doc.querySelectorAll('.label-picker').length, 1, 'the picker stays open across toggles');
 });
 
-test('run labels: search offers "Runs labelled hotfix" (and label:hotfix); it keeps matching rows; its chip × clears it; no Label button', async () => {
+test('run labels: search offers "Runs tagged hotfix" (and label:hotfix); it keeps matching rows; its chip × clears it; no Label button', async () => {
   for (const q of ['hotfix', 'label:hotfix']) {
     const history = [...HIST, LABELLED(['hotfix'])];
     const { window, doc, recv } = await boot({ history, labels: [{ label: 'hotfix', count: 1 }] });
@@ -1233,7 +1233,7 @@ test('run labels: search offers "Runs labelled hotfix" (and label:hotfix); it ke
     input.focus();
     input.value = q; input.dispatchEvent(new window.Event('input', { bubbles: true }));
     const opt = [...doc.querySelectorAll('#tsearch-pop [role="option"]')]
-      .find((o) => o.querySelector('.tsearch-title')?.textContent === 'Runs labelled hotfix');
+      .find((o) => o.querySelector('.tsearch-title')?.textContent === 'Runs tagged hotfix');
     assert.ok(opt, `"${q}" offers the label filter`);
     click(window, opt); await settle(window, 8);
     assert.equal(window.location.hash, '#runs', q);
@@ -1247,7 +1247,7 @@ test('run labels: search offers "Runs labelled hotfix" (and label:hotfix); it ke
   }
 });
 
-test('run labels: "Runs labelled hotfix" opens the filtered list, not the run the pane remembers', async () => {
+test('run labels: "Runs tagged hotfix" opens the filtered list, not the run the pane remembers', async () => {
   const { window, doc, recv } = await boot({ history: [...HIST, LABELLED(['hotfix'])], labels: [{ label: 'hotfix', count: 1 }] });
   labelsHello(recv);
   go(window, `history/${KEY}/aaaa0001`); await settle(window, 8);   // the pane now remembers a run outside the filter
@@ -1256,7 +1256,7 @@ test('run labels: "Runs labelled hotfix" opens the filtered list, not the run th
   input.focus();
   input.value = 'hotfix'; input.dispatchEvent(new window.Event('input', { bubbles: true }));
   const opt = [...doc.querySelectorAll('#tsearch-pop [role="option"]')]
-    .find((o) => o.querySelector('.tsearch-title')?.textContent === 'Runs labelled hotfix');
+    .find((o) => o.querySelector('.tsearch-title')?.textContent === 'Runs tagged hotfix');
   click(window, opt); await settle(window, 8);
   assert.equal(window.location.hash, '#runs');
   assert.equal(doc.getElementById('hist-shell').classList.contains('detail-open'), false, 'not the remembered run');
@@ -2077,4 +2077,28 @@ test('s11 pointer: a Cmd-click, a Shift-click and a long press on a check row se
   await settle(w.window, 8);
   assert.equal(w.checked(), 0, 'long press');
   assert.equal(w.bulkBar().hidden, true, 'long press');
+});
+
+test('View › Tags opens the grouped filter; ticking a key narrows the rows; the chip × removes it; no per-row request', async () => {
+  const history = [LABELLED([], { tags: ['client:acme'] }), LABELLED([], { id: 'llll0002', title: 'Second', tags: ['team:web'] }), LABELLED([], { id: 'llll0003', title: 'Third' })];
+  const { window, doc, recv } = await boot({ history });
+  labelsHello(recv, false);
+  go(window, 'runs'); await settle(window);
+  await pickView(window, doc, 'Tags');
+  await settle(window, 8);
+  const filter = doc.querySelector('.tag-picker.tag-filter');
+  assert.ok(filter, 'View › Tags opens the filter');
+  assert.equal(filter.querySelector('.lp-search'), null, 'no search field');
+  const keys = [...filter.querySelectorAll('.tg-head')].map((h) => h.dataset.key);
+  assert.ok(keys.includes('client') && keys.includes('team'), keys.join());
+  tick(window, filter.querySelector('.tg-head[data-key="client"] .lp-check'));
+  await settle(window, 4);
+  const rows = () => [...doc.querySelectorAll('#runs-list a.runs-row')].map((r) => r.dataset.pipelineId).filter(Boolean);
+  assert.deepEqual(rows(), ['llll0001']);
+  const chip = doc.querySelector('#runs-label-filter .tag-kv');
+  assert.equal(chip.title, 'client');
+  click(window, chip.querySelector('.label-x'));
+  await settle(window, 4);
+  assert.equal(rows().length, 3);
+  assert.equal(doc.getElementById('runs-label-filter').hidden, true);
 });

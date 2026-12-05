@@ -24,6 +24,11 @@
 // moved those words into the Details strip's Sandbox cell, which a Local run no longer shows, so neither side's
 // fixture could hold. The checkpoint is that merge (97a9f6e59). The only change in the cases is the Local run's
 // Sandbox cell, now empty and hidden (node positions are written in the normalised form).
+//
+// And once more (2026-12-05) when the run page's tags became one tag line under the state line: the Details strip lost
+// its Labels and Cost tags rows, which the Overview section records (8 cases, two hidden rows each, nothing else). The
+// tag line is in the header, which this golden does not record. Recaptured with UPDATE_SHAPER_SIDE_PANEL_GOLDEN=1 on
+// the changed tree, and the fixture's diff read: only those two rows left each case's overview.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';

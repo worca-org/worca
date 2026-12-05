@@ -6409,7 +6409,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (presetLine) head.appendChild(presetLine);
     // Run tags (#718): prefilled from the proposal, sent on Start.
     // s2: suggestions follow the card's project and its target's policy dimensions (getters: both exist only later).
-    const tagInput = createTagInput(doc, { value: card.tags || [],
+    const tagInput = createTagInput(doc, { label: 'Tags', value: card.tags || [],
       suggest: () => fetchTagVocabulary(local.projectDir() || null), dims: () => rootEl.__rp?.tagRules?.dims() || [] });
     const tagRow = make('div', 'ask-rp-tags');
     tagRow.appendChild(tagInput.el);

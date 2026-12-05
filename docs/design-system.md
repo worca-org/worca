@@ -247,7 +247,7 @@ border, ink text. Never a solid ink fill. A count sits in `.n`. It is the only f
 `proj-fchip` and `mcp-chip` are gone (checked).
 ### Chips and badges
 One chip: 18px, 11px / 500 sans, 4px corner, filled, no border (checked). The Labs (violet) and Beta (blue) flag chips are
-the reference size. Colour carries meaning only. The "Suggested" chip on the New run form's title and branch (`.sn-chip`, Smart run naming) is a permitted Labs-violet use: the whole feature is a Labs feature. Cost-tag chips (`.tag-chip`), the Projects sync pill (`.ps-pill`), the
+the reference size. Colour carries meaning only. The "Suggested" chip on the New run form's title and branch (`.sn-chip`, Smart run naming) is a permitted Labs-violet use: the whole feature is a Labs feature. Tag chips (`.tag-chip`), the Projects sync pill (`.ps-pill`), the
 Chat command card's state (`.ask-cmd-pill`), the Team policy tab count (`.tp-tab-badge`) and a small-runs feature's need count (`.kind-chip[data-need]`, neutral, after the kind chip in the Chat card and feature page heads, only while it is above zero) are the same chip; on the
 active tab the count turns neutral (`--line-2` fill, ink text). A chat command in summary mode (flag `commandSummaries`) shows the runs status dot and no state chip; a lone command is a line like that head (its summary · time ›, no card, no dot) that opens to its detail; consecutive commands share one card under a quiet disclosure head (`--ink-2`, `--hover`, › turning down), folded until the person opens it (a failure shows only as the red `N failed`; a running group puts Stop beside the head), with the rows split by one `--line`; an opened command uses `--field` boxes (command, folder chip, output panel); the full card keeps `.ask-cmd-pill`. The missing-key slot is the one outlined chip: a 1px dashed
 `--amber` outline on a transparent fill. A removable chip's × is a 14px quiet button inside the chip. A source, "Official"
@@ -795,7 +795,7 @@ worktree", "Between steps"). Once the run finished its work Result takes its pla
 changed (+added −removed, into the Diff tab; a Folder run's copy, into Changes) and the artifacts (Advanced; Simple on
 a run without a project); a row whose data has not landed is left out, and a card with no row hides. Where the work
 is (`section.rov-card.rov-where`) holds the route (see Route), the branch's own buttons and the Local copy group, and
-hides with nothing to show (a failed run with no route: its Report is the header's). The Details strip follows (`dl.rd-kv.rov-strip`, "Details"): Labels, Cost tags, Group
+hides with nothing to show (a failed run with no route: its Report is the header's). The Details strip follows (`dl.rd-kv.rov-strip`, "Details"): Group
 (Advanced: "None" and Add), Sandbox (where the agents run; a Local run has no cell), Rerun and, on a saved
 git run, Worktree (Expert: Released, Retained or Checked out, then its note or its path's copy button), each cell its
 label over its value and its one control at the right. Then the blocks the canvas does not draw, each in the card
@@ -834,6 +834,42 @@ the one-line field there. Every banner and notice of the run page is a case of t
 error pauses, the network wait, the sandbox review, the usage limit, kept work, Away mode's answers, the warnings and
 the files outside the checkout. A row with nothing to say is hidden. It shows at every level; a single action may
 carry `data-min-level`.
+### Tags (checked)
+Tags are one thing on the surface: a key with a value (`client:acme`) or a free tag (`hotfix`). One `tag` icon (`ICONS.tag`
+in `ui/public/icons.mjs`, the same glyph as Settings › Tags and the top search's tag rows). The parts live in
+`ui/public/tag-line.mjs`, `ui/public/tag-picker.mjs` and `src/shared/tag-groups.mjs`; the tests are `test/ui-tag-line.test.mjs`
+and `test/ui-tag-picker.test.mjs`.
+
+- **The tag line** sits directly under the run's state line on both run pages and in the chat run panel. With nothing on it,
+  the quiet button reads "Add tags". With tags the button is the icon alone ("Edit tags"), followed by the key-cap chips (Settings
+  keys first, then the others A–Z), a dashed slot for each mandatory key the run lacks, a divider and the free tags. The line
+  never shows a ×; removing happens in the picker. It wraps, and a long value is cut with an ellipsis while its `title` holds all of it.
+- **The key-cap chip** is a label chip whose key sits in a cap (`--ink-2`, the key's dot colour from `labelHue`) and whose value
+  is in ink. A grandfathered bare key shows the cap alone.
+- **The picker** is one level only: a key and its values. Each key has a head (chevron, dot, key, "required", the run's value
+  while closed) and rows of radios, because a key holds one value. Free tags are checkboxes under a divider. A change applies at
+  once; a refused one puts the row back and the page says why. Arrows move, Right opens, Left closes, Space or Enter chooses, Esc closes.
+- **The filter** (View › Tags on the Runs list) has the same groups with ticks, no search and no counts. A key tick means any value.
+
+| Part | Class | Means |
+|---|---|---|
+| Tag line | `.tag-line` | The row under the state line; wraps. |
+| Tag line button | `.tag-line-btn` | The quiet icon button that opens the picker; kept across repaints. |
+| Divider | `.tag-line-sep` | Separates tags with a key from free tags. |
+| Key-cap chip | `.tag-kv` | A label chip with the key in a cap. |
+| Key cap | `.tag-kv-cap` | The dot and the key. |
+| Key name | `.tag-kv-key` | The key, in `--ink-2`. |
+| Picker | `.tag-picker` | The popover, 280px (full width under 480px). |
+| Filter | `.tag-filter` | The picker with ticks, for the Runs list. |
+| Key head | `.tg-head` | A key's row: chevron, dot, key. |
+| Chevron | `.tg-chev` | Open or closed. |
+| Current value | `.tg-current` | The run's value, shown while the group is closed. |
+| Values | `.tg-values` | The rows under an open head. |
+| Value row | `.tg-val` | One radio (picker) or tick (filter). |
+| Divider | `.tg-sep` | Between keys and free tags. |
+| Note | `.tg-note` | A status line: unknown key, value not on the list. |
+| Near match | `.tg-near` | "Did you mean client?" |
+
 ### Workflow canvas: session tray
 One session (2–4 consecutive agent steps run together) is drawn as a tray behind its member cards, in the
 `.gv-sessions` layer (z 0, before the wire SVG, so wires and the glass cards stay on top). Anatomy: the tray
@@ -1163,8 +1199,8 @@ a coloured word for a state.
   no page header; the Marketplace's tabs are its header (Marketplace exceptions). The Models page's tabs are its header
   too: no intro, a line icon before each tab's name (Models tabs).
 - Stat tiles hold numbers only (the feature card's runs, cost and time). The run pages draw none: their time and cost
-  are the Progress card's numerals. A list of chips goes in its own labelled row, for example the Cost tags cell of
-  the run page's Details strip, never stacked inside a tile or a numeral. The value is sans with tabular figures.
+  are the Progress card's numerals. A list of chips goes in its own labelled row, for example the tag line of
+  the run page, never stacked inside a tile or a numeral. The value is sans with tabular figures.
 - Run and group pages share one head: the bar (Back, a 28px chevron `Back to Runs`, in every layout; the breadcrumb
   `Runs › Run tags › Run 2` beside it when the list stands beside the page; on a run page the tools, Run after, the
   run's state buttons, the finished run's buttons and ⋯, see Run header; on the group page Run after, then on the right the one primary action,
@@ -1181,7 +1217,7 @@ a coloured word for a state.
   block: the Progress card leads (its headline, Time and Cost, the run status line; see Run page cards and Run status
   line), the state line says the state, the project and the start time, and off the Overview the reason and the step
   the line is on where it named the stage (`Paused · Implementation`), then Now or Result beside Where the work is (its
-  route ends with the branch's own buttons; the pull request control is the header's) and the Details strip (Labels, Cost tags, Group, Sandbox, Rerun, Worktree), each
+  route ends with the branch's own buttons; the pull request control is the header's) and the Details strip (Group, Sandbox, Rerun, Worktree), each
   fact a cell. The
   group and feature pages add their tiles under it (`--fs-stat` sans values with tabular figures, `--pad-tile`
   padding); the run pages have none. No PR bar, no kept-work, merge-back or Apply box: their actions are head buttons
@@ -1225,7 +1261,7 @@ a coloured word for a state.
   the tone map (`verifierMarkTone`): a finished round, gaps or passed, is done; see "Verifier mark". It is never selected
   (Space does nothing on it) and it never says `Ready to ship`: the group row says it. A failed Verifier round or an
   open confirmation outranks In review, also when every run has an open pull request.
-- Search is the top bar's "Search or ask" only. A list filter is chosen there ("Runs labelled hotfix", `label:hotfix`),
+- Search is the top bar's "Search or ask" only. A list filter is chosen there ("Runs tagged hotfix", `label:hotfix`),
   not from a filter button in the list's header. The Marketplace's Browse search is one exception
   (Marketplace exceptions); the Models Catalogue's own "Search models" field, with its All, In use and Needs setup
   filter chips (Just imported after an import) and its Source select, is the other, and Connectors' Servers and Skills toolbars use the Catalogue's grammar (search, filter chips, Source select), a third; the design start's "Search designs" field over its tiles is a fourth.

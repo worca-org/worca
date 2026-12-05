@@ -197,10 +197,10 @@ test('isSearchCombo: ⌘K and Ctrl+K (any case, Shift allowed); never with Alt, 
   assert.equal(isSearchCombo(null), false);
 });
 
-test('labels: "hotfix", "label:hot" and "label:hotfix" offer "Runs labelled hotfix"; "label:" lists every label; no source, no row', () => {
+test('labels: "hotfix", "label:hot" and "label:hotfix" offer "Runs tagged hotfix"; "label:" lists every label; no source, no row', () => {
   const src = { labels: ['hotfix', 'needs demo'] };
-  for (const q of ['hotfix', 'label:hot', 'label:hotfix', 'HOTFIX']) {
-    assert.deepEqual(run(src, q).other, [{ kind: 'label', id: 'hotfix', title: 'Runs labelled hotfix', meta: 'Runs filter', label: 'hotfix' }], q);
+  for (const q of ['hotfix', 'label:hot', 'label:hotfix', 'tag:hotfix', 'HOTFIX']) {
+    assert.deepEqual(run(src, q).other, [{ kind: 'label', id: 'hotfix', title: 'Runs tagged hotfix', meta: 'Runs filter', label: 'hotfix' }], q);
   }
   assert.deepEqual(run(src, 'label:').other.map((r) => r.label), ['hotfix', 'needs demo']);
   assert.deepEqual(run(src, 'label:needs demo').other.map((r) => r.label), ['needs demo']);
@@ -310,9 +310,9 @@ test('R-po-10/11: locked rows stay listed with a note naming the mode and the La
   assert.equal(setRows('guardrails', { level: 'simple' }).settings[0].note, 'Switch to Advanced mode');
   const away = setRows('away mode', { level: 'simple' }).settings[0];
   assert.deepEqual([away.title, away.note], ['Away mode', 'Switch to Advanced mode']);
-  const labels = setRows('labels', { flags: {} }).settings.find((x) => x.title === 'Labels');
-  assert.equal(labels.note, 'Turn on Labs: Run labels');
-  assert.equal(setRows('cost tags', { flags: {} }).settings.find((x) => x.title === 'Cost tags').note, '', 'Cost tags left Labs');
+  const labels = setRows('labels', { flags: {} }).settings.find((x) => x.title === 'Free tags');
+  assert.equal(labels.note, 'Turn on Labs: Free tags');
+  assert.equal(setRows('cost tags', { flags: {} }).settings.find((x) => x.title === 'Keys').note, '', 'Keys left Labs');
   assert.deepEqual(setRows('marketplaces', { level: 'simple', flags: {} }).addons[0].locks, [], 'a page-level row never locks (A-9)');
   const helper = setRows('helper model', { level: 'simple', flags: {} }).addons[0];
   assert.deepEqual([helper.title, helper.note], ['Helper job models', 'Switch to Advanced mode'], 'a row on an Advanced Jobs block locks by that block');

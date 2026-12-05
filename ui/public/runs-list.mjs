@@ -23,6 +23,7 @@ import { icon } from './icons.mjs';
 import { chatMark } from './chat-origin.mjs';
 import { glanceCopy } from './run-glance.mjs';
 import { splitShown, matchesLabels } from '../../src/shared/run-labels.mjs';
+import { matchesTagFilter } from '../../src/shared/tag-groups.mjs';
 import { labelChip } from './label-picker.mjs';
 import { paintProgressBar, renderRowLine, paintBarAria } from './run-progress-bar.mjs';
 import { featureBarOf } from '../../src/shared/shape/feature-bar.mjs';
@@ -899,7 +900,7 @@ function dedupeRows(rows0, groupRows, raw, stacked) {
  * run is (a firing ticket's id IS its runId). A row a group claims folds into that group's row.
  */
 export function buildRunsModel({
-  live = [], history = [], scheduled = [], groups = [], person = '', labels = [], show = 'all', groupBy = 'none',
+  live = [], history = [], scheduled = [], groups = [], person = '', labels = [], tags = [], show = 'all', groupBy = 'none',
   collapsed = new Set(), toggled = new Map(), recentShown = RECENT_PAGE, archivedCount = null, archivedIds = new Set(),
   now = Date.now(),
 } = {}) {
@@ -923,7 +924,7 @@ export function buildRunsModel({
     ...history.filter((p) => p && p.id && !listed.has(String(p.id))).map((p) => withModel(histRow(p, now), p.run || { status: p.status })),
   ];
   // The person and label filters apply to a stack's head only: a round is filtered with the run it folds into.
-  const pass = (r) => (!person || r.by === person) && matchesLabels(r.labels, labels);
+  const pass = (r) => (!person || r.by === person) && matchesLabels(r.labels, labels) && matchesTagFilter(r.tags, tags);
   const rows0 = all.filter((r) => !r.roundOf && pass(r));
   const { groups: groupsIn, stacked, orphans } = foldRounds({ all, rows0, groups, pass, raw, view, archivedIds, now });
   const buildGroup = (g, gi) => {

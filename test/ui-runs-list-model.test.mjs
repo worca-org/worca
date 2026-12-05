@@ -2243,3 +2243,17 @@ test('resolve rounds: a working conflict-fix run names its request in the Runnin
   assert.equal(g.members.find((x) => x.pipelineId === 'ba22d7fd').roundsLine, 'Running · Round 3 · Resolve conflicts with dev');
   assert.equal(listLine(g, { section: 'running' }), 'Run 3 · Round 3 · Resolve conflicts with dev');
 });
+
+test('tag filter: key, value, AND across keys, with labels; a group stays when a member passes', () => {
+  const history = [histIt('h1', { tags: ['client:acme', 'team:web'], labels: ['hotfix'] }), histIt('h2', { tags: ['client:globex'] }), histIt('h3')];
+  const keys = (o) => keysOf(buildRunsModel({ history, now: NOW, ...o })).sort();
+  assert.deepEqual(keys({ tags: ['client'] }), ['hist:worca-00000002/h1', 'hist:worca-00000002/h2']);
+  assert.deepEqual(keys({ tags: ['client:acme'] }), ['hist:worca-00000002/h1']);
+  assert.deepEqual(keys({ tags: ['client:acme', 'client:globex'] }), ['hist:worca-00000002/h1', 'hist:worca-00000002/h2']);
+  assert.deepEqual(keys({ tags: ['client', 'team:api'] }), []);
+  assert.deepEqual(keys({ tags: ['client'], labels: ['hotfix'] }), ['hist:worca-00000002/h1']);
+  const g = { id: 'grp_t', groupKind: 'user', title: 'Tagged', members: [
+    { position: 1, title: 'A', pipelineId: 'h1', kind: 'hist', run: { status: 'done' } },
+    { position: 2, title: 'B', pipelineId: 'h3', kind: 'hist', run: { status: 'done' } }] };
+  assert.deepEqual(keysOf(buildRunsModel({ history, groups: [g], tags: ['team:web'], now: NOW })), ['chain:grp_t']);
+});

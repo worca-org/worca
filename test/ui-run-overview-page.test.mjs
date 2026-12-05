@@ -279,10 +279,8 @@ test('live, page: Time and Cost are numerals and no .rd-stats is left', async ()
     ctx.window.__np.timerTick();
     assert.equal(time().dataset.text, '1m 24s', 'the tick moved it');
     assert.ok(time().querySelector(':scope > .rov-num-n') && time().querySelector(':scope > .rov-num-u'), 'still number and unit spans');
-    // The Cost tags cell is written with no tile row on the screen.
-    const tags = screen.querySelector('.rd-kv [data-fact="tags"]');
-    assert.equal(tags.hidden, false, 'syncFacts showed the row');
-    assert.ok(tags.querySelector(':scope > .rd-kv-v > .rd-cost-row'), 'the cell holds the chips');
+    // The tags are the tag line's, not a strip cell.
+    assert.equal(screen.querySelector('.rd-kv [data-fact="tags"], .rd-kv [data-fact="labels"]'), null);
     // A pause: the reason is the state line's; the card has no status block (D6).
     ctx.dispatch({ type: 'done', runId, status: 'paused', reason: 'cost_pipeline' });
     await ctx.settle(6);
@@ -290,18 +288,6 @@ test('live, page: Time and Cost are numerals and no .rd-stats is left', async ()
     assert.equal(screen.querySelector('.rd-sheet .run-status'), null, 'no status block on the run page');
   } finally { Date.now = realNow; }
 
-  // The rows are synced after the cell is written, on the very paint that writes it (I17): the route's first,
-  // synchronous paint shows the Cost tags row, before any later paint could sync it.
-  {
-    const ctx = await openLive();
-    const runId = app.uid('r');
-    helloRun(ctx, { runId, pipelineId: app.uid('p'), tags: ['team:core'] });
-    ctx.go(`running/${runId}`);
-    const row = liveScreen().querySelector('.rd-kv [data-fact="tags"]');
-    assert.ok(row.querySelector(':scope > .rd-kv-v > .rd-cost-row'), 'the first paint wrote the cell');
-    assert.equal(row.hidden, false, 'and showed its row');
-    await ctx.settle(8);
-  }
 
   // A legacy line (R1): the headline is the page model's word, with no sub and no tone.
   const legacy = await live({ status: 'running', stepper: CHOOSING, steps: [], active: [] });
@@ -365,24 +351,14 @@ test('saved, finished: Time, Cost and Changes are numerals', async () => {
     { workMode: 'folder', changes: counts(2, 1, 0) });
   assert.deepEqual(numsOf(folder.screen).at(-1), ['changes', 'Changes', '3 files', hash(folder.pid, 'changes')]);
 
-  // The Cost tags cell and its open editor survive a repaint (a History broadcast).
+  // The tag line survives a repaint (a History broadcast): one button, the chips kept.
   const tagged = await saved({ status: 'done', tags: ['team:web'] });
-  const cell = () => tagged.screen.querySelector('.rd-kv [data-fact="tags"] > .rd-kv-v');
-  assert.equal(cell().closest('.rd-kv-row').hidden, false);
-  const row = cell().querySelector(':scope > .rd-cost-row');
-  assert.deepEqual([...row.querySelectorAll(':scope > .tag-chip')].map((c) => c.textContent), ['team:web']);
-  row.querySelector('.hd-tags-edit').dispatchEvent(new tagged.ctx.window.Event('click', { bubbles: true }));
-  await app.settle(4);
-  const editor = cell().querySelector('.hd-tags-editor');
-  assert.ok(editor, 'the editor opened in the cell');
-  const word = tagged.screen.querySelector('.hd-meta > .hd-status-word');
+  const line = () => tagged.screen.querySelector('.tag-line');
+  assert.deepEqual([...line().querySelectorAll('.tag-kv')].map((c) => c.title), ['team:web']);
   tagged.ctx.box.rows = [{ ...tagged.rec, title: 'Renamed' }];
   app.dispatch({ type: 'pipelines-changed' });
   await app.settle(10);
-  assert.notEqual(tagged.screen.querySelector('.hd-meta > .hd-status-word'), word, 'the broadcast repainted the page (refreshHdFromRow)');
-  assert.equal(cell().querySelector(':scope > .rd-cost-row'), row, 'the cell kept its row');
-  assert.equal(cell().querySelector('.hd-tags-editor'), editor, 'and the open editor');
-  assert.ok(editor.isConnected);
+  assert.equal(line().querySelectorAll('.tag-line-btn').length, 1);
   noErrors();
 });
 
@@ -519,7 +495,7 @@ test('live, page: the anatomy of C1', async () => {
   const strip = sheet.querySelector(':scope > .rd-kv.rov-strip');
   assert.equal(strip.previousElementSibling, pair);
   assert.equal(strip.getAttribute('aria-label'), 'Details');
-  assert.deepEqual([...strip.children].map((c) => c.dataset.fact), ['labels', 'tags', 'group', 'sandbox', 'rerun'], 'no Project cell (run page restyle 09, S17)');
+  assert.deepEqual([...strip.children].map((c) => c.dataset.fact), ['group', 'sandbox', 'rerun'], 'no Project cell (run page restyle 09, S17)');
   const nav = sheet.querySelector(':scope > .rd-sheet-nav');
   assert.equal(nav.previousElementSibling, strip);
   assert.ok(nav.lastElementChild.matches('.hd-ov'), 'the short facts are the nav\'s last child');
@@ -541,7 +517,7 @@ test('live, page: the anatomy of C1', async () => {
   assert.ok(sMain.querySelector(':scope > .hd-base-check > .hd-base-members'), 'the base check keeps its list');
   assert.ok(sMain.querySelector(':scope > .rd-result.hd-result'));
   const sStrip = old.screen.querySelector('.hd-glance > .rd-sheet.rov > .rd-kv.rov-strip');
-  assert.deepEqual([...sStrip.children].map((c) => c.dataset.fact), ['labels', 'tags', 'group', 'sandbox', 'rerun', 'worktree']);
+  assert.deepEqual([...sStrip.children].map((c) => c.dataset.fact), ['group', 'sandbox', 'rerun', 'worktree']);
   assert.equal(old.screen.querySelector('.run-status'), null);
   assert.equal(sStrip.querySelector('[data-fact="sandbox"]').hidden, true, 'a saved Local run has no Sandbox cell either');
   noErrors();
@@ -556,7 +532,7 @@ test('saved, a No-project run keeps its strip', async () => {
   assert.equal(hide.length, 1);
   assert.ok(where.matches(hide[0].sel), 'the Where card matches its hide rule');
   const strip = screen.querySelector('.rd-kv.rov-strip');
-  assert.equal(strip.querySelector('[data-fact="tags"]').hidden, false, 'tags shows');
+  assert.equal(strip.querySelector('[data-fact="tags"]'), null, 'the strip has no tags cell');
   noErrors();
 });
 
@@ -951,14 +927,12 @@ test('saved, finished: the strip\'s cells, each with its label over its value an
     detail: { results: { summary: SUMMARY, keyThingsToCheck: [FINDING] }, skillMount: SKILLS, memory: MEMORY } });
   {
     const strip = screen.querySelector('.rd-sheet.rov > .rd-kv.rov-strip');
-    assert.deepEqual([...strip.children].map((c) => c.dataset.fact), ['labels', 'tags', 'group', 'sandbox', 'rerun', 'worktree']);
+    assert.deepEqual([...strip.children].map((c) => c.dataset.fact), ['group', 'sandbox', 'rerun', 'worktree']);
     // Each cell: the label (dt) first, the value (dd) after it, the control the dd's last element.
     const shown = [...strip.children].filter((c) => !c.hidden);
-    assert.deepEqual(shown.map((c) => c.dataset.fact), ['labels', 'tags', 'group', 'sandbox', 'worktree']);
+    assert.deepEqual(shown.map((c) => c.dataset.fact), ['group', 'sandbox', 'worktree']);
     for (const c of shown) assert.deepEqual([...c.children].map((x) => x.tagName), ['DT', 'DD'], c.dataset.fact);
     const last = (fact) => cellOf(strip, fact).querySelector('.rd-kv-v').querySelectorAll('button, a, .hint');
-    assert.ok([...last('labels')].at(-1).matches('.rd-labels-edit'), 'Labels: Add last');
-    assert.ok([...last('tags')].at(-1).matches('.hd-tags-edit'), 'Cost tags: Add last');
     // Group (Advanced): "None", then Add.
     const group = cellOf(strip, 'group').querySelector('.rd-kv-v');
     assert.deepEqual([...group.children].map((x) => x.className), ['rd-kv-none', 'btn btn-sm btn-quiet rd-group-add']);

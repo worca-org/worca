@@ -41,8 +41,8 @@ export const FLAGS = Object.freeze([
   }),
   entry({
     key: 'runLabels',
-    title: 'Run labels',
-    description: 'Free-word labels on runs (hotfix, needs demo): chips on the Runs list, run pages and chat run cards, a Label filter and a Label action for selected runs. Labels never affect cost, policy or reports.',
+    title: 'Free tags',
+    description: "Tags with no key (hotfix, needs demo): on the run page's tag line, Runs list rows, chat run cards, the Runs list's Tags filter and the selection bar's Tag action. Free tags never affect cost, policy or reports.",
     stage: 'experimental',
     default: false,
     owner: 'e-angelov',

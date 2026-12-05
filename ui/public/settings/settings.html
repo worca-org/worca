@@ -16,7 +16,7 @@
             <button type="button" class="tab on" data-tab="general" data-min-level="simple" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h8M18 6h2M4 12h2M12 12h8M4 18h8M18 18h2"/><circle cx="15" cy="6" r="2.2"/><circle cx="9" cy="12" r="2.2"/><circle cx="15" cy="18" r="2.2"/></svg>General</button>
             <button type="button" class="tab" data-tab="runs" data-min-level="simple" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 8v4l3 2"/></svg>Runs</button>
             <button type="button" class="tab" data-tab="presets" data-min-level="advanced" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>Presets</button>
-            <button type="button" class="tab" data-tab="tags" data-min-level="simple" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11V4h7l10.5 10.5-7 7z"/><circle cx="7.5" cy="8" r="1.2"/></svg>Labels &amp; cost tags</button>
+            <button type="button" class="tab" data-tab="tags" data-min-level="simple" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11V4h7l10.5 10.5-7 7z"></path><circle cx="7.5" cy="8" r="1.2"></circle></svg>Tags</button>
             <button type="button" class="tab" data-tab="automations" data-min-level="advanced" data-flag="gitAutomations" data-flag-chip aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12z"/></svg>Automations</button>
             <button type="button" class="tab" data-tab="ask" data-min-level="advanced" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5H4.5A2.5 2.5 0 0 0 2 7.5v8A2.5 2.5 0 0 0 4.5 18H6v2.2c0 .9 1.1 1.3 1.7.6L10.5 18h6A2.5 2.5 0 0 0 19 15.5v-3"/><path d="M18 2.2Q18.8 5.2 21.8 6Q18.8 6.8 18 9.8Q17.2 6.8 14.2 6Q17.2 5.2 18 2.2z"/></svg>Chat</button>
             <button type="button" class="tab" data-tab="guardrails" data-min-level="advanced" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.4 8-8 9-4.6-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4.5"/></svg>Guardrails</button>
@@ -350,13 +350,13 @@
             <!-- No intro line here: the row holds only How it works, on the same spot as in every other section. -->
             <div class="topbar"><div></div><span class="howto-slot" data-howto-slot="settings"></span></div>
             <section class="card settings-card" id="tag-dims-settings-card" data-min-level="simple">
-              <div class="card-head"><div class="label-row"><h2>Cost tags</h2></div></div>
+              <div class="card-head"><div class="label-row"><h2>Keys</h2></div></div>
               <p class="hint" id="tagsTeamNote" hidden></p>
               <div class="drows">
                 <div class="drow switch-drow">
-                  <label class="drow-label" for="tagsEnforce">Require mandatory cost tags to start a run</label>
-                  <p class="hint drow-help" id="tagsEnforceNone" hidden>No cost tag is marked Mandatory yet, so runs are not blocked.</p>
-                  <p class="hint drow-help">On: a run cannot start without its mandatory cost tags (pre-filled where they can be). Off: cost tags are optional. A cost tag with values accepts only those values.</p>
+                  <label class="drow-label" for="tagsEnforce">Require mandatory keys to start a run</label>
+                  <p class="hint drow-help" id="tagsEnforceNone" hidden>No key is marked Mandatory yet, so runs are not blocked.</p>
+                  <p class="hint drow-help">On: a run cannot start without a value for each mandatory key (pre-filled where it can be). Off: keys are optional. A key with values accepts only those values.</p>
                   <label class="drow-control" for="tagsEnforce"><input type="checkbox" id="tagsEnforce" data-setting="enforceTags" class="sw-input" role="switch"><span class="switch" aria-hidden="true"></span></label>
                 </div>
                 <div class="drow drow-wide">
@@ -368,8 +368,8 @@
               </div>
             </section><!-- closes #tag-dims-settings-card -->
             <section class="card settings-card" id="labels-settings-card" data-min-level="simple" data-flag="runLabels">
-              <div class="card-head"><div class="label-row"><h2>Labels</h2></div></div>
-              <p class="hint">Labels organise runs. Rename or delete a label here and every run follows.</p>
+              <div class="card-head"><div class="label-row"><h2>Free tags</h2></div></div>
+              <p class="hint">Free tags organise runs. Rename, merge or delete one here and every run follows.</p>
               <p class="hint lbl-set-error" id="labelsSettingsError" role="alert" hidden></p>
               <div id="labelsSettingsList"></div>
             </section>

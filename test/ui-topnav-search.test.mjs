@@ -508,7 +508,7 @@ test('a label row: tag icon, Enter calls onLabel with the word and never navigat
   const { calls, $, type, key, options } = setup({ sources: { ...SOURCES, labels: ['hotfix'] } });
   $('tsearch-input').focus();
   type('label:hotfix');
-  const row = options().find((o) => o.querySelector('.tsearch-title').textContent === 'Runs labelled hotfix');
+  const row = options().find((o) => o.querySelector('.tsearch-title').textContent === 'Runs tagged hotfix');
   assert.ok(row && row.querySelector('svg.tsearch-ic path'), 'the row has the tag icon');
   assert.equal(options()[0], row, 'the only match, so it is active');
   key($('tsearch-input'), 'Enter');

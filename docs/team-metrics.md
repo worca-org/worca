@@ -111,7 +111,7 @@ this browser, apart from the Statistics ones.
 A run's whole cost lands in the period it **started** (team records carry one total per run), unlike
 Statistics, which counts spend when it happened. Team records carry no Chat spend, so there is no
 Chat row, and they are mostly teammates' runs, so the report does not link to the Runs list. PRs
-count as opened; records do not say whether one merged. The page's cost tag filter and row filters
+count as opened; records do not say whether one merged. The page's tag filter and row filters
 step aside on Cost: the report has its own filter bar.
 
 **Person × value.** Under the table, a grid shows each person's AI spend per value of the Allocate by
@@ -119,7 +119,7 @@ dimension: the same columns as the table (top 5, Other, Unallocated) and a Total
 cell is a larger share of the largest cell; every cell prints its amount. Allocated by Person, the
 grid steps aside.
 
-**Missing cost tags.** When a cost tag key is required (team policy or Settings › Labels & cost tags),
+**Missing tags.** When a tag key is required (team policy or Settings › Tags),
 a strip above the chart lists who ran runs without it, how many and how much, for the runs the report
 shows: for example **Developer A · 3 runs · $4.00 · missing Client** for three acme runs started
 without `client`.
