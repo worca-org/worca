@@ -1,28 +1,33 @@
 #!/usr/bin/env node
-// tools/verify-requirements-cdp.mjs — headless-Chrome proof of the Requirements page (plans/requirements-design.md §6).
-// Checks: with the `requirements` flag off there is no nav row; flipping it on shows the row without a reload;
-// the new-feature form renders; creating a feature in mock mode shows round 1's question card; answering it
-// (Skip, use recommended) fills the spec with R-po-1, finishes the interview (the header's "Interview done ·
-// N rounds" chip and its Decide / Ready badge); the answered rounds stay on the page in the Earlier rounds card
-// with their answer and a Change; the Ready panel shows the server's six checks with Start enabled exactly when
-// the feature is Ready; the Export menu opens and Escape closes it; the Decide card, the start-before-Ready
-// dialog (focus on the reason, Escape returns it; its button is disabled until a reason is typed), Confirm the N
-// left leading to the Ready to build card; Start in Worca on that card gives one run row linking to #running/<id>
-// and the API's starts[0].runId (the mock run is then stopped); the feature page has no context panel and its
-// menu's Your notes for Worca opens the project's brief page with the notes (A7 D12); the product brief flow
-// (Create, the code moved on, New feature knows the brief, Look closer, Add this to the brief); files (New feature with
-// two files, Reading 2 files…, the Files card, an edit, the ⋯ menu, Ask (Asking…) and Replace, a source tag, a file
-// added after the interview offered as Decide's Ask about <file>, Remove, the Ready row's chips, Start sends the files,
-// the brief's Documents card; at 390 px the Files card fits, its ⋯ menu holds the pencil's entry, 44 px targets);
-// Feature chat (A3: the toggle and the right column, Help me answer, a draft in the question card, Accept, a stale card
-// and Ask again, Answering… and Stop, the dark theme, the 390 px sheet with Back keeping the draft, Clear chat, Submit
-// sending the draft); export to a tracker (A6: jira-source linked in mock mode; the Export menu's items, the setup, the
-// preview and its dark theme, Create with the chip, the History card and Created SHOP-123, Export again with the comment
-// preview, Export anyway, the 390 px sheet with its phone title, Back, Show all, 44 px targets and the page inert until the
-// view is left, Tab kept inside a dialog, AA text in light and dark, the states of a tracker that cannot be reached, Start
+// tools/verify-requirements-cdp.mjs — headless-Chrome proof of the Requirements page (plans/requirements-design.md §6) in its v5 layout.
+// Checks: with the `requirements` flag off there is no nav row; flipping it on shows the row without a reload; the new-feature form
+// renders; creating a feature in mock mode shows round 1's question card (one question at a time; Skip, use recommended answers it);
+// the interview finishes into the Questions done bar (`N rounds · N answers · cost`), the spec shows R-po-1 on its Criteria tab and the
+// badge says Needs review or Ready; the Rounds panel behind the bar's toggle keeps the answered rounds with their answer and a Change;
+// the Start rail shows the server's six checks with their `N of 6` count and a Start that is aria-disabled exactly when the feature is
+// not Ready; the Export menu opens and Escape closes it; the `?tab=assumptions` deep link opens the Assumptions tab, whose rows are
+// Confirm / Reject radio groups; the start-before-Ready dialog (focus on the reason, Escape returns it; its button is disabled until
+// a reason is typed); Confirm the N left leads to the Ready badge and an enabled Start in the rail; Start in Worca on it gives one run
+// row in the rail linking to #running/<id> and the API's starts[0].runId (the mock run is then stopped); the feature page has no
+// context panel and its menu's Your notes for Worca opens the project's brief page with the notes (A7 D12); the product brief flow
+// (Create, the code moved on, New feature knows the brief, What Worca knows in the Rounds panel, Look closer, Add this to the brief);
+// files (New feature with two files, Reading 2 files…, the rail's Files card with a dot and the word `queued` on each row and the
+// state line once a row is open, an edit, the ⋯ menu, Ask (Asking…) and Replace, a source tag on the Criteria tab, a file added after
+// the interview offered by the done bar as Ask about <file>, Remove, a row's send switch, Start sends the files, the brief's
+// Documents card; at 390 px the rail sits static below the spec, the Files card and the workflow cards fit, the ⋯ menu holds the
+// pencil's entry, 44 px targets); Ask more on a done feature (the `more-1` card, Submit answers, the done bar returns); ⋯ Show steps
+// persists across a reload; Feature chat (A3: the toggle and the right column that takes the rail's place, Help me answer, a draft in
+// the question card, Accept, a stale card and Ask again, Answering… and Stop, the dark theme, the 390 px sheet with Back keeping the
+// draft, Clear chat, paging to Submit answers sending the draft); export to a tracker (A6: jira-source linked in mock mode; the Export
+// menu's items, the setup, the preview and its dark theme, Create with the chip, the History card and Created SHOP-123, Export again
+// with the comment preview, Export anyway, the 390 px sheet with its phone title, Back, Show all, 44 px targets and the page inert
+// until the view is left, Tab kept inside a dialog, AA text in light and dark, the states of a tracker that cannot be reached, Start
 // with Report back writing back to the ticket; `--only=a6` runs it alone); start from a ticket (A6.1: jira-source linked in mock
 // mode; New feature › From a ticket…, the search, the preview, Use this ticket, Start the interview with the files downloaded and
-// read, the feature linked to SHOP-124, Export to Jira… on it, the 390 px sheet; `--only=a61` runs it alone); no page errors.
+// read, the feature linked to SHOP-124, Export to Jira… on it, the 390 px sheet; `--only=a61` runs it alone); harness and model
+// choice (9c; `--only=9c` runs it alone, its code look steps checked on the open Rounds panel); no page errors.
+// Hidden content is reached as the person reaches it: a spec tab by its tab (or the `?tab=` deep link), the rounds by the bar's
+// toggle, a file row's detail by its chevron.
 // NOT part of `npm test`. REQ_SHOTS=<dir> also writes the Feature chat, export and start-from-a-ticket screens there (a3-*.png,
 // a6-*.png, a61-*.png) for a human look.
 // Run: npm run verify:requirements   (set CHROME_BIN to a Chrome/Chromium binary if it is not auto-found,
@@ -186,6 +191,25 @@ const startViaSetup = async (sel) => {
   await A.evalJs(`${go}.click()`);
   return true;
 };
+// The v5 feature page keeps its content behind controls; these reach it as the person does, and each one answers false (never throws)
+// when the control is not on the page, so a miss fails the check that needed it and the proof goes on.
+/** The feature's number on the page. A tab click rewrites the hash to `feature/<n>?tab=<key>`, so it is matched, never split off the end. */
+const featureNo = () => A.evalJs(`(location.hash.match(/feature\\/(?:FEAT-)?(\\d+)/) || [])[1] || null`);
+/** A click on the first element of `sel`; false when nothing matches. */
+const clickIf = (sel) => A.evalJs(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return false; e.click(); return true; })()`);
+/** A click that is itself a check: a missing control is one failed check, not a crash. */
+const press = async (what, sel) => { const ok = await clickIf(sel); check(`${what} is on the page`, ok); return ok; };
+/** The spec tab `key` selected, by its tab (a no-op when it is already the selected one); false when the page has no such tab. */
+const openTab = (key) => A.evalJs(`(() => { const t = document.querySelector('#requirements-host [data-ui="spec-tab-${key}"]'); if (!t) return false;
+  if (t.getAttribute('aria-selected') !== 'true') t.click(); return true; })()`);
+/** The Rounds panel open, by the done bar's (or the Earlier rounds bar's) toggle; false when the page has no toggle. */
+const openRounds = () => A.evalJs(`(() => { const t = document.querySelector('#requirements-host [data-ui="rounds-toggle"]'); if (!t) return false;
+  if (t.getAttribute('aria-expanded') !== 'true') t.click(); return !!document.getElementById('req-roundlist'); })()`);
+/** Every row of the rail's Files card open, by its chevron; how many rows there are. */
+const openFileRows = () => A.evalJs(`(() => { const b = [...document.querySelectorAll('#requirements-host .req-rail-files [data-ui^="file-open-"]')];
+  for (const x of b) if (x.getAttribute('aria-expanded') !== 'true') x.click(); return b.length; })()`);
+/** The page shows an option of the pending round's question card (the card holds one question at a time). */
+const QOPT = `!!document.querySelector('#requirements-host .req-qcard .qopt')`;
 const booted = await until(async () => A.evalJs('!!window.__np && !!window.__np.flags'), 15000);
 check('the app booted (window.__np.flags exists)', booted);
 if (!booted) await shutdown(1);
@@ -213,39 +237,48 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
     [...document.querySelectorAll('.req-new .btn-primary')].at(-1).click(); return true; })()`);
   check("the target select offers the 'shop' project", filled);
   if (!filled) await shutdown(1);
-  check('round 1 asks (mock): the question card shows', await until(() => A.evalJs(`!!document.querySelector('#requirements-host .qpanel .qopt')`)));
-  await A.evalJs(`document.querySelector('#requirements-host .req-skip').click()`);
-  check('after answering, the spec has R-po-1 and the header says the interview is done',
-    await until(() => A.evalJs(`(() => { const head = document.querySelector('#requirements-host .req-head');
-      return !!document.querySelector('[data-criterion="R-po-1"]') && !!head
-        && [...head.querySelectorAll('.chip')].some((c) => /^Interview done · \\d+ rounds?$/.test(c.textContent))
-        && ['Decide', 'Ready'].includes(head.querySelector('.badge')?.textContent); })()`)));
-  check('the answered rounds stay on the page in Earlier rounds, with the answer given and a Change',
+  check('round 1 asks (mock): the question card shows', await until(() => A.evalJs(QOPT)));
+  await press('Skip, use recommended', '#requirements-host .req-qcard .req-skip');
+  // The spec's Criteria tab is clicked again on every poll: the page goes back to Overview once, when the interview finishes under it.
+  check('after answering, the done bar sums the interview, the Criteria tab has R-po-1 and the badge says the spec needs review (or is Ready)',
+    await until(async () => { await openTab('criteria'); return A.evalJs(`(() => { const sum = document.querySelector('#requirements-host .req-qbar[data-done] .req-qbar-sum');
+      return !!document.querySelector('#requirements-host .req-spec [data-criterion="R-po-1"]') && !!sum && /^\\d+ rounds? · \\d+ answers? · /.test(sum.textContent)
+        && ['Needs review', 'Ready'].includes(document.querySelector('#requirements-host .req-head .badge')?.textContent); })()`); }));
+  const seqNo = await featureNo();
+  await openRounds();
+  check('the answered rounds stay on the page behind the done bar, with the answer given and a Change',
     await A.evalJs(`(() => { const r = [...document.querySelectorAll('#requirements-host .req-rounds .req-round')];
       return r.length === 2 && /→ Customers/.test(r[0].querySelector('.req-round-answer').textContent)
         && [...r[0].querySelectorAll('button')].some((b) => b.textContent === 'Change'); })()`));
-  check("the Ready panel shows the server's six checks; Start is enabled exactly when the feature is Ready",
-    await A.evalJs(`(async () => { const seq = /feature\\/(\\d+)/.exec(location.hash)[1];
+  check("the Start rail shows the server's six checks and its count; Start is aria-disabled exactly when the feature is not Ready",
+    await A.evalJs(`(async () => { const seq = /feature\\/(?:FEAT-)?(\\d+)/.exec(location.hash)[1];
       const f = (await (await fetch('/api/requirements/' + seq)).json()).feature;
-      const p = document.querySelector('#requirements-host .req-ready');
+      const p = document.querySelector('#requirements-host .req-rail-start');
       if (!p) return false;
       const labels = [...p.querySelectorAll('.req-check-label')].map((x) => x.textContent);
+      const go = p.querySelector('[data-ui="start-go"]');
       return labels.length === 6 && labels.join('|') === f.readiness.checks.map((c) => c.label).join('|')
-        && (f.state === 'ready' ? !p.querySelector('[data-ui="start"]') && !!document.querySelector('#requirements-host .req-build [data-ui="start-go"]')
-          : p.querySelector('[data-ui="start"]').disabled === !f.readiness.ok)
-        && p.querySelector('code').textContent === f.readiness.passed + ' of 6'; })()`));
+        && p.querySelector('code.req-rail-count').textContent === f.readiness.passed + ' of 6' && p.querySelectorAll('.req-rail-bar > i').length === 6
+        && !!go && (go.getAttribute('aria-disabled') === 'true') === !f.readiness.ok; })()`));
   check('the Export menu opens on its button and Escape closes it',
     await A.evalJs(`(() => { const t = [...document.querySelectorAll('#requirements-host .req-head button')].find((b) => b.textContent === 'Export');
       const m = t.parentElement.querySelector('[role="menu"]');
       t.click(); const opened = !m.hidden && getComputedStyle(m).display !== 'none';
       m.querySelector('[role="menuitem"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       return opened && m.hidden && getComputedStyle(m).display === 'none' && document.activeElement === t; })()`));
-  // The mock leaves an assumption open, so the feature is in Decide: the Decide card, the start-before-Ready
-  // dialog (real focus handling), then Confirm the N left turns it Ready and the Ready to build card shows.
-  check('Decide: the card lists the open assumptions, each with a Confirm / Reject group',
-    await until(() => A.evalJs(`(() => { const c = document.querySelector('#requirements-host .req-left .req-decide');
-      return !!c && c.querySelectorAll('[data-decide] [role="group"] button[aria-pressed]').length >= 2
-        && !!c.querySelector('[data-ui="confirm-all"]'); })()`)));
+  // The mock leaves an assumption open, so the spec needs review: the Assumptions tab (reached by its deep link, from Overview, so the
+  // link is what opens it), the start-before-Ready dialog (real focus handling), then Confirm the N left turns it Ready and the rail's Start opens.
+  await A.evalJs(`location.hash = '#requirements/feature/${seqNo}'`);
+  await until(() => A.evalJs(`document.querySelector('#requirements-host #req-tab-overview')?.getAttribute('aria-selected') === 'true'`));
+  await A.evalJs(`location.hash = '#requirements/feature/${seqNo}?tab=assumptions'`);
+  check('the deep link #requirements/feature/<n>?tab=assumptions opens the Assumptions tab (one tabpanel, labelled by its tab)',
+    await until(() => A.evalJs(`(() => { const t = document.querySelector('#requirements-host #req-tab-assumptions'); const panels = document.querySelectorAll('#requirements-host [role="tabpanel"]');
+      return !!t && t.getAttribute('aria-selected') === 'true' && panels.length === 1 && panels[0].id === 'req-tp-assumptions'
+        && panels[0].getAttribute('aria-labelledby') === 'req-tab-assumptions' && !!panels[0].querySelector('[data-decide]'); })()`)));
+  check('Assumptions: each open assumption has a Confirm / Reject radio group, and Confirm N open is offered',
+    await until(() => A.evalJs(`(() => { const p = document.querySelector('#requirements-host .req-spec [data-section="assumptions"]');
+      return !!p && p.querySelectorAll('[data-decide] [role="radiogroup"] [role="radio"][aria-checked]').length >= 2
+        && !!p.querySelector('[data-ui="confirm-all"]'); })()`)));
   check("Start before it's Ready… opens the dialog on the reason; Escape closes it and the focus goes back",
     await A.evalJs(`(async () => { const b = document.querySelector('#requirements-host [data-ui="start-anyway"]');
       if (!b) return false; b.focus(); b.click();
@@ -263,28 +296,41 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
       const typed = go.disabled === false;
       d.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       return empty && typed && !document.querySelector('.req-dialog'); })()`));
-  await A.evalJs(`document.querySelector('#requirements-host [data-ui="confirm-all"]').click()`);
-  check('Confirm the N left: the feature is Ready and the Ready to build card offers Start in Worca',
-    await until(() => A.evalJs(`(() => { const c = document.querySelector('#requirements-host .req-left .req-build');
-      return !!c && document.querySelector('#requirements-host .req-head .badge')?.textContent === 'Ready'
-        && !c.querySelector('[data-ui="start-go"]').disabled; })()`)));
-  const seqNo = await A.evalJs(`location.hash.split('/').pop()`);
-  check('Start in Worca opens the run setup overlay; its Start run starts the run', await startViaSetup('#requirements-host .req-build [data-ui="start-go"]'));
+  await press('Confirm N open', '#requirements-host [data-ui="confirm-all"]');
+  check("Confirm the N left: the badge says Ready and the rail's Start is enabled",
+    await until(() => A.evalJs(`(() => { const go = document.querySelector('#requirements-host .req-rail [data-ui="start-go"]');
+      return document.querySelector('#requirements-host .req-head .badge')?.textContent === 'Ready' && !!go && go.getAttribute('aria-disabled') !== 'true'; })()`)));
+  check('Start in Worca opens the run setup overlay; its Start run starts the run', await startViaSetup('#requirements-host .req-rail [data-ui="start-go"]'));
   check('Start in Worca (Auto): the page goes to #running/<id>, and the API has that starts[0].runId',
     await until(() => A.evalJs(`(async () => { if (!location.hash.startsWith('#running/')) return false;
       const f = (await (await fetch('/api/requirements/${seqNo}')).json()).feature;
       return !!f.starts?.[0]?.runId && location.hash === '#running/' + f.starts[0].runId && f.earlyStartReason === null; })()`), 15000));
   // Back to the feature: its runs card lists the run the start made.
   await A.evalJs(`location.hash = '#requirements/feature/${seqNo}'`);
-  check('back on the feature: one run row links to #running/<id> of the start',
-    await until(() => A.evalJs(`(async () => { const rows = [...document.querySelectorAll('#requirements-host .req-runs a.req-run-row')];
+  check('back on the feature: one run row in the rail links to #running/<id> of the start',
+    await until(() => A.evalJs(`(async () => { const rows = [...document.querySelectorAll('#requirements-host .req-rail .req-runs a.req-run-row')];
       if (rows.length !== 1 || !rows[0].getAttribute('href').startsWith('#running/')) return false;
       const f = (await (await fetch('/api/requirements/${seqNo}')).json()).feature;
       return !!f.starts?.[0]?.runId && rows[0].getAttribute('href') === '#running/' + f.starts[0].runId; })()`), 15000));
+  // Ask more (the done bar's button): the mock asks one more question (`more-1`) on a done feature; Submit answers sends it and the done bar returns.
+  check('the done bar offers Ask more (nothing is waiting to be asked about)',
+    await until(() => A.evalJs(`document.querySelector('#requirements-host .req-qbar[data-done] [data-ui="follow-up"]')?.textContent === 'Ask more'`), 15000));
+  await press('Ask more', '#requirements-host .req-qbar[data-done] [data-ui="follow-up"]');
+  check('Ask more shows a follow-up round: the more-1 question on the card, no done bar',
+    await until(() => A.evalJs(`(() => { const card = document.querySelector('#requirements-host .req-qcard');
+      return !!card && /Anything else to pin down\\?/.test(card.querySelector('.qtext')?.textContent || '') && card.querySelector('.req-qcount')?.textContent === 'Question 1 of 1'
+        && /Follow-up round/.test(card.textContent) && !document.querySelector('#requirements-host .req-qbar[data-done]'); })()`), 15000));
+  await press('the first answer of the follow-up', '#requirements-host .req-qcard .qopt');
+  check('the only question\'s button reads Submit answers, and pressing it sends the answer',
+    await A.evalJs(`(() => { const n = document.querySelector('#requirements-host .req-qcard [data-ui="q-next"]');
+      if (!n || n.textContent !== 'Submit answers' || n.getAttribute('aria-disabled') === 'true') return false; n.click(); return true; })()`));
+  check('after the follow-up round the done bar returns and the question card is gone',
+    await until(() => A.evalJs(`!!document.querySelector('#requirements-host .req-qbar[data-done]') && !document.querySelector('#requirements-host .req-qcard')`), 15000));
   // A7 D12: the notes panel left the feature page; the menu's Your notes for Worca opens the brief page.
   check('the feature page has no context panel; Your notes for Worca (the menu) opens the brief page with the notes',
     await A.evalJs(`(() => { if (document.querySelector('#requirements-host .req-context')) return false;
-      document.querySelector('#requirements-host [data-ui="menu-more"]').click();
+      const more = document.querySelector('#requirements-host [data-ui="menu-more"]'); if (!more) return false;
+      more.click();
       const item = document.querySelector('#requirements-host [data-ui="mi-notes"]');
       if (!item || item.textContent !== 'Your notes for Worca') return false;
       item.click(); return true; })()`)
@@ -331,13 +377,16 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
   await A.evalJs(`(() => { document.getElementById('req-new-title').value = 'Orders report';
     document.getElementById('req-new-desc').value = 'A report of orders per day';
     [...document.querySelectorAll('.req-new .btn-primary')].at(-1).click(); })()`);
-  check('a feature created there shows "What Worca knows" with Look closer',
-    await until(() => A.evalJs(`(() => { const c = document.querySelector('#requirements-host .req-knows');
-      return !!c && c.querySelector('h3')?.textContent === 'What Worca knows' && !!c.querySelector('[data-ui="look-closer"]'); })()`), 15000));
-  await A.evalJs(`document.querySelector('#requirements-host [data-ui="look-closer"]').click()`);
+  // What Worca knows is the end of the Rounds panel, whose toggle is on the bar once a round is done: answer round 1 (Skip) first.
+  check('a feature created there asks round 1', await until(() => A.evalJs(QOPT), 15000));
+  await press('Skip, use recommended', '#requirements-host .req-qcard .req-skip');
+  check('a feature created there shows "What Worca knows" with Look closer in its Rounds panel',
+    await until(async () => { if (!await openRounds()) return false; return A.evalJs(`(() => { const c = document.querySelector('#requirements-host #req-roundlist .req-knows');
+      return !!c && c.querySelector('h3')?.textContent === 'What Worca knows' && !!c.querySelector('[data-ui="look-closer"]'); })()`); }, 15000));
+  await press('Look closer', '#requirements-host .req-knows [data-ui="look-closer"]');
   check('Look closer (mock) shows the look with Add this to the brief',
-    await until(() => A.evalJs(`!!document.querySelector('#requirements-host .req-knows [data-ui="brief-add"]')`), 15000));
-  await A.evalJs(`document.querySelector('#requirements-host [data-ui="brief-add"]').click()`);
+    await until(async () => { await openRounds(); return A.evalJs(`!!document.querySelector('#requirements-host .req-knows [data-ui="brief-add"]')`); }, 15000));
+  await press('Add this to the brief', '#requirements-host .req-knows [data-ui="brief-add"]');
   await until(() => A.evalJs(`!document.querySelector('#requirements-host [data-ui="brief-add"]')`));
   await A.evalJs(`location.hash = ${JSON.stringify(briefHash)}`);
   check('Add this to the brief: the brief page lists the added area and "Used by 1 feature"',
@@ -366,23 +415,27 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
       && /^Worca sends each file to .+ to read it\\./.test(document.querySelector('.req-new-files .req-files-privacy')?.textContent || '')`)));
   holdReads(true);
   await A.evalJs(`[...document.querySelectorAll('.req-new .btn-primary')].at(-1).click()`);
-  check('the feature page says "Reading 2 files…" and the Files card shows each file as Reading…',
-    await until(() => A.evalJs(`(() => { const rows = [...document.querySelectorAll('#requirements-host .req-files .req-file')];
+  // A row's head says the state in a word (a dot and `queued` while the file is read); the line that says Worca is reading it is in the row's body.
+  check('the feature page says "Reading 2 files…"; the rail\'s Files card shows each file queued, and its opened row says Worca is reading it',
+    await until(async () => { await openFileRows(); return A.evalJs(`(() => { const rows = [...document.querySelectorAll('#requirements-host .req-files .req-file[data-file]')];
       return /Reading 2 files…/.test(document.querySelector('#requirements-host .req-reading')?.textContent || '')
-        && rows.length === 2 && rows.every((r) => r.querySelector('.badge.blue')?.textContent === 'Reading…'
-          && /^Worca is reading it/.test(r.querySelector('.req-file-state')?.textContent || '')); })()`), HOLD_MS));
+        && rows.length === 2 && rows.every((r) => r.querySelector('.req-fdot')?.getAttribute('data-state') === 'queued'
+          && r.querySelector('.req-file-word')?.textContent === 'queued'
+          && /^Worca is reading it/.test(r.querySelector('.req-file-state')?.textContent || '')); })()`); }, HOLD_MS));
   holdReads(false);
-  check('then round 1 shows', await until(() => A.evalJs(`!!document.querySelector('#requirements-host .qpanel .qopt')`), AFTER_HOLD_MS));
-  const filesSeq = await A.evalJs(`location.hash.split('/').pop()`);
+  check('then round 1 shows', await until(() => A.evalJs(QOPT), AFTER_HOLD_MS));
+  const filesSeq = await featureNo();
   const filesHash = `#requirements/feature/${filesSeq}`;
-  const fileIds = await A.evalJs(`[...document.querySelectorAll('#requirements-host .req-files .req-file')].map((r) => r.getAttribute('data-file'))`);
-  check('the Files card lists both files, read, each with What Worca took from it',
-    await until(() => A.evalJs(`(() => { const rows = [...document.querySelectorAll('#requirements-host .req-files .req-file')];
-      return rows.length === 2 && rows.every((r) => /What Worca took from it/.test(r.textContent) && !r.querySelector('.badge.blue')); })()`)));
-  check('a source tag: the spec card names the first file',
-    await until(() => A.evalJs(`[...document.querySelectorAll('#requirements-host .req-spec .req-src-tag')].some((t) => t.textContent.endsWith('refund-policy.md'))`)));
+  const fileIds = await A.evalJs(`[...document.querySelectorAll('#requirements-host .req-files .req-file[data-file]')].map((r) => r.getAttribute('data-file'))`);
+  check('the Files card lists both files, read, each with What Worca took from it in its opened row',
+    await until(async () => { await openFileRows(); return A.evalJs(`(() => { const rows = [...document.querySelectorAll('#requirements-host .req-files .req-file[data-file]')];
+      return rows.length === 2 && rows.every((r) => r.querySelector('.req-fdot')?.getAttribute('data-state') === 'read' && r.querySelector('.req-file-word')?.textContent === 'read'
+        && /What Worca took from it/.test(r.textContent) && !r.querySelector('.badge.blue')); })()`); }));
+  check('a source tag: the Criteria tab names the first file',
+    await until(async () => { await openTab('criteria'); return A.evalJs(`[...document.querySelectorAll('#requirements-host .req-spec .req-src-tag')].some((t) => t.textContent.endsWith('refund-policy.md'))`); }));
   const [firstId, secondId] = fileIds;
-  await A.evalJs(`document.querySelector('[data-ui="file-edit-${firstId}"]').click()`);
+  await openFileRows();
+  await press('the first file\'s pencil', `[data-ui="file-edit-${firstId}"]`);
   await until(() => A.evalJs(`!!document.querySelector('[data-ui="file-edit-text-${firstId}"]')`));
   await A.evalJs(`(() => { const ta = document.querySelector('[data-ui="file-edit-text-${firstId}"]'); ta.value = 'Refunds in 14 days; store credit on request.';
     ta.dispatchEvent(new Event('input')); document.querySelector('[data-ui="file-save-${firstId}"]').click(); })()`);
@@ -399,22 +452,25 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
   holdReads(true);
   await A.evalJs(`(() => { const i = document.querySelector('[data-ui="file-ask-text-${firstId}"]'); i.value = 'What about store credit?';
     i.dispatchEvent(new Event('input')); document.querySelector('[data-ui="file-ask-go-${firstId}"]').click(); })()`);
-  check('while Worca answers, the file says Asking… and what it is looking for',
-    await until(() => A.evalJs(`(() => { const r = document.querySelector('[data-file="${firstId}"]');
+  check('while Worca answers, the opened file says Asking… and what it is looking for',
+    await until(async () => { await openFileRows(); return A.evalJs(`(() => { const r = document.querySelector('[data-file="${firstId}"]');
       return [...r.querySelectorAll('.badge.blue')].some((b) => b.textContent === 'Asking…')
-        && r.querySelector('.req-file-asking')?.textContent === 'Worca is looking for: “What about store credit?”…'; })()`), HOLD_MS));
+        && r.querySelector('.req-file-asking')?.textContent === 'Worca is looking for: “What about store credit?”…'; })()`); }, HOLD_MS));
   holdReads(false);
   check('Ask about this file: "Added to what Worca took from it · Q: …"',
-    await until(() => A.evalJs(`/Added to what Worca took from it · Q: What about store credit\\?/.test(document.querySelector('#requirements-host').textContent)`), AFTER_HOLD_MS));
+    await until(async () => { await openFileRows(); return A.evalJs(`/Added to what Worca took from it · Q: What about store credit\\?/.test(document.querySelector('#requirements-host').textContent)`); }, AFTER_HOLD_MS));
   await pickFiles(`[data-menu="file-${secondId}"] input[type="file"]`, [['tickets-v2.pdf', '%PDF-1.7\n%v2\n', 'application/pdf']]);
   check('Replace opens its dialog for the file',
     await until(() => A.evalJs(`document.querySelector('.req-dialog h2')?.textContent === 'Replace tickets.pdf'`)));
   await A.evalJs(`document.querySelector('[data-ui="replace-go"]').click()`);
+  // The Reading… badge is in a row's body, so a closed row hides it: the head's word says when the read is over.
   check('after Replace the file is read again under its new name',
-    await until(() => A.evalJs(`[...document.querySelectorAll('#requirements-host .req-file-name')].some((a) => a.textContent === 'tickets-v2.pdf')
-      && !document.querySelector('#requirements-host .req-files .badge.blue')`), 10000));
-  await A.evalJs(`document.querySelector('#requirements-host .req-skip').click()`);
-  await until(() => A.evalJs(`!!document.querySelector('#requirements-host [data-ui="confirm-all"], #requirements-host .req-build')`), 15000);
+    await until(() => A.evalJs(`(() => { const rows = [...document.querySelectorAll('#requirements-host .req-files .req-file[data-file]')];
+      return [...document.querySelectorAll('#requirements-host .req-file-name')].some((a) => a.textContent === 'tickets-v2.pdf')
+        && rows.length === 2 && rows.every((r) => r.querySelector('.req-file-word')?.textContent === 'read')
+        && !document.querySelector('#requirements-host .req-files .badge.blue'); })()`), 10000));
+  await press('Skip, use recommended', '#requirements-host .req-qcard .req-skip');
+  await until(() => A.evalJs(`!!document.querySelector('#requirements-host .req-qbar[data-done]')`), 15000);
   // A file added after the interview finished is asked about in one follow-up round. Worca starts it itself when the read
   // ends, unless it cannot (here: the feature is archived while the file is read); restored, Decide offers Ask about <file>.
   holdReads(true);
@@ -427,27 +483,30 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
   holdReads(false);
   const faqRead = await until(async () => ((await featureApi(filesSeq)).attachments || []).some((a) => a.id === faqId && a.status === 'done'), AFTER_HOLD_MS);
   await A.evalJs(`fetch('/api/requirements/${filesSeq}/archive', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ restore: true }) })`);
-  check('a file added after the interview, which Worca could not ask about itself: Decide offers "Ask about faq.txt"',
-    !!faqId && faqRead && await until(() => A.evalJs(`document.querySelector('#requirements-host .req-decide [data-ui="follow-up"]')?.textContent === 'Ask about faq.txt'`), 10000));
-  await A.evalJs(`document.querySelector('#requirements-host .req-decide [data-ui="follow-up"]')?.click()`);
+  check('a file added after the interview, which Worca could not ask about itself: the done bar offers "Ask about faq.txt"',
+    !!faqId && faqRead && await until(() => A.evalJs(`document.querySelector('#requirements-host .req-qbar [data-ui="follow-up"]')?.textContent === 'Ask about faq.txt'`), 10000));
+  await clickIf('#requirements-host .req-qbar [data-ui="follow-up"]');
   check('Ask about faq.txt runs the follow-up round: nothing is left to ask about',
     await until(async () => { const f = await featureApi(filesSeq); return (f.unaskedFiles || []).length === 0 && ['done', 'your_turn'].includes(f.status); }, 15000));
-  if (await until(() => A.evalJs(`!!document.querySelector('#requirements-host .qpanel .qopt')`), 2000)) await A.evalJs(`document.querySelector('#requirements-host .req-skip').click()`);
-  await until(() => A.evalJs(`!!document.querySelector('#requirements-host [data-ui="confirm-all"], #requirements-host .req-build')`), 15000);
+  if (await until(() => A.evalJs(QOPT), 2000)) await clickIf('#requirements-host .req-qcard .req-skip');
+  await until(() => A.evalJs(`!!document.querySelector('#requirements-host .req-qbar[data-done]')`), 15000);
   // Remove (the ⋯ menu's last entry) asks first: the proof answers yes.
   await A.evalJs(`(() => { window.__confirm = window.confirm; window.confirm = () => true;
     document.querySelector('[data-ui="file-more-${faqId}"]').click(); document.querySelector('[data-ui="fmi-remove-${faqId}"]').click(); })()`);
   check('Remove deletes the file: the card and the API list the two others',
-    await until(async () => (await A.evalJs(`!document.querySelector('[data-file="${faqId}"]') && document.querySelectorAll('#requirements-host .req-files .req-file').length === 2`))
+    await until(async () => (await A.evalJs(`!document.querySelector('[data-file="${faqId}"]') && document.querySelectorAll('#requirements-host .req-files .req-file[data-file]').length === 2`))
       && ((await featureApi(filesSeq)).attachments || []).length === 2));
   await A.evalJs(`window.confirm = window.__confirm`);
-  await A.evalJs(`document.querySelector('#requirements-host [data-ui="confirm-all"]')?.click()`);
-  check('Ready to build shows Files for the run', await until(() => A.evalJs(`!!document.querySelector('#requirements-host .req-build .req-build-files')`), 15000));
-  await A.evalJs(`document.querySelector('[data-ui="fpick-${firstId}"]').click()`);
-  check('a chip flips the file\'s switch (aria-pressed and the API agree)',
-    await until(() => A.evalJs(`(async () => document.querySelector('[data-ui="fpick-${firstId}"]')?.getAttribute('aria-pressed') === 'true'
+  await openTab('assumptions');
+  await clickIf('#requirements-host [data-ui="confirm-all"]');
+  check("Ready: the rail's Start is enabled and its Files card has a send switch for each file",
+    await until(() => A.evalJs(`(() => { const go = document.querySelector('#requirements-host .req-rail [data-ui="start-go"]');
+      return !!go && go.getAttribute('aria-disabled') !== 'true' && document.querySelectorAll('#requirements-host .req-rail-files [data-ui^="file-send-"]').length === 2; })()`), 15000));
+  await press('the first file\'s send switch', `#requirements-host .req-rail-files [data-ui="file-send-${firstId}"]`);
+  check('the file\'s switch goes on (the input and the API agree)',
+    await until(() => A.evalJs(`(async () => document.querySelector('[data-ui="file-send-${firstId}"]')?.checked === true
       && (await (await fetch('/api/requirements/${filesSeq}')).json()).feature.attachments.find((a) => a.id === '${firstId}').sendWithRun === true)()`)));
-  check('Start with a file switched on opens the run setup overlay; its Start run starts the run', await startViaSetup('#requirements-host .req-build [data-ui="start-go"]'));
+  check('Start with a file switched on opens the run setup overlay; its Start run starts the run', await startViaSetup('#requirements-host .req-rail [data-ui="start-go"]'));
   const filesRunId = await (async () => { let id = null; await until(async () => { id = (await featureApi(filesSeq)).starts?.[0]?.runId || null; return !!id; }, 15000); return id; })();
   // The start stages the files in the OS temp dir (orchestrator-extras-<runId>); the run's pipeline copies them into its own
   // extras folder, and the staged folder is removed then.
@@ -516,16 +575,17 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
   await A.evalJs(`fetch('/api/onboarding', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ welcomeSeen: true }) })
     .then(() => { document.querySelector('#welcome-modal:not(.hidden) .ob-skip')?.click(); })`);
   await A.evalJs(`location.hash = '#requirements/feature/${helpSeq}'`);
-  check('A3: a new feature waits for round 1\'s answers; Feature chat is closed and each question offers Help me answer',
-    await until(() => A.evalJs(`document.querySelectorAll('#requirements-host .qpanel .req-help-ask').length === 2
+  check('A3: a new feature waits for round 1\'s answers; Feature chat is closed and the question on the card offers Help me answer',
+    await until(() => A.evalJs(`document.querySelectorAll('#requirements-host .req-qcard .req-help-ask').length === 1
       && document.querySelector('[data-ui="helper-toggle"]')?.getAttribute('aria-pressed') === 'false' && !document.querySelector('.req-help')`), 15000));
   await A.evalJs(`document.querySelector('[data-ui="helper-toggle"]').click()`);
-  check('A3 board 22: Feature chat takes the right column (420 px); the spec moves under the question card; the first-open text and its three questions',
+  check('A3 board 22: Feature chat takes the right column (420 px) in the rail\'s place; the Start and Files cards move above the spec; the first-open text and its three questions',
     await until(() => A.evalJs(`(() => { const p = document.querySelector('#requirements-host aside.req-help'); if (!p) return false;
-      return Math.abs(p.getBoundingClientRect().width - 420) <= 1 && !document.querySelector('#requirements-host .req-right')
-        && !!document.querySelector('#requirements-host .req-left > .req-moved .req-spec') && document.querySelectorAll('.req-help-starter').length === 3; })()`)));
+      return Math.abs(p.getBoundingClientRect().width - 420) <= 1 && !document.querySelector('#requirements-host .req-rail')
+        && !!document.querySelector('#requirements-host .req-body-main > .req-moved') && !!document.querySelector('#requirements-host .req-body-main > .req-spec')
+        && document.querySelectorAll('.req-help-starter').length === 3; })()`)));
   await shot('a3-board22-first-open');
-  await A.evalJs(`document.querySelector('#requirements-host .qpanel .req-help-ask').click()`);
+  await press('Help me answer', '#requirements-host .req-qcard .req-help-ask');
   check('A3 D1: Help me answer puts the question and its cap in the composer and sends nothing',
     await until(() => A.evalJs(`(() => { const ta = document.querySelector('[data-ui="helper-in"]');
       return !!ta && ta.value === 'Who may do this?' && document.activeElement === ta
@@ -533,14 +593,14 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
         && !document.querySelector('.req-help-msg-po'); })()`)));
   await A.evalJs(`document.querySelector('[data-ui="helper-send"]').click()`);
   check('A3 D6: the reply drafts an answer into the question card, marked drafted by Worca with its why; the bubble keeps the cap',
-    await until(() => A.evalJs(`(() => { const b = document.querySelector('#requirements-host .qpanel .qblock');
-      const on = [...b.querySelectorAll('.qopt')].find((o) => o.getAttribute('aria-pressed') === 'true');
+    await until(() => A.evalJs(`(() => { const b = document.querySelector('#requirements-host .req-qcard .qblock');
+      const on = [...b.querySelectorAll('.qopt')].find((o) => o.getAttribute('aria-checked') === 'true');
       const chip = b.querySelector('.req-help-drafted-row');
       return on?.querySelector('.qopt-txt')?.textContent === 'Support agents' && !!chip && !chip.hidden
         && (chip.querySelector('.req-help-draft-why')?.textContent || '').startsWith("Worca's draft: [mock]")
         && document.querySelector('.req-help-msg-po .req-help-cap')?.textContent === 'Help me answer · question 1'; })()`), 10000));
   // Where the drafted chip sits on a desktop (board 22): under the options row of its question, not beside it.
-  const chipAt = await A.evalJs(`(() => { const b = document.querySelector('#requirements-host .qpanel .qblock');
+  const chipAt = await A.evalJs(`(() => { const b = document.querySelector('#requirements-host .req-qcard .qblock');
     const o = b.querySelector('.qopts').getBoundingClientRect(); const c = b.querySelector('.req-help-drafted').getBoundingClientRect();
     const q = b.getBoundingClientRect();
     return { underOptions: Math.round(c.top) >= Math.round(o.bottom), indent: Math.round(c.left - q.left), optionsLeft: Math.round(o.left - q.left),
@@ -548,11 +608,12 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
   log(`note A3 desktop: the drafted chip ${JSON.stringify(chipAt)}`);
   check('A3 desktop: the drafted chip sits under its options row', chipAt.underOptions, JSON.stringify(chipAt));
   await shot('a3-board22-draft-and-proposal');
-  await A.evalJs(`document.querySelector('.req-help [data-ui^="prop-accept-"]').click()`);
+  await press('Accept', '.req-help [data-ui^="prop-accept-"]');
+  // the spec shows one tab at a time: the accepted criterion is on Criteria
   check("A3 D10: Accept puts the proposed criterion in the spec as the product owner's edit; the card says so with the id it got",
-    await until(() => A.evalJs(`(() => { const c = document.querySelector('.req-help-card.is-accepted'); const id = c?.querySelector('.req-help-id')?.textContent;
+    await until(async () => { await openTab('criteria'); return A.evalJs(`(() => { const c = document.querySelector('.req-help-card.is-accepted'); const id = c?.querySelector('.req-help-id')?.textContent;
       return !!id && /Accepted · now in the spec as your edit/.test(c.textContent)
-        && (document.querySelector('#requirements-host .req-spec [data-criterion="' + id + '"]')?.textContent || '').includes('[mock] A criterion Worca suggests.'); })()`), 10000));
+        && (document.querySelector('#requirements-host .req-spec [data-criterion="' + id + '"]')?.textContent || '').includes('[mock] A criterion Worca suggests.'); })()`); }, 10000));
   {
     const store = await import(new URL('../src/core/requirements/store.mjs', import.meta.url).href);
     const { normalizeHelperReply } = await import(new URL('../src/core/requirements/helper.mjs', import.meta.url).href);
@@ -682,19 +743,19 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
     [...tabOut, ...tabBack].every((t) => !t.outside) && tabOut.at(-1).inSheet && tabBack.at(-1).inSheet && inertNow.pageInert && !inertNow.sheetInert, JSON.stringify({ tabOut, tabBack, inertNow }));
   await A.evalJs(`document.querySelector('[data-ui="helper-back"]').click()`);
   check('A3 D2: Back returns to the feature; the drafted answer is still in the question card; Help me answer is a 44 px line',
-    await until(() => A.evalJs(`(() => { const b = document.querySelector('#requirements-host .qpanel .qblock'); if (document.querySelector('.req-help') || !b) return false;
-      const chip = b.querySelector('.req-help-drafted-row');
-      return !!chip && !chip.hidden && Math.round(b.querySelector('.req-help-ask').getBoundingClientRect().height) >= 44; })()`)));
+    await until(() => A.evalJs(`(() => { const card = document.querySelector('#requirements-host .req-qcard'); const b = card && card.querySelector('.qblock'); if (document.querySelector('.req-help') || !b) return false;
+      const chip = b.querySelector('.req-help-drafted-row'); const ask = card.querySelector('.req-help-ask');
+      return !!chip && !chip.hidden && !!ask && Math.round(ask.getBoundingClientRect().height) >= 44; })()`)));
   check('A3 board 25 a11y: after Back the page is live again (the feature, the app bar) and the focus is back on the opener (not lost)',
     await A.evalJs(`(() => { const live = (e) => !!e && !e.closest('[inert]'); return live(document.querySelector('#requirements-host .req-head')) && live(document.querySelector('.mbar-menu') || document.body) && document.activeElement !== document.body; })()`));
-  // Where Help me answer sits at 390 px (board 25): its own line under the question text.
-  const askAt = await A.evalJs(`(() => { const b = document.querySelector('#requirements-host .qpanel .qblock');
-    const t = b.querySelector('.qtext').getBoundingClientRect(); const a = b.querySelector('.req-help-ask').getBoundingClientRect();
+  // Where Help me answer sits at 390 px (board 25): in the card's footer, its own line under the question.
+  const askAt = await A.evalJs(`(() => { const card = document.querySelector('#requirements-host .req-qcard'); const b = card.querySelector('.qblock');
+    const t = b.querySelector('.qtext').getBoundingClientRect(); const a = card.querySelector('.req-help-ask').getBoundingClientRect();
     return { underQuestion: Math.round(a.top) >= Math.round(t.bottom), left: Math.round(a.left - b.getBoundingClientRect().left),
       h: Math.round(a.height), w: Math.round(a.width) }; })()`);
   log(`note A3 390 px: Help me answer ${JSON.stringify(askAt)}`);
   check('A3 390 px: Help me answer is its own line under the question', askAt.underQuestion, JSON.stringify(askAt));
-  await A.evalJs(`document.querySelector('#requirements-host .qpanel .qblock').scrollIntoView({ block: 'start' })`);
+  await A.evalJs(`document.querySelector('#requirements-host .req-qcard .qblock').scrollIntoView({ block: 'start' })`);
   await shot('a3-board25-question-card');
   await A.send('Emulation.clearDeviceMetricsOverride');
   await A.evalJs(`document.querySelector('[data-ui="helper-toggle"]').click()`);
@@ -702,14 +763,42 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
   await A.evalJs(`(() => { window.__confirmA3 = window.confirm; window.confirm = () => true;
     document.querySelector('[data-ui="helper-more"]').click(); document.querySelector('[data-ui="helper-clear"]').click(); })()`);
   check('A3 D14: Clear chat empties the chat (the first-open text again); the accepted criterion stays in the spec',
-    await until(() => A.evalJs(`!!document.querySelector('.req-help-empty')
-      && [...document.querySelectorAll('#requirements-host .req-spec [data-criterion]')].some((c) => c.textContent.includes('[mock] A criterion Worca suggests.'))`), 10000));
+    await until(async () => { await openTab('criteria'); return A.evalJs(`!!document.querySelector('.req-help-empty')
+      && [...document.querySelectorAll('#requirements-host .req-spec [data-criterion]')].some((c) => c.textContent.includes('[mock] A criterion Worca suggests.'))`); }, 10000));
   await A.evalJs(`window.confirm = window.__confirmA3`);
-  await A.evalJs(`[...document.querySelectorAll('#requirements-host .qpanel .btn-primary')].find((b) => b.textContent === 'Submit').click()`);
+  // One question at a time: Q1 holds Worca's draft; Next walks the pages (picking the first option of a question with no answer yet) up to
+  // Submit answers, which is pressed on the last page.
+  const submitted = await A.evalJs(`(() => { for (let i = 0; i < 8; i += 1) {
+    const card = document.querySelector('#requirements-host .req-qcard'); const next = card && card.querySelector('[data-ui="q-next"]'); if (!next) return false;
+    if (!card.querySelector('.qopt[aria-checked="true"]') && !card.querySelector('.qfree.has')) card.querySelector('.qopt')?.click();
+    const last = next.textContent === 'Submit answers';
+    next.click();
+    if (last) return true;
+  } return false; })()`);
+  check('A3 D6: the question card pages through to Submit answers, and presses it', submitted);
   check('A3 D6: Submit sends the drafted answer like any answer',
     await until(async () => { const d = await A.evalJs(`fetch('/api/requirements/${helpSeq}').then((r) => r.json())`);
       const a = (d.turns || []).filter((t) => t.kind === 'answers').at(-1);
       return !!a && (a.payload.answers.find((x) => x.id === 'who') || {}).answer === 'Support agents'; }, 15000));
+  // ⋯ Show steps: the stepper is hidden by default; the choice is kept in the browser, so a reload shows it again (and Hide steps puts it back).
+  const stepsItem = async () => {
+    await clickIf('#requirements-host [data-ui="menu-more"]');
+    const label = await A.evalJs(`document.querySelector('#requirements-host [data-ui="mi-steps"]')?.textContent || null`);
+    return label;
+  };
+  const stepperShown = () => A.evalJs(`document.querySelectorAll('#requirements-host ol.req-stepper[aria-label="Steps"] > li').length === 3`);
+  await A.evalJs(`location.hash = '#requirements/feature/${seqNo}'`);
+  await until(() => A.evalJs(`!!document.querySelector('#requirements-host [data-ui="menu-more"]')`), 15000);
+  check('the stepper is hidden by default; ⋯ offers Show steps', !(await stepperShown()) && (await stepsItem()) === 'Show steps');
+  await press('Show steps', '#requirements-host [data-ui="mi-steps"]');
+  check('Show steps shows the three steps and remembers the choice', await until(stepperShown, 2000)
+    && await A.evalJs(`localStorage.getItem('worca-cc.requirements.showStepper') === '1'`));
+  await A.evalJs('location.reload()');
+  check('after a reload the stepper is still shown, and ⋯ offers Hide steps',
+    await until(async () => (await A.evalJs(`!!window.__np && !!document.querySelector('#requirements-host [data-ui="menu-more"]')`).catch(() => false)) && await stepperShown(), 30000)
+    && (await stepsItem()) === 'Hide steps');
+  await press('Hide steps', '#requirements-host [data-ui="mi-steps"]');
+  check('Hide steps hides it again', await until(async () => !(await stepperShown()), 2000));
   // ---- The header menus have their panel (upstream's .menu box), and at phone width (390 px) every page fits and
   // every menu opens inside the screen.
   const featureHash = `#requirements/feature/${seqNo}`;
@@ -739,9 +828,16 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
       const b = await menuBox(ui);
       check(`390 px: ${ui} opens inside the screen with its panel`, menuOk(b), JSON.stringify(b));
     }
+    if (hash === featureHash || hash === filesHash) {
+      // the rail drops below the spec in one column (style: .req-rail is sticky above 900 px, static below)
+      const rail = await A.evalJs(`(() => { const r = document.querySelector('#requirements-host .req-rail'); const sp = document.querySelector('#requirements-host .req-spec'); if (!r || !sp) return null;
+        return { position: getComputedStyle(r).position, below: Math.round(r.getBoundingClientRect().top) >= Math.round(sp.getBoundingClientRect().bottom) - 1 }; })()`);
+      check(`390 px: ${page}: the Start rail is position: static, below the spec`, !!rail && rail.position === 'static' && rail.below, JSON.stringify(rail));
+    }
     if (hash === filesHash) {
       // A target is its hit area (board 20, style.css): the control's own box, grown by an absolutely placed ::after whose
       // negative insets reach past the padding box (a 28px button: 26 + 2 × 9). An icon button must be 44 px wide too.
+      await openFileRows();   // the opened rows carry the pencil, the state lines and the chevrons' open state
       const small = await A.evalJs(`(() => { const card = document.querySelector('#requirements-host .req-files');
         const hit = (b) => { const r = b.getBoundingClientRect(); const cs = getComputedStyle(b); const a = getComputedStyle(b, '::after');
           let hh = r.height; let ww = r.width;
@@ -751,14 +847,23 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
             ww = Math.max(ww, r.width - px(cs.borderLeftWidth) - px(cs.borderRightWidth) - px(a.left) - px(a.right));
           }
           return { hh, ww }; };
-        return [...card.querySelectorAll('.btn, .req-ico, .switch-row, .link-btn, .req-file-name')].filter((b) => b.offsetParent !== null)
-          .map((b) => [b, hit(b)]).filter(([b, s]) => s.hh < 44 || (b.classList.contains('req-ico') && s.ww < 44))
-          .map(([b, s]) => (b.getAttribute('data-ui') || b.className) + ':' + Math.round(s.hh) + 'x' + Math.round(s.ww)); })()`);
-      check('390 px: the pencil is in the ⋯ menu, not on the row; the Files card\'s targets are 44 px',
+        const set = [...card.querySelectorAll('.btn, .req-ico, .switch-row, .link-btn, .req-file-name, .req-file-open')].filter((b) => b.offsetParent !== null);
+        const small = set.map((b) => [b, hit(b)]).filter(([b, s]) => s.hh < 44 || ((b.classList.contains('req-ico') || b.classList.contains('req-file-open')) && s.ww < 44))
+          .map(([b, s]) => (b.getAttribute('data-ui') || b.className) + ':' + Math.round(s.hh) + 'x' + Math.round(s.ww));
+        // the set holds what the compact rows add: the chevron, the send switch, and the menu's button
+        const has = (sel) => set.some((b) => b.matches(sel));
+        return { small, chevron: has('.req-file-open'), sw: has('.req-file-switch .switch-row'), more: has('.req-file-more') }; })()`);
+      check('390 px: the Files card\'s targets are 44 px, the chevron, the send switch and the ⋯ among them', small.small.length === 0 && small.chevron && small.sw && small.more, JSON.stringify(small));
+      check('390 px: the pencil of an opened row is in the ⋯ menu, not on the row',
         await A.evalJs(`(() => { const card = document.querySelector('#requirements-host .req-files');
-          const pencil = card.querySelector('.req-file-pencil');
+          const pencils = [...card.querySelectorAll('.req-file-body .req-file-pencil')];
           const menuHas = !!card.querySelector('[data-ui^="fmi-edit-"]');
-          return (!pencil || getComputedStyle(pencil).display === 'none') && menuHas; })()`) && small.length === 0, JSON.stringify(small));
+          return pencils.length > 0 && pencils.every((p) => getComputedStyle(p).display === 'none') && menuHas; })()`));
+      // the workflow cards of the rail's Start card are choice rows: each is a 44 px target too
+      const wfSmall = await A.evalJs(`(() => { const hit = (b) => { const r = b.getBoundingClientRect(); return { hh: r.height, ww: r.width }; };
+        const cards = [...document.querySelectorAll('#requirements-host .req-rail-start .req-wf')].filter((b) => b.offsetParent !== null);
+        return { n: cards.length, small: cards.map((b) => [b, hit(b)]).filter(([, s]) => s.hh < 44).map(([b, s]) => b.getAttribute('data-ui') + ':' + Math.round(s.hh) + 'x' + Math.round(s.ww)) }; })()`);
+      check('390 px: the workflow cards are 44 px targets', wfSmall.n > 0 && wfSmall.small.length === 0, JSON.stringify(wfSmall));
     }
   }
   await A.send('Emulation.clearDeviceMetricsOverride');
@@ -939,7 +1044,7 @@ if (!ONLY_A61 && !ONLY_9C) {
   check('A6: the ticket chip, "Created SHOP-123" and the History card are AA in light and dark', pageAA.light.length === 0 && pageAA.dark.length === 0, JSON.stringify(pageAA));
   await A.evalJs(`fetch('/api/requirements/${f6.seq}/criteria', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text: 'An order with some items shipped can cancel only the items not yet picked up.' }) })`);
-  await until(() => A.evalJs(`!!document.querySelector('#requirements-host [data-criterion="R-po-2"]')`), 10000);
+  await until(async () => { await openTab('criteria'); return A.evalJs(`!!document.querySelector('#requirements-host [data-criterion="R-po-2"]')`); }, 10000);
   await openExportMenu();
   check('A6 board 28: Export again: three choices with Update first; what changed lists Added R-po-2',
     await until(() => A.evalJs(`(() => { const d = ${DLG}; if (!d || d.querySelector('h2').textContent !== 'Export FEAT-${f6.seq} again') return false;
@@ -1111,15 +1216,15 @@ if (!ONLY_A61 && !ONLY_9C) {
   await until(() => A.evalJs(`!${DLG}`), 5000);
 
   // Start with Report back (D15): the run's pipeline row names the ticket; write-back reports to it (the mock records it)
-  check('A6 D15: Ready to build shows Report back to SHOP-123, on, naming the status the connection moves it to',
-    await until(() => A.evalJs(`(() => { const sw = document.querySelector('#requirements-host [data-ui="report-card"]'); if (!sw) return false;
+  check("A6 D15: the Start rail shows Report back to SHOP-123, on, naming the status the connection moves it to",
+    await until(() => A.evalJs(`(() => { const sw = document.querySelector('#requirements-host .req-rail [data-ui="report-card"]'); if (!sw) return false;
       return sw.checked && sw.closest('label').textContent === 'Report back to SHOP-123'
         && /moves the ticket to Done/.test(document.getElementById(sw.getAttribute('aria-describedby')).textContent); })()`), 15000));
   await A.evalJs(`document.querySelector('#requirements-host .req-report').scrollIntoView({ block: 'center' })`);
   await shot('a6-board29-report-back');
   const reportAA = await contrastBoth(['#requirements-host .req-report']);
   check('A6 board 29 (6): the Report back row is AA in light and dark', reportAA.light.length === 0 && reportAA.dark.length === 0, JSON.stringify(reportAA));
-  check('Start with Report back opens the run setup overlay; its Start run starts the run', await startViaSetup('#requirements-host [data-ui="start-go"]'));
+  check('Start with Report back opens the run setup overlay; its Start run starts the run', await startViaSetup('#requirements-host .req-rail [data-ui="start-go"]'));
   let started = null;
   check("A6 D15: Start with Report back: the run's pipeline row names the ticket (source_type plugin, its connection, writeBack yes)",
     await until(async () => {
@@ -1165,7 +1270,7 @@ if (!ONLY_A6 && !ONLY_9C) {
   const HOST = `document.querySelector('#requirements-host')`;
   const othersInert = () => A.evalJs(`[...document.body.children].filter((el) => !el.classList.contains('req-dlg-wrap')).every((el) => el.hasAttribute('inert'))`);
   const noneInert = () => A.evalJs(`[...document.body.children].every((el) => !el.hasAttribute('inert'))`);
-  const click = (sel) => A.evalJs(`document.querySelector(${JSON.stringify(sel)}).click()`);
+  const click = (sel) => clickIf(sel);   // a miss fails the check that waits for what the click does
   const search = (words) => A.evalJs(`(() => { const s = document.querySelector('[data-ui="pick-search"]'); s.value = ${JSON.stringify(words)};
     s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   const newFeature = async () => {
@@ -1221,12 +1326,13 @@ if (!ONLY_A6 && !ONLY_9C) {
   check('A6.1 board 32: the strip, the criteria and the ticket files are AA in light and dark', formAA.light.length === 0 && formAA.dark.length === 0, JSON.stringify(formAA));
   await click('#requirements-host .req-new-btns .btn-primary');
   let seq = null;
-  check('A6.1 D10 (board 35): Start the interview opens the feature at once: the chip SHOP-124, R-po-1 to R-po-3 tagged SHOP-124, a file Downloading…',
+  check('A6.1 D10 (board 35): Start the interview opens the feature at once: the chip SHOP-124, R-po-1 to R-po-3 tagged SHOP-124 on the Criteria tab, a file queued (the working line says it is downloading)',
     await until(async () => {
+      await openTab('criteria');
       const r = await A.evalJs(`(() => { const h = ${HOST}; const head = h.querySelector('[data-req-feature]'); if (!head) return null;
         return { seq: head.getAttribute('data-req-feature'), chip: h.querySelector('[data-ui="export-chip"]')?.textContent || '',
-          tags: [...h.querySelectorAll('.req-src-ticket')].map((t) => t.textContent),
-          downloading: [...h.querySelectorAll('.req-file .badge')].some((b) => b.textContent === 'Downloading…') }; })()`);
+          tags: [...h.querySelectorAll('.req-spec .req-src-ticket')].map((t) => t.textContent),
+          downloading: [...h.querySelectorAll('.req-rail-files .req-file .req-file-word')].some((w) => w.textContent === 'queued') }; })()`);
       if (!r) return false;
       seq = r.seq;
       return r.chip === 'SHOP-124' && r.tags.length === 3 && r.tags.every((t) => t === 'SHOP-124') && r.downloading;
@@ -1236,10 +1342,12 @@ if (!ONLY_A6 && !ONLY_9C) {
   await shot('a61-board35-downloading');
   const filesAA = await contrastBoth(['#requirements-host .req-files', '#requirements-host .req-reading'], 'a61-board35-downloading-dark');
   check('A6.1 board 35: the Files card while files are downloaded is AA in light and dark', filesAA.light.length === 0 && filesAA.dark.length === 0, JSON.stringify(filesAA));
+  // the meta line ("… · from SHOP-124") is in each row's body: open all four rows
   check('A6.1 D10: every file is downloaded and read, each "from SHOP-124", then round 1 asks',
-    await until(() => A.evalJs(`(() => { const h = ${HOST}; const metas = [...h.querySelectorAll('.req-files .req-file-meta')].map((m) => m.textContent);
+    await until(async () => { await openFileRows(); return A.evalJs(`(() => { const h = ${HOST}; const metas = [...h.querySelectorAll('.req-files .req-file-meta')].map((m) => m.textContent);
       return metas.length === 4 && metas.every((m) => m.includes('from SHOP-124'))
-        && ![...h.querySelectorAll('.req-file .badge')].some((b) => /Downloading|Reading/.test(b.textContent)) && !!h.querySelector('.qpanel .qopt'); })()`),
+        && ![...h.querySelectorAll('.req-file .badge')].some((b) => /Downloading|Reading/.test(b.textContent))
+        && ![...h.querySelectorAll('.req-rail-files .req-file .req-file-word')].some((w) => w.textContent === 'queued') && !!h.querySelector('.req-qcard .qopt'); })()`); },
       AFTER_HOLD_MS + 30000));
   check('A6.1 board 35: History records the import',
     await until(() => A.evalJs(`/^Imported SHOP-124 from Jira · /.test(${HOST}.querySelector('.req-history li span')?.textContent || '')`), 10000));
@@ -1315,7 +1423,7 @@ if (!ONLY_A6 && !ONLY_A61) {
   const PHONE = { width: 390, height: 844, deviceScaleFactor: 1, mobile: true };
   await A.send('Emulation.setDeviceMetricsOverride', DESKTOP);
   const DLG = `document.querySelector('.req-dlg-wrap [role="dialog"]')`;
-  const click = (sel) => A.evalJs(`document.querySelector(${JSON.stringify(sel)}).click()`);
+  const click = (sel) => clickIf(sel);   // a miss fails the check that waits for what the click does
   const setSel = (sel, v) => A.evalJs(`(() => { const s = document.querySelector(${JSON.stringify(sel)}); s.value = ${JSON.stringify(v)}; s.dispatchEvent(new Event('change', { bubbles: true })); return s.value; })()`);
   const opts = (sel) => A.evalJs(`[...document.querySelector(${JSON.stringify(sel)}).options].map((o) => o.value)`);
   const dlgTitle = () => A.evalJs(`${DLG}?.querySelector('h2')?.textContent || null`);
@@ -1380,15 +1488,15 @@ if (!ONLY_A6 && !ONLY_A61) {
     document.getElementById('req-new-desc').value = 'Customers cancel before it ships';
     [...document.querySelectorAll('.req-new .btn-primary')].at(-1).click(); })()`);
   check('9c: a feature made with Codex shows the question card (mock round) and its model button names Codex',
-    await until(() => A.evalJs(`!!document.querySelector('#requirements-host .qpanel .qopt') && /Codex/.test(document.querySelector('#requirements-host [data-ui="model-btn"]')?.textContent || '')`), 20000));
+    await until(() => A.evalJs(`!!document.querySelector('#requirements-host .req-qcard .qopt') && /Codex/.test(document.querySelector('#requirements-host [data-ui="model-btn"]')?.textContent || '')`), 20000));
   const seq9 = await A.evalJs(`/feature\\/(\\d+)/.exec(location.hash)[1]`);
   check('9c: the stored choice is Codex with its default model',
     await A.evalJs(`fetch('/api/requirements/${seq9}').then((r) => r.json()).then((d) => d.feature.model?.engine === 'codex' && d.feature.model?.model === 'gpt-6.1-sol')`));
 
-  // The code look as a step (board 5, D17)
-  check('9c board 5 (D17): the code look is a step row "Code look" with Show what it found',
-    await until(() => A.evalJs(`(() => { const r = document.querySelector('#requirements-host .req-step-look'); return !!r && /^Code look/.test(r.querySelector('.req-round-n')?.textContent || '')
-      && r.querySelector('[data-ui="look-show"]')?.textContent === 'Show what it found'; })()`), 10000));
+  // The code look as a step (board 5, D17), in the Rounds panel: the Earlier rounds bar's toggle opens it
+  check('9c board 5 (D17): the code look is a step row "Code look" in the Rounds panel with Show what it found',
+    await until(async () => { if (!await openRounds()) return false; return A.evalJs(`(() => { const r = document.querySelector('#requirements-host #req-roundlist .req-step-look'); return !!r && /^Code look/.test(r.querySelector('.req-round-n')?.textContent || '')
+      && r.querySelector('[data-ui="look-show"]')?.textContent === 'Show what it found' && !!r.querySelector('[data-ui="look-again-row"]'); })()`); }, 10000));
   await shot('9c-board5-step');
   await click('#requirements-host [data-ui="look-show"]');
   check('9c board 5: Show what it found opens the card "Code look: what Worca found"',
@@ -1431,10 +1539,12 @@ if (!ONLY_A6 && !ONLY_A61) {
 
   // The feature page, light and dark, at 1280 and 390 px
   const pageSel = ['#requirements-host .req-head .req-chips', '#requirements-host .req-step-look'];
+  await openRounds();   // the code look step lives in the Rounds panel
   const pageAA = await contrastBoth(pageSel, '9c-feature-dark');
   check('9c: the feature header (cost and model buttons) and the code look step are AA in light and dark at 1280 px', pageAA.light.length === 0 && pageAA.dark.length === 0, JSON.stringify(pageAA));
   await A.send('Emulation.setDeviceMetricsOverride', PHONE);
   await sleep(300);
+  await openRounds();
   const phoneFit = await A.evalJs(`document.documentElement.scrollWidth === document.documentElement.clientWidth`);
   const pagePhoneAA = await contrastBoth(pageSel, '9c-feature-phone-dark');
   check('9c: at 390 px the feature page does not scroll sideways, and chips and code look step are AA in light and dark',

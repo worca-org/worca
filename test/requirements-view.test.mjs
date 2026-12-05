@@ -1,5 +1,5 @@
 // test/requirements-view.test.mjs — the Requirements page module in jsdom with a fake API (design §6).
-import { test, after } from 'node:test';
+import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
@@ -52,10 +52,11 @@ function fakeApi(routes) {
   };
   return calls;
 }
+beforeEach(() => window.localStorage.clear());
 const make = (deps = {}) => {
   const host = document.createElement('div'); const msgEl = document.createElement('p'); const subEl = document.createElement('div');
   const routed = []; const opened = [];
-  const view = createRequirementsView({ host, subEl, msgEl, deps: { route: (p) => routed.push(p), openRun: (id) => opened.push(id), ...deps } });
+  const view = createRequirementsView({ host, subEl, msgEl, deps: { route: (p) => routed.push(p), openRun: (id) => opened.push(id), storage: window.localStorage, ...deps } });
   return { host, msgEl, view, routed, opened };
 };
 
@@ -237,7 +238,7 @@ test('list: the spend footer, with and without a limit; an empty list or filter 
   assert.match(host.textContent, /No features yet/);
 });
 
-test('detail: question card with recommended preselected; submit posts the picks', async () => {
+test('detail: question card with nothing preselected; a pick, then Submit answers posts the picks', async () => {
   const calls = fakeApi({
     'GET /api/requirements/4': { feature: feature(), turns: [] },
     'GET /api/projects': { projects: [{ key: 'shop-1', name: 'shop' }] },
@@ -246,15 +247,16 @@ test('detail: question card with recommended preselected; submit posts the picks
   });
   const { host, view } = make();
   await view.show('feature/4');
-  const card = host.querySelector('.qpanel');
+  const card = host.querySelector('.req-qcard');
   assert.ok(card);
   const opts = [...card.querySelectorAll('.qopt')];
   assert.deepEqual(opts.map((o) => o.getAttribute('data-key')), ['A', 'B']);
-  assert.equal(opts[0].getAttribute('aria-pressed'), 'true', 'recommended preselected');
+  assert.deepEqual(opts.map((o) => o.getAttribute('aria-checked')), ['false', 'false'], 'the recommended option is not preselected');
   assert.ok(opts[0].querySelector('.qrec'));
   opts[1].click();
-  assert.equal(opts[1].getAttribute('aria-pressed'), 'true');
-  assert.equal(opts[0].getAttribute('aria-pressed'), 'false');
+  assert.equal(opts[1].getAttribute('aria-checked'), 'true');
+  assert.equal(opts[0].getAttribute('aria-checked'), 'false');
+  assert.equal(card.querySelector('.btn-primary').textContent, 'Submit answers');
   card.querySelector('.btn-primary').click();
   await new Promise((r) => setTimeout(r, 0));
   const post = calls.find((c) => c.method === 'POST');
@@ -273,7 +275,7 @@ test('detail: free text clears the pick; skip uses recommended; finish now', asy
   const free = host.querySelector('.qfree');
   free.value = 'Only managers';
   free.dispatchEvent(new window.Event('input'));
-  assert.equal(host.querySelector('.qopt[aria-pressed="true"]'), null);
+  assert.equal(host.querySelector('.qopt[aria-checked="true"]'), null);
   host.querySelector('.req-skip').click();
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(calls.find((c) => c.method === 'POST').body, { roundTurnId: 9, useRecommended: true, answers: [{ id: 'who', text: 'Only managers' }] });
@@ -292,7 +294,9 @@ test('spec column: edited mark, criteria ids, assumption buttons; busy disables 
   const { host, view } = make();
   await view.show('feature/4');
   assert.ok(host.querySelector('[data-section="actors"] .req-edited'));
+  openTab(host, 'criteria');
   assert.equal(host.querySelector('[data-criterion="R-po-1"] code').textContent, 'R-po-1');
+  openTab(host, 'assumptions');
   host.querySelector('[data-assumption="A-1"] .req-confirm').click();
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(calls.find((c) => c.method === 'POST').body, { status: 'confirmed' });
@@ -300,8 +304,9 @@ test('spec column: edited mark, criteria ids, assumption buttons; busy disables 
     'GET /api/projects': { projects: [] }, 'GET /api/workspaces': { workspaces: [] } });
   await view.show('feature/4');
   assert.match(host.textContent, /Worca is thinking/);
-  const lockable = [...host.querySelectorAll('.req-sect-edit')];
-  assert.ok(lockable.length >= 8, 'pencils, Let Worca rewrite, the add and remove icons, Confirm / Reject');
+  const lockable = [];
+  for (const key of ['overview', 'criteria', 'assumptions']) { openTab(host, key); lockable.push(...host.querySelectorAll('.req-sect-edit')); }
+  assert.ok(lockable.length >= 8, 'Edit, pencils, Let Worca rewrite, the add and remove icons, Confirm all, Confirm / Reject');
   assert.ok(lockable.every((b) => b.disabled));
 });
 
@@ -331,6 +336,8 @@ const openCrit = async (host) => { host.querySelector('[aria-label="Add a criter
 // A7 D12: the feature page's Project context panel moved to the brief page as Your notes for Worca; ⋯ routes there.
 const openNotes = async (host) => { host.querySelector('[data-ui="menu-more"]').click(); host.querySelector('[data-ui="mi-notes"]').click(); await tick(); };
 const btn = (host, text) => [...host.querySelectorAll('button')].find((b) => b.textContent === text);
+// The spec card shows one tab's panel: open the tab (a click is a repaint, no fetch) before asserting what is in it.
+const openTab = (host, key) => { host.querySelector(`[data-ui="spec-tab-${key}"]`).click(); };
 
 test('new form: a live update neither repaints nor fetches; create posts and routes to the feature', async () => {
   const calls = fakeApi({ ...BASE, 'POST /api/requirements': { feature: { seq: 7 } } });
@@ -356,26 +363,32 @@ test('feature page: a live update keeps the open editor and a half-typed criteri
   host.querySelector('[data-section="actors"] [aria-label="Edit Actors"]').click();
   await tick();
   host.querySelector('[data-section="actors"] .req-edit textarea').value = 'Customer\nSupport';
+  openTab(host, 'criteria');
   await openCrit(host);
-  assert.equal(host.querySelector('[data-section="actors"] .req-edit textarea').value, 'Customer\nSupport', 'kept across the own repaint');
+  openTab(host, 'overview');
+  assert.equal(host.querySelector('[data-section="actors"] .req-edit textarea').value, 'Customer\nSupport', 'kept across the own repaint and a tab change');
+  openTab(host, 'criteria');
   critInput(host).value = 'half typed';
   await view.changed(4);
-  assert.equal(host.querySelector('[data-section="actors"] .req-edit textarea').value, 'Customer\nSupport');
   assert.equal(critInput(host).value, 'half typed');
+  openTab(host, 'overview');
+  assert.equal(host.querySelector('[data-section="actors"] .req-edit textarea').value, 'Customer\nSupport');
 });
 
 test('feature page: an own repaint (Confirm) keeps the typed criterion; focus returns to the field', async () => {
   fakeApi({ ...BASE, 'POST /api/requirements/4/assumptions/A-1': { feature: feature(), turns: [] } });
   const { host, view } = make();
   document.body.append(host);
-  await view.show('feature/4');
+  await view.show('feature/4?tab=criteria');
   assert.equal(critInput(host), null, 'the add row opens from the plus button');
   await openCrit(host);
   assert.equal(document.activeElement, critInput(host), 'the plus focuses the new field');
   critInput(host).value = 'half typed';
   critInput(host).focus();
+  openTab(host, 'assumptions');
   host.querySelector('[data-assumption="A-1"] .req-confirm').click();
   await tick(); await tick();
+  openTab(host, 'criteria');
   assert.equal(critInput(host).value, 'half typed');
   critInput(host).focus();
   await view.changed(4);
@@ -513,11 +526,10 @@ test('Archive / Restore bodies; an archived feature is not interactive', async (
   const arch = feature({ status: 'archived', lastError: 'old error' });
   const calls2 = fakeApi({ ...BASE, 'GET /api/requirements/4': { feature: arch, turns: [] }, 'POST /api/requirements/4/archive': { feature: arch, turns: [] } });
   await view.show('feature/4');
-  assert.equal(host.querySelector('.qpanel'), null);
+  assert.equal(host.querySelector('.req-qcard'), null);
   assert.equal(host.querySelector('.req-retry'), null);
-  assert.match(host.querySelector('.req-left').textContent, /archived/i);
+  assert.match(host.querySelector('.req-questions').textContent, /archived/i);
   assert.equal(host.querySelector('.req-ready'), null, 'no Ready panel while archived');
-  assert.equal(btn(host, 'Look again').disabled, true);
   assert.equal(btn(host, 'Archive'), undefined);
   btn(host, 'Restore').click();
   await tick();
@@ -525,9 +537,10 @@ test('Archive / Restore bodies; an archived feature is not interactive', async (
 });
 
 test('Look again posts to /look', async () => {
-  const calls = fakeApi({ ...BASE, 'POST /api/requirements/4/look': { feature: feature(), turns: [] } });
+  const calls = fakeApi({ ...BASE, 'GET /api/requirements/4': { feature: doneFeature(), turns: [DONE_ROUND(6), LOOK(7)] }, 'POST /api/requirements/4/look': { feature: feature(), turns: [] } });
   const { host, view } = make();
   await view.show('feature/4');
+  host.querySelector('[data-ui="rounds-toggle"]').click();
   btn(host, 'Look again').click();
   await tick();
   assert.ok(calls.some((c) => c.method === 'POST' && c.url === '/api/requirements/4/look'));
@@ -565,6 +578,7 @@ test('per-item accessible names on section and assumption buttons', async () => 
   await view.show('feature/4');
   const btns = [...host.querySelectorAll('[data-section="actors"] .req-sect-edit')];
   assert.deepEqual(btns.map((b) => b.getAttribute('aria-label')), ['Let Worca rewrite Actors', 'Edit Actors']);
+  openTab(host, 'assumptions');
   assert.equal(host.querySelector('.req-confirm').getAttribute('aria-label'), 'Confirm A-1');
   assert.equal(host.querySelector('.req-reject').getAttribute('aria-label'), 'Reject A-1');
 });
@@ -601,7 +615,7 @@ test('index.html: a Simple-level, flag-gated nav row and a page section', () => 
   assert.match(topnav, /requirements: 'Requirements'/);
 });
 
-test('earlier rounds: one card, each answered question with its latest answer and the note; the pending one is not repeated', async () => {
+test('earlier rounds panel: one card, each answered question with its latest answer and the note; the pending one is not repeated', async () => {
   const turns = [
     { id: 2, kind: 'orientation', payload: {} },
     { id: 3, kind: 'round', payload: { questions: [{ id: 'who', question: 'Who may cancel?', options: ['Customers', 'Support'], recommended: 'Customers' }], note: 'Start <b>here</b>.' } },
@@ -614,7 +628,8 @@ test('earlier rounds: one card, each answered question with its latest answer an
   fakeApi({ ...BASE, 'GET /api/requirements/4': { feature: feature({ rounds: 3 }), turns } });
   const { host, view } = make();
   await view.show('feature/4');
-  const card = host.querySelector('.req-left .req-rounds');
+  host.querySelector('[data-ui="rounds-toggle"]').click();
+  const card = host.querySelector('.req-questions .req-rounds');
   assert.ok(card.classList.contains('card'), 'one card');
   assert.equal(card.querySelector('h3').textContent, 'Earlier rounds');
   const rounds = [...card.querySelectorAll('.req-round')];
@@ -630,8 +645,8 @@ test('earlier rounds: one card, each answered question with its latest answer an
     assert.deepEqual([...r.querySelectorAll('button, input, textarea')].map((b) => b.textContent), ['Change'], 'read-only but for Change');
   }
   // the question card comes first, the earlier rounds after it
-  const left = [...host.querySelector('.req-left').children];
-  assert.ok(left.indexOf(host.querySelector('.qpanel')) < left.indexOf(card));
+  const area = [...host.querySelector('.req-questions').children];
+  assert.ok(area.indexOf(host.querySelector('.req-qcard')) < area.indexOf(card));
 });
 
 test('earlier rounds: a done interview lists every round, the last one with no questions shows its note and no Change', async () => {
@@ -643,6 +658,7 @@ test('earlier rounds: a done interview lists every round, the last one with no q
   fakeApi({ ...BASE, 'GET /api/requirements/4': { feature: feature({ status: 'done', state: 'decide', pending: null, rounds: 2 }), turns } });
   const { host, view } = make();
   await view.show('feature/4');
+  host.querySelector('[data-ui="rounds-toggle"]').click();
   const rounds = [...host.querySelectorAll('.req-round')];
   assert.deepEqual(rounds.map((d) => d.querySelector('.req-round-n').textContent), ['Round 1', 'Round 2']);
   assert.equal(rounds[1].querySelector('.req-round-note').textContent, 'The spec is complete.');
@@ -665,21 +681,23 @@ test('Change on an earlier round: the prefilled card, Cancel, Submit changes pos
   const { host, view } = make();
   await view.show('feature/4');
   assert.equal(host.querySelector('.req-revise'), null);
+  host.querySelector('[data-ui="rounds-toggle"]').click();
   btn(host, 'Change').click();
   await tick(); await tick();
-  const card = () => host.querySelector('.req-left .req-revise');
-  assert.ok(card().classList.contains('qpanel'));
-  const left = [...host.querySelector('.req-left').children];
-  assert.ok(left.indexOf(card()) < left.indexOf(host.querySelector('.req-rounds')), 'above Earlier rounds');
-  assert.match(card().querySelector('.qpanel-head').textContent, /Change round 1/);
-  const [b1, b2] = [...card().querySelectorAll('.qblock')];
-  assert.deepEqual([...b1.querySelectorAll('.qopt')].map((o) => o.getAttribute('aria-pressed')), ['false', 'true'], 'prefilled: Support');
-  assert.equal(b2.querySelector('.qfree').value, 'Only for refunds', 'prefilled: the free answer');
-  assert.equal(b2.querySelector('.qopt[aria-pressed="true"]'), null);
-  b1.querySelector('.qopt').click();   // Customers
+  const card = () => host.querySelector('.req-questions .req-revise');
+  assert.ok(card().classList.contains('req-qcard'));
+  const area = [...host.querySelector('.req-questions').children];
+  assert.ok(area.indexOf(card()) < area.indexOf(host.querySelector('.req-rounds')), 'above the rounds panel');
+  assert.match(card().querySelector('.req-qeyebrow').textContent, /Change round 1/);
+  const checkedOf = () => [...card().querySelectorAll('.qopt')].map((o) => o.getAttribute('aria-checked'));
+  assert.deepEqual(checkedOf(), ['false', 'true'], 'prefilled: Support');
+  card().querySelector('.qopt').click();   // Customers
   // a live update keeps the card and the changed pick
   await view.changed(4);
-  assert.deepEqual([...card().querySelector('.qblock').querySelectorAll('.qopt')].map((o) => o.getAttribute('aria-pressed')), ['true', 'false']);
+  assert.deepEqual(checkedOf(), ['true', 'false']);
+  btn(card(), 'Next').click();
+  assert.equal(card().querySelector('.qfree').value, 'Only for refunds', 'prefilled: the free answer');
+  assert.deepEqual(checkedOf(), ['false', 'false']);
   btn(card(), 'Submit changes').click();
   await tick(); await tick();
   assert.deepEqual(calls.find((c) => c.method === 'POST').body,
@@ -715,22 +733,24 @@ test('header: back link, FEAT code, title, state badge or run pill, chips', asyn
   const chips = () => [...head().querySelectorAll('.req-chips > *')].map((c) => c.textContent);   // the chips and the cost button, in row order
   assert.equal(head().querySelector('code').textContent, 'FEAT-4');
   assert.equal(head().querySelector('h2').textContent, 'Cancel order');
-  assert.equal(head().querySelector('.badge').textContent, 'Your turn');
+  assert.equal(head().querySelector('.badge').textContent, 'Interviewing');
   assert.ok(head().querySelector('.badge').classList.contains('amber'));
-  assert.deepEqual(chips(), ['Project · shop', 'Round 1 of 6', '$0.42 so far']);
+  assert.deepEqual(chips(), ['Project · shop', '$0.42 so far'], 'no round chip: the rail and the done bar carry the interview');
   const doneReady = readiness({ passed: 4, checks: CHECKS.map((c) => (c.key === 'interview' ? { ...c, ok: true, hint: '' } : c)) });
   fakeApi({ ...BASE, 'GET /api/requirements/4': { feature: feature({ status: 'done', state: 'decide', pending: null, rounds: 3,
     savedPath: 'specs/FEAT-4.md', readiness: doneReady }), turns: [] } });
   await view.changed(4);
-  assert.equal(head().querySelector('.badge').textContent, 'Decide');
-  assert.deepEqual(chips(), ['Project · shop', 'Interview done · 3 rounds', '$0.42 so far', 'Saved as specs/FEAT-4.md']);
+  assert.equal(head().querySelector('.badge').textContent, 'Needs review');
+  assert.ok(head().querySelector('.badge').classList.contains('amber'));
+  assert.deepEqual(chips(), ['Project · shop', '$0.42 so far', 'Saved as specs/FEAT-4.md']);
+  assert.ok(host.querySelector('.req-qbar[data-done]'), 'the Questions done bar says the interview is done');
   fakeApi({ ...BASE, 'GET /api/requirements/4': { feature: feature({ status: 'done', state: 'started', pending: null, rounds: 1, readiness: ALL_OK(),
     starts: [{ version: 1, runId: 'r1', run: { status: 'running', phase: 'implement', costUsd: 1, href: '#running/r1' } }] }), turns: [] } });
   await view.changed(4);
-  assert.equal(head().querySelector('.pill-run').textContent, 'Implement');
-  assert.ok(head().querySelector('.pill-run').classList.contains('peach'));
-  assert.equal(head().querySelector('.badge'), null, 'the pill, not a badge');
-  assert.deepEqual(chips(), ['Project · shop', 'Interview done · 1 round', '$0.42 so far']);
+  assert.equal(head().querySelector('.badge').textContent, 'Ready');
+  assert.ok(head().querySelector('.badge').classList.contains('green'));
+  assert.equal(head().querySelector('.pill-run'), null, 'the run pill lives in the runs card, not the header');
+  assert.deepEqual(chips(), ['Project · shop', '$0.42 so far']);
   assert.doesNotMatch(host.textContent, /null|undefined/);
 });
 
@@ -770,7 +790,7 @@ test('Export menu: its entries, Save only for a project feature; a choice, Escap
   assert.deepEqual([...list().querySelectorAll('[role="menuitem"]')].map((x) => x.textContent), ['Copy Markdown', 'Download .md']);
 });
 
-test('⋯ menu: Your notes for Worca, Look again, Archive; kept open across a live update; the lock rules', async () => {
+test('⋯ menu: Your notes for Worca, Show steps, Archive (no Look again); kept open across a live update; the lock rules', async () => {
   fakeApi(BASE);
   const { host, view } = make();
   await view.show('feature/4');
@@ -781,77 +801,304 @@ test('⋯ menu: Your notes for Worca, Look again, Archive; kept open across a li
   assert.equal(more().getAttribute('aria-haspopup'), 'menu');
   assert.ok(more().querySelector('svg'));
   more().click();
-  assert.deepEqual(items().map((x) => x.textContent), ['Your notes for Worca', 'Look again', 'Archive']);
+  assert.deepEqual(items().map((x) => x.textContent), ['Your notes for Worca', 'Show steps', 'Archive']);
   assert.ok(items().every((x) => !x.disabled));
   fakeApi({ ...BASE, 'GET /api/requirements/4': { feature: feature({ busy: true, status: 'thinking', state: 'thinking', pending: null }), turns: [] } });
   await view.changed(4);
   assert.equal(more().parentElement.querySelector('[role="menu"]').hidden, false, 'still open');
-  assert.deepEqual(items().map((x) => [x.textContent, x.disabled]), [['Your notes for Worca', false], ['Look again', true], ['Archive', true]]);
+  assert.deepEqual(items().map((x) => [x.textContent, x.disabled]), [['Your notes for Worca', false], ['Show steps', false], ['Archive', true]]);
   fakeApi({ ...BASE, 'GET /api/requirements/4': { feature: feature({ scopeType: 'workspace', scopeKey: 'ws1' }), turns: [] } });
   await view.changed(4);
   assert.equal(items()[0].textContent, 'Your notes for Worca');
   assert.equal(items()[0].getAttribute('data-ui'), 'mi-notes');
 });
 
-test('Ready panel: the six checks, n of 6, Start disabled until Ready, start-anyway only when overridable', async () => {
-  const calls = fakeApi(BASE);
+const RAIL = (host) => host.querySelector('.req-rail .req-rail-start');
+const goOf = (host) => host.querySelector('[data-ui="start-go"]');
+
+test('rail: n of 6 in a persistent live node; six segments; checks in server order; Decide N opens the Assumptions tab', async () => {
+  let f = doneFeature();
+  const calls = fakeApi({ ...BASE, 'GET /api/requirements/4': () => ({ feature: f, turns: [] }), 'GET /api/requirements/5': { feature: feature({ seq: 5, id: 'FEAT-5' }), turns: [] } });
   const { host, view } = make();
   await view.show('feature/4');
-  const panel = () => host.querySelector('.req-ready');
-  assert.equal(host.querySelector('.req-right').firstElementChild, panel(), 'first in the right column');
-  assert.ok(panel().classList.contains('card'));
-  assert.equal(panel().querySelector('h3').textContent, 'Ready to start?');
-  assert.equal(panel().querySelector('code').textContent, '3 of 6');
-  const items = [...panel().querySelectorAll('li')];
+  assert.ok(RAIL(host).classList.contains('card'));
+  assert.equal(RAIL(host).getAttribute('aria-labelledby'), RAIL(host).querySelector('h3').id);
+  const count = host.querySelector('code.req-rail-count');
+  assert.equal(count.textContent, '3 of 6');
+  assert.equal(count.getAttribute('aria-live'), 'polite');
+  const segs = [...RAIL(host).querySelectorAll('.req-rail-bar > i')];
+  assert.equal(segs.length, 6);
+  assert.deepEqual(segs.map((i) => i.hasAttribute('data-ok')), CHECKS.map((c) => c.ok));
+  assert.equal(RAIL(host).querySelector('.req-rail-bar').getAttribute('aria-hidden'), 'true');
+  const items = [...RAIL(host).querySelectorAll('li.req-check')];
   assert.deepEqual(items.map((li) => li.getAttribute('data-check')), CHECKS.map((c) => c.key));
   assert.deepEqual(items.map((li) => li.querySelector('.req-check-label').textContent), CHECKS.map((c) => c.label));
   assert.deepEqual(items.map((li) => li.querySelector('[role="img"]').getAttribute('aria-label')), ['Not yet', 'Passed', 'Not yet', 'Passed', 'Not yet', 'Passed']);
   assert.deepEqual(items.map((li) => li.querySelector('.hint')?.textContent ?? ''), ['add a success measure', '', '1 question waiting', '', '1 to decide', '']);
-  assert.match(panel().textContent, /Nothing is built until you start it\./);
-  const start = () => panel().querySelector('[data-ui="start"]');
-  assert.equal(start().textContent, 'Start in Worca');
-  assertRunIcon(start(), 'Start in Worca');
-  assert.equal(start().disabled, true);
-  assert.equal(panel().querySelector('[data-ui="start-anyway"]'), null);
-  fakeApi({ ...BASE, 'GET /api/requirements/4': { feature: feature({ readiness: readiness({ overridable: true }) }), turns: [] } });
+  const decide = RAIL(host).querySelector('[data-ui="decide-n"]');
+  assert.equal(decide.textContent, 'Decide 1');
+  assert.ok(decide.classList.contains('link-btn'));
+  assert.equal(items[4].querySelector('[data-ui="decide-n"]'), decide, 'on the assumptions check');
+  decide.click();
+  assert.equal(view.uiState().tab, 'assumptions');
+  assert.equal(host.querySelector('[data-ui="spec-tab-assumptions"]').getAttribute('aria-selected'), 'true');
+  f = doneFeature({ readiness: ALL_OK() });
   await view.changed(4);
-  const anyway = panel().querySelector('[data-ui="start-anyway"]');
-  assert.equal(anyway.textContent, "Start before it's Ready…");
-  assert.ok(anyway.classList.contains('link-btn'));
-  assert.equal(start().disabled, true);
-  const calls2 = fakeApi({ ...BASE, 'GET /api/requirements/4': { feature: feature({ status: 'done', state: 'ready', pending: null, readiness: ALL_OK() }), turns: [] } });
-  await view.changed(4);
-  // Ready: the Ready to build card's Start is the one; the panel keeps its checks but no second button
-  assert.equal(start(), null);
-  assert.equal(host.querySelectorAll('[data-start]').length, 1);
-  assert.equal(host.querySelector('.req-build [data-ui="start-go"]').disabled, false);
-  assert.equal(panel().querySelector('code').textContent, '6 of 6');
-  assert.ok([...panel().querySelectorAll('[role="img"]')].every((i) => i.getAttribute('aria-label') === 'Passed'));
-  assert.equal(panel().querySelector('[data-ui="start-anyway"]'), null);
-  assert.equal([...calls, ...calls2].filter((c) => c.method !== 'GET').length, 0, 'nothing is posted until a Start');
+  assert.equal(host.querySelector('code.req-rail-count'), count, 'the same node across repaints');
+  assert.equal(count.textContent, '6 of 6');
+  assert.equal(RAIL(host).querySelector('[data-ui="decide-n"]'), null);
+  assert.ok([...RAIL(host).querySelectorAll('[role="img"]')].every((i) => i.getAttribute('aria-label') === 'Passed'));
+  await view.show('feature/5');
+  assert.notEqual(host.querySelector('code.req-rail-count'), count, 'a new node for another feature');
+  assert.equal(calls.filter((c) => c.method !== 'GET').length, 0, 'nothing is posted until a Start');
 });
 
-test('spec card: pencil buttons with labels, edited inline, remove icons, the folded long lists', async () => {
+test('rail titles per stage: Ready to start? while interviewing, Almost ready to review, Ready to build once ready or started', async () => {
+  const title = async (f, turns = []) => {
+    fakeApi({ ...BASE, 'GET /api/requirements/4': { feature: f, turns } });
+    const { host, view } = make();
+    await view.show('feature/4');
+    return RAIL(host).querySelector('h3').textContent;
+  };
+  assert.equal(await title(feature()), 'Ready to start?');
+  assert.equal(await title(doneFeature()), 'Almost ready');
+  assert.equal(await title(readyFeature()), 'Ready to build');
+  assert.equal(await title(startedFeature()), 'Ready to build');
+  fakeApi({ ...BASE, 'GET /api/requirements/4': { feature: feature({ status: 'archived' }), turns: [] } });
+  const { host, view } = make();
+  await view.show('feature/4');
+  assert.equal(RAIL(host), null, 'none while archived');
+});
+
+test('interviewing: only a disabled Start and the interviewing note; no workflows, no branch, no Report back; /api/workflows is not asked', async () => {
+  const calls = fakeApi({ ...BASE, ...BUILD, 'GET /api/requirements/4': { feature: feature({ readiness: readiness({ overridable: false }) }), turns: [] } });
+  const { host, view } = make();
+  await view.show('feature/4');
+  await tick(); await tick();
+  const go = goOf(host);
+  assert.equal(go.getAttribute('aria-disabled'), 'true');
+  assert.equal(host.querySelector('#req-rail-note').textContent, 'Answer the questions above, then pick a workflow here.');
+  assert.equal(RAIL(host).querySelector('[data-ui="wf-group"], [data-ui="branch-change"], .req-report'), null);
+  assert.equal(RAIL(host).querySelector('[data-ui="start-anyway"]'), null);
+  assert.ok(!calls.some((c) => c.url === '/api/workflows'), 'never fetched while interviewing');
+});
+
+test('disabled Start is aria-disabled, focusable, described by the note; a press posts nothing and opens nothing', async () => {
+  const calls = fakeApi({ ...BASE, ...BUILD, 'GET /api/requirements/4': { feature: doneFeature(), turns: [] } });
+  const { host, view } = make();
+  document.body.append(host);
+  await view.show('feature/4');
+  await tick(); await tick();
+  const go = goOf(host);
+  assert.equal(go.getAttribute('aria-disabled'), 'true');
+  assert.equal(go.disabled, false);
+  assert.equal(go.getAttribute('aria-describedby'), 'req-rail-note');
+  assert.equal(document.getElementById('req-rail-note').textContent, 'Decide the open assumptions in the Spec to start.');
+  assertRunIcon(go, 'Start in Worca');
+  for (const c of ['btn', 'btn-primary', 'btn-lg', 'btn-block', 'req-rail-go']) assert.ok(go.classList.contains(c), c);
+  go.focus();
+  assert.equal(document.activeElement, go, 'it keeps focus');
+  go.click();
+  for (let i = 0; i < 4; i++) await tick();
+  assert.equal(document.querySelector('.req-dialog'), null);
+  assert.equal(calls.filter((c) => c.method !== 'GET').length, 0);
+  host.remove();
+});
+
+test('ready: Start opens the run setup; the note names the version and target', async () => {
+  const calls = fakeApi({ ...BASE, ...BUILD, 'GET /api/requirements/4': () => ({ feature: readyFeature(), turns: [] }), 'POST /api/requirements/4/start': startedReply() });
+  const { host, view } = make();
+  document.body.append(host);
+  await view.show('feature/4');
+  await tick(); await tick();
+  const go = goOf(host);
+  assert.equal(go.hasAttribute('aria-disabled'), false);
+  assert.equal(document.getElementById('req-rail-note').textContent, 'Saves this spec as version 1 and starts a run on shop. Cost counts toward your limit.');
+  go.click();
+  for (let i = 0; i < 6; i++) await tick();
+  assert.ok(setupDlg().querySelector('[data-ui="runsetup-note"]'), 'the Auto overlay: the note and Start');
+  assert.equal(calls.filter((c) => c.method === 'POST').length, 0, 'nothing is posted until the overlay confirms');
+  setupDlg().querySelector('[data-ui="runsetup-cancel"]').click();
+  host.remove();
+});
+
+test('/api/workflows is requested once per view across repaints and features; never while interviewing', async () => {
+  let f = feature();
+  const calls = fakeApi({ ...BASE, ...BUILD, 'GET /api/requirements/4': () => ({ feature: f, turns: [] }),
+    'GET /api/requirements/5': { feature: readyFeature({ seq: 5, id: 'FEAT-5' }), turns: [] } });
+  const { host, view } = make();
+  await view.show('feature/4');
+  await view.changed(4);
+  await tick(); await tick();
+  const asked = () => calls.filter((c) => c.method === 'GET' && c.url === '/api/workflows').length;
+  assert.equal(asked(), 0, 'interviewing');
+  f = doneFeature();
+  await view.changed(4);
+  await tick(); await tick();
+  assert.equal(asked(), 1);
+  await view.changed(4);
+  await view.show('feature/5');
+  await tick(); await tick();
+  assert.equal(asked(), 1, 'one request per view, across repaints and features');
+  assert.ok(host.querySelector('[data-ui="wf-wf_x"]'));
+});
+
+test('the workflow cards appear after the list loads without another action', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  fakeApi({ ...BASE, ...BUILD, 'GET /api/requirements/4': () => ({ feature: readyFeature(), turns: [] }) });
+  const inner = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => { if (url === '/api/workflows') await gate; return inner(url, opts); };
+  const { host, view } = make();
+  await view.show('feature/4');
+  assert.equal(host.querySelector('[data-ui="wf-wf_x"]'), null);
+  assert.equal(host.querySelector('.req-wf-loading').textContent, 'Loading workflows…');
+  assert.ok(host.querySelector('[data-ui="wf-wf_auto"]'), 'Auto is there while the list loads');
+  release();
+  await tick(); await tick();
+  assert.ok(host.querySelector('[data-ui="wf-wf_x"]'));
+  assert.equal(host.querySelector('.req-wf-loading'), null);
+});
+
+test('workflow radio cards: Auto first, Suggested and checked; arrows move; another pick sends its workflowId in POST /start', async () => {
+  const calls = fakeApi({ ...BASE, ...BUILD, ...SETUP, 'GET /api/workflows': { workflows: [{ id: 'wf_default', name: 'Default', description: 'The usual build' },
+    { id: 'wf_memory_defrag', name: 'Memory defragment' }, { id: 'wf_x', name: 'Careful' }] },
+  'GET /api/requirements/4': () => ({ feature: readyFeature(), turns: [] }), 'POST /api/requirements/4/start': startedReply() });
+  const { host, view } = make();
+  document.body.append(host);
+  await view.show('feature/4');
+  await tick(); await tick();
+  const group = host.querySelector('[data-ui="wf-group"]');
+  assert.equal(group.getAttribute('role'), 'radiogroup');
+  assert.equal(group.getAttribute('aria-label'), 'Workflow');
+  assert.equal(RAIL(host).querySelector('a[href="#workflows"]').textContent, 'Browse all');
+  const cards = () => [...host.querySelectorAll('[data-ui="wf-group"] button.req-wf[role="radio"]')];
+  assert.deepEqual(cards().map((b) => b.getAttribute('data-ui')), ['wf-wf_auto', 'wf-wf_default', 'wf-wf_x'], 'Auto first; the defragment is not offered');
+  assert.deepEqual(cards().map((b) => b.getAttribute('aria-checked')), ['true', 'false', 'false']);
+  assert.deepEqual(cards().map((b) => b.getAttribute('tabindex')), ['0', '-1', '-1']);
+  assert.equal(cards()[0].querySelector('.req-wf-rec').textContent, 'Suggested');
+  assert.equal(cards()[1].querySelector('.req-wf-desc').textContent, 'The usual build');
+  assert.equal(cards()[2].querySelector('.req-wf-desc'), null, 'the name alone without a description');
+  const key = (k) => { document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); };
+  cards()[0].focus();
+  key('ArrowDown');
+  assert.deepEqual(cards().map((b) => b.getAttribute('aria-checked')), ['false', 'true', 'false'], 'an arrow moves and picks');
+  assert.equal(document.activeElement.getAttribute('data-ui'), 'wf-wf_default');
+  key('ArrowUp'); key('ArrowUp');
+  assert.equal(document.activeElement.getAttribute('data-ui'), 'wf-wf_x', 'wraps');
+  cards()[2].click();
+  assert.equal(cards()[2].getAttribute('aria-checked'), 'true');
+  await view.changed(4);
+  assert.equal(cards()[2].getAttribute('aria-checked'), 'true', 'kept across a live update');
+  goOf(host).click();
+  for (let i = 0; i < 6; i++) await tick();
+  assert.equal(setupDlg().querySelector('[data-ui="runsetup-workflow"]').textContent, 'Careful');
+  setupGo().click();
+  for (let i = 0; i < 4; i++) await tick();
+  assert.equal(calls.find((c) => c.method === 'POST').body.workflowId, 'wf_x');
+  host.remove();
+});
+
+test('more than 4 workflows: Show all N; the chosen one stays visible', async () => {
+  const many = ['a', 'b', 'c', 'd', 'e'].map((x) => ({ id: `wf_${x}`, name: `Flow ${x}` }));
+  fakeApi({ ...BASE, ...BUILD, 'GET /api/workflows': { workflows: many }, 'GET /api/requirements/4': () => ({ feature: readyFeature(), turns: [] }) });
+  const { host, view } = make();
+  await view.show('feature/4');
+  await tick(); await tick();
+  const ids = () => [...host.querySelectorAll('button.req-wf')].map((b) => b.getAttribute('data-ui').slice(3));
+  assert.deepEqual(ids(), ['wf_auto', 'wf_a', 'wf_b', 'wf_c']);
+  const more = host.querySelector('[data-ui="wf-all"]');
+  assert.equal(more.textContent, 'Show all 6');
+  assert.equal(more.getAttribute('aria-expanded'), 'false');
+  host.querySelector('[data-ui="wf-wf_a"]').click();
+  assert.deepEqual(ids(), ['wf_auto', 'wf_a', 'wf_b', 'wf_c']);
+  host.querySelector('[data-ui="wf-all"]').click();
+  assert.deepEqual(ids(), ['wf_auto', 'wf_a', 'wf_b', 'wf_c', 'wf_d', 'wf_e']);
+  host.querySelector('[data-ui="wf-wf_e"]').click();
+  assert.equal(host.querySelector('[data-ui="wf-all"]').textContent, 'Show fewer');
+  host.querySelector('[data-ui="wf-all"]').click();
+  assert.deepEqual(ids(), ['wf_auto', 'wf_a', 'wf_b', 'wf_c', 'wf_e'], 'the chosen one further down stays');
+  assert.equal(host.querySelector('[data-ui="wf-wf_e"]').getAttribute('aria-checked'), 'true');
+});
+
+test('Branch from opens the branch field and loads branches then, not before', async () => {
+  const calls = fakeApi({ ...BASE, ...BUILD, 'GET /api/requirements/4': () => ({ feature: readyFeature(), turns: [] }) });
+  const { host, view } = make();
+  await view.show('feature/4');
+  await tick(); await tick();
+  const branches = () => calls.filter((c) => c.url.startsWith('/api/branches')).length;
+  const toggle = host.querySelector('button.req-branch[data-ui="branch-change"]');
+  assert.equal(toggle.textContent, 'Branch from · default');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(branches(), 0);
+  assert.equal(host.querySelector('[data-ui="build-branch"]'), null);
+  toggle.click();
+  await tick(); await tick(); await tick();
+  assert.equal(branches(), 1);
+  const sel = host.querySelector('select[data-ui="build-branch"]');
+  assert.equal(host.querySelector('[data-ui="branch-change"]').getAttribute('aria-expanded'), 'true');
+  assert.deepEqual([...sel.options].map((o) => [o.value, o.textContent]), [['', 'Project default (main)'], ['main', 'main'], ['dev', 'dev']]);
+  pick(sel, 'dev');
+  assert.equal(host.querySelector('[data-ui="branch-change"]').textContent, 'Branch from · dev');
+  await view.changed(4);
+  assert.equal(host.querySelector('select[data-ui="build-branch"]').value, 'dev', 'kept across a live update');
+  assert.equal(branches(), 1, 'loaded once');
+  host.querySelector('[data-ui="branch-change"]').click();
+  assert.equal(host.querySelector('[data-ui="build-branch"]'), null, 'closes again');
+});
+
+test('Branch from, workspace: one branch field for every project, no branch list', async () => {
+  const calls = fakeApi({ ...BASE, ...BUILD, 'GET /api/workspaces': { workspaces: [{ id: 'ws1', name: 'Storefront' }] },
+    'GET /api/requirements/4': () => ({ feature: readyFeature({ scopeType: 'workspace', scopeKey: 'ws1' }), turns: [] }) });
+  const { host, view } = make();
+  await view.show('feature/4');
+  await tick(); await tick();
+  assert.match(host.querySelector('#req-rail-note').textContent, /starts a run on Storefront\./);
+  host.querySelector('[data-ui="branch-change"]').click();
+  await tick(); await tick();
+  const input = host.querySelector('input[data-ui="build-branch"]');
+  assert.equal(input.getAttribute('placeholder'), "Branch for every project (empty: each project's default)");
+  input.value = 'release';
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.equal(host.querySelector('[data-ui="branch-change"]').textContent, 'Branch from · release');
+  assert.ok(!calls.some((c) => c.url.startsWith('/api/branches')));
+});
+
+test('Report back renders once, above Start', async () => {
+  fakeApi({ ...BASE, ...BUILD, 'GET /api/requirements/4': () => ({ feature: readyFeature({ export: { link: { key: 'SHOP-123', tracker: 'Jira', url: 'https://acme.test/browse/SHOP-123' }, doneStatus: 'Done' } }), turns: [] }) });
+  const { host, view } = make();
+  await view.show('feature/4');
+  await tick(); await tick();
+  const reports = host.querySelectorAll('.req-report');
+  assert.equal(reports.length, 1, 'once on the page');
+  const row = RAIL(host).querySelector('[data-ui="report-card"]');
+  assert.ok(row, 'in the rail');
+  assert.equal(host.querySelector('[data-ui="report-runs"]'), null);
+  assert.ok(reports[0].compareDocumentPosition(goOf(host)) & window.Node.DOCUMENT_POSITION_FOLLOWING, 'above Start');
+});
+
+test('spec card: one tab at a time; pencils with labels, edited inline, remove icons; no folded long lists', async () => {
   const f = feature();
   Object.assign(f.spec, { flow: ['Open the order', 'Press Cancel'], edgeCases: ['Already shipped'], rules: [], outOfScope: ['Partial cancel'] });
   const calls = fakeApi({ ...BASE, 'GET /api/requirements/4': () => ({ feature: f, turns: [] }),
     'DELETE /api/requirements/4/criteria/R-po-1': { feature: f, turns: [] } });
   const { host, view } = make();
   await view.show('feature/4');
-  const spec = () => host.querySelector('.req-right .req-spec');
+  const spec = () => host.querySelector('.req-spec');
   assert.ok(spec().classList.contains('card'));
-  assert.equal(spec().querySelector('h3').textContent, 'Spec');
+  assert.equal(spec().querySelector('h2').textContent, 'Spec');
   const sections = () => [...spec().querySelectorAll('[data-section]')].map((x) => x.getAttribute('data-section'));
-  assert.deepEqual(sections(), ['goal', 'actors', 'criteria', 'assumptions', 'openQuestions']);
-  const pencil = spec().querySelector('[data-section="goal"] .req-ico');
-  assert.equal(pencil.getAttribute('aria-label'), 'Edit Goal');
-  assert.ok(pencil.querySelector('svg'));
-  assert.equal(pencil.textContent, '');
+  assert.deepEqual(sections(), ['goal', 'actors']);
   const pencils = () => [...spec().querySelectorAll('.req-ico')].map((b) => b.getAttribute('aria-label')).filter((l) => l.startsWith('Edit '));
-  assert.deepEqual(pencils(), ['Edit Goal', 'Edit Actors', 'Edit Open questions']);
-  assert.match(spec().querySelector('[data-section="actors"] h4').textContent, /^Actors.*edited by you$/);
+  assert.deepEqual(pencils(), ['Edit Actors'], 'the goal is edited from the head');
+  assert.match(spec().querySelector('[data-section="actors"] h4').textContent, /^Who it's for.*edited by you$/);
   const rewrite = btn(host, 'Let Worca rewrite this');
   assert.ok(rewrite && !rewrite.classList.contains('req-ico'), 'stays a text button');
+  assert.equal(host.querySelector('[data-ui="spec-more"]'), null, 'no fold');
+  assert.equal(btn(host, 'Show flow, edge cases, rules and out of scope (4 items)'), undefined);
+  openTab(host, 'criteria');
+  assert.deepEqual(sections(), ['criteria']);
+  assert.equal(spec().querySelector('[data-section="criteria"] h4').textContent, 'Acceptance criteria');
   assert.equal(spec().querySelector('[data-section="criteria"] .req-ico[aria-label="Add a criterion"]').tagName, 'BUTTON');
   const rm = spec().querySelector('[aria-label="Remove R-po-1"]');
   assert.ok(rm.classList.contains('req-ico'));
@@ -859,20 +1106,28 @@ test('spec card: pencil buttons with labels, edited inline, remove icons, the fo
   await tick();
   assert.ok(calls.some((c) => c.method === 'DELETE' && c.url === '/api/requirements/4/criteria/R-po-1'));
   await tick();
-  const show = () => btn(host, 'Show flow, edge cases, rules and out of scope (4 items)');
-  assert.ok(show().classList.contains('link-btn'));
-  assert.equal(show().getAttribute('aria-expanded'), 'false');
-  show().click();
-  await tick(); await tick();
-  assert.deepEqual(sections(), ['goal', 'actors', 'criteria', 'assumptions', 'openQuestions', 'flow', 'edgeCases', 'rules', 'outOfScope']);
-  assert.ok(pencils().includes('Edit Main flow'));
+  openTab(host, 'flow');
+  assert.deepEqual(sections(), ['flow']);
+  assert.deepEqual([...spec().querySelectorAll('ol.req-flow-list > li')].map((li) => li.textContent), ['Open the order', 'Press Cancel']);
+  assert.equal(spec().querySelectorAll('.req-flow-dot').length, 2);
+  openTab(host, 'rules');
+  assert.equal(spec().querySelector('[data-section="rules"] .hint').textContent, 'Not yet.');
+  openTab(host, 'edge-cases');
+  assert.deepEqual([...spec().querySelectorAll('ul.req-edge-list > li')].map((li) => li.textContent), ['Already shipped']);
   await view.changed(4);
-  assert.ok(sections().includes('flow'), 'kept open across a live update');
-  const hide = btn(host, 'Hide flow, edge cases, rules and out of scope');
-  assert.equal(hide.getAttribute('aria-expanded'), 'true');
-  hide.click();
+  assert.deepEqual(sections(), ['edgeCases'], 'the tab is kept across a live update');
+});
+
+test('out of scope: a row has a remove icon that saves the list without it', async () => {
+  const f = feature();
+  Object.assign(f.spec, { outOfScope: ['Partial cancel', 'Gift cards'] });
+  const calls = fakeApi({ ...BASE, 'GET /api/requirements/4': () => ({ feature: f, turns: [] }), 'PUT /api/requirements/4/spec/outOfScope': { feature: f, turns: [] } });
+  const { host, view } = make();
+  await view.show('feature/4?tab=out-of-scope');
+  assert.deepEqual([...host.querySelectorAll('ul.req-out-list > li')].map((li) => li.textContent), ['Partial cancel', 'Gift cards']);
+  host.querySelector('[aria-label="Remove Partial cancel"]').click();
   await tick(); await tick();
-  assert.deepEqual(sections(), ['goal', 'actors', 'criteria', 'assumptions', 'openQuestions']);
+  assert.deepEqual(calls.find((c) => c.method === 'PUT').body, { value: 'Gift cards' });
 });
 
 test('Code look: what Worca found: folded below the rounds, with how often it looked, the files and the cost', async () => {
@@ -881,7 +1136,8 @@ test('Code look: what Worca found: folded below the rounds, with how often it lo
   fakeApi({ ...BASE, 'GET /api/requirements/4': () => ({ feature: feature(), turns }) });
   const { host, view } = make();
   await view.show('feature/4');
-  const box = () => host.querySelector('.req-left > details.req-orient');
+  host.querySelector('[data-ui="rounds-toggle"]').click();   // the box ends the rounds panel
+  const box = () => host.querySelector('#req-roundlist > details.req-orient');
   assert.equal(box().open, false);
   assert.match(box().querySelector('summary').textContent, /^Code look: what Worca found/);
   assert.equal(box().querySelector('.req-orient-meta').textContent, 'looked once · 1 file · $0.14');
@@ -910,137 +1166,17 @@ const decideFeature = (over = {}) => {
     { id: 'A-5', text: 'Only the buyer', status: 'rejected' }];
   return f;
 };
-const decideRows = (host) => [...host.querySelectorAll('.req-decide [data-decide]')].map((r) => r.getAttribute('data-decide'));
 
-test('Decide card: open first, then the unasked rejections, the rest folded; the toggles, the counts', async () => {
-  const f = decideFeature();
-  const calls = fakeApi({ ...BASE, 'GET /api/requirements/4': () => ({ feature: f, turns: [] }),
-    'POST /api/requirements/4/assumptions/A-1': { feature: f, turns: [] }, 'POST /api/requirements/4/assumptions/A-3': { feature: f, turns: [] } });
-  const { host, view } = make();
-  await view.show('feature/4');
-  const card = () => host.querySelector('.req-left .req-decide');
-  assert.ok(card().classList.contains('qpanel'));
-  assert.equal(host.querySelector('.req-left').firstElementChild, card(), 'the current card, at the top');
-  assert.equal(card().querySelector('.qpanel-head b').textContent, 'Decide the assumptions');
-  assert.equal(card().querySelector('.qcount').textContent, '2 of 5 left');
-  assert.match(card().textContent, /Confirm what is right, reject what is not: a rejected one is asked again in one short round\./);
-  assert.doesNotMatch(host.textContent, /The interview is done\./, 'the A1 hint is gone');
-  assert.deepEqual(decideRows(host), ['A-1', 'A-4', 'A-3']);
-  const row = (id) => card().querySelector(`[data-decide="${id}"]`);
-  const group = row('A-3').querySelector('[role="group"]');
-  assert.equal(group.getAttribute('aria-label'), 'Decide A-3');
-  assert.deepEqual([...group.querySelectorAll('button')].map((b) => [b.textContent, b.getAttribute('aria-pressed')]), [['Confirm', 'false'], ['Reject', 'true']]);
-  assert.equal(row('A-1').querySelector('code').textContent, 'A-1');
-  assert.match(row('A-1').textContent, /Full refund/);
-  const more = btn(card(), 'Show the other 2');
-  assert.ok(more.classList.contains('hint'));
-  assert.equal(more.getAttribute('aria-expanded'), 'false');
-  more.click();
-  await tick();
-  assert.deepEqual(decideRows(host), ['A-1', 'A-4', 'A-3', 'A-2', 'A-5']);
-  assert.equal(btn(card(), 'Show fewer').getAttribute('aria-expanded'), 'true');
-  assert.equal(card().querySelector('.qanswered').textContent, '3 decided · 2 rejected');
-  btn(row('A-1'), 'Confirm').click();
-  await tick(); await tick();
-  assert.deepEqual(calls.filter((c) => c.method === 'POST').map((c) => [c.url, c.body]), [['/api/requirements/4/assumptions/A-1', { status: 'confirmed' }]]);
-  btn(row('A-3'), 'Reject').click();   // pressing the pressed one reopens it
-  await tick(); await tick();
-  assert.deepEqual(calls.filter((c) => c.method === 'POST').at(-1).body, { status: 'open' });
-});
-
-test('Decide card: Confirm the N left and Done, ask about A-n post their routes; each shows only when it applies', async () => {
-  let f = decideFeature();
-  const calls = fakeApi({ ...BASE, 'GET /api/requirements/4': () => ({ feature: f, turns: [] }),
-    'POST /api/requirements/4/assumptions': () => ({ feature: f, turns: [] }), 'POST /api/requirements/4/follow-up': () => ({ feature: f, turns: [] }) });
-  const { host, view } = make();
-  await view.show('feature/4');
-  const all = () => host.querySelector('[data-ui="confirm-all"]');
-  const follow = () => host.querySelector('[data-ui="follow-up"]');
-  assert.equal(all().textContent, 'Confirm the 2 left');
-  assert.equal(follow().textContent, 'Done, ask about A-3');
-  assert.ok(follow().classList.contains('btn-primary'));
-  all().click();
-  await tick(); await tick();
-  assert.deepEqual(calls.filter((c) => c.method === 'POST').at(-1), { method: 'POST', url: '/api/requirements/4/assumptions', body: { confirmOpen: true } });
-  follow().click();
-  await tick(); await tick();
-  assert.deepEqual(calls.filter((c) => c.method === 'POST').at(-1), { method: 'POST', url: '/api/requirements/4/follow-up', body: {} });
-  f = decideFeature({ unaskedRejections: ['A-3', 'A-5'] });
-  await view.changed(4);
-  assert.equal(follow().textContent, 'Done, ask about A-3 and 1 more');
-  f = decideFeature({ unaskedRejections: [] });
-  f.spec.assumptions = f.spec.assumptions.map((a) => ({ ...a, status: a.status === 'open' ? 'confirmed' : a.status }));
-  await view.changed(4);
-  assert.equal(all(), null, 'nothing left to confirm');
-  assert.equal(follow(), null, 'no rejection waits');
-  assert.equal(host.querySelector('.req-decide .qcount').textContent, '0 of 5 left');
-  f = decideFeature({ busy: true, status: 'thinking', state: 'thinking' });
-  await view.changed(4);
-  assert.equal(host.querySelector('.req-decide'), null, 'never while Worca works');
-});
-
-const readyFeature = (over = {}) => feature({ ...DONE, state: 'ready', readiness: ALL_OK(), ...over });
+const CHANGED = [{ kind: 'goal', field: 'measure', before: '', after: 'Fewer calls' }];
+// Ready; with starts, a spec changed since the last one (a started feature with no change is the started stage: Run started, no Start)
+const readyFeature = (over = {}) => feature({ ...DONE, state: 'ready', readiness: ALL_OK(), ...(over.starts ? { changedSinceStart: CHANGED } : {}), ...over });
 const BUILD = {
   'GET /api/projects': { projects: [{ key: 'shop-1', name: 'shop', path: '/p/shop' }] },
   'GET /api/workflows': { workflows: [{ id: 'wf_default', name: 'Default' }, { id: 'wf_memory_defrag', name: 'Memory defragment' }, { id: 'wf_x', name: 'Careful' }] },
   'GET /api/branches?projectDir=%2Fp%2Fshop': { branches: ['main', 'dev'], current: 'main' },
 };
-const chipsOf = (el) => [...el.querySelectorAll('.chip')].map((c) => c.textContent);
 const pick = (el, value) => { el.value = value; el.dispatchEvent(new window.Event('change', { bubbles: true })); };
 const change = pick;
-
-test('Ready to build: the sentence, the chips, Change reveals the workflow and branch selects; the choices are kept', async () => {
-  const calls = fakeApi({ ...BASE, ...BUILD, 'GET /api/requirements/4': () => ({ feature: readyFeature(), turns: [] }) });
-  const { host, view } = make();
-  await view.show('feature/4');
-  const card = () => host.querySelector('.req-left .req-build');
-  assert.ok(card().classList.contains('card'));
-  assert.equal(host.querySelector('.req-left').firstElementChild, card());
-  assert.equal(card().querySelector('h3').textContent, 'Ready to build');
-  assert.equal(card().querySelector('p').textContent, 'All 6 checks pass. Starting saves this spec as version 1 and starts a run on shop with it as the task. The run plans, builds and reviews; its cost counts toward your limit like any run.');
-  assert.equal(card().querySelector('p b').textContent, 'shop');
-  assert.deepEqual(chipsOf(card()), ['Workflow · Auto', 'Branch from · default']);
-  assertRunIcon(card().querySelector('[data-ui="start-go"]'), 'Start in Worca');
-  assertNoRunIcon(card().querySelector('[data-ui="build-change"]'));
-  const go = card().querySelector('[data-ui="start-go"]');
-  assert.ok(go.classList.contains('btn-primary'));
-  assert.equal(go.textContent, 'Start in Worca');
-  assert.equal(card().querySelector('select'), null, 'the selects open from Change');
-  const change = card().querySelector('[data-ui="build-change"]');
-  assert.equal(change.textContent, 'Change');
-  assert.ok(change.classList.contains('hint'));
-  change.click();
-  await tick(); await tick(); await tick();
-  const wf = () => card().querySelector('select[data-ui="build-workflow"]');
-  const br = () => card().querySelector('select[data-ui="build-branch"]');
-  assert.deepEqual([...wf().options].map((o) => [o.value, o.textContent]), [['wf_auto', 'Auto'], ['wf_default', 'Default'], ['wf_x', 'Careful']]);
-  assert.deepEqual([...br().options].map((o) => [o.value, o.textContent]), [['', 'Project default (main)'], ['main', 'main'], ['dev', 'dev']]);
-  assert.ok(calls.some((c) => c.url === '/api/branches?projectDir=%2Fp%2Fshop'));
-  pick(wf(), 'wf_x');
-  pick(br(), 'dev');
-  assert.deepEqual(chipsOf(card()), ['Workflow · Careful', 'Branch from · dev']);
-  await view.changed(4);
-  assert.equal(wf().value, 'wf_x', 'kept across a live update');
-  assert.equal(br().value, 'dev');
-  assert.equal(calls.filter((c) => c.url === '/api/workflows').length, 1, 'loaded once');
-});
-
-test('Ready to build, workspace: one branch field for every project, no branch list', async () => {
-  const calls = fakeApi({ ...BASE, ...BUILD, 'GET /api/workspaces': { workspaces: [{ id: 'ws1', name: 'Storefront' }] },
-    'GET /api/requirements/4': () => ({ feature: readyFeature({ scopeType: 'workspace', scopeKey: 'ws1' }), turns: [] }) });
-  const { host, view } = make();
-  await view.show('feature/4');
-  const card = host.querySelector('.req-build');
-  assert.match(card.querySelector('p').textContent, /starts a run on Storefront with it/);
-  card.querySelector('[data-ui="build-change"]').click();
-  await tick(); await tick();
-  const input = host.querySelector('.req-build input[data-ui="build-branch"]');
-  assert.equal(input.getAttribute('placeholder'), "Branch for every project (empty: each project's default)");
-  input.value = 'release';
-  input.dispatchEvent(new window.Event('input', { bubbles: true }));
-  assert.deepEqual(chipsOf(host.querySelector('.req-build')), ['Workflow · Auto', 'Branch from · release']);
-  assert.ok(!calls.some((c) => c.url.startsWith('/api/branches')));
-});
 
 const startedFeature = (over = {}) => feature({ ...DONE, state: 'started', readiness: ALL_OK(),
   starts: [{ version: 1, runId: 'r9', ready: true, failing: [], reason: null, workflowId: 'wf_x', sourceBranch: 'dev',
@@ -1074,11 +1210,12 @@ const SETUP = {
 const setupDlg = () => document.querySelector('.req-runsetup');
 const setupGo = () => setupDlg().querySelector('[data-ui="runsetup-go"]');
 const EDITED_OVERLAY = { nodes: { n_plan: { model: 'claude-opus-5-5', effort: 'high' } }, wires: { w5: { maxCycles: 4 } } };
-/** The card's Change opened, wf_x and dev picked: the choices Start in Worca then uses. */
+/** The rail's workflow card wf_x picked and Branch from opened on dev: the choices Start in Worca then uses. */
 async function chooseCareful(host) {
-  host.querySelector('[data-ui="build-change"]').click();
+  await tick(); await tick();
+  host.querySelector('[data-ui="wf-wf_x"]').click();
+  host.querySelector('[data-ui="branch-change"]').click();
   await tick(); await tick(); await tick();
-  pick(host.querySelector('[data-ui="build-workflow"]'), 'wf_x');
   pick(host.querySelector('[data-ui="build-branch"]'), 'dev');
 }
 const startedReply = (over = {}) => ({ __status: 201, body: { runId: 'r9', version: 1, feature: startedFeature(), turns: [], ...over } });
@@ -1136,7 +1273,7 @@ test('Start with a workflow: the setup overlay opens first (nothing posted), its
   setupGo().click();
   await tick();
   assert.equal(setupGo().disabled, true, 'the overlay waits for the answer');
-  assert.equal(host.querySelector('[data-ui="start-go"]').disabled, true, 'so does the card');
+  assert.equal(host.querySelector('[data-ui="start-go"]').getAttribute('aria-disabled'), 'true', 'so does the rail\'s Start');
   setupGo().click();
   release();
   for (let i = 0; i < 4; i++) await tick();
@@ -1171,7 +1308,8 @@ test('Start with a workflow: Cancel and Escape send nothing and leave the choice
   assert.equal(setupDlg(), null);
   assert.equal(calls.filter((c) => c.method === 'POST').length, 0);
   assert.deepEqual(opened, []);
-  assert.deepEqual(chipsOf(host.querySelector('.req-build')), ['Workflow · Careful', 'Branch from · dev'], 'the choices are untouched');
+  assert.equal(host.querySelector('[data-ui="wf-wf_x"]').getAttribute('aria-checked'), 'true', 'the choices are untouched');
+  assert.equal(host.querySelector('[data-ui="branch-change"]').textContent, 'Branch from · dev');
   host.remove();
 });
 
@@ -1225,8 +1363,8 @@ test('Start with a workflow: the workflow list failing means Auto — the card s
   const { host, view, opened } = make();
   await view.show('feature/4');
   await tick(); await tick(); await tick();
-  assert.deepEqual(chipsOf(host.querySelector('.req-build')).slice(0, 1), ['Workflow · Auto']);
-  assert.match(host.querySelector('.req-build').textContent, /Could not load workflows; only Auto is offered\./);
+  assert.deepEqual([...host.querySelectorAll('button.req-wf')].map((b) => [b.getAttribute('data-ui'), b.getAttribute('aria-checked')]), [['wf-wf_auto', 'true']], 'Auto alone');
+  assert.match(RAIL(host).textContent, /Could not load workflows; Auto is used\./);
   host.querySelector('[data-ui="start-go"]').click();
   await tick(); await tick(); await tick();
   assert.ok(setupDlg().querySelector('[data-ui="runsetup-note"]'), 'the Auto overlay: the note and Start');
@@ -1442,7 +1580,7 @@ test('Start with a workflow: a list that fails while the press waits does not st
   assert.equal(setupDlg(), null);
   assert.equal(calls.filter((c) => c.method === 'POST').length, 0, 'no Auto run started behind the note');
   assert.deepEqual(opened, []);
-  assert.match(host.querySelector('.req-build').textContent, /Could not load workflows; only Auto is offered\./);
+  assert.match(RAIL(host).textContent, /Could not load workflows; Auto is used\./);
   host.remove();
 });
 
@@ -1460,7 +1598,7 @@ test('Start: the defaults send only the workflow; an error other than NOT_READY 
   assert.equal(setupDlg().querySelector('.form-msg.err').textContent, 'The budget for this month is used up.', 'said in the Auto overlay');
   setupDlg().querySelector('[data-ui="runsetup-cancel"]').click();
   assert.equal(document.querySelector('[role="dialog"]'), null);
-  assert.equal(host.querySelector('[data-ui="start-go"]').disabled, false, 'usable again');
+  assert.equal(host.querySelector('[data-ui="start-go"]').hasAttribute('aria-disabled'), false, 'usable again');
   host.remove();
 });
 test('NOT_READY opens the dialog: the failing checks, a required reason, sent with the start; Escape closes, focus returns', async () => {
@@ -1547,6 +1685,8 @@ test("Start before it's Ready…: the dialog names every failing check with its 
   const { host, view } = make();
   document.body.append(host);
   await view.show('feature/4');
+  assert.equal(goOf(host).getAttribute('aria-disabled'), 'true', 'the rail\'s Start waits for Ready');
+  assert.ok(goOf(host).compareDocumentPosition(host.querySelector('[data-ui="start-anyway"]')) & window.Node.DOCUMENT_POSITION_FOLLOWING, 'under the disabled Start');
   host.querySelector('[data-ui="start-anyway"]').focus();
   host.querySelector('[data-ui="start-anyway"]').click();
   await tick();
@@ -1595,14 +1735,16 @@ test('Started: the runs card (newest first), the total, Start again with the nex
   const { host, view, opened } = make();
   document.body.append(host);
   await view.show('feature/4');
-  const card = () => host.querySelector('.req-left .req-runs');
+  const card = () => host.querySelector('.req-rail .req-runs');
   assert.ok(card().classList.contains('card'));
-  assert.equal(host.querySelector('.req-left').firstElementChild, card(), 'at the top of the left column');
+  assert.ok(goOf(host).compareDocumentPosition(card()) & window.Node.DOCUMENT_POSITION_FOLLOWING, 'under Start');
   assert.equal(card().querySelector('h3').textContent, 'Runs from this feature');
+  assert.equal(card().querySelector('[data-ui="start-again"]'), null, 'its Start again is the rail\'s Start');
+  assert.equal(card().querySelector('.req-report'), null, 'no second Report back row');
   const rows = [...card().querySelectorAll('.req-run-row')];
   assert.equal(rows.length, 2);
   assert.equal(rows[0].tagName, 'A');
-  assertRunIcon(card().querySelector('[data-ui="start-again"]'), 'Start again with v3');
+  assertRunIcon(goOf(host), 'Start again with v3');
   assert.equal(rows[0].getAttribute('href'), '#running/r2');
   assert.equal(rows[0].querySelector('.pill-run').textContent, 'Implement');
   const label = rows[0].querySelector('.req-run-label');
@@ -1613,11 +1755,10 @@ test('Started: the runs card (newest first), the total, Start again with the nex
   assert.match(rows[1].textContent, /Run · spec v1/);
   assert.match(rows[1].textContent, /Run not found/);
   assert.equal(card().querySelector('.req-run-total').textContent, 'Total for FEAT-4 so far: $3.24 (requirements $0.40 + build $2.84)');
-  const again = () => card().querySelector('[data-ui="start-again"]');
+  const again = () => goOf(host);
   assert.equal(again().textContent, 'Start again with v3');
-  assert.equal(host.querySelector('.req-ready [data-ui="start"]'), null, 'one Start again: the runs card\'s, none in the Ready panel');
-  assert.deepEqual([...host.querySelectorAll('button')].filter((b) => /^Start again/.test(b.textContent)).length, 1);
-  assert.equal(again().disabled, false);
+  assert.deepEqual([...host.querySelectorAll('button')].filter((b) => /^Start again/.test(b.textContent)).length, 1, 'one Start again: the rail\'s');
+  assert.equal(again().hasAttribute('aria-disabled'), false);
   again().click();
   for (let i = 0; i < 8; i++) await tick();
   assert.equal(setupDlg(), null, 'the latest run is live: it asks first');
@@ -1630,10 +1771,15 @@ test('Started: the runs card (newest first), the total, Start again with the nex
   assert.deepEqual(opened, ['r3']);
   f = twoStarts({ changedSinceStart: [] });
   await view.changed(4);
-  assert.equal(again().disabled, true, 'nothing changed: nothing to start again');
+  assert.equal(again().getAttribute('aria-disabled'), 'true', 'nothing changed: nothing to start again');
+  assert.equal(again().textContent, 'Run started');
+  assert.ok(again().hasAttribute('data-started'));
+  assert.equal(document.getElementById('req-rail-note').textContent, 'Saved as spec version 2. Follow it in Runs.');
+  assert.equal(document.getElementById('req-rail-note').querySelector('a').getAttribute('href'), '#runs');
   f = twoStarts({ readiness: readiness() });
   await view.changed(4);
-  assert.equal(again().disabled, true, 'not Ready and not overridable');
+  assert.equal(again().getAttribute('aria-disabled'), 'true', 'not Ready');
+  assert.equal(again().textContent, 'Start again with v3');
   assert.doesNotMatch(host.textContent, /null|undefined|NaN/);
   host.remove();
 });
@@ -1644,9 +1790,10 @@ test('Started: the changed-since notice, one line per change; Undo my changes re
     'POST /api/requirements/4/revert': { feature: f, turns: [] } });
   const { host, view } = make();
   await view.show('feature/4');
-  const box = host.querySelector('.req-left .req-changed');
-  const left = [...host.querySelector('.req-left').children];
-  assert.equal(left.indexOf(box), left.indexOf(host.querySelector('.req-runs')) + 1, 'right under the runs card');
+  const box = host.querySelector('.req-rail .req-changed');
+  const rail = [...RAIL(host).children];
+  assert.equal(rail.indexOf(box), rail.indexOf(host.querySelector('.req-runs')) + 1, 'right under the runs card, both under Start');
+  assert.ok(goOf(host).compareDocumentPosition(box) & window.Node.DOCUMENT_POSITION_FOLLOWING);
   assert.equal(box.querySelector('b').textContent, 'Changed since the run started');
   const lines = [...box.querySelectorAll('.req-change-line')];
   assert.equal(lines.length, 5);
@@ -1677,10 +1824,10 @@ test('Started: the spec card switches between the draft and the started version;
   let f = twoStarts();
   fakeApi({ ...BASE, 'GET /api/requirements/4': () => ({ feature: f, turns: [] }) });
   const { host, view } = make();
-  await view.show('feature/4');
+  await view.show('feature/4?tab=criteria');
   const spec = () => host.querySelector('.req-spec');
-  const tabsOf = () => [...spec().querySelectorAll('[role="tab"]')];
-  assert.ok(spec().querySelector('[role="tablist"]').classList.contains('seg'));
+  const tabsOf = () => [...spec().querySelectorAll('[role="tablist"].seg [role="tab"]')];
+  assert.ok(spec().querySelector('.req-spec-head [role="tablist"]').classList.contains('seg'), 'the switch sits in the Spec head');
   assert.deepEqual(tabsOf().map((t) => [t.textContent, t.getAttribute('aria-selected')]), [['v3 draft', 'true'], ['v2 started', 'false']]);
   const crit = () => [...spec().querySelectorAll('[data-criterion]')].map((li) => li.querySelector('.req-item-text').textContent);
   assert.deepEqual(crit(), ['Cancel until shipped', 'Refund in 3 days']);
@@ -1690,18 +1837,23 @@ test('Started: the spec card switches between the draft and the started version;
   assert.equal(tabsOf()[1].getAttribute('aria-selected'), 'true');
   assert.deepEqual(crit(), ['Cancel while unpaid'], 'the frozen spec');
   assert.equal(spec().querySelectorAll('.req-ico').length, 0, 'no pencils, no add or remove');
+  assert.equal(spec().querySelector('[data-ui="spec-edit"]'), null, 'no Edit on the started version');
+  openTab(host, 'assumptions');
   assert.equal(spec().querySelector('.req-confirm'), null, 'no Confirm / Reject');
+  assert.equal(spec().querySelector('[data-ui="confirm-all"]'), null, 'no Confirm all');
   assert.match(spec().querySelector('[data-assumption="A-1"]').textContent, /open/);
   assert.equal(spec().querySelector('[data-assumption="A-1"] .badge').textContent, 'open', 'the frozen tab shows the status as a badge');
-  assert.equal(spec().querySelector('[data-assumption="A-1"] [role="group"]'), null);
+  assert.equal(spec().querySelector('[data-assumption="A-1"] [role="radiogroup"]'), null);
+  openTab(host, 'criteria');
   await view.changed(4);
   assert.deepEqual(crit(), ['Cancel while unpaid'], 'kept across a live update');
   tabsOf()[0].click();
   await tick();
   assert.deepEqual(crit(), ['Cancel until shipped', 'Refund in 3 days']);
+  assert.ok(spec().querySelector('[data-ui="spec-edit"]'), 'Edit is back on the draft');
   f = twoStarts({ changedSinceStart: [] });
   await view.changed(4);
-  assert.equal(spec().querySelector('[role="tablist"]'), null, 'no changes: no switch');
+  assert.equal(spec().querySelector('[role="tablist"].seg'), null, 'no changes: no switch');
   assert.equal(host.querySelector('.req-changed'), null, 'and no notice');
 });
 
@@ -1716,12 +1868,13 @@ test('focus: Change opens the card on its first option; Cancel and Submit change
   const { host, view } = make();
   document.body.append(host);
   await view.show('feature/4');
+  host.querySelector('[data-ui="rounds-toggle"]').click();
   const change = () => host.querySelector('[data-ui="change-3"]');
   assert.ok(change().classList.contains('hint'), 'the muted hint link');
   assert.ok(!change().classList.contains('link-btn'));
   change().click();
   await tick();
-  assert.equal(document.activeElement, host.querySelector('.req-revise .qopt'));
+  assert.equal(document.activeElement, host.querySelector('.req-revise .qopt[aria-checked="true"]'), 'the checked option');
   btn(host.querySelector('.req-revise'), 'Cancel').click();
   await tick();
   assert.equal(document.activeElement, change());
@@ -1757,17 +1910,17 @@ test('style.css: the start-anyway link has a disabled look; the req- rules use t
   assert.ok(req.every((l) => !/#[0-9a-fA-F]{3,8}\b/.test(l)), 'no hex colour in a req- rule');
 });
 
-test('spec card: each assumption is one Confirm / Reject toggle (aria-pressed carries the status); the frozen tab keeps the badge', async () => {
+test('spec card: each assumption is one Confirm / Reject radiogroup (aria-checked carries the status); the frozen tab keeps the badge', async () => {
   const f = decideFeature({ state: 'your_turn', status: 'your_turn', pending: { turnId: 9, questions: Q, note: '' } });
   const calls = fakeApi({ ...BASE, 'GET /api/requirements/4': () => ({ feature: f, turns: [] }),
     'POST /api/requirements/4/assumptions/A-3': { feature: f, turns: [] } });
   const { host, view } = make();
-  await view.show('feature/4');
+  await view.show('feature/4?tab=assumptions');
   const row = (id) => host.querySelector(`.req-spec [data-assumption="${id}"]`);
-  const group = row('A-3').querySelector('[role="group"]');
+  const group = row('A-3').querySelector('[role="radiogroup"]');
   assert.ok(group.classList.contains('req-toggle'));
   assert.equal(row('A-3').querySelector('.badge'), null, 'the toggle carries the status, no badge');
-  assert.deepEqual([...group.querySelectorAll('button')].map((b) => [b.textContent, b.getAttribute('aria-pressed'), b.getAttribute('data-ui')]),
+  assert.deepEqual([...group.querySelectorAll('[role="radio"]')].map((b) => [b.textContent, b.getAttribute('aria-checked'), b.getAttribute('data-ui')]),
     [['Confirm', 'false', 'confirm-A-3'], ['Reject', 'true', 'reject-A-3']]);
   btn(group, 'Reject').click();
   btn(group, 'Reject').click();
@@ -1778,7 +1931,7 @@ test('spec card: each assumption is one Confirm / Reject toggle (aria-pressed ca
   assert.ok([...host.querySelectorAll('[data-assume-toggle="A-3"] button')].every((b) => !b.disabled), 'usable again');
 });
 
-test('Decide card: a toggle is disabled while its POST runs, also across a live update; no double post', async () => {
+test('Assumptions tab: a toggle is disabled while its POST runs, also across a live update; no double post', async () => {
   const f = decideFeature();
   let release;
   const gate = new Promise((r) => { release = r; });
@@ -1789,13 +1942,12 @@ test('Decide card: a toggle is disabled while its POST runs, also across a live 
     return inner(url, opts);
   };
   const { host, view } = make();
-  await view.show('feature/4');
-  const yes = () => host.querySelector('[data-ui="decide-confirm-A-1"]');
+  await view.show('feature/4?tab=assumptions');
+  const yes = () => host.querySelector('[data-ui="confirm-A-1"]');
   yes().click();
   yes().click();
   await view.changed(4);
   assert.equal(yes().disabled, true, 'still disabled after the repaint');
-  assert.equal(host.querySelector('[data-ui="confirm-A-1"]').disabled, true, 'the spec card\'s toggle for the same assumption too');
   yes().click();
   release();
   await tick(); await tick(); await tick();
@@ -1803,50 +1955,40 @@ test('Decide card: a toggle is disabled while its POST runs, also across a live 
   assert.equal(yes().disabled, false);
 });
 
-test('Ready to build: a failed workflow list says Auto is used', async () => {
+test('rail: a failed workflow list says Auto is used and offers Auto alone', async () => {
   fakeApi({ ...BASE, ...BUILD, 'GET /api/workflows': { __status: 500, body: { error: 'boom' } },
     'GET /api/requirements/4': () => ({ feature: readyFeature(), turns: [] }) });
   const { host, view } = make();
   await view.show('feature/4');
-  host.querySelector('[data-ui="build-change"]').click();
   await tick(); await tick(); await tick();
-  assert.deepEqual([...host.querySelectorAll('[data-ui="build-workflow"] option')].map((o) => o.value), ['wf_auto']);
+  assert.deepEqual([...host.querySelectorAll('button.req-wf')].map((b) => b.getAttribute('data-ui')), ['wf-wf_auto']);
   assert.equal(host.querySelector('.req-build-warn').textContent, 'Could not load workflows; Auto is used.');
 });
 
-test('Started: the Decide card stays reachable (A2 D11): Done, ask about A-n and Confirm the N left, under the runs card', async () => {
+test('Started: the Assumptions tab stays reachable (A2 D11): Confirm the N open posts, only while some are open and never while locked', async () => {
   let f = twoStarts({ unaskedRejections: ['A-3'] });
-  f.spec.assumptions = [{ id: 'A-1', text: 'Full refund', status: 'confirmed' }, { id: 'A-3', text: 'No partial cancel', status: 'rejected' }];
+  f.spec.assumptions = [{ id: 'A-1', text: 'Full refund', status: 'open' }, { id: 'A-2', text: 'Email', status: 'open' }, { id: 'A-3', text: 'No partial cancel', status: 'rejected' }];
   const calls = fakeApi({ ...BASE, 'GET /api/requirements/4': () => ({ feature: f, turns: [] }),
-    'POST /api/requirements/4/follow-up': () => ({ feature: f, turns: [] }), 'POST /api/requirements/4/assumptions': () => ({ feature: f, turns: [] }) });
+    'POST /api/requirements/4/assumptions': () => ({ feature: f, turns: [] }) });
   const { host, view } = make();
-  await view.show('feature/4');
-  const left = () => [...host.querySelector('.req-left').children];
-  const decide = () => host.querySelector('.req-left .req-decide');
-  assert.ok(decide(), 'a started feature with an unasked rejection shows the Decide card');
-  assert.ok(left().indexOf(decide()) > left().indexOf(host.querySelector('.req-runs')), 'under the runs card');
-  const follow = host.querySelector('[data-ui="follow-up"]');
-  assert.equal(follow.textContent, 'Done, ask about A-3');
-  follow.click();
-  await tick(); await tick();
-  assert.deepEqual(calls.filter((c) => c.method === 'POST').at(-1), { method: 'POST', url: '/api/requirements/4/follow-up', body: {} });
-
-  f = twoStarts({ unaskedRejections: [] });
-  f.spec.assumptions = [{ id: 'A-1', text: 'Full refund', status: 'open' }, { id: 'A-2', text: 'Email', status: 'open' }];
-  await view.changed(4);
-  const all = host.querySelector('[data-ui="confirm-all"]');
-  assert.equal(all.textContent, 'Confirm the 2 left');
-  all.click();
+  await view.show('feature/4?tab=assumptions');
+  assert.ok(host.querySelector('.req-runs'), 'the runs card is on the started page');
+  assert.equal(host.querySelector('[data-section="assumptions"]').querySelectorAll('[data-decide]').length, 3);
+  const all = () => host.querySelector('[data-ui="confirm-all"]');
+  assert.equal(all().textContent, 'Confirm 2 open');
+  all().click();
   await tick(); await tick();
   assert.deepEqual(calls.filter((c) => c.method === 'POST').at(-1), { method: 'POST', url: '/api/requirements/4/assumptions', body: { confirmOpen: true } });
 
   f = twoStarts({ unaskedRejections: [] });
   f.spec.assumptions = [{ id: 'A-1', text: 'Full refund', status: 'confirmed' }];
   await view.changed(4);
-  assert.equal(decide(), null, 'nothing to decide: no Decide card on a started feature');
+  assert.equal(all(), null, 'nothing open: no Confirm all on a started feature');
   f = twoStarts({ unaskedRejections: ['A-3'], status: 'archived', state: 'archived' });
+  f.spec.assumptions = [{ id: 'A-1', text: 'Full refund', status: 'open' }];
   await view.changed(4);
-  assert.equal(decide(), null, 'never while locked');
+  assert.ok(!all() || all().disabled, 'never while locked');
+  assert.ok([...host.querySelectorAll('[data-assume-toggle] button')].every((b) => b.disabled), 'the toggles are off while locked');
 });
 
 test('list: a started feature with questions waiting says so in its meta line', async () => {
@@ -1885,12 +2027,12 @@ test('Start: when another feature is on screen by the time the start answers, it
     host.querySelector('[data-ui="start-go"]').click();
     await tick();
     await view.show('feature/5');
-    host.querySelector('[data-ui="build-change"]').focus();
+    host.querySelector('[data-ui="branch-change"]').focus();
     release();
     await tick(); await tick(); await tick();
     assert.equal(host.querySelector('.req-head h2').textContent, 'Other one', 'FEAT-5 stays on screen');
-    assert.equal(document.activeElement.getAttribute('data-ui'), 'build-change', 'the focus is not taken to FEAT-4\'s run');
-    assert.equal(host.querySelector('[data-ui="start-go"]').disabled, false, 'FEAT-5 can start once FEAT-4\'s start answered');
+    assert.equal(document.activeElement.getAttribute('data-ui'), 'branch-change', 'the focus is not taken to FEAT-4\'s run');
+    assert.equal(host.querySelector('[data-ui="start-go"]').hasAttribute('aria-disabled'), false, 'FEAT-5 can start once FEAT-4\'s start answered');
   } finally { host.remove(); msgEl.remove(); }
 });
 
@@ -2768,12 +2910,14 @@ test('new feature with a brief (A1.1 merged): only the words after the dot becom
 const briefOf = (over = {}) => ({ id: 3, status: 'ready', madeAt: daysAgo(2), sources: [], matches: ['Orders', 'Packing', 'Packing slip'], matchesMore: 0, lookAtCode: true, ...over });
 const SKIPPED = { summary: '', files: [], skipped: 'brief', briefMadeAt: '2026-10-20T10:00:00Z' };
 const knowsFeature = (over = {}) => feature({ brief: briefOf(), lookCostUsd: 0.25, orientation: SKIPPED, ...over });
-const knows = (host) => host.querySelector('.req-left > section.req-knows');
+const knows = (host) => host.querySelector('#req-roundlist > section.req-knows');
 const openKnows = async (f, turns = [], extra = {}) => {
   let cur = { feature: f, turns };
   const calls = fakeApi({ ...BASE, 'GET /api/requirements/4': () => cur, ...extra });
   const m = make();
   await m.view.show('feature/4');
+  m.view.uiState().roundsOpen = true;   // What Worca knows and the Code look box are the end of the rounds panel
+  await m.view.changed(4);
   return { ...m, calls, set: (nf, nt = turns) => { cur = { feature: nf, turns: nt }; } };
 };
 
@@ -2873,7 +3017,7 @@ test('What Worca knows, after a code look: brief + a code look, the summary, Add
 test("A2's box without a brief: skipped for a brief reads it has not looked, with Look again; the switch-off text names Your notes for Worca", async () => {
   const s = await openKnows(feature({ brief: null, orientation: SKIPPED }), [{ id: 2, kind: 'orientation', costUsd: 0, payload: SKIPPED }],
     { 'POST /api/requirements/4/look': { feature: feature(), turns: [] } });
-  const box = s.host.querySelector('.req-left > details.req-orient');
+  const box = s.host.querySelector('#req-roundlist > details.req-orient');
   assert.ok(box, "A2's box");
   assert.equal(knows(s.host), null);
   assert.equal(box.querySelector('p').textContent, 'Worca has not done a code look for this feature.');
@@ -2891,25 +3035,20 @@ test("A2's box without a brief: skipped for a brief reads it has not looked, wit
   assert.doesNotMatch(plain.host.textContent, /Project context|Workspace context/);
 });
 
-test('⋯ with a brief: Look closer while the look was skipped for the brief, Look again after; hidden with the switch off; Your notes for Worca routes', async () => {
+test('⋯ with a brief: no Look closer or Look again item (they live in the rounds panel); the card offers Look closer; Your notes for Worca routes', async () => {
   const labels = (host) => { host.querySelector('[data-ui="menu-more"]').click(); return [...host.querySelectorAll('[data-menu="more"] [role="menuitem"]')].map((x) => x.textContent); };
   const a = await openKnows(knowsFeature(), [], { 'POST /api/requirements/4/look': { feature: knowsFeature(), turns: [] } });
-  assert.deepEqual(labels(a.host), ['Your notes for Worca', 'Look closer', 'Archive']);
-  a.host.querySelector('[data-ui="mi-look"]').click();
+  assert.deepEqual(labels(a.host), ['Your notes for Worca', 'Show steps', 'Archive']);
+  knows(a.host).querySelector('[data-ui="look-closer"]').click();
   await tick(); await tick();
   assert.equal(a.calls.filter((c) => c.method === 'POST' && c.url === '/api/requirements/4/look').length, 1);
-  const b = await openKnows(knowsFeature({ orientation: { summary: 'x', files: [], skipped: null } }));
-  assert.deepEqual(labels(b.host), ['Your notes for Worca', 'Look again', 'Archive']);
   const c = await openKnows(knowsFeature({ brief: briefOf({ lookAtCode: false }) }));
-  assert.deepEqual(labels(c.host), ['Your notes for Worca', 'Archive']);
-  // without a brief, a look skipped for a (since deleted) brief is looked at again
-  const d = await openKnows(feature({ orientation: SKIPPED }));
-  assert.deepEqual(labels(d.host), ['Your notes for Worca', 'Look again', 'Archive']);
-  // with a brief the entry says what the card says: Look closer until a code look has been made
+  assert.deepEqual(labels(c.host), ['Your notes for Worca', 'Show steps', 'Archive']);
+  assert.equal(knows(c.host).querySelector('[data-ui="look-closer"]'), null, 'hidden with the switch off');
+  // with a brief the card says Look closer until a code look has been made
   for (const orientation of [null, { summary: '', files: [], skipped: 'failed' }, { summary: '', files: [], skipped: 'no-repo' }, { summary: '', files: [], skipped: 'off' }]) {
     const e = await openKnows(knowsFeature({ orientation }));
-    assert.deepEqual(labels(e.host), ['Your notes for Worca', 'Look closer', 'Archive'], JSON.stringify(orientation));
-    assert.ok(knows(e.host).querySelector('[data-ui="look-closer"]'), 'and the card offers Look closer');
+    assert.ok(knows(e.host).querySelector('[data-ui="look-closer"]'), `the card offers Look closer: ${JSON.stringify(orientation)}`);
   }
   const w = await openKnows(knowsFeature({ scopeType: 'workspace', scopeKey: 'ws:1' }));
   w.host.querySelector('[data-ui="menu-more"]').click();
@@ -2938,11 +3077,12 @@ test('git-only controls carry data-needs-git: the brief Create box and Refresh, 
   assert.ok(gated(knows(before.host).querySelector('.req-knows-foot .hint')), 'and its hint');
   assert.ok(!gated(knows(before.host).querySelector('.req-knows-text')), 'what Worca knows stays');
   before.host.querySelector('[data-ui="menu-more"]').click();
-  assert.ok(gated(before.host.querySelector('[data-ui="mi-look"]')), 'the ⋯ Look closer');
+  assert.equal(before.host.querySelector('[data-ui="mi-look"]'), null, 'no ⋯ Look closer any more');
   for (const k of ['mi-notes', 'mi-archive']) assert.ok(!gated(before.host.querySelector(`[data-ui="${k}"]`)), `${k} stays`);
   const LOOKED = { summary: 'The slip.', files: ['src/slip.mjs'], skipped: null, area: 'Orders', scopeType: 'project', scopeKey: 'shop-1', briefId: 3 };
   const after = await openKnows(knowsFeature({ orientation: LOOKED }), [{ id: 7, kind: 'orientation', costUsd: 0.22, payload: { ...LOOKED } }]);
   assert.ok(gated(knows(after.host).querySelector('[data-ui="look-again"]')), 'Look again');
+  assert.ok(gated(after.host.querySelector('[data-ui="look-again-row"]')), 'the Code look row Look again');
   assert.ok(!gated(knows(after.host).querySelector('[data-ui="brief-add"]')), 'Add this to the brief stays (no git)');
   const skipped = await openKnows(feature({ brief: null, orientation: SKIPPED }), [{ id: 2, kind: 'orientation', costUsd: 0, payload: SKIPPED }]);
   assert.ok(gated(skipped.host.querySelector('[data-ui="orient-look-again"]')), "A2's box Look again");
@@ -2957,13 +3097,16 @@ const withGit = async (on, fn) => {
   try { return await fn(); } finally { if (was === undefined) delete el.dataset.git; else el.dataset.git = was; }
 };
 
-test('UI levels (docs/ui-levels.md): the brief page What Worca read is Advanced; Ready to build, with its Change, shows at every level', async () => {
+test('UI levels (docs/ui-levels.md): the brief page What Worca read is Advanced; the start controls have no [data-min-level] ancestor', async () => {
   fakeApi({ ...BASE, ...BUILD, 'GET /api/requirements/4': () => ({ feature: readyFeature(), turns: [] }) });
   const { host, view } = make();
   await view.show('feature/4');
-  const card = host.querySelector('.req-build');
-    for (const el of [card, card.querySelector('.req-build-chips'), card.querySelector('[data-ui="build-change"]'), card.querySelector('[data-ui="start-go"]')]) {
-    assert.equal(el.closest('[data-min-level]'), null, 'the card, its chips, Change and Start show at every level');
+  await tick(); await tick();
+  const card = RAIL(host);
+  for (const el of [card, card.querySelector('[data-ui="wf-group"]'), card.querySelector('[data-ui="wf-wf_auto"]'), card.querySelector('[data-ui="branch-change"]'),
+    card.querySelector('[data-ui="start-go"]')]) {
+    assert.ok(el);
+    assert.equal(el.closest('[data-min-level]'), null, 'the rail, its workflow cards, Branch from and Start show at every level');
   }
   const made = await openBrief(madeBody());
   assert.equal(made.host.querySelector('details.req-brief-read').getAttribute('data-min-level'), 'advanced');
@@ -3180,13 +3323,896 @@ test('B1: What Worca knows and the Code look box say "cost unknown" for a look w
     turns: [{ id: 2, kind: 'orientation', costUsd: 0, costKind: 'unknown', payload: { summary: 'x', files: ['src/o.js'], skipped: null } }] }) });
   const m = make();
   await m.view.show('feature/4');
-  assert.equal(m.host.querySelector('.req-left > details.req-orient .req-orient-meta').textContent, 'looked once · 1 file · cost unknown');
+  m.host.querySelector('[data-ui="rounds-toggle"]').click();
+  assert.equal(m.host.querySelector('#req-roundlist > details.req-orient .req-orient-meta').textContent, 'looked once · 1 file · cost unknown');
 });
 
 test('B1: the runs card names the requirements cost in the cost words', async () => {
   fakeApi({ ...BASE, ...BUILD, ...SETUP, 'GET /api/requirements/4': () => ({ feature: twoStarts({ costUsd: 0, unknownSteps: 4 }), turns: [] }) });
   const { host, view } = make();
   await view.show('feature/4');
-  assert.equal(host.querySelector('.req-left .req-runs .req-run-total').textContent,
+  assert.equal(host.querySelector('.req-rail .req-runs .req-run-total').textContent,
     'Total for FEAT-4 so far: $2.84 (requirements cost unknown + build $2.84)');
+});
+
+// ---- v5 layout: the tab rides in the URL; a finished interview lands on Overview (plan §5, M-2, I-7, I-8) ----
+/** Spies window.history.replaceState and counts hashchange for one test; `stop()` puts both back. */
+function watchUrl() {
+  const replaced = [];
+  const was = window.history.replaceState;
+  window.history.replaceState = function (...args) { replaced.push(args[2]); return was.apply(this, args); };
+  let hashchanges = 0;
+  const onHash = () => { hashchanges += 1; };
+  window.addEventListener('hashchange', onHash);
+  return { replaced, hashchanges: () => hashchanges, stop: () => { window.history.replaceState = was; window.removeEventListener('hashchange', onHash); } };
+}
+const DONE_ROUND = (id) => ({ id, kind: 'round', payload: { questions: [], note: 'The spec is complete.', done: true } });
+const LOOK = (id) => ({ id, kind: 'orientation', costUsd: 0, payload: { summary: 'x', files: ['src/o.js'], skipped: null } });
+const doneFeature = (over = {}) => feature({ status: 'done', state: 'decide', pending: null, ...over });
+
+test('show("feature/4?tab=assumptions") opens the Assumptions tab', async () => {
+  fakeApi({ ...LIST_BASE, 'GET /api/requirements/4': { feature: doneFeature(), turns: [DONE_ROUND(6)] } });
+  const { view } = make();
+  await view.show('feature/4?tab=assumptions');
+  assert.equal(view.uiState().tab, 'assumptions');
+});
+
+test('an unknown ?tab= shows Overview', async () => {
+  fakeApi({ ...LIST_BASE, 'GET /api/requirements/4': { feature: doneFeature(), turns: [DONE_ROUND(6)] } });
+  const { view } = make();
+  await view.show('feature/4?tab=nonsense');
+  assert.equal(view.uiState().tab, 'overview');
+});
+
+test('a tab click replaces the URL with #requirements/feature/4?tab=rules: no hashchange, no new GET, no history entry', async () => {
+  const calls = fakeApi({ ...LIST_BASE, 'GET /api/requirements/4': { feature: doneFeature(), turns: [DONE_ROUND(6)] } });
+  const { view } = make();
+  await view.show('feature/4');
+  const gets = calls.filter((c) => c.method === 'GET').length;
+  const len = window.history.length;
+  const w = watchUrl();
+  try {
+    view.setTab({ seq: 4 }, 'rules');
+    await tick();
+    assert.deepEqual(w.replaced, ['#requirements/feature/4?tab=rules']);
+    assert.equal(w.hashchanges(), 0);
+    assert.equal(window.history.length, len);
+  } finally { w.stop(); }
+  assert.equal(view.uiState().tab, 'rules');
+  assert.equal(calls.filter((c) => c.method === 'GET').length, gets);
+  assert.equal(window.location.hash, '#requirements/feature/4?tab=rules');
+});
+
+test('the same feature on another tab sets only the tab: no reset of the page state', async () => {
+  fakeApi({ ...LIST_BASE, 'GET /api/requirements/4': { feature: doneFeature(), turns: [DONE_ROUND(6)] } });
+  const { view } = make();
+  await view.show('feature/4');
+  view.uiState().roundsOpen = true;
+  await view.show('feature/4?tab=rules');
+  assert.equal(view.uiState().tab, 'rules');
+  assert.equal(view.uiState().roundsOpen, true, 'the same feature keeps its open panels');
+  await view.show('feature/5?tab=flow');
+  assert.equal(view.uiState().tab, 'flow');
+  assert.equal(view.uiState().roundsOpen, false, 'another feature starts afresh');
+});
+
+test('a live repaint where the interview finishes switches to Overview, closes the rounds panel and replaces the URL', async () => {
+  let body = { feature: feature({ status: 'looking', state: 'looking', pending: null }), turns: [{ id: 3, kind: 'round', payload: { questions: Q } }] };
+  fakeApi({ ...LIST_BASE, 'GET /api/requirements/4': () => body });
+  const { view } = make();
+  await view.show('feature/4?tab=rules');
+  view.uiState().roundsOpen = true;
+  const w = watchUrl();
+  try {
+    body = { feature: doneFeature(), turns: [{ id: 3, kind: 'round', payload: { questions: Q } }, DONE_ROUND(6)] };
+    await view.changed(4);
+    assert.equal(view.uiState().tab, 'overview');
+    assert.equal(view.uiState().roundsOpen, false);
+    assert.deepEqual(w.replaced, ['#requirements/feature/4']);
+    assert.equal(w.hashchanges(), 0);
+  } finally { w.stop(); }
+});
+
+test('a first paint of a done feature keeps ?tab=rules', async () => {
+  fakeApi({ ...LIST_BASE, 'GET /api/requirements/4': { feature: doneFeature(), turns: [DONE_ROUND(6)] } });
+  const { view } = make();
+  const w = watchUrl();
+  try {
+    await view.show('feature/4?tab=rules');
+    assert.equal(view.uiState().tab, 'rules');
+    assert.deepEqual(w.replaced, []);
+  } finally { w.stop(); }
+});
+
+test('Look again on a done feature keeps the tab and the badge (a look writes no round turn)', async () => {
+  let body = { feature: doneFeature(), turns: [DONE_ROUND(6)] };
+  fakeApi({ ...LIST_BASE, 'GET /api/requirements/4': () => body });
+  const { host, view } = make();
+  await view.show('feature/4?tab=rules');
+  const badgeText = () => host.querySelector('.req-head-title .badge').textContent;
+  const before = badgeText();
+  host.querySelector('[data-ui="rounds-toggle"]').click();
+  const rail = host.querySelector('aside.req-rail');
+  const panelOpen = () => !!host.querySelector('#req-roundlist') && host.querySelector('[data-ui="rounds-toggle"]').getAttribute('aria-expanded') === 'true';
+  assert.ok(rail && panelOpen());
+  const w = watchUrl();
+  try {
+    body = { feature: doneFeature({ status: 'looking' }), turns: [DONE_ROUND(6), LOOK(7)] };
+    await view.changed(4);
+    assert.equal(view.uiState().tab, 'rules');
+    assert.equal(badgeText(), before);
+    assert.ok(panelOpen(), 'the rounds panel stays open across the look');
+    assert.ok(host.querySelector('aside.req-rail'), 'the rail stays');
+    assert.ok(host.querySelector('.req-rail [data-ui="wf-group"]') && host.querySelector('.req-rail [data-ui="start-go"]'), 'with its workflow group and Start');
+    body = { feature: doneFeature(), turns: [DONE_ROUND(6), LOOK(7)] };
+    await view.changed(4);
+    assert.equal(view.uiState().tab, 'rules');
+    assert.equal(badgeText(), before);
+    assert.ok(panelOpen());
+    assert.ok(host.querySelector('aside.req-rail'));
+    assert.ok(host.querySelector('.req-rail [data-ui="wf-group"]') && host.querySelector('.req-rail [data-ui="start-go"]'));
+    assert.deepEqual(w.replaced, []);
+  } finally { w.stop(); }
+});
+
+// ---- v5 layout: the page skeleton (header, stepper, questions slot, body grid; plan §5, D-8, D-15, M-4, I-15) ----
+const STEP_KEY = 'worca-cc.requirements.showStepper';
+const stepper = (host) => host.querySelector('ol.req-stepper[aria-label="Steps"]');
+const openMore = (host) => { host.querySelector('[aria-label="More actions"]').click(); };
+const menuTexts = (host) => [...host.querySelector('[aria-label="More actions"]').parentElement.querySelectorAll('[role="menuitem"]')].map((x) => x.textContent);
+
+test('stepper is hidden by default; ⋯ Show steps shows it and stores 1; a new view over the same storage shows it', async () => {
+  fakeApi({ ...LIST_BASE, 'GET /api/requirements/4': { feature: doneFeature(), turns: [DONE_ROUND(6)] } });
+  const m = make();
+  await m.view.show('feature/4');
+  assert.equal(stepper(m.host), null);
+  openMore(m.host);
+  const item = m.host.querySelector('[data-ui="mi-steps"]');
+  assert.equal(item.textContent, 'Show steps');
+  item.click();
+  assert.equal(window.localStorage.getItem(STEP_KEY), '1');
+  assert.ok(stepper(m.host));
+  openMore(m.host);
+  assert.equal(m.host.querySelector('[data-ui="mi-steps"]').textContent, 'Hide steps');
+  const again = make();
+  await again.view.show('feature/4');
+  assert.ok(stepper(again.host), 'another view over the same storage');
+  openMore(again.host);
+  again.host.querySelector('[data-ui="mi-steps"]').click();
+  assert.equal(window.localStorage.getItem(STEP_KEY), '0');
+  assert.equal(stepper(again.host), null);
+});
+
+test('stepper states follow the stage (interviewing / review / ready / started)', async () => {
+  window.localStorage.setItem(STEP_KEY, '1');
+  const states = async (f, turns) => {
+    fakeApi({ ...LIST_BASE, 'GET /api/requirements/4': { feature: f, turns } });
+    const m = make();
+    await m.view.show('feature/4');
+    const items = [...stepper(m.host).querySelectorAll('li.req-stepper-item')];
+    return { items, states: items.map((li) => li.getAttribute('data-s') || ''), current: items.map((li) => li.getAttribute('aria-current')) };
+  };
+  const a = await states(feature(), []);
+  assert.deepEqual(a.states, ['current', '', '']);
+  assert.deepEqual(a.current, ['step', null, null]);
+  assert.deepEqual(a.items.map((li) => li.querySelector('.req-stepper-n').textContent), ['1', '2', '3']);
+  assert.deepEqual(a.items.map((li) => li.textContent.replace(/\s+/g, ' ').trim()), ['1 Answer questions', '2 Review the spec', '3 Start in Worca']);
+  const r = await states(doneFeature(), [DONE_ROUND(6)]);
+  assert.deepEqual(r.states, ['done', 'current', '']);
+  assert.ok(r.items[0].querySelector('svg'), 'a done step has a check');
+  assert.equal(r.items[1].querySelector('svg'), null);
+  const ok = await states(doneFeature({ readiness: ALL_OK() }), [DONE_ROUND(6)]);
+  assert.deepEqual(ok.states, ['done', 'done', 'current']);
+  const st = await states(doneFeature({ readiness: ALL_OK(), starts: [{ id: 's1', run: null }] }), [DONE_ROUND(6)]);
+  assert.deepEqual(st.states, ['done', 'done', 'done']);
+});
+
+test('the status badge reads Interviewing / Needs review / Ready, is the same node across repaints, and is a new node after show() of another seq', async () => {
+  let body = { feature: feature(), turns: [] };
+  fakeApi({ ...LIST_BASE, 'GET /api/requirements/4': () => body, 'GET /api/requirements/5': () => ({ feature: feature({ seq: 5, id: 'FEAT-5' }), turns: [] }) });
+  const { host, view } = make();
+  await view.show('feature/4');
+  const badge = () => host.querySelector('.req-head .badge');
+  const node = badge();
+  assert.deepEqual([node.textContent, node.getAttribute('aria-live'), node.classList.contains('amber')], ['Interviewing', 'polite', true]);
+  body = { feature: doneFeature(), turns: [DONE_ROUND(6)] };
+  await view.changed(4);
+  assert.equal(badge(), node, 'the same node after a live repaint');
+  assert.equal(node.textContent, 'Needs review');
+  body = { feature: doneFeature({ readiness: ALL_OK() }), turns: [DONE_ROUND(6)] };
+  await view.changed(4);
+  assert.equal(badge(), node);
+  assert.deepEqual([node.textContent, node.classList.contains('green'), node.classList.contains('amber')], ['Ready', true, false]);
+  await view.show('feature/5');
+  assert.notEqual(badge(), node, 'another seq builds a new badge');
+  assert.equal(badge().textContent, 'Interviewing');
+});
+
+test('the header has no round chip and no files chip; [data-req-feature] stays on the header root', async () => {
+  fakeApi({ ...LIST_BASE, 'GET /api/requirements/4': { feature: doneFeature({ attachments: [{ id: 'a1', name: 'x.txt', status: 'done' }] }), turns: [DONE_ROUND(6)] } });
+  const { host, view } = make();
+  await view.show('feature/4');
+  const head = host.querySelector('.req-head');
+  assert.equal(head.getAttribute('data-req-feature'), '4');
+  const chips = [...head.querySelectorAll('.chip')].map((c) => c.textContent);
+  assert.ok(chips.every((c) => !/round|file/i.test(c)), chips.join(' | '));
+  assert.equal(head.querySelector('.pill-run'), null, 'the run pill is not in the header');
+});
+
+test('⋯ has no Look again or Look closer item', async () => {
+  fakeApi({ ...LIST_BASE, 'GET /api/requirements/4': { feature: doneFeature(), turns: [DONE_ROUND(6)] } });
+  const { host, view } = make();
+  await view.show('feature/4');
+  assert.deepEqual(menuTexts(host), ['Your notes for Worca', 'Show steps', 'Archive']);
+  assert.equal(host.querySelector('[data-ui="mi-look"]'), null);
+});
+
+test('the page is req-page req-feature-page: back link, header, then the body with the rail beside the spec while Feature chat is closed', async () => {
+  fakeApi({ ...LIST_BASE, 'GET /api/requirements/4': { feature: doneFeature(), turns: [DONE_ROUND(6)] } });
+  const { host, view } = make();
+  await view.show('feature/4');
+  const page = host.querySelector('.req-page');
+  assert.ok(page.classList.contains('req-feature-page'));
+  assert.deepEqual([...page.children].slice(0, 2).map((c) => c.className), ['hint req-back', 'req-head']);
+  const body = page.querySelector('.req-body');
+  assert.ok(!body.classList.contains('with-helper'));
+  assert.ok(body.querySelector('.req-spec'));
+  assert.ok(body.lastElementChild.matches('aside.req-rail[aria-label="Start"]'));
+  assert.ok(body.querySelector('.req-rail .req-ready'));
+  assert.equal(page.querySelector('.req-cols, .req-left, .req-right'), null);
+});
+
+test('with Feature chat open: .req-body.with-helper, aside.req-help is the last child, .req-moved sits above .req-spec in .req-body-main, and no .req-rail; on close the rail is back', async () => {
+  fakeApi({ ...LIST_BASE, 'GET /api/requirements/4': { feature: doneFeature(), turns: [DONE_ROUND(6)] }, 'GET /api/requirements/4/helper': { messages: [], answering: false, estimate: null } });
+  const { host, view } = make();
+  await view.show('feature/4');
+  const toggle = host.querySelector('[data-ui="helper-toggle"]');
+  toggle.click();
+  for (let i = 0; i < 8; i += 1) await tick();
+  const body = host.querySelector('.req-body');
+  assert.ok(body.classList.contains('with-helper'));
+  assert.ok(body.lastElementChild.matches('aside.req-help[aria-label="Feature chat"]'));
+  const kids = [...body.querySelector('.req-body-main').children];
+  const moved = kids.findIndex((k) => k.classList.contains('req-moved'));
+  const spec = kids.findIndex((k) => k.classList.contains('req-spec'));
+  assert.ok(moved >= 0 && spec > moved, 'req-moved above req-spec');
+  assert.ok(kids[moved].querySelector('.req-ready'), 'the rail sections moved into req-moved');
+  assert.equal(host.querySelector('.req-rail'), null);
+  toggle.click();
+  for (let i = 0; i < 8; i += 1) await tick();
+  assert.equal(host.querySelector('.req-help'), null);
+  assert.ok(host.querySelector('.req-body > aside.req-rail'));
+  assert.equal(host.querySelector('.req-moved'), null);
+});
+
+// ---- v5 layout: the Questions area (plan §5 Step 6: paged card, Questions done bar, rounds panel) ----
+const QS3 = [
+  { id: 'who', question: 'Who may cancel?', options: ['Customers', 'Support'], recommended: 'Customers', why: 'Decides the button' },
+  { id: 'until', question: 'Until when?', options: ['Until shipped', 'Until paid', 'Any time'], recommended: 'Until paid', source: 'faq.txt', why: 'The cut-off' },
+  { id: 'refund', question: 'Refund how?', options: ['Full', 'Partial'], recommended: null, why: '' }];
+const pendingFeature = (over = {}) => feature({ rounds: 1, pending: { turnId: 9, questions: QS3, note: 'Three questions.' }, ...over });
+const optsOf = (host) => [...host.querySelectorAll('.req-qcard .qopt')];
+const checked = (host) => optsOf(host).filter((o) => o.getAttribute('aria-checked') === 'true').map((o) => o.querySelector('.qopt-txt').textContent);
+const qNext = (host) => host.querySelector('[data-ui="q-next"]');
+const qBack = (host) => host.querySelector('[data-ui="q-back"]');
+const choose = (host, label) => optsOf(host).find((o) => o.querySelector('.qopt-txt').textContent === label).click();
+const typeFree = (host, v) => { const free = host.querySelector('.qfree'); free.value = v; free.dispatchEvent(new window.Event('input')); };
+const countText = (host) => host.querySelector('.req-qcount').textContent;
+async function openQuestions(f = pendingFeature(), routes = {}, turns = []) {
+  const state = { f, turns };
+  const calls = fakeApi({ ...BASE, 'GET /api/requirements/4': () => ({ feature: state.f, turns: state.turns }), ...routes });
+  const m = make();
+  document.body.append(m.host);
+  await m.view.show('feature/4');
+  return { ...m, calls, state };
+}
+const posts = (calls) => calls.filter((c) => c.method === 'POST');
+
+test('the question card is above the spec; one question shows; Next is aria-disabled until a pick; Back is disabled on question 1', async () => {
+  const m = await openQuestions();
+  const page = [...m.host.querySelector('.req-page').children];
+  const card = m.host.querySelector('.req-qcard');
+  assert.ok(card.classList.contains('req-q'));
+  assert.ok(page.indexOf(m.host.querySelector('.req-questions')) < page.indexOf(m.host.querySelector('.req-body')), 'above the body with the spec');
+  assert.equal(card.querySelector('.req-qeyebrow').textContent, 'Questions');
+  assert.equal(card.querySelectorAll('.qblock').length, 1, 'one question at a time');
+  assert.equal(card.querySelector('.qtext').id, 'qtext-9-0');
+  assert.match(card.querySelector('.qtext').textContent, /Who may cancel\?/);
+  assert.equal(countText(m.host), 'Question 1 of 3');
+  assert.match(card.querySelector('.req-qcard-head').textContent, /Round 1 of 6 at most/);
+  assert.equal(qBack(m.host).disabled, true);
+  assert.equal(qNext(m.host).textContent, 'Next');
+  assert.equal(qNext(m.host).getAttribute('aria-disabled'), 'true');
+  qNext(m.host).click();
+  assert.equal(countText(m.host), 'Question 1 of 3', 'a disabled Next goes nowhere');
+  choose(m.host, 'Support');
+  assert.equal(qNext(m.host).getAttribute('aria-disabled'), 'false');
+  qNext(m.host).click();
+  assert.equal(countText(m.host), 'Question 2 of 3');
+  assert.equal(qBack(m.host).disabled, false);
+  assert.equal(m.host.querySelector('.qtext').id, 'qtext-9-1');
+  assert.equal(document.activeElement, optsOf(m.host)[0], 'Next focuses the first option of an unanswered question');
+  qBack(m.host).click();
+  assert.equal(countText(m.host), 'Question 1 of 3');
+  assert.equal(document.activeElement, optsOf(m.host)[1], 'Back focuses the checked option');
+  assert.deepEqual(checked(m.host), ['Support']);
+  assert.equal(posts(m.calls).length, 0);
+});
+
+test('the recommended option is first, marked Recommended, and not preselected', async () => {
+  const m = await openQuestions();
+  assert.deepEqual(optsOf(m.host).map((o) => o.querySelector('.qopt-txt').textContent), ['Customers', 'Support']);
+  assert.deepEqual(optsOf(m.host).map((o) => !!o.querySelector('.qrec')), [true, false]);
+  assert.equal(m.host.querySelector('.qrec').textContent, 'Recommended');
+  assert.deepEqual(checked(m.host), []);
+  m.host.querySelectorAll('.req-qdot')[1].click();
+  assert.deepEqual(optsOf(m.host).map((o) => o.querySelector('.qopt-txt').textContent), ['Until paid', 'Until shipped', 'Any time'], 'display order only');
+  assert.deepEqual(optsOf(m.host).map((o) => o.getAttribute('data-ui')), ['q-9-1-1', 'q-9-1-0', 'q-9-1-2'], 'the data-ui keeps the index in the question\'s options');
+  assert.match(m.host.querySelector('.req-why').textContent, /^From faq\.txt: The cut-off/);
+  m.host.querySelectorAll('.req-qdot')[2].click();
+  assert.equal(m.host.querySelector('.qrec'), null, 'no recommendation, none marked');
+  assert.deepEqual(checked(m.host), []);
+});
+
+test('options are a radiogroup with aria-checked; arrow keys move the selection', async () => {
+  const m = await openQuestions();
+  m.host.querySelectorAll('.req-qdot')[1].click();
+  const group = m.host.querySelector('.qopts');
+  assert.equal(group.getAttribute('role'), 'radiogroup');
+  assert.equal(group.getAttribute('aria-labelledby'), 'qtext-9-1');
+  assert.deepEqual(optsOf(m.host).map((o) => [o.getAttribute('role'), o.getAttribute('aria-checked'), o.getAttribute('tabindex')]),
+    [['radio', 'false', '0'], ['radio', 'false', '-1'], ['radio', 'false', '-1']], 'nothing picked: the first option takes the Tab');
+  const key = (el, k) => el.dispatchEvent(new window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+  optsOf(m.host)[0].focus();
+  key(optsOf(m.host)[0], 'ArrowDown');
+  assert.deepEqual(checked(m.host), ['Until shipped'], 'the arrow moves and selects');
+  assert.equal(document.activeElement, optsOf(m.host)[1]);
+  assert.deepEqual(optsOf(m.host).map((o) => o.getAttribute('tabindex')), ['-1', '0', '-1'], 'roving tabindex');
+  assert.ok(optsOf(m.host)[1].classList.contains('sel'));
+  key(optsOf(m.host)[1], 'ArrowRight');
+  assert.deepEqual(checked(m.host), ['Any time']);
+  key(optsOf(m.host)[2], 'ArrowDown');
+  assert.deepEqual(checked(m.host), ['Until paid'], 'wraps to the first');
+  key(optsOf(m.host)[0], 'ArrowUp');
+  assert.deepEqual(checked(m.host), ['Any time'], 'wraps to the last');
+  assert.equal(posts(m.calls).length, 0, 'no server write happens on a pick');
+});
+
+test('dots jump between questions and mark answered ones', async () => {
+  const m = await openQuestions();
+  const dots = () => [...m.host.querySelectorAll('button.req-qdot')];
+  assert.deepEqual(dots().map((d) => d.getAttribute('aria-label')), ['Question 1', 'Question 2', 'Question 3']);
+  assert.deepEqual(dots().map((d) => d.getAttribute('aria-current')), ['step', null, null]);
+  assert.deepEqual(dots().map((d) => d.hasAttribute('data-answered')), [false, false, false]);
+  choose(m.host, 'Customers');
+  assert.deepEqual(dots().map((d) => d.hasAttribute('data-answered')), [true, false, false], 'marked as soon as it is picked');
+  dots()[2].click();
+  assert.equal(countText(m.host), 'Question 3 of 3');
+  assert.deepEqual(dots().map((d) => d.getAttribute('aria-current')), [null, null, 'step']);
+  assert.equal(document.activeElement, dots()[2], 'the dot keeps the focus');
+  dots()[0].click();
+  assert.deepEqual(checked(m.host), ['Customers'], 'the pick is kept');
+  assert.equal(m.host.querySelector('.qtext').id, 'qtext-9-0');
+});
+
+test('typing an answer clears the pick and counts as the answer', async () => {
+  const m = await openQuestions();
+  choose(m.host, 'Customers');
+  const free = m.host.querySelector('.qfree');
+  assert.equal(free.placeholder, 'Or write your own answer…');
+  typeFree(m.host, 'Only managers');
+  assert.deepEqual(checked(m.host), []);
+  assert.equal(qNext(m.host).getAttribute('aria-disabled'), 'false', 'a typed answer is an answer');
+  assert.equal(m.host.querySelector('.req-qdot').hasAttribute('data-answered'), true);
+  qNext(m.host).click();
+  m.host.querySelector('[data-ui="q-back"]').click();
+  assert.equal(m.host.querySelector('.qfree').value, 'Only managers', 'kept across paging');
+  typeFree(m.host, '   ');
+  assert.equal(qNext(m.host).getAttribute('aria-disabled'), 'true', 'a blank answer is none');
+  choose(m.host, 'Support');
+  assert.equal(m.host.querySelector('.qfree').value, '', 'a pick clears the typed answer');
+});
+
+test('the last question reads Submit answers and posts the round once with every answer', async () => {
+  const m = await openQuestions(pendingFeature(), { 'POST /api/requirements/4/answers': () => { m.state.f = feature({ status: 'thinking', pending: null }); return { feature: m.state.f, turns: [] }; } });
+  choose(m.host, 'Customers'); qNext(m.host).click();
+  choose(m.host, 'Until shipped'); qNext(m.host).click();
+  assert.equal(countText(m.host), 'Question 3 of 3');
+  assert.equal(qNext(m.host).textContent, 'Submit answers');
+  assert.equal(qNext(m.host).getAttribute('aria-disabled'), 'true');
+  typeFree(m.host, 'Full, in a week');
+  qNext(m.host).click();
+  await tick(); await tick();
+  assert.equal(posts(m.calls).length, 1);
+  assert.deepEqual(posts(m.calls)[0].body, { roundTurnId: 9, answers: [{ id: 'who', option: 'Customers' }, { id: 'until', option: 'Until shipped' }, { id: 'refund', text: 'Full, in a week' }] });
+  assert.equal(m.host.querySelector('.qopt'), null, 'the card has gone');
+});
+
+test('Submit answers is aria-disabled while an earlier question is unanswered; pressing it posts nothing', async () => {
+  const m = await openQuestions();
+  m.host.querySelectorAll('.req-qdot')[2].click();
+  choose(m.host, 'Partial');
+  assert.equal(qNext(m.host).textContent, 'Submit answers');
+  assert.equal(qNext(m.host).getAttribute('aria-disabled'), 'true');
+  qNext(m.host).click();
+  await tick(); await tick();
+  assert.equal(posts(m.calls).length, 0);
+  m.host.querySelectorAll('.req-qdot')[0].click(); choose(m.host, 'Customers');
+  m.host.querySelectorAll('.req-qdot')[1].click(); choose(m.host, 'Any time');
+  m.host.querySelectorAll('.req-qdot')[2].click();
+  assert.equal(qNext(m.host).getAttribute('aria-disabled'), 'false');
+});
+
+test('Skip, use recommended posts useRecommended:true; Finish now posts /finish', async () => {
+  const m = await openQuestions(pendingFeature(), {
+    'POST /api/requirements/4/answers': { feature: feature({ pending: null }), turns: [] },
+    'POST /api/requirements/4/finish': { feature: feature({ pending: null }), turns: [] } });
+  assert.equal(btn(m.host, 'Skip, use recommended').className, 'btn req-skip');
+  assert.equal(btn(m.host, 'Finish now').className, 'link-btn req-finish');
+  choose(m.host, 'Support');
+  btn(m.host, 'Skip, use recommended').click();
+  await tick(); await tick();
+  assert.deepEqual(posts(m.calls)[0].body, { roundTurnId: 9, useRecommended: true, answers: [{ id: 'who', option: 'Support' }] });
+  btn(m.host, 'Finish now').click();
+  await tick(); await tick();
+  const fin = posts(m.calls).find((c) => c.url === '/api/requirements/4/finish');
+  assert.deepEqual(fin.body, {}, 'the picks are not sent (R-6)');
+});
+
+const ROUND_A = { id: 3, kind: 'round', costUsd: 0.1, payload: { questions: QS3.slice(0, 1), note: 'One.' } };
+const ANS_A = { id: 4, kind: 'answers', payload: { roundTurnId: 3, answers: [{ id: 'who', question: 'Who may cancel?', answer: 'Support' }] } };
+const ROUND_B = { id: 6, kind: 'round', costUsd: 0.2, payload: { questions: QS3.slice(1, 2), note: 'Two.' } };
+const ANS_B = { id: 7, kind: 'answers', payload: { roundTurnId: 6, answers: [{ id: 'until', question: 'Until when?', answer: 'Until shipped' }] } };
+const END_ROUND = { id: 9, kind: 'round', payload: { questions: [], note: 'The spec is complete.', done: true } };
+const DONE_TURNS = [ROUND_A, ANS_A, ROUND_B, ANS_B, END_ROUND];
+const doneAt = (over = {}) => doneFeature({ rounds: 3, ...over });
+const bar = (host) => host.querySelector('.req-qbar[data-done]');
+const toggleBtn = (host) => host.querySelector('[data-ui="rounds-toggle"]');
+
+test('a done interview shows the Questions done bar with N rounds · M answers · cost; the toggle has aria-expanded and opens #req-roundlist', async () => {
+  const m = await openQuestions(doneAt(), {}, DONE_TURNS);
+  assert.equal(m.host.querySelector('.req-qcard'), null, 'no question card');
+  const b = bar(m.host);
+  assert.deepEqual([...b.children].map((c) => c.tagName), ['BUTTON', 'BUTTON'], 'two sibling buttons, nothing nested');
+  const t = toggleBtn(m.host);
+  assert.equal(t.parentElement, b);
+  assert.equal(t.querySelector('b').textContent, 'Questions done');
+  assert.ok(t.querySelector('svg'));
+  assert.equal(t.querySelector('.req-qbar-sum').textContent, '3 rounds · 2 answers · $0.30');
+  assert.deepEqual([t.getAttribute('aria-expanded'), t.getAttribute('aria-controls')], ['false', 'req-roundlist']);
+  assert.match(t.textContent, /Show answers/);
+  assert.equal(m.host.querySelector('#req-roundlist'), null, 'rendered only when open');
+  t.click();
+  assert.equal(toggleBtn(m.host).getAttribute('aria-expanded'), 'true');
+  assert.match(toggleBtn(m.host).textContent, /Hide/);
+  const panel = m.host.querySelector('#req-roundlist');
+  assert.ok(panel.classList.contains('card') && panel.classList.contains('req-rounds') && panel.classList.contains('req-roundlist'));
+  assert.deepEqual([...panel.querySelectorAll('.req-round')].map((r) => r.getAttribute('data-round')), ['3', '6', '9']);
+  assert.equal(document.activeElement, toggleBtn(m.host), 'the focus stays on the toggle');
+  toggleBtn(m.host).click();
+  assert.equal(m.host.querySelector('#req-roundlist'), null);
+  const one = await openQuestions(doneAt({ rounds: 1 }), {}, [ROUND_A, ANS_A, { ...END_ROUND, id: 6 }]);
+  assert.equal(toggleBtn(one.host).querySelector('.req-qbar-sum').textContent, '1 round · 1 answer · $0.10');
+});
+
+test('round 1 with no finished step still has the rounds toggle ("Steps so far") and the code look box behind it', async () => {
+  const m = await openQuestions(pendingFeature({ rounds: 0, pending: { turnId: 9, questions: QS3, note: '' } }), {}, [{ id: 9, kind: 'round', payload: { questions: QS3, followUp: [] } }]);
+  const t = toggleBtn(m.host);
+  assert.ok(t, 'the toggle is there with no steps');
+  assert.equal(t.querySelector('.req-qbar-sum').textContent, 'Steps so far');
+  if (t.getAttribute('aria-expanded') !== 'true') t.click();
+  assert.ok(m.host.querySelector('.req-roundlist .req-orient, .req-roundlist .req-knows'), 'the code look box or What Worca knows is reachable');
+});
+
+test('an archived feature whose interview never finished still has the rounds toggle', async () => {
+  const m = await openQuestions(feature({ status: 'archived', state: 'archived', pending: null, rounds: 0 }), {}, []);
+  const t = toggleBtn(m.host);
+  assert.ok(t, 'the toggle is there');
+  if (t.getAttribute('aria-expanded') !== 'true') t.click();
+  assert.ok(m.host.querySelector('.req-roundlist .req-orient, .req-roundlist .req-knows'));
+});
+
+test('Ask more posts follow-up {askMore:true} and the page shows the question card after the repaint', async () => {
+  const m = await openQuestions(doneAt(), { 'POST /api/requirements/4/follow-up': () => {
+    m.state.f = pendingFeature({ rounds: 3, pending: { turnId: 11, questions: QS3, note: '' } }); m.state.turns = [...DONE_TURNS, { id: 11, kind: 'round', payload: { questions: QS3, followUp: [], askMore: true } }];
+    return {}; } }, DONE_TURNS);
+  const ask = m.host.querySelector('[data-ui="follow-up"]');
+  assert.equal(ask.textContent, 'Ask more');
+  assert.equal(ask.parentElement, bar(m.host));
+  assert.equal(m.host.querySelectorAll('[data-ui="follow-up"]').length, 1, 'one follow-up control');
+  ask.click();
+  await tick(); await tick();
+  assert.deepEqual(posts(m.calls).map((c) => [c.url, c.body]), [['/api/requirements/4/follow-up', { askMore: true }]]);
+  assert.ok(m.host.querySelector('.req-qcard .qopts'), 'the question card');
+  assert.equal(bar(m.host), null);
+  assert.match(m.host.querySelector('.req-qcard-head').textContent, /Follow-up round/);
+});
+
+test("with A-4 rejected and unasked the bar's button reads Ask about A-4; with faq.txt waiting it reads Ask about faq.txt", async () => {
+  const label = async (over) => {
+    const m = await openQuestions(doneAt(over), { 'POST /api/requirements/4/follow-up': {} }, DONE_TURNS);
+    const b = m.host.querySelector('[data-ui="follow-up"]');
+    b.click();
+    await tick();
+    assert.deepEqual(posts(m.calls)[0].body, { askMore: true }, 'always asks the open question');
+    return b.textContent;
+  };
+  assert.equal(await label({ unaskedRejections: ['A-4'] }), 'Ask about A-4');
+  assert.equal(await label({ attachments: [{ id: 'a1', name: 'faq.txt', status: 'done' }], unaskedFiles: ['a1'] }), 'Ask about faq.txt');
+  assert.equal(await label({ unaskedRejections: ['A-4'], attachments: [{ id: 'a1', name: 'faq.txt', status: 'done' }], unaskedFiles: ['a1'] }), 'Ask about A-4 and faq.txt');
+  const locked = await openQuestions(doneAt({ status: 'archived' }), {}, DONE_TURNS);
+  assert.equal(locked.host.querySelector('[data-ui="follow-up"]').disabled, true);
+});
+
+test('after an ask-more round with no questions: Worca had nothing more to ask.', async () => {
+  const none = { id: 12, kind: 'round', payload: { questions: [], note: '', done: true, followUp: [], askMore: true } };
+  const m = await openQuestions(doneAt({ rounds: 4 }), {}, [...DONE_TURNS, { id: 11, kind: 'followup', payload: { assumptions: [], askMore: true } }, none]);
+  assert.equal(m.host.querySelector('.req-qdone > .hint').textContent, 'Worca had nothing more to ask.');
+  assert.ok(bar(m.host), 'the bar stays');
+  const plain = await openQuestions(doneAt(), {}, DONE_TURNS);
+  assert.doesNotMatch(plain.host.textContent, /nothing more to ask/);
+});
+
+test('a failed Ask more shows the error with Try again under the Interviewing badge; no done bar', async () => {
+  const turns = [...DONE_TURNS, { id: 11, kind: 'followup', payload: { assumptions: [], askMore: true } }, { id: 12, kind: 'error', payload: { message: 'Worca could not ask' } }];
+  const m = await openQuestions(feature({ status: 'your_turn', state: 'your_turn', pending: null, rounds: 3, lastError: 'Worca could not ask' }),
+    { 'POST /api/requirements/4/retry': {}, 'POST /api/requirements/4/finish': {} }, turns);
+  assert.equal(m.host.querySelector('.req-head .badge').textContent, 'Interviewing');
+  assert.equal(bar(m.host), null);
+  assert.ok(m.host.querySelector('.req-qcard'), 'the amber shell');
+  assert.equal(m.host.querySelector('.req-qcard .qblock'), null, 'its head only');
+  assert.match(m.host.querySelector('.req-error').textContent, /Worca could not ask/);
+  btn(m.host.querySelector('.req-error'), 'Try again').click();
+  await tick();
+  btn(m.host, 'Finish now').click();
+  await tick();
+  assert.deepEqual(posts(m.calls).map((c) => c.url), ['/api/requirements/4/retry', '/api/requirements/4/finish']);
+});
+
+const TWO = [{ id: 'who', question: 'Who may cancel?', options: ['Customers', 'Support'], recommended: 'Customers' },
+  { id: 'reason', question: 'Ask for a reason?', options: ['Optional', 'None'], recommended: 'Optional' }];
+const CHANGE_TURNS = [{ id: 3, kind: 'round', payload: { questions: TWO, note: 'Two questions.' } },
+  { id: 4, kind: 'answers', payload: { roundTurnId: 3, answers: [{ id: 'who', question: TWO[0].question, answer: 'Support' }, { id: 'reason', question: TWO[1].question, answer: 'Only for refunds' }] } },
+  { id: 6, kind: 'round', payload: { questions: [], note: 'Complete.', done: true } }];
+
+test('rounds panel: Change on a round row opens Change round n in the questions area; Submit changes posts that roundTurnId', async () => {
+  const m = await openQuestions(doneAt({ rounds: 2 }), { 'POST /api/requirements/4/answers': {} }, CHANGE_TURNS);
+  assert.equal(m.host.querySelector('[data-ui="change-3"]'), null, 'Change lives in the rounds panel');
+  toggleBtn(m.host).click();
+  m.host.querySelector('[data-ui="change-3"]').click();
+  const card = m.host.querySelector('.req-questions .req-revise');
+  assert.ok(card);
+  assert.equal(card.querySelector('.req-qeyebrow').textContent, 'Change round 1');
+  assert.deepEqual(checked(m.host), ['Support'], 'seeded from the given answer');
+  assert.equal(document.activeElement, optsOf(m.host)[1], 'the checked option has the focus');
+  assert.equal(btn(card, 'Next').getAttribute('aria-disabled'), 'false');
+  assert.equal(card.querySelector('.req-help-ask'), null, 'no Help me answer on an earlier round');
+  qNext(m.host).click();
+  assert.equal(m.host.querySelector('.qfree').value, 'Only for refunds');
+  choose(m.host, 'None');
+  assert.equal(m.host.querySelector('.qfree').value, '');
+  assert.equal(qNext(m.host).textContent, 'Submit changes');
+  qNext(m.host).click();
+  await tick(); await tick();
+  assert.deepEqual(posts(m.calls)[0].body, { roundTurnId: 3, answers: [{ id: 'who', option: 'Support' }, { id: 'reason', option: 'None' }] });
+  const again = await openQuestions(doneAt({ rounds: 2 }), {}, CHANGE_TURNS);
+  toggleBtn(again.host).click();
+  again.host.querySelector('[data-ui="change-3"]').click();
+  btn(again.host.querySelector('.req-revise'), 'Cancel').click();
+  assert.equal(again.host.querySelector('.req-revise'), null);
+  assert.equal(document.activeElement, again.host.querySelector('[data-ui="change-3"]'));
+});
+
+test('rounds panel: Look again on the Code look row posts /look; absent when code looks are off', async () => {
+  const turns = [...DONE_TURNS, LOOK(10)];
+  const on = await openQuestions(doneAt({ brief: briefOf() }), { 'POST /api/requirements/4/look': {} }, turns);
+  toggleBtn(on.host).click();
+  const again = on.host.querySelector('.req-step-look [data-ui="look-again-row"]');
+  assert.equal(again.textContent, 'Look again');
+  assert.ok(again.classList.contains('btn') && again.classList.contains('btn-sm'));
+  assert.ok(again.hasAttribute('data-needs-git'));
+  again.click();
+  await tick();
+  assert.deepEqual(posts(on.calls).map((c) => c.url), ['/api/requirements/4/look']);
+  const off = await openQuestions(doneAt({ brief: briefOf({ lookAtCode: false }) }), {}, turns);
+  toggleBtn(off.host).click();
+  assert.ok(off.host.querySelector('.req-step-look'));
+  assert.equal(off.host.querySelector('[data-ui="look-again-row"]'), null);
+  const locked = await openQuestions(doneAt({ brief: briefOf(), status: 'looking' }), {}, turns);
+  toggleBtn(locked.host).click();
+  assert.equal(locked.host.querySelector('[data-ui="look-again-row"]').disabled, true);
+});
+
+test('an unanswered question in a done round reads Left as an assumption', async () => {
+  const turns = [{ id: 3, kind: 'round', payload: { questions: TWO, note: '' } },
+    { id: 4, kind: 'answers', payload: { roundTurnId: 3, answers: [{ id: 'who', question: TWO[0].question, answer: 'Support' }] } },
+    { id: 6, kind: 'round', payload: { questions: [], note: 'Complete.', done: true } }];
+  const m = await openQuestions(doneAt({ rounds: 2 }), {}, turns);
+  toggleBtn(m.host).click();
+  assert.deepEqual([...m.host.querySelectorAll('.req-round-answer')].map((a) => a.textContent), ['→ Support', 'Left as an assumption']);
+  // mid-interview the same question is only not answered
+  const mid = await openQuestions(pendingFeature({ rounds: 2 }), {}, [turns[0], turns[1], { id: 9, kind: 'round', payload: { questions: QS3, note: '' } }]);
+  toggleBtn(mid.host).click();
+  assert.deepEqual([...mid.host.querySelectorAll('#req-roundlist .req-round-answer')].map((a) => a.textContent), ['→ Support', 'Not answered']);
+  const fu = await openQuestions(doneAt({ rounds: 2 }), {}, [turns[0], turns[1], { id: 6, kind: 'round', payload: { questions: [], note: '', done: true, followUp: [], askMore: true } }]);
+  toggleBtn(fu.host).click();
+  assert.deepEqual([...fu.host.querySelectorAll('.req-round-n')].map((n) => n.textContent), ['Round 1', 'Follow-up']);
+});
+
+test('Show what it found opens the rounds panel at What Worca knows', async () => {
+  const f = doneAt({ brief: briefOf(), orientation: { summary: 'Orders have a status.', files: ['src/o.js'], skipped: null, scopeType: 'project', scopeKey: 'shop-1', briefId: 3 } });
+  const turns = [...DONE_TURNS, { id: 10, kind: 'orientation', costUsd: 0, payload: { summary: 'Orders have a status. More.', files: ['src/o.js'], skipped: null } }];
+  const m = await openQuestions(f, {}, turns);
+  toggleBtn(m.host).click();
+  const show = m.host.querySelector('[data-ui="look-show"]');
+  assert.equal(show.textContent, 'Show what it found');
+  const panel = () => m.host.querySelector('#req-roundlist');
+  assert.equal(panel().lastElementChild.getAttribute('data-ui'), 'knows', 'What Worca knows ends the panel');
+  toggleBtn(m.host).click();
+  assert.equal(panel(), null);
+  let scrolled = null;
+  window.HTMLElement.prototype.scrollIntoView = function scroll() { scrolled = this; };
+  show.click();   // the row's button, whatever opened the panel first
+  assert.ok(panel(), 'the panel is open');
+  assert.equal(m.view.uiState().roundsOpen, true);
+  assert.equal(scrolled, panel().querySelector('[data-ui="knows"]'));
+  delete window.HTMLElement.prototype.scrollIntoView;
+});
+
+test('Earlier rounds row shows the one-line answer summary', async () => {
+  const two = { id: 6, kind: 'round', payload: { questions: TWO, note: '' } };
+  const turns = [ROUND_A, ANS_A, two, { id: 7, kind: 'answers', payload: { roundTurnId: 6, answers: [{ id: 'who', question: 'x', answer: 'Customers' }, { id: 'reason', question: 'y', answer: 'Optional' }] } },
+    { id: 9, kind: 'round', payload: { questions: QS3, note: '' } }];
+  const m = await openQuestions(pendingFeature({ rounds: 3 }), {}, turns);
+  const row = m.host.querySelector('.req-questions > .req-qbar');
+  assert.equal(row.querySelector('.req-qbar-sum').textContent, 'Earlier rounds · 2 done · 3 answers');
+  assert.equal(row.querySelector('.req-qbar-line').textContent, 'Customers · Optional', 'the latest finished round');
+  assert.equal(row.querySelector('button').getAttribute('aria-controls'), 'req-roundlist');
+  assert.equal(m.host.querySelector('#req-roundlist'), null);
+  row.querySelector('button').click();
+  assert.deepEqual([...m.host.querySelectorAll('#req-roundlist .req-round')].map((r) => r.getAttribute('data-round')), ['3', '6'], 'the pending round is the card');
+  assert.ok(m.host.querySelector('.req-qcard .qopts'), 'the card stays');
+  const none = await openQuestions(pendingFeature({ rounds: 0 }), {}, [LOOK(2), { id: 9, kind: 'round', payload: { questions: QS3, note: '' } }]);
+  assert.equal(none.host.querySelector('.req-questions > .req-qbar .req-qbar-sum').textContent, 'Steps so far');
+  assert.equal(none.host.querySelector('.req-qbar-line'), null);
+  const fresh = await openQuestions(pendingFeature({ rounds: 0 }), {}, [{ id: 9, kind: 'round', payload: { questions: QS3, note: '' } }]);
+  assert.equal(fresh.host.querySelector('.req-questions > .req-qbar .req-qbar-sum').textContent, 'Steps so far', 'no steps still keeps the toggle');
+});
+
+test('while Worca thinks the amber card has its head only; an archived feature has no card', async () => {
+  const m = await openQuestions(feature({ status: 'thinking', state: 'thinking', busy: true, pending: null }), {}, [ROUND_A, ANS_A]);
+  assert.ok(m.host.querySelector('.req-qcard .req-qeyebrow'));
+  assert.equal(m.host.querySelector('.req-qcard .qblock'), null);
+  assert.equal(m.host.querySelector('.req-qcard .req-finish'), null);
+  assert.equal(m.host.querySelector('.req-working').textContent, 'Worca is thinking…');
+  assert.equal(bar(m.host), null);
+  const arch = await openQuestions(feature({ status: 'archived', state: 'archived' }), {}, []);
+  assert.equal(arch.host.querySelector('.req-qcard'), null);
+  assert.equal(bar(arch.host), null, 'not done: no Questions done bar');
+  assert.match(arch.host.querySelector('.req-questions').textContent, /archived/i);
+});
+
+// ---- v5 layout: the spec card with seven tabs (plan §5, D-9 … D-12, D-19) ----
+const richFeature = (over = {}) => {
+  const f = doneFeature(over);
+  Object.assign(f.spec, { goal: { text: 'Customers cancel an unpaid order', measure: 'Fewer support calls' }, actors: ['Customer', 'Support agent'],
+    flow: ['Open the order', 'Press Cancel'], rules: ['Only unpaid orders'], edgeCases: ['Already shipped'], outOfScope: ['Partial cancel'],
+    openQuestions: ['Who refunds?'],
+    assumptions: [{ id: 'A-1', text: 'Full refund', status: 'confirmed' }, { id: 'A-2', text: 'Email the customer', status: 'open' },
+      { id: 'A-3', text: 'No partial cancel', status: 'rejected' }, { id: 'A-4', text: 'Stock goes back', status: 'open' }] });
+  return f;
+};
+const richApi = (f = richFeature(), extra = {}) => fakeApi({ ...LIST_BASE, 'GET /api/requirements/4': () => ({ feature: f, turns: [DONE_ROUND(6)] }), ...extra });
+const panels = (host) => [...host.querySelectorAll('.req-spec [role="tabpanel"]')];
+
+test('spec card: seven tabs in v5 order with role=tab, aria-selected, aria-controls and one role=tabpanel', async () => {
+  richApi();
+  const { host, view } = make();
+  await view.show('feature/4');
+  const spec = host.querySelector('section.card.req-spec.req-spec-tabs');
+  assert.equal(spec.getAttribute('aria-labelledby'), 'req-spec-h');
+  assert.equal(spec.querySelector('h2#req-spec-h').textContent, 'Spec');
+  const list = spec.querySelector('div.tabs[role="tablist"][aria-label="Spec sections"]');
+  const ts = [...list.querySelectorAll('button.tab[role="tab"]')];
+  assert.deepEqual(ts.map((t) => t.getAttribute('data-ui')), ['overview', 'flow', 'criteria', 'rules', 'assumptions', 'edge-cases', 'out-of-scope'].map((k) => `spec-tab-${k}`));
+  assert.deepEqual(ts.map((t) => t.firstChild.textContent), ['Overview', 'Main flow', 'Criteria', 'Rules', 'Assumptions', 'Edge cases', 'Out of scope']);
+  assert.deepEqual(ts.map((t) => t.getAttribute('aria-selected')), ['true', 'false', 'false', 'false', 'false', 'false', 'false']);
+  assert.deepEqual(ts.map((t) => t.getAttribute('tabindex')), ['0', '-1', '-1', '-1', '-1', '-1', '-1']);
+  assert.ok(ts.every((t) => t.id === `req-tab-${t.getAttribute('data-ui').slice(9)}` && t.getAttribute('aria-controls') === `req-tp-${t.getAttribute('data-ui').slice(9)}`));
+  assert.equal(panels(host).length, 1);
+  const p = panels(host)[0];
+  assert.equal(p.id, 'req-tp-overview');
+  assert.equal(p.getAttribute('aria-labelledby'), 'req-tab-overview');
+  assert.ok(p.classList.contains('req-tabpanel'));
+  ts[3].click();
+  assert.equal(panels(host).length, 1);
+  assert.equal(panels(host)[0].id, 'req-tp-rules');
+  assert.equal(host.querySelector('#req-tab-rules').getAttribute('aria-selected'), 'true');
+});
+
+test('spec card: arrow keys move between tabs and update the URL (replaceState, no hashchange)', async () => {
+  richApi();
+  const { host, view } = make();
+  document.body.append(host);
+  await view.show('feature/4');
+  const w = watchUrl();
+  const key = (el, k) => el.dispatchEvent(new window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+  try {
+    key(host.querySelector('#req-tab-overview'), 'ArrowRight');
+    assert.equal(document.activeElement.id, 'req-tab-flow');
+    key(document.activeElement, 'End');
+    assert.equal(document.activeElement.id, 'req-tab-out-of-scope');
+    key(document.activeElement, 'ArrowRight');
+    assert.equal(document.activeElement.id, 'req-tab-overview', 'wraps');
+    key(document.activeElement, 'ArrowLeft');
+    assert.equal(document.activeElement.id, 'req-tab-out-of-scope');
+    key(document.activeElement, 'Home');
+    assert.equal(document.activeElement.id, 'req-tab-overview');
+    assert.deepEqual(w.replaced, ['#requirements/feature/4?tab=flow', '#requirements/feature/4?tab=out-of-scope', '#requirements/feature/4',
+      '#requirements/feature/4?tab=out-of-scope', '#requirements/feature/4']);
+    await tick();
+    assert.equal(w.hashchanges(), 0);
+  } finally { w.stop(); host.remove(); }
+});
+
+test('spec card: tab badges are counts; Assumptions shows N open in amber; Overview shows a check or the open questions', async () => {
+  const f = richFeature();
+  richApi(f);
+  const { host, view } = make();
+  await view.show('feature/4');
+  const badge = (k) => host.querySelector(`#req-tab-${k} .badge`);
+  assert.equal(badge('overview').textContent, '1 open');
+  assert.ok(badge('overview').classList.contains('amber'));
+  assert.deepEqual(['flow', 'criteria', 'rules', 'edge-cases', 'out-of-scope'].map((k) => badge(k).textContent), ['2', '1', '1', '1', '1']);
+  assert.equal(badge('assumptions').textContent, '2 open');
+  assert.ok(badge('assumptions').classList.contains('amber'));
+  f.spec.openQuestions = [];
+  f.spec.assumptions.forEach((a) => { a.status = 'confirmed'; });
+  await view.changed(4);
+  assert.equal(badge('overview').textContent, '');
+  assert.ok(badge('overview').classList.contains('green'));
+  assert.ok(badge('overview').querySelector('svg'), 'the check is an icon');
+  assert.equal(badge('assumptions').textContent, '4');
+  assert.ok(!badge('assumptions').classList.contains('amber'));
+});
+
+test('spec card: Overview shows the goal, Done when, actor tiles, the open questions and jump chips that switch tabs', async () => {
+  richApi();
+  const { host, view } = make();
+  document.body.append(host);
+  await view.show('feature/4');
+  const panel = () => panels(host)[0];
+  assert.equal(panel().querySelector('[data-section="goal"] .req-goal').textContent, 'Customers cancel an unpaid order');
+  assert.equal(panel().querySelector('.req-done-when').textContent, 'Done whenFewer support calls');
+  assert.deepEqual([...panel().querySelectorAll('[data-section="actors"] h4, [data-section="actors"] .req-tiles > *')].map((x) => x.textContent),
+    ["Who it's for · edited by you", 'Customer', 'Support agent']);
+  assert.deepEqual([...panel().querySelectorAll('.req-open-qs[data-section="openQuestions"] li')].map((x) => x.textContent), ['Who refunds?']);
+  const jumps = [...panel().querySelectorAll('.req-jumps button')];
+  assert.deepEqual(jumps.map((b) => b.textContent), ['Main flow', 'Criteria', 'Rules', 'Assumptions']);
+  jumps[3].click();
+  assert.equal(panels(host)[0].id, 'req-tp-assumptions');
+  assert.equal(document.activeElement.id, 'req-tab-assumptions');
+  assert.equal(window.location.hash, '#requirements/feature/4?tab=assumptions');
+  host.querySelector('#req-tab-overview').click();
+  host.querySelector('[data-ui="spec-edit"]').click();
+  assert.equal(panel().querySelector('.req-done-when'), null, 'the editor carries the measure');
+  host.remove();
+});
+
+test('spec card: no open questions, no Open questions block', async () => {
+  const f = richFeature();
+  f.spec.openQuestions = [];
+  richApi(f);
+  const { host, view } = make();
+  await view.show('feature/4');
+  assert.equal(host.querySelector('.req-open-qs'), null);
+});
+
+test('spec card: Assumptions lists open first; Confirm N open posts confirmOpen; Confirm / Reject is a radiogroup that posts the status', async () => {
+  const f = richFeature();
+  const calls = richApi(f, { 'POST /api/requirements/4/assumptions': { feature: f, turns: [DONE_ROUND(6)] }, 'POST /api/requirements/4/assumptions/A-2': { feature: f, turns: [DONE_ROUND(6)] },
+    'POST /api/requirements/4/assumptions/A-1': { feature: f, turns: [DONE_ROUND(6)] } });
+  const { host, view } = make();
+  document.body.append(host);
+  await view.show('feature/4?tab=assumptions');
+  assert.equal(host.querySelector('.req-asm-intro').textContent, 'What Worca assumed. Confirm or reject each one; open ones are listed first.');
+  const rows = () => [...host.querySelectorAll('.req-assume[data-decide][data-v]')];
+  assert.deepEqual(rows().map((r) => [r.getAttribute('data-decide'), r.getAttribute('data-v')]),
+    [['A-2', 'open'], ['A-4', 'open'], ['A-3', 'rejected'], ['A-1', 'confirmed']]);
+  const group = rows()[0].querySelector('[role="radiogroup"]');
+  const radios = [...group.querySelectorAll('[role="radio"]')];
+  assert.deepEqual(radios.map((r) => r.getAttribute('aria-checked')), ['false', 'false']);
+  assert.deepEqual(radios.map((r) => r.getAttribute('tabindex')), ['0', '-1']);
+  assert.equal(btn(host, 'Confirm 2 open').getAttribute('data-ui'), 'confirm-all');
+  // arrows move the focus and post nothing
+  radios[0].focus();
+  radios[0].dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+  assert.equal(document.activeElement, radios[1]);
+  assert.equal(calls.filter((c) => c.method === 'POST').length, 0);
+  // a click checks
+  radios[1].click();
+  await tick(); await tick();
+  assert.deepEqual(calls.filter((c) => c.method === 'POST').map((c) => [c.url, c.body]), [['/api/requirements/4/assumptions/A-2', { status: 'rejected' }]]);
+  // pressing the checked one reopens
+  f.spec.assumptions[1].status = 'rejected';
+  await view.changed(4);
+  const reject = host.querySelector('[data-ui="reject-A-2"]');
+  assert.equal(reject.getAttribute('aria-checked'), 'true');
+  assert.ok(reject.classList.contains('on'));
+  reject.click();
+  await tick(); await tick();
+  assert.deepEqual(calls.filter((c) => c.method === 'POST').at(-1).body, { status: 'open' });
+  f.spec.assumptions[1].status = 'open';
+  await view.changed(4);
+  // Confirm N open
+  btn(host, 'Confirm 2 open').click();
+  await tick(); await tick();
+  assert.deepEqual(calls.filter((c) => c.method === 'POST').at(-1), { method: 'POST', url: '/api/requirements/4/assumptions', body: { confirmOpen: true } });
+  f.spec.assumptions.forEach((a) => { a.status = 'confirmed'; });
+  await view.changed(4);
+  assert.equal(host.querySelector('[data-ui="confirm-all"]'), null, 'only while some are open');
+  host.remove();
+});
+
+test('spec card: Edit opens the open tab\'s editor and saves with PUT …/spec/:key; hidden on Assumptions', async () => {
+  const f = richFeature();
+  const calls = richApi(f, { 'PUT /api/requirements/4/spec/goal': { feature: f, turns: [DONE_ROUND(6)] }, 'PUT /api/requirements/4/spec/rules': { feature: f, turns: [DONE_ROUND(6)] } });
+  const { host, view } = make();
+  await view.show('feature/4');
+  const edit = () => host.querySelector('.req-spec-head [data-ui="spec-edit"]');
+  assert.ok(edit().classList.contains('btn-quiet') && edit().querySelector('svg'));
+  edit().click();
+  assert.equal(host.querySelector('[data-section="goal"] .req-edit input[aria-label="Goal"]').value, 'Customers cancel an unpaid order');
+  host.querySelector('[data-section="goal"] .req-edit input[aria-label="Goal"]').value = 'New goal';
+  btn(host.querySelector('[data-section="goal"]'), 'Save').click();
+  await tick(); await tick();
+  assert.deepEqual(calls.find((c) => c.method === 'PUT').body, { value: { text: 'New goal', measure: 'Fewer support calls' } });
+  openTab(host, 'rules');
+  edit().click();
+  host.querySelector('[data-section="rules"] textarea').value = 'Only unpaid\nOnly the buyer';
+  btn(host.querySelector('[data-section="rules"]'), 'Save').click();
+  await tick(); await tick();
+  assert.deepEqual(calls.filter((c) => c.method === 'PUT').at(-1), { method: 'PUT', url: '/api/requirements/4/spec/rules', body: { value: 'Only unpaid\nOnly the buyer' } });
+  openTab(host, 'criteria');
+  edit().click();
+  assert.ok(critInput(host), 'Edit on Criteria opens Add criterion');
+  openTab(host, 'assumptions');
+  assert.equal(edit(), null);
+});
+
+test('spec card: Edit is disabled while Worca works', async () => {
+  richApi(richFeature({ busy: true, status: 'thinking' }));
+  const { host, view } = make();
+  await view.show('feature/4');
+  assert.equal(host.querySelector('[data-ui="spec-edit"]').disabled, true);
+});
+
+test('spec card: the hint beside the title follows the stage', async () => {
+  const hint = (host) => host.querySelector('.req-spec-head .req-spec-hint');
+  fakeApi({ ...LIST_BASE, 'GET /api/requirements/4': () => ({ feature: feature(), turns: [] }) });
+  let m = make();
+  await m.view.show('feature/4');
+  assert.equal(hint(m.host).textContent, 'Filling in as you answer');
+  assert.ok(hint(m.host).classList.contains('grey'));
+  richApi();
+  m = make();
+  await m.view.show('feature/4');
+  assert.equal(hint(m.host).textContent, '2 assumptions left to decide');
+  assert.ok(hint(m.host).classList.contains('amber'));
+  const f = richFeature();
+  f.spec.assumptions.forEach((a) => { a.status = 'confirmed'; });
+  richApi(f);
+  m = make();
+  await m.view.show('feature/4');
+  assert.equal(hint(m.host).textContent, 'Everything decided. Check the tabs, then start.');
+});
+
+test('show("feature/4?tab=criteria") renders the Criteria panel with its "Acceptance criteria" heading', async () => {
+  richApi();
+  const { host, view } = make();
+  await view.show('feature/4?tab=criteria');
+  assert.equal(panels(host).length, 1);
+  assert.equal(host.querySelector('[data-section="criteria"] h4').textContent, 'Acceptance criteria');
+  assert.ok(host.querySelector('[data-criterion]'));
+  assert.equal(host.querySelector('#req-tab-criteria').getAttribute('aria-selected'), 'true');
 });

@@ -26,6 +26,7 @@ test('real style.css: parts concatenate to the original, every part is ≤ 1,000
   assert.equal(parts.map((p) => p.text).join(''), css);
   for (const p of parts) assert.ok(p.text.split('\n').length - 1 <= 1000, `${p.file} over the cap`);
   assert.equal(new Set(parts.map((p) => p.file)).size, parts.length);
+  assert.ok(parts.some((p) => p.file === 'requirements/requirements-feature.css'));
 });
 test('naming.cssBlocks: rules move to their own feature by selector prefix, at-rules stay with the rule before, the bytes keep their order', () => {
   const css = '/* ---------- Plugins P7 ---------- */\n.mk-a{}\n/* the setup assistant */\n.setup-card{}\n@media (x){.setup-card{}}\n.mk-b{}\n/* naming */\n.sn-a{}\n.hint.warn{}\n';

@@ -145,6 +145,7 @@
     "chat/ref-chips.css",
     "requirements/requirements.css",
     "feature-pull/feature-pull.css",
+    "requirements/requirements-feature.css",
     "marketplace/plugin-icons.css",
     "marketplace/plugin-sheet.css",
     "marketplace/installed-tab.css",

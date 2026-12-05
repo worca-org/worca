@@ -1411,7 +1411,7 @@
       "name": "requirements",
       "doc": "docs/requirements.md",
       "routes": [],
-      "css": [],
+      "css": ["^Requirements feature page"],
       "html": [
         "<!-- ===== VIEW: REQUIREMENTS"
       ]

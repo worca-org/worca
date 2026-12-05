@@ -64,10 +64,6 @@
 .req-menu .hd-menu{position:absolute;top:calc(100% + 6px);right:0;z-index:5;min-width:200px}
 .req-menu-item{box-sizing:border-box;text-decoration:none}   /* Download .md is a link row */
 .req-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
-.req-cols{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:22px;align-items:start}
-@media (max-width:900px){.req-cols{grid-template-columns:1fr}}
-.req-left,.req-right{display:flex;flex-direction:column;gap:14px;min-width:0}
-.req-left > .qpanel,.req-left > .hint,.req-left > .req-error{margin:0}
 .req-rounds,.req-ready,.req-spec{padding:16px 18px}
 .req-card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px}
 .req-card-head h3,.req-rounds h3{margin:0;font-size:13px;font-weight:600}
@@ -96,9 +92,6 @@
 .req-check-label{flex:1;min-width:0}
 .req-check .req-check-hint{margin:0;text-align:right}
 @media (max-width:600px){.req-check{flex-wrap:wrap}.req-check .req-check-hint{flex-basis:100%;text-align:left;padding-left:26px}}
-.req-ready-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
-.req-ready-foot > .hint{margin:0}
-.req-ready-btns{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-left:auto}
 .req-start-anyway{font-size:13px}
 .req-start:disabled{opacity:.45;cursor:not-allowed;transform:none;box-shadow:none}
 /* The spec card. */
@@ -123,7 +116,6 @@
 .req-assume .req-item-text{flex:1 1 0}
 .req-assume > .req-toggle,.req-assume > .badge{flex:none}
 @media (max-width:600px){.req-assume{flex-wrap:wrap}.req-assume .req-item-text{flex:1 1 calc(100% - 64px)}.req-assume > .req-toggle{margin-left:auto}}
-.req-more{align-self:flex-start;font-size:13px}
 .req-new select,.req-new input,.req-new textarea,.req-edit input,.req-edit textarea{width:100%;box-sizing:border-box}
 .req-edit{display:flex;flex-direction:column;gap:8px;margin-top:6px}
 .req-edit .req-actions{margin:0}
@@ -134,8 +126,8 @@
 .req-q .qpanel-foot > button{max-width:100%;white-space:normal;text-wrap:balance}
 .req-error{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .req-retry{margin-left:8px}
-.req-confirm[aria-pressed="true"]{border-color:var(--green-ink);color:var(--green-ink)}
-.req-reject[aria-pressed="true"]{border-color:var(--red-ink);color:var(--red-ink)}
+.req-confirm[aria-checked="true"]{border-color:var(--green-ink);color:var(--green-ink)}
+.req-reject[aria-checked="true"]{border-color:var(--red-ink);color:var(--red-ink)}
 /* Task 8: a muted text link (the mock's `hint` links: an earlier round's Change, Ready to build's Change,
    Decide's "Show the other N"), and the start-anyway link's disabled look. */
 .req-link{appearance:none;-webkit-appearance:none;display:inline;background:none;border:0;padding:0;margin:0;font:inherit;font-size:12px;color:var(--ink-2);cursor:pointer;text-align:left;text-decoration:underline;text-underline-offset:2px}
@@ -143,8 +135,6 @@
 .req-link:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:var(--r-xs)}
 .req-start-anyway:disabled{opacity:.45;cursor:not-allowed}
 /* Decide (board Decisions.dc.html): one row per assumption, id · text · a Confirm / Reject toggle. */
-.req-left > .req-decide{margin:0;padding:16px 18px 10px}
-.req-decide .req-decide-note{margin:8px 0 4px 28px;color:var(--ink-2)}
 .req-arows{padding-left:28px}
 .req-arow{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:12px;align-items:start;padding:11px 0;border-top:1px solid var(--line);font-size:13px}
 .req-arow:last-child{border-bottom:1px solid var(--line)}
@@ -152,28 +142,11 @@
 .req-arow-text{min-width:0;overflow-wrap:anywhere}
 .req-toggle button{padding:5px 12px;font-size:12px}
 .req-toggle button.req-no.on{background:var(--red-bg);color:var(--red-ink-strong);box-shadow:none}
-.req-decide-more{display:block;margin:10px 0 0 28px}
-.req-decide .qpanel-foot{flex-wrap:wrap}
 @media (max-width:600px){
-  .req-arows,.req-decide-more{padding-left:0;margin-left:0}
-  .req-decide .req-decide-note{margin-left:0}
+  .req-arows{padding-left:0;margin-left:0}
   .req-arow{grid-template-columns:44px minmax(0,1fr)}
   .req-arow > .req-toggle{grid-column:2;justify-self:start}
 }
-/* Ready to build (board Ready.dc.html): what Start does, the workflow and branch chips with Change, Start. */
-.req-build{padding:20px 22px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px 24px;align-items:center}
-.req-build-main{display:flex;flex-direction:column;gap:6px;min-width:0}
-.req-build h3{margin:0;font-size:15px;font-weight:700}
-.req-build p{margin:0;font-size:13px;color:var(--ink-2)}
-.req-build p b{color:var(--ink);font-weight:600}
-.req-build-chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:4px}
-.req-build-choices{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px}
-.req-build-field{display:flex;flex-direction:column;gap:6px;flex:1 1 200px;min-width:0}
-.req-build-field label{font-size:12px;font-weight:600;color:var(--ink-2)}
-.req-build-field .req-build-warn{margin:0}
-.req-build-field select,.req-build-field input{box-sizing:border-box;font-size:13px}   /* the shared 32px field */
-.req-build-go:disabled{opacity:.45;cursor:not-allowed;transform:none;box-shadow:none}
-@media (max-width:600px){.req-build{grid-template-columns:1fr;padding:16px 18px}.req-build-go{justify-self:start}}
 /* Started (board Started.dc.html): the runs card, the changed-since notice, the spec version switch. */
 .req-runs{padding:16px 18px;display:flex;flex-direction:column;gap:12px}
 .req-runs .req-card-head{margin:0}
@@ -463,39 +436,9 @@ a.req-src-tag:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
   .req-spec a.req-src-tag{position:relative}
   .req-spec a.req-src-tag::after{content:"";position:absolute;inset:-13px -4px}
 }
-/* Board 18: Files for the run on Ready to build (D14). A chip is the file's Send switch. Attached (A2's .req-confirm
-   pattern): a --green-ink-strong outline and check on --panel, no fill (5.7:1 light), the name in --ink.
-   Left out: a dashed outline (an --ink-2 / --ink-3 mix, 3.7:1 on --panel), a + and the name in --ink-2 (6.6:1). One
-   weight either way, so a press never shifts the row. No strikethrough and no red: those say rejected and error. */
-.req-build-files{display:flex;flex-direction:column;gap:8px;margin-top:10px;padding-top:12px;border-top:1px solid var(--line)}
-.req-build-files-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
-.req-build-files-head h4{margin:0;font-size:var(--fs-body);font-weight:600}
-.req-build-files-head .hint{margin:0}
-.req-fpicks{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.req-fpick{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:30px;box-sizing:border-box;padding:4px 10px 4px 8px;border:1px dashed color-mix(in srgb,var(--ink-2) 35%,var(--ink-3));border-radius:var(--r-sm);background:transparent;color:var(--ink-2);font:inherit;font-size:var(--fs-meta);line-height:1.4;text-align:left;cursor:pointer}
-.req-fpick > svg{flex:none}
-.req-fpick:hover:not(:disabled):not(.on){border-style:solid;background:var(--hover)}
-.req-fpick.on{border:1px solid var(--green-ink-strong);background:var(--panel);color:var(--green-ink-strong)}
-.req-fpick.on .req-fpick-name{color:var(--ink)}
-.req-fpick:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
-.req-fpick:disabled{cursor:not-allowed}
-.req-fpick:disabled:not(.bad){opacity:.6}
-.req-fpick.bad > svg{color:var(--amber-ink-strong)}
-.req-fpick-name{min-width:0;overflow-wrap:anywhere}
-.req-fpick-state{color:var(--blue-ink-strong)}
-.req-fpick-group{margin-right:2px;font-size:var(--fs-meta);font-weight:600;color:var(--ink-2)}
-.req-build .req-build-files-note,.req-build .req-build-files-bad{margin:0;font-size:var(--fs-meta)}
-.req-build .req-build-files-bad{color:var(--amber-ink-strong)}   /* 6.1:1 on --panel */
+/* Files card: the changed-since list and the unsendable note. */
 .req-changed-body .req-changed-files{margin:0}
 .req-file-send .req-file-unsendable{flex-basis:100%;margin:4px 0 0;color:var(--amber-ink-strong)}
-/* Board 18 at phone width: a chip's hit area is 44px tall (the 28px inside its 1px border, and 8px above and below);
-   rows 14px apart, so no two areas overlap. */
-@media (max-width:600px){
-  .req-build-files{gap:14px}
-  .req-fpicks{row-gap:14px}
-  .req-fpick{position:relative}
-  .req-fpick::after{content:"";position:absolute;inset:-8px 0}
-}
 
 /* Board 19: the brief's Documents card. It is a .req-files card, so the Files card's rows, menus, alert and 44px hit
    areas apply as they are; the footer sits under a rule. A brief item's source "(from <name>)" is inline, in the hint's
@@ -508,7 +451,6 @@ a.req-src-tag:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
    full-screen sheet with Back and 44 px targets. The pressed toggle has an ink border, never a green fill; board 23 (dark) is
    these tokens and nothing else. */
 .req-help-toggle[aria-pressed="true"]{border-color:var(--ink)}
-.req-cols.with-helper{grid-template-columns:minmax(0,1fr) 420px}
 .req-moved{display:flex;flex-direction:column;gap:14px;min-width:0}
 .req-help{position:sticky;top:12px;align-self:start;display:flex;flex-direction:column;min-height:420px;max-height:calc(100vh - 96px);border:1px solid var(--line);border-radius:var(--r-md);background:var(--panel);color:var(--ink);overflow:hidden}
 .req-help-head{display:flex;align-items:center;gap:4px;padding:12px 12px 12px 18px;border-bottom:1px solid var(--line)}
@@ -541,7 +483,6 @@ a.req-src-tag:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .req-help-refusal{font-size:12px;color:var(--red-ink-strong)}
 .req-help-archived{margin:0;padding:12px 14px;border-top:1px solid var(--line)}
 @media (max-width:900px){
-  .req-cols.with-helper{grid-template-columns:1fr}
   .req-help{position:fixed;inset:0;align-self:stretch;z-index:45;min-height:0;max-height:none;border:0;border-radius:0}
   .req-help-head{padding:4px 4px 4px 8px}
   .req-help-back{display:inline-grid}
@@ -698,7 +639,7 @@ a.chip.req-export-chip:focus-visible{outline:2px solid var(--ink);outline-offset
 .req-dialog .req-report{margin-top:0}
 /* Board 31 (D20): at 900 px and narrower an export dialog is a full-screen sheet: fixed to the viewport (its size, never the
    content's), its body scrolls inside while the button row stays at the bottom, ← FEAT-7 first, the description folded behind
-   Show all, full-width buttons whose hit areas reach 44 px (::after, as .req-fpick), rows 14–18 px apart so no two overlap. */
+   Show all, full-width buttons whose hit areas reach 44 px (::after), rows 14–18 px apart so no two overlap. */
 .req-export-back{display:none}
 @media (max-width:900px){
   .viewer-modal.req-dlg-wrap.req-dlg-sheet{padding:0;place-items:stretch}

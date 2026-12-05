@@ -511,7 +511,7 @@ const globalFades = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '').split('{').sli
 test('the aria-disabled fade is scoped to the Shaper requirements buttons, not every .btn', () => {
   const css = readFileSync(new URL('../ui/public/design-system/buttons-component.css', import.meta.url), 'utf8');
   assert.deepEqual(globalFades(css), []);
-  assert.match(css, /\.shape-reqs \.btn\[aria-disabled="true"\]\{opacity:\.45/);
+  assert.match(css, /\.shape-reqs \.btn\[aria-disabled="true"\](,[^{]+)?\{opacity:\.45/);
   assert.deepEqual(globalFades('.x,.btn[aria-disabled="true"]{opacity:.45}'), ['.btn[aria-disabled="true"]'], 'the comma form is caught');
 });
 

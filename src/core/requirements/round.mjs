@@ -144,6 +144,7 @@ export function threadText(turns) {
         ? `The product owner ${{ confirmed: 'confirmed', rejected: 'rejected', open: 'reopened' }[t.payload.status] || 'changed'} assumptions ${t.payload.ids.map(asData).join(', ')}.`
         : `The product owner marked assumption ${asData(t.payload.id)} as ${asData(t.payload.status)}.`);
     } else if (t.kind === 'followup') {
+      if (t.payload.askMore === true) lines.push('The product owner asked Worca for more questions.');
       const ids = (t.payload.assumptions || []).map(asData);
       if (ids.length) lines.push(`The product owner rejected ${ids.join(' and ')} and asked Worca to ask about ${ids.length === 1 ? 'it' : 'them'}.`);
       const names = (t.payload.files || []).map((id) => fileNames.get(id)).filter(Boolean).map((n) => `“${asData(n)}”`);
@@ -184,8 +185,9 @@ export function specBlocks(feature) {
  * product brief, joins `stable` after <project_context>, and only when the scope has a usable one. A8 (D6):
  * `attachments`, the feature's files as renderAttachmentsForPrompt writes them, is the last block of `stable`, only with files.
  * A8 D8: `followUpFiles`, the names of the files added or replaced after the interview finished that this follow-up asks about.
+ * `askMore`: the product owner asked for more questions after the interview finished, with nothing rejected or added to ask about.
  */
-export function roundPromptParts({ feature, context = '', turns = [], final = false, round = 1, followUp = null, brief = null, attachments = null, followUpFiles = null }) {
+export function roundPromptParts({ feature, context = '', turns = [], final = false, round = 1, followUp = null, brief = null, attachments = null, followUpFiles = null, askMore = false }) {
   // Stable for a feature across rounds (cache-friendly: first). A7's <product_brief> goes after <project_context>, only with a brief.
   // A8's <attachments> goes last, only with files.
   const stable = [
@@ -203,8 +205,11 @@ export function roundPromptParts({ feature, context = '', turns = [], final = fa
       ? 'This is the final round: ask no questions, set "done" to true, and turn every open question into an assumption.'
       // A follow-up round is outside the cap (A2 D4): naming its number ("round 7 of at most 6") would tell
       // the model the interview is over.
-      : (followUp && followUp.length) || (followUpFiles && followUpFiles.length) ? "This is a follow-up round, outside the interview's round count."
+      : (followUp && followUp.length) || (followUpFiles && followUpFiles.length) || askMore ? "This is a follow-up round, outside the interview's round count."
         : `This is round ${round} of at most ${MAX_ROUNDS}.`,
+    ...(askMore && !final
+      ? [`The product owner finished the interview and asked for more questions: ask only what is still unclear or assumed (open assumptions, open questions, gaps in the criteria), at most ${MAX_QUESTIONS} questions. Set "done" only if nothing is worth asking.`]
+      : []),
     ...(followUp && followUp.length
       ? [`This is a follow-up round. The product owner rejected these assumptions: ${followUp.map((a) => `${asData(a.id)}: ${asData(a.text)}`).join('; ')}. Ask only what you need to replace them (at most ${MAX_QUESTIONS} questions). Keep them as rejected; never propose them again with the same meaning. Do not set "done" unless nothing is left to ask about them.`]
       : []),
@@ -354,7 +359,7 @@ export function applyRound(prev, raw, { criteriaSeq = 0, assumptionSeq = 0, fina
 
 /** Mock mode (D13): a deterministic two-round interview, never a spawn. A8 D17: the first criterion names the first file;
  *  D8: a follow-up for files asks one question per file (at most 3), each naming its file as the source. */
-export function mockRoundReply(feature, final, { followUp = null, followUpFiles = null, sources = [] } = {}) {
+export function mockRoundReply(feature, final, { followUp = null, followUpFiles = null, sources = [], askMore = false } = {}) {
   if (followUpFiles && followUpFiles.length && !final && !(followUp && followUp.length)) {
     return { spec: {}, criteria: [], assumptions: [], done: false, note: '[mock] A few questions about the new files.',
       questions: followUpFiles.slice(0, 3).map((name, i) => ({ id: `file-${i + 1}`, question: `[mock] What in ${name} matters most?`,
@@ -371,6 +376,11 @@ export function mockRoundReply(feature, final, { followUp = null, followUpFiles 
       done: false,
       note: '[mock] A few questions about the rejected assumptions.',
     };
+  }
+  if (askMore && !final) {
+    return { spec: {}, criteria: [], assumptions: [], done: false, note: '[mock] One more question.',
+      questions: [{ id: 'more-1', question: '[mock] Anything else to pin down?', options: ['No, that is all', 'Yes: the edge cases'],
+        recommended: 'No, that is all', why: 'You asked for more questions.' }] };
   }
   const first = feature.rounds === 0 && !final;
   return {

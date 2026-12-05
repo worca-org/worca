@@ -146,9 +146,11 @@ test('a conflicting note started anyway sends noteOverrides; a NOT_READY answer 
 });
 
 const LIVE = [start({ run: { status: 'running', phase: 'plan', costUsd: 0.1, href: '#running/r0' } })];
+// the rail's Start is "Run started" (off) until the spec changed since the run began: then it is "Start again"
+const CHANGED = [{ kind: 'goal', field: 'text', before: 'a', after: 'b' }];
 
 test('a live run: the confirm comes before the overlay, Cancel stops, and confirming sends confirmRunning', async () => {
-  const calls = fakeApi({ ...BASE(() => feature({ state: 'ready', starts: LIVE })), 'POST /api/requirements/4/start': STARTED });
+  const calls = fakeApi({ ...BASE(() => feature({ state: 'ready', starts: LIVE, changedSinceStart: CHANGED })), 'POST /api/requirements/4/start': STARTED });
   const { host, view } = make();
   await view.show('feature/4');
   host.querySelector('[data-ui="start-go"]').click();

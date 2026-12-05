@@ -814,13 +814,15 @@ test('thread: each round says what it ran on and its cost, right-aligned, with i
     roundTurn(2, { notices: [STEP_NOTICE] }), answersTurn(3, 2),
     roundTurn(4, { model: 'gem-flash', modelLabel: 'Gemini Flash', engine: 'gemini', costUsd: 0.04, costKind: 'estimated',
       notices: ["Repo not read: Gemini CLI can't read the repo.", 'Cost estimated: Gemini CLI reports none.'] })] });
+  host.querySelector('[data-ui="rounds-toggle"]').click();
+  await settle();
   const r1 = host.querySelector('.req-round[data-round="2"]');
   assert.equal(text(r1.querySelector('.req-round-n')), 'Round 1');
   assert.equal(text(r1.querySelector('.req-step-meta')), 'GPT-5.6 Sol on OpenAI Codex · $0.03');
   assert.deepEqual(noticeLines(r1), [STEP_NOTICE]);
   assert.ok(!r1.querySelector('.amber'), 'notices are never amber');
   assert.ok(r1.querySelector('ul[aria-label] li svg'), 'with the info icon');
-  const q = host.querySelector('.qpanel');
+  const q = host.querySelector('.req-qcard');
   assert.equal(text(q.querySelector('.req-step-meta')), 'Gemini Flash on Gemini CLI · ≈$0.04');
   assert.deepEqual(noticeLines(q), ["Repo not read: Gemini CLI can't read the repo.", 'Cost estimated: Gemini CLI reports none.']);
 });
@@ -829,9 +831,11 @@ test('thread: an unknown cost says "cost unknown", never $0.00; a Claude round w
   const { host } = await openFeature({ f: F9({ status: 'done', state: 'done' }), turns: [
     roundTurn(2, { costUsd: null, costKind: 'unknown' }), answersTurn(3, 2),
     roundTurn(4, { model: 'claude-opus-5-5', modelLabel: 'Opus 5.5', engine: 'claude', costUsd: null, costKind: null }), answersTurn(5, 4)] });
+  host.querySelector('[data-ui="rounds-toggle"]').click();
+  await settle();
   assert.equal(text(host.querySelector('.req-round[data-round="2"] .req-step-meta')), 'GPT-5.6 Sol on OpenAI Codex · cost unknown');
   assert.equal(text(host.querySelector('.req-round[data-round="4"] .req-step-meta')), 'Opus 5.5 on Claude Code');
-  assert.ok(!/\$0\.00/.test(host.querySelector('.req-left').textContent));
+  assert.ok(!/\$0\.00/.test(host.querySelector('.req-feature-page').textContent));
 });
 
 test('thread: the code look is a step row in turn order: "Code look · 3 files", what ran it, the first sentence, Show what it found', async () => {
@@ -839,6 +843,8 @@ test('thread: the code look is a step row in turn order: "Code look · 3 files",
   window.HTMLElement.prototype.scrollIntoView = function scroll() { scrolled.push(this.className); };
   const { host } = await openFeature({ f: F9({ orientation: { summary: 'x', files: ['/a.js'], skipped: null } }),
     turns: [lookTurn(1), roundTurn(2), answersTurn(3, 2)] });
+  host.querySelector('[data-ui="rounds-toggle"]').click();
+  await settle();
   const rows = [...host.querySelectorAll('.req-rounds > .req-round, .req-rounds > .req-step')];
   assert.deepEqual(rows.map((r) => r.className.includes('req-step-look')), [true, false], 'the look first, then Round 1');
   const row = rows[0];
@@ -858,20 +864,27 @@ test('thread: the code look is a step row in turn order: "Code look · 3 files",
 test('thread: a look with no files has no count; the first sentence is at most 200 characters', async () => {
   const long = `${'word '.repeat(80)}end.`;
   const { host } = await openFeature({ turns: [lookTurn(1, { payload: { summary: long, files: [], skipped: null } })] });
+  host.querySelector('[data-ui="rounds-toggle"]').click();
+  await settle();
   assert.equal(text(host.querySelector('.req-step-look .req-round-n')), 'Code look');
   assert.ok(host.querySelector('.req-step-look .req-step-first').textContent.length <= 200);
 });
 
-test('thread: a look skipped for the harness is a row with its notice and no button; a look skipped for the brief adds no row', async () => {
+test('thread: a look skipped for the harness is a row with its notice and no Show what it found; a look skipped for the brief adds no row', async () => {
   const skippedEngine = turn(1, 'orientation', { engine: 'gemini', notices: ["Repo not read: Gemini CLI can't read the repo."], payload: { summary: '', files: [], skipped: 'engine' } });
   const { host } = await openFeature({ f: F9({ orientation: { summary: '', files: [], skipped: 'engine' } }), turns: [skippedEngine] });
+  host.querySelector('[data-ui="rounds-toggle"]').click();
+  await settle();
   const row = host.querySelector('.req-step-look');
   assert.equal(text(row.querySelector('.req-round-n')), 'Code look');
   assert.equal(text(row.querySelector('.req-step-meta')), 'Gemini CLI');
   assert.deepEqual(noticeLines(row), ["Repo not read: Gemini CLI can't read the repo."]);
-  assert.equal(row.querySelector('button'), null);
+  assert.equal(row.querySelector('[data-ui="look-show"]'), null, 'no Show what it found');
   const brief = await openFeature({ f: F9({ orientation: { summary: '', files: [], skipped: 'brief' } }),
     turns: [turn(1, 'orientation', { payload: { summary: '', files: [], skipped: 'brief' } })] });
+  brief.view.uiState().roundsOpen = true;   // no step to toggle the panel with; the Code look box ends the panel
+  await brief.view.show('feature/4');
+  await settle();
   assert.equal(brief.host.querySelector('.req-step-look'), null);
   assert.equal(text(brief.host.querySelector('details.req-orient p')), 'Worca has not done a code look for this feature.');
 });
@@ -879,6 +892,8 @@ test('thread: a look skipped for the harness is a row with its notice and no but
 test('thread: a model turn is one plain row "You switched this feature to <model> on <Harness> · <time>"', async () => {
   const { host } = await openFeature({ turns: [roundTurn(2), answersTurn(3, 2),
     turn(4, 'model', { at: '2026-11-09T14:02:00', payload: { engine: 'gemini', model: 'gem-flash', effort: null, from: { engine: 'codex', model: 'gpt-sol' } } })] });
+  host.querySelector('[data-ui="rounds-toggle"]').click();
+  await settle();
   const row = host.querySelector('.req-step-switch');
   assert.equal(text(row), 'You switched this feature to gem-flash on Gemini CLI · 9 Nov, 14:02');
   assert.equal(row.querySelector('button'), null);

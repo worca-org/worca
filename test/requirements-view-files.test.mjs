@@ -43,6 +43,11 @@ const text = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : null);
 const mkFile = (name, content, type = 'text/plain') => new window.File([content], name, { type });
 const drop = (el, files) => { const ev = new window.Event('drop', { bubbles: true, cancelable: true }); ev.dataTransfer = { types: ['Files'], files }; el.dispatchEvent(ev); };
 const overCap = (name) => mkFile(name, 'x'.repeat(25 * 1024 * 1024 + 1));   // the one refusal left: over 25 MB
+/** A row's chevron opens its body (idempotent: a row already open stays open). */
+const openRow = (host, id = 'ratt_00000000000a') => {
+  const b = host.querySelector(`[data-ui="file-open-${id}"]`);
+  if (b && b.getAttribute('aria-expanded') !== 'true') b.click();
+};
 const pick = (input, files) => { Object.defineProperty(input, 'files', { value: files, configurable: true }); input.dispatchEvent(new window.Event('change')); };
 
 const INTERVIEW = { model: 'claude-opus-5-5', label: 'Opus 5.5', effort: 'medium', source: 'default' };
@@ -275,23 +280,24 @@ test('style.css: board 15 rules inside the Requirements block, tokens only', () 
 
 // ── board 16: the Files card ─────────────────
 
-test('board 16: the Files card follows Ready to start? in the right column; head, hint, Add files, the privacy note; the header chip "N files"', async () => {
+test('board 16: the Files card follows the Start card in the rail; head, Add files, the privacy note', async () => {
   const { host } = await openFeature(feature());
-  const right = host.querySelector('.req-right');
-  const card = right.querySelector('section[aria-label="Files"]');
-  assert.ok(right.firstElementChild.classList.contains('req-ready'), "A2's Ready panel stays first (test/requirements-view.test.mjs, \"first in the right column\")");
-  assert.equal(card.previousElementSibling, right.querySelector('.req-ready'), 'the Files card comes right after it, as boards 16 and 18 place it');
+  const rail = host.querySelector('.req-rail');
+  const card = rail.querySelector('section[aria-label="Files"]');
+  assert.deepEqual([card.className, card.getAttribute('data-ui')], ['card req-files req-rail-files', 'files-card']);
+  assert.ok(rail.firstElementChild.classList.contains('req-rail-start'), 'the Start card stays first');
+  assert.equal(card.previousElementSibling, rail.querySelector('.req-rail-start'), 'the Files card comes right after it');
   assert.equal(card.querySelector('h3').textContent, 'Files · 1');
-  assert.equal(card.querySelector('.req-files-head .hint').textContent, 'Worca reads each one once and uses what it took from it in every round.');
+  assert.equal(card.querySelector('h3').getAttribute('tabindex'), '-1');
   assert.equal(card.querySelector('[data-ui="files-add"]').textContent, 'Add files');
   assert.ok(card.querySelector('.req-files-privacy'));
-  assert.ok([...host.querySelectorAll('.req-chips .chip')].some((c) => c.textContent === '1 file'));
 });
 
 test('board 16: a read file: the name opens it, kind · size · read for $X, the pencil, What Worca took from it, the switch', async () => {
   const long = 'x'.repeat(300);
   const { host, calls } = await openFeature(feature({ attachments: [att({ summary: long, mentions: ['R-po-1'],
     asks: [{ question: 'What about refunds?', answer: '4 ask for store credit.' }] })] }), { 'PATCH /api/requirements/4/attachments/ratt_00000000000a': { feature: feature(), turns: [] } });
+  openRow(host);
   const row = host.querySelector('.req-file[data-file="ratt_00000000000a"]');
   const name = row.querySelector('.req-file-name');
   assert.deepEqual([name.textContent, name.getAttribute('href'), name.getAttribute('target')], ['support-tickets.pdf', '/api/requirements/4/attachments/ratt_00000000000a', '_blank']);
@@ -304,7 +310,8 @@ test('board 16: a read file: the name opens it, kind · size · read for $X, the
   assert.equal(text(host.querySelector('.req-file-ask')), 'Q: What about refunds? 4 ask for store credit.');
   const sw = host.querySelector('[data-ui="file-send-ratt_00000000000a"]');
   assert.deepEqual([sw.getAttribute('role'), sw.getAttribute('aria-label'), sw.checked], ['switch', 'Send support-tickets.pdf with the run', false]);
-  assert.equal(text(sw.closest('.req-file-send')), 'Send with the run The spec mentions this file (R-po-1).');
+  assert.equal(text(sw.closest('.req-file-switch')), '', 'no visible label: the aria-label names it');
+  assert.equal(text(host.querySelector('.req-files-note')), 'Left out, a file still shaped the spec through what Worca took from it. The spec mentions support-tickets.pdf (R-po-1).');
   sw.checked = true;
   sw.dispatchEvent(new window.Event('change'));
   await settle();
@@ -314,7 +321,9 @@ test('board 16: a read file: the name opens it, kind · size · read for $X, the
 test('board 16: "· edited by you"; the pencil opens the editor, Save sends the text (1500 at most), Cancel closes', async () => {
   const route = 'PATCH /api/requirements/4/attachments/ratt_00000000000a';
   const { host, calls } = await openFeature(feature({ attachments: [att({ summaryEdited: true })] }), { [route]: { feature: feature(), turns: [] } });
+  openRow(host);
   assert.equal(text(host.querySelector('.req-file-cap')), 'What Worca took from it · edited by you');
+  openRow(host);
   host.querySelector('.req-file-pencil').click();
   const ta = host.querySelector('[data-ui="file-edit-text-ratt_00000000000a"]');
   assert.deepEqual([ta.value, ta.getAttribute('maxlength'), document.activeElement === ta], [att().summary, '1500', true]);
@@ -338,6 +347,7 @@ test('board 16: reading (with and without an estimate), failed with each reason 
   const again = 'POST /api/requirements/4/attachments/ratt_000000000003/read-again';
   const { host, calls } = await openFeature(feature({ attachments: states.map((a) => ({ ...a, href: `/api/requirements/4/attachments/${a.id}` })) }), { [again]: { feature: feature(), turns: [] } });
   const row = (id) => host.querySelector(`.req-file[data-file="${id}"]`);
+  for (const id of ['ratt_000000000001', 'ratt_000000000002', 'ratt_000000000007']) openRow(host, id);
   const badge = row('ratt_000000000001').querySelector('.badge.blue');
   assert.deepEqual([badge.textContent, badge.getAttribute('role')], ['Reading…', 'status']);
   assert.equal(row('ratt_000000000001').querySelector('.req-file-state').textContent, 'Worca is reading it (about $0.12). The next round uses it.');
@@ -355,6 +365,7 @@ test('board 16: reading (with and without an estimate), failed with each reason 
   assert.equal(row('ratt_000000000007').querySelector('.req-file-state').textContent,
     'The Requirements budget is used up for this month. Worca reads it when the budget allows; until then the interview lists it by name only.');
   const week = await openFeature(feature({ resetPeriod: 'weekly', attachments: [states[6]] }));
+  openRow(week.host, 'ratt_000000000007');
   assert.match(week.host.querySelector('.req-file-state').textContent, /used up for this week\./);
   for (const id of ['ratt_000000000001', 'ratt_000000000003', 'ratt_000000000007']) assert.equal(row(id).querySelector('.req-file-pencil'), null, id);
   // D1: every file has its switch, except while it is being read (a file Worca could not read may still go to the run)
@@ -368,6 +379,7 @@ test('board 16: no files yet; Add files is disabled while the feature is busy or
   const busy = await openFeature(feature({ busy: true, status: 'thinking', state: 'thinking' }));
   assert.equal(busy.host.querySelector('[data-ui="files-add"]').disabled, true);
   const old = await openFeature(feature({ attachments: [att({ history: [{ at: '2026-10-19T08:00:00Z', name: 'old.pdf', summary: 'Before.', reason: 'replaced' }] })] }));
+  openRow(old.host);
   const h = old.host.querySelector('.req-file-history');
   assert.deepEqual([h.tagName, h.getAttribute('data-min-level'), h.querySelector('summary').textContent], ['DETAILS', 'advanced', 'Earlier text (1)']);
   assert.equal(text(h.querySelector('li')), '2026-10-19 · old.pdf Before.');
@@ -386,8 +398,11 @@ test('board 16: Add files posts the accepted picks and names the refused ones in
 test('a question that came from a file says "From <name>:" before its why; What Worca knows says "and the files below"', async () => {
   const q = [{ id: 'when', question: 'Until when?', options: ['Label', 'Pick-up'], recommended: 'Label', why: '38 of the 52 tickets came before pick-up.', source: 'support-tickets.pdf' }];
   const brief = { id: 3, status: 'ready', madeAt: new Date().toISOString(), sources: [], matches: ['Orders'], matchesMore: 0, lookAtCode: true };
-  const { host } = await openFeature(feature({ pending: { turnId: 9, questions: q, note: '' }, brief, orientation: { summary: '', files: [], skipped: 'brief' } }));
+  const { host, view } = await openFeature(feature({ pending: { turnId: 9, questions: q, note: '' }, brief, orientation: { summary: '', files: [], skipped: 'brief' } }));
   assert.equal(text(host.querySelector('.req-why')), 'From support-tickets.pdf: 38 of the 52 tickets came before pick-up.');
+  view.uiState().roundsOpen = true;   // What Worca knows ends the rounds panel
+  await view.show('feature/4');
+  await settle();
   assert.equal(host.querySelector('.req-knows-text').textContent,
     'Worca works from the shop brief and the files below. Orders is described in the brief. It has not done a code look for this feature.');
 });
@@ -427,9 +442,11 @@ test("board 16/20: a file's ⋯ is named for it and opens a menu with Open and E
 test('a11y: the focus after Save and Cancel goes back to the pencil, after Show all to the text, after Try again to the file name', async () => {
   const route = 'PATCH /api/requirements/4/attachments/ratt_00000000000a';
   const { host } = await openFeature(feature({ attachments: [att({ summary: 'y'.repeat(300) })] }), { [route]: { feature: feature(), turns: [] } });
+  openRow(host);
   host.querySelector('.req-file-pencil').click();
   [...host.querySelectorAll('.req-file-edit button')].find((b) => b.textContent === 'Cancel').click();
   assert.equal(document.activeElement.getAttribute('data-ui'), 'file-edit-ratt_00000000000a', 'Cancel');
+  openRow(host);
   host.querySelector('.req-file-pencil').click();
   host.querySelector('[data-ui="file-save-ratt_00000000000a"]').click();
   await settle();
@@ -499,6 +516,7 @@ test('uploads: a pick over 100 MB goes in two requests; the server\'s 409 "Try a
 test('XSS: a file name and a summary are text, never markup', async () => {
   const evil = '<img src=x onerror=alert(1)>.md';
   const { host } = await openFeature(feature({ attachments: [att({ name: evil, summary: '<script>alert(1)</script><b>bold</b>', mentions: ['R-po-1'] })] }));
+  openRow(host);
   assert.equal(host.querySelector('.req-files img'), null);
   assert.equal(host.querySelector('.req-files script'), null);
   assert.equal(host.querySelector('.req-files .req-file-took b'), null);
@@ -538,6 +556,7 @@ test('style.css: the "Reading N files…" badge takes --blue-ink-strong on --blu
 
 test('the summary editor: Escape cancels and hands the focus back to the pencil; nothing is sent', async () => {
   const { host, calls } = await openFeature(feature());
+  openRow(host);
   host.querySelector('.req-file-pencil').click();
   const ta = host.querySelector('[data-ui="file-edit-text-ratt_00000000000a"]');
   ta.value = 'Half typed';
@@ -547,6 +566,7 @@ test('the summary editor: Escape cancels and hands the focus back to the pencil;
   assert.equal(ev.defaultPrevented, true);
   assert.equal(host.querySelector('[data-ui="file-edit-text-ratt_00000000000a"]'), null, 'the editor is closed');
   assert.equal(document.activeElement.getAttribute('data-ui'), 'file-edit-ratt_00000000000a');
+  openRow(host);
   host.querySelector('.req-file-pencil').click();
   assert.equal(host.querySelector('[data-ui="file-edit-text-ratt_00000000000a"]').value, att().summary, 'a new edit starts from the text, not the cancelled draft');
   assert.equal(calls.filter((c) => c.method !== 'GET').length, 0);
@@ -554,6 +574,7 @@ test('the summary editor: Escape cancels and hands the focus back to the pencil;
 
 test('the summary editor keeps its text, focus and caret across a live repaint', async () => {
   const { host, view } = await openFeature(feature());
+  openRow(host);
   host.querySelector('.req-file-pencil').click();
   let ta = host.querySelector('[data-ui="file-edit-text-ratt_00000000000a"]');
   ta.value = 'abcdefgh';
@@ -570,6 +591,7 @@ test('the summary editor keeps its text, focus and caret across a live repaint',
 test('a draft whose file is read again (or loses its text) under the open editor is dropped, and the card says "Worca is reading this file."', async () => {
   let f = feature();
   const { host, view } = await openFeature(null, { 'GET /api/requirements/4': () => ({ feature: f, turns: [] }) });
+  openRow(host);
   host.querySelector('.req-file-pencil').click();
   const ta = host.querySelector('[data-ui="file-edit-text-ratt_00000000000a"]');
   ta.value = 'Mine';
@@ -583,6 +605,7 @@ test('a draft whose file is read again (or loses its text) under the open editor
   f = feature();
   await view.changed(4);
   assert.deepEqual([line.hidden, line.textContent], [true, ''], 'cleared on the next paint once no file is read');
+  openRow(host);
   host.querySelector('.req-file-pencil').click();
   f = feature({ attachments: [att({ status: 'failed', summary: '', error: { code: 'TIMEOUT', message: 'x' } })] });
   await view.changed(4);
@@ -711,6 +734,7 @@ test('Ask: the budget refusal shows in the panel, word for word, and keeps the q
 
 test('a failed ask says so under the file, one alert node across repaints', async () => {
   const { host, view } = await openFeature(feature({ attachments: [att({ error: { code: 'TIMEOUT', message: 'x', job: 'ask', question: 'Refunds?', at: 't1' } })] }));
+  openRow(host);
   const line = host.querySelector('.req-file-ask-failed');
   assert.deepEqual([line.getAttribute('role'), line.textContent], ['alert', 'Worca could not answer “Refunds?”: it ran out of time.']);
   await view.changed(4);
@@ -839,11 +863,15 @@ test('D13: the spec card shows a source as a tag after the text, a link while th
   const spec = { ...feature().spec, criteria: [{ id: 'R-po-1', text: 'Cancel until printed', source: 'support-tickets.pdf' }, { id: 'R-po-2', text: 'Plain' }],
     assumptions: [{ id: 'A-1', text: 'Card refunds', status: 'open', source: 'gone.md' }, { id: 'A-2', text: 'From the brief', status: 'open', source: 'Policy.MD' }] };
   const { host } = await openFeature(feature({ spec, briefDocuments: [att({ id: 'ratt_00000000000f', name: 'policy.md', kind: 'text', href: '/api/requirements/brief/project/shop-1/documents/ratt_00000000000f' })] }));
+  host.querySelector('[data-ui="spec-tab-criteria"]').click();
+  await settle();
   const tag = host.querySelector('[data-criterion="R-po-1"] .req-src-tag');
   assert.deepEqual([tag.tagName, tag.textContent, tag.getAttribute('href'), tag.getAttribute('target')], ['A', 'from support-tickets.pdf', HREF, '_blank']);
   assert.deepEqual([tag.parentElement.className, tag.parentElement.firstChild.textContent], ['req-item-text', 'Cancel until printed'], 'after the text, in its line');
   assert.equal(tag.querySelector('svg').getAttribute('aria-hidden'), 'true');
   assert.equal(host.querySelector('[data-criterion="R-po-2"] .req-src-tag'), null);
+  host.querySelector('[data-ui="spec-tab-assumptions"]').click();
+  await settle();
   const gone = host.querySelector('[data-assumption="A-1"] .req-src-tag');
   assert.deepEqual([gone.tagName, gone.textContent], ['SPAN', 'from gone.md']);
   const doc = host.querySelector('[data-assumption="A-2"] .req-src-tag');
@@ -855,6 +883,8 @@ test('D13: a removed file\'s tag loses its link on the next paint', async () => 
   let f = feature({ spec });
   const { host } = await openFeature(null, { 'GET /api/requirements/4': () => ({ feature: f, turns: [] }),
     [`DELETE ${HREF}`]: () => { f = feature({ spec, attachments: [] }); return OK; } });
+  host.querySelector('[data-ui="spec-tab-criteria"]').click();
+  await settle();
   assert.equal(host.querySelector('.req-src-tag').tagName, 'A');
   item(host, 'Remove').click();
   await settle();
@@ -865,6 +895,9 @@ test('XSS: a question, an answer and a source are text, never markup', async () 
   const bad = '<img src=x onerror="window.__pwn=1">';
   const spec = { ...feature().spec, criteria: [{ id: 'R-po-1', text: 'x', source: bad }] };
   const { host } = await openFeature(feature({ spec, attachments: [att({ asks: [{ question: bad, answer: bad }], error: { code: 'X', message: bad, job: 'ask', question: bad } })] }));
+  assert.equal(host.querySelectorAll('img').length, 0);
+  host.querySelector('[data-ui="spec-tab-criteria"]').click();
+  await settle();
   assert.equal(host.querySelectorAll('img').length, 0);
   assert.ok(host.querySelector('.req-src-tag').textContent.includes('<img'));
 });
@@ -929,6 +962,8 @@ test("a source naming a file's earlier version keeps its link to the file that r
   const { host } = await openFeature(feature({ spec, attachments: [att({ history: [
     { at: '2026-10-19T08:00:00Z', name: 'tickets-sept.pdf', summary: 'old', reason: 'replaced' },
     { at: '2026-10-18T08:00:00Z', name: 'notes.md', summary: 'old', reason: 'read-again' }] })] }));
+  host.querySelector('[data-ui="spec-tab-criteria"]').click();
+  await settle();
   const renamed = host.querySelector('[data-criterion="R-po-1"] .req-src-tag');
   assert.deepEqual([renamed.tagName, renamed.getAttribute('href')], ['A', HREF]);
   assert.equal(host.querySelector('[data-criterion="R-po-2"] .req-src-tag').tagName, 'SPAN', 'only a replaced version counts');
@@ -937,6 +972,8 @@ test("a source naming a file's earlier version keeps its link to the file that r
 test('a source link is named "from <name>" for screen readers', async () => {
   const spec = { ...feature().spec, criteria: [{ id: 'R-po-1', text: 'x', source: 'support-tickets.pdf' }] };
   const { host } = await openFeature(feature({ spec }));
+  host.querySelector('[data-ui="spec-tab-criteria"]').click();
+  await settle();
   const tag = host.querySelector('.req-src-tag');
   assert.deepEqual([tag.querySelector('.sr-only').textContent, tag.lastChild.textContent], ['from ', 'support-tickets.pdf']);
 });
@@ -991,149 +1028,158 @@ test('Replace with a newer version… hands the focus to the ⋯ before the pick
   assert.equal(document.activeElement.getAttribute('data-ui'), 'file-more-ratt_00000000000a');
   assert.equal(document.querySelector('.req-dialog'), null, 'nothing picked: no dialog');
 });
-// ── board 18: Ready to build, Files for the run ─────────────────
+// ── the rail's Files card: the send switches (board 18, D14; D-20) ─────────────────
 const DOC_HREF = '/api/requirements/brief/project/shop-1/documents/ratt_0000000000d1';
 const doc = (over = {}) => { const { sendWithRun, ...rest } = att(); return { ...rest, id: 'ratt_0000000000d1', name: 'glossary.pdf', sendWithEveryRun: true, href: DOC_HREF, ...over }; };
 const ready = (over = {}) => feature({ status: 'done', state: 'ready', readiness: readiness(true), ...over });
+const fileHref = (id) => `/api/requirements/4/attachments/${id}`;
 
-test('board 18: the row (role=group): "n of m go with it", a chip per file then From the brief; the notes and the mentions', async () => {
-  const f = ready({ attachments: [att({ sendWithRun: true, mentions: ['R-po-3'] }), att({ id: 'ratt_00000000000b', name: 'refund-policy.md', sendWithRun: false,
-    href: '/api/requirements/4/attachments/ratt_00000000000b' })], briefDocuments: [doc()] });
-  const { host } = await openFeature(f);
-  const row = host.querySelector('.req-build .req-build-files');
-  assert.deepEqual([row.getAttribute('role'), row.querySelector('h4').textContent, row.querySelector('.req-build-files-head .hint').textContent],
-    ['group', 'Files for the run', '2 of 3 go with it · click a file to add or leave it out']);
-  assert.equal(document.getElementById(row.getAttribute('aria-labelledby')), row.querySelector('h4'));
-  const chips = [...row.querySelectorAll('.req-fpick')];
-  assert.deepEqual(chips.map((c) => [c.textContent, c.getAttribute('aria-pressed'), c.getAttribute('aria-label')]), [
-    ['support-tickets.pdf', 'true', 'Send support-tickets.pdf with the run'], ['refund-policy.md', 'false', 'Send refund-policy.md with the run'],
-    ['glossary.pdf', 'true', 'Send glossary.pdf with every run']]);
-  assert.equal(row.querySelector('.req-fpick-group').textContent, 'From the brief');
-  assert.equal(text(row.querySelector('.req-build-files-note')), 'Left out, a file still shaped the spec through what Worca took from it. The spec mentions support-tickets.pdf (R-po-3).');
+test('status mapping: done read, downloading, reading and unread-budget queued, failed red with Try again visible on a closed row', async () => {
+  const states = [['done', 'ratt_000000000001'], ['downloading', 'ratt_000000000002'], ['reading', 'ratt_000000000003'], ['unread-budget', 'ratt_000000000004'],
+    ['failed', 'ratt_000000000005'], ['mystery', 'ratt_000000000006']];
+  const attachments = states.map(([status, id]) => att({ id, name: `${status}.md`, status, href: fileHref(id), summary: status === 'done' ? 'x' : '',
+    error: status === 'failed' ? { code: 'TIMEOUT', message: 'x' } : null }));
+  const { host } = await openFeature(ready({ attachments }));
+  const rows = [...host.querySelectorAll('.req-rail-files .req-file[data-file]')];
+  assert.deepEqual(rows.map((r) => [r.querySelector('.req-fdot').getAttribute('data-state'), text(r.querySelector('.req-file-word'))]),
+    [['read', 'read'], ['queued', 'queued'], ['queued', 'queued'], ['queued', 'queued'], ['failed', 'failed'], ['queued', 'queued']]);
+  const failed = rows[4];
+  assert.equal(failed.querySelector('.req-file-body'), null, 'closed');
+  assert.equal(failed.querySelector('.req-file-open').getAttribute('aria-expanded'), 'false');
+  assert.equal(failed.querySelector('.req-file-failed').getAttribute('role'), 'alert');
+  assert.equal(failed.querySelector('[data-ui="file-retry-ratt_000000000005"]').textContent, 'Try again');
+  assert.equal(rows[0].querySelector('.req-file-failed'), null);
 });
 
-test('board 18: the mentions are one sentence: "The spec mentions a.pdf (R-po-3) and b.md (R-po-5, A-1)."', async () => {
-  const mk = (id, name, mentions) => att({ id, name, mentions, href: `/api/requirements/4/attachments/${id}` });
+test('the send switch PATCHes sendWithRun; disabled while locked; an unsendable file can be switched off but not on and says why on a closed row', async () => {
+  const stuck = att({ status: 'failed', summary: '', sendable: false, error: { code: 'STORE_FAILED', message: 'Worca could not store the new version. Replace it again.' } });
+  const gone = att({ id: 'ratt_00000000000b', name: 'notes.md', sendable: false, sendWithRun: true, href: fileHref('ratt_00000000000b') });
+  // a read that failed on a temporary copy, its body fine: the server says it can go, whatever the error's words
+  const copy = att({ id: 'ratt_00000000000c', name: 'slow.png', status: 'failed', summary: '', sendable: true,
+    error: { code: 'FAILED', message: 'Worca could not open the stored file. Remove it and attach it again.' }, href: fileHref('ratt_00000000000c') });
+  const { host, calls } = await openFeature(ready({ attachments: [stuck, gone, copy] }), { [`PATCH ${fileHref('ratt_00000000000b')}`]: OK, [`PATCH ${fileHref('ratt_00000000000c')}`]: OK });
+  const sw = (id) => host.querySelector(`[data-ui="file-send-${id}"]`);
+  assert.deepEqual(['ratt_00000000000a', 'ratt_00000000000b', 'ratt_00000000000c'].map((id) => sw(id).disabled), [true, false, false]);
+  assert.deepEqual([sw('ratt_00000000000a').getAttribute('role'), sw('ratt_00000000000a').getAttribute('aria-label'), sw('ratt_00000000000a').closest('.req-file-switch').textContent],
+    ['switch', 'Send support-tickets.pdf with the run', ''], 'no visible label');
+  const why = (name) => `${name} cannot go with the run: Worca could not open the stored file. Replace it, or leave it out of the run.`;
+  const lines = [...host.querySelectorAll('.req-rail-files .req-file-unsendable')];
+  assert.deepEqual(lines.map((l) => l.textContent), [why('support-tickets.pdf'), why('notes.md')]);
+  assert.ok(lines.every((l) => !l.closest('.req-file-body')), 'on the closed row, outside its body');
+  assert.equal(document.getElementById(sw('ratt_00000000000a').getAttribute('aria-describedby')), lines[0]);
+  assert.equal(document.getElementById(sw('ratt_00000000000b').getAttribute('aria-describedby')), lines[1]);
+  assert.equal(sw('ratt_00000000000c').hasAttribute('aria-describedby'), false);
+  for (const id of ['ratt_00000000000b', 'ratt_00000000000c']) { sw(id).checked = !sw(id).checked; sw(id).dispatchEvent(new window.Event('change')); await settle(); }
+  assert.deepEqual(calls.filter((x) => x.method === 'PATCH').map((x) => [x.url, x.body]),
+    [[fileHref('ratt_00000000000b'), { sendWithRun: false }], [fileHref('ratt_00000000000c'), { sendWithRun: true }]]);
+  const locked = await openFeature(feature({ busy: true, status: 'thinking', state: 'thinking' }));
+  assert.equal(locked.host.querySelector('[data-ui="file-send-ratt_00000000000a"]').disabled, true, 'locked with the feature');
+});
+
+test('a file being read has no switch (D1); a brief document being read keeps its switch, disabled', async () => {
+  const { host } = await openFeature(ready({ attachments: [att({ status: 'reading', sendWithRun: true, summary: '' })], briefDocuments: [doc({ status: 'reading' })] }));
+  assert.equal(host.querySelector('[data-ui="file-send-ratt_00000000000a"]'), null);
+  const d = host.querySelector('[data-ui="file-send-ratt_0000000000d1"]');
+  assert.deepEqual([d.disabled, d.checked], [true, true]);
+});
+
+test('no .req-fpick and no "Files for the run" anywhere on the page', async () => {
+  const { host } = await openFeature(ready({ briefDocuments: [doc()] }));
+  assert.equal(host.querySelector('.req-fpick, .req-fpicks, .req-build-files'), null);
+  assert.doesNotMatch(host.textContent, /Files for the run/);
+  assert.ok(host.querySelector('.req-rail .req-rail-files'));
+});
+
+test('From the brief: Send <name> with every run PATCHes sendWithEveryRun; disabled while starting or reading, not while thinking', async () => {
+  const { host, calls } = await openFeature(ready({ briefDocuments: [doc()] }), { [`PATCH ${DOC_HREF}`]: OK });
+  const group = host.querySelector('.req-rail-files [role="group"]');
+  assert.equal(document.getElementById(group.getAttribute('aria-labelledby')).textContent, 'From the brief');
+  const row = group.querySelector('.req-file');
+  assert.deepEqual([text(row.querySelector('.req-file-name')), row.querySelector('.req-fdot').getAttribute('data-state'), text(row.querySelector('.req-file-word'))], ['glossary.pdf', 'read', 'read']);
+  const sw = () => host.querySelector('[data-ui="file-send-ratt_0000000000d1"]');
+  assert.deepEqual([sw().getAttribute('aria-label'), sw().checked, sw().disabled], ['Send glossary.pdf with every run', true, false]);
+  sw().checked = false;
+  sw().dispatchEvent(new window.Event('change'));
+  await settle();
+  assert.deepEqual(calls.filter((c) => c.method === 'PATCH').map((c) => [c.url, c.body]), [[DOC_HREF, { sendWithEveryRun: false }]]);
+  const reading = await openFeature(ready({ briefDocuments: [doc({ status: 'reading' })] }));
+  assert.equal(reading.host.querySelector('[data-ui="file-send-ratt_0000000000d1"]').disabled, true, 'while it is read');
+  // not locked with the feature: a thinking feature still lets the document's switch change
+  const thinking = await openFeature(feature({ busy: true, status: 'thinking', state: 'thinking', briefDocuments: [doc()] }));
+  assert.equal(thinking.host.querySelector('[data-ui="file-send-ratt_0000000000d1"]').disabled, false);
+  assert.equal(thinking.host.querySelector('[data-ui="file-send-ratt_00000000000a"]').disabled, true, 'the feature file is locked');
+  // an unsendable document can be switched off, not on, and says why
+  const stuck = await openFeature(ready({ attachments: [], briefDocuments: [doc({ sendable: false, sendWithEveryRun: false }), doc({ id: 'ratt_0000000000d2', name: 'b.md', sendable: false, sendWithEveryRun: true })] }));
+  const dis = (id) => stuck.host.querySelector(`[data-ui="file-send-${id}"]`).disabled;
+  assert.deepEqual([dis('ratt_0000000000d1'), dis('ratt_0000000000d2')], [true, false]);
+  assert.match(text(stuck.host.querySelector('.req-file-unsendable')), /^glossary\.pdf cannot go with runs: /);
+});
+
+test("a row's chevron shows What Worca took from it and the pencil; ⋯ Edit opens the row and the editor", async () => {
+  const { host } = await openFeature(feature());
+  const chevron = () => host.querySelector('[data-ui="file-open-ratt_00000000000a"]');
+  assert.deepEqual([chevron().getAttribute('aria-expanded'), chevron().getAttribute('aria-controls'), chevron().querySelector('svg') !== null], ['false', 'req-file-body-ratt_00000000000a', true]);
+  assert.equal(host.querySelector('.req-file-body'), null);
+  assert.equal(host.querySelector('.req-file-cap'), null);
+  chevron().click();
+  assert.equal(chevron().getAttribute('aria-expanded'), 'true');
+  assert.equal(document.activeElement, chevron(), 'the chevron keeps the focus');
+  assert.equal(host.querySelector('.req-file-body').id, chevron().getAttribute('aria-controls'));
+  assert.equal(text(host.querySelector('.req-file-body .req-file-cap')), 'What Worca took from it');
+  assert.ok(host.querySelector('.req-file-body [data-ui="file-edit-ratt_00000000000a"]'));
+  chevron().click();
+  assert.equal(host.querySelector('.req-file-body'), null, 'closed again');
+  // ⋯ Edit opens the row by itself; Cancel leaves it open
+  item(host, 'Edit what Worca took from it').click();
+  assert.equal(chevron().getAttribute('aria-expanded'), 'true');
+  assert.ok(host.querySelector('.req-file-body [data-ui="file-edit-text-ratt_00000000000a"]'));
+  [...host.querySelectorAll('.req-file-edit button')].find((b) => b.textContent === 'Cancel').click();
+  assert.equal(chevron().getAttribute('aria-expanded'), 'true');
+  // ⋯ Ask opens it too
+  const ask = await openFeature(feature());
+  item(ask.host, 'Ask about this file…').click();
+  assert.equal(ask.host.querySelector('[data-ui="file-open-ratt_00000000000a"]').getAttribute('aria-expanded'), 'true');
+  assert.ok(ask.host.querySelector('.req-file-body [data-ui="file-ask-text-ratt_00000000000a"]'));
+});
+
+test('a row opens by itself while its ask is in progress', async () => {
+  const { host } = await openFeature(feature({ attachments: [att({ asking: 'Refunds?' })] }));
+  assert.equal(host.querySelector('[data-ui="file-open-ratt_00000000000a"]').getAttribute('aria-expanded'), 'true');
+  assert.ok(host.querySelector('.req-file-body .req-file-asking'));
+});
+
+test('the foot: "n of m go with the run", the left-out note and the mentions in one sentence', async () => {
+  const f = ready({ attachments: [att({ sendWithRun: true, mentions: ['R-po-3'] }), att({ id: 'ratt_00000000000b', name: 'refund-policy.md', sendWithRun: false,
+    href: fileHref('ratt_00000000000b') })], briefDocuments: [doc()] });
+  const { host } = await openFeature(f);
+  assert.equal(text(host.querySelector('.req-files-count')), '2 of 3 go with the run');
+  assert.equal(text(host.querySelector('.req-files-note')), 'Left out, a file still shaped the spec through what Worca took from it. The spec mentions support-tickets.pdf (R-po-3).');
+  const mk = (id, name, mentions) => att({ id, name, mentions, href: fileHref(id) });
   const two = await openFeature(ready({ attachments: [mk('ratt_00000000000b', 'a.pdf', ['R-po-3']), mk('ratt_00000000000c', 'b.md', ['R-po-5', 'A-1'])] }));
-  assert.equal(text(two.host.querySelector('.req-build-files-note')),
+  assert.equal(text(two.host.querySelector('.req-files-note')),
     'Left out, a file still shaped the spec through what Worca took from it. The spec mentions a.pdf (R-po-3) and b.md (R-po-5, A-1).');
   const three = await openFeature(ready({ attachments: [mk('ratt_00000000000b', 'a.pdf', ['R-po-3']), mk('ratt_00000000000c', 'b.md', ['R-po-5'])],
     briefDocuments: [doc({ mentions: ['R-po-1'] })] }));
-  assert.match(text(three.host.querySelector('.req-build-files-note')), /The spec mentions a\.pdf \(R-po-3\), b\.md \(R-po-5\) and glossary\.pdf \(R-po-1\)\.$/);
-});
-
-test('board 18: a chip flips its switch: the file\'s Send with the run, a document\'s Send with every run', async () => {
-  const f = ready({ briefDocuments: [doc()] });
-  const { host, calls } = await openFeature(f, { [`PATCH ${HREF}`]: OK, [`PATCH ${DOC_HREF}`]: OK });
-  host.querySelector('[data-ui="fpick-ratt_00000000000a"]').click();
-  await settle();
-  host.querySelector('[data-ui="fpick-ratt_0000000000d1"]').click();
-  await settle();
-  assert.deepEqual(calls.filter((c) => c.method === 'PATCH').map((c) => [c.url, c.body]), [[HREF, { sendWithRun: true }], [DOC_HREF, { sendWithEveryRun: false }]]);
-});
-
-test('board 18: no files and no documents: no row', async () => {
-  const { host } = await openFeature(ready({ attachments: [] }));
-  assert.ok(host.querySelector('.req-build'));
-  assert.equal(host.querySelector('.req-build-files'), null);
-});
-
-test('board 18: the chip is the switch: the focus stays on it, it turns green with a check, and the Files card\'s switch shows it', async () => {
-  let f = ready();
-  const calls = fakeApi({ ...BASE, 'GET /api/requirements/4': () => ({ feature: f, turns: [] }),
-    [`PATCH ${HREF}`]: () => { f = ready({ attachments: [att({ sendWithRun: true })] }); return { feature: f, turns: [] }; } });
-  const { host, view } = make();
-  await view.show('feature/4');
-  const chip = host.querySelector('[data-ui="fpick-ratt_00000000000a"]');
-  assert.deepEqual([chip.tagName, chip.type, chip.classList.contains('on'), chip.querySelector('svg path').getAttribute('d')], ['BUTTON', 'button', false, 'M12 5v14M5 12h14']);
-  assert.equal(host.querySelector('[data-ui="file-send-ratt_00000000000a"]').checked, false);
-  chip.focus();
-  chip.click();
-  await settle();
-  const now = host.querySelector('[data-ui="fpick-ratt_00000000000a"]');
-  assert.equal(document.activeElement, now, 'the focus stays on the chip');
-  assert.deepEqual([now.getAttribute('aria-pressed'), now.classList.contains('on'), now.querySelector('svg path').getAttribute('d')], ['true', true, 'M5 12.5l4.5 4.5L19 7.5']);
-  assert.equal(host.querySelector('[data-ui="file-send-ratt_00000000000a"]').checked, true, 'the Files card\'s switch is the same setting');
-  assert.equal(host.querySelector('.req-build-files-head .hint').textContent, '1 of 1 go with it · click a file to add or leave it out');
-  assert.equal(calls.filter((c) => c.method === 'PATCH').length, 1);
-});
-
-test('board 18: a second press while the first is on its way sends nothing more', async () => {
-  let release;
-  const gate = new Promise((r) => { release = r; });
-  const calls = fakeApi({ ...BASE, 'GET /api/requirements/4': () => ({ feature: ready(), turns: [] }), [`PATCH ${HREF}`]: OK });
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = async (url, opts = {}) => { if ((opts.method || 'GET') === 'PATCH') await gate; return realFetch(url, opts); };
-  const { host, view } = make();
-  await view.show('feature/4');
-  const chip = host.querySelector('[data-ui="fpick-ratt_00000000000a"]');
-  chip.click();
-  chip.click();
-  release();
-  await settle();
-  assert.equal(calls.filter((c) => c.method === 'PATCH').length, 1);
-});
-
-test('board 18: a file the server says cannot go (sendable: false) cannot be switched on, chip or switch; switched on, it can be left out', async () => {
-  const stuck = att({ status: 'failed', summary: '', sendable: false, error: { code: 'STORE_FAILED', message: 'Worca could not store the new version. Replace it again.' } });
-  const gone = att({ id: 'ratt_00000000000b', name: 'notes.md', sendable: false, sendWithRun: true, href: '/api/requirements/4/attachments/ratt_00000000000b' });
-  // a read that failed on a temporary copy, its body fine: the server says it can go, whatever the error's words
-  const copy = att({ id: 'ratt_00000000000c', name: 'slow.png', status: 'failed', summary: '', sendable: true,
-    error: { code: 'FAILED', message: 'Worca could not open the stored file. Remove it and attach it again.' }, href: '/api/requirements/4/attachments/ratt_00000000000c' });
-  const { host, calls } = await openFeature(ready({ attachments: [stuck, gone, copy] }), { 'PATCH /api/requirements/4/attachments/ratt_00000000000b': OK });
-  const [a, b, c] = [...host.querySelectorAll('.req-fpick')];
-  assert.deepEqual([a.disabled, a.getAttribute('aria-pressed'), a.classList.contains('bad')], [true, 'false', true], 'off and not sendable: it cannot be switched on');
-  assert.deepEqual([b.disabled, b.getAttribute('aria-pressed'), b.classList.contains('bad')], [false, 'true', true], 'on and not sendable: it can be left out');
-  assert.deepEqual([c.disabled, c.classList.contains('bad'), c.hasAttribute('aria-describedby')], [false, false, false], 'sendable: no error words decide it');
-  for (const x of [a, b]) assert.equal(x.querySelector('svg path').getAttribute('d'), 'M12 3l9.5 17h-19L12 3z');
-  const why = (name) => `${name} cannot go with the run: Worca could not open the stored file. Replace it, or leave it out of the run.`;
-  const lines = [...host.querySelectorAll('.req-build-files-bad')];
-  assert.deepEqual(lines.map((l) => l.textContent), [why('support-tickets.pdf'), why('notes.md')]);
-  assert.equal(document.getElementById(a.getAttribute('aria-describedby')), lines[0]);
-  assert.equal(document.getElementById(b.getAttribute('aria-describedby')), lines[1]);
-  // the Files card's switch is the same setting: disabled while off, with the same words
-  const sw = (id) => host.querySelector(`[data-ui="file-send-${id}"]`);
-  assert.deepEqual([sw('ratt_00000000000a').disabled, sw('ratt_00000000000b').disabled, sw('ratt_00000000000c').disabled], [true, false, false]);
-  for (const id of ['ratt_00000000000a', 'ratt_00000000000b']) {
-    const line = document.getElementById(sw(id).getAttribute('aria-describedby'));
-    assert.ok(line && line.closest('.req-files'), 'the line is on the Files card');
-  }
-  assert.equal(text(document.getElementById(sw('ratt_00000000000a').getAttribute('aria-describedby'))), why('support-tickets.pdf'));
-  assert.equal(sw('ratt_00000000000c').hasAttribute('aria-describedby'), false);
-  a.click();
-  b.click();
-  await settle();
-  assert.deepEqual(calls.filter((x) => x.method === 'PATCH').map((x) => [x.url, x.body]), [['/api/requirements/4/attachments/ratt_00000000000b', { sendWithRun: false }]]);
-});
-
-test('board 18: a file being read again has no switch (D1): its chip waits and says Reading…', async () => {
-  const { host } = await openFeature(ready({ attachments: [att({ status: 'reading', sendWithRun: true })] }));
-  const chip = host.querySelector('.req-fpick');
-  assert.deepEqual([chip.disabled, text(chip), chip.getAttribute('aria-label'), chip.getAttribute('aria-pressed')],
-    [true, 'support-tickets.pdf Reading…', 'Send support-tickets.pdf with the run', 'true']);
-});
-
-test('board 18: only the brief\'s documents: the row is From the brief alone; a view without files (before A8) has no row', async () => {
+  assert.match(text(three.host.querySelector('.req-files-note')), /The spec mentions a\.pdf \(R-po-3\), b\.md \(R-po-5\) and glossary\.pdf \(R-po-1\)\.$/);
   const docs = await openFeature(ready({ attachments: [], briefDocuments: [doc({ sendWithEveryRun: false })] }));
-  const row = docs.host.querySelector('.req-build-files');
-  assert.equal(row.querySelector('.req-build-files-head .hint').textContent, '0 of 1 go with it · click a file to add or leave it out');
-  assert.equal(row.querySelectorAll('.req-fpicks').length, 1);
-  assert.equal(text(row.querySelector('.req-build-files-note')), 'Left out, a file still shaped the spec through what Worca took from it.');
+  assert.equal(text(docs.host.querySelector('.req-files-count')), '0 of 1 go with the run');
+  assert.equal(text(docs.host.querySelector('.req-files-note')), 'Left out, a file still shaped the spec through what Worca took from it.');
+  const none = await openFeature(ready({ attachments: [] }));
+  assert.equal(none.host.querySelector('.req-files-foot'), null, 'no files and no documents: no foot');
+  assert.ok(none.host.querySelector('.req-files-empty'));
   const old = feature({ status: 'done', state: 'ready', readiness: readiness(true) });
   delete old.attachments;
   delete old.briefDocuments;
-  const before = await openFeature(old);
-  assert.ok(before.host.querySelector('.req-build'));
-  assert.equal(before.host.querySelector('.req-build-files'), null);
+  assert.equal((await openFeature(old)).host.querySelector('.req-rail-files'), null, 'a view from before A8 has no card');
 });
 
-test('board 18: names are text only', async () => {
+test('the rail: names are text only', async () => {
   const evil = '<img src=x onerror="window.__x=1">.md';
-  const { host } = await openFeature(ready({ attachments: [att({ name: evil, mentions: ['R-po-1'] })] }));
-  const row = host.querySelector('.req-build-files');
-  assert.equal(row.querySelector('img'), null);
-  assert.equal(row.querySelector('.req-fpick').textContent, evil);
-  assert.ok(row.querySelector('.req-build-files-note').textContent.endsWith(`The spec mentions ${evil} (R-po-1).`));
+  const { host } = await openFeature(ready({ attachments: [att({ name: evil, mentions: ['R-po-1'] })], briefDocuments: [doc({ name: evil })] }));
+  const card = host.querySelector('.req-rail-files');
+  assert.equal(card.querySelector('img'), null);
+  assert.deepEqual([...card.querySelectorAll('.req-file-name')].map((n) => n.textContent), [evil, evil]);
+  assert.ok(card.querySelector('.req-files-note').textContent.endsWith(`The spec mentions ${evil} (R-po-1).`));
 });
 
 test('Changed since the run started: the three file lines and the undo note', async () => {
@@ -1170,7 +1216,7 @@ test('Decide: files to ask about give "Ask about <name>"; with a rejection waiti
   assert.equal(both.host.querySelector('[data-ui="follow-up"]').textContent, 'Ask about A-4 and b.pdf');
 });
 
-test('Decide: three to ask about read "Ask about <first> and 2 more"; a file still being read is not offered; rejections alone keep "Done, ask about"', async () => {
+test('Decide: three to ask about read "Ask about <first> and 2 more"; a file still being read is not offered; a rejection alone is asked about by its id', async () => {
   const mk = (id, name, over = {}) => att({ id, name, href: `/api/requirements/4/attachments/${id}`, ...over });
   const spec = { ...feature().spec, assumptions: [{ id: 'A-4', text: 'Full refund', status: 'rejected' }] };
   const three = await openFeature(feature({ status: 'done', state: 'decide', spec, unaskedRejections: ['A-4'],
@@ -1178,52 +1224,43 @@ test('Decide: three to ask about read "Ask about <first> and 2 more"; a file sti
   assert.equal(three.host.querySelector('[data-ui="follow-up"]').textContent, 'Ask about A-4 and 2 more');
   const reading = await openFeature(feature({ status: 'done', state: 'decide', unaskedFiles: ['ratt_00000000000c'],
     attachments: [mk('ratt_00000000000c', 'b.pdf', { status: 'reading', summary: '' })] }));
-  assert.equal(reading.host.querySelector('[data-ui="follow-up"]'), null, 'the follow-up waits for the read (D8)');
+  assert.equal(reading.host.querySelector('[data-ui="follow-up"]').textContent, 'Ask more', 'the follow-up offers no file while it is read (D8)');
   // one read, one still being read: no file button at all, the follow-up takes both after the read
   const mixed = await openFeature(feature({ status: 'done', state: 'decide', unaskedFiles: ['ratt_00000000000b', 'ratt_00000000000c'],
     attachments: [mk('ratt_00000000000b', 'a.pdf'), mk('ratt_00000000000c', 'b.pdf', { status: 'reading', summary: '' })] }));
-  assert.equal(mixed.host.querySelector('[data-ui="follow-up"]'), null);
+  assert.equal(mixed.host.querySelector('[data-ui="follow-up"]').textContent, 'Ask more');
   const mixedRej = await openFeature(feature({ status: 'done', state: 'decide', spec, unaskedRejections: ['A-4'], unaskedFiles: ['ratt_00000000000b', 'ratt_00000000000c'],
     attachments: [mk('ratt_00000000000b', 'a.pdf'), mk('ratt_00000000000c', 'b.pdf', { status: 'reading', summary: '' })] }));
-  assert.equal(mixedRej.host.querySelector('[data-ui="follow-up"]').textContent, 'Done, ask about A-4', 'a rejection still asks as in A2');
+  assert.equal(mixedRej.host.querySelector('[data-ui="follow-up"]').textContent, 'Ask about A-4', 'a rejection still asks');
   const rej = await openFeature(feature({ status: 'done', state: 'decide', spec, unaskedRejections: ['A-4'] }));
-  assert.equal(rej.host.querySelector('[data-ui="follow-up"]').textContent, 'Done, ask about A-4');
+  assert.equal(rej.host.querySelector('[data-ui="follow-up"]').textContent, 'Ask about A-4');
 });
 
-test('Decide without assumptions: the panel is named for the new file or the new files', async () => {
+test('Decide without assumptions: the follow-up button names the new file or the new files', async () => {
   const mk = (id, name) => att({ id, name, href: `/api/requirements/4/attachments/${id}` });
   const one = await openFeature(feature({ status: 'done', state: 'decide', unaskedFiles: ['ratt_00000000000b'], attachments: [mk('ratt_00000000000b', 'a.pdf')] }));
-  assert.equal(one.host.querySelector('.req-decide').getAttribute('aria-label'), 'Ask about the new file');
+  assert.equal(one.host.querySelector('[data-ui="follow-up"]').textContent, 'Ask about a.pdf');
   const two = await openFeature(feature({ status: 'done', state: 'decide', unaskedFiles: ['ratt_00000000000b', 'ratt_00000000000c'],
     attachments: [mk('ratt_00000000000b', 'a.pdf'), mk('ratt_00000000000c', 'b.pdf')] }));
-  assert.equal(two.host.querySelector('.req-decide').getAttribute('aria-label'), 'Ask about the new files');
   assert.equal(two.host.querySelector('[data-ui="follow-up"]').textContent, 'Ask about a.pdf and b.pdf');
 });
 
-test('style.css: board 18 rules inside the Requirements block, tokens only', () => {
-  assertInRequirementsBlock(['.req-build-files', '.req-fpick', '.req-fpick.on', '.req-changed-files']);
+test('style.css: the per-file send switch rules sit inside the Requirements block, tokens only; the Files for the run chips are gone', () => {
+  assertInRequirementsBlock(['.req-file-send', '.req-file-send .req-file-unsendable', '.req-changed-files']);
+  const css = readStyleCss();
+  assert.doesNotMatch(css, /\.req-fpick|\.req-build-files/, 'the chip rules left with the Files for the run card');
 });
 
-test('style.css: board 18 on the type scale and the 6px corner; AA inks; 44px hit areas at phone width', () => {
+test('style.css: the send switch row is on the type scale with AA ink; its hit area is 44px at phone width', () => {
   const css = readStyleCss();
   const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
   const block = css.slice(start, css.indexOf('/* ── marketplace P3 ── */'));
   const rule = (sel) => { const at = block.indexOf(`\n${sel}{`); return at < 0 ? '' : block.slice(at + sel.length + 2, block.indexOf('}', at)); };
-  const chip = rule('.req-fpick');
-  assert.match(chip, /border:1px dashed /);
-  assert.match(chip, /border-radius:var\(--r-sm\)/);
-  assert.match(chip, /font-size:var\(--fs-meta\)/);
-  assert.match(chip, /color:var\(--ink-2\)/, 'the name and the + on --panel: 6.6:1');
-  // attached: a green outline and a green check, no fill (A2's .req-confirm[aria-pressed="true"] pattern);
-  // on .on, so ui-shared-controls' "no on control is filled green" watches it
-  assert.equal(rule('.req-fpick.on'), 'border:1px solid var(--green-ink-strong);background:var(--panel);color:var(--green-ink-strong)', 'the check and outline 5.7:1 on --panel');
-  assert.equal(rule('.req-fpick.on .req-fpick-name'), 'color:var(--ink)', 'one weight on and off: no shift when pressed');
-  assert.doesNotMatch(block, /(?:^|\n)\.req-fpick(?![\w-])[^{]*\{[^}]*(?:--green-bg|font-weight)/, 'no green fill and no weight change on any chip rule');
-  assert.doesNotMatch(block, /\.req-fpick\[aria-pressed/, 'no aria-pressed selector beside .on');
-  assert.match(rule('.req-fpick-group'), /color:var\(--ink-2\)/);
-  const phone = block.slice(block.indexOf('/* Board 18 at phone width'));
-  assert.match(phone, /\.req-fpick::after\{content:"";position:absolute;inset:-8px 0\}/);
-  assert.match(phone, /\.req-fpicks\{row-gap:14px\}/);
+  assert.match(rule('.req-file-send'), /display:flex;flex-wrap:wrap;align-items:center/);
+  assert.match(rule('.req-file-send .hint'), /margin:0/);
+  assert.match(rule('.req-file-send .req-file-unsendable'), /color:var\(--amber-ink-strong\)/, 'the unsendable line: AA ink');
+  assert.doesNotMatch(block, /\.req-file-send(?![\w-])[^{]*\{[^}]*(?:--green-bg|font-weight)/, 'no green fill and no weight change on the send rules');
+  assert.match(block, /\.req-files \.switch-row::after\{content:"";position:absolute;inset:-8px 0\}/, 'the send switch row: 44px');
 });
 
 // ── board 19: the brief's Documents ─────────────────
@@ -1257,6 +1294,15 @@ test('board 19: the first card of the right column; head, hint, Add documents, r
     + '“Send with every run” adds the document to every run started from a shop feature; each start card lists it.');
   assert.ok([...host.querySelectorAll('.req-brief-chips .chip')].some((c) => c.textContent === '1 document'));
   assert.match(text(host.querySelector('.req-brief-how > p')), /^Every interview round for shop reads the brief and these documents\. New features no longer need their own code look/);
+});
+
+test("the brief page's Documents card rows are unchanged (full rows, no chevron)", async () => {
+  const { host } = await openBriefPage(madeBrief());
+  const row = host.querySelector('.req-docs .req-file[data-file="ratt_0000000000d1"]');
+  assert.deepEqual([...row.children].map((c) => c.className), ['req-file-top', 'req-file-cap', 'req-file-took', 'req-file-send']);
+  assert.ok(row.querySelector('.req-file-top .req-file-meta'));
+  assert.equal(row.querySelector('.req-file-open, .req-file-body, .req-fdot, .req-file-head, .req-file-word'), null);
+  assert.equal(text(row.querySelector('.req-file-send')), 'Send with every run');
 });
 
 test('board 19: brief items from a document end in "(from <name>)"; Add documents posts to the brief; the switch posts sendWithEveryRun', async () => {
@@ -1517,6 +1563,7 @@ test('board 19: a document the budget stopped says interviews list it by name on
 test("board 16: a feature file keeps its own lines (the run, the next round, the interview)", async () => {
   const { host } = await openFeature(feature({ attachments: [att({ status: 'reading', summary: null, estimateUsd: null }),
     att({ id: 'ratt_00000000000b', name: 'b.pdf', status: 'failed', summary: null, error: { code: 'TIMEOUT' }, sendable: false, href: '/api/requirements/4/attachments/ratt_00000000000b' })] }));
+  openRow(host);
   assert.equal(host.querySelector('.req-files .req-file-state').textContent, 'Worca is reading it. The next round uses it.');
   assert.equal(host.querySelector('.req-files .req-file-failed-text').textContent, 'Worca could not read this file: it ran out of time. The interview lists it by name only.');
   assert.equal(host.querySelector('.req-files .req-file-unsendable').textContent,
@@ -1542,17 +1589,17 @@ test('a failed read or ask without a code or a message says so in one sentence, 
     att({ id: 'ratt_00000000000c', name: 'q.pdf', error: { job: 'ask', question: 'Refunds?', at: 't1' } }),
   ] }));
   const row = (id) => host.querySelector(`.req-file[data-file="${id}"]`);
+  openRow(host, 'ratt_00000000000c');
   assert.equal(row('ratt_00000000000b').querySelector('.req-file-failed-text').textContent,
     'Worca could not read this file. The interview lists it by name only.');
   assert.equal(row('ratt_00000000000c').querySelector('.req-file-ask-failed').textContent, 'Worca could not answer “Refunds?”.');
   assert.doesNotMatch(host.textContent, /it could not be read/);
 });
 
-test('style.css: "Earlier text" has a 44 px target at phone width; the Ready chips focus with the design system ring', () => {
+test('style.css: "Earlier text" has a 44 px target at phone width', () => {
   const css = readStyleCss();
-  assertInRequirementsBlock(['.req-file-history summary::after', '.req-fpick:focus-visible']);
+  assertInRequirementsBlock(['.req-file-history summary::after']);
   const phone = css.match(/@media \(max-width:600px\)\{\s*\.req-file-top\{flex-wrap:wrap\}[^]*?\n\}/)[0];
   assert.match(phone, /\.req-file-history summary\{position:relative\}/);
   assert.match(phone, /\.req-file-history summary::after\{content:"";position:absolute;inset:-13px -4px\}/, 'a 12px line: 18 + 2 × 13');
-  assert.match(css, /\.req-fpick:focus-visible\{outline:2px solid var\(--ink\);outline-offset:2px\}/);
 });

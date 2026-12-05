@@ -1038,7 +1038,7 @@ test('the spec changed since the preview: the sentence stays and a fresh preview
   assert.equal(q('export-go').disabled, false);
 });
 
-test('D15, board 29 (6): Report back to SHOP-123 on the Ready to build card, on by default; the hint names the status or says it only comments', async () => {
+test('D15, board 29 (6): Report back to SHOP-123 on the Start rail\'s Ready to build card, on by default; the hint names the status or says it only comments', async () => {
   let m = await openFeature(feature({ export: XV({ link: LINK, doneStatus: 'Done' }) }),
     { [`POST ${F}/start`]: () => ({ runId: 'r1', version: 1, feature: feature(), turns: [] }) });
   const sw = q('report-card', m.host);
@@ -1065,7 +1065,7 @@ test('D15, board 29 (6): Report back to SHOP-123 on the Ready to build card, on 
   assert.equal(q('report-card', m.host), null, 'no ticket, no row');
 });
 
-test('D15: the start-before-Ready dialog and the runs card carry the same switch; the start sends reportBack', async () => {
+test('D15: the start-before-Ready dialog and the rail\'s Start card carry the same switch, and the runs card has none; the start sends reportBack', async () => {
   const f = feature({ readiness: readiness(['openQuestions']), state: 'decide', export: XV({ link: LINK }) });
   const { host, calls } = await openFeature(f, { [`POST ${F}/start`]: () => ({ runId: 'r1', version: 1, feature: f, turns: [] }),
     [`PUT ${F}/early-start-reason`]: () => ({ earlyStartReason: 'Now.' }) });
@@ -1083,7 +1083,9 @@ test('D15: the start-before-Ready dialog and the runs card carry the same switch
   assert.equal(calls.find((c) => c.url === `${F}/start`).body.reportBack, true);
   const started = await openFeature(feature({ state: 'started', export: XV({ link: LINK }), changedSinceStart: [{ kind: 'goal', field: 'text', before: 'a', after: 'b' }],
     starts: [{ version: 1, runId: 'r1', run: { status: 'running', phase: 'build', costUsd: 0.1, href: '#running/r1' }, failing: [], files: [] }] }));
-  assert.ok(q('report-runs', started.host), 'the runs card has it too');
+  assert.ok(q('report-card', started.host), "the rail's Start card keeps it after a start");
+  assert.equal(q('report-runs', started.host), null, "the page's one Report back row: the runs card has none");
+  assert.equal(started.host.querySelectorAll('.req-report-row').length, 1);
 });
 
 test('D15: without a ticket the start sends no reportBack', async () => {
