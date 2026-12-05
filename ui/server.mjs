@@ -425,7 +425,7 @@ import { getReadiness, reevaluateReadiness, reevaluateAllReadiness, evaluateAdde
 import { mapWithCap, fanoutCap } from '../src/core/fanout.mjs';
 import { runSyncOpts, syncPrecheck } from '../src/core/sync-before-run.mjs';   // Sync before run: per-member options and the start's precheck
 import { hasGh, pushBranch, createPr, createIssue, prMergeable, listRemotes, listRemoteBranches, prBaseBranch, sameRepo, readPrBody, editPrBody, branchPushedTo, branchTips, tipsRelation,
-  prProviderFor, prHostsAvailable, anyPrHost, issueClosingLine, parseGithubIssueUrl, FORK_REFUSALS,
+  prProviderFor, prHostsAvailable, anyPrHost, issueClosingLine, promptIssueRefLine, parseGithubIssueUrl, FORK_REFUSALS,
   prWatchSnapshot, prChecks, prWatchJobLog, prWatchReply, prWatchComment, commitSubjects, checkConflictMerge,
   markPrReady, closePr, uncommittedPatch, ghItemSummaries, ghApi, branchExists, commitsAhead } from '../src/core/git-info.mjs';
 import { prNumberFromUrl, forgeOfPrUrl, FORGE_LABEL, REST_PR_FORGES } from '../src/core/forge.mjs';
@@ -6407,6 +6407,15 @@ const prWatcherDeps = {
     return e ? { status: String(e.status || ''), finishing: e.pipelineId ? isFinishingRun(e.pipelineId) : !e.settled } : null;
   },
   pipelineStatus: (id) => findPipelineRowById(id)?.status || null,
+  // A fix run of a PR that was merged or closed meanwhile: its live entry's stop (stopRun settles a paused one from its
+  // row), else a paused row with no entry (a restart since). Throws when neither stops it; the watcher tries again.
+  stopFix: async ({ pipelineId, runId }) => {
+    const e = pipelineId ? liveRunEntry(pipelineId) : runs.get(runId);
+    const id = e ? [...runs.entries()].find(([, v]) => v === e)?.[0] : null;
+    if (id) return stopRun(id, 'pr-watch');
+    if (findPipelineRowById(pipelineId)?.status === 'paused') return stopPausedPipeline(pipelineId, 'pr-watch');
+    throw new Error('no live or paused fix run to stop');
+  },
   // Strict: the fix row must carry the PR, read back, before anything is published for it.
   attachPr: (pipelineId, pr) => {
     persistPrState(pipelineId, pr);
@@ -7239,6 +7248,12 @@ function runSourceUrl(pipelineId) {
   try { const meta = JSON.parse(row.source_ref); return typeof meta?.url === 'string' ? meta.url : null; } catch { return null; }
 }
 
+/** The `Refs #N` line for the issues a run's prompt names (promptIssueRefLine), '' on none or a DB error: the
+ *  branch is already pushed, so a failed read must not fail the PR. */
+function runPromptIssueRefs(pipelineId, repo, body) {
+  try { return promptIssueRefLine({ prompt: findPipelineRowById(pipelineId)?.prompt, baseRepo: repo, body }); } catch { return ''; }
+}
+
 /**
  * The GitHub issue a run's PR closes on merge ({ slug, number }), else null: the run came from a
  * GitHub issue and the base remote is not Azure DevOps or Bitbucket (a Closes line means nothing there). In a
@@ -7342,8 +7357,12 @@ async function createRunPr({ id, state, target, base, memberKey = null, remotes:
   // issue's own repository's PR closes a GitHub issue.
   if (workItemId && memberKey && !automationSourceIsRepo(sourceRef, baseR)) workItemId = null;
   // The run's GitHub issue, closed on merge: after the description.
-  const closing = runSourceIssue(pipelineIdForPr, { baseRemote: baseR, memberKey })
+  const sourceIssue = runSourceIssue(pipelineIdForPr, { baseRemote: baseR, memberKey });
+  const closing = sourceIssue
     ? issueClosingLine({ sourceUrl: runSourceUrl(pipelineIdForPr), baseRepo: repo, body: description }) : '';
+  // No source issue: the issues the run's prompt names, as a Refs line (GitHub only, like Closes). It closes nothing.
+  const issueLine = closing || (sourceIssue || REST_PR_FORGES.has(provider.forge)
+    ? '' : runPromptIssueRefs(pipelineIdForPr, repo, description));
   // Spec D7: a shaped run's PR ends with its checklist (the latest review cycle that has one);
   // skipped when the description already carries it. Guarded like runSourceUrl: the branch is
   // already pushed, so a DB error must not become a failed PR.
@@ -7356,8 +7375,8 @@ async function createRunPr({ id, state, target, base, memberKey = null, remotes:
   let lead0 = '';
   if (preamble && !memberKey) { try { lead0 = slicePrPreamble(pipelineIdForPr); } catch { lead0 = ''; } }
   const lead = description || title || state.title || feature;
-  const prBody = lead0 || description || closing || checklistMd
-    ? `${lead0 ? `${lead0}\n\n` : ''}${lead}${closing ? `\n\n${closing}` : ''}${checklistMd ? `\n\n${checklistMd}` : ''}` : '';
+  const prBody = lead0 || description || issueLine || checklistMd
+    ? `${lead0 ? `${lead0}\n\n` : ''}${lead}${issueLine ? `\n\n${issueLine}` : ''}${checklistMd ? `\n\n${checklistMd}` : ''}` : '';
   const pr = await createPr({
     projectDir: repoDir, base, head: feature, title: title || state.title || feature, repo, headOwner,
     baseRemote: baseR, pushRemote: pushR, workItemId, draft,
