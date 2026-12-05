@@ -9,7 +9,6 @@ import { listProjects } from '../../../src/core/projects.mjs';
 import { readPreset } from '../../../src/core/run-presets-store.mjs';
 import { AFTER_POLICIES, afterRefOf, createTicket, dependentsOfRun, dependentsOfWorkflow, getSchedule, getTicket, listSchedules, listTickets, previousBranchesOf, resolveAfterRef, resumeWaitError, runChains, scheduleCounts } from '../../../src/core/scheduler.mjs';
 import { scheduleDefaults } from '../../../src/core/settings.mjs';
-import { chainFeature } from '../../../src/core/shape/features.mjs';
 import { projectKey } from '../../../src/core/store.mjs';
 import { readWorkspace } from '../../../src/core/workspaces.mjs';
 import { isValidSourceRef } from '../../../src/core/worktree.mjs';
@@ -18,13 +17,6 @@ import { MISSED_POLICIES, describeRule, isValidTimeZone, localDate, normalizeRul
 import { AGENTS_DIR, BRANCH_SETTLED, SETTLED_RUN, badRequest, emitChanged, findScheduleItem, liveProbe, notifReader, resolveProjectDir, resumeEngineOpts, resumeTargetDirs, runs, scheduleVerb, serverMockMode, validateResumeTarget, withAfter } from '../../server.mjs';
 
 export function register(app) {
-
-/** D17: a chain whose first run is a slice carries its feature (gated; a lookup error keeps the plain chain). */
-function withChainFeatures(chains) {
-  return chains.map((c) => {
-    try { const feature = chainFeature(c.members); return feature ? { ...c, feature } : c; } catch { return c; }
-  });
-}
 
 // GET /api/schedules and GET /api/schedules/:id: the current name of the preset a row follows (D14). null = deleted.
 // Name only, read as the local install (owner null): whoever can list schedules already sees their full requests.
@@ -50,7 +42,7 @@ app.get('/api/schedules', (req, res) => {
       schedules: listSchedules({ projectDir, workspaceId }).map(schedulePresetName),
       tickets: listTickets({ projectDir, workspaceId, all }).map(withAfter).map(ticketPresetName),
       // Run progress (P8): every open "Run after" chain, unscoped (a chain may cross projects).
-      chains: withChainFeatures(runChains({ isLive: liveProbe, keepDone: true })),
+      chains: runChains({ isLive: liveProbe, keepDone: true }),
       counts: { ...scheduleCounts(), unread: unreadCount('schedule', { reader: notifReader(req) }) },
       defaults: scheduleDefaults(),
     });

@@ -9,6 +9,7 @@ import { useSandboxHome } from './helpers/source-branch-current.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { addV60Shaper } from './helpers/upgrade-snapshot.mjs';
 import { readRunTags } from '../src/core/run-tags-store.mjs';
 import { editRunLabels, readRunLabels } from '../src/core/run-labels-store.mjs';
 import { createThread, linkRun as askLinkRun, listMessages } from '../src/core/ask/store.mjs';
@@ -138,18 +139,63 @@ test('s2: a round started from a run with tags and labels carries both', async (
   assert.deepEqual([readRunTags(pid), readRunLabels(pid)], [['client:acme'], ['hotfix']]);
 });
 
-test('propose_changes (askShapeAction) posts the same changes card /reply posted: the run\'s PR, round 2', async () => {
+test('propose_changes (askChangesAction) posts the same changes card /reply posted: the run\'s PR, round 2', async () => {
   const { _testing: t } = await import('../ui/server.mjs');
   const { id, thread } = await doneRunWithPr('s5-tool-changes');
-  const r = t.askShapeAction({ kind: 'changes', pipelineId: id, request: 'make it blue' }, thread.id);
+  const r = t.askChangesAction({ kind: 'changes', pipelineId: id, request: 'make it blue' }, thread.id);
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.block.state, 'proposed');
   assert.equal(r.block.card.type, 'changes');
   assert.equal(r.block.card.landing.title, 'Changes to Add a chart · same branch, same PR');
   assert.equal(r.block.card.landing.target.pr.number, 41);
   assert.equal(r.block.card.landing.start, 'Start round 2');
-  assert.equal(t.askShapeAction({ kind: 'changes', pipelineId: 'beef0001', request: 'x' }, thread.id).notice, 'Not applied: this chat does not follow run beef0001');
-  assert.equal(listMessages(thread.id).length, 0, 'askShapeAction itself appends nothing: the turn stores the block');
+  assert.equal(t.askChangesAction({ kind: 'changes', pipelineId: 'beef0001', request: 'x' }, thread.id).notice, 'Not applied: this chat does not follow run beef0001');
+  assert.equal(listMessages(thread.id).length, 0, 'askChangesAction itself appends nothing: the turn stores the block');
+});
+
+test('the turn context follows the chat\'s newest run link: ctx.followed holds its run facts and the header says so (plan 08, 08-8a)', async () => {
+  const { _testing: t } = await import('../ui/server.mjs');
+  const { buildContextHeader } = await import('../src/core/ask/prompt.mjs');
+  const { id, thread } = await doneRunWithPr('s5-followed');
+  const ctx = await t.resolveAskContext(thread.id, {});
+  assert.equal(Object.hasOwn(ctx, 'shape'), false, 'the old key is gone');
+  assert.deepEqual(ctx.followed, { run: { id, title: 'Add a chart', status: 'done', finished: true, pr: { number: 41, state: 'open' }, rounds: 1 } });
+  assert.match(buildContextHeader(ctx), new RegExp(`^followed run ${id} "Add a chart" done PR #41 open$`, 'm'));
+  assert.equal(Object.hasOwn(await t.resolveAskContext(createThread().id, {}), 'followed'), false, 'a chat that follows no run has no line');
+});
+
+// Plan 08, C7 (08-5, D18): features are closed, so every finished run takes Ask for changes as a plain run.
+/** Make the run slice 1 of a shipped old Shaper feature, by its rows (the Shaper's own code is not needed). The tables
+ *  are an older home's: a fresh one has none since 08-12a. */
+function shippedFeatureOf(pid, fid) {
+  addV60Shaper(getDb());
+  const now = new Date().toISOString();
+  getDb().prepare(`INSERT INTO shape_features (id, title, project_dir, origin_pipeline_id, outline, workflow_id, status, ship_mode,
+    created_at, updated_at) VALUES (?, 'Charts', '/p', ?, '{"why":"w","slices":[]}', 'wf_shape', 'active', 'one', ?, ?)`).run(fid, pid, now, now);
+  getDb().prepare("INSERT INTO shape_feature_slices (feature_id, idx, title, pipeline_id) VALUES (?, 1, 'Part 1', ?)").run(fid, pid);
+}
+
+test('a run of a shipped feature gets a plain card: featureId null, no shape in card.run, landing round', async () => {
+  const { id, thread } = await doneRunWithPr('s5-shipped-feature');
+  shippedFeatureOf(id, 'f_shipped_1');
+  const r = await post(`/api/ask/threads/${thread.id}/changes`, { pipelineId: id, text: 'make it blue' });
+  assert.equal(r.status, 201, await r.clone().text());
+  const card = blocksOf(thread.id).at(-1).card;
+  assert.equal(card.type, 'changes');
+  assert.equal(card.featureId, null);
+  assert.equal(card.pipelineId, id);
+  assert.equal(card.run.shape, undefined);
+  assert.equal(card.landing.kind, 'round');
+  assert.equal(card.landing.title, 'Changes to Add a chart · same branch, same PR');
+});
+
+test('a body with only featureId answers 409', async () => {
+  const { id, thread } = await doneRunWithPr('s5-feature-only');
+  shippedFeatureOf(id, 'f_shipped_2');
+  const r = await post(`/api/ask/threads/${thread.id}/changes`, { featureId: 'f_shipped_2', text: 'make it blue' });
+  assert.equal(r.status, 409);
+  assert.deepEqual(await r.json(), { error: 'this run has no single branch to change' });
+  assert.equal(blocksOf(thread.id).length, 0);
 });
 
 test('s5: a Watch PR fix run started through prWatcherDeps is stored as round 2 of the PR\'s run; no block in its thread', async () => {

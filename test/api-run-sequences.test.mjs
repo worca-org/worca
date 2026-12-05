@@ -240,7 +240,10 @@ test("the start's own gates (review 2, majors A and B): a sequence every fire wo
   await refused({ ...ok, members: at(1, { workflowId: 'wf_workspace_scan' }) }, 400,
     /^The workflow "wf_workspace_scan" cannot run in a run sequence: the workspace scan starts from the Workspaces view\.$/);
   await refused({ ...ok, workflowId: 'wf_memory_defrag', members: three() }, 400, /cannot run in a run sequence: the Memory defragment workflow needs memoryScope/);
-  await refused({ ...ok, members: at(2, { workflowId: 'wf_shape_verify' }) }, 400, /cannot run in a run sequence: wf_shape_verify runs only as a feature's Verifier/);
+  // Plan 08 (08-8b): the Verifier's old workflow is gone like every old Shaper id: the start's gate answers the sentence.
+  await refused({ ...ok, members: at(2, { workflowId: 'wf_shape_verify' }) }, 400, /^The workflow "wf_shape_verify" no longer exists\. Pick another one\.$/);
+  // Plan 08, C7 (Δ10): an old Shaper id is gone, not refused for a sequence: the sentence alone.
+  await refused({ ...ok, members: at(1, { workflowId: 'wf_shape' }) }, 400, /^The workflow "wf_shape" no longer exists\. Pick another one\.$/);
   // An overlay on Auto (overlayWorkflowRefusal): Auto picks its agents when the run starts.
   await refused({ ...ok, workflowId: 'wf_auto', members: three(), overlay: { nodes: { n_plan: { model: 'claude-opus-5-5', effort: '' } } } }, 400,
     /^overlay needs a saved workflow/);
@@ -301,4 +304,23 @@ test("M5 at the route: a member fired 4 minutes ago whose run is still starting 
   const r = await post(`/api/run-sequences/${s.id}/cancel`, {});
   assert.equal(r.status, 200);
   await r.arrayBuffer();
+});
+
+test("plan 08 (Δ69): a member whose live run waits on its clarify question reads needs-you (the server's liveAskOf)", async () => {
+  const r = await post('/api/run-sequences', { title: 'Asks first', projectKey: gitKey, workflowId: 'wf_default', mock: true, members: three() });
+  const out = await r.json();
+  assert.equal(r.status, 201, JSON.stringify(out));
+  const t1 = memberTickets(out.id)[0];
+  const view = async () => (await fetch(`${base}/api/run-sequences/${out.id}`)).json();
+  try {
+    // A mock wf_default run parks at its clarify question: the run is live, its row active, its ask open.
+    const e = await until(async () => { await schedulerTick(); const x = runs.get(t1); return x && x.pendingQuestion && x.pipelineId ? x : null; }, 60000);
+    assert.equal(e.pendingQuestion.kind, 'clarify');
+    const v = await until(async () => { const x = await view(); return x.members[0].run ? x : null; });
+    assert.equal(v.members[0].state, 'needs-you');
+    assert.equal(v.state, 'needs-you');
+  } finally {
+    await (await post(`/api/run-sequences/${out.id}/cancel`, {})).arrayBuffer();
+    if (runs.get(t1)) { await (await post('/api/stop', { runId: t1 })).arrayBuffer(); await untilSettled(t1); }
+  }
 });

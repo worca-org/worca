@@ -2,50 +2,47 @@
 // "Create a PR when a run finishes" in the browser: the New run form's two fields, the read-only line on a run's page,
 // the Workspace page's setting and the Schedules row. app.js only calls these; the logic lives here.
 
-import { PR_OPEN, PR_OPEN_LABELS, PR_SEQUENCE_WAITING, PR_SLICES, PR_SLICES_LABELS, prSourceText, prExemptText, outcomeReasonText } from '../../src/shared/pr-auto.mjs';
+import { PR_OPEN, PR_OPEN_LABELS, PR_SEQUENCE_WAITING, prSourceText, prExemptText } from '../../src/shared/pr-auto.mjs';
 import { notify, cardAlert } from './feedback.mjs';
-import { flagOn } from './flags.mjs';
 
 const node = (doc, tag, cls, text) => { const el = doc.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; return el; };
 const optionOf = (doc, value, label) => { const el = node(doc, 'option', null, label); el.value = value; return el; };
 const jsonOf = async (response) => { try { return await response.json(); } catch { return null; } };
 
-/** "Create a draft PR · A PR per slice, stacked" for the Schedules details; '' when the request carries none. */
+/** "Create a draft PR" for the Schedules details; '' when the request carries none. */
 export function prRowText(pr) {
   if (!pr) return '';
-  return [PR_OPEN_LABELS[pr.open], PR_SLICES_LABELS[pr.slices]].filter(Boolean).join(' · ');
+  return PR_OPEN_LABELS[pr.open] || '';
 }
 
-/** The form's values and their sources: the scope's (GET /api/run-defaults `pr`), over which an applied preset's values
- *  (source "run": the preset is the person's own choice) are laid. `slices` is null where it does not apply. */
+/** The form's value and its source: the scope's (GET /api/run-defaults `pr`), over which an applied preset's value
+ *  (source "run": the preset is the person's own choice) is laid. */
 export function prFormState(runDefaults, presetPr = null) {
-  const base = runDefaults && runDefaults.pr ? runDefaults.pr : { open: { value: 'none', source: 'default' }, slices: null };
+  const base = runDefaults && runDefaults.pr ? runDefaults.pr : { open: { value: 'none', source: 'default' } };
   const open = presetPr && PR_OPEN.includes(presetPr.open) ? { value: presetPr.open, source: 'run' } : base.open;
-  const slices = base.slices ? (presetPr && PR_SLICES.includes(presetPr.slices) ? { value: presetPr.slices, source: 'run' } : base.slices) : null;
-  return { open, slices };
+  return { open };
 }
 
 /** The `pr` a start sends: only the keys the person changed from the prefilled scope value, so the saved source says
  *  truthfully whether the value came from the run or the setting. undefined when nothing changed. */
-export function prBodyOf(current, defaults, { slicesShown = false } = {}) {
+export function prBodyOf(current, defaults) {
   const base = defaults && defaults.pr ? defaults.pr : null;
   if (!base) return undefined;   // the scope's value is unknown: there is nothing to differ from
   const out = {};
   if (current.open && PR_OPEN.includes(current.open) && current.open !== base.open.value) out.open = current.open;
-  if (slicesShown && current.slices && PR_SLICES.includes(current.slices) && base.slices && current.slices !== base.slices.value) out.slices = current.slices;
   return Object.keys(out).length ? out : undefined;
 }
 
-// A stored reason is shown as it is, except that with the Shaper small runs flag on a legacy one reads in its new words.
-const reasonOf = (o, doc) => (flagOn('shaperSmallRuns', doc) ? outcomeReasonText(o.reason) : o.reason || '');
+// A stored reason is shown as it is.
+const reasonOf = (o) => o.reason || '';
 const OUTCOME_TEXT = {
   opened: (o) => ({ prefix: 'Opened: ', urls: o.urls || [] }),
-  skipped: (o, doc) => ({ prefix: 'Not opened: ', text: reasonOf(o, doc) }),
-  failed: (o, doc) => ({ prefix: 'Not opened: ', text: reasonOf(o, doc) }),
-  blocked: (o, doc) => ({ prefix: 'Not opened: ', text: reasonOf(o, doc) }),
+  skipped: (o) => ({ prefix: 'Not opened: ', text: reasonOf(o) }),
+  failed: (o) => ({ prefix: 'Not opened: ', text: reasonOf(o) }),
+  blocked: (o) => ({ prefix: 'Not opened: ', text: reasonOf(o) }),
   held: () => ({ prefix: '', text: 'Waiting for the requirements to be marked' }),
-  // A run sequence's member waits for the sequence's one PR (plan 04 C11 step 6), a slice for its feature's.
-  waiting: (_o, _doc, prAuto) => ({ prefix: '', text: prAuto && prAuto.sequence ? PR_SEQUENCE_WAITING : 'Waiting for the feature' }),
+  // A run sequence's member waits for the sequence's one PR (plan 04 C11 step 6); an old Shaper slice says nothing.
+  waiting: (_o, prAuto) => (prAuto && prAuto.sequence ? { prefix: '', text: PR_SEQUENCE_WAITING } : null),
 };
 
 /** The run's saved decision, read-only: the value and where it came from, then what happened. @returns {HTMLElement} div.hd-pr-auto */
@@ -53,12 +50,10 @@ export function renderRunPrFact(doc, prAuto) {
   const box = node(doc, 'div', 'hd-pr-auto');
   if (!prAuto) return box;
   if (prAuto.exempt) { box.append(node(doc, 'span', 'hd-pr-auto-value', prExemptText(prAuto.exempt))); return box; }
-  const source = prAuto.feature ? `${prSourceText('feature')} (${prSourceText(prAuto.feature.source?.open)})` : prSourceText(prAuto.source?.open);
-  const parts = [PR_OPEN_LABELS[prAuto.open] || prAuto.open];
-  if (prAuto.feature && prAuto.slices && prAuto.open !== 'none') parts.push(PR_SLICES_LABELS[prAuto.slices]);
-  box.append(node(doc, 'span', 'hd-pr-auto-value', `${parts.join(' · ')} · ${source}`));
-  const outcome = (prAuto.slices === 'one' && prAuto.feature && prAuto.feature.outcome) || prAuto.outcome;
-  const shown = outcome && OUTCOME_TEXT[outcome.status] ? OUTCOME_TEXT[outcome.status](outcome, doc, prAuto) : null;
+  const source = prSourceText(prAuto.source?.open);
+  box.append(node(doc, 'span', 'hd-pr-auto-value', `${PR_OPEN_LABELS[prAuto.open] || prAuto.open} · ${source}`));
+  const outcome = prAuto.outcome;
+  const shown = outcome && OUTCOME_TEXT[outcome.status] ? OUTCOME_TEXT[outcome.status](outcome, prAuto) : null;
   if (shown && prAuto.open !== 'none') {
     const line = node(doc, 'div', `hd-pr-auto-outcome ${outcome.status}`, shown.prefix);
     if (shown.urls) for (const [i, url] of shown.urls.entries()) {
@@ -74,14 +69,12 @@ export function renderRunPrFact(doc, prAuto) {
 const KNOWN = new Map();   // `${id}:${status}` -> { at, prAuto }; a terminal answer stays, anything else is asked again after a few seconds
 const RECHECK_MS = 4000;
 const KNOWN_MAX = 200;
-const TERMINAL = { run: ['opened', 'failed', 'skipped'], feature: ['opened', 'blocked', 'failed', 'skipped'] };
+const TERMINAL = ['opened', 'failed', 'skipped'];
 const isTerminal = (prAuto) => {
   if (!prAuto) return false;
-  const feature = prAuto.slices === 'one' && prAuto.feature ? prAuto.feature.outcome : null;
-  if (feature) return TERMINAL.feature.includes(feature.status);
   const own = prAuto.outcome;
   if (!own || own.final === false) return false;
-  return TERMINAL.run.includes(own.status);
+  return TERMINAL.includes(own.status);
 };
 /** C5: why a run opens no PR (`prAuto.exempt`, e.g. 'verify'), once any answer for it was fetched, else null. The
  *  exemption is fixed when the run starts, so the status part of the key does not matter. */
@@ -151,37 +144,29 @@ export async function mountWorkspacePrSetting(host, { workspaceId, fetchFn = (ur
 }
 
 /**
- * The New run form's two fields (#prOpen / #prSlices in new.html). `getTarget()` → { kind: 'project'|'workspace'|'none',
- * projectDir, workspaceId }. refresh() reads the scope's value for the current target and prefills it (a field the person
- * touched keeps their pick until the target changes); body() is the `pr` a start sends; apply(pr) lays a preset over it.
+ * The New run form's field (#prOpen in new.html). `getTarget()` → { kind: 'project'|'workspace'|'none', projectDir,
+ * workspaceId }. refresh() reads the scope's value for the current target and prefills it (a field the person touched
+ * keeps their pick until the target changes); body() is the `pr` a start sends; apply(pr) lays a preset over it.
  */
 export function createRunPrFields({ doc, getTarget, fetchFn = (url) => fetch(url), onChange = () => {} }) {
   const open = doc.getElementById('prOpen');
-  const slices = doc.getElementById('prSlices');
-  if (!open || !slices) return { refresh: async () => {}, body: () => undefined, apply: () => {} };
-  const openRow = doc.getElementById('pr-open-row'); const slicesRow = doc.getElementById('pr-slices-row');
-  const openSource = doc.getElementById('prOpenSource'); const slicesSource = doc.getElementById('prSlicesSource');
+  if (!open) return { refresh: async () => {}, body: () => undefined, apply: () => {} };
+  const openRow = doc.getElementById('pr-open-row');
+  const openSource = doc.getElementById('prOpenSource');
   open.replaceChildren(...PR_OPEN.map((v) => optionOf(doc, v, PR_OPEN_LABELS[v])));
-  slices.replaceChildren(...PR_SLICES.map((v) => optionOf(doc, v, PR_SLICES_LABELS[v])));
-  let defaults = null; let preset = null; let gen = 0; let targetKey = ''; const touched = { open: false, slices: false };
+  let defaults = null; let preset = null; let gen = 0; let targetKey = ''; let touched = false;
   const kindOf = () => getTarget().kind;
   const paint = () => {
-    const kind = kindOf();
-    const form = prFormState(defaults, preset);
-    openRow.hidden = kind === 'none' || !defaults;
-    slicesRow.hidden = !(kind === 'project' && form.slices);
-    for (const [key, select, small] of [['open', open, openSource], ['slices', slices, slicesSource]]) {
-      const field = form[key];
-      if (!field) continue;
-      if (!touched[key]) select.value = field.value;
-      if (small) small.textContent = select.value !== field.value ? 'This run only' : prSourceText(field.source);
-    }
+    const field = prFormState(defaults, preset).open;
+    openRow.hidden = kindOf() === 'none' || !defaults;
+    if (!touched) open.value = field.value;
+    if (openSource) openSource.textContent = open.value !== field.value ? 'This run only' : prSourceText(field.source);
   };
   const refresh = async () => {
     const mine = ++gen;
     const target = getTarget();
     const key = `${target.kind}|${target.projectDir || ''}|${target.workspaceId || ''}`;
-    if (key !== targetKey) { targetKey = key; touched.open = false; touched.slices = false; }
+    if (key !== targetKey) { targetKey = key; touched = false; }
     let data = null;
     const known = target.kind === 'workspace' ? target.workspaceId : target.kind === 'project' ? target.projectDir : '';
     if (known) {
@@ -192,19 +177,14 @@ export function createRunPrFields({ doc, getTarget, fetchFn = (url) => fetch(url
     defaults = data && data.pr ? data : null;
     paint();
   };
-  for (const [key, select] of [['open', open], ['slices', slices]]) {
-    select.addEventListener('change', () => { touched[key] = true; paint(); onChange(); });
-  }
+  open.addEventListener('change', () => { touched = true; paint(); onChange(); });
   return {
     refresh,
     body: () => {
-      if (defaults) return prBodyOf({ open: open.value, slices: slices.value }, defaults, { slicesShown: kindOf() === 'project' });
+      if (defaults) return prBodyOf({ open: open.value }, defaults);
       if (!preset || kindOf() === 'none') return undefined;
-      const out = {};
-      if (PR_OPEN.includes(preset.open)) out.open = preset.open;
-      if (kindOf() === 'project' && PR_SLICES.includes(preset.slices)) out.slices = preset.slices;
-      return Object.keys(out).length ? out : undefined;
+      return PR_OPEN.includes(preset.open) ? { open: preset.open } : undefined;
     },
-    apply(pr) { preset = pr && typeof pr === 'object' ? pr : null; touched.open = false; touched.slices = false; paint(); },
+    apply(pr) { preset = pr && typeof pr === 'object' ? pr : null; touched = false; paint(); },
   };
 }

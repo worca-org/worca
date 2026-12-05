@@ -15,13 +15,12 @@ import { SEQUENCE_TICKET_REFUSAL, sequenceOfTicket } from '../../../src/core/run
 import { runModelFor } from '../../../src/core/run-status.mjs';
 import { cancelTicket, getTicket, listTickets } from '../../../src/core/scheduler.mjs';
 import { openTraceFile, sessionsReport } from '../../../src/core/session-trace.mjs';
-import { cancelRest } from '../../../src/core/shape/features.mjs';
 import { WORKSPACE_KEY_RE, readWorkspace } from '../../../src/core/workspaces.mjs';
 import { SESSION_ID_RE } from '../../../src/shared/graph/constants.mjs';
 import { BULK_ACTIONS } from '../../../src/shared/run-bulk.mjs';
 import { runModel } from '../../../src/shared/run-model.mjs';
 import { pipeline } from 'node:stream';
-import { SETTLED_RUN, STOPS_IN_FLIGHT, badRequest, broadcast, broadcastFeature, emitChanged, isFinishingRun, liveRunEntry, resolveProjectDir, resolveRunScope, runs, stopMemberServices, stopPausedPipeline, stopRun, terminals } from '../../server.mjs';
+import { SETTLED_RUN, STOPS_IN_FLIGHT, badRequest, broadcast, emitChanged, isFinishingRun, liveRunEntry, resolveProjectDir, resolveRunScope, runs, stopMemberServices, stopPausedPipeline, stopRun, terminals } from '../../server.mjs';
 
 /**
  * Wait, at most `ms`, for the work still finishing a run: its launch promise (orch.run()/resume(), whose .finally
@@ -233,7 +232,6 @@ app.post('/api/runs/bulk', async (req, res) => {
       delete: audited(purgePipeline),
       // A run sequence's member ticket is changed only from its sequence (plan 04 D17): reported as skipped.
       cancel: (t) => { if (sequenceOfTicket(t.ticketId)) throw new Error(SEQUENCE_TICKET_REFUSAL); return !!cancelTicket(t.ticketId, { by }); },
-      afterGroupStop: (g) => { cancelRest(g.id, { by }); broadcastFeature(g.id); },   // a non-active feature returns {status:409}: nothing to do
     });
     broadcast({ type: 'pipelines-changed', action: `bulk-${action}`, removedRunIds });
     if (out.cancelled.length || action === 'stop') emitChanged('schedules-changed', 'bulk');

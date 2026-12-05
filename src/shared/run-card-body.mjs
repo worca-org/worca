@@ -94,11 +94,8 @@ export function runBodyFromCard(card, { threadId, cardId, projectDirOf = null } 
   // A No-project card sends noProject and nothing about branches or targets (validateProposal set every target id null).
   if (target === 'none') body.noProject = true;
   else {
-    // The card's "Pull request when done" pick, and a project run keeps the proposal's slices mode; none of either:
-    // the setting decides.
-    const pr = { ...(card.pr && typeof card.pr.open === 'string' && card.pr.open ? { open: card.pr.open } : {}),
-      ...(card.pr && card.pr.slices && target === 'project' ? { slices: card.pr.slices } : {}) };
-    if (Object.keys(pr).length) body.pr = pr;
+    // The card's "Pull request when done" pick; none: the setting decides.
+    if (card.pr && typeof card.pr.open === 'string' && card.pr.open) body.pr = { open: card.pr.open };
     // "Run on the source branch": the run commits onto the source branch and no featureBranch is sent.
     if (card.sameAsSource === true) body.sameAsSource = true;
     else if (card.featureBranch) {

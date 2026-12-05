@@ -97,16 +97,11 @@ test('prUnknown: finished and muted, line PR status unknown, never a Ready word;
   assert.equal('prUnknown' in live, false);
 });
 
-test('prUnknown: a finished group with such a run is never Ready to ship, a passed Verifier check included', () => {
+test('prUnknown: a finished group with such a run is never Ready to ship', () => {
   const members = [FIN(), FIN({ prUnknown: true })];
   const g = groupModel({ kind: 'chain', title: 'T', members }, OPTS);
   assert.deepEqual({ state: g.state, word: g.word, dot: g.dot, icon: g.icon, line: g.line, actions: g.actions, prUnknown: g.prUnknown },
     { state: 'ready', word: 'Finished', dot: 'grey', icon: 'none', line: 'PR status unknown · 2 of 2 done', actions: ['ship'], prUnknown: true });
-  const checked = groupModel({ kind: 'feature', title: 'T', members, checks: [{ round: 1, state: 'passed', gaps: [] }] }, OPTS);
-  assert.doesNotMatch(`${checked.word} ${checked.line}`, /ready/i);
-  assert.equal(checked.line, 'PR status unknown · 2 of 2 done');
-  const held = groupModel({ kind: 'feature', title: 'T', members, hold: 'Needs your confirmation: R-ux-2' }, OPTS);
-  assert.deepEqual([held.line, 'prUnknown' in held], ['Needs your confirmation: R-ux-2', false], 'a hold says its own words');
   const known = groupModel({ kind: 'chain', title: 'T', members: [FIN(), FIN()] }, OPTS);
   assert.deepEqual([known.word, known.line, 'prUnknown' in known], ['Ready', 'Ready to ship · 2 of 2 done', false]);
 });
@@ -152,8 +147,8 @@ test('spec §2.1, group: the current member decides; finished groups use their o
   } })));
 });
 
-test('group: a held current member reads "Run 3 of 3 · waiting", never the stale "waiting for run 2" (D18)', () => {
-  const g = groupModel({ kind: 'feature', members: [DONE, DONE, { ticket: { status: 'scheduled', after: { index: 2 }, held: { index: 3 } } }] }, OPTS);
+test('group: a held current member (a stopped run sequence) reads "Run 3 of 3 · waiting", never the stale "waiting for run 2" (D18)', () => {
+  const g = groupModel({ kind: 'sequence', members: [DONE, DONE, { ticket: { status: 'scheduled', after: { index: 2 }, held: { index: 3 } } }] }, OPTS);
   assert.equal(g.state, 'waiting');
   assert.equal(g.line, 'Run 3 of 3 · waiting');
   assert.ok(!g.actions.includes('start-now'));
@@ -177,27 +172,13 @@ test('group: a run sequence offers no Create PR (it opens its own, plan 04 C11),
   assert.deepEqual(groupModel({ kind: 'sequence', members: [DONE, R(inBuild)] }, OPTS).actions, ['pause', 'stop'], 'a working member keeps its own');
 });
 
-test('group: hold keeps a ready group waiting: the reason is its line, no action; any other state and no hold are unchanged', () => {
-  const REASON = 'R-ops-1 is owned by no run and confirmed by no person';
-  const g = groupModel({ kind: 'feature', members: [DONE, DONE], hold: REASON }, OPTS);
-  assert.deepEqual([g.state, g.word, g.dot, g.line, g.actions, g.hold], ['ready', 'Waiting', 'grey-ring', REASON, [], REASON]);
-  assert.equal('hold' in groupModel({ kind: 'feature', members: [DONE, DONE] }, OPTS), false);
-  const live = { kind: 'feature', members: [DONE, R(inBuild)] };
-  assert.deepEqual(groupModel({ ...live, hold: REASON }, OPTS), groupModel(live, OPTS));
-  const open = { kind: 'feature', members: [DONE, DONE], pr: PR };
-  assert.deepEqual(groupModel({ ...open, hold: REASON }, OPTS), groupModel(open, OPTS));
-});
-
-test('group: shipped as one PR reads "In review · 1 PR"; count "2/3" leaves Planning out; the bar counts Planning', () => {
-  const one = groupModel({ kind: 'feature', members: [DONE, DONE, DONE], pr: PR }, OPTS);
+test('group: shipped as one PR reads "In review · 1 PR"; count "2/3" and the bar count the members only', () => {
+  const one = groupModel({ kind: 'user', members: [DONE, DONE, DONE], pr: PR }, OPTS);
   assert.equal(one.line, 'In review · 1 PR');
-  const g = groupModel({ kind: 'feature', planning: DONE, members: [DONE, DONE, R(inBuild)] }, OPTS);
+  const g = groupModel({ kind: 'chain', planning: DONE, members: [DONE, DONE, R(inBuild)] }, OPTS);
   assert.equal(g.count.text, '2/3');
-  assert.ok(Math.abs(g.progress.fraction - (3 + g.current.progress.fraction) / 4) < 1e-9);
-  const p = groupModel({ kind: 'feature', planning: R({ pendingQuestion: { kind: 'plan', plan: { outline: true } },
-    steps: [row('n_plan', 'start')], active: [live('n_plan')] }), members: [{ ticket: { status: 'scheduled' } }] }, OPTS);
-  assert.equal(p.line, 'Planning · needs you');
-  assert.equal(p.count.text, '0/1');
+  assert.ok(Math.abs(g.progress.fraction - (2 + g.current.progress.fraction) / 3) < 1e-9, 'a planning run the server still sends is not in the bar');
+  assert.equal('planning' in g, false);
 });
 
 test('edge rows: restart, interruption, step named like its stage, no-stage workflow, closed PR, tomorrow', async () => {
@@ -337,7 +318,7 @@ test('QA 3: a PR-driven Needs you line is the chip word + number; the page text 
   assert.equal(memberPrState([ghPr(), ghPr({ number: 782, url: 'https://github.com/o/r/pull/782' })]).count, 2);
 });
 
-test('groupModel (one ship flow): ready until every run has an open PR; distinct PRs counted; feature drafts are not PRs', () => {
+test('groupModel (one ship flow): ready until every run has an open PR; distinct PRs counted; draft PRs count', () => {
   const done = { status: 'done', endReached: true };
   const gh = (n, o = {}) => ({ url: `https://github.com/o/r/pull/${n}`, number: n, state: 'OPEN', ...o });
   const ready = groupModel({ kind: 'chain', members: [{ ...done, pr: gh(1) }, done] });
@@ -347,8 +328,8 @@ test('groupModel (one ship flow): ready until every run has an open PR; distinct
   assert.deepEqual([both.state, both.line, both.prCount], ['in-review', 'In review · 2 PRs', 2]);
   const one = groupModel({ kind: 'chain', members: [{ ...done, pr: gh(3) }, { ...done, pr: gh(3) }] });
   assert.deepEqual([one.state, one.line, one.prCount, one.prUrl], ['in-review', 'In review · 1 PR', 1, gh(3).url]);
-  const drafts = groupModel({ kind: 'feature', members: [{ ...done, pr: gh(4, { isDraft: true }) }, { ...done, pr: gh(5, { isDraft: true }) }] });
-  assert.equal(drafts.state, 'ready', 'an in-flight feature\'s slice drafts still read Ready to ship');
+  const drafts = groupModel({ kind: 'chain', members: [{ ...done, pr: gh(4, { isDraft: true }) }, { ...done, pr: gh(5, { isDraft: true }) }] });
+  assert.equal(drafts.state, 'in-review', 'a draft PR is a PR');
 });
 
 test('QA 7: groupModel counts the group\'s distinct PRs (closed member PRs aside) and gives the url of exactly one', () => {
@@ -563,23 +544,4 @@ test('D8 (pr-fix-rounds-stacking): a round never needs you through its PR or its
   assert.match(ow.line, /Watch stopped/);
 });
 
-// ── Shaper small runs, slice 9 (D5, G7): the newest Verifier round's fix runs, and the one checking line ─────────────
-const CHECKING = 'The Verifier is checking the result against the story criteria';
 
-test('s9 groupModel: model.check carries the newest round\'s fix runs; a round without them keeps its three keys', () => {
-  const members = [DONE, DONE];
-  const of = (checks) => groupModel({ kind: 'feature', title: 'F', members, checks }, OPTS);
-  assert.deepEqual(of([{ round: 1, state: 'gaps', gaps: 2, fixRuns: 0 }, { round: 2, state: 'verifying', gaps: null, fixRuns: 4 }]).check,
-    { round: 2, state: 'verifying', gaps: null, fixRuns: 4 });
-  assert.deepEqual(of([{ round: 2, state: 'failed', gaps: 1 }]).check, { round: 2, state: 'failed', gaps: 1 }, 'no fixRuns key');
-});
-
-test('s9 R-po-6: a pending checking row turns "Ready to ship" into the checking line', () => {
-  const members = [DONE, DONE];
-  const of = (checks) => groupModel({ kind: 'feature', title: 'F', members, checks }, OPTS);
-  const passed = { round: 1, state: 'passed', gaps: 0, fixRuns: 0 };
-  assert.equal(of([passed]).line, 'Ready to ship · 2 of 2 done', 'the fixture: without the pending row the feature reads ready');
-  // After a passed round the next check is round 1 again (startVerifyCheck's numbering).
-  const queued = of([passed, { round: 1, pipelineId: null, at: null, state: 'verifying', gaps: null, fixRuns: 0, pending: true }]);
-  assert.deepEqual([queued.state, queued.line, queued.actions], ['working', `${CHECKING} · round 1`, []]);
-});

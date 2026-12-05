@@ -730,3 +730,98 @@ test('a typed card sent { state: "proposed" } answers 400; only a run proposal c
   assert.equal(res.status, 400);
   assert.match((await res.json()).error, /state must be "dismissed"/);
 });
+
+// ── Guardrails of a Chat-card start (moved from test/api-shape-first.test.mjs, plan 08 08-5, G5): a card never lands
+// on Permissive by default; :668's row is the only POST /api/run pin of 409 GUARDRAILS_CARD_ENGINE. ──
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+const SETTLED = new Set(['done', 'stopped', 'error', 'paused', 'interrupted']);
+async function untilSettled(runId, ms = 90000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    const e = mod.runs.get(runId);
+    if (e && SETTLED.has(String(e.status || ''))) return e;
+    await sleepMs(50);
+  }
+  throw new Error(`run ${runId} never settled`);
+}
+/** Run `fn` on an install whose default set is Permissive (a pre-v81 install). */
+async function onPermissiveDefault(fn) {
+  const { prepare, GUARDRAILS_DEFAULT_META_KEY } = await import('../src/core/db.mjs');
+  prepare('INSERT OR REPLACE INTO store_meta (key, kind, data) VALUES (?, ?, ?)').run(GUARDRAILS_DEFAULT_META_KEY, 'setting', JSON.stringify('permissive'));
+  try { return await fn(); } finally { prepare('DELETE FROM store_meta WHERE key = ?').run(GUARDRAILS_DEFAULT_META_KEY); }
+}
+/** The run's branch record once its worktree is set up, then the run is stopped: a run under the suite's fresh HOME
+ *  waits at its Clarify questions. */
+async function branchThenStop(runId, ms = 90000) {
+  const { getDb } = await import('../src/core/db.mjs');
+  const branchRow = (pid) => JSON.parse(getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(pid)?.branch || 'null');
+  const t0 = Date.now();
+  let pid = null;
+  while (!pid && Date.now() - t0 < ms) { pid = mod.runs.get(runId)?.pipelineId || null; if (!pid) await sleepMs(50); }
+  while (!branchRow(pid)?.worktreeDir && Date.now() - t0 < ms) await sleepMs(50);
+  const e = mod.runs.get(runId);
+  if (e && !SETTLED.has(String(e.status || ''))) await post('/api/stop', { runId });
+  await untilSettled(runId);
+}
+/** The set the started run's orchestrator holds, and the note it got about a refused Permissive default; then stop it. */
+async function startedGuardrails(runId) {
+  const e = mod.runs.get(runId);
+  const got = { id: e.orch.guardrailsId, note: e.orch._guardrailsNote || null };
+  await branchThenStop(runId);
+  return got;
+}
+async function proposedCard(target, cardId) {
+  const { createThread, appendMessage } = await import('../src/core/ask/store.mjs');
+  const thread = createThread();
+  appendMessage(thread.id, { role: 'assistant', text: '', status: 'done',
+    blocks: [{ kind: 'card', id: cardId, state: 'proposed', card: { ...target, brief: 'x', workflowId: 'wf_default', guardrailsId: 'normal' } }] });
+  return thread;
+}
+
+test('guardrails: a workspace Chat-card start with no set and a Permissive default lands on Normal and its run says so', { timeout: 120000 }, async () => {
+  await onPermissiveDefault(async () => {
+    const thread = await proposedCard({ workspaceId }, 'card_9d000001');
+    const r = await post('/api/run', { prompt: 'x', workspaceId, askThreadId: thread.id, askCardId: 'card_9d000001' });
+    assert.equal(r.status, 200, await r.clone().text());
+    const { runId } = await r.json();
+    const e = mod.runs.get(runId);
+    try {
+      assert.equal(e.orch.guardrailsId, 'normal');
+      assert.match(e.orch._guardrailsNote || '', /Guardrails: Normal, not Permissive/);
+    } finally {
+      await (await post('/api/stop', { runId })).body?.cancel();
+      await untilSettled(runId);
+    }
+  });
+});
+
+test('guardrails: a Chat-card start moved to Normal on an engine other than Claude is refused up front with the way out', async () => {
+  const { listMessages } = await import('../src/core/ask/store.mjs');
+  await onPermissiveDefault(async () => {
+    const thread = await proposedCard({ projectDir }, 'card_9b000001');
+    const r = await post('/api/run', { prompt: 'x', projectDir, engine: 'codex', askThreadId: thread.id, askCardId: 'card_9b000001' });
+    const j = await r.json();
+    assert.equal(r.status, 409, JSON.stringify(j));
+    assert.equal(j.code, 'GUARDRAILS_CARD_ENGINE');
+    assert.match(j.error, /Normal guardrail set, which codex cannot enforce — start it from New run and pick a guardrail set/);
+    const block = listMessages(thread.id).flatMap((m) => m.blocks || []).find((b) => b && b.id === 'card_9b000001');
+    assert.equal(block.state, 'proposed', 'the card stays answerable');
+  });
+});
+
+test('guardrails: a run proposal card with no set picked lands on Normal; an explicit pick (Permissive too) is kept; no card keeps the default', { timeout: 240000 }, async () => {
+  await onPermissiveDefault(async () => {
+    const start = async (extra) => {
+      const r = await post('/api/run', { prompt: 'x', projectDir, ...extra });
+      assert.equal(r.status, 200, await r.clone().text());
+      return startedGuardrails((await r.json()).runId);
+    };
+    const card = async (n) => ({ askThreadId: (await proposedCard({ projectDir }, `card_9c00000${n}`)).id, askCardId: `card_9c00000${n}` });
+    const none = await start(await card(1));
+    assert.equal(none.id, 'normal');
+    assert.match(none.note, /Guardrails: Normal, not Permissive/);
+    assert.deepEqual(await start({ ...(await card(2)), guardrailsId: 'permissive' }), { id: 'permissive', note: null });
+    assert.deepEqual(await start({ ...(await card(3)), guardrailsId: 'secure' }), { id: 'secure', note: null });
+    assert.deepEqual(await start({}), { id: 'permissive', note: null }, 'a start from no card keeps the install default');
+  });
+});

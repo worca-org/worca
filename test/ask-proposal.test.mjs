@@ -375,9 +375,9 @@ test('smart naming off: the card carries no marker and keeps today\'s name', asy
   } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
 });
 
-test('propose_run pr: validated into errors, carried on the card, slices dropped for a workspace and no-project runs', async () => {
+test('propose_run pr: validated into errors, carried on the card; an old slices key is dropped (08-8b), and no-project runs carry none', async () => {
   const card = ok(await validateProposal({ projectKey: 'demo-00000001', brief: 'x', pr: { open: 'draft', slices: 'one' } }));
-  assert.deepEqual(card.pr, { open: 'draft', slices: 'one' });
+  assert.deepEqual(card.pr, { open: 'draft' });
   assert.equal('pr' in ok(await validateProposal({ projectKey: 'demo-00000001', brief: 'x' })), false, 'a card without it keeps its shape');
   assert.deepEqual(errs(await validateProposal({ projectKey: 'demo-00000001', brief: 'x', pr: { open: 'always' } })), ['pr.open must be one of none | draft | ready']);
   assert.deepEqual(errs(await validateProposal({ projectKey: 'demo-00000001', brief: 'x', pr: 'draft' })), ['pr must be an object like { "open": "draft" }']);

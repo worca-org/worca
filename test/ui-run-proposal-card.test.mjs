@@ -536,15 +536,15 @@ test('Advanced opens New run with the C14 keys and the card link; a card with no
   });
 });
 
-test('05-6 keys: the PR choice with its slices, the schedule through scheduleFieldsOf, the requirements', async () => {
+test('05-6 keys: the PR choice (a stored slices mode is dropped, M5), the schedule through scheduleFieldsOf, the requirements', async () => {
   const { ctx } = makeCtx({ requirements: [{ seq: 7 }, { seq: 9 }] });
   const p = await prefillFromProposal(proposalBlock({ ...SCHEDULED_CARD, pr: { open: 'draft', slices: 'one' }, named: ['pr'] }), ctx);
-  assert.deepEqual(p.pr, { open: 'draft', slices: 'one' });
+  assert.deepEqual(p.pr, { open: 'draft' });
   assert.deepEqual(p.schedule, scheduleFieldsOf(SCHEDULED_CARD.schedule));
   assert.deepEqual(p.requirements, [{ seq: 7 }, { seq: 9 }]);
   assert.equal('rerun' in p, false, 'no picks: no hold');
   assert.equal('presetId' in p, false);
-  // A workspace keeps the open choice only (slices are a project's); No project has no PR at all.
+  // A workspace keeps the open choice too; No project has no PR at all.
   const ws = await prefillFromProposal(proposalBlock({ ...WORKSPACE_CARD, pr: { open: 'ready', slices: 'one' } }), ctx);
   assert.deepEqual(ws.pr, { open: 'ready' });
   const none = await prefillFromProposal(proposalBlock({ ...PROJECT_CARD, target: 'none', projectKey: null, projectDir: null, pr: { open: 'draft' } }), ctx);

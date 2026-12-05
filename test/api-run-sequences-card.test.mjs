@@ -215,6 +215,52 @@ test('POST /api/run never starts a run-sequence or sequence-stop card: 400, the 
   assert.deepEqual(counts(), before);
 });
 
+test('POST /api/run never starts an old Shaper proposal (shape or nudge): 409, the card stays proposed, no run (plan 08, D14)', async () => {
+  const thread = store.createThread();
+  store.appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [
+    { kind: 'card', id: 'card_0c0c0c0c', state: 'proposed', card: { brief: 'x', title: 'Old', workflowId: 'wf_default', projectDir: dir, shape: { perspectives: ['product'] } } },
+    { kind: 'card', id: 'card_0d0d0d0d', state: 'proposed', card: { brief: 'x', title: 'Old', workflowId: 'wf_default', projectDir: dir, nudge: { size: 'large' } } }] });
+  const before = counts();
+  const runsBefore = runs.size;
+  for (const cardId of ['card_0c0c0c0c', 'card_0d0d0d0d']) {
+    const r = await post('/api/run', { prompt: 'x', projectDir: dir, sourceBranch: branch, mock: true, askThreadId: thread.id, askCardId: cardId });
+    assert.equal(r.status, 409, cardId);
+    assert.deepEqual(await r.json(), { error: 'card is from an earlier version of Worca' }, cardId);
+    assert.equal(store.findCard(thread.id, cardId).block.state, 'proposed', cardId);
+  }
+  assert.equal(runs.size, runsBefore, 'no run started');
+  assert.deepEqual(counts(), before);
+});
+
+test('a plain run scheduled from a nudge card before the upgrade still fires: Run now starts it and the card flips to started (review cycle 2, M1)', async () => {
+  // Dev put an advisory `nudge` on a large proposal; its Schedule… posted the plain request (no `shape`), so the ticket
+  // is no old Shaper work (C7). Only a fresh press of such a card is refused, never its own ticket.
+  const thread = store.createThread();
+  const cardId = 'card_0e0e0e0e';
+  store.appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [
+    { kind: 'card', id: cardId, state: 'proposed', card: { brief: 'x', title: 'Plain', workflowId: 'wf_default', projectDir: dir } }] });
+  const r = await post('/api/run', { prompt: 'x', projectDir: dir, sourceBranch: branch, mock: true, askThreadId: thread.id, askCardId: cardId,
+    scheduledFor: new Date(Date.now() + 86400000).toISOString() });
+  assert.equal(r.status, 202, JSON.stringify(await r.clone().json()));
+  const ticketId = store.findCard(thread.id, cardId).block.runId;
+  assert.equal(store.findCard(thread.id, cardId).block.state, 'scheduled');
+  // The card as dev stored it: the plain proposal with its nudge.
+  const row = getDb().prepare('SELECT id, blocks FROM ask_messages WHERE thread_id = ? AND blocks LIKE ?').get(thread.id, `%${cardId}%`);
+  const blocks = JSON.parse(row.blocks);
+  blocks[0].card.nudge = { size: 'large', perspectives: ['product'] };
+  getDb().prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), row.id);
+  // A fresh press while scheduled is still refused for its state, not as an old card.
+  const press = await post('/api/run', { prompt: 'x', projectDir: dir, sourceBranch: branch, mock: true, askThreadId: thread.id, askCardId: cardId });
+  assert.equal(press.status, 409);
+  assert.deepEqual(await press.json(), { error: 'card is scheduled' });
+  const now = await (await post(`/api/schedules/${ticketId}/run-now`)).json();
+  assert.notEqual(now.status, 'failed', JSON.stringify(now));
+  const blk = await until(() => { const b = store.findCard(thread.id, cardId).block; return b.state !== 'scheduled' && b; });
+  assert.equal(blk.state, 'started', JSON.stringify(blk));
+  const ticket = getDb().prepare('SELECT status, fail_reason FROM scheduled_runs WHERE id = ?').get(ticketId);
+  assert.equal(ticket.fail_reason, null, JSON.stringify(ticket));
+});
+
 test('the card door type-checks its ids before any read (Δ1): a non-string or ill-formed id answers 400', async () => {
   const link = sequenceCard();
   const before = counts();
@@ -449,7 +495,7 @@ test("the link is best-effort (Δ4): a deleted chat and a run already linked nev
   } finally { b.done(); }
 });
 
-test("the card's door asks the start's own gates too (review 2, majors A and B): the Verifier's workflow, Codex on Normal, an enforced tag", async () => {
+test("the card's door asks the start's own gates too (review 2, majors A and B): an old Shaper workflow, Codex on Normal, an enforced tag", async () => {
   const before = counts();
   const refusedCard = async (over, status, re) => {
     const link = sequenceCard({ sourceBranch: branch, ...over });
@@ -459,11 +505,11 @@ test("the card's door asks the start's own gates too (review 2, majors A and B):
     assert.equal(cardOf(link).state, 'proposed', 'the card stays proposed');
     return r.body;
   };
-  // validateRunSequence lets wf_shape_verify through (it is no Shaper id); the handler refuses it on every fire.
+  // validateRunSequence lets wf_shape_verify through (it is no Shaper id); the start's workflow gate refuses it (plan 08).
   await refusedCard({ members: [
     { position: 1, title: 'Roles', brief: 'Add roles', dependsOn: [] },
     { position: 2, title: 'Check', brief: 'Check roles', dependsOn: [1], workflowId: 'wf_shape_verify' },
-  ] }, 400, /^The workflow "wf_shape_verify" cannot run in a run sequence: wf_shape_verify runs only as a feature's Verifier\.$/);
+  ] }, 400, /^The workflow "wf_shape_verify" no longer exists\. Pick another one\.$/);
   // A card cannot pick Permissive and cannot carry allowUnguardedEngine: Codex on Normal could never run.
   const eng = await refusedCard({ engine: 'codex', guardrailsId: 'normal' }, 409, /codex/i);
   assert.equal(eng.code, 'engine-refused');

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { hostname } from 'node:os';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
-import { getDb, tx } from '../src/core/db.mjs';
+import { getDb } from '../src/core/db.mjs';
 import { persistPrState } from '../src/core/artifacts.mjs';
 import {
   createTicket, getTicket, listTickets, updateTicket, cancelTicket, requestRunNow, claimTicket,
@@ -709,83 +709,6 @@ test('an after-ticket waits, then starts the tick after its predecessor finishes
   assert.equal(fired.status, 'fired');
   assert.equal(fired.runAt, new Date(T0 + 2 * HOUR).toISOString(), 'D11: due from the moment the gate opened');
   assert.ok(!kinds().includes('late'), 'never late: it was due the instant it started');
-});
-
-test('after-tickets: a hold predicate keeps a due after-ticket scheduled with run_at unchanged; a forced one still fires; a throwing predicate does not hold', async () => {
-  seedPipelineRow({ id: 'g0000011', title: 'Refactor', status: 'done', startedAt: new Date(T0).toISOString() });
-  const held = createTicket({ projectDir: DIR, title: 'Tests', request: REQ, after: { kind: 'pipeline', id: 'g0000011' }, now: T0 });
-  const started = [];
-  const start = async (tk) => { started.push(tk.id); return { ok: true }; };
-  const hold = (tk) => tk.id === held.id;
-  let out = await runDueTickets({ now: T0 + MIN, start, hold });
-  assert.deepEqual(out.held, [held.id]); assert.deepEqual(out.fired, []); assert.deepEqual(started, []);
-  const t = getTicket(held.id);
-  assert.equal(t.status, 'scheduled');
-  assert.equal(t.runAt, AFTER_RUN_AT, 'a held ticket is never written');
-  // Run now sets forced: the hold is never consulted.
-  requestRunNow(held.id, { now: T0 + 2 * MIN });
-  out = await runDueTickets({ now: T0 + 2 * MIN, start, hold });
-  assert.deepEqual(out.fired, [held.id]); assert.deepEqual(out.held, []);
-  // A predicate that throws never holds.
-  const other = createTicket({ projectDir: DIR, title: 'Docs', request: REQ, after: { kind: 'pipeline', id: 'g0000011' }, now: T0 });
-  out = await runDueTickets({ now: T0 + 3 * MIN, start, hold: () => { throw new Error('db gone'); } });
-  assert.deepEqual(out.fired, [other.id]); assert.deepEqual(out.held, []);
-});
-
-test('chainGate: waiting keeps the ticket scheduled', async () => {
-  seedPipelineRow({ id: 'g0000021', title: 'Refactor', status: 'done', startedAt: new Date(T0).toISOString() });
-  const t = createTicket({ projectDir: DIR, title: 'Tests', request: REQ, after: { kind: 'pipeline', id: 'g0000021' }, now: T0 });
-  const seen = [];
-  const out = await runDueTickets({ now: T0 + MIN, start: okStart(), chainGate: (tk, o) => { seen.push([tk.id, typeof o.isLive, o.now]); return { state: 'waiting' }; } });
-  assert.deepEqual(out.waiting, [t.id]); assert.deepEqual(out.fired, []);
-  assert.deepEqual(seen, [[t.id, 'object', T0 + MIN]]);
-  assert.equal(getTicket(t.id).status, 'scheduled');
-  assert.equal(getTicket(t.id).runAt, AFTER_RUN_AT);
-});
-
-test('chainGate ok fires behind a stopped predecessor', async () => {
-  seedPipelineRow({ id: 'g0000022', title: 'Refactor', status: 'stopped', startedAt: new Date(T0).toISOString() });
-  const t = createTicket({ projectDir: DIR, title: 'Tests', request: REQ, after: { kind: 'pipeline', id: 'g0000022' }, now: T0 });
-  const out = await runDueTickets({ now: T0 + MIN, start: okStart(), chainGate: () => ({ state: 'ok' }) });
-  assert.deepEqual(out.fired, [t.id]); assert.deepEqual(out.missed, []);
-});
-
-test("chainGate bad misses it with its reason and the dependency's title", async () => {
-  seedPipelineRow({ id: 'g0000023', title: 'Refactor', status: 'done', startedAt: new Date(T0).toISOString() });
-  const t = createTicket({ projectDir: DIR, title: 'Tests', request: REQ, after: { kind: 'pipeline', id: 'g0000023' }, now: T0 });
-  const out = await runDueTickets({ now: T0 + MIN, start: okStart(), chainGate: () => ({ state: 'bad', reason: 'was canceled', title: 'Run 3 · Docs' }) });
-  assert.deepEqual(out.missed, [t.id]);
-  const m = getTicket(t.id);
-  assert.equal(m.status, 'missed');
-  assert.equal(m.failReason, 'The run before it was canceled.');
-  assert.match(listNotifications()[0].message, /‘Run 3 · Docs’, which was canceled/);
-});
-
-test("chainGate null or throwing falls back to dev's gate", async () => {
-  seedPipelineRow({ id: 'g0000024', title: 'Refactor', status: 'stopped', startedAt: new Date(T0).toISOString() });
-  const a = createTicket({ projectDir: DIR, title: 'Tests', request: REQ, after: { kind: 'pipeline', id: 'g0000024' }, now: T0 });
-  let out = await runDueTickets({ now: T0 + MIN, start: okStart(), chainGate: () => null });
-  assert.deepEqual(out.missed, [a.id], 'null: dev misses it behind a stopped run');
-  const b = createTicket({ projectDir: DIR, title: 'Docs', request: REQ, after: { kind: 'pipeline', id: 'g0000024' }, now: T0 });
-  out = await runDueTickets({ now: T0 + 2 * MIN, start: okStart(), chainGate: () => { throw new Error('db gone'); } });
-  assert.deepEqual(out.missed, [b.id], 'a throw: dev gate too');
-});
-
-test('a forced ticket never asks chainGate', async () => {
-  seedPipelineRow({ id: 'g0000025', title: 'Refactor', status: 'running', startedAt: new Date(T0).toISOString() });
-  const t = createTicket({ projectDir: DIR, title: 'Tests', request: REQ, after: { kind: 'pipeline', id: 'g0000025' }, now: T0 });
-  requestRunNow(t.id, { now: T0 });
-  let asked = 0;
-  const out = await runDueTickets({ now: T0 + MIN, start: okStart(), chainGate: () => { asked += 1; return { state: 'waiting' }; } });
-  assert.deepEqual(out.fired, [t.id]); assert.equal(asked, 0);
-});
-
-test('chainGate ok still honours hold', async () => {
-  seedPipelineRow({ id: 'g0000026', title: 'Refactor', status: 'stopped', startedAt: new Date(T0).toISOString() });
-  const t = createTicket({ projectDir: DIR, title: 'Tests', request: REQ, after: { kind: 'pipeline', id: 'g0000026' }, now: T0 });
-  const out = await runDueTickets({ now: T0 + MIN, start: okStart(), chainGate: () => ({ state: 'ok' }), hold: () => true });
-  assert.deepEqual(out.held, [t.id]); assert.deepEqual(out.fired, []);
-  assert.equal(getTicket(t.id).status, 'scheduled');
 });
 
 test('chainBaseBranchesOf stops at a run started from a non-adjacent branch', () => {
@@ -1577,64 +1500,11 @@ test('summarizeRequest: sameAsSource only when set', () => {
 });
 
 test('summarizeRequest carries pr only when the request has one', () => {
-  assert.deepEqual(summarizeRequest({ pr: { open: 'draft' } }).pr, { open: 'draft', slices: null });
-  assert.deepEqual(summarizeRequest({ pr: { open: 'ready', slices: 'one' } }).pr, { open: 'ready', slices: 'one' });
+  assert.deepEqual(summarizeRequest({ pr: { open: 'draft' } }).pr, { open: 'draft' });
+  // Plan 08 (Δ70): a request stored with the old slices mode shows pr.open alone.
+  assert.deepEqual(summarizeRequest({ pr: { open: 'ready', slices: 'one' } }).pr, { open: 'ready' });
   assert.equal('pr' in summarizeRequest({}), false);
   assert.equal('pr' in summarizeRequest({ pr: 'draft' }), false);
-});
-
-// A clash hold (Shaper small runs): start() refuses with `hold`, and the ticket waits for a person, not for a retry.
-test('runDueTickets: start() answering hold puts a forced ticket back to scheduled, unforced, with no notice', async () => {
-  seedPipelineRow({ id: 'h0000001', title: 'R', status: 'done', startedAt: new Date(T0).toISOString() });
-  const t = createTicket({ projectDir: DIR, title: 'T', request: REQ, after: { kind: 'pipeline', id: 'h0000001' }, now: T0 });
-  requestRunNow(t.id, { now: T0 + MIN });
-  const out = await runDueTickets({ now: T0 + MIN, start: async () => ({ ok: false, hold: true, error: 'x' }) });
-  assert.deepEqual(out.held, [t.id]);
-  assert.deepEqual([out.fired, out.retried, out.failed, out.skipped, out.missed], [[], [], [], [], []]);
-  const r = getTicket(t.id);
-  assert.deepEqual([r.status, r.forced, r.failReason, r.retryAt, r.attempts, r.ownerPid], ['scheduled', false, null, null, 0, null]);
-  assert.deepEqual(listNotifications(), []);
-  // Unforced again, so the next tick's hold is consulted and start is not called.
-  let started = 0;
-  const next = await runDueTickets({ now: T0 + 2 * MIN, start: async () => { started++; return { ok: true }; }, hold: () => true });
-  assert.equal(started, 0);
-  assert.deepEqual(next.held, [t.id]);
-});
-
-test('runDueTickets: a hold answer leaves fail_reason and attempts as an earlier retry left them, and clears retry_at', async () => {
-  const t = createTicket({ projectDir: DIR, title: 'T', runAtMs: T0, request: REQ, now: T0 - MIN });
-  await runDueTickets({ now: T0, start: async () => ({ ok: false, error: 'busy', transient: true }) });
-  const retry = getTicket(t.id);
-  assert.deepEqual([retry.attempts, retry.failReason], [1, 'busy']);
-  const out = await runDueTickets({ now: Date.parse(retry.retryAt) + 1000, start: async () => ({ ok: false, hold: true, error: 'x' }) });
-  assert.deepEqual(out.held, [t.id]);
-  const r = getTicket(t.id);
-  assert.deepEqual([r.status, r.forced, r.failReason, r.retryAt, r.attempts], ['scheduled', false, 'busy', null, 1]);
-  assert.deepEqual(kinds(), ['retrying'], 'only the earlier retry is in the feed');
-});
-
-// A clash found while a fired run sets up (Shaper small runs): the same ticket waits again.
-test('unfireTicket: a fired ticket of that pipeline goes back to scheduled with no fail reason; another pipeline id or status changes nothing', () => {
-  const raw = (id) => ({ ...getDb().prepare('SELECT * FROM scheduled_runs WHERE id = ?').get(id) });
-  const t = createTicket({ projectDir: DIR, title: 'T', runAtMs: T0, request: REQ, now: T0 });
-  markTicketFired(t.id, { pipelineId: 'u0000001', now: T0 });
-  getDb().prepare(`UPDATE scheduled_runs SET forced = 1, queued = 1, retry_at = ?, fail_reason = 'x', owner_pid = 1, owner_host = 'h'
-    WHERE id = ?`).run(new Date(T0).toISOString(), t.id);
-  const fired = raw(t.id);
-  assert.equal(SCHEDULER.unfireTicket(t.id, { pipelineId: 'u0000002', now: T0 + MIN }), false, 'another pipeline id');
-  assert.deepEqual(raw(t.id), fired);
-  // It opens no transaction of its own, so a caller's holds it.
-  assert.equal(tx(() => SCHEDULER.unfireTicket(t.id, { pipelineId: 'u0000001', now: T0 + MIN })), true);
-  const waiting = { ...fired, status: 'scheduled', pipeline_id: null, forced: 0, queued: 0, retry_at: null, fail_reason: null,
-    owner_pid: null, owner_host: null, updated_at: new Date(T0 + MIN).toISOString() };
-  assert.deepEqual(raw(t.id), waiting);
-  assert.deepEqual(listNotifications(), [], 'it writes no notice');
-  assert.equal(SCHEDULER.unfireTicket(t.id, { pipelineId: 'u0000001', now: T0 + 2 * MIN }), false, 'no longer fired');
-  assert.deepEqual(raw(t.id), waiting);
-  getDb().prepare("UPDATE scheduled_runs SET status = 'canceled', pipeline_id = 'u0000001' WHERE id = ?").run(t.id);
-  const canceled = raw(t.id);
-  assert.equal(SCHEDULER.unfireTicket(t.id, { pipelineId: 'u0000001', now: T0 + 3 * MIN }), false, 'a canceled ticket');
-  assert.deepEqual(raw(t.id), canceled);
 });
 
 // Run sequences (plan 04 C2): a member's ticket waits under `hold`, never missed, when the run before ends badly.

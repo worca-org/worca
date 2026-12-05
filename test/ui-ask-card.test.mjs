@@ -190,7 +190,7 @@ async function sendText(window, text) {
 const CARD = { target: 'project', projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/repos/proj', workspaceId: null, workspaceName: null, members: null, workflowId: 'wf_review', workflowName: 'Review only', guardrailsId: 'normal', brief: 'Fix the login bug', title: 'Fix login', sourceBranch: 'dev', featureBranch: 'worca/fix-login', sourceBranchByKey: null, note: 'why', attachments: [] };
 // The two exact-body pins above stay byte-identical: only these two tests carry a pill.
 const ATT_CARD = { ...CARD, attachments: [{ id: 'att_00000001', name: 'notes.md', bytes: 5, kind: 'text' }] };
-// A shaping nudge keeps today's form (plan 05, 05-2b): the rows that pin the form's list refetch and its missing-workflow line.
+// A card with a shaping nudge from before the four-line card: one closed line (plan 05, 05-7).
 const NUDGE = { reason: 'decisions', size: 'large', openDecisions: ['Storage engine'], perspectives: ['qa'], estimates: { asIs: null, shaped: null }, asIsAuto: false };
 const WS_CARD ={ ...CARD, target: 'workspace', projectKey: null, projectName: null, projectDir: null, workspaceId: 'wks-team-00000001', workspaceName: 'team', members: [{ projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/repos/proj' }, { projectKey: 'lib-00000002', projectName: 'lib', projectDir: '/repos/lib' }], sourceBranch: '', sourceBranchByKey: { 'lib-00000002': 'release' } };
 
@@ -362,57 +362,18 @@ test('ui-ask-card: the handoff owns the extras list — card pills arrive, a sta
   ]);
 });
 
-const listCalls = (ctx) => ctx.calls.filter((c) => c.url.split('?')[0].endsWith('/api/workflows')).length;
-
-test('ui-ask-card: a card built after a workflow was saved refetches the lists — the select shows the new id and the lane loads it', async () => {
-  const workflows = [{ id: 'wf_default', name: 'Default' }, { id: 'wf_review', name: 'Review only' }];
-  const ctx = await boot({ workflows });
-  await openCard(ctx, { ...CARD, nudge: NUDGE });
-  const first = listCalls(ctx);
-  assert.ok(first >= 1, 'the first card loaded the lists');
-  // The workflow card saved a row seconds later; the panel-lifetime cache never saw it.
-  workflows.push({ id: 'wf_implement-review', name: 'Implement + review' });
-  ctx.recv({ type: 'ask-card', block: { kind: 'card', id: 'card_00000002', state: 'proposed', card: { ...CARD, nudge: NUDGE, workflowId: 'wf_implement-review', workflowName: 'Implement + review', title: 'Second' } }, threadId: TID, messageId: MID, seq: 3 });
-  await settle(ctx.window, 6);
-  assert.equal(listCalls(ctx), first + 1, 'the second card fetched /api/workflows again');
-  const cards = [...ctx.window.document.querySelectorAll('.ask-card.ask-rp')];
-  assert.equal(cards.length, 2);
-  const second = cards[1];
-  assert.equal(second.querySelector('.ask-card-workflow').value, 'wf_implement-review');
-  assert.ok(ctx.calls.some((c) => c.url.split('?')[0].endsWith('/api/workflows/wf_implement-review')), 'the lane loaded the proposed workflow');
-  assert.ok(second.querySelector('.ask-rp-agents'), 'the lane rendered its agents');
-  assert.equal(second.querySelector('.ask-card-err').textContent, '');
-  assert.equal(second.querySelector('[data-ask-card-start]').disabled, false);
-  second.querySelector('[data-ask-card-start]').click();
-  await settle(ctx.window, 6);
-  assert.equal(ctx.runBodies.length, 1);
-  assert.equal(ctx.runBodies[0].workflowId, 'wf_implement-review');
-});
-
-test('ui-ask-card: a proposed workflowId no list serves fails loudly — inline error, no substitute selected, Start inert until the user picks', async () => {
+test('ui-ask-card: in the real app a card with a nudge or a shape is one closed line, no button — the form is gone (05-7)', async () => {
   const ctx = await boot();
-  await openCard(ctx, { ...CARD, nudge: NUDGE, workflowId: 'wf_ghost', workflowName: 'Ghost' });
-  const card = ctx.window.document.querySelector('.ask-card.ask-rp');
-  const sel = card.querySelector('.ask-card-workflow');
-  const start = card.querySelector('[data-ask-card-start]');
-  assert.equal(card.querySelector('.ask-card-err').textContent, 'Workflow wf_ghost is not available: pick one');
-  assert.equal(sel.value, '', 'no other option is silently selected');
-  assert.deepEqual([...sel.options].map((o) => o.value), ['wf_default', 'wf_review'], 'the served list is still offered');
-  assert.equal(start.disabled, true);
-  assert.equal(card.querySelector('.ask-rp-lane-msg').textContent, 'Could not load agent settings.', 'the lane never loads a substitute');
-  start.click();
+  await openCard(ctx, { ...CARD, nudge: NUDGE });
+  ctx.recv({ type: 'ask-card', block: { kind: 'card', id: 'card_00000002', state: 'proposed', card: { ...CARD, shape: { lead: 'qa', perspectives: [] }, title: 'Second' } }, threadId: TID, messageId: MID, seq: 3 });
   await settle(ctx.window, 6);
-  assert.equal(ctx.runBodies.length, 0, 'Start posts nothing while the proposed workflow is missing');
-  sel.value = 'wf_review';
-  sel.dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
-  await settle(ctx.window, 6);
-  assert.equal(card.querySelector('.ask-card-err').textContent, '', 'the pick clears the error');
-  assert.equal(start.disabled, false);
-  assert.ok(card.querySelector('.ask-rp-agents'), 'the lane loaded the picked workflow');
-  start.click();
-  await settle(ctx.window, 6);
-  assert.equal(ctx.runBodies.length, 1);
-  assert.equal(ctx.runBodies[0].workflowId, 'wf_review', 'Start posts the id the USER picked, never a fallback');
+  const doc = ctx.window.document;
+  const stubs = [...doc.querySelectorAll('.ask-card-stub')].map((n) => n.textContent);
+  assert.deepEqual(stubs, ['Not available any more · Fix login', 'Not available any more · Second']);
+  for (const n of doc.querySelectorAll('.ask-card-stub')) assert.equal(n.querySelector('button'), null);
+  assert.equal(doc.querySelector('.rpc-card'), null);
+  assert.equal(doc.querySelector('.ask-card.ask-rp'), null);
+  assert.equal(ctx.runBodies.length, 0);
 });
 
 const DRAFT_CARD = { type: 'agent-draft', sessionId: null, docToken: null, then: null,

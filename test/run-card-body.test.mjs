@@ -119,8 +119,10 @@ test('source, tags, pr and memoryScope as today', () => {
   assert.deepEqual(issue.source, { type: 'plugin', plugin: 'github-source', sourceId: 'issues', taskId: '517' });
   assert.deepEqual(runBodyFromCard({ ...RUN, tags: ['kind:spike'] }, opts).tags, ['kind:spike']);
   assert.equal('tags' in runBodyFromCard({ ...RUN, tags: [] }, opts), false);
-  assert.deepEqual(runBodyFromCard({ ...RUN, pr: { open: 'draft', slices: 'each' } }, opts).pr, { open: 'draft', slices: 'each' });
-  assert.deepEqual(runBodyFromCard({ ...WS, pr: { open: 'none', slices: 'each' } }, opts).pr, { open: 'none' }, 'slices only for a project');
+  // Plan 08: a stored card's old slices mode is not sent, for a project or a workspace.
+  assert.deepEqual(runBodyFromCard({ ...RUN, pr: { open: 'draft', slices: 'each' } }, opts).pr, { open: 'draft' });
+  assert.deepEqual(runBodyFromCard({ ...WS, pr: { open: 'none', slices: 'each' } }, opts).pr, { open: 'none' });
+  assert.equal('pr' in runBodyFromCard({ ...RUN, pr: { slices: 'one' } }, opts), false, 'slices alone is no pick');
   assert.equal('pr' in runBodyFromCard({ ...NONE, pr: { open: 'draft' } }, opts), false, 'No project: nothing about branches or targets');
   assert.equal(runBodyFromCard({ ...RUN, workflowId: 'wf_memory_defrag', memoryScope: 'team' }, opts).memoryScope, 'team');
   assert.equal('memoryScope' in runBodyFromCard({ ...RUN, memoryScope: 'team' }, opts), false);

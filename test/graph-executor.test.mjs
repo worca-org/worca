@@ -917,13 +917,12 @@ test('E9: the node\'s own port files and Bash words that are not paths are not "
   const planIn = join(store, 'plans', 'in.md');
   const verdictFile = join(store, 'verdict.json');
   const asks = join(store, 'asks', 'q.json');
-  const slices = join(store, 'slices', 's.json');
   const scratchRoot = existsSync('/private/tmp') ? '/private/tmp' : '/tmp';
   const scratchFile = `${scratchRoot}/other/scratch/x.mjs`;
   const elsewhere = join(store, 'other-project', 'src', 'a.mjs');
   const run = async (calls) => {
     const c = ctx8({ outputs: { review: { path: planOut, store: 'project' } }, verdict: { path: verdictFile },
-      bindings: { plan: { type: 'md', path: planIn } }, questionsFile: asks, shapeSlicing: { file: slices } });
+      bindings: { plan: { type: 'md', path: planIn } }, questionsFile: asks });
     _testing.runClaude = async (opts) => {
       opts.onEvent({ type: 'tool', parentId: null, calls });
       writeFileSync(verdictFile, JSON.stringify({ issues: [], summary: 'ok' }), 'utf8');
@@ -935,14 +934,13 @@ test('E9: the node\'s own port files and Bash words that are not paths are not "
       return r.scope ? r.scope.notable.map((p) => p.path) : [];
     } finally { _testing.runClaude = null; }
   };
-  // (a) its output, input, verdict, questions and slicing files are its own, wherever worca put them
+  // (a) its output, input, verdict and questions files are its own, wherever worca put them
   assert.deepEqual(await run([
     { name: 'Write', input: { file_path: planOut, content: 'x' } },
     { name: 'Read', input: { file_path: planIn } },
     { name: 'Bash', input: { command: `cat ${planIn} > /dev/null` } },
     { name: 'Write', input: { file_path: verdictFile, content: '{}' } },
     { name: 'Write', input: { file_path: asks, content: '{}' } },
-    { name: 'Write', input: { file_path: slices, content: '{}' } },
   ]), []);
   // (b) a route, URL path or grep pattern in a command is not a file
   assert.deepEqual(await run([

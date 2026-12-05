@@ -28,7 +28,7 @@ test('a member run\'s page has no Group row and no kind chip; its breadcrumb lin
   assert.equal(doc.querySelector('#run-detail .rd-group-link'), null);
   assert.equal(doc.querySelector('#run-detail .rd-group-pos'), null);
   assert.equal(doc.querySelector('#run-detail .rd-page-head .kind-chip'), null, 'no kind chip');
-  assert.equal(doc.querySelector('#run-detail .rd-bar .rd-crumbs a.rd-crumb:not([data-crumb])').getAttribute('href'), '#feature/feat_1');
+  assert.equal(doc.querySelector('#run-detail .rd-bar .rd-crumbs a.rd-crumb:not([data-crumb])').getAttribute('href'), '#group/feat_1');
   assert.deepEqual([...doc.querySelectorAll('#run-detail .rd-bar .rd-crumbs .rd-crumb')].map(text), ['Runs', 'Run tags', 'Run 3']);
   assert.equal(doc.querySelector('#run-detail .rd-page-head .rd-page-meta'), null, 'the title meta line is gone');
   ctx.dispatch({ type: 'state', runId: 'r3', status: 'running', steps: [], active: [] });   // a repaint
@@ -134,11 +134,12 @@ test('a long title keeps its full text in the h1 and its title attribute (the cu
   assert.equal(hh.title, LONG);
 });
 
-test('s2: a feature run built on Run 1\'s branch reads "Merged into dev" in its route, never Run 1\'s branch', async () => {
+test('s2: a chain run built on Run 1\'s branch reads "Merged into dev" in its route, never Run 1\'s branch', async () => {
   const PR915 = { state: 'MERGED', url: 'https://github.com/o/r/pull/915', number: 915 };
   const run1 = { ...ROW, id: 'p1', title: 'Slice 1', branch: 'feat/run-1', sourceBranch: 'dev', pr: PR915 };
-  const run2 = { ...ROW, branch: 'feat/run-2', sourceBranch: 'feat/run-1', pr: PR915 };   // one PR for the feature
-  const groups = { groups: [{ ...GROUPS.groups[0], planning: null, members: [
+  const run2 = { ...ROW, branch: 'feat/run-2', sourceBranch: 'feat/run-1', pr: PR915 };   // one PR for the chain
+  // 08-7b: a Shaper feature is no route group any more; a chain stacked on Run 1 lands in Run 1's base the same way.
+  const groups = { groups: [{ ...GROUPS.groups[0], kind: 'chain', planning: null, members: [
     { ...GROUPS.groups[0].members[0], pipelineId: 'p1', status: 'done', pr: PR915 },
     { ...GROUPS.groups[0].members[1], pipelineId: ROW.id, status: 'done', pr: PR915 }] }] };
   const ctx = await bootDetail({ rows: [run1, run2], arms: (url) => (url.startsWith('/api/run-groups') ? ok(groups) : null) });

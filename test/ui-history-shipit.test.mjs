@@ -51,7 +51,6 @@ const newRun = () => {
   detailHash = `history/${KEY}/${ROW.id}`;
   wksDetailHash = `history/${WKS_KEY}/${ROW.id}`;
   ovHash = `${detailHash}/details/overview`;
-  SLICE_URL = `/api/shape/pipelines/${ROW.id}/slice`;
 };
 beforeEach(newRun);
 
@@ -1725,23 +1724,8 @@ test('Overview: pr-watch-changed rereads only the exact PR', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// D16/D22: a slice's place in its feature (the History glance line and the Ship it note)
+// D16: a run's group line on the History glance
 // ---------------------------------------------------------------------------
-
-let SLICE_URL;   // set with the test's run id (beforeEach above)
-const SLICE_INFO = { featureId: 'feat_1', title: 'Charts', index: 1, total: 3, sliceTitle: 'Store tags', state: 'done',
-  next: { index: 2, title: 'Slice 2', state: 'planned' } };
-/** A slice endpoint stub; `hold` keeps the answer until `release()`. */
-function sliceArm({ info = SLICE_INFO, hold = false } = {}) {
-  const a = { calls: 0, release: null };
-  a.arm = (url) => {
-    if (!url.endsWith(SLICE_URL)) return null;
-    a.calls += 1;
-    const answer = () => (info ? ok(info) : fail(404, { error: 'not a slice' }));
-    return hold ? new Promise((r) => { a.release = () => r(answer()); }) : answer();
-  };
-  return a;
-}
 
 test('a plain run (in no group) shows no group link; at Expert it offers "Add to group…"', async () => {
   const ctx = await bootShip({ arms: groupsArm({ groups: [] }) });
@@ -1751,36 +1735,6 @@ test('a plain run (in no group) shows no group link; at Expert it offers "Add to
   const line = ctx.window.document.querySelector('#hist-detail .hd-glance .rd-kv [data-fact="group"]');
   assert.equal(line.querySelector('.rd-group-link'), null);
   assert.equal(line.querySelector('.rd-group-add').textContent, 'Add to group…');
-});
-
-test('Ship it for a slice with a next slice says to merge this PR first, on the first open; a plain run has no note', async () => {
-  const s = sliceArm({ hold: true });
-  const ctx = await bootShip({ arms: (url, opts) => s.arm(url, opts) });
-  hello(ctx);
-  const modal = await openModal(ctx);
-  const note = modal.querySelector('.shipit-slice-note');
-  s.release?.();
-  await settle(ctx.window, 4);
-  assert.equal(note.hidden, false);
-  assert.equal(note.textContent, 'Slice 2 builds on this branch: merge this PR first.');
-
-  newRun();
-  const plain = await bootShip({ arms: sliceArm({ info: null }).arm });
-  hello(plain);
-  const m2 = await openModal(plain);
-  await settle(plain.window, 4);
-  assert.equal(m2.querySelector('.shipit-slice-note').hidden, true);
-});
-
-test('the Ship it note waits for its own run: an answer that lands after the dialog moved on paints nothing', async () => {
-  const s = sliceArm({ hold: true });
-  const ctx = await bootShip({ arms: (url, opts) => s.arm(url, opts) });
-  hello(ctx);
-  const modal = await openModal(ctx);
-  modal.dataset.pipelineId = 'someone-else';            // what another run's open sets
-  s.release?.();
-  await settle(ctx.window, 4);
-  assert.equal(modal.querySelector('.shipit-slice-note').hidden, true);
 });
 
 // ---------------------------------------------------------------------------

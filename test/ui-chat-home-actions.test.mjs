@@ -260,22 +260,11 @@ test('only a workflow pin label shrinks: a badged pin keeps its name whole (web 
   assert.equal(shrink[1], '.chat-home-act.is-pin:not(:has(> .chat-home-act-badge))');
 });
 
-test('one row: a tile badge sits inline after its label at normal size and never truncates', () => {
-  const css = readStyleCss();
-  const rule = css.match(/^\.chat-home-act-badge\{([^}]*)\}/m)[1];
-  assert.match(rule, /white-space:nowrap/);
-  assert.match(rule, /font-size:var\(--fs-caption\)/);
-  assert.doesNotMatch(rule, /grid-area/);
-  assert.doesNotMatch(rule, /text-overflow|overflow:hidden|max-width/);
-  assert.doesNotMatch(css, /\.chat-home-act:has\(> \.chat-home-act-badge\)\{display:grid/, 'one row: the badge sits inline after the label');
-  assert.doesNotMatch(css, /\.chat-home-act-badge\{font-size:8\.5px/, 'no compact badge');
-  assert.doesNotMatch(css, /@container chat-home \(max-width:960px\)/);
-});
-
 test('the tile keeps its height in the narrow container too', () => {
   const css = readStyleCss();
   const narrow = css.match(/^@container chat-home \(max-width:440px\)\{([^\n]*)\}$/m)[1];
   assert.doesNotMatch(narrow, /\.chat-home-act\{/, 'the tile keeps its height in the narrow container too');
+  assert.doesNotMatch(css, /@container chat-home \(max-width:960px\)/, 'one row: no mid-width layout');
 });
 
 // One row (priority+): jsdom has no layout, so each visible tile is given 100px and the row a fixed width.

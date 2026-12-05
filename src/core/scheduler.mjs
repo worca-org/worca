@@ -100,7 +100,7 @@ export function summarizeRequest(req) {
     mock: !!r.mock,
     extras: Array.isArray(r.internal?.extrasPaths) ? r.internal.extrasPaths.length : 0,
     ...(r.sameAsSource === true ? { sameAsSource: true } : {}),
-    ...(r.pr && typeof r.pr === 'object' ? { pr: { open: r.pr.open ?? null, slices: r.pr.slices ?? null } } : {}),
+    ...(r.pr && typeof r.pr === 'object' ? { pr: { open: r.pr.open ?? null } } : {}),
   };
 }
 
@@ -1211,27 +1211,11 @@ export function skipTicket(t, reason, { now = Date.now(), schedule = t.scheduleI
   else removeStage(t.id);
 }
 
-/** A hold predicate that throws never holds: a broken lookup must not strand a run. */
-function safeHold(hold, t) {
-  try { return hold(t) === true; } catch { return false; }
-}
-
-/** A chain gate that throws, or answers no known state, is no gate: the ticket falls back to the predecessor gate. */
-function safeChainGate(chainGate, t, opts) {
-  try {
-    const g = chainGate(t, opts);
-    return g && ['waiting', 'ok', 'bad'].includes(g.state) ? g : null;
-  } catch { return null; }
-}
-
-/** `chainGate(ticket, {now, isLive})` (optional, Shaper small runs): asked for an unforced after-ticket before its
- *  predecessor gate. waiting → stays scheduled; ok → skips the predecessor gate (the hold still applies);
- *  bad {reason, title} → missed with that reason; null → the predecessor gate. */
 export async function runDueTickets({
   now = Date.now(), start, isLive = null, pid = process.pid, host = hostname(), pidAlive = defaultPidAlive,
-  onlyOwned = false, staggerMs = 0, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), hold = null, chainGate = null,
+  onlyOwned = false, staggerMs = 0, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
 } = {}) {
-  const out = { fired: [], missed: [], skipped: [], failed: [], retried: [], waiting: [], held: [], blocked: [] };
+  const out = { fired: [], missed: [], skipped: [], failed: [], retried: [], waiting: [], blocked: [] };
   let startedAny = false;
   for (const t of dueTickets({ now })) {
     const mine = t.ownerPid === pid && t.ownerHost === host;
@@ -1248,18 +1232,13 @@ export async function runDueTickets({
     }
 
     if (t.after) {
-      const g = !t.forced && chainGate ? safeChainGate(chainGate, t, { now, isLive }) : null;
-      if (g && g.state === 'waiting') { out.waiting.push(t.id); continue; }
-      if (g && g.state === 'bad') { missAfter(t, now, g); out.missed.push(t.id); continue; }
-      const p = g ? g : predecessorState(t.after, { policy: t.after.policy, now, isLive });
+      const p = predecessorState(t.after, { policy: t.after.policy, now, isLive });
       if (!t.forced) {
         if (p.state === 'waiting') { out.waiting.push(t.id); continue; }
         // A run sequence's member (`hold`): the run before ended badly or is gone, so it waits, unwritten and untold; the
         // sequence tells the stop once and owns Retry, Skip and Cancel the rest.
         if ((p.state === 'bad' || p.state === 'gone') && t.after.policy === 'hold') { out.blocked.push(t.id); continue; }
         if (p.state !== 'ok') { missAfter(t, now, p); out.missed.push(t.id); continue; }
-        // A caller's hold (Shaper's "Ask me before each run"): the ticket stays scheduled and unwritten, asked again each tick.
-        if (hold && safeHold(hold, t)) { out.held.push(t.id); continue; }
       }
       // D11: due from now — the late / retry maths below start here, never at the sentinel.
       if (t.attempts === 0) { touchTicket(t.id, 'run_at = ?', [iso(now)], now); t.runAt = iso(now); }
@@ -1334,14 +1313,6 @@ export async function runDueTickets({
     if (res && res.skip) {
       skipTicket(t, (res && res.error) || 'no longer applies', { now, schedule });
       out.skipped.push(t.id);
-      continue;
-    }
-
-    // A hold (Shaper small runs: the runs it builds on clash, or the run waits its turn, slice 7): the ticket waits for a person, not for a retry. Back to
-    // scheduled and unforced, so the next tick's hold is consulted; no fail_reason, no attempt, no notice.
-    if (res && res.hold) {
-      touchTicket(t.id, "status = 'scheduled', forced = 0, retry_at = NULL, owner_pid = NULL, owner_host = NULL", [], now);
-      out.held.push(t.id);
       continue;
     }
 
@@ -1443,17 +1414,6 @@ export function scheduleSignature() {
 export function markTicketFired(id, { pipelineId = null, now = Date.now() } = {}) {
   markFired(String(id), pipelineId, now);
   if (pipelineId) setTicketPipeline(id, pipelineId, { now });
-}
-
-/** Shaper small runs: a clash found while fired run `pipelineId` set up undoes the fire, so the same ticket waits again
- *  (no fail reason, unforced). A compare-and-set: only while the ticket is fired as that pipeline. No tx, no notice.
- *  → true when the row changed. */
-export function unfireTicket(id, { pipelineId, now = Date.now() } = {}) {
-  if (!id || !pipelineId) return false;
-  const r = getDb().prepare(`UPDATE scheduled_runs SET status = 'scheduled', pipeline_id = NULL, forced = 0, queued = 0,
-    retry_at = NULL, fail_reason = NULL, owner_pid = NULL, owner_host = NULL, updated_at = ?
-    WHERE id = ? AND status = 'fired' AND pipeline_id = ?`).run(new Date(now).toISOString(), String(id), String(pipelineId));
-  return r.changes === 1;
 }
 
 /** Counts for nav badges: { scheduled, recurring, missed }. */

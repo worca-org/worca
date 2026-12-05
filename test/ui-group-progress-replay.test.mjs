@@ -22,16 +22,16 @@ test('§5.4 group replay: group bar + current run bar on card and page, monotoni
   const card = createChatRunCard({ doc, win: doc.defaultView, ident: { cardId: 'c', runId: 'r2', pipelineId: 'p2', title: 'Run tags' }, snapshot: null, ctx: {},
     controls: { memoFor: () => ({}), groupOf: () => row, paintQuestion: () => null, releaseQuestion: () => {} } });
   const page = buildGroupPage(doc);
-  const deps = { onAction: () => {}, onTab: () => {}, mountQuestion: () => {}, mountOverview: () => {}, mountDecisions: () => {}, logsHref: () => '#' };
+  const deps = { onAction: () => {}, onTab: () => {}, mountQuestion: () => {}, mountDecisions: () => {}, logsHref: () => '#' };
   let last = { group: -1, run: -1 };
   let frames = 0;
   for (const [i, f] of REPLAY_FRAMES.entries()) {
     if (f.status !== 'running') continue;                        // the running frames: the member is the current run
-    const model = groupModel({ kind: 'feature', title: 'Run tags', members: [done, { ...f, memo }, waiting], memo: gmemo }, { now: NOW });
-    row = { kind: 'chain', groupKind: 'feature', groupId: 'feat_1', title: 'Run tags', model, count: model.count.text, planning: null,
+    const model = groupModel({ kind: 'chain', title: 'Run tags', members: [done, { ...f, memo }, waiting], memo: gmemo }, { now: NOW });
+    row = { kind: 'chain', groupKind: 'chain', groupId: 'g_1', title: 'Run tags', model, count: model.count.text,
       members: model.members.map((m, k) => ({ position: k + 1, title: `Slice ${k + 1}`, href: '#runs', model: m })) };
     card.update({ source: 'live', runId: 'r2', pipelineId: 'p2', status: f.status, pendingQuestion: f.pendingQuestion || null, run: f });
-    paintGroupPage(page, { row, project: '', tab: 'runs', overview: false }, deps);
+    paintGroupPage(page, { row, project: '', tab: 'runs' }, deps);
     for (const [where, root] of [['card', card.el], ['page', page]]) {
       const g = root.querySelector('.run-status-group');
       const bar = root.querySelector('.run-status-bar');

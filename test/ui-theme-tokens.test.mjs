@@ -138,12 +138,3 @@ test('theme: no colour literal outside the token blocks (spec §4.2; Task 2 code
   }
   assert.deepEqual(offenders, []);
 });
-
-// Shaper slice 16 (R-qa-5's example): a row on the page ground reads "failed" in --red-ink-strong at 5.08:1.
-test('s16 R-qa-5 example: on the light page the "failed" row word is --red-ink-strong, 5.08:1 on --bg ("waiting for you": --amber-ink-strong, 5.38:1)', () => {
-  for (const [mark, token, ratio] of [['failed', '--red-ink-strong', '5.08'], ['ask', '--amber-ink-strong', '5.38']]) {
-    const word = ruleBody(`.chat-rc-members .run-member[data-mark="${mark}"] .run-member-state`);
-    assert.equal(word?.match(/(?:^|;)\s*color:\s*([^;]+)/)?.[1].trim(), `var(${token})`, mark);
-    assert.equal(contrast(arm(token, 'light'), arm('--bg', 'light')).toFixed(2), ratio, token);
-  }
-});

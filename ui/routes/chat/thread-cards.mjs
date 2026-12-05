@@ -36,25 +36,20 @@ import { clearPendingCardComments } from '../../../src/core/diff-comments.mjs';
 import { flagEnabled } from '../../../src/core/flags.mjs';
 import { FS_OUTSIDE_ALLOWED, checkInside, outsideAllowedMessage } from '../../../src/core/fs-scope.mjs';
 import { actorOf } from '../../../src/core/identity.mjs';
-import { auditNotNow } from '../../../src/core/shape/feature-history.mjs';
 import { displayPath, listProjects, normalizeProjectPath } from '../../../src/core/projects.mjs';
 import { PROXY_AGENT_TEXT } from '../../../src/core/proxy-host.mjs';
 import { isInContainer } from '../../../src/core/remote-access.mjs';
 import { HARDENED_CLONE_ONLY_TEXT, isHardenedBox } from '../../../src/core/security-posture.mjs';
 import { addAskWebHost } from '../../../src/core/settings.mjs';
-import { applyChanges, applyRoute, applyRequirementCard } from '../../../src/core/shape/changes.mjs';
-import { addFeatureNote, appendFeatureRun, currentFeatureId } from '../../../src/core/shape/features.mjs';
-import { originPipelineOfFeature } from '../../../src/core/shape/small-runs.mjs';
 import { inheritFromRun } from '../../../src/core/run-inherit.mjs';
 import { nextRound } from '../../../src/core/run-rounds.mjs';
-import { shipCardVerb } from '../../../src/core/shape/ship.mjs';
 import { hostAllowed as askHostAllowed } from '../../../src/core/web-allowlist.mjs';
 import { saveGraphWorkflow } from '../../../src/core/workflow-share.mjs';
 import { readWorkflow, writeGraphWorkflow } from '../../../src/core/workflows.mjs';
 import { RESCAN_CHOICES, memoGitProbe, readWorkspace, removeWorkspaceMember } from '../../../src/core/workspaces.mjs';
 import { formatInstant } from '../../../src/shared/schedule/recurrence.mjs';
-import { changesCardVerb, routeCardVerb } from '../../../src/shared/shape/route.mjs';
-import { AGENTS_DIR, ASK_DEFERRED_REPLIES_MAX, afterMembersChanged, afterProjectRegistered, agentMayBeCaller, askChatActions, askDeferred, askDeferredReplies, askEventPick, askIdParam, askInFlight, askTabBridges, askTabsEnabled, askViewer, askWebAccessFor, badRequest, broadcast, broadcastDesignAttached, broadcastFeature, chatLinkRoots, chatLinks, designApi, designChatActions, emitChanged, failedEventTurn, flipCard, followCloneCard, fsAllowedRoots, fsLimitedHere, pinUiLevel, postAskSystemNotice, proxyHost, prunedNote, refuseAgentCaller, removeRecommendation, reqChanges, runs, scheduleVerb, schedulerTick, shipFeatureNow, soundCards, startAskTurn, startCloneJob, startMetricsEventTurn, startRunAs, startScopeEventTurn, tabFailure, tabTools, terminalCallerOk, terminalSameOrigin, toolPanelOn, workspaceMembersBusy } from '../../server.mjs';
+import { applyRunChanges, changesCardVerb } from '../../../src/core/run-changes.mjs';
+import { AGENTS_DIR, ASK_DEFERRED_REPLIES_MAX, afterMembersChanged, afterProjectRegistered, agentMayBeCaller, askChatActions, askDeferred, askDeferredReplies, askEventPick, askIdParam, askInFlight, askTabBridges, askTabsEnabled, askViewer, askWebAccessFor, badRequest, broadcast, broadcastDesignAttached, chatLinkRoots, chatLinks, designApi, designChatActions, emitChanged, failedEventTurn, flipCard, followCloneCard, fsAllowedRoots, fsLimitedHere, pinUiLevel, postAskSystemNotice, proxyHost, prunedNote, refuseAgentCaller, removeRecommendation, runs, scheduleVerb, soundCards, startAskTurn, startCloneJob, startMetricsEventTurn, startRunAs, startScopeEventTurn, tabFailure, tabTools, terminalCallerOk, terminalSameOrigin, toolPanelOn, workspaceMembersBusy } from '../../server.mjs';
 import { FILE_PATH_MAX, FILE_REFS_MAX } from '../../../src/shared/file-refs.mjs';
 
 /** The cards route's handler, set by register(): the chat bridge applies a chat channel's card actions through it
@@ -69,6 +64,10 @@ export function askDesignHandoff(threadId) {
   if (!flagEnabled('design')) return false;
   try { const t = askGetThread(threadId); return !!t && !t.mode; } catch { return false; }
 }
+
+/** A Changes card that lands in an old Shaper feature (a featureId, or a next-plan / extra-run landing), as the chat's
+ *  closed line reads it (ui/public/chat/action-cards.mjs featureChanges): it can only be dismissed (plan 08, D14). */
+const oldFeatureChanges = (card) => card.featureId != null || !card.landing || (card.landing.kind !== 'round' && card.landing.kind !== 'follow-up');
 
 export function register(app) {
 
@@ -483,8 +482,10 @@ async function askCardHandler(req, res) {
       if (!block) return res.status(409).json({ error: 'card vanished' });
       return res.json({ block });
     }
-    if (found.block.card && found.block.card.type === 'req-change') {
-      // Small runs C4 (D13): Change it applies the card's one change through the one change path; Not now declines.
+    // Plan 08 (08-8a): a plain run's Changes card starts a round or a follow-up (src/core/run-changes.mjs). A feature's
+    // Changes card (a featureId, or a landing in a feature's plan) is an old Shaper card: like a stored Ship, Route or
+    // requirement-change card it falls through to the typed cards' Dismiss below.
+    if (found.block.card && found.block.card.type === 'changes' && !oldFeatureChanges(found.block.card)) {
       const c = found.block.card;
       const v = changesCardVerb(body);
       if (!v.ok) return badRequest(res, v.error);
@@ -492,66 +493,19 @@ async function askCardHandler(req, res) {
       if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
       if (v.verb === 'not-now') {
         const block = flipCard(id, cardId, { state: 'declined' });
-        if (block && c.featureId) { try { auditNotNow(currentFeatureId(c.featureId), c.type, actorOf(req)); } catch { /* best-effort log line */ } }   // Shaper D7: the feature log's line
-        return block ? res.json({ block }) : res.status(409).json({ error: 'card vanished' });
-      }
-      askCardBusy.add(cardId);
-      let r;
-      try { r = applyRequirementCard(c, { apply: reqChanges.apply, by: actorOf(req) }); }
-      catch (err) { r = { ok: false, status: 500, error: err && err.message ? err.message : String(err) }; }
-      finally { askCardBusy.delete(cardId); }
-      if (!r.ok) return res.status(r.status || 500).json({ error: r.error, ...(r.code ? { code: r.code } : {}) });
-      const block = flipCard(id, cardId, { state: 'applied', card: { result: r.result } });
-      return block ? res.json({ block }) : res.status(409).json({ error: 'card vanished' });
-    }
-    if (found.block.card && (found.block.card.type === 'changes' || found.block.card.type === 'route')) {
-      // Shaper s5 (D5, D6): the card type decides the verbs; anything else is refused before any state check.
-      const c = found.block.card;
-      const v = c.type === 'changes' ? changesCardVerb(body) : routeCardVerb(body);
-      if (!v.ok) return badRequest(res, v.error);
-      if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
-      if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
-      if (v.verb === 'not-now') {
-        const block = flipCard(id, cardId, { state: 'declined' });
-        if (block && c.featureId) { try { auditNotNow(currentFeatureId(c.featureId), c.type, actorOf(req)); } catch { /* best-effort log line */ } }   // Shaper D7: the feature log's line
         return block ? res.json({ block }) : res.status(409).json({ error: 'card vanished' });
       }
       askCardBusy.add(cardId);
       let r;
       try {
-        const by = actorOf(req);
-        // D19: every card start is tag-exempt; the round number is read at Start (nextRound, src/core/shape/rounds.mjs).
-        const deps = { startRun: (b, extra) => startRunAs(req, b, { ...extra, _cardStart: true }), nextRound,
-          inherit: inheritFromRun, originOf: (fid) => originPipelineOfFeature(currentFeatureId(fid)),
-          addNote: (fid, n) => addFeatureNote(currentFeatureId(fid), { ...n, by }),
-          appendRun: (fid, o) => appendFeatureRun(currentFeatureId(fid), { ...o, by }), tick: () => { void schedulerTick(); } };
-        r = c.type === 'changes' ? await applyChanges(c, deps) : await applyRoute(c, v, deps);
-      } catch (err) { r = { ok: false, status: 500, ...(err?.code === 'SHIPPING' ? { status: 409, code: 'SHIPPING' } : {}), error: err && err.message ? err.message : String(err) }; }
+        // D19: every card start is tag-exempt; the round number is read at Start (nextRound, src/core/run-rounds.mjs).
+        r = await applyRunChanges(c, { startRun: (b, extra) => startRunAs(req, b, { ...extra, _cardStart: true }), nextRound, inherit: inheritFromRun });
+      } catch (err) { r = { ok: false, status: 500, error: err && err.message ? err.message : String(err) }; }
       finally { askCardBusy.delete(cardId); }
       if (!r.ok) return res.status(r.status || 500).json({ error: r.error, ...(r.code ? { code: r.code } : {}) });
-      if (c.featureId) broadcastFeature(currentFeatureId(c.featureId));
-      if (c.type === 'changes' && c.landing.kind === 'round') broadcast({ type: 'round-changed', origin: c.landing.target.roundOf });
-      const block = flipCard(id, cardId, { state: 'applied', card: { result: { ...r.result, verb: v.verb, where: v.where || null } } });
+      if (c.landing.kind === 'round') broadcast({ type: 'round-changed', origin: c.landing.target.roundOf });
+      const block = flipCard(id, cardId, { state: 'applied', card: { result: { ...r.result, verb: v.verb, where: null } } });
       return block ? res.json({ block }) : res.status(409).json({ error: 'card vanished' });
-    }
-    if (found.block.card && found.block.card.type === 'ship') {
-      // Shaper s4: the Ship card ships, or Not now; nothing else (the verb set is the card type's, not the request's).
-      const v = shipCardVerb(body);
-      if (!v.ok) return badRequest(res, v.error);
-      if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
-      if (askCardBusy.has(cardId)) return res.status(409).json({ error: 'card is being applied' });
-      if (v.mode === null) {
-        const block = flipCard(id, cardId, { state: 'declined' });
-        if (block && found.block.card.featureId) { try { auditNotNow(currentFeatureId(found.block.card.featureId), 'ship', actorOf(req)); } catch { /* best-effort log line */ } }   // Shaper D7
-        return block ? res.json({ block }) : res.status(409).json({ error: 'card vanished' });
-      }
-      askCardBusy.add(cardId);
-      try {
-        const r = await shipFeatureNow(currentFeatureId(found.block.card.featureId), v.mode, { actor: actorOf(req), release: v.release });
-        if (r.status !== 200) return res.status(r.status).json(r.body);
-      } finally { askCardBusy.delete(cardId); }
-      const again = askFindCard(id, cardId);     // syncShipCard flipped it to applied
-      return res.json({ block: again ? again.block : null });
     }
     if (found.block.card && found.block.card.type === 'pull-request') {
       // worca Chat P2 (R9): "Not now" only — the pull request is opened from the Ship it dialog, and POST /api/pr flips

@@ -1,19 +1,12 @@
 // src/core/pr-auto-finish.mjs
 // "Create a PR when a run finishes": the server-side step that runs once a run has settled (after teardown committed its
 // work). It reads the decision the run saved at its start (pipelines.pr_auto, src/core/pr-auto.mjs) and opens the PR through
-// the server's own PR paths, attributed to the person who started the run. A Shaper feature's slices follow the feature's
-// copy: `each` opens a stacked PR per slice, `one` opens a single PR once the whole feature is done. A run sequence's member
-// follows its sequence (plan 04 C11): `stacked` opens a PR per member, `one` opens one PR when the sequence ends.
+// the server's own PR paths, attributed to the person who started the run. A run sequence's member follows its sequence
+// (plan 04 C11): `stacked` opens a PR per member, `one` opens one PR when the sequence ends.
 // Nothing here changes a run's status or throws into the caller: every problem becomes a recorded, logged outcome.
 
 import { PR_OPEN_LABELS, PR_SEQUENCE_WAITING, prExemptText } from '../shared/pr-auto.mjs';
-import { LEGACY_PER_RUN_REASON } from '../shared/shape/ship-ledger.mjs';
-import { noteHoldText, fixRunHoldText, fixRunPending } from '../shared/shape/note-answers.mjs';
-import { readRunPrAuto, setRunPrOutcome, featurePrSetting, setFeaturePrOutcome, logToRun } from './pr-auto.mjs';
-import { featureOfPipeline, featureView, featureThread, featureRootSource, featureBase, acceptanceRefusal } from './shape/features.mjs';
-import { roundOrigin } from './run-rounds.mjs';
-import { smallRunsOfFeature, shaperSmallRunsOn } from './shape/small-runs.mjs';
-import { verifyCheckOfPipeline } from './shape/verifier.mjs';
+import { readRunPrAuto, setRunPrOutcome, logToRun } from './pr-auto.mjs';
 import { readPrState, readMemberPrStates, readPipelineStateById } from './artifacts.mjs';
 import { branchExists, commitsAhead } from './git-info.mjs';
 import { addNotification } from './notifications.mjs';
@@ -55,34 +48,30 @@ export function setPrAutoFinisher(finisher) { current = finisher || null; }
 export function prAutoFinisher() { return current; }
 
 const DEFAULTS = {
-  readRunPrAuto, setRunPrOutcome, featurePrSetting, setFeaturePrOutcome, logToRun,
-  featureOfPipeline, featureView, featureThread, featureRootSource, featureBase, acceptanceRefusal, roundOrigin, verifyCheckOfPipeline, smallRunsOfFeature,
-  smallRunsOn: () => shaperSmallRunsOn(),
+  readRunPrAuto, setRunPrOutcome, logToRun,
   readPrState, readMemberPrStates, readState: readPipelineStateById, branchExists, commitsAhead, addNotification, withBillTo, accountCheck,
   readRunSequence, sequenceOfPipeline, sequenceOwner, setSequencePrUrl, noteSequenceStates: async () => {},
   now: () => new Date().toISOString(),
-  pushRemoteUrls: async () => [], live: () => null, changed: () => {}, postNotice: () => {},
+  pushRemoteUrls: async () => [], changed: () => {},
 };
 
 const urlsOf = (r) => (Array.isArray(r.prs) ? r.prs.filter((p) => p.url && !p.existed).map((p) => p.url) : [r.url]);
 const stepOf = (c) => (c && c.step ? ` at git ${c.step}` : '');
 const keptBranch = (st) => (st ? [st.branch, ...Object.values(st.branches || {})].find((b) => b && b.commitFailed) : null);
 /** 07-3 C18.10 (Δ3): "PR when done" only — a record kept because the run's steps do not change the project failed no
- *  commit, so `gate` goes on to its "no commits ahead" arm. keptBranch stays as it is: a sequence's one PR and a feature's
- *  ship still refuse such a member, whose branch holds none of its files. */
+ *  commit, so `gate` goes on to its "no commits ahead" arm. keptBranch stays as it is: a sequence's one PR still refuses
+ *  such a member, whose branch holds none of its files. */
 const commitFailedBranch = (st) => (st ? [st.branch, ...Object.values(st.branches || {})]
   .find((b) => b && b.commitFailed && b.commitFailed.code !== RETAIN_REASONS.NOT_WRITTEN) : null);
 
 /**
  * @param {object} deps  the server's: openRunPrs(pipelineId, { draft, actor, onDraftFallback }), openMemberPr(pipelineId, {…}),
- *   shipFeatureNow(featureId, 'one', {…}), openSequencePr(view, { actor, draft, onDraftFallback }), noteSequenceStates(),
- *   postNotice(threadId, text), live(pipelineId), changed(kind),
+ *   openSequencePr(view, { actor, draft, onDraftFallback }), noteSequenceStates(), changed(kind),
  *   pushRemoteUrls(repoDirs) → Promise<string[]>; any core dep above can be replaced (tests).
  */
 export function createPrAutoFinisher(deps = {}) {
   const d = { ...DEFAULTS, ...deps };
   const runsBusy = new Set();
-  const featuresBusy = new Set();
   const sequencesBusy = new Set();
   const outcome = (status, final, extra = {}) => ({ status, final, ...extra, at: d.now() });
   // Run-log lines are appended in order, and each entry point waits for them before it settles.
@@ -94,15 +83,6 @@ export function createPrAutoFinisher(deps = {}) {
       d.addNotification({ kind: 'pr_auto', severity: 'problem', pipelineId, projectDir, title: NOT_OPENED, message });
       d.changed('notifications-changed');
     } catch { /* a notification is a hint */ }
-  }
-  /** The feature's thread gets a notice; with no thread (or when `alsoNotify`) a notification says it. */
-  function noticeFeature(featureId, text, { pipelineId = null, projectDir = null, alsoNotify = false } = {}) {
-    let posted = false;
-    try {
-      const thread = d.featureThread(featureId);
-      if (thread?.threadId) { d.postNotice(thread.threadId, text); posted = true; }
-    } catch { /* fall back to a notification */ }
-    if (!posted || alsoNotify) notifyProblem({ pipelineId, projectDir, message: text });
   }
   const draftFallbackLogger = (pipelineId) => ({ memberKey, name, error }) => say(pipelineId, 'warn',
     `Draft pull requests are not available for ${name || memberKey || 'this repository'} (${error}): opened it ready for review instead.`);
@@ -118,7 +98,7 @@ export function createPrAutoFinisher(deps = {}) {
     ? workspaceMembers(st).filter((m) => m.workMode !== 'folder' && m.projectDir).map((m) => m.projectDir)
     : [st.projectDir].filter(Boolean));
 
-  /** Steps 6-10 shared by a run and an `each` slice: null when the PR may be opened, else the outcome that stops it. */
+  /** Steps 6-10 shared by a run and a stacked sequence member: null when the PR may be opened, else the outcome that stops it. */
   async function gate(st, final) {
     if (st.status !== 'done') return record(st.id, outcome('skipped', false, { reason: `the run ended with status ${st.status}` }));
     const failed = commitFailedBranch(st);
@@ -161,7 +141,7 @@ export function createPrAutoFinisher(deps = {}) {
     return record(st.id, outcome('failed', true, { reason: r.error }));
   }
 
-  /** A stacked member's own PR (a feature's `each` slice, a stacked sequence's member), on its stacked base. */
+  /** A stacked sequence member's own PR, on its stacked base. */
   async function openOwnMemberPr(st, wantDraft, final) {
     const stopped = await gate(st, final);
     if (stopped) return stopped;
@@ -198,33 +178,6 @@ export function createPrAutoFinisher(deps = {}) {
     return o;
   }
 
-  async function settleSlice(st, { featureId, idx }) {
-    const final = st.status === 'done';
-    const f = d.featurePrSetting(featureId);
-    if (!f || f.open === 'none') return record(st.id, outcome('skipped', final, { reason: `the feature's setting is ${PR_OPEN_LABELS.none}` }), { quiet: true });
-    if (f.slices === 'each') return openOwnMemberPr(st, f.open === 'draft', final);
-    // Feature D1 (D6): with the Shaper small runs flag off, a marked feature ships a PR per run from its Ship card, never
-    // as one PR: skip quietly. With it on, a marked feature ships as one PR like any other.
-    if (d.smallRunsOfFeature(featureId) && !d.smallRunsOn()) return record(st.id, outcome('skipped', final, { reason: LEGACY_PER_RUN_REASON }), { quiet: true });
-    const view = d.featureView(featureId, { live: d.live });
-    if (view?.ship?.mode) {
-      const text = `the feature already shipped as ${view.ship.mode === 'one' ? 'one PR' : 'stacked PRs'}; this run's work is not in it. Create its PR from the run.`;
-      if (final) noticeFeature(featureId, `${NOT_OPENED} for run ${idx}: ${text}`, { pipelineId: st.id, projectDir: st.projectDir });
-      return record(st.id, outcome('skipped', final, { reason: text }));
-    }
-    const kept = final ? keptBranch(st) : null;
-    if (kept) {
-      const reason = `the run kept uncommitted work (commit failed${stepOf(kept.commitFailed)})`;
-      record(st.id, outcome('skipped', true, { reason }));
-    } else {
-      const reason = 'This slice opens no PR of its own: the feature opens one pull request when every slice is done.';
-      d.setRunPrOutcome(st.id, outcome('waiting', final, { reason }));
-      say(st.id, 'info', reason);
-    }
-    if (final) await maybeShipOne(featureId, { triggerPipelineId: st.id, triggerState: st });
-    return null;
-  }
-
   async function settle(settled) {
     if (!settled?.id || !SETTLED.has(settled.status)) return null;
     const pa = d.readRunPrAuto(settled.id);
@@ -233,18 +186,7 @@ export function createPrAutoFinisher(deps = {}) {
     const st = settled.startedBy ? settled : { ...settled, startedBy: d.readState(settled.id)?.startedBy ?? null };
     const seq = d.sequenceOfPipeline(st.id);
     if (seq) return settleSequenceMember(st, seq);
-    if (pa.exempt) {
-      const final = st.status === 'done';
-      // A Watch PR fix round carries both markers, so it is classified pr-watch: it still releases a feature's one-PR ship.
-      if (pa.exempt === 'round' || pa.exempt === 'pr-watch') {
-        await maybeShipOne(d.featureOfPipeline(d.roundOrigin(st.id))?.featureId, { triggerPipelineId: st.id });
-      }
-      // Small runs C5 (D11): the Verifier run's settle releases its feature's one-PR ship, as a round's does.
-      if (pa.exempt === 'verify') await maybeShipOne(d.verifyCheckOfPipeline(st.id)?.featureId, { triggerPipelineId: st.id });
-      return record(st.id, outcome('skipped', final, { reason: prExemptText(pa.exempt) }), { quiet: true });
-    }
-    const at = d.featureOfPipeline(st.id);
-    if (at) return settleSlice(st, at);
+    if (pa.exempt) return record(st.id, outcome('skipped', st.status === 'done', { reason: prExemptText(pa.exempt) }), { quiet: true });
     if (pa.open === 'none') return record(st.id, outcome('skipped', true, { reason: `the run's setting is ${PR_OPEN_LABELS.none}` }), { quiet: true });
     return openRun(st, pa);
   }
@@ -258,104 +200,6 @@ export function createPrAutoFinisher(deps = {}) {
       const reason = `the pull request step failed: ${err?.message || err}`;
       try { return record(id, outcome('failed', st.status === 'done', { reason })); } catch { return null; }
     } finally { runsBusy.delete(id); await logChain; }
-  }
-
-  async function maybeShipOne(featureId, { triggerPipelineId = null, triggerState = null } = {}) {
-    if (!featureId || featuresBusy.has(featureId)) return null;
-    featuresBusy.add(featureId);
-    try { return await shipOne(featureId, triggerPipelineId, triggerState); }
-    catch (err) {
-      try { say(triggerPipelineId, 'warn', `${NOT_OPENED}: ${err?.message || err}`); } catch { /* nothing more to do */ }
-      return null;
-    } finally { featuresBusy.delete(featureId); await logChain; }
-  }
-
-  async function shipOne(featureId, triggerPipelineId, triggerState) {
-    const f = d.featurePrSetting(featureId);
-    if (!f || f.slices !== 'one' || f.open === 'none') return null;
-    if (f.outcome && f.outcome.status !== 'held') return null;
-    if (d.smallRunsOfFeature(featureId) && !d.smallRunsOn()) { d.setFeaturePrOutcome(featureId, outcome('skipped', true, { reason: LEGACY_PER_RUN_REASON })); return null; }
-    const wasHeld = f.outcome?.status === 'held';
-    const view = d.featureView(featureId, { live: d.live });
-    if (!view || !view.ship.ready) return null;
-    const logTo = triggerPipelineId || view.slices[view.slices.length - 1]?.pipelineId || null;
-    const ctx = { pipelineId: logTo, projectDir: f.projectDir };
-    const quietSkip = (reason) => { const o = outcome('skipped', true, { reason }); d.setFeaturePrOutcome(featureId, o); return o; };
-    const finish = (o, line, { problem = null } = {}) => {
-      d.setFeaturePrOutcome(featureId, o);
-      say(logTo, o.status === 'opened' ? 'info' : 'warn', line);
-      if (problem) noticeFeature(featureId, problem, { ...ctx, alsoNotify: true });
-      return o;
-    };
-    const held = (left) => {
-      const text = `The feature's pull request waits for every agreed ${d.smallRunsOfFeature(featureId) && d.smallRunsOn() ? 'criterion' : 'requirement'} to be marked (${left} left). It opens when the last one is marked, or ship it from the Ship card.`;
-      const o = outcome('held', false, { reason: 'requirements', left });
-      d.setFeaturePrOutcome(featureId, o);
-      say(logTo, 'info', text);
-      if (!wasHeld) noticeFeature(featureId, text, ctx);
-      return o;
-    };
-    // Slice 9 (D11): the Verifier's notes wait for a person's acknowledgement; only a person gives it.
-    // Slice 15 (D8): with the flag on, the text names the waiting notes by their position among the view's notes.
-    const heldFindings = (notes) => {
-      const left = notes.length;
-      const items = view.ship.smallRuns?.findings?.items || [];
-      // Slice 16 (D7): a Fix now note whose run is still to add is named apart: the person already answered it.
-      const at = (id) => items.findIndex((n) => n.id === id) + 1;
-      const toAdd = (id) => fixRunPending(items.find((n) => n.id === id));
-      const named = d.smallRunsOn()
-        ? [noteHoldText(notes.filter((id) => !toAdd(id)).map(at)), fixRunHoldText(notes.filter(toAdd).map(at))].filter(Boolean).join(' ') || null
-        : null;
-      const text = named ?? `The feature's pull request waits for you to acknowledge the Verifier's ${left === 1 ? 'note' : 'notes'}. It opens once you do, or ship it from the Ship card.`;
-      const o = outcome('held', false, { reason: 'findings', left });
-      d.setFeaturePrOutcome(featureId, o);
-      say(logTo, 'info', text);
-      if (!wasHeld) noticeFeature(featureId, text, ctx);
-      return o;
-    };
-    const heldFor = (body) => (body?.code === 'FINDINGS_UNACKNOWLEDGED' ? heldFindings(body.notes ?? []) : held(body?.missing?.length ?? 0));
-    const keptRun = view.slices.find((s) => s.pipelineId && keptBranch(s.pipelineId === triggerPipelineId && triggerState ? triggerState : d.readState(s.pipelineId)));
-    if (keptRun) {
-      const text = `One pull request for "${view.title}" was not opened: run ${keptRun.index} kept uncommitted work, so the last branch does not hold every slice's work. Commit it, then ship the feature from the Ship card.`;
-      return finish(outcome('blocked', true, { reason: text }), text, { problem: text });
-    }
-    const followUp = view.slices.find((s) => s.kind === 'follow-up');
-    if (followUp) {
-      const text = `One pull request for "${view.title}" was not opened: run ${followUp.index} is a follow-up that starts from ${d.featureBase(featureId) || 'the base branch'}, so the last run's branch does not hold every run's work. Ship the feature from the Ship card.`;
-      return finish(outcome('blocked', true, { reason: text }), text, { problem: text });
-    }
-    const refusal = d.acceptanceRefusal(view);
-    if (refusal) return heldFor(refusal);
-    const starter = f.createdBy;   // the one PR is pushed as the feature's creator, even when the last requirement was marked by another person
-    const account = await d.accountCheck({ startedBy: starter, repoUrls: await d.pushRemoteUrls(f.projectDir ? [f.projectDir] : []) });
-    if (!account.ok) {
-      const text = `${NOT_OPENED} for "${view.title}": ${account.reason}`;
-      return finish(outcome('failed', true, { reason: account.reason }), text, { problem: text });
-    }
-    // A person may have started a round, appended a run or shipped while the account check waited.
-    const fresh = d.featureView(featureId, { live: d.live });
-    if (fresh?.ship?.mode) return quietSkip('the feature was shipped from the Ship card');
-    if (!fresh?.ship?.ready) return null;
-    const root = d.featureRootSource(featureId);
-    const base = root && root !== d.featureBase(featureId) ? root : null;
-    const wantDraft = f.open === 'draft';
-    let fellBack = false;
-    const r = await d.withBillTo(starter, () => d.shipFeatureNow(featureId, 'one', {
-      actor: starter, draft: wantDraft, watch: true, base,
-      onDraftFallback: (e) => { fellBack = true; draftFallbackLogger(logTo)({ ...e, name: `"${view.title}"` }); },
-    }));
-    if (r.status === 200) {
-      const url = r.body.prUrl;
-      const draft = !!r.body.newDraft;
-      return finish(outcome('opened', true, { urls: [url], draft, fellBack }), openedLine(draft, url));
-    }
-    const code = r.status === 409 ? r.body?.code : null;
-    if (code === 'SHIPPING' || code === 'ROUND_LIVE' || code === 'NOT_READY' || code === 'STACKED_ONLY') return null;   // the next settled run retries (STACKED_ONLY: the flag turned off mid-flight)
-    if (code === 'ALREADY_SHIPPED') return quietSkip(r.body.error);
-    if (code === 'ACCEPTANCE_INCOMPLETE' || code === 'FINDINGS_UNACKNOWLEDGED') return heldFor(r.body);
-    const reason = r.body?.error || `the pull request could not be opened (HTTP ${r.status})`;
-    const text = `${NOT_OPENED} for "${view.title}": ${reason}`;
-    return finish(outcome(r.status === 409 ? 'blocked' : 'failed', true, { reason }), text, { problem: text });
   }
 
   /**
@@ -419,21 +263,5 @@ export function createPrAutoFinisher(deps = {}) {
     return settleMembers(done, outcome('failed', true, { reason }));
   }
 
-  async function onAcceptanceChanged(featureId) {
-    try {
-      if (d.featurePrSetting(featureId)?.outcome?.status === 'held') await maybeShipOne(featureId);
-    } catch { /* the acceptance route's answer never depends on this */ }
-  }
-
-  /** A manual ship settles a feature with no final outcome (none yet, or held); the finisher's own ship (busy) writes its own outcome. */
-  function onShipped(featureId) {
-    try {
-      if (featuresBusy.has(featureId)) return;
-      const f = d.featurePrSetting(featureId);
-      if (!f || f.slices !== 'one' || f.open === 'none' || (f.outcome && f.outcome.status !== 'held')) return;
-      d.setFeaturePrOutcome(featureId, outcome('skipped', true, { reason: 'the feature was shipped from the Ship card' }));
-    } catch { /* a stale held label is the worst outcome */ }
-  }
-
-  return { afterSettled, onAcceptanceChanged, onShipped, maybeShipOne, onSequenceEnded };
+  return { afterSettled, onSequenceEnded };
 }

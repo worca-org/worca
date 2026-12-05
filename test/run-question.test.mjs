@@ -18,15 +18,15 @@ test('the type and the words', () => {
   assert.equal(Object.isFrozen(CLOSED_WORDS), true);
 });
 
-test('runQuestionsAsCards: card and sequence yes; track, feature, fix and an unknown no; a card with shape no', () => {
+test('runQuestionsAsCards: card and sequence yes, whatever the card holds; track, feature, fix and an unknown no', () => {
   assert.equal(runQuestionsAsCards({ origin: 'card' }), true);
   assert.equal(runQuestionsAsCards({ origin: 'sequence' }), true);
   assert.equal(runQuestionsAsCards({ origin: 'card', card: { title: 'Plan', brief: 'x' } }), true);
   for (const origin of ['track', 'feature', 'fix', 'x', undefined, null]) assert.equal(runQuestionsAsCards({ origin }), false, String(origin));
-  // D3: a legacy Shaper card keeps today's path; Δ7: a nudge card started with Shape first is a shaped run.
-  assert.equal(runQuestionsAsCards({ origin: 'card', card: { shape: { lead: 'you' } } }), false);
-  assert.equal(runQuestionsAsCards({ origin: 'card', card: { nudge: { size: 'large' } } }), false);
-  assert.equal(runQuestionsAsCards({ origin: 'sequence', card: { shape: true } }), false);
+  // 08-6: the old Shaper's card.shape / card.nudge arm is gone; such a card's run asks through cards like any other.
+  assert.equal(runQuestionsAsCards({ origin: 'card', card: { shape: { lead: 'you' } } }), true);
+  assert.equal(runQuestionsAsCards({ origin: 'card', card: { nudge: { size: 'large' } } }), true);
+  assert.equal(runQuestionsAsCards({ origin: 'sequence', card: { shape: true } }), true);
   assert.equal(runQuestionsAsCards({}), false);
 });
 

@@ -139,10 +139,6 @@
         "exec-envs": "exec-env",
         "exec-env": "exec-env"
       },
-      "shape": {
-        "pipelines": "features",
-        "plans": "features"
-      },
       "new-run": {
         "source-bindings": "sources",
         "sources": "sources",
@@ -936,7 +932,7 @@
       {
         "section": "^Design$",
         "selectors": [
-          ":is(.ask-card,.chat-rc,.shape-feature)"
+          ":is(.ask-card,.chat-rc)"
         ],
         "feature": "chat",
         "name": "card-nesting"
@@ -1417,19 +1413,6 @@
       "css": [],
       "html": [
         "<!-- ===== VIEW: REQUIREMENTS"
-      ]
-    },
-    {
-      "name": "shape",
-      "doc": "docs/shape-it-first.md",
-      "routes": [
-        "/api/shape"
-      ],
-      "css": [
-        "^Shape it first"
-      ],
-      "html": [
-        "<!-- ===== VIEW: FEATURE"
       ]
     },
     {

@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { runChangesCard, applyRunChanges, runChangesFit, runChangesCheck, runLandingFacts, runThreadFacts,
   CHANGES_TEXT_MAX } from '../src/core/run-changes.mjs';
 import { defaultRunChangesDeps } from '../src/core/ask/run-changes-deps.mjs';
-import { changesCard } from '../src/core/shape/changes.mjs';
 import { findPipelineRowById, projectDirOfRow } from '../src/core/artifacts.mjs';
 import { createThread, linkRun } from '../src/core/ask/store.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
@@ -126,11 +125,9 @@ const FOLLOW_UP = { type: 'changes', text: 'add a legend',
   run: { prompt: 'add a legend', projectDir: '/p', sourceBranch: 'dev' },
   featureId: null, pipelineId: 'aaaa0002' };
 
-test('runChangesCard equals changesCard for a run with no feature', () => {
+test('runChangesCard: a round card, a follow-up card, and nothing with no run', () => {
   assert.deepEqual(runChangesCard({ text: 'make it blue', run: RUN }), CARD);
-  assert.deepEqual(changesCard({ text: 'make it blue', facts: { run: RUN, feature: null } }), CARD);
   assert.deepEqual(runChangesCard({ text: 'add a legend', run: MERGED }), FOLLOW_UP);
-  assert.deepEqual(changesCard({ text: 'add a legend', facts: { run: MERGED, feature: null } }), FOLLOW_UP);
   assert.equal(runChangesCard({ text: 'x', run: null }), null);
 });
 

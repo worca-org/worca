@@ -131,15 +131,6 @@ test('a tracked run asks: the waiting notice as today, no card', () => {
   assert.deepEqual(youAnswered(s.thread.id), []);
 });
 
-test('a card with shape keeps the old path: the notice, no card (D3); a nudge card too (v3 Δ7)', () => {
-  for (const card of [{ title: 'Shaped', shape: { lead: 'you' } }, { title: 'Nudged', nudge: { size: 'large' } }]) {
-    const s = setup({ card });
-    s.ask(PQ());
-    assert.deepEqual(qCards(s.thread.id), [], card.title);
-    assert.equal(waitingNotices(s.thread.id).length, 1, card.title);
-  }
-});
-
 test('a fourth question still gets its card', () => {
   const s = setup();
   for (const id of ['q1', 'q2', 'q3', 'q4']) s.ask(PQ(id));

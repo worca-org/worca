@@ -30,7 +30,7 @@ import { readOriginUrl } from '../../../src/core/git-free/team-repo.mjs';
 import { ASK_ENGINES } from '../../../src/core/model-env.mjs';
 import { CLAUDE_SIGNED_OUT_CODE, CLAUDE_SIGNED_OUT_MESSAGE } from '../../../src/core/preflight.mjs';
 import { listProjects } from '../../../src/core/projects.mjs';
-import { changesCard, landingFacts, landingFactsOfFeature } from '../../../src/core/shape/changes.mjs';
+import { runChangesCard, runLandingFacts } from '../../../src/core/run-changes.mjs';
 import { isGenericBinary } from '../../../src/shared/artifact-kinds.mjs';
 import { chatAttachRefusal, chatSwitchChanges, engineLabel } from '../../../src/shared/engine-switch.mjs';
 import { askChatEngine, askChatEngineGate, askContextTokens, askCredentialGate, askDeleting, askEngineSwitchText, askIdParam, askInFlight, askRunningCount, askSignedIn, askSupersedePrecheck, askSwitchTranscript, askTurnEngine, askViewer, badRequest, broadcast, broadcastDesignAttached, brokerStartRefusal, factDeps, flipCard, liveRunEntry, postDirection, startAskTurn, switchThreadScope } from '../../server.mjs';
@@ -430,22 +430,20 @@ function postThreadExchange(threadId, text, card) {
   return message;
 }
 
-// Shaper s5 (D5): Ask for changes from a finished card. body { pipelineId? | featureId?, text } → 201 { message }
+// Ask for changes from a finished card (plan 08, D18). body { pipelineId, text } → 201 { message }
 app.post('/api/ask/threads/:id/changes', async (req, res) => {
   try {
     const id = askIdParam(res, req.params.id, 'thread');
     if (!id) return;
-    const { pipelineId, featureId, text } = req.body || {};
+    const { pipelineId, text } = req.body || {};
     if (typeof text !== 'string' || !text.trim()) return badRequest(res, 'text is required');
     if (text.length > 4000) return badRequest(res, 'text must be at most 4000 characters');
     if (!askGetThread(id)) return res.status(404).json({ error: 'thread not found' });
     if (threadTurnBusy(id)) return res.status(409).json({ error: 'a reply is still being written' });
-    const facts = typeof featureId === 'string' && featureId ? landingFactsOfFeature(featureId, factDeps)
-      : landingFacts(String(pipelineId || ''), factDeps);
+    // Plan 08, D18: every run lands as a plain run (old features are closed); a body with no pipelineId finds none.
+    const facts = runLandingFacts(String(pipelineId || ''), factDeps);
     if (facts && facts.run && facts.run.finished === false) return res.status(409).json({ error: 'the run is still going' });
-    const halted = facts && facts.feature && facts.feature.slices.find((s) => ['stopped', 'error', 'failed', 'paused'].includes(s.state));
-    if (halted) return res.status(409).json({ error: `Run ${halted.index} stopped: resume or re-plan it first` });
-    const card = facts && changesCard({ text, facts });
+    const card = facts && runChangesCard({ text, run: facts.run });
     if (!card) return res.status(409).json({ error: 'this run has no single branch to change' });
     const message = postThreadExchange(id, text.trim(), card);
     res.status(201).json({ message });

@@ -456,9 +456,9 @@ export function createAskTools(deps) {
   };
 
   // Ask for changes on a finished run (plan 08, D4): propose_changes, listed only with the chatActions bundle, the gate
-  // and a thread that follows a run (shape-tool-deps.mjs). The child checks; the PARENT posts the card.
-  const shapeTools = deps.shapeTools && typeof deps.shapeTools.check === 'function' ? deps.shapeTools : null;
-  const changesOn = !!deps.chatActions && !!shapeTools && typeof shapeTools.follows === 'function' && shapeTools.follows() === true;
+  // and a thread that follows a run (run-changes-deps.mjs). The child checks; the PARENT posts the card.
+  const runChanges = deps.runChanges && typeof deps.runChanges.check === 'function' ? deps.runChanges : null;
+  const changesOn = !!deps.chatActions && !!runChanges && typeof runChanges.follows === 'function' && runChanges.follows() === true;
 
   // Tool families in their own modules (security-tools.mjs): each gets this closure's helpers and adds its defs and
   // handlers, listed and called like the rest (no import: deps.toolFamilies carries them).
@@ -1897,7 +1897,7 @@ export function createAskTools(deps) {
   const CHANGES_CARD_NOTE = 'worca puts the card in the chat right after this call, or a notice says why not. Nothing starts until the user presses its button: never say it started.';
   const changesToolOf = (tool) => {
     if (!changesOn) throw new AskToolError(`${tool}: unavailable`);   // not listed: gate off, no thread, or none followed
-    return shapeTools;
+    return runChanges;
   };
   async function chatRunOf(input, tool) {
     const runId = str(input.runId) || str(input.pipelineId);
@@ -3353,7 +3353,7 @@ export function createAskTools(deps) {
     async propose_changes(input) {
       const st = changesToolOf('propose_changes');
       const req = { pipelineId: str(input.pipelineId), request: str(input.request) };
-      const r = st.check('changes', req);
+      const r = st.check(req);
       if (!r || r.ok !== true) return { ok: false, error: (r && r.error) || 'not available here' };
       return { ok: true, requested: { kind: 'changes', ...req }, note: CHANGES_CARD_NOTE };
     },

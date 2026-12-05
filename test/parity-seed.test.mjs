@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { seed, finishRun, SEED_PROMPT, SEED_CHAT_TEXT, PLAN_ASK_KIND } from '../tools/parity/seed.mjs';
-import { PLAN_ASK_KIND as SRC_PLAN_ASK_KIND } from '../src/core/shape/run.mjs';
+import { PLAN_ASK_KIND as SRC_PLAN_ASK_KIND } from '../src/shared/ask-kinds.mjs';
 
 function fakeServer() {
   const calls = []; const bodies = {}; const runs = new Map();

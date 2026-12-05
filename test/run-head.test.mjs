@@ -381,28 +381,7 @@ test('groupHead with stop draws Cancel the rest, Skip with its title, Retry; wit
   assert.equal(host.querySelector('[data-head="seq-skip"]').title, 'Skip also leaves out: Billing page, Emails.');
 });
 
-test('groupHead: a feature with unmarked requirements locks every Create PR (disabled, not primary, "N left")', () => {
-  const pr = (n) => ({ key: `p${n}`, name: `Run ${n}`, number: n, url: `u${n}`, open: true, merged: false });
-  const why = 'Mark every requirement before you create the PR · 3 left';
-  assert.deepEqual(groupHead({ state: 'ready', prs: [], unmarked: 3 }).cta, { state: 'create', disabled: true, quiet: true, title: why });
-  assert.deepEqual(groupHead({ state: 'ready', prs: [pr(1)], unmarked: 3 }).after.map((b) => [b.id, !!b.primary, !!b.disabled, b.title]),
-    [['ship', false, true, why]]);
-  assert.deepEqual(groupHead({ state: 'ready', prs: [], unmarked: 0 }).cta, { state: 'create' }, 'every row marked: as before');
-});
 
-test('groupHead with ship (a small-runs feature): Create N PRs, locked with the ledger\'s reason in place of the count', () => {
-  const pr = (n) => ({ key: `p${n}`, name: `Run ${n}`, number: n, url: `u${n}`, open: true, merged: false });
-  const why = 'Waiting for Compliance to confirm R-comp-4';
-  const blocked = { n: 3, blocked: true, reason: why };
-  // Slice 7 (D8): a small-runs lock is a styled `tip`, never a native title (the unmarked lock above keeps `title`).
-  assert.deepEqual(groupHead({ state: 'ready', prs: [], unmarked: 1, ship: blocked }).cta, { state: 'create', label: 'Create 3 PRs', disabled: true, quiet: true, tip: why });
-  assert.deepEqual(groupHead({ state: 'ready', prs: [], ship: { n: 3, blocked: false, reason: null } }).cta, { state: 'create', label: 'Create 3 PRs' });
-  const after = (ship) => groupHead({ state: 'ready', prs: [pr(1)], ship }).after.map((b) => [b.id, b.label, !!b.primary, !!b.disabled, b.title || '', b.tip || '']);
-  assert.deepEqual(after(blocked), [['ship', 'Create 3 PRs', false, true, '', why]]);
-  assert.deepEqual(after({ ...blocked, blocked: false }), [['ship', 'Create 3 PRs', true, false, '', '']]);
-  for (const ship of [null, undefined]) assert.deepEqual(groupHead({ state: 'ready', prs: [], ship }), groupHead({ state: 'ready', prs: [] }));
-  assert.equal(groupHead({ state: 'working', prs: [], ship: blocked }).cta, null);
-});
 
 test('prMenuItems with onWatchAll / onCopyAll: each PR as today, then Watch PRs (Advanced) and Copy PR links', () => {
   const prs = [{ key: 'a', name: 'Run 1', number: 12, url: 'u1', open: true, watch: null },
@@ -511,13 +490,9 @@ test('route: every mocked case returns its rows, states, status lines, fold and 
   for (const [name, [f, want]] of Object.entries(ROUTE_CASES)) assert.deepEqual(shape(routeModel(f)), want, name);
 });
 
-test('route: a Verifier run (PR-exempt as verify) promises no pull request, live or finished, and lands nowhere', () => {
-  const why = 'The Verifier checks the feature; it opens no PR of its own';
-  const live = shape(routeModel(F({ m: M('working'), branch: 'feat/verify', prExempt: 'verify' })));
-  assert.deepEqual(live.rows, [['branch', 'working', 'feat/verify', "This run's branch · the agents are working here"], ['pr', 'future', 'Pull request', why]]);
-  const done = shape(routeModel(F({ m: M('ready'), branch: 'feat/verify', prExempt: 'verify', canCreatePr: false })));
-  assert.deepEqual(done.rows.map((r) => r[3]), ["This run's branch · changes done", why]);
-  // Another exemption keeps today's route.
+// 08-7b: the Verifier's own words left with the old Shaper; a `verify` exemption keeps today's route like any other.
+test('route: a run PR-exempt as verify keeps today\'s route', () => {
+  assert.equal(shape(routeModel(F({ m: M('working'), branch: 'feat/verify', prExempt: 'verify' }))).rows.length, 3);
   assert.equal(shape(routeModel(F({ m: M('working'), branch: 'feat/x', prExempt: 'round' }))).rows.length, 3);
 });
 
@@ -595,15 +570,15 @@ test('route: stacked lands after Run N\'s PR merges, then when its own PR merges
   assert.doesNotMatch(say(routeModel(f(true)).rows[1].second), /stacked on/);
 });
 
-test('routeGroupOf: previous run, builds-on, the feature\'s base and ship mode from loaded History rows', () => {
+test('routeGroupOf: previous run, builds-on, the chain\'s base and ship mode from loaded History rows', () => {
   const members = [{ position: 1, pipelineId: 'p1', href: '#history/w/p1' }, { position: 2, pipelineId: 'p2', href: '#history/w/p2' }, { position: 3, pipelineId: 'p3', href: '' }];
-  const home = (kind = 'feature', i = 1, extra = {}) => ({ row: { groupKind: kind, members: members.map((x, j) => (j === i ? { ...x, ...extra } : x)) },
+  const home = (kind = 'chain', i = 1, extra = {}) => ({ row: { groupKind: kind, members: members.map((x, j) => (j === i ? { ...x, ...extra } : x)) },
     get member() { return this.row.members[i]; }, position: i + 1, total: 3 });
   const H = (prs = {}) => (id) => ({ p1: { branch: 'feat/command-summaries-in-chat-911', sourceBranch: 'dev', pr: prs.p1 || null },
     p2: { branch: 'feat/run-2', sourceBranch: 'feat/command-summaries-in-chat-911', pr: prs.p2 || null },
     p3: { branch: 'feat/run-3', sourceBranch: 'feat/run-2', pr: prs.p3 || null } })[id] || null;
   const src = 'feat/command-summaries-in-chat-911';
-  assert.deepEqual(routeGroupOf(home(), { sourceBranch: src, histOf: H() }), { kind: 'feature', position: 2, total: 3,
+  assert.deepEqual(routeGroupOf(home(), { sourceBranch: src, histOf: H() }), { kind: 'chain', position: 2, total: 3,
     prev: { label: 'Run 1', href: '#history/w/p1' }, buildsOn: true, root: 'dev', shipMode: null, prevPrMerged: false });
   const one = PR(915);
   assert.equal(routeGroupOf(home(), { sourceBranch: src, histOf: H({ p1: one, p2: one, p3: one }) }).shipMode, 'one');
@@ -617,10 +592,11 @@ test('routeGroupOf: previous run, builds-on, the feature\'s base and ship mode f
   assert.equal(routeGroupOf(home(), { sourceBranch: src, histOf: only2 }).buildsOn, null, 'no previous row, no flag: unknown');
   assert.equal(routeGroupOf(home('chain', 1, { stacks: false }), { sourceBranch: src, histOf: only2 }).buildsOn, false, 'the chain flag decides');
   assert.equal(routeGroupOf(home('user'), { sourceBranch: src, histOf: H() }), null);
+  assert.equal(routeGroupOf(home('feature'), { sourceBranch: src, histOf: H() }), null, '08-7b: a Shaper feature is no route group');
   // A run sequence's member 2+ starts from the run before it (plan 04): it lands in the sequence's source, never in that branch.
   assert.deepEqual(routeGroupOf(home('sequence'), { sourceBranch: src, histOf: H() }), { kind: 'sequence', position: 2, total: 3,
     prev: { label: 'Run 1', href: '#history/w/p1' }, buildsOn: true, root: 'dev', shipMode: null, prevPrMerged: false });
-  assert.equal(routeGroupOf(home('feature', 0), { sourceBranch: 'dev', histOf: H() }).root, 'dev');
+  assert.equal(routeGroupOf(home('chain', 0), { sourceBranch: 'dev', histOf: H() }).root, 'dev');
   assert.equal(routeGroupOf(null), null);
 });
 
@@ -877,9 +853,10 @@ test('renderHeadButtons: a step that ends as a note alone hands the focus to the
 test('s7: a locked after-button with a tip is wrapped in .rd-tip-host, described by its tooltip, with no title', () => {
   const d = doc();
   const host = d.querySelector('.acts');
-  const pr = { key: 'p1', name: 'Run 1', number: 1, url: 'https://github.com/o/r/pull/1', open: true, merged: false };
   const why = 'Waiting for you to confirm R-ux-2';
-  renderHeadButtons(host, groupHead({ state: 'ready', prs: [pr], ship: { n: 2, blocked: true, reason: why } }), null);
+  // No head model sets a tip on an after-button today: a hand-built model pins renderHeadButtons' own branch.
+  const model = (tip) => ({ cta: null, before: [], after: [{ id: 'ship', label: 'Create 2 PRs', ...(tip ? { disabled: true, quiet: true, tip } : {}) }] });
+  renderHeadButtons(host, model(why), null);
   const btn = host.querySelector('[data-head="ship"]');
   assert.ok(btn.disabled);
   assert.equal(btn.getAttribute('title'), null);
@@ -893,7 +870,7 @@ test('s7: a locked after-button with a tip is wrapped in .rd-tip-host, described
   assert.equal(tips[0].textContent, why);
   assert.ok(tips[0].id);
   assert.equal(btn.getAttribute('aria-describedby'), tips[0].id);
-  renderHeadButtons(host, groupHead({ state: 'ready', prs: [pr], ship: { n: 2, blocked: false, reason: null } }), null);
+  renderHeadButtons(host, model(null), null);
   assert.equal(host.querySelectorAll('.rd-tip, .rd-tip-host').length, 0, 'unlocked: no tip left');
   assert.equal(host.querySelector('[data-head="ship"]').getAttribute('aria-describedby'), null);
 });

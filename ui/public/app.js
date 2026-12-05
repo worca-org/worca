@@ -86,8 +86,8 @@ const state = {
   activePluginProfile: null,
 };
 // The group page host (runs redesign slice 4, D16). Up here, next to `state`: the boot's synchronous showView runs
-// mountGroupPage on a #feature/… reload, and a `const` declared below that call would still be in its TDZ.
-const GROUP_PAGE = { host: null, route: '', id: '', tab: 'runs', featureId: '', gone: false, failed: false, resolving: false, reentered: false, paintQueued: false, unmarked: 0, stackedOnly: false, feature: null, requirements: false, plain: false, featureSeq: 0, featureApplied: 0, memberKey: '', memberPending: '', memberFailed: '', at: '', focus: '' };
+// mountGroupPage on a #group/… reload, and a `const` declared below that call would still be in its TDZ.
+const GROUP_PAGE = { host: null, route: '', id: '', tab: 'runs', resolving: false, paintQueued: false };
 
 import { icon, runIcon, setRunButton, RUN_ICON } from './icons.mjs';
 import { subagentAliasLabel, subagentAliasTitle, roleOf, ROLE_LABELS, toolDecidesText } from '../../src/shared/model-roles.mjs';
@@ -125,14 +125,9 @@ import { CREATE_PR_LABEL, CREATE_PR_FAILED, CREATING_PR, VIEW_PR_LABEL, VIEW_PRS
 import { worktreeNoticeModel, worktreeRowState, retainedCommands, recoveryPatchKind, uncommittedPatchName, applyConfirmMessage, applyOutcome, checkoutRowValue, memberLabel } from './worktree-notice.mjs';
 import { limitNotice, resumeTicketOf, countdownText } from './limit-notice.mjs';
 import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintStageBlocks, paintRowLine, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
-import { paintRunStatus, paintStateLine, stageBarOf, syncActions, pauseResumeOwn, sliceHeadModel } from './run-status-card.mjs';
-import { buildGroupPage, paintGroupPage, runReceipts, groupPrList, showCard, runLogItems } from './group-page.mjs';
-import { overviewLeadOf } from './shape/overview-card.mjs';
-import { createStopLead } from './shape/stop-lead.mjs';
-import { planningStepNext } from './shape/planning-step.mjs';
+import { paintRunStatus, paintStateLine, stageBarOf, syncActions, pauseResumeOwn } from './run-status-card.mjs';
+import { buildGroupPage, paintGroupPage, runReceipts, groupPrList, showCard } from './group-page.mjs';
 import { paintGroupShip, resetGroupShip, shipNotice } from './ship-group-dialog.mjs';
-import { setShipDialogOpener, shipReason, firstOpenControl, addFixRunsOf } from './shape/ship-card.mjs';
-import { focusOncePainted, runNextMain } from './shape/next-step-main.mjs';
 import { pageModel, runCrumbs, paintCrumbs, syncFacts, groupHrefOf } from './run-page-head.mjs';
 import { rerunGate, rerunPrefill, rerunNotes, rerunLinkModel } from './run-rerun.mjs';
 import { headModel, routeModel, routeGroupOf, renderHeadButtons, renderRoute, prMenuItems, canResolvePr, showsFixConflicts, HD_PR_WATCH_ACTIVE,
@@ -400,14 +395,7 @@ import { needsYouItems as chatNeedsYouItems } from './runs-list.mjs';
 import { createActivityMenu } from './activity-menu.mjs';
 import { createAwayScreensaver } from './away-screensaver.mjs';
 import { registerAskRenderer, askRendererFor, askKindOf } from './ask/registry.mjs';
-import { activeAgents, snapshotFromState } from './ask-run-card.mjs';
-import { mountRunAgents, mountAgentsNow, mountAgentsTab, markAgentsTab, subAgentsSig } from './shape/run-agents.mjs';
-import { mountRunFacts } from './shape/run-facts.mjs';
-import { mountRunStopHome, runStopHomeModel } from './shape/run-stop-home.mjs';
-import { runAgentRows, memberShortWord, runWorking, runAgentsNow } from '../../src/shared/shape/run-agents.mjs';
-import { memberStatusOf, resumeAfterOf, resumeLabel, resumeNote } from '../../src/shared/shape/run-status.mjs';
-import { plainRunNames } from '../../src/shared/shape/stop-description.mjs';
-import { fixCauseText } from '../../src/shared/shape/verifier.mjs';
+import { activeAgents } from './ask-run-card.mjs';
 import { registerChatRunCard } from './chat/run-card.mjs';
 import { registerRunProposalCard } from './chat/run-proposal-card.mjs';
 import { createChatWidgets } from './chat/widgets-column.mjs';
@@ -422,23 +410,13 @@ import { createPlanPane } from './new-run/plan-pane.mjs';
 import { workflowPlanRefusal } from '../../src/shared/plan-input.mjs';
 import { attachHashSearch } from './requirements-attach/hash-search.mjs';
 import { revalidate as revalidateAttached } from './requirements-attach/revalidate.mjs';
-import { renderPlanBody } from './shape/plan-body.mjs';
-import { renderAgreementAsk } from './requirements-attach/agreement-card.mjs';
-import { renderOutlineBody } from './shape/outline-body.mjs';
-import { renderFeature, featureModelOf, renderFeatureRequirements, paintFeatureDecisions, paintFeatureLogTab } from './shape/feature-view.mjs';
-import { shipWaitText, featureStateLine, featureControls } from './shape/feature-card.mjs';
-import { featureCostModel } from './shape/feature-cost.mjs';
-import { stopLinesOf, openStopLine } from './shape/stop-list.mjs';
+import { renderAgreementAsk, AGREEMENT_TITLE, AGREEMENT_CHIP } from './requirements-attach/agreement-card.mjs';
 import { renderReleaseRow } from './history/release-row.mjs';
-import { featureFocusOf, focusFeatureControl, featureMenuItems, paintResumeMenuTurn, repaintStopHosts, REPLAN_CONFIRM, haltedResumeOf, drawsStoppedStop } from './shape/feature-actions.mjs';
-import { decorateShapingQuestions } from './shape/questions.mjs';
-import { isShapingRun, shaperWait } from './shape/plan-text.mjs';
-import { stepChip, stepTitle, isStepCard, renderGateCard, renderRecoveryCard, questionFocusTarget, answerFieldOpen, smallRunsAsk, plainFormDrawn } from './shape/step-card.mjs';
-import { renderCareStart } from './shape/proposal.mjs';
-import { renderPrototypeBody } from './shape/prototype-body.mjs';
-import { pushPrototypeFrame, onPrototypeFrame } from './shape/prototype-build.mjs';
+import { renderGateCard, gateTitle } from './ask/gate-card.mjs';
+import { renderRecoveryCard, recoveryTitle } from './ask/recovery-card.mjs';
+import { questionFocusTarget, answerFieldOpen, plainFormDrawn, ownHead } from './ask/card-chrome.mjs';
 import { installInputMode } from './input-mode.mjs';
-import { noteAnswer, forgetAnswer } from './shape/step-receipt.mjs';
+import { noteAnswer, forgetAnswer } from './ask/answer-receipt.mjs';
 import { renderChecklistGroups } from './runs/review-checklists.mjs';
 import { toggleMenu, openMenu, closeMenus } from './workflows/menu.mjs';
 import { renderAskForm } from './ask/form-renderer.mjs';
@@ -561,280 +539,8 @@ const chatDeps = {
   },
 };
 
-/** L11: open feature views by id, repainted on `shape-feature` and `schedules-changed`. host -> feature id. */
-const SHAPE_FEATURE_HOSTS = new Map();
-/** P11: slice info per pipeline id (GET /api/shape/pipelines/:pid/slice). Not in the map = not asked; null = asked
- *  (pending, or not a slice). Every caller's onLoad runs when the answer lands (readyEngines' rule): the run page, the
- *  Chat home and the Ship it dialog can ask for the same pipeline at once. Cleared on shape-feature and
- *  schedules-changed frames (a slice's next state and PRs change there). */
-const SLICE_INFO = new Map();
-const SLICE_INFO_WAITERS = new Map();      // pipelineId → Set<onLoad>
-const STOP_HOME_WAITERS = new Map();       // the same, for stopHomeFor
-const STOP_HOMES = new Map();              // pipelineId → the last known home: those frames never take it away
-const SLICE_INFO_PENDING = new Set();      // pipeline ids with a fetch in flight
-const STOP_HOME_RETRIED = new Set();       // pipeline and question ids whose cached miss was asked again
-const isSliceInfo = (info) => !!info && Number.isInteger(info.index);
-function waitForSliceInfo(map, pipelineId, onLoad) {
-  if (typeof onLoad !== 'function') return;
-  if (!map.has(pipelineId)) map.set(pipelineId, new Set());
-  map.get(pipelineId).add(onLoad);
-}
-function loadSliceInfo(pipelineId) {
-  if (SLICE_INFO.has(pipelineId)) return;        // pending, or not a slice
-  SLICE_INFO.set(pipelineId, null);
-  SLICE_INFO_PENDING.add(pipelineId);
-  fetch(`/api/shape/pipelines/${encodeURIComponent(pipelineId)}/slice`)
-    .then((r) => (r && r.ok ? r.json() : null)).catch(() => null)
-    .then((info) => {
-      SLICE_INFO_PENDING.delete(pipelineId);
-      const take = (map) => { const fns = [...(map.get(pipelineId) || [])]; map.delete(pipelineId); return fns; };
-      const slices = take(SLICE_INFO_WAITERS);
-      const homes = take(STOP_HOME_WAITERS);
-      if (!info || !info.featureId) return;
-      SLICE_INFO.set(pipelineId, info);
-      const was = STOP_HOMES.get(pipelineId);
-      const home = { featureId: info.featureId, threadId: info.threadId || null };
-      STOP_HOMES.set(pipelineId, home);
-      const moved = !was || was.featureId !== home.featureId || was.threadId !== home.threadId;
-      for (const fn of [...(isSliceInfo(info) ? slices : []), ...(moved ? homes : [])]) { try { fn(info); } catch { /* a repaint hint only */ } }
-    });
-}
-/** A slice's info; never a Verifier run's answer (it has no slice fields). */
-function sliceInfoFor(pipelineId, onLoad) {
-  if (!pipelineId) return null;
-  const known = SLICE_INFO.get(pipelineId);
-  if (known) return isSliceInfo(known) ? known : null;
-  waitForSliceInfo(SLICE_INFO_WAITERS, pipelineId, onLoad);
-  loadSliceInfo(pipelineId);
-  return null;
-}
-/** Where a run's stop is answered, a slice's or a Verifier run's: `{featureId, threadId}`, or null until it is known. A
- *  known home stays while the cleared slice info is read again, so the question on the feature page is never torn down.
- *  A cached miss is asked again once per question `askId` (a Verifier's ticket may not have had its pipeline yet). */
-function stopHomeFor(pipelineId, onLoad, askId = '') {
-  if (!pipelineId) return null;
-  const last = STOP_HOMES.get(pipelineId) || null;
-  if (SLICE_INFO.get(pipelineId)) return last;
-  waitForSliceInfo(STOP_HOME_WAITERS, pipelineId, onLoad);
-  const key = `${pipelineId} ${askId}`;
-  if (SLICE_INFO.has(pipelineId) && !SLICE_INFO_PENDING.has(pipelineId) && !STOP_HOME_RETRIED.has(key)) {
-    STOP_HOME_RETRIED.add(key);
-    SLICE_INFO.delete(pipelineId);
-  }
-  loadSliceInfo(pipelineId);
-  return last;
-}
-/** F33: Chat's own run panel (chatDeps.openRunPanel is openChatRunPanel once Chat is installed): it stays in Chat.
- *  The full ref: a run id alone can be a superseded paused copy, or one a restarted server no longer knows. */
-function openShapeRun(ref, projectKey, opts = {}) {
-  const r = { ...(ref.runId ? { runId: ref.runId } : {}), ...(ref.pipelineId ? { pipelineId: ref.pipelineId, projectKey } : {}) };
-  return r.runId || r.pipelineId ? chatDeps.openRunPanel(r, opts) : null;
-}
-/** s3 Open the plan (D7): the run's newest indexed plan in the artifact popup, which every UI level shows (the Artifacts
- *  tab is advanced-only). A run with no plan indexed opens its Artifacts tab. */
-async function openRunPlan(ref, projectKey) {
-  const pid = ref && ref.pipelineId;
-  if (!pid) return openShapeRun(ref || {}, projectKey, { tab: 'artifacts' });
-  const r = await fetch(`/api/runs/${encodeURIComponent(pid)}/artifacts`).catch(() => null);
-  const body = r && r.ok ? await r.json().catch(() => null) : null;
-  const plan = (body && Array.isArray(body.artifacts) ? body.artifacts : []).filter((a) => a && a.kind === 'plan' && a.relPath).pop();
-  if (plan) return openRunArtifactPopup({ pipelineId: pid, ...(ref.runId ? { runId: ref.runId } : {}) }, plan);
-  return openShapeRun(ref, projectKey, { tab: 'artifacts' });
-}
-async function paintShapeFeature(host) {
-  const id = SHAPE_FEATURE_HOSTS.get(host);
-  if (!id) return;
-  const seq = (host.__shapeSeq = (host.__shapeSeq || 0) + 1);       // the last paint wins (act + WS frames race)
-  const opts = host.__shapeOpts || {};
-  // Feature page slice 6 (D3a): the group host's first paint after a mount reads the page's stored view of the same
-  // feature (a marked feature, flag on), with no fetch and no loading line. Later paints fetch as before.
-  const fromPage = !!host.__shapeFromPage && opts.inGroup && GROUP_PAGE.requirements && GROUP_PAGE.featureId === id
-    && GROUP_PAGE.featureApplied > 0 && !!GROUP_PAGE.feature;
-  host.__shapeFromPage = false;
-  // The page's first paint of this feature: say so while it loads, not a blank page (a busy server takes seconds).
-  if (!fromPage && opts.loading && host.dataset.painted !== id) {
-    host.replaceChildren(Object.assign(document.createElement('p'), { className: 'feature-page-loading', textContent: 'Loading feature…' }));
-  }
-  const ticket = fromPage ? 0 : groupFeatureTicket();
-  const r = fromPage ? null : await fetch(`/api/shape/features/${encodeURIComponent(id)}`).catch(() => null);
-  const f = fromPage ? GROUP_PAGE.feature : r && r.ok ? await r.json().catch(() => null) : null;
-  if (seq !== host.__shapeSeq || SHAPE_FEATURE_HOSTS.get(host) !== id) return;
-  if (!f) {
-    // An unknown feature (404) empties the host. Any other failure keeps the last view and its error line.
-    if (r && r.status === 404) {
-      host.replaceChildren(...(opts.loading
-        ? [Object.assign(document.createElement('p'), { className: 'feature-page-gone', textContent: 'This feature no longer exists.' })] : []));
-      host.dataset.painted = ''; host.__shapeShown = null;
-    } else if (host.querySelector('.feature-page-loading')) {
-      host.replaceChildren(Object.assign(document.createElement('p'), { className: 'feature-page-gone', textContent: 'Could not load this feature. Reload to try again.' }));
-    }
-    return;
-  }
-  // F47: the route follows replaced_by, so f.id can be a newer feature than the host's id. Frames name f.id, and the
-  // actions must reach it.
-  host.__shapeShown = f.id;
-  if (!fromPage) noteGroupFeatureLock(f, ticket);            // Shaper requirements s3: the page header's Create PR lock
-  // A rebuild drops the focus (rule: app-js-repaint-drops-focus): give it back to the same control. An action names
-  // its control itself (F39: in Chromium the disabled button has already lost the focus); a WS repaint reads it.
-  const act = host.__shapeFocus || featureFocusOf(document, host);
-  host.__shapeFocus = null;
-  const actSel = act ? `[data-act="${cssEscape(act)}"]` : '';
-  const inShip = !!act && !!host.querySelector(`[data-ship-card] ${actSel}`);
-  // s3: one head-less view on every host (D12): the Plans tab with Pause/Stop, the group page's Overview without them.
-  host.replaceChildren(renderFeature(document, f, {
-    confirm: confirmModal,
-    error: host.__shapeErr || null,
-    snapOf: (pid) => askRunStore.byPipeline(pid),
-    prUnknown: (f.slices || []).some((s) => !!histOf(s.pipelineId)?.prUnknown),   // the Ship card never says Ready to ship then
-    openRun: (ref) => openShapeRun(ref, f.projectKey),
-    openPlan: (c) => openRunPlan({ pipelineId: c.planPipelineId }, f.projectKey),
-    // The group page's model footer owns Pause and Stop, and Resume whenever its model offers it (D10).
-    ...(opts.inGroup ? { omit: host.__groupOmit || [], inGroup: true } : {
-      pause: (t, btn) => chatRunControls.pause({ ...t, projectKey: f.projectKey }, btn),
-      stop: (t) => chatRunControls.stop({ ...t, projectKey: f.projectKey }, () => paintShapeFeature(host)),
-    }),
-    act: async (action, body, { focus = null } = {}) => {
-      const res = await fetch(`/api/shape/features/${encodeURIComponent(f.id)}/${action}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) }).catch(() => null);
-      const out = res ? await res.json().catch(() => ({})) : {};
-      host.__shapeErr = res && res.ok ? null : (out.error || 'That did not work. Try again.');
-      host.__shapeFocus = focus;
-      await paintShapeFeature(host);                         // carries the error (deps.error) across the rebuild
-      return res && res.ok ? { ok: true } : { ok: false, error: host.__shapeErr };
-    },
-    runsOpen: !!opts.runsOpen,
-    // Slice 8: the held and stopped stops' wording, and the run they name
-    get plain() { return flagOn('shaperSmallRuns') && stopLead.plain(); },
-    runTitleOf: (index) => (f.slices || []).find((s) => s.index === index)?.title || '',
-    ...(opts.shipFirst ? { shipFirst: true } : {}),           // slice 6 (D4): the feature page's Requirements tab
-    ...(opts.ask ? { mountAsk: (slot, step) => featureMountAsk(host, slot, step) } : {}),
-    ...(host.__shapeFallback ? { focusFallback: host.__shapeFallback } : {}),
-  }));
-  host.dataset.painted = id;
-  // D20: a Ship card control the rebuild dropped (the card repainted as shipped, maybe after the dialog's refocus picked
-  // a control of the old card) hands the focus to the rebuilt card, never to ⋯.
-  const kept = inShip ? host.querySelector(actSel) : null;
-  const card = inShip && !(kept && !kept.disabled) ? host.querySelector('[data-ship-card]') : null;
-  if (card) focusShipCard(card);
-  else focusFeatureControl(host, act, host.__shapeFallback ? host.__shapeFallback() : null);
-  if (opts.inGroup) revealShipCard();                        // slice 6 (D14): Mark and ship waits for the card
-}
-/** Mount (or re-point) a host. F41: the run card calls it on every repaint (once a second), so it fetches only when
- *  the host is pointed at a new id. A pending or failed fetch is not retried from here: `shape-feature`,
- *  `schedules-changed` and `hello` repaint every host. */
-function mountShapeFeature(host, id, opts = {}) {
-  const o = { ask: !!opts.ask, runsOpen: !!opts.runsOpen, loading: !!opts.loading, inGroup: !!opts.inGroup, shipFirst: !!opts.shipFirst };
-  const was = host.__shapeOpts;
-  if (host.__shapeWant === id && was && was.ask === o.ask && was.runsOpen === o.runsOpen && was.loading === o.loading
-    && was.inGroup === o.inGroup && !!was.shipFirst === o.shipFirst) return;
-  host.__shapeWant = id; host.__shapeOpts = o;
-  host.__shapeFromPage = o.inGroup;                          // slice 6 (D3a): see paintShapeFeature
-  // Where the focus goes when the control it was on and the view's ⋯ are both gone (the group page's header ⋯).
-  host.__shapeFallback = typeof opts.focusFallback === 'function' ? opts.focusFallback : null;
-  SHAPE_FEATURE_HOSTS.set(host, id);
-  host.__shapeErr = null;
-  paintShapeFeature(host);
-}
-function refreshShapeFeatures(id = null) {
-  for (const [host, fid] of SHAPE_FEATURE_HOSTS) {
-    if (!host.isConnected) { SHAPE_FEATURE_HOSTS.delete(host); continue; }
-    if (host.closest('.view.hidden')) continue;              // the feature page while away: showView repaints it on return
-    if (!id || fid === id || host.__shapeShown === id) paintShapeFeature(host);
-  }
-}
-/** The group page's open step: one ask element per host, moved into each rebuild's slot (P12). chatPaintQuestion
- *  rebuilds only when the question changes and registers the panel in CHAT_QPANELS (postAnswer's busy sweep, 422 marks,
- *  clearQpanel). */
-function featureMountAsk(host, slot, step) {
-  if (!host.__featureAsk) {
-    host.__featureAsk = document.createElement('div');
-    host.__featureAsk.className = 'shape-feature-ask';
-    host.__featureAsk.appendChild(Object.assign(document.createElement('div'), { className: 'qpanel hidden' }));
-  }
-  slot.replaceWith(host.__featureAsk);
-  chatPaintQuestion({ runId: step.runId || null, pipelineId: step.pipelineId || null }, host.__featureAsk);
-}
 /** Shaper s5: the Chat run-card controller (registerChatRunCard), so a round-changed frame re-reads a finished card. */
 let chatRunCards = null;
-/** Shaper s2 (D12, D13): the Chat feature card's data per planning pipeline (GET /api/shape/pipelines/:pid/card). A card
- *  asks on every repaint (once a second), so this fetches once per pipeline until a refresh; each listener hears every
- *  answer (a disposed card's listener is a no-op: the controller checks its entry). */
-const SHAPER_CARDS = new Map();   // pipelineId -> { card, miss, loading, again, listeners: Set }
-function shaperCardFor(pid, onChange) {
-  if (!pid) return null;
-  let e = SHAPER_CARDS.get(pid);
-  if (!e) { e = { card: null, miss: false, loading: false, again: false, listeners: new Set() }; SHAPER_CARDS.set(pid, e); loadShaperCard(pid, e); }
-  if (typeof onChange === 'function') e.listeners.add(onChange);
-  return e.card;
-}
-function loadShaperCard(pid, e) {
-  if (e.loading) { e.again = true; return; }
-  e.loading = true;
-  fetch(`/api/shape/pipelines/${encodeURIComponent(pid)}/card`)
-    .then((r) => {
-      if (r && r.status === 404) { e.miss = true; return null; }   // a plain run: never re-read
-      return r && r.ok ? r.json() : null;
-    }).catch(() => null)
-    .then((card) => {
-      e.loading = false;
-      if (card && card.pipelineId === pid) { e.card = card; e.miss = false; }   // the envelope, not any 200
-      for (const fn of [...e.listeners]) { try { fn(); } catch { /* a repaint hint only */ } }
-      if (e.again) { e.again = false; loadShaperCard(pid, e); }
-    });
-}
-/** Re-read every cached card, or one pipeline's; a miss (404) is skipped. A gate flip clears the cache. */
-function refreshShaperCards(pid = null) {
-  for (const [k, e] of SHAPER_CARDS) if ((!pid || k === pid) && !e.miss) loadShaperCard(k, e);
-}
-/** A question frame of pipeline `pid`: re-read the cards it shows on — its own (the planning run) and any cached
- *  feature card that lists it as a member (run k's ask on the planning run's card). */
-function refreshShaperCardsOf(pid) {
-  if (!pid) return;
-  for (const [k, e] of SHAPER_CARDS) {
-    if (e.miss) continue;
-    const member = !!(e.card && e.card.feature && (e.card.feature.slices || []).some((s) => s.pipelineId === pid));
-    if (k === pid || member) loadShaperCard(k, e);
-  }
-}
-chatDeps.shaperCard = (pid, onChange) => shaperCardFor(pid, onChange);
-chatDeps.openPlan = (ref) => openRunPlan(ref, ref && ref.projectKey);
-/** Shaper s3 (D18): the run's review rows for the Chat card's checklist line (the run page's rdLoadData); null when this
- *  tab holds no model of the run (the card then opens its Overview). */
-chatDeps.checklists = (ref) => {
-  const r = chatLiveRun(ref);
-  return r ? rdLoadData(r).then((d) => (d && Array.isArray(d.reviews) ? d.reviews : null)) : Promise.resolve(null);
-};
-
-/** Shaper s2 (D14): a feature run's ask opens the thread that started the feature, where its card shows the ask. */
-async function featureThreadFor(ref) {
-  const pid = ref && ref.pipelineId;
-  if (!pid) return null;
-  try {
-    const r = await fetch(`/api/shape/pipelines/${encodeURIComponent(pid)}/slice`);
-    const info = r && r.ok ? await r.json() : null;
-    return (info && typeof info.threadId === 'string' && info.threadId) || null;
-  } catch { return null; }
-}
-/** Shaper slice 7 (D11): where a run is answered, from ONE slice read: the chat that started its feature, else the
- *  chat that follows the run; `featureId` only for a marked feature with the flag on (its slice info carries `owns`,
- *  or, for its Verifier's run, `verifier: true`), so Chat home's Answer opens that feature's page when no chat follows
- *  it. → {threadId, featureId} */
-async function featureHomeFor(ref) {
-  const pid = ref && ref.pipelineId;
-  let info = null;
-  if (pid) {
-    try {
-      const r = await fetch(`/api/shape/pipelines/${encodeURIComponent(pid)}/slice`);
-      info = r && r.ok ? await r.json() : null;
-    } catch { info = null; }
-  }
-  const own = (info && typeof info.threadId === 'string' && info.threadId) || null;
-  const threadId = own || (await findFollowingThread((...args) => fetch(...args), ref || {}).catch(() => null)) || null;
-  const featureId = info && (Array.isArray(info.owns) || info.verifier === true) && typeof info.featureId === 'string'
-    ? info.featureId : null;
-  return { threadId, featureId };
-}
-if (typeof window !== 'undefined') window.__shapeFeature = { mount: mountShapeFeature, refresh: refreshShapeFeatures, paintAsk: (ref, host) => chatPaintQuestion(ref, host),
-  shaperCard: shaperCardFor, threadForRun: featureThreadFor, homeForRun: featureHomeFor };   // test seam
 let activityMenu = null;       // the top bar's Activity (activity-menu.mjs) — assigned beside New run; updateNavCounts uses activityMenu?.
 // The open Design builds Activity lists (design/activity.mjs), from hello's list and the design-build frames. A build
 // first met in a frame reads "Design" until its title loads (asked once; a 404 or a bad body keeps "Design").
@@ -2129,7 +1835,7 @@ function handleServerMessage(msg) {
   // Design frames are tagged by designId + buildId (no runId) and reach every socket: the Design view keeps the
   // nav count and the open stage. Handle them BEFORE the !msg.runId early-return below.
   if (msg.type === 'design-attached') { askPanel?.setDesign(msg.threadId, msg.designId); return; }   // start_design: the design opens beside its chat
-  if (typeof msg.type === 'string' && msg.type.startsWith('design-')) { pushDesignFrame(msg); designStudio?.studio.pushFrame(msg); pushPrototypeFrame(msg); if (msg.type === 'design-build' && designActivity.frame(msg)) updateNavCounts(); return; }
+  if (typeof msg.type === 'string' && msg.type.startsWith('design-')) { pushDesignFrame(msg); designStudio?.studio.pushFrame(msg); if (msg.type === 'design-build' && designActivity.frame(msg)) updateNavCounts(); return; }
 
   // Ask Worca frames are tagged by threadId (job frames also carry messageId +
   // seq) and ride the same broadcast socket. Handle them BEFORE the
@@ -2189,7 +1895,6 @@ function handleServerMessage(msg) {
   // rounds. `threadIds` is for the Runs redesign's unread mark.
   if (msg.type === 'round-changed') {
     chatRunCards?.refreshPipeline(msg.origin);
-    refreshShaperCards();
     return;
   }
   if (msg.type === 'run-groups-changed') { void loadRunGroups(); return; }
@@ -2247,31 +1952,6 @@ function handleServerMessage(msg) {
     // Chat P4: a paused run in the panel offers "Resume at" off the same tickets.
     void loadRunGroups();   // a feature's tickets and members move with its schedules
     if (currentView() === 'schedules' || inRunsView() || crpShowsRun() || currentShownView === 'group') void schedulesView.load().then(() => { if (inRunsView()) { paintRunsList(); rdRepaintOpenGlance(); } repaintLimitNotices(); paintGroupPageNow(); });
-    // Last, so even a throw could not cost the Schedules page its refresh. chatHome is null until mountChatHome (F40).
-    SLICE_INFO.clear();
-    refreshShapeFeatures();
-    refreshShaperCards();
-    chatHome?.refreshPlans();
-    return;
-  }
-  // Shape it first: a feature's slices changed (an action, a slice's run, the scheduler tick). L11.
-  // Shaper small runs C1: the Prototype step moved; its planning run's card re-reads its saved state.
-  if (msg.type === 'shape-prototype') { refreshShaperCardsOf(msg.pipelineId); return; }
-  if (msg.type === 'shape-care-saved') { refreshShaperCardsOf(msg.pipelineId); return; }
-  if (msg.type === 'shape-feature') {
-    // Small runs C3 (D13): an open stop of this feature re-reads its slice, so an answer held in any tab draws its
-    // answered line. Read the held state before the cache clears: only a stop whose held state changed repaints.
-    const heldBefore = openStopsHeld(msg.id);
-    const resumeRepaint = openResumesOf(msg.id);   // slice 8 (d8-9): read before the clear, as openStopsHeld
-    SLICE_INFO.clear();
-    repaintHeldStops(msg.id, heldBefore);
-    resumeRepaint();
-    refreshShapeFeatures(msg.id);
-    void refreshGroupFeatureLock(msg.id);
-    // Small runs: a member's short word (a stop opened, held or answered) comes with its group.
-    if (flagOn('shaperSmallRuns') && (state.runGroups || []).some((g) => g.smallRuns && (!msg.id || g.id === msg.id))) void loadRunGroups();
-    refreshShaperCards();
-    chatHome?.refreshPlans();
     return;
   }
   if (msg.type === 'extension-pair-request') { void promptExtensionPair(msg.request); return; }
@@ -2582,7 +2262,7 @@ function handleServerMessage(msg) {
   // Chat P4: the Chat run panel shows a run screen too.
   if (inRunsView() || crpShowsRun()) renderRunningView({ skipDetail: msg.type === 'log' });
   // The group page follows its members' frames (not log lines: each paint rebuilds the Runs table, dropping focus).
-  if (msg.type !== 'log' && (currentShownView === 'feature' || currentShownView === 'group')) scheduleGroupPagePaint();
+  if (msg.type !== 'log' && currentShownView === 'group') scheduleGroupPagePaint();
   // A panel route still waiting for (or not finding) this run resolves on the run's first frame: a run start sends
   // no pipelines-changed, so no History paint would retry it.
   if (crp.waiting && crp.want && msg.runId && (msg.runId === crp.want.id || (runs.get(msg.runId) || {}).pipelineId === crp.want.id)) crpRetryPending();
@@ -2599,7 +2279,6 @@ function onHello(msg) {
   applyServerMock(msg.serverMock);     // every hello: a restarted server may have changed mode
   if (msg.flags) applyFlags(msg.flags);  // every hello: a frame missed while the socket was down, or a restart with a new WORCA_FLAGS
   if (msg.git) applyGit(msg.git);   // every hello: git may have been installed meanwhile
-  refreshShapeFeatures();           // every hello: a feature view may have missed frames while the socket was down
   // A restarted server lists only the runs IT started, and nothing below drops the old ones: mark
   // every entry stale, and the upserts below clear the ones it lists. The saved run's bar skips a
   // stale entry (hdPipelineRun), which would otherwise offer a Pause / Stop the server answers
@@ -2660,7 +2339,6 @@ function onHello(msg) {
       networkWait: r0.networkWait || null,
       tags: Array.isArray(r0.tags) ? r0.tags : undefined,
       labels: Array.isArray(r0.labels) ? r0.labels : undefined,
-      shaping: r0.shaping || null,
       workMode: r0.workMode || undefined,
     });
     // Seed the run's stepper from the hello summary so the live card resolves
@@ -2819,7 +2497,7 @@ function makeRun({
   pauseDetail = null, limitEngine = null, limitResetAt = null, modelConfirm = null, limitScope = null, limitModel = null, runEngine = undefined, runEngines = undefined,
   execEnv = undefined, execEnvWaiting = false, execEnvPreparing = undefined, execEnvWaitUntil = undefined, execEnvReview = undefined, startedBy = null, lastAction = null,
   workspaceId = undefined, workspaceName = undefined, projectNames = null, night = undefined, tags = [], labels = [],
-  shaping = null, networkWait = null, workMode = undefined,
+  networkWait = null, workMode = undefined,
 }) {
   return {
     runId,
@@ -2854,7 +2532,6 @@ function makeRun({
     networkWait,          // waiting for the network: {node, host, since, until} or null
     tags,                 // run tags (#718): normalised 'key:value' / 'key' strings (hello / run-created)
     labels: Array.isArray(labels) ? labels : [],   // run labels (slice 1): free words (hello / run-created)
-    shaping,              // Shape it first: {perspectives, rounds, approved, savedTo} on a shaping run (hello / state), or null
     workMode, // 'git' | 'folder' | 'none' (hello / run-created / state); undefined = not said yet (a git run)
     // Stable ordering key: assigned once per runId, never bumped by activity
     // and never re-minted if the run is dropped and re-materialized.
@@ -3008,7 +2685,6 @@ function dropPendingQuestion(r) {
 // late or duplicate resolution cannot wipe a NEWER pending question.
 function onQuestionResolved(r, msg) {
   alerts.onResolved(alertRun(r), msg);
-  refreshShaperCardsOf(r && r.pipelineId);   // Shaper s2 (D13): before the early returns
   if (!r.pendingQuestion) return;
   if (msg && msg.id && r.pendingQuestion.id !== msg.id) return;
   dropPendingQuestion(r);
@@ -3410,7 +3086,6 @@ function applyServerStatus(r, status) {
 
 function onState(r, msg) {
   applyServerStatus(r, msg.status);
-  if (msg.shaping && typeof msg.shaping === 'object') r.shaping = msg.shaping;
   if (msg.startedAt) { r.startedAt = msg.startedAt; runStartedAts.set(r.runId, msg.startedAt); }
   // The harness mirrors startedBy onto its state (creation-immutable), so a live card
   // learns who started the run from the first state snapshot.
@@ -6596,7 +6271,6 @@ function onQuestion(r, msg) {
   // A new question supersedes any half-finished answer attempt.
   r._answering = false;
   alerts.onQuestion(alertRun(r), msg);
-  refreshShaperCardsOf(r && r.pipelineId);   // Shaper s2 (D13): the planning run's card shows a member's ask
 }
 
 // The `?` glyph used in the panel head. Built fresh each call (a node can only
@@ -6661,7 +6335,6 @@ function renderQpanel(r, root) {
   disposeQpanel(panel);                       // a workflow body owns a graph mount + ResizeObserver
   const pq = r.pendingQuestion;
   panel.innerHTML = '';
-  delete panel.dataset.held;                  // slice 8 (D5): a held receipt's mark goes with it (step-card.mjs sets it)
   panel.classList.toggle('qpanel-workflow', !!(pq && pq.kind === 'workflow'));
   if (!pq) {
     panel.classList.add('hidden');
@@ -6744,7 +6417,7 @@ function askFileUrl(r, pq, index) {
 /** A panel body that owns resources (the workflow graph) registers panel.__dispose; run it before any rebuild. */
 function disposeQpanel(panel) {
   if (panel && typeof panel.__dispose === 'function') { try { panel.__dispose(); } catch { /* never block a repaint */ } }
-  if (panel) { panel.__dispose = null; delete panel.__stopRepaint; }
+  if (panel) panel.__dispose = null;
 }
 /** A34: the paths that destroy panel DOM WITHOUT renderQpanel/clearQpanel (openRunDetail,
  *  closeRunDetail) all go through destroyGraphMounts — dispose there. */
@@ -7254,13 +6927,7 @@ registerAskRenderer('clarify', {
     : `${(activeNodes(ctx.run)[0] || {}).label || 'Pipeline'} needs your input`),
   count: (pq) => { const n = realQuestions(pq).length; return `${n} question${n === 1 ? '' : 's'}`; },
   // title: unchanged. The visible "A few questions before the plan" heading is askHeading's.
-  render: (panel, pq, ctx) => {
-    renderClarifyBody(ctx.run, panel, pq);
-    if (isStepCard(pq, ctx.run, true)) {
-      decorateShapingQuestions(panel, pq, { ...ctx, ...stepDeps(ctx, pq),
-        collect: () => askRendererFor('clarify').collect(panel), submit: (p) => stepPost(ctx.run, p) });
-    }
-  },
+  render: (panel, pq, ctx) => { renderClarifyBody(ctx.run, panel, pq); },
   // `panel` is null only for a caller that has no panel node; r._answers is the
   // no-panel fallback renderClarifyBody keeps writing.
   collect: (panel) => ({
@@ -7273,63 +6940,27 @@ registerAskRenderer('clarify', {
 // Gate and recovery are step cards for every run (shaper-cards D3): their buttons post through stepPost themselves.
 registerAskRenderer('gate', {
   title: () => 'Cycle gate',
-  render: (panel, pq, ctx) => renderGateCard(panel, pq, { ...stepDeps(ctx, pq), ...stopDeps(ctx, pq, panel),
-    wireCopy: gateWireCopy(ctx.run, pq.wireId), tagLevel, submit: (p) => stepPost(ctx.run, p) }),
-  // Slice 8: a Verifier gap answer's 422 names the gap it refuses (shape/gap-question.mjs).
-  setErrors: (panel, errors) => { if (panel && panel.__gaps) panel.__gaps.setErrors(errors); },
+  render: (panel, pq, ctx) => { const d = stepDeps(ctx, pq); renderGateCard(panel, pq, { doc: d.doc, run: d.run, title: gateTitle(d.who), chip: 'Gate',
+    wireCopy: gateWireCopy(ctx.run, pq.wireId), tagLevel, submit: (p) => stepPost(ctx.run, p) }); },
 });
 registerAskRenderer('recovery', {
   title: (pq) => `${(((pq.recovery || {}).cls) || 'recoverable').replace('_', ' ')} error: action needed`,
-  render: (panel, pq, ctx) => renderRecoveryCard(panel, pq, { ...stepDeps(ctx, pq), submit: (p) => stepPost(ctx.run, p) }),
+  render: (panel, pq, ctx) => { const d = stepDeps(ctx, pq); renderRecoveryCard(panel, pq, { doc: d.doc, run: d.run, title: recoveryTitle(d.who), chip: 'Recovery', submit: (p) => stepPost(ctx.run, p) }); },
 });
 registerAskRenderer('workflow', {
   title: (pq) => `Auto proposes a workflow · round ${(pq.workflow && pq.workflow.round) || 1}`,
   count: () => 'workflow',
   render: (panel, pq, ctx) => renderWorkflowBody(ctx.run, panel, pq),
 });
-// Shaper small runs B2: the Start step (the Care ask) of a marked planning run; a 422 paints under the dial.
-registerAskRenderer('care', {
-  title: (pq) => stepTitle(pq),
-  render: (panel, pq, ctx) => {
-    const body = renderCareStart(ctx.doc || document, pq, { ...stepDeps(ctx, pq), ...stepStopDeps(ctx, pq, panel), submit: (p) => stepPost(ctx.run, p) });
-    panel.__care = body;
-    body.render(panel);
-  },
-  collect: (panel) => (panel && panel.__care ? panel.__care.collect() : null),
-  setErrors: (panel, errors) => { if (panel && panel.__care) panel.__care.setErrors(errors); },
-});
-// Shaper small runs C1: the Prototype step; its build follows the design frames this socket hears.
-registerAskRenderer('prototype', {
-  render: (panel, pq, ctx) => {
-    // The Chat run side panel shows the step but none of its buttons: it is answered on the feature card.
-    const readOnly = !!(panel.closest && panel.closest('[data-presentation="panel"]'));
-    // Shaper slice 7 (D12): a marked feature (flag on: its slice info carries `owns`) with no chat is answered on its page.
-    const r = ctx.run;
-    const repaint = () => { if (panel.isConnected && r.pendingQuestion === pq) renderQpanel(r, panel.parentElement); };
-    const home = readOnly && r && r.pipelineId ? stopHomeFor(r.pipelineId, repaint, pq.id) : null;
-    const marked = home && Array.isArray(SLICE_INFO.get(r.pipelineId)?.owns);
-    const answerHref = marked && home.featureId && !home.threadId ? groupHrefOf({ groupKind: 'feature', groupId: home.featureId }) : null;
-    panel.__proto = renderPrototypeBody(panel, pq, { ...stepDeps(ctx, pq), ...stepStopDeps(ctx, pq, panel), readOnly, ...(answerHref ? { answerHref } : {}), confirm: confirmModal, submit: (p) => stepPost(ctx.run, p),
-      reduced: () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches),
-      subscribe: (msg, fn) => { if (state.ws && state.wsReady) state.ws.send(JSON.stringify(msg)); return onPrototypeFrame(fn); } });
-    // A repaint (disposeQpanel) ends the live build's frame subscription and its animation.
-    panel.__dispose = () => { if (panel.__proto) panel.__proto.destroy(); panel.__proto = null; };
-  },
-  setErrors: (panel, errors) => { if (panel && panel.__proto) panel.__proto.setErrors(errors); },
-});
-// Shape it first (S4): registered ungated: the only way to answer a run still held when the gate goes off.
-// title/count fill the hidden .qpanel-head (F28); askHeading is what people read. Kept for completeness.
+// The requirements agreement (a plan ask with attached features), answered through the plan route. A plan ask with no
+// attached part cannot be asked any more (plan 08): its body draws nothing and the panel's generic form answers.
+// title fills the hidden .qpanel-head (F28); askHeading is what people read.
 registerAskRenderer('plan', {
-  title: (pq) => (pq.plan && pq.plan.outline ? `Slices ready for your approval · v${pq.plan.round || 1}` : `Plan ready for your approval · v${(pq.plan && pq.plan.round) || 1}`),
-  count: (pq) => { const c = pq.plan && pq.plan.check; return c && Number.isFinite(c.total) ? `${pq.plan.outline ? 'Outline' : 'Shape'} ${c.passed}/${c.total}` : null; },
-  // Small runs C3 (D11): a marked run's stop on a plan ask is drawn by the gate card, as one question.
+  title: () => AGREEMENT_TITLE,
   render: (panel, pq, ctx) => (pq.plan && pq.plan.attached
-    ? renderAgreementAsk(panel, pq, { ...planBodyDeps(ctx), ...stepStopDeps(ctx, pq, panel) })
-    : pq.stop
-    ? renderGateCard(panel, pq, { ...stepDeps(ctx, pq), ...stopDeps(ctx, pq, panel), tagLevel, submit: (p) => stepPost(ctx.run, p) })
-    : pq.plan && pq.plan.outline
-    ? renderOutlineBody(panel, pq, { ...outlineBodyDeps(ctx), ...stepStopDeps(ctx, pq, panel) })
-    : renderPlanBody(panel, pq, { ...planBodyDeps(ctx), ...stepStopDeps(ctx, pq, panel) })),
+    ? renderAgreementAsk(panel, pq, { doc: ctx.doc || document, run: ctx.run, title: AGREEMENT_TITLE, chip: AGREEMENT_CHIP,
+      submit: (p) => stepPost(ctx.run, p, { plan: true }) })
+    : undefined),
   setErrors: (panel, errors) => { if (panel && panel.__plan) panel.__plan.setErrors(errors); },
 });
 
@@ -7338,147 +6969,10 @@ function stepPost(r, payload, opts = {}) {
   let why = '';
   return postAnswer(r, payload, { ...opts, onFail: (m) => { why = m; } }).then((ok) => (ok ? true : (why || false)));
 }
-/** What every step card gets on top of the host ctx: the document, the run, its title and kind chip. */
+/** What the gate and recovery cards get from the host ctx: the document, the run and the asking step's label. */
 function stepDeps(ctx, pq) {
   const r = ctx.run;
-  const who = pq.nodeId ? nodeLabel(r.stepper, pq.nodeId) : '';
-  return { doc: ctx.doc || document, run: r, title: stepTitle(pq, who), chip: stepChip(pq, r) };
-}
-
-/** Small runs C3 (D12, D13): a stop's extra deps. A stop is answered on every surface: the feature card, the feature
- *  page, the run page and the run side panel (`runPage` there: the head's one-column marker); with the flag off, the run
- *  page and panel (`readOnly`) draw its findings only; with it on, every surface lists them (`findings`). An answer held for another run's turn (the feature view's
- *  `stop.held`, read through the slice info) draws the one answered line. */
-function stopDeps(ctx, pq, panel) {
-  if (!pq || !pq.stop) return {};
-  const r = ctx.run;
-  const small = flagOn('shaperSmallRuns');
-  const runScreen = !!(panel.closest && panel.closest('[data-presentation="panel"], #run-detail'));
-  const repaint = () => { if (panel.isConnected && r.pendingQuestion === pq) renderQpanel(r, panel.parentElement); };
-  const info = r && r.pipelineId ? sliceInfoFor(r.pipelineId, repaint) : null;
-  const held = info && info.stop && info.stop.held ? { value: info.stop.value } : null;
-  const pick = typeof panel.__stopPick === 'string' ? panel.__stopPick : null;   // the person's pick across a repaint
-  if (small) panel.__stopRepaint = repaint; else delete panel.__stopRepaint;      // run 7: the lead's wording lands later
-  return { readOnly: !small && runScreen, describe: small, plain: small && stopLead.plain(), runTitle: (r && r.title) || '', ...(small && runScreen ? { runPage: true } : {}), ...(small ? { findings: true } : {}), ...(held ? { held } : {}), ...(pick ? { pick } : {}),
-    ...(small && info?.stop?.refused ? { refused: info.stop.refused } : {}) };   // slice 3 (D11): why a held answer was not sent
-}
-
-/** Slice 9 (D7): a marked run's Start, Requirements, Prototype and Split steps draw the shared stop anatomy with the
- *  flag on. Only the Prototype's remark stop has two wordings, so only it repaints when the lead's wording lands. */
-function stepStopDeps(ctx, pq, panel) {
-  const r = ctx.run;
-  const on = flagOn('shaperSmallRuns') && smallRunsAsk(pq);
-  if (on && pq.kind === 'prototype' && pq.prototype?.moment === 'remark') panel.__stopRepaint = () => { if (panel.isConnected && r.pendingQuestion === pq) renderQpanel(r, panel.parentElement); };
-  else delete panel.__stopRepaint;
-  return on ? { describe: true, plain: stopLead.plain() } : {};
-}
-
-/** Run 7: the one lead the stop cards word themselves for; a change of wording repaints every open stop once. */
-const stopLead = createStopLead({ onChange: repaintOpenStops });
-if (flagOn('shaperSmallRuns')) void stopLead.refresh();
-onFlagChange('shaperSmallRuns', (on) => { if (on) void stopLead.refresh(); });
-function repaintOpenStops() {
-  for (const panel of document.querySelectorAll('.qpanel')) {
-    if (!panel.isConnected || typeof panel.__stopRepaint !== 'function') continue;
-    if (panel.__stopBusy) panel.__stopStale = true; else panel.__stopRepaint();   // a busy panel repaints when its post settles
-  }
-  repaintStopHosts();   // slice 8: the feature controls' held and stopped stops, and a failed line's stop
-  scheduleRunsPaint();  // slice 11: the Runs list's next step lines read the same wording
-  if (flagOn('shaperSmallRuns')) rdRepaintOpen();   // slice 8 (D8): the open run page's head words a held answer in the same wording
-}
-
-/** A stop's held state as read from its slice info (and, slice 3, a refused held answer's reason): '' when neither. */
-const heldSigOf = (info) => (info && info.stop && info.stop.held ? `held:${info.stop.value}`
-  : info && info.stop && info.stop.refused ? `refused:${info.stop.refused}` : '');
-
-/** The open stops of feature `featureId` (or whose slice is not known yet), each with its held state now. */
-function openStopsHeld(featureId) {
-  const out = [];
-  for (const r of runs.values()) {
-    const pq = r && r.pendingQuestion;
-    if (!pq || !pq.stop || !r.pipelineId) continue;
-    const info = SLICE_INFO.get(r.pipelineId);
-    if (info && info.featureId !== featureId) continue;
-    out.push({ r, pq, sig: heldSigOf(info) });
-  }
-  return out;
-}
-
-/** Slice 8 (d8-9): the open run page's (live, or saved detail) Resume repaint when its pipeline is a slice of feature
- *  `featureId`, read from the cached slice info before a shape-feature frame clears it. → a function that repaints. */
-function openResumesOf(featureId) {
-  const out = [];
-  const ofFeature = (pid) => !!pid && SLICE_INFO.get(pid)?.featureId === featureId;
-  const screen = runDetailState.screen;
-  const live = screen ? runs.get(runDetailState.runId) : null;
-  if (live && ofFeature(live.pipelineId)) {
-    out.push(() => { const cur = runDetailState.screen === screen ? runs.get(runDetailState.runId) : null; if (cur) paintRdHeader(screen, cur); });
-  }
-  const h = histDetailState;
-  if (h && h.screen && h.screen.isConnected && h.record && h.data && ofFeature(h.record.id)) {
-    out.push(() => { if (histDetailState === h) paintHdLive(h.screen, h.record, h.data); });
-  }
-  return () => { for (const fn of out) { try { fn(); } catch { /* a relabel only */ } } };
-}
-
-/** Re-read each stop's slice and repaint its panels only when the held state changed (fit: a repaint must not drop
- *  the person's pick or focus). */
-function repaintHeldStops(featureId, before) {
-  for (const { r, pq, sig } of before) {
-    sliceInfoFor(r.pipelineId, (info) => {
-      if (info.featureId !== featureId || heldSigOf(info) === sig || r.pendingQuestion !== pq) return;
-      for (const panel of qpanelsFor(r)) repaintStopPanel(r, panel);
-    });
-  }
-}
-
-/** Rebuild a stop's panel, carrying the person's pick (as the preset) and the focused tile or primary across it. */
-function repaintStopPanel(r, panel) {
-  const sel = panel.querySelector('.qopt.sel');
-  const a = document.activeElement;
-  const had = a && a !== document.body && panel.contains(a)
-    ? (a.matches?.('.qopt') ? { tile: a.dataset.value } : a.matches?.('[data-qpanel-submit]') ? { go: true } : null) : null;
-  panel.__stopPick = sel && !sel.dataset.preset ? sel.dataset.value : null;
-  try { renderQpanel(r, panel.parentElement); } finally { delete panel.__stopPick; }
-  const screen = panel.closest('[data-presentation="panel"], #run-detail');
-  if (screen) paintShaperWait(screen, r);   // slice 8: a held answer lifts the Shaper wait fold, a refused one brings it back
-  const cur = document.activeElement;
-  if (!had || (cur && cur !== document.body && cur.isConnected)) return;
-  const target = had.tile ? [...panel.querySelectorAll('.qopt')].find((t) => t.dataset.value === had.tile) : panel.querySelector('[data-qpanel-submit]');
-  (target || panel.querySelector('[data-qpanel-submit]'))?.focus();
-}
-
-/** The outline body's deps: the plan body's posting rule (the gate read at post time, S4) and its confirm dialog. */
-function outlineBodyDeps(ctx) {
-  const r = ctx.run;
-  return { ...stepDeps(ctx, r.pendingQuestion), extras: true, confirm: confirmModal,
-    submit: (payload) => stepPost(r, payload, { plan: true }) };
-}
-
-function planBodyDeps(ctx) {
-  const r = ctx.run;
-  const extras = true;
-  const runUrl = (tail) => `/api/runs/${encodeURIComponent(r.runId)}${tail}`;
-  return {
-    ...stepDeps(ctx, r.pendingQuestion), extras,
-    fetchPlan: (round) => (extras
-      ? fetch(runUrl(`/plan${round ? `?round=${encodeURIComponent(round)}` : ''}`)).then((res) => (res.ok ? res.json() : null)).catch(() => null)
-      : Promise.resolve(null)),
-    markdown: { ensure: bindMarkdownReady, render: (t) => hdMarkdown.render(t) },
-    submit: (payload) => stepPost(r, payload, { plan: true }),
-    openFull: () => {
-      // openRunArtifactPopup rejects only a falsy artifact; {relPath:''} would open an empty viewer.
-      const file = r.pendingQuestion && r.pendingQuestion.plan ? r.pendingQuestion.plan.file : '';
-      if (file) openRunArtifactPopup({ pipelineId: r.pipelineId || null, runId: r.runId }, { relPath: file, kind: 'plan' });
-    },
-    // makeRun defaults a missing title to '(untitled)': never prefill that string.
-    openInNewRun: (text) => openNewPipeline({ ...(isNoProjectRun(r) ? { target: 'none' } : { target: 'project', projectDir: r.projectDir }), workflowId: 'wf_auto',
-      promptMarkdown: text, title: r.title && r.title !== '(untitled)' ? r.title : '' }),
-    savePlan: (overwrite) => fetch(runUrl('/plan/save'), { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overwrite }) }).then(async (res) => ({ status: res.status, body: await safeJson(res) }))
-      .catch(() => null),
-    confirm: (opts) => confirmModal(opts),
-  };
+  return { doc: ctx.doc || document, run: r, who: pq.nodeId ? nodeLabel(r.stepper, pq.nodeId) : '' };
 }
 
 // Gather the answer from the panel that was submitted and POST it. The shape is
@@ -7512,7 +7006,7 @@ async function postAnswer(r, payload, { plan = false, onFail = null } = {}) {
   const id = r.pendingQuestion.id;
   const runId = r.runId;
   // The named receipt (shaper-cards D5), BEFORE the POST: the server broadcasts question-resolved before its 200.
-  noteAnswer(runId, r.pendingQuestion, payload, { shaping: isShapingRun(r) });
+  noteAnswer(runId, r.pendingQuestion, payload);
 
   setPanelBusy(r, true);
   r._answering = true;
@@ -23442,7 +22936,6 @@ async function resumeRunFromCard(runId, btn, opts = {}) {
   const prevLines = Array.isArray(r.logLines) ? r.logLines.slice() : [];
   const prevBtnHtml = btn ? btn.innerHTML : '';
   if (btn) { btn.disabled = true; btn.textContent = ' Resuming…'; }
-  const shaper = shaperPress(pipelineId);
   showResumePending(pipelineId, true);
   try {
     const res = await fetch('/api/resume', {
@@ -23494,22 +22987,7 @@ async function resumeRunFromCard(runId, btn, opts = {}) {
         settleFinishedParkedCopy(r, finishedAs, { navigate });
         return;
       }
-      // Slice 16 (D5): a Shaper refusal says why in its own words.
-      const why = shaperResumeNote(shaper, data, res.status);
-      throw new Error(why ? why.detail : (data && data.error) || `HTTP ${res.status}`);
-    }
-    // Shaper small runs slice 7 (D16): the resume is held for its turn; nothing started, so the paused copy stays.
-    if (data && data.held === true) {
-      showResumePending(pipelineId, false);
-      if (btn) { btn.disabled = false; btn.innerHTML = prevBtnHtml; }
-      // Slice 8 (d8-14): once held, the row and the run head say `after run N`; the Resume reads plain Resume.
-      const heldLbl = btn && btn.querySelector('.rd-btn-label');
-      if (heldLbl) heldLbl.textContent = resumeLabel(null);
-      // Slice 16 (D5, D10): say that it goes on later, and why; its menu says so at once (the hold's frame cleared the info).
-      const note = shaperResumeNote(shaper, data, res.status);
-      if (note) notify({ tone: note.tone, title: note.title, detail: note.detail, key: `resume-${runId}` });
-      if (shaper && btn) paintResumeMenuTurn(btn.closest('.btn-split')?.querySelector('.btn-split-menu') || null, data.after);
-      return;
+      throw new Error((data && data.error) || `HTTP ${res.status}`);
     }
     upsertRun({
       runId: data.runId,
@@ -26303,7 +25781,7 @@ function historyCommentsUrl(id, record, suffix = '') {
 // "workspaces/" prefix (historyDiffUrl strips it to build its URL).
 const hdStoreKey = (record) => (record && record.projectKey) || '';
 
-// Build a <ul class="issues"> from merged check/finding rows (mirrors the gate card's issue list, shape/step-card.mjs).
+// Build a <ul class="issues"> from merged check/finding rows (mirrors the gate card's issue list, ask/gate-card.mjs).
 function issueList(rows) {
   const ul = document.createElement('ul'); ul.className = 'issues';
   rows.forEach((c) => {
@@ -27210,16 +26688,6 @@ function openShipItModal(record, data, { link = null, onClose = null } = {}) {
                                                           // would stack a second onOk -> two POSTs
   resetGroupShip(modal);                                  // one ship flow: a feature's or a chain's zone from the last open
   modal.dataset.pipelineId = String((record && record.id) || '');   // Chat P4: whose dialog this is (crpCloseShipItFor)
-  // D22: a slice with a next slice says to merge this PR first. The first open usually finds the cache empty: the
-  // answer fills the note, if the dialog still shows this run.
-  const sliceNote = modal.querySelector('.shipit-slice-note');
-  const paintSliceNote = (info) => {
-    if (!sliceNote) return;
-    sliceNote.hidden = !(info && info.next);
-    sliceNote.textContent = info && info.next ? `Slice ${info.next.index} builds on this branch: merge this PR first.` : '';
-  };
-  const slicePid = String((record && record.id) || '');
-  paintSliceNote(slicePid ? sliceInfoFor(slicePid, (info) => { if (modal.dataset.pipelineId === slicePid) paintSliceNote(info); }) : null);
   if (record.target === 'workspace') return openShipItWsModal(record, data, { link, onClose });
   modal.querySelector('#shipit-repos').hidden = true;   // a previous workspace open may have shown it
   const q = (sel) => modal.querySelector(sel);
@@ -27750,8 +27218,7 @@ function openShipItGroupModal(view, { opener = null, refocus = null } = {}) {
   const relSlot = q('.shipit-release');
   relSlot.replaceChildren();
   modal._releaseRow = null;
-  if (view.kind === 'feature') { modal._releaseRow = renderReleaseRow(document, view.release || null); relSlot.append(modal._releaseRow.el); }
-  relSlot.hidden = view.kind !== 'feature';
+  relSlot.hidden = true;
   const watchIn = q('.shipit-watch-input');
   watchIn.checked = false;
   let watchTouched = false;
@@ -27792,17 +27259,13 @@ function openShipItGroupModal(view, { opener = null, refocus = null } = {}) {
   shipItWatchDefault(view.projectKey).then((on) => { if (on && !closed && !watchTouched) { watchIn.checked = true; if (!guard.touched) guard.markClean(); } });
   const onCancel = () => guard.cancel();
   const onOk = async () => {
-    const rel = modal._releaseRow ? modal._releaseRow.check() : { ok: true, value: null };
-    if (!rel.ok) return;
     const mode = ctl.mode();
     const title = q('.shipit-title-input').value.trim();
     const desc = q('.shipit-desc-input').value.trim();
     const payload = { mode, ...(watchIn.checked ? { watch: true } : {}) };
-    if (view.kind === 'feature' && rel.value) payload.release = rel.value;
     if ((view.kind === 'chain' || view.kind === 'user') && mode === 'one') Object.assign(payload, title ? { title } : {}, desc ? { body: desc } : {},
       q('.shipit-draft-input').checked ? { draft: true } : {});
-    const url = view.kind === 'feature' ? `/api/shape/features/${encodeURIComponent(view.id)}/ship`
-      : view.kind === 'user' ? `/api/run-groups/${encodeURIComponent(view.id)}/ship`
+    const url = view.kind === 'user' ? `/api/run-groups/${encodeURIComponent(view.id)}/ship`
       : `/api/chains/${encodeURIComponent(view.id)}/ship`;
     posting = true;
     okBtn.disabled = true;
@@ -27854,39 +27317,6 @@ function focusGroupHead() {
   if (!ctl) target.setAttribute('tabindex', '-1');
   target.focus({ preventScroll: true });
 }
-/** D20: focus a Ship card's first control, else the card itself. */
-function focusShipCard(at) {
-  const ctl = at.querySelector('a, button:not([disabled])');
-  if (!ctl) at.setAttribute('tabindex', '-1');
-  (ctl || at).focus({ preventScroll: true });
-}
-/** D20: after a Ship card ship, focus the card (it repaints as shipped), else its re-rendered copy. */
-const shipCardRefocus = (featureId, card) => () => {
-  const at = card && card.isConnected ? card
-    : [...document.querySelectorAll('[data-ship-feature]')].find((n) => n.dataset.shipFeature === featureId);
-  if (at) focusShipCard(at);
-};
-/** The feature's dialog view, from GET /api/shape/features/:id (ship.suggested / linesAdded / hint). */
-async function openFeatureShip(featureId, { opener = null, card = null } = {}) {
-  const res = await fetch(`/api/shape/features/${encodeURIComponent(featureId)}`);
-  const f = await safeJson(res);
-  if (!res.ok || !f || !Array.isArray(f.slices) || !f.slices.length) throw new Error((f && f.error) || `HTTP ${res.status}`);
-  const base = await groupShipBase(f.slices[f.slices.length - 1].pipelineId, f.projectKey);
-  // Small runs slice 4: along the real branches, the dialog counts the runs Ship lists (a carried run gets no PR).
-  const sr = f.ship && f.ship.smallRuns;
-  const listed = sr && sr.along && Array.isArray(sr.order)
-    ? sr.order.map((o) => f.slices.find((s) => s.index === o.index)).filter(Boolean) : f.slices;
-  openShipItGroupModal({ kind: 'feature', id: f.id, title: f.title, projectKey: f.projectKey, base,
-    members: listed.map((s) => ({ position: s.index, pr: s.pr || null })), suggested: f.ship && f.ship.suggested, smallRuns: !!(f.ship && f.ship.smallRuns),
-    // Small runs: every run, carried ones included, so a carried run's own PR turns One off too; One is offered only with
-    // the flag on (the server refuses it otherwise).
-    all: f.slices.map((s) => ({ position: s.index, pr: s.pr || null })), oneOk: flagOn('shaperSmallRuns'),
-    carried: (sr && sr.carried) || [],               // slice 5 (D11): the carried runs' lines, named while Stacked is picked
-    followUps: sr?.followUps?.length || 0, followUpsStackedOff: !!sr?.followUpsStackedOff,   // slice 17 (D12): the Follow-ups row
-    // Feature D1: stacked stays a small-runs feature's pick, so the size hint (which may suggest One) is left out.
-    hint: f.ship && f.ship.smallRuns ? '' : shipReason(f.ship && f.ship.suggested, f.ship && f.ship.linesAdded), release: (f.ship && f.ship.hint) || null },
-    { opener, refocus: card ? shipCardRefocus(f.id, card) : focusGroupHead });
-}
 const shipMemberOf = (mb) => { const pr = mb.model && mb.model.pr;
   return { position: mb.position, stacks: mb.stacks, pr: pr && pr.url ? { url: pr.url, state: pr.id === 'closed' ? 'CLOSED' : 'OPEN' } : null }; };
 async function openChainShip(row, { opener = null } = {}) {
@@ -27910,7 +27340,7 @@ function openUserGroupShip(row, { opener = null } = {}) {
   openShipItGroupModal({ kind: 'user', id: row.groupId, title: row.title, projectKey, base: null,
     members: row.members.map(shipMemberOf), loadCheck }, { opener, refocus: focusGroupHead });
 }
-/** Create PR on a feature's or a chain's status line (D19, D20): the slot's Create PR shows `pending`, a head button
+/** Create PR on a chain's or a user group's status line (D19, D20): the slot's Create PR shows `pending`, a head button
  *  (a partly shipped group) goes disabled + aria-busy, until the dialog is open; an error notice on failure. */
 let groupShipLoading = false;                             // a double click while the dialog loads opens one dialog
 async function groupShip(row, slot, btn = null) {
@@ -27926,8 +27356,7 @@ async function groupShip(row, slot, btn = null) {
     const c = slot && slot.querySelector('button'); if (c) c.focus();
   } };
   try {
-    if (row.groupKind === 'feature') await openFeatureShip(row.groupId, { opener });
-    else if (row.groupKind === 'user') openUserGroupShip(row, { opener });
+    if (row.groupKind === 'user') openUserGroupShip(row, { opener });
     else await openChainShip(row, { opener });
   } catch (e) {
     notify({ tone: 'err', title: CREATE_PR_FAILED, detail: e.message });
@@ -27937,8 +27366,6 @@ async function groupShip(row, slot, btn = null) {
     if (viaSlot) paintGroupPageNow();                     // the next paint restores the control
   }
 }
-// Every boot re-registers (the last boot wins). The Ship card passes its button and its card (D20).
-setShipDialogOpener((featureId, { opener = null, card = null } = {}) => openFeatureShip(featureId, { opener, card }));
 
 function openShipItWsModal(record, data, { link = null, onClose = null } = {}) {
   const modal = document.getElementById('shipit-modal');
@@ -28571,15 +27998,6 @@ function paintHdActions(screen, record, data) {
   });
   // .hd-resume starts hidden in the template; the split follows it (as .rd-resume-split follows .rd-pause).
   if (split && resumeBtn) split.hidden = resumeBtn.hidden;
-  // Slice 8 (d8-6, d8-8): a shown, not busy Resume names the run it would wait for.
-  const resumeShown = !!resumeBtn && !resumeBtn.hidden && resumeBtn.dataset.resumeState !== 'busy';
-  if (resumeShown) {
-    paintResumeAfter(btnLabelEl(resumeBtn), record.id, () => {
-      if (histDetailState?.screen === screen) paintHdLive(screen, histDetailState.record, histDetailState.data);
-    });
-  }
-  // Slice 16 (D10): More ways to resume says the run waits for its turn, from the same slice info.
-  paintMenuTurn(screen.querySelector('.hd-resume-menu'), resumeShown ? heldTurnOf(record.id) : null);
 }
 // A live run in this tab has the last word (its frames are newer than any row). A parked one only ends, and a stop from
 // another tab or the CLI reaches only the row, so an ended row wins over it. (A resume mints a new, live run.)
@@ -29275,33 +28693,6 @@ function paintHdHeaderMeta(screen, record, data) {
 // detail template ships; fall back to the button itself for any caller that
 // passes a plain, icon-less button.
 function btnLabelEl(btn) { return btn.querySelector('.hd-btn-label') || btn; }
-/** Slice 16 (D10): the run its held resume waits for, from the loaded slice info: null when not held (or flag off),
- *  undefined while the info is loading (the menu keeps what it says until it lands). */
-function heldTurnOf(pipelineId) {
-  if (!pipelineId || !flagOn('shaperSmallRuns')) return null;
-  const info = sliceInfoFor(pipelineId);
-  if (!info) return SLICE_INFO_PENDING.has(pipelineId) ? undefined : null;
-  return info.heldResume && Number.isInteger(info.heldResume.after) ? info.heldResume.after : null;
-}
-/** Slice 16 (D10): paint a More ways to resume menu's note, unless the slice info is still loading. */
-function paintMenuTurn(menu, heldAfter) {
-  if (heldAfter !== undefined) paintResumeMenuTurn(menu, heldAfter);
-}
-/** Slice 16 (D6): whether a press is a Shaper one: a run of a marked feature with the flag on, its slice info loaded.
- *  Read at the press: the hold's own feature repaint clears the slice info before the reply lands. */
-const shaperPress = (pipelineId) => !!pipelineId && flagOn('shaperSmallRuns') && !!sliceInfoFor(pipelineId);
-/** Slice 16 (D5): the toast of a Shaper press that did not go on; null otherwise, so every other run keeps today's toast. */
-const shaperResumeNote = (shaper, body, status) => (shaper ? resumeNote(body, status) : null);
-/** Shaper small runs slice 8 (d8-6, d8-8): a paused run's Resume label from its slice info's `resumeAfter` (the server's
- *  preview). While the info is unknown (loading, or a failed /slice), a `Resume…` label is kept and any other becomes
- *  `Resume`. Written only when it differs. Flag off, no pipeline or no label: nothing. */
-function paintResumeAfter(labelEl, pipelineId, onLoad) {
-  if (!labelEl || !pipelineId || !flagOn('shaperSmallRuns')) return;
-  const info = sliceInfoFor(pipelineId, onLoad);
-  const now = labelEl.textContent;
-  const text = info ? resumeLabel(info.resumeAfter) : now.startsWith('Resume') ? now : resumeLabel(null);
-  if (now !== text) labelEl.textContent = text;
-}
 
 // The POST /api/resume -> upsert -> seed-log -> land-on-running recipe, shared by
 // the detail header and the cost-override path.
@@ -29324,7 +28715,6 @@ async function resumePipeline(p, projectDir, btn, opts = {}) {
   btn.dataset.resumeState = 'busy';
   const label = labelEl.textContent;
   labelEl.textContent = 'Resuming…';
-  const shaper = shaperPress(p.id);
   showResumePending(p.id, true);
   try {
     const res = await fetch('/api/resume', {
@@ -29369,20 +28759,7 @@ async function resumePipeline(p, projectDir, btn, opts = {}) {
         if (btn.isConnected) btn.focus({ preventScroll: true });   // Cancel: back to the Resume the user pressed
         return;
       }
-      // Slice 16 (D5): a Shaper refusal says why in its own words.
-      const why = shaperResumeNote(shaper, data, res.status);
-      throw new Error(why ? why.detail : (data && data.error) || `HTTP ${res.status}`);
-    }
-    // Shaper small runs slice 7 (D16): the resume is held for its turn; nothing started, so the paused copy stays.
-    if (data && data.held === true) {
-      showResumePending(p.id, false);
-      // Slice 8 (d8-14): once held, the row and the run head say `after run N`; the Resume reads plain Resume.
-      btn.disabled = false; labelEl.textContent = resumeLabel(null); delete btn.dataset.resumeState;
-      // Slice 16 (D5, D10): say that it goes on later, and why; its menu says so at once (the hold's frame cleared the info).
-      const note = shaperResumeNote(shaper, data, res.status);
-      if (note) notify({ tone: note.tone, title: note.title, detail: note.detail, key: `resume-${p.id}` });
-      if (shaper) paintResumeMenuTurn(btn.closest('.btn-split')?.querySelector('.btn-split-menu') || null, data.after);
-      return;
+      throw new Error((data && data.error) || `HTTP ${res.status}`);
     }
     upsertRun({
       runId: data.runId, title: p.title || p.id, projectDir: p.projectDir || projectDir || '',
@@ -29676,7 +29053,7 @@ function hdSetArchiveGate(btn, retained, checkout = null) {
   btn.title = retained ? ARCHIVE_GATE_KEPT : checkout ? ARCHIVE_GATE_CHECKOUT : '';
 }
 /** Slice 2: the run page's one ⋯, live and saved, every level. `away`: the live page's Away mode items (with their
- *  trailing separator); `extra`: items between Save as preset and Terminal (a shaped run's Run after). Run-scope
+ *  trailing separator); `extra`: items between Save as preset and Terminal (the saved page's test example). Run-scope
  *  actions come last, after a separator: Report this run, then Archive (danger) or Restore. */
 function runMoreItems(screen, { away = [], extra = [] } = {}) {
   const offered = (sel) => { const b = screen.querySelector(sel); return b && !b.hidden ? b : null; };
@@ -30695,22 +30072,8 @@ const HD_TABS = [
   { key: 'sessions', label: 'Sessions', menuIcon: 'terminal', level: 'advanced', badge: (d) => sessionsBadge(d.state), visible: (d) => sessionsTabVisible(d.state), build: (...a) => buildHdSessions(...a) },
   { key: 'agents', label: 'Agents', menuIcon: 'agent', level: 'expert',
     badge: (d) => ((Array.isArray(d.state.subAgents) && d.state.subAgents.length) ? String(d.state.subAgents.length) : null),
-    visible: () => true, build: (...a) => buildHdAgentsTab(...a) },
+    visible: () => true, build: (...a) => buildHdAgents(...a) },
 ];
-
-/** Slice 10 (D5): a flag-started saved run's Agents tab holds its role rows, then dev's sub-agent body at Expert; the
- *  rows' stored detail paints once the run's /slice answer is in. Every other run: dev's body. */
-function buildHdAgentsTab(sec, record, data) {
-  if (!hdAgentsMerged(data.state)) { buildHdAgents(sec, record, data); return; }
-  const st = data.state;
-  const paint = (info) => {
-    if (!sec.isConnected) return;
-    mountAgentsTab(sec, snapshotFromState(st), { stored: info && info.stored, working: !!groupHomeOf(record && record.id)?.row?.smallRuns,
-      sessions: (el) => buildHdAgents(el, record, data), sessionsSig: 'saved' });
-  };
-  const pid = (record && record.id) || st.id || '';
-  paint(pid ? sliceInfoFor(pid, paint) : null);
-}
 
 function initHdTabs(screen, record, data) {
   // HD_TABS carries no `icon` key (the old initHdTabs injected HD_TAB_ICONS[key]
@@ -30719,8 +30082,7 @@ function initHdTabs(screen, record, data) {
   const ch = hdChangesOf(record, data); const fm = hdFolderMembers(record, data);
   const ctx = (ch && data && data.changes !== ch) || fm.length ? { ...data, ...(ch ? { changes: ch } : {}), folderMembers: fm } : data;
   const noProject = isNoProjectRun({ ...hdCurrentRecord(record), state: data && data.state });
-  const merged = hdAgentsMerged(data && data.state);   // slice 10 (D2): a flag-started run's Agents tab shows at every level
-  initDetailTabs(screen, HD_TABS.map((t) => ({ ...t, icon: t.key === 'workflow' ? RD_WORKFLOW_ICON : HD_TAB_ICONS[t.key], ...((t.key === 'artifacts' && noProject) || (t.key === 'agents' && merged) ? { level: 'simple' } : {}) })), ctx, {
+  initDetailTabs(screen, HD_TABS.map((t) => ({ ...t, icon: t.key === 'workflow' ? RD_WORKFLOW_ICON : HD_TAB_ICONS[t.key], ...(t.key === 'artifacts' && noProject ? { level: 'simple' } : {}) })), ctx, {
     initial: () => (noProject ? 'artifacts' : null),
     tabsSel: '.hd-tabs', secsSel: '.hd-sections',
     tabClass: 'hd-tab', secClass: 'hd-sec', badgeClass: 'hd-tab-badge',
@@ -30736,7 +30098,6 @@ function initHdTabs(screen, record, data) {
     // the Running page.
     buildArgs: () => [hdCurrentRecord(record), data],
   });
-  markAgentsTab(screen, { merged, tabSel: '.hd-tab[data-sec="agents"]', badgeSel: '.hd-tab-badge' });   // slice 10 (I6)
 }
 
 // Legacy (v1) manifests name their nodes by uiPhase, but the lines those runs
@@ -32281,7 +31642,6 @@ function buildHdOverview(sec, record, data) {
     verdict.append(chip, document.createTextNode(' No review results captured. The run did not complete.'));
   }
   if (verdict.childNodes.length) wrap.appendChild(verdict);
-  hdRunPlaces(wrap, record, data);
   // The pull request is the card head's; the Actions tab has the controls.
   const git = gitOn() && isGitRun(hdRunOf(record, data));
   if (checks.length) below.appendChild(issueList(checks.map((c) => ({ ...c, origin: 'review' }))));
@@ -32364,43 +31724,6 @@ function buildHdOverview(sec, record, data) {
     note.textContent = 'finished at quiescence — End not reached';
     wrap.appendChild(note);
   }
-}
-
-/** Shaper small runs D2 (D12, D16): the saved Overview's run facts and its Agents place. With the flag on, a Care run
- *  gets C2's `.rd-run-agents` box (dev's saved page has none), empty and hidden (slice 10, D14): its agents are on the
- *  Agents tab and a saved run has no working agent. The facts host is made only once a /slice answer carries `owns`.
- *  Flag off: nothing. */
-function hdRunPlaces(wrap, record, data) {
-  if (!flagOn('shaperSmallRuns')) return;
-  const st = data.state || {};
-  let agents = null;
-  if (hdAgentsMerged(st)) {
-    agents = document.createElement('div');
-    agents.className = 'rd-run-agents';
-    agents.hidden = true;
-    wrap.appendChild(agents);
-  }
-  let facts = null;
-  const stopHome = document.createElement('div');
-  const paintFacts = (info) => {
-    if (info && 'owns' in info) {
-      if (!facts) {
-        facts = document.createElement('div');
-        facts.className = 'rd-run-facts';
-        if (agents) agents.before(facts); else wrap.appendChild(facts);
-        facts.before(stopHome);
-      }
-      mountRunStopHome(stopHome, runStopHomeModel(info, { plain: stopLead.plain() }));   // run 10 (D6)
-      mountRunFacts(facts, info);
-    }
-  };
-  const pid = (record && record.id) || st.id || '';
-  paintFacts(pid ? sliceInfoFor(pid, paintFacts) : null);
-}
-
-/** Slice 10 (D1): a flag-started saved run (the flag on, a Care plan): its Agents tab shows at every level. */
-function hdAgentsMerged(st) {
-  return flagOn('shaperSmallRuns') && !!(st && st.stepper && typeof st.stepper === 'object' && st.stepper.careRun);
 }
 
 /** The Task tab: the run's prompt in full, rendered as the markdown it was written in, under the run's place (project,
@@ -32730,7 +32053,7 @@ function buildHdClarify(sec, record, data) {
     h3.append(Object.assign(document.createElement('span'), { className: 'rd-night-count' }));
     away.append(h3, Object.assign(document.createElement('div'), { className: 'rd-night-asks' }));
     wrap.appendChild(away);
-    paintAwayAnswers(away, others, [], { criteria: flagOn('shaperSmallRuns') && !!groupHomeOf(record && record.id)?.row?.smallRuns });
+    paintAwayAnswers(away, others, []);
   }
 }
 
@@ -32851,9 +32174,7 @@ const RD_TABS = [
 // No `initial`: the engine opens the first tab the interface level shows (Overview).
 function initRdTabs(screen, r) {
   const noProject = isNoProjectRun(r);
-  const merged = rdAgentsMerged(r);   // slice 10 (D2): a flag-started run's Agents tab shows at every level
-  const tabs = noProject || merged
-    ? RD_TABS.map((t) => ((t.key === 'artifacts' && noProject) || (t.key === 'agents' && merged) ? { ...t, level: 'simple' } : t)) : RD_TABS;
+  const tabs = noProject ? RD_TABS.map((t) => (t.key === 'artifacts' ? { ...t, level: 'simple' } : t)) : RD_TABS;
   initDetailTabs(screen, tabs, rdCtx(r), {
     initial: () => (noProject ? 'artifacts' : null),
     tabsSel: '.rd-tabs',
@@ -33350,11 +32671,9 @@ function buildRdQa(sec, ctx) {
 function ensureRdTabs(screen, r) {
   if (!screen || !r) return;
   const mode = workModeOf(r);
-  const merged = rdAgentsMerged(r);
-  const sig = `${mode}|${rdFolderMembers(r).map((m) => m.memberKey).join(',')}${sessionsTabVisible(r) ? '|sessions' : ''}${merged ? '|agents-every-level' : ''}`;   // P5: Folder members learned later rebuild the tabs; so does a session (its manifest can come after the first paint); slice 10 (D3): so does a late careRun
+  const sig = `${mode}|${rdFolderMembers(r).map((m) => m.memberKey).join(',')}${sessionsTabVisible(r) ? '|sessions' : ''}`;   // P5: Folder members learned later rebuild the tabs; so does a session (its manifest can come after the first paint)
   const built = !!screen.querySelector('.rd-tab');
   if (built && screen.dataset.tabsMode === sig) return;
-  const focusedTab = merged && built ? document.activeElement?.closest?.('.rd-tab')?.dataset.sec || '' : '';
   if (built) {
     const open = screen.querySelector('.rd-tab.active');
     if (open && !screen.dataset.wantTab && mode !== 'none') screen.dataset.wantTab = open.dataset.sec;   // P3: a run found to have no project opens on its Artifacts   // the existing hand-off below reopens it when the new set has it
@@ -33368,10 +32687,6 @@ function ensureRdTabs(screen, r) {
     const tabs = detailTabsOf(screen);
     if (tabs && tabs.cells.has(want) && levelAtLeast(tabs.cells.get(want).tab.level || 'simple') && (gitOn() || !tabs.cells.get(want).tab.needsGit)) tabs.activate(want);
   }
-  // Slice 10 (D3): the rebuilt bar keeps the focus on the tab that had it.
-  const refocus = focusedTab && screen.querySelector(`.rd-tab[data-sec="${focusedTab}"]`);
-  if (refocus && levelAtLeast(refocus.dataset.minLevel || 'simple')) refocus.focus({ preventScroll: true });
-  markAgentsTab(screen, { merged, tabSel: '.rd-tab[data-sec="agents"]', badgeSel: '.rd-tab-badge' });   // slice 10 (I6)
 }
 
 // ── Live log tab ────────────────────────────────────────────────────────────
@@ -33742,8 +33057,6 @@ function paintRdLimitItem(screen, r) {
 function rdStateCopy(r, stepName) {
   const step = stepName || 'this step';
   if (r.pendingQuestion != null) {
-    // Slice 8 (G12): an answer held for another run's turn is no open question; its receipt line above says it.
-    if (flagOn('shaperSmallRuns') && sliceInfoFor(r.pipelineId)?.stop?.held) return '';
     return `Parked on ${step} until the questions above are answered.`;
   }
   // The cost arms reuse the banner's own wording (stats-view.mjs) so the Overview
@@ -33892,16 +33205,14 @@ function paintRunSkills(host, mount) {
   host.replaceChildren(...(card ? [card] : []));
 }
 
-/** Spec D7: the Overview's Perspective checklists, from the saved review rows. While the run is live it
- *  re-fetches when its status or a node's state moves (a review cycle finished); a live run that is not shaping
- *  never fetches for it. */
+/** Spec D7: the Overview's Perspective checklists, from the saved review rows of a finished run; a live run never
+ *  fetches for it. */
 function paintRdChecklists(host, run) {
-  const live = !RD_TERMINAL.includes(run.status);
-  if (live && !isShapingRun(run)) { host.hidden = true; return; }
+  if (!RD_TERMINAL.includes(run.status)) { host.hidden = true; return; }
   const sig = `${run.status}|${JSON.stringify(run.nodeStatus || {})}`;
   if (host.dataset.sig === sig) return;
   host.dataset.sig = sig;
-  void rdLoadData(run, { force: live }).then((data) => {
+  void rdLoadData(run).then((data) => {
     if (!host.isConnected || host.dataset.sig !== sig) return;
     const el = renderChecklistGroups(document, data && data.reviews);
     host.hidden = !el;
@@ -33922,74 +33233,18 @@ function buildRdOverview(sec, ctx) {
   const checklists = document.createElement('div');   // Perspective checklists (spec D7)
   checklists.className = 'rd-checklists';
   checklists.hidden = true;
-  // Small runs C2 (D14): the Care roles of a marked slice run and their step word, inside the card (item 11); hidden and
-  // empty for every other run.
-  const agents = document.createElement('div');
-  agents.className = 'rd-run-agents';
-  agents.hidden = true;
   const below = document.createElement('div');
   below.className = 'hd-ov hd-ov-below';
-  wrap.append(banner, agents);
+  wrap.append(banner);
   below.append(checklists, skills);
   adoptRunCard(sec, wrap, below);
-  // Shaper small runs D2 (D16): the run's facts host is made only once a /slice answer carries `owns` (a marked feature,
-  // flag on), so every other Overview keeps dev's DOM. The facts and the Agents rows' detail paint from the same answer.
-  let facts = null;
-  const stopHome = document.createElement('div');   // run 10 (D6): a stopped run's stop line, first in the facts area
-  const ensureFactsHost = () => {
-    if (!facts) { facts = document.createElement('div'); facts.className = 'rd-run-facts'; agents.before(facts); facts.before(stopHome); }
-    return facts;
-  };
-  let last = ctx;
-  let doneSig = null;
-  const repaint = () => { if (sec.isConnected) paint(last); };
-  const paintAgents = (run, info) => {
-    const snap = run && run.stepper && run.stepper.careRun ? snapshotFromState(run) : null;
-    const full = snap ? { ...snap, pendingQuestion: run.pendingQuestion || null } : null;
-    if (rdAgentsMerged(run)) {
-      // Slice 10 (D11): a flag-started run's agents are on its Agents tab; the Overview names who works now and links there.
-      agents.querySelector(':scope > .run-agents')?.remove();
-      agents.querySelector(':scope > .rd-run-subagents')?.remove();
-      const inPanel = runDetailState.host === 'panel';
-      mountAgentsNow(agents, rdWorkingWords(run) && runAgentsNow(full, { form: stopLead.plain() ? 'plain' : 'technical', index: info?.index ?? null, title: info?.sliceTitle || '', criteria: true }), {
-        href: '#' + rdHash(run.runId, 'details', 'agents'), onOpen: inPanel ? null : () => openDetailsTab(rdCtx(run), 'agents') });
-    } else {
-      agents.querySelector(':scope > .run-agents-now')?.remove();
-      agents.hidden = !mountRunAgents(agents, full, { stored: info && info.stored, working: hdAgentsMerged(run) && !!groupHomeOf(run && run.pipelineId)?.row?.smallRuns });
-    }
-    // D16: a finished agent changes what the stored facts say: drop the cached answer and ask again, once per change.
-    // The emptied entry is momentary, as the shape-feature frame's SLICE_INFO.clear() already makes it.
-    const sig = full ? runAgentRows(full).filter((r) => r.word === 'done').map((r) => r.key).join(',') : null;
-    if (info && 'owns' in info && doneSig !== null && sig !== doneSig && run.pipelineId) {
-      SLICE_INFO.delete(run.pipelineId);
-      sliceInfoFor(run.pipelineId, repaint);
-    }
-    doneSig = sig;
-  };
   const paint = (c) => {
-    last = c;
     rdOvStateBanner(banner, c.run);
-    const info = flagOn('shaperSmallRuns') && c.run.pipelineId ? sliceInfoFor(c.run.pipelineId, repaint) : null;
-    if (info && 'owns' in info) { mountRunFacts(ensureFactsHost(), info); mountRunStopHome(stopHome, runStopHomeModel(info, { plain: stopLead.plain() })); }
-    else if (facts && info) { mountRunFacts(facts, null); mountRunStopHome(stopHome, null); }
-    paintAgents(c.run, info);
     paintRdChecklists(checklists, c.run);
     paintRunSkills(skills, c.run.skillMount);
   };
   paint(ctx);
   sec.__update = paint;
-}
-
-/** Shaper small runs D2 (D11), slice 10 (D1): a flag-started run (the flag on, a Care plan): its Agents tab shows at
- *  every level and its Overview has the one "who is working now" line. */
-function rdAgentsMerged(run) {
-  return flagOn('shaperSmallRuns') && !!(run && run.stepper && typeof run.stepper === 'object' && run.stepper.careRun);
-}
-/** Slice 10 (D7): a flag-started run's working words ("fixing"), the words of its line; a run the Runs list knows in a
- *  feature without small runs keeps today's (slice 7, G5). */
-function rdWorkingWords(run) {
-  const home = groupHomeOf(run && run.pipelineId);
-  return !home || !!(home.row && home.row.smallRuns);
 }
 
 // ── Agents tab ──────────────────────────────────────────────────────────────
@@ -34163,20 +33418,7 @@ function buildRdAgents(sec, ctx) {
   // A handful of cards with a handful of rows — a full rebuild is cheaper than
   // reconciling, and the section itself does not scroll (the screen does), so
   // nothing is lost by replacing it wholesale on every live frame.
-  // Slice 10 (D5): a flag-started run's tab holds its role rows first, then its sub-agents at Expert.
-  let last = ctx;
-  let merged = null;
-  const paint = (c) => {
-    last = c;
-    const run = c.run;
-    const on = rdAgentsMerged(run);
-    if (on !== merged) { merged = on; sec.replaceChildren(); }
-    if (!on) { rdAgentsBody(sec, run); return; }
-    const info = run.pipelineId ? sliceInfoFor(run.pipelineId, () => { if (sec.isConnected && !sec.hidden) paint(last); }) : null;
-    mountAgentsTab(sec, { ...snapshotFromState(run), pendingQuestion: run.pendingQuestion || null }, {
-      stored: info && info.stored, working: rdWorkingWords(run),
-      sessions: (el) => rdAgentsBody(el, run), sessionsSig: subAgentsSig(run) });
-  };
+  const paint = (c) => rdAgentsBody(sec, c.run);
   paint(ctx);
   sec.__update = paint;
 }
@@ -34237,7 +33479,6 @@ function rdUpdateSections(r) {
     if (typeof sec.__update === 'function') sec.__update(ctx);
   }
   rdPaintTabBadges(screen, ctx);
-  markAgentsTab(screen, { merged: rdAgentsMerged(r), tabSel: '.rd-tab[data-sec="agents"]', badgeSel: '.rd-tab-badge' });   // slice 10 (I6): a fresh badge too
   paintActionsHeaders();   // the pill needs the run's pipeline id, which arrives with state frames
 }
 
@@ -34953,7 +34194,6 @@ function askRunSnapshot(r) {
     status: r.status, pauseReason: r.pauseReason || null, pendingQuestion: r.pendingQuestion || null,
     ...(r.resumePending ? { resumePending: true } : {}),
     labels: Array.isArray(r.labels) ? r.labels : [],
-    ...(r.shaping ? { shaping: r.shaping } : {}),
     ...(isGitRun(r) ? {} : { workMode: workModeOf(r), changes: null }),
     live: isLive(r), terminal: !!r._finished || isTerminalStatus(r.status),
     startedAt: r.startedAt || null, elapsedMs: rdElapsedMs(r),
@@ -35055,62 +34295,18 @@ function chatPaintQuestion(ref, host) {
   }
   paintQpanelDeadline(r, host);                // the E2B release time follows state frames
   return { id: pq.id || null, kind: askKindOf(pq), heading: askHeading(r, pq),
-    step: pq.nodeId ? nodeLabel(r.stepper, pq.nodeId) : '', stepCard: isStepCard(pq, r, true), ...(pq.stop ? { stop: true } : {}) };
-}
-/** Shaper small runs C1 (R-ux-2): the Prototype step's working moment (building, reviewing, matching) on the one card,
- *  from the card's saved state while no ask is open: the same renderer as the step's asks, with nothing to answer.
- *  Rebuilt only when the moment, round or build changes, so the live rows keep following the design frames. */
-function chatPaintPrototypeWork(ref, host, proto) {
-  const panel = host && host.querySelector('.qpanel');
-  const r = chatLiveRun(ref);
-  if (!panel || !r || r._finished || r.pendingQuestion || !proto) { chatReleaseQuestion(host); return null; }
-  if (panel.dataset.qid !== protoWorkKey(proto) || panel.dataset.qrun !== r.runId) {
-    for (const [runId, old] of CHAT_QPANELS) { old.delete(panel); if (!old.size) CHAT_QPANELS.delete(runId); }
-  }
-  const key = paintPrototypeWork(panel, r, proto);
-  return { id: key, kind: 'prototype', heading: '', step: '', stepCard: true };
-}
-const PROTO_WORKING = new Set(['building', 'reviewing', 'matching']);
-const protoWorkKey = (proto) => `proto-work|${proto.state}|${proto.reviewRounds || 0}|${proto.buildId || ''}`;
-/** C1 (R-ux-2): the one paint of the Prototype step's working moment into a .qpanel, for the Chat card and the run page's
- *  step area. Rebuilt only when the moment, round or build changes (the key), so the live rows keep following the
- *  design frames. Returns the key. */
-function paintPrototypeWork(panel, r, proto) {
-  const key = protoWorkKey(proto);
-  if (panel.dataset.qid !== key || panel.dataset.qrun !== r.runId) {
-    disposeQpanel(panel);
-    panel.innerHTML = '';
-    panel.classList.remove('qpanel-workflow', 'hidden');
-    panel.dataset.kind = 'prototype';
-    askRendererFor('prototype').render(panel, { id: key, kind: 'prototype', prototype: { ...proto, moment: proto.state } }, askCtxFor(r, panel));
-    panel.dataset.qid = key;
-    panel.dataset.qrun = r.runId;
-  }
-  return key;
-}
-/** The run page's twin of the Chat card's rule: a live shaping run with no ask open and its saved card in a working
- *  moment. The card is read once per pipeline (shaperCardFor); its answer repaints the open run page. */
-function rdPrototypeWork(r) {
-  if (!r || r._finished || r.pendingQuestion || !isShapingRun(r) || !r.pipelineId) return null;
-  const card = shaperCardFor(r.pipelineId, rdRepaintOpen);
-  const proto = card && card.prototype;
-  return proto && PROTO_WORKING.has(proto.state) ? proto : null;
-}
-function rdRepaintOpen() {
-  const r = runDetailState.screen ? runs.get(runDetailState.runId) : null;
-  if (r) repaintRunDetail(r);
+    step: pq.nodeId ? nodeLabel(r.stepper, pq.nodeId) : '', stepCard: ownHead(pq) };
 }
 // ---- Runs redesign slice 4: the one model's actions (D5, D6) and a run's group (D7), for the chat card and the pages.
 /** D7: the group a pipeline belongs to, as the list's group row, with its place in it. */
-function groupHomeOf(pipelineId, featureId = '') {
-  if (!pipelineId && !featureId) return null;
-  const it = runsGroupItems().find((g) => (featureId && g.id === featureId)
-    || (pipelineId && (g.members.some((m) => m.pipelineId === pipelineId) || (g.planning && g.planning.pipelineId === pipelineId))));
+function groupHomeOf(pipelineId) {
+  if (!pipelineId) return null;
+  const it = runsGroupItems().find((g) => g.members.some((m) => m.pipelineId === pipelineId) || (g.planning && g.planning.pipelineId === pipelineId));
   if (!it) return null;
   const row = groupRow(it, { now: Date.now() });
-  const member = pipelineId ? row.members.find((m) => m.pipelineId === pipelineId) || null : null;
+  const member = row.members.find((m) => m.pipelineId === pipelineId) || null;
   // A member first: only a separate planning run (D8) reads "planning".
-  const planning = !member && !!(pipelineId && row.planning && row.planning.pipelineId === pipelineId);
+  const planning = !member && !!(row.planning && row.planning.pipelineId === pipelineId);
   return { row, planning, member, position: member ? member.position : null, total: row.model.count.total };
 }
 /** D5: a thin ref (a group member, a card) completed from the run's History row. chatRunControls.stop stops a paused
@@ -35223,33 +34419,7 @@ const chatRunControls = {
     return postAnswer(r, payload);
   },
   paintQuestion: chatPaintQuestion,
-  stopPlain: () => flagOn('shaperSmallRuns') && stopLead.plain(),   // slice 8: the held and stopped stops' wording
-  paintPrototypeWork: chatPaintPrototypeWork,
   releaseQuestion: chatReleaseQuestion,
-  /** Shaper s3: a feature card's Resume / Re-plan the rest / Cancel the rest / Ask before each run. */
-  featureAct: async (featureId, action, body) => {
-    const res = await fetch(`/api/shape/features/${encodeURIComponent(featureId)}/${action}`,
-      { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) }).catch(() => null);
-    const out = res ? await res.json().catch(() => ({})) : {};
-    // Every route broadcasts shape-feature, which refreshes the cached card (refreshShaperCards): no refetch here.
-    return res && res.ok ? { ok: true } : { ok: false, error: out.error || 'That did not work. Try again.' };
-  },
-  /** While Refiner reads: the chat card's Skip ends the pipeline's read in flight, this once. → {ok, error?} */
-  skipStoryRead: async (ref) => {
-    const res = await fetch(`/api/shape/pipelines/${encodeURIComponent((ref && ref.pipelineId) || '')}/story/skip`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).catch(() => null);
-    const out = res ? await res.json().catch(() => ({})) : {};
-    return res && res.ok ? { ok: true } : { ok: false, error: (out.error && out.error.message) || 'That did not work. Try again.' };
-  },
-  /** Slice 11 (D6): the chat card's state line when the card draws no Ship card. mark / answer open the feature's Ship
-   *  card and focus that control (openShipCard); create opens the Create PR dialog (openFeatureShip). → {ok, error?} */
-  openShip(featureId, go, opener = null) {
-    if (!featureId) return Promise.resolve({ ok: false });
-    if (go === 'create') {
-      return openFeatureShip(featureId, { opener }).then(() => ({ ok: true }), (e) => ({ ok: false, error: `${CREATE_PR_FAILED}: ${e.message}` }));
-    }
-    openShipCard(`#feature/${encodeURIComponent(featureId)}`, { focus: go });
-    return Promise.resolve({ ok: true });
-  },
   confirm: (o) => confirmModal(o),
   prHost: () => prHostAvailable(),
   /** The run card's Push (a run on its source branch): the run page's POST /api/push -> { ok, remote } | { ok:false, error }. */
@@ -35271,10 +34441,7 @@ const chatRunControls = {
       chatRunControls.__chainsAsked = true;
       void withWorkspaces().then(() => schedulesView.load()).catch(() => {}).then(() => { routeChainsSettled = true; repaintOpenRunGroupLine(); });
     }
-    // `shaping` is memory-only: after a reload only withShaper's card knows the feature.
-    const fid = (snap && snap.shaper && snap.shaper.card && snap.shaper.card.feature && snap.shaper.card.feature.id)
-      || (snap && snap.shaping && snap.shaping.feature && snap.shaping.feature.id) || null;
-    const home = groupHomeOf((ref && ref.pipelineId) || (snap && snap.pipelineId) || '', fid || '');
+    const home = groupHomeOf((ref && ref.pipelineId) || (snap && snap.pipelineId) || '');
     return home ? home.row : null;
   },
   memoFor: (key) => (key ? memoFor(key) : null),
@@ -36920,7 +36087,7 @@ const schedulesView = createSchedulesView({
       const tid = n && n.ticketId;
       const g = (state.runGroups || []).find((x) => x && Array.isArray(x.members)
         && x.members.some((m) => m && ((pid && m.pipelineId === pid) || (tid && m.ticketId === tid))));
-      return g ? `${g.kind === 'feature' ? '#feature' : '#group'}/${encodeURIComponent(g.id)}` : null;
+      return g ? `#group/${encodeURIComponent(g.id)}` : null;
     },
     // A resume ticket names its target: "Resumes '<title>' · paused".
     labelResumeTarget: (pipelineId) => {
@@ -37144,7 +36311,6 @@ function runsRoundOf(r, h = null) {
 }
 function runsLiveItem(r) {
   const pq = r.pendingQuestion;
-  const next = flagOn('shaperSmallRuns') ? planningStepNext(pq, { plain: stopLead.plain(), criteria: smallRunsAsk(pq) }) : null;
   const g = runsGroupFor({ pipelineId: r.pipelineId || '', projectDir: r.projectDir || '', workspaceId: r.kind === 'workspace-run' ? (r.workspaceId || '') : '', workMode: workModeOf(r) });
   const terminal = RD_TERMINAL.includes(r.status);
   const rec = terminal && r.pipelineId ? rdHistoryRecord(r) : null;
@@ -37154,8 +36320,7 @@ function runsLiveItem(r) {
   return {
     runId: r.runId, pipelineId: r.pipelineId || '', title: r.title, status: r.status,
     // nodeLabel(null, id) returns the raw node id ("n3 review"): name the step only with a manifest.
-    ask: pq != null ? { kind: pq.kind || '', step: pq.nodeId && r.stepper ? nodeLabel(r.stepper, pq.nodeId) : '',
-      outline: !!(pq.plan && (pq.plan.outline || pq.plan.port === 'outline')) } : null,
+    ask: pq != null ? { kind: pq.kind || '', step: pq.nodeId && r.stepper ? nodeLabel(r.stepper, pq.nodeId) : '' } : null,
     pauseReason: r.pauseReason || '', limitEngine: r.limitEngine || null, limitNote: limitRowNote(r), unread: isLingering(r),
     step: r.status === 'running' && pq == null ? (prog && prog.text ? prog.text : runsStepWord(r)) : '',
     progress: prog && !RD_TERMINAL.includes(r.status) ? { fraction: prog.fraction, tone: prog.tone } : null,
@@ -37173,7 +36338,6 @@ function runsLiveItem(r) {
     run: rdModelRun(r), memo: memoFor(r.pipelineId || r.runId),
     // D32: "Cost unknown" for an engine with none. D5: a finished run still live at 0 takes its History row's cost.
     cost: runCostKnown(r.runEngine, r.runEngines) !== 'none' ? memberCostUsd(r.totalCostUsd, rec && rec.totalCostUsd) : null,
-    ...(next ? { next } : {}),   // R-po-4: a planning run's open step, before its feature exists (runs-list.mjs listLine)
   };
 }
 /** A Run-after chain member (scheduler.mjs runChains) has `state` done|current|waiting|failed and `prUrl`, never a
@@ -37239,16 +36403,14 @@ function memberRun(m) {
 /** A live chain member has no /api/run-groups entry: once it has ended with no History PR, its chain's prUrl fills in. */
 const withChainPr = (x, m) => (x && !x.pr && m.prUrl && isTerminalStatus(x.status) ? { ...x, pr: runPrFor(null, { url: m.prUrl }) } : x);
 
-/** A group (a Run-after chain from schedulesView, or a feature / user group from /api/run-groups) as the list's group
+/** A group (a Run-after chain from schedulesView, or a user group / run sequence from /api/run-groups) as the list's group
  *  item: members carry their raw run from this tab's live map, else memberRun, else their ticket. */
-function runsGroupItem({ id, groupKind, title, members, cost = null, planning = null, smallRuns = false, hold = null, checks = null, next = null, stop = null }) {
+function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null }) {
   // /api/run-groups members carry no projectKey / historyKey (src/core/run-groups.mjs member()), so a finished member's
   // href would fall back to the group page itself: the History row knows the project.
   const histPk = (pid) => (pid ? (((state.historyAll || []).find((p) => p && p.id === pid)) || {}).projectKey || '' : '');
-  const words = smallRuns && flagOn('shaperSmallRuns');
   const items = members.map((m, i) => {
     const r = m.pipelineId ? latestPipelineRun(m.pipelineId) : null;
-    const stopped = !!(r && r.pendingQuestion && r.pendingQuestion.stop);
     const h = histOf(m.pipelineId);
     // An after-ticket has no start time: never pass its AFTER_RUN_AT sentinel (runModel does not read ticket.after).
     // `m.after` (D29): the 1-based position of the member this one runs after (runChains and listRunGroups both send it),
@@ -37264,7 +36426,6 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
         ...(groupKind === 'sequence' ? { sequence: true } : {}) } });
     const pk = m.historyKey || m.projectKey || histPk(m.pipelineId);
     const href = r ? `#running/${r.runId}` : m.pipelineId && pk ? `#history/${pk}/${m.pipelineId}`
-      : groupKind === 'feature' ? `#feature/${encodeURIComponent(id)}`
       // Plan 04 C10: a run sequence's waiting member opens the sequence's page, where its tickets are handled.
       : groupKind === 'sequence' ? `#group/${encodeURIComponent(id)}` : m.ticketId ? '#schedules/once' : '#runs';
     return { position: m.position || i + 1, title: m.title, adhoc: !!m.adhoc, href, pipelineId: m.pipelineId || (r && r.pipelineId) || null,
@@ -37273,43 +36434,11 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
       ticketId: m.ticketId || null, runId: r ? r.runId : '', kind: r ? 'live' : m.pipelineId ? 'hist' : 'sched', run,
       roundOf: m.pipelineId ? runsRoundOf(r, h) : null,   // null for an origin: a member's own rounds fold under it
       memo: memoFor(m.pipelineId || m.ticketId || `${id}:${i}`),
-      // D2: a small-runs member's row says the card's short word (runs-list.mjs cardShortWord), read from its live snapshot.
-      // Its pending question rides along, as the run page's Agents panel attaches it, so a waiting member reads so.
-      // A stopped run without a Care plan says so too; a finished one without either has none and reads `done`.
-      ...(smallRuns && r && ((r.stepper && r.stepper.careRun) || (words && stopped)) ? { snap: { ...snapshotFromState(r), pendingQuestion: r.pendingQuestion || null } } : {}),
-      // The server's slice words; its stop is dropped once this tab's live run asks nothing more (a stale answer).
-      ...(words && m.slice ? { slice: r && !stopped && m.slice.stop ? { ...m.slice, stop: undefined } : m.slice } : {}),
-      // Slice 11 of the small runs (D9): a fix run's cause, in the reader's wording (the list's tooltip and screen reader).
-      ...(words && m.slice && fixCauseText(m.slice.cause) ? { cause: fixCauseText(m.slice.cause, { plain: flagOn('shaperSmallRuns') && stopLead.plain() }) } : {}),
       startedAt: (r && r.startedAt) || (h && h.startedAt) || null,       // D12: the group's dispatch time
       // D32: the member's own cost (a chain's total sums these). D5: max(live, History, the group's stored byPipeline):
       // a finished run in the live map at 0 never wins.
       cost: memberCostUsd(r && r.totalCostUsd, h && h.totalCostUsd, cost && cost.byPipeline ? cost.byPipeline[m.pipelineId] : undefined) };
   });
-  // Slice 4 (D8): a feature's separate planning run, built the way a member is; its memo key is its pipeline id, the
-  // key the list uses for that run, so both read the same fill.
-  const planningItem = planning ? (() => {
-    const r = latestPipelineRun(planning.pipelineId);
-    const hp = histOf(planning.pipelineId);
-    const pk = planning.projectKey || histPk(planning.pipelineId);
-    return { title: 'Planning', pipelineId: planning.pipelineId, runId: r ? r.runId : '', kind: r ? 'live' : 'hist',
-      run: r ? rdModelRun(r) : memberRun(planning), memo: memoFor(planning.pipelineId),
-      href: r ? `#running/${r.runId}` : pk ? `#history/${pk}/${planning.pipelineId}` : `#feature/${encodeURIComponent(id)}`,
-      startedAt: (r && r.startedAt) || (hp && hp.startedAt) || null,
-      cost: memberCostUsd(r && r.totalCostUsd, hp && hp.totalCostUsd, cost && cost.byPipeline ? cost.byPipeline[planning.pipelineId] : undefined) };
-  })() : null;
-  // Slice 11 (R-ux-4): the feature's Verifier rounds (the server's `checks`, flag on), each linked to its run page as a
-  // member is; its cost is the group's stored one (the round was already priced, slice 6).
-  const checkItems = flagOn('shaperSmallRuns') && Array.isArray(checks) ? checks.map((c) => {
-    const r = c.pipelineId ? latestPipelineRun(c.pipelineId) : null;
-    const pk = histPk(c.pipelineId);
-    return { kind: 'check', round: c.round, state: c.state, gaps: c.gaps ?? null, pipelineId: c.pipelineId, runId: r ? r.runId : '',
-      ...(c.outcome ? { outcome: c.outcome } : {}), ...(c.record === false ? { record: false } : {}),   // slice 11 of the small runs (D10)
-      // Slice 9 of the small runs (D6, D9): the fix runs the round follows, and its live run (its row's stage block).
-      ...(c.fixRuns != null ? { fixRuns: c.fixRuns } : {}), ...(r ? { run: rdModelRun(r) } : {}),
-      href: r ? `#running/${r.runId}` : pk ? `#history/${pk}/${c.pipelineId}` : `#feature/${encodeURIComponent(id)}`,
-      cost: cost && cost.byPipeline && typeof cost.byPipeline[c.pipelineId] === 'number' ? cost.byPipeline[c.pipelineId] : null };
-  }) : null;
   const first = members[0] || {};
   const g = runsGroupFor({ pipelineId: first.pipelineId || '', projectDir: first.projectDir || '', workspaceId: first.workspaceId || '', projectKey: first.projectKey || '' });
   // groupProgress keeps the fill monotonic through `memo` (max of every fraction seen). Adding a member lowers the true
@@ -37319,25 +36448,21 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
   // D32: the server's group cost (a run group) or the members' row costs (a chain), live costs on top, held by a memo.
   const liveCost = Object.fromEntries(items.filter((x) => x.kind === 'live' && x.run && typeof x.run.totalCostUsd === 'number')
     .map((x) => [x.pipelineId, x.run.totalCostUsd]));
-  return { id, groupKind, title, members: items, planning: planningItem, groupKey: g.key, groupName: g.name, memo: memoFor(`group:${id}:${sig}`),
-    cost, liveCost, costMemo: memoFor(`cost:${id}:${sig}`), ...(smallRuns ? { smallRuns: true } : {}), ...(hold ? { hold } : {}),   // D2 (D1)
-    ...(stop ? { stop } : {}),   // plan 04 C10: a stopped run sequence's stop, as the server sends it
-    working: words, plain: words && stopLead.plain(),   // slice 7 (D11): the working words, in the reader's wording
-    ...(checkItems && checkItems.length ? { checks: checkItems } : {}),
-    // One next step (R-po-5, D2): the server's step in the reader's wording; a marked feature with the flag on only.
-    ...(flagOn('shaperSmallRuns') && smallRuns && next ? { next: next[stopLead.plain() ? 'plain' : 'technical'] } : {}) };
+  return { id, groupKind, title, members: items, groupKey: g.key, groupName: g.name, memo: memoFor(`group:${id}:${sig}`),
+    cost, liveCost, costMemo: memoFor(`cost:${id}:${sig}`),
+    ...(stop ? { stop } : {}) };   // plan 04 C10: a stopped run sequence's stop, as the server sends it
 }
 function runsGroupItems() {
   const owned = new Set((state.runGroups || []).flatMap((g) => g.members.flatMap((m) => [m.pipelineId && `p:${m.pipelineId}`, m.ticketId && `t:${m.ticketId}`])).filter(Boolean));
-  const own = (state.runGroups || []).map((g) => runsGroupItem({ id: g.id, groupKind: g.kind, title: g.title, members: g.members, cost: g.cost || null, planning: g.planning || null,
-    smallRuns: g.smallRuns === true, hold: (flagOn('shaperSmallRuns') && g.hold) || null, checks: g.checks || null, next: g.next || null, stop: g.stop || null }));
+  const own = (state.runGroups || []).map((g) => runsGroupItem({ id: g.id, groupKind: g.kind, title: g.title, members: g.members, cost: g.cost || null,
+    stop: g.stop || null }));
   // A run group stands for any chain that shares a member with it (a feature's Run-after chain).
   const chains = schedulesView.chains()
     .filter((c) => !c.members.some((m) => owned.has(`p:${m.pipelineId}`) || owned.has(`t:${m.ticketId}`)))
     .map((c) => runsGroupItem({ id: c.id, groupKind: 'chain', title: c.title, members: c.members }));   // never c.feature (D29)
   return [...own, ...chains];
 }
-/** Shaper features and user groups (D10): reloaded at boot and on run-groups-changed, schedules-changed and
+/** Run groups: user groups and run sequences (D10), reloaded at boot and on run-groups-changed, schedules-changed and
  *  pipelines-changed. A failed load keeps the last list. */
 async function loadRunGroups() {
   try {
@@ -37353,7 +36478,7 @@ async function loadRunGroups() {
   repaintOpenRunGroupLine();                       // the Group row changes at once after Add to group
   pokeAskRuns(null, 'run-groups');                 // Chat cards (a finished one gets no frame) become group cards now
 }
-// ── The group page (runs redesign slice 4, D13 to D17): #feature/ID[/tab] and #group/ID[/tab] ──
+// ── The group page (runs redesign slice 4, D13 to D17): #group/ID[/tab] ──
 // Run 3 (D2): loading / gone / error keep the bar's Back, so a phone is never stranded. Returns the message line.
 function groupMessage(host, cls, text) {
   const back = Object.assign(document.createElement('a'), { className: 'btn btn-sm btn-quiet btn-icon gpage-back', href: '#runs' });
@@ -37381,12 +36506,9 @@ el.groupDetail?.addEventListener('click', (e) => {
   e.preventDefault();
   backToRunsList();
 });
-async function mountGroupPage(host, { route, id, tab, reentered = false, at = '' }) {
+function mountGroupPage(host, { route, id, tab }) {
   const fresh = GROUP_PAGE.host !== host || GROUP_PAGE.route !== route || GROUP_PAGE.id !== id;
-  if (fresh || tab !== 'requirements') GROUP_PAGE.at = '';   // slice 6 (D14): another feature or tab drops Mark and ship's reveal
-  if (at === 'ship') GROUP_PAGE.at = 'ship';                  // Shaper slice 7 (D6): #feature/ID/requirements/ship, after the reset
-  if (reentered && host.__gp) { delete host.__gp.__order; delete host.__gp.__roleFilter; }   // small runs slice 10 (D6), Shaper slice 6 (D9): Show order is closed and no role narrows on a return
-  Object.assign(GROUP_PAGE, { host, route, id, tab, reentered, ...(fresh ? { featureId: '', gone: false, failed: false, resolving: false, unmarked: 0, stackedOnly: false, feature: null, requirements: false, memberKey: '', memberPending: '', memberFailed: '' } : {}) });
+  Object.assign(GROUP_PAGE, { host, route, id, tab, ...(fresh ? { resolving: false } : {}) });
   if (fresh) {
     groupMessage(host, 'feature-page-loading', 'Loading group…');
     host.__gp = null;
@@ -37394,120 +36516,34 @@ async function mountGroupPage(host, { route, id, tab, reentered = false, at = ''
     if (!state.runGroupsLoaded) void loadRunGroups();   // a deep link before the boot load: loadRunGroups repaints this page
     // Run-after chains come from schedulesView, which loads only on the Runs and Schedules views. A #group/CHAIN deep
     // link or reload loads it here.
-    if (route === 'group' && !schedulesView.isLoaded()) {
+    if (!schedulesView.isLoaded()) {
       GROUP_PAGE.resolving = true;
       void withWorkspaces().then(() => schedulesView.load()).catch(() => {}).finally(() => {
         if (GROUP_PAGE.id === id && GROUP_PAGE.route === route) { GROUP_PAGE.resolving = false; paintGroupPageNow(); }
       });
     }
-    if (route === 'feature') {
-      // Shaper slice 4 (D18): the Overview card's wording, read once per mount; technical until a plain lead is known.
-      GROUP_PAGE.plain = false;
-      GROUP_PAGE.lead = null;
-      if (flagOn('shaperSmallRuns')) void overviewLeadOf().then((p) => { stopLead.set(p); if (GROUP_PAGE.id === id && (p.plain !== GROUP_PAGE.plain || p.lead !== GROUP_PAGE.lead)) { GROUP_PAGE.plain = p.plain; GROUP_PAGE.lead = p.lead; scheduleGroupPagePaint(); } });
-      // F47: a replaced feature id carries on as the newest one; the route answers the current id, or 404.
-      GROUP_PAGE.resolving = true;
-      const ticket = groupFeatureTicket();
-      const res = await fetch(`/api/shape/features/${encodeURIComponent(id)}`).catch(() => null);
-      if (GROUP_PAGE.id !== id || GROUP_PAGE.route !== route) return;
-      GROUP_PAGE.resolving = false;
-      // A network error or a 5xx is not an answer; only a 404 means gone.
-      GROUP_PAGE.failed = !res || (!res.ok && res.status !== 404);
-      if (res && res.status === 404) GROUP_PAGE.gone = true;
-      else if (res && res.ok) { const f = await res.json().catch(() => ({})); GROUP_PAGE.featureId = f.id || id; GROUP_PAGE.unmarked = unmarkedOf(f); GROUP_PAGE.stackedOnly = stackedOnlyOf(f); if (ticket >= GROUP_PAGE.featureApplied) { GROUP_PAGE.featureApplied = ticket; storeGroupFeature(f); } }
-    }
   }
   paintGroupPageNow();
-}
-/** Shaper small runs s4 (D8, D10): a marked feature's Runs rows take word and mark from runStatus, over the members'
- *  own slices and snapshots (s5 D2: the shared adapter). */
-function featureRowStatus(row) {
-  return memberStatusOf(row.members, { working: true, form: GROUP_PAGE.plain ? 'plain' : 'technical', names: plainRunNames(row.members) });   // slice 8 (D8)
-}
-/** Small runs slice 7 (D9): the marked feature page's state line and need count, from the stored feature view and the
- *  members' live snapshots. */
-function featureLineOf(row) {
-  const snapOf = memberSnapOf(row);
-  return { stateLine: featureStateLine(GROUP_PAGE.feature, { snapOf }), needCount: stopLinesOf(GROUP_PAGE.feature, { snapOf }).length };
-}
-/** Slice 8: the feature page's Shaper view draws the halted run as its described stopped stop, and the group bar's Resume
- *  acts on that run (its current member). */
-function stoppedStopOwnsResume(row) {
-  const c = featureControls(GROUP_PAGE.feature);
-  if (!drawsStoppedStop(c) || !row.model || !Array.isArray(row.model.actions)) return false;
-  const cur = [...(row.planning ? [row.planning] : []), ...row.members].find((mb) => mb.model === row.model.current) || null;
-  return !!cur && cur.position === c.haltedRun.index;
-}
-/** A group row's member snapshots by pipeline id (the feature page's state line, need count and stop list read them). */
-function memberSnapOf(row) {
-  return (pid) => { const mb = row.members.find((x) => x.pipelineId === pid); return (mb && mb.snap) || null; };
-}
-/** Slice 12 (D11): the Runs tab's stop list deps, the Chat card's wiring, built once per group page host. An opened
- *  line's step card answers for that line's live run; a failed line's Resume posts the feature's resume route. `lines`
- *  holds the last painted lines by key, so a delegate follows a resumed run. `focusOut` (D6) only notes the move: the
- *  rows are repainted after the list, so paintGroupPageNow focuses them once the page has painted. */
-function groupStopDeps(gp) {
-  if (gp.__stopDeps) return gp.__stopDeps;
-  const lines = new Map();
-  const live = (key) => { const l = lines.get(key); return l && l.ref ? chatLiveRun(l.ref) : null; };
-  gp.__stopDeps = {
-    lines,
-    focusPending: false,
-    paintQuestion: chatPaintQuestion,
-    releaseQuestion: chatReleaseQuestion,
-    bindQuestion: (qHost, line) => delegateQuestion(qHost, {
-      question: () => { const r = live(line.key); return (r && r.pendingQuestion) || null; },
-      send: (payload) => { const r = live(line.key); if (r) void postAnswer(r, payload); },
-    }),
-    resume: (index) => chatRunControls.featureAct(GROUP_PAGE.featureId || GROUP_PAGE.id, 'resume', { index }),
-    // Slice 8: a marked feature's failed line draws the stopped stop (the Chat card's wiring), read when painted.
-    get describe() { return !!featureControls(GROUP_PAGE.feature)?.describe; },
-    get plain() { return flagOn('shaperSmallRuns') && stopLead.plain(); },
-    get rest() { return !!featureControls(GROUP_PAGE.feature)?.rest; },
-    resumeOf: (index) => haltedResumeOf(featureControls(GROUP_PAGE.feature), index),
-    runTitleOf: (index) => ((GROUP_PAGE.feature && GROUP_PAGE.feature.slices) || []).find((s) => s.index === index)?.title || '',
-    // The feature open when Re-plan was pressed: another one opened during the confirm is never re-planned.
-    replan: async () => {
-      const fid = GROUP_PAGE.featureId || GROUP_PAGE.id;
-      if (!(await confirmModal(REPLAN_CONFIRM))) return { ok: true };
-      if ((GROUP_PAGE.featureId || GROUP_PAGE.id) !== fid) return { ok: false, error: 'This feature is no longer open.' };
-      return chatRunControls.featureAct(fid, 'replan', {});
-    },
-    focusOut: () => { gp.__stopDeps.focusPending = true; },
-    onOpenChange: () => scheduleGroupPagePaint(),   // slice 11 (D7): the head hides its main while a line is open
-  };
-  return gp.__stopDeps;
 }
 function paintGroupPageNow() {
   const { host, route, id, tab } = GROUP_PAGE;
   if (!host || !host.isConnected || host.closest('.view.hidden') || !(el.groupShell && el.groupShell.classList.contains('detail-open'))) return;
-  // Small runs D3: a Requirements deep link keeps "Loading group…" while its feature is fetched (no Runs flash). R-po-1
-  // (D7, A1): with the flag on, every feature address does, so no page paints in the old arrangement (card above the tabs).
-  if (route === 'feature' && (tab === 'requirements' || flagOn('shaperSmallRuns')) && GROUP_PAGE.resolving && !host.__gp) return;
-  const gid = GROUP_PAGE.featureId || id;
-  const it = !GROUP_PAGE.gone && state.runGroupsLoaded ? runsGroupItems().find((g) => g.id === gid) : null;
-  if (!it && !GROUP_PAGE.gone && (state.runGroupsFailed || GROUP_PAGE.failed)) {
+  const it = state.runGroupsLoaded ? runsGroupItems().find((g) => g.id === id) : null;
+  if (!it && state.runGroupsFailed) {
     const p = groupMessage(host, 'feature-page-error', "Could not load this group: Worca's server could not be reached. It loads when the connection is back. ");
     const b = Object.assign(document.createElement('button'), { type: 'button', className: 'btn btn-sm btn-secondary', textContent: 'Try again' });
-    b.addEventListener('click', () => {
-      const { host: h, route: rt, id: gid0, tab: tb } = GROUP_PAGE;
-      GROUP_PAGE.failed = false;
-      void loadRunGroups();
-      // mountGroupPage refetches the feature only when it counts as fresh (a new host, route or id).
-      if (rt === 'feature') { GROUP_PAGE.id = ''; void mountGroupPage(h, { route: rt, id: gid0, tab: tb }); }
-    });
+    b.addEventListener('click', () => { void loadRunGroups(); });
     p.append(b);
     host.__gp = null;
     return;
   }
   if (!it) {
-    // "Gone" only after every source has answered: a frame while the replaced-id lookup or the chains load is in
-    // flight must not flash "no longer exists".
-    if (GROUP_PAGE.gone || (state.runGroupsLoaded && !GROUP_PAGE.resolving)) {
+    // "Gone" only after every source has answered: a frame while the chains load is in flight must not flash
+    // "no longer exists".
+    if (state.runGroupsLoaded && !GROUP_PAGE.resolving) {
       // runChains lists a chain while a member is current or waiting, or (D8) until its PRs end; its id is the root's key.
-      const chain = route === 'group' && /^[pt]:/.test(id);
-      const gone = groupMessage(host, 'feature-page-gone', route === 'feature' ? 'This feature no longer exists.'
-        : chain ? 'This chain has finished. Its runs are in the Runs list.' : 'This group no longer exists.');
+      const chain = /^[pt]:/.test(id);
+      const gone = groupMessage(host, 'feature-page-gone', chain ? 'This chain has finished. Its runs are in the Runs list.' : 'This group no longer exists.');
       gone.append(' ', Object.assign(document.createElement('a'), { href: '#runs', textContent: 'Open the Runs list' }));
       host.__gp = null;
       // Run 3 (D5): #runs never reopens a group that is gone.
@@ -37516,50 +36552,23 @@ function paintGroupPageNow() {
     }
     return;                                        // not loaded yet: "Loading group…" stays; loadRunGroups repaints
   }
-  // Small runs: the runs are done but the feature is not ready to ship (the Verifier checks, asks or stopped): say so, as
-  // the Runs list's held row does, never "Ready to ship".
-  const hold = it.hold || (route === 'feature' && GROUP_PAGE.requirements ? shipWaitText(GROUP_PAGE.feature) : '');
-  const row0 = groupRow(hold ? { ...it, hold } : it, { now: Date.now() });
-  // Slice 8: on the tab that mounts the Shaper view, a marked feature's stopped run is its described stop (Resume and
-  // Re-plan the rest). When the bar's Resume acts on that same run, the bar leaves both out: the Resume shows once.
-  const row = route === 'feature' && tab === (GROUP_PAGE.requirements ? 'requirements' : 'overview') && stoppedStopOwnsResume(row0)
-    ? { ...row0, model: { ...row0.model, actions: row0.model.actions.filter((a) => a !== 'resume' && a !== 'replan') } } : row0;
+  const row = groupRow(it, { now: Date.now() });
   if (!host.__gp) {
     host.__gp = buildGroupPage(document);
-    // Run 4 (D2): a Shaper card set or changed its primary's label: the bar's Answer follows it.
+    // Run 4 (D2): a question card set or changed its primary's label: the bar's Answer follows it.
     host.__gp.addEventListener('step-primary', () => scheduleGroupPagePaint());
     keepGroupBack(host, () => host.replaceChildren(host.__gp));
   }
-  const base = `${route === 'feature' ? '#feature' : '#group'}/${encodeURIComponent(id)}`;
+  const base = `#group/${encodeURIComponent(id)}`;
   // The run page's Logs tab is Expert-only, so the group page offers its Logs (links to those tabs) at Expert too.
   // Run 3 (D15): the group's Labels fact is the read-only union of its members' History labels.
   const labels = [...new Set(row.members.flatMap((mb) => (histOf(mb.pipelineId) || {}).labels || []))].sort();
-  // Slice 6 (D7): in a marked feature's layout, Log (it holds the step log) shows at every level; its Open logs rows stay
-  // Expert-only (`expert`).
-  const layout = route === 'feature' && GROUP_PAGE.requirements;
-  // Slice 12 (D9, D11): the marked feature's open stops, listed first on the Runs tab; while one is listed, the question
-  // slot shows no step card (its line is the way in).
-  const stops = layout ? stopLinesOf(GROUP_PAGE.feature, { snapOf: memberSnapOf(row) }) : null;
-  const stopDeps = layout ? groupStopDeps(host.__gp) : null;
-  if (stopDeps) { stopDeps.lines.clear(); for (const l of stops) stopDeps.lines.set(l.key, l); }
-  const listed = !!stops && stops.some((l) => !l.failed);
-  // Link only a run with its own page: a waiting ticket's href is the feature page (or Schedules), so it stays text.
-  const memberRunHref = (r) => (n) => {
-    const mb = r.members.find((x) => x.position === n);
-    if (!mb) return null;
-    if (mb.runId) return `#running/${mb.runId}`;
-    return mb.href && mb.href.startsWith('#history/') ? mb.href : null;
-  };
   // A member with no run page yet (a waiting ticket) links its row's own href.
   const logsHref = (mb) => {
     const page = mb.runId ? `#running/${mb.runId}` : mb.href || '#runs';
     return mb.runId || page.startsWith('#history/') ? `${page}/details/logs` : page;
   };
-  paintGroupPage(host.__gp, { row, project: row.groupName || '', tab, overview: row.groupKind === 'feature', logs: layout || levelAtLeast('expert'), labels,
-    unmarked: route === 'feature' ? GROUP_PAGE.unmarked : 0, stackedOnly: route === 'feature' && GROUP_PAGE.stackedOnly,
-    requirements: layout, ...(layout ? { shortState: (mb) => memberShortWord(mb, { working: true }), status: featureRowStatus(row), ship: groupShipOf(GROUP_PAGE.feature), ...featureLineOf(row), stops, order: (GROUP_PAGE.feature && GROUP_PAGE.feature.slices) || null,
-      expert: levelAtLeast('expert'), cost: featureCostModel(it, row.costUsd), next: readerStep(GROUP_PAGE.feature && GROUP_PAGE.feature.next), feature: GROUP_PAGE.feature, plain: GROUP_PAGE.plain, lead: GROUP_PAGE.lead,
-      ...(typeof GROUP_PAGE.feature?.hasChat === 'boolean' ? { hasChat: GROUP_PAGE.feature.hasChat } : {}) } : {}) }, {
+  paintGroupPage(host.__gp, { row, project: row.groupName || '', tab, logs: levelAtLeast('expert'), labels }, {
     onAction: (aid, b) => groupAction(row, aid, b),
     onMore: (anchor) => openGroupMoreMenu(anchor, row),
     // One ship flow (D11): Create PR / View PR ▾ / View PRs ▾ on the status line, for every group kind.
@@ -37575,263 +36584,26 @@ function paintGroupPageNow() {
     },
     labelChip: (d, l) => labelChip(d, l, {}),
     onTab: (t) => { location.hash = t === 'runs' ? base : `${base}/${t}`; },
-    mountQuestion: (slot, mb) => paintGroupQuestion(slot, listed ? null : groupAsker(slot, row, mb)),
+    mountQuestion: (slot, mb) => paintGroupQuestion(slot, mb),
     plainQuestion: (slot) => plainFormDrawn(slot, slot && slot.__runId ? runs.get(slot.__runId) : null),
-    ...(stopDeps ? { stopDeps } : {}),
     answerLabel: () => answerLabelOf(host.__gp.querySelector('.gpage-question')),
-    // Slice 11 (d11-2): the footer Resume acts on the group's current member, so it reads that member's slice preview.
-    resumeLabel: () => {
-      if (route !== 'feature') return '';
-      const cur = [...(row.planning ? [row.planning] : []), ...row.members].find((mb) => mb.model === row.model.current) || null;
-      return resumeLabel(resumeAfterOf(GROUP_PAGE.feature && GROUP_PAGE.feature.slices, cur && cur.pipelineId));
-    },
-    // Mount once per feature: paintGroupPageNow runs on every run frame, and a remount would refetch and rebuild the
-    // Shaper view each time.
-    // D10/D12: the group model's footer owns Pause / Stop / Resume, so the Shaper view omits what it already shows; a
-    // change of those actions repaints the view (a same-actions repaint keeps the same .shape-feature node).
-    // Slice 6 (D4): `shipFirst` on the marked feature's Requirements tab; a change of it remounts the view.
-    mountOverview: (h, { shipFirst = false } = {}) => {
-      const omit = (row.model && Array.isArray(row.model.actions)) ? row.model.actions.slice() : [];
-      const changed = String(h.__groupOmit || '') !== String(omit);
-      h.__groupOmit = omit;
-      if (h.__shapeWant !== row.groupId || !(h.__shapeOpts && h.__shapeOpts.inGroup) || !!h.__shapeOpts.shipFirst !== shipFirst) mountShapeFeature(h, row.groupId, { loading: true, inGroup: true, shipFirst,
-        focusFallback: () => (host.__gp ? host.__gp.querySelector('.gpage-more') : null) });   // openGroupMoreMenu's anchor
-      else if (GROUP_PAGE.reentered || changed) paintShapeFeature(h);   // away: the hidden page skipped frames
-      GROUP_PAGE.reentered = false;
-    },
-    // Small runs D3 (D8): a marked feature's Decisions is its decision log; the per-run receipts stay on each run's page.
-    // Deleting the receipts' signature makes an in-flight paintGroupDecisions bail at its own check.
-    // Slice 4 (D1-D6, D8): the tab draws the recorded decisions; its waiting link opens the first open stop on the Runs
-    // tab, else the Verifier's or re-plan's question, else the Ship card.
-    mountDecisions: (h, r) => {
-      if (route === 'feature' && GROUP_PAGE.requirements) {
-        // Only the receipts' signature is dropped; the tab's own keeps a repaint from rebuilding the focused link.
-        if (!h.classList.contains('shape-feature-decisions')) delete h.dataset.sig;
-        paintFeatureDecisions(document, h, GROUP_PAGE.feature, { plain: GROUP_PAGE.plain, runHref: memberRunHref(r),
-          stops: stopLinesOf(GROUP_PAGE.feature, { snapOf: memberSnapOf(row) }),
-          openStop: (key) => {
-            if (location.hash !== base) location.hash = base;
-            groupNextCtx(host.__gp, base).openStop(key);
-          },
-          openShip: () => groupNextCtx(host.__gp, base).openShip('mark') });
-        refetchGroupFeature(r);
-        return;
-      }
-      h.classList.remove('plan-body', 'srows', 'shape-feature-decisions');
-      h.__decisionFold = null;
-      void paintGroupDecisions(h, r);
-    },
-    mountRequirements: (h, r) => {
-      refetchGroupFeature(r);
-      return renderFeatureRequirements(document, GROUP_PAGE.feature, { runHref: memberRunHref(r), plain: GROUP_PAGE.plain });
-    },
-    // Slice 5 (E1-E5): the Log tab, from the stored feature view (refetchGroupFeature keeps it fresh): its events, runs,
-    // rounds and checks newest first, the waiting link the Decisions tab has, and at Expert the Run logs fold.
-    mountStepLog: (h, r) => {
-      refetchGroupFeature(r);
-      if (!GROUP_PAGE.feature) return;
-      paintFeatureLogTab(document, h, GROUP_PAGE.feature, { plain: GROUP_PAGE.plain, expert: levelAtLeast('expert'),
-        timeOf: (at) => whenLabel(at, Date.now(), browserTimeZone()), runTitleOf: (n) => (GROUP_PAGE.feature.slices || []).find((s) => s.index === n)?.title || '',
-        stops: stopLinesOf(GROUP_PAGE.feature, { snapOf: memberSnapOf(row) }),
-        openStop: (key) => {
-          if (location.hash !== base) location.hash = base;
-          groupNextCtx(host.__gp, base).openStop(key);
-        },
-        openShip: () => groupNextCtx(host.__gp, base).openShip('mark'),
-        runLogs: runLogItems(r, logsHref) });
-    },
-    // Slice 11 (D6): the status head's one main acts by its step's `go` (next-step-main.mjs).
-    onNextMain: (step, btn) => runNextMain(step, btn, groupNextCtx(host.__gp, base)),
+    // D15: the Decisions tab draws each member's receipts and away-mode decisions; the per-run receipts stay on each
+    // run's page too.
+    mountDecisions: (h, r) => { void paintGroupDecisions(h, r); },
     logsHref,
   });
-  if (stopDeps && stopDeps.focusPending) {
-    stopDeps.focusPending = false;
-    host.__gp.querySelector('.gpage-runs button, .gpage-runs a[href], .gpage-runs [tabindex]')?.focus();
-  }
-  revealShipCard();
-}
-/** Slice 11 (D2): the reader's wording of a feature's next step (both wordings sent); null with none or the flag off. */
-function readerStep(next) {
-  return flagOn('shaperSmallRuns') && next ? next[stopLead.plain() ? 'plain' : 'technical'] || null : null;
-}
-/** Slice 11 (D6): what the feature page head's main calls per `go` (runNextMain's ctx). Only `act` posts. */
-function groupNextCtx(gp, base) {
-  const fid = GROUP_PAGE.featureId || GROUP_PAGE.id;
-  const mainOf = (n) => (n ? n.querySelector('.stopa-main') || n.querySelector('.plan-actions .btn-primary') : null);
-  return {
-    openShip: (go) => openShipCard(base, { focus: go }),
-    openCreate: (btn) => openFeatureShip(fid, { opener: btn }).then(() => ({ ok: true }), (e) => ({ ok: false, error: `${CREATE_PR_FAILED}: ${e.message}` })),
-    act: (value, body) => chatRunControls.featureAct(fid, value, body),
-    openStop: (key) => {
-      const list = gp.querySelector('.gpage-panel[data-tab="runs"] > ol.chat-rc-stops');
-      if (openStopLine(list, key)) { focusOncePainted(() => mainOf(list.querySelector(`li[data-key="${cssEscape(key)}"]`))); return; }
-      // A stop in the question slot (the Verifier's, the re-plan's Split): show the card and focus that stop's main.
-      showCard(gp);
-      focusOncePainted(() => mainOf(gp.querySelector('.gpage-card .gpage-question:not([hidden])')));
-    },
-    addFixRuns: () => addFixRunsOf(GROUP_PAGE.feature),
-  };
-}
-/** Slice 6 (D14): open the feature's Requirements, then bring its Ship card into view and focus it once it is painted
- *  (revealShipCard); s7's reason link reuses it. Slice 11 (D9): `focus` ('mark' | 'answer') focuses the first open
- *  mark's or note's control instead (firstOpenControl). */
-function openShipCard(base, { focus = '' } = {}) {
-  GROUP_PAGE.at = 'ship';
-  GROUP_PAGE.focus = focus;
-  const target = `${base}/requirements`;
-  if (location.hash === target) scheduleGroupPagePaint();
-  else location.hash = target;
-}
-/** Runs after each group page paint and each paint of its feature view: while Mark and ship's intent is set and the
- *  Ship card is in the open Requirements panel, scroll it to the top, focus it, and clear the intent. */
-function revealShipCard() {
-  if (GROUP_PAGE.at !== 'ship' || !GROUP_PAGE.host || !GROUP_PAGE.host.__gp) return;
-  const card = GROUP_PAGE.host.__gp.querySelector('.gpage-panel[data-tab="requirements"]:not([hidden]) [data-ship-card]');
-  if (!card) return;
-  GROUP_PAGE.at = '';
-  const target = (GROUP_PAGE.focus && firstOpenControl(card, GROUP_PAGE.focus)) || card;
-  GROUP_PAGE.focus = '';
-  card.setAttribute('tabindex', '-1');
-  card.scrollIntoView({ block: 'start' });
-  target.focus({ preventScroll: true });
-  // Shaper slice 7 (D6): the address of a followed reason link drops `/ship`, so the same link works again.
-  if (location.hash.endsWith('/requirements/ship')) {
-    try { window.history.replaceState(null, '', location.hash.slice(0, -'/ship'.length)); } catch { /* sandboxed */ }
-  }
 }
 // Frames arrive in bursts: paint the group page once per microtask. The flag lives on GROUP_PAGE (declared at the
 // top) because History's cached paint can call this during boot, before a `let` down here is initialised.
-/** Shaper requirements s3: a feature's unmarked agreed requirements (0 without a ledger, or with the flag off: the
- *  route then leaves ship.acceptance out). The page header's Create PR locks on it, as the Ship card does. */
-function unmarkedOf(f) {
-  // Feature D1: a small-runs feature's lock is its ledger's waiting ids. Its acceptance also counts the run-owned ids,
-  // which a person can never mark (RUN_OWNED).
-  const sr = f && f.ship && f.ship.smallRuns;
-  if (sr) return sr.blocked && Array.isArray(sr.waiting) ? sr.waiting.length + (sr.unowned || []).length : 0;
-  const a = f && f.ship && f.ship.acceptance; return a && !a.ready ? Math.max(0, (a.total || 0) - (a.marked || 0)) : 0;
-}
-/** Feature D1: a small-runs feature (its marker, whatever the flag says). */
-function smallRunsOf(f) { return !!(f && f.ship && f.ship.smallRuns); }
-/** With the Shaper small runs flag off, a small-runs feature ships a PR per run, so its page never offers One. */
-function stackedOnlyOf(f) { return smallRunsOf(f) && !flagOn('shaperSmallRuns'); }
-// A Labs toggle on an open feature page: the ship line follows at once.
-onFlagChange('shaperSmallRuns', () => {
-  repaintJobs();   // Models › Jobs › Helper jobs lists Guide only while the flag is on
-  if (GROUP_PAGE.route !== 'feature' || !GROUP_PAGE.feature) return;
-  const so = stackedOnlyOf(GROUP_PAGE.feature);
-  if (so !== GROUP_PAGE.stackedOnly) { GROUP_PAGE.stackedOnly = so; scheduleGroupPagePaint(); }
-});
-/** Small runs D3 (D11): the open feature page's feature view. Its Requirements tab exists only for a marked feature with
- *  the flag on (the route sends ship.smallRuns for a marked feature with the flag off too). */
-function storeGroupFeature(f) {
-  GROUP_PAGE.feature = f;
-  GROUP_PAGE.requirements = flagOn('shaperSmallRuns') && smallRunsOf(f);
-}
-/** What the head's Create N PRs reads from a small-runs feature, as the Ship card does: it is locked until the feature is
- *  ready to ship, then by its ledger. */
-function groupShipOf(f) {
-  const sr = f.ship.smallRuns;
-  const wait = shipWaitText(f);
-  return { n: sr.newPrs ?? (sr.order || []).length, blocked: !!wait || !!sr.blocked, reason: wait || sr.reason || '' };
-}
-/** What the Requirements and Decisions tabs and the head paint from: every row's status text, the Care line, the ship
- *  lock and the log. */
-function groupFeatureSig(f) {
-  const sr = f && f.ship && f.ship.smallRuns;
-  return JSON.stringify([sr ? [...(sr.owned || []), ...(sr.confirmed || [])].map((e) => [e.id, e.shown ? e.shown.text : '']) : null,
-    sr && sr.care ? sr.care.line : '', sr ? [shipWaitText(f), !!sr.blocked, sr.reason || '', sr.newPrs ?? (sr.order || []).length] : null, (f && f.log) || [],
-    // Slice 7: what the state line and the need count read (only a view with `asks`: flag on, marked, active).
-    Array.isArray(f && f.asks) ? [f.status, f.asks, (f.slices || []).map((x) => [x.index, x.state, x.nextTurn === true, x.stop || null, !!x.cannotStart,
-      // Slice 8 (d8-10): a resume held or released, or the Resume's preview, keeps the state `paused`.
-      x.heldResume ? x.heldResume.after : null, Number.isInteger(x.resumeAfter) ? x.resumeAfter : null]), f.held ? [f.held.index, f.held.reason || ''] : null] : null,
-    (f && f.next) || null,   // slice 11: the status head's next step
-    // Slice 5 (E2): what the Log tab reads (gated keys: absent with the flag off or for an unmarked feature).
-    (f && f.history) || null, (f && f.logFacts) || null]);
-}
-/** Every feature fetch that may reach GROUP_PAGE takes a rising ticket before it is sent; noteGroupFeatureLock drops an
- *  answer older than the last one applied, so a slow fetch never paints a stale feature over a newer one. */
-function groupFeatureTicket() { return ++GROUP_PAGE.featureSeq; }
-/** The open feature page's lock from a fetched feature view; a change repaints the page header. D3: the view is kept,
- *  and a change of what the Requirements or Decisions tab shows repaints the page too. */
-function noteGroupFeatureLock(f, ticket) {
-  if (GROUP_PAGE.route !== 'feature' || !f || f.id !== GROUP_PAGE.featureId) return;
-  if (ticket < GROUP_PAGE.featureApplied) return;
-  GROUP_PAGE.featureApplied = ticket;
-  const n = unmarkedOf(f);
-  const so = stackedOnlyOf(f);
-  const was = [groupFeatureSig(GROUP_PAGE.feature), GROUP_PAGE.requirements];
-  storeGroupFeature(f);
-  const moved = was[0] !== groupFeatureSig(f) || was[1] !== GROUP_PAGE.requirements;
-  if (n !== GROUP_PAGE.unmarked || so !== GROUP_PAGE.stackedOnly || moved) { GROUP_PAGE.unmarked = n; GROUP_PAGE.stackedOnly = so; scheduleGroupPagePaint(); }
-}
-/** D3 (D11): while Requirements or Decisions shows a marked feature, a member that moves on (its model state) refetches
- *  the feature once per change, as paintGroupDecisions keys on it. The key lives in GROUP_PAGE (one for both tabs),
- *  never in the DOM; the first key after the page's own fetch is seeded without a refetch. A failed refetch keeps the
- *  painted rows and stores no key: the next change retries. */
-function refetchGroupFeature(row) {
-  const key = [...(row.planning ? [row.planning] : []), ...row.members]
-    .map((mb) => `${mb.pipelineId || mb.ticketId || ''}:${mb.model ? mb.model.state : ''}`).join(',');
-  const gp = GROUP_PAGE;
-  if (!gp.memberKey && gp.feature) { gp.memberKey = key; return; }
-  if (gp.memberKey === key || gp.memberPending === key || gp.memberFailed === key) return;
-  const fid = gp.featureId;
-  gp.memberPending = key;
-  const ticket = groupFeatureTicket();
-  void fetch(`/api/shape/features/${encodeURIComponent(fid)}`).then((r) => (r && r.ok ? r.json() : null)).catch(() => null).then((f) => {
-    if (gp.featureId !== fid) return;
-    if (gp.memberPending === key) gp.memberPending = '';
-    if (!f) { gp.memberFailed = key; return; }
-    gp.memberKey = key;
-    gp.memberFailed = '';
-    noteGroupFeatureLock(f, ticket);
-  });
-}
-/** A shape-feature frame (a mark saved here, in Chat or in another tab): re-read the open feature page's lock. A
- *  mounted Overview view of the feature refetches it anyway (refreshShapeFeatures) and notes the lock itself. */
-async function refreshGroupFeatureLock(id) {
-  const fid = GROUP_PAGE.featureId;
-  if (GROUP_PAGE.route !== 'feature' || !fid || (id && id !== fid && id !== GROUP_PAGE.id)) return;
-  for (const [host, hid] of SHAPE_FEATURE_HOSTS) {
-    if (host.isConnected && !host.closest('.view.hidden') && (hid === fid || host.__shapeShown === fid)) return;
-  }
-  const ticket = groupFeatureTicket();
-  const res = await fetch(`/api/shape/features/${encodeURIComponent(fid)}`).catch(() => null);
-  noteGroupFeatureLock(res && res.ok ? await res.json().catch(() => null) : null, ticket);
-}
 function scheduleGroupPagePaint() {
   if (GROUP_PAGE.paintQueued) return;
   GROUP_PAGE.paintQueued = true;
   queueMicrotask(() => { GROUP_PAGE.paintQueued = false; paintGroupPageNow(); });
 }
-/** Whose question the group page shows. A small-runs feature (flag on): an open stop whose answer is not held, the one on
- *  screen first (another run's stop never takes a half-picked one away), whichever member is current, since a run can
- *  stop while another works; else the current member's; else the Verifier's. Any other group: the current member's. */
-function groupAsker(slot, row, mb) {
-  if (!flagOn('shaperSmallRuns') || GROUP_PAGE.route !== 'feature') return mb;
-  const asks = (x) => { const r = x && x.runId ? runs.get(x.runId) : null; return (r && r.pendingQuestion) || null; };
-  if (GROUP_PAGE.requirements) {
-    const open = [...(row.planning ? [row.planning] : []), ...row.members]
-      .filter((x) => { const pq = asks(x); return !!pq && !!pq.stop && !(x.slice && x.slice.stop && x.slice.stop.held); });
-    if (open.length) return open.find((x) => x.runId === slot.__runId) || open[0];
-  }
-  return asks(mb) ? mb : groupVerifierAsk() || mb;
-}
-/** The Verifier's run is no member of its feature's group: with the flag on and no member asking, its open stop is the
- *  feature page's question (a feature no Chat thread started has no other place to answer it). */
-function groupVerifierAsk() {
-  if (!flagOn('shaperSmallRuns') || GROUP_PAGE.route !== 'feature' || !GROUP_PAGE.featureId) return null;
-  for (const r of runs.values()) {
-    const pq = r && r.pendingQuestion;
-    if (!pq || !pq.stop || pq.stop.node !== 'n_verify' || !r.pipelineId) continue;
-    const home = stopHomeFor(r.pipelineId, scheduleGroupPagePaint, pq.id);
-    if (home && home.featureId === GROUP_PAGE.featureId) return { runId: r.runId };
-  }
-  return null;
-}
 /** D12, Known bug 7: the group page's question, answered through the one question delegate. */
 function paintGroupQuestion(slot, mb) {
   const r = mb && mb.runId ? runs.get(mb.runId) : null;
-  if (!r || !r.pendingQuestion) { chatReleaseQuestion(slot); slot.hidden = true; slot.__runId = ''; delete slot.dataset.stop; return; }
+  if (!r || !r.pendingQuestion) { chatReleaseQuestion(slot); slot.hidden = true; slot.__runId = ''; return; }
   if (!slot.querySelector('.qpanel')) slot.appendChild(Object.assign(document.createElement('div'), { className: 'qpanel hidden' }));
   if (!slot.__offQ) {
     // chatLiveRun follows the pipeline's newest run (as chatPaintQuestion does), so an answer after a resume goes to
@@ -37845,9 +36617,6 @@ function paintGroupQuestion(slot, mb) {
   slot.__runId = r.runId;
   slot.__pipelineId = r.pipelineId || '';
   slot.hidden = false;
-  // Small runs: a stop (held or not) is its own head and primary: no ask banner over it (shape-it.css), no bar answer and
-  // no Re-plan in the page's ⋯.
-  if (r.pendingQuestion.stop && flagOn('shaperSmallRuns')) slot.dataset.stop = ''; else delete slot.dataset.stop;
   chatPaintQuestion({ runId: r.runId, pipelineId: r.pipelineId }, slot);
 }
 /** D6: one handler for a group's actions, from the group page and from a group's chat card (chatRunControls.act). */
@@ -37866,8 +36635,7 @@ async function answerSequenceStop(row, verb, btn) {
 }
 
 function groupAction(row, id, btn) {
-  const all = [...(row.planning ? [row.planning] : []), ...row.members];
-  const cur = all.find((mb) => mb.model === row.model.current) || null;
+  const cur = row.members.find((mb) => mb.model === row.model.current) || null;
   const ref = cur ? { runId: cur.runId || null, pipelineId: cur.pipelineId || null, ticketId: cur.ticketId || null, title: cur.title,
     status: (cur.run && cur.run.status) || '' } : {};
   switch (id) {
@@ -37875,16 +36643,10 @@ function groupAction(row, id, btn) {
     case 'ship': {
       // Plan 04 C11: a run sequence opens its own PR; its row offers no Create PR, and a stray press opens nothing.
       if (row.groupKind === 'sequence') return undefined;
-      // One ship flow: a feature, a chain and a user group ship through the group Create PR dialog.
-      if (row.groupKind === 'feature' || row.groupKind === 'chain' || row.groupKind === 'user') {
-        // The slot's own Create PR passes no button; a head button (a partly shipped group) passes itself.
-        const slot = document.querySelector('#group-detail .gpage-card .rd-pr-slot');
-        return groupShip(row, slot, btn && btn.dataset && btn.dataset.head === 'ship' ? btn : null);
-      }
-      // A feature with the Shaper off: each run ships on its own, so Create PR opens the single-run dialog for the
-      // first ready member.
-      const next = row.members.find((mb) => mb.model && mb.model.state === 'ready') || null;
-      return next ? runAction({ runId: next.runId || null, pipelineId: next.pipelineId || null, title: next.title }, 'ship', btn, next.model) : undefined;
+      // One ship flow: a chain and a user group ship through the group Create PR dialog. The slot's own Create PR
+      // passes no button; a head button (a partly shipped group) passes itself.
+      const slot = document.querySelector('#group-detail .gpage-card .rd-pr-slot');
+      return groupShip(row, slot, btn && btn.dataset && btn.dataset.head === 'ship' ? btn : null);
     }
     case 'open-pr': {
       // QA 7: the group's one PR (groupModel prUrl), else its own or the current member's.
@@ -37897,7 +36659,7 @@ function groupAction(row, id, btn) {
 }
 /** D15: the Decisions tab: per member, its plan / review receipts, then its away-mode decisions. */
 async function paintGroupDecisions(host, row) {
-  const all = [...(row.planning ? [row.planning] : []), ...row.members].filter((mb) => mb.pipelineId);
+  const all = row.members.filter((mb) => mb.pipelineId);
   // The receipts come from the member's raw run (the live run object for a running member), with no fetch.
   const receipts = all.map((mb) => runReceipts(mb.run));
   // The members' states and receipt counts are in the signature: a member that moves on (answers, finishes, passes a
@@ -37917,7 +36679,7 @@ async function paintGroupDecisions(host, row) {
     ul.append(...got.map((t) => Object.assign(document.createElement('li'), { className: 'gpage-receipt', textContent: t })));
     ul.hidden = !got.length;
     sec.append(h3, ul, Object.assign(document.createElement('div'), { className: 'rd-night-asks' }));
-    if (list.length) paintAwayAnswers(sec, list, [], { criteria: flagOn('shaperSmallRuns') && !!groupHomeOf(mb.pipelineId)?.row?.smallRuns });
+    if (list.length) paintAwayAnswers(sec, list, []);
     sec.hidden = false;
     return sec;
   });
@@ -37989,22 +36751,11 @@ function runsSchedItem(t) {
 const roundsSig = (r) => (r.rounds && r.rounds.length ? [r.roundsLine || '', r.roundsOwnLine ? 1 : 0, r.rounds.length,
   runsUi.groupsToggled.get(`rounds:${r.roundsId}`) ? 1 : 0, runsUi.roundsAll.has(`rounds:${r.roundsId}`) ? 1 : 0,
   r.rounds.map((rd) => [rd.n, rd.status, rd.words || '', rd.time, rd.href])] : 0);
-const runsRowSig = (r) => {
-  const st = r.kind === 'chain' && r.smallRuns ? memberStatusOf(r.members, { working: !!r.working }) : null;   // s5 (D6): the shared word and mark
-  const shared = (m) => { const x = st(m); return [x ? x.word ?? '' : '', x ? x.mark ?? '' : '']; };
-  return [r.key, r.pipelineId, r.href, r.title, r.model.state, roundsSig(r), r.model.symbol || '', r.model.line, r.model.pulse ? 1 : 0, r.count || '',
-    r.model.pr ? [r.model.pr.id, r.model.pr.word, r.model.pr.title, r.model.pr.icon, r.model.pr.pending ? 1 : 0] : 0, r.model.progress && r.model.progress.mode === 'stages' ? [r.model.progress.stage, r.model.progress.label] : 0,
-    r.activityMs || 0, r.groupName, r.cost ?? null, r.costUsd ?? null, r.needs ? 1 : 0, r.next ? [r.next.kind, r.next.title || ''] : 0,   // slice 11: the next step line
-    r.working ? 1 : 0, r.plain ? 1 : 0,   // slice 7 (D11): the working words and wording
-    r.kind === 'chain' ? [r.open ? 1 : 0, r.members.map((m) => [m.key, m.model.state, m.model.line, m.title, m.href, m.cost ?? null, m.model.symbol || '', roundsSig(m),
-      r.smallRuns ? memberShortWord(m, { working: !!r.working }) || '' : '',   // D2: the member's short word
-      st ? shared(m) : 0, m.cause || '',   // slice 11 of the small runs (D9): the fix run's cause
-      m.model.pr ? [m.model.pr.id, m.model.pr.word, m.model.pr.title, m.model.pr.icon, m.model.pr.pending ? 1 : 0] : 0]),
-    // Slice 11 of the small runs (D10): each check row's words, so an outcome change repaints it.
-    // Slice 9 of the small runs (D9): a checking round's stage block appears once its run has stages (paintStageBlocks fills it).
-    (r.checks || []).map((c) => [c.key, c.state, c.gaps ?? '', c.outcome ? JSON.stringify(c.outcome) : '', c.record === false ? 0 : 1,
-      c.model && c.model.progress && c.model.progress.mode === 'stages' ? [c.model.progress.stage, c.model.progress.label] : 0])] : 0, (r.labels || []).join('\n')];
-};
+const runsRowSig = (r) => [r.key, r.pipelineId, r.href, r.title, r.model.state, roundsSig(r), r.model.symbol || '', r.model.line, r.model.pulse ? 1 : 0, r.count || '',
+  r.model.pr ? [r.model.pr.id, r.model.pr.word, r.model.pr.title, r.model.pr.icon, r.model.pr.pending ? 1 : 0] : 0, r.model.progress && r.model.progress.mode === 'stages' ? [r.model.progress.stage, r.model.progress.label] : 0,
+  r.activityMs || 0, r.groupName, r.cost ?? null, r.costUsd ?? null, r.needs ? 1 : 0,
+  r.kind === 'chain' ? [r.open ? 1 : 0, r.members.map((m) => [m.key, m.model.state, m.model.line, m.title, m.href, m.cost ?? null, m.model.symbol || '', roundsSig(m),
+    m.model.pr ? [m.model.pr.id, m.model.pr.word, m.model.pr.title, m.model.pr.icon, m.model.pr.pending ? 1 : 0] : 0])] : 0, (r.labels || []).join('\n')];
 // Where focus goes back to after the list is rebuilt under it. A row can change key in the
 // rebuild: opening a finished run acknowledges it, and the same paint turns live:<runId> into
 // hist:<projectKey>/<pipelineId>. Its pipeline id carries over, then the selected row stands in;
@@ -38117,7 +36868,7 @@ function paintRunsProgress(host, model) {
     .flatMap((r) => (r.kind === 'chain' ? [r, ...(r.open ? r.members || [] : [])] : []))
     .filter((r) => r.model && r.model.progress);
   for (const r of rows) {
-    // Slice 9 of the small runs (D8): a flag-started feature's line is its feature bar (paintRowLine).
+    // A group row's 3px line moves in place from its group fill (paintRowLine).
     for (const line of host.querySelectorAll(`.runs-item[data-row-key="${cssEscape(r.key)}"] > a.runs-row > .runs-row-prog`)) paintRowLine(line, r);
   }
 }
@@ -38133,7 +36884,7 @@ function scheduleRunsPaint() {
 function runsSelection() {
   // Run 3 (D4): while a group page is open the pane shows no run, so only its group row is selected.
   const groupOpen = !!(el.groupShell && el.groupShell.classList.contains('detail-open'));
-  if (groupOpen) return { runId: '', pipelineId: '', histKey: '', groupId: GROUP_PAGE.featureId || GROUP_PAGE.id || '' };
+  if (groupOpen) return { runId: '', pipelineId: '', histKey: '', groupId: GROUP_PAGE.id || '' };
   const r = runDetailState.screen ? runs.get(runDetailState.runId) : null;
   return {
     runId: runDetailState.screen ? runDetailState.runId : '',
@@ -38161,7 +36912,7 @@ function paintRunsSelection() {
   }
 }
 
-// Rows are links (#running/<id>, #history/<key>/<id>, #feature/<id>, #schedules) so a modifier click can open a tab;
+// Rows are links (#running/<id>, #history/<key>/<id>, #group/<id>, #schedules) so a modifier click can open a tab;
 // a plain click routes in place. ⌄ opens or closes a group (D29), a project / date head folds, "Show older" pages
 // Recent. The checkbox and the ⋯ button have listeners of their own (below).
 el.runsList?.addEventListener('click', (e) => {
@@ -38395,8 +37146,6 @@ document.getElementById('runs-list-pane')?.addEventListener('keydown', (e) => {
   // A stack's round link, toggle or "+n earlier" sits inside its head's item but names another run: the letter and menu
   // keys (archive, stop, delete, group, ⋯) would act on the head, so they do nothing there. Arrows still move.
   if (RUNS_ROW_ONLY_KEYS.has(action) && t.closest?.('.runs-rounds, .runs-rounds-line')) return;
-  // Slice 11 (D13): a Verifier check row is never selected and has no ⋯: Space and the row keys do nothing there.
-  if ((action === 'toggle' || RUNS_ROW_ONLY_KEYS.has(action)) && t.closest?.('.runs-item.is-check')) return;
   const item = t.closest?.('.runs-item') || null;
   const nav = t.closest?.(RUNS_NAV) || runsRowLink(item);
   e.preventDefault();
@@ -38445,9 +37194,8 @@ document.addEventListener('keydown', (e) => {
 // A11 (spec §3.2): ⌘/Ctrl-click toggles a row and enters selection; Shift-click adds the range from the anchor; a touch
 // long-press starts selecting and swallows its click. None opens the run (list-dom.mjs, shared with the Chats column).
 bindPointerSelect({ list: el.runsList, win: window, visibleKeys: visibleTopKeys,
-  // Slice 11 (D13): a Verifier check row (`check:` key) is never selected, by pointer either.
-  getAnchor: () => runsUi.anchorKey, setAnchor: (k) => { if (!k.startsWith('check:')) runsUi.anchorKey = k; },
-  toggle: (k) => { if (k.startsWith('check:')) return; runsUi.selecting = true; toggleRunsKey(k); },
+  getAnchor: () => runsUi.anchorKey, setAnchor: (k) => { runsUi.anchorKey = k; },
+  toggle: (k) => { runsUi.selecting = true; toggleRunsKey(k); },
   selectRange: (keys) => { runsUi.selecting = true; runsUi.sel.selectAll(keys); paintRunsList(); } });
 
 const selectedTargets = () => [...runsUi.sel.keys()].map((k) => runsUi.rowsByKey.get(k)).filter(Boolean).map(rowTarget);
@@ -38543,7 +37291,7 @@ el.runsList?.addEventListener('click', (e) => {
   }
   openMenu({ doc: document, anchor: more, align: 'end', label: `More for ${r.title}`, items: runsRowMenuItems(r, more) });
 });
-/** The row ⋯ items (§3.4, D13): also the group page's ⋯ (run 3, D13), less Select and Open feature. `key` is the
+/** The row ⋯ items (§3.4, D13): also the group page's ⋯ (run 3, D13), less Select. `key` is the
  *  list-keys action that runs the item from the keyboard (issue #948); `hint` shows it. */
 function runsRowMenuItems(r, more) {
   const t = rowTarget(r);
@@ -38574,49 +37322,12 @@ function runsRowMenuItems(r, more) {
     ...(prs.length ? [{ sep: true },
       ...prs.map((p) => ({ label: p.repo ? `${viewPrLabel(p.number)} · ${p.repo}` : viewPrLabel(p.number), onSelect: () => window.open(p.url, '_blank', 'noopener') })),
     ] : prUrl ? [{ label: VIEW_PR_LABEL, onSelect: () => window.open(prUrl, '_blank', 'noopener') }] : []),
-    ...(r.groupKind === 'feature' ? [{ label: 'Open feature', onSelect: () => { location.hash = r.href; } }] : []),
   ];
 }
-/** Run 4 (D18): a feature's own ⋯ items (Re-plan the rest, Cancel the rest, Ask before each run, Open the plan) lead the
- *  group page's header ⋯; the Overview draws no ⋯ of its own (clarify answer 3). Fetched per open: the feature object is
- *  only loaded once Overview is mounted, and the header ⋯ works on every tab. */
-async function groupFeatureMenuItems(anchor, row) {
-  if (row.groupKind !== 'feature') return [];
-  const res = await fetch(`/api/shape/features/${encodeURIComponent(row.groupId)}`).catch(() => null);
-  const f = res && res.ok ? await res.json().catch(() => null) : null;
-  if (!f) { notify({ tone: 'err', title: 'That did not work', detail: "The feature's actions could not be loaded." }); return []; }
-  const c = featureModelOf(f, (pid) => askRunStore.byPipeline(pid)).controls;
-  return featureMenuItems(c, {
-    confirm: confirmModal,
-    openPlan: (cc) => openRunPlan({ pipelineId: cc.planPipelineId }, f.projectKey),
-    act: async (action, body) => {
-      const r = await fetch(`/api/shape/features/${encodeURIComponent(f.id)}/${action}`, { method: 'POST',
-        headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) }).catch(() => null);
-      const out = r ? await r.json().catch(() => ({})) : {};
-      const ov = document.querySelector('#group-detail .gpage-overview');
-      if (ov && SHAPE_FEATURE_HOSTS.get(ov)) void paintShapeFeature(ov);
-      return r && r.ok ? { ok: true } : { ok: false, error: out.error || 'That did not work. Try again.' };
-    },
-    fail: (text) => notify({ tone: 'err', title: 'That did not work', detail: text }),
-    noReplan: !!document.querySelector('#group-detail .gpage-question[data-stop]:not([hidden])'),
-  }, anchor);
-}
-async function openGroupMoreMenu(anchor, row) {
-  // A second press while the fetch is pending is ignored (it would queue a toggle that closes the menu again).
-  if (anchor.getAttribute('aria-busy') === 'true') return;
-  let items = runsRowMenuItems(row, anchor).filter((it) => it.label !== 'Select' && it.label !== 'Open feature')
+function openGroupMoreMenu(anchor, row) {
+  const items = runsRowMenuItems(row, anchor).filter((it) => it.label !== 'Select')
     .map(({ hint, ...it }) => it);   // the list keys do not act on the group page: no key hints there
-  // Shaper slice 4 (D21): in the feature layout the head has no View PR ▾, so its items take the View PR items' place.
-  const one = GROUP_PAGE.route === 'feature' && GROUP_PAGE.requirements ? groupPrList(row) : [];
-  if (one.length) items = [...items.filter((it) => !String(it.label || '').startsWith(VIEW_PR_LABEL)), { sep: true },
-    ...(one.length === 1 ? [{ label: viewPrLabel(one[0].number), icon: 'external', onSelect: () => window.open(one[0].url, '_blank', 'noopener') }] : []),
-    ...groupPrMenuItems(row, anchor)];
-  anchor.setAttribute('aria-busy', 'true');
-  let feature;
-  try { feature = await groupFeatureMenuItems(anchor, row); } finally { anchor.removeAttribute('aria-busy'); }
-  if (!anchor.isConnected) return;
-  toggleMenu({ doc: document, anchor, align: 'end', label: `More for ${row.title}`,
-    items: [...feature, ...(feature.length && items.length ? [{ sep: true }] : []), ...items] });
+  toggleMenu({ doc: document, anchor, align: 'end', label: `More for ${row.title}`, items });
 }
 // Add to group (the shared picker, group-add.mjs, decisions 5 and 6): the picker, New group's dialog, the toast with Undo
 // and the focus on the moved run.
@@ -38640,8 +37351,7 @@ function openAddToGroup(anchor, items, rowKey) {
   // A run sequence takes no other runs (plan 04 Δ8): the picker never offers one.
   const groups = (state.runGroups || []).filter((g) => g.id !== own && g.kind !== 'sequence').map((g) => {
     const it = runsGroupItem({ id: g.id, groupKind: g.kind, title: g.title, members: g.members });
-    return { id: g.id, title: g.title, model: groupModel({ kind: g.kind === 'feature' ? 'feature' : 'chain', title: g.title, members: it.members.map((x) => x.run),
-      hold: (flagOn('shaperSmallRuns') && g.hold) || null }) };
+    return { id: g.id, title: g.title, model: groupModel({ kind: 'chain', title: g.title, members: it.members.map((x) => x.run) }) };
   });
   const key = anchor.dataset.rowKey;
   const opener = () => shownEl(key ? el.runsList.querySelector(`.runs-more[data-row-key="${cssEscape(key)}"]`) : null)
@@ -38672,10 +37382,9 @@ async function afterRunsAdd(out, { items, before, opener }) {
   const want = new Set(items.map((x) => x.pipelineId));
   const node = [...el.runsList.querySelectorAll('.runs-item[data-level="member"] > a.runs-row')].find((a) => want.has(a.dataset.pipelineId));
   landOn({ host: el.runsList, rove: runsRove, state: runsUi, node, fallback: () => opener() || roveRunsList() });
-  const skipped = (out.skipped || []).filter((s) => s.reason === 'feature').length;
   const added = Array.isArray(out.added) ? items.filter((x) => out.added.includes(x.pipelineId)) : items;
   notify(addedNotice({ group: (out.group && out.group.title) || '', titles: added.map((x) => x.title), noun: 'run',
-    skipped, skipWhy: 'part of a Shaper feature', undo: out.undo ? () => undoRunsAdd(out.undo, before) : null }));
+    undo: out.undo ? () => undoRunsAdd(out.undo, before) : null }));
 }
 async function undoRunsAdd(token, before) {
   const out = await runsGroupApi('POST', '/api/run-groups/undo', { token });
@@ -38752,8 +37461,7 @@ function applyPendingSelect(answered) {
   const found = new Set();
   for (const [k, r] of runsUi.rowsByKey) {
     if (k.startsWith('member:')) continue;
-    // A chain's planning run sits in r.planning, not in r.members (ui/public/runs-list.mjs:365).
-    const ids = r.kind === 'chain' ? [r.planning?.pipelineId, ...(r.members || []).map((m) => m.pipelineId)] : [r.pipelineId];
+    const ids = r.kind === 'chain' ? (r.members || []).map((m) => m.pipelineId) : [r.pipelineId];
     const hit = ids.filter((id) => id && want.has(id));
     if (!hit.length) continue;
     keys.push(k);
@@ -38898,7 +37606,7 @@ const crp = { open: false, kind: '', id: '', want: null, waiting: '', historySee
 const crpHints = new Map();   // pipelineId -> projectKey, from openRunPanel refs: a saved run opens before History lists it
 
 // ── The remembered run (D6): a bare #runs reopens the run the pane showed last ──
-const RUNS_LAST_KEY = 'worca-cc.runs.last';   // {runId, pipelineId, projectKey} or {group: 'feature/ID'}: what the pane showed last
+const RUNS_LAST_KEY = 'worca-cc.runs.last';   // {runId, pipelineId, projectKey} or {group: 'group/ID'}: what the pane showed last
 function rememberRun(v) {
   try { localStorage.setItem(RUNS_LAST_KEY, JSON.stringify(v)); } catch { /* private mode */ }
 }
@@ -38916,7 +37624,7 @@ function forgetLastRun() {
 function rememberedRunHash() {
   const m = readLastRun();
   if (!m) return '';
-  if (typeof m.group === 'string' && /^(feature|group)\/[^/]+$/.test(m.group)) return m.group;   // run 3 (D5)
+  if (typeof m.group === 'string' && /^group\/[^/]+$/.test(m.group)) return m.group;   // run 3 (D5)
   if (m.runId && (runs.has(m.runId) || !helloSeeded)) return `running/${m.runId}`;
   if (m.pipelineId && m.projectKey) return `history/${m.projectKey}/${m.pipelineId}`;
   forgetLastRun();
@@ -39260,10 +37968,9 @@ function openRunDetail(runId, { instant = false, host: where = 'page' } = {}) {
   // Run 4 (D2): a Shaper card set or changed its primary's label: the bar's Answer follows it.
   screen.addEventListener('step-primary', () => { const r = runs.get(runId); if (r) paintRdActions(screen, r); });
 
-  // D31: a shaped run's ⋯ drives the bar controls CSS hides — the same select, button and pane.
+  // D31: the ⋯ drives the bar controls CSS hides — the same select, button and pane.
   screen.querySelector('.rd-bar-more').addEventListener('click', (e) => {
     const ns = screen.querySelector('.rd-night');
-    const after = screen.querySelector('.rd-after');
     const away = [];
     if (ns && !ns.closest('.rd-night-wrap').hidden) {
       const pill = screen.querySelector('.rd-night-pill');
@@ -39275,10 +37982,7 @@ function openRunDetail(runId, { instant = false, host: where = 'page' } = {}) {
       }
       away.push({ sep: true });
     }
-    // Run after is the bar's own quick button; only a shaped run's bar folds it (D31), so only there does ⋯ carry it.
-    const extra = after && !after.hidden && levelAtLeast('advanced') && screen.querySelector('.rd-bar-end')?.hasAttribute('data-shaped')
-      ? [{ label: after.querySelector('.rd-btn-label').textContent, title: after.title, onSelect: () => after.click() }] : [];
-    toggleMenu({ doc: document, anchor: e.currentTarget, items: runMoreItems(screen, { away, extra }), align: 'end', label: 'More for this run' });
+    toggleMenu({ doc: document, anchor: e.currentTarget, items: runMoreItems(screen, { away }), align: 'end', label: 'More for this run' });
   });
   // Slice 2: the live ⋯'s run-scope carriers (offered and gated by paintRdMenuCarriers on every repaint).
   const rdReport = screen.querySelector('.rd-report');
@@ -39359,7 +38063,7 @@ function closeRunDetail({ instant = false } = {}) {
 }
 
 // Run 3 (D2): the group page's shell in the Runs pane, the twin of openRunDetail / closeRunDetail.
-function openGroupPane(route, id, tab, { reentered = false, at = '' } = {}) {
+function openGroupPane(route, id, tab) {
   const shell = el.groupShell;
   const host = el.groupDetail;
   if (!shell || !host) return;
@@ -39369,14 +38073,14 @@ function openGroupPane(route, id, tab, { reentered = false, at = '' } = {}) {
   shell.classList.add('detail-open');
   syncRunsPane();
   rememberRun({ group: `${route}/${encodeURIComponent(id)}` });
-  void mountGroupPage(host, { route, id, tab, reentered, at });
+  mountGroupPage(host, { route, id, tab });
   if (!wasOpen && runsLayout() === 'slide') queueMicrotask(() => host.querySelector('.gpage-back')?.focus({ preventScroll: true }));
 }
 function closeGroupPane({ instant = false } = {}) {
   const shell = el.groupShell;
   const host = el.groupDetail;
   if (!shell || !host || !shell.classList.contains('detail-open')) return;
-  const key = GROUP_PAGE.featureId || GROUP_PAGE.id;
+  const key = GROUP_PAGE.id;
   const slide = runsLayout() === 'slide';
   host.setAttribute('aria-hidden', 'true');
   if (slide && !instant) {
@@ -39400,7 +38104,6 @@ function paintRunDetail(r) {
   if (isGraphRun(r)) paintRunWarnings(screen.querySelector('.rd-banners'), runDecorFor(r, 'monitor'));
   paintRdGraph(screen, r);
   paintRdQuestions(screen, r);
-  paintShaperWait(screen, r);
   paintRdGlance(screen, r);
   paintNightDecisions(screen, r);
 }
@@ -40209,7 +38912,7 @@ function rdModelRun(r) {
     ? { ...base, ...(pr ? { pr } : {}), ...(watch ? { watch } : {}), ...(memberPrs.length ? { memberPrs } : {}), ...(inBase ? { inBase } : {}),
       ...(prUnknown ? { prUnknown } : {}) } : base;
 }
-const rdModel = (r) => runModel(rdModelRun(r), { memo: memoFor(r.pipelineId || r.runId), smallRunsOn: flagOn('shaperSmallRuns') });
+const rdModel = (r) => runModel(rdModelRun(r), { memo: memoFor(r.pipelineId || r.runId) });
 /** `r` is the live run from `runs` (never paintRdGlance's rdGlanceRun display copy), so the memo and the PR lookup
  *  key on the real run. Returns the model, which paintRdGlance's is-link toggle reads. */
 function paintRdStatus(screen, r) {
@@ -40287,15 +38990,12 @@ function paintRdActions(screen, r, m = rdModel(r)) {
     // Slice 2: Archive and Report live in the ⋯ (runMoreItems); slice 3: the head actions in the card head (run-head.mjs).
     // The full page draws the waiting question right under its header, on every tab: an Answer that only scrolls to it
     // is noise there. The Chat panel keeps it unless it draws a plain run's form, whose own button is the one primary.
-    // The Prototype ask is answered on the feature card only: the panel has no Answer for it either.
-    // Small runs C3 (D12): a stop's card draws its own primary on the page and in the panel: no bar Answer beside it.
-    skip: [...MENU_ACTIONS, ...HEAD_ACTIONS, ...(screen.dataset.presentation === 'panel' && !(r.pendingQuestion && (r.pendingQuestion.kind === 'prototype' || r.pendingQuestion.stop))
+    skip: [...MENU_ACTIONS, ...HEAD_ACTIONS, ...(screen.dataset.presentation === 'panel'
       && !plainFormDrawn(screen.querySelector('.rd-questions'), r) ? [] : ['answer'])],
     // The model reads pausing as paused, but chatRunControls.resume does nothing while the run is still live.
     disable: { 'ask-changes': "Ask for changes from the run's chat", ...(st === 'pausing' ? { resume: 'Pausing…' } : {}) },
     labels: { answer: answerLabelOf(screen.querySelector('.rd-questions')) },
-    // Small runs: the step's own button is the one primary (the chat card's `plain: … (oneNow && painted)`).
-    plain: answerFieldOpen(screen.querySelector('.rd-questions')) || smallRunsAsk(r.pendingQuestion) ? ['answer'] : [],
+    plain: answerFieldOpen(screen.querySelector('.rd-questions')) ? ['answer'] : [],
     onAction: (id, b) => runAction({ runId: r.runId, pipelineId: r.pipelineId, title: r.title, status: st, workspaceId: r.workspaceId || null }, id, b, m),
   });
   if (split) split.hidden = !!pause && pause.hidden;      // the split wrapper follows its button
@@ -40329,7 +39029,6 @@ function repaintOpenRunGroupLine() {
   if (runDetailState && runDetailState.screen) {
     const r = runs.get(runDetailState.runId);
     if (r) paintRdStatus(runDetailState.screen, r);
-    if (r && flagOn('shaperSmallRuns')) rdUpdateSections(r);   // slice 7 (D9): the Agents rows read the feature's mark, known once the groups load
   }
   const hd = histDetailState;
   if (hd && hd.screen && hd.record) {
@@ -40777,10 +39476,6 @@ function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = 
   const source = (rec && rec.sourceBranch) || liveSource || '';
   const home = groupHomeOf((rec && rec.id) || pipelineId);
   const group = routeGroupOf(home, { sourceBranch: source, histOf });
-  // Shaper small runs s5 (D10): a marked feature's member reads its head from the shared run status.
-  const sliceStatus = home && home.row && home.row.smallRuns && home.member && home.member.slice
-    ? memberStatusOf(home.row.members, { working: true, form: stopLead.plain() ? 'plain' : 'technical', names: plainRunNames(home.row.members) })(home.member) : null;   // slice 8 (D8)
-  const sliceWork = sliceStatus && home.member.snap ? runWorking(home.member.snap) : null;   // slice 7 (D12): the head's stage and step
   const prExempt = knownPrExempt((rec && rec.id) || pipelineId);
   return {
     m, mode, gitChrome, folder, canTry, tryIt, kept, level: currentLevel(),
@@ -40795,8 +39490,6 @@ function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = 
     // s2: the route's own-branch row and its place in a feature or chain (read-only, from loaded data).
     branch: (rec && rec.branch) || liveBranch || '',
     group,
-    sliceStatus,
-    sliceWork,
     groupPending: !group && routeGroupsPending(),   // D2: never guess the landing branch before the groups answer
     pr: own, prInput: glancePrInput(rec), prStatus, watch: (rec && rec.watch) || null,
     prExempt,   // C5: a Verifier's route says why it opens no PR
@@ -40825,7 +39518,7 @@ function routeGroupsPending() {
 function paintRunHead(screen, f, h) {
   const head = headModel(f);
   const block = screen.querySelector('.rd-sheet .run-status');
-  const m = sliceHeadModel(head.status ? { ...f.m, ...head.status, lineSaysState: false } : f.m, f.sliceStatus, f.sliceWork);
+  const m = head.status ? { ...f.m, ...head.status, lineSaysState: false } : f.m;
   // Issue 1692: a finished run whose card has a route says its reason in the state line; the card keeps no head row.
   const route = routeModel(f);
   const inLine = !!route && head.key !== 'live';
@@ -41518,8 +40211,11 @@ function paintRdResult(screen, r) {
 // replaces the panel's own header row (title + count badge).
 function askHeading(r, pq) {
   const who = pq.nodeId ? nodeLabel(r.stepper, pq.nodeId) : '';
-  // A step card says its title once, in its own head (shaper-cards D16).
-  if (isStepCard(pq, r, true)) return stepTitle(pq, who);
+  // A card with its own head (the agreement, the gate, the recovery) says its title there too (shaper-cards D16).
+  if (ownHead(pq)) {
+    const k = askKindOf(pq);
+    return k === 'gate' ? gateTitle(who) : k === 'recovery' ? recoveryTitle(who) : AGREEMENT_TITLE;
+  }
   const n = Array.isArray(pq.questions) ? pq.questions.length : (Array.isArray(pq.issues) ? pq.issues.length : 1);
   switch (pq.kind) {
     case 'workflow': return 'Review the workflow';
@@ -41528,20 +40224,6 @@ function askHeading(r, pq) {
       if (!who) return n > 1 ? `${n} questions` : 'A question';
       return n > 1 ? `${n} questions from ${who}` : `A question from ${who}`;
   }
-}
-
-/** D30, run 4 D1: a shaped run waiting on Shaper's own step puts its card first; style.css hides the status card and the
- *  graph until it is answered. */
-function paintShaperWait(screen, r) {
-  const glance = screen.querySelector('.rd-glance');
-  const host = screen.querySelector('.rd-questions');
-  if (!glance || !host) return;
-  // Slice 8 (D5, D6): a held answer is one receipt line, not a question, so the status card and its still bar stay.
-  const pq = r.pendingQuestion;
-  const info = flagOn('shaperSmallRuns') && pq && pq.stop ? sliceInfoFor(r.pipelineId, () => { if (glance.isConnected) paintShaperWait(screen, r); }) : null;
-  const wait = info && info.stop && info.stop.held ? null : shaperWait(r, true);
-  if (wait) glance.dataset.shaperWait = wait;
-  else delete glance.dataset.shaperWait;
 }
 
 function paintRdQuestions(screen, r) {
@@ -41578,19 +40260,10 @@ function paintRdQuestions(screen, r) {
   // handle.relayout()). Inside a hidden host clientWidth is 0, so the flow would lay
   // out at the 702 default and the ResizeObserver would re-lay it a frame later — a
   // visible flash on top of the wr-rise entry. The card path already un-hides first.
-  // C1 (R-ux-2): with no ask open, the step area draws the Prototype step's working moment (the Chat card's paint).
-  const proto = pq ? null : rdPrototypeWork(r);
-  if (proto && panel) {
-    host.hidden = false;
-    const h0 = host.querySelector('.rd-ask-head');
-    if (h0) h0.textContent = '';
-    paintPrototypeWork(panel, r, proto);
-    return;
-  }
   host.hidden = pq == null;                    // drives the wr-rise entry
   const head = host.querySelector('.rd-ask-head');
   // A step card carries its own head (title + chip): the run page's heading stays empty for it (shaper-cards D16).
-  if (head) head.textContent = pq && !isStepCard(pq, r, true) ? askHeading(r, pq) : '';
+  if (head) head.textContent = pq && !ownHead(pq) ? askHeading(r, pq) : '';
   if (panel && panel.dataset.qid !== key) {
     renderQpanel(r, host);                     // host contains the .qpanel node
     // Stamp '' rather than deleting: `clearQpanel` already removed the attribute,
@@ -41976,9 +40649,7 @@ function paintRdHeader(screen, r) {
   if (r.status === 'interrupted') { stopBtn.disabled = true; stopBtn.title = STOP_INTERRUPTED; }
   else if (stopBtn.title === STOP_INTERRUPTED) { stopBtn.disabled = false; stopBtn.title = ''; }
   // Run 3 (D13): every run page's bar is the primary action, Run after, Stop and ⋯ (D31's fold, for every run now; CSS
-  // hides Away mode and the terminal, and ⋯ drives them; a shaped run's bar folds Run after too).
-  const shapedBar = isShapingRun(r);
-  screen.querySelector('.rd-bar-end')?.toggleAttribute('data-shaped', shapedBar);
+  // hides Away mode and the terminal, and ⋯ drives them).
   const barMore = screen.querySelector('.rd-bar-more');
   if (barMore) barMore.hidden = false;
   paintRdMenuCarriers(screen, r);
@@ -42012,15 +40683,7 @@ function paintRdHeader(screen, r) {
   // label and disabled state exactly as the busy path set them.
   const lbl = pauseBtn.querySelector('.rd-btn-label');
   const busy = !lbl;
-  // Slice 8 (d8-6): a paused shape run's Resume names the run it would wait for (paintResumeAfter).
-  if (lbl && paused && flagOn('shaperSmallRuns') && r.pipelineId) {
-    paintResumeAfter(lbl, r.pipelineId, () => {
-      const cur = runDetailState.screen === screen ? runs.get(runDetailState.runId) : null;
-      if (cur && cur.pipelineId === r.pipelineId) paintRdHeader(screen, cur);
-    });
-  } else if (lbl) lbl.textContent = paused ? 'Resume' : 'Pause';
-  // Slice 16 (D10): More ways to resume says the run waits for its turn, from the same slice info.
-  paintMenuTurn(screen.querySelector('.rd-resume-menu'), lbl && paused ? heldTurnOf(r.pipelineId) : null);
+  if (lbl) lbl.textContent = paused ? 'Resume' : 'Pause';
   // A total-budget pause is 403'd by the server until the window resets or the
   // limit is raised, so Resume is disabled up front.
   const totalBlocked = paused && r.pauseReason === 'cost_total' && budgetState.budget?.blocked;
@@ -42111,17 +40774,14 @@ function runsNeedsInput() {
     history: Array.isArray(state.historyAll) ? state.historyAll : [],
     active: liveRuns().map((r) => ({ runId: r.runId })),
     designs: flagOn('design') ? designActivity.items() : [],
-    // Slice 7 (owner direction): a feature held for your confirmation counts in the Runs badge, flag on only.
-    // Activity's lists and count read needsYouItems / activityCounts: they leave out a run held for its turn (slice 16)
-    // and ignore the held-for-confirmation groups.
-    // Plan 04 Δ1: a stopped run sequence needs you whatever the flag (one stop, one item).
+    // Plan 04 Δ1: a stopped run sequence needs you (one stop, one item).
     groups: needsYouGroups(),
   };
 }
-/** The run groups the Needs you and Activity lists read: every one with the small-runs flag on, else the run sequences. */
+/** The run groups the Needs you and Activity lists read: the run sequences (a stopped one needs you). */
 function needsYouGroups() {
   const all = Array.isArray(state.runGroups) ? state.runGroups : [];
-  return flagOn('shaperSmallRuns') ? all : all.filter((g) => g && g.kind === 'sequence');
+  return all.filter((g) => g && g.kind === 'sequence');
 }
 function runsNeedsCount() {
   return countNeedsYou(runsNeedsInput());
@@ -43144,11 +41804,11 @@ const navLinks = $$('.nav button[data-nav], #acct-settings');
 // guardrails LEFT this array: it is a Settings tab now, reached as #settings/guardrails
 // (old addresses redirect — see MOVED_ROUTES). The Add-ons pages went the other way:
 // Settings tabs once, pages of their own now (Providers then became a tab of Models).
-const VIEW_NAMES = ['chat', 'design', 'new', 'getting-started', 'runs', 'running', 'schedules', 'history', 'stats', 'team-metrics', 'team-policy', 'workflows', 'requirements', 'workspaces', 'workspace-create', 'projects', 'settings', 'marketplace', 'connectors', 'models', 'profile', 'feature', 'group'];
-// One Runs page, five route names: the bare list (#runs), the two run routes every deep link already uses
-// (#running/<id>…, #history/<projectKey>/<id>…) and the group page's two (#feature/<id>…, #group/<id>…, run 3 D1).
-// All five render the `data-view="runs"` section and light the one Runs nav button.
-const RUNS_VIEWS = new Set(['runs', 'running', 'history', 'feature', 'group']);
+const VIEW_NAMES = ['chat', 'design', 'new', 'getting-started', 'runs', 'running', 'schedules', 'history', 'stats', 'team-metrics', 'team-policy', 'workflows', 'requirements', 'workspaces', 'workspace-create', 'projects', 'settings', 'marketplace', 'connectors', 'models', 'profile', 'group'];
+// One Runs page, four route names: the bare list (#runs), the two run routes every deep link already uses
+// (#running/<id>…, #history/<projectKey>/<id>…) and the group page's (#group/<id>…, run 3 D1).
+// All four render the `data-view="runs"` section and light the one Runs nav button.
+const RUNS_VIEWS = new Set(['runs', 'running', 'history', 'group']);
 // The Add-ons pages (sidebar group "Add-ons"): Settings tabs once, pages of their own now.
 const ADDON_VIEWS = ['marketplace', 'connectors', 'models'];
 const viewSection = (name) => (RUNS_VIEWS.has(name) ? 'runs' : name);
@@ -43281,6 +41941,8 @@ function settingsParamFor(tab, sub = '') {
 }
 // null for a page's own address; otherwise the [view, param] an old one means now.
 function redirectRoute(view, param = '') {
+  // The old Shaper's feature page is gone: #feature/<id> (a link in an old chat or notice) opens the Runs list.
+  if (view === 'feature') return ['runs', ''];
   const path = param ? `${view}/${param}` : view;
   for (const [from, to] of Object.entries(MOVED_ROUTES)) {
     if (path !== from && !path.startsWith(`${from}/`)) continue;
@@ -43319,8 +41981,6 @@ let currentSettingsTab = null;
 
 function showView(name, param = '') {
   if (name !== 'new' || !newPipelinePrefill) state.pinWorkflowId = null;   // U-T4: Run it once's pin lasts only for that New run (a hand-off sets it again)
-  // Runs redesign slice 4 (D16): #feature/ID is the group page; a bare #feature goes to Chat.
-  if (name === 'feature' && !param) return showView('chat', '');
   if (name === 'group' && !param) return showView('runs', '');
   // A caller that still names a Settings tab that became a page ('settings' + 'providers…')
   // lands on that page: parseSettingsParam would read the unknown tab as General.
@@ -43416,8 +42076,7 @@ function showView(name, param = '') {
   // so there the close is instant, as before.
   if (currentShownView === 'history' && name !== 'history') closeHistDetail({ instant: name !== 'runs' });
   // Run 3 (D2): the group page's pane, the same way.
-  const groupRoute = (n) => n === 'feature' || n === 'group';
-  if (groupRoute(currentShownView) && !groupRoute(name)) closeGroupPane({ instant: name !== 'runs' });
+  if (currentShownView === 'group' && name !== 'group') closeGroupPane({ instant: name !== 'runs' });
   // Same for the Projects track: leaving must not park a project page mid-slide behind the next
   // view, and its Memory controller must not outlive the view.
   if (currentShownView === 'projects' && name !== 'projects') closeProjDetail({ instant: true });
@@ -43512,12 +42171,9 @@ function showView(name, param = '') {
       }
     } else if (name === 'history') {
       routeHistoryDetail(param, { instant: entering });
-    } else if (name === 'feature' || name === 'group') {
-      const [rawId, tab = 'runs', third] = String(param).split('/');
-      // Shaper slice 7 (D6): only #feature/ID/requirements/ship reveals the Ship card; any other third segment is ignored.
-      const at = name === 'feature' && tab === 'requirements' && third === 'ship' ? 'ship' : '';
-      // Coming back from another view: the hidden page skipped frames, so the Overview's Shaper view repaints (D14).
-      openGroupPane(name, decodeURIComponent(rawId), tab, { reentered: prevView !== 'feature' && prevView !== 'group', at });
+    } else if (name === 'group') {
+      const [rawId, tab = 'runs'] = String(param).split('/');
+      openGroupPane(name, decodeURIComponent(rawId), tab);
     }
     paintRunsList();
     syncRunsPane();
@@ -45588,9 +44244,7 @@ function mountChatHome() {
       threads: chatHomeThreads,
       workflows: chatHomeWorkflows,
       flags: chatHomeFlags,
-      threadForRun: async (ref) => (await featureThreadFor(ref)) || findFollowingThread((...args) => fetch(...args), ref),
-      homeForRun: featureHomeFor,                                         // slice 7 (D11): with a chat-less feature's id
-      openFeature: (id) => { location.hash = groupHrefOf({ groupKind: 'feature', groupId: id }); },
+      threadForRun: (ref) => findFollowingThread((...args) => fetch(...args), ref),
       openThread: (id) => openChat({ threadId: id }),
       openRunPanel: (ref, opts) => chatDeps.openRunPanel(ref, opts),     // P4 swaps chatDeps.openRunPanel for the panel
       setIntent: (id, opts) => chatIntent.set(id, opts),
@@ -45599,8 +44253,6 @@ function mountChatHome() {
       // through goRunsList (runsUi.skipRestore), as "Show in Runs" does.
       navigate: (hash) => { const to = String(hash || '').replace(/^#/, ''); if (to === 'runs') goRunsList(); else location.hash = to; },
       level: () => currentLevel(),
-      plans: chatHomePlans,
-      mountFeature: mountShapeFeature,
       addProject: () => { void addProjectFlow({ mode: 'new', onAdded: scopeChatTo }); },
       presets: chatHomePresets,
       usePreset: (id) => void usePresetOnNewRun(id),   // Settings › Presets' Use path (D14)
@@ -45721,9 +44373,7 @@ function chatHomeFinishedHere(hist) {
 function chatHomeTile(r) {
   const g = runsGroupFor({ pipelineId: r.pipelineId || '', projectDir: r.projectDir || '', workspaceId: r.kind === 'workspace-run' ? (r.workspaceId || '') : '' });
   const tpl = r.stepper && r.stepper.template;
-  const info = r.pipelineId ? sliceInfoFor(r.pipelineId, () => chatHome?.update()) : null;   // the home's own repaint
-  return { ...askRunSnapshot(r), key: `live:${r.runId}`, project: g.name || '', workflow: (tpl && tpl.name) || '',
-    ...(info ? { slice: { index: info.index, total: info.total, title: info.sliceTitle } } : {}) };
+  return { ...askRunSnapshot(r), key: `live:${r.runId}`, project: g.name || '', workflow: (tpl && tpl.name) || '' };
 }
 /** A History row that needs you (paused, or its PR fails checks or conflicts; its run not live in this tab): the tile's stand-in, no graph. */
 function chatHomeHistTile(p) {
@@ -45746,12 +44396,6 @@ async function chatHomeThreads() {
   const res = await fetch('/api/ask/threads?limit=6');
   const data = await safeJson(res);
   return res.ok && data && Array.isArray(data.threads) ? data.threads : [];
-}
-/** The Plans tab's rows (gated GET /api/shape/plans): a shaped run per Chat card, with its feature view. */
-async function chatHomePlans() {
-  const res = await fetch('/api/shape/plans');
-  const data = await safeJson(res);
-  return res.ok && data && Array.isArray(data.plans) ? data.plans : [];
 }
 async function chatHomeWorkflows() {
   const [list, all, scripts] = await Promise.all([
@@ -45830,8 +44474,6 @@ askPanel = createAskPanel({
   // The picker's "More harnesses": the Models view with Add model on that harness. OpenCode lists its own models, so
   // it opens at that list; every other sign-in opens at step 1 with the harness picked.
   openAddModel: (engine) => { askSide?.uncover(); addModelOn(engine); },
-  // The run card's model pickers read readiness (status words, broker locks) from the same cache as the resume menus.
-  engineRows: readyEngineRows,
   loadMarkdown: loadAskMarkdown,
   hljsLoader: diffHljsLoader,
   storage: localStorage,

@@ -1418,17 +1418,24 @@ async function cmdDoctor() {
     process.stderr.write(`worca doctor: v1-run sweep failed: ${err?.message || err}\n`);
   }
   try {
-    // Plan 08, C6: how much old Shaper work is open. Read only; a later version closes it at start-up (08-5).
-    const { oldShaperWork } = await import('../core/db.mjs');
-    const w = oldShaperWork();
-    const n = (k, one, many = `${one}s`) => (k ? [`${k} ${k === 1 ? one : many}`] : []);
-    const open = [...n(w.features.length, 'feature'), ...n(w.runs.length, 'run'), ...n(w.tickets.length, 'queued run'), ...n(w.schedules.length, 'schedule')];
-    const naming = [...n(w.presets.length, 'preset'), ...n(w.projects.length, 'project default')];
-    const many = naming.length > 1 || w.presets.length + w.projects.length > 1;
-    const tail = (naming.length ? ` ${naming.join(' and ')} ${many ? 'name' : 'names'} the old Shaper.` : '')
-      + (w.workflows.length ? ` ${n(w.workflows.length, 'saved workflow')[0]} ${w.workflows.length === 1 ? 'uses' : 'use'} a step that leaves with it: ${w.workflows.map((x) => `"${x.name}"`).join(', ')}.` : '');
-    out((w.total ? `old Shaper work still open: ${open.join(', ')}. A later version of Worca closes it at start-up. Finished runs, branches and pull requests stay.` : `old Shaper work: none${tail ? '.' : ''}`)
-      + tail);
+    // Plan 08, C7: the ladder's step, run here too (a database stamped past 116 by another checkout never ran it), then
+    // the staged files of the features it closed. One transaction: a failure leaves nothing half closed. The folders go
+    // only after the COMMIT: a rolled-back step must not lose them.
+    const { getDb, closeOldShaperWork, removeClosedFeatureFiles, oldShaperClosedText } = await import('../core/db.mjs');
+    const db = getDb();
+    let rec = null;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      rec = closeOldShaperWork(db);
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch { /* the throw below is the report */ }
+      throw err;
+    }
+    const removed = removeClosedFeatureFiles(db);
+    const pieces = rec ? rec.features.length + rec.runs.length + rec.tickets.length + rec.schedules.length : 0;
+    out(!rec ? 'old Shaper work: none' : pieces ? `closed ${pieces} piece(s) of old Shaper work` : oldShaperClosedText(rec));
+    if (removed) out(`removed ${removed} folder(s) of staged files`);
   } catch (err) {
     process.stderr.write(`worca doctor: old Shaper check failed: ${err?.message || err}\n`);
   }
@@ -4019,12 +4026,6 @@ async function main() {
     const { assertRunnableWorkflow } = await import('../core/workflows.mjs');
     try { row = await assertRunnableWorkflow(flags.workflow); }
     catch (err) { fail(`${err && err.message ? err.message : String(err)}`); }
-  }
-  if (flags.workflow) {
-    const { isShapeWorkflowId } = await import('../core/shape/run.mjs');
-    if (isShapeWorkflowId(flags.workflow)) {
-      fail(`workflow "${flags.workflow}" is started from the worca app (POST /api/run with shape), not the CLI`);
-    }
   }
   // A plan needs a workflow that takes one (C12, 03-6 Δ3): no --workflow means Default, which writes its own plan.
   let planRow = row;

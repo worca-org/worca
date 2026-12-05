@@ -9,7 +9,7 @@
 // unhandledRejection handler. The server's own consts (askDeferred, …) are read inside functions only: this module and
 // ui/server.mjs import each other.
 import {
-  appendMessage as askAppendMessage, findCard as askFindCard, findRunLinksByPipeline as askFindRunLinksByPipeline,
+  appendMessage as askAppendMessage, findRunLinksByPipeline as askFindRunLinksByPipeline,
   findRunQuestionCards as askFindRunQuestionCards, getMessage as askGetMessage, getRunLink as askGetRunLink,
   getThread as askGetThread, newAskId,
 } from '../../../src/core/ask/store.mjs';
@@ -39,15 +39,9 @@ import {
  *  and the slot wait; `start`, when set, replaces startAskTurn (06-3 Δ11: a start that throws). */
 export const _testing = { seen: null, now: () => Date.now(), start: null };
 
-/** The run proposal card a link was started from (its `card`), or null. */
-function linkCard(threadId, cardId) {
-  if (!cardId) return null;
-  try { return askFindCard(threadId, cardId)?.block?.card || null; } catch { return null; }
-}
-
 /** Whether a link's run questions are cards (C4): the follower's waiting notice is then not posted. */
 export function carded(link) {
-  return !!link && runQuestionsAsCards({ origin: link.origin, card: linkCard(link.threadId, link.cardId) });
+  return !!link && runQuestionsAsCards({ origin: link.origin });
 }
 
 /** The follower's sink. 06-2: a run that asks posts its question card (C4). 06-3: it wakes the chat (C12). */
@@ -57,8 +51,7 @@ export function runFollowerEvent(link, event, orch) {
   if (event.kind === 'asked' && carded(link)) {
     postQuestionCard(link, event.question || {}, orch);
     // Δ3: one macrotask later. The harness emits `question` before it sets the pending question and arms Away mode,
-    // all synchronously, so the away gate must read the run after that. Δ4: only a carded link (a card with `shape` or
-    // `nudge` keeps its question on the run card, so the woken text would be wrong).
+    // all synchronously, so the away gate must read the run after that. Δ4: only a carded link.
     const ev = askedEvent(link, event.question || {}, orch);
     setImmediate(() => { startRunEventTurn(link.threadId, ev, { origin: link.origin }).catch(() => {}); });
   } else if (event.kind === 'ended' && link.origin === 'card') {
@@ -402,7 +395,7 @@ export function runQuestionResolved(entry, pq, { reason, by = null, payload = nu
     const pipelineId = entry && entry.pipelineId;
     if (!pipelineId || !pq) return;
     const threads = new Set(askFindRunLinksByPipeline(pipelineId)
-      .filter((l) => runQuestionsAsCards({ origin: l.origin, card: linkCard(l.threadId, l.cardId) })).map((l) => l.threadId));
+      .filter((l) => runQuestionsAsCards({ origin: l.origin })).map((l) => l.threadId));
     if (!threads.size) return;
     for (const { threadId, block } of askFindRunQuestionCards(pipelineId, pq.id)) {
       if (!threads.has(threadId) || block.state !== 'proposed') continue;

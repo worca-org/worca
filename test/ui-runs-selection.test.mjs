@@ -30,7 +30,7 @@ test('selection: toggle, select all, prune rows that left the list', () => {
 
 test('the bar: "2 selected", per-action counts, a group stop counts its waiting members, skips named in the title', () => {
   const targets = [
-    { id: 'g', title: 'Feature', state: 'working', groupId: 'feat_1', groupKind: 'feature', members: [
+    { id: 'g', title: 'Group', state: 'working', groupId: 'g_1', groupKind: 'user', members: [
       { id: 'p1', title: 'S1', state: 'working' }, { id: 't2', title: 'S2', state: 'waiting' }] },
     { id: 'h', title: 'Old', state: 'merged', pipelineId: 'h' },
   ];
@@ -39,7 +39,7 @@ test('the bar: "2 selected", per-action counts, a group stop counts its waiting 
   assert.deepEqual([bar.stop.count, bar.archive.count, bar.delete.count], [2, 1, 2]);
   assert.equal(bar.archive.title, 'Skipped 1 still running: S1. Skipped 1 not started yet: S2.');
   assert.deepEqual(bulkBody('stop', targets), { action: 'stop', targets: [{ pipelineId: 'h', runId: null, ticketId: null }],
-    groups: [{ id: 'feat_1', kind: 'feature', title: 'Feature' }] });
+    groups: [{ id: 'g_1', kind: 'user', title: 'Group' }] });
 });
 
 test('a plain Run-after chain is sent as a group with its member refs, so the server cancels its waiting members', () => {

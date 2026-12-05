@@ -30,7 +30,6 @@ export const PAGE_TITLES = Object.freeze({
   'workspace-create': 'New workspace',
   settings: 'Settings',
   profile: 'Profile',
-  feature: 'Runs',
   group: 'Runs',
 });
 

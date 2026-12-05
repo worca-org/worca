@@ -1414,11 +1414,11 @@ function firstMeaningfulLine(text) {
  * ~20 orchestrator call sites need no edit (A4).
  * @param {string} pipelineDir
  * @param {string} markdownLine
- * @param {{actor?: string|null, meta?: object|null}} [opts] who acted, and the feature log's record (Shaper D7)
+ * @param {{actor?: string|null}} [opts] who acted
  * @returns {Promise<void>}
  */
-export async function appendAudit(pipelineDir, markdownLine, { actor = null, meta = null } = {}) {
-  appendAuditById(resolvePipelineId(pipelineDir), markdownLine, { actor, meta });
+export async function appendAudit(pipelineDir, markdownLine, { actor = null } = {}) {
+  appendAuditById(resolvePipelineId(pipelineDir), markdownLine, { actor });
 }
 
 /**
@@ -1426,21 +1426,15 @@ export async function appendAudit(pipelineDir, markdownLine, { actor = null, met
  * `actor` = who did it (identity.mjs; 'local' allowed), stored in its own column always;
  * the line's text names the person only when they are not 'local' (byActor), so the
  * History view and the markdown export read "Paused by ada@example.com." Best-effort.
- * `meta` (Shaper D7): a plain object stored as JSON in its own column (the feature log's record); over
- * META_MAX characters it is stored without its `facts`. Anything else stores NULL, the INSERT as before.
  */
-export function appendAuditById(id, markdownLine, { actor = null, meta = null } = {}) {
+export function appendAuditById(id, markdownLine, { actor = null } = {}) {
   if (!id) return;
   const ts = new Date().toISOString();
   const text = String(markdownLine ?? '').trim();
   const who = typeof actor === 'string' && actor ? actor.slice(0, 200) : null;
   try {
-    const record = metaJson(meta);
     tx(() => {
-      if (record) {
-        getDb().prepare('INSERT INTO pipeline_events (pipeline_id, ts, text, actor, meta) VALUES (?, ?, ?, ?, ?)')
-          .run(id, ts, text, who, record);
-      } else if (who) {
+      if (who) {
         getDb().prepare('INSERT INTO pipeline_events (pipeline_id, ts, text, actor) VALUES (?, ?, ?, ?)')
           .run(id, ts, text, who);
       } else {
@@ -1449,23 +1443,6 @@ export function appendAuditById(id, markdownLine, { actor = null, meta = null } 
       }
     });
   } catch { /* audit is best-effort; never break a run on a logging failure */ }
-}
-
-const META_MAX = 4096;
-/** The stored text of an audit row's `meta`: JSON of a plain object (without `facts` when over META_MAX), else null. */
-function metaJson(meta) {
-  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
-  const json = JSON.stringify(meta);
-  if (json.length <= META_MAX) return json;
-  const rest = { ...meta };
-  delete rest.facts;
-  return JSON.stringify(rest);
-}
-
-/** True when metaJson stores `meta` whole (its facts kept); what it stores as NULL has no size and fits. */
-export function metaFits(meta) {
-  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return true;
-  return JSON.stringify(meta).length <= META_MAX;
 }
 
 /** Resolve the 8-hex pipeline id for a run dir: cache hit, else parse the basename. */
@@ -1524,12 +1501,12 @@ export async function writeState(pipelineDir, stateObj, { prWatchRunId = null, r
       INSERT INTO pipelines (id, project_key, workspace_key, target, title, base_name,
         date_prefix, status, phase, cycle, started_at, updated_at, total_cost_usd,
         total_active_ms, prompt, branch, workspace_meta, stepper, tools, resume_point,
-        source_type, source_ref, guardrails_id, outcome, human_hours, started_by, shape_stats, run_size, run_setup, review_stats, pr_auto, rerun_of, plan_ref, extras_names, is_test,
+        source_type, source_ref, guardrails_id, outcome, human_hours, started_by, run_setup, review_stats, pr_auto, rerun_of, plan_ref, extras_names, is_test,
         elapsed_ms, elapsed_since, finished_at)
       VALUES (@id,@project_key,@workspace_key,@target,@title,@base_name,@date_prefix,
         @status,@phase,@cycle,@started_at,@updated_at,@total_cost_usd,@total_active_ms,
         @prompt,@branch,@workspace_meta,@stepper,@tools,@resume_point,
-        @source_type,@source_ref,@guardrails_id,@outcome,@human_hours,@started_by,@shape_stats,@run_size,@run_setup,@review_stats,@pr_auto,@rerun_of,@plan_ref,@extras_names,@is_test,
+        @source_type,@source_ref,@guardrails_id,@outcome,@human_hours,@started_by,@run_setup,@review_stats,@pr_auto,@rerun_of,@plan_ref,@extras_names,@is_test,
         COALESCE(@elapsed_ms, 0),@elapsed_since,
         CASE WHEN @status = 'done' THEN @updated_at END)
       ON CONFLICT(id) DO UPDATE SET
@@ -1544,9 +1521,7 @@ export async function writeState(pipelineDir, stateObj, { prWatchRunId = null, r
         resume_point=excluded.resume_point,
         outcome=excluded.outcome,
         finished_at=CASE WHEN excluded.status='done' THEN COALESCE(pipelines.finished_at, excluded.updated_at) ELSE pipelines.finished_at END,
-        shape_stats=COALESCE(excluded.shape_stats, shape_stats),
         review_stats=COALESCE(excluded.review_stats, review_stats),
-        run_size=COALESCE(excluded.run_size, run_size),
         base_name=COALESCE(excluded.base_name, base_name),
         date_prefix=COALESCE(excluded.date_prefix, date_prefix)
     `).run({ ...toPipelineRow(obj), run_setup: typeof runSetup === 'string' ? runSetup : null, pr_auto: prAuto ? JSON.stringify(prAuto) : null,
@@ -2136,9 +2111,6 @@ function toPipelineRow(o) {
     source_ref: s(o.sourceMeta),
     guardrails_id: o.guardrailsId ?? null,
     started_by: o.startedBy ?? null,
-    // Shaper D28: a writer without them (an unshaped run, a pre-results persist) keeps the column (COALESCE)
-    shape_stats: o.shapeStats ? s(o.shapeStats) : null,
-    run_size: o.runSize ?? null,
     // #990 s6: the run's per-role review counts, never finding prose; a persist without rounds keeps the column (COALESCE)
     review_stats: (() => { const r = runReviewStats(o.roleReviews); return r ? s(r) : null; })(),
     // §5.9 outcome: the derived run-level v2 facts, so a rehydrated state matches
@@ -3199,8 +3171,6 @@ function rowToState(row) {
   state.runEngine = runEngineOfRow(row);
   const runEngines = runEnginesOfRow(row);
   if (runEngines) state.runEngines = runEngines;
-  // Shaper D28: only a shaped run carries shapeStats (run_size is write-only: Statistics reads the column)
-  if (row.shape_stats) state.shapeStats = j(row.shape_stats, null);
   if (row.rerun_of) state.rerunOf = resolveRerunOf(row.rerun_of);   // one lookup, only for a rerun; a source never lists its reruns
   if (row.plan_ref) {   // plan 03 C4: the plan the run was given; an unreadable value reads as none
     const ref = parsePlanRef(row.plan_ref);

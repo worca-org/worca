@@ -1,6 +1,5 @@
 [
   {"file": "test/git-sync.test.mjs", "test": "a timed-out fetch kills its whole process group …", "symptom": "~780 ms budget; about 1 in 3 even alone, on the untouched checkpoint too", "alone": "fails alone too"},
-  {"file": "test/ui-chat-run-card.test.mjs", "test": "feature card: an answered step shows once …", "symptom": "ReferenceError: setShapeFirst is not defined (missing helper in the test)", "alone": "fails alone too"},
   {"file": "test/api-mcp-pipeline.test.mjs", "test": "*", "symptom": "file-level ENOTEMPTY rmdir …/.git temp cleanup race under full-suite load; every named test passes", "alone": "environment"},
   {"file": "test/orchestrator-workspace.test.mjs", "test": "*", "symptom": "after() hook deepEquals the machine-wide git worktree list; another worca run adds or removes a worktree", "alone": "environment"},
   {"file": "test/wsmap-redact.test.mjs", "test": "redactSecrets and redactLines stay linear on long single-line input (ReDoS guard)", "symptom": "wall-clock ReDoS budget under full-suite load", "alone": "passes alone"},

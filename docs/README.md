@@ -21,7 +21,7 @@ Start with the [project README](../README.md) for what Worca is and a quick star
 - [Workflows, agents and scripts](workflows.md) — the built-in agents, the workflow editor and composer chat, sharing, and the Presentation, Architecture (C4) and Promo video workflows
 - [Scripts](scripts.md) — script cards that run your own program instead of an agent, the Library's Scripts tab, testing a script by itself
 - [Run presets](run-presets.md) — a named New run setup you pick instead of filling the form
-- [Shaper](shape-it-first.md) — plan a task with Worca before it builds, in Chat, and cut a large one into slices
+- [Shaper](workflows.md#shaper) — a built-in workflow that turns a large task into plans and changes no code
 - [Scheduled runs](scheduled-runs.md) — start a run later, once or on a repeat, from the web UI, the CLI or the API
 - [Run sequences](run-sequences.md) — 2 to 20 runs for one project, each started on the branch of the one before
 - [Git event automations](git-automations.md) — start a workflow when an issue is opened or a pull request is created, and Auto-handle (Labs)

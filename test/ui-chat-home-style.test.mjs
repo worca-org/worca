@@ -104,10 +104,6 @@ test('a flat white Chat page: .chat-page paints --panel, and no aurora is styled
   assert.doesNotMatch(home, /aurora/i);
 });
 
-test('a feature card opened in Chat › Plans draws no border of its own: the Ship card inside keeps the one border (impl review 2)', () => {
-  assert.match(css, /(?:^|[,}\s])\.chat-home-plan \.shape-feature\{[^}]*border:0;/);
-});
-
 test('the "More you can do" cards are still gradient pictures: one per card, light scheme, no border, nothing moves', () => {
   const b = block().replace(/\/\*[\s\S]*?\*\//g, '');
   assert.match(b, /\.chat-home-promo\{[^}]*border:0;[^}]*background:var\(--field\) center\/cover no-repeat;[^}]*color-scheme:light;/,

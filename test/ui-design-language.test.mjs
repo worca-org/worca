@@ -374,17 +374,17 @@ test('switch: one 32x18 pill track and a round knob (B6)', () => {
 });
 
 // One border level per card (B2). Inputs, buttons and segments keep theirs.
-const CARD_HOSTS = /\.(?:ask-card|chat-rc|shape-feature|chat-widget)(?![\w-])/;
+const CARD_HOSTS = /\.(?:ask-card|chat-rc|chat-widget)(?![\w-])/;
 const OWN_BORDER = /\b(?:btn|seg|textarea|input|select|field|switch|kbd)\b|input|textarea|select|:focus/;
-const IN_CARD = ['.qpanel', '.qblock', '.af-choice', '.af-form', '.issue-detail', '.opt-row', '.shape-plan-notes',
-  '.outline-slice', '.shape-plan-outline-change', '.chat-rc-result', '.shape-card'];
+// M5: the old Shaper's nested boxes (.shape-plan-notes, .outline-slice, .shape-plan-outline-change, .shape-card) left.
+const IN_CARD = ['.qpanel', '.qblock', '.af-choice', '.af-form', '.issue-detail', '.opt-row', '.chat-rc-result'];
 test('no bordered box inside a bordered card (B2)', () => {
   const bad = ALL.filter((r) => splitTop(r.sel).some((s) => CARD_HOSTS.test(s) && s.trim().split(/\s+/).length > 1
       && !OWN_BORDER.test(s.trim().split(/\s+/).at(-1))))
     .flatMap((r) => decls(r.body, 'border').filter(([, v]) => !/^(?:0|none)\b/.test(v)).map(([, v]) => where(r, v)));
   assert.deepEqual(bad, []);
   // The one in-card override (D16) names every nested box and drops its border.
-  const ov = ALL.find((r) => r.sel.startsWith(':is(.ask-card,.chat-rc,.shape-feature) :is('));
+  const ov = ALL.find((r) => r.sel.startsWith(':is(.ask-card,.chat-rc) :is('));
   assert.ok(ov, 'the in-card override rule exists');
   for (const c of IN_CARD) assert.ok(ov.sel.includes(`${c},`) || ov.sel.includes(`${c})`), `${c} is in the override`);
   assert.match(ov.body, /border:0;/);
@@ -1086,19 +1086,7 @@ test('chat cards: tight radii — no pill, nothing past the card corner, the run
   assert.deepEqual(bad, []);
 });
 
-test('run proposal: the shared field and one form grid (#959)', () => {
-  const body = (sel) => (ALL.find((r) => r.sel === sel && !r.media) || {}).body || '';
-  assert.equal(ALL.some((r) => r.sel === '.ask-rp :is(select,input[type="text"])'), false, 'no card-own control skin');
-  assert.match(body('.ask-rp-grid'), /grid-template-columns:repeat\(auto-fit,minmax\(min\(100%,200px\),1fr\)\)/);
-  assert.equal(ALL.some((r) => /\.ask-rp-grid\.(?:two|wf-row)/.test(r.sel) && /grid-template-columns/.test(r.body)), false, 'no per-row grid');
-  assert.equal(ALL.some((r) => r.media && /\.ask-rp-grid/.test(r.sel) && /grid-template-columns/.test(r.body)), false, 'no media override: auto-fit stacks');
-  assert.match(body('.ask-rp-field:has(> .switch-row)'), /grid-column:1 \/ -1;/);
-  assert.match(body('.ask-rp-label'), /white-space:nowrap;/);
-  assert.match(body('.ask-rp-ctl > span:first-child'), /white-space:nowrap;/);
-  assert.equal(ALL.some((r) => r.sel === '.ask-rp-tags' && /nowrap|overflow-x/.test(r.body)), false, 'the tags wrap');
-});
-
-// ---- Shaper small runs s4 (R-ux-1, R-ux-5): the status dot guide is checked against the CSS; the dashed ring and the ink ring ----
+// ---- Shaper small runs s4 (R-ux-1): the status dot guide is checked against the CSS ----
 const dotModifiers = () => [...new Set([...css.matchAll(/\.status-dot\.is-([a-z][a-z-]*)/g)].map((m) => m[1]))].sort();
 const guideDots = () => {
   const guide = readFileSync(join(ROOT, 'docs/design-system.md'), 'utf8');
@@ -1108,17 +1096,18 @@ const guideDots = () => {
   assert.match(section, /\|\s*Dot\s*\|\s*Class\s*\|\s*Means\s*\|/, 'the table header is | Dot | Class | Means |');
   return [...section.matchAll(/^\|[^|\n]*\|\s*`\.status-dot\.is-([a-z-]+)`\s*\|/gm)].map((m) => m[1]).sort();
 };
-test('the guide\'s status dot table lists exactly the .status-dot.is-* modifiers of the served CSS, the dashed ring and the ink ring included', () => {
-  assert.ok(dotModifiers().includes('dashed-ring'));
-  assert.ok(dotModifiers().includes('ink-ring'));
+test('the guide\'s status dot table lists exactly the .status-dot.is-* modifiers of the served CSS', () => {
+  // M5: the dashed ring and the ink ring were the old Shaper's run status marks (status-dot.mjs markDot): gone with it.
+  assert.equal(dotModifiers().includes('dashed-ring'), false);
+  assert.equal(dotModifiers().includes('ink-ring'), false);
   assert.ok(dotModifiers().includes('pulse'));
   assert.deepEqual(guideDots(), dotModifiers());
 });
-test('every dot value of RUN_STATES, RUN_MARK_DOTS and DONE_CHECK has a .status-dot.is-* rule', async () => {
+test('every dot value of RUN_STATES and DONE_CHECK has a .status-dot.is-* rule', async () => {
   const { RUN_STATES } = await import('../src/shared/run-model.mjs');
-  const { RUN_MARK_DOTS, DONE_CHECK } = await import('../ui/public/status-dot.mjs');
+  const { DONE_CHECK } = await import('../ui/public/status-dot.mjs');
   const have = new Set(dotModifiers());
-  const want = [...Object.values(RUN_STATES).map((v) => v.dot), ...Object.values(RUN_MARK_DOTS).map((v) => v.dot), DONE_CHECK.dot];
+  const want = [...Object.values(RUN_STATES).map((v) => v.dot), DONE_CHECK.dot];
   assert.deepEqual([...new Set(want)].filter((d) => !have.has(d)), []);
 });
 test('the green check: 16px, --green, the glyph in --on-signal, no animation', () => {
@@ -1136,350 +1125,8 @@ test('the green check: 16px, --green, the glyph in --on-signal, no animation', (
   assert.match(glyph.body, /stroke:\s*var\(--on-signal\)/, 'the check is dark on --green (D5)');
   assert.equal(ALL.some((x) => /is-done-check/.test(x.sel) && /animation/.test(x.body)), false, 'no animation');
 });
-test('the dashed ring: 12px, tokens only (--ink-3), cut by a mask, no shadow, no animation', () => {
-  const r = ALL.find((x) => x.sel === '.status-dot.is-dashed-ring' && !x.media);
-  assert.ok(r, 'the rule exists');
-  assert.match(r.body, /width:\s*12px/);
-  assert.match(r.body, /height:\s*12px/);
-  assert.match(r.body, /color:\s*var\(--ink-3\)/);
-  assert.match(r.body, /mask/);
-  assert.doesNotMatch(r.body, /box-shadow|animation|#[0-9a-f]{3,8}\b|rgb\(/i);
-});
-test('the ink ring (the run with the turn): the --ink token, 8px dot scale like the grey ring, no animation', () => {
-  const r = ALL.find((x) => x.sel === '.status-dot.is-ink-ring' && !x.media);
-  assert.ok(r, 'the rule exists');
-  assert.match(r.body, /color:\s*var\(--ink\)/);
-  assert.match(r.body, /box-shadow:\s*inset 0 0 0 2px currentColor/);
-  assert.doesNotMatch(r.body, /animation|#[0-9a-f]{3,8}\b|rgb\(/i);
-});
-test('one-line rows: the dashed ring lines up like the 12px symbol dots on the Chat card and the feature page', () => {
-  const shape = readFileSync(join(ROOT, 'ui/public/shape/shape-it.css'), 'utf8');
-  assert.match(shape, /\.chat-rc-members \.run-members\.is-one-line > \.run-member > \.status-dot\.is-dashed-ring[^{]*\{margin-top:4px;\}/);
-  assert.match(shape, /div\.gpage-runs \.run-members\.is-one-line > \.run-member > \.status-dot\.is-dashed-ring[^{]*\{margin-top:4px;\}/);
-});
 
-// ---- Shaper small runs s8 (R-ux-2): the run row link marks: the guide, the bar, the kept row and the focus ring ----
-const LINK_HOSTS = ['.chat-rc-members', 'div.gpage-runs'];
-/** Every single selector of the served CSS that names `host`, with its rule. */
-const linkSelectors = (host) => ALL.flatMap((r) => splitTop(r.sel).filter((s) => s.includes(host)).map((s) => ({ s, r })));
-/** One host's bar rules: the ::before of a link row, matched by `match`. */
-const barRules = (host, match = /\.run-member\[data-(?:run|link)[^\]]*\][^\s]*::before$/) => linkSelectors(host).filter(({ s }) => match.test(s));
-const bodies = (list) => list.map(({ r }) => r.body).join(';');
-const has = (body, prop, value) => decls(body, prop).some(([, v]) => value.test(v));
-
-test('s8: the guide\'s "Run row link marks (checked)" table lists exactly the [data-link…] attributes of the served CSS', () => {
-  const inCss = [...new Set([...css.matchAll(/\[(data-link(?:-kept)?(?:="[a-z]+")?)\]/g)].map((m) => m[1]))]
-    .filter((a) => a !== 'data-link').sort();   // a bare [data-link] is "any mark", not one of them
-  assert.deepEqual(inCss, ['data-link-kept', 'data-link="by"', 'data-link="on"']);
-  const guide = readFileSync(join(ROOT, 'docs/design-system.md'), 'utf8');
-  const at = guide.indexOf('### Run row link marks (checked)');
-  assert.ok(at >= 0, 'the guide heading is "### Run row link marks (checked)"');
-  const section = guide.slice(at).split(/\n### /)[0];
-  assert.match(section, /\|\s*Mark\s*\|\s*Attribute\s*\|\s*Means\s*\|/, 'the table header is | Mark | Attribute | Means |');
-  assert.deepEqual([...section.matchAll(/^\|[^|\n]*\|\s*`(data-link[^`]*)`[^|\n]*\|/gm)].map((m) => m[1]).sort(), inCss);
-});
-
-test('s8 bar: a 3px ink ::before left of the row, out of the layout, under both hosts', () => {
-  for (const host of LINK_HOSTS) {
-    const body = bodies(barRules(host));
-    assert.ok(body, `${host}: the bar rule exists`);
-    for (const [prop, value] of [['position', /^absolute$/], ['pointer-events', /^none$/], ['width', /^3px$/], ['color', /^var\(--ink\)$/],
-      ['left', /^-8px$/], ['top', /^8px$/], ['bottom', /^8px$/], ['opacity', /^0$/]]) assert.ok(has(body, prop, value), `${host}: ${prop} ${value}`);
-    assert.doesNotMatch(body, /gradient\(|border-left|(?:^|;)\s*(?:transition|animation)[a-z-]*\s*:/i, `${host}: no gradient, left border or motion`);
-    assert.doesNotMatch(body.replace(/url\("[^"]*"\)/g, ''), /#[0-9a-f]{3,8}\b|rgba?\(/i, `${host}: no colour literal outside the mask`);
-  }
-});
-
-test('s8 bar: data-link="on" is solid and data-link="by" is dashed through a mask, both shown', () => {
-  for (const host of LINK_HOSTS) {
-    const on = bodies(barRules(host, /\[data-link="on"\][^\s]*::before$/));
-    const by = bodies(barRules(host, /\[data-link="by"\][^\s]*::before$/));
-    const any = bodies(barRules(host));
-    assert.ok(on, `${host}: the solid rule`);
-    assert.ok(by, `${host}: the dashed rule`);
-    assert.ok(has(any, 'background(?:-color)?', /^currentColor$/i), `${host}: painted in currentColor`);
-    assert.ok(barRules(host, /\[data-link(?:="on")?\][^\s]*::before$/).some(({ r }) => has(r.body, 'opacity', /^1$/)), `${host}: solid shown`);
-    assert.ok(barRules(host, /\[data-link(?:="by")?\][^\s]*::before$/).some(({ r }) => has(r.body, 'opacity', /^1$/)), `${host}: dashed shown`);
-    assert.match(by, /(?:^|;)\s*(?:-webkit-)?mask(?:-image)?\s*:\s*url\(\s*["']?data:image\/svg\+xml/, `${host}: dashed by an SVG mask`);
-    assert.doesNotMatch(on, /mask/, `${host}: the solid bar has no mask`);
-  }
-});
-
-test('s8: a marked or kept row sets no layout property and nothing dims; the kept row takes --row-selected', () => {
-  const LAYOUT = /(?:^|;)\s*(?:padding|margin|border(?!-radius)|(?:min-|max-)?(?:height|width)|font|line-height|opacity|transition|animation)(?:-[a-z-]+)?\s*:/;
-  for (const host of LINK_HOSTS) {
-    const rows = linkSelectors(host).filter(({ s }) => !s.includes('::') && /\[data-link/.test(s.split(/\s*>\s*|\s+/).at(-1)));
-    const keptRows = rows.filter(({ s }) => s.includes('[data-link-kept]'));
-    assert.ok(keptRows.some(({ r }) => has(r.body, 'background(?:-color)?', /^var\(--row-selected\)$/)), `${host}: the kept row's fill`);
-    for (const { s, r } of rows) assert.doesNotMatch(r.body, LAYOUT, s);
-  }
-});
-
-test('s8: a link row has the inset ink focus ring and the default cursor under both hosts', () => {
-  for (const host of LINK_HOSTS) {
-    const ring = bodies(linkSelectors(host).filter(({ s }) => /\.run-member\[data-run\]:focus-visible$/.test(s)));
-    assert.ok(has(ring, 'outline', /^2px solid var\(--ink\)$/), `${host}: outline`);
-    assert.ok(has(ring, 'outline-offset', /^-2px$/), `${host}: inset`);
-    const row = bodies(linkSelectors(host).filter(({ s }) => /\.run-member\[data-run\]$/.test(s)));
-    assert.ok(has(row, 'cursor', /^default$/), `${host}: cursor`);
-  }
-});
-
-test('s8: on a link row the title overlay is off, and the underline and chevron answer the title\'s own hover or focus', () => {
-  const TITLE_ON = /\.run-member-title(?::is\(:hover,\s*:focus-visible\)|:hover|:focus-visible)/;
-  for (const host of LINK_HOSTS) {
-    const link = linkSelectors(host).filter(({ s }) => s.includes('[data-run]'));
-    assert.ok(link.some(({ s, r }) => /\.run-member-title::after$/.test(s) && has(r.body, 'content', /^none$/)), `${host}: no stretched overlay`);
-    assert.ok(link.some(({ s, r }) => TITLE_ON.test(s) && /\.run-member-title(?::is\([^)]*\)|:[a-z-]+)+$/.test(s) && has(r.body, 'text-decoration(?:-line)?', /^underline$/)),
-      `${host}: the title underlines on its own hover or focus`);
-    assert.ok(link.some(({ s, r }) => TITLE_ON.test(s) && /\.run-member-go$/.test(s) && has(r.body, 'opacity', /^1$/)),
-      `${host}: the chevron shows on the title's hover or focus`);
-  }
-});
-
-// ---- Shaper small runs s9 (R-qa-4, R-ux-4): the run order map has its guide entry; it is still, tokens only ----
-test('gallery: run-order-map.mjs has its guide entry', async () => {
-  const MODULE = 'ui/public/shape/run-order-map.mjs';
-  const missing = [];
-  const guide = readFileSync(GUIDE, 'utf8');
-  const at = guide.indexOf('\n### Run order map (checked)\n');
-  const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
-  if (at < 0) missing.push('guide: the section "### Run order map (checked)"');
-  for (const file of [MODULE, 'test/ui-shape-run-order-map.test.mjs']) if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
-  if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
-  if (!/legend/i.test(section)) missing.push('guide: the legend sentence (the rows beside the map are its legend)');
-  // The classes the painter emits on the busy 16-run state, the shared status dot's own left out.
-  const emitted = new Set();
-  try {
-    const { renderRunOrderMap } = await import(`../${MODULE}`);
-    const { sixteenSlices } = await import('./helpers/shape-order-slices.mjs');
-    const root = renderRunOrderMap(new JSDOM('<!doctype html><body></body>').window.document, sixteenSlices('busy'));
-    for (const el of [root, ...root.querySelectorAll('*')]) {
-      if (el.parentElement?.closest('.status-dot')) continue;
-      for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c && !/^(?:status-dot|num|is-[\w-]+|has-sym)$/.test(c)) emitted.add(c);
-    }
-  } catch (e) { missing.push(`module: ${MODULE} does not paint (${e.message.split('\n')[0]})`); }
-  for (const c of ['rom', 'rom-plot', 'rom-links', 'rom-link', 'rom-run', 'rom-n']) if (!emitted.has(c)) missing.push(`painter: .${c} not emitted`);
-  for (const c of emitted) {
-    if (!new RegExp(`^\\|[^|\\n]*\\|\\s*\`\\.${c}\`\\s*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
-    if (!ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
-  }
-  assert.deepEqual(missing, []);
-});
-test('the .rom* rules carry no animation, transition or shadow, and use only tokens and 11px type', () => {
-  const ROM = /\.rom(?:-[a-z]+)?(?![-\w])/;
-  const own = ALL.filter((r) => ROM.test(r.sel));
-  assert.ok(own.length > 0, 'the .rom rules exist');
-  const bad = own.flatMap((r) => decls(r.body, 'animation[\\w-]*|transition[\\w-]*|box-shadow|text-shadow|filter').map(([p, v]) => where(r, `${p}:${v}`)));
-  assert.deepEqual(bad, [], 'a still drawing');
-  assert.deepEqual(own.filter((r) => /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|:\s*(?:white|black)\b/i.test(r.body)).map((r) => where(r, 'raw colour')), []);
-  assert.deepEqual(own.filter((r) => /data-theme|prefers-color-scheme/.test(`${r.sel} ${r.media}`)).map((r) => where(r, 'theme rule')), [], 'the tokens switch the theme');
-  const sizes = own.flatMap((r) => decls(r.body, 'font|font-size').filter(([, v]) => !/var\(--fs-caption\)/.test(v)).map(([p, v]) => where(r, `${p}:${v}`)));
-  assert.deepEqual(sizes, [], 'the only type is the 11px caption');
-  // A map dot is the shared status dot: no .rom rule colours it.
-  assert.deepEqual(own.filter((r) => /status-dot|\.rom-run(?![-\w])/.test(r.sel))
-    .flatMap((r) => decls(r.body, 'color|background[\\w-]*|border-color').map(([p, v]) => where(r, `${p}:${v}`))), []);
-  const body = (sel) => own.filter((r) => splitTop(r.sel).includes(sel) && !r.media).map((r) => r.body).join(';');
-  for (const [sel, ...want] of [
-    ['.rom', /overflow-x:\s*auto/],
-    ['.rom-plot', /position:\s*relative/],
-    ['.rom-links', /position:\s*absolute/, /inset:\s*0/, /overflow:\s*visible/, /pointer-events:\s*none/],
-    ['.rom-link', /fill:\s*none/, /stroke:\s*var\(--ink-3\)/, /stroke-width:\s*1\.5px/],
-    ['.rom-link.is-faint', /stroke:\s*var\(--line-2\)/],
-    ['.rom-run', /position:\s*absolute/],
-    ['.rom-n', /var\(--fs-caption\)/, /line-height:\s*1(?![.\d])|var\(--fs-caption\)\/1(?![.\d])/, /(?:^|;)\s*color:\s*var\(--ink-2\)/,
-      /(?:^|;)\s*background(?:-color)?:\s*var\(--bg\)/],
-    // R-ux-6: the marks of a pointed or kept run.
-    ['.rom-link.is-lit', /(?:^|;)\s*stroke:\s*var\(--ink\)/, /stroke-width:\s*2px/],
-    ['.rom-link.is-dim', /(?:^|;)\s*opacity:\s*0?\.18(?!\d)/],
-    ['.rom-run.is-lit::before', /(?:^|;)\s*border:\s*2px solid var\(--ink\)/],
-  ]) for (const re of want) assert.match(body(sel), re, `${sel} ${re}`);
-  // The ring sits on the still run box, never on the dot, whose pulse scales and fades it.
-  assert.deepEqual(own.filter((r) => /is-lit/.test(r.sel) && /status-dot/.test(r.sel)).map((r) => where(r, r.sel)), []);
-  // Same specificity: the lit rule comes after the faint one, so a lit faint link reads --ink.
-  const at = (sel) => own.findIndex((r) => splitTop(r.sel).includes(sel) && !r.media);
-  assert.ok(at('.rom-link.is-lit') > at('.rom-link.is-faint'), '.rom-link.is-lit follows .rom-link.is-faint');
-  // The number stands above its dot, centred, its bottom 11px over the centre (no longer above right).
-  assert.match(body('.rom-n'), /(?:^|;)\s*(?:bottom:\s*(?:11px|calc\(100% \+ 11px\))|top:\s*-22px)/, '.rom-n above its dot');
-  assert.doesNotMatch(body('.rom-n'), /(?:^|;)\s*left:\s*7px/, '.rom-n is not right of its dot');
-});
-
-// ---- Shaper small runs s14 (R-qa-4): the open stop list has its guide entry; tokens only, still ----
-const STOP_MODULE = 'ui/public/shape/stop-list.mjs';
-const STOP_HEADING = '### Open stop list (checked)';
-/** The stop list's own classes. A new painter class is added here and gets a guide row. */
-const STOP_OWN = ['chat-rc-stops', 'chat-rc-stop', 'chat-rc-stop-line', 'chat-rc-stop-text', 'chat-rc-stop-body',
-  'chat-rc-stop-q', 'chat-rc-stop-resume', 'chat-rc-stop-err', 'chat-rc-stop-chev'];
-/** A hook has a guide row and no rule of its own: Resume is the shared .btn.btn-sm. */
-const STOP_HOOKS = ['chat-rc-stop-resume'];
-/** Classes the painter also puts down; their own sections own them. */
-const STOP_SHARED = /^(?:status-dot|is-[\w-]+|has-sym|btn|btn-sm|row-btn|chat-rc-q|qpanel|hidden|num)$/;
-const STOP_CLASS = /\.chat-rc-stop(?:s|-[\w-]+)?(?![-\w])/;
-/** The guide's stop list section, up to the next heading; '' when it is absent. */
-const stopSection = () => {
-  const guide = readFileSync(GUIDE, 'utf8');
-  const at = guide.indexOf(`\n${STOP_HEADING}\n`);
-  return at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
-};
-
-test('gallery: stop-list.mjs has its guide entry', async () => {
-  const missing = [];
-  const section = stopSection();
-  if (!section) missing.push(`guide: the section "${STOP_HEADING}"`);
-  for (const file of [STOP_MODULE, 'test/ui-shape-stop-list.test.mjs', 'ui/public/chat/run-card.mjs', 'ui/public/group-page.mjs']) {
-    if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
-  }
-  if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
-  // The classes the real painter emits for one open stop (run 2) and one failed run (run 5).
-  const emitted = new Set();
-  try {
-    const { paintStopList, stopLinesOf } = await import(`../${STOP_MODULE}`);
-    const doc = new JSDOM('<!doctype html><body></body>').window.document;
-    const host = doc.body.appendChild(doc.createElement('ol'));
-    host.className = 'chat-rc-stops';
-    const view = {
-      asks: [
-        { index: 2, runId: 'r2', pipelineId: 'p2', id: 'q2', kind: 'plan', reason: 'requirement', failed: false, holdsUp: [7, 8] },
-        { index: 5, runId: null, pipelineId: 'p5', id: null, kind: null, reason: null, failed: true, holdsUp: [7] },
-      ],
-      slices: [
-        { index: 2, title: 'Run 2', state: 'approval', kind: null, pipelineId: 'p2', runId: null, buildsOn: [], stop: { reason: 'requirement', held: false } },
-        { index: 5, title: 'Run 5', state: 'error', kind: null, pipelineId: 'p5', runId: null, buildsOn: [] },
-      ],
-    };
-    paintStopList(doc, host, stopLinesOf(view), {
-      paintQuestion: () => {}, releaseQuestion: () => {}, bindQuestion: () => () => {}, resume: () => new Promise(() => {}),
-    });
-    // Slice 12: a line's step card host exists only while its line is open.
-    const line = host.querySelector('li[data-run="2"] button.chat-rc-stop-line');
-    if (line) line.click(); else missing.push('painter: run 2\'s line is not a button');
-    for (const el of [host, ...host.querySelectorAll('*')]) {
-      // A glyph inside the status dot or the chevron belongs to the icon set.
-      if (el.parentElement?.closest('.status-dot, .chat-rc-stop-chev')) continue;
-      for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c && !STOP_SHARED.test(c)) emitted.add(c);
-    }
-  } catch (e) { missing.push(`module: ${STOP_MODULE} does not paint (${e.message.split('\n')[0]})`); }
-  for (const c of STOP_OWN) if (!emitted.has(c)) missing.push(`painter: .${c} not emitted`);
-  for (const c of emitted) {
-    if (!STOP_OWN.includes(c)) missing.push(`painter: .${c} is not in the stop list's own set`);
-    if (!new RegExp(`^\\|[^|\\n]*\\|\\s*\`\\.${c}\`\\s*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
-    const ruled = ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel));
-    if (STOP_HOOKS.includes(c)) { if (ruled) missing.push(`css: no own rule for the hook .${c}`); } else if (!ruled) missing.push(`css: a rule for .${c}`);
-  }
-  assert.deepEqual(missing, []);
-});
-
-test('the guide\'s stop list table lists exactly the .chat-rc-stop* classes of the served CSS and the hook', () => {
-  const inCss = [...css.matchAll(new RegExp(STOP_CLASS.source, 'g'))].map((m) => m[0].slice(1));
-  const rows = [...stopSection().matchAll(/^\|[^|\n]*\|\s*`\.([\w-]+)`\s*\|/gm)].map((m) => m[1]);
-  assert.deepEqual(rows.sort(), [...new Set([...inCss, ...STOP_HOOKS])].sort());
-});
-
-test('the .chat-rc-stop* rules: tokens only, no motion, no pill', () => {
-  const own = ALL.filter((r) => STOP_CLASS.test(r.sel));
-  assert.ok(own.length > 0, 'the .chat-rc-stop* rules exist');
-  const motion = own.flatMap((r) => decls(r.body, 'animation[\\w-]*|transition[\\w-]*').map(([p, v]) => where(r, `${p}:${v}`)));
-  assert.deepEqual(motion, [], 'a still list');
-  const colours = own.flatMap((r) => decls(r.body, '[\\w-]+')
-    .filter(([, v]) => /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(|(?<![-\w])(?:white|black)(?![-\w])/i.test(v)).map(([p, v]) => where(r, `${p}:${v}`)));
-  assert.deepEqual(colours, [], 'no raw colour');
-  const small = (p) => /^(?:0|inherit|var\(--r-(?:xs|sm|md|card|ctrl)\))$/.test(p) || (/^\d+(?:\.\d+)?px$/.test(p) && Number.parseFloat(p) <= 8);
-  const pills = own.flatMap((r) => decls(r.body, 'border(?:-(?:top|bottom)-(?:left|right))?-radius')
-    .filter(([, v]) => !v.split(/\s+/).every(small)).map(([p, v]) => where(r, `${p}:${v}`)));
-  assert.deepEqual(pills, [], 'no radius above 8px, no pill, no circle');
-});
-
-// ---- Shaper slice 16 (R-qa-5): the coloured run row words use the stronger ink, so they read 4.5:1 on the light page ----
-test('s16: the six "waiting for you" and "failed" row word selectors use --amber-ink-strong / --red-ink-strong', () => {
-  const shape = readFileSync(join(ROOT, 'ui/public/shape/shape-it.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  const hosts = [
-    (m) => `.chat-rc-members .run-member[data-mark="${m}"] .run-member-state`,
-    (m) => `div.gpage-runs .run-member[data-mark="${m}"] .run-member-state`,
-    (m) => `.srows.runs-members .runs-item[data-mark="${m}"] .runs-row-sub`,
-  ];
-  const shapeRules = rules(shape);
-  const got = hosts.flatMap((sel) => ['ask', 'failed'].map((mark) => [sel(mark),
-    shapeRules.filter((r) => splitTop(r.sel).some((x) => x.trim() === sel(mark)))
-      .flatMap((r) => decls(r.body, 'color').map(([, v]) => v.trim()))]));
-  const want = hosts.flatMap((sel) => [[sel('ask'), ['var(--amber-ink-strong)']], [sel('failed'), ['var(--red-ink-strong)']]]);
-  assert.deepEqual(got, want);
-});
-
-// ---- The Effort line (R-ux-1): its guide entry; the four ink tokens only, 4px bars, 2px gaps, still ----
-const EFFORT_MODULE = 'ui/public/shape/effort-line.mjs';
-const EFFORT_HEADING = '### Effort line (checked)';
-const EFFORT_OWN = ['effort-line', 'effort-end', 'effort-body', 'effort-upper', 'effort-arrow', 'effort-label', 'effort-track',
-  'effort-stretch', 'effort-stop-dot', 'effort-lower', 'effort-word'];
-
-test('gallery: effort-line.mjs has its guide entry', async () => {
-  const missing = [];
-  const guide = readFileSync(GUIDE, 'utf8');
-  const at = guide.indexOf(`\n${EFFORT_HEADING}\n`);
-  const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
-  if (at < 0) missing.push(`guide: the section "${EFFORT_HEADING}"`);
-  else if (at < guide.indexOf('\n### Open stop list (checked)\n')) missing.push('guide: the section comes after "Open stop list (checked)"');
-  for (const file of [EFFORT_MODULE, 'test/ui-shape-effort-line.test.mjs', 'ui/public/shape/proposal.mjs']) {
-    if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
-  }
-  if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
-  for (const [what, re] of [['the fill', /\bfill/i], ['the arrows', /\barrow/i], ['--ink', /--ink(?![-\w])/], ['--ink-2', /--ink-2(?![-\w])/],
-    ['--line-2', /--line-2(?![-\w])/], ['role=img', /role="?img|\brole\b[^.\n]*\bimg\b/], ['the radiogroup', /radiogroup/],
-    ['the busy state', /\bbusy\b/i], ['the 360px rule', /360/]]) {
-    if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
-  }
-  // The classes the real painters emit: the read-only line and the picker.
-  const emitted = new Set();
-  try {
-    const { effortLineModel, renderEffortLine, renderEffortPicker } = await import(`../${EFFORT_MODULE}`);
-    const doc = new JSDOM('<!doctype html><body></body>').window.document;
-    const model = effortLineModel({ chosen: 'balanced', pick: 'thorough', runs: 3 });
-    for (const root of [renderEffortLine(doc, model), renderEffortPicker(doc, model, { labelledBy: 'k', onPick: () => {} }).el]) {
-      for (const el of [root, ...root.querySelectorAll('*')]) {
-        for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c && !/^is-[\w-]+$/.test(c)) emitted.add(c);
-      }
-    }
-  } catch (e) { missing.push(`module: ${EFFORT_MODULE} does not paint (${e.message.split('\n')[0]})`); }
-  for (const c of EFFORT_OWN) if (!emitted.has(c)) missing.push(`painter: .${c} not emitted`);
-  for (const c of emitted) {
-    if (!new RegExp(`^\\|[^|\\n]*\\|\\s*\`\\.${c}\`\\s*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
-    if (!ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
-  }
-  assert.deepEqual(missing, []);
-});
-
-test('.effort-* rules: tokens --ink, --ink-2, --line-2, --panel only, 4px bars, 2px gaps, no motion or shadow', () => {
-  const own = ALL.filter((r) => /\.effort-/.test(r.sel));
-  assert.ok(own.length > 0, 'the .effort-* rules exist');
-  const paint = own.flatMap((r) => decls(r.body, 'color|background(?:-color|-image)?|border(?:-(?:top|bottom|left|right))?(?:-color)?|outline(?:-color)?|fill|stroke')
-    .map(([p, v]) => ({ r, p, v })));
-  const other = paint.flatMap(({ r, p, v }) => [...v.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1])
-    .filter((t) => !['--ink', '--ink-2', '--line-2', '--panel'].includes(t)).map((t) => where(r, `${p}:${t}`)));
-  assert.deepEqual(other, [], 'no other colour token, so no state colour');
-  assert.deepEqual(paint.filter(({ v }) => /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(|(?<![-\w])(?:white|black)(?![-\w])/i.test(v))
-    .map(({ r, p, v }) => where(r, `${p}:${v}`)), [], 'no raw colour');
-  const motion = own.flatMap((r) => decls(r.body, 'animation[\\w-]*|transition[\\w-]*|box-shadow|text-shadow|filter').map(([p, v]) => where(r, `${p}:${v}`)));
-  assert.deepEqual(motion, [], 'a still line');
-  assert.deepEqual(own.filter((r) => /data-theme|prefers-color-scheme/.test(`${r.sel} ${r.media}`)).map((r) => where(r, 'theme rule')), [], 'the tokens switch the theme');
-  assert.deepEqual(own.flatMap((r) => decls(r.body, 'font|font-size')
-    .filter(([, v]) => !/var\(--fs-meta\)|^inherit$/.test(v)).map(([p, v]) => where(r, `${p}:${v}`))), [], 'the only type size is --fs-meta');
-  // Per selector part, outside any media block.
-  const of = (test) => own.filter((r) => !r.media && splitTop(r.sel).some((s) => test(s.trim())));
-  const val = (test, prop) => of(test).flatMap((r) => decls(r.body, prop).map(([, v]) => v));
-  const bar = (s) => /\.effort-stretch(?![-\w])[^ ]*::before$/.test(s) && !s.includes('.is-filled');
-  assert.ok(val(bar, 'height').includes('4px'), 'the bars are 4px');
-  assert.ok(val(bar, 'background(?:-color)?').includes('var(--line-2)'), 'the track is --line-2');
-  assert.ok(val((s) => s.includes('.is-filled') && s.endsWith('::before'), 'background(?:-color)?').includes('var(--ink)'), 'the fill is --ink');
-  assert.ok(val((s) => /\.effort-track(?![-\w])/.test(s), 'gap|column-gap|grid-column-gap').includes('2px'), 'the stretches stand 2px apart');
-  assert.ok(val((s) => /\.effort-stretch(?:\[[^\]]*\])?$/.test(s), 'height').includes('28px'), 'a 28px hit box');
-  assert.ok(val((s) => /\.effort-stop-dot$/.test(s), 'background(?:-color)?').includes('var(--panel)'), 'the stop dot\'s centre is --panel');
-  assert.ok(val((s) => /\.effort-stretch(?![-\w]).*:focus-visible$/.test(s), 'outline').includes('2px solid var(--ink)'), 'the app\'s focus ring');
-  const disabled = of((s) => s.includes('[aria-disabled'));
-  assert.ok(disabled.flatMap((r) => decls(r.body, 'cursor')).some(([, v]) => v === 'default'), 'a busy radio takes cursor:default');
-  assert.deepEqual(disabled.flatMap((r) => decls(r.body, 'color|background[\\w-]*|border[\\w-]*|opacity').map(([p, v]) => where(r, `${p}:${v}`))), [],
-    'busy changes no colour');
-});
-
-// ---- Stat tiles (R-arch-3): the shared builder's guide entry, and the feature card's narrow layout ------------------
+// ---- Stat tiles (R-arch-3): the shared builder's guide entry ----------------------------------------------------------
 const TILES_MODULE = 'ui/public/stat-tiles.mjs';
 const TILES_HEADING = '### Stat tiles (checked)';
 const TILES_OWN = ['rd-stats', 'rd-stat-link', 'run-time', 'fc-tile'];
@@ -1493,13 +1140,16 @@ test('gallery: Stat tiles: stat-tiles.mjs has its guide entry', async () => {
   const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
   if (at < 0) missing.push(`guide: the section "${TILES_HEADING}"`);
   else if (at < guide.indexOf('\n### Effort line (checked)\n')) missing.push('guide: the section comes after "Effort line (checked)"');
-  for (const file of [TILES_MODULE, 'test/ui-stat-tiles.test.mjs', 'test/stat-tiles-run-page-snapshot.test.mjs',
-    'test/ui-shape-overview-card.test.mjs', 'ui/public/app.js', 'ui/public/shape/overview-card.mjs']) {
+  for (const file of [TILES_MODULE, 'test/ui-stat-tiles.test.mjs', 'test/stat-tiles-run-page-snapshot.test.mjs', 'ui/public/app.js']) {
     if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
+  }
+  // M5: every file the section names exists (the feature page's Overview card left with the old Shaper).
+  for (const [, file] of section.matchAll(/`((?:ui|src|test)\/[\w./-]+\.mjs)`/g)) {
+    if (!existsSync(join(ROOT, file))) missing.push(`guide: ${file} is named but does not exist`);
   }
   if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
   for (const [what, re] of [['numbers only', /numbers only/i], ['the label under the value', /label[^.]*under[^.]*value/i],
-    ['2 × 2', /2\s*(?:×|x|by)\s*2|two by two/i], ['the 520px card', /520/], ['no cost tile before there is a cost', /no cost tile/i]]) {
+    ['2 × 2', /2\s*(?:×|x|by)\s*2|two by two/i], ['no cost tile before there is a cost', /no cost tile/i]]) {
     if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
   }
   // The classes the real builder emits: a ticking row, a folder changes tile and a linked files tile.
@@ -1517,213 +1167,10 @@ test('gallery: Stat tiles: stat-tiles.mjs has its guide entry', async () => {
     }
   } catch (e) { missing.push(`module: ${TILES_MODULE} does not paint (${e.message.split('\n')[0]})`); }
   for (const c of TILES_OWN) if (!emitted.has(c)) missing.push(`painter: .${c} not emitted`);
-  // .gpage-tiles is the feature card's host, drawn by group-page.mjs.
-  for (const c of new Set([...TILES_OWN, ...emitted, 'gpage-tiles'])) {
+  // (.gpage-tiles, the feature card's host, left with the feature page in plan 08, slice 08-7a.)
+  for (const c of new Set([...TILES_OWN, ...emitted])) {
     if (!new RegExp(`^\\|[^|\\n]*\\|\\s*\`\\.${c}\`\\s*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
     if (!TILES_HOOKS.includes(c) && !ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
-  }
-  assert.deepEqual(missing, []);
-});
-
-test('feature card tiles: only the card with tiles is a container; at 520px they stand two by two, a third spanning; tokens only', () => {
-  const tight = (sel) => sel.replace(/\s*>\s*/g, '>');
-  const own = ALL.filter((r) => /\.gpage-tiles(?![-\w])|@container gpage-card(?![-\w])/.test(`${r.sel} ${r.media}`));
-  assert.ok(own.length > 0, 'the .gpage-tiles rules exist');
-  const containers = ALL.filter((r) => /(?:^|;)\s*container(?:-name)?:\s*gpage-card(?![-\w])/.test(r.body));
-  assert.deepEqual(containers.map((r) => [tight(r.sel), r.media]), [['.gpage-card:has(>.gpage-tiles)', '']], 'no other card is the container');
-  assert.match(containers[0].body, /container:\s*gpage-card\s*\/\s*inline-size/);
-  const narrow = own.filter((r) => /@container gpage-card \(max-width:\s*520px\)/.test(r.media));
-  const bodyOf = (sel) => narrow.filter((r) => splitTop(r.sel).some((s) => tight(s) === sel)).map((r) => r.body).join(';');
-  assert.match(bodyOf('.gpage-tiles>.rd-stats'), /grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/, 'two by two');
-  assert.match(bodyOf('.gpage-tiles>.rd-stats[data-n="3"]>div:last-child'), /grid-column:\s*1\s*\/\s*-1/, 'a lone third tile spans the row');
-  const values = [...own, ...containers].flatMap((r) => decls(r.body, '[\\w-]+').map(([p, v]) => ({ r, p, v })));
-  assert.deepEqual(values.filter(({ v }) => /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(|(?<![-\w])(?:white|black)(?![-\w])/i.test(v))
-    .map(({ r, p, v }) => where(r, `${p}:${v}`)), [], 'no raw colour');
-  assert.deepEqual(values.filter(({ p }) => /^(?:animation|transition|box-shadow|text-shadow|filter)/.test(p)).map(({ r, p, v }) => where(r, `${p}:${v}`)), [], 'still');
-  assert.deepEqual(own.filter((r) => /data-theme|prefers-color-scheme/.test(`${r.sel} ${r.media}`)).map((r) => where(r, 'theme rule')), [], 'the tokens switch the theme');
-});
-
-// ---- Stop anatomy (R-arch-1): its guide entry; the stopa- classes live in shape-it.css only, tokens only, still ----
-const STOPA_MODULE = 'ui/public/shape/stop-anatomy.mjs';
-const STOPA_HEADING = '### Stop anatomy (checked)';
-const STOPA_OWN = ['stopa-actions', 'stopa-then', 'stopa-main', 'stopa-other'];
-// The two buttons are hooks on the shared .btn: a guide row each, no rule of their own.
-const STOPA_HOOKS = ['stopa-main', 'stopa-other'];
-const STOPA_SHARED = ['plan-actions', 'btn', 'btn-primary', 'btn-quiet'];
-const cssFiles = () => walk(join(ROOT, 'ui/public')).filter((f) => f.endsWith('.css'));
-
-test('gallery: Stop anatomy: stop-anatomy.mjs has its guide entry', async () => {
-  const missing = [];
-  const guide = readFileSync(GUIDE, 'utf8');
-  const at = guide.indexOf(`\n${STOPA_HEADING}\n`);
-  const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
-  if (at < 0) missing.push(`guide: the section "${STOPA_HEADING}"`);
-  else if (at < guide.indexOf('\n### Role row (checked)\n')) missing.push('guide: the section comes after "Role row (checked)"');
-  for (const file of [STOPA_MODULE, 'test/ui-shape-stop-anatomy.test.mjs', 'ui/public/shape/step-card.mjs', 'src/shared/shape/stop-description.mjs']) {
-    if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
-  }
-  if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
-  for (const [what, re] of [['"Then:"', /Then:/], ['aria-disabled', /aria-disabled/], ['aria-description', /aria-description/],
-    ['at most one other button', /at most one/i], ['the 360px rule', /360/], ['--ink-2', /--ink-2(?![-\w])/]]) {
-    if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
-  }
-  // The classes the real painter emits.
-  const emitted = new Set();
-  try {
-    const { renderStopActions } = await import(`../${STOPA_MODULE}`);
-    const doc = new JSDOM('<!doctype html><body></body>').window.document;
-    const desc = { main: { label: 'Main', value: 'a' }, then: 'it goes on.', other: { label: 'Other', value: 'b' }, offReason: null };
-    for (const d of [desc, { ...desc, offReason: 'Blocked' }]) {
-      const row = renderStopActions(doc, d, { onMain: () => {}, onOther: () => {} });
-      for (const el of [row, ...row.querySelectorAll('*')]) {
-        if (el.tagName === 'STRONG' && el.hasAttribute('class')) missing.push('painter: the "Then:" <strong> has no class');
-        for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c) emitted.add(c);
-      }
-    }
-  } catch (e) { missing.push(`module: ${STOPA_MODULE} does not paint (${e.message.split('\n')[0]})`); }
-  for (const c of STOPA_OWN) if (!emitted.has(c)) missing.push(`painter: .${c} not emitted`);
-  for (const c of new Set([...STOPA_OWN, ...[...emitted].filter((x) => !STOPA_SHARED.includes(x))])) {
-    if (!new RegExp(`^\\|[^|\\n]*\\|\\s*\`\\.${c}\`\\s*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
-    if (!STOPA_HOOKS.includes(c) && !ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
-  }
-  assert.deepEqual(missing, []);
-});
-
-test('gallery: Stop anatomy names the step descriptions, the four step hosts, the off other button and where the ⋯ sits', () => {
-  const guide = readFileSync(GUIDE, 'utf8');
-  const at = guide.indexOf(`\n${STOPA_HEADING}\n`);
-  assert.ok(at >= 0, `the section "${STOPA_HEADING}"`);
-  const section = guide.slice(at + 1).split(/\n##+ /)[0];
-  const missing = ['src/shared/shape/step-stops.mjs', 'ui/public/shape/proposal.mjs', 'ui/public/shape/requirements-body.mjs',
-    'ui/public/shape/prototype-body.mjs', 'ui/public/shape/outline-body.mjs', 'test/ui-shape-step-stops-anatomy.test.mjs']
-    .filter((file) => !section.includes(file));
-  if (!/off other|other button[^.]{0,80}?\boff\b/i.test(section)) missing.push('the off other button');
-  if (!/⋯[^.]{0,120}?after[^.]{0,80}?main|after[^.]{0,80}?main[^.]{0,120}?⋯/i.test(section)) missing.push('the ⋯ after the main button');
-  assert.deepEqual(missing, []);
-});
-
-test('.stopa-* rules: a row that ends in the card\'s ⋯ puts its Then line above, so the ⋯ stays beside the main button', () => {
-  const css = readFileSync(new URL('../ui/public/shape/shape-it.css', import.meta.url), 'utf8');
-  const body = (sel) => rules(css).filter((r) => !r.media && r.sel.split(',').map((x) => x.trim()).includes(sel)).map((r) => r.body).join(';');
-  assert.match(body('.stopa-actions:has(> .plan-more) > .stopa-then'), /flex-basis:\s*100%/);
-  assert.match(body('.plan-actions.stopa-actions > .plan-more'), /margin-left:\s*0\b/);
-});
-
-test('.stopa-* rules: in shape-it.css only, tokens only, still; .stop-actions keeps its one rule', () => {
-  const found = cssFiles().flatMap((f) => rules(readFileSync(f, 'utf8')).map((r) => ({ ...r, file: rel(f) })));
-  const own = found.filter((r) => /\.stopa-/.test(r.sel));
-  assert.ok(own.length > 0, 'the .stopa-* rules exist');
-  assert.deepEqual([...new Set(own.map((r) => r.file))], ['ui/public/shape/shape-it.css']);
-  assert.deepEqual(found.filter((r) => /\.stop-actions(?![-\w])/.test(r.sel)).map((r) => r.file), ['ui/public/runs/running-detail-tab.css']);
-  const values = own.flatMap((r) => decls(r.body, '[\\w-]+').map(([p, v]) => ({ r, p, v })));
-  assert.deepEqual(values.filter(({ v }) => /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(|(?<![-\w])(?:white|black)(?![-\w])/i.test(v))
-    .map(({ r, p, v }) => `${r.file} ${r.sel} ${p}:${v}`), [], 'no raw colour');
-  assert.deepEqual(values.filter(({ p }) => /^(?:animation|transition|box-shadow|text-shadow|filter)/.test(p))
-    .map(({ r, p, v }) => `${r.file} ${r.sel} ${p}:${v}`), [], 'still');
-  assert.deepEqual(own.filter((r) => /data-theme|prefers-color-scheme|data-rail|stillhet/i.test(`${r.sel} ${r.media}`)).map((r) => r.sel), [], 'classic tokens, no theme rule');
-});
-
-// ---- The Ship row grid (R-ux-3, R-ux-5): its guide entry; every class it adds has a table row and a CSS rule ----
-const SHIPGRID_HEADING = '### Ship row grid (checked)';
-// The classes the grid adds (the state ones, is-open, shows only after a press).
-const SHIPGRID_OWN = ['ask-shipcard-gridcard', 'ask-shipcard-grid', 'ask-shipcard-count', 'ask-shipcard-sect', 'ask-shipcard-sect-head', 'ask-shipcard-sect-count',
-  'ask-shipcard-ctl', 'ask-shipcard-by', 'plan-check-icon', 'is-plain', 'is-note'];
-// The Ship card's classes from before the grid: any other `ask-shipcard-*` the painter emits is the grid's.
-const SHIPGRID_EARLIER = ['ask-shipcard-stats', 'ask-shipcard-carried', 'ask-shipcard-mark', 'ask-shipcard-gap', 'ask-shipcard-care',
-  'ask-shipcard-confirmed', 'ask-shipcard-owned', 'ask-shipcard-notes', 'ask-shipcard-prs', 'ask-shipcard-unmet', 'ask-shipcard-reason',
-  'ask-shipcard-id', 'ask-shipcard-done'];
-
-test('gallery: Ship row grid (checked): the small-runs Ship card has its guide entry', async () => {
-  const missing = [];
-  const guide = readFileSync(GUIDE, 'utf8');
-  const at = guide.indexOf(`\n${SHIPGRID_HEADING}\n`);
-  const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
-  if (at < 0) missing.push(`guide: the section "${SHIPGRID_HEADING}"`);
-  else if (at < guide.indexOf(`\n${STOPA_HEADING}\n`)) missing.push(`guide: the section comes after "${STOPA_HEADING.slice(4)}"`);
-  for (const file of ['ui/public/shape/ship-card.mjs', 'ui/public/shape/check-row.mjs', 'src/shared/shape/ship-stops.mjs', 'test/ui-ship-card.test.mjs']) {
-    if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
-  }
-  if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
-  for (const [what, re] of [['aria-disabled', /aria-disabled/], ['aria-description', /aria-description/], ['the 520px card', /520/], ['the 360px rule', /360/]]) {
-    if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
-  }
-  // The classes the real painter emits.
-  const emitted = new Set();
-  try {
-    const { renderShipCard } = await import('../ui/public/shape/ship-card.mjs');
-    const doc = new JSDOM('<!doctype html><html data-flags="shaperSmallRuns"><body></body></html>').window.document;
-    const row = (id, state, mark = null, reason = null) => ({ id, text: `Text of ${id}`, role: 'design', roleLabel: 'Design', state, mark, reason, at: null });
-    const smallRuns = { confirmed: [row('R-ux-1', 'waiting'), row('R-ux-2', 'confirmed', 'not-met', 'later')], waiting: ['R-ux-1'], blocked: true, reason: 'x',
-      owned: [{ id: 'R-po-1', text: 'Owned', run: 1, status: 'holds' }], shippedGaps: [{ id: 'R-po-2', reason: 'later' }],
-      carried: [{ index: 2, by: 3, line: 'carried' }], care: { choice: 'Balanced', outcome: null }, base: 'main',
-      findings: { items: [{ id: 'note-1', text: 'a note', ack: null }], checkAt: '2026-11-27T10:00:00.000Z', open: 1 },
-      order: [{ index: 1, pipelineId: 'p1', title: 'A', pr: { number: 1, url: 'https://x/pull/1' }, onto: null }],
-      unmet: [{ id: 'R-ux-2', text: 'Text', mark: 'not-met', reason: 'later' }] };
-    for (const [phase, plain] of [['ready', false], ['ready', true], ['applied', false]]) {
-      const card = renderShipCard(doc, { phase, plain, featureId: `feat_grid_${phase}_${plain}`, title: 'T', runs: 2, smallRuns }, {});
-      for (const el of [card, ...card.querySelectorAll('*')]) for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c) emitted.add(c);
-    }
-  } catch (e) { missing.push(`module: ui/public/shape/ship-card.mjs does not paint (${e.message.split('\n')[0]})`); }
-  for (const c of SHIPGRID_OWN) if (!emitted.has(c)) missing.push(`painter: .${c} not emitted`);
-  const added = [...emitted].filter((c) => c.startsWith('ask-shipcard-') && !SHIPGRID_EARLIER.includes(c));
-  for (const c of new Set([...SHIPGRID_OWN, ...added])) {
-    if (!new RegExp(`^\\|[^|\\n]*\\|[^|\\n]*\\.${c}(?![-\\w])[^|\\n]*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
-    if (!ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
-  }
-  assert.deepEqual(missing, []);
-});
-
-// ---- The Verifier mark (R-ux-4, R-rel-2): its guide entry; its class has a table row and a CSS rule, tokens only ----
-const VMARK_HEADING = '### Verifier mark (checked)';
-const VMARK_TONES = [['done', '--green'], ['checking', '--peach'], ['waiting', '--amber'], ['failed', '--red'], ['other', '--ink-3']];
-
-test('gallery: Verifier mark (checked): verifier-mark.mjs has its guide entry', async () => {
-  const missing = [];
-  const guide = readFileSync(GUIDE, 'utf8');
-  const at = guide.indexOf(`\n${VMARK_HEADING}\n`);
-  const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
-  if (at < 0) missing.push(`guide: the section "${VMARK_HEADING}"`);
-  else {
-    if (at < guide.indexOf(`\n${SHIPGRID_HEADING}\n`)) missing.push(`guide: the section comes after "${SHIPGRID_HEADING.slice(4)}"`);
-    if (at > guide.indexOf('\n### Gap question\n')) missing.push('guide: the section comes before "Gap question"');
-  }
-  for (const file of ['ui/public/shape/verifier-mark.mjs', 'test/ui-shape-verifier-mark.test.mjs', 'ui/public/runs-list.mjs',
-    'ui/public/group-page.mjs', 'ui/public/chat/run-card.mjs']) {
-    if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
-  }
-  if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
-  for (const [tone, token] of VMARK_TONES) {
-    if (!new RegExp(`${token}(?![-\\w])`).test(section)) missing.push(`guide: the token ${token}`);
-    const row = section.split('\n').some((l) => l.startsWith('|') && l.includes('.vmark[data-tone') && new RegExp(`\\b${tone}\\b`).test(l));
-    if (!row) missing.push(`guide: a table row for .vmark[data-tone] ${tone}`);
-  }
-  for (const [what, re] of [['never colour alone', /colou?r alone/i], ['aria-hidden', /aria-hidden/], ['select mode', /select/i],
-    ['the 360px rule', /360/], ['the flag', /shaperSmallRuns|\bflag\b/], ['a gaps round', /gaps/i]]) {
-    if (!re.test(section)) missing.push(`guide: the section covers ${what}`);
-  }
-  // The classes the real painter emits (`ic` is the shared icon cell).
-  const emitted = new Set();
-  try {
-    const { verifierMark } = await import('../ui/public/shape/verifier-mark.mjs');
-    const doc = new JSDOM('<!doctype html><body></body>').window.document;
-    for (const [tone] of VMARK_TONES) {
-      const mark = verifierMark(doc, tone);
-      for (const el of [mark, ...mark.querySelectorAll('*')]) for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c && c !== 'ic') emitted.add(c);
-    }
-  } catch (e) { missing.push(`module: ui/public/shape/verifier-mark.mjs does not paint (${e.message.split('\n')[0]})`); }
-  if (!emitted.has('vmark')) missing.push('painter: .vmark not emitted');
-  for (const c of new Set(['vmark', ...emitted])) {
-    if (!new RegExp(`^\\|[^|\\n]*\\|[^|\\n]*\\.${c}(?![-\\w])[^|\\n]*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
-    if (!ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
-  }
-  // Tokens only, no motion, no theme rule.
-  for (const r of ALL.filter((x) => /\.vmark(?![-\w])/.test(x.sel))) {
-    if (/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|light-dark)\(/i.test(r.body)) missing.push(`css: a raw colour in ${r.sel}`);
-    // Small runs slice 9 (G9, D10): the one motion is the checking shield's pulse, `.vmark.is-pulse` (the status dot's
-    // wr-pulse); no other .vmark rule animates, and none has a transition.
-    const motion = r.sel.trim() === '.vmark.is-pulse' ? /(?:^|;)\s*transition[-\w]*\s*:/ : /(?:^|;)\s*(?:animation|transition)[-\w]*\s*:/;
-    if (motion.test(r.body)) missing.push(`css: motion in ${r.sel}`);
-    if (/data-theme|prefers-color-scheme|data-rail|stillhet/i.test(`${r.sel} ${r.media}`)) missing.push(`css: a theme rule ${r.sel}`);
   }
   assert.deepEqual(missing, []);
 });

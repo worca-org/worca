@@ -321,7 +321,6 @@ test('every SETTINGS_POST_KEYS key is exempt from the legacy "no known key clear
       namingModel: null,
       secondOpinionModel: null,
       commandSummaryModel: null,
-      guideModel: null,
       workspaceScan: null,
       schedule: {},
       nightMode: {}, nightModeToggle: 'auto',
@@ -345,6 +344,15 @@ test('every SETTINGS_POST_KEYS key is exempt from the legacy "no known key clear
       assert.ok(k in probes, `test probe missing for new key ${k}`);
       const j = await (await postJson({ [k]: probes[k] })).json();
       assert.equal(j.root, target, `a ${k}-only POST must not clear root`);
+    }
+    // A retired key (a stale tab's Helper jobs row, an old client) is accepted and ignored: never the root-clearing body.
+    const { RETIRED_SETTINGS_KEYS } = await import('../src/core/settings.mjs');
+    assert.deepEqual([...RETIRED_SETTINGS_KEYS], ['guideModel']);
+    for (const k of RETIRED_SETTINGS_KEYS) {
+      assert.ok(!SETTINGS_POST_KEYS.includes(k), `${k} is retired, not read`);
+      const r = await postJson({ [k]: { model: 'x' } });
+      assert.equal(r.status, 200, k);
+      assert.equal((await r.json()).root, target, `a ${k}-only POST must not clear root`);
     }
     assert.equal((await (await postJson({})).json()).root, '', 'the legacy contract itself still holds');
   } finally {

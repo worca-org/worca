@@ -86,7 +86,7 @@ import {
   askWeb, assertAskWebInput, setAskWeb, addAskWebHost,
   smartNaming, assertSmartNamingInput, setSmartNaming,
   chatPrefs, setChatPrefs,
-  debugSpawnEnabled as storedDebugSpawnEnabled, effectiveDebugSpawn, setDebugSpawnEnabled, assertDebugSpawnInput, SETTINGS_POST_KEYS,
+  debugSpawnEnabled as storedDebugSpawnEnabled, effectiveDebugSpawn, setDebugSpawnEnabled, assertDebugSpawnInput, SETTINGS_POST_KEYS, RETIRED_SETTINGS_KEYS,
   resumeAfterUsageLimit, assertResumeAfterUsageLimitInput, setResumeAfterUsageLimit,
   autoGeneratePrDescription, assertAutoGeneratePrDescriptionInput, setAutoGeneratePrDescription,
   updateCheckEnabled, assertUpdateCheckInput, setUpdateCheck,
@@ -164,6 +164,7 @@ import {
 } from '../src/core/ask/store.mjs';
 import { isSurfaceMode, turnHelperFlags } from '../src/core/ask/thread-modes.mjs';
 import { CHAT_BUSY, chatBusyReason, chatGroupBusyText } from '../src/shared/chat-busy.mjs';
+import { closedProposal } from '../src/shared/old-shaper-card.mjs';
 import { revealTargetFor as askRevealTargetFor } from '../src/core/ask/show-files-deps.mjs';
 import { sanitizeTitle as askSanitizeTitle } from '../src/core/title.mjs';
 import { stripIntentLead } from '../src/shared/intent-leads.mjs';
@@ -198,7 +199,7 @@ import { mockEnabled, MOCK_WRITER_ROLES } from '../src/core/claude-runner.mjs';
 import { budgetStatus, readCostCapOverride, setCostCapOverride, recordUtilityCost } from '../src/core/cost-budget.mjs';
 import { namingRuns, resolveNamingModel, suggestNames, mockSuggestion, estimateNamingUsd, legacyBranchHint, suggestGroupName } from '../src/core/naming.mjs';
 import { createCommandSummariser, summariseCommandCard, commandSummariesWanted } from '../src/core/ask/command-summary.mjs';
-import { getStats, budgetWindowSavings, shapingGroups } from '../src/core/stats.mjs';
+import { getStats, budgetWindowSavings } from '../src/core/stats.mjs';
 import {
   enableTeamMetrics, setRecordMyRuns, flushSlug, flushAll, flushProject, scheduleFlush, discoverProject,
   discoverAll, scanMembers, routeWorkspaceMembers, projectMetricsStatus, startTeamMetricsBackground,
@@ -414,10 +415,10 @@ import {
 import {
   fetchRemote, remoteInfo, syncStatus, fastForward, resolveSourceRef, commitsBetween, isSafeBranchName, isSafeRemoteName, scrubGitText,
   INTERACTIVE_TTL_MS, INTERACTIVE_TIMEOUT_MS, RUN_TIMEOUT_MS, checkBaseMerge, mergeBaseInto, startConflictMerge, branchCheckouts,
-  commitFileOnBranch, checkCombine, writeCombinedBranch, fetchPullHead,
+  checkCombine, writeCombinedBranch, fetchPullHead,
 } from '../src/core/git-sync.mjs';
-import { shipFeature, SHIP_MODES, shipCardVerb } from '../src/core/shape/ship.mjs';
-import { releaseVersionHint, recordRunRelease, draftReleasesOnMerge } from '../src/core/draft-release.mjs';
+import { SHIP_MODES } from '../src/shared/ship-modes.mjs';
+import { recordRunRelease, draftReleasesOnMerge } from '../src/core/draft-release.mjs';
 import { parseReleaseChoice } from '../src/shared/release-version.mjs';
 import {
   projectSyncBlock, workspaceSyncBlocks, effectiveSyncSettings, sourcePushRemote, projectSyncEvents, startProjectSyncBackground,
@@ -428,8 +429,8 @@ import { runSyncOpts, syncPrecheck } from '../src/core/sync-before-run.mjs';   /
 import { hasGh, pushBranch, createPr, createIssue, prMergeable, listRemotes, listRemoteBranches, prBaseBranch, sameRepo, readPrBody, editPrBody, branchPushedTo, branchTips, tipsRelation,
   prProviderFor, prHostsAvailable, anyPrHost, issueClosingLine, parseGithubIssueUrl,
   prWatchSnapshot, prChecks, prWatchJobLog, prWatchRerun, prWatchReply, prWatchComment, commitSubjects, checkConflictMerge,
-  markPrReady, closePr, uncommittedPatch, ghItemSummaries, ghApi, branchExists, commitsAhead } from '../src/core/git-info.mjs';
-import { prNumberFromUrl, watchablePrUrl, forgeOfPrUrl, FORGE_LABEL, REST_PR_FORGES } from '../src/core/forge.mjs';
+  uncommittedPatch, ghItemSummaries, ghApi, branchExists, commitsAhead } from '../src/core/git-info.mjs';
+import { prNumberFromUrl, watchablePrUrl, FORGE_LABEL, REST_PR_FORGES } from '../src/core/forge.mjs';
 import { getWatch, setWatch, createPrWatcher, watchActive, FIX_WORKFLOW_ID, stoppedWatchFact } from '../src/core/pr-watch.mjs';
 import { onRunEnded } from '../src/core/pr-status-read.mjs';
 import {
@@ -449,7 +450,7 @@ import { workspaceMembers as prStateMembers, memberPrTarget, relatedPrsBlock, wi
 import { isSyntacticRef, cardGuardrails, cardEngineRefusal } from '../src/core/ask/proposal.mjs';
 import { createRefResolver } from '../src/core/ask/refs.mjs';
 import { REFS_MAX } from '../src/shared/chip-refs.mjs';
-import { archivePipeline, restorePipeline, purgePipeline, discardRetainedWorktrees, applyRetainedWork, archiveKeepsWork } from '../src/core/pipeline-delete.mjs';
+import { restorePipeline, purgePipeline, discardRetainedWorktrees, applyRetainedWork, archiveKeepsWork } from '../src/core/pipeline-delete.mjs';
 import { runBulk } from '../src/core/run-bulk.mjs';
 import { BULK_ACTIONS } from '../src/shared/run-bulk.mjs';
 import { listRunGroups, createRunGroup, addRunsToGroup, removeFromGroup, groupMembers, RunGroupError, restoreRunGroups, runNameInputs, skipError } from '../src/core/run-groups.mjs';
@@ -467,22 +468,13 @@ import {
 import { effectiveEdges } from '../src/shared/workspace-map/overrides.mjs';
 import {
   WORKSPACE_SCAN_WORKFLOW_ID, WORKSPACE_RESYNTH_WORKFLOW_ID, isWorkspaceScanWorkflow, WORKSPACE_SCAN_DEFAULT_MODELS, PR_FIX_WORKFLOW_ID,
-  GRAPH_SHAPE_WORKFLOW, SHAPE_WORKFLOW_ID, SHAPE_UX_WORKFLOW_ID,
 } from '../src/core/graph/builtin-workflows.mjs';
 import { latestChecklist, checklistMarkdown, CHECKLIST_PR_MARKER } from '../src/shared/review/checklist.mjs';
 import { attachRoleReviews } from '../src/shared/review/role-review.mjs';
-import { resolveShapeStart, PLAN_ASK_KIND, planFileOf, storySwitchBlocks } from '../src/core/shape/run.mjs';
-import { savePlanToCheckout } from '../src/core/shape/save.mjs';
-import { shaperSmallRunsOn } from '../src/core/shape/small-runs.mjs';
-import { featureView, currentFeatureId, featureOfPipeline, featuresOfTickets, cancelRest, resumeFeature,
-  rechainWaiting, replanRest, setApproveEach, recordShapePlan, listShapePlans, chainFeature,
-  sliceOfPipeline, slicePrPreamble, featureShipSuggestion, recordSliceDraft, recordShip, clearShip, featureShipInput,
-  liveSliceFrom, liveSliceResuming, shaperCard, featureThread, addFeatureNote, appendFeatureRun, liveRoundOf, acceptanceRefusal, featureHoldsTicket, chatShipCardOffered, stackedPrBase, shipOrder, sliceNeedsPr, refreshedSliceBody } from '../src/core/shape/features.mjs';
-import { smallRunsChainGate, sliceFireStart, sliceCombineGate, oneShipCheck, shipHeadRow, shipHeadBase, recordSettledFigures, recordShipCommit, shipCover, shipStopped, SHIPPING, featureShipping, roundWhileShipping, oneShipRaced, createHeldStops, featureOfAnyPipeline, holdAfterSetupClash, resumeTakeInVerdict, whereToAnswerOf } from '../src/core/shape/chain.mjs';
+import { PLAN_ASK_KIND } from '../src/shared/ask-kinds.mjs';
 import { roundsOf, roundOrigin, nextRound, setRoundOutcome } from '../src/core/run-rounds.mjs';
-import { changesCard, applyChanges, applyRoute, landingFacts, landingFactsOfFeature, shapeToolCheck, threadWork, shapeThreadFacts, createRequirementChanges } from '../src/core/shape/changes.mjs';
-import { defaultShapeToolDeps } from '../src/core/ask/shape-tool-deps.mjs';
-import { routeCardVerb, changesCardVerb } from '../src/shared/shape/route.mjs';
+import { defaultRunChangesDeps } from '../src/core/ask/run-changes-deps.mjs';
+import { runChangesCheck, runLandingFacts, runThreadFacts } from '../src/core/run-changes.mjs';
 import { scanRunPrompt, scanRunTitle, createWorkspaceWithHomes, pickEngine } from '../src/core/workspace-scan-run.mjs';
 import { scanEngineFor, scanModelsForScan } from '../src/core/workspace-scan-engine.mjs';
 import { listWorkspacePipelines, readWorkspacePipeline, appendAuditById, listNetworkWaitRuns } from '../src/core/artifacts.mjs';
@@ -497,7 +489,7 @@ import { normaliseDimensions, prefillTags } from '../src/shared/tag-dimensions.m
 import { autoFillTags } from '../src/shared/cost-tag-suggest.mjs';
 import { dimensionsForTarget, allTagDimensions, applyTagRules, teamTagPolicy, prefillSources } from '../src/core/tag-dimensions.mjs';
 import { generateOverview } from '../src/core/overview-agent.mjs';
-import { generatePrDescription, resolvePrDescriptionModel, PR_BODY_MAX } from '../src/core/pr-description.mjs';
+import { generatePrDescription, resolvePrDescriptionModel } from '../src/core/pr-description.mjs';
 import { triagePrComment } from '../src/core/pr-comment-triage.mjs';
 import { projectKey, PROJECT_KEY_RE } from '../src/core/store.mjs';
 import { planAtStart, stagePlanForTicket } from '../src/core/run-plan-start.mjs';   // plan 03 C7: `plan` at the run's doors
@@ -573,7 +565,7 @@ import {
   runScheduleNow, deleteSchedule, cancelForTarget, dependentsOfWorkflow, runDueTickets, recordOutcome,
   recoverScheduler, purgeScheduler, scheduleCounts, scheduleStageDir, scheduleSignature,
   resolveAfterRef, resumeWaitError, predecessorState, previousBranchesOf, dependentsOfRun, AFTER_POLICIES, afterRefOf,
-  chainBaseBranchesOf, resumeTicketsFor, cancelResumeTicketsFor, inheritedTagsAtCreation, runChains,
+  chainBaseBranchesOf, resumeTicketsFor, cancelResumeTicketsFor, inheritedTagsAtCreation, runChains, stackedPrBaseOf,
 } from '../src/core/scheduler.mjs';
 import {
   addNotification, onNotification, listNotifications, unreadCount, latestNotificationId, markRead, markAllRead, purgeNotifications,
@@ -883,7 +875,7 @@ async function requestIdentity(req) {
  *   pendingQuestion: any
  * }>}
  */
-const runs = new Map(); const reqChanges = createRequirementChanges({ runs, stopRun, stopPausedPipeline, schedulerTick, broadcastFeature, liveSliceOf }); const heldStops = createHeldStops({ runs, liveSliceOf, broadcastFeature, resolvePending, applyChange: reqChanges.applyStop, now: Date.now, resume: (pid, o) => resumeRun(pid, o), refuse: (status, body) => new ResumeError(status, body), audit: (pid, text, by) => appendAuditById(pid, text, { actor: by }), resumeTakeIn: async (pid) => { const s = readPipelineForResume(pid); return !s || s.row.target === 'workspace' ? { status: 'none', skipped: [] } : resumeTakeInVerdict(await runProjectDir(s.row, projectDirForKey), pid); }, takeIn: (entry) => (typeof entry.orch?.takeInBeforeAnswer === 'function' ? entry.orch.takeInBeforeAnswer() : { ok: true, merged: [] }) }); const deliverHeld = () => heldStops.deliver().catch((err) => console.error(`[worca-ui] held stop delivery failed: ${err?.message || err}`));   // small runs C3 (D9), C4 (D11, D15); slice 3: the finished same-base work first
+const runs = new Map();
 
 // Ids of runs genuinely live in THIS process (non-terminal entries in the runs Map).
 // Passed to reconcileStaleRunning so a same-process run is never relabeled. Both the
@@ -909,7 +901,7 @@ function liveRunIds() {
 // engine AND for the v2 shim until the graph cut-over retires it.
 // `artifact-gone` is this branch's: an indexed artifact whose file the run later
 // removed, so the client can drop the row instead of leaving one that 404s.
-const EVENT_NAMES = ['exec', 'token', 'log', 'question', 'artifact', 'artifact-gone', 'state', 'done', 'error', 'subagent', 'stepskills', 'stepgraphify', 'title', 'night-decision', 'recovery-auto', 'sessionHost', 'shape-prototype', 'shape-care-saved'];
+const EVENT_NAMES = ['exec', 'token', 'log', 'question', 'artifact', 'artifact-gone', 'state', 'done', 'error', 'subagent', 'stepskills', 'stepgraphify', 'title', 'night-decision', 'recovery-auto', 'sessionHost'];
 // The agentgen-* WS family (Agent Platform, Phase 2): a NEW family in the SAME
 // runs Map. createAgentGen emits many agentgen-progress then exactly one terminal
 // agentgen-done OR agentgen-error. (The scan-* family is gone: dev made a
@@ -1505,7 +1497,6 @@ function summarizeRuns() {
     // Who last stopped / paused / resumed it ({ kind, by, at }), or null.
     lastAction: r.lastAction || r.orch?.state?.lastAction || null,
     pendingQuestion: r.pendingQuestion || null,
-    ...(r.orch?.state?.shaping ? { shaping: r.orch.state.shaping } : {}),
     // Night mode switches + counters ({optIn, override, decisions, flagged}), so a reconnect paints the run-view switch.
     night: r.orch?.state?.night || null,
     networkWait: r.orch?.state?.networkWait || null,
@@ -1680,8 +1671,7 @@ function wireRun(entry) {
       if (entry.ticketId && (name === 'done' || name === 'error') && !entry._outcomeRecorded) {
         // Scheduled runs: report how the fired run ended (feed item, failure streak). 'error' is the launch-error channel.
         entry._outcomeRecorded = true;
-        const held = name === 'error' && payload?.clash ? holdAfterSetupClash({ ticketId: entry.ticketId, pipelineId: entry.pipelineId, clash: payload.clash }) : null;   // A3: a setup clash holds it
-        if (held) { entry.setupClashHeld = true; broadcastFeature(held.featureId); emitChanged('schedules-changed', 'outcome'); } else try {
+        try {
           recordOutcome(entry.ticketId, {
             status: name === 'error' ? 'error' : ((payload && payload.status) || 'done'),
             pipelineId: entry.pipelineId || null,
@@ -1719,16 +1709,6 @@ function wireRun(entry) {
         entry.title = payload.title;
       }
 
-      // F49: the feature card shows each slice's live state (liveSliceOf). Reaching or answering a plan ask, or
-      // Clarify's questions, changes no status, so key on everything the view reads. Gated and caught (F42).
-      if ((orch.runShape?.slice || orch.runShape?.verify) && (name === 'question' || name === 'state' || name === 'exec' || name === 'done')) {
-        const pq = entry.pendingQuestion;
-        const key = `${entry.status}|${pq ? `${pq.kind}:${pq.id || ''}` : ''}|${orch.state?.shaping?.approved ? 1 : 0}`;
-        if (key !== entry._featureKey) {
-          entry._featureKey = key;
-          deliverHeld(); broadcastFeaturesOf(() => [featureOfAnyPipeline(entry.pipelineId)?.featureId].filter(Boolean));   // C3: delivered as the busy run settles
-        }
-      }
       // Shaper s5 (D16): a round reports into its origin's card, which gets none of the round's own frames.
       if (name === 'question' || name === 'state' || name === 'done') {
         try {
@@ -1738,8 +1718,6 @@ function wireRun(entry) {
             if (key !== entry._roundKey) {
               entry._roundKey = key;
               broadcast({ type: 'round-changed', origin: roundOf.pipelineId });
-              const at = featureOfPipeline(roundOf.pipelineId);
-              if (at && at.featureId) broadcastFeature(currentFeatureId(at.featureId));
             }
           }
         } catch (err) { console.error(`[worca-ui] round frame failed: ${err && err.message ? err.message : err}`); }
@@ -1755,7 +1733,6 @@ function wireRun(entry) {
       if (KEEP_AWAKE_EVENTS.has(name)) syncKeepAwake();
     });
   }
-  subscribe(orch, 'shape-feature', (p) => broadcastFeature(p && p.id));
   syncKeepAwake();
 }
 
@@ -2151,7 +2128,7 @@ const GIT_ONLY_ROUTES = Object.freeze([
   ['post', '/api/runs/:id/checkout'], ['delete', '/api/runs/:id/checkout'], ['get', '/api/runs/:id/checkout/diff'],
   ['post', '/api/projects/:key/actions/:actionId/try'],
   ['get', '/api/pr/remotes'], ['post', '/api/pr'], ['post', '/api/pr/resolve'], ['post', '/api/runs/:id/publish'],
-  ['post', '/api/push'], ['post', '/api/shape/features/:id/ship'], ['post', '/api/chains/:id/ship'],
+  ['post', '/api/push'], ['post', '/api/chains/:id/ship'],
   ['get', '/api/run-groups/:id/combine'], ['post', '/api/run-groups/:id/ship'],
   ['post', '/api/sync'], ['post', '/api/projects/:key/sync'], ['post', '/api/sync/all'], ['post', '/api/workspaces/:id/sync'],
   ['post', '/api/runs/:id/base-check'], ['post', '/api/runs/:id/update-branch'],
@@ -2721,8 +2698,6 @@ function askPrFixRound({ watch }) {
     const origin = roundOrigin(watch.pipelineId);
     const threadIds = [...new Set(askFindPullRequestCards(watch.prUrl).map((l) => l.threadId))];
     broadcast({ type: 'round-changed', origin, threadIds });
-    const at = featureOfPipeline(origin);                  // { featureId, … } | null
-    if (at && at.featureId) broadcastFeature(currentFeatureId(at.featureId));
   } catch (err) { console.error(`[worca-ui] fix round for ${watch.prUrl} failed: ${err && err.message ? err.message : err}`); }
 }
 
@@ -2880,6 +2855,9 @@ const startRunHandler = async (req, res) => {
       if (found.block.state !== 'proposed' && !ownScheduledCard) {
         return res.status(409).json({ error: `card is ${found.block.state}` });
       }
+      // An old Shaper proposal (plan 08, D14) is never pressed again. Its own ticket still fires: a nudge card's
+      // Schedule… stored the plain request, which is no old Shaper work (C7); a shaped one meets the gate.
+      if (!ownScheduledCard && closedProposal(found.block.card)) return res.status(409).json({ error: 'card is from an earlier version of Worca' });
       askLink = { threadId: body.askThreadId, cardId: body.askCardId };
       // The card's Runs in pick (docs/e2b.md): a request with no execEnv key at all comes from a page older than the
       // field, so the run goes where the card said. The card's own "Default" sends '' and keeps the default.
@@ -2981,17 +2959,8 @@ const startRunHandler = async (req, res) => {
     // Optional workflowId selects a saved (or built-in default) topology. The
     // orchestrator resolves topology + per-project run-config into an executable
     // plan at run start; here we only normalize + reject an unknown id up front
-    // so the client gets a clean 400 instead of a mid-run error event.
-    // Shape it first (spec D9/D12): `shape` and the shape workflows.
-    const shapeReq = resolveShapeStart({ shape: body.shape, workflowId: body.workflowId }, { internal: !!internal, person: presetOwner, askLink });
-    if (!shapeReq.ok) return badRequest(res, shapeReq.error);
-    const { shape: askedShape } = shapeReq;
-    // L7: a sliced Shape-it-first run chains tickets per slice, and a run without a project cannot be scheduled. So with
-    // no project a shaped run is never sliced: `slices: 'off'` unless 'auto' was asked for, which is refused (U13: the
-    // Shaper itself still runs with No project).
-    if (noProject && askedShape?.slices === 'auto') return badRequest(res, NO_PROJECT_ERRORS.slices);
-    const shape = noProject && askedShape ? { ...askedShape, slices: 'off' } : askedShape;
-    const workflowId = shapeReq.workflowId || 'wf_default';
+    // so the client gets a clean 400 instead of a mid-run error event. A `shape` key is not read (plan 08).
+    const workflowId = (typeof body.workflowId === 'string' && body.workflowId.trim()) || 'wf_default';
     // ONE gate for every run entry point, ONE status: unknown (today's text) and
     // archived (the upgrade explanation the UI shows verbatim) answer 400 through
     // badRequest. A graph row runs on the graph engine — createOrchestratorFor
@@ -3167,7 +3136,7 @@ const startRunHandler = async (req, res) => {
     const resolveOf = req._resolveOf && typeof req._resolveOf === 'object' && typeof req._resolveOf.runId === 'string' ? req._resolveOf : null;
     // Shaper s5 (D4): a round of an earlier run (Ask for changes → Start round n, or a Watch PR fix run). Set in-process
     // by startRunAs / invokeStartRun only, never from HTTP.
-    const roundOf = req._roundOf && typeof req._roundOf === 'object' && typeof req._roundOf.pipelineId === 'string' ? req._roundOf : null; if (roundWhileShipping(roundOf?.pipelineId)) return res.status(409).json(roundWhileShipping(roundOf.pipelineId));   // the Ship lock
+    const roundOf = req._roundOf && typeof req._roundOf === 'object' && typeof req._roundOf.pipelineId === 'string' ? req._roundOf : null;
     // A6 D15: a requirements start's ticket (Report back). Set in-process by invokeStartRun only, never from HTTP, like _roundOf.
     const reportTo = req._reportTo && typeof req._reportTo === 'object' && typeof req._reportTo.plugin === 'string'
       && typeof req._reportTo.taskId === 'string' ? req._reportTo : null;
@@ -3175,8 +3144,8 @@ const startRunHandler = async (req, res) => {
     // auto-names its hidden branch, so a typed feature name is ignored (and never date-suffixed).
     // A Workspace scan or a memory defragment lands no work: the flag does not apply there.
     const sameAsSource = body.sameAsSource === true && !scanTarget && !memoryScope;
-    // PR when the run finishes: these runs never open one through the finisher (src/shared/pr-auto.mjs PR_EXEMPT); the Verifier's run and a test try never do.
-    const prExempt = workflowTest ? 'workflow-test' : req._automation ? 'automation' : req._prWatchRunId || startedBy === 'pr-watch' ? 'pr-watch' : roundOf ? 'round' : shape?.verify ? 'verify' : resolveOf ? 'resolve' : scanTarget || memoryScope || workflowId === MEMORY_DEFRAG_WORKFLOW_ID ? 'no-work' : sameAsSource ? 'same-as-source' : null;
+    // PR when the run finishes: these runs never open one through the finisher (src/shared/pr-auto.mjs PR_EXEMPT); a test try never does.
+    const prExempt = workflowTest ? 'workflow-test' : req._automation ? 'automation' : req._prWatchRunId || startedBy === 'pr-watch' ? 'pr-watch' : roundOf ? 'round' : resolveOf ? 'resolve' : scanTarget || memoryScope || workflowId === MEMORY_DEFRAG_WORKFLOW_ID ? 'no-work' : sameAsSource ? 'same-as-source' : null;
     // Smart run naming: a title that was given is kept (typed, or suggested on the form); read at start and at fire time.
     const smartNamingOn = flagEnabled('smartRunNaming');
     const titleLocked = (smartNamingOn && typeof body.title === 'string' && !!body.title.trim()) || !!planStart.plan;   // D9: a plan's title is kept
@@ -3238,7 +3207,6 @@ const startRunHandler = async (req, res) => {
         claude: { permissionMode: 'acceptEdits', ...(startPair ? { model: startPair.model, ...(startPair.effort ? { effort: startPair.effort } : {}) } : {}), mock, ...runEngine },
         ...(nightMode ? { nightMode: true } : {}),
         tags,
-        ...(shape ? { shape } : {}),
         ...tryRunOptions(workflowTest),   // a test try: the version under test, hidden, no memory, a fixed title
         ...(attachedRequirements.length ? { attachedRequirements } : {}), ...(typeof body.rerunOf === 'string' ? { rerunOf: body.rerunOf } : {}),
         ...(scanTarget || memoryScope ? {} : { runSetup: await runSetupOf({ ...body, workflowId, guardrailsId }, {}) }),   // as the other arms: Rerun copies it
@@ -3357,7 +3325,7 @@ const startRunHandler = async (req, res) => {
         if (blocked) return res.status(blocked.status).json(blocked.body);
       }
 
-      const prAuto = await resolveRunPr({ pr: prBody.pr, shape, workspaceId: ws.id, exempt: prExempt });
+      const prAuto = await resolveRunPr({ pr: prBody.pr, workspaceId: ws.id, exempt: prExempt });
       orch = await createOrchestratorFor({
         prAuto, ...(planStart.plan ? { planRef: planStart.plan.ref } : {}),
         workspace: {
@@ -3393,7 +3361,6 @@ const startRunHandler = async (req, res) => {
         ...(nightMode ? { nightMode: true } : {}),
         tags,
         labels,
-        ...(shape ? { shape } : {}),
         ...(attachedRequirements.length ? { attachedRequirements } : {}),
         ...(runSetup ? { runSetup } : {}), ...(typeof body.rerunOf === 'string' ? { rerunOf: body.rerunOf } : {}),
       });
@@ -3538,7 +3505,7 @@ const startRunHandler = async (req, res) => {
         if (blocked) return res.status(blocked.status).json(blocked.body);
       }
 
-      const prAuto = await resolveRunPr({ pr: prBody.pr, shape, projectDir, exempt: prExempt });
+      const prAuto = await resolveRunPr({ pr: prBody.pr, projectDir, exempt: prExempt });
       orch = await createOrchestratorFor({
         prAuto, ...(planStart.plan ? { planRef: planStart.plan.ref } : {}),
         projectDir,
@@ -3575,7 +3542,6 @@ const startRunHandler = async (req, res) => {
         ...(nightMode ? { nightMode: true } : {}),
         tags,
         labels,
-        ...(shape ? { shape } : {}),
         ...(attachedRequirements.length ? { attachedRequirements } : {}),
         ...(runSetup ? { runSetup } : {}), ...(typeof body.rerunOf === 'string' ? { rerunOf: body.rerunOf } : {}),
         ...tryRunOptions(workflowTest, { project: true }),   // 3a: a project try also keeps its checkout and runs its setup
@@ -3612,7 +3578,6 @@ const startRunHandler = async (req, res) => {
       entry.scheduleId = internal.ticket.scheduleId || null;
       entry.scheduledFor = internal.ticket.runAt;
     }
-    const shipping = roundWhileShipping(roundOf?.pipelineId); if (shipping) { void planStart.plan?.drop(); return res.status(409).json(shipping); }   // asked again, right before Ship can see the round (shipBusy) and its row is written
     if (workflowTest) entry.isTest = true;   // D21: hidden from every tab, list and chat
     runs.set(runId, entry);
     wireRun(entry);
@@ -3633,7 +3598,6 @@ const startRunHandler = async (req, res) => {
       try {
         askLinkRun(askLink.threadId, { runId, cardId: askLink.cardId, status: entry.status, origin: 'card' });
         flipCard(askLink.threadId, askLink.cardId, { state: 'started', runId });
-        if (shape) { try { recordShapePlan({ threadId: askLink.threadId, cardId: askLink.cardId, title }); } catch (err) { console.error(`[worca-ui] shape plan record failed: ${err?.message || err}`); } }
         // The card's pending comment ids move onto the link row, keyed by the minted
         // UUID exactly as pipeline_id is before it exists. Consumed one-shot: a card
         // launches at most once. Own try/catch — comment bookkeeping must never
@@ -3670,7 +3634,7 @@ const startRunHandler = async (req, res) => {
         syncKeepAwake();
       })
       // #620: the harness's post-run base check landed after the run's last frame; History re-reads it.
-      .finally(() => { entry.settled = true; if (entry.setupClashHeld) Promise.resolve().then(() => archivePipeline({ projectDir: entry.projectDir, id: entry.pipelineId, by: 'worca' })).catch((err) => console.error(`[worca-ui] setup-clash attempt not archived: ${err?.message || err}`)); emitChanged('pipelines-changed', 'updated'); afterRunSettled(orch); });
+      .finally(() => { entry.settled = true; emitChanged('pipelines-changed', 'updated'); afterRunSettled(orch); });
     if (planStart.plan && !internal) dropStagedOnceCopied(runId, planStart.plan.drop);   // after launch: a run ending before its pipeline drops it too
 
     // A scan's launcher needs the card attribution the wizard cannot compute (the key is a hash).
@@ -4121,14 +4085,14 @@ async function fireResumeTicket(ticket, pipelineId) {
       mock: isTruthy(process.env.WORCA_MOCK ?? process.env.ORCH_MOCK),
       ...(engine ? { engine } : {}),
       ...(internal.autoLimitResume ? { autoLimitResume: true } : {}), ...(saved.resumePoint?.runAuto === true ? { auto: true } : {}),   // --yes stays
-    }); if (out?.held) return { ok: false, hold: true, error: `the run waits its turn (after run ${out.after})` };   // slice 7: kept for the next tick
+    });
     // The feed learns how the resumed run ends through the same recordOutcome hook a
     // schedule-started run uses (wireRun keys on entry.ticketId).
     const entry = out && out.runId ? runs.get(out.runId) : null;
     if (entry) entry.ticketId = ticket.id;
     return { ok: true, pipelineId };
   } catch (err) {
-    if (err instanceof ResumeError) { if (err.body && err.body.code === 'RESUME_IN_FLIGHT') return { ok: false, hold: true, error: 'the run is being resumed' };   // slice 7: its held resume goes on; the next tick skips it
+    if (err instanceof ResumeError) {
       return { ok: false, error: (err.body && err.body.error) || err.message, transient: false };
     }
     return { ok: false, error: err && err.message ? err.message : String(err), transient: false };
@@ -4163,10 +4127,9 @@ async function fireTicket(ticket) {
       return { ok: false, error: err && err.message ? err.message : String(err), transient: TRANSIENT_SOURCE_KINDS.has(err && err.kind) };
     }
   }
-  const { own, refusal: sliceRefusal } = sliceFireStart(ticket, body, { isLive: liveProbe, live: liveSliceOf }); if (sliceRefusal) return sliceRefusal;
   if (ticket.after) {
-    const p = predecessorState(ticket.after, { policy: ticket.after.policy, isLive: liveProbe }), fromPid = (own && own.pipelineId) || p.pipelineId;
-    if (p.state === 'waiting' && !ticket.forced && !own) return { ok: false, error: 'the run before it is still going', transient: true };
+    const p = predecessorState(ticket.after, { policy: ticket.after.policy, isLive: liveProbe }), fromPid = p.pipelineId;
+    if (p.state === 'waiting' && !ticket.forced) return { ok: false, error: 'the run before it is still going', transient: true };
     // #718: a chained run that names no tags of its own takes the previous run's tags, read at fire
     // time so a retag of the parent before the chain fires is honoured. An explicit [] opts out.
     if (body.tags === undefined && fromPid) {
@@ -4181,7 +4144,7 @@ async function fireTicket(ticket) {
       // Before the branch checks: isValidSourceRef answers false while git is missing, and "no longer exists" would be stored as a fact.
       if (!gitAvailable()) return { ok: false, error: GIT_MISSING.message, transient: false };
       if (fromPid && workModeOfRow(findPipelineRowById(fromPid)) !== 'git') return { ok: false, error: "a Folder project run cannot start from the previous run's branch", transient: false };
-      const prev = own ? (own.sourceBranch ? { sourceBranch: own.sourceBranch } : null) : p.pipelineId ? previousBranchesOf(p.pipelineId) : null;
+      const prev = p.pipelineId ? previousBranchesOf(p.pipelineId) : null;
       // Backstop only: the gate already waits for a merge back (pipelineGate). A FORCED ticket skips the gate.
       if (prev && prev.pending) return { ok: false, error: 'the run before it is still merging its work back', transient: true };
       if (!prev) return { ok: false, error: 'the run before it left no branch to start from', transient: false };
@@ -4203,7 +4166,6 @@ async function fireTicket(ticket) {
       Object.assign(body, prev);
     }
   }
-  const combine = await sliceCombineGate(ticket, own, combineGateDeps); if (combine) return combine;   // small runs: a clash holds it
   // Every occurrence of a series needs its own feature branch: the local date, plus the time
   // when the series runs several times a day — except a run on its source branch, which has
   // none of its own (the server ignores featureBranch for it). A Run now extra stamps to the second (#1486).
@@ -4246,21 +4208,15 @@ function liveProbe({ id, pipelineId }) {
 // fetched on `done` predates it, and a chained run waits on it (pipelineGate answers `waiting` until then).
 // orch.run()/orch.resume() settle only after teardown, so refresh both then. Best effort: never the run's outcome.
 const ranMergeBack = (st) => !!st && [st.branch, ...Object.values(st.branches || {})].some((b) => b && b.mergeBack);
-// One ship flow: a settled slice opens no PR of its own (the feature ships through Create PR); a done slice offers the
-// Ship card here, after teardown (`done` fires before teardown). Returns the card's promise (the test awaits it).
+// PR when the run finishes runs here, after teardown (`done` fires before teardown). Returns its promise (the test awaits it).
 function afterRunSettled(orch) {
   let card;
   // Git event automations (#711): a finished event run writes back now, not at the next tick.
-  if (automationsOn()) kickAutomations(); if (flagEnabled('shaperSmallRuns')) void deliverHeld();   // slice 3 (D4): an answer held while this run committed its work goes on
+  if (automationsOn()) kickAutomations();
   try {
-    const st = orch.getState?.(); card = recordSettledFigures(st, { tick: () => void schedulerTick(), offerShip: offerShipCard, broadcastFeature, finishing: isFinishingRun });
-    // The Ship card is offered once the last slice is done (offerShipCard checks).
-    if (orch.runShape?.slice && st?.status === 'done' && st.id) {
-      card = Promise.resolve().then(() => offerShipCard(st.id))
-        .catch((err) => console.error(`[worca-ui] ship card failed: ${err?.message || err}`));
-    }
-    // PR when the run finishes, after the Ship card exists (a ship flips it); never throws.
-    card = Promise.resolve(card).then(() => prAutoFinisher()?.afterSettled(st)).catch((err) => console.error(`[worca-ui] PR when done failed: ${err?.message || err}`));
+    const st = orch.getState?.();
+    // PR when the run finishes; never throws.
+    card = Promise.resolve().then(() => prAutoFinisher()?.afterSettled(st)).catch((err) => console.error(`[worca-ui] PR when done failed: ${err?.message || err}`));
     if (ranMergeBack(st)) emitChanged('pipelines-changed', 'updated');
     // A run chained after this one may start only now (liveProbe: live until settled), not at the next 30 s tick.
     if (ranMergeBack(st) || (st?.id && dependentsOfRun({ pipelineId: st.id }).length)) setTimeout(() => { void schedulerTick(); }, 0);
@@ -4272,7 +4228,6 @@ let _schedulerBusy = false;
 let _schedulerLastTickAt = 0;   // ms of the last finished pass; the platform heartbeat reports a stall (W3)
 let _lastNotificationId = -1;
 let _lastScheduleSig = null;
-let _schedulerHeld = new Set();   // the last tick's held ticket ids (runDueTickets out.held)
 
 /** One scheduler pass. Exported for tests; the server calls it on a 30 s timer. */
 export async function schedulerTick({ now = Date.now() } = {}) {
@@ -4280,17 +4235,9 @@ export async function schedulerTick({ now = Date.now() } = {}) {
   if (DRAIN.on) return null;   // B2: due tickets stay due; the next start's catch-up fires them
   _schedulerBusy = true;
   try {
-    deliverHeld(); const out = await runDueTickets({   // C3: a held stop answer goes on before any new run fires
-      now,
-      start: fireTicket,
-      isLive: liveProbe,
-      staggerMs: SCHEDULER_STAGGER_MS, hold: featureHoldsTicket, chainGate: smallRunsChainGate(liveSliceOf), // hold: "Ask me before each run" waits for Start now
-    });
+    const out = await runDueTickets({ now, start: fireTicket, isLive: liveProbe, staggerMs: SCHEDULER_STAGGER_MS });
     for (const id of [...out.failed, ...out.missed, ...out.skipped]) releaseAskCard(getTicket(id));
     noteSequenceTick(out);   // never throws
-    const newlyHeld = out.held.filter((id) => !_schedulerHeld.has(id)); // a held card repaints once, when it becomes held
-    _schedulerHeld = new Set(out.held);
-    broadcastFeaturesOf(() => featuresOfTickets([...out.fired, ...out.missed, ...out.failed, ...out.skipped, ...newlyHeld]));
     if (out.fired.length || out.missed.length || out.skipped.length || out.failed.length || out.retried.length) {
       emitChanged('schedules-changed', 'tick');
     }
@@ -4400,13 +4347,13 @@ function networkWatch() {
   return (_networkWatch ||= createNetworkWatch({
     settings: () => effectiveNetworkWait(),
     listRuns: () => listNetworkWaitRuns(),
-    hasResumeTicket: (id) => resumeTicketsFor(id).length > 0 || heldStops.watchSkips(id),   // slice 7: a held resume goes on at its turn; a person's Pause dropped it
+    hasResumeTicket: (id) => resumeTicketsFor(id).length > 0,
     probe: (origin) => _networkProbe(origin),
     resume: async (r) => {
       const out = await resumeRun(r.id, {
         by: NETWORK_ACTOR, auto: r.resumePoint.runAuto === true, resumeCause: 'network',
         mock: isTruthy(process.env.WORCA_MOCK ?? process.env.ORCH_MOCK),
-      }); if (out?.held) return out;   // slice 7: held for its turn, not resumed
+      });
       const since = new Date(r.resumePoint.network.since);
       appendAuditById(r.id, `Network back: ${hostOf(r.resumePoint.network.origin)} answers again. Run resumed${byActor(NETWORK_ACTOR)} (waiting since ${since.toISOString().slice(11, 16)} UTC).`, { actor: NETWORK_ACTOR });
       return out;
@@ -4595,7 +4542,7 @@ const chatContext = {
   incrementMuted: (k) => chatCtx().incrementMuted(k),
 };
 
-const chatActions = { whereToAnswer: whereToAnswerOf(runs),   // slice 18 (D7): where a gap stop is answered, read at send time
+const chatActions = {
   listRuns: () => summarizeRuns(),
   // Waiting + missed tickets, soonest first, with the time in this server's zone.
   listScheduled: () => listTickets().map((t) => ({
@@ -4886,7 +4833,7 @@ const channelHost = createChannelHost({
 });
 
 const chatNotifier = createNotifier({
-  channelHost, whereToAnswer: chatActions.whereToAnswer,
+  channelHost,
   getPrefs: chatPrefs,
   chatContext, skipNotice: sequenceNoticeSkip,
   logger: (level, msg) => console.error(`[worca-ui] chat ${level}: ${msg}`),
@@ -4914,8 +4861,8 @@ const chatNotifier = createNotifier({
 function answerRun(runId, id, payload, by = 'local') {
   const entry = runs.get(runId);
   if (!entry) throw new Error('unknown runId');
-  const out = heldStops.answer(entry, id, payload, by || 'local'), done = (v) => (v?.held ? { held: true } : (resolvePending(entry, { id, reason: 'answered', by: by || 'local', payload }), undefined));   // C3: a stop's answer waits its turn
-  return out && typeof out.then === 'function' ? out.then(done) : done(out);   // slice 3 (D12): a promise only for a take-in
+  entry.orch.answer(id, payload, by || 'local');
+  resolvePending(entry, { id, reason: 'answered', by: by || 'local', payload });
 }
 /** `by` = who asked (identity.mjs actorOf / chatActor); recorded on the entry and the run state.
  *  A PAUSED entry has no run loop to abort — orch.stop() would flip its status in memory only
@@ -4932,14 +4879,14 @@ async function stopRun(runId, by = 'local') {
   entry.orch.stop(entry.lastAction.by);
   entry.status = 'stopped';
   if (entry.pipelineId) cancelScheduledResumes(entry.pipelineId, { by, reason: `the run was stopped${byActor(by || 'local')}` });
-  heldStops.clear(entry); resolvePending(entry, { reason: 'stopped' });
+  resolvePending(entry, { reason: 'stopped' });
   syncKeepAwake();
   return { ok: true };
 }
 function pauseRun(runId, by = 'local') {
   const entry = runs.get(runId);
   if (!entry) throw new Error('unknown runId');
-  if (entry.isTest) throw Object.assign(new Error(TEST_TRY_PAUSE_TEXT), { code: 'TEST_TRY' }); if (entry.status === 'paused' && entry.pipelineId && heldStops.dropResume(entry.pipelineId, { paused: true })) return void cancelScheduledResumes(entry.pipelineId, { by, reason: `the run was paused${byActor(by || 'local')}` });   // slice 7 (D12)
+  if (entry.isTest) throw Object.assign(new Error(TEST_TRY_PAUSE_TEXT), { code: 'TEST_TRY' });
   const ok = typeof entry.orch?.pause === 'function' && entry.orch.pause(by || 'local');
   if (!ok) throw Object.assign(new Error('cannot pause in the current state'), { code: 'CANNOT_PAUSE' });
   entry.lastAction = { kind: 'pause', by: by || 'local', at: new Date().toISOString() };
@@ -4969,7 +4916,7 @@ async function stopPausedPipeline(pipelineId, by = 'local') {
   if (running) return running;
   const p = stopPausedPipelineOnce(pipelineId, by);
   STOPS_IN_FLIGHT.set(pipelineId, p);
-  try { return await p; } finally { STOPS_IN_FLIGHT.delete(pipelineId); heldStops.dropResume(pipelineId); try { if (shaperSmallRunsOn() && getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(pipelineId)?.status === 'stopped' && bootResuming.delete(pipelineId)) { broadcastFeature(featureOfPipeline(pipelineId)?.featureId); void deliverHeld(); } } catch (err) { console.error(`[worca-ui] boot mark release failed: ${err?.message || err}`); }   /* A4: a stop in the boot window frees the turn */ recordSettledFigures({ id: pipelineId, status: 'stopped' }, { tick: () => void schedulerTick(), broadcastFeature, finishing: isFinishingRun }); }   // a stopped Verifier reads halted only now; a stopped round may start the check
+  try { return await p; } finally { STOPS_IN_FLIGHT.delete(pipelineId); }
 }
 
 /** One stop of a paused run. Called only through stopPausedPipeline, which joins concurrent stops. */
@@ -5077,159 +5024,11 @@ function settleStaleParkedEntries() {
   } catch (err) { console.error(`[worca-ui] stale paused entries: ${err && err.message ? err.message : err}`); }
 }
 
-const bootResuming = new Set(), bootResumingIds = () => [...bootResuming].sort(), markBootResumes = (picks, { mock = isTruthy(process.env.WORCA_MOCK ?? process.env.ORCH_MOCK) } = {}) => { const kept = heldStops.splitBootPicks(picks || [], { mock }); bootResuming.clear(); for (const p of kept) bootResuming.add(p.pipelineId); return kept; };   // slice 5 (D5): the pipelines the boot is about to resume, in memory only
-/** The live overlay featureView needs (L8): the entry driving this pipeline or run (liveRunEntry takes either, F26).
- *  A settled entry other than `paused` is ignored, so the pipelines row decides done / stopped / error. Slice 5: being resumed adds `resuming`. */
-function liveSliceOf(id) {
-  const e = id ? liveRunEntry(id) : null;
-  const resuming = !!id && bootResuming.has(id) && shaperSmallRunsOn();
-  const status = String(e?.status || '');
-  if (!e || !e.orch || (SETTLED_RUN.has(status) && status !== 'paused')) return heldStops.overlay(id, resuming ? liveSliceResuming() : null);
-  return heldStops.overlay(id, { ...liveSliceFrom({ runId: e.id, status, pendingQuestion: e.pendingQuestion, approved: e.orch.state?.shaping?.approved, heldStop: e.heldStop || null, going: !!e.takingIn, refused: e.takeInRefused && e.takeInRefused.id === e.pendingQuestion?.id ? e.takeInRefused.reason : null }), ...(resuming && status === 'paused' ? { resuming: true } : {}) });   // slice 3 (D11, D13), slice 5 (D1), slice 7 (D9)
-}
-function broadcastFeature(id) { if (id) broadcast({ type: 'shape-feature', id }); }
-/** F42: the run-event and tick hooks. Gate first (no query while it is off), and never let a throw escape: in wireRun
- *  it would drop the run's own done/state frame (record() comes after the hook), in schedulerTick the rest of the tick. */
-function broadcastFeaturesOf(lookup) {
-  try { for (const id of lookup()) broadcastFeature(id); }
-  catch (err) { console.error(`[worca-ui] shape-feature broadcast failed: ${err?.message || err}`); }
-}
-
-// ── D24, D25: Ship as ─────────────────────────────────────────────────────────────────────────────────────────
-/** The last slice's run (or the `head` slice's), its PR target and the feature's base (the chain root), or { error }. */
-function shipCtxOf(view, { base: forced = null, head = null } = {}) {
-  const last = shipHeadRow(view, head) || view.slices[view.slices.length - 1];
-  const state = last && last.pipelineId ? readPipelineStateById(last.pipelineId) : null;
-  if (!state) return { error: 'the last slice has no run' };
-  const target = prTargetFor(state);
-  if (target.error) return { error: target.error };
-  if (!target.repoDir || !target.feature) return { error: 'the last slice has no branch to ship' };
-  const base = forced || shipHeadBase(view, head) || chainBaseBranchesOf(last.pipelineId)[0] || null;
-  if (!base) return { error: 'the feature has no base branch' };
-  return { state, target, base };
-}
-/** Stacked: a gh slice PR's "Part of …" preamble gets the other slices' current PR links (best effort; Azure and Bitbucket keep
- *  their body). Any other body is left alone. */
-async function refreshSliceBody(prUrl, pid, repoDir, followUps) {
-  if (REST_PR_FORGES.has(forgeOfPrUrl(prUrl))) return null;
-  const cur = await readPrBody({ projectDir: repoDir, prUrl });
-  if (!cur.ok || !cur.body.startsWith('Part of ')) return null;
-  // The preamble ("Part of", its lines, the "- Slice" list) is swapped for the fresh one; the tail stays (refreshedSliceBody).
-  const body = refreshedSliceBody(cur.body, slicePrPreamble(pid), followUps);
-  return body === null ? null : editPrBody({ projectDir: repoDir, prUrl, body });
-}
-/** Ship's `finishing` probe: a run still finishing, or one with a round that started and may have no row yet. */
-const shipBusy = (pid) => isFinishingRun(pid) || [...runs.values()].some((e) => !e.settled && e.orch?.branchOpts?.roundOf?.pipelineId === pid);
-/** One ship flow: a PR a ship opened or marked ready is stored as an open, ready PR at once, so the group page and its
- *  Runs row stop reading Draft (or Ready to ship) before the next PR lookup. persistPrState keeps an old verdict
- *  unless it is given one; a different PR (a closed draft's row taking the one PR) starts from a fresh verdict. */
-function storeReadyPr(pid, pr) {
-  const cur = readPrState(pid);
-  const { fixing, url, number, state, ...verdict } = cur && cur.url === pr.url ? cur : {};
-  persistPrState(pid, { url: pr.url, number: pr.number ?? number ?? null, state: 'OPEN', verdict: { ...verdict, draft: !!pr.draft } });
-}
-// Shaper s4: one ship path for the group page route and the Ship card. → { status, body }. `release` = { version } |
-// null (validated by the caller).
-async function shipFeatureNow(id, mode, { actor = null, release = null, watch = false, draft = false, base = null, onDraftFallback = null } = {}) {
-  if (!SHIP_MODES.includes(mode)) return { status: 400, body: { error: 'mode must be stacked or one' } };
-  if (SHIPPING.has(id)) return { status: 409, body: { code: 'SHIPPING', error: 'this feature is already shipping' } };
-  const probes = { live: liveSliceOf, finishing: shipBusy }, view = featureView(id, probes);
-  if (!view) return { status: 404, body: { error: 'unknown feature' } };
-  if (view.ship.mode) return { status: 409, body: { code: 'ALREADY_SHIPPED', error: `this feature was already shipped as ${view.ship.mode === 'one' ? 'one PR' : 'stacked PRs'}` } };
-  const round = liveRoundOf(id);                    // Shaper s5 (D16): a live round holds Ship back
-  if (round) {
-    const s = view.slices.find((x) => (x.rounds || []).some((r) => r.pipelineId === round.pipelineId));
-    return { status: 409, body: { code: 'ROUND_LIVE', error: `a round of run ${s ? s.index : '?'} is still going` } };
-  }
-  if (!view.ship.ready) return { status: 409, body: view.ship.smallRuns?.unowned?.length ? acceptanceRefusal(view) : { code: 'NOT_READY', error: 'every slice must be done before the feature ships' } };
-  // Shaper requirements s3 (D8): every agreed requirement is marked before any PR, changelog, push or forge call.
-  const unmarked = acceptanceRefusal(view);
-  if (unmarked) return { status: 409, body: unmarked };
-  const made = [], cover = shipCover(id), stopped = (failed) => shipStopped(id, cover, probes, made, failed); SHIPPING.add(id);   // stopped: the rule, asked again
-  try {
-    // One ship flow: stacked gives each slice without a PR its own, ready, on its stacked base, in merge order;
-    // One makes no slice PRs (shipFeature closes only those that exist, e.g. an in-flight feature's drafts).
-    let shown = view;
-    // D5: One closes slice drafts only; a ready slice PR (made by a partly finished stacked ship) is never closed.
-    const { head, refusal: shipRefusal } = await oneShipCheck(id, mode, shown, (h) => shipCtxOf(view, { base, head: h })); if (shipRefusal) return shipRefusal;
-    clearShip(id);                                   // a withdrawn ship (its PRs all closed unmerged); no-op otherwise
-    if (mode === 'stacked' && shown.slices.some(sliceNeedsPr)) {   // a closed PR gets a new one; the Ship screens count with it too
-      for (const s of shipOrder(shown)) {   // Feature D1: a marked feature's runs along the real branches (slice 4), else in finish order
-        if (!sliceNeedsPr(s)) continue;
-        const stop = stopped(); if (stop) return stop;
-        const r = await openMemberPr(s.pipelineId, { actor });
-        if (!r.ok) return { status: r.status || 500, body: { error: `could not create run ${s.index}'s PR: ${r.error}. Create PR again to continue.`, prs: made } };
-        made.push(r.pr.url);
-      }
-      shown = featureView(id, { live: liveSliceOf }) || view;
-    }
-    const input = await featureShipInput(shown);
-    const ctx = shipCtxOf(shown, { base, head });
-    if (ctx.error) return { status: 409, body: { error: ctx.error } };
-    let onePr = null, raced = null;
-    const out = await shipFeature({ feature: input, mode, maxBody: PR_BODY_MAX - 2000, ...(head ? { headPipelineId: head } : {}) }, {
-      commitChangelog: (pid, update) => commitFileOnBranch(ctx.target.repoDir, {
-        branch: ctx.target.feature, path: 'CHANGELOG.md', update, message: `Changelog: ${view.title}` }).then((r) => recordShipCommit(id, r)),
-      push: async () => {
-        const picked = await pickPrRemotes({}, ctx.target.repoDir);
-        if (picked.error) return { ok: false, error: picked.error };
-        const p = stopped() ? { ok: false, stderr: 'the work changed' } : await pushBranch(ctx.target.repoDir, ctx.target.feature, picked.pushRemote);
-        return p.ok ? { ok: true } : { ok: false, error: p.stderr };
-      },
-      openOnePr: async ({ pipelineId, title, body }) => {
-        if ((raced = oneShipRaced(id, shown, readPrState))) return { ok: false, error: raced.body.error };   // a run's own Create PR that started before this ship
-        const r = await createPrWithDraftRetry(createRunPr, { id: pipelineId, state: ctx.state, target: ctx.target, base: ctx.base,
-          description: body, title, actor, preamble: false, draft }, onDraftFallback);
-        if (r.ok) onePr = { ...r.pr, newDraft: !!r.newDraft };
-        return r.ok ? { ok: true, url: r.pr.url, existed: !!r.pr.existed } : { ok: false, error: r.error };
-      },
-      adoptOnePr: async ({ url, body }) => {
-        const r = draft ? { ok: true } : await markPrReady({ prUrl: url });   // a draft ship leaves the PR it found a draft
-        if (!r.ok) return r;
-        const w = REST_PR_FORGES.has(forgeOfPrUrl(url)) ? null : await editPrBody({ projectDir: ctx.target.repoDir, prUrl: url, body }).catch(() => null);
-        return { ok: true, bodyWritten: w?.ok === true };
-      },
-      markReady: async (prUrl) => {
-        const r = await markPrReady({ prUrl });
-        const s = r.ok ? shown.slices.find((x) => x.pipelineId && x.pr && x.pr.url === prUrl) : null;
-        if (s) storeReadyPr(s.pipelineId, { url: prUrl });
-        return r;
-      },
-      close: async (prUrl, comment, pid) => {
-        const r = await closePr({ prUrl, comment });
-        if (r.ok) { const pr = readPrState(pid); if (pr && pr.url === prUrl) persistPrState(pid, { ...pr, state: 'CLOSED' }); }
-        return r;
-      },
-      refreshBody: (prUrl, pid, followUps) => refreshSliceBody(prUrl, pid, ctx.target.repoDir, followUps),
-    });
-    if (raced) return raced;
-    const late = stopped(out.error); if (late || !out.ok) return late || { status: out.status, body: { error: out.error } };
-    // The one PR is every slice's PR, as a chain shipped as One records it on every run: the group reads In review.
-    if (out.mode === 'one' && out.prUrl) {
-      for (const s of shown.slices) if (s.pipelineId) storeReadyPr(s.pipelineId, { url: out.prUrl, number: onePr && onePr.url === out.prUrl ? onePr.number : null, draft: !!onePr?.newDraft });
-    }
-    recordShip(id, { mode: out.mode, prUrl: out.prUrl, closed: out.closed, release: release ? { version: release.version, target: ctx.base } : null });
-    appendAuditById(ctx.state.id, `Feature shipped as ${out.mode === 'one' ? 'one PR' : 'stacked PRs'}${byActor(actor)}${out.prUrl ? `: ${out.prUrl}` : ''}`
-      + `${release ? ` · draft release ${release.version} after merge` : ''}`, { actor });
-    broadcastFeature(id);
-    syncShipCard(id);
-    prAutoFinisher()?.onShipped(id);
-    emitChanged('pipelines-changed', 'updated');      // the Runs list and the group page reload History and run groups
-    if (watch) {
-      const after = featureView(id, { live: liveSliceOf }) || shown;   // the slice PRs now marked ready
-      const pairs = out.prUrl ? [[out.prUrl, ctx.state.id]] : after.slices.filter((s) => s.pr && s.pr.url).map((s) => [s.pr.url, s.pipelineId]);
-      await watchShipped(pairs, ctx.target.repoDir, actor);
-    }
-    return { status: 200, body: { ok: true, mode: out.mode, prUrl: out.prUrl, warnings: out.warnings, newDraft: !!onePr?.newDraft } };
-  } finally { SHIPPING.delete(id); }
-}
-/** Watch PR for each shipped PR (D18): the push remote the PR came from, as POST /api/pr does. Best effort. */
-async function watchShipped(pairs, repoDir, actor) {
-  const picked = await pickPrRemotes({}, repoDir).catch(() => ({}));
-  for (const [prUrl, pipelineId] of pairs) {
-    try { setWatch({ prUrl, pipelineId, memberKey: '', pushRemote: picked.pushRemote || 'origin', enabled: true, enabledBy: actor }); }
-    catch (err) { console.error(`[worca-ui] watch after ship failed: ${err?.message || err}`); }
-  }
+/** Plan 08 (Δ69): what a live run's entry says to the sequence and group readers (run-sequence-state.mjs): { asking }, a
+ *  pending question that is not a plan ask; null with no entry, or a settled one other than `paused`. */
+function liveAskOf(id) {
+  const e = id ? liveRunEntry(id) : null, status = String(e?.status || ''), pq = e?.pendingQuestion;
+  return !e || !e.orch || (SETTLED_RUN.has(status) && status !== 'paused') ? null : { asking: !!pq && pq.kind !== PLAN_ASK_KIND };
 }
 
 // ── One ship flow (slice 2): a Run-after chain ships through Create PR ───────────────────────────────────────────
@@ -5302,59 +5101,15 @@ async function shipChainNow(chainId, mode, { actor = null, title = null, body = 
 }
    // user group ids with a ship in flight
 
-/** Shaper s4: the feature's Ship card in a thread ({ message, block }) or null. */
-function findShipCardIn(threadId, featureId) {
-  for (const m of askListMessages(threadId)) {
-    for (const b of m.blocks || []) {
-      // currentFeatureId: a card offered before a Re-plan the rest still names the feature that replaced it.
-      if (b && b.kind === 'card' && b.card && b.card.type === 'ship' && currentFeatureId(b.card.featureId) === featureId) return { message: m, block: b };
-    }
-  }
-  return null;
-}
-/** Shaper s4: when the last run settles done, the feature's thread gets its Ship card (once). Best effort. */
-async function offerShipCard(pipelineId) {
-  const at = featureOfPipeline(pipelineId);
-  if (!at) return null;
-  const fid = currentFeatureId(at.featureId);
-  const view = featureView(fid, { live: liveSliceOf, finishing: isFinishingRun });
-  if (!view || !view.ship.ready || !chatShipCardOffered(view)) return null;
-  const th = featureThread(fid);
-  if (!th || !askGetThread(th.threadId) || findShipCardIn(th.threadId, fid)) return null;
-  const stats = await featureShipSuggestion(view);
-  const ctx = shipCtxOf(view);
-  const release = ctx.error ? null : await releaseVersionHint(ctx.target.repoDir);
-  const card = { type: 'ship', featureId: fid, title: view.title, runs: view.total, files: stats.files,
-    added: stats.linesAdded, deleted: stats.linesRemoved, suggested: stats.suggested, release, ...(view.ship.acceptance ? { acceptance: view.ship.acceptance } : {}) };
-  const message = askAppendMessage(th.threadId, { role: 'assistant', text: '', status: 'done',
-    blocks: [{ kind: 'card', id: newAskId('card'), state: 'proposed', card }] });
-  broadcast({ type: 'ask-message', threadId: th.threadId, message });
-  return message;
-}
-/** Shaper s4: the draft release pass, at boot and on the hourly until-pr timer (it polls the forge itself). */
+/** The draft release pass, at boot and on the hourly until-pr timer (it polls the forge itself). */
 function releasesPass() {
   return draftReleasesOnMerge()
     .then((out) => {
       if (!out) return;
-      for (const c of [...out.created, ...out.failed]) {
-        if (c.table === 'shape_features') { broadcastFeature(c.id); syncShipCard(c.id); }
-      }
       if (out.created.length || out.failed.length) emitChanged('pipelines-changed', 'updated');
     })
     .catch((err) => console.error(`[worca-ui] draft releases: ${err?.message || err}`));
 }
-/** Shaper s4: after a ship (or a draft release) the thread's Ship card shows what happened, whichever surface shipped. */
-function syncShipCard(featureId) {
-  try {
-    const view = featureView(featureId, { live: liveSliceOf });
-    const th = view && view.ship.result ? featureThread(featureId) : null;
-    const found = th ? findShipCardIn(th.threadId, featureId) : null;
-    if (found) flipCard(th.threadId, found.block.id, { state: 'applied', card: { result: view.ship.result, ...(view.ship.acceptance ? { acceptance: view.ship.acceptance } : {}) } });
-  } catch (err) { console.error(`[worca-ui] ship card sync failed: ${err?.message || err}`); }
-}
-
-const PLAN_TEXT_MAX = 512 * 1024;   // characters (UTF-16 units), not bytes
-
 /** B4: the signed-in person whose own Away switch a request reads and writes, or null (per-person
  *  Away mode off, or no per-person sign-in: the instance-wide switch applies, as before). */
 function awayPersonOf(req) {
@@ -5470,7 +5225,7 @@ async function resumeTargetDirs(saved) {
   return { projectDir, workspace: undefined };
 }
 
-function resumeRun(pipelineId, opts = {}) { return heldStops.claimed(pipelineId, (ticket) => resumeRunOnce(pipelineId, opts, ticket)); } async function resumeRunOnce(pipelineId, opts = {}, ticket = null) { const { ignoreCostCap = false, mock = false, pastTeamCap = false, policyReason = null, by = 'local', baseCheck = false, baseAck = false, engine = null, allowUnguardedEngine = undefined, model = null, effort = null, autoLimitResume = false, auto = false, resumeCause = null, confirmModel = null } = opts;
+async function resumeRun(pipelineId, opts = {}) { const { ignoreCostCap = false, mock = false, pastTeamCap = false, policyReason = null, by = 'local', baseCheck = false, baseAck = false, engine = null, allowUnguardedEngine = undefined, model = null, effort = null, autoLimitResume = false, auto = false, resumeCause = null, confirmModel = null } = opts;
   if (!pipelineId || typeof pipelineId !== 'string') throw new ResumeError(400, { error: 'pipelineId is required' });
   if (DRAIN.on) throw new ResumeError(503, DRAIN_REFUSAL);
   const engineOpts = resumeEngineOpts(engine, allowUnguardedEngine);
@@ -5495,7 +5250,7 @@ function resumeRun(pipelineId, opts = {}) { return heldStops.claimed(pipelineId,
 
   if (saved.row.archived_at) {
     throw new ResumeError(409, { error: 'pipeline is archived' });
-  } const pre = budgetStatus(), capHit = pre.pipelineLimitUsd != null && Number(saved.row.total_cost_usd || 0) >= pre.pipelineLimitUsd && ignoreCostCap !== true && !readCostCapOverride(pipelineId); const held = pre.blocked || capHit ? null : heldStops.holdResume(pipelineId, opts, ticket); if (held) return held; const waits = pre.blocked || capHit ? null : await heldStops.takeInBeforeResume(pipelineId, opts); if (waits) return waits;   // small runs slice 7 (D3): before any write; a cost refusal answers now; slice 3 (A5): a take-in clash refuses here
+  }
   // No graph re-validation on RESUME, on purpose: _restoreFromResumePoint never
   // reads the workflow row — the frozen manifest supplies topology and port
   // identity (resolvedFromManifest: snapshot wins), so a template that drifted
@@ -6648,7 +6403,7 @@ const automations = createAutomationEngine({
 });
 const kickAutomations = () => { void automations.runner.kick(); };
 // PR when a run finishes (src/core/pr-auto-finish.mjs): the server's PR paths and notices, plugged in once.
-setPrAutoFinisher(createPrAutoFinisher({ openRunPrs: automationDraftPr, openMemberPr, shipFeatureNow, openSequencePr, noteSequenceStates: noteSequenceStatesNow, postNotice: postAskSystemNotice, live: liveSliceOf, changed: emitChanged,
+setPrAutoFinisher(createPrAutoFinisher({ openRunPrs: automationDraftPr, openMemberPr, openSequencePr, noteSequenceStates: noteSequenceStatesNow, changed: emitChanged,
   pushRemoteUrls: async (dirs) => (await Promise.all(dirs.map((dir) => pickPrRemotes({}, dir).catch(() => ({}))))).map((p) => p.pushR?.pushUrl || p.pushR?.fetchUrl).filter(Boolean) }));
 for (const mod of ROUTE_SEGMENTS[0]) mod.register(app);   // feature routes (#919), segment 0 of 5: before app.use('/api/automations', requireFlag('gitAutomations')); …
 
@@ -7255,9 +7010,9 @@ function chainRootFor(pipelineId, target) { return chainOf(pipelineId, target)[0
 /** A chained run's own PR base: stacked on the previous run's branch until that run's PR merges; the root otherwise. */
 function stackedBaseFor(pipelineId, target) {
   const chain = chainOf(pipelineId, target);
-  try { return stackedPrBase(pipelineId, chain) || chain[0] || null; } catch { return chain[0] || null; }
+  try { return stackedPrBaseOf(pipelineId, chain) || chain[0] || null; } catch { return chain[0] || null; }
 }
-/** One ship flow: a member's own PR, ready for review, on its stacked base (feature slices and chain runs). */
+/** One ship flow: a member's own PR, ready for review, on its stacked base (chain runs and stacked sequence members). */
 async function openMemberPr(pipelineId, { actor = null, draft = false, onDraftFallback = null } = {}) {
   const had = readPrState(pipelineId);
   if (had && had.url && had.state !== 'CLOSED') return { ok: true, existed: true, pr: had };   // once only
@@ -7269,23 +7024,19 @@ async function openMemberPr(pipelineId, { actor = null, draft = false, onDraftFa
   if (!base) return { ok: false, status: 409, error: 'the run has no base branch' };
   const out = await createPrWithDraftRetry(createRunPr, { id: pipelineId, state, target, base, actor, draft }, onDraftFallback);
   if (!out.ok) appendAuditById(pipelineId, `Could not create the run's PR: ${out.error}`);
-  else {
-    if (out.newDraft) recordSliceDraft(pipelineId, out.pr.url);   // the feature page reads it as a draft until the feature ships
-    broadcastFeaturesOf(() => { const at = featureOfPipeline(pipelineId); return at ? [at.featureId] : []; });
-  }
   return out;
 }
 
 /**
- * The pull request part of Ship it, shared by POST /api/pr and the slice paths (D24): branch info, remotes, forge,
+ * The pull request part of Ship it, shared by POST /api/pr and the ship flows: branch info, remotes, forge,
  * push, body, createPr, persist, audit. Never writes a response; the caller does its own checks (the Chat card rule)
  * first. `remotes` is the dialog's choice ({pushRemote, baseRemote}); `{}` falls back to the saved prefs
- * (pickPrRemotes). `preamble: false` skips the D22 slice preamble (the combined one-PR body has its own sections).
+ * (pickPrRemotes).
  * @returns {Promise<{ok:false, status:number, error:string, kind?:string, forge?:string}
  *   |{ok:true, pr, newDraft:boolean, remotes, pushRemote, baseRemote, repo, headOwner, baseR, pipelineIdForPr}>}
  */
 async function createRunPr({ id, state, target, base, memberKey = null, remotes: chosen = {}, description = '',
-  draft = false, actor = null, title = null, preamble = true }) {
+  draft = false, actor = null, title = null }) {
   if (isTestPipeline(id)) return { ok: false, status: 409, error: TRY_NEVER_SHIPS_TEXT };   // 3a D45: also from the ship flows
   const { repoDir, feature, source } = target;
   if (!repoDir || !feature || !source) return { ok: false, status: 400, error: 'pipeline has no branch info to create a PR' };
@@ -7343,12 +7094,9 @@ async function createRunPr({ id, state, target, base, memberKey = null, remotes:
     try { cl = latestChecklist(readPipelineExtras(pipelineIdForPr).reviews); } catch { cl = null; }
   }
   const checklistMd = cl ? checklistMarkdown(cl.checklist).trimEnd() : '';
-  // D22: a slice's PR starts with its place in the feature and links the other slices' PRs.
-  let lead0 = '';
-  if (preamble && !memberKey) { try { lead0 = slicePrPreamble(pipelineIdForPr); } catch { lead0 = ''; } }
   const lead = description || title || state.title || feature;
-  const prBody = lead0 || description || closing || checklistMd
-    ? `${lead0 ? `${lead0}\n\n` : ''}${lead}${closing ? `\n\n${closing}` : ''}${checklistMd ? `\n\n${checklistMd}` : ''}` : '';
+  const prBody = description || closing || checklistMd
+    ? `${lead}${closing ? `\n\n${closing}` : ''}${checklistMd ? `\n\n${checklistMd}` : ''}` : '';
   const pr = await createPr({
     projectDir: repoDir, base, head: feature, title: title || state.title || feature, repo, headOwner,
     baseRemote: baseR, pushRemote: pushR, workItemId, draft,
@@ -8077,9 +7825,9 @@ const askChatActions = createChatActionHost({
 function askChatTurnDeps(turnReader) {
   return {
     awaySwitch: (req) => askChatActions.awaySwitch(req, { actor: turnReader || 'local', person: turnReader }),
-    // Shaper's two card tools need the thread (what it follows); every other kind is the chat action host's.
-    chatAction: (req, o = {}) => (req && (req.kind === 'changes' || req.kind === 'route' || req.kind === 'requirement')
-      ? askShapeAction(req, o.threadId || null)
+    // propose_changes needs the thread (what it follows); every other kind is the chat action host's.
+    chatAction: (req, o = {}) => (req && req.kind === 'changes'
+      ? askChangesAction(req, o.threadId || null)
       : askChatActions.apply(req, { actor: askActorFor(turnReader) })),
   };
 }
@@ -8158,8 +7906,8 @@ function askAgentRelay({ threadId, reader, web = null, engine = 'claude', model 
         return { status: live.orch.state?.status ?? live.status ?? null, night: live.orch.state?.night || null, waiting: live.orch.pendingQuestion != null,
           projectDir: dir, projectKey: dir ? projectKey(dir) : null };
       },
-      // Shaper (D7): here the tools see the live runs, so an open step's refusal reaches the model as the tool result.
-      ...defaultShapeToolDeps({ threadId, live: (id) => liveSliceOf(id) }),
+      // Ask for changes on a plain run (plan 08, D18): propose_changes, when the thread follows a run.
+      ...defaultRunChangesDeps({ threadId }),
       // Corporate proxy: read in-process; Test is refused under agent isolation (relayProxyDeps).
       proxy: relayProxyDeps(),
     },
@@ -8298,18 +8046,17 @@ function bootResumePicks({ interruptedIds = [], env = process.env } = {}) {   //
     WHERE status IN ('paused', 'interrupted') AND archived_at IS NULL AND is_test IS NULL ORDER BY started_at ASC`).all().map((r) => { let rp = null; try { rp = r.resume_point ? JSON.parse(r.resume_point) : null; } catch { /* unreadable point */ } return { ...r, resumePoint: rp }; });
   return autoResumeCandidates(rows, { interruptedNow: new Set(interruptedIds), hasResumeTicket: (id) => resumeTicketsFor(id).length > 0, includeInterrupted: mode === 'all' });
 }
-function autoResumeOnBoot(opts) { return autoResumeEach(opts).finally(() => bootResuming.clear()); }   // slice 5 (D8): no "being resumed" mark outlives it
-async function autoResumeEach({ interruptedIds = [], env = process.env, mock = isTruthy(process.env.WORCA_MOCK ?? process.env.ORCH_MOCK), resume = resumeRun } = {}) {
+async function autoResumeOnBoot({ interruptedIds = [], env = process.env, mock = isTruthy(process.env.WORCA_MOCK ?? process.env.ORCH_MOCK), resume = resumeRun } = {}) {
   if (autoResumeMode(env) === 'off') return { enabled: false, resumed: [], failed: [] };
-  const picks = markBootResumes(bootResumePicks({ interruptedIds, env }), { mock }), resumed = [], failed = [];
+  const picks = bootResumePicks({ interruptedIds, env }), resumed = [], failed = [];
   for (const p of picks) {
     try {
-      const out = await resume(p.pipelineId, { by: p.by, mock }); if (out?.held) continue;   // slice 7 (D17)
+      const out = await resume(p.pipelineId, { by: p.by, mock });
       resumed.push({ ...p, runId: out?.runId || null });
       appendAuditById(p.pipelineId, `Pipeline resumed automatically after ${p.why === 'drain' ? 'a restart' : 'an interruption'}${byActor(p.by)}.`, { actor: p.by });
     } catch (err) {
       failed.push({ ...p, error: (err instanceof ResumeError && err.body?.error) || err?.message || String(err) });
-    } finally { bootResuming.delete(p.pipelineId); }
+    }
   }
   if (resumed.length) console.log(`[worca-ui] auto-resume: resumed ${resumed.length} run(s): ${resumed.map((r) => r.pipelineId).join(', ')}`);
   for (const f of failed) console.warn(`[worca-ui] auto-resume: ${f.pipelineId} stays ${f.why === 'drain' ? 'paused' : 'interrupted'}: ${f.error}`);
@@ -8546,7 +8293,7 @@ async function applySettingsPatch(body, { person = null } = {}) {
     // a mixed POST would answer 400 with those keys already applied on disk.
     // Legacy contract: a POST that names NO known key clears root; the known
     // keys live beside their setters (SETTINGS_POST_KEYS), not in a list here.
-    if (has('root') || !SETTINGS_POST_KEYS.some(has)) {
+    if (has('root') || ![...SETTINGS_POST_KEYS, ...RETIRED_SETTINGS_KEYS].some(has)) {
       await asSettingsField('root', () => setWorcaRoot(typeof body.root === 'string' ? body.root : ''));
     }
     if (has('chat')) await asSettingsField('chat', () => setChatPrefs(body.chat));
@@ -8758,7 +8505,7 @@ const relayProxyDeps = () => ({
 const SETUP_JOBS = new Map();            // id -> { id, state, results, ok, retry, startedAt, endedAt }
 const SETUP_JOB_TTL_MS = 60 * 60_000;
 let setupRunning = null;
-let setupDepsOverride = {}; let combineGateDeps;   // the fire-time combine gate's test seam (setCombineGateDeps)
+let setupDepsOverride = {};
 let setupProbesOverride = null;
 const SETUP_AGENT_TEXT = 'Setup cannot run from inside the container while agent isolation is on. Open Worca through its published address.';
 
@@ -9314,8 +9061,8 @@ async function resolveAskContext(threadId, ctx = {}, listedAttachments = [], cur
       };
     });
     if (links.length) out.linkedRuns = links;
-    // Shaper (D9): what this thread follows, read-only, for propose_changes / route_message.
-    try { const s = shapeThreadFacts(threadWork(askListRunLinks(threadId), shapeToolFactDeps)); if (s) out.shape = s; }
+    // Plan 08 (D4): the run this thread follows (its newest link), read-only, for propose_changes.
+    try { const l = askListRunLinks(threadId)[0]; const s = l && l.pipelineId ? runThreadFacts(runLandingFacts(l.pipelineId, factDeps)?.run) : null; if (s) out.followed = s; }
     catch { /* absent line */ }
     const cards = [];
     for (const m of askListMessages(threadId)) {
@@ -9466,7 +9213,7 @@ function askSignedIn(req) {
 /** The voice-merge pre-check startAskTurn runs (tests swap it to reach the write's own in-tx refusal). */
 let askSupersedePrecheck = askSupersedeRefusal;
 
-async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, files = [], synthetic = null, signedIn = null, reader = null, mcpOff = undefined, agentMode = undefined, handsFree = false, client = null, onUserRow = null, chatContext = null, scopeNote = null, supersedes = null, sendId = null, storySwitch = false, turnOrigin = null, limitsCap = null, noMcp = false }, { features = [] } = {}) {
+async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, files = [], synthetic = null, signedIn = null, reader = null, mcpOff = undefined, agentMode = undefined, handsFree = false, client = null, onUserRow = null, chatContext = null, scopeNote = null, supersedes = null, sendId = null, turnOrigin = null, limitsCap = null, noMcp = false }, { features = [] } = {}) {
   // §6.2.2 ATOMIC re-check + slot reservation. Today every await between the
   // top 409/429 pair and here resolves in microtasks (validateModelEffort ->
   // composeCatalog; askBuildCatalog -> three synchronous better-sqlite3
@@ -9522,10 +9269,10 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
     const deterministicTitle = titleWasAuto && !synthetic ? ((dChat && getDesign(dChat)?.title) || askSanitizeTitle(stripIntentLead(text).slice(0, 80)) || 'New chat') : thread.title;   // a design chat falls back to its design's title
     // P3: a synthetic row keeps the EVENT as its text (buildRestoredPrompt replays it truthfully) and carries the
     // human notice as a block the panel renders instead of a bubble.
-    // Ask worca beside the page: the page a message was sent from ("on Run · Diff") leads its blocks, then the Refiner switch's
-    // stamp when it was on at Send; neither for an event turn. whereOf is pure, so the row is still written before the first await.
+    // Ask worca beside the page: the page a message was sent from ("on Run · Diff") leads its blocks; none for
+    // an event turn. whereOf is pure, so the row is still written before the first await.
     const where = synthetic ? null : whereOf(ctx);
-    const whereBlocks = [...(where ? [{ kind: 'where', label: where.label, icon: where.icon }] : []), ...storySwitchBlocks(storySwitch, synthetic)];
+    const whereBlocks = where ? [{ kind: 'where', label: where.label, icon: where.icon }] : [];
     ({ message: userMsg, superseded } = askAppendSupersedingMessage(id, synthetic   // supersedes null = a plain append
       ? { role: 'user', text, blocks: [{ kind: 'notice', synthetic: true, ...(synthetic.quiet ? { quiet: true } : {}), ...(synthetic.event ? { event: synthetic.event } : {}), text: synthetic.notice }] }
       : { role: 'user', text, ...(whereBlocks.length ? { blocks: whereBlocks } : {}) }, supersedes, { now: supersedeAt }));
@@ -9846,14 +9593,13 @@ function askGroupFor(req, res) {
 }
 
 // ---- Shaper s5: Ask for changes and the Route card (D5, D6); the tools' parent half ----
-const factDeps = { readPrState, findPipelineRowById, readRunTags, readRunLabels, featureView: (fid) => featureView(fid, { live: liveSliceOf }) };
-/** Shaper (ordinary stays ordinary, D6): propose_changes / route_message, applied in the parent. Re-checked NOW with the
- *  live runs overlay (an open step the classic MCP child cannot see, D7); a refusal is a notice in the reply. */
-const shapeToolFactDeps = { live: (id) => liveSliceOf(id), readPrState, findPipelineRowById, readRunTags, readRunLabels };
-function askShapeAction(req, threadId) {
+const factDeps = { readPrState, findPipelineRowById, readRunTags, readRunLabels };
+/** propose_changes on a plain run (plan 08, D18), applied in the parent: re-checked NOW against the thread's run links;
+ *  a refusal is a notice in the reply. */
+function askChangesAction(req, threadId) {
   if (!threadId) return { ok: false, notice: 'Not applied: no chat to post to' };
   let r;
-  try { r = shapeToolCheck(req.kind, req, askListRunLinks(threadId), shapeToolFactDeps); }
+  try { r = runChangesCheck(req, askListRunLinks(threadId), factDeps); }
   catch (err) { return { ok: false, notice: `Could not do that: ${err && err.message ? err.message : err}` }; }
   return r.ok ? { ok: true, block: { state: 'proposed', card: r.card } } : { ok: false, notice: `Not applied: ${r.error}` };
 }
@@ -10753,7 +10499,7 @@ if (isMain) {
     console.error(`[worca-ui] builtin marketplace seed skipped: ${err && err.message ? err.message : err}`);
   }
 
-  bootMaintenance({ onReconciled: (ids) => markBootResumes(bootResumePicks({ interruptedIds: ids })) }).then((summary) => {
+  bootMaintenance().then((summary) => {
     // B3: continue what the last stop paused (and, with WORCA_AUTO_RESUME=1, what a crash interrupted).
     autoResumeOnBoot({ interruptedIds: summary?.reconciledIds || [] })
       .then((boot) => {
@@ -10771,7 +10517,7 @@ if (isMain) {
       })
       .catch((err) => console.error(`[worca-ui] auto-resume failed: ${err && err.message ? err.message : err}`));
   }, (err) => {
-    bootMaintenanceFailed = true; bootResuming.clear();
+    bootMaintenanceFailed = true;
     console.error(`[worca-ui] boot maintenance failed: ${err && err.message ? err.message : err}`);
   });
 
@@ -10900,8 +10646,8 @@ if (isMain) {
   });
 }
 
-export { app, server, runs, reqChanges };
-export { AGENTS_DIR, APP_INFO, APP_REPO_URL, ASK_DEFERRED_REPLIES_MAX, ASK_SCOPE_BUSY, ASK_TEXT_PREVIEW_MAX, BRANCH_SETTLED, BUGS_SLUG, CLONE_JOBS, DEPLOYMENT, DRAIN, DRAIN_REFUSAL, HOST, MARKETPLACE_ID_RE, MARKET_JOBS, NO_PR_HOST, PKG_VERSION, PLAN_TEXT_MAX, PLUGIN_NAME_RE, PORT, PREVIEW_REFUSED, PROJECT_ROOT, PR_TITLE_MAX, REMOTE_MODE, RUNNING_VERSION, ResumeError, SETTLED_RUN, SETUP_AGENT_TEXT, SETUP_JOBS, SKILLS_DIR, SKILL_FOLDER_IMPORTS, SKILL_MD_UNREACHABLE, STOPS_IN_FLIGHT, STORE_ERROR_CODES, TOOL_RUN_ENDED, actions, actionsEnabledHere, activeActionSnaps, adoWebhookSecret, afterMembersChanged, afterProjectRegistered, agentErrorStatus, agentMayBeCaller, answerRun, applyProjectSettingsPatch, applySettingsPatch, askBusyReason, askChatActions, askChatEngine, askChatEngineGate, askCommandBridges, askCommands, askCommandsEnabled, askContextTokens, askCredentialGate, askDeferred, askDeferredReplies, askDeleting, askEngineSwitchText, askEventPick, askFilesRunDir, askFilesStoreDir, askFollowers, askGroupFor, askGroupThreads, askIdParam, askInFlight, askLinkIsPrFix, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askSharedOwner, askSignedIn, askSupersedePrecheck, askSwitchTranscript, askTabBridges, askTabsEnabled, askThreadVisible, askTrackingCount, askTurnEngine, askValidateScope, askViewer, askWebAccessFor, askWorktreesEnvelope, attachAskFollower, autoDetectedBuiltins, automationWorkspaceMembers, automations, awayPersonOf, badRequest, bareWorkspaceKey, bearerMatches, broadcast, broadcastDesignAttached, broadcastFeature, brokerStartRefusal, builtins, busyActionRunIds, channelHost, chatActorReq, chatGroupError, chatLinkRoots, chatLinks, chatNotifier, chatRefusals, chatToolFolder, checkoutRecOf, closeChatTerminals, commentIdParam, commentsCreate, commentsDelete, commentsFail, commentsList, commentsPatch, commentsReply, createRunPr, crosslinkMemberPrs, currentUpdateEligibility, defaultPrRemotes, deleteAskThreadFully, designApi, designBuilds, designChatActions, detectSystemProxyImpl, detectTeamMemorySoon, drainServer, effectiveUiLevel, egressNow, emitAskWorktrees, emitChanged, emitMemoryChanged, emitPluginsChanged, ensureSetup, extensionPairing, factDeps, failedEventTurn, featureShipping, findScheduleItem, findShipCardIn, flipCard, followCloneCard, followedRunOf, forkPrRefusal, frameCheck, fsAllowedRoots, fsLimitedHere, gitMissing, invokeStartRun, isFinishingRun, isFreshInstall, isLiveRun, isPlainObject, isPrStoreKey, isTruthy, kickAutomations, kickPrWatch, labelsOn, lastUpdateResult, liveActionsOf, liveAutoRescan, liveDefragRun, liveDiffOf, livePr, liveProbe, liveRunEntry, liveRunIds, liveSliceOf, marketJobFailure, mcpRunPreview, mcpTargetOf, memberFor, memoryError, modelTestsInFlight, namingBucket, namingCatalog, namingOn, namingPick, noRawCommand, notifReader, openMemberPr, ownsWorkspaceTarget, parseMcpOptOut, pauseRun, pickPrRemotes, pinUiLevel, postAskSystemNotice, postDirection, prTargetFor, prWatchFrame, prWatcher, prWatcherDeps, presetCheckCtx, presetScopeOf, previewPortMode, previewProxy, previewRefusal, previewTokens, primaryMemberOf, projectAutomationRepo, projectDirForKey, projectSettingsState, proxyHost, pruneMarketJobs, prunedNote, publicCloneJob, rawOpts, readInstalledManifest, refuseAgentCaller, refuseSignedOutClaude, registeredProjectForDir, rejectRawTerminalFields, removeRecommendation, requireActions, requireFsAllowed, requireTerminal, resolvePending, resolvePrPipeline, resolveProjectDir, resolveRunScope, resumeEngineOpts, resumeRun, resumeTargetDirs, runGroupIds, runRowForScope, runEngineOpts, runSourceIssue, runSyncOpts, scanModelsFor, scanRequest, scheduleVerb, scheduledStartRefusal, sendArtifactRaw, sendCheckoutError, sendMetricsError, sendOfficePdf, sendPolicyError, sendPresetError, sendRawFile, serveAskFile, serverMockMode, settleShipped, setupJobs, setupLate, setupProbesOverride, shipChainNow, shipCtxOf, shipFeatureNow, skillRunPreview, snapshotFor, sockets, soundCards, stackStates, stackTokens, startAgentGen, startAskTurn, startCloneJob, startMetricsEventTurn, startOrQueue, startRunAs, startRunHandler, startScopeEventTurn, startScriptBench, stopCheckoutServices, stopMemberServices, stopPausedPipeline, stopRun, storedDefaultTags, switchThreadScope, syncMode, syncPrecheck, syncProjectAction, syncRoute, tabFailure, tabOwnerOf, tabTools, teamOriginOk, teamWarn, terminalCallerOk, terminalEnabledHere, terminalError, terminalSameOrigin, terminals, tmProject, toolPanelOn, toolTabs, uiControl, unsyncableBlock, updateChecker, updatePort, updatePreview, validateResumeTarget, versionLister, versionPayload, webhookSecret, withAfter, workspaceMembersBusy };
+export { app, server, runs };
+export { AGENTS_DIR, APP_INFO, APP_REPO_URL, ASK_DEFERRED_REPLIES_MAX, ASK_SCOPE_BUSY, ASK_TEXT_PREVIEW_MAX, BRANCH_SETTLED, BUGS_SLUG, CLONE_JOBS, DEPLOYMENT, DRAIN, DRAIN_REFUSAL, HOST, MARKETPLACE_ID_RE, MARKET_JOBS, NO_PR_HOST, PKG_VERSION, PLUGIN_NAME_RE, PORT, PREVIEW_REFUSED, PROJECT_ROOT, PR_TITLE_MAX, REMOTE_MODE, RUNNING_VERSION, ResumeError, SETTLED_RUN, SETUP_AGENT_TEXT, SETUP_JOBS, SKILLS_DIR, SKILL_FOLDER_IMPORTS, SKILL_MD_UNREACHABLE, STOPS_IN_FLIGHT, STORE_ERROR_CODES, TOOL_RUN_ENDED, actions, actionsEnabledHere, activeActionSnaps, adoWebhookSecret, afterMembersChanged, afterProjectRegistered, agentErrorStatus, agentMayBeCaller, answerRun, applyProjectSettingsPatch, applySettingsPatch, askBusyReason, askChatActions, askChatEngine, askChatEngineGate, askCommandBridges, askCommands, askCommandsEnabled, askContextTokens, askCredentialGate, askDeferred, askDeferredReplies, askDeleting, askEngineSwitchText, askEventPick, askFilesRunDir, askFilesStoreDir, askFollowers, askGroupFor, askGroupThreads, askIdParam, askInFlight, askLinkIsPrFix, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askSharedOwner, askSignedIn, askSupersedePrecheck, askSwitchTranscript, askTabBridges, askTabsEnabled, askThreadVisible, askTrackingCount, askTurnEngine, askValidateScope, askViewer, askWebAccessFor, askWorktreesEnvelope, attachAskFollower, autoDetectedBuiltins, automationWorkspaceMembers, automations, awayPersonOf, badRequest, bareWorkspaceKey, bearerMatches, broadcast, broadcastDesignAttached, brokerStartRefusal, builtins, busyActionRunIds, channelHost, chatActorReq, chatGroupError, chatLinkRoots, chatLinks, chatNotifier, chatRefusals, chatToolFolder, checkoutRecOf, closeChatTerminals, commentIdParam, commentsCreate, commentsDelete, commentsFail, commentsList, commentsPatch, commentsReply, createRunPr, crosslinkMemberPrs, currentUpdateEligibility, defaultPrRemotes, deleteAskThreadFully, designApi, designBuilds, designChatActions, detectSystemProxyImpl, detectTeamMemorySoon, drainServer, effectiveUiLevel, egressNow, emitAskWorktrees, emitChanged, emitMemoryChanged, emitPluginsChanged, ensureSetup, extensionPairing, factDeps, failedEventTurn, findScheduleItem, flipCard, followCloneCard, followedRunOf, forkPrRefusal, frameCheck, fsAllowedRoots, fsLimitedHere, gitMissing, invokeStartRun, isFinishingRun, isFreshInstall, isLiveRun, isPlainObject, isPrStoreKey, isTruthy, kickAutomations, kickPrWatch, labelsOn, lastUpdateResult, liveActionsOf, liveAutoRescan, liveDefragRun, liveDiffOf, livePr, liveProbe, liveRunEntry, liveRunIds, liveAskOf, marketJobFailure, mcpRunPreview, mcpTargetOf, memberFor, memoryError, modelTestsInFlight, namingBucket, namingCatalog, namingOn, namingPick, noRawCommand, notifReader, openMemberPr, ownsWorkspaceTarget, parseMcpOptOut, pauseRun, pickPrRemotes, pinUiLevel, postAskSystemNotice, postDirection, prTargetFor, prWatchFrame, prWatcher, prWatcherDeps, presetCheckCtx, presetScopeOf, previewPortMode, previewProxy, previewRefusal, previewTokens, primaryMemberOf, projectAutomationRepo, projectDirForKey, projectSettingsState, proxyHost, pruneMarketJobs, prunedNote, publicCloneJob, rawOpts, readInstalledManifest, refuseAgentCaller, refuseSignedOutClaude, registeredProjectForDir, rejectRawTerminalFields, removeRecommendation, requireActions, requireFsAllowed, requireTerminal, resolvePending, resolvePrPipeline, resolveProjectDir, resolveRunScope, resumeEngineOpts, resumeRun, resumeTargetDirs, runGroupIds, runRowForScope, runEngineOpts, runSourceIssue, runSyncOpts, scanModelsFor, scanRequest, scheduleVerb, scheduledStartRefusal, sendArtifactRaw, sendCheckoutError, sendMetricsError, sendOfficePdf, sendPolicyError, sendPresetError, sendRawFile, serveAskFile, serverMockMode, settleShipped, setupJobs, setupLate, setupProbesOverride, shipChainNow, skillRunPreview, snapshotFor, sockets, soundCards, stackStates, stackTokens, startAgentGen, startAskTurn, startCloneJob, startMetricsEventTurn, startOrQueue, startRunAs, startRunHandler, startScopeEventTurn, startScriptBench, stopCheckoutServices, stopMemberServices, stopPausedPipeline, stopRun, storedDefaultTags, switchThreadScope, syncMode, syncPrecheck, syncProjectAction, syncRoute, tabFailure, tabOwnerOf, tabTools, teamOriginOk, teamWarn, terminalCallerOk, terminalEnabledHere, terminalError, terminalSameOrigin, terminals, tmProject, toolPanelOn, toolTabs, uiControl, unsyncableBlock, updateChecker, updatePort, updatePreview, validateResumeTarget, versionLister, versionPayload, webhookSecret, withAfter, workspaceMembersBusy };
 export const _testing = {
   toolTabs, tabTools, askTabBridge, previewTokens, setPageCapture: (c) => { pageCapture = c || createPageCapture(); },
   chatBridge, invokeAskCard, askBus, chatAgentModeFor, chatTurnIdentity, settleStaleParkedEntries,
@@ -10916,7 +10662,7 @@ export const _testing = {
   setSystemProxyDetect: (fn) => { detectSystemProxyImpl = fn || detectSystemProxy; },
   proxyHost,
   // Setup assistant: swap the apply side effects / detect probes; resetSetup drops overrides, the lock and the jobs.
-  setSetupDeps: (o) => { setupDepsOverride = o || {}; }, setCombineGateDeps: (d) => { combineGateDeps = d || undefined; },
+  setSetupDeps: (o) => { setupDepsOverride = o || {}; },
   setSetupProbes: (p) => { setupProbesOverride = p || null; },
   resetSetup: () => { setupDepsOverride = {}; setupProbesOverride = null; setupRunning = null; SETUP_JOBS.clear(); },
   setUpdateFetcher: (fn) => { updateFetcherOverride = typeof fn === 'function' ? fn : null; updateChecker.clear(); },
@@ -10936,11 +10682,11 @@ export const _testing = {
   uiControl, bearerMatches, uiToken: () => UI_TOKEN,
   broadcast, sockets, askFilesRunDir,
   validateResumeTarget, resumeTargetDirs, maybeScheduleLimitResume, resumeTargetOf, fireResumeTicket, cancelScheduledResumes, stopPausedPipeline,
-  trackHeartbeat, heartbeatTick, BOOT_ID, drainServer, autoResumeOnBoot, bootResumePicks, markBootResumes, bootResumingIds, liveSliceOf, heldStops, DRAIN, collectPlatformHeartbeat, closeAtTokenExpiry, settleShutdownSteps,
+  trackHeartbeat, heartbeatTick, BOOT_ID, drainServer, autoResumeOnBoot, bootResumePicks, liveAskOf, DRAIN, collectPlatformHeartbeat, closeAtTokenExpiry, settleShutdownSteps,
   askCommandBridge, askProxyBridge, askCommands, askCommandsEnabled, askCommandTarget, drainAskDeferred, startScopeEventTurn, startTerminalEventTurn, terminals, prWatcher, automations, automationHost, automationDraftPr, liveRunOnBranch, terminalResolveOnBranch, prWatchMergeBase, prWatchOrigin, prWatchFrame,
   prWatcherDeps, askPrFixRun, askLinkIsPrFix, prFixRoundOf,
-  applySettingsPatch, applyProjectSettingsPatch, askChatActions, askChatSettings, askChatTurnDeps, askShapeAction,
-  openMemberPr, stackedBaseFor, chainRootFor, shipChainNow, afterRunSettled, offerShipCard, syncShipCard, draftReleasesOnMerge,
+  applySettingsPatch, applyProjectSettingsPatch, askChatActions, askChatSettings, askChatTurnDeps, askChangesAction,
+  openMemberPr, stackedBaseFor, chainRootFor, shipChainNow, afterRunSettled, draftReleasesOnMerge,
   startAutoRescan, sweepRunRetention,
   networkWatchTick: () => networkWatch().tick(),
   setNetworkProbe(fn) { _networkProbe = fn; },

@@ -4,42 +4,42 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { prFormState, prBodyOf, renderRunPrFact, mountWorkspacePrSetting, createRunPrFields, paintRunPrAuto, prRowText, knownPrExempt } from '../ui/public/pr-auto-view.mjs';
-// A namespace read, so a missing new export (outcomeReasonText) fails only its own tests, not the whole file.
 import * as PR_AUTO from '../src/shared/pr-auto.mjs';
 
+// The server still answers `slices` until plan 08, 08-8b; the form reads `open` only.
 const PROJECT = { pr: { scope: 'project', open: { value: 'draft', source: 'project' }, slices: { value: 'each', source: 'default' } } };
 const WORKSPACE = { pr: { scope: 'workspace', open: { value: 'none', source: 'team' }, slices: null } };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const dom = (html = '') => new JSDOM(`<!doctype html><body>${html}</body>`).window;
 
-test('prFormState: a preset value has source run; slices is null for a workspace', () => {
-  assert.deepEqual(prFormState(PROJECT), { open: { value: 'draft', source: 'project' }, slices: { value: 'each', source: 'default' } });
-  assert.deepEqual(prFormState(PROJECT, { open: 'ready', slices: 'one' }), { open: { value: 'ready', source: 'run' }, slices: { value: 'one', source: 'run' } });
-  assert.deepEqual(prFormState(WORKSPACE, { open: 'ready', slices: 'one' }), { open: { value: 'ready', source: 'run' }, slices: null });
-  assert.deepEqual(prFormState(null), { open: { value: 'none', source: 'default' }, slices: null });
+test('prFormState: a preset value has source run; the form has no slices (08-7b)', () => {
+  assert.deepEqual(prFormState(PROJECT), { open: { value: 'draft', source: 'project' } });
+  assert.deepEqual(prFormState(PROJECT, { open: 'ready', slices: 'one' }), { open: { value: 'ready', source: 'run' } });
+  assert.deepEqual(prFormState(WORKSPACE, { open: 'ready' }), { open: { value: 'ready', source: 'run' } });
+  assert.deepEqual(prFormState(null), { open: { value: 'none', source: 'default' } });
 });
 
-test('prBodyOf sends only changed keys', () => {
-  assert.equal(prBodyOf({ open: 'draft', slices: 'each' }, PROJECT, { slicesShown: true }), undefined);
-  assert.deepEqual(prBodyOf({ open: 'ready', slices: 'each' }, PROJECT, { slicesShown: true }), { open: 'ready' });
-  assert.deepEqual(prBodyOf({ open: 'draft', slices: 'one' }, PROJECT, { slicesShown: true }), { slices: 'one' });
-  assert.equal(prBodyOf({ open: 'draft', slices: 'one' }, PROJECT, { slicesShown: false }), undefined, 'slices is never sent for a workspace or no project');
+test('prBodyOf sends only a changed open, never slices', () => {
+  assert.equal(prBodyOf({ open: 'draft' }, PROJECT), undefined);
+  assert.deepEqual(prBodyOf({ open: 'ready' }, PROJECT), { open: 'ready' });
+  assert.equal(prBodyOf({ open: 'draft', slices: 'one' }, PROJECT), undefined, '08-7b: slices is never sent');
   assert.equal(prBodyOf({ open: 'ready' }, null), undefined, 'no defaults read: nothing is sent');
 });
 
 const flat = (n) => (n.nodeType === 3 ? n.data : [...n.childNodes].map(flat).join(n.tagName === 'A' || n.tagName === 'SPAN' ? '' : ' '));
 const text = (el) => flat(el).replace(/\s+/g, ' ').trim();
 
-test('renderRunPrFact: normal / slice (from the feature, read-only) / exempt / outcomes', () => {
+test('renderRunPrFact: normal / exempt / outcomes; a stored Shaper slice reads its own value and outcome', () => {
   const w = dom();
   const fact = (pa) => renderRunPrFact(w.document, pa);
   const normal = fact({ open: 'draft', slices: 'each', source: { open: 'project' }, scope: 'project' });
   assert.equal(normal.className, 'hd-pr-auto');
   assert.equal(text(normal), 'Create a draft PR · Project setting', 'a normal run has no slices part');
   assert.equal(normal.querySelector('input,select,button'), null, 'read-only: no control');
-  const slice = fact({ open: 'draft', slices: 'one', source: { open: 'feature' }, feature: { id: 'f1', source: { open: 'team' } }, outcome: { status: 'waiting' } });
-  assert.equal(text(slice), 'Create a draft PR · One PR for the whole feature · From the feature (Team default) Waiting for the feature');
-  const done = fact({ open: 'draft', slices: 'one', source: { open: 'feature' }, feature: { id: 'f1', source: { open: 'team' }, outcome: { status: 'opened', urls: ['https://github.com/o/r/pull/9'] } }, outcome: { status: 'waiting' } });
+  // 08-7b: a slice's feature facts are not read any more: no slices part, no feature source, no feature outcome.
+  const slice = fact({ open: 'draft', slices: 'one', source: { open: 'team' }, feature: { id: 'f1', source: { open: 'team' }, outcome: { status: 'opened', urls: ['https://github.com/o/r/pull/9'] } }, outcome: { status: 'waiting' } });
+  assert.equal(text(slice), 'Create a draft PR · Team default');
+  const done = fact({ open: 'draft', source: { open: 'project' }, outcome: { status: 'opened', urls: ['https://github.com/o/r/pull/9'] } });
   assert.match(text(done), /Opened: https:\/\/github\.com\/o\/r\/pull\/9$/);
   assert.equal(done.querySelector('a').getAttribute('href'), 'https://github.com/o/r/pull/9');
   assert.equal(done.querySelector('a').rel, 'noopener noreferrer');
@@ -52,7 +52,6 @@ test('renderRunPrFact: normal / slice (from the feature, read-only) / exempt / o
 
 // ---- A stored outcome keeps its old reason; only the display says it in the new words (R-arch-6) ----
 const OLD_REASON = 'small runs ship a PR per run';
-const NEW_LINE = 'Not opened: each run of this feature ships its own pull request';
 
 test('a member\'s PR fact reads From the run sequence', () => {
   const w = dom();
@@ -62,37 +61,21 @@ test('a member\'s PR fact reads From the run sequence', () => {
   assert.equal(PR_AUTO.prSourceText('sequence'), 'From the run sequence');
   assert.equal(text(waiting), `Create a draft PR · From the run sequence ${PR_AUTO.PR_SEQUENCE_WAITING}`);
   assert.equal(waiting.querySelector('.hd-pr-auto-outcome').className, 'hd-pr-auto-outcome waiting');
-  // Δ5: a slice still waits for its feature.
-  const slice = renderRunPrFact(w.document, { open: 'draft', slices: 'one', source: { open: 'feature' }, feature: { id: 'f1', source: { open: 'team' } }, outcome: { status: 'waiting' } });
-  assert.match(text(slice), /Waiting for the feature$/);
+  // 08-7b: a stored Shaper slice's waiting outcome is no run sequence's: it shows no waiting line.
+  const slice = renderRunPrFact(w.document, { open: 'draft', slices: 'one', source: { open: 'team' }, feature: { id: 'f1', source: { open: 'team' } }, outcome: { status: 'waiting' } });
+  assert.equal(text(slice), 'Create a draft PR · Team default');
+  assert.equal(slice.querySelector('.hd-pr-auto-outcome'), null);
   const opened = renderRunPrFact(w.document, { open: 'ready', source: { open: 'sequence' }, sequence: seq, outcome: { status: 'opened', final: true, urls: ['https://github.com/o/r/pull/9'] } });
   assert.equal(text(opened), 'Create a PR ready for review · From the run sequence Opened: https://github.com/o/r/pull/9');
 });
 
-test('outcomeReasonText: the old reason maps to the new words; any other reason, and an empty one, pass through', () => {
-  assert.equal(PR_AUTO.outcomeReasonText(OLD_REASON), 'each run of this feature ships its own pull request');
-  assert.equal(PR_AUTO.outcomeReasonText('the run ended with status error'), 'the run ended with status error');
-  assert.equal(PR_AUTO.outcomeReasonText(''), '');
-  assert.equal(PR_AUTO.outcomeReasonText('toString'), 'toString', 'only the stored legacy reasons are mapped');
-  assert.deepEqual(PR_AUTO.LEGACY_OUTCOME_REASONS, { [OLD_REASON]: 'each run of this feature ships its own pull request' });
-  assert.equal(Object.isFrozen(PR_AUTO.LEGACY_OUTCOME_REASONS), true);
-});
-
-test('a stored skipped outcome with the old reason shows the new words with the flag on, the old ones off, and keeps its reason', () => {
-  const w = dom();
+test('a stored skipped outcome keeps its stored reason (08-7b; the old Shaper\'s flag left in 08-12a), and the record is not rewritten', () => {
   const flagged = dom();
-  flagged.document.documentElement.dataset.flags = 'shaperSmallRuns';
   for (const status of ['skipped', 'failed', 'blocked']) {
-    const own = { open: 'ready', slices: 'each', source: { open: 'run' }, outcome: { status, reason: OLD_REASON, final: true } };
-    const feature = { open: 'ready', slices: 'one', source: { open: 'feature' }, feature: { id: 'f1', source: { open: 'team' }, outcome: { status, reason: OLD_REASON } } };
-    for (const prAuto of [own, feature]) {
-      const stored = Object.freeze(structuredClone(prAuto));
-      assert.equal(renderRunPrFact(flagged.document, prAuto).querySelector('.hd-pr-auto-outcome').textContent, NEW_LINE, status);
-      assert.equal(renderRunPrFact(w.document, prAuto).querySelector('.hd-pr-auto-outcome').textContent, `Not opened: ${OLD_REASON}`,
-        `${status}, flag off: the words as before`);
-      assert.deepEqual(prAuto, stored, 'the record is not rewritten');
-      assert.equal((prAuto.outcome || prAuto.feature.outcome).reason, OLD_REASON);
-    }
+    const prAuto = { open: 'ready', slices: 'each', source: { open: 'run' }, outcome: { status, reason: OLD_REASON, final: true } };
+    const stored = Object.freeze(structuredClone(prAuto));
+    assert.equal(renderRunPrFact(flagged.document, prAuto).querySelector('.hd-pr-auto-outcome').textContent, `Not opened: ${OLD_REASON}`, status);
+    assert.deepEqual(prAuto, stored, 'the record is not rewritten');
   }
 });
 
@@ -125,15 +108,16 @@ test('knownPrExempt: a fetched exempt answer is known for the run whatever its s
   assert.equal(knownPrExempt('abcd0001'), null, 'an answer without an exemption');
 });
 
-test('paintRunPrAuto: a waiting slice answer is asked again after RECHECK_MS and shows the feature\'s PR once it is set', async () => {
+test('paintRunPrAuto: a waiting sequence member is asked again after RECHECK_MS and shows its PR once it is set', async () => {
   const w = dom('<div class="rd-kv-row" hidden><dd class="rd-kv-v"></dd></div>');
   const row = w.document.querySelector('.rd-kv-row');
-  const waiting = { open: 'draft', slices: 'one', source: { open: 'feature' }, feature: { id: 'f1', source: { open: 'team' } }, outcome: { status: 'waiting', final: true } };
-  const opened = { ...waiting, feature: { ...waiting.feature, outcome: { status: 'opened', urls: ['https://github.com/o/r/pull/9'] } } };
+  const seq = { id: 'seq_0123456789ab', title: 'Team accounts', position: 2, total: 4 };
+  const waiting = { open: 'draft', source: { open: 'sequence' }, sequence: seq, outcome: { status: 'waiting', final: false } };
+  const opened = { ...waiting, outcome: { status: 'opened', final: true, urls: ['https://github.com/o/r/pull/9'] } };
   let answer = waiting; let calls = 0; let clock = 1000;
   const opts = { fetchFn: async () => { calls++; return { ok: true, json: async () => ({ prAuto: answer }) }; }, now: () => clock };
   await paintRunPrAuto(row, 'abcd0010', 'done', () => true, opts);
-  assert.match(text(row), /Waiting for the feature$/);
+  assert.ok(text(row).endsWith(PR_AUTO.PR_SEQUENCE_WAITING));
   clock += 1000;
   await paintRunPrAuto(row, 'abcd0010', 'done', () => true, opts);
   assert.equal(calls, 1, 'inside RECHECK_MS the answer is reused');
@@ -143,13 +127,13 @@ test('paintRunPrAuto: a waiting slice answer is asked again after RECHECK_MS and
   assert.match(text(row), /Opened: https:\/\/github\.com\/o\/r\/pull\/9$/);
   clock += 60000;
   await paintRunPrAuto(row, 'abcd0010', 'done', () => true, opts);
-  assert.equal(calls, 2, 'the feature\'s opened outcome is terminal');
-  const held = { ...waiting, feature: { ...waiting.feature, outcome: { status: 'held' } } };
-  answer = held;
+  assert.equal(calls, 2, 'the opened outcome is terminal');
+  // 08-7b: a stored Shaper slice's feature outcome is not read: its own waiting outcome is asked again.
+  answer = { open: 'draft', slices: 'one', source: { open: 'team' }, feature: { id: 'f1', outcome: { status: 'opened', urls: ['u'] } }, outcome: { status: 'waiting', final: true } };
   await paintRunPrAuto(row, 'abcd0011', 'done', () => true, opts);
-  clock += 5000; answer = opened;
+  clock += 5000;
   await paintRunPrAuto(row, 'abcd0011', 'done', () => true, opts);
-  assert.match(text(row), /Opened: /, 'held is asked again');
+  assert.equal(calls, 4, 'not terminal');
 });
 
 test('paintRunPrAuto: another run\'s line is cleared while a failed fetch is pending', async () => {
@@ -211,10 +195,9 @@ test('mountWorkspacePrSetting: a refusal is a card alert and keeps the pick', as
   assert.equal(host.querySelector('select').value, 'draft');
 });
 
-const FORM = `<div id="pr-open-row" hidden><select id="prOpen"></select><small id="prOpenSource"></small></div>
-  <div id="pr-slices-row" hidden><select id="prSlices"></select><small id="prSlicesSource"></small></div>`;
+const FORM = '<div id="pr-open-row" hidden><select id="prOpen"></select><small id="prOpenSource"></small></div>';
 
-test('createRunPrFields: prefilled from the scope with its source; only a change is sent; workspace hides slices', async () => {
+test('createRunPrFields: prefilled from the scope with its source; only a change is sent', async () => {
   const w = dom(FORM);
   const d = w.document;
   let target = { kind: 'project', projectDir: '/p', workspaceId: '' };
@@ -226,7 +209,6 @@ test('createRunPrFields: prefilled from the scope with its source; only a change
   assert.equal(urls[0], '/api/run-defaults?projectDir=%2Fp');
   assert.deepEqual([d.getElementById('prOpen').value, d.getElementById('prOpenSource').textContent], ['draft', 'Project setting']);
   assert.equal(d.getElementById('pr-open-row').hidden, false);
-  assert.equal(d.getElementById('pr-slices-row').hidden, false);
   assert.equal(f.body(), undefined, 'untouched: nothing is sent');
   const open = d.getElementById('prOpen');
   open.value = 'ready';
@@ -238,13 +220,9 @@ test('createRunPrFields: prefilled from the scope with its source; only a change
   open.dispatchEvent(new w.Event('change'));
   assert.equal(d.getElementById('prOpenSource').textContent, 'Project setting', 'back to the setting: nothing is sent');
   assert.equal(f.body(), undefined);
-  d.getElementById('prSlices').value = 'one';
-  d.getElementById('prSlices').dispatchEvent(new w.Event('change'));
-  assert.deepEqual(f.body(), { slices: 'one' });
   target = { kind: 'workspace', projectDir: '', workspaceId: 'wks-a-00000001' };
   await f.refresh();
   assert.equal(urls[1], '/api/run-defaults?workspaceId=wks-a-00000001');
-  assert.equal(d.getElementById('pr-slices-row').hidden, true);
   assert.deepEqual([d.getElementById('prOpen').value, d.getElementById('prOpenSource').textContent], ['none', 'Team default'], 'a new target drops the old picks');
   assert.equal(f.body(), undefined);
   target = { kind: 'none', projectDir: '', workspaceId: '' };
@@ -260,7 +238,7 @@ test('createRunPrFields: a preset lays its values over the scope (source run) an
   f.apply({ open: 'ready', slices: 'one' });
   await f.refresh();
   assert.deepEqual([d.getElementById('prOpen').value, d.getElementById('prOpenSource').textContent], ['ready', 'This run']);
-  assert.deepEqual(f.body(), { open: 'ready', slices: 'one' });
+  assert.deepEqual(f.body(), { open: 'ready' }, '08-7b: never slices');
   f.apply(null);
   assert.deepEqual([d.getElementById('prOpen').value, f.body()], ['draft', undefined]);
 });
@@ -303,11 +281,11 @@ test('createRunPrFields: a preset\'s values are still sent when the scope read f
   const f = createRunPrFields({ doc: w.document, getTarget: () => ({ kind: 'project', projectDir: '/p', workspaceId: '' }), fetchFn: async () => ({ ok: false }) });
   f.apply({ open: 'ready', slices: 'one', junk: 1 });
   await f.refresh();
-  assert.deepEqual(f.body(), { open: 'ready', slices: 'one' });
+  assert.deepEqual(f.body(), { open: 'ready' });
 });
 
-test('prRowText for the Schedules details', () => {
-  assert.equal(prRowText({ open: 'draft', slices: 'one' }), 'Create a draft PR · One PR for the whole feature');
-  assert.equal(prRowText({ open: null, slices: 'each' }), 'A PR per slice, stacked');
+test('prRowText for the Schedules details: the open value alone (08-7b)', () => {
+  assert.equal(prRowText({ open: 'draft', slices: 'one' }), 'Create a draft PR');
+  assert.equal(prRowText({ open: null, slices: 'each' }), '');
   assert.equal(prRowText(undefined), '');
 });

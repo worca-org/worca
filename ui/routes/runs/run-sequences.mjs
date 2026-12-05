@@ -30,7 +30,7 @@ import { createRunSequence, noteMemberPipeline, prepareRunSequence, readRunSeque
 import { sequenceStopHead, sequenceStopLine } from '../../../src/shared/run-sequence-words.mjs';
 import { assertRunnableWorkflow, readWorkflow } from '../../../src/core/workflows.mjs';
 import { currentBranch, isValidSourceRef } from '../../../src/core/worktree.mjs';
-import { AGENTS_DIR, DRAIN, DRAIN_REFUSAL, ResumeError, attachAskFollower, badRequest, broadcast, emitChanged, flipCard, liveProbe, liveSliceOf, projectDirForKey, resumeRun,
+import { AGENTS_DIR, DRAIN, DRAIN_REFUSAL, ResumeError, attachAskFollower, badRequest, broadcast, emitChanged, flipCard, liveProbe, liveAskOf, projectDirForKey, resumeRun,
   runEngineOpts, scheduledStartRefusal, schedulerTick, serverMockMode, storedDefaultTags } from '../../server.mjs';
 
 export { SEQUENCE_TICKET_REFUSAL } from '../../../src/core/run-sequences.mjs';
@@ -139,7 +139,7 @@ const prepareDeps = () => ({
   branchExists: (projectDir, ref) => isValidSourceRef(projectDir, ref),
   readWorkflow: (id) => readWorkflow(id),
   // The start's own workflow gate (assertRunnableWorkflow: archived, a disabled plugin's, an invalid graph) runs on every fire.
-  runnableRefusal: async (id) => { try { await assertRunnableWorkflow(id); return null; } catch (err) { return err && err.message ? err.message : String(err); } },
+  runnableRefusal: async (id) => { try { await assertRunnableWorkflow(id); return null; } catch (err) { return { error: err && err.message ? err.message : String(err), code: err && err.code }; } },
   scopePrOpen: async (projectDir) => (await scopePrSetting({ projectDir })).open.value,
 });
 
@@ -253,7 +253,7 @@ export function noteSequenceStatesNow() {
 
 /**
  * C8: tell one stop — the notice in the Activity feed, then, when the sequence's chat exists and is not archived, one
- * assistant row holding a `sequence-stop` card (as offerShipCard writes one). Answers the card's id, or null.
+ * assistant row holding a `sequence-stop` card. Answers the card's id, or null.
  */
 export async function tellSequenceStop(view, stop) {
   const head = sequenceStopHead({ title: stop.title, reason: stop.reason });
@@ -291,7 +291,7 @@ export function sequenceNoticeSkip(notification, { plugin, channelId, chatId } =
 const sequencesBusy = new Set();
 const VERB_KEYS = new Set(['askThreadId', 'askCardId']);
 
-/** Every proposed `sequence-stop` card of sequence `id` in a chat (read as findShipCardIn reads one). */
+/** Every proposed `sequence-stop` card of sequence `id` in a chat. */
 function openStopCards(threadId, id) {
   if (!threadId || !getThread(threadId)) return [];
   return listMessages(threadId).flatMap((m) => (m.blocks || []).filter((b) => b && b.kind === 'card' && b.state === 'proposed'
@@ -332,7 +332,7 @@ async function answerStop(req, res, verb) {
     emitChanged('schedules-changed', verb);
     emitChanged('notifications-changed');
     await tickAfter(verb, { note: noteSequenceStatesNow });   // the verb is applied: a failed tick never answers 500
-    res.json({ ok: true, view: readRunSequence(id, { live: liveSliceOf, isLive }) });
+    res.json({ ok: true, view: readRunSequence(id, { live: liveAskOf, isLive }) });
   } catch (err) {
     if (err instanceof ResumeError) return res.status(err.status).json(err.body);
     if (!res.headersSent) res.status(500).json({ error: err?.message || String(err) });
@@ -361,7 +361,7 @@ app.post('/api/run-sequences', async (req, res) => {
 
 app.get('/api/run-sequences/:id', (req, res) => {
   const id = String(req.params.id);
-  const view = SEQUENCE_ID_RE.test(id) ? readRunSequence(id, { live: liveSliceOf, isLive }) : null;
+  const view = SEQUENCE_ID_RE.test(id) ? readRunSequence(id, { live: liveAskOf, isLive }) : null;
   if (!view) return res.status(404).json({ error: `No run sequence ${id}.` });
   res.json(view);
 });

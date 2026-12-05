@@ -12,7 +12,7 @@ export { runLanding, changesCardVerb };
 export const CHANGES_TEXT_MAX = 4000;
 const clip = (t) => String(t || '').trim().slice(0, CHANGES_TEXT_MAX);
 const firstLine = (t) => clip(t).split('\n')[0].slice(0, 80);
-const startError = (r) => ({ ok: false, status: r.status, error: (r.body && r.body.error) || 'could not start', ...(r.body && r.body.code === 'SHIPPING' ? { code: 'SHIPPING' } : {}) });
+const startError = (r) => ({ ok: false, status: r.status, error: (r.body && r.body.error) || 'could not start' });
 
 // ---- the facts runLanding reads, from the DB. `deps` = the server's readers: { findPipelineRowById, readPrState,
 // readRunTags, readRunLabels }.

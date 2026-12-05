@@ -300,6 +300,12 @@ test('prepare refuses, in order, with the texts of C3', async () => {
       assert.equal(await refuse({ workflowId: 'wf_none' }), 'The workflow "wf_none" no longer exists. Pick another one.');
       assert.equal(await refuse({ members: [two[0], { ...two[1], workflowId: 'wf_old' }] }), 'The workflow "wf_old" no longer exists. Pick another one.');
     } },
+    { name: 'the start gate: a workflow that is gone answers its sentence alone, any other refusal is wrapped (plan 08, Δ10)', run: async () => {
+      const gone = 'The workflow "wf_auto" no longer exists. Pick another one.';
+      assert.equal(await refuse({}, { runnableRefusal: async () => ({ error: gone, code: 'NOT_FOUND' }) }), gone);
+      assert.equal(await refuse({}, { runnableRefusal: async () => ({ error: 'it was archived', code: 'ARCHIVED' }) }),
+        'The workflow "wf_auto" cannot run in a run sequence: it was archived.');
+    } },
     { name: 'a member with a plan: its workflow takes a plan', run: async () => {
       assert.equal(await refuse({ workflowId: 'wf_default', members: [two[0], { title: 'B', plan: { text: '# B' } }] }),
         'Run 2: "Default" writes its own plan, so it cannot take one. Pick a workflow that takes a plan, or Auto.');

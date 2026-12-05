@@ -1024,13 +1024,11 @@ test('the prompt has no "## Shaper" heading for any options, and no export rende
   assert.equal(buildSystemPrompt(cat, { shape: true }), plain, 'shape is no option: the prompt is byte-identical');
 });
 
-test('thread facts: a followed-run line; a feature gives no line; none without ctx.shape', () => {
-  const f = buildContextHeader({ shape: { feature: { id: 'f1', title: 'Charts', status: 'active', next: 3, shipPr: null,
-    runs: [{ index: 1, state: 'done', pr: { number: 7, state: 'open' } }, { index: 2, state: 'running', pr: null }, { index: 3, state: 'planned', pr: null }],
-    open: { index: 2, step: 'Plan' } } } });
-  assert.ok(!/^feature /m.test(f), 'the feature branch is gone');
-  const r = buildContextHeader({ shape: { run: { id: 'aaaa0002', title: 'Add a chart', status: 'done', finished: true, pr: { number: 41, state: 'open' }, rounds: 2 } } });
+test('thread facts: ctx.followed gives the followed-run line; the old ctx.shape key and no key give none', () => {
+  const run = { id: 'aaaa0002', title: 'Add a chart', status: 'done', finished: true, pr: { number: 41, state: 'open' }, rounds: 2 };
+  const r = buildContextHeader({ followed: { run } });
   assert.match(r, /^followed run aaaa0002 "Add a chart" done PR #41 open · 2 rounds$/m);
+  assert.ok(!/^(feature|followed run) /m.test(buildContextHeader({ shape: { run } })), 'ctx.shape is no key any more');
   assert.ok(!/^(feature|followed run) /m.test(buildContextHeader({})));
 });
 

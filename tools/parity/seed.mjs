@@ -2,7 +2,7 @@
 export const SEED_PROMPT = 'parity: add a hello file';
 export const SEED_CHAT_TEXT = 'parity: say hi';
 const SETTLED = new Set(['done', 'stopped', 'error', 'interrupted']);
-// The Shaper's plan stop (PLAN_ASK_KIND in src/core/shape/run.mjs). Kept local: the seed imports nothing from src/
+// A plan stop (PLAN_ASK_KIND in src/shared/ask-kinds.mjs). Kept local: the seed imports nothing from src/
 // (R-arch-3); test/parity-seed.test.mjs pins it to src.
 export const PLAN_ASK_KIND = 'plan';
 const AUTO_ASK_KIND = 'workflow';      // the Auto workflow's proposal (_autoAsk in src/core/orchestrator.mjs); New run defaults to Auto

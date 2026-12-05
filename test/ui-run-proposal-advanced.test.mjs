@@ -120,15 +120,15 @@ test('a Codex card keeps Codex through Advanced and Start', async () => {
   assert.deepEqual(body.overlay, { nodes });
 });
 
-test('the PR choice with its slices, and the schedule through scheduleFieldsOf', async () => {
+test('the PR choice, and the schedule through scheduleFieldsOf (08-7b: a card\'s Shaper slices are not sent)', async () => {
   const t = await bootNew();
   const schedule = { kind: 'repeat', rule: { freq: 'daily', interval: 1, time: '03:30', tz: 'Europe/Sofia' }, overlap: 'skip', maxFailures: 3 };
   await openWith(t, await prefillOf({ ...CARD, schedule, pr: { open: 'ready', slices: 'one' }, named: ['pr'] }));
   assert.equal(t.doc.querySelector('#new-sched').hidden, false, 'the form reads as Schedule');
-  assert.equal(t.doc.querySelector('#prSlices').value, 'one');
+  assert.equal(t.doc.querySelector('#prSlices'), null, 'New run has no slices field');
   const body = await submit(t);
   assert.deepEqual(body.repeat, scheduleFieldsOf(schedule).repeat);
-  assert.deepEqual(body.pr, { open: 'ready', slices: 'one' });
+  assert.deepEqual(body.pr, { open: 'ready' });
 
   // A later card that names neither leaves neither from the first one.
   await openWith(t, await prefillOf({ ...CARD, title: 'Second card' }));

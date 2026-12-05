@@ -1,7 +1,10 @@
 // test/ask-panel-run-proposal-route.test.mjs — plan 05 (05-2b, C9 routing, C11): which card a run proposal draws in
 // the Ask panel. A plain card goes to the registered four-line card in every state (05-3: its one line after an
-// answer); unregistered (the panel harness), a card with shape or nudge and a track_run card keep today's paths. And the
-// card ctx's 05-2b members.
+// answer); unregistered (the panel harness), a plain card that is not a progress block draws the four-line card too
+// (05-7). A card with shape or nudge is one closed line, a track_run card and a started card keep the progress card, and
+// a type with no builder draws the stub. And the card ctx's 05-2b members.
+import fs from 'node:fs';
+import path from 'node:path';
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -65,9 +68,20 @@ async function openWith(card, { state = 'proposed', rec = {}, overrides = {}, ex
 }
 const q = (ctx, s) => ctx.doc.querySelector(s);
 
-test('unregistered: a proposal draws today\'s form', async () => {
+test('unregistered: a proposal draws the four-line card', async () => {
   const { ctx } = await openWith(CARD);
-  assert.ok(q(ctx, '.ask-card.ask-rp'));
+  const card = q(ctx, '.rpc-card');
+  assert.ok(card);
+  assert.equal(card.dataset.cardId, 'card_00000001');
+  assert.equal(card.querySelector('.rpc-title').textContent, 'Fix login');
+  assert.ok(card.querySelector('.rpc-start'));
+  assert.equal(q(ctx, '.ask-rp'), null);
+  ctx.panel.destroy();
+});
+
+test('unregistered: a started plain card stays the progress card', async () => {
+  const { ctx } = await openWith(CARD, { state: 'started', extra: { runId: '0f0f0f0f-0000-4000-8000-000000000001' } });
+  assert.ok(q(ctx, '.ask-rc'));
   assert.equal(q(ctx, '.rpc-card'), null);
   ctx.panel.destroy();
 });
@@ -85,14 +99,98 @@ test('registered: a proposed plain card draws .rpc-card', async () => {
   ctx.panel.destroy();
 });
 
-test('a card with shape or nudge draws today\'s form', async () => {
-  registerRunProposalCard();
-  for (const extra of [{ nudge: NUDGE }, { shape: { lead: 'qa', perspectives: [] } }]) {
-    const { ctx } = await openWith({ ...CARD, ...extra });
-    assert.ok(q(ctx, '.ask-card.ask-rp'), Object.keys(extra)[0]);
-    assert.equal(q(ctx, '.rpc-card'), null);
+test('a card with shape or nudge is one closed line \'Not available any more · <title>\', no button', async () => {
+  for (const registered of [true, false]) {
+    _resetChatExtensions();
+    if (registered) registerRunProposalCard();
+    for (const state of ['proposed', 'dismissed', 'failed']) {
+      for (const extra of [{ nudge: NUDGE }, { shape: { lead: 'qa', perspectives: [] } }]) {
+        const label = `${registered ? 'registered' : 'unregistered'} ${state} ${Object.keys(extra)[0]}`;
+        const { ctx } = await openWith({ ...CARD, ...extra }, { state });
+        const stub = q(ctx, '.ask-card-stub');
+        assert.ok(stub, label);
+        assert.equal(stub.tagName, 'DIV', label);
+        assert.equal(stub.className, 'ask-card-stub', label);
+        assert.equal(stub.textContent, 'Not available any more · Fix login', label);
+        assert.equal(stub.querySelector('button, a, textarea, select, input'), null, label);
+        assert.equal(q(ctx, '.rpc-card'), null, label);
+        assert.equal(q(ctx, '.ask-rp'), null, label);
+        ctx.panel.destroy();
+      }
+    }
+  }
+});
+
+test('a nudge card scheduled before the upgrade is still its pending run: the scheduled line, never the closed line (review cycle 2, M1)', async () => {
+  // Dev's Schedule… on a nudge card stored the plain request; that ticket still fires, so the card keeps its line.
+  for (const registered of [true, false]) {
+    _resetChatExtensions();
+    if (registered) registerRunProposalCard();
+    const label = registered ? 'registered' : 'unregistered';
+    const { ctx } = await openWith({ ...CARD, nudge: NUDGE }, { state: 'scheduled', extra: { runId: 'sch_0e0e0e0e', scheduledFor: '2026-12-04T02:00:00.000Z' } });
+    assert.equal(q(ctx, '.ask-card-stub'), null, label);
+    assert.equal(q(ctx, '.rpc-line')?.dataset.line, 'scheduled', label);
     ctx.panel.destroy();
   }
+});
+
+test('the closed line of a card with no title names its brief, else ends at the words (no bare separator)', async () => {
+  for (const [over, want] of [[{ title: '', brief: 'Make the login work\nand more' }, 'Not available any more · Make the login work'],
+    [{ title: '', brief: '', summary: '' }, 'Not available any more']]) {
+    const { ctx } = await openWith({ ...CARD, ...over, shape: { lead: 'qa', perspectives: [] } });
+    assert.equal(q(ctx, '.ask-card-stub').textContent, want);
+    ctx.panel.destroy();
+  }
+});
+
+test('a started shape card stays the progress card', async () => {
+  for (const registered of [true, false]) {
+    _resetChatExtensions();
+    if (registered) registerRunProposalCard();
+    for (const extra of [{ nudge: NUDGE }, { shape: { lead: 'qa', perspectives: [] } }]) {
+      const label = `${registered ? 'registered' : 'unregistered'} ${Object.keys(extra)[0]}`;
+      const { ctx } = await openWith({ ...CARD, ...extra }, { state: 'started', extra: { runId: '0f0f0f0f-0000-4000-8000-000000000001' } });
+      assert.ok(q(ctx, '.ask-rc'), label);
+      assert.equal(q(ctx, '.ask-card-stub'), null, label);
+      assert.equal(q(ctx, '.rpc-card'), null, label);
+      ctx.panel.destroy();
+    }
+  }
+});
+
+test('an unregistered typed card draws the stub, never a form', async () => {
+  const rows = [
+    [{ type: 'run-question', title: 'Q title', summary: 'Q summary' }, 'Q summary'],
+    [{ type: 'run-sequence', title: 'Three runs' }, 'Three runs'],
+    [{ type: 'some-plugin-card' }, 'Card unavailable'],
+  ];
+  for (const [card, text] of rows) {
+    const { ctx } = await openWith(card);
+    const stub = q(ctx, '.ask-card-stub');
+    assert.ok(stub, card.type);
+    assert.equal(stub.textContent, text, card.type);
+    assert.equal(stub.querySelector('button'), null, card.type);
+    assert.equal(q(ctx, '.ask-rp'), null, card.type);
+    assert.equal(q(ctx, '.rpc-card'), null, card.type);
+    assert.equal(q(ctx, '[data-ask-card-start]'), null, card.type);
+    ctx.panel.destroy();
+  }
+});
+
+test('the form\'s functions are gone: no buildCardForm, collectCardBody or prefillFromCard in ui/public', () => {
+  const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'ui', 'public');
+  const hits = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) { walk(p); continue; }
+      if (!/\.(m?js|html)$/.test(e.name)) continue;
+      const text = fs.readFileSync(p, 'utf8');
+      for (const name of ['buildCardForm', 'collectCardBody', 'prefillFromCard']) if (new RegExp(`\\b${name}\\b`).test(text)) hits.push(`${path.relative(root, p)}: ${name}`);
+    }
+  };
+  walk(root);
+  assert.deepEqual(hits, []);
 });
 
 test('a typed card never draws the run proposal card', async () => {

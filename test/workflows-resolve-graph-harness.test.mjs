@@ -113,22 +113,3 @@ test('a restore reads each step\'s harness back; a manifest from before the fiel
   assert.equal(gate.find((n) => n.nodeId === 'n_plan').engine, 'codex');
   assert.equal(gate.find((n) => n.nodeId === 'n_plan').meta.displayName, 'Plan');
 });
-test('Care\'s re-resolve keeps each node\'s model with its harness, and a one-harness Codex run\'s cells stay without engine', async () => {
-  const careRun = async (claude) => {
-    const o = createOrchestrator({ projectDir, workflowId: 'wf_rgh', prompt: 'x', claude });
-    o.registry = REG();
-    o.state.stepper = (await o._resolveTopology(o.registry)).manifest;
-    o._careRunGraph = (t) => t;      // the seam: the start graph, unchanged
-    o._persist = async () => {};
-    return o;
-  };
-  const codex = await careRun({ mock: true, engine: 'codex' });
-  await codex._careOriginGraph('balanced');
-  assert.ok(codex.state.stepper.graph.nodes.filter((n) => n.kind === 'agent').every((n) => !('engine' in n)));
-  const mixed = await careRun({ mock: true });
-  Object.assign(mixed.resolved.nodeCtx.n_impl, { model: 'gpt-5.5', engine: 'codex', pinned: true });
-  await mixed._careOriginGraph('balanced');
-  const live = mixed.resolved.nodeCtx.n_impl;
-  assert.deepEqual([live.model, live.engine, live.pinned], ['gpt-5.5', 'codex', true]);
-  assert.equal(mixed.state.stepper.graph.nodes.find((n) => n.id === 'n_impl').engine, 'codex');
-});

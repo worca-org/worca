@@ -2,6 +2,7 @@
 // (.ask-mcard-*), one error line, buttons that bind their own click and stop propagation (so no host delegate is needed
 // and none double-posts), and the one `send` with its busy guard. Moved out of ui/public/shape/step-card.mjs (plan 08,
 // slice 08-2); the old file wraps it.
+import { askKindOf } from './registry.mjs';
 
 export const SEND_FAILED = 'Could not send your answer. Try again.';
 
@@ -62,3 +63,14 @@ export function questionFocusTarget(root) {
  *  changes is the only primary, so the host's bar must not draw Answer as one. A refused Split (small runs B4) has no
  *  primary at all and marks its foot `data-no-primary`: the bar draws none either. */
 export const answerFieldOpen = (root) => !!root && !!root.querySelector('.qpanel:not(.hidden) .plan-actions[hidden], .qpanel:not(.hidden) .plan-actions[data-no-primary]');
+
+/** A run waiting on any question of its own: the host's bar draws Answer for it (plan 08, slice 08-6: the plain twin of
+ *  the old step-card test, with no Shaper arm). */
+export const plainAsk = (r) => !!r && !!r.pendingQuestion;
+
+/** The run's waiting question has drawn its form in `root` (a shown host with a shown question panel). */
+export const plainFormDrawn = (root, r) => plainAsk(r) && !!root && !root.hidden && !!root.querySelector('.qpanel:not(.hidden)');
+
+/** The asks whose card carries its own head (title + chip), so the host's heading stays empty: the requirements
+ *  agreement (a plan ask), the gate and the recovery. */
+export const ownHead = (pq) => ['plan', 'gate', 'recovery'].includes(askKindOf(pq));

@@ -9,7 +9,6 @@ import { dirname, join } from 'node:path';
 import { mockShapeFor } from '../auto/recipes.mjs';
 import { normalizeShape } from '../../shared/graph/assemble.mjs';
 import { extractChecklist } from '../../shared/review/checklist.mjs';
-import { criteriaList } from '../../shared/review/coverage.mjs';
 import { uncoveredTitle } from '../../shared/review/requirements-coverage.mjs';
 import { extractText, extractResultCost } from './claude.mjs';
 import { writeMockSurvey, writeMockUsage, writeMockSynthesis } from '../workspace-scan-mock.mjs';
@@ -112,7 +111,7 @@ export const MOCK_WRITER_ROLES = new Set([
   'workspace-scan', 'agent-gen', 'workspace-reviewer', 'manual-tests-checklist', 'manual-web-ui-testing', 'memory-defrag',
   'generic-producer', 'generic-verifier', 'deck-builder', 'deck-audit', 'deck-export',
   'workspace-usage', 'workspace-synth', 'c4-architect',
-  'requirements-draft', 'requirements-review', 'requirements-refine', 'feature-verifier',
+  'requirements-review',
 ]);
 
 /** Named so the executor's mock-role chain and the switch cannot drift apart. */
@@ -611,12 +610,6 @@ export async function runMock({ cwd, systemPrompt, prompt, onEvent, signal, resu
     safeEmit(onEvent, { type: 'result', costUsd: 0, raw: { mock: true, type: 'result', total_cost_usd: 0 } });
     return { text, exitCode: 0 };
   }
-  // C1: the Prototype step's review and remark spawns, marked by their output files.
-  if (m.MOCK_PROTO_REVIEW || m.MOCK_PROTO_REMARK) {
-    text = await mockPrototypeFile(m, cycle, onEvent);
-    safeEmit(onEvent, { type: 'result', costUsd: 0, raw: { mock: true, type: 'result', total_cost_usd: 0 } });
-    return { text, exitCode: 0 };
-  }
   switch (role) {
     case MOCK_ROLE_CLARIFY:
       text = await mockClarify(m, cycle, onEvent);
@@ -671,9 +664,6 @@ export async function runMock({ cwd, systemPrompt, prompt, onEvent, signal, resu
     case 'generic-producer':
       text = await mockGenericProducer(m, onEvent);
       break;
-    case 'feature-verifier':
-      text = await mockFeatureVerifier(m, prompt, onEvent);
-      break;
     case 'generic-verifier':
       // Reuses the reviewer mock: writes MOCK_OUT md + MOCK_JSON verdict with the
       // standard cycle-decreasing severity, so generic loops terminate offline.
@@ -691,14 +681,8 @@ export async function runMock({ cwd, systemPrompt, prompt, onEvent, signal, resu
     case 'c4-architect':
       text = await mockC4Architect(m, cwd, onEvent);
       break;
-    case 'requirements-draft':
-      text = await mockRequirementsDraft(m, onEvent);
-      break;
     case 'requirements-review':
       text = await mockPlanReview(m, cycle, onEvent, prompt);
-      break;
-    case 'requirements-refine':
-      text = await mockRequirementsRefine(m, cycle, onEvent);
       break;
     default:
       await emitLog(onEvent, `[mock] no side effects for unknown role`);
@@ -787,34 +771,6 @@ async function mockClarify(m, cycle, onEvent) {
 /** Generic producer mock: deterministic content to MOCK_OUT (json if the path
  *  ends .json, else markdown). Lets user-defined agents run offline with no
  *  bespoke mock branch. */
-/**
- * Small runs C5: the Verifier's result file. The owned ids are the first field of each line of the prompt's fenced
- * `text` block; the round comes from the prompt's "Verifier check, round N" line. Env WORCA_MOCK_VERIFY is a JSON array
- * with one list of gap ids per round (`[["R-po-2"], []]`); a round with no list (the default) finds every id holding.
- * An entry may be `{"id": "R-po-2", "kind": "judgement"}` instead of a bare id: that failing check carries the kind.
- */
-async function mockFeatureVerifier(m, prompt, onEvent) {
-  const out = m.MOCK_OUT;
-  if (!out) return '[mock] feature-verifier: no MOCK_OUT given';
-  const text = String(prompt || '');
-  const block = text.match(/```text\n([\s\S]*?)\n```/);
-  const ids = block ? block[1].split('\n').map((l) => l.split(' · ')[0].trim()).filter(Boolean) : [];
-  const round = Number(text.match(/Verifier check, round (\d+)/)?.[1]) || 1;
-  let table = [];
-  try { table = JSON.parse(process.env.WORCA_MOCK_VERIFY || '[]'); } catch { table = []; }
-  const entries = Array.isArray(table) && Array.isArray(table[round - 1]) ? table[round - 1] : [];
-  const gaps = new Map(entries.map((e) => (e && typeof e === 'object' ? [e.id, e.kind] : [e, undefined])));
-  const checks = ids.map((id) => (gaps.has(id)
-    ? { id, holds: false, why: `the mock Verifier found ${id} missing between runs`, title: `Close the gap: ${id}`,
-      ...(gaps.get(id) === undefined ? {} : { kind: gaps.get(id) }) }
-    : { id, holds: true, why: 'holds in the main flow' }));
-  await emitLog(onEvent, `[mock] feature verifier: round ${round}, ${gaps.size} gap(s)`);
-  await ensureDir(out);
-  await writeFile(out, `${JSON.stringify({ checks }, null, 2)}\n`, 'utf8');
-  safeEmit(onEvent, { type: 'tool_use', text: `wrote ${out}`, raw: { mock: true, file: out } });
-  return `[mock] verify result written to ${out}`;
-}
-
 async function mockGenericProducer(m, onEvent) {
   const out = m.MOCK_OUT;
   await emitLog(onEvent, '[mock] generic producer writing output artifact');
@@ -1014,62 +970,6 @@ export function mockChecklistPrefixes(prompt) {
   return out;
 }
 
-export const MOCK_OUTLINE = Object.freeze({
-  why: 'Two user-facing steps; the second needs the first one\'s storage.',
-  slices: [
-    { id: 's1', title: 'Store chart definitions', goal: 'Charts are saved and listed.', inScope: ['the chart store'], outOfScope: ['Chat'],
-      acceptance: ['GET /api/charts returns the saved chart'], dependsOn: [], estimate: 'medium' },
-    { id: 's2', title: 'Ask for a chart in Chat', goal: 'Chat proposes a chart and saves it.', inScope: ['the Chat tool'], outOfScope: [],
-      acceptance: ['Chat shows the chart card after "chart my runs"'], dependsOn: ['s1'], estimate: 'medium' },
-  ],
-});
-
-/** Shaper s2: the outline "plan this in 3 slices" writes (the feature card's recorded replay plays it back). */
-export const MOCK_OUTLINE_3 = Object.freeze({
-  why: 'Three user-facing steps, each building on the one before.',
-  slices: [
-    { id: 's1', title: 'Store chart definitions', goal: 'Charts are saved and listed.', inScope: ['the chart store'], outOfScope: ['Chat'],
-      acceptance: ['GET /api/charts returns the saved chart'], dependsOn: [], estimate: 'medium' },
-    { id: 's2', title: 'Ask for a chart in Chat', goal: 'Chat proposes a chart and saves it.', inScope: ['the Chat tool'], outOfScope: [],
-      acceptance: ['Chat shows the chart card after "chart my runs"'], dependsOn: ['s1'], estimate: 'medium' },
-    { id: 's3', title: 'Show charts on the run page', goal: 'The run page shows the saved charts.', inScope: ['the run page'], outOfScope: [],
-      acceptance: ['The run page lists the saved charts'], dependsOn: ['s2'], estimate: 'medium' },
-  ],
-});
-
-/** The outline with the agreed ids dealt to its slices in order, in near-equal runs (the first slices take the extra);
- *  the last id is left out. */
-function mockOutlineRequirements(outline, requirementsText) {
-  const ids = criteriaList(requirementsText).map((c) => c.id);
-  if (!ids.length) return outline;
-  const dealt = ids.slice(0, -1);
-  const n = outline.slices.length;
-  let at = 0;
-  const slices = outline.slices.map((s, i) => {
-    const take = Math.floor(dealt.length / n) + (i < dealt.length % n ? 1 : 0);
-    const requirements = dealt.slice(at, at + take);
-    at += take;
-    return { ...s, requirements };
-  });
-  return { ...outline, slices, leftOut: [{ id: ids.at(-1), reason: 'Moved to a later feature' }] };
-}
-
-/** Shaper small runs B4 (D17): `WORCA_MOCK_SPLIT_OUTLINE=pass|ownership|coverage|confirmRole` shapes the small-runs
- *  outline: one run per agreed id but the last (within every Care's cap), and the last id confirmed by Security.
- *  `ownership` also gives run 2 the first id, `coverage` drops the confirmation, `confirmRole` names Legal. */
-function mockSplitOutline(mode, requirementsText) {
-  const ids = criteriaList(requirementsText).map((c) => c.id);
-  if (ids.length < 3) return null;
-  const owned = ids.slice(0, -1);
-  const slices = owned.map((id, i) => ({
-    id: `s${i + 1}`, title: `Deliver ${id}`, goal: `People get what ${id} asks for.`, inScope: [id], outOfScope: [],
-    acceptance: [`GET /api/x/${i + 1} returns 200`], dependsOn: i ? [`s${i}`] : [], estimate: 'medium',
-    requirements: mode === 'ownership' && i === 1 ? [id, owned[0]] : [id],
-  }));
-  const confirmed = mode === 'coverage' ? [] : [{ id: ids.at(-1), role: mode === 'confirmRole' ? 'Legal' : 'Security' }];
-  return { why: 'One requirement per run, each building on the last.', slices, leftOut: [], confirmed };
-}
-
 /** B4 (D17): one Split challenge round. `WORCA_MOCK_SPLIT_CHALLENGE` is a JSON list of objections `{role, fix, severity?,
  *  status?, ids?}` raised every round, or a list of such lists, one per round; unset = no objections. */
 async function mockSplitChallenge(m, cycle, onEvent) {
@@ -1089,62 +989,12 @@ async function mockSplitChallenge(m, cycle, onEvent) {
   return `[mock] split challenge round ${cycle}: ${list.length || 0} objection(s)`;
 }
 
-/** C1: a Prototype review round (`WORCA_MOCK_PROTO_REVIEW`: a JSON list of findings `{role, text, objection?, sections?}`,
- *  or a list of such lists, one per round (`MOCK_PROTO_ROUND`); unset = no findings) or a remark match (`WORCA_MOCK_PROTO_REMARK`: `none`
- *  matches nothing, a JSON object is written as it is; unset proposes a new text for the first id `MOCK_PROTO_IDS` names). */
-async function mockPrototypeFile(m, cycle, onEvent) {
-  let body;
-  let out;
-  if (m.MOCK_PROTO_REVIEW) {
-    out = m.MOCK_PROTO_REVIEW;
-    let table = [];
-    try { table = JSON.parse(process.env.WORCA_MOCK_PROTO_REVIEW || '[]') || []; } catch { table = []; }
-    const round = Number(m.MOCK_PROTO_ROUND) || cycle;
-    const list = Array.isArray(table[0]) ? (table[round - 1] || []) : table;
-    body = { findings: (Array.isArray(list) ? list : []).map((f) => ({ objection: true, sections: [], ...f })) };
-  } else {
-    out = m.MOCK_PROTO_REMARK;
-    const env = process.env.WORCA_MOCK_PROTO_REMARK;
-    const first = String(m.MOCK_PROTO_IDS || '').split(',').map((x) => x.trim()).filter(Boolean)[0] || null;
-    if (env === 'none') body = { id: null };
-    else if (env) { try { body = JSON.parse(env); } catch { body = { id: null }; } }
-    else body = first ? { id: first, text: 'Mock: the screen as the remark asks', example: 'Mock: the remark shown on the screen' } : { id: null };
-  }
-  await ensureDir(out);
-  await writeFile(out, JSON.stringify(body, null, 2) + '\n', 'utf8');
-  safeEmit(onEvent, { type: 'tool_use', text: `wrote ${out}`, raw: { mock: true, file: out } });
-  return `[mock] prototype ${m.MOCK_PROTO_REVIEW ? `review round ${Number(m.MOCK_PROTO_ROUND) || cycle}` : 'remark'} written`;
-}
-
 async function mockPlannerPlan(m, onEvent, prompt = '') {
   const out = m.MOCK_OUT;
   const base = m.MOCK_BASE || 'feature';
   await emitLog(onEvent, '[mock] planner writing initial plan with code snippet');
-  // §3.8: a slicing prompt whose task says "plan this in slices" gets a two-slice outline and no plan (the real
-  // Planner STOPs after the outline). A spawn after the outline is approved carries no MOCK_SLICES, so it writes the
-  // plan below. A revise (the outline feedback block) edits the outline in place, as the real Planner is told to (D12).
-  if (m.MOCK_SLICES && /\bplan this in (3 )?slices\b/i.test(prompt)) {
-    const feedback = /## Changes asked for the outline\n\n[^\n]*\n\n([\s\S]*?)\n\n/.exec(prompt);
-    const existing = feedback ? await readFile(m.MOCK_SLICES, 'utf8').then((t) => JSON.parse(t), () => null) : null;
-    if (existing && typeof existing === 'object') {
-      const why = `${String(existing.why || '').trim()} Changed: ${feedback[1].trim()}`.trim();
-      await writeFile(m.MOCK_SLICES, JSON.stringify({ ...existing, why }, null, 2) + '\n', 'utf8');
-      safeEmit(onEvent, { type: 'tool_use', text: `edited ${m.MOCK_SLICES}`, raw: { mock: true, file: m.MOCK_SLICES } });
-      return `[mock] planner-plan: outline edited at ${m.MOCK_SLICES}`;
-    }
-    const fixed = /\bplan this in 3 slices\b/i.test(prompt) ? MOCK_OUTLINE_3 : MOCK_OUTLINE;
-    const reqText = m.MOCK_REQUIREMENTS ? await readFile(m.MOCK_REQUIREMENTS, 'utf8').catch(() => '') : '';
-    const splitMode = process.env.WORCA_MOCK_SPLIT_OUTLINE;
-    const split = m.MOCK_REQUIREMENTS && ['pass', 'ownership', 'coverage', 'confirmRole'].includes(splitMode) ? mockSplitOutline(splitMode, reqText) : null;
-    const outline = split || (m.MOCK_REQUIREMENTS ? mockOutlineRequirements(fixed, reqText) : fixed);
-    await ensureDir(m.MOCK_SLICES);
-    await writeFile(m.MOCK_SLICES, JSON.stringify(outline, null, 2) + '\n', 'utf8');
-    safeEmit(onEvent, { type: 'tool_use', text: `wrote ${m.MOCK_SLICES}`, raw: { mock: true, file: m.MOCK_SLICES } });
-    return `[mock] planner-plan: outline at ${m.MOCK_SLICES}`;
-  }
   if (!out) return '[mock] planner-plan: no MOCK_OUT given';
-  const delivers = m.MOCK_REQUIREMENTS ? mockDeliveryLines(await readFile(m.MOCK_REQUIREMENTS, 'utf8').catch(() => '')) : '';
-  const md = mockPlanMarkdown(base, 1, mockChecklistPrefixes(prompt)).replace('\n## Code Snippets', `${delivers}\n## Code Snippets`);
+  const md = mockPlanMarkdown(base, 1, mockChecklistPrefixes(prompt));
   await ensureDir(out);
   await writeFile(out, md, 'utf8');
   safeEmit(onEvent, { type: 'tool_use', text: `wrote ${out}`, raw: { mock: true, file: out } });
@@ -1182,90 +1032,6 @@ export function mockPlanMarkdown(base, version, prefixes = []) {
     `- **Q:** How should the feature handle invalid input?\n` +
     `  - **A:** Fail fast with a clear error\n`
   );
-}
-
-/** The requirements stage's mock criteria and decisions: 8 criteria over 6 prefixes and 3 decisions (one plain, one
- *  scope-token label with a plain twin, one without). */
-export const MOCK_REQUIREMENTS_CRITERIA = Object.freeze([
-  ['R-po-1', 'A person can export their own runs as CSV'],
-  ['R-po-2', 'The export names every run by its title'],
-  ['R-arch-1', 'The export reads the stored runs only'],
-  ['R-ux-1', 'The export button says what it downloads'],
-  ['R-qa-1', 'A test proves the CSV columns'],
-  ['R-sec-1', 'The export never includes secrets'],
-  ['R-sec-2', 'Only project members can export'],
-  ['R-ops-1', 'Turning the flag off removes the export'],
-]);
-export const MOCK_REQUIREMENTS_DECISIONS = Object.freeze({ decisions: [
-  { text: 'Email in export', plain: 'Should exports include email addresses?',
-    options: [
-      { value: 'leave-out', label: 'Leave them out', persona: 'security', reason: 'emails are personal data, and exports get forwarded' },
-      { value: 'include', label: 'Include them', persona: 'ux', reason: 'people use them to tell who started a run' },
-    ],
-    recommended: 'leave-out', criteria: ['R-sec-1'] },
-  { text: 'Who may export: everyone with project:read?', plain: 'Who may export: everyone who can see the project?',
-    options: [
-      { value: 'members', label: 'Require project:read', plain: 'Anyone who can see the project', persona: 'security', reason: 'the export shows nothing they cannot already see' },
-      { value: 'owner', label: 'Owner only' },
-    ],
-    recommended: 'members', criteria: ['R-sec-2'] },
-  { text: 'Gate the export on project:read or project:write', plain: 'What access does exporting need?',
-    options: [{ value: 'read', label: 'project:read', plain: 'View access' }, { value: 'write', label: 'project:write', plain: 'Edit access' }], recommended: 'read' },
-] });
-
-/** Agreed `- **R-po-N** …` lines of the task text (a Requirements spec start), kept unchanged. */
-const specCriteria = (text) => [...String(text || '').matchAll(/^- \*\*(R-po-\d+)\*\* (.+)$/gm)].map((x) => [x[1], x[2]]);
-
-/** Small runs B3 (D13): every requirement carries one indented `Example:` line, except the ids listed in
- *  WORCA_MOCK_NO_EXAMPLE (a comma list, for tests). */
-function mockRequirementsMarkdown(spec = []) {
-  const have = new Set(spec.map(([id]) => id));
-  const rows = [...spec, ...MOCK_REQUIREMENTS_CRITERIA.filter(([id]) => !have.has(id))];
-  const bare = new Set(String(process.env.WORCA_MOCK_NO_EXAMPLE || '').split(',').map((x) => x.trim()).filter(Boolean));
-  const row = ([id, text]) => `- **${id}** ${text}${bare.has(id) ? '' : `\n  Example: ${mockExample(id)}`}`;
-  return `# Requirements\n\n${rows.map(row).join('\n')}\n`;
-}
-const mockExample = (id) => `a person with two runs exports them and checks ${id} on the result`;
-
-/** One `Covers:` line per criterion of the bound requirements, except the ids in WORCA_MOCK_UNCOVERED. */
-function mockDeliveryLines(requirementsText) {
-  const skip = new Set(String(process.env.WORCA_MOCK_UNCOVERED || '').split(',').map((x) => x.trim()).filter(Boolean));
-  const ids = [...String(requirementsText).matchAll(/^- \*\*(R-[a-z]+-\d+)\*\*/gm)].map((x) => x[1]).filter((id) => !skip.has(id));
-  if (!ids.length) return '';
-  return `\n## Delivery\n\n${ids.map((id) => `- Step 1 · Covers: ${id}`).join('\n')}\n`;
-}
-
-async function mockRequirementsDraft(m, onEvent) {
-  if (!m.MOCK_OUT) return '[mock] requirements-draft: no MOCK_OUT given';
-  const task = m.MOCK_IN ? await readFile(m.MOCK_IN, 'utf8').catch(() => '') : '';
-  await ensureDir(m.MOCK_OUT);
-  await writeFile(m.MOCK_OUT, mockRequirementsMarkdown(specCriteria(task)), 'utf8');
-  safeEmit(onEvent, { type: 'tool_use', text: `wrote ${m.MOCK_OUT}`, raw: { mock: true, file: m.MOCK_OUT } });
-  return `[mock] requirements drafted to ${m.MOCK_OUT}`;
-}
-
-/** The requirements refiner: the reviewed draft as the agreed file, the fixed decisions, every finding fixed. Its own
- *  review is minor only, so the stage holds once for the person. */
-async function mockRequirementsRefine(m, cycle, onEvent) {
-  const [out, decisionsPath] = [m.MOCK_OUT, String(m.MOCK_OUTS || '').split('|')[0]];
-  const draft = m.MOCK_REQUIREMENTS ? await readFile(m.MOCK_REQUIREMENTS, 'utf8').catch(() => '') : '';
-  if (out) {
-    await ensureDir(out);
-    await writeFile(out, draft || mockRequirementsMarkdown(), 'utf8');
-    safeEmit(onEvent, { type: 'tool_use', text: `wrote ${out}`, raw: { mock: true, file: out } });
-  }
-  if (decisionsPath) {
-    await ensureDir(decisionsPath);
-    await writeFile(decisionsPath, JSON.stringify(MOCK_REQUIREMENTS_DECISIONS, null, 2) + '\n', 'utf8');
-  }
-  const review = { summary: `[mock] requirements agreed (cycle ${cycle})`, issues: [{ severity: 'minor', title: 'Wording', detail: 'mock', location: 'Requirements' }] };
-  if (m.MOCK_FINDINGS) {
-    const findings = await readFile(m.MOCK_FINDINGS, 'utf8').catch(() => '');
-    review.addressed = (await mockDispositions(findings)) ?? [...findings.matchAll(FINDING_ID_RE)].map((x) => x[1]);
-  }
-  if (m.MOCK_JSON) { await ensureDir(m.MOCK_JSON); await writeFile(m.MOCK_JSON, JSON.stringify(review, null, 2) + '\n', 'utf8'); }
-  await emitLog(onEvent, `[mock] requirements refiner wrote ${out || 'nothing'}`);
-  return JSON.stringify(review);
 }
 
 async function mockRefiner(m, cycle, onEvent) {
@@ -1406,15 +1172,6 @@ async function mockImplementer(m, cwd, onEvent, workspaceWriteTargets) {
   await emitLog(onEvent, '[mock] implementer applying plan via TDD (red-green-refactor)');
   // A role review's implementer sink: its first bound input (`fix`) is the findings file.
   if (m.MOCK_IN) await mockDispositions(await readFile(m.MOCK_IN, 'utf8').catch(() => ''));
-  // #990 s5: a test raises a plan concern with WORCA_MOCK_PLAN_CONCERN; only a prompt that offers one writes it.
-  if (m.MOCK_PLAN_CONCERN) {
-    let concern = null;
-    try { concern = JSON.parse(process.env.WORCA_MOCK_PLAN_CONCERN || 'null'); } catch { concern = null; }
-    if (concern) {
-      await writeFile(m.MOCK_PLAN_CONCERN, JSON.stringify(concern, null, 2) + '\n', 'utf8');
-      await emitLog(onEvent, '[mock] implementer raised a plan concern');
-    }
-  }
   const targets = Array.isArray(workspaceWriteTargets) && workspaceWriteTargets.length
     ? workspaceWriteTargets
     : [cwd];

@@ -441,8 +441,7 @@ export function renderCodexSkillsSection(s) {
 
 /** Freeform chat: a thread mirrored to a chat-app thread (a chat_conversations binding). What the person can act on
  *  THERE, so the model never names a button that platform does not show. The run-card rule mirrors
- *  src/core/chat/card-render.mjs NATIVE_RUN_EXCLUDES (test/chat-card-render.test.mjs pins it): change both. Its 'shape'
- *  stays there until plan 08's 08-8b, for a stored card; no new card carries it, so the sentence no longer names it. */
+ *  src/core/chat/card-render.mjs NATIVE_RUN_EXCLUDES (test/chat-card-render.test.mjs pins it): change both. */
 export function renderChatChannelSection({ platform = null } = {}) {
   const where = platform === 'discord' ? 'a Discord thread' : 'a chat-app thread';
   return [
@@ -743,10 +742,10 @@ export function buildContextHeader(ctx = {}, { maxChars = ASK_LIMITS.contextHead
       push(`runs from this thread: ${runs.map((r) => `${label(r.id)} "${clip(r.title, titleMax)}" status=${label(r.status ?? '-')}${r.phase ? ` phase=${label(r.phase)}` : ''}`).join('; ')}`);
     }
     // What this thread follows, for propose_changes (plan 08, D4). Rides the runs drop.
-    const sh = drop.has('runs') ? null : ctx.shape;
+    const fw = drop.has('runs') ? null : ctx.followed;
     const prTxt = (pr) => (pr ? ` PR #${label(pr.number ?? '?')} ${label(pr.state)}` : '');
-    if (sh && sh.run) {
-      const r = sh.run;
+    if (fw && fw.run) {
+      const r = fw.run;
       push(`followed run ${label(r.id)} "${clip(r.title, titleMax)}" ${label(r.status || (r.finished ? 'done' : 'running'))}${prTxt(r.pr)}${r.rounds > 1 ? ` · ${label(r.rounds)} rounds` : ''}`);
     }
     const cards = Array.isArray(ctx.cards) ? ctx.cards.slice(0, ASK_LIMITS.headerCards) : [];

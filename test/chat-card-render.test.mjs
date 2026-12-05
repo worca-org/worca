@@ -30,7 +30,24 @@ test('matrix: plain run proposals of every target get Start; excluded fields fal
   assert.equal(cardTarget({ target: 'bogus', projectKey: 'k' }), null);
   for (const c of [RUN, NONE, SAME, WS]) assert.equal(isNativeRunCard(c), true, c.target);
   assert.equal(isNativeRunCard({ ...RUN, projectKey: null }), false, 'project target without its key');
-  for (const k of ['preset', 'shape', 'schedule']) assert.equal(isNativeRunCard({ ...RUN, [k]: {} }), false, k);
+  for (const k of ['preset', 'schedule']) assert.equal(isNativeRunCard({ ...RUN, [k]: {} }), false, k);
+  // Plan 08 (D14): an old Shaper proposal (`shape` or `nudge`) is one closed line in chat too, nothing to press.
+  for (const old of [{ shape: { perspectives: ['product'] } }, { nudge: { size: 'large' } }]) {
+    for (const state of ['proposed', 'failed', 'dismissed']) {
+      const post = renderCardPost({ id: 'card_00000001', kind: 'card', state, card: { ...RUN, ...old } }, { issue, links });
+      assert.equal(post.text, '**Login fix** · _This card is from an earlier version of Worca._', `${Object.keys(old)[0]} ${state}`);
+      assert.deepEqual(post.controls.map((c) => c.label), ['Open in worca'], `${Object.keys(old)[0]} ${state}`);
+    }
+  }
+  const changes = renderCardPost({ id: 'card_00000001', kind: 'card', state: 'proposed', card: { type: 'changes', featureId: 3 } }, { issue, links });
+  assert.equal(changes.text, '_This card is from an earlier version of Worca._');
+  assert.deepEqual(changes.controls.map((c) => c.label), ['Open in worca']);
+  const started = renderCardPost({ id: 'card_00000001', kind: 'card', state: 'started', runId: 'abcdef0123', card: { ...RUN, shape: {} } }, { issue, links });
+  assert.match(started.text, /Run started · abcdef01/, 'a started old proposal is still its run');
+  // A nudge card scheduled before the upgrade holds a plain pending run (review cycle 2, M1): its state, not closed.
+  const scheduled = renderCardPost({ id: 'card_00000001', kind: 'card', state: 'scheduled', runId: 'sch_0e0e0e0e', card: { ...RUN, nudge: { size: 'large' } } }, { issue, links });
+  assert.doesNotMatch(scheduled.text, /earlier version/);
+  assert.match(scheduled.text, /_scheduled_/);
   assert.equal(isNativeRunCard({ ...RUN, source: {} }), false, 'a source without its ids');
   assert.equal(isNativeRunCard({ ...RUN, attachments: [{ id: 'a' }] }), false);
   assert.equal(isNativeRunCard({ type: 'metrics' }), false);
@@ -135,7 +152,7 @@ const SRC = { ...RUN, brief: '', title: 'Fix the login redirect', featureBranchD
     inputs: { board: 'WEB' }, title: 'Fix the login redirect', url: 'https://jira.example/browse/PROJ-7' } };
 
 test('task-source cards start from chat with the browser\'s source body (ask-panel.mjs collectCardBody)', () => {
-  assert.deepEqual(NATIVE_RUN_EXCLUDES, ['preset', 'shape', 'schedule'], 'ask/prompt.mjs renderChatChannelSection names these: change both');
+  assert.deepEqual(NATIVE_RUN_EXCLUDES, ['preset', 'schedule'], 'ask/prompt.mjs renderChatChannelSection names these: change both');
   assert.equal(isNativeRunCard(SRC), true);
   for (const bad of [{ ...SRC.source, type: 'url' }, { ...SRC.source, taskId: '' }, { ...SRC.source, plugin: 7 }, { ...SRC.source, inputs: [] }, { ...SRC.source, profile: 3 }, 'PROJ-7']) {
     assert.equal(isNativeRunCard({ ...SRC, source: bad }), false, JSON.stringify(bad));
@@ -167,7 +184,6 @@ test('a card chat cannot start says why; with no worca link it says how to reach
   const noLink = { thread: null, run: null };
   assert.equal(needsWorcaReason({ ...RUN, preset: { id: 'rp_1' } }), 'a run preset');
   assert.equal(needsWorcaReason({ ...RUN, schedule: { when: '+2m' }, attachments: [{ id: 'a' }] }), 'a schedule, attachments');
-  assert.equal(needsWorcaReason({ ...RUN, shape: { perspectives: ['product'] } }), 'a planning shape');
   assert.equal(needsWorcaReason({ ...SRC, source: { type: 'url' } }), 'a task source chat cannot read');
   const linked = renderCardPost({ id: 'card_00000010', kind: 'card', state: 'proposed', card: { ...RUN, preset: { id: 'rp_1' } } }, { issue, links });
   assert.deepEqual(linked.controls.map((c) => c.label), ['Open in worca']);

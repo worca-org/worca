@@ -8,7 +8,6 @@
 // Pure DOM over an injected `doc`.
 import { progressRoute, projectLabel, snapshotFromState, PROGRESS_CARD_TYPE } from '../ask-run-card.mjs';
 import { registerChatCard } from './extensions.mjs';
-import { planApprovedLine } from '../log-line.mjs';
 import { mountRunGraph } from '../graph/run-hosts.mjs';
 import { openRunGraphOverlay } from './run-graph-overlay.mjs';
 import { fmtDur, fmtUsd, isGraphManifest, manifestNodes } from '../graph/run-decor.mjs';
@@ -16,55 +15,28 @@ import { askKindOf } from '../ask/registry.mjs';
 import { CREATE_PR_LABEL, VIEW_PR_LABEL } from '../ship-words.mjs';
 import { icon as uiIcon, ICONS as SHARED_ICONS } from '../icons.mjs';
 import { pushLabel, pushTip } from '../run-head.mjs';
-import { checklistScore } from '../../../src/shared/review/checklist.mjs';
 import { NO_PROJECT_KEY, NO_PROJECT_NAME } from '../../../src/shared/no-project.mjs';
 import { changesCounts, folderDoneWords } from '../folder-changes.mjs';
 import { isGitRun, isNoProjectRun, kindChip, workModeOf } from '../run-kind.mjs';
 import { gitOn } from '../git-gate.mjs';
 import { formatBytes } from '../artifacts/common.mjs';
 import { fixOutcomeText } from './pr-watch-words.mjs';
-import { runModel, isFinishedState, RUN_STATES } from '../../../src/shared/run-model.mjs';
+import { runModel } from '../../../src/shared/run-model.mjs';
 import { paintRunStatus, statusText, kindLabel, syncActions, pauseResumeOwn, renderMemberRows } from '../run-status-card.mjs';
 import { delegateQuestion } from '../question-delegate.mjs';
 import { paintStatusDot } from '../status-dot.mjs';
-import { cardShortWord } from '../../../src/shared/shape/run-agents.mjs';
-import { plainRunNames } from '../../../src/shared/shape/stop-description.mjs';
-import { heldAfterOf, heldResumeTitle, resumeAfterOf, resumeLabel, runStatus } from '../../../src/shared/shape/run-status.mjs';
 import { levelAtLeast } from '../ui-level.mjs';
-import { featureCardModel, oneCardModel, paintFeatureLog, needYouText } from '../shape/feature-card.mjs';
-import { buildCheckRows, checkLine } from '../ask/check-row.mjs';
-import { verifyGapItems, verifierRunRowOf, fixCauseText } from '../../../src/shared/shape/verifier.mjs';
-import { verifierRunRow, fixCause } from '../shape/verifier-mark.mjs';
-import { paintReqChange } from '../shape/req-change.mjs';
-import { renderShipCard, confirmRequirement, acknowledgeNote, answerNote, addFixRunsOf, firstOpenControl } from '../shape/ship-card.mjs';
-import { namedAnswer, forgetAnswer, REQUIREMENTS_AGREED } from '../shape/step-receipt.mjs';
-import { isRequirementsAsk, answerFieldOpen, plainAsk, smallRunsAsk } from '../shape/step-card.mjs';
-import { criteriaOn, effortOn } from '../shape/effort-word.mjs';
-import { NEW_WORDS, criteriaWords } from '../../../src/shared/shape/stored-words.mjs';
-import { renderChecklistGroups } from '../runs/review-checklists.mjs';
-import { roundCheck } from '../shape/plan-text.mjs';
-import { paintFeatureActions, REPLAN_CONFIRM, haltedResumeOf, noteStopHost } from '../shape/feature-actions.mjs';
-import { paintStopList, stopLinesOf, openStopKey, openStopLine } from '../shape/stop-list.mjs';
-import { focusOncePainted, paintNextMain, runNextMain } from '../shape/next-step-main.mjs';
-import { detailOf } from '../../../src/shared/shape/next-step.mjs';
+import { namedAnswer, forgetAnswer, AGREEMENT_RECEIPT } from '../ask/answer-receipt.mjs';
+import { answerFieldOpen, plainAsk } from '../ask/card-chrome.mjs';
 import { renderAskChanges } from './ask-changes.mjs';
 import { roundsModel, liveRound, paintRoundsLog } from './rounds.mjs';
 import { flagOn } from '../flags.mjs';
 import { labelChip } from '../label-picker.mjs';
-import { bindRunLinks } from '../run-links.mjs';
-
-/** Small runs C3 (D15): a member's slice in the feature view (its `stop` and `waitsFor`), by pipeline or ticket. */
-const sliceOfMember = (card, mb) => ((card && card.feature && card.feature.slices) || [])
-  .find((x) => (mb.pipelineId && x.pipelineId === mb.pipelineId) || (mb.ticketId && x.ticketId === mb.ticketId)) || null;
 
 const LIVE_STATUS = new Set(['starting', 'running', 'pausing']);
-/** C5: the run states that read the Verifier's Working while gap runs build (every other state keeps its own word). */
-const GAPS_BUILDING = new Set(['starting', 'working', 'waiting']);
 /** A question that goes away under these was answered (here or elsewhere). Not `pausing`: ui/server.mjs pauseRun resolves
  *  the open question (reason 'paused') right AFTER the run's `pausing` frame — that question was not answered. */
 const ANSWERING_STATUS = new Set(['starting', 'running']);
-/** C1: the Prototype step's moments where Worca works and nobody answers (drawn from the card's saved state). */
-const PROTO_WORKING = new Set(['building', 'reviewing', 'matching']);
 /** Statuses whose card keeps its run controls: live, parked (paused), or resumable after a restart (interrupted). */
 const CONTROL_STATUS = new Set(['starting', 'running', 'pausing', 'paused', 'interrupted']);
 /** Over for good: the result region replaces the controls (interrupted is resumable, so it is not here). */
@@ -188,16 +160,15 @@ export function resultLines(word, st) {
 }
 
 /** The receipt line a question collapses into once it is resolved (mockup §5c/§5d): the named decision this tab sent
- *  (`sent.named`, or step-receipt.mjs's note for `painted`'s run and id, shaper-cards D5), else what this card sent,
- *  else "Answered" (answered elsewhere, D6). */
+ *  (`sent.named`, or answer-receipt.mjs's note for `painted`'s run and id), else what this card sent, else "Answered"
+ *  (answered elsewhere, D6). */
 export function answerReceipt(sent, painted) {
   const note = painted && painted.id ? namedAnswer(painted.runId, painted.id) : null;
   const named = (sent && sent.named) || (note && note.text);
   if (named) return named;
   const step = (painted && (painted.step || painted.heading)) || '';
   const tail = (t) => (step ? `${t} · ${step}` : t);
-  if (sent && painted && painted.reqAsk && sent.payload && sent.payload.decision === 'approve') return painted.marked === true ? NEW_WORDS.agreed : REQUIREMENTS_AGREED;
-  if (sent && painted && painted.planAsk && sent.payload && sent.payload.decision === 'approve') return planApprovedLine(painted.roleReviews);
+  if (sent && painted && painted.reqAsk && sent.payload && sent.payload.decision === 'approve') return AGREEMENT_RECEIPT;
   if (sent && sent.payload && Array.isArray(sent.payload.answers)) {
     const n = sent.payload.answers.length;
     const k = sent.payload.answers.filter((a) => a && typeof a.choice === 'string' && a.choice.trim()).length;
@@ -215,20 +186,6 @@ export function midTrunc(s, max = 28) {
 }
 
 const isWebUrl = (u) => typeof u === 'string' && /^https?:\/\//i.test(u);
-
-/** Shaper small runs slice 7 (D7): the head's need count, the neutral kind chip right after the kind chip. Created when
- *  the count first turns non-zero and removed at zero, so a head without stop lines never holds it. */
-function paintNeed(head, kindEl, text) {
-  let chip = head.querySelector(':scope > .kind-chip[data-need]');
-  if (!text) { if (chip) chip.remove(); return; }
-  if (!chip) {
-    chip = head.ownerDocument.createElement('span');
-    chip.className = 'kind-chip';
-    chip.dataset.need = '';
-    kindEl.after(chip);
-  }
-  if (chip.textContent !== text) chip.textContent = text;
-}
 
 /** D6: runModel's input. The snapshot's own status and question win over the raw run's: they are what paintFoot /
  *  paintQuestion draw from, so the model and the own-button map never disagree. The PR too: resolve() merges the REST
@@ -284,19 +241,12 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
   head.append(headDot, title, kind, h('span', 'ask-rc-spacer'), open);
   // NOT `status`: update() already has `const status` (the status string), which would shadow this element.
   const statusEl = h('div', 'chat-rc-status');
-  // Slice 11 (D7): the state line's one main (next-step-main.mjs), appended only once a marked feature has a step.
-  const nextHost = h('div', 'chat-rc-next');
-  // While Refiner reads: the state line's quiet Skip, in the line only while the planning run reads the sent message.
-  let skipBtn = null;
-  let skipHost = null;
-  let skipFocus = false;   // the Skip had the focus when the read ended: the opened step's main control takes it
   // Run labels (slice 1): read-only chips under the status line.
   const labelsEl = h('div', 'chat-rc-labels');
   labelsEl.setAttribute('aria-label', 'Labels');
   let labelsSig = '';
   const membersEl = h('div', 'chat-rc-members');
   membersEl.hidden = true;
-  const links = bindRunLinks(membersEl);   // s8 (D5): the run rows' link marks, bound once on the host
   const sub = h('div', 'ask-rc-sub');
   const where = h('span', 'chat-rc-where');
   const autoEl = h('span', 'chat-rc-auto');
@@ -308,9 +258,6 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
   // ---- a PR fix run (PR watch): what started it · the PR · the watcher's outcome
   const fixEl = h('div', 'chat-rc-fix');
   fixEl.hidden = true;
-  // ---- Shape it first: the approved plan this run was shaped into (snapshot.shaping)
-  const shapedEl = h('div', 'chat-rc-shaped');
-  shapedEl.hidden = true;
   // ---- stats
   const stats = h('div', 'ask-rc-stats');
   const stat = (label, cls) => { const box = h('div', 'ask-rc-stat'); const v = h('span', `ask-rc-stat-v ${cls}`); box.append(h('span', 'ask-rc-stat-k', label), v); stats.appendChild(box); return v; };
@@ -369,65 +316,32 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
   footErr.hidden = true;
   footErr.setAttribute('role', 'status');
   footActions.append(pauseBtn, stopBtn);
-  // Shaper s3: the feature's extras beside the model's actions (feature-actions.mjs: Re-plan the rest, ⋯), D10.
-  const fActions = h('div', 'chat-rc-factions');
-  fActions.hidden = true;
-  foot.append(footActions, fActions, footErr);
-  // ---- Shaper s2: the feature card's step log (feature-card.mjs fills it; a plain run's rounds too, s5)
+  foot.append(footActions, footErr);
+  // ---- a plain run's rounds log (rounds.mjs paintRoundsLog)
   const logEl = h('ol', 'chat-rc-log');
   logEl.hidden = true;
   logEl.setAttribute('aria-label', 'Steps');
-  // ---- Small runs C4: a requirement change's notice on the Build step (req-change.mjs); told, not asked. Mounted
-  // before the log only once a change shows, so every other card keeps dev's markup.
-  const changeEl = h('div', 'chat-rc-req-change');
-  // Small runs C5 (D12): the Verifier's open gaps, one `.srows` list, mounted only while gap runs build (flag-off golden).
-  const gapsEl = h('div', 'plan-checks srows verify-gaps');
-  // Feature D1 (D14): the Ship step's card (ship-card.mjs, the feature page's too), mounted only on the `ship` step.
-  const shipEl = h('div', 'chat-rc-ship');
-  changeEl.hidden = true;
-  // ---- Shaper small runs slice 6 (D15): every open stop and failed run, one line each (stop-list.mjs). Mounted before
-  // the question slot only once a line shows, so every other card keeps dev's markup.
-  const stopsEl = h('ol', 'chat-rc-stops');
-  stopsEl.setAttribute('aria-label', 'Open stops');
-  // ---- Shaper s5: the ideas saved for the next checkpoint (D11) and a watch that gave up on the run's PR (D23)
-  const notesEl = h('div', 'chat-rc-notes');
-  notesEl.hidden = true;
+  // ---- Shaper s5: a watch that gave up on the run's PR (D23)
   const watchEl = h('div', 'chat-rc-watch');
   watchEl.hidden = true;
   watchEl.setAttribute('role', 'status');
-  // ---- Shaper s5: Ask for changes on a finished run or feature (D5). Built once and kept across repaints (typed text
+  // ---- Shaper s5: Ask for changes on a finished run (D5). Built once and kept across repaints (typed text
   // survives the 1 s repaint); paintResult re-appends it after the result region's rebuild.
   const changesSlot = h('div', 'chat-rc-changes');
   changesSlot.hidden = true;
-  // Card order: the model's head / status / members, then Shaper's slots; the log sits before the open step.
-  el.append(head, sub, statusEl, labelsEl, fixEl, shapedEl, membersEl, stats, agentsBox, well, logEl, notesEl, watchEl, qSec, resultSec, reason, foot);
+  // Card order: the model's head / status / members, then the rounds log before the open question.
+  el.append(head, sub, statusEl, labelsEl, fixEl, membersEl, stats, agentsBox, well, logEl, watchEl, qSec, resultSec, reason, foot);
 
   let last = null, graph = null, zoom = null, agentsSig = null, resultSig = '', painted = null, sent = null, inFlight = false, dead = false, pauseAsked = '';
   let shownFor = null;   // the question whose receipt shows the "Answered" fallback (its answer may still be in flight)
-  let working = false;   // item 6: the question section shows the Prototype step's working moment (nothing to answer)
   let curRow = null;          // the group row while this card shows a group (D11)
   let createPrBtn = null;     // the result's "Create pull request" button while paintResult shows it (D4: it is `ship`)
-  let oneNow = null;          // B1: the one card model of the last paint (null: dev's card)
   let viewPrLink = null;      // the result's View PR link while paintResult shows it (it is `open-pr` while the PR is open)
   let lastM = null;           // the model update() painted last, for the Pause click's repaint
-  let fm = null;              // the feature card model of the last paint (null: a plain run, or Shape it first off)
   let roundRef = null;        // D25: set by update(): the live round's run ref, or null
   let changesView = null;     // Shaper's Ask for changes field ({ el, focus }) while it shows
-  let planSent = null;   // slice 4: the plan card's last approve attempt, named by its `plan-answer` event (D12)
-  let stopLines = [];         // slice 6: the stop list's lines of the last paint (stop-list.mjs stopLinesOf)
-  let fview = null;           // slice 11: the one card's feature view of the last paint (its slices name the Resume)
-  let nextShown = null;       // slice 11 (D7): the state line's next step and the model it was painted over
-  let smallOn = false;        // slice 11: the flag as the stop list's line read it this paint
-  let resumeListed = false;   // slice 6 (D14): a failed line holds the halted run's Resume, so the footer and ⋯ do not
-  const stopByKey = new Map();   // slice 6 (D10): the line kept per key, so a line's delegate reads its current ask
+  let planSent = null;   // the agreement card's last approve attempt, named by its `plan-answer` event
   const ref = () => runRefOf(id, last);
-  /** Slice 8: the lead's plain wording (app.js), and a run's own title from the feature view. */
-  const stopPlain = () => typeof controls.stopPlain === 'function' && controls.stopPlain() === true;
-  const sliceTitleOf = (index) => ((fview && Array.isArray(fview.slices) ? fview.slices.find((s) => s.index === index) : null)?.title || '');
-  /** D11: the run whose ask is the open step — the asking member's snapshot, else this card's run. */
-  const stepSnap = (s) => (fm && fm.step && fm.step.snap) || s;
-  const stepRef = () => (fm && fm.step && fm.step.pipelineId && fm.step.pipelineId !== ref().pipelineId
-    ? { ...ref(), runId: fm.step.runId, pipelineId: fm.step.pipelineId, status: '' } : ref());
   const ownIsCurrent = () => !curRow || (!!last && ((last.runId && last.runId === curRow.runId) || (last.pipelineId && last.pipelineId === curRow.pipelineId)));
   /** The run the footer acts on: the card's own run, unless this card shows a group and is not the current member's
    *  own card. Then it is the current member, with its ticketId (Start now, Cancel) and status (Stop of a paused
@@ -447,39 +361,15 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     return isGraphManifest(stepper) ? { ...ref(), nodeLabel: (nodeId) => nodeLabelOf(stepper, nodeId) } : ref();
   };
 
-  function openPlan(c) {
-    const file = last && last.shaping && last.shaping.approved && last.shaping.approved.file;
-    if (file) return call(ctx.openArtifact, artifactRef(), { relPath: file, kind: 'plan' });
-    // `shaping` lives only in a live snapshot: otherwise app.js finds the run's plan (its Artifacts tab is advanced-only).
-    const planRef = { ...ref(), pipelineId: c.planPipelineId };
-    if (typeof ctx.openPlan === 'function') return ctx.openPlan(planRef);
-    return call(ctx.openRunPanel, planRef, { tab: 'artifacts' });
-  }
-  // Built once per card: paintFeatureActions keeps the handlers of its last rebuild. `act` reads `fm` when called.
-  // No pause/stop: the model's footer owns Pause and Stop (D10).
-  const featureDeps = {
-    act: (action, body) => (fm && fm.controls && typeof controls.featureAct === 'function'
-      ? controls.featureAct(fm.controls.featureId, action, body || {}) : Promise.resolve({ ok: false })),
-    confirm: (o) => (typeof controls.confirm === 'function' ? controls.confirm(o) : Promise.resolve(true)),
-    openPlan,
-    // Item 10: a footer action moved into ⋯ while a stop is open runs the footer's own handler (syncActions' last one).
-    modelAct: (aid, b) => (typeof footActions.__onAction === 'function' ? footActions.__onAction(aid, b) : undefined),
-    // Slice 8: the held and stopped stops' wording (the lead's, read when painted) and the run they name.
-    get plain() { return stopPlain(); },
-    runTitleOf: (index) => sliceTitleOf(index),
-  };
-
-  // #959: the chip names a group only (kindLabel's `Feature/Chain/Group · N runs`), and Shaping for the feature a
-  // shaped run becomes. A single run has none (kindLabel's 'Run'; a PR fix run's fix line leads with its kind), like
-  // the run page title (#967).
-  const kindOf = (row, s) => {
-    if (id.fix) return '';
-    if (!row) return s && s.shaping && !s.shaping.approved ? 'Shaping' : '';
+  // #959: the chip names a group only (kindLabel's `Feature/Chain/Group · N runs`). A single run has none (kindLabel's
+  // 'Run'; a PR fix run's fix line leads with its kind), like the run page title (#967).
+  const kindOf = (row) => {
+    if (id.fix || !row) return '';
     const word = kindLabel(row);
     return word === 'Run' ? '' : word;
   };
 
-  // A group card's Open follows its #feature/… or #group/… href; a single run's card keeps opening the run panel.
+  // A group card's Open follows its #group/… href; a single run's card keeps opening the run panel.
   open.addEventListener('click', (e) => { if (curRow) return; e.preventDefault(); call(ctx.openRunPanel, ref(), {}); });
   // Expand: the same live graph, large, in an overlay over the chat (run-graph-overlay.mjs); paintGraph keeps it live.
   // Nothing navigates; the overlay's Open run is the way to the run's Workflow tab.
@@ -514,23 +404,18 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     if (row) call(controls.act, ref(), 'stop', stopBtn, lastM, row);
     else call(controls.stop, ref(), () => call(refresh));
   });
-  // A Shaper card changed its primary (the Requirements card's Ask for changes opened or closed): Answer follows it.
+  // A question card changed its primary: Answer follows it.
   qBody.addEventListener('step-primary', () => { if (!dead && lastM) paintActions(lastM, last); });
   qBody.addEventListener('plan-answer', (e) => {
     if (!painted) return;
     planSent = e.detail && e.detail.decision === 'approve' ? { id: painted.id, kind: painted.kind, payload: e.detail } : null;
   });
   delegateQuestion(qBody, {
-    // D11: a pointer-only step (fm.step.snap null: the tab has no live snapshot of that member) still answers: its
-    // id/kind come from the server's feature.ask, the same pq paintQuestion painted.
-    question: () => (!painted ? null
-      : fm && fm.step && !fm.step.snap ? { id: fm.step.id, kind: fm.step.kind }
-      : (stepSnap(last) && stepSnap(last).pendingQuestion) || null),
+    question: () => (!painted ? null : (last && last.pendingQuestion) || null),
     send: (payload) => {
       qErr.hidden = true;
       const attempt = { id: painted.id, kind: painted.kind, payload };
-      // stepRef(): the run whose ask is the open step (a feature's asking member), else the card's own run.
-      Promise.resolve(call(controls.answer, stepRef(), painted.id, payload))
+      Promise.resolve(call(controls.answer, ref(), painted.id, payload))
         .then((ok) => {
           if (dead) return;
           if (!ok) { qErr.hidden = false; return; }
@@ -542,33 +427,6 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
         .catch(() => { if (!dead) qErr.hidden = false; });
     },
   });
-
-  // Slice 6 (D10): built once; the open line mounts today's step card in its own host and, for asks that are not step
-  // cards (a Clarify renderer), the delegate answers for that line's own run with its current ask id. Slice 12 (D6): a
-  // focus inside the only line, when it goes, moves to the foot once its actions are synced (paintActions runs last).
-  let focusFoot = false;
-  const stopDeps = {
-    paintQuestion: (r, host) => call(controls.paintQuestion, r, host),
-    releaseQuestion: (host) => call(controls.releaseQuestion, host),
-    bindQuestion: (host, line) => delegateQuestion(host, {
-      question: () => { const l = stopByKey.get(line.key); return l && !l.failed ? { id: l.id, kind: l.kind } : null; },
-      send: (payload, pq) => { const l = stopByKey.get(line.key); if (l && l.ref) call(controls.answer, l.ref, pq.id, payload); },
-    }),
-    resume: (index) => (fm && fm.controls ? call(controls.featureAct, fm.controls.featureId, 'resume', { index }) : Promise.resolve({ ok: false })),
-    // Slice 8: a marked feature's failed line draws the stopped stop, whose Re-plan the rest asks first, as the footer's.
-    get describe() { return !!(fm && fm.controls && fm.controls.describe); },
-    get plain() { return stopPlain(); },
-    get rest() { return !!(fm && fm.controls && fm.controls.rest); },
-    resumeOf: (index) => haltedResumeOf(fm && fm.controls, index),
-    runTitleOf: (index) => sliceTitleOf(index),
-    replan: async () => {
-      if (!fm || !fm.controls) return { ok: false };
-      const ok = typeof controls.confirm === 'function' ? await controls.confirm(REPLAN_CONFIRM) : true;
-      return ok ? call(controls.featureAct, fm.controls.featureId, 'replan', {}) : { ok: true };
-    },
-    focusOut: () => { focusFoot = true; },
-    onOpenChange: () => paintNext(),   // slice 11 (D7): the state line hides its main while a line is open
-  };
 
   function paintAgents(s) {
     const pq = s && s.pendingQuestion;
@@ -647,33 +505,22 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     qSec.hidden = receipt.hidden;
   }
 
-  /** Each fact once per card: a receipt whose line the step log already shows (a feature card's "Clarify · 2 answers")
-   *  gives way to that row. */
+  /** Each fact once per card: a receipt whose line the rounds log already shows gives way to that row. */
   function logged() {
     const line = receiptSum.textContent;
     return [...logEl.querySelectorAll('.chat-rc-log-text')].some((t) => t.textContent === line);
   }
 
   function paintQuestion(s) {
-    working = false;
     // Plan 06 (C9, S21): a run whose questions come as their own cards in this chat draws none here. Release the slot
     // without a receipt: the question card holds the answer.
-    if (ctx.questionsCarded?.(stepRef())) {
+    if (ctx.questionsCarded?.(ref())) {
       call(controls.releaseQuestion, qBody);
       painted = null; sent = null; planSent = null; shownFor = null;
       qBody.hidden = true; qHead.hidden = true; qErr.hidden = true; receipt.hidden = true; qSec.hidden = true;
       return;
     }
-    // Slice 6 (D11): a step the stop list shows is drawn on its line, never here. Release the slot without a receipt:
-    // the step moved, nobody answered it.
-    if (fm && fm.step && fm.step.index != null && stopLines.some((l) => l.index === fm.step.index)) {
-      call(controls.releaseQuestion, qBody);
-      painted = null; sent = null; planSent = null; shownFor = null;
-      qBody.hidden = true; qHead.hidden = true; qErr.hidden = true; receipt.hidden = true; qSec.hidden = true;
-      return;
-    }
-    // D11: the Shaper open step wins over ownIsCurrent(): a feature card shows its asking member's step.
-    if (!(fm && fm.step) && !ownIsCurrent()) {
+    if (!ownIsCurrent()) {
       // A group card that is not the current member's own card draws no question (its Answer opens the member's
       // page). Release the panel without a receipt: nobody answered it.
       call(controls.releaseQuestion, qBody);
@@ -681,38 +528,18 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       qBody.hidden = true; qHead.hidden = true; qErr.hidden = true; receipt.hidden = true; qSec.hidden = true;
       return;
     }
-    const src = stepSnap(s);
-    const status = src ? String(src.status || '') : '';
-    // A feature card's open step may be a member this tab follows by pointer only (fm.step.snap null): chatPaintQuestion
-    // resolves it, and answers null when there is nothing to paint.
-    const pointer = !!(fm && fm.step && !fm.step.snap);
-    const pq = pointer ? { id: fm.step.id, kind: fm.step.kind }
-      : src && src.source === 'live' && !RESULT_STATUS.has(status) ? src.pendingQuestion : null;
-    // C1 (R-ux-2): with no ask open, the one card draws the Prototype step's working moment from its saved state.
-    const proto = !pq && oneNow && oneNow.state === 'SP' && s && s.shaper && s.shaper.card ? s.shaper.card.prototype : null;
-    if (proto && PROTO_WORKING.has(proto.state) && src && src.source === 'live' && !RESULT_STATUS.has(status)
-      && typeof controls.paintPrototypeWork === 'function') {
-      qBody.hidden = false; qSec.hidden = false;
-      if (controls.paintPrototypeWork(stepRef(), qBody, proto)) {
-        // Nothing was answered here: the asked step's note is spent, and no receipt shows.
-        if (painted) forgetAnswer(painted.runId, painted.id);
-        painted = null; sent = null; planSent = null; shownFor = null;
-        qHead.hidden = true; qErr.hidden = true; receipt.hidden = true;
-        working = true;
-        return;
-      }
-    }
+    const status = s ? String(s.status || '') : '';
+    const pq = s && s.source === 'live' && !RESULT_STATUS.has(status) ? s.pendingQuestion : null;
     // Un-hide BEFORE the run page's renderer builds (paintRdQuestions' rule): a workflow body measures its graph host
     // the moment it attaches. The null path below hides both again.
     if (pq) { qBody.hidden = false; qSec.hidden = false; }
-    const q = pq ? call(controls.paintQuestion, stepRef(), qBody) : null;
+    const q = pq ? call(controls.paintQuestion, ref(), qBody) : null;
     if (q) {
       if (!painted || painted.id !== (q.id || null)) { qErr.hidden = true; sent = null; shownFor = null; planSent = null; }
-      const planAsk = askKindOf(pq) === 'plan' && !!pq.plan && !pq.plan.outline;
-      painted = { id: q.id || null, runId: stepRef().runId, kind: q.kind || askKindOf(pq), heading: q.heading || '', step: q.step || '',
-        stepCard: !!q.stepCard, stop: !!(q.stop || pq.stop), stopNode: (pq.stop && pq.stop.node) || null, planAsk, reqAsk: isRequirementsAsk(pq), marked: criteriaOn(doc, smallRunsAsk(pq)), roleReviews: planAsk ? pq.plan.roleReviews || null : null };
+      painted = { id: q.id || null, runId: ref().runId, kind: q.kind || askKindOf(pq), heading: q.heading || '', step: q.step || '',
+        stepCard: !!q.stepCard, reqAsk: !!pq.plan?.attached };
       qHead.textContent = painted.heading;
-      qHead.hidden = !painted.heading || painted.stepCard;   // a step card's own head says it once (shaper-cards D16)
+      qHead.hidden = !painted.heading || painted.stepCard;   // a card with its own head (gate, recovery, agreement) says it once
       qBody.hidden = false;
       receipt.hidden = true;
       qSec.hidden = false;
@@ -724,7 +551,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     qErr.hidden = true;
     if (painted) {
       const was = painted;
-      // A step card posts through its own submit, never `sent`: the named note is what this tab sent (shaper-cards D5).
+      // A card with its own buttons posts through its own submit, never `sent`: the named note is what this tab sent.
       // Read once, then forgotten: a later ask with the same id (a resume, another cycle) must not reuse it.
       const named = namedAnswer(was.runId, was.id);
       forgetAnswer(was.runId, was.id);
@@ -796,29 +623,6 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
       rhead.append(glyph, ...(text.childNodes.length ? [text] : []));
       if (r && r.filesChanged) rhead.appendChild(churnEl(r));
       resultSec.appendChild(rhead);
-    }
-    // Spec D7 / s3: the shaped run's checklist score; pressing it unfolds the run page's Perspective checklists in place.
-    const tally = r && r.checklist && r.checklist.total ? r.checklist : null;
-    if (tally) {
-      const row = h('div', `chat-rc-checklist${tally.unmet || tally.missing ? ' is-open' : ''}`);
-      const b = button('chat-rc-checklist-btn');
-      b.textContent = checklistScore(tally);
-      b.setAttribute('aria-expanded', 'false');
-      const groups = h('div', 'chat-rc-checklist-groups');
-      groups.hidden = true;
-      b.addEventListener('click', async () => {
-        if (!groups.hidden) { groups.hidden = true; b.setAttribute('aria-expanded', 'false'); return; }
-        if (!groups.firstChild) {
-          const reviews = await Promise.resolve(call(ctx.checklists, ref())).catch(() => null);
-          const cl = reviews ? renderChecklistGroups(doc, reviews) : null;
-          if (!cl) { call(ctx.openRunPanel, ref(), { tab: 'overview' }); return; }
-          groups.appendChild(cl);
-        }
-        groups.hidden = false;
-        b.setAttribute('aria-expanded', 'true');
-      });
-      row.append(b, groups);
-      resultSec.appendChild(row);
     }
     const top = r && Array.isArray(r.topFiles) ? r.topFiles : [];
     if (top.length) {
@@ -955,21 +759,15 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     resultSec.hidden = false;
   }
 
-  /** Shaper s5 (D5): the Ask for changes field — a finished single-project run, or a feature that is ready to ship or
-   *  shipped and not halted. The server mints the card from the ref (a feature's id, else the run's pipeline id). */
-  function paintChanges(s, m, roundLive, one = null) {
-    const feature = fm && fm.phase === 'feature' ? fm : null;
-    // A feature reads the GROUP model's state; until groupOf knows the row, `m` is the planning run's model (done →
-    // ready), so the field waits for curRow.
-    const finished = feature ? !!curRow && isFinishedState(m.state)
-      : RESULT_STATUS.has(String((s && s.status) || ''));
-    // B1: the field lives in the result block, which the one card never shows (D8, D10).
-    const show = !one && !!s && !roundLive && finished && s.kind !== 'workspace-run' && typeof ctx.postChanges === 'function'
-      && (feature ? !(feature.controls && feature.controls.halted) : !!s.pipelineId);
+  /** Shaper s5 (D5): the Ask for changes field — a finished single-project run. The server mints the card from the run's
+   *  pipeline id. */
+  function paintChanges(s, roundLive) {
+    const finished = RESULT_STATUS.has(String((s && s.status) || ''));
+    const show = !!s && !roundLive && finished && s.kind !== 'workspace-run' && typeof ctx.postChanges === 'function' && !!s.pipelineId;
     changesSlot.hidden = !show;
     if (!show) { changesSlot.replaceChildren(); changesView = null; return; }
     if (changesView) return;                                   // keep the person's draft across repaints
-    const to = feature ? { featureId: feature.controls.featureId } : { pipelineId: s.pipelineId };
+    const to = { pipelineId: s.pipelineId };
     changesView = renderAskChanges(doc, { onSend: (text) => ctx.postChanges(to, text) });
     changesSlot.replaceChildren(changesView.el);
   }
@@ -981,8 +779,8 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     changesView.focus();                                       // renderAskChanges' own focus(): the .ask-changes-input field
   }
 
-  /** D9: the Watch-stopped words once — the model's status line owns them; Shaper's line only fills a gap (a feature
-   *  card, whose line is the group model's). `w` is already worded: roundsModel / featureCardModel give `{ text, prUrl }`. */
+  /** D9: the Watch-stopped words once — the model's status line owns them; this line only fills a gap. `w` is already
+   *  worded: roundsModel gives `{ text, prUrl }`. */
   function paintWatch(m, w) {
     const said = /Watch stopped/.test(m.line || '');
     watchEl.hidden = !w || !w.text || said;
@@ -1030,7 +828,7 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     pauseBtn.disabled = inFlight || !!pauseAsked || (!resume && status !== 'running');
   }
 
-  /** The footer's model actions (D4, D11); Shaper's feature extras beside them (D10); Ask for changes wired (D8). */
+  /** The footer's model actions (D4, D11); Ask for changes wired (D8). */
   function paintActions(m, s) {
     const st = s ? String(s.status || '') : '';
     // A Pause / Resume button stands for `pause` only while running, for `resume` only while parked; a stopped,
@@ -1049,215 +847,24 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     // The same for View PR while the model offers it (an open PR): one View PR on the card, not a second in the footer.
     if (!curRow && viewPrLink && resultSec.contains(viewPrLink) && levelAtLeast('advanced', doc) && ((m && m.actions) || []).includes('open-pr')) own['open-pr'] = viewPrLink;
     else if (viewPrLink) delete viewPrLink.dataset.modelAction;
-    const changesWhy = changesView && !changesSlot.hidden ? ''
-      : oneNow ? 'Ask for changes from the feature page' : 'Ask for changes from the chat that started this run';
+    const changesWhy = changesView && !changesSlot.hidden ? '' : 'Ask for changes from the chat that started this run';
     // A group row goes along, so app.js hands the action to groupAction (D6, D11).
     // A run on its source branch is never given a PR (the server refuses it): when Push does not own `ship` (not merged
     // back yet, or below Advanced where the result's row is hidden) the footer makes no Create PR either.
-    // B1: the model's ship action never shows on the one card: Feature D1's Ship step card holds Create N PRs, and the open
-    // step card's button is its one primary.
-    const fc = fm && fm.phase === 'feature' ? fm.controls : null;
-    const stopOpen = !!(painted && painted.stop) || stopLines.some((l) => !l.failed);
     const disable = { ...(st === 'pausing' ? { resume: 'Pausing…' } : {}), ...(changesWhy ? { 'ask-changes': changesWhy } : {}) };
-    // Feature D1 (R-ux-2): a shipped marked feature's Ship step holds the one view action (View PRs): no View PR here.
-    const shipDone = !!oneNow && !!shipEl.parentNode && shipEl.dataset.phase === 'applied';
-    // #1747: a plain run's form drawn here is the card's one primary. Not with `fm` (the form may be a member's) or a live
-    // round (`roundRef`: Answer acts on that run). `painted` is null while a visible panel has nothing to answer.
-    const plainForm = !!painted && !qBody.hidden && !fm && !roundRef && plainAsk(s);
-    const baseSkip = [...(oneNow || (s && s.sameAsSource && !own.ship) ? ['ship'] : []), ...(stopOpen || plainForm ? ['answer'] : []), ...(shipDone ? ['open-pr'] : [])];
-    // Item 10: while a stop is open its question's primary is the card's one primary. The foot keeps only Stop; every
-    // other action it would draw moves into the feature ⋯ (only where there is one: a feature's controls).
-    const moved = stopOpen && fc ? ((m && m.actions) || []).filter((id) => id !== 'stop' && !baseSkip.includes(id)) : [];
-    // Slice 11 (d11-2): the footer's Resume acts on target(), so it reads that run's slice preview. Slice 16 (D9): held for
-    // its turn, it reads so and is disabled with its reason (pressing it again would only hold it again); Stop stays.
-    const heldAfter = fc && fview ? heldAfterOf(fview.slices, target().pipelineId) : null;
-    if (heldAfter !== null) disable.resume = heldResumeTitle(heldAfter);
-    const resumeText = fc && fview ? resumeLabel(resumeAfterOf(fview.slices, target().pipelineId), { heldAfter }) : '';
+    // #1747: a plain run's form drawn here is the card's one primary. Not with a live round (`roundRef`: Answer acts on
+    // that run). `painted` is null while a visible panel has nothing to answer.
+    const plainForm = !!painted && !qBody.hidden && !roundRef && plainAsk(s);
     syncActions(footActions, m, {
       own,
-      // Small runs C3 (R-ux-4): a stop answers only through its own question (open or held), never the foot's Answer.
-      skip: [...baseSkip, ...moved],
-      // Slice 11 (D7): while the feature has a step, its one primary is the state line's main or the open stop's own.
-      // Slice 22: a re-planning or closed feature offers no primary either (its routes would refuse the run's own).
-      plain: nextShown && (nextShown.step.kind === 'stop' || nextShown.step.kind === 'ship' || (nextShown.step.state && !nextShown.step.main)) ? [...((m && m.actions) || [])]
-        : answerFieldOpen(qBody) || (oneNow && painted) ? ['answer'] : [],
+      skip: [...(s && s.sameAsSource && !own.ship ? ['ship'] : []), ...(plainForm ? ['answer'] : [])],
+      // A card whose open Ask for changes field holds the one primary: Answer draws plain.
+      plain: answerFieldOpen(qBody) ? ['answer'] : [],
       disable,
-      labels: resumeText ? { resume: resumeText } : {},
       onAction: (aid, b) => (aid === 'ask-changes' ? askForChanges() : call(controls.act, target(), aid, b, m, curRow)),
     });
-    if (fc) paintFeatureActions(doc, fActions, fc, featureDeps, { omit: m.actions, stopOpen, resumeListed,
-      moved: moved.map((id) => ({ id, ...(id === 'resume' && resumeText ? { label: resumeText } : {}), ...(disable[id] ? { disabled: disable[id] } : {}) })) });
-    // Clear the sig too: else the next feature paint's sig matches and returns early, leaving an empty host.
-    else { fActions.replaceChildren(); fActions.hidden = true; delete fActions.dataset.sig; noteStopHost(fActions, null); }
     // A footer with nothing visible stays hidden (a Ready run whose Create PR is the result's own button).
-    foot.hidden = ![...footActions.children, ...fActions.children].some((b) => !b.hidden) && footErr.hidden;
-  }
-
-  /** B1 (D10): the one card's state line — the model's word, dot and current run's bar, with the one card's detail and no
-   *  group bar (its "k done" would say the count again). Before groupOf knows the feature's row, a Build card reads Working. */
-  function oneStatus(m, one) {
-    // A run's PR status is unknown: the feature's ship words would call it ready, so the model's own words stand.
-    if (m.prUnknown && (one.word === 'Ready to ship' || one.detail === 'Ready to ship')) return m;
-    // No bar at all (owner review): the detail already says "k of n runs done", and an empty bar read as 0%.
-    const o = { ...m, line: one.detail, barLine: one.detail, lineSaysState: false, progress: null };
-    if (m.current) o.current = { ...m.current, progress: null };
-    if (one.state === 'S8' && !curRow) o.word = 'Working';
-    // C5: the Verifier's word (Verifying, Needs you, Paused, Stopped, Ready to ship). While gap runs build, the model's
-    // word stands when a gap run asks, pauses, fails or stops; only a building one (starting, working, waiting) reads Working.
-    const gapsWord = !(one.verify && one.verify.state === 'gaps') || GAPS_BUILDING.has(m.state);
-    if (one.word && gapsWord) o.word = one.word;
-    return o;
-  }
-
-  /** While Refiner reads: one quiet Skip in the state line while the planning run reads (one.reading); a press ends the
-   *  read this once. Gone once the read ends; if it had the focus, the opened step's main control takes it. */
-  function paintSkipRead(one) {
-    const pid = ref().pipelineId;
-    if (one && one.reading && pid) {
-      if (!skipBtn) {
-        // In the state line's action slot (.chat-rc-next), so it sits beside the word and detail as the line's main does.
-        skipHost = h('div', 'chat-rc-next');
-        skipBtn = button('btn btn-sm btn-quiet chat-rc-skip-read', 'Skip');
-        skipHost.append(skipBtn);
-        skipBtn.title = 'Continue from your message alone, this once';
-        skipBtn.addEventListener('click', () => {
-          const b = skipBtn;
-          if (!b || b.getAttribute('aria-disabled') === 'true') return;
-          b.setAttribute('aria-disabled', 'true');
-          Promise.resolve(call(controls.skipStoryRead, ref(), b)).then((r) => {
-            if (dead || !r || r.ok !== false) return;
-            b.removeAttribute('aria-disabled');
-            call(ctx.announce, `Could not skip: ${String(r.error || 'try again').replace(/\.+$/, '')}.`);
-          }).catch(() => { b.removeAttribute('aria-disabled'); });
-        });
-      }
-      if (skipHost.parentNode !== statusEl) statusEl.append(skipHost);   // never moved once in: a move drops the focus
-      return;
-    }
-    if (skipBtn) {
-      skipFocus = doc.activeElement === skipBtn;
-      skipHost.remove();
-      skipBtn = null;
-      skipHost = null;
-    }
-    // The step's ask lands a frame or more after the read ends: the focus waits for it on the next paints, unless the
-    // person has moved it meanwhile.
-    if (!skipFocus) return;
-    const a = doc.activeElement;
-    if (a && a !== doc.body) { skipFocus = false; return; }
-    focusOncePainted(() => {
-      const main = skipFocus && !qSec.hidden ? qSec.querySelector('.care-go, .stopa-main, .plan-actions .btn-primary') : null;
-      if (main) skipFocus = false;
-      return main;
-    });
-  }
-
-  /** Slice 11 (D2): the feature's next step in the reader's wording; null with the flag off or no step. */
-  function readerNext(one) {
-    const next = one && smallOn && fview && fview.next ? fview.next : null;
-    return next ? next[stopPlain() ? 'plain' : 'technical'] || null : null;
-  }
-
-  /** Slice 11 (D6): what the state line's main calls per `go`. Only `act` and (slice 16) `addFixRuns` post. */
-  const nextCtx = {
-    openShip: (go) => {
-      const own = shipEl.parentNode ? firstOpenControl(shipEl, go) : null;
-      if (own) { own.focus(); return { ok: true }; }
-      const fid = (fm && fm.controls && fm.controls.featureId) || (fview && fview.id);
-      return call(controls.openShip, fid, go);
-    },
-    openCreate: (btn) => call(controls.openShip, (fm && fm.controls && fm.controls.featureId) || (fview && fview.id), 'create', btn),
-    act: (value, body) => (fm && fm.controls && typeof controls.featureAct === 'function'
-      ? controls.featureAct(fm.controls.featureId, value, body) : Promise.resolve({ ok: false })),
-    openStop: (key) => {
-      if (stopsEl.parentNode && openStopLine(stopsEl, key)) {
-        focusOncePainted(() => { const li = [...stopsEl.querySelectorAll('li[data-key]')].find((l) => l.dataset.key === key); return li ? li.querySelector('.stopa-main') || li.querySelector('.plan-actions .btn-primary') : null; });
-        return;
-      }
-      focusOncePainted(() => (qSec.hidden ? null : qSec.querySelector('.stopa-main') || qSec.querySelector('.plan-actions .btn-primary')));
-    },
-    addFixRuns: () => addFixRunsOf(fview),
-  };
-
-  /** Slice 11 (D6, D7): the state line says the feature's next step and holds its one main, hidden while a stop is open
-   *  on the card (an opened line, a mounted step question, a described held / stopped / Verifier block, or the Ship card
-   *  with its Create on). While the re-plan's Split is mounted, the detail is that card's own title. */
-  function paintNext() {
-    if (!nextShown) { if (nextHost.parentNode) { paintNextMain(nextHost, null); nextHost.remove(); } return; }
-    const { step, base } = nextShown;
-    const asked = !!painted && !qSec.hidden;
-    if (base.prUnknown && step.word === 'Ready to ship') {
-      paintRunStatus(statusEl, base);
-    } else if (step.kind === 'stop' || step.kind === 'ship') {
-      const split = step.key === 'replan' && asked && qBody.dataset.stopTitle ? detailOf(qBody.dataset.stopTitle) : null;
-      const line = split || step.detail || '';
-      paintRunStatus(statusEl, { ...base, state: step.word === 'Ready to ship' ? 'ready' : 'needs-you', word: step.word, line, barLine: line, lineSaysState: false });
-    } else if (step.kind === 'paused') {
-      paintRunStatus(statusEl, { ...base, state: 'paused', word: 'Paused' });
-    } else if (step.state && !step.main) {
-      // Slice 22 (D5): a re-planning or closed feature says its step's own words, never the group model's stopped run.
-      paintRunStatus(statusEl, { ...base, state: step.state, word: step.word, line: step.detail, barLine: step.detail, lineSaysState: false });
-    }
-    const open = (stopsEl.parentNode && openStopKey(stopsEl) !== null) || !!(painted && painted.stop) || asked
-      || !!fActions.querySelector('.stopa-main')
-      || !!(shipEl.parentNode && shipEl.querySelector('[data-act="ship-create"].btn-primary:not([disabled]):not([aria-disabled="true"])'))
-      // The Ship card's fix main owns the fix even while it is busy, so the state line never offers a second one.
-      || !!(shipEl.parentNode && shipEl.querySelector('[data-act="ship-fix-runs"].btn-primary'));
-    if (!nextHost.parentNode) statusEl.append(nextHost);
-    const btn = paintNextMain(nextHost, step, { hidden: open, onPress: (st, b) => runNextMain(st, b, nextCtx) });
-    nextHost.hidden = !btn;
-  }
-
-  /** C5: the Verifier's run row (a paused or halted Verifier), one renderMemberRows row: dot, "Verifier" and its short
-   *  state, unnumbered; its title opens the run in the panel. */
-  function verifierRow(v, snap) {
-    const state = v.state === 'halted' ? 'stopped' : 'paused';
-    const runRef = { ...ref(), pipelineId: v.pipelineId, runId: (snap && snap.runId) || null, title: 'Verifier' };
-    const mb = { position: '', title: 'Verifier', pipelineId: v.pipelineId, href: progressRoute(runRef, snap), model: { state, ...RUN_STATES[state] } };
-    const ol = renderMemberRows(doc, { groupKind: 'feature', members: [mb] }, { oneLine: true, shortState: () => state });
-    const li = ol.querySelector('.run-member');
-    li.dataset.key = 'verifier';
-    li.querySelector('.run-member-title').addEventListener('click', (e) => { e.preventDefault(); call(ctx.openRunPanel, runRef, {}); });
-    return li;
-  }
-
-  /** C5 (D12): while gap runs build, the open gaps as one list; none while the Verifier's own stop is up (it lists them). */
-  function paintVerifyGaps(one) {
-    const v = one && one.verify;
-    const gaps = v && v.state === 'gaps' && !(painted && painted.stopNode === 'n_verify') ? v.gaps : [];
-    if (!gaps.length) { if (gapsEl.isConnected) gapsEl.remove(); return; }
-    if (!gapsEl.isConnected) logEl.after(gapsEl);
-    gapsEl.replaceChildren(...buildCheckRows(doc, { items: verifyGapItems(gaps) }));
-  }
-
-  /** D1: the one card's `ship` step mounts the Ship card from the feature view's `ship.smallRuns`; rebuilt only when
-   *  what it shows changes, keeping the focus on the same control. */
-  function paintShipStep(one, feature) {
-    const ship = one && one.step === 'ship' && feature && feature.ship && feature.ship.smallRuns ? feature.ship : null;
-    const phase = ship ? (ship.mode ? 'applied' : ship.ready ? 'ready' : null) : null;
-    if (!phase) { if (shipEl.parentNode) { shipEl.remove(); delete shipEl.dataset.sig; delete shipEl.dataset.phase; } return; }
-    shipEl.dataset.phase = phase;
-    if (!shipEl.parentNode) logEl.after(shipEl);   // parentNode: a card being built is not in the document yet
-    const prUnknown = !!(lastM && lastM.prUnknown);
-    const sig = JSON.stringify([phase, feature.title, ship.smallRuns, ship.mode || null, stopPlain(), prUnknown]);
-    if (shipEl.dataset.sig === sig) return;
-    shipEl.dataset.sig = sig;
-    // The focused control, else the one a mark in flight noted (Chromium blurs its disabled button to <body>).
-    const a = doc.activeElement;
-    const noted = shipEl.querySelector('[data-focus]');
-    const act = a && shipEl.contains(a) && a.dataset.act ? a.dataset.act : (!a || a === doc.body) && noted ? noted.dataset.focus : null;
-    const had = act ? `[data-act="${act}"]` : null;
-    // R-ux-2: the card's state line already says "N PRs open" (countShown), and the foot draws no View PR (paintFoot).
-    // The one card's head already shows the feature title (titleShown): the Ship card names only its step.
-    const card = renderShipCard(doc, { phase, featureId: feature.id, title: feature.title, runs: feature.total, result: ship.result || null,
-      smallRuns: ship.smallRuns, shipMode: ship.mode || null, plain: stopPlain(), prUnknown }, { countShown: true, titleShown: true, onConfirm: (id, mark, reason) => confirmRequirement(feature.id, id, mark, reason),
-        onAcknowledge: (note) => acknowledgeNote(feature.id, ship.smallRuns?.findings?.checkAt, note),
-        onAnswer: (note, answer, opts) => answerNote(feature.id, ship.smallRuns?.findings?.checkAt, note, answer, opts),
-        onAddFixRuns: () => addFixRunsOf(feature) });
-    card.dataset.needsGit = '';   // shipping opens pull requests: hidden while git is missing (git-gate.mjs)
-    shipEl.replaceChildren(card);
-    const back = had ? shipEl.querySelector(had) : null;
-    if (back && !back.disabled) back.focus();
+    foot.hidden = ![...footActions.children].some((b) => !b.hidden) && footErr.hidden;
   }
 
   function update(snap) {
@@ -1270,40 +877,21 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     el.classList.toggle('is-question', !!(s && s.pendingQuestion));
     el.dataset.runStatus = status;
     const pid = (s && s.pipelineId) || id.pipelineId || '';
-    // Shaper's slots (feature model, rounds).
-    // Slice 12: run 1 runs in the card's own pipeline, so with the flag on its snapshot is the card's own (`snaps` skips it).
-    const shaperIn = s && s.shaper ? { own: s, card: s.shaper.card, snapOf: (p) => (s.shaper.snaps && s.shaper.snaps[p])
-      || (p && p === s.pipelineId && flagOn('shaperSmallRuns', doc) ? s : null) } : null;
-    // Shaper small runs B1: a card whose planning run carries the marker is the one card (null: dev's card, unchanged).
-    const one = shaperIn ? oneCardModel(shaperIn) : null;
-    oneNow = one;
-    fm = one ? one.base : shaperIn ? featureCardModel(shaperIn) : null;
-    // Slice 6: a marked card with the flag on lists every open stop and failed run (none without `feature.asks`).
-    fview = one && shaperIn.card ? shaperIn.card.feature || null : null;
-    // Slice 11: the same read gates the state line's next step (smallOn), so the card adds no flag read of its own.
-    stopLines = one && flagOn('shaperSmallRuns', doc) ? (smallOn = true, stopLinesOf(fview, { snapOf: shaperIn.snapOf })) : (smallOn = false, []);
-    stopByKey.clear();
-    for (const l of stopLines) stopByKey.set(l.key, l);
-    resumeListed = stopLines.some((l) => l.failed && !!fview.halted && l.index === fview.halted.index);
-    paintNeed(head, kind, needYouText(stopLines.length));
     const roundSnap = (p) => (s && s.roundSnaps && s.roundSnaps[p]) || null;
     // s5 (D16): a plain run's rounds (the controller fills s.roundSnaps) fill the log; the live one feeds the model (D6).
     const rm = roundsModel(s);
-    const lr = !fm && s ? liveRound(s, roundSnap) : null;
+    const lr = s ? liveRound(s, roundSnap) : null;
     roundRef = lr ? { runId: (lr.m && lr.m.runId) || null, pipelineId: lr.r.pipelineId || null, ticketId: null,
       title: (s && s.title) || '', status: String((lr.m && lr.m.status) || lr.r.status || '') } : null;
     curRow = typeof controls.groupOf === 'function' ? controls.groupOf(ref(), s) || null : null;
     const memo = typeof controls.memoFor === 'function' ? controls.memoFor((lr && lr.r.pipelineId) || pid || (s && s.runId) || '') : null;
-    const opts = { memo, smallRunsOn: effortOn(doc), ...(typeof controls.modelOpts === 'function' ? controls.modelOpts() : {}) };   // tests pin now / timeZone
+    const opts = { memo, ...(typeof controls.modelOpts === 'function' ? controls.modelOpts() : {}) };   // tests pin now / timeZone
     // No snapshot yet (update(null) at build, before the REST read lands): an empty status reads `stopped` in the model,
     // with an Archive that works. Show Starting and no actions until the run is known.
     const m = curRow ? curRow.model : runModel(s ? modelInput(s, status, lr, doc) : { status: 'starting' }, opts);
     lastM = s || curRow ? m : { ...m, actions: [] };
     paintStatusDot(headDot, m);
-    const base = one ? oneStatus(m, one) : m;
-    paintRunStatus(statusEl, base);
-    paintSkipRead(one);
-    { const step = readerNext(one); nextShown = step && step.kind !== 'working' ? { step, base } : null; }
+    paintRunStatus(statusEl, m);
     const labels = flagOn('runLabels', doc) && s && Array.isArray(s.labels) ? s.labels : [];   // the card's own document (jsdom tests)
     const sig = labels.join('\n');
     if (sig !== labelsSig) { labelsSig = sig; labelsEl.replaceChildren(...labels.map((l) => labelChip(doc, l))); }
@@ -1311,56 +899,14 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     const feat = id.feature && Number.isInteger(Number(id.feature.seq)) && id.feature.title ? id.feature : null;
     featureEl.hidden = !feat;
     if (feat) { featureEl.textContent = String(feat.title); featureEl.setAttribute('href', `#requirements/feature/${Number(feat.seq)}`); }
-    const kindWord = one ? one.kindWord : kindOf(curRow, s);
+    const kindWord = kindOf(curRow);
     kind.textContent = kindWord;
     kind.hidden = !kindWord;
-    open.className = one ? 'btn btn-sm btn-quiet chat-rc-open' : 'ask-rc-open';   // B1: the open step's button is the card's one primary
-    open.setAttribute('href', curRow ? (curRow.groupKind === 'feature' ? `#feature/${encodeURIComponent(curRow.groupId)}` : `#group/${encodeURIComponent(curRow.groupId)}`) : progressRoute(id, s));
-    // s8 (D6): the link marks, the kept run and a focused row survive the rebuild; another group drops the keep.
-    links.repaint(curRow ? curRow.groupId : null, () => { if (curRow && (!one || one.runs)) {
-      // A Requirements fold the person opened stays open across the repaint (the rows are rebuilt each paint).
-      const opened = [...membersEl.querySelectorAll('.run-member')].filter((li) => li.querySelector('.plan-check-line[aria-expanded="true"]')).map((li) => li.dataset.key);
-      // Small runs C2 (D13): a marked card's run rows say one short word (cardShortWord).
-      // Shaper small runs s4 (D7, D10): with the flag on, the one card's rows take word and mark from runStatus.
-      const sliceMap = one && flagOn('shaperSmallRuns', doc) ? new Map(((shaperIn.card.feature && shaperIn.card.feature.slices) || []).map((x) => [x.index, x])) : null;
-      // Slice 7 (G4): with the flag on, a working run says its stage, then what it does.
-      const working = !!sliceMap;
-      const shortState = one ? (mb) => cardShortWord(mb, shaperIn.snapOf(mb.pipelineId), sliceOfMember(shaperIn.card, mb), { working }) : null;
-      // Slice 8 (D8): a held answer (heldAnswerWord) in the reader's wording, naming the earlier run by the card members' titles.
-      const form = stopPlain() ? 'plain' : 'technical';
-      const names = sliceMap ? plainRunNames(curRow.members) : null;
-      const status = sliceMap ? (mb) => runStatus({ slice: sliceOfMember(shaperIn.card, mb), slices: sliceMap, snap: shaperIn.snapOf(mb.pipelineId), working, form, names }) : null;
-      const buildsOn = (mb) => sliceOfMember(shaperIn.card, mb)?.buildsOn ?? null;
-      // Slice 11 of the small runs (D7, D8): a fix run's cause after its title, in the reader's wording.
-      const suffix = sliceMap ? (mb) => {
-        const t = fixCauseText(sliceOfMember(shaperIn.card, mb)?.cause, { plain: stopPlain() });
-        return t ? fixCause(doc, t) : null;
-      } : null;
-      membersEl.replaceChildren(renderMemberRows(doc, curRow, { checks: fm && fm.requirementChecks, oneLine: !!one, ...(shortState ? { shortState } : {}), ...(status ? { status, buildsOn, working } : {}),
-        ...(suffix ? { suffix } : {}), checkLabel: criteriaWords(!!sliceMap).name }));
-      for (const li of membersEl.querySelectorAll('.run-member')) if (opened.includes(li.dataset.key)) li.querySelector('.plan-check-line')?.click();
+    open.setAttribute('href', curRow ? `#group/${encodeURIComponent(curRow.groupId)}` : progressRoute(id, s));
+    if (curRow) {
+      membersEl.replaceChildren(renderMemberRows(doc, curRow));
       membersEl.hidden = false;
-    } else { membersEl.replaceChildren(); membersEl.hidden = true; } });
-    // C5 (D12): a paused or stopped Verifier is one run row; its click opens the run, where dev's Resume lives.
-    const vstate = one && one.verify ? one.verify.state : null;
-    // Slice 14 (G3): with the flag on, the Verifier row reads featureView's own verify (the model's is state-filtered),
-    // while it checks, waits for you, is paused or is stopped, with its mark in the dot's place.
-    const fv = smallOn && fview ? fview.verify || null : null;
-    const fvSnap = fv ? shaperIn.snapOf(fv.pipelineId) : null;
-    const vr = fv ? verifierRunRowOf(fv, { runStatus: fvSnap ? fvSnap.status : null, smallRuns: true }) : null;
-    if (vr) {
-      const runRef = { ...ref(), pipelineId: fv.pipelineId, runId: (fvSnap && fvSnap.runId) || null, title: 'Verifier' };
-      const vrow = verifierRunRow(doc, vr, { href: progressRoute(runRef, fvSnap) });
-      vrow.querySelector('.run-member-title').addEventListener('click', (e) => { e.preventDefault(); call(ctx.openRunPanel, runRef, {}); });
-      const list = membersEl.querySelector('ol.run-members');
-      if (list) list.append(vrow); else membersEl.append(vrow.parentElement);
-      membersEl.hidden = false;
-    } else if (vstate === 'paused' || vstate === 'halted') {
-      const vrow = verifierRow(one.verify, shaperIn.snapOf(one.verify.pipelineId));
-      const list = membersEl.querySelector('ol.run-members');
-      if (list) list.append(vrow); else membersEl.append(vrow.parentElement);
-      membersEl.hidden = false;
-    }
+    } else { membersEl.replaceChildren(); membersEl.hidden = true; }
     // Run 4 (D20): no id in visible text — the run id is the sub line's tooltip.
     if (isNoProjectRun(s)) where.replaceChildren(kindChip(doc, 'none'));
     else where.textContent = projectLabel(id, s);
@@ -1370,49 +916,15 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     autoEl.textContent = chip ? chip.text : '';
     timeEl.textContent = fmtDur(s ? s.elapsedMs : 0);
     costEl.textContent = s && s.costUsd == null ? 'cost unknown' : fmtUsd(s ? s.costUsd : 0);
-    const sh = s && s.shaping;
-    if (!fm && sh && sh.approved) {           // D15: a feature card's step log says it
-      const name = String(sh.approved.file || '').split(/[\\/]/).pop();
-      const covered = (Array.isArray(sh.rounds) ? sh.rounds : []).filter((r) => roundCheck(r && r.coverage)).pop();   // the last round with counts
-      // a run that agreed its requirements first never had a Clarify
-      shapedEl.replaceChildren(h('span', 'chat-rc-shaped-stages', covered ? `${checkLine(roundCheck(covered.coverage), criteriaWords(smallOn).name)} · Plan ✓ · Refine ✓ while planning`
-        : 'Clarify ✓ · Plan ✓ · Refine ✓ while planning'),
-        h('span', 'chat-rc-shaped-plan', `Plan: ${name}`));
-      if (sh.savedTo) {
-        const open = button('chat-rc-shaped-open');
-        open.textContent = 'Open';
-        open.addEventListener('click', () => call(ctx.openArtifact, artifactRef(), { relPath: sh.approved.file, kind: 'plan' }));
-        shapedEl.append(h('span', 'chat-rc-shaped-saved', `Saved to ${sh.savedTo}`), open);
-      }
-      shapedEl.hidden = false;
-    } else shapedEl.hidden = true;
-    if (one && one.step === 'build' && one.change && !changeEl.isConnected) logEl.before(changeEl);
-    if (changeEl.isConnected) paintReqChange(doc, changeEl, one || {});
-    if (fm) paintFeatureLog(doc, logEl, fm.log);
-    else paintRoundsLog(doc, logEl, rm.log);
-    notesEl.textContent = (fm && fm.notesLine) || '';
-    notesEl.hidden = !(fm && fm.notesLine);
-    if (one) { agentsBox.hidden = true; well.hidden = true; }   // B1: the one card draws no graph and no agents
-    else { paintAgents(s); paintGraph(s, chip); }
-    if (stopLines.length && !stopsEl.parentNode) qSec.before(stopsEl);   // parentNode: a card being built is not in the document yet
-    if (stopsEl.parentNode) paintStopList(doc, stopsEl, stopLines, stopDeps);
-    paintQuestion(s);       // draws only when ownIsCurrent(), or the feature's open step
-    // B1: the log row is the one receipt and the state line the one headline; Ship stays on the feature page (D8).
-    // Item 6: the working moment has nothing to answer (painted is null) and still shows.
-    if (one) { receipt.hidden = true; qSec.hidden = !painted && !working; clearResult(); }
-    else paintResult(s, m); // sets createPrBtn; m: the status line it must not repeat
-    paintVerifyGaps(one);
-    paintShipStep(one, shaperIn && shaperIn.card ? shaperIn.card.feature : null);
-    paintChanges(s, m, !!lr, one);
-    paintWatch(m, (fm && fm.watch) || rm.watch);
+    paintRoundsLog(doc, logEl, rm.log);
+    paintAgents(s);
+    paintGraph(s, chip);
+    paintQuestion(s);       // draws only when ownIsCurrent()
+    paintResult(s, m);      // sets createPrBtn; m: the status line it must not repeat
+    paintChanges(s, !!lr);
+    paintWatch(m, rm.watch);
     paintFoot(s);           // labels and disabled rules only
     paintActions(lastM, s); // last: the model decides what shows
-    paintNext();            // slice 11: after the stops, the question, the Ship card and the feature actions
-    if (focusFoot) {
-      focusFoot = false;
-      const b = [...foot.querySelectorAll('button')].find((x) => !x.disabled && !x.closest('[hidden], .hidden'));
-      if (b) b.focus();
-    }
   }
 
   function relayout() { if (graph) graph.repaint(); if (zoom) zoom.repaint(); }
@@ -1439,8 +951,6 @@ export function createChatRunCard({ doc, win = null, snapshot = null, ctx = {}, 
     if (zoom) zoom.close();
     if (graph) { graph.destroy(); graph = null; }
     call(controls.releaseQuestion, qBody);
-    if (stopsEl.parentNode) paintStopList(doc, stopsEl, [], stopDeps);   // slice 6: release every line's step card
-    links.detach();   // s8: a kept row's page Escape goes with the card
   }
 
   paintFix();
@@ -1527,33 +1037,6 @@ export function createRunCardController({ controls = {}, runStore = null, now = 
     return entry.rest;
   }
 
-  /** Shaper s2 (D12): a shaped run's card is the feature card. ctx.shaperCard(pid, onChange) answers app.js's cached
-   *  GET /api/shape/pipelines/:pid/card (null while it loads, and for a plain run: 404); members' live snapshots come
-   *  from the run store. state.shaping is memory-only (rowToState never reads it), so a REST or terminal snapshot
-   *  asks too: a finished planning run, after a reload or a restart, is still its feature's card. */
-  function withShaper(entry, snap) {
-    const fn = entry.ctx && entry.ctx.shaperCard;
-    const pid = (snap && snap.pipelineId) || entry.ident.pipelineId;
-    if (!snap || !pid || typeof fn !== 'function') return snap;
-    if (!snap.shaping && snap.source === 'live' && !snap.terminal) return snap;   // live and running: shaping would be on it
-    const card = fn(pid, entry.onShaper);
-    if (!card) return snap;
-    const store = storeOf(entry);
-    const snaps = {};
-    // s3 (D16): while re-planning, the Re-plan the rest run's snapshot too (its Split ask is the card's open step).
-    const rpPid = card.feature && card.feature.status === 'replanning' && card.feature.replan ? card.feature.replan.pipelineId : null;
-    // s5 (D16): each slice's rounds too — a live round is what the feature card is doing now.
-    const slices = (card.feature && card.feature.slices) || [];
-    const roundPids = slices.flatMap((s) => (s.rounds || []).map((r) => r && r.pipelineId));
-    // Small runs C5: the Verifier run's too (its bound stop is the card's open step; its paused or stopped state, a row).
-    const vfPid = card.feature && card.feature.verify ? card.feature.verify.pipelineId : null;
-    for (const p of [...slices.map((s) => s.pipelineId), ...roundPids, rpPid, vfPid]) {
-      if (!p || p === pid) continue;
-      const m = store && typeof store.byPipeline === 'function' ? store.byPipeline(p) : null;
-      if (m) snaps[p] = m;
-    }
-    return { ...snap, shaper: { card, snaps } };
-  }
   /** Shaper s5 (D16): a plain run's rounds paint from their own live snapshots (the card never reads a run store). */
   function withRounds(entry, snap) {
     const list = snap && Array.isArray(snap.rounds) ? snap.rounds : [];
@@ -1566,7 +1049,7 @@ export function createRunCardController({ controls = {}, runStore = null, now = 
     }
     return { ...snap, roundSnaps };
   }
-  const resolve = (entry) => withShaper(entry, withRounds(entry, resolveRun(entry)));
+  const resolve = (entry) => withRounds(entry, resolveRun(entry));
 
 
   async function hydrate(entry) {
@@ -1667,7 +1150,6 @@ export function createRunCardController({ controls = {}, runStore = null, now = 
   function build(block, ctx = {}) {
     const ident = progressIdent(block);
     const entry = { ident, ctx, card: null, rest: null, hydrating: false, nextHydrateAt: 0, tried: new Set() };
-    entry.onShaper = () => { if (!dead && entries.get(block.id) === entry) repaint(entry); };
     // A card's own action (Stop of a saved paused run, Create PR) re-reads EVERY card of that run: a started proposal and
     // a track_run card can show the same run, and a run this tab holds no model of sends them no frame.
     entry.card = createChatRunCard({ doc: ctx.doc, win: ctx.win, snapshot: null, ctx, controls, ident,

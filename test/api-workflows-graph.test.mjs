@@ -121,7 +121,7 @@ test('GET /api/workflows/:id — 404 with the archive message', async () => {
   assert.match(gone.body.error, /was archived by the v2 upgrade \(v1 template, not runnable\)/);
   const ghost = await api('GET', '/api/workflows/wf_nope');
   assert.equal(ghost.status, 404);
-  assert.equal(ghost.body.error, 'unknown workflowId "wf_nope"');
+  assert.equal(ghost.body.error, 'The workflow "wf_nope" no longer exists. Pick another one.');
 });
 
 test('GET /api/workflows hides archived rows; ?archived=1 shows ONLY them', async () => {

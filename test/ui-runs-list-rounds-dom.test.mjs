@@ -77,13 +77,13 @@ test('a stack draws its line and a closed toggle; open shows the newest 5 and "+
 });
 
 test('inside a group the member carries the stack, within .runs-members; a live round says Running and Fixing', () => {
-  const group = { id: 'feat_flag', groupKind: 'feature', title: 'Flag runs', members: [
+  const group = { id: 'grp_flag', groupKind: 'chain', title: 'Flag runs', members: [
     { position: 1, title: 'One', pipelineId: 'm1', kind: 'hist', run: { status: 'done' } },
     { position: 3, title: 'Route swallowed step failures', pipelineId: 'ba22d7fd', kind: 'hist', run: { status: 'done', pr: PR947 } }] };
   const model = buildRunsModel({ history: [hist('m1', { run: { status: 'done' } }), ORIGIN, ...ROUNDS], groups: [group],
-    toggled: new Map([['chain:feat_flag', true]]), now: NOW });
+    toggled: new Map([['chain:grp_flag', true]]), now: NOW });
   const host = render(model, { roundsOpen: new Set(['rounds:ba22d7fd']) });
-  const member = host.querySelector('.runs-members > .runs-item[data-row-key="member:feat_flag/ba22d7fd"]');
+  const member = host.querySelector('.runs-members > .runs-item[data-row-key="member:grp_flag/ba22d7fd"]');
   assert.ok(member.querySelector(':scope > .runs-rounds-line > .runs-rounds-toggle'), 'the member draws the toggle');
   assert.equal(member.querySelectorAll(':scope > .runs-rounds > a.runs-round').length, 5);
   assert.equal(host.querySelectorAll('.runs-item[data-level="top"]').length, 1, 'no round lists as its own row');
@@ -92,10 +92,10 @@ test('inside a group the member carries the stack, within .runs-members; a live 
   const live = [{ runId: 'run9', pipelineId: 'rnd9', title: 'Merge dev into PR 947', status: 'running', ask: null, unread: false, startedAt: at(30, 14, 0),
     roundOf: marker(9, { outcome: undefined }), run: run9 }];
   const lm = buildRunsModel({ live, history: [hist('m1', { run: { status: 'done' } }), ORIGIN, ...ROUNDS], groups: [group],
-    toggled: new Map([['chain:feat_flag', true]]), now: NOW });
+    toggled: new Map([['chain:grp_flag', true]]), now: NOW });
   const lh = render(lm, { roundsOpen: new Set(['rounds:ba22d7fd']) });
   assert.equal(lh.querySelector('.runs-sec').dataset.section, 'running');
-  const lmem = lh.querySelector('.runs-item[data-row-key="member:feat_flag/ba22d7fd"]');
+  const lmem = lh.querySelector('.runs-item[data-row-key="member:grp_flag/ba22d7fd"]');
   assert.equal(lmem.querySelector(':scope > .runs-rounds-line .runs-rounds-text').textContent, 'Running · Round 9 · merge dev in');
   assert.equal(lmem.querySelector(':scope > .runs-rounds-line .runs-rounds-toggle').textContent, '8 rounds');
   assert.equal(lmem.querySelector(':scope > a.runs-row .runs-pr-word').textContent, 'Fixing');

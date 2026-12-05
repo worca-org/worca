@@ -76,14 +76,6 @@ test('R-arch-6: scale (Compliance) and person (no role) are in the set, as the m
   }
 });
 
-test('R-po-1: the 8 role icons are distinct and in the set', async () => {
-  const { ROLE_ICONS, NO_ROLE_ICON } = await import('../ui/public/shape/role-icons.mjs');
-  const names = [...Object.values(ROLE_ICONS), NO_ROLE_ICON];
-  assert.deepEqual(names, ['briefcase', 'terminal', 'design', 'eye', 'shield', 'cloud', 'scale', 'person']);
-  for (const name of names) assert.ok(Object.hasOwn(ICONS, name), name);
-  assert.equal(new Set(names.map((n) => ICONS[n])).size, 8, 'distinct glyphs');
-});
-
 test('no icon key is written twice (a later one would silently replace the earlier glyph)', () => {
   const src = readFileSync(new URL('../ui/public/icons.mjs', import.meta.url), 'utf8');
   const body = src.slice(src.indexOf('export const ICONS = Object.freeze({'), src.indexOf('});', src.indexOf('export const ICONS')));

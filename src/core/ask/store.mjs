@@ -718,9 +718,9 @@ function supersedeCheck(threadId, userMessageId, nowMs) {
   if (Array.isArray(m.blocks) && m.blocks.some((b) => b && b.kind === 'notice' && b.synthetic === true)) return refuse('it is an event, not a message');
   if (m.supersededBy) return refuse('it was already replaced');
   // Hiding the fragment must not hide what it carried: the merged message holds the words only. A voice fragment has at
-  // most its page's where block and the Refiner switch's story-switch stamp (the merged row gets its own from its draft);
-  // an attachment, a chat-context block or a leading quote (Pinpoint) keeps the row.
-  if ((Array.isArray(m.blocks) && m.blocks.some((b) => !b || (b.kind !== 'where' && b.kind !== 'story-switch'))) || /^>( |$)/.test(m.text || '')) return refuse('it carried a file or a quote');
+  // most its page's where block (the merged row gets its own from its draft); an attachment, a chat-context block or a
+  // leading quote (Pinpoint) keeps the row.
+  if ((Array.isArray(m.blocks) && m.blocks.some((b) => !b || b.kind !== 'where')) || /^>( |$)/.test(m.text || '')) return refuse('it carried a file or a quote');
   const at = Date.parse(m.createdAt);
   if (!Number.isFinite(at) || nowMs - at > SUPERSEDE_MAX_AGE_MS) return refuse('it is too old');
   const later = prepare('SELECT * FROM ask_messages WHERE thread_id = ? AND seq > ? AND superseded_by IS NULL ORDER BY seq')
@@ -870,8 +870,8 @@ export function updateCardBlock(threadId, cardId, patch = {}) {
       const subPatchable = !!(b.card && (b.card.type === 'workflow' || b.card.type === 'metrics'
         || b.card.type === 'policy' || b.card.type === 'schedule' || b.card.type === 'model' || b.card.type === 'clone' || b.card.type === 'web'
         || b.card.type === 'workspace' || b.card.type === 'actions' || b.card.type === 'mcp' || b.card.type === 'away' || b.card.type === 'proxy' || b.card.type === 'environment'
-        || b.card.type === 'receipt' || b.card.type === 'run-stop' || b.card.type === 'pull-request' || b.card.type === 'ship'
-        || b.card.type === 'changes' || b.card.type === 'route' || b.card.type === 'req-change' || b.card.type === 'sequence-stop'
+        || b.card.type === 'receipt' || b.card.type === 'run-stop' || b.card.type === 'pull-request'
+        || b.card.type === 'changes' || b.card.type === 'sequence-stop'
         || b.card.type === 'canvas-edit' || b.card.type === 'workflow-build' || b.card.type === 'agent-draft' || b.card.type === 'script-draft'
         || b.card.type === 'scope-switch' || b.card.type === 'project' || b.card.type === 'command' || b.card.type === 'script-approval'
         || (b.card.type === 'progress' && !!b.card.fix) || b.card.type === 'question'

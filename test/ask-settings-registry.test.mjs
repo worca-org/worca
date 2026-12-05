@@ -243,16 +243,14 @@ test('receipt helpers: the card shape, its context line, the actor, the same-val
   assert.equal(chatActionSummary(card), 'Run (Fix login): Running → Paused');
   assert.equal(chatActionSummary({ type: 'run-stop', title: 'Fix login' }), 'Stop Fix login');
   assert.equal(chatActionSummary({ type: 'pull-request', title: 'Fix login', result: { url: 'https://x/pull/1' } }), 'Pull request for Fix login: https://x/pull/1');
-  assert.equal(chatActionSummary({ type: 'ship', title: 'Charts' }), 'Ship Charts');
-  assert.equal(chatActionSummary({ type: 'ship', title: 'Charts', result: { mode: 'one' } }), 'Ship Charts: shipped as one PR');
+  // Plan 08 (08-8a): the old Shaper's Ship, Route and requirement-change cards have no summary line any more.
+  for (const c of [{ type: 'ship', title: 'Charts', result: { mode: 'one' } }, { type: 'route', text: 'x', result: { verb: 'save' } }, { type: 'req-change', requirement: 'R-po-2', to: 'two' }]) assert.equal(chatActionSummary(c), '', c.type);
   // Shaper s5: the round number is the one taken at Start (result.round), never landing.target.round
   const round = { type: 'changes', landing: { kind: 'round', title: 'Changes to Run 2 · same branch, same PR', target: { round: 2 } } };
   assert.equal(chatActionSummary(round), 'Changes to Run 2 · same branch, same PR');
   assert.equal(chatActionSummary({ ...round, result: { round: 3, pr: 41 } }), 'Changes to Run 2 · same branch, same PR: Round 3 started');
   assert.equal(chatActionSummary({ type: 'changes', landing: { kind: 'next-plan', title: "Changes to Charts · into Run 3's plan" }, result: { index: 3 } }),
     "Changes to Charts · into Run 3's plan: Added to Run 3's plan");
-  assert.equal(chatActionSummary({ type: 'route', text: 'make the legend smaller' }), 'Where does this go: make the legend smaller');
-  assert.equal(chatActionSummary({ type: 'route', text: 'x', result: { verb: 'save' } }), 'Where does this go: x: Saved for the next checkpoint');
   // Plan 04 C8: a stopped run sequence's card reads its head while proposed, then the answer and the member's title.
   assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Invites', reason: 'failed' }), '“Invites” failed');
   assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Invites', reason: 'not-started' }), '“Invites” could not start');

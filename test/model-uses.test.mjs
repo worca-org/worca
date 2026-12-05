@@ -63,16 +63,10 @@ test('model-jobs: the helper and Design job tables match the Settings rows they 
   assert.deepEqual(DESIGN_JOBS.map((j) => [j.key, j.label]), Object.entries(DESIGN_ROW_LABELS));
 });
 
-// A saved guide pick is still listed (plan 08, 08-4: its job row left, the setting stays until 08-12a): m7 is the
-// top-level pick, m8 a nested utility pick.
-const GUIDE_PICKS = { guideModel: { model: 'm7', effort: 'high' }, utilityModels: { claude: { guide: { model: 'm8' } } } };
-const usesOf = (id) => (modelUses({ projects: false })[id] || []).map((u) => [u.kind, u.engine, u.key, u.label]);
-
-test('modelUses / clearModelUses: the guide pick is a use named by its key, "guide", and a clear removes it', async () => {
-  writeSettings(GUIDE_PICKS);
-  for (const id of ['m7', 'm8']) assert.deepEqual(usesOf(id), [['helper', 'claude', 'guide', 'guide']], id);
-  assert.equal(await clearModelUses('m7'), 1);
-  assert.equal('guideModel' in readBack(), false);
+// Plan 08 (08-12a): the guide job is gone, so an old saved top-level guideModel pick is no use of a model any more.
+test('modelUses: an old saved guideModel pick is no use', () => {
+  writeSettings({ guideModel: { model: 'm7', effort: 'high' } });
+  assert.equal(modelUses({ projects: false }).m7, undefined);
 });
 
 test('modelUses: every user-level job naming a model, keyed by the lower-cased id, with its label', () => {

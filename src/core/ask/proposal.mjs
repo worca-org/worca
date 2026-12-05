@@ -102,7 +102,7 @@ export const PROPOSAL_ERRORS = Object.freeze({
   workspaceNotFound: 'workspace not found',
   memberPathMissing: 'workspace member path is missing',
   memberNotGit: (dir) => `workspace member is not a git repository: ${dir}`,
-  unknownWorkflow: (id) => `unknown workflowId "${id}"`,
+  unknownWorkflow: (id) => `The workflow "${id}" no longer exists. Pick another one.`,
   memoryScopeType: 'memoryScope must be "global" or "project"',
   guardrailsType: 'guardrailsId must be a string',
   unknownEngine: (e) => `unknown engine "${e}" — one of ${ENGINE_NAMES.join(', ')}, or omit it for the user's default`,
@@ -426,12 +426,12 @@ export function createProposalValidator({
       if (typeof inp.guardrailsId !== 'string') { errors.push(PROPOSAL_ERRORS.guardrailsType); guardrailsId = null; }
       else guardrailsId = inp.guardrailsId.trim() || 'normal';
     }
-    // ── pr (open a PR when the run finishes): the check POST /api/run makes; slices means nothing to a workspace or a no-project run ──
+    // ── pr (open a PR when the run finishes): the check POST /api/run makes; it means nothing to a no-project run ──
     let cardPr = null;
     if (inp.pr !== undefined && inp.pr !== null) {
       const checked = checkRunPrBody(inp.pr);
       if (!checked.ok) errors.push(checked.error);
-      else if (checked.pr && target.target !== 'none') cardPr = target.target === 'workspace' && checked.pr.slices ? (checked.pr.open ? { open: checked.pr.open } : null) : checked.pr;
+      else if (checked.pr && target.target !== 'none') cardPr = checked.pr;
     }
 
     if (guardrailsId === 'permissive') errors.push(PROPOSAL_ERRORS.permissive);

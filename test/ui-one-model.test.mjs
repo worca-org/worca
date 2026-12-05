@@ -126,12 +126,12 @@ const ROUND_ROWS = [
 
 function groupMemberFacts(doc, run) {
   const done = { status: 'done', endReached: true };
-  const model = groupModel({ kind: 'feature', title: 'Run tags', members: [done, run, { ticket: { status: 'scheduled', after: { index: 2 } } }] }, { now: NOW, timeZone: 'UTC' });
-  const row = { kind: 'chain', groupKind: 'feature', groupId: 'feat_1', title: 'Run tags', model, count: model.count.text, planning: null,
+  const model = groupModel({ kind: 'chain', title: 'Run tags', members: [done, run, { ticket: { status: 'scheduled', after: { index: 2 } } }] }, { now: NOW, timeZone: 'UTC' });
+  const row = { kind: 'chain', groupKind: 'chain', groupId: 'g_1', title: 'Run tags', model, count: model.count.text,
     members: model.members.map((m, i) => ({ position: i + 1, title: `Slice ${i + 1}`, href: '#runs', model: m })) };
   const page = buildGroupPage(doc);
-  paintGroupPage(page, { row, project: '', tab: 'runs', overview: false },
-    { onAction: () => {}, onTab: () => {}, mountQuestion: () => {}, mountOverview: () => {}, mountDecisions: () => {}, logsHref: () => '#' });
+  paintGroupPage(page, { row, project: '', tab: 'runs' },
+    { onAction: () => {}, onTab: () => {}, mountQuestion: () => {}, mountDecisions: () => {}, logsHref: () => '#' });
   const li = page.querySelectorAll('.run-member')[1];
   return { rows: page.querySelectorAll('.run-member').length, text: li.querySelector('.run-member-line').textContent,
     dot: li.querySelector('.status-dot'), pr: li.querySelector('.run-member-pr').textContent, state: li.dataset.state };

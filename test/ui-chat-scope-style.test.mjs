@@ -76,6 +76,3 @@ test('every openMenu radio row is one grid: the 12px ✓ slot first, painted onl
   assert.equal(ruleBody('.wfv-menu [role="menuitemradio"]::after'), null);
 });
 
-test('B10: the chip sits between the name and the branch words', () => {
-  assert.equal(ruleBody('.ask-rp-sec-sub > .kind-chip'), 'margin:0 6px;');
-});

@@ -63,6 +63,10 @@ project's working tree, so nothing is ever committed to your repo.
                                         like Promo video; refreshed on later bumps only while untouched.
                                         v115: the built-in Shaper workflow (wf_plans), seeded once like
                                         Build a plan; refreshed on later bumps only while untouched.
+                                        v116: the old Shaper work still open is closed once (open features
+                                        canceled, its runs stopped, tickets canceled, schedules paused, presets
+                                        and project defaults reset), after a copy at worca-cc.db.pre-v116.bak;
+                                        store_meta "old-shaper-closed" records every row it changed.
   backup-<ts>/                          legacy JSON archived on first upgrade (see below)
   store/no-project-00000000/            runs without a project: one store, the History group "No project";
                                         a run's work/ moves into its pipeline folder as work/ when it ends
@@ -450,19 +454,13 @@ The Runs list's groups (runs redesign §3.3) are the one new named state of the 
 
 - `run_groups` holds the groups a person creates (`grp_` + 12 hex, a title, the first run's project).
 - `run_group_members` holds one row per ad-hoc member: `pipeline_id` is the primary key, so a run is in one group at a
-  time. Its `group_id` names either a `run_groups.id` or a Shaper feature (`shape_features.id`); it has no foreign key,
-  `src/core/run-groups.mjs` checks it. A feature's own slices are not rows here: they come from `shape_feature_slices`.
-  A feature's row in `shape_features` also holds its Care position and the kind of each agreed requirement (schema v106):
-  `care` (default `balanced`), `care_chosen_by` (default `default`), `care_worca_pick` (NULL = no pick) and
-  `requirement_kinds` (JSON keyed by requirement id; NULL = every requirement is owned by its run).
+  time. Its `group_id` names a `run_groups.id`, or, on a database from before v116, an old Shaper feature
+  (`shape_features.id`); it has no foreign key, `src/core/run-groups.mjs` checks it.
   Removing the last member of a user group deletes the group. Shipping a user group as one PR writes a branch named
   after the group (`worca-cc/` + slug + group id) and records the PR on every member's `pr_url`; no new column.
-- `shape_feature_figures` (schema v107) holds one row per finished feature (flag `shaperSmallRuns`), keyed by `feature_id`, with
-  no foreign key: its `care` position plus the figures JSON. It is rewritten each time the feature finishes again. Statistics
-  and the team metrics record never read it, and it is never sent anywhere.
 - `run_groups.name_source` (v79) is `'suggested'` or `'user'`, as `ask_chat_groups.name_source`: whether Smart naming
   named the group. Add to group takes several runs; a run already in another user group moves (the group it leaves is
-  deleted once empty), and a Shaper slice is skipped. Its Undo is an in-memory one-shot token
+  deleted once empty), and a run of a run sequence is skipped. Its Undo is an in-memory one-shot token
   (`src/core/undo-tokens.mjs`, 10 minutes, per actor): it puts each run back, recreating a group the move deleted with
   its id, title and source. Nothing about Undo is stored; a restart drops the tokens.
 - `pipelines.deleted_at` marks a run deleted from the Runs list. Delete keeps an anonymised row (title "deleted run",

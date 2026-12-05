@@ -1,5 +1,5 @@
 // ui/public/chat/home-lists.mjs — the Chat home's tabs and the lists that are not run tiles (worca Chat P6): the tab
-// strip (Needs you · Running · Recent chats · Plans (gated) · Workflows; one sliding underline; roving focus), the default-tab rule,
+// strip (Needs you · Running · Recent chats · Workflows; one sliding underline; roving focus), the default-tab rule,
 // Recent chats rows (GET /api/ask/threads rows) and the Workflows grid (the Library's thumbnails, thumbnail.mjs).
 import { thumbnailFor } from '../graph/view.mjs';
 import { fmtUsd } from '../graph/run-decor.mjs';
@@ -7,11 +7,10 @@ import { fmtStarted } from '../ask-panel.mjs';
 import { classifyLoops } from '../../../src/shared/graph/loops.mjs';
 import { homeIcon } from './home-icons.mjs';
 import { chatMark } from '../chat-origin.mjs';
-import { featureHeadline } from '../shape/feature-view.mjs';
 
-export const HOME_TABS = Object.freeze(['needs', 'running', 'chats', 'plans', 'workflows']);
-export const HOME_TAB_LABELS = Object.freeze({ needs: 'Needs you', running: 'Running', chats: 'Recent chats', plans: 'Plans', workflows: 'Workflows' });
-export const HOME_TAB_EMPTY = Object.freeze({ needs: 'Nothing needs you', running: 'Nothing running', chats: 'No saved chats.', plans: 'No plans yet', workflows: 'No workflows' });
+export const HOME_TABS = Object.freeze(['needs', 'running', 'chats', 'workflows']);
+export const HOME_TAB_LABELS = Object.freeze({ needs: 'Needs you', running: 'Running', chats: 'Recent chats', workflows: 'Workflows' });
+export const HOME_TAB_EMPTY = Object.freeze({ needs: 'Nothing needs you', running: 'Nothing running', chats: 'No saved chats.', workflows: 'No workflows' });
 /** sessionStorage: the tab the user picked this session (it wins over the default on every later visit). */
 export const HOME_TAB_KEY = 'worca-cc.chat.homeTab';
 export const RECENT_CHATS_MAX = 6;
@@ -160,41 +159,6 @@ export function buildChatsList(doc, threads, { onOpen, now = Date.now() }) {
     b.appendChild(chev);
     b.addEventListener('click', () => onOpen(t.id));
     li.appendChild(b);
-    ul.appendChild(li);
-  }
-  return ul;
-}
-
-const PLAN_STATE_TEXT = Object.freeze({ shaping: 'shaping', waiting: 'waiting for approval', running: 'running', done: 'done', stopped: 'stopped', paused: 'paused' });
-
-/** The Plans tab: one row per shaped plan (GET /api/shape/plans). The row button opens its chat; a sliced plan adds a
- *  sibling <details> (never nested in the button) whose feature card mounts on the first open. `open` (a Set of feature
- *  ids, kept by home.mjs) survives a rebuild: a row whose feature is in it is built open and mounted at once. */
-export function buildPlansList(doc, rows, { onOpen, mountFeature, open = null }) {
-  const ul = make(doc, 'ul', 'chat-home-plans');
-  for (const row of rows) {
-    const li = make(doc, 'li', 'chat-home-plan');
-    const b = make(doc, 'button', 'chat-home-plan-open');
-    b.type = 'button';
-    b.dataset.threadId = row.threadId;
-    const col = make(doc, 'span', 'chat-home-plan-col');
-    col.append(make(doc, 'span', 'chat-home-plan-t', row.title || 'Plan'), make(doc, 'span', 'chat-home-plan-m', row.threadTitle || ''));
-    const chip = make(doc, 'span', `chat-home-plan-state is-${row.state}`, PLAN_STATE_TEXT[row.state] || row.state || '');
-    b.append(col, chip);
-    b.addEventListener('click', () => onOpen(row.threadId));
-    li.appendChild(b);
-    if (row.feature) {
-      const details = make(doc, 'details', 'chat-home-plan-feature');
-      details.appendChild(make(doc, 'summary', null, featureHeadline(row.feature)));
-      const host = make(doc, 'div', 'chat-home-plan-feature-body');
-      details.appendChild(host);
-      const mount = () => { if (!host.dataset.mounted) { host.dataset.mounted = '1'; mountFeature(host, row.feature.id); } };
-      details.addEventListener('toggle', () => {
-        if (details.open) { open?.add(row.feature.id); mount(); } else open?.delete(row.feature.id);
-      });
-      if (open?.has(row.feature.id)) { details.open = true; mount(); }
-      li.appendChild(details);
-    }
     ul.appendChild(li);
   }
   return ul;

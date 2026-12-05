@@ -134,12 +134,6 @@ test('css: the Start run now row puts its icon beside the label, not above it', 
   assert.match(css, /\.btn-split-menu \.menu-item > \.run-ic ~ \*\{grid-column:2;\}/);
 });
 
-test('css: the chat card footer does not shrink the Start button\'s run icon', () => {
-  const css = read('chat/run-proposal.css');
-  assert.doesNotMatch(css, /\[data-ask-card-start\] svg\{/);
-  assert.match(css, /\.ask-rp-foot \[data-ask-card-start\] > svg\{width:11px;height:11px;\}/);
-});
-
 test('css: the controls that are not a .btn space the icon from the label', () => {
   assert.match(read('design-system/buttons-component.css'),
     /:is\(\.chat-home-preset,\.ask-card-open-np,\.rd-prs-link\) > \.run-ic\{margin-inline-end:6px;vertical-align:middle;\}/);
@@ -175,12 +169,7 @@ test('inventory: every site that paints a run button still calls the helper', ()
     ['run-setup-overlay.mjs', 'setRunButton(go, GO_TEXT)'],
     ['run-setup-overlay.mjs', 'setRunButton(go, CHECKING_TEXT)'],
     ['run-setup-overlay.mjs', 'if (!closed) setRunButton(go, GO_TEXT)'],
-    ['ask-panel.mjs', 'const play = runIcon(doc)'],
-    ['ask-panel.mjs', "setRunButton(openNp, 'Open in New run')"],
-    ['ask-panel.mjs', "setRunButton(laterBtn, 'Start now')"],
-    ['ask-panel.mjs', "setRunButton(runNow, 'Run now')"],
     ['ask-panel.mjs', "setRunButton(apply, 'Run now')"],
-    ['shape/plan-body.mjs', "label: 'Open in New run', icon: RUN_ICON"],
     ['run-head.mjs', "btn('base-pipeline', 'Fix conflicts', { ...adv, icon: RUN_ICON"],
     ['run-head.mjs', "btn('fix-conflicts', 'Fix conflicts', { icon: RUN_ICON"],
     ['run-head.mjs', "label: 'Fix conflicts', icon: RUN_ICON"],

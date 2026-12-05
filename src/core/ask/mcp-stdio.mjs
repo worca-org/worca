@@ -52,7 +52,7 @@ import { defaultComposerDeps } from './composer-deps.mjs';
 import { defaultDesignDeps } from './design-deps.mjs';
 import { defaultChatActionDeps } from './chat-action-deps.mjs';
 import { gitAvailable, gitState } from '../git-available.mjs';
-import { defaultShapeToolDeps } from './shape-tool-deps.mjs';
+import { defaultRunChangesDeps } from './run-changes-deps.mjs';
 import { defaultWidgetDeps } from './widget-deps.mjs';
 import { runEventToolDeps } from './run-events.mjs';
 
@@ -142,8 +142,8 @@ export function createAskToolServer({ threadId, reader = null, signal, write, lo
     defaultDesignDeps({ threadId }),
     // worca Chat P2: settings and run controls — validate here, applied by the parent (chat-action-deps.mjs).
     defaultChatActionDeps(),
-    // Shaper: propose_changes / route_message — only with the gate and a thread (shape-tool-deps.mjs); relay overrides it.
-    defaultShapeToolDeps({ threadId }),
+    // propose_changes on a plain run — only with a thread that follows one (run-changes-deps.mjs); relay overrides it.
+    defaultRunChangesDeps({ threadId }),
     // Readers only the host process can supply (relay mode: ui/server.mjs passes
     // readLiveDiff, which needs the live runs). Absent in the classic child.
     extraDeps,

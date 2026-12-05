@@ -90,7 +90,6 @@ export function snapshotFromState(state, { now = Date.now(), extras = null } = {
     watch: x && x.watch && typeof x.watch === 'object' ? x.watch : null,   // Shaper s5: a watch that gave up on its PR
     archived: !!state.archivedAt,                    // archived: the run folder and its History row are gone
     ...(workModeOf(state) !== 'git' ? { workMode: workModeOf(state), changes: x && x.changes && typeof x.changes === 'object' ? x.changes : null } : {}),
-    ...(state && state.shaping ? { shaping: state.shaping } : {}),
     // Runs redesign slice 4 (D9): the raw state runModel reads, so the card draws the same model as the list and the page.
     run: { stepper: state.stepper || null, status, steps: state.steps || [], active: state.active || [],
       endReached: !!state.endReached, tokens: state.tokens || {}, progressFacts: state.progressFacts || null,
@@ -100,8 +99,8 @@ export function snapshotFromState(state, { now = Date.now(), extras = null } = {
       // D24: the round marker (branch.roundOf) and the Watch PR fact (extras.watch) pass through; the model words them.
       branch: state.branch && typeof state.branch === 'object' ? state.branch : null, round: state.round || null,
       watch: (x && x.watch) || null,
-      // Review A12: the live role rows read the picked perspectives and the role-review rounds.
-      shaping: state.shaping || null, roleReviews: state.roleReviews || null },
+      // Review A12: the live role rows read the role-review rounds.
+      roleReviews: state.roleReviews || null },
   };
 }
 

@@ -13,9 +13,7 @@ import { getWatch, stoppedWatchFact } from '../../../src/core/pr-watch.mjs';
 import { PROXY_AGENT_TEXT } from '../../../src/core/proxy-host.mjs';
 import { SECURITY_BRIDGE_OPS, securityBridgeOp } from '../../../src/core/ask/security-deps.mjs';
 import { isInContainer } from '../../../src/core/remote-access.mjs';
-import { answererProfileFor, chatHomePinsFor, setAnswererProfileFor, setChatHomePinsFor } from '../../../src/core/settings.mjs';
-import { featureOfPipeline } from '../../../src/core/shape/features.mjs';
-import { shaperSmallRunsOn } from '../../../src/core/shape/small-runs.mjs';
+import { chatHomePinsFor, setChatHomePinsFor } from '../../../src/core/settings.mjs';
 import { roundsOf } from '../../../src/core/run-rounds.mjs';
 import { runPrUnknown } from '../../../src/core/run-status.mjs';
 import { isNoProjectKey } from '../../../src/core/store.mjs';
@@ -67,18 +65,6 @@ app.put('/api/chat-home/pins', async (req, res) => {
     res.json({ pins: await setChatHomePinsFor(askViewer(req), (req.body || {}).pins) });
   } catch (err) {
     if (err && err.code === 'BAD_HOME_PINS') return badRequest(res, err.message);
-    res.status(500).json({ error: String((err && err.message) || err) });
-  }
-});
-// The answerer profile (src/shared/answerer.mjs): the lead perspective this person shapes as, keyed like the pins.
-app.get('/api/answerer', (req, res) => {
-  res.json(answererProfileFor(askViewer(req), { smallRuns: shaperSmallRunsOn() }));
-});
-app.put('/api/answerer', async (req, res) => {
-  try {
-    res.json(await setAnswererProfileFor(askViewer(req), { lead: (req.body || {}).lead }, { smallRuns: shaperSmallRunsOn() }));
-  } catch (err) {
-    if (err && err.code === 'BAD_LEAD') return res.status(400).json({ error: { code: 'BAD_LEAD', message: err.message } });
     res.status(500).json({ error: String((err && err.message) || err) });
   }
 });
@@ -179,14 +165,6 @@ app.get('/api/ask/runs/:id', async (req, res) => {
     // A deleted run keeps an anonymised row (deleted_at) for Statistics; the chat card must still read it as gone.
     if (!row || row.deleted_at) return res.status(404).json({ error: 'run not found' });
     const state = readPipelineStateById(row.id);
-    // Shape it first, plan in slices: state.shaping is in memory only (F46), so a finished or unloaded slice 1 would
-    // lose its feature strip. The feature row is durable. Best effort.
-    if (!state.shaping) {
-      try {
-        const at = featureOfPipeline(state.id);
-        if (at && at.idx === 1) state.shaping = { feature: { id: at.featureId, index: 1 } };
-      } catch { /* the feature tables are best-effort here */ }
-    }
     const extras = await askRunCardExtras(row);
     res.json({ state, live: entry ? { runId: entry.id, status: entry.status } : null, extras });
   } catch (err) {

@@ -27,9 +27,6 @@ Ratings are **blocking**, **major** and **minor**. `ok` means no finding, and `n
 | implementer agent body, FIX section | n/a | n/a | n/a | n/a | n/a | major (fixed in #1562, see F8) |
 | architect | ok | ok | n/a | ok | ok | ok |
 | architect-setup | n/a | n/a | n/a | n/a | n/a | n/a |
-| requirements-drafter | minor | ok | n/a | n/a | ok | n/a |
-| requirements-reviewer | ok | ok | ok | n/a | ok | ok |
-| requirements-refiner | ok | ok | n/a | n/a | ok | ok |
 | workspace-scanner | ok | ok | n/a | ok | ok | ok |
 | workspace-usage-mapper | ok | ok | n/a | ok | ok | ok |
 | workspace-synthesizer | n/a | ok | n/a | n/a | ok | ok |
@@ -39,8 +36,6 @@ Ratings are **blocking**, **major** and **minor**. `ok` means no finding, and `n
 | memory-defragmenter | n/a | n/a | n/a | n/a | minor | n/a |
 | `diffInstruction` | ok | ok | ok | n/a | n/a | n/a |
 | Chat rule 10 (how a brief is written) | minor | ok | n/a | n/a | ok | n/a |
-| Chat `assess.openDecisions` | ok | ok | n/a | n/a | n/a | n/a |
-| Chat Shaper hand-off | ok | ok | n/a | n/a | n/a | n/a |
 | Chat rule 4 (workflow choice) | fixed in #1562 | fixed in #1562 | n/a | n/a | n/a | n/a |
 | deck-audit | ok | ok | ok | n/a | ok | n/a |
 | deck-builder | ok | ok | n/a | n/a | ok | major ✎ |
@@ -167,7 +162,6 @@ The implementer was out of scope for this audit, because #1562 owns it, so this 
 ### Minor findings (not edited)
 
 - **clarify Q4.** `agents/worca-cc-clarify.md:69`: "Skip fan-out for a trivial task". The fan-out directive from #1562 already overrides this at run time.
-- **requirements-drafter Q1.** `:28` caps criteria at 6 per perspective. A planner could read the agreed list as the whole scope. F1's reach rule covers this downstream.
 - **manual-tests-checklist Q1/Q3.** `:27` derives cases from the plan and the diff ("adjacent existing behavior that the diff could plausibly break"). Proposed: "Add a case for each screen the request's goal reaches that the diff leaves untouched: a stale reading there is a failure the code review can miss."
 - **manual-web-ui-testing Q3.** It tests only the checklist. It inherits the gap above.
 - **memory-defragmenter Q5.** `:23`: "Remove a rule that is stale, superseded or contradicted". "Stale" has no evidence rule, and the agent cannot read the project. Proposed: "Remove a rule only when another file or a newer `updated` stamp supersedes or contradicts it; when unsure, keep it."
@@ -210,7 +204,7 @@ This section describes the first audit's change. The follow-up below changed mor
 
 ## Follow-up audit (run 02ee547f)
 
-The first audit skipped three agents: the test writer, the feature verifier and the architect. This follow-up covers them. It also adds a seventh question to the six the first audit asked: **does one text undo another?** (For example, a rule that says "no deviation" next to a rule that says "cover what the goal reaches".) The fixes below apply to the text added by #1562 and #1564.
+The first audit skipped three agents: the test writer, the feature verifier (removed since, with the old Shaper) and the architect. This follow-up covers them. It also adds a seventh question to the six the first audit asked: **does one text undo another?** (For example, a rule that says "no deviation" next to a rule that says "cover what the goal reaches".) The fixes below apply to the text added by #1562 and #1564.
 
 - **F1.** Implementer `plan` directive, in the meta file and in `implementerBody()`: follow the contracts, deviate only if one cannot work, and cover every place the goal governs that the plan missed, listed under Reach.
 - **F2.** Implementer Quality bar (both copies): the file set is the plan's goal and its contracts (implement), or the review and its same-shape sites (fix).
@@ -218,7 +212,6 @@ The first audit skipped three agents: the test writer, the feature verifier and 
 - **F4.** Task mode. Parallel siblings rule 1 now names a reach file in the final note and finishes the step. The reach paragraph and the `task` directive (meta file and `implementerBody()`) match. The decomposer's integration task reads every file the slices name and covers each one the goal covers, test-first, under Reach.
 - **F5.** The workspace reviewer fans out to every member the goal reaches (changed members plus their consumers; consumers count toward the cap of 8, touched members first). A clean verdict needs no changed project and no consuming member. Its meta description and the workspace implementer's "named, not edited" rule match.
 - **F6.** Test writer: a test for each place the plan's reach list marks covered. A test that cannot load counts as failing for the right reason only when the plan creates the missing module.
-- **F7.** Feature verifier: `holds: true` needs a walked flow, with the entry point and the last producing code as `file:line` in `why` (now required). An unwalked reader of the governed state makes `holds` false.
 - **F8.** Architect fix mode: fix the findings and every element with the same defect; re-read only the code a finding points at.
 - **Reach covers acting code.** The reach list now ends "and code that reads the state and then acts on it: a check, a write, a route, a job" in every agent that carries it.
 - **Cost of the search (F-m3, F-m5, F-m8).** Every reach check starts with one line saying so when the goal sets no rule over a state. The code reviewer checks Reach in full on cycle 1, then only the implementer's same-shape sites and what the fix diff adds. The Grounded-claims bullets (code reviewer, plan reviewer, refiner) put the evidence in a "Claims checked" list with file:line.
@@ -235,7 +228,6 @@ A review of the follow-up found rules that pointed at inputs the agents never ge
 - **Integration task edits.** Only a task file that asks for the reach check (the integration task) covers what its goal reaches; every other task, siblings or not, names an out-of-list file in its `.reach.md` file (see the second review below). Rule 1 keeps "a file the step needs: record a deviation and stop that step".
 - **Later review cycles.** The reviewer never gets the implementer's note. From cycle 2 it searches for the same-shape sites of each earlier blocking issue itself.
 - **Clean workspace verdict.** With no changed project, the reviewer still asks consumers of what the plan names, and may then emit a clean verdict.
-- **Feature verifier.** A reader the verifier could not walk is named in `why` and no longer makes `holds` false on its own, since every gap starts a change run.
 - **DEVIATIONS.md.** The seeded task note and the reach paragraph no longer name a bare `DEVIATIONS.md`; they point at the implementer's Recording section.
 - **Orchestrate skill.** The reviewer's prompt carries the user's task, and the fix step names same-shape sites.
 - **Chat rule 4.** A complete plan from the user that already lists every reader may skip the planning step.

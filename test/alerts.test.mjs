@@ -284,6 +284,12 @@ test('askCardsIn reads ask-card and ask-message frames and ignores the rest', ()
   assert.deepEqual(askCardsIn({ type: 'ask-message', threadId: 't1', message: { blocks: [{ kind: 'text' }, { kind: 'card', id: 'c2', state: 'proposed', card: {} }] } }).map((c) => c.block.id), ['c2']);
   assert.deepEqual(askCardsIn({ type: 'ask-message', threadId: 't1', message: { blocks: null } }), []);
   assert.deepEqual(askCardsIn(null), []);
+  // An old Shaper card left proposed is a closed line (plan 08, D14): no alert. Started, it still settles its tag.
+  const old = (id, state, card) => ({ kind: 'card', id, state, card });
+  assert.deepEqual(askCardsIn({ type: 'ask-message', threadId: 't1', message: { blocks: [old('c3', 'proposed', { shape: {} }),
+    old('c4', 'proposed', { nudge: {} }), old('c5', 'proposed', { type: 'changes', featureId: 3 }),
+    old('c6', 'proposed', { type: 'changes', landing: { kind: 'round' } }), old('c7', 'started', { shape: {} })] } }).map((c) => c.block.id),
+  ['c6', 'c7']);
 });
 
 test('D6: the body never carries the question text, answers or code; a run with no title falls back to its id', () => {

@@ -1,21 +1,20 @@
 // ui/public/chat/home.mjs — the Chat home (worca Chat P6; CONTRACT §8): what the Chat page shows while the open chat
 // has no messages. The hero ("What should worca do?" on the flat page) wraps P1's hero slot — the composer lives
 // there and P1 re-parents it; this module only animates the move (home-flip.mjs) — followed by the quick actions
-// (home-actions.mjs), the tabs Needs you · Running · Recent chats · Plans (gated) · Workflows (home-lists.mjs; run tiles
+// (home-actions.mjs), the tabs Needs you · Running · Recent chats · Workflows (home-lists.mjs; run tiles
 // home-run-tile.mjs) and the "More you can do" promos. It works only while it is on screen: a VISIT starts when the
 // Chat section shows with chat-page[data-view="home"] and ends when either changes; leaving destroys every tile and
 // its graph mount. Data comes from deps (app.js); findFollowingThread is the one fetch of its own.
 import { createQuickActions } from './home-actions.mjs';
 import { createHeroTitle } from './home-verbs.mjs';
 import {
-  createHomeTabs, buildChatsList, buildPlansList, buildWorkflowsGrid, defaultTab, emptyState, runWorkflowText,
+  createHomeTabs, buildChatsList, buildWorkflowsGrid, defaultTab, emptyState, runWorkflowText,
   HOME_TABS, HOME_TAB_EMPTY, HOME_TAB_KEY, RECENT_CHATS_MAX, WORKFLOWS_MAX,
 } from './home-lists.mjs';
 import { createRunTile } from './home-run-tile.mjs';
 import { createHeroFlip } from './home-flip.mjs';
 import { createHomePresets } from './home-presets.mjs';
 import { INTENTS } from './intent.mjs';
-import { featureHeadline } from '../shape/feature-view.mjs';
 
 export const RUNS_TICK_MS = 1000;        // elapsed time and states move between frames: re-read once a second
 export const RUNS_COALESCE_MS = 250;     // update() after a run frame: one re-read per burst
@@ -101,7 +100,7 @@ export function createChatHome({ doc, host, heroSlot = null, deps, runsWaitMs = 
   const section = host.closest('section[data-view="chat"]');
   const h = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const st = {
-    visiting: false, visit: 0, tab: null, chosen: false, runs: EMPTY_RUNS, threads: null, workflows: null, portsFn: null, plans: null, plansOpen: new Set(), presets: null,
+    visiting: false, visit: 0, tab: null, chosen: false, runs: EMPTY_RUNS, threads: null, workflows: null, portsFn: null, presets: null,
     tiles: new Map(), tilesTab: null, panelSig: '', tick: null, pending: null, routing: false, runsWait: null, runsWaited: false,
   };
 
@@ -214,18 +213,6 @@ export function createChatHome({ doc, host, heroSlot = null, deps, runsWaitMs = 
         : emptyState(doc, HOME_TAB_EMPTY.chats));
       return;
     }
-    if (t === 'plans') {
-      if (st.plans == null) { busy(); return; }
-      // The feature part is its headline, so a halt (status and done unchanged) still changes the signature.
-      const sig = `plans|${st.plans.map((p) => [p.threadId, p.cardId, p.state, p.title, p.feature ? `${p.feature.id}:${featureHeadline(p.feature)}` : ''].join(':')).join(',')}`;
-      if (sig === st.panelSig) return;
-      st.panelSig = sig;
-      tabs.panel.removeAttribute('aria-busy');
-      tabs.panel.replaceChildren(st.plans.length
-        ? buildPlansList(doc, st.plans, { onOpen: (id) => deps.openThread(id), mountFeature: deps.mountFeature, open: st.plansOpen })
-        : emptyState(doc, HOME_TAB_EMPTY.plans));
-      return;
-    }
     if (st.workflows == null) { busy(); return; }
     const list = st.workflows.slice(0, WORKFLOWS_MAX);
     const sig = `wf|${st.runs.project}|${st.portsFn ? 1 : 0}|${st.workflows.length}|${list.map((w) => `${w.id}:${w.updatedAt || ''}`).join(',')}`;
@@ -302,8 +289,7 @@ export function createChatHome({ doc, host, heroSlot = null, deps, runsWaitMs = 
 
   /** Both look up the chat that follows the run (a list + up to FOLLOW_SCAN_MAX snapshots). Answer (`follow`): that
    *  chat, whose run card holds the question. The title: that chat with the run's panel beside it on `tab`, so the
-   *  conversation opens and the run's graph stays one click away. No chat follows the run: the run itself on `tab`;
-   *  Answer on a marked feature's run with no chat (slice 7): that feature's page (`deps.openFeature`). */
+   *  conversation opens and the run's graph stays one click away. No chat follows the run: the run itself on `tab`. */
   async function route(snap, tab, key, { follow = false } = {}) {
     if (st.routing === st.visit) return;         // one route per visit at a time (a double click, a slow lookup)
     const token = st.visit;
@@ -313,15 +299,11 @@ export function createChatHome({ doc, host, heroSlot = null, deps, runsWaitMs = 
     try {
       const ref = runRef(snap);
       let threadId = null;
-      let featureId = null;
       try {
-        // Shaper slice 7 (D11): `homeForRun` also names a marked feature (flag on) with no chat, answered on its page.
-        if (typeof deps.homeForRun === 'function') ({ threadId = null, featureId = null } = (await deps.homeForRun(ref)) || {});
-        else threadId = typeof deps.threadForRun === 'function' ? await deps.threadForRun(ref) : null;
-      } catch { threadId = null; featureId = null; }
+        threadId = typeof deps.threadForRun === 'function' ? await deps.threadForRun(ref) : null;
+      } catch { threadId = null; }
       if (token !== st.visit) return;            // the home was left during the lookup (another chat, another page): no late jump
       if (threadId && follow) deps.openThread(threadId);
-      else if (follow && featureId && typeof deps.openFeature === 'function') deps.openFeature(featureId);
       else deps.openRunPanel(ref, threadId ? { tab, threadId } : { tab });
     } finally {
       if (st.routing === token) st.routing = false;
@@ -384,13 +366,6 @@ export function createChatHome({ doc, host, heroSlot = null, deps, runsWaitMs = 
     if (token !== st.visit) return;
     if (Array.isArray(got)) actions.setPins({ pins: got });   // null = keep the row's default (Shaper)
   }
-  async function loadPlans(token) {
-    let list = [];
-    try { list = typeof deps.plans === 'function' ? await deps.plans() : []; } catch { list = []; }
-    if (token !== st.visit) return;
-    st.plans = Array.isArray(list) ? list.slice(0, 30) : [];
-    if (st.tab === 'plans') renderPanel();
-  }
   // Run presets (#712 slice 2): the viewer's presets as chips, fresh per visit.
   function paintPresets() { presetsUi.render({ presets: st.presets?.presets || [], target: st.presets?.target || null, workflowNames: st.presets?.workflowNames ?? null }); }
   async function loadPresets(token) {
@@ -419,7 +394,6 @@ export function createChatHome({ doc, host, heroSlot = null, deps, runsWaitMs = 
     const token = ++st.visit;
     st.threads = null;
     st.workflows = null;
-    st.plans = null;
     st.presets = null;
     st.panelSig = '';
     const stored = readTab();
@@ -440,7 +414,6 @@ export function createChatHome({ doc, host, heroSlot = null, deps, runsWaitMs = 
     void loadPins(token);
     void loadPresets(token);
     void loadFlags(token);
-    void loadPlans(token);
     st.tick = clock.setInterval(() => { if (!visible()) { leave(); return; } pullRuns(); }, RUNS_TICK_MS);
   }
   function leave() {
@@ -486,8 +459,6 @@ export function createChatHome({ doc, host, heroSlot = null, deps, runsWaitMs = 
 
   return {
     update,
-    /** A shape-feature / schedules-changed frame: re-read the Plans tab's rows. */
-    refreshPlans() { if (st.visiting) void loadPlans(st.visit); },
     /** The intent add-on's transformSend (every Ask send): a send from the home arms the hero → dock glide. */
     armFlip() { return !!page && page.dataset.view === 'home' && flip.arm(); },
     destroy() {

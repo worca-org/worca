@@ -27,9 +27,7 @@ right after **New run**, and **More** ends the row: when the row is too narrow, 
   workflow. Nothing is sent until you send.
 - **Unpin from the tile.** Right-click a pinned tile (or focus it and press Shift+F10 or the menu key)
   and pick **Unpin**. The next pin moves into the slot.
-- **Shaper is pinned by default.** Someone who never pinned anything gets Shaper
-  ([Shape it first](shape-it-first.md)), which is always on. It can be unpinned like any
-  other pin, and it stays unpinned.
+- **Nothing is pinned by default.** Someone who never pinned anything sees only the built-in tiles.
 - **Per person.** Pins are kept for each signed-in person (one list on a local install), in
   `settings.json` under `chatHomePins`, through `GET` / `PUT /api/chat-home/pins`.
 - **Deleted or hidden workflows.** A pinned workflow that the workflow list no longer holds (deleted,

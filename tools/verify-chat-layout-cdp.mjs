@@ -311,10 +311,10 @@ try {
     if (msgs.length) out.last = R(msgs[msgs.length - 1]);
     // Corners inside a card: none past the card's own 8px, none a pill (radius ≥ half the short side on a non-square box
     // at least 12px tall: a control or a chip; a thinner box is a bar or a track, such as .run-chain-track at 6px with
-    // a 4px token corner, and is not a pill); inside the run proposal none past 6px. Round dots/knobs (square boxes) and
+    // a 4px token corner, and is not a pill). Round dots/knobs (square boxes) and
     // the shared .switch track are allowed.
     for (const card of page.querySelectorAll(CARDS)) {
-      const cap = card.matches('.ask-rp') ? 6 : 8;
+      const cap = 8;
       for (const e of card.querySelectorAll('*')) {
         if (e.closest('.switch')) continue;
         // A graph node is drawn in the zoomed .gv-world: its box is scaled, so its corner is too.

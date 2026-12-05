@@ -4,9 +4,8 @@
 // fetch.
 import { icon, runIcon, RUN_ICON } from './icons.mjs';
 import { copyButton } from './copy-button.mjs';
-import { CREATE_PR_LABEL, createPrLabel, VIEW_PRS_LABEL, viewPrLabel } from './ship-words.mjs';
+import { CREATE_PR_LABEL, VIEW_PRS_LABEL, viewPrLabel } from './ship-words.mjs';
 import { isSafeHref } from './actions-view.mjs';
-import { prExemptText } from '../../src/shared/pr-auto.mjs';
 import { sequenceStopAlso } from '../../src/shared/run-sequence-words.mjs';
 
 // Watch PR (#619), moved from app.js: the route and the Overview's PR rows read one wording.
@@ -267,32 +266,22 @@ function workspaceHead(f) {
     after: f.canCreatePr ? [btn('ship', CREATE_PR_LABEL, { primary: true, icon: 'pr-create' })] : [] };
 }
 
-/** One ship flow (slice 2): a feature's or a chain's head, in workspaceHead's shape. `state`: groupModel's; `prs`:
- *  groupPrList(row). Create PR while no run has a PR; View PR ▾ for one PR, View PRs ▾ for several; while the group
- *  is still ready (a partly shipped chain) Create PR stays as a head button beside them. Shaper requirements s3:
- *  `unmarked` (a feature's unmarked agreed requirements) locks every Create PR, as the Ship card's ledger does. `ship`
- *  (a small-runs feature: {n, blocked, reason} of its ledger) names the N PRs and locks with the ledger's reason instead.
+/** One ship flow (slice 2): a chain's or a user group's head, in workspaceHead's shape. `state`: groupModel's;
+ *  `prs`: groupPrList(row). Create PR while no run has a PR; View PR ▾ for one PR, View PRs ▾ for several; while the
+ *  group is still ready (a partly shipped chain) Create PR stays as a head button beside them.
  *  Plan 04 C10: `owned` (a run sequence, whose pull request the sequence opens) draws no Create PR; View PR still shows
  *  when a member has one. `stop` (the sequence's stop: { alsoSkips }) adds its three answers after the PR control:
  *  Cancel the rest (quiet), Skip (titled with what it also leaves out), Retry (the primary). */
-export function groupHead({ state, prs, unmarked = 0, ship = null, stop = null, owned = false }) {
+export function groupHead({ state, prs, stop = null, owned = false }) {
   const ready = state === 'ready' && !owned;
-  const label = ship ? createPrLabel(ship.n) : CREATE_PR_LABEL;
-  const lock = ship ? (ship.blocked ? ship.reason || '' : '') : unmarked > 0 ? `Mark every requirement before you create the PR · ${unmarked} left` : '';
-  // Shaper slice 7 (D8): a small-runs lock travels as `tip` (a styled tip, drawn above the button), never a native title.
-  const how = ship ? 'tip' : 'title';
   const also = stop ? sequenceStopAlso(stop.alsoSkips) : '';
   const answers = stop ? [btn('seq-cancel', 'Cancel the rest', { quiet: true }), btn('seq-skip', 'Skip', also ? { title: also } : {}),
     btn('seq-retry', 'Retry', { primary: true })] : [];
-  if (!prs.length) {
-    return { ...NONE, key: 'group', cta: ready ? { state: 'create', ...(ship ? { label } : {}), ...(lock ? { disabled: true, quiet: true, [how]: lock } : {}) } : null,
-      ...(answers.length ? { after: answers } : {}) };
-  }
+  if (!prs.length) return { ...NONE, key: 'group', cta: ready ? { state: 'create' } : null, ...(answers.length ? { after: answers } : {}) };
   const cta = prs.length === 1
     ? { state: prs[0].merged ? 'merged' : 'view', href: prs[0].url, menu: true }
     : { state: 'view', label: VIEW_PRS_LABEL, menu: true, ws: true };
-  return { ...NONE, key: 'group', cta,
-    after: [...answers, ...(ready ? [btn('ship', label, lock ? { disabled: true, [how]: lock, icon: 'pr-create' } : { primary: true, icon: 'pr-create' })] : [])] };
+  return { ...NONE, key: 'group', cta, after: [...answers, ...(ready ? [btn('ship', CREATE_PR_LABEL, { primary: true, icon: 'pr-create' })] : [])] };
 }
 
 /** The route's Watch words (D16): status only; the ▾ menu edits Watch. */
@@ -354,21 +343,21 @@ export function landingOf(f) {
 }
 
 /**
- * The run's place in its feature or chain (D3), from app.js groupHomeOf(pid) and the History rows (`histOf`), or
+ * The run's place in its chain or run sequence (D3), from app.js groupHomeOf(pid) and the History rows (`histOf`), or
  * null outside one (a user group's runs are independent). Pure.
  * @param {{ row:{groupKind:string,members:object[]}, member:object, position:number, total:number }|null} home
  */
 export function routeGroupOf(home, { sourceBranch = '', histOf = () => null } = {}) {
   const grp = home && home.row;
   // A run sequence's member 2+ starts from the run before it, as a chain's stacked run does (plan 04).
-  if (!grp || !home.member || !['feature', 'chain', 'sequence'].includes(grp.groupKind)) return null;
+  if (!grp || !home.member || !['chain', 'sequence'].includes(grp.groupKind)) return null;
   const members = grp.members;
   const i = members.indexOf(home.member);
   const prev = i > 0 ? members[i - 1] : null;
   const ph = prev ? histOf(prev.pipelineId) : null;
   const prevBranch = (ph && ph.branch) || '';
   // Started from the previous run's branch: compare the branches when History knows them, else the chain's own flag;
-  // null (unknown) when neither is there (an archived or not yet loaded previous row, a feature member has no flag).
+  // null (unknown) when neither is there (an archived or not yet loaded previous row, a member with no flag).
   const flag = home.member.stacks;
   const buildsOn = !prev ? false : prevBranch ? prevBranch === sourceBranch : typeof flag === 'boolean' ? flag : null;
   const first = i > 0 ? histOf(members[0].pipelineId) : null;
@@ -456,8 +445,6 @@ function prRoute(f) {
   const merged = s === 'MERGED' || (!pr && m.state === 'merged' && !(g && g.buildsOn !== false) && !(!g && f.groupPending));
   const stackedOn = !!pr && !!g && g.shipMode === 'stacked' && g.buildsOn && !!g.prev && !g.prevPrMerged;
   const rows = [branchRow(f)];
-  // C5: the Verifier opens no PR and lands nothing; its route says why instead of promising a pull request.
-  if (!pr && f.prExempt === 'verify') return finish([...rows, row('pr', 'future', txt('Pull request'), txt(prExemptText(f.prExempt)))]);
   if (pr) {
     const one = !!g && g.shipMode === 'one';
     const note = one ? txt(`carries all ${g.total} runs`) : stackedOn ? txt(`stacked on ${g.prev.label}'s pull request`) : [];

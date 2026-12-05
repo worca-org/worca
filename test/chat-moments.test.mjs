@@ -186,9 +186,9 @@ test('cardStatus (05-5, C15): a started run-sequence card is its line: the seque
 });
 
 test('cardStatus: a waiting card always reads "Waiting for you" with the needs-you dot', () => {
-  const types = [null, 'pull-request', 'run-stop', 'changes', 'route', 'req-change', 'metrics', 'policy', 'proxy', 'away', 'schedule', 'model',
+  const types = [null, 'pull-request', 'run-stop', 'changes', 'metrics', 'policy', 'proxy', 'away', 'schedule', 'model',
     'web', 'clone', 'project', 'workspace', 'actions', 'mcp', 'workflow', 'agent-draft', 'script-draft', 'script-approval', 'scope-switch', 'environment',
-    'workflow-build', 'ship'];
+    'workflow-build'];
   for (const type of types) {
     const s = status(block('c1', type, 'proposed', { summary: `About ${type}` }));
     assert.deepEqual([s && s.tone, s && s.line, s && s.mark && s.mark.state], ['wait', 'Waiting for you', 'needs-you'], String(type));
@@ -218,9 +218,6 @@ test('cardStatus: names: the card\'s own title, else its kind word', () => {
   assert.equal(status(block('c1', 'model', 'applied', {})).name, 'Proposal');
   assert.equal(status(block('c1', 'workflow-build', 'proposed', { name: 'Review loop' })).name, 'Review loop');
   assert.equal(status(block('c1', 'workflow-build', 'saved', {})).name, 'Plan');
-  assert.equal(status(block('c1', 'ship', 'proposed', { title: 'Billing' })).name, 'Billing');
-  assert.equal(status(block('c1', 'ship', 'applied', { feature: { title: 'Billing' } })).name, 'Billing');
-  assert.equal(status(block('c1', 'ship', 'applied', {})).name, 'Ship');
   assert.equal(status(block('c1', 'question', 'answered', {})).name, 'Question');
 });
 
@@ -233,8 +230,6 @@ test('cardStatus: a card that is done keeps its kind word, with no time', () => 
   assert.equal(status(block('c1', 'clone', 'cloning', {})).tone, 'other');
   const plan = status(block('c1', 'workflow-build', 'saved', {}));
   assert.deepEqual([plan.tone, plan.line, plan.mark], ['ok', 'Plan', null]);
-  const ship = status(block('c1', 'ship', 'applied', {}));
-  assert.deepEqual([ship.tone, ship.line, ship.mark.state], ['ok', 'Ship', 'ready']);
 });
 
 test('cardStatus: question: Answered after, Not answered when closed', () => {
@@ -268,6 +263,41 @@ test('cardStatus: the result holds a tone, a name, the state words and a mark, n
   assert.deepEqual(Object.keys(status(block('c1', 'progress', 'tracked', {}), runEl('ready', 'Ready'))).sort(), ['line', 'mark', 'name', 'tone']);
 });
 
+test('the old Shaper cards (ship, route, req-change) are closed lines, never moments; changes stays one (plan 08, 08-6)', () => {
+  for (const type of ['ship', 'route', 'req-change']) {
+    assert.equal(MOMENT_CARD_TYPES.has(type), false, type);
+    assert.equal(NOT_MOMENT_CARD_TYPES.has(type), true, type);
+  }
+  assert.equal(MOMENT_CARD_TYPES.has('changes'), true);
+});
+
+test('cardStatus: an old Shaper card drawn as a closed line waits for nobody (plan 08, D14): no status, no needs-you tick', () => {
+  for (const over of [{ shape: { perspectives: ['product'] } }, { nudge: { size: 'large' } }]) {
+    for (const state of ['proposed', 'failed']) {
+      assert.equal(status(block('c1', null, state, { title: 'Fix login', ...over })), null, `${Object.keys(over)[0]} ${state}`);
+    }
+  }
+  for (const over of [{ featureId: 3 }, { landing: { kind: 'next-plan' } }, { landing: { kind: 'extra-run' } }]) {
+    assert.equal(status(block('c1', 'changes', 'proposed', { title: 'Invites', ...over })), null, JSON.stringify(over));
+  }
+  // The live ones still wait: a plain proposal, and a Changes card of a plain run (a round or a follow-up).
+  assert.equal(status(block('c1', null, 'proposed', { title: 'Fix login' })).line, 'Waiting for you');
+  for (const kind of ['round', 'follow-up']) {
+    assert.equal(status(block('c1', 'changes', 'proposed', { title: 'x', landing: { kind } })).tone, 'wait', kind);
+  }
+  // A nudge card scheduled before the upgrade is a plain pending run (review cycle 2, M1): a status like any scheduled card.
+  assert.deepEqual(status(block('c1', null, 'scheduled', { title: 'Fix login', nudge: { size: 'large' } })),
+    status(block('c1', null, 'scheduled', { title: 'Fix login' })));
+  assert.notEqual(status(block('c1', null, 'scheduled', { title: 'Fix login' })), null);
+  // A started old proposal is still its run: its run's status.
+  assert.equal(status(block('c1', null, 'started', { title: 'Fix login', shape: {} }), runEl('ready', 'Ready')).line, 'Ready');
+  // The turn's status skips it: a closed old card next to a done card reads the done card.
+  const turn = { key: 'm:u1', user: { id: 'u1', role: 'user', text: 'x' }, rows: [{ id: 'a1', role: 'assistant', text: 'ok', blocks: [
+    block('c1', null, 'proposed', { title: 'Old', shape: {} }), block('c2', 'model', 'applied', { summary: 'Model' })] }] };
+  const s = momentStatus(turn, { cardEl: () => node() });
+  assert.notEqual(s && s.tone, 'wait');
+});
+
 test('cardStatus: receipts, files, commands, design cards and an unknown type give null', () => {
   for (const type of [...NOT_MOMENT_CARD_TYPES, 'something-new']) {
     for (const state of ['proposed', 'failed']) assert.equal(status(block('c1', type, state, { title: 'x' })), null, `${type} ${state}`);
@@ -275,7 +305,7 @@ test('cardStatus: receipts, files, commands, design cards and an unknown type gi
 });
 
 test('cardStatus: declined, dismissed and superseded cards give null', () => {
-  for (const type of [null, 'progress', 'question', 'model', 'ship', 'workflow-build']) {
+  for (const type of [null, 'progress', 'question', 'model', 'workflow-build']) {
     for (const state of ['declined', 'dismissed', 'superseded']) assert.equal(status(block('c1', type, state, { title: 'x' })), null, `${type} ${state}`);
   }
 });

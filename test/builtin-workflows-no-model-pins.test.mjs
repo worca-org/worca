@@ -5,7 +5,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { readWorkflow } from '../src/core/workflows.mjs';
-import { RESERVED_WORKFLOW_IDS, SHAPE_REQ_WORKFLOW_IDS, SHAPE_SLICE_REQ_WORKFLOW_IDS, AUTO_WORKFLOW_ID } from '../src/core/graph/builtin-workflows.mjs';
+import { RESERVED_WORKFLOW_IDS, AUTO_WORKFLOW_ID } from '../src/core/graph/builtin-workflows.mjs';
 import { BUILD_PLAN_WORKFLOW_ID } from '../src/core/graph/build-plan-workflow.mjs';
 import { SHAPER_WORKFLOW_ID } from '../src/core/graph/shaper-workflow.mjs';
 
@@ -29,8 +29,7 @@ function* walk(value, path) {
 test('no built-in agent config names a model or an effort (Lean\'s planner sub-agent alias excepted)', async () => {
   // The seeded rows a fresh home holds (Build a plan, plan 03 C8; Shaper, plan 07 C15) are walked too: readWorkflow reads
   // them from the DB.
-  const ids = [...RESERVED_WORKFLOW_IDS.filter((id) => id !== AUTO_WORKFLOW_ID), ...SHAPE_REQ_WORKFLOW_IDS, ...SHAPE_SLICE_REQ_WORKFLOW_IDS,
-    BUILD_PLAN_WORKFLOW_ID, SHAPER_WORKFLOW_ID];
+  const ids = [...RESERVED_WORKFLOW_IDS.filter((id) => id !== AUTO_WORKFLOW_ID), BUILD_PLAN_WORKFLOW_ID, SHAPER_WORKFLOW_ID];
   const hits = [];
   let agents = 0;
   for (const id of ids) {
@@ -50,11 +49,4 @@ test('no built-in agent config names a model or an effort (Lean\'s planner sub-a
   assert.deepEqual(hits, [], hits.join('\n'));
   const lean = (await readWorkflow('wf_lean_build')).nodes.find((n) => n.id === 'n_plan');
   assert.equal(lean.config.subagentModel, 'sonnet', 'the allow-entry is still the one pin');
-});
-
-test('Shaper names its second opinion instead of pinning it', async () => {
-  for (const id of ['wf_shape', 'wf_shape_ux', ...SHAPE_REQ_WORKFLOW_IDS]) {
-    const roles = (await readWorkflow(id)).nodes.find((n) => n.id === 'n_roles');
-    assert.equal(roles.config.roleReview.secondOpinion, 'product', id);
-  }
 });

@@ -457,26 +457,27 @@ test('call() reads deps.turnOrigin: run-event checks the allow list, any other o
 
 test('propose_changes is listed when the chat follows a run, with no perspectiveKeys, and not when it follows none; route_message and change_requirement are in no tool list', async () => {
   const seen = [];
-  const shapeTools = (follows, verdict) => ({ follows: () => follows, check: (kind, input) => { seen.push([kind, input]); return verdict; } });
+  // The plain bundle (run-changes-deps.mjs, plan 08 D18): its check takes the input alone.
+  const runChanges = (follows, verdict) => ({ follows: () => follows, check: (...args) => { seen.push(args); return verdict; } });
   const on = { chatActions: {} };
   const names = (deps) => createAskTools({ ...fake, ...deps }).list().map((d) => d.name).filter((n) => ['propose_changes', 'route_message', 'change_requirement'].includes(n));
-  assert.deepEqual(names({ ...on, shapeTools: shapeTools(true, { ok: true }) }), ['propose_changes']);
-  assert.deepEqual(names({ ...on, shapeTools: { ...shapeTools(true, { ok: true }), smallRuns: true } }), ['propose_changes'], 'no change_requirement, whatever the bundle says');
-  assert.deepEqual(names({ ...on, shapeTools: shapeTools(false, { ok: true }) }), [], 'a thread that follows nothing');
-  assert.deepEqual(names({ shapeTools: shapeTools(true, { ok: true }) }), [], 'no chatActions bundle');
-  const def = createAskTools({ ...fake, ...on, shapeTools: shapeTools(true, { ok: true }) }).list().find((d) => d.name === 'propose_changes');
+  assert.deepEqual(names({ ...on, runChanges: runChanges(true, { ok: true }) }), ['propose_changes']);
+  assert.deepEqual(names({ ...on, runChanges: { ...runChanges(true, { ok: true }), smallRuns: true } }), ['propose_changes'], 'no change_requirement, whatever the bundle says');
+  assert.deepEqual(names({ ...on, runChanges: runChanges(false, { ok: true }) }), [], 'a thread that follows nothing');
+  assert.deepEqual(names({ runChanges: runChanges(true, { ok: true }) }), [], 'no chatActions bundle');
+  const def = createAskTools({ ...fake, ...on, runChanges: runChanges(true, { ok: true }) }).list().find((d) => d.name === 'propose_changes');
   assert.equal(def.description, 'When the user asks to change the work of a finished run this chat follows, put a Changes card in the chat. worca picks where it lands: a new round on the same branch (and the same pull request), or a follow-up run from the base once merged. Nothing starts until the user presses the card\'s button. Never for a question, a summary or thanks. Returns {ok:true} or {ok:false, error} saying why not. Only from your own turn.');
   assert.equal(def.inputSchema.properties.pipelineId.description, 'the run (8-hex id) this chat follows');
   await assert.rejects(createAskTools({ ...fake, ...on }).call('propose_changes', { pipelineId: 'aaaa0001', request: 'x' }), /propose_changes: unavailable/);
   for (const n of ['route_message', 'change_requirement']) {
-    await assert.rejects(createAskTools({ ...fake, ...on, shapeTools: { ...shapeTools(true, { ok: true }), smallRuns: true } }).call(n, {}), new RegExp(`unknown tool: ${n}`));
+    await assert.rejects(createAskTools({ ...fake, ...on, runChanges: { ...runChanges(true, { ok: true }), smallRuns: true } }).call(n, {}), new RegExp(`unknown tool: ${n}`));
   }
-  const ok = await createAskTools({ ...fake, ...on, shapeTools: shapeTools(true, { ok: true }) }).call('propose_changes', { pipelineId: 'aaaa0001', request: 'make it blue' });
+  const ok = await createAskTools({ ...fake, ...on, runChanges: runChanges(true, { ok: true }) }).call('propose_changes', { pipelineId: 'aaaa0001', request: 'make it blue' });
   assert.deepEqual([ok.ok, ok.requested], [true, { kind: 'changes', pipelineId: 'aaaa0001', request: 'make it blue' }]);
-  const no = await createAskTools({ ...fake, ...on, shapeTools: shapeTools(true, { ok: false, error: 'the run is still going' }) })
+  const no = await createAskTools({ ...fake, ...on, runChanges: runChanges(true, { ok: false, error: 'the run is still going' }) })
     .call('propose_changes', { pipelineId: 'aaaa0001', request: 'x' });
   assert.deepEqual(no, { ok: false, error: 'the run is still going' });
-  assert.deepEqual(seen.at(-1), ['changes', { pipelineId: 'aaaa0001', request: 'x' }]);
+  assert.deepEqual(seen.at(-1), [{ pipelineId: 'aaaa0001', request: 'x' }]);
 });
 
 test('list_projects / list_workflows come from the shared catalog', async () => {
@@ -1407,7 +1408,8 @@ test('isByteArtifact agrees with the shared artifact-kind table', () => {
 });
 
 test('propose_run has no shape and no assess, and pr describes no slices', async () => {
-  const { PERSPECTIVE_KEYS } = await import('../src/shared/shape/perspectives.mjs');
+  const { PERSPECTIVES } = await import('../src/shared/review/perspectives.mjs');
+  const PERSPECTIVE_KEYS = PERSPECTIVES.map((p) => p.key);
   const schemaOf = (deps) => createAskTools({ ...fake, ...deps }).list().find((d) => d.name === 'propose_run').inputSchema;
   const today = schemaOf({});
   assert.deepEqual(Object.keys(today.properties), ['projectKey', 'workspaceId', 'noProject', 'workflowId', 'presetId', 'brief', 'source', 'plan', 'title', 'guardrailsId', 'tags', 'memoryScope',

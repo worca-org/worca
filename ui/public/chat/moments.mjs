@@ -14,17 +14,19 @@ import { QUESTION_TYPE } from './question-card.mjs';
 import { SCOPE_SWITCH_TYPE } from './scope-switch-card.mjs';
 import { RUN_QUESTION_TYPE } from '../../../src/shared/run-question.mjs';
 import { SEQUENCE_VERB_DONE } from '../../../src/shared/run-sequence-words.mjs';
+import { oldShaperCard } from '../../../src/shared/old-shaper-card.mjs';
 
 /** Every card type is in one of these two lists, and a test fails for a new type in neither. A card with no type is a
  *  run proposal. These ask for something or stand for work: one colours its turn's tick and adds the card's status line. */
 export const MOMENT_CARD_TYPES = new Set([PROGRESS_CARD_TYPE, QUESTION_TYPE, RUN_QUESTION_TYPE, ...ASK_COMPOSER_CARD_TYPES, SCOPE_SWITCH_TYPE,
-  'ship', 'pull-request', 'run-stop', 'changes', 'route', 'req-change', 'metrics', 'policy', 'proxy', 'away', 'schedule',
+  'pull-request', 'run-stop', 'changes', 'metrics', 'policy', 'proxy', 'away', 'schedule',
   'model', 'web', 'clone', 'project', 'workspace', 'actions', 'mcp', 'workflow', 'script-approval', 'environment',
   'sequence-stop', 'run-sequence']);
 /** And these never show on a moment: receipts and file lists only show what happened; commands are too many to say
- *  anything; a canvas edit is the Workflows chat's and a design card a design chat's, and neither chat has the track. */
+ *  anything; a canvas edit is the Workflows chat's and a design card a design chat's, and neither chat has the track;
+ *  the old Shaper's Ship, Route and requirement-change cards are closed lines now (plan 08, 08-6). */
 export const NOT_MOMENT_CARD_TYPES = new Set(['receipt', 'files', 'command', 'canvas-edit', 'design-round', 'design-questions',
-  'design-sound']);
+  'design-sound', 'ship', 'route', 'req-change']);
 const GONE_STATES = new Set(['declined', 'dismissed', 'superseded']);   // Declined, or a newer proposal replaced it: nothing on its moment
 const DONE_STATES = new Set(['applied', 'saved', 'started', 'scheduled', 'answered']);
 const RUN_DONE = new Set(['ready', 'in-review', 'merged']);
@@ -107,7 +109,7 @@ export function momentDescription(turn, { live = null, busy = false, last = fals
 }
 
 /** One card → its status `{ tone, name, line, mark }`, or null for a card that is no moment card, declined,
- *  dismissed or superseded. `tone`: 'wait' | 'fail' | 'ok' | 'other'; `line`: the state words; `mark`: the status dot's model or null.
+ *  dismissed or superseded, or an old Shaper card (src/shared/old-shaper-card.mjs). `tone`: 'wait' | 'fail' | 'ok' | 'other'; `line`: the state words; `mark`: the status dot's model or null.
  *  A waiting card always reads "Waiting for you"; a run card keeps its live status text. */
 export function cardStatus({ block, el }) {
   const card = block.card || {};
@@ -125,6 +127,9 @@ export function cardStatus({ block, el }) {
       line: (status && status.dataset.text) || (feature ? 'Feature' : 'Run'),
       mark: unknown ? { ...markOf(run), ...PR_UNKNOWN_LOOK } : markOf(run) };
   }
+  // An old Shaper proposal or feature Changes card is one closed line with nothing to press (plan 08, D14): no status.
+  // A scheduled one is still its pending run (a nudge card's plain ticket still fires): a status like any scheduled card.
+  if (oldShaperCard(block) && state !== 'scheduled') return null;
   // Several runs in a row that started (05-5, C15): the card's one line carries the sequence's state and word.
   if (card.type === 'run-sequence' && state === 'started') {
     const status = el && typeof el.querySelector === 'function' ? el.querySelector('.rpc-line[data-line="started"]') : null;
@@ -149,10 +154,6 @@ export function cardStatus({ block, el }) {
   }
   if (state === 'failed') return made('fail', cardTitle(card, 'Proposal'), 'Failed', markOf('failed'));
   if (card.type === 'workflow-build') return made(toneOf(state), cardTitle(card, 'Plan'), 'Plan');
-  if (card.type === 'ship') {
-    const tone = toneOf(state);
-    return made(tone, firstLine(card.title || (card.feature && card.feature.title)) || 'Ship', 'Ship', toneMark(tone));
-  }
   return made(toneOf(state), cardTitle(card, 'Proposal'), 'Proposal');
 }
 

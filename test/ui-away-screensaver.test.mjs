@@ -68,6 +68,16 @@ test('the chat tracker counts replying turns and cards waiting for an OK', () =>
   assert.deepEqual(t.counts(), { chatsReplying: 0, chatProposals: 0 });
 });
 
+test('the chat tracker never counts an old Shaper card left proposed: it waits for nothing (plan 08, D14)', () => {
+  const t = createChatTracker();
+  t.onFrame({ type: 'ask-message', threadId: 'ask_1', message: { blocks: [
+    { kind: 'card', id: 'b1', state: 'proposed', card: { title: 'Old', shape: { perspectives: ['product'] } } },
+    { kind: 'card', id: 'b2', state: 'proposed', card: { title: 'Old', nudge: { size: 'large' } } },
+    { kind: 'card', id: 'b3', state: 'proposed', card: { type: 'changes', featureId: 3 } },
+    { kind: 'card', id: 'b4', state: 'proposed', card: { title: 'New' } }] } });
+  assert.deepEqual(t.counts(), { chatsReplying: 0, chatProposals: 1 });
+});
+
 function setup(state = {}) {
   const dom = new JSDOM('<!doctype html><body><button id="under">under</button></body>', { url: 'http://localhost:4317/', pretendToBeVisual: true });
   const { window: win } = dom;

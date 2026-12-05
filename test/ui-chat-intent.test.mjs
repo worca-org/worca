@@ -322,7 +322,8 @@ test('a workflow on any intent but run is ignored', () => {
 // The role picker's two hooks: the bubble drops the role line, and the controller tells a subscriber about the pin.
 test('splitIntentLead: the role paragraph after the Shaper lead leaves the bubble and comes back as `role`', () => {
   const lead = INTENT_LEADS.shape;
-  assert.deepEqual(splitIntentLead(`${lead}\n\nAsking as: compliance.\n\nUploads fail`), { intent: 'shape', role: 'compliance', text: 'Uploads fail' });
+  // M5 (Δ52): compliance was a small-runs lead and is no lead any more; product is a plain one.
+  assert.deepEqual(splitIntentLead(`${lead}\n\nAsking as: product.\n\nUploads fail`), { intent: 'shape', role: 'product', text: 'Uploads fail' });
   assert.deepEqual(splitIntentLead(`${lead}\n\nAsking as: qa.`), { intent: 'shape', role: 'qa', text: '' });
   assert.deepEqual(splitIntentLead(`${lead}\n\nAsking as: ux.\n\n> From plan.md:\n> x\n\nWhy?`),
     { intent: 'shape', role: 'ux', text: '> From plan.md:\n> x\n\nWhy?' });

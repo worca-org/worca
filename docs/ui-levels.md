@@ -171,7 +171,6 @@ Levels are not Interface modes: no level element carries `data-min-level`; Try n
 | "Set in Advanced mode and still applied" note | S |
 | Target switch (No project · Project) | S — its Workspace button A |
 | Task source (Markdown, Plan), source and feature branch; "Run on the source branch" toggle. A plan handed to the form (Rerun, a chat card) keeps the source on screen at every level | A |
-| "Not sure what to build yet? Try Shaper" under the Markdown source (Shaper) | A |
 | Engine dropdown beside the workflow (greyed-out engines the credential broker refuses) | A — stays visible at every level while a non-Claude engine is picked (rule 2) |
 | Session notice under the Engine dropdown: one line per session of the chosen workflow, how it will run (One session, Labs) | A — stays visible with the Engine dropdown while a non-Claude engine is picked |
 | Runs in (execution environment: Local, E2B sandbox or Local sandbox (Docker)), the chosen sandbox's live status chip (connected · N of cap in use, unreachable, key refused, not set up) and the note when a saved sandbox default does not apply | A — stays visible at every level while a non-Local value is picked (rule 2) |
@@ -194,18 +193,7 @@ The **Auto** workflow option is available for both targets — a project and a w
 | View PR ▾ › Watch | A |
 | Summary card › a live checkout: the Results row with Discard / Unlink | S |
 | Summary card › the Actions row value (`Local copy open · since 18:12`, `Try it on this machine`) and the Actions tab's Download patch | A |
-| Plan approval (Shaper): one step card — head (title + Plan chip), summary, folded shape check, Ask for changes / Full plan / Approve and build / ⋯ (Fix all, Save to plans/, Stop) | all (rule 1) |
-| Plan approval extras: perspectives "edit" (chips + Update plan), Fix all, Save to plans/ | S |
-| Plan approval: Open in New run | A |
-| Split approval (Plan in runs): one step card — head (title + Runs chip), the runs, the outline check, Ask for changes / Approve N runs / ⋯ (Fix all, Don't split, Stop) | all (rule 1) |
-| Split extras: per-run ⋯ (Merge with next, Remove), Undo edits, "Ask me before each run" | S |
-| Split with small runs: one fold row per run (Owns, Starts from, Checked by), the challenge fold, the open-objections question, the Effort row, "Ask the role to confirm" on a refused split; no "Ask me before each run" | all (rule 1) |
-| Small runs, the one card (flag `shaperSmallRuns`): the state line, the steps as one line each, the runs as one-line rows (mark, title, short state word), one primary button, ⋯ (Stop) | all (rule 1) |
-| Small runs, open stops on the one card: one line per open stop or failed run with what it holds up, its step card or Resume; the "N need you" count | all (rule 1) |
-| Small runs, run order: the link bars on pointing at a run row (Chat card, feature page); the run page facts Waits for and Needed by; Show order and its drawing on the feature page's Runs tab | S |
-| Small runs, Start step: the size, the Effort dial (Lean, Balanced, Thorough) with Worca's pick and its reason, the estimate per position, "What it does" and "Gives up" for the picked position, Start shaping | all (rule 1) |
-| Small runs, Story criteria step: the decisions as one question each, one expand / collapse row per role (mark, what the role did, its question), Ask for changes, Agree criteria | all (rule 1) |
-| Run page Overview: Perspective checklists (Shaper): the latest review cycle as one summary line, unmet items open with their evidence, met items behind "Show N met items", earlier cycles behind "Earlier cycles" | S |
+| Run page Overview: Perspective checklists: the latest review cycle as one summary line, unmet items open with their evidence, met items behind "Show N met items", earlier cycles behind "Earlier cycles" | S |
 | Run page: usage-limit notice (reset time, Resume at HH:MM, Cancel) | S |
 | Runs list / glance: "resets HH:MM" / "resumes HH:MM" | S |
 | Runs list: the View menu (Show with counts, Group by, Started by on a shared deployment, Select, Keyboard shortcuts) and its chip; the row and member checkboxes, Select all, Space / ⌘A / Esc; the list keys (↑ ↓ / J K, ↵, → ←, `.`, S, E, Space, ⇧↑ ⇧↓, ⌘A, Esc), `?` and the Keyboard shortcuts sheet; the action bar's Stop and Archive (Undo); the row ⋯ menu's Stop, Archive (Restore on an archived row), View PR and Open feature, each with its key as a hint | S |
@@ -222,7 +210,7 @@ The **Auto** workflow option is available for both targets — a project and a w
 | Run progress hover breakdown: stages with their agents and states, review pass count | A |
 | Workflow graph with status colours, gate pip, End result; Workflow, Overview and Q&A tabs | S |
 | Run header cost and its breakdown (agents, Away mode, Auto workflow, run title; stopped reviews and stopped agent turns apart); the Overview cost card's Away mode share | S |
-| The run card's Away mode note ("Away mode: 5 answers while you were away — 2 to check") and its See the answers, which opens the Q&A tab; each answered question there says who answered it, and its Answered for you list holds Away mode's other answers (gates, workflows, retries, Shaper stops) with their reasons | S |
+| The run card's Away mode note ("Away mode: 5 answers while you were away — 2 to check") and its See the answers, which opens the Q&A tab; each answered question there says who answered it, and its Answered for you list holds Away mode's other answers (gates, workflows, retries) with their reasons | S |
 | Diff tab: the changed files, not the Overview tab (live worktree while running, the final patch after) | S — shows in Simple mode |
 | Folder run (a Folder project): Changes tab, the Folder chip, the "<n> files · on a copy" bar with Discard and Apply to folder, the Apply to folder dialog | S |
 | Run without a project (No project): the Artifacts tab, opened first; the No project chip | S |
@@ -234,7 +222,7 @@ The **Auto** workflow option is available for both targets — a project and a w
 | Running-action pill in the header, sidebar Running actions rows (one tile on the rail) | all — shown only while a service runs |
 | Log filters (source, level, node, cycle) | E |
 | Graph node totals, fan and execution strips, Away mode chips and bands, loop badges | E |
-| Agents tab (a run started with the Shaper's small runs flag: S), worktree row, Auto proposal tunables table | E |
+| Agents tab, worktree row, Auto proposal tunables table | E |
 
 ### History
 
@@ -250,7 +238,7 @@ The **Auto** workflow option is available for both targets — a project and a w
 | History: usage-limit notice | S |
 | Folder run: Changes tab, the Folder chip, the Apply bar and dialog, Discard; the Git / Folder chip on a project's group in the Runs list | S |
 | Run without a project: the Artifacts tab, opened first; the No project group and its chip in the Runs list | S |
-| Overview: Perspective checklists, as on the run page (shaped runs) | S |
+| Overview: Perspective checklists, as on the run page (runs with a role review) | S |
 | Run page head on a project with no remote: Link remote, How to merge | S |
 | Diff pill, inline comments; Create PR / View PR; "Push <source>" (a run on its source branch, instead of a PR); branch line; Artifacts tab | A |
 | Actions tab, Create PR 'Try it first' button and strip | A |
@@ -294,7 +282,7 @@ base branch in once.
 A pull request opened from a Chat card shows the same watch on that card, as its link's tooltip
 (`PR #781 · watched`, `PR #781 · watch stopped`, or just `PR #781` while it is not watched). A fix run, whether
 Watch PR started it or Resolve did, is a round of the run whose PR it fixes: it shows on that run's card, not as a
-card of its own (see [Iterate in the chat](shape-it-first.md#iterate-in-the-chat-s5)). The round says what started
+card of its own. The round says what started
 it (merge conflicts, failing checks, review comments, changes requested) and ends with the outcome: the pushed fix,
 why nothing was pushed, or that the watch gave up after three fix runs. Nothing else is posted: switching the watch,
 a stop that needs a person, and a clean base merge show only in the tooltip.
@@ -461,21 +449,14 @@ missing (`data-needs-git`), at every level.
 | Ask: the Chat page's moment track beside the conversation (one tick per message you sent, its card, the `[` and `]` keys) | S — never level-gated: it only moves through the chat |
 | Ask: the run card's Pause / Resume / Stop, its answer receipt, its result (verdict, changes, top changed files) and the composer's "→ run" direction chip | S — the run card's controls, as on the Running card |
 | Ask: the run card's question (clarify, form, cycle gate, recovery, Auto proposal) | all (rule 1) — its own controls keep the run page's levels (Auto proposal Revise A, tunables E) |
-| Ask: Chat home default pin "Shaper" (can be unpinned, see [Chat home](chat-home.md)) | S |
-| Ask: run card, perspective chips and the Shaper nudge (open decisions, Run as is / Shaper with estimates) | S |
-| Ask: Shaper proposal card — title + label, clamped brief, Project, Base branch, Perspectives, What happens, Advanced (collapsed; its fields keep their own levels), Start planning / Not now / Open in New run | S |
-| Ask: the run card's question, "Use defaults" / "Answer" (shaping runs) | all (rule 1) |
-| Ask: live run card, "Clarify ✓ · Plan ✓ · Refine ✓ while planning", plan file, saved path + Open | S |
-| Ask: live run card, the feature strip of a sliced plan: progress, each slice's state and PR, Review plan / Answer / Open / Resume slice / Re-plan the rest / Cancel the rest / Open the re-plan, "Approve each slice's plan" | S |
-| Ask: run card result, the checklist tally ("Checklist: 3 met · 1 unmet · 1 n/a") on a finished shaped run | S |
+| Ask: run card result, the checklist tally ("Checklist: 3 met · 1 unmet · 1 n/a") on a finished run with a role review | S |
 | Ask: the run card's agent model label, its artifact chips and "All artifacts", Create PR / View PR | A — as on the run page |
 | Ask: the run card's Runs in field (where the proposed run executes) | A — shown at every level when the chat chose a non-Local value |
 | Ask: a run without a project's file list on its run card (Artifacts · n; each file's name, size and Download; "All artifacts") | S — its Artifacts tab is Simple too |
 | Ask: the pull-request card's Watch PR state, as its PR link tooltip (read-only; the switch stays on the run page) | all |
 | Ask: the run card's stopped-watch line (`Watch stopped · …`, View PR, Ask for changes) | all (rule 1) |
-| Ask: the Ask for changes field on finished run, feature, Ship and pull-request cards | all (rule 1) |
-| Ask: the Changes card (`Changes to …`, Start round 2 / Add to Run 3's plan / Add Run 4 / Start Run 4, Not now) | all (rule 1) |
-| Ask: the Route card (`Where does this go?`, Add to … / Own run now / Save for later, Not now) | all (rule 1) |
+| Ask: the Ask for changes field on finished run and pull-request cards | all (rule 1) |
+| Ask: the Changes card (`Changes to …` or `Follow-up to …`, Start round 2 / Start follow-up, Not now) | all (rule 1) |
 | Ask: a PR fix-run card — what started it, the pull request, the outcome | all |
 | Ask: the run card's agent "cycle N" label | E — a loop badge |
 | Ask: a proposal's own schedule (the "Schedule" action and its time), schedule-change cards | S — the answer the user asked for |
@@ -492,8 +473,7 @@ missing (`data-needs-git`), at every level.
 | Ask: the project switch card ("Your turn: pick a project") and the "Switched to …" divider | all (rule 4) |
 | Ask: the chevron on a reply's activity line (`Done · 7.4s · …`) | A when it opens tool rows, E when it opens only sub-agents; the line itself shows at every level |
 | Ask: per-agent lane, the context popover's Agents and Worktrees sections, sub-agent logs | E — a run card carrying Chat's per-agent picks shows its lane at every mode (the picks apply at Start) |
-| Chat home: heading, composer, the New run / Build workflow / Track a run / Write a script tiles, the Add project tile, the one pinned-workflow slot (and More › Pinned), More (Step away), the tabs (Needs you, Running, Recent chats, Plans, Workflows) and their run tiles, the Workflows and Away mode promos | S |
-| Chat home: the Plans tab (Shaper): shaped plans newest first with their state, and each sliced feature's card | S |
+| Chat home: heading, composer, the New run / Build workflow / Track a run / Write a script tiles, the Add project tile, the one pinned-workflow slot (and More › Pinned), More (Step away), the tabs (Needs you, Running, Recent chats, Workflows) and their run tiles, the Workflows and Away mode promos | S |
 | Chat home: the Schedule a run and Explain a diff tiles; More › New workspace, Remember something, Find tasks; the Schedules promo | A — with the page or surface that owns each feature |
 | Chat home: More › Team metrics, Add a model | E — with the Team metrics and Models pages |
 | Getting started: all nine tiles show at every level, ordered Simple → Advanced → Expert; steps 6 and 7 wear "Advanced", steps 8 and 9 "Expert" | S |

@@ -125,7 +125,7 @@ export async function prefillFromProposal(block, ctx, { sourceBranch = '' } = {}
     if (ex && ex.error) throw new Error(ex.error);
     if (ex && Array.isArray(ex.extras) && ex.extras.length) p.extras = ex.extras;
   }
-  // What Start would send for the models and the PR choice (runBodyFromCard), so New run gets the same, slices included.
+  // What Start would send for the models and the PR choice (runBodyFromCard), so New run gets the same.
   const sent = runBodyFromCard(card, { threadId, cardId: block.id }) || {};
   if (isObject(card.preset) && card.preset.id) {
     p.presetId = card.preset.id;   // the preset lane wins over a hold

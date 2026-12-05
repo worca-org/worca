@@ -380,16 +380,6 @@ and pinned routes). See [split-by-feature.md](split-by-feature.md).
 | `ui/public/requirements/requirements.css` | 829 |
 | `ui/public/requirements/requirements.html` | 10 |
 
-## shape ([shape-it-first.md](shape-it-first.md))
-
-| File | Lines |
-|---|---|
-| `ui/public/shape/feature.html` | 2 |
-| `ui/public/shape/shape-it.css` | 680 |
-| `ui/routes/shape/features.mjs` | 143 |
-| `ui/routes/shape/note-answers.mjs` | 41 |
-| `ui/routes/shape/note-fix-runs.mjs` | 50 |
-
 ## mcp-servers ([mcp-servers.md](mcp-servers.md))
 
 | File | Lines |

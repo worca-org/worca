@@ -4,7 +4,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { receiptText, noteAnswer, forgetAnswer, namedAnswer, AGREEMENT_RECEIPT } from '../ui/public/ask/answer-receipt.mjs';
-import * as step from '../ui/public/shape/step-receipt.mjs';
 
 const GATE = { id: 'g1', kind: 'gate', issues: [] };
 const RECOVERY = { id: 'r1', kind: 'recovery', recovery: { cls: 'auth', options: [{ id: 'retry' }, { id: 'pause' }] } };
@@ -23,7 +22,6 @@ const ROWS = [
 for (const [name, pq, payload, , want] of ROWS) {
   test(`receiptText: ${name} → ${want}`, () => {
     assert.equal(receiptText(pq, payload), want);
-    assert.equal(step.stepReceipt(pq, payload), want, 'the Shaper\'s step receipt reads the same words');
   });
 }
 
@@ -33,7 +31,6 @@ test('receiptText: nothing for another kind, a plain plan, an attached ask\'s ot
   assert.equal(receiptText(ATTACHED, { decision: 'retry' }), null);
   assert.equal(receiptText(null, { decision: 'approve' }), null);
   assert.equal(AGREEMENT_RECEIPT, 'Requirements agreed');
-  assert.equal(step.REQUIREMENTS_AGREED, AGREEMENT_RECEIPT, 'the chat card\'s fallback says the same');
 });
 
 test('noteAnswer uses words when given, receiptText when not, and one store serves both paths', () => {
@@ -43,15 +40,11 @@ test('noteAnswer uses words when given, receiptText when not, and one store serv
   assert.equal(namedAnswer('run-w', 'g1').text, 'Run 3: another cycle');
   noteAnswer('run-w', GATE, { decision: 'continue' }, { words: () => null });
   assert.equal(namedAnswer('run-w', 'g1').text, 'Accepted as is', 'words that name nothing fall back to the plain words');
-  const CLARIFY = { id: 'c1', kind: 'questions', questions: [{ id: 'a', question: 'Where?' }] };
-  const one = { answers: [{ id: 'a', question: 'Where?', choice: 'Chat' }] };
-  step.noteAnswer('run-w', CLARIFY, one, { shaping: true });
-  assert.deepEqual(namedAnswer('run-w', 'c1'), { text: 'Clarify · 1 answer', answers: one.answers }, 'the Shaper\'s note lands in this store');
   noteAnswer('run-w', RECOVERY, { decision: 'retry' });
-  assert.equal(step.namedAnswer('run-w', 'r1').text, 'Retried', 'and the Shaper\'s reader reads this one');
-  step.forgetAnswer('run-w', 'r1');
+  assert.equal(namedAnswer('run-w', 'r1').text, 'Retried');
+  forgetAnswer('run-w', 'r1');
   assert.equal(namedAnswer('run-w', 'r1'), null);
-  for (const id of ['g1', 'c1']) forgetAnswer('run-w', id);
+  forgetAnswer('run-w', 'g1');
 });
 
 test('a note on run A\'s question never names run B\'s question with the same id (engine ids repeat across runs)', () => {

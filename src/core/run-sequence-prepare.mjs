@@ -8,7 +8,6 @@ import { basename } from 'node:path';
 import { planForTicket as stagePlan } from './run-plan-start.mjs';
 import { newSequenceId, removeSequenceFiles, sequenceFilesDir, SEQUENCE_LIMITS } from './run-sequences.mjs';
 import { workflowPlanRefusal as planRefusalOf } from '../shared/plan-input.mjs';
-import { resolveShapeRequest } from './shape/run.mjs';
 import { isWorkspaceScanWorkflow } from './graph/builtin-workflows.mjs';
 import { validateMemoryScope } from './memory-sync.mjs';
 
@@ -49,13 +48,11 @@ function shapeRefusal(input) {
 }
 
 /**
- * What startRunHandler refuses about a workflow on every fired member's ticket (no `shape`, no scan target, no
- * `memoryScope`), or null: the Verifier's workflow runs only as a feature's Verifier, the workspace scans start only
- * from the Workspaces view, and Memory defragment needs a memory scope a sequence never carries.
+ * What startRunHandler refuses about a workflow on every fired member's ticket (no scan target, no `memoryScope`), or
+ * null: the workspace scans start only from the Workspaces view, and Memory defragment needs a memory scope a sequence
+ * never carries.
  */
 export function firedWorkflowRefusal(workflowId) {
-  const shape = resolveShapeRequest({ workflowId }, { internal: true });
-  if (!shape.ok) return shape.error;
   if (isWorkspaceScanWorkflow(workflowId)) return 'the workspace scan starts from the Workspaces view';
   return validateMemoryScope({ workflowId, memoryScope: null });
 }
@@ -64,8 +61,8 @@ export function firedWorkflowRefusal(workflowId) {
  * Check a sequence, mint its id and stage its plans (CC3). `deps` = { projectDirOf(key), workModeOf(projectDir),
  * currentBranch(projectDir), branchExists(projectDir, ref), readWorkflow(id), scopePrOpen(projectDir), workflowPlanRefusal,
  * planForTicket, checkShared?, runnableRefusal? }; workflowPlanRefusal and planForTicket default to plan 03's.
- * runnableRefusal(id) answers why the start would refuse a workflow (archived, a disabled plugin's, an invalid graph), or
- * null. checkShared({ shared, projectDir, workflow, workflows, askLink, actor }) answers { shared } (the checked settings
+ * runnableRefusal(id) answers why the start would refuse a workflow (archived, a disabled plugin's, an invalid graph) as
+ * { error, code }, or null; a workflow that is gone (code NOT_FOUND) answers its own sentence alone. checkShared({ shared, projectDir, workflow, workflows, askLink, actor }) answers { shared } (the checked settings
  * every member carries) or { error, status?, code?, fields? }; without it the settings are copied as sent. The first refusal answers (the route answers it 400, or its
  * status). On any refusal after the first staging the sequence's folder is removed.
  * @returns {Promise<{ ok: true, prepared: object } | { ok: false, error: string, status?: number, code?: string }>}
@@ -92,7 +89,7 @@ export async function prepareRunSequence(input, deps) {
     const tpl = typeof workflowId === 'string' && workflowId ? await deps.readWorkflow(workflowId) : null;
     if (!tpl) return fail(`The workflow "${workflowId ?? ''}" no longer exists. Pick another one.`);
     const why = firedWorkflowRefusal(workflowId) || (typeof deps.runnableRefusal === 'function' ? await deps.runnableRefusal(workflowId) : null);
-    if (why) return fail(`The workflow "${workflowId}" cannot run in a run sequence: ${why}.`);
+    if (why) return fail(why.code === 'NOT_FOUND' ? why.error : `The workflow "${workflowId}" cannot run in a run sequence: ${why.error || why}.`);
     templates.set(workflowId, tpl);
   }
   for (const { k, m, workflowId } of members) {

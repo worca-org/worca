@@ -383,17 +383,6 @@ test('Δ3: Away mode armed right after the question event (the harness\'s order)
   assert.equal(wakes(s.thread.id).length, 1, 'a question set after its event still wakes the chat');
 });
 
-test('Δ4: a card with shape or nudge gets no asked wake', async () => {
-  for (const extra of [{ shape: { lead: 'you' } }, { nudge: { size: 'large' } }]) {
-    await idle();
-    const s = setup({ card: { ...CARD, ...extra } });
-    s.ask(PQ());
-    await tick(); await tick();
-    await idle();
-    assert.deepEqual(wakes(s.thread.id), [], JSON.stringify(extra));
-  }
-});
-
 test('Δ11: a wake whose start throws posts the notice and never rejects', async () => {
   await idle();
   let rejections = 0;

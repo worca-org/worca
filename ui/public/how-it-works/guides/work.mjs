@@ -18,7 +18,7 @@ export const WORK_GUIDES = {
       ] },
       { id: 'cards', title: 'Suggested changes are cards', paras: [
         'When Chat proposes something, it shows a card. Nothing changes until you apply it.',
-        'A run card offers Start run to begin now, or Schedule… to begin later.',
+        'A run card offers Start to begin now, or Advanced to change it in New run first.',
       ] },
       { id: 'home', title: 'The Chat home', paras: [
         'Most quick-action tiles only set up the composer, and you still press send. Add project opens the Add project dialog, and Track a run and Explain a diff ask you to pick a run first.',
@@ -26,8 +26,8 @@ export const WORK_GUIDES = {
       ] },
     ],
     controls: [
-      { label: 'Start run', file: 'ui/public/ask-panel.mjs' },
-      { label: 'Schedule…', file: 'ui/public/ask-panel.mjs', find: "'Schedule…')" },
+      { label: 'Start', file: 'ui/public/chat/run-proposal-card.mjs', find: ": 'Start';" },
+      { label: 'Advanced', file: 'ui/public/chat/run-proposal-card.mjs', find: "'Advanced')" },
     ],
   },
 

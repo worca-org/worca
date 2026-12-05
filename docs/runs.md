@@ -288,6 +288,31 @@ line under the pickers shows the direction, for example `me:branch → up/repo m
 alias counts as its real host. [Azure DevOps](azure-devops.md) and [Bitbucket Cloud](bitbucket.md) don't open PRs
 between repositories yet: push to the base repository instead.
 
+### Create a PR when a run finishes
+
+`pr.open` decides whether a finished run opens a PR: **Don't create a PR** (the default), **Create a draft PR** or
+**Create a PR ready for review**. A run takes the first value it finds, in this order:
+
+1. the run's own choice (the **Pull request when done** field in New run's Advanced section, or a Chat card or preset
+   that sets it; only a value you changed is saved as the run's);
+2. the project's setting, or the workspace's (Settings › Project › Pull requests; the Workspace page);
+3. the team policy (`fields`, or `workspaceRuns` for a workspace run);
+4. **Don't create a PR**.
+
+The value is decided once, when the run starts, and saved with it: a later change to a setting never changes a run that
+has started. The run's page shows it under **Pull request**, with where it came from and what happened. A run opens a PR
+only when it ended done with its work committed and has no live PR yet. An error or a stop, uncommitted work, no commits
+and a failed push are all written to the run's log. Runs of the Git automation, Watch PR fixes, rounds, conflict
+resolutions, scans, memory runs, runs on the source branch and runs with no project never open one this way. A run
+started from the CLI (`worca run`) does not either: there is no server to do it.
+
+When this deployment sends PRs as the person who started the run (`WORCA_GH_AS_PERSON`), a starter with no connected
+GitHub account opens nothing: the outcome says why and you get a notification. Worca's own credential is never used for it.
+
+API: `pr: { open? }` in the `POST /api/run` body (a bad value is a 400 and starts nothing), `pr` in
+`GET /api/run-defaults` (the setting with its source; `?workspaceId=` for a workspace), `GET /api/pipelines/:id/pr-auto`
+(the run's saved value and outcome, read-only) and `GET`/`PATCH /api/workspaces/:id/settings` (`{ "pr.open": value | null }`).
+
 ### Watch PR and conflicts
 
 With **Watch PR** on, Worca reads the open PR about once a minute. A failing check, a merge conflict or requested

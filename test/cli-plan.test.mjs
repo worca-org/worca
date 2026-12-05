@@ -164,3 +164,17 @@ test('--plan with --every is refused; with --at it stages the plan with planForT
   assert.equal(fired.plan.title, 'Billing page');
   assert.deepEqual(fired.plan.extras, [request.internal.planPath]);
 });
+
+// Moved from test/cli-shape-plan.test.mjs (plan 08, 08-5, G5): a CLI run cannot answer a `plan` ask, so it pauses (C9).
+test('the CLI question handler pauses on a `plan` ask, ahead of the auto/no-readline early return', () => {
+  const src = readFileSync(CLI, 'utf8');
+  const start = src.indexOf("orch.on('question'");
+  assert.ok(start > 0, 'question handler found');
+  const handler = src.slice(start, src.indexOf('answering = true;', start));
+  const arm = handler.indexOf("kind === 'plan'");
+  const early = handler.indexOf('if (flags.auto || !rl) return;');
+  assert.ok(arm > 0 && early > 0 && arm < early, 'plan arm precedes the early return');
+  const armBody = handler.slice(arm, early);
+  assert.match(armBody, /orch\.pause\(\)/);
+  assert.doesNotMatch(armBody, /orch\.stop\(\)|orch\.answer\(/);
+});

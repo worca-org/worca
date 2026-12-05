@@ -4,11 +4,12 @@
 import { cardTarget, namedOf } from '../../shared/run-card-body.mjs';
 import { RUN_QUESTION_TYPE } from '../../shared/run-question.mjs';
 import { SEQUENCE_VERB_DONE, sequenceStopAlso, sequenceStopHead, sequenceStopLine } from '../../shared/run-sequence-words.mjs';
+import { oldShaperCard } from '../../shared/old-shaper-card.mjs';
 
 /** Run-card fields only worca can start. A task source (`source`, an issue-backed proposal) is NOT one: chat sends its
  *  reference exactly as the browser does (runBodyFromCard). src/core/ask/prompt.mjs renderChatChannelSection tells the
  *  model the same list: change both. */
-export const NATIVE_RUN_EXCLUDES = ['preset', 'shape', 'schedule'];
+export const NATIVE_RUN_EXCLUDES = ['preset', 'schedule'];
 /** Shown when chat has no Open in worca link (no worcaUrl configured): how to get there anyway, and how to add one. */
 export const NO_LINK_HINT = 'Open worca in a browser and pick this conversation under Chat. (A worca operator can add a link here: the chat plugin\'s "Worca address for links" setting.)';
 /** Discord's select menu holds at most 25 options (D12). */
@@ -47,7 +48,6 @@ export function needsWorcaReason(card) {
   const why = [];
   if (c.preset !== undefined && c.preset !== null) why.push('a run preset');
   if (c.schedule !== undefined && c.schedule !== null) why.push('a schedule');
-  if (c.shape !== undefined && c.shape !== null) why.push('a planning shape');
   if (Array.isArray(c.attachments) && c.attachments.length) why.push('attachments');
   if (c.source !== undefined && c.source !== null && !startableSource(c.source)) why.push('a task source chat cannot read');
   return why.length ? why.join(', ') : 'a target chat cannot resolve';
@@ -104,6 +104,11 @@ export function renderCardPost(block, { issue, links }) {
   const c = block.card || {};
   const open = links.thread ? [{ kind: 'link', label: 'Open in worca', url: links.thread }] : [];
   const state = block.state;
+  // An old Shaper proposal or feature Changes card (plan 08, D14): one closed line, nothing to press. A started
+  // proposal is still its run, and a scheduled one its pending run (a nudge card's plain ticket still fires).
+  if (oldShaperCard(block) && state !== 'started' && state !== 'scheduled') {
+    return { state, text: `${c.title ? `**${clip(c.title, 120)}** · ` : ''}_This card is from an earlier version of Worca._`, controls: open };
+  }
   if (c.type === undefined) {
     if (state === 'proposed' && isNativeRunCard(c)) {
       return { state, text: runCardText(block), controls: [

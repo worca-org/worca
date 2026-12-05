@@ -131,12 +131,6 @@ test('History: the Chats column\'s host, a push column that turns into an overla
   assert.match(ruleBody('.ask-wt-row .ask-thread-trash'), /^flex:none;$/, 'the worktree rows keep their trash');
 });
 
-test('the run proposal card takes the text column like every chat card (no width of its own, #959) and its kicker is not monospace (F-27)', () => {
-  assert.match(ruleBody('.chat-page'), /--chat-text-max:760px;/);
-  assert.equal(ruleBody('.chat-convo .ask-msg > .ask-card.ask-rp'), null);
-  for (const sel of ['.ask-rp-kicker', '.ask-rp-from', '.ask-rp-summary']) assert.doesNotMatch(ruleBody(sel), /var\(--mono\)/, sel);
-});
-
 test('command cards take the text column like every chat card (#911, #959)', () => {
   assert.equal(ruleBody('.chat-convo .ask-msg > .ask-card.ask-cmd'), null);
 });

@@ -78,14 +78,14 @@ function fakeStore() {
     poke(runId, type = 'state') { for (const fn of [...subs]) fn(runId, type); } };
 }
 
-test('in the panel: a link with origin card draws no question in the run card; track does; a card with shape does', async () => {
+test('in the panel: a link with origin card draws no question in the run card; track does; a card with shape no longer does (08-6)', async () => {
   const TID = 'ask_00000001';
   const PROPOSAL = (card) => ({ kind: 'card', id: 'card_00000001', state: 'started', runId: 'run-uuid-1', card });
   const cases = [
     { name: 'card', origin: 'card', card: { title: 'Fix login', brief: 'Fix it', workflowId: 'wf_default' }, drawn: false },
     { name: 'track', origin: 'track', card: { title: 'Fix login', brief: 'Fix it', workflowId: 'wf_default' }, drawn: true },
     { name: 'no origin (an older server)', origin: null, card: { title: 'Fix login', brief: 'Fix it', workflowId: 'wf_default' }, drawn: true },
-    { name: 'card with shape (D3)', origin: 'card', card: { title: 'Fix login', brief: 'Fix it', workflowId: 'wf_default', shape: { lead: 'you' } }, drawn: true },
+    { name: 'card with shape (an old Shaper card, 08-6)', origin: 'card', card: { title: 'Fix login', brief: 'Fix it', workflowId: 'wf_default', shape: { lead: 'you' } }, drawn: false },
   ];
   for (const c of cases) {
     _resetChatExtensions();

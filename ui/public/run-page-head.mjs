@@ -9,13 +9,10 @@ export const GROUP_FACTS = Object.freeze([['project', 'Project'], ['runs', 'Runs
 /** The group page's kind chip (clarify answer): the group's kind. */
 export function groupKindWord(row) {
   const k = row && row.groupKind;
-  return k === 'feature' ? 'Feature' : k === 'user' ? 'Group' : k === 'sequence' ? 'Run sequence' : 'Chain';
+  return k === 'user' ? 'Group' : k === 'sequence' ? 'Run sequence' : 'Chain';
 }
 
-export const groupHrefOf = (row) => `${row.groupKind === 'feature' ? '#feature' : '#group'}/${encodeURIComponent(row.groupId)}`;
-
-/** Slice 7 (D6): the one route to a feature's Ship card, on Requirements (app.js reveals it, then drops `/ship`). */
-export const featureShipHref = (featureId) => `${groupHrefOf({ groupKind: 'feature', groupId: featureId })}/requirements/ship`;
+export const groupHrefOf = (row) => `#group/${encodeURIComponent(row.groupId)}`;
 
 /** No second PR mention (D10): the PR bar carries "PR #N", so the page's status line drops " · PR #N". */
 export function pageModel(m) {

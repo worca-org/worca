@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { SEND_FAILED, cardHead, answerSender, questionFocusTarget } from '../ui/public/ask/card-chrome.mjs';
 import { renderGateCard, gateTitle } from '../ui/public/ask/gate-card.mjs';
-import { renderGateCard as renderStepGateCard } from '../ui/public/shape/step-card.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -66,13 +65,6 @@ test('the gate card: head, intro twins, issues, and its own Accept as is / Run a
 test('a gate without stop draws the two dev buttons', () => {
   const { $$ } = mount(renderGateCard, GATE);
   assert.deepEqual($$('.qpanel-foot button').map((b) => b.textContent), ['Accept as is', 'Run another cycle']);
-});
-
-test('the Shaper\'s renderGateCard draws a gate without a stop exactly as this card', () => {
-  const plain = mount(renderGateCard, GATE);
-  const shaper = mount(renderStepGateCard, GATE);
-  assert.equal(shaper.panel.innerHTML, plain.panel.innerHTML);
-  assert.ok(shaper.$('.gate-another'));
 });
 
 function sender(submit) {

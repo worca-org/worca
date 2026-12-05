@@ -125,11 +125,11 @@ test('the other places that turn a row into a folder: Ask worktrees refuse a try
   const { openAskWorktree } = await import('../src/core/ask/worktrees.mjs');
   const th = createThread();
   await assert.rejects(openAskWorktree({ threadId: th.id, runId: t.id }), /workflow-test try/);
-  const { landingFacts } = await import('../src/core/shape/changes.mjs');
-  const facts = landingFacts(t.id, { findPipelineRowById: artifacts.findPipelineRowById, readPrState: () => null, readRunTags: () => [] });
+  const { runLandingFacts } = await import('../src/core/run-changes.mjs');
+  const facts = runLandingFacts(t.id, { findPipelineRowById: artifacts.findPipelineRowById, readPrState: () => null, readRunTags: () => [] });
   assert.equal(facts.run.projectDir, store.testCopyDirFor(key), 'Worca\'s copy, never the person\'s folder');
   const n = await seed(false);
-  const nf = landingFacts(n.id, { findPipelineRowById: artifacts.findPipelineRowById, readPrState: () => null, readRunTags: () => [] });
+  const nf = runLandingFacts(n.id, { findPipelineRowById: artifacts.findPipelineRowById, readPrState: () => null, readRunTags: () => [] });
   assert.equal(nf.run.projectDir, project, 'a normal run: its own folder');
 });
 

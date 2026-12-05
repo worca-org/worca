@@ -137,8 +137,7 @@ export function createRunTile({ doc, snap, onOpen = null, onAnswer = null }) {
     el.dataset.tileKey = String(s.key || '');
     const p = tilePill(s);
     el.classList.toggle('is-need', needsWash(s));
-    // D16: a slice under its feature: "Slice 2 of 3 · Run tags".
-    const title = s.slice ? `Slice ${s.slice.index} of ${s.slice.total} · ${s.slice.title}` : String(s.title || 'Run');
+    const title = String(s.title || 'Run');
     put(name, title);
     open.title = title;
     put(sub, tileSub(s));

@@ -68,7 +68,8 @@ proposal that names a time (see [Scheduled runs](scheduled-runs.md#chat)); **Dec
 **Advanced** name what the proposal changes from your defaults (engine, guardrails, models, pull request, files, tags,
 preset). When **Chat runs: source branch** asks you to choose and the proposal names no branch, **Pick a branch** sits
 on the branch line and Start waits for your pick. **Advanced** opens New run with everything the card holds, to change
-anything before you start. A proposal that suggests shaping the work first keeps the editable form.
+anything before you start. A proposal saved before this card that suggested shaping the work first now reads
+**Not available any more** with its title, and has no buttons.
 
 Several plans to build one after another become one **card for several runs**: the title, the plans (**More** lists
 each run with what it builds on and its files), the project, the number of runs and the workflow, and the branch line
@@ -146,8 +147,8 @@ that question, with **View run**; the proposal's one line above it draws no ques
 - When the question goes away unanswered, the card says why: "Not answered: the run was paused.", "… was stopped.",
   "… failed." or "Not answered: Worca restarted while the run waited." A restart closes every card still open.
 
-A run the chat only follows (track_run), a Requirements feature's run, a pull request's fix run and a shaped run (a
-card started with Shape first) keep the run card's own question and the waiting line. A chat channel shows such a
+A run the chat only follows (track_run), a Requirements feature's run and a pull request's fix run keep the run
+card's own question and the waiting line. A chat channel shows such a
 card as its heading in bold and "Answer it in worca.", with **Open run**. The chat itself sees the card
 on its `cards:` line as `run-question <id> <state> "<heading>"`; only the person answers it.
 
@@ -274,11 +275,10 @@ default harness runs. A step the workflow or the project sets to another harness
 Judgement steps get the top price tier, and mechanical steps the cheapest capable model, Anthropic first, then
 OpenAI. It picks a premium-tier model such as Fable 5.1 only when you name it.
 
-Each pick sits beside the project's own setting, with its reason on hover. Change or reset any of them before
-**Start run**: a row's model opens the harness › provider › model picker, so a step can run on another harness than the
-run's (**inherit** keeps the workflow default). **Default harness**, under Advanced, is where every step set to inherit
-runs; changing it keeps the steps you pinned to a harness. When a step's harness cannot hold the guardrail rules, Start
-asks before it runs without them. The picks apply to that run only. To keep them, turn on **Save as project defaults**.
+A chip next to **Advanced** names the picks (*2 custom models*), and **Start** sends them. To change or reset any of
+them first, open **Advanced**: New run shows them in its Agents section, where a row's model opens the harness ›
+provider › model picker. When a step's harness cannot hold the guardrail rules, Start asks before it runs without them.
+The picks apply to that run only.
 More in [Models](models.md#per-agent-models-for-one-run).
 
 ## Files in the chat

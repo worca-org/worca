@@ -744,7 +744,7 @@ export const COLD_FOLLOWUP_HEADER =
 export function promptHeaderFor(ctx) {
   const c = ctx || {};
   if (c.sessionMode === 'subagents' && (c.resumeSessionId || c.coldRedispatch)) {
-    const followUp = c.questionsAnswered?.length || c.formAnswers?.length || c.formRepair || c.shapeOutlineNote;
+    const followUp = c.questionsAnswered?.length || c.formAnswers?.length || c.formRepair;
     return followUp ? COLD_FOLLOWUP_HEADER : COLD_REDISPATCH_HEADER;
   }
   if (c.coldRedispatch) return COLD_REDISPATCH_HEADER;

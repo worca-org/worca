@@ -44,14 +44,14 @@ export const PERSPECTIVES = Object.freeze([
   perspective({ key: 'devil', label: "Devil's advocate", icon: 'V', help: "Argues the strongest case that the plan's core approach is wrong, and names the simpler alternative. Adds no plan section.", roleRule: "Your role has no checklist: challenge the plan's main decision and its riskiest assumption.", sections: [], effect: {} }),
 ]);
 
-export const PERSPECTIVE_KEYS = Object.freeze(PERSPECTIVES.map((p) => p.key));
+const PERSPECTIVE_KEYS = Object.freeze(PERSPECTIVES.map((p) => p.key));
 
 /** Small runs D6: the Challenger is the existing devil's-advocate perspective, under its own label. */
 export const CHALLENGER_KEY = 'devil';
 export const CHALLENGER_LABEL = 'Challenger';
 
-/** Compliance (small runs B3): a perspective only under the `shaperSmallRuns` flag, so it is not in PERSPECTIVES. It
- *  reviews plans as a role with a rule (no plan section, no checklist) and writes `R-comp` requirements. */
+/** Compliance (small runs B3): a perspective a stored run may name, so it is not in PERSPECTIVES (its flag left with the
+ *  old Shaper, 08-12a). It reviews plans as a role with a rule (no plan section, no checklist) and writes `R-comp` requirements. */
 export const COMPLIANCE_KEY = 'compliance';
 export const COMPLIANCE_PERSPECTIVE = perspective({ key: COMPLIANCE_KEY, label: 'Compliance', icon: 'C', help: 'Rules that apply (personal data, retention, audit) and the proof that must be kept.', roleRule: 'Your role has no checklist: judge whether the plan keeps the rules that apply (personal data, retention, audit) and the proof they need.', sections: [], effect: {} });
 const WITH_COMPLIANCE = Object.freeze(PERSPECTIVES.flatMap((p) => (p.key === 'devops' ? [p, COMPLIANCE_PERSPECTIVE] : [p])));
@@ -65,23 +65,6 @@ const BY_KEY = new Map(WITH_COMPLIANCE.map((p) => [p.key, p]));
 export const perspectiveByKey = (key) => BY_KEY.get(key) || null;
 /** A role key's label: the Challenger's, a perspective's, else the key itself. */
 export const roleLabelOf = (key) => (key === CHALLENGER_KEY ? CHALLENGER_LABEL : perspectiveByKey(key)?.label || key);
-
-/** The sections a plan with these perspectives carries, in §3.1 order, numbered from 1. Product is always on. */
-export function sectionsFor(perspectives) {
-  const picked = new Set(['product', ...(Array.isArray(perspectives) ? perspectives : [])]);
-  const want = new Set(SECTIONS.filter((s) => s.always).map((s) => s.key));
-  for (const k of picked) for (const s of perspectiveByKey(k)?.sections || []) want.add(s);
-  return SECTIONS.filter((s) => want.has(s.key)).map((s, i) => ({ key: s.key, title: s.title, n: i + 1 }));
-}
-
-const HEADING_RE = /^##[ \t]+(?:\d+\.[ \t]*)?(.+?)[ \t]*$/gm;
-
-/** Titles of the sections `perspectives` need that `markdown` has no `## [n.] Title` heading for. */
-export function missingSections(markdown, perspectives) {
-  const have = new Set();
-  for (const m of String(markdown || '').matchAll(HEADING_RE)) have.add(m[1].toLowerCase());
-  return sectionsFor(perspectives).filter((s) => !have.has(s.title.toLowerCase())).map((s) => s.title);
-}
 
 const SECTION_BY_TITLE = new Map(SECTIONS.map((s) => [s.title.toLowerCase(), s.key]));
 const H2_LINE_RE = /^##[ \t]+(?:\d+\.[ \t]*)?(.+?)[ \t]*$/;
@@ -116,27 +99,8 @@ export function splitSections(body) {
   return out.map((s) => ({ key: s.key, title: s.title, start: s.start, text: s.lines.join('\n') }));
 }
 
-/** The picked perspectives that own section `key` — the perspective tag on a `##` heading (V10). Product owns the
- *  always-on Problem and Out of scope; Testing belongs to QA only when QA is picked. */
-export function ownersOf(key, perspectives) {
-  const picked = new Set(['product', ...(Array.isArray(perspectives) ? perspectives : [])]);
-  return PERSPECTIVES.filter((p) => picked.has(p.key) && p.sections.includes(key)).map((p) => p.key);
-}
-
 /** Picked when a shaped run names none (spec D4 fallback: Architect and QA; Product is always on). */
 export const DEFAULT_PERSPECTIVES = Object.freeze(['product', 'architect', 'qa']);
-
-/** The proposal's perspectives (slice 3): Project fit ticked when the project has a house brief, dropped without one
- *  (no chip, no error). Keys stay in PERSPECTIVES order. */
-export function withProjectFit(perspectives, hasBrief) {
-  const keys = new Set((Array.isArray(perspectives) ? perspectives : []).filter((k) => k !== FIT_KEY));
-  return PERSPECTIVE_KEYS.filter((k) => (k === FIT_KEY ? hasBrief === true : keys.has(k)));
-}
-
-/** The chips a card does not offer: Project fit only where the proposal or the run already has it. */
-export const chipsHiddenFor = (picked) => ((Array.isArray(picked) && picked.includes(FIT_KEY)) ? [] : [FIT_KEY]);
-
-const SECTION_TITLE = new Map(SECTIONS.map((s) => [s.key, s.title]));
 
 /**
  * Validate a request's perspective keys (POST /api/run `shape.perspectives`).
@@ -153,84 +117,4 @@ export function normalizePerspectives(raw, { smallRuns = false } = {}) {
   }
   const picked = new Set(['product', ...raw]);
   return { ok: true, perspectives: keys.filter((k) => picked.has(k)) };
-}
-
-/**
- * The Perspectives block of the Planner/Refine prompt (spec D5). '' for an invalid list, so a malformed
- * resume point can never break a prompt. Every rule here is one the shape check (shape.mjs) enforces.
- * `agreedIds` (D14): every agreed requirement id of the feature. With some, the planner is told not to reuse them for
- * checklist items, to number each free-numbered prefix after its highest agreed number, and to name the step that
- * delivers each on a `Covers:` line. With none, the text is unchanged.
- * @param {string[]} perspectives
- * @param {{refiner?:boolean, agreedIds?:string[]}} [opts]
- */
-export function perspectivesBlock(perspectives, { refiner = false, agreedIds = [] } = {}) {
-  const n = normalizePerspectives(perspectives, { smallRuns: true });   // a stored list: Compliance only if the run had it
-  if (!n.ok) return '';
-  const picked = n.perspectives;
-  const label = (k) => perspectiveByKey(k).label;
-  const sections = sectionsFor(picked).map((s) => {
-    const owners = ownersOf(s.key, picked).map(label);
-    return `${s.n}. ${s.title}${owners.length ? ` (${owners.join(', ')})` : ''}`;
-  });
-  const lists = picked.map(perspectiveByKey).filter((p) => p.checklist).map((p) =>
-    `- ${p.label}: \`R-${p.checklist}-1\`, \`R-${p.checklist}-2\`, … (${p.checklistHint}), at the end of ` +
-    p.sections.map((k) => `"${SECTION_TITLE.get(k)}"`).join(' or ') +
-    (p.rules
-      ? `. Write exactly these ${p.rules.length} items, in this order:\n` +
-        p.rules.map((r, i) => `  - \`R-${p.checklist}-${i + 1}\` ${r}`).join('\n')
-      : ''));
-  const hasDecisions = sectionsFor(picked).some((s) => s.key === 'decisions');
-  return '## Perspectives\n\n' +
-    `This plan is written for these perspectives: ${picked.map(label).join(', ')}. A deterministic shape check ` +
-    'reads the plan before a person approves it, so follow these rules exactly.\n\n' +
-    'Use these `##` headings with exactly these titles, in this order (a number prefix such as `## 2. Decisions` ' +
-    'is fine). Add other `##` sections between them where the plan needs them (for example the step-by-step ' +
-    'implementation), and keep "## Clarifications (Q&A)" last:\n\n' +
-    sections.join('\n') + '\n\n' +
-    (lists.length
-      ? 'End each perspective\'s own section with a `### Checklist` heading and 1–8 items, each ' +
-        '`- [ ] R-<prefix>-<n> <one verifiable statement>`, numbered from 1 per prefix:\n\n' + lists.join('\n') +
-        '\n\nProduct needs no checklist.\n\n'
-      : '') +
-    agreedBlock(picked, agreedIds) +
-    'Also:\n' +
-    '- Every list item under "Problem and goal" and "Testing" states a measurable condition (a number, a named ' +
-    'value, or a verb such as returns, shows, rejects, lists).\n' +
-    (hasDecisions
-      ? '- "Decisions" is a Markdown table with a "Decision" column, one row per decision, each stating one choice ' +
-        '(never "TBD", "maybe" or "consider"); each row cites a backticked repo path or says (new).\n'
-      : '') +
-    (picked.includes(FIT_KEY)
-      ? '- "Fit" has two lists, "Reused" and "New": each item names a backticked repo path and one reason.\n'
-      : '') +
-    '- Cite repo paths in backticks (`src/…`, `ui/…`, `test/…`, `docs/…`, optionally with `:line`); write (new) on ' +
-    'the same line for a path that does not exist yet.\n' +
-    '- "Testing" names the test files (`test/…`); each new code file in "Code layout" has a test whose file name ' +
-    'contains that file\'s name.\n' +
-    '- No TODO, TBD or `<…>` placeholders outside code and outside "Open questions".\n' +
-    (refiner
-      ? '\nAs the refiner, check the plan against these rules too. Fix every broken rule in your refined plan and ' +
-        'report it as a minor issue: the person sees the shape check on the plan before approving it.\n'
-      : '') +
-    '\n';
-}
-
-/** The agreed ids paragraph of perspectivesBlock: '' when there are none. */
-function agreedBlock(picked, agreedIds) {
-  const ids = [...new Set((Array.isArray(agreedIds) ? agreedIds : []).filter((id) => typeof id === 'string' && /^R-[a-z]{1,8}-[1-9]\d*$/.test(id)))];
-  if (!ids.length) return '';
-  const top = new Map();                                    // prefix -> highest agreed number
-  for (const id of ids) {
-    const [, prefix, n] = id.split('-');
-    top.set(prefix, Math.max(top.get(prefix) || 0, Number(n)));
-  }
-  // A fixed-rule prefix (Fit) keeps its own 1..N: its items are given verbatim above.
-  const fixed = new Set(picked.map(perspectiveByKey).filter((p) => p.checklist && p.rules).map((p) => p.checklist));
-  const next = [...top].filter(([prefix]) => !fixed.has(prefix)).map(([prefix, n]) => `\`R-${prefix}-${n + 1}\``);
-  return 'These requirement ids are already agreed for this feature: ' + ids.map((id) => `\`${id}\``).join(', ') + '.\n' +
-    '- Never reuse an agreed id for a checklist item. ' +
-    (next.length ? `Number each checklist after the highest agreed number of its prefix: start at ${next.join(', ')}.\n` : '\n') +
-    '- Name the step that delivers each agreed id on a body line (never a heading) that contains `Covers:` and the ids, ' +
-    'for example `- Step 2 · Covers: R-po-1, R-arch-2`. Only `Covers:` lines count as coverage.\n\n';
 }

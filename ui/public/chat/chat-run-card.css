@@ -47,7 +47,6 @@
 .chat-rc-qbody[hidden]{display:none;}
 .chat-rc-q .qpanel{margin-top:0;padding:16px;}
 .chat-rc-q .qpanel-head{display:none;}
-.shape-feature-ask .qpanel:has(.step-head) .qpanel-head{display:none;}   /* the feature page: a step card's head is its one title */
 /* A ~390px card: one column, as the run side panel's (.crp .rd-questions below) — no head gap above the body, the
    question over its answers, the decision over its issues, a severity chip over its text, and answer buttons that wrap
    as whole buttons onto the next row ("Accept & run", "Cancel run"); a label wider than the whole row ("Don't approve
@@ -131,8 +130,6 @@
 .chat-rc-apply:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 .chat-rc-foot{display:flex;align-items:center;gap:8px;margin-top:14px;}
 .chat-rc-foot[hidden]{display:none;}
-.chat-rc-factions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
-.chat-rc-factions[hidden]{display:none;}
 /* A hovered Stop keeps the panel under its red ink (4.81:1; on --hover it is 4.03:1) — the run page's red .rd-stop:hover border. */
 .chat-rc-stop[hidden]{display:none;}
 .chat-rc-err{font-size:12px;color:var(--red-ink);}
@@ -142,7 +139,7 @@
 .run-flow-wrap.chat-rc-well.is-deciding{background-image:none;}
 /* A narrow card (390px) wraps the head instead of pushing "Open run ›" out of the card. */
 .chat-rc .ask-rc-head{flex-wrap:wrap;height:auto;min-height:28px;row-gap:6px;}
-.chat-rc :is(.ask-rc-open, .chat-rc-open){margin-left:auto;}   /* .chat-rc-open: the one card's quiet Open (layout only) */
+.chat-rc .ask-rc-open{margin-left:auto;}
 /* A receipt with no answer list has nothing to expand. */
 .chat-rc-receipt:not(:has(> .chat-rc-receipt-list:not([hidden]))) > summary{list-style:none;cursor:default;}
 .chat-rc-receipt:not(:has(> .chat-rc-receipt-list:not([hidden]))) > summary::-webkit-details-marker{display:none;}

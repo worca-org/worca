@@ -18,7 +18,6 @@ import { getDb } from '../src/core/db.mjs';
 import { getTicket, scheduleStageDir } from '../src/core/scheduler.mjs';
 import { RUN_PLAN_ERRORS as E, planCopyName } from '../src/shared/plan-input.mjs';
 import { PLAN_FOLDER_TAKEN } from '../src/core/run-plan-start.mjs';
-import { SHIPPING } from '../src/core/shape/ship-lock.mjs';
 
 useTempHome(after, 'worca-api-run-plan-');
 const prevMock = process.env.WORCA_MOCK;
@@ -245,28 +244,6 @@ test('Δ1: the card race after staging drops the copy', async () => {
   assert.equal(r.status, 409, JSON.stringify(r.body));
   assert.match(r.body.error, /no longer proposed/);
   await until(() => !existsSync(join(extrasDir(runId), 'plan')));
-});
-
-test('Δ1: the Ship lock taken after staging drops the copy', async () => {
-  const src = await planningRun();
-  setRow(src.id, 'shape_stats = ?', JSON.stringify({ smallRuns: true }));
-  const featureId = `feat-${src.id}`;
-  getDb().prepare(`INSERT INTO shape_features (id, title, project_dir, origin_pipeline_id, outline, workflow_id, created_at, updated_at)
-    VALUES (?, 'F', ?, ?, '{}', 'wf_shape', datetime('now'), datetime('now'))`).run(featureId, dir, src.id);
-  process.env.WORCA_FLAGS = 'requirements,shaperSmallRuns';
-  const runId = nextId();
-  try {
-    const { out: r, hit } = await onMkdir(new RegExp(`orchestrator-extras-${runId}[/\\\\]plan$`), () => { SHIPPING.add(featureId); },
-      () => send({ plan: { text: PLAN } }, { runId, req: { _roundOf: { pipelineId: src.id, round: 2, request: 'more', by: 'ask', kinds: [] } } }));
-    assert.ok(hit(), 'staged');
-    assert.equal(r.status, 409, JSON.stringify(r.body));
-    assert.equal(r.body.code, 'SHIPPING');
-  } finally {
-    SHIPPING.delete(featureId);
-    process.env.WORCA_FLAGS = 'requirements';
-  }
-  await until(() => !existsSync(join(extrasDir(runId), 'plan')));
-  assert.equal(runs.has(runId), false);
 });
 
 test('Δ1: a test try whose runner refuses the orchestrator drops the copy', async () => {

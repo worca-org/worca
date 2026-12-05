@@ -84,11 +84,10 @@ test('every shipped sidecar: required fields, runnable runnerType, v2 typed port
     { name: 'shipped sidecars have progressStage exactly as specified', run: async () => {
       const expect = {
         clarify: 'plan', planner: 'plan', refiner: 'plan', planReviewer: 'plan',
-        requirementsDrafter: 'plan', requirementsReviewer: 'plan', requirementsRefiner: 'plan',
         architect: 'plan', architectSetup: 'plan',
         planSizer: 'plan', planWriter: 'plan', planSweep: 'plan',
         decomposer: 'build', implementer: 'build', testWriter: 'build',
-        reviewer: 'review', workspaceReviewer: 'review', featureVerifier: 'review',
+        reviewer: 'review', workspaceReviewer: 'review',
         manualTestsChecklist: 'review', manualWebUiTesting: 'review',
       };
       const { metas } = await listAgents();

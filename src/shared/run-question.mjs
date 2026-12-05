@@ -14,11 +14,9 @@ export const CLOSED_WORDS = Object.freeze({
   other: 'Not answered.' });
 
 /** Whether a run followed through a link of this origin gets its questions as cards (D2): a card's Start or a
- *  sequence's member. A card with `shape` (D3) or `nudge` (a nudge started with Shape first is a shaped run, v3 Δ7)
- *  keeps today's path: its run card draws the question. 08-6 removes that arm. */
-export function runQuestionsAsCards({ origin, card = null } = {}) {
-  if (origin !== 'card' && origin !== 'sequence') return false;
-  return !(card && (card.shape || card.nudge));
+ *  sequence's member. */
+export function runQuestionsAsCards({ origin } = {}) {
+  return origin === 'card' || origin === 'sequence';
 }
 
 /** The label of the step that asks: the graph node's, else a step cell's, else the agent, else ''. */

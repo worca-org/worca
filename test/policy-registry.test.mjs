@@ -338,14 +338,12 @@ test('fmtValue shows roles and records in words', () => {
   assert.equal(fmtValue(fieldMeta('setup.networkWait'), { enabled: true, maxWaitMin: 60 }), 'enabled on · maxWaitMin 60');
 });
 
-test('pr.open and pr.slices: default-kind enums in the Runs group', () => {
+test('pr.open: a default-kind enum in the Runs group; pr.slices is no field (plan 08)', () => {
   assert.deepEqual(fieldMeta('pr.open').values, ['none', 'draft', 'ready']);
-  assert.deepEqual(fieldMeta('pr.slices').values, ['each', 'one']);
-  for (const k of ['pr.open', 'pr.slices']) {
-    assert.equal(fieldMeta(k).group, 'runs', k);
-    assert.equal(fieldMeta(k).type, 'enum', k);
-    assert.deepEqual(fieldMeta(k).kinds, ['default'], k);
-  }
+  assert.equal(fieldMeta('pr.open').group, 'runs');
+  assert.equal(fieldMeta('pr.open').type, 'enum');
+  assert.deepEqual(fieldMeta('pr.open').kinds, ['default']);
+  assert.equal(fieldMeta('pr.slices'), null);
   const keys = FIELDS.filter((f) => f.group === 'runs').map((f) => f.key);
   assert.equal(keys.indexOf('pr.open'), keys.indexOf('run.humanInLoop') + 1);
 });
@@ -362,5 +360,13 @@ test('workspaceRuns: pr.slices is dropped with a warning, pr.open is kept', () =
   } });
   assert.deepEqual(doc.workspaceRuns['pr.open'], { kind: 'default', value: 'draft' });
   assert.equal(doc.workspaceRuns['pr.slices'], undefined);
-  assert.ok(warnings.includes('workspaceRuns.pr.slices: not allowed for workspace runs — dropped'), warnings.join(' | '));
+  assert.ok(warnings.includes('workspaceRuns.unknown field pr.slices'), warnings.join(' | '));
+});
+
+test('plan 08 (review focus 5): a file with pr.slices and one known field gives the warning "unknown field pr.slices" and applies the known field', () => {
+  const { doc, warnings } = normalizePolicyDoc({ schema: 1, fields: {
+    'pr.slices': { kind: 'default', value: 'one' }, 'pr.open': { kind: 'default', value: 'draft' },
+  } });
+  assert.deepEqual(warnings, ['unknown field pr.slices']);
+  assert.deepEqual(doc.fields, { 'pr.open': { kind: 'default', value: 'draft' } });
 });

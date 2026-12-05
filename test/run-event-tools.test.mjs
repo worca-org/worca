@@ -38,7 +38,7 @@ const BASE = { limits: ASK_LIMITS, redact: (s) => s, gitAvailable: () => true };
 const FULL_ASK = () => ({ ...BASE, scopeSwitch: {}, listPresets: () => [], scripts: { enabled: true }, composer: {}, design: {},
   models: {}, proxy: {}, clones: {}, projectChanges: {}, workspaceChanges: {}, actions: {}, mcpServers: {},
   web: { search: true, allowedDomains: ['example.com'] }, files: {}, commands: {}, showFiles: {}, chatActions: {},
-  shapeTools: { check: noop, follows: () => true }, chatQuestions: {},
+  runChanges: { check: noop, follows: () => true }, chatQuestions: {},
   tabs: { open: noop, startDesign: noop }, security: { secrets: noop, secretsEnabled: () => true }, envProposals: {},
   chatWidgets: {}, sequences: { validate: noop },
   toolFamilies: [securityToolFamily, chatWidgetsToolFamily, sequenceToolFamily] });

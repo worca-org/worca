@@ -435,15 +435,6 @@ test('revealCard focuses the card\'s first button and returns true; a card not o
   ctx.panel.destroy();
 });
 
-test('revealCard finds an old-form card: buildCardForm sets data-card-id', async () => {
-  const { ctx } = await openWith(CARD);   // unregistered: today's form
-  const form = q(ctx, '.ask-card.ask-rp');
-  assert.equal(form.dataset.cardId, 'card_00000001');
-  assert.equal(ctx.panel.revealCard('card_00000001'), true);
-  assert.ok(form.contains(ctx.doc.activeElement));
-  ctx.panel.destroy();
-});
-
 test('revealCard is on the panel\'s API and on cardCtx; openSchedules steps the side column aside first', async () => {
   let seen = null;
   registerChatCard('run-proposal', (block, c) => { seen = c; const el = c.doc.createElement('div'); el.dataset.cardId = block.id; return { el }; });
