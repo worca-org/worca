@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { lazyLogServer } from './helpers/lazy-log-server.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
@@ -22,8 +23,9 @@ async function boot() {
   const { window } = dom;
   window.Element.prototype.scrollIntoView = function () {};
   let lastWs = null;
+  const server = lazyLogServer();
   window.WebSocket = class { constructor() { this.readyState = 1; this._l = {}; lastWs = this; }
-    send() {} close() {} addEventListener(t, fn) { (this._l[t] ||= []).push(fn); } };
+    send(data) { server.reply(data, recv); } close() {} addEventListener(t, fn) { (this._l[t] ||= []).push(fn); } };
   window.fetch = (url) => String(url).includes('/api/projects')
     ? Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: [{ name: 'proj', path: PROJECT, exists: true }] }) })
     : Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [], pipelines: 0, projects: 0, workspaces: 0 }) });
@@ -35,7 +37,7 @@ async function boot() {
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
   await new Promise((r) => setTimeout(r, 0));
   const open = () => lastWs._l.open?.forEach((fn) => fn());
-  const recv = (obj) => lastWs._l.message.forEach((fn) => fn({ data: JSON.stringify(obj) }));
+  function recv(obj) { lastWs._l.message.forEach((fn) => fn({ data: JSON.stringify(server.stamp(obj)) })); }
   open();
   return { window, recv };
 }

@@ -1221,7 +1221,11 @@ wss.on('connection', (ws, req) => {
     if (msg && typeof msg.type === 'string' && msg.type.startsWith('term-')) { handleTerminalMessage(ws, msg); return; }
     const subId = msg && msg.type === 'subscribe' ? (msg.runId || msg.genId || msg.benchId || msg.instanceId) : null;
     if (subId && runs.has(subId)) {
-      replayEntry(ws, runs.get(subId));
+      replayEntry(ws, runs.get(subId), { logs: msg.logs !== false });
+    }
+    // A page that subscribed without logs asks for them when it shows the run: one frame, not one per line.
+    if (msg && msg.type === 'logs' && typeof msg.runId === 'string' && runs.has(msg.runId)) {
+      sendLogBatch(ws, runs.get(msg.runId));
     }
     const askThreadId = msg && msg.type === 'subscribe' && typeof msg.threadId === 'string' ? msg.threadId : null;
     if (askThreadId && askJobs.has(askThreadId) && askSocketSees(ws, askThreadId)) {
@@ -1267,15 +1271,24 @@ function sendStateSnapshot(ws, entry) {
 // pending id ("answer() ignored"). So a question whose id no longer matches the
 // active pending question is skipped on replay; every other event passes through.
 // A buffered `state` frame is skipped when the closing snapshot will be sent: it is the same run, only older.
-function replayEntry(ws, entry) {
+// `logs: false` leaves out the `log` frames: a page loading shows one run, so the others' lines (hundreds each)
+// wait until it opens them and asks (sendLogBatch).
+function replayEntry(ws, entry, { logs = true } = {}) {
   const pendingId = (entry.pendingQuestion && entry.pendingQuestion.id) || null;
   const snapshots = !!(entry.orch && entry.orch.state && typeof entry.orch.getState === 'function');
   for (const ev of entry.events) {
     if (ev.type === 'question' && ev.id !== pendingId) continue;
     if (ev.type === 'state' && snapshots) continue;
+    if (ev.type === 'log' && !logs) continue;
     send(ws, ev);
   }
   sendStateSnapshot(ws, entry);
+}
+
+// Every buffered `log` frame of a run, in order, as ONE `log-batch` frame. The socket is ordered, so each later
+// `log` frame on it is newer than the batch.
+function sendLogBatch(ws, entry) {
+  send(ws, { type: 'log-batch', runId: entry.id, lines: entry.events.filter((ev) => ev.type === 'log') });
 }
 
 const askBus = new EventEmitter(); askBus.setMaxListeners(0);
@@ -10930,7 +10943,7 @@ export const _testing = {
   setUpdateMockOverride: (v) => { updateMockOverride = typeof v === 'boolean' ? v : null; },
   resetUpdateRequest: () => { updateRequested = false; },
   pkgVersion: RUNNING_VERSION,
-  wireRun, summarizeRuns, replayEntry, scanRequest, fireTicket, afterMembersChanged, markResumedRescan, wireAgentGen, startAgentGen, wireScriptBench, startScriptBench,
+  wireRun, summarizeRuns, replayEntry, sendLogBatch, scanRequest, fireTicket, afterMembersChanged, markResumedRescan, wireAgentGen, startAgentGen, wireScriptBench, startScriptBench,
   chatActions, chatRouter, channelHost, handleChatInbound, enqueueChatWork, answerRun,
   chatNotifier, resumeRun, resolveHljsAssets, resolveBrandIconsDir, resolveEsmAsset, askJobs, startAskTurn, askAgentRelay, askFollowers, askDeleting, resolveAskContext, flipCard, askWebAccessFor, switchThreadScope,
   startCloneJob, followCloneCard, CLONE_JOBS, GIT_ONLY_ROUTES, MARKET_JOBS, pruneMarketJobs, marketJobFailure,

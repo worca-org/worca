@@ -452,6 +452,22 @@ test('replayEntry sends the run once: a buffered state frame is skipped when the
   assert.deepEqual(sent(makeEntry({ id: 'uuid-REPLAY-2', events })), [['log', 'a'], ['state', 'old']]);
 });
 
+test('replayEntry without logs leaves out the log frames; sendLogBatch sends them all, in order, as one frame', () => {
+  const capture = () => { const out = []; return { out, ws: { readyState: 1, OPEN: 1, send: (s) => out.push(JSON.parse(s)) } }; };
+  const events = [{ type: 'log', text: 'a', seq: 1 }, { type: 'exec', seq: 2 }, { type: 'log', text: 'b', seq: 3 }, { type: 'question', id: 'q1', seq: 4 }];
+  const entry = makeEntry({ id: 'uuid-LAZY-1', events, pendingQuestion: { id: 'q1' } });
+  const lazy = capture();
+  _testing.replayEntry(lazy.ws, entry, { logs: false });
+  assert.deepEqual(lazy.out.map((f) => f.type), ['exec', 'question']);
+  const full = capture();
+  _testing.replayEntry(full.ws, entry);
+  assert.deepEqual(full.out.map((f) => f.type), ['log', 'exec', 'log', 'question']);
+  const batch = capture();
+  _testing.sendLogBatch(batch.ws, entry);
+  assert.equal(batch.out.length, 1);
+  assert.deepEqual([batch.out[0].type, batch.out[0].runId, batch.out[0].lines.map((l) => [l.text, l.seq])], ['log-batch', 'uuid-LAZY-1', [['a', 1], ['b', 3]]]);
+});
+
 // Session groups (Task 43): a session's transitions reach the browser live, tagged like every run event.
 test("wireRun forwards 'sessionHost' events verbatim, tagged with the run UUID, status unchanged", () => {
   const entry = makeEntry({ id: 'uuid-SH1' });

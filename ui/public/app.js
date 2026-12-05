@@ -100,6 +100,7 @@ import { logLineClass, logLineTime, serializeLog, cycleSeparatorBefore, newCycle
 import { readLogView, writeLogView, paintLogMsg, applyLogView, syncLogViewSeg } from './log-view.mjs';
 import { logLineVisible, logFacets, compileLogFilter } from './log-filter.mjs';
 import { alreadyApplied, noteBoot } from './ws-seq.mjs';
+import { mergeLogBatch } from './log-batch.mjs';
 import { createAlerts, mountAlertsCard } from './alerts.mjs';
 import { createConnection, paintConnectionBanner } from './connection-state.mjs';
 import { actionError, httpError } from './action-errors.mjs';
@@ -2557,15 +2558,21 @@ function handleServerMessage(msg) {
   // MATERIALIZE a run: each only attaches to one this tab already knows. (A
   // resolution for an unknown run is meaningless, and auto-creating a card would
   // resurrect the phantom.)
-  if ((msg.type === 'subagent' || msg.type === 'stepskills' || msg.type === 'stepgraphify' || msg.type === 'question-resolved' || msg.type === 'night-decision') && !runs.has(msg.runId)) return;
+  if ((msg.type === 'subagent' || msg.type === 'stepskills' || msg.type === 'stepgraphify' || msg.type === 'question-resolved' || msg.type === 'night-decision' || msg.type === 'log-batch') && !runs.has(msg.runId)) return;
   const r = upsertRun({ runId: msg.runId });
   // A reconnect re-subscribes and the server replays the run's buffer: skip what this page
   // already applied, or every earlier log line shows twice (ws-seq.mjs).
   if (alreadyApplied(r, msg)) return;
 
+  // The frame a log line comes from, so a lazily loaded batch can slot in around it (log-batch.mjs).
+  frameSeq = typeof msg.seq === 'number' ? msg.seq : null;
   switch (msg.type) {
     case 'log':
-      onLog(r, msg);
+      // Lazy logs: a run subscribed without them takes no line until its batch arrives (onLogBatch).
+      if (!r.logsLazy) onLog(r, msg);
+      break;
+    case 'log-batch':
+      onLogBatch(r, msg);
       break;
     case 'question':
       onQuestion(r, msg);
@@ -2610,6 +2617,7 @@ function handleServerMessage(msg) {
     default:
       break;
   }
+  frameSeq = null;
 
   updateNavCounts();
   // If the user is already on the Runs view, repaint its list now.
@@ -2737,8 +2745,11 @@ function onHello(msg) {
     // hello, so they get subscribed here only if a reconnect re-lists them.)
     if (nonTerminal && ws && state.wsReady && !state.helloSubscribed.has(r0.runId)) {
       state.helloSubscribed.add(r0.runId);
+      // Lazy logs: a run whose lines this tab never took is subscribed without them; showing it asks (ensureRunLogs).
+      const lazy = (rr.kind || 'run') === 'run' && (rr.logsLazy || !rr.logLines.length);
+      if (lazy) { rr.logsLazy = true; rr.logsAsked = false; }
       try {
-        ws.send(JSON.stringify({ type: 'subscribe', runId: r0.runId }));
+        ws.send(JSON.stringify(lazy ? { type: 'subscribe', runId: r0.runId, logs: false } : { type: 'subscribe', runId: r0.runId }));
       } catch {
         /* ignore */
       }
@@ -6277,21 +6288,12 @@ function liveLinesOf(r) {
 // Per-run log: push to the model; the open run page mirrors the line into its own pane.
 // Filtering is render-time only: the model keeps every line, so changing a
 // filter never loses history.
+// The seq of the server frame being applied (handleServerMessage sets it around its switch), null otherwise.
+let frameSeq = null;
+
 function onLog(r, msg) {
-  const text = msg.text;
-  if (text === undefined || text === null) return;
-  const rec = {
-    ts: msg.ts != null ? msg.ts : Date.now(), source: msg.source, level: msg.level, text, sub: !!msg.sub,
-    ...(msg.nodeId != null ? { nodeId: msg.nodeId } : {}),
-    ...(msg.executionId != null ? { executionId: msg.executionId } : {}),
-    ...(msg.stepIndex != null ? { stepIndex: msg.stepIndex } : {}),
-    ...(msg.cycle != null ? { cycle: msg.cycle } : {}),
-    ...(msg.stream ? { stream: msg.stream } : {}),
-    ...(msg.path != null ? { path: msg.path } : {}),
-    ...(msg.kind != null ? { kind: msg.kind } : {}),
-    ...(typeof msg.desc === 'string' && msg.desc ? { desc: msg.desc } : {}),
-    ...(typeof msg.session === 'string' && msg.session ? { session: msg.session } : {}),   // a session's main-agent line (Task 60)
-  };
+  const rec = logRecOf(msg, typeof msg.seq === 'number' ? msg.seq : frameSeq);
+  if (!rec) return;
   r.logLines.push(rec);
   if (r.logLines.length > MAX_LOG_LINES) r.logLines.shift();
   noteLiveLine(r, rec);
@@ -6302,6 +6304,56 @@ function onLog(r, msg) {
   // reach the detail too. rdAppendLogFrame re-reads r.logLines' tail, which the
   // push above just wrote, and no-ops unless this run's detail is open.
   if (rdOpenRun() === r) rdAppendLogFrame(r);
+}
+
+/** One log record from a `log` frame (or a line the page writes itself); `seq` is the frame it came from. */
+function logRecOf(msg, seq) {
+  const text = msg.text;
+  if (text === undefined || text === null) return null;
+  return {
+    ts: msg.ts != null ? msg.ts : Date.now(), source: msg.source, level: msg.level, text, sub: !!msg.sub,
+    ...(msg.nodeId != null ? { nodeId: msg.nodeId } : {}),
+    ...(msg.executionId != null ? { executionId: msg.executionId } : {}),
+    ...(msg.stepIndex != null ? { stepIndex: msg.stepIndex } : {}),
+    ...(msg.cycle != null ? { cycle: msg.cycle } : {}),
+    ...(msg.stream ? { stream: msg.stream } : {}),
+    ...(msg.path != null ? { path: msg.path } : {}),
+    ...(msg.kind != null ? { kind: msg.kind } : {}),
+    ...(typeof msg.desc === 'string' && msg.desc ? { desc: msg.desc } : {}),
+    ...(typeof msg.session === 'string' && msg.session ? { session: msg.session } : {}),   // a session's main-agent line (Task 60)
+    ...(seq != null ? { seq } : {}),
+  };
+}
+
+// Lazy logs (log-batch.mjs). The first hello subscribes each live run without its log lines; the page asks for them
+// (`logs`) the first time it shows the run, and the answer is every buffered line in one frame.
+function ensureRunLogs(r) {
+  if (!r || !r.logsLazy || r.logsAsked) return;
+  const ws = state.ws;
+  if (!ws || ws.readyState !== 1) return;   // the next hello subscribes again, and the next paint asks again
+  r.logsAsked = true;
+  try { ws.send(JSON.stringify({ type: 'logs', runId: r.runId })); } catch { r.logsAsked = false; }
+}
+
+function onLogBatch(r, msg) {
+  if (!r.logsLazy || !Array.isArray(msg.lines)) return;
+  const batch = [];
+  for (const line of msg.lines) {
+    const rec = line && typeof line.seq === 'number' ? logRecOf(line, line.seq) : null;
+    if (rec) batch.push(rec);
+  }
+  r.logsLazy = false;
+  r.logsAsked = false;
+  r.logLines = mergeLogBatch(r.logLines, batch, MAX_LOG_LINES);
+  for (const rec of batch.slice(-40)) noteLiveLine(r, rec);   // a script card's live band shows its newest line
+  if (rdOpenRun() !== r) return;
+  // The open detail's log pane and step drawer rebuild from r.logLines (a hidden Logs tab rebuilds on activation).
+  const screen = runDetailState && runDetailState.screen;
+  const logs = screen && screen.querySelector('.rd-sec[data-sec="logs"]');
+  if (logs && logs.hidden) delete logs.dataset.loaded;
+  else if (logs) { rdRepaintLog(logs, r); rdPaintLogFilters(logs, r); }
+  const wf = screen && screen.querySelector('.rd-sec[data-sec="workflow"]');
+  if (wf && !wf.hidden && wf.__drawer && wf.__drawer.isOpen()) rdPaintLogDrawer(wf, r);
 }
 
 // ── Log filtering (source / level / step) ───────────────────────────────────
@@ -23554,7 +23606,9 @@ async function resumeRunFromCard(runId, btn, opts = {}) {
       branchFeature: r.branchFeature,   // carry branch so the resumed card keeps its label
       local: true,
     });
-    await seedResumedLog(data.runId, prevLines, null);  // in-memory pre-pause log → continuous
+    // A run whose lines were never loaded (lazy logs) has only part of its log here: read the saved one instead.
+    const savedRec = r.logsLazy ? (state.historyAll || []).find((h) => h && h.id === pipelineId) : null;
+    await seedResumedLog(data.runId, savedRec ? null : prevLines, savedRec ? historyLogUrl(pipelineId, savedRec) : null);  // in-memory pre-pause log → continuous
     // Old paused run is superseded by the resumed live run — drop it so Running
     // shows only the new card (same pipelineId would otherwise render twice).
     alerts.onResolved(alertRun(r));
@@ -39466,6 +39520,7 @@ function closeGroupPane({ instant = false } = {}) {
 function paintRunDetail(r) {
   const screen = runDetailState.screen;
   if (!screen || !r) return;
+  ensureRunLogs(r);          // a lazily subscribed run's lines arrive once it is on screen
   ensureRdTabs(screen, r);   // builds the pill row + lazy panels exactly once
   paintRdHeader(screen, r);
   paintRdBanners(screen, r);

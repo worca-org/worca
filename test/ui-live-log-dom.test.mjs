@@ -9,6 +9,7 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { lazyLogServer } from './helpers/lazy-log-server.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
@@ -17,12 +18,14 @@ const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
 async function bootLive({ resumeFails = false, hooks = null, beforeImport = null } = {}) {
   let lastWs = null;
+  const server = lazyLogServer();
+  const recv = (obj) => recvOn(lastWs, server, obj);
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
   const { window } = dom;
   window.Element.prototype.scrollIntoView = function () {};
   window.WebSocket = class {
     constructor() { this.readyState = 1; this._listeners = {}; lastWs = this; }
-    send() {} close() {}
+    send(data) { server.reply(data, recv); } close() {}
     addEventListener(t, fn) { (this._listeners[t] ||= []).push(fn); }
   };
   const fetchCalls = [];
@@ -53,9 +56,9 @@ async function bootLive({ resumeFails = false, hooks = null, beforeImport = null
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
   await new Promise((r) => setTimeout(r, 0));
   (lastWs._listeners.open || []).forEach((fn) => fn());
-  const recv = (obj) => (lastWs._listeners.message || []).forEach((fn) => fn({ data: JSON.stringify(obj) }));
   return { window, fetchCalls, recv };
 }
+function recvOn(ws, server, obj) { (ws._listeners.message || []).forEach((fn) => fn({ data: JSON.stringify(server.stamp(obj)) })); }
 const settle = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 const go = (window, hash) => { window.location.hash = hash; window.dispatchEvent(new window.Event('hashchange')); };
 
