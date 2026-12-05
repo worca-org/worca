@@ -1,7 +1,7 @@
 ---
 name: mock-proposal-card-variants
 description: Which Chat run proposal card variants WORCA_MOCK=1 can produce, with the exact message words; read before planning or walking a live proposal-card check
-updated: 2026-12-05T10:42:19.883Z
+updated: 2026-12-05T15:06:19.485Z
 author: Denislav Prinov
 ---
 
@@ -17,6 +17,11 @@ The mock assistant (`mockAsk`, `src/core/engines/mock.mjs`) chooses its branch f
     no picker. For the picker, `PATCH /api/projects/<key>/settings {"chat.sourceBranch":"require"}` ("Chat asks me").
     A stored `ask` reads as `require`; WRITING `ask` is refused with 400. `fixed` plus `chat.sourceBranchFixed` shows
     "Fixed branch: <name>" (`fixedBranchLabel`), and Start sends no branch (the server fills it in).
+- **The markers below are NOT on `dev` or the Shaper Rebuild line** (checked at `ce0b75990`, 2026-12-05, chat-flow
+  refine): `git grep MOCK_MODELS -- src ui tools test` is empty, and `git log --all -S MOCK_MODELS` finds only
+  `1dfb59394` (the compact-cards run branch). On such a branch `mockAsk` knows `MOCK_SLOW` only, and has no
+  `propose_run_sequence` branch at all. Grep before a plan's test relies on a marker; a plan that needs one adds it
+  (matched in `userText`, see "Adding mock markers").
 - **Message markers (compact proposal cards, 2026-12-01):** words in the person's message add fields to the proposal,
   each re-validated by the real `validateProposal`:
   - `MOCK_MODELS`: `nodes.n_plan` = Fable 5.1, which gives the premium warning;
