@@ -2,9 +2,15 @@
 name: chat-card-house-parts
 description: Read before planning or reviewing a Chat card that reuses house parts (failure words, schedule confirms, tips, chips, loop rows, the card cache handle, the docs
 paths: ui/public/ask-panel.mjs, ui/public/chat/*.mjs, ui/public/chat/*.css
-updated: 2026-12-01T05:19:04.639Z
+updated: 2026-12-05T00:09:15.500Z
 author: Denislav Prinov
 ---
+
+**Retiring a card kind: the moment track has its own reader (M5 review, 2026-12-05).** Drawing an old card as a
+closed line in `buildCardNow` or a registered builder does not reach `cardStatus` (`ui/public/chat/moments.mjs`). A
+typeless card falls through to "Proposal", and state `proposed` gives tone `wait`: "Waiting for you" with the amber
+mark on a card with no button. A type in `MOMENT_CARD_TYPES` (`changes`) reads the same. Any change that closes a card
+kind shares ONE predicate between the drawer and `cardStatus` (which returns null for it), with a `chat-moments` row.
 
 **Fit defects the cycle-1 implementation review flagged (2026-12-01).** Each one recurs on any new card or sheet:
 - **A dialog title on a `div.card` loses to `.card h2`.** That rule is `{margin:0 0 18px}`, 0,1,1
