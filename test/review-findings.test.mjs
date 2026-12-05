@@ -172,7 +172,7 @@ test('normalizePicks rejects a 501-character choice and scans at most 16 entries
 
 test('withClarifications adds a line once, replaces the placeholder and makes the section when missing', () => {
   const lines = conflictClarifications(CONFLICTS, [{ id: 'conflict-1', choice: 'Inline' }, { id: 'conflict-7', choice: 'x' }]);
-  assert.deepEqual(lines, ['- **conflict-1**: Modal or inline? → **Inline (decided at plan approval)**']);
+  assert.deepEqual(lines, ['- **conflict-1** — Modal or inline? → **Inline (decided at plan approval)**']);
   const md = '# Plan\n\n## Testing\n\nx\n\n## Clarifications (Q&A)\n\n- No clarifications were required; the task was unambiguous.\n';
   const once = withClarifications(md, lines);
   assert.equal(once, `# Plan\n\n## Testing\n\nx\n\n## Clarifications (Q&A)\n\n${lines[0]}\n`);

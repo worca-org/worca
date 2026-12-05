@@ -250,10 +250,9 @@ export function normalizeTagDimensions(list) {
 /** Did this build read every `skills.required` entry of a doc (the mcpListComplete rule)? An entry it dropped is still
  *  listed by the team: its Team state stays. */
 export function skillsListComplete(warnings = []) {
-  // `fields: not an object; ignored`: the whole fields block was unreadable, so this build read no entry at all.
-  // The em-dash form is what older builds wrote; a stored warning list may still carry it.
+  // `fields: not an object — ignored`: the whole fields block was unreadable, so this build read no entry at all.
   return !warnings.some((w) => typeof w === 'string'
-    && (w === 'unknown field skills.required' || w === 'fields: not an object; ignored' || w === 'fields: not an object — ignored'
+    && (w === 'unknown field skills.required' || w === 'fields: not an object — ignored'
       || (w.startsWith('skills.required:') && !w.endsWith('treated as soft'))));
 }
 
@@ -401,7 +400,7 @@ export function effectiveKind(meta, kind) {
 function normalizeFieldMap(raw, warnings, prefix = '') {
   const out = {};
   if (raw == null) return out;
-  if (!isPlainObject(raw)) { warnings.push(`${prefix || 'fields'}: not an object; ignored`); return out; }
+  if (!isPlainObject(raw)) { warnings.push(`${prefix || 'fields'}: not an object — ignored`); return out; }
   for (const key of Object.keys(raw)) {
     if (prefix === 'workspaceRuns' && fieldMeta(key)?.workspaceRuns === false) { warnings.push(`workspaceRuns.${key}: not allowed for workspace runs; dropped`); continue; }
     const { entry, warning, dropped = [] } = normalizeEntry(key, raw[key]);

@@ -320,7 +320,7 @@ async function conflictRun(onPlan) {
     if (prev === undefined) delete process.env.WORCA_MOCK_CONFLICTS; else process.env.WORCA_MOCK_CONFLICTS = prev;
   }
 }
-const PICK_LINE = '- **conflict-1**: Modal or inline? → **Inline (decided at plan approval)**';
+const PICK_LINE = '- **conflict-1** — Modal or inline? → **Inline (decided at plan approval)**';
 
 test('approve with a pick: a refused answer first changes nothing; the pick lands in Clarifications once, with an audit line', async () => {
   let before = null; let auditBefore = 0;

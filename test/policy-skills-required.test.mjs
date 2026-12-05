@@ -94,8 +94,7 @@ test('skillsListComplete: false while any skills.required entry (or the field) w
   assert.equal(skillsListComplete(['unknown field skills.required']), false, 'an older build that cannot read the field');
   assert.equal(skillsListComplete(['skills.required: kind must be one of default | soft | hard']), false, 'the whole field dropped');
   assert.equal(skillsListComplete(['fields: not an object — ignored']), false, 'the whole fields block unreadable');
-  assert.equal(skillsListComplete(['fields: not an object; ignored']), false, 'the same, as this build words it');
-  assert.ok(normalizePolicyDoc({ schema: 1, fields: [] }).warnings.includes('fields: not an object; ignored'), 'the warning text this rule reads');
+  assert.ok(normalizePolicyDoc({ schema: 1, fields: [] }).warnings.includes('fields: not an object — ignored'), 'the warning text this rule reads');
   assert.equal(skillsListComplete(['skills.required: hard constraints are not enforced by this version; treated as soft']), true);
   assert.equal(skillsListComplete(['workspaceRuns.skills.required: not allowed for workspace runs; dropped']), true);
   assert.equal(skillsListComplete(['mcp.required: x: listed twice; entry dropped', 7, null]), true);

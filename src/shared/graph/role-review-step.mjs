@@ -198,16 +198,16 @@ export function roleRecord(role, round, verdict, expectedIds = [], { requirement
 /** The findings file the sink reads: one section per role, in running order, then (given its path) the
  *  `## Dispositions` contract the sink answers in. */
 export function findingsMarkdown(round, planPath, roles, { dispositionsPath, target = 'plan' } = {}) {
-  const lines = [`# Role reviews: round ${round}`, '', `${roleTargetOf({ target }).reviewedHead}: ${planPath}`, ''];
+  const lines = [`# Role reviews — round ${round}`, '', `${roleTargetOf({ target }).reviewedHead}: ${planPath}`, ''];
   for (const r of roles) {
     lines.push(`## ${r.label}${r.skipped ? ' (skipped: clean last round)' : ''}`, '');
     if (!r.findings.length) lines.push('- No findings.');
     for (const f of r.findings) {
       lines.push(isRequirementConcern(f)
-        ? `- **${f.id}** [requirement concern ${f.requirement}] ${f.title}: for the person; leave the plan as it is`
-        : `- **${f.id}** [${f.severity}] ${f.section ? `${f.section}: ` : ''}${f.title}; fix: ${f.fix}`);
+        ? `- **${f.id}** [requirement concern ${f.requirement}] ${f.title} — for the person; leave the plan as it is`
+        : `- **${f.id}** [${f.severity}] ${f.section ? `${f.section}: ` : ''}${f.title} — fix: ${f.fix}`);
     }
-    for (const c of r.checklist.filter((x) => x.status === 'unmet')) lines.push(`- ${c.id}: unmet, ${c.evidence}`);
+    for (const c of r.checklist.filter((x) => x.status === 'unmet')) lines.push(`- ${c.id}: unmet — ${c.evidence}`);
     lines.push('');
   }
   if (dispositionsPath) lines.push(withoutConcerns(dispositionsBlock(dispositionsPath), roles));

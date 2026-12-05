@@ -1464,8 +1464,8 @@ test('POST /api/pr appends the latest perspective checklist after the Closes lin
   await writeReview(id, 'impl', 1, { issues: [], summary: '', checklist: [item({ status: 'unmet', evidence: 'old' })] });
   await writeReview(id, 'impl', 2, { issues: [], summary: '', checklist: [item(), item({ id: 'R-ux-1', perspective: 'ux', text: 'Empty state.', status: 'na', evidence: 'no UI' })] });
   const section = '<!-- worca:perspective-checklist -->\n## Perspective checklist\n\n' +
-    '- [x] **R-qa-1** Rejects empty input. (test passes)\n' +
-    '- [ ] ~~**R-ux-1** Empty state.~~ (Not applicable: no UI)';
+    '- [x] **R-qa-1** Rejects empty input. — test passes\n' +
+    '- [ ] ~~**R-ux-1** Empty state.~~ — Not applicable: no UI';
 
   let seen = [];
   stubForkRepo(seen);
@@ -1490,7 +1490,7 @@ test('POST /api/pr: a run without checklist rows is unchanged; a run ends with t
   seen = [];
   stubForkRepo(seen);
   assert.equal((await post({ projectKey: betaKey, id: betaId, body: 'Did it.', ...FORK })).status, 200);
-  assert.equal(bodyArg(seen), 'Did it.\n\n<!-- worca:perspective-checklist -->\n## Perspective checklist\n\n- [x] **R-qa-1** T. (e)');
+  assert.equal(bodyArg(seen), 'Did it.\n\n<!-- worca:perspective-checklist -->\n## Perspective checklist\n\n- [x] **R-qa-1** T. — e');
 });
 
 // D22: a slice's PR body starts with its place in the feature.

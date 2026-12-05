@@ -247,8 +247,8 @@ test('rolesForRound skips a role whose only blocking finding is a concern as cle
 test('findingsMarkdown marks a concern for the person; the dispositions block asks only for the plain ids', () => {
   const roles = [roleRecord(CS[0], 1, concernVerdict, [], AGREED)];
   const md = findingsMarkdown(1, '/p/plan.md', roles, { dispositionsPath: '/p/d.json' });
-  assert.match(md, /^- \*\*correctness-1-1\*\* \[requirement concern R-po-1\] Export needs a server: for the person; leave the plan as it is$/m);
-  assert.match(md, /^- \*\*correctness-1-2\*\* \[major\] Missing test; fix: Add it$/m);
+  assert.match(md, /^- \*\*correctness-1-1\*\* \[requirement concern R-po-1\] Export needs a server — for the person; leave the plan as it is$/m);
+  assert.match(md, /^- \*\*correctness-1-2\*\* \[major\] Missing test — fix: Add it$/m);
   const disp = md.slice(md.indexOf('## Dispositions'));
   assert.match(disp, /correctness-1-2/);
   assert.doesNotMatch(disp, /correctness-1-1/);

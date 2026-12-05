@@ -136,10 +136,10 @@ export function checklistMarkdown(list) {
     const id = oneLine(c?.id);
     const text = oneLine(c?.text);
     const ev = oneLine(c?.evidence);
-    if (c?.status === 'met') return `- [x] **${id}** ${text}${ev ? ` (${ev})` : ''}`;
-    if (c?.status === 'na') return `- [ ] ~~**${id}** ${text}~~ (Not applicable${ev ? `: ${ev}` : ''})`;
-    if (c?.status === 'unmet') return `- [ ] **${id}** ${text} (Not met${ev ? `: ${ev}` : ''})`;
-    return `- [ ] **${id}** ${text} (Not reported by the review)`;
+    if (c?.status === 'met') return `- [x] **${id}** ${text}${ev ? ` — ${ev}` : ''}`;
+    if (c?.status === 'na') return `- [ ] ~~**${id}** ${text}~~ — Not applicable${ev ? `: ${ev}` : ''}`;
+    if (c?.status === 'unmet') return `- [ ] **${id}** ${text} — Not met${ev ? `: ${ev}` : ''}`;
+    return `- [ ] **${id}** ${text} — Not reported by the review`;
   });
   return rows.length ? `${CHECKLIST_PR_MARKER}\n## Perspective checklist\n\n${rows.join('\n')}\n` : '';
 }
@@ -148,7 +148,7 @@ export function checklistMarkdown(list) {
 export function checklistFindingsMarkdown(issues) {
   return '## Perspective checklist (added by Worca)\n\n' +
     'The approved plan\'s checklist is not complete. Fix each item below; the reviewer checks them again.\n\n' +
-    issues.map((i) => `- **[${i.severity}]** ${i.title}: ${i.detail} (\`${i.location}\`)`).join('\n') + '\n';
+    issues.map((i) => `- **[${i.severity}]** ${i.title} — ${i.detail} (\`${i.location}\`)`).join('\n') + '\n';
 }
 
 /** The reviewer's prompt block (C5), or '' without items. */
