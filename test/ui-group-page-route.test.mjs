@@ -28,6 +28,18 @@ const handler = (url) => (url.startsWith('/api/run-groups') ? json(GROUPS)
 // The app loads its run groups at boot and again on each reset: no groups then (a failed load keeps the groups it
 // holds); each test's own come with boot()'s run-groups-changed. A feature view an earlier test left mounted reloads
 // on the reset too, so the feature answers are the file's.
+// A run groups request that never answers while its test runs. The shared app keeps ONE run groups request in flight (single
+// flight), so each is answered with no groups when the test ends: a request left hanging would hold up every later test.
+const stalledRequests = [];
+let stallsOver = false;
+const stalledGroups = () => (stallsOver ? json({ groups: [] }) : new Promise((resolve) => { stalledRequests.push(resolve); }));
+beforeEach(() => { stallsOver = false; });
+afterEach(async () => {
+  stallsOver = true;    // the follow-up a held request queued must not hang again
+  for (const resolve of stalledRequests.splice(0)) resolve(json({ groups: [] }));
+  for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
+});
+
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: (url) => (url.startsWith('/api/run-groups') ? json({ groups: [] }) : handler(url)) });
 const bootApp = runPageOn(app);
 // The shared app keeps the Ship dialog: a test that leaves it open closes here, so the next test opens its own.
@@ -1200,7 +1212,7 @@ test('s8: a feature frame that only adds heldResume or resumeAfter to run 6 repa
   let feature = view();
   let stall = false;      // once set, the run groups never answer: only the feature fetch can repaint the page
   const { ctx, calls } = await d3Boot({ feature: () => json(feature), groups,
-    extra: (url) => (stall && url.startsWith('/api/run-groups') ? new Promise(() => {}) : null) });
+    extra: (url) => (stall && url.startsWith('/api/run-groups') ? stalledGroups() : null) });
   ctx.go('feature/feat_1');
   await ctx.settle(10);
   const title = pageOf(ctx).querySelector('.gpage-title');
@@ -1244,7 +1256,7 @@ async function s11Page(first) {
   let feature = first;
   let stall = false;
   const { ctx, calls } = await d3Boot({ feature: () => json(feature), groups: s11Groups(first),
-    extra: (url) => (stall && url.startsWith('/api/run-groups') ? new Promise(() => {}) : null) });
+    extra: (url) => (stall && url.startsWith('/api/run-groups') ? stalledGroups() : null) });
   ctx.go('feature/feat_1/requirements');
   await ctx.settle(12);
   const footer = () => [...pageOf(ctx).querySelectorAll('.gpage-actions [data-model-action="resume"]')].filter((b) => !b.hidden);

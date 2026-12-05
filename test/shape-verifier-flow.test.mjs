@@ -940,13 +940,54 @@ test('no check on record with the flag on (the last run settled with it off): no
   assert.equal(w.view().ship.ready, true);
 });
 
-test('every requirement confirmed by a person: the check still runs, and Ship waits for it', async () => {
+test('every requirement confirmed by a person: no Verifier run starts, a clean skip check stands in and Ship is ready', async () => {
   const w = world();
   getDb().prepare('UPDATE shape_features SET requirement_kinds = ? WHERE id = ?')
     .run(JSON.stringify(Object.fromEntries(AGREED.map((a) => [a.id, { kind: 'confirmed', role: 'qa' }]))), w.f.id);
+  const before = ticketCount();
   w.settle(w.pids[3]);
-  assert.equal(w.view().ship.ready, false);
-  await w.verifierSettles({ result: { held: [], gaps: [] }, decision: null }).out;
+  assert.equal(ticketCount(), before, 'no Verifier ticket');
+  const checks = w.outline().verify.checks;
+  assert.equal(checks.length, 1);
+  assert.deepEqual([checks[0].state, checks[0].skipped, checks[0].result, checks[0].ticketId], ['clean', 'no-criteria', null, null]);
+  assert.equal(w.view().verify.skipped, true);
+  assert.equal(w.view().ship.ready, true);
+  assert.deepEqual(w.calls.offer, [], 'a slice settle gets its Ship offer from the server, not from here');
+  assert.equal(startVerifyCheck(w.f.id), null, 'a second call for the same head adds nothing');
+  assert.equal(w.outline().verify.checks.length, 1);
+});
+
+const noneOwned = (w) => getDb().prepare('UPDATE shape_features SET requirement_kinds = ? WHERE id = ?')
+  .run(JSON.stringify(Object.fromEntries(AGREED.map((a) => [a.id, { kind: 'confirmed', role: 'qa' }]))), w.f.id);
+
+test('no owned criteria: a fix round that moves the head writes a new skip and offers Ship exactly once', async () => {
+  const w = world();
+  noneOwned(w);
+  w.settle(w.pids[3]);
+  const r = w.round(2, 'done');
+  w.commit(4);
+  await w.settle(r);
+  assert.equal(w.checks().length, 2);
+  assert.equal(w.checks().at(-1).headSha, w.headSha());
+  assert.deepEqual(w.calls.offer, [w.pids[3]]);
+});
+
+test('no owned criteria and no tip sha for the head: nothing is written', () => {
+  const w = world();
+  noneOwned(w);
+  getDb().prepare('UPDATE pipelines SET branch = ? WHERE id = ?').run(JSON.stringify({ source: 'main', feature: 'feat/does-not-exist' }), w.pids[3]);
+  w.settle(w.pids[3]);
+  assert.deepEqual(w.checks(), []);
+});
+
+test('no owned criteria: Resume on a halted check answers verified and writes one skip', () => {
+  const w = world();
+  w.settle(w.pids[3]);
+  w.verifierSettles(null, 'error');
+  assert.equal(w.view().verify.state, 'halted');
+  noneOwned(w);
+  assert.deepEqual(resumeFeature(w.f.id, { live: () => null }), { action: 'verified' });
+  assert.deepEqual(w.checks().map((c) => c.skipped), [undefined, 'no-criteria'].slice(1));
   assert.equal(w.view().ship.ready, true);
 });
 

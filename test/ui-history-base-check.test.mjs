@@ -36,7 +36,7 @@ const UP = { status: 'up-to-date', base: 'feat/log-ux', behind: 0, at: AT };
 const withCheck = (rec, over = {}) => ({ ...DETAIL, state: { ...DETAIL.state, ...over, branch: { ...DETAIL.state.branch, baseCheck: rec } } });
 
 /** Boot the detail with `rec` stored; `answer(action, body)` fakes the POST routes. Records each POST. */
-async function bootBase(rec, { answer = () => ok({ ok: true }), detail = withCheck(rec), rows = [ROW], more = () => null } = {}) {
+async function bootBase(rec, { answer = () => ok({ ok: true }), detail = withCheck(rec), rows = [ROW], more = () => null, prep = null } = {}) {
   const posts = [];
   const ctx = await bootDetail({ rows, detail, arms: (url, opts, box) => {
     const extra = more(url, opts, box); if (extra) return extra;
@@ -49,9 +49,10 @@ async function bootBase(rec, { answer = () => ok({ ok: true }), detail = withChe
     if (url.endsWith('/api/terminal')) return ok({ enabled: false, sessions: [] });
     return null;
   } });
+  ctx.posts = posts;
+  if (prep) await prep(ctx);
   await openDetail(ctx);
   await settle(ctx.window, 6);
-  ctx.posts = posts;
   return ctx;
 }
 const doc = (ctx) => ctx.window.document;
@@ -251,6 +252,33 @@ test('auto check on open: a branch never checked is checked once, quietly, and r
   assert.equal(li.querySelector('.hd-base-msg'), null, 'no result line for an automatic check');
   await deliver(ctx, [ROW]);                          // a repaint of the same open does not check again
   assert.equal(ctx.posts.length, 1);
+});
+
+// The run of the open pipeline is known to this tab: a live or still-finishing run is never asked about its base.
+const runFrames = (status, extra = {}) => (ctx) => {
+  app.recv({ type: 'run-created', runId: `run-${ctx.id}`, title: 'r', projectDir: '/tmp/proj', kind: 'run', status: 'starting', startedAt: new Date().toISOString() });
+  app.recv({ type: 'state', runId: `run-${ctx.id}`, id: ctx.id, status, ...extra });
+};
+const AUTO_OK = () => ok({ ok: true, members: [{ projectKey: KEY, baseCheck: CONFLICTS }], settled: {} });
+
+test('no auto check while the run is live or finishing; it runs after the settle frame, once', async () => {
+  const live = await bootBase(null, { answer: AUTO_OK, prep: runFrames('running') });
+  assert.deepEqual(live.posts, [], 'a live run is not asked');
+  const ctx = await bootBase(null, { answer: AUTO_OK, prep: runFrames('done') });
+  assert.deepEqual(ctx.posts, [], 'created by run-created, not settled yet: the finishing window');
+  app.recv({ type: 'pipelines-changed', action: 'updated', settledRunId: `run-${ctx.id}` });
+  await deliver(ctx, [ROW]);
+  assert.deepEqual(ctx.posts.map((x) => x.body), [{ auto: true }]);
+});
+
+test('a refused auto check (409) stays armed: the next repaint asks again; a stored answer does not', async () => {
+  let n = 0;
+  const ctx = await bootBase(null, { answer: () => { n += 1; return n === 1 ? fail(409, { code: 'NOT_FINISHED' }) : AUTO_OK(); } });
+  assert.equal(ctx.posts.length, 1);
+  await deliver(ctx, [ROW]);
+  assert.equal(ctx.posts.length, 2, 're-armed by the 409');
+  await deliver(ctx, [ROW]);
+  assert.equal(ctx.posts.length, 2, 'a 200 does not re-arm');
 });
 
 test('a merged or closed PR is final: no line and no automatic check, even for a stale "behind" check', async () => {

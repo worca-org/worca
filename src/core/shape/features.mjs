@@ -1315,6 +1315,7 @@ export function resumeFeature(id, { live = () => null, finishing = () => false, 
   // with the flag on only (startVerifyCheck starts none without it).
   if (!view.halted && view.verify && view.verify.state === 'halted') {
     const v = startVerifyCheck(id, { by, now, finishing });
+    if (v && v.skipped) return { action: 'verified' };
     return v ? { action: 'restart', ticketId: v.ticketId } : { action: 'none' };
   }
   if (!view.halted) return { action: 'none' };

@@ -164,6 +164,42 @@ test('a live run groups with its registered project even before History loads (G
   assert.equal(rowEl(doc, '[data-run-id="r1"]').closest('.runs-sec').dataset.section, `project:${KEY}`);
 });
 
+test('a feature row whose run is not in History names its project; a live run first seen without run-created takes its project from its state frame', async () => {
+  const { window, doc, recv } = await boot({
+    projects: [{ name: 'proj', path: PROJECT, exists: true, key: KEY }], history: [], storage: VIEW({ groupBy: 'project' }),
+    runGroups: [{ ...FEATURE_GROUP, projectDir: PROJECT }],
+  });
+  recv({ type: 'hello', runs: [live('r-live', { pipelineId: 'p-live' })] });
+  go(window, 'runs'); await settle(window);
+  const g = groupItem(doc, `chain:${FEATURE_GROUP.id}`);
+  assert.ok(g, 'the feature row is listed');
+  assert.equal(g.closest('.runs-sec').dataset.section, `project:${KEY}`);
+  assert.doesNotMatch(doc.getElementById('runs-list').textContent, /unknown project/);
+  // A live run known only from a `log` frame has no project: its state frame names it, and a later one never moves it.
+  recv({ type: 'log', runId: 'r-late', level: 'info', source: 'x', text: 'hi' });
+  recv({ type: 'state', runId: 'r-late', status: 'running', projectDir: PROJECT });
+  recv({ type: 'state', runId: 'r-late', status: 'running', projectDir: '/tmp/other' });
+  await settle(window);
+  const row = rowEl(doc, '[data-run-id="r-late"]');
+  assert.ok(row, 'the late run is listed');
+  assert.equal(row.closest('.runs-sec').dataset.section, `project:${KEY}`);
+});
+
+test('a feature row whose first member is neither in History nor live in this tab takes its project from the group’s own projectDir', async () => {
+  const { window, doc, recv } = await boot({
+    projects: [{ name: 'proj', path: PROJECT, exists: true, key: KEY }], history: [], storage: VIEW({ groupBy: 'project' }),
+    // The first member is a ticket not started yet; the second one runs in this tab and lists the group.
+    runGroups: [{ ...FEATURE_GROUP, projectDir: PROJECT, members: FEATURE_GROUP.members.map((m, i) => (i === 0
+      ? { ...m, pipelineId: null, ticketId: 't1', status: null, ticket: { id: 't1', status: 'scheduled', runAt: null, after: false } }
+      : i === 1 ? { ...m, pipelineId: 'p-live', ticketId: null, status: 'running', ticket: null } : m)) }],
+  });
+  recv({ type: 'hello', runs: [live('r-live', { pipelineId: 'p-live', projectDir: '/tmp/elsewhere' })] });
+  go(window, 'runs'); await settle(window);
+  const g = groupItem(doc, `chain:${FEATURE_GROUP.id}`);
+  assert.ok(g, 'the feature row is listed');
+  assert.equal(g.closest('.runs-sec').dataset.section, `project:${KEY}`);
+});
+
 test('a finished run still listed live ends its row with its History row’s PR chip', async () => {
   const { window, doc, recv } = await boot();
   recv({ type: 'hello', runs: [live('r1', { pipelineId: 'aaaa0001' }), live('r2')] });

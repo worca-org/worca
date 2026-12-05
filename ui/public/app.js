@@ -458,6 +458,7 @@ import { ownFinishedRun } from './worca-level/notices.mjs';
 import { fetchWorcaLevel } from './worca-level/model.mjs';
 import { paintModeSuggestion, ackModeSuggestion } from './worca-level/mode-suggestion.mjs';
 import { installFetchDedup } from './fetch-dedup.mjs';
+import { createSingleFlight } from './single-flight.mjs';
 
 // With site data blocked, Chrome throws SecurityError on merely reading `localStorage`. Every bare `localStorage` in
 // this module resolves here: the browser's storage, else an in-memory stand-in, so the page boots and forgets on reload.
@@ -778,30 +779,33 @@ let chatRunCards = null;
 /** Shaper s2 (D12, D13): the Chat feature card's data per planning pipeline (GET /api/shape/pipelines/:pid/card). A card
  *  asks on every repaint (once a second), so this fetches once per pipeline until a refresh; each listener hears every
  *  answer (a disposed card's listener is a no-op: the controller checks its entry). */
-const SHAPER_CARDS = new Map();   // pipelineId -> { card, miss, loading, again, listeners: Set }
+const SHAPER_CARDS = new Map();   // pipelineId -> { card, miss, flight, listeners: Set }
 function shaperCardFor(pid, onChange) {
   if (!pid) return null;
   let e = SHAPER_CARDS.get(pid);
-  if (!e) { e = { card: null, miss: false, loading: false, again: false, listeners: new Set() }; SHAPER_CARDS.set(pid, e); loadShaperCard(pid, e); }
+  if (!e) {
+    e = { card: null, miss: false, listeners: new Set() };
+    e.flight = createSingleFlight({ run: () => fetchCardOnce(pid, e) });   // one request in flight, one follow-up at most
+    SHAPER_CARDS.set(pid, e);
+    loadShaperCard(pid, e);
+  }
   if (typeof onChange === 'function') e.listeners.add(onChange);
   return e.card;
 }
-function loadShaperCard(pid, e) {
-  if (e.loading) { e.again = true; return; }
-  e.loading = true;
-  fetch(`/api/shape/pipelines/${encodeURIComponent(pid)}/card`)
-    .then((r) => {
+function loadShaperCard(pid, e) { return e.flight.call(); }
+async function fetchCardOnce(pid, e) {
+  if (e.miss) return;   // a follow-up queued before a miss answer sends nothing
+  const card = await fetch(`/api/shape/pipelines/${encodeURIComponent(pid)}/card`)
+    .then(async (r) => {
       if (r && r.status === 404) { e.miss = true; return null; }   // a plain run: never re-read
-      return r && r.ok ? r.json() : null;
-    }).catch(() => null)
-    .then((card) => {
-      e.loading = false;
-      if (card && card.pipelineId === pid) { e.card = card; e.miss = false; }   // the envelope, not any 200
-      for (const fn of [...e.listeners]) { try { fn(); } catch { /* a repaint hint only */ } }
-      if (e.again) { e.again = false; loadShaperCard(pid, e); }
-    });
+      const body = r && r.ok ? await r.json() : null;
+      if (body && 'card' in body && body.card === null) { e.miss = true; return null; }   // 200 with no card: the same miss
+      return body;
+    }).catch(() => null);
+  if (card && card.pipelineId === pid) { e.card = card; e.miss = false; }   // the envelope, not any 200
+  for (const fn of [...e.listeners]) { try { fn(); } catch { /* a repaint hint only */ } }
 }
-/** Re-read every cached card, or one pipeline's; a miss (404) is skipped. A gate flip clears the cache. */
+/** Re-read every cached card, or one pipeline's; a miss (404 or an empty 200) is skipped. */
 function refreshShaperCards(pid = null) {
   for (const [k, e] of SHAPER_CARDS) if ((!pid || k === pid) && !e.miss) loadShaperCard(k, e);
 }
@@ -2223,6 +2227,8 @@ function handleServerMessage(msg) {
   // view is open, also reload it so its rows reflect the change. Handle BEFORE the
   // !msg.runId early-return below.
   if (msg.type === 'pipelines-changed') {
+    // The server finished a run (its base check is now allowed): the History repaint below asks for it.
+    if (msg.settledRunId && runs.has(msg.settledRunId)) runs.get(msg.settledRunId).settled = true;
     scheduleOnboardingRefresh();
     refreshAllCounts();
     refreshBudget();
@@ -2509,6 +2515,7 @@ function handleServerMessage(msg) {
       workspaceId: msg.workspaceId || undefined,
       projectNames: Array.isArray(msg.projectNames) && msg.projectNames.length ? msg.projectNames : undefined,
       tags: Array.isArray(msg.tags) ? msg.tags : undefined,
+      settled: false,
       workMode: msg.workMode || undefined,
       labels: Array.isArray(msg.labels) ? msg.labels : undefined,
     });
@@ -2676,6 +2683,7 @@ function onHello(msg) {
       night: r0.night || undefined,
       networkWait: r0.networkWait || null,
       tags: Array.isArray(r0.tags) ? r0.tags : undefined,
+      settled: typeof r0.settled === 'boolean' ? r0.settled : undefined,
       labels: Array.isArray(r0.labels) ? r0.labels : undefined,
       shaping: r0.shaping || null,
       workMode: r0.workMode || undefined,
@@ -2835,12 +2843,13 @@ function makeRun({
   pauseDetail = null, limitEngine = null, limitResetAt = null, modelConfirm = null, limitScope = null, limitModel = null, runEngine = undefined, runEngines = undefined,
   execEnv = undefined, execEnvWaiting = false, execEnvPreparing = undefined, execEnvWaitUntil = undefined, execEnvReview = undefined, startedBy = null, lastAction = null,
   workspaceId = undefined, workspaceName = undefined, projectNames = null, night = undefined, tags = [], labels = [],
-  shaping = null, networkWait = null, workMode = undefined,
+  shaping = null, networkWait = null, workMode = undefined, settled = undefined,
 }) {
   return {
     runId,
     title: title || '(untitled)',
     projectDir: projectDir || '',
+    settled,              // false while the server still finishes the run (no base check yet); undefined = unknown, reads settled
     projectNames,         // string[] for workspace runs (all member names); null otherwise
     status,
     startedAt: startedAt || runStartedAts.get(runId) || nowHMS(),
@@ -3427,6 +3436,8 @@ function applyServerStatus(r, status) {
 function onState(r, msg) {
   applyServerStatus(r, msg.status);
   if (msg.shaping && typeof msg.shaping === 'object') r.shaping = msg.shaping;
+  // A row first made by a frame other than run-created has no project yet: the run's own state names it (never rewritten).
+  if (!r.projectDir && typeof msg.projectDir === 'string' && msg.projectDir) r.projectDir = msg.projectDir;
   if (msg.startedAt) { r.startedAt = msg.startedAt; runStartedAts.set(r.runId, msg.startedAt); }
   // The harness mirrors startedBy onto its state (creation-immutable), so a live card
   // learns who started the run from the first state snapshot.
@@ -27481,10 +27492,10 @@ function prHostAvailable() { return gitOn() && !!(state.ghAvailable || state.ado
  *  dialog redoes it quietly as the History detail does, stores it into the loaded detail and repaints its lines
  *  (and the open detail's block, which reads the same record). entries: [{ rec, published }]. */
 function shipItBaseRecheck(modal, record, data, entries, repaint) {
-  if (!record || !record.id || !entries.some((e) => baseCheckStale(e.rec, e.published))) return;
+  if (!record || !record.id || !entries.some((e) => baseCheckStale(e.rec, e.published)) || !baseCheckReady(record)) return;
   const pid = modal.dataset.pipelineId;
   baseAutoCheck(record, data).then((stored) => {
-    if (!stored) return;
+    if (stored !== true) return;
     if (modal.dataset.pipelineId === pid && !modal.classList.contains('hidden')) repaint();
     if (hdShowsRun(record) && histDetailState.data === data) paintHdBase(histDetailState.screen, histDetailState.record, data);
   });
@@ -28461,6 +28472,13 @@ function runAfterTitle(status) {
 // old process: its run is neither live nor the end of the pipeline (the saved state rules).
 function hdPipelineRun(record) {
   return record && record.id ? latestPipelineRun(record.id, { currentBoot: true }) : null;
+}
+
+/** An auto base check may be asked: no run of this pipeline in this boot, or its latest is over and the server has settled it
+ *  (`settled === false` is the finishing window, where the server answers 409). */
+function baseCheckReady(record) {
+  const r = hdPipelineRun(record);
+  return !r || (RD_TERMINAL.includes(r.status) && r.settled !== false);
 }
 
 // That run while it is not over. POST /api/pause and /api/stop take a live runId, which the
@@ -29794,6 +29812,10 @@ function baseAutoCheck(record, data) {
   return fetch(`/api/runs/${encodeURIComponent(record.id)}/base-check?${runActionQuery(record.projectDir || null, record).toString()}`,
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ auto: true }) })
     .then(async (res) => {
+      if (res.status === 409) {                    // NOT_FINISHED: the caller stays armed; any other 409 is a final refusal
+        const b = await safeJson(res);
+        return b && b.code === 'NOT_FINISHED' ? 'refused' : false;
+      }
       const d = res.ok ? await safeJson(res) : null;
       if (!d || !Array.isArray(d.members)) return false;
       for (const x of d.members) hdBaseStore(data, ws ? x.projectKey : null, x.baseCheck);
@@ -29804,10 +29826,11 @@ function baseAutoCheck(record, data) {
 
 function hdBaseAuto(screen, record, data, members) {
   if (hdBaseAutoFor !== record.id) return;
-  if (!members.some((m) => baseCheckStale(m.rec, m.published))) return;
+  if (!members.some((m) => baseCheckStale(m.rec, m.published)) || !baseCheckReady(record)) return;
   hdBaseAutoFor = null;
   baseAutoCheck(record, data).then((stored) => {
-    if (stored && hdBaseMsgsFor === record.id) paintHdBase(screen, record, data);   // still this run's detail
+    if (stored === 'refused') { hdBaseAutoFor = record.id; return; }   // a 409: the next repaint (the settle frame's) retries
+    if (stored === true && hdBaseMsgsFor === record.id) paintHdBase(screen, record, data);   // still this run's detail
   });
 }
 
@@ -37321,7 +37344,7 @@ const withChainPr = (x, m) => (x && !x.pr && m.prUrl && isTerminalStatus(x.statu
 
 /** A group (a Run-after chain from schedulesView, or a feature / user group from /api/run-groups) as the list's group
  *  item: members carry their raw run from this tab's live map, else memberRun, else their ticket. */
-function runsGroupItem({ id, groupKind, title, members, cost = null, planning = null, smallRuns = false, hold = null, checks = null, next = null }) {
+function runsGroupItem({ id, groupKind, title, members, cost = null, planning = null, smallRuns = false, hold = null, checks = null, next = null, noCriteria = false, projectDir = null }) {
   // /api/run-groups members carry no projectKey / historyKey (src/core/run-groups.mjs member()), so a finished member's
   // href would fall back to the group page itself: the History row knows the project.
   const histPk = (pid) => (pid ? (((state.historyAll || []).find((p) => p && p.id === pid)) || {}).projectKey || '' : '');
@@ -37387,7 +37410,7 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
       cost: cost && cost.byPipeline && typeof cost.byPipeline[c.pipelineId] === 'number' ? cost.byPipeline[c.pipelineId] : null };
   }) : null;
   const first = members[0] || {};
-  const g = runsGroupFor({ pipelineId: first.pipelineId || '', projectDir: first.projectDir || '', workspaceId: first.workspaceId || '', projectKey: first.projectKey || '' });
+  const g = runsGroupFor({ pipelineId: first.pipelineId || '', projectDir: first.projectDir || projectDir || ((first.pipelineId && latestPipelineRun(first.pipelineId)) || {}).projectDir || '', workspaceId: first.workspaceId || '', projectKey: first.projectKey || '' });
   // groupProgress keeps the fill monotonic through `memo` (max of every fraction seen). Adding a member lowers the true
   // fraction ((1+f)/2 → (1+f+f')/3), so a memo keyed by the group id alone would pin the old width and the bar would
   // not change (§3.3). The memo is keyed by the member list: monotonic while the membership holds, fresh after a change.
@@ -37396,7 +37419,7 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
   const liveCost = Object.fromEntries(items.filter((x) => x.kind === 'live' && x.run && typeof x.run.totalCostUsd === 'number')
     .map((x) => [x.pipelineId, x.run.totalCostUsd]));
   return { id, groupKind, title, members: items, planning: planningItem, groupKey: g.key, groupName: g.name, memo: memoFor(`group:${id}:${sig}`),
-    cost, liveCost, costMemo: memoFor(`cost:${id}:${sig}`), ...(smallRuns ? { smallRuns: true } : {}), ...(hold ? { hold } : {}),   // D2 (D1)
+    cost, liveCost, costMemo: memoFor(`cost:${id}:${sig}`), ...(smallRuns ? { smallRuns: true } : {}), ...(noCriteria ? { noCriteria: true } : {}), ...(hold ? { hold } : {}),   // D2 (D1)
     working: words, plain: words && stopLead.plain(),   // slice 7 (D11): the working words, in the reader's wording
     ...(checkItems && checkItems.length ? { checks: checkItems } : {}),
     // One next step (R-po-5, D2): the server's step in the reader's wording; a marked feature with the flag on only.
@@ -37405,7 +37428,7 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
 function runsGroupItems() {
   const owned = new Set((state.runGroups || []).flatMap((g) => g.members.flatMap((m) => [m.pipelineId && `p:${m.pipelineId}`, m.ticketId && `t:${m.ticketId}`])).filter(Boolean));
   const own = (state.runGroups || []).map((g) => runsGroupItem({ id: g.id, groupKind: g.kind, title: g.title, members: g.members, cost: g.cost || null, planning: g.planning || null,
-    smallRuns: g.smallRuns === true, hold: (flagOn('shaperSmallRuns') && g.hold) || null, checks: g.checks || null, next: g.next || null }));
+    smallRuns: g.smallRuns === true, hold: (flagOn('shaperSmallRuns') && g.hold) || null, checks: g.checks || null, next: g.next || null, noCriteria: g.noCriteria === true, projectDir: g.projectDir || null }));
   // A run group stands for any chain that shares a member with it (a feature's Run-after chain).
   const chains = schedulesView.chains()
     .filter((c) => !c.members.some((m) => owned.has(`p:${m.pipelineId}`) || owned.has(`t:${m.ticketId}`)))
@@ -37414,7 +37437,9 @@ function runsGroupItems() {
 }
 /** Shaper features and user groups (D10): reloaded at boot and on run-groups-changed, schedules-changed and
  *  pipelines-changed. A failed load keeps the last list. */
-async function loadRunGroups() {
+const runGroupsFlight = createSingleFlight({ run: () => loadRunGroupsOnce() });
+function loadRunGroups() { return runGroupsFlight.call(); }
+async function loadRunGroupsOnce() {
   try {
     const r = await fetch('/api/run-groups');
     // §5a.2: a failed load is not an answer; the group page says "could not load", never "no longer exists".

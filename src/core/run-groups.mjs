@@ -54,7 +54,7 @@ function pipelineRows(ids) {
 export function listRunGroups({ live = () => null, finishing = () => false } = {}) {
   const db = getDb();
   const small = shaperSmallRunsOn();
-  const feats = db.prepare("SELECT id, title, status, origin_pipeline_id FROM shape_features WHERE status != 'replanned' ORDER BY created_at").all();
+  const feats = db.prepare("SELECT id, title, status, origin_pipeline_id, project_dir FROM shape_features WHERE status != 'replanned' ORDER BY created_at").all();
   const users = db.prepare('SELECT id, title, project_key, name_source FROM run_groups ORDER BY created_at').all();
   const fids = feats.map((f) => f.id);
   const slices = fids.length ? db.prepare(`SELECT s.feature_id, s.idx, s.title, s.ticket_id, COALESCE(s.pipeline_id, t.pipeline_id) AS pipeline_id
@@ -100,12 +100,12 @@ export function listRunGroups({ live = () => null, finishing = () => false } = {
     const view = !marked || !NEXT_STATUSES.has(f.status) || f.status === 'canceled' ? null : viewOrNull(f.id, { live, finishing });
     const next = !marked || !NEXT_STATUSES.has(f.status) ? null
       : f.status === 'canceled' ? nextStepOf({ status: 'canceled' }) : view?.next ?? null;
-    return { id: f.id, kind: 'feature', title: f.title, projectKey: null, planning: planningOf(f, new Set(own.map((s) => s.pipeline_id).filter(Boolean))),
+    return { id: f.id, kind: 'feature', title: f.title, projectKey: null, projectDir: f.project_dir, planning: planningOf(f, new Set(own.map((s) => s.pipeline_id).filter(Boolean))),
       members: withAfter(withAdhoc(f.id, own.map((s) => member(s.idx, s.title, s.pipeline_id, s.ticket_id, false))))
         .map((m) => (words && !m.adhoc && words.has(m.position) ? { ...m, slice: words.get(m.position) } : m)),
       ...(marked ? { smallRuns: true, ...(hold ? { hold } : {}) } : {}), ...(next ? { next } : {}), marked, words, verify: view?.verify ?? null };
   });
-  for (const u of users) out.push({ id: u.id, kind: 'user', title: u.title, nameSource: u.name_source || 'user', projectKey: u.project_key || null, planning: null, members: withAfter(withAdhoc(u.id, [])) });
+  for (const u of users) out.push({ id: u.id, kind: 'user', title: u.title, nameSource: u.name_source || 'user', projectKey: u.project_key || null, projectDir: null, planning: null, members: withAfter(withAdhoc(u.id, [])) });
   return out.filter((g) => g.members.length).map(({ marked, words, verify, ...g }) => {
     const cost = groupCost(g, small);
     // Slice 11 (D1–D3): a marked feature's priced Verifier rounds, as check rows after its members (never members). Slice
@@ -113,7 +113,8 @@ export function listRunGroups({ live = () => null, finishing = () => false } = {
     const doneRun = (index) => words?.get(index)?.state === 'done';
     // Small runs slice 9 (D5): with the view's Verifier fact, a round awaited but not priced yet is a pending row too.
     const checks = marked ? checkRowsOf(g.id, cost.checks ?? {}, { live, doneRun, verify }) : [];
-    return marked && (cost.checks || checks.length) ? { ...g, cost, checks } : { ...g, cost };
+    const noCriteria = marked && verify?.skipped === true ? { noCriteria: true } : {};
+    return marked && (cost.checks || checks.length) ? { ...g, ...noCriteria, cost, checks } : { ...g, ...noCriteria, cost };
   });
 }
 

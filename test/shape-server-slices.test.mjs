@@ -91,6 +91,9 @@ const mk = (n = 2, status = 'running', over = {}) => {
     workflowId: 'wf_shape', startedBy: 'ann', base: { mock: true }, ...over });
   return { ...f, pid };
 };
+/** An outline whose run `i` owns requirement R-po-i: a Verifier run starts only when a run owns a criterion. */
+const ownedOutlineOf = (n) => ({ ...outlineOf(n), agreed: Array.from({ length: n }, (_, i) => ({ id: `R-po-${i + 1}`, text: `Text ${i + 1}` })),
+  slices: outlineOf(n).slices.map((s, i) => ({ ...s, requirements: [`R-po-${i + 1}`] })) });
 const setPipe = (id, status) => getDb().prepare('UPDATE pipelines SET status = ? WHERE id = ?').run(status, id);
 const view = async (id) => (await get(`/api/shape/features/${id}`)).json();
 
@@ -131,7 +134,7 @@ test('GET /api/schedules: a chain whose first run is a slice carries its feature
   assert.deepEqual(c.feature.slices.map((x) => x.index), [1, 2, 3]);
 });
 
-test('GET /api/shape/pipelines/:pid/slice: the slice\'s place in its feature; 404 for a plain run', async () => {
+test('GET /api/shape/pipelines/:pid/slice: the slice\'s place in its feature; an empty 200 for a plain run', async () => {
   const f = mk(3, 'done');
   const p2 = pipe('running');
   getDb().prepare('UPDATE shape_feature_slices SET pipeline_id = ? WHERE feature_id = ? AND idx = 2').run(p2, f.id);
@@ -140,7 +143,11 @@ test('GET /api/shape/pipelines/:pid/slice: the slice\'s place in its feature; 40
   const body = await r.json();
   assert.deepEqual({ ...body, state: undefined }, { featureId: f.id, title: 'Charts', index: 2, total: 3, sliceTitle: 'Slice 2',
     state: undefined, next: { index: 3, title: 'Slice 3', state: 'planned' }, threadId: null });
-  assert.equal((await get('/api/shape/pipelines/p-plain-zz/slice')).status, 404);
+  assert.equal((await get('/api/shape/pipelines/p-nope-zz/slice')).status, 404, 'an id that is no run');
+  const plain = pipe('done');
+  const r2 = await get(`/api/shape/pipelines/${plain}/slice`);
+  assert.equal(r2.status, 200, 'a plain run answers 200 and empty');
+  assert.deepEqual(await r2.json(), { slice: null });
 });
 
 test('GET feature: the view, 404 for an unknown id, and the re-plan successor with replanOf', async () => {
@@ -903,7 +910,9 @@ test('GET /api/shape/pipelines/:pid/card: 404 for an unknown or plain run; a sha
   const plain = pipe('running');
   const ePlain = liveEntry(plain);                                   // orch.state.shaping = {} is truthy: give it none
   ePlain.orch.state = {};
-  assert.equal((await get(`/api/shape/pipelines/${plain}/card`)).status, 404, 'a plain run is no feature card');
+  const plainRes = await get(`/api/shape/pipelines/${plain}/card`);
+  assert.equal(plainRes.status, 200, 'a plain run answers 200 and empty');
+  assert.deepEqual(await plainRes.json(), { card: null });
   dropEntry(ePlain);
   const shapedPid = pipe('running');
   const eShaped = liveEntry(shapedPid);                              // shaping: {} (live, outline not yet approved)
@@ -1931,7 +1940,7 @@ test('D2 (D8): GET /slice: marked + flag on adds owns, startsFrom and stored (al
     assert.equal(two.body.startsFrom, null);
     assert.deepEqual(two.body.owns, []);
     assert.deepEqual(two.body.stored, { planVersion: null, planReviewed: false, tests: null });
-    assert.equal((await slice('p-plain-d2')).status, 404);
+    assert.equal((await slice('p-plain-d2')).status, 404, 'an id that is no run');
   });
   await withEnvVars(SMALL_OFF, async () => {
     assert.deepEqual(Object.keys((await slice(f.pid)).body), DEV);
@@ -2192,7 +2201,7 @@ for (const [what, env, marked] of [['an unmarked feature', SMALL_ON, false], ['t
 
 // A paused round that is stopped settles in no run of its own: the stop starts the check it was holding.
 test('a stopped paused round lets the first check start', () => withEnvVars(SMALL_ON, async () => {
-  const f = mk(2, 'done');
+  const f = mk(2, 'done', { outline: ownedOutlineOf(2) });
   const db = getDb();
   db.prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ smallRuns: true }), f.pid);
   const p2 = pipe('done');
@@ -2209,7 +2218,7 @@ test('a stopped paused round lets the first check start', () => withEnvVars(SMAL
 
 // Item 5: the Verifier's run page finds its feature through the slice route (flag on); it carries no slice fields.
 test('GET /api/shape/pipelines/:pid/slice: a Verifier\'s run answers its feature with the flag on, 404 with it off', () => withEnvVars(SMALL_ON, async () => {
-  const f = mk(2, 'done');
+  const f = mk(2, 'done', { outline: ownedOutlineOf(2) });
   const db = getDb();
   db.prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ smallRuns: true }), f.pid);
   const p2 = pipe('done');
@@ -2228,7 +2237,11 @@ test('GET /api/shape/pipelines/:pid/slice: a Verifier\'s run answers its feature
   assert.equal((await (await get(`/api/shape/pipelines/${pv}/slice`)).json()).threadId, thread.id);
   assert.equal((await (await get(`/api/shape/pipelines/${p2}/slice`)).json()).index, 2, 'a slice is unchanged');
   assert.equal((await get('/api/shape/pipelines/p-plain-zz/slice')).status, 404);
-  await withEnvVars(SMALL_OFF, async () => { assert.equal((await get(`/api/shape/pipelines/${pv}/slice`)).status, 404); });
+  await withEnvVars(SMALL_OFF, async () => {
+    const off = await get(`/api/shape/pipelines/${pv}/slice`);
+    assert.equal(off.status, 200, 'the run exists: empty answer, not an error');
+    assert.deepEqual(await off.json(), { slice: null });
+  });
 }));
 
 // ── Small runs slice 7 (R-qa-2): a second answer to a listed stop is refused as today, from each listed line ─────────

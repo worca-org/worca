@@ -404,7 +404,8 @@ export const MEMORY_BLOCK_INTRO =
   'defect class a review had to flag that will recur here. Never: procedures or extra checks for agents to run (those go in a ' +
   'role prompt), run summaries or progress notes, restatements ' +
   'of code or structure you can read, one-off task facts, anything already in CLAUDE.md / ' +
-  'CONTRIBUTING / README, machine paths or secrets, unverified guesses. Budget: at most 1–2 files per run; ' +
+  'CONTRIBUTING / README, machine paths or secrets, unverified guesses. ' +
+  'A limit of the current run or its workflow (its fixed steps or instructions, such as a slice count) is not a project convention: never write it as a note. Budget: at most 1–2 files per run; ' +
   'prefer EDITING an existing file over adding one; give `paths` whenever the rule is file-specific and `roles` (agent ' +
   'keys, e.g. `reviewer`) when only some agents need it; keep a file ' +
   'under ~8 KB. One topic per file (`<topic>.md`); ' +

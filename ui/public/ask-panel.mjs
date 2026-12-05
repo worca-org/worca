@@ -23,7 +23,7 @@ import { buildNodeConfigRows, buildRoleRows, pruneNodeSelection, modifiedFieldsO
 import { ENGINE_NAMES, engineLabel, isBetaEngine } from '../../src/shared/engine-switch.mjs';
 import { shaperPickHome } from '../../src/shared/shape/pick-home.mjs';
 import { PR_OPEN, PR_OPEN_LABELS, prSourceText } from '../../src/shared/pr-auto.mjs';
-import { SOURCE_BRANCH_TEXT, currentBranchLabel, fixedBranchLabel } from '../../src/shared/chat-source-branch.mjs';
+import { SOURCE_BRANCH_TEXT, currentBranchLabel, fixedBranchLabel, soleBranchPick } from '../../src/shared/chat-source-branch.mjs';
 import { lockEngineOptions } from './engine-locks.mjs';
 import { execEnvList, execEnvLabel, execEnvKnown } from './exec-envs.mjs';
 import { remoteRefusesDefault } from '../../src/shared/exec-env.mjs';
@@ -4655,7 +4655,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         const opts = [{ value: '', label }, ...branches.map((b) => ({ value: b, label: b }))];
         if (want && !opts.some((o) => o.value === want)) opts.push({ value: want, label: want });
         fillSelect(select, opts, want || '');
-        return { status, current };
+        return { status, current, branches };
       });
   }
 
@@ -6983,6 +6983,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
             if (!list || seq !== gateSeq || st.destroyed) return;
             local.branchGate = g;
             local.branchList = list;
+            srcSel.value = soleBranchPick({ need: gateNeeds(g), branches: list.branches, want: srcSel.value });
             syncBranchGate();
           });
         };

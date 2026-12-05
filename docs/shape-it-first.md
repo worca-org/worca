@@ -736,7 +736,9 @@ The feature has one card, and its step heads read as the card shows them:
 Between Runs and Ship the card shows two states, not steps. **Build** goes run by run: the Planner, the role plan
 review, a Test writer separate from the Implementer when Effort asks for one, the Implementer and the reviewers. The
 **Verifier** then checks the feature as a whole. While a gap it found is being built, the card reads "Working"; once a
-check is clean, or you choose to ship with the gap, it reads "Ready to ship".
+check is clean, or you choose to ship with the gap, it reads "Ready to ship". A feature with no criterion for a run to verify
+skips the Verifier: a clean check marked "skipped" is put on record for the head, the Story criteria row reads "No criteria to
+verify", and the feature goes on to Ship.
 
 ### When the runs it builds on clash
 

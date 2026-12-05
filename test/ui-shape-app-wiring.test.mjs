@@ -1855,3 +1855,58 @@ test('W2: three frames back to back (A, A, B) give one GET per feature and one c
   assert.deepEqual(server.gets.sort(), ['A', 'B']);
   assert.equal(cardGets.length, 1);
 });
+
+test('a card:null answer is a miss: never re-read; a burst of frames sends at most one request and one follow-up', async () => {
+  const gets = [];
+  const ctx = await bootApp({ fetchHandler: (url) => {
+    if (url === '/api/shape/pipelines/p-plain-null/card') { gets.push(url); return res(200, { card: null }); }
+    if (url === '/api/shape/pipelines/p-burst/card') { gets.push(url); return res(200, { pipelineId: 'p-burst', log: [] }); }
+    return null;
+  } });
+  ctx.wsBox.ws.dispatch('open', {});
+  ctx.window.__shapeFeature.shaperCard('p-plain-null');
+  await ctx.settle(5);
+  ctx.dispatch({ type: 'shape-feature', id: 'f' });
+  ctx.dispatch({ type: 'schedules-changed' });
+  await ctx.settle(5);
+  assert.equal(gets.filter((u) => u.includes('p-plain-null')).length, 1, 'an empty 200 is a miss, like a 404');
+  ctx.window.__shapeFeature.shaperCard('p-burst');
+  await ctx.settle(5);
+  const before = gets.filter((u) => u.includes('p-burst')).length;
+  ctx.dispatch({ type: 'shape-feature', id: 'f' });
+  ctx.dispatch({ type: 'shape-feature', id: 'f' });
+  ctx.dispatch({ type: 'schedules-changed' });
+  await ctx.settle(8);
+  assert.ok(gets.filter((u) => u.includes('p-burst')).length - before <= 2, 'a request in flight plus at most one follow-up for the whole burst');
+});
+
+test('a burst of frames sends exactly one run-groups GET and one card GET; a burst during the flight adds exactly one follow-up', async () => {
+  let groupGets = 0; let cardGets = 0; let release = null; let hold = false;
+  const ctx = await bootApp({ fetchHandler: (url) => {
+    if (url === '/api/shape/pipelines/p-flight/card') { cardGets += 1; return res(200, { pipelineId: 'p-flight', log: [] }); }
+    if (url.startsWith('/api/run-groups')) {
+      groupGets += 1;
+      if (hold && groupGets === 1) return new Promise((resolve) => { release = () => resolve(res(200, { groups: [] })); });
+    }
+    return null;
+  } });
+  ctx.wsBox.ws.dispatch('open', {});
+  ctx.window.__shapeFeature.shaperCard('p-flight');
+  await ctx.settle(5);
+  groupGets = 0; cardGets = 0; hold = true;
+  const burst = () => {
+    // `shape-feature` is left out on purpose: its GETs go through the debounced burst pass, a later tick by design.
+    for (const msg of [{ type: 'schedules-changed' }, { type: 'round-changed', origin: 'p-flight' },
+      { type: 'pipelines-changed' }, { type: 'pipelines-changed' }]) ctx.dispatch(msg);
+  };
+  burst();
+  await ctx.settle(5);
+  assert.equal(groupGets, 1, 'one run groups request for the whole burst (the first answer is held)');
+  assert.equal(cardGets, 1, 'one card GET for the mounted card');
+  burst();
+  await ctx.settle(5);
+  assert.equal(groupGets, 1, 'a burst during the flight waits for it');
+  release();
+  await ctx.settle(8);
+  assert.equal(groupGets, 2, 'exactly one follow-up after the flight');
+});

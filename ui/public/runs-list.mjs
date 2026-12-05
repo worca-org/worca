@@ -719,6 +719,7 @@ export function groupRow(g, { now = Date.now() } = {}) {
     planning, ...(checks ? { checks } : {}),
     // D2 (D1): a Shaper small-runs feature (the server's marker) says its cost on the row; every other group keeps dev's keys.
     ...(g.smallRuns ? { smallRuns: true } : {}),
+    ...(g.noCriteria ? { noCriteria: true } : {}),
     // Slice 7 (D11): the flag on in a marked feature (app.js runsGroupItem): its working words, in the reader's wording.
     ...(g.working ? { working: true, plain: !!g.plain } : {}),
     // One next step (R-po-5): the feature's step in the reader's wording; a step that waits on the person needs you.
