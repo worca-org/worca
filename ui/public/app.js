@@ -136,7 +136,7 @@ import { buildGroupPage, paintGroupPage, runReceipts, groupPrList, showCard, run
 import { overviewLeadOf } from './shape/overview-card.mjs';
 import { createStopLead } from './shape/stop-lead.mjs';
 import { planningStepNext } from './shape/planning-step.mjs';
-import { createFeatureRefreshBurst, SHAPE_FEATURE_BURST_MS } from './shape/feature-refresh-burst.mjs';
+import { createFeatureRefreshBurst, FRAME_REFRESH_QUIET_MS, FRAME_REFRESH_MAX_MS } from './shape/feature-refresh-burst.mjs';
 import { paintGroupShip, resetGroupShip, shipNotice } from './ship-group-dialog.mjs';
 import { setShipDialogOpener, shipReason, firstOpenControl, addFixRunsOf } from './shape/ship-card.mjs';
 import { focusOncePainted, runNextMain } from './shape/next-step-main.mjs';
@@ -748,20 +748,39 @@ function refreshShapeFeatures(id = null) {
     if (!id || fid === id || host.__shapeShown === id) paintShapeFeature(host);
   }
 }
-// A burst of `shape-feature` frames (an action, a slice's run, the scheduler tick) refreshes once. Test seam:
-// jsdom specs set window.__shapeFeatureBurstMs = 0 so the pass fires on the next tick.
+// Every frame-driven refresh of the run groups and the Shaper cards (a run finish sends pipelines-changed,
+// schedules-changed, run-groups-changed, round-changed and shape-feature close together) is gathered here: one trailing
+// timer (quiet period, capped), then one pass. Calls a person waits on stay immediate. Test seam: jsdom specs set
+// window.__shapeFeatureBurstMs = 0 so the pass fires on the next tick.
 function shapeFeatureBurstMs() {
   const o = Number(window.__shapeFeatureBurstMs);
-  return Number.isFinite(o) && o >= 0 ? o : SHAPE_FEATURE_BURST_MS;
+  return Number.isFinite(o) && o >= 0 ? o : FRAME_REFRESH_QUIET_MS;
+}
+function shapeFeatureBurstMaxMs() {
+  const o = Number(window.__shapeFeatureBurstMs);
+  return Number.isFinite(o) && o >= 0 ? o : FRAME_REFRESH_MAX_MS;
+}
+const FRAME_WANT = { groups: false, allCards: false, cardsOf: new Set() };
+function gatherRunGroups() { FRAME_WANT.groups = true; shapeFeatureBurst.poke(); }
+function gatherShaperCards(pid = null) {
+  if (pid) FRAME_WANT.cardsOf.add(pid); else FRAME_WANT.allCards = true;
+  shapeFeatureBurst.poke();
 }
 function shapeFeaturePass(ids) {
+  const want = { groups: FRAME_WANT.groups, allCards: FRAME_WANT.allCards, cardsOf: [...FRAME_WANT.cardsOf] };
+  FRAME_WANT.groups = false; FRAME_WANT.allCards = false; FRAME_WANT.cardsOf = new Set();
   if (ids === null) { refreshShapeFeatures(); void refreshGroupFeatureLock(); }
   else for (const id of ids) { refreshShapeFeatures(id); void refreshGroupFeatureLock(id); }
-  // Small runs: a member's short word (a stop opened, held or answered) comes with its group.
-  if (flagOn('shaperSmallRuns') && (state.runGroups || []).some((g) => g.smallRuns && (!ids || ids.has(g.id)))) void loadRunGroups();
-  refreshShaperCards();
+  if (ids === null || ids.size) {
+    // Small runs: a member's short word (a stop opened, held or answered) comes with its group.
+    if (flagOn('shaperSmallRuns') && (state.runGroups || []).some((g) => g.smallRuns && (!ids || ids.has(g.id)))) want.groups = true;
+    want.allCards = true;
+  }
+  if (want.groups) void loadRunGroups();
+  if (want.allCards) refreshShaperCards();
+  else for (const pid of want.cardsOf) refreshShaperCardsOf(pid);
 }
-const shapeFeatureBurst = createFeatureRefreshBurst({ run: shapeFeaturePass, delayMs: shapeFeatureBurstMs });
+const shapeFeatureBurst = createFeatureRefreshBurst({ run: shapeFeaturePass, delayMs: shapeFeatureBurstMs, maxMs: shapeFeatureBurstMaxMs });
 /** The group page's open step: one ask element per host, moved into each rebuild's slot (P12). chatPaintQuestion
  *  rebuilds only when the question changes and registers the panel in CHAT_QPANELS (postAnswer's busy sweep, 422 marks,
  *  clearQpanel). */
@@ -2217,10 +2236,10 @@ function handleServerMessage(msg) {
   // rounds. `threadIds` is for the Runs redesign's unread mark.
   if (msg.type === 'round-changed') {
     chatRunCards?.refreshPipeline(msg.origin);
-    refreshShaperCards();
+    gatherShaperCards();
     return;
   }
-  if (msg.type === 'run-groups-changed') { void loadRunGroups(); return; }
+  if (msg.type === 'run-groups-changed') { gatherRunGroups(); return; }
 
   // Sidebar-count mutations (pipeline delete, project/workspace create+delete) are
   // broadcast globally with NO runId. Re-read the authoritative counts; if the affected
@@ -2243,7 +2262,7 @@ function handleServerMessage(msg) {
     // fetches afresh.
     if (inRunsView() || crpShowsRun()) reloadRunsHistory();
     else if (state.historyArchived !== null) state.historyArchived = null;
-    void loadRunGroups();
+    gatherRunGroups();
     if (currentView() === 'stats') loadStatsView();
     return;
   }
@@ -2274,18 +2293,18 @@ function handleServerMessage(msg) {
   if (msg.type === 'schedules-changed') {
     refreshAllCounts();
     // Chat P4: a paused run in the panel offers "Resume at" off the same tickets.
-    void loadRunGroups();   // a feature's tickets and members move with its schedules
+    gatherRunGroups();   // a feature's tickets and members move with its schedules
     if (currentView() === 'schedules' || inRunsView() || crpShowsRun() || currentShownView === 'group') void schedulesView.load().then(() => { if (inRunsView()) { paintRunsList(); rdRepaintOpenGlance(); } repaintLimitNotices(); paintGroupPageNow(); });
     // Last, so even a throw could not cost the Schedules page its refresh. chatHome is null until mountChatHome (F40).
     SLICE_INFO.clear();
     refreshShapeFeatures();
-    refreshShaperCards();
+    gatherShaperCards();
     return;
   }
   // Shape it first: a feature's slices changed (an action, a slice's run, the scheduler tick). L11.
   // Shaper small runs C1: the Prototype step moved; its planning run's card re-reads its saved state.
-  if (msg.type === 'shape-prototype') { refreshShaperCardsOf(msg.pipelineId); return; }
-  if (msg.type === 'shape-care-saved') { refreshShaperCardsOf(msg.pipelineId); return; }
+  if (msg.type === 'shape-prototype') { gatherShaperCards(msg.pipelineId); return; }
+  if (msg.type === 'shape-care-saved') { gatherShaperCards(msg.pipelineId); return; }
   if (msg.type === 'shape-feature') {
     // Small runs C3 (D13): an open stop of this feature re-reads its slice, so an answer held in any tab draws its
     // answered line. Read the held state before the cache clears: only a stop whose held state changed repaints.

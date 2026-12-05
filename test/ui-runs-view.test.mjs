@@ -120,6 +120,7 @@ async function boot({ url = 'http://localhost:4317/', storage = {}, projects = [
   }
   globalThis.window = window;
   globalThis.document = window.document;
+  window.__shapeFeatureBurstMs = 0;   // gathered frame refreshes fire on the next tick
   window.localStorage.clear();
   for (const [k, v] of Object.entries(storage)) window.localStorage.setItem(k, v);
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);

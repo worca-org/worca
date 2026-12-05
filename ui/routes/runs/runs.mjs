@@ -244,8 +244,10 @@ app.post('/api/runs/bulk', async (req, res) => {
 // Runs redesign §5a.1: an old `#running/<runId>` link from chat history → the saved run it became.
 app.get('/api/run-links/:runId', (req, res) => {
   const t = runLinkTarget(String(req.params.runId || ''));
-  if (!t) return res.status(404).json({ error: 'No saved run for that link' });
-  res.json(t);
+  if (t) return res.json(t);
+  // A run the server knows (live, or settled until a restart) but that has no link row: an empty answer, not a 404.
+  if (liveRunEntry(String(req.params.runId || ''))) return res.json({ pipelineId: null, historyKey: null });
+  res.status(404).json({ error: 'No saved run for that link' });
 });
 
 app.delete('/api/runs/:id', async (req, res) => {
