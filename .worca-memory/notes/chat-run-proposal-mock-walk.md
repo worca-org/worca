@@ -1,7 +1,7 @@
 ---
 name: chat-run-proposal-mock-walk
 description: Read before walking the chat run proposal card, the Scheduled line or the Advanced sheet against a WORCA_MOCK server: what the mock cannot produce, how to set e
-updated: 2026-12-01T10:59:21.039Z
+updated: 2026-12-05T10:42:19.883Z
 author: Denislav Prinov
 ---
 
@@ -21,8 +21,10 @@ Learned on the compact proposal cards Web UI walks (2026-12-01, cycles 1 and 2, 
   `POST /api/run {title, …, mock:true}` first.
 
 **Preconditions without the UI** (the Settings JSON files are deny-ruled for agents):
-- Per project: `PATCH /api/projects/<key>/settings` with `{"chat.sourceBranch":"current"}`, `{"pr.open":"draft"}` or
-  `{"run.engine":"codex"}`. Use `{"run.engine":null}` to reset.
+- Per project: `PATCH /api/projects/<key>/settings` with `{"chat.sourceBranch":"require"}` (the picker),
+  `{"pr.open":"draft"}` or `{"run.engine":"codex"}`. Use `{"run.engine":null}` to reset. Since dev #1820 (merged
+  2026-12-05) the source-branch default is `current` ("Auto (HEAD)", no picker); the modes are `current`, `require`,
+  `decide` and `fixed` (with `chat.sourceBranchFixed`). Writing `ask` is 400; a stored `ask` reads as `require`.
 - Tags: `POST /api/settings {tagDimensions:[{key,label,values,required:true}], enforceTags:true}`.
 - Presets: `PUT /api/presets/<id> {setup}` (what Update preset sends). New run's Guardrails select can be hidden.
 - The Shape lead cannot be cleared: `PUT /api/answerer {lead:null}` is 400 `BAD_LEAD`. For "no lead saved", answer
@@ -50,8 +52,8 @@ Learned on the compact proposal cards Web UI walks (2026-12-01, cycles 1 and 2, 
 - Presets: `POST /api/presets {name, scope:{kind:'project', projectDir}, setup}`. A `scope.ref` key is refused.
 - A total cost limit cannot be reached in the mock: runs cost $0.00 and `totalCostLimitUsd: 0` is 400. Fulfil
   `POST /api/run` with the server's own `403 {error:'total cost limit reached', budget}` instead.
-- `source-branch-required` fires only when the POST names no source branch: a checked-out (`current`) card, then
-  `PATCH` the project to `ask` before pressing Start.
+- `source-branch-required` fires only when the POST names no source branch: a checked-out (`current`, the default)
+  card, then `PATCH` the project to `require` before pressing Start (`ask` is refused since #1820).
 - A waiting run: `POST /api/run {…, after:{kind:'ticket', id}}`. After its ticket is cancelled it reads `scheduled`
   until the scheduler's next tick (about a minute), then `missed`.
 

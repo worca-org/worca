@@ -1,7 +1,7 @@
 ---
 name: mock-proposal-card-variants
 description: Which Chat run proposal card variants WORCA_MOCK=1 can produce, with the exact message words; read before planning or walking a live proposal-card check
-updated: 2026-12-01T03:26:11.450Z
+updated: 2026-12-05T10:42:19.883Z
 author: Denislav Prinov
 ---
 
@@ -12,7 +12,11 @@ The mock assistant (`mockAsk`, `src/core/engines/mock.mjs`) chooses its branch f
   - Tracker issue: a key plus issue, ticket, bug or task ("fix bug PROJ-123"). The card gets a `source` and no brief.
   - Auto workflow: the word "auto" (`wf_auto`).
   - Workspace card: send it from a workspace chat (`mockAskCard`, `ui/server.mjs`).
-  - Branch picker: `chat.sourceBranch` defaults to `ask` and the mock sends no branch, so the picker shows by default.
+  - Branch picker: NOT by default any more. Since dev #1820 (merged into the Shaper Rebuild branch 2026-12-05)
+    `chat.sourceBranch` defaults to `current` ("Auto (HEAD)"): a card with no branch shows the checked-out branch and
+    no picker. For the picker, `PATCH /api/projects/<key>/settings {"chat.sourceBranch":"require"}` ("Chat asks me").
+    A stored `ask` reads as `require`; WRITING `ask` is refused with 400. `fixed` plus `chat.sourceBranchFixed` shows
+    "Fixed branch: <name>" (`fixedBranchLabel`), and Start sends no branch (the server fills it in).
 - **Message markers (compact proposal cards, 2026-12-01):** words in the person's message add fields to the proposal,
   each re-validated by the real `validateProposal`:
   - `MOCK_MODELS`: `nodes.n_plan` = Fable 5.1, which gives the premium warning;
@@ -31,7 +35,9 @@ The mock assistant (`mockAsk`, `src/core/engines/mock.mjs`) chooses its branch f
   - Its compact section measures at 1280 and 390 px on the Chat page and in the real 360 px side column. For the side
     column it navigates to `#runs` after setting `localStorage` `worca-cc.askSide.open` = `1`,
     `worca-cc.askSide.width` = `360` and `worca-cc.ask.thread`.
-  - A card proposed with no `sourceBranch` shows the branch picker, because `chat.sourceBranch` defaults to `ask`.
+  - A card proposed with no `sourceBranch` shows the picker only because the proof PATCHes its project to `require`
+    before the proposal section, and back to `require` after its checked-out (`current`) check. Resetting to `null`
+    there would give the default `current`, and the next width's `.rpc-pick-branch` wait would time out.
 
 **Adding mock markers.** In the chat arm the mock reads markers only from the SYSTEM prompt
 (`mock.mjs:567-568` `parseMarkers('', systemPrompt)`).
