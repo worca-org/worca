@@ -2,15 +2,20 @@
 name: server-mjs-line-cap
 description: Read before adding lines to ui/server.mjs (a hard line cap reds two unrelated tests only in the full suite) or a probe orchestrator to its start handler
 paths: ui/server.mjs
-updated: 2026-12-03T21:01:15.223Z
+updated: 2026-12-05T19:54:56.537Z
 author: Denislav Prinov
 ---
 
 `ui/server.mjs` may not grow past the cap in `tools/split-by-feature/size-caps.json` (10922 lines at checkpoint
 8263a56f9, 2026-11-26; the file sat 14 lines under it). A plan's server edits that stay green in every scoped test
-then fail two tests only in the full suite:
-- `test/shape-server-slices.test.mjs` "C3: ui/server.mjs stays within its size cap" (`10936 > 10922`)
-- `test/split-by-feature-plan.test.mjs` "the real tree is fully covered…" ("over its ceiling")
+then fail only in the full suite:
+- `test/split-by-feature-plan.test.mjs` "the real tree is fully covered…" ("over its ceiling"), the ONE cap row left.
+  `test/shape-server-slices.test.mjs` (its "C3" row) went with the old Shaper (Shaper Rebuild M5): at `ce0b75990`
+  nothing else reads `size-caps.json`. In this split checkout the other cap-looking row, "the real plan: … every
+  file within the cap", is SKIPPED ("this checkout is already split"): a green scoped run with 11 skips there is
+  still a checked cap only through the "fully covered" row.
+
+At `ce0b75990` (chat flow run, 2026-12-05) the cap is 10948 and the file 10716.
 
 At `b7b5be31d` (2026-11-30) the cap is 10936 and the file is exactly 10936 lines: zero headroom. At `b811a8f65`
 (2026-12-03, dev after #1818) the file is 10917 lines, so it has 19 lines of headroom. A plan that "records a raise"
@@ -34,8 +39,8 @@ the M3 refine (2026-12-03) had to add this.
 How to apply: before adding server code, compare `wc -l ui/server.mjs` with the cap. Write new logic in a module
 under `ui/routes/` or `src/core/`, or keep the server diff line-neutral (shorter comments, no new braces, append to an
 existing long line such as the one-line `export { … }`). Never raise the cap to fit a feature, unless a binding
-plan records the raise (Shaper Rebuild README §10). Then put BOTH tests above in the slice's scoped command: the
-plans' commands usually list neither.
+plan records the raise (Shaper Rebuild README §10). Then put `test/split-by-feature-plan.test.mjs` in the slice's
+scoped command: the plans' commands often leave it out.
 
 A related trap: a probe orchestrator built "on every start" (`createOrchestratorFor` in `startRunHandler`'s schedule
 branch) must pass every option the constructor validates. A scheduled Memory defragment without `memoryScope` throws
