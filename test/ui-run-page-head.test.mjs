@@ -115,6 +115,6 @@ test('the run title is one line cut with "…": no clamp, same type', () => {
     assert.ok(b.includes(d), `.rd-page-title has ${d}`);
   }
   assert.doesNotMatch(b, /line-clamp|-webkit-box|overflow-wrap/);
-  // The group page's title shares the class; its flex base keeps its kind chip beside it.
-  assert.equal(ruleBody('.gpage .gpage-title'), 'flex:1 1 160px;min-width:min(100%,160px);');
+  // The group page's title shares the class: it sits in its own head block, so it keeps the one-line cut as it is.
+  assert.equal(ruleBody('.gpage .gpage-title'), null, 'the group title adds no rule of its own');
 });

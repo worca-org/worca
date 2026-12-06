@@ -277,15 +277,6 @@ test('step card CSS: inside a question panel the head title wraps (375 px) and n
   assert.match(rule('.qpanel .step-head'), /height:auto/);
 });
 
-test('member rows CSS: the narrow grid areas are the page table\'s only, so the chat card\'s plain rows keep their columns (375 px)', () => {
-  const css = readStyleCss();
-  // Chrome, 375 px: an unscoped `.run-member-title{grid-area:title}` put the chat card's title and line in one implicit
-  // cell, drawn over each other at the right edge (the plain list has no grid-template-areas).
-  const rules = [...css.matchAll(/([^{}]+)\{grid-area:[a-z]+\}/g)].map((m) => m[1].trim()).filter((s) => /\.run-member/.test(s));
-  assert.ok(rules.length >= 6, `the narrow table's area rules (${rules.length})`);
-  for (const sel of rules) assert.ok(sel.startsWith('.run-members.is-table '), sel);
-});
-
 test('the run question card: an answer that does not land says "Answer not sent", and the run\'s next frame keeps it said', async () => {
   const doc = trackDom(new JSDOM('<!doctype html><html><body></body></html>')).window.document;
   const pq = { id: 'q-1', kind: 'questions', questions: [{ question: 'Which port?' }] };

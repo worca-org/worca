@@ -30,8 +30,10 @@ import { fmtUsd } from './graph/run-decor.mjs';
 import { engineLabel } from '../../src/shared/engine-switch.mjs';
 import { runModel, groupModel, finishedNeedsYou, WATCH_WHY } from '../../src/shared/run-model.mjs';
 import { kindChip } from './run-kind.mjs';
-import { progressWidth } from '../../src/shared/run-progress.mjs';
-import { memberRunNumber, sequenceStopHead } from '../../src/shared/run-sequence-words.mjs';
+import { paintStatusDot } from './status-dot.mjs';
+import { paintRunsLine } from './runs-line.mjs';
+import { groupRowLine, rowRunsLine, memberRailOf } from '../../src/shared/run-group-row-words.mjs';
+import { memberRunNumber } from '../../src/shared/run-sequence-words.mjs';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -472,32 +474,10 @@ export function rowShow(row, show) {
   return true;
 }
 
-// A growing run sequence (chat flow C15) numbers its build runs only (groupModel's `builds`); its planning run reads Planning.
-const posOf = (g) => {
-  if (!g.current) return '';
-  const k = (g.builds || g.members).indexOf(g.current);
-  return k < 0 ? 'Planning' : `Run ${k + 1}`;
-};
+/** A stamp as a clock word, "18:00" ('' when it is no time). */
+const clockWord = (iso) => { const t = timeMs(iso); if (!Number.isFinite(t)) return ''; const d = new Date(t); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
 const NEEDS_ICON = ['ask', 'paused', 'fail'];                                     // NEEDS_RANK order (cmpNeeds)
 const NEEDS_ICON_OF = { 'needs-you': 'ask', paused: 'paused', failed: 'fail' };
-
-/** D9: why a group sits in Needs you, said on its own row: "Run 1 needs you · Checks failing". '' when the group's
- *  own line already says it (the needing member is its current one and asks, pauses or failed itself). */
-function needsWhy(row) {
-  const members = row.members || [];
-  const mb = members.find((x) => x.needs && x.model);
-  if (!mb) return '';
-  const m = mb.model;
-  if (m === row.model.current && !m.prNeeds) return '';
-  // A growing sequence (chat flow C15) numbers its build runs from 1; its planning run has no number.
-  const who = mb.plans ? 'The planning run' : `Run ${memberRunNumber(row, mb) || members.indexOf(mb) + 1}`;
-  // The round count says the base keeps moving (mock: "Run 3 needs you · Conflicts · 7 rounds").
-  const rounds = mb.rounds && mb.rounds.length ? `${mb.rounds.length} ${mb.rounds.length === 1 ? 'round' : 'rounds'}` : '';
-  if (m.prNeeds) return and(`${who} needs you`, m.pr && m.pr.needsYou ? m.pr.word : 'Watch stopped', rounds);
-  if (m.state === 'needs-you') return `${who} needs you`;
-  if (m.state === 'paused') return and(`${who} paused`, PAUSE_WORDS[mb.run && mb.run.pauseReason] || '');
-  return m.state === 'failed' ? `${who} failed` : '';
-}
 
 /** §3.1 "say each thing once": the row's one status line. `section`: 'needs' | 'running' | '' (mixed). */
 export function listLine(row, { section = '', time = '' } = {}) {
@@ -505,26 +485,9 @@ export function listLine(row, { section = '', time = '' } = {}) {
   if (row.kind === 'chat' || row.kind === 'chat-group') return m.line;   // #948: Chats column rows bring their whole sub line (chats-list.mjs)
   if (row.archived) return and('Archived', time);
   if (row.kind === 'chain') {
-    const p = posOf(m);
-    // D5: a member's live fix round names itself: "Run 3 · Round 9 · merge dev in".
-    const rd = m.current && m.current.state === 'working' ? m.current.round : null;
-    const stage = rd ? and(`Round ${rd.n}`, rd.by === 'watch' ? rd.request : '') : m.current ? STAGED(m.current) : '';
-    const runStage = and(p, stage);
-    // Plan 04 C10: a stopped run sequence says its stop's head, in every section.
-    if (row.stop) return and(sequenceStopHead(row.stop), time);
-    if (row.needs) { const why = needsWhy(row); if (why) return why; }
-    // The short form only where the section already says the state; a paused or waiting group keeps its word.
-    if ((section === 'needs' && (m.state === 'needs-you' || m.state === 'failed'))
-      || (section === 'running' && (m.state === 'working' || m.state === 'starting'))) return runStage || m.word;
-    switch (m.state) {
-      case 'starting': case 'working': case 'needs-you': case 'paused': return and(m.word, runStage);
-      case 'waiting': return and('Waiting', p, ((m.current && m.current.line) || '').replace(/^Waiting(?: · )?/, ''));
-      case 'failed': return and(p ? `Failed at ${p.toLowerCase()}` : 'Failed', time);
-      case 'stopped': return and(p ? `Stopped at ${p.toLowerCase()}` : 'Stopped', time);
-      case 'ready': return and(m.prUnknown ? 'PR status unknown' : 'Ready to ship', time);
-      case 'in-review': return m.pr ? time : and(m.line, time);
-      default: return m.pr ? time : and('Merged', time);
-    }
+    // The group row's one line: its lead words and the rest, joined (renderItem draws them in two spans).
+    const { lead, rest } = groupRowLine(row, { time, at: clockWord });
+    return [lead, ...rest].join(' · ');
   }
   // A finished run raised to Needs you by its PR (D31): its chip says what is wrong, so the line never repeats it.
   if (m.prNeeds) return section === 'needs' ? 'In review' : and('In review', time);
@@ -945,7 +908,7 @@ function textEl(doc, tag, cls, text) {
   return n;
 }
 
-/** The PR chip (spec §2.1a): icon + word, the title in the tooltip. Shared with run-status-card.mjs (slice 4, D1).
+/** The PR chip (spec §2.1a): icon + word, the title in the tooltip. Shared with group-page.mjs and the run pages (slice 4, D1).
  *  `link`: a member row's chip is its own link to the PR (QA 7), above the row's stretched title link.
  *  `number`: the run page's PR bar names its PR inside the chip, between the git-state icon and the word (run 3, D11). */
 export function prChip(doc, pr, { link = false, number = false, word = true } = {}) {
@@ -1025,10 +988,68 @@ function renderRounds(doc, r, { roundsOpen = new Set(), roundsAll = new Set(), n
   return [bar, list];
 }
 
+// The marks of an opened group's rail (board 5 "Open: its runs"): a check, a state dot or a hollow dot.
+const RAIL_DOT = Object.freeze({
+  done: { state: 'ready', dot: 'check', icon: 'check', word: 'Done' },
+  asks: { state: 'needs-you', dot: 'ask', symbol: 'question', word: 'Asks you' },
+  failed: { state: 'failed', dot: 'red', symbol: 'alert', word: 'Failed' },
+  stopped: { state: 'stopped', dot: 'dark-grey', word: 'Stopped' },
+  paused: { state: 'paused', dot: 'dark-grey', word: 'Paused' },
+  waiting: { state: 'waiting', dot: 'grey-ring', word: 'Waiting' },
+  skipped: { state: 'waiting', dot: 'grey-ring', word: 'Skipped' },
+  canceled: { state: 'waiting', dot: 'grey-ring', word: 'Canceled' },
+});
+
+/** One run of an opened group, drawn on the rail: mark, number, name, and the state or stage word at the right. Still a
+ *  link to the run, with its own ⋯ and (in select mode) its checkbox. */
+function renderRailItem(doc, parentRow, mb0, { checked, now = Date.now(), roundsOpen = new Set(), roundsAll = new Set() } = {}) {
+  const mb = { ...mb0, href: mb0.href || '#runs', title: mb0.title || '(untitled)' };
+  const rail = memberRailOf(parentRow, mb0, { at: clockWord, now });
+  const item = doc.createElement('div');
+  item.className = `runs-item is-rail${checked.has(mb.key) ? ' is-checked' : ''}`;
+  item.dataset.rowKey = mb.key;
+  item.dataset.level = 'member';
+  item.dataset.stateWord = mb.model.word;
+  item.dataset.mark = rail.mark;
+  const pick = doc.createElement('span');
+  pick.className = 'runs-pick';
+  const box = doc.createElement('input');
+  box.type = 'checkbox';
+  box.className = 'runs-check';
+  box.checked = checked.has(mb.key);
+  box.setAttribute('aria-label', `Select ${mb.title}`);
+  const slot = doc.createElement('span');
+  slot.className = 'runs-rail';
+  const dot = doc.createElement('span');
+  paintStatusDot(dot, rail.mark === 'working' ? mb.model : RAIL_DOT[rail.mark] || RAIL_DOT.waiting);
+  slot.append(dot);
+  pick.append(slot, box);
+  const a = doc.createElement('a');
+  a.className = `runs-row runs-row-${mb.kind}`;
+  a.setAttribute('href', mb.href);
+  a.title = costTitle(mb);
+  for (const [k, v] of Object.entries({ rowKey: mb.key, kind: mb.kind, state: mb.model.state, pipelineId: mb.pipelineId, projectKey: mb.projectKey })) if (v) a.dataset[k] = v;
+  if (mb.runId) a.dataset.runId = mb.runId;
+  a.dataset.line = mb.model.line;
+  if (mb.roundKeys && mb.roundKeys.size) a.dataset.roundKeys = [...mb.roundKeys].join(' ');
+  a.append(textEl(doc, 'span', 'runs-rail-num', rail.number == null ? '' : String(rail.number)), textEl(doc, 'span', 'runs-row-title', mb.title));
+  if (rail.word) a.append(textEl(doc, 'span', 'runs-rail-word', rail.word));
+  const tail = doc.createElement('span');
+  tail.className = 'runs-row-tail';
+  const more = iconButton(doc, 'runs-more', 'more', `More for ${mb.title}`);
+  more.dataset.rowKey = mb.key;
+  more.setAttribute('aria-haspopup', 'menu');
+  tail.append(more);
+  item.append(pick, a, tail);
+  if (mb.rounds && mb.rounds.length) item.append(...renderRounds(doc, mb, { roundsOpen, roundsAll, now }));
+  return item;
+}
+
 function renderItem(doc, r, { section = '', level = 'top', checked, selecting, spansProjects = false, lineFrom = null, position = '', parentWhere = '', now = Date.now(),
   roundsOpen = new Set(), roundsAll = new Set() } = {}) {
   const item = doc.createElement('div');
-  item.className = `runs-item${checked.has(r.key) ? ' is-checked' : ''}${r.needs && level === 'top' ? ' is-needs' : ''}`;
+  const groupRowTop = r.kind === 'chain' && level === 'top';   // the group row's own frame (group row plan)
+  item.className = `runs-item${groupRowTop ? ' is-group' : ''}${checked.has(r.key) ? ' is-checked' : ''}${r.needs && level === 'top' ? ' is-needs' : ''}`;
   item.dataset.rowKey = r.key;
   item.dataset.level = level;
   item.dataset.stateWord = r.model.word;                 // the layout audit's "said once" check (tools/runs-layout-audit.mjs)
@@ -1055,10 +1076,10 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   const grouped = r.kind === 'chain' || r.kind === 'chat-group' || parent;
   const right = doc.createElement('span');
   right.className = 'runs-row-right';
-  if (grouped && !parent) right.append(textEl(doc, 'span', 'runs-count', r.count));
+  if (grouped && !parent && !groupRowTop) right.append(textEl(doc, 'span', 'runs-count', r.count));   // the group row's line says where it is
   // A run under its chat (chats-list.mjs withRuns) is one quiet line: its dot and, at the end, the PR icon without words.
   const bare = !!r.chatId;
-  if (r.model.pr && !r.model.pr.pending) right.append(prChip(doc, r.model.pr, { word: !bare }));
+  if (r.model.pr && !r.model.pr.pending && !groupRowTop) right.append(prChip(doc, r.model.pr, { word: !bare }));
   // Rows carry no clock: the model's `now` keeps it deterministic. Group rows ('chain') carry their latest member's
   // activityMs, so "Ready to ship · Fri" and a group-PR row's "Fri" get their time too.
   const time = Number.isFinite(r.activityMs) ? rowTime(r.activityMs, now) : (r.time || '');
@@ -1085,10 +1106,26 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   if (mark) title.prepend(mark);
   const lab = level === 'top' ? rowLabels(doc, r.labels) : null;
   const subClass = r.model.prUnknown ? 'runs-row-sub tone-muted' : 'runs-row-sub';   // the muted unknown look
-  const sub = bare || (stack && !r.roundsOwnLine) ? null : textEl(doc, 'span', subClass, line);
-  a.append(...[title, lab, right, sub].filter(Boolean));
-  if (r.kind === 'chain' && !ENDED_STATES.has(r.model.state) && r.model.progress) {
-    a.append(renderRowLine(doc, { fraction: r.model.progress.fraction }, (lineFrom && lineFrom.get(r.key)) || ''));
+  let sub = bare || (stack && !r.roundsOwnLine) ? null : textEl(doc, 'span', subClass, line);
+  let runsHost = null;
+  if (groupRowTop) {
+    // Lead words (500, ink) say where the group is, the rest follows; the line of runs sits under both.
+    const words = groupRowLine(r, { time, at: clockWord });
+    const rest = [...words.rest, ...(spansProjects && r.groupName ? [r.groupName] : [])];
+    sub = doc.createElement('span');
+    sub.className = subClass;
+    sub.append(textEl(doc, 'span', 'runs-row-lead', words.lead), textEl(doc, 'span', 'runs-row-rest', rest.length ? ` · ${rest.join(' · ')}` : ''));
+    const runsLine = rowRunsLine(r);
+    if (runsLine) {
+      runsHost = doc.createElement('span');
+      runsHost.className = 'runs-row-runs';
+      runsHost.setAttribute('aria-hidden', 'true');   // the second line already says it
+      paintRunsLine(runsHost, runsLine, { size: 'row' });
+    }
+  }
+  a.append(...[title, lab, groupRowTop ? null : right, sub, runsHost].filter(Boolean));
+  if (groupRowTop) {
+    // no 3px bar: the line of runs is the group's progress
   } else if (r.kind !== 'chain' && !unstarted && LIVE_MEMBER.has(r.model.state) && r.model.state !== 'failed' && !r.model.prNeeds && r.model.progress) {
     // A run in Needs you only through its PR (conflicts, failing checks) has finished: no progress bar to draw.
     if (level === 'member' && !staged) {
@@ -1106,7 +1143,7 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   if (grouped) {
     // A chat group names the server's count (its chats not all paged in yet); a chain row carries no memberCount.
     const n = r.memberCount ?? r.members.length;
-    const t = iconButton(doc, 'runs-expand', 'chevron-down', `${r.open ? 'Hide' : 'Show'} the ${n} ${r.memberNoun || 'runs'} in ${r.title}`);
+    const t = iconButton(doc, 'runs-expand', 'chevron-down', r.kind === 'chain' ? `${r.open ? 'Hide' : 'Show'} its runs` : `${r.open ? 'Hide' : 'Show'} the ${n} ${r.memberNoun || 'runs'} in ${r.title}`);
     t.dataset.chainKey = r.key;
     t.setAttribute('aria-expanded', r.open ? 'true' : 'false');
     tail.append(t);
@@ -1119,9 +1156,10 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   if (stack) item.append(...renderRounds(doc, r, { roundsOpen, roundsAll, now }));
   if (grouped && r.open) {
     const list = doc.createElement('div');   // member rows are div.runs-item, so a list of them is a div with role=list
-    list.className = parent ? 'runs-members runs-members-chat' : 'runs-members';
+    list.className = parent ? 'runs-members runs-members-chat' : r.kind === 'chain' ? 'runs-members runs-rail-list' : 'runs-members';
     list.setAttribute('role', 'list');
     for (const mb of r.members) {
+      if (r.kind === 'chain') { list.append(renderRailItem(doc, r, mb, { checked, now, roundsOpen, roundsAll })); continue; }
       list.append(renderItem(doc, { ...mb, href: mb.href || '#runs', title: mb.title || '(untitled)' },
         { level: 'member', checked, selecting, lineFrom, now, roundsOpen, roundsAll, parentWhere: r.kind === 'chat-group' ? r.groupName || '' : '',
           position: r.kind !== 'chain' || r.groupKind === 'user' || mb.adhoc || mb.plans ? '' : String(memberRunNumber(r, mb) ?? mb.position) }));
@@ -1131,11 +1169,10 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   return item;
 }
 
-/** Repaint a group row's 3px line in place from its group fill (groupProgress), hidden from a screen reader. */
-export function paintRowLine(line, row) {
-  if (!line || !row) return;
-  const fill = line.querySelector(':scope > i');
-  if (fill && row.model && row.model.progress) fill.style.width = progressWidth(row.model.progress.fraction);
+/** Repaint a group row's line of runs in place (plan 1's painter keeps its nodes on an equal line); a null line hides it. */
+export function paintRowLine(host, row) {
+  if (!host || !row) return;
+  paintRunsLine(host, rowRunsLine(row), { size: 'row' });
 }
 
 const SHOW_EMPTY = Object.freeze({ needs: 'Nothing needs you.', running: 'No running runs.', waiting: 'Nothing is waiting.', finished: 'No finished runs yet.', ready: 'Nothing is ready to ship.', archived: 'No archived runs.' });

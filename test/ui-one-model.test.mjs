@@ -9,7 +9,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { runModel, groupModel, MENU_ACTIONS, HEAD_ACTIONS } from '../src/shared/run-model.mjs';
 import { buildRunsModel, renderRunsList, memberPrsOf } from '../ui/public/runs-list.mjs';
 import { createRunLineRow } from '../ui/public/chat/run-line-row.mjs';
-import { paintRunStatus, paintStateLine, syncActions, statusText, statusSplit, stageBarOf, memberStatusText } from '../ui/public/run-status-card.mjs';
+import { paintRunStatus, paintStateLine, syncActions, statusText, statusSplit, stageBarOf } from '../ui/public/run-status-card.mjs';
 import { buildGroupPage, paintGroupPage } from '../ui/public/group-page.mjs';
 import { createAlerts, ALERT_KEYS } from '../ui/public/alerts.mjs';
 import { RUN_STATE_ROWS, NOW, REPLAY_FRAMES } from './helpers/run-states.mjs';
@@ -133,9 +133,9 @@ function groupMemberFacts(doc, run) {
   const page = buildGroupPage(doc);
   paintGroupPage(page, { row, project: '', tab: 'runs' },
     { onAction: () => {}, onTab: () => {}, mountQuestion: () => {}, mountDecisions: () => {}, logsHref: () => '#' });
-  const li = page.querySelectorAll('.run-member')[1];
-  return { rows: page.querySelectorAll('.run-member').length, text: li.querySelector('.run-member-line').textContent,
-    dot: li.querySelector('.status-dot'), pr: li.querySelector('.run-member-pr').textContent, state: li.dataset.state };
+  const li = page.querySelectorAll('.gruns-row')[1];
+  return { rows: page.querySelectorAll('.gruns-row').length, text: li.querySelector('.gruns-line').textContent,
+    dot: li.querySelector('.status-dot'), pr: li.querySelector('.gruns-pr').textContent, mark: li.dataset.mark };
 }
 
 test('D22 / D23: rounds and Watch PR read the same on the list row, the chat line, the run page and the group page', async () => {
@@ -149,14 +149,15 @@ test('D22 / D23: rounds and Watch PR read the same on the list row, the chat lin
     const page = pageFacts(doc, row.run);
     const member = groupMemberFacts(doc, row.run);
     assert.equal(list.line, m.line, 'list: data-line');
-    for (const [where, f] of [['list', list], ['line', line], ['page', page], ['group page', member]]) {
+    for (const [where, f] of [['list', list], ['line', line], ['page', page]]) {
       assert.equal(f.state, row.state, `${where}: state`);
       // QA 6: a stopped Watch PR is a PR-driven Needs you: the plain amber dot (symbol null) everywhere.
       if (row.symbol !== undefined) assertDot(f.dot, { dot: 'amber', symbol: row.symbol }, 'Needs you', where);
     }
     assert.equal(page.text, statusText(m).text, 'page: the status text');
     // QA 4: a member row's text never repeats its own PR chip ("In review · PR #759" → "In review").
-    assert.equal(member.text, memberStatusText(m), 'group page: the member status text');
+    assert.ok(member.text && !/PR #/.test(member.text), 'group page: the member line is the status words, never its own PR chip');
+    assert.ok(member.dot && member.mark, 'group page: the member row has its mark');
     assert.equal(member.rows, 3, 'a round adds no member row');
     if (row.pr) assert.match(member.pr, new RegExp(row.pr), 'the member row\'s PR chip');
     if (row.actions) {

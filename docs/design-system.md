@@ -16,7 +16,8 @@ a `color-mix()` recipe used twice is a named token (`--btn-hover`, `--red-tint`,
 | amber | `--amber*` | needs you, attention, waiting; a PR problem | a brand mark, "not installed", "built-in" |
 | red | `--red*` | failed, destructive | a warning that needs no action |
 | blue | `--blue*` | information (the Beta chip), in-progress text, links | a status dot (except the route's with-reviewers circle `.rd-route-dot.is-review`), a bar, team policy |
-| violet | `--violet*` | Labs only (the merged status dot, the merged run orb and the run page route's merged circle `.rd-route-dot.is-merged` and merged words `.rd-fact-tx.is-merged` are the named exceptions, as is workflow tests' "Can be checked exactly" line under a criterion `.wft-crit-meta.is-exact` and the "Worca suggests" box `.wft-sugg` with its tag `.wft-sugg-tag`, and the "Can be checked exactly" pill `.wft-exact` in Compare by criterion (an exact check, without AI), and the run status line's merged fill `.rl[data-tone="merged"] .rl-ink`; the Marketplace chat kind tile and dot follow its kind colours, › Marketplace exceptions) | sources, "Official", policy, a badge, a chart series |
+| violet | `--violet*` | Labs only (the merged status dot, the merged run orb and the run page route's merged circle `.rd-route-dot.is-merged` and merged words `.rd-fact-tx.is-merged` are the named exceptions, as is workflow tests' "Can be checked exactly" line under a criterion `.wft-crit-meta.is-exact` and the "Worca suggests" box `.wft-sugg` with its tag `.wft-sugg-tag`, and the "Can be checked exactly" pill `.wft-exact` in Compare by criterion (an exact check, without AI), the run status line's merged fill `.rl[data-tone="merged"] .rl-ink` and the group card's merged line of runs `.rl-runs[data-tone="merged"]` (its fill and its current dot); the Marketplace chat kind tile and dot follow its kind colours, › Marketplace exceptions) | sources, "Official", policy, a badge, a chart series |
+| ask blue | `--ask`, `--ask-bg`, `--ask-ink`, `--ask-disc` | asks: the line of runs' dot, pill and badge, and the `?` disc of a group card and the Runs-tab rail (blue, design 2026-12) | any other surface (blue information is `--blue*`) |
 | slate | `--slate*` | neutral metadata: a source, "Official", policy (`.badge.slate`) | a state |
 Status-dot exceptions: peach = working (it pulses), violet = merged. They are the dots only, never a badge.
 Working and needs you must read as two states at dot size; `--peach` stays one orange.
@@ -62,7 +63,7 @@ list cards. Chat message cards keep their own.
 | `--r-xs` | 4px | chips, badges, tags, inner segments |
 | `--r-sm` | 6px | buttons, fields, segmented controls, filter chips, menu items, highlighted list rows |
 | `--r-md` | 8px | cards, dialogs, menus, popovers |
-| `--r-lg` | 12px | the chat composer, the raised chat cards, the run page's cards and the cards beside a chat |
+| `--r-lg` | 12px | the chat composer, the raised chat cards, the run page's cards, the cards beside a chat, and the group page's card `.gcard` and Runs rail `.gruns` |
 | `--r-xl` | 20px | the dotted outline of a run group beside a chat, and nothing else |
 The 12px corner is on the chat composer shell, the raised chat card (`.rpc-card`), on the run page on `.rov-card` and
 `.rov-strip`, and beside a chat on every card of the widget column (`.chat-run-card`, `.chat-widget`) and on the
@@ -171,10 +172,10 @@ run 8); it keeps "Fix in terminal" as its own button only where the row does not
 `Fix conflicts │ ▾`. View PR is a split button `View PR │ ▾`
 (`.btn-split.mini.rd-pr-split`): the main half opens the PR, the ▾ (PR scope) holds Watch (Advanced and above), Copy PR
 link and Fix conflicts (while the PR conflicts). A workspace run has one `View PRs ▾` button that lists each member's PR.
-The group page has the same head: Create PR, View PR ▾ or View PRs ▾ on the status line; View PRs ▾ holds each PR, then
-Watch PRs and Copy PR links.
+The group page draws the same buttons in its card's action row (`.gcard-act`, at the right of the state's own answer):
+Create PR, View PR ▾ or View PRs ▾; View PRs ▾ holds each PR, then Watch PRs and Copy PR links.
 A user group's dialog offers One / N separate; One waits on the combine check (`The 3 runs combine without conflicts`,
-or why it is off) and ships from a new branch named after the group. Its ship line reads `Any order`.
+or why it is off) and ships from a new branch named after the group.
 On a run page the header's finished-run group is the bar's one PR-related place (run page restyle 10 reversed "nothing
 PR-related in the bar" for the run page only); there is no PR bar, and the PR's checks and Watch words are the route's
 pull request row. Runs list PR chips (`.runs-pr`) are chips, not PR controls.
@@ -255,6 +256,8 @@ An idle chat shows the chat bubble line icon in the dot's place (`ui/public/stat
 | amber | `.status-dot.is-amber` | needs you: the "?" while Worca asks, a plain dot for a PR problem |
 | red | `.status-dot.is-red` | failed, with the "!" |
 | green | `.status-dot.is-green` | ready, in review or done |
+| ask disc | `.status-dot.is-ask` | a run that asks, on a group card's rail and Runs tab: 14px `--ask-disc` disc with a "?" in `--on-signal` |
+| check | `.status-dot.is-check` | a done member on the group page's rail: a bare 14px check (stroke 2.4) in `--ink`, no fill |
 | green check | `.status-dot.is-done-check` | done, on a row where no word follows the mark: a chat widget's row; 16px, a dark check on `--green` |
 | violet | `.status-dot.is-violet` | merged |
 | grey | `.status-dot.is-grey` | paused; an idle chat |
@@ -367,6 +370,23 @@ reason, and once it finished its outcome ("Not opened: <reason>", or the reason 
 the landing reads "Lands here when a pull request is merged". The run pages never fold the route (`fold: false`):
 every stop shows at every state. `renderRoute` keeps its fold for a caller that does not pass `fold: false` (one line,
 `.rd-route-fold`, with a `Show route` / `Hide route` toggle, `.rd-route-toggle`).
+### Line of runs (`.rl-runs`)
+The group page's progress (`ui/public/runs-line.mjs`, the words and the model in `src/shared/run-group-words.mjs`
+`runsLineOf` and `stageLineOf`). One dot per run on a 6px `--line-2` track, joined by a fill that reaches the current
+dot, with the run's number under each dot and the current run's name in a pill above its dot. Every class starts
+`rl-runs`, so no rule reaches the chat's `.rl` line.
+- **Sizes.** Full: 82px high (the track at 38px, the pill 32px above it, the numbers at 60px). `data-bubble="off"`: 50px,
+  no pill. `data-size="mini"` and `"row"`: 12px, a 4px track, 3px dots and an 8px current dot, no numbers and no pill: the
+  current run's own stages beside its row on the Runs tab.
+- **Dots.** A todo dot is 4px, a done dot the same in `--panel`, the current dot 10px in the tone with a 2.5px `--panel` ring.
+- **Tones** (`data-tone`): working peach, asks the ask blue (`--ask*`), failed red, stopped, paused and waiting `--ink-2`,
+  done and review a green fill, merged violet (the fill and the current dot only). The pill has a 1.5px outline in the tone
+  and a 3px halo of it at 20%; a working pill breathes (`rl-halo`, 2s) except under reduced motion.
+- **Numbers thin out.** At 20 runs and 358px, only 1, 5, 10, 12, 15 and 20 are shown (the first, the last, the current,
+  and every fifth number, once a slot is under 22px); the rest are `hidden`, never dropped from the DOM.
+- **Alignment.** The pill centres on its dot, and slides to `data-align="start"` or `"end"` so it never leaves the line.
+- A repaint with the same line writes nothing (`keepUnchanged`).
+
 ### Run status line
 The run page's one-line status bar: `src/shared/run-line.mjs` is its model, `ui/public/run-line.mjs` paints it, on every
 frame and writing nothing when nothing changed. One stop per workflow step, a bubble on the step the run is on, the
@@ -377,7 +397,7 @@ A run whose line has no steps (a v1 manifest, an Auto run still choosing its wor
 it instead (`.rov-lead > .rov-oldbar`, `paintProgressBar`), with its "Run progress" focus stop on the live page, and
 the header's state line keeps the step it said (with the reason off the Overview, as for every run); the Progress card's
 headline is then the page model's word. A line with steps hides that bar, and nothing in it takes the focus. The Runs list,
-the home tile and the group page keep the four-stage bar.
+and the home tile keep the four-stage bar. The group page has no stage bar: its card draws the line of runs (see Line of runs).
 The line is not a control: nothing in it takes focus, and a step's name and state show on hover (`title`). A screen
 reader reads the steps as an ordered list, each with its state, and one sentence spoken when the step, the state, the
 round or the send-back changes (a finished task is not).
@@ -924,33 +944,34 @@ a coloured word for a state.
 - Stat tiles hold numbers only. The run pages draw none: their time and cost
   are the Progress card's numerals. A list of chips goes in its own labelled row, for example the Cost tags cell of
   the run page's Details strip, never stacked inside a tile or a numeral. The value is sans with tabular figures.
-- Run and group pages share one head: the bar (Back, a 28px chevron `Back to Runs`, in every layout; the breadcrumb
-  `Runs › Run tags › Run 2` beside it when the list stands beside the page; on a run page the tools, Run after, the
-  run's state buttons, the finished run's buttons and ⋯, see Run header; on the group page Run after, then on the right the one primary action,
-  Stop, ⋯), the title (one line, cut with "…" where the column ends; the cut is CSS only, the stored name is
-  whole, its tooltip holds it, and the bar repeats it once the title scrolls away). A run page's title has no kind chip:
-  a run in a group has no group row in its facts block, and the breadcrumb names and links its group. A group page's
-  title keeps its kind chip (`Chain` / `Group` / `Run sequence`). The run page's header has no box: its edges are the tabs'
-  and the content's, and under the title row it holds the state line (see Card head); `.pd-header` (project and
-  workspace pages) keeps its box. Then the card. On the group page: the status block (the state word as the card's
-  headline with its detail under it), the head buttons at its right, centred on that line, with the PR control among
-  them (see Card head and PR controls), then the route ("Where the work is") under a `--line` divider and the facts
-  block (`.rd-kv`: 12px `--ink-2` labels, 13px values, one row per fact and one place to edit it; a quiet button that
-  leads a value pulls back by its padding so its text sits on the value column). On the run page there is no status
-  block: the Progress card leads (its headline, Time and Cost, the run status line; see Run page cards and Run status
-  line), the state line says the state, the project and the start time, and off the Overview the reason and the step
-  the line is on where it named the stage (`Paused · Implementation`), then Now or Result beside Where the work is (its
-  route ends with the branch's own buttons; the pull request control is the header's) and the Details strip (Labels, Cost tags, Group, Sandbox, Rerun, Worktree), each
-  fact a cell. The
-  group page and the run pages draw no stat tiles (see Stat tiles). No PR bar, no kept-work, merge-back or Apply box: their actions are head buttons
-  (on a run page the pull request control, Try it and Report are the header's).
-  The branch's own facts are lines of the route, never of the header: the branch row says "published to origin" or
-  "not published", and the base check (`.rd-route-check`, the tone dot, then its files in mono) sits under the row that
-  waits: the pull request's while one is open, else the branch's. Those lines carry no buttons.
-  On the group page a live update never moves the card. Once a stage bar has painted, between two runs or before a
-  run's stages are known, it keeps its last paint (its edge still) until the next run has a bar. It hides only when a
-  run needs you through its PR, or the group fails, stops or ends. This is the group page's one exception to "waiting
-  runs have no bar"; list rows keep that rule, and the run page's status line shows in every state.
+- Run and group pages share the bar (Back, a 28px chevron `Back to Runs`, in every layout; the breadcrumb
+  `Runs › Run tags` beside it) and the one-line title (cut with "…" where the column ends; the cut is CSS only, the stored
+  name is whole, its tooltip holds it). The pages differ below that.
+  - **A run page** has no kind chip: a run in a group has no group row in its facts block, and the breadcrumb names and
+    links its group. On a run page the bar holds the tools, Run after, the run's state buttons, the finished run's buttons
+    and ⋯ (see Run header). Its header has no box: its edges are the tabs' and the content's, and under the title row it
+    holds the state line (see Card head). The Progress card leads (its headline, Time and Cost, the run status line; see
+    Run page cards and Run status line); the state line says the state, the project and the start time, and off the
+    Overview the reason and the step the line is on. Then Now or Result beside Where the work is (its route ends with
+    the branch's own buttons; the pull request control is the header's) and the Details strip (Labels, Cost tags, Group,
+    Sandbox, Rerun, Worktree), each fact a cell. No PR bar, no kept-work, merge-back or Apply box: their actions are
+    head buttons (the pull request control, Try it and Report are the header's).
+  - **A group page** is one 1040px column (`.gpage`, a container): the bar with Stop run N (or Archive once nothing runs,
+    never both) and ⋯ at its right; the title with its one status line under it (a status dot, the state word, the
+    project, when the group started or finished; the kind reads in the breadcrumb's tooltip, there is no kind chip);
+    the card; the tabs Runs · Decisions · Logs (Logs at Expert); then the Runs rail and a facts footer (Project, Starts
+    from, Pull request one or one per run, Labels; the footer is read-only).
+  - **The group card** (`.gcard`, 12px corner, `--panel`, a 1px `--line` hairline) has a headline that says where the
+    chain is (`Run 3 of 5`, `Run 2 needs you`), a sub line, one help sentence, Time and Cost top right (under the
+    headline at 390px), the line of runs (see Line of runs), and the action row (`.gcard-act`). The action row holds the
+    state's own answer: an ask shows the blue `?` disc and Answer, a failure or stop the red `!` disc (Retry,
+    Skip, Cancel the rest); the row itself is always `--field`, and Create PR, View PR ▾ or View PRs ▾ at its right. The question's own form, when a run
+    asks, sits in `.gpage-question` under it and replaces Answer. A live update never moves the card: a repaint with
+    the same rows keeps every node.
+  - **The Runs rail** (`.gruns`) has one row per run: a mark on the rail (a bare check for a done run, a state dot, or a
+    hollow grey ring for a waiting one), the number, the title (the row's link, stretched over it) with its status line
+    under it, the current run's mini line, the PR chip, the time, the cost and a chevron. Waiting rows are muted with no
+    time, cost or chevron. Under 720px the mini line goes, under 480px the time goes.
 - The run page's ⋯ holds run-scope actions, the same on the live and saved pages at every level: Save as preset,
   Rerun, Away mode (while live), the tools only while the run screen is under 760px
   (Terminal Ctrl+`, Browser Ctrl+Shift+F, Files Ctrl+Shift+E; a disabled tool keeps its reason as its tooltip), then
@@ -968,15 +989,16 @@ a coloured word for a state.
   moved row takes the focus and the same `--row-open` fill for 1.5 s (`.is-landed`, static, so nothing to reduce): the
   one moment two rows are lit.
 - Two row levels in the Runs list and the Chats column. A top-level row (a single run, Needs you, a group row) has a
-  13px / 500 title over a 12px status line; a group row's title is 600. A row inside a group is one line, 26px (40px on
-  touch screens): a 12px / 400 title, then its status at the right (it drops the Working / Starting word its dot says
-  and ellipsises first), then its PR chip; no label chips and no Independent tag. A live member's 3px line sits under
-  its title; a live member with stages draws the four-section block instead (a 2px bar, one step below the group
-  row's 3px line, then the 11px Plan / Build / Review / Ready with its stage bold); its status names no step, only a
-  state its dot does not say (needs you, paused). A member dispatched but not started yet (Starting) draws no progress. Its ⋯ stays 28px, centred.
-  Short of room, the status gives way first, then the PR word, then the title; the 14px PR icon never shrinks. A member
-  list where no row has a ⌄ has one action column for the ⋯, 28px (40px on touch), not the 56px tail, and its PR chips
-  and live lines end 8px before it; a list where any row folds keeps 56px for all, so its rows end on one line.
+  13px / 500 title over a 12px status line. A group row's title is 15px / 600 over a 13px second line whose first
+  words are 500 ink (where the group is: "Run 3 of 5"), then the rest in `--ink-2`; under it the line of runs (one dot
+  per run, no numbers, no bubble), gone when every run is done, in review or merged and for a one-run group. A group
+  row has no count and no PR chip. Its members open as a rail list, 30px rows (40px on touch): rail mark, number,
+  title, and the state or stage word at the right; each keeps its link and its ⋯ (28px), with no PR chip. A row inside
+  a chat group is one line, 26px (40px on touch screens): a 12px / 400 title, then its status at the right (it drops
+  the Working / Starting word its dot says and ellipsises first), then its PR chip; no label chips and no Independent
+  tag. Short of room, the status gives way first, then the PR word, then the title; the 14px PR icon never shrinks. A
+  member list where no row has a ⌄ has one action column for the ⋯, 28px (40px on touch), not the 56px tail; a list
+  where any row folds keeps 56px for all, so its rows end on one line.
 - Search is the top bar's "Search or ask" only. A list filter is chosen there ("Runs labelled hotfix", `label:hotfix`),
   not from a filter button in the list's header. The Marketplace's Browse search is one exception
   (Marketplace exceptions); the Models Catalogue's own "Search models" field, with its All, In use and Needs setup
@@ -993,8 +1015,8 @@ a coloured word for a state.
 - Chats list: the Runs list anatomy in the Chat page's column; the open chat's figures sit once in the conversation
   head as a readout control (`button.chat-head-meter`, 11px mono, like the cost breakdown's `.cost-bd-btn`), not a
   §1.2 button; sections Pinned, then the day sections; Archive is disabled while a chat replies, runs a command or follows a
-  live run; an archived chat reads Restore, as a run does; New chat is the one + after the list toggle; a topic group is
-  a Runs group row (count, ⌄, members indented 16px, no dividers) placed by its newest chat; its sub line names its
+  live run; an archived chat reads Restore, as a run does; New chat is the one + after the list toggle; a topic group
+  keeps the list's earlier group anatomy (count, ⌄, members indented 16px, no dividers) placed by its newest chat; its sub line names its
   project or `N projects`; Group by Project files a group spanning projects under Several projects, never No project;
   Group by Topic shows one section per group, then Ungrouped; the group dialog's name field
   uses Smart run naming's Suggested chip only while that flag is on.

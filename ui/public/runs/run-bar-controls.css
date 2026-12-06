@@ -5,8 +5,8 @@
 .rd .rd-bar-end > :is(.rd-night-wrap,.term-opener){display:none;}
 .hd .rd-bar-end > :is(.hd-save-preset,.term-opener){display:none;}
 /* At 290px the bar shrinks by rule: the primary label ellipsizes, Stop and the icon buttons keep their size. */
-.rd-bar-end,.gpage-actions{min-width:0;flex:0 1 auto;}
-:is(.rd-actions,.gpage-actions) .btn-primary{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.rd-bar-end{min-width:0;flex:0 1 auto;}
+.rd-actions .btn-primary{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .rd-bar-end :is(.btn-danger,.btn-icon,.rd-stop,.hd-stop){flex:none;}
 /* One control size on both bars: the model's made .btn-sm actions (syncActions; the chat run card keeps them small)
    the Resume split, the tool panel's icons and the finished run's buttons (.rd-bar-result) come up to .btn's 32px and body size; the primary keeps its 600 weight, as everywhere (the

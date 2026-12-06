@@ -125,7 +125,8 @@ import { outcomeNote } from './run-outcome.mjs';
 import { CREATE_PR_LABEL, CREATE_PR_FAILED, CREATING_PR, VIEW_PR_LABEL, VIEW_PRS_LABEL, viewPrLabel, createPrLabel, doneStatusWord } from './ship-words.mjs';
 import { worktreeNoticeModel, worktreeRowState, retainedCommands, recoveryPatchKind, uncommittedPatchName, applyConfirmMessage, applyOutcome, checkoutRowValue, memberLabel } from './worktree-notice.mjs';
 import { limitNotice, resumeTicketOf, countdownText } from './limit-notice.mjs';
-import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintStageBlocks, paintRowLine, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
+import { rowRunsLine } from '../../src/shared/run-group-row-words.mjs';
+import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintStageBlocks, paintRowLine, listLine, rowTime, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
 import { paintStateLine, stateLineParts, stageBarOf, syncActions, pauseResumeOwn } from './run-status-card.mjs';
 import { paintProgressBar } from './run-progress-bar.mjs';
 import { paintRunLine, lineCache } from './run-line.mjs';
@@ -27264,7 +27265,7 @@ function focusGroupHead() {
   if (!card) return;
   const slot = card.querySelector('.rd-pr-slot');
   const ctl = slot && !slot.hidden ? slot.querySelector('button, a') : null;
-  const target = ctl || card.querySelector('.run-status');
+  const target = ctl || card.querySelector('.gcard-title');
   if (!target) return;
   if (!ctl) target.setAttribute('tabindex', '-1');
   target.focus({ preventScroll: true });
@@ -36432,7 +36433,10 @@ function memberRun(m) {
   // Runs redesign slice 4 (D24): a member's round / Watch PR facts pass through untouched; the run model words them.
   const facts = { round: m.round || (h && h.round) || null, watch: m.watch || (h && h.watch) || null };
   // A chain member carries its PR as `prUrl` (a shared One PR before History has it), a run-groups member as `pr`.
-  if (h) return { status: h.status, pauseReason: h.pauseReason, pr: runPrFor(h, m.pr || (m.prUrl ? { url: m.prUrl } : null)), ...(h.inBase ? { inBase: h.inBase } : {}), ...(h.prUnknown ? { prUnknown: true } : {}), ...(memberPrsOf(h).length ? { memberPrs: memberPrsOf(h) } : {}), ...facts };
+  if (h) return { status: h.status, pauseReason: h.pauseReason, pr: runPrFor(h, m.pr || (m.prUrl ? { url: m.prUrl } : null)), ...(h.inBase ? { inBase: h.inBase } : {}), ...(h.prUnknown ? { prUnknown: true } : {}), ...(memberPrsOf(h).length ? { memberPrs: memberPrsOf(h) } : {}),
+    // The group card's time and "Stopped at": the History row's own clock figures (never invented on the member).
+    ...(Number.isFinite(h.elapsedMs) ? { elapsedMs: h.elapsedMs } : Number.isFinite(h.totalActiveMs) && h.totalActiveMs > 0 ? { elapsedMs: h.totalActiveMs } : {}),
+    ...(h.status === 'stopped' && h.mtime ? { stoppedAt: h.mtime } : {}), ...(h.limitResetAt ? { limitResetAt: h.limitResetAt } : {}), ...facts };
   if (m.status) return { status: m.status, pr: runPrFor(null, m.pr), ...facts };
   return { status: CHAIN_MEMBER_STATUS[m.state] || 'stopped', pr: runPrFor(null, m.prUrl ? { url: m.prUrl } : null), ...facts };
 }
@@ -36523,7 +36527,7 @@ function groupMessage(host, cls, text) {
   back.append(icon(document, 'chevron-left', 16));       // slice 2: the run page's 28px Back
   back.setAttribute('aria-label', 'Back to Runs');
   back.title = 'Back to Runs';
-  const bar = Object.assign(document.createElement('div'), { className: 'gpage-bar rd-bar' });
+  const bar = Object.assign(document.createElement('div'), { className: 'gpage-bar' });
   bar.append(back);
   const p = Object.assign(document.createElement('p'), { className: cls, textContent: text });
   keepGroupBack(host, () => host.replaceChildren(bar, p));
@@ -36606,7 +36610,17 @@ function paintGroupPageNow() {
     const page = mb.runId ? `#running/${mb.runId}` : mb.href || '#runs';
     return mb.runId || page.startsWith('#history/') ? `${page}/details/logs` : page;
   };
-  paintGroupPage(host.__gp, { row, project: row.groupName || '', tab, logs: levelAtLeast('expert'), labels }, {
+  // The facts footer (group card plan): a sequence's own sourceBranch and PR policy come from its /api/run-groups entry; a
+  // chain's start branch from its first member's History row.
+  const serverGroup = (state.runGroups || []).find((g) => g && g.id === id) || null;
+  const firstHist = histOf((row.members.find((mb) => mb.pipelineId) || {}).pipelineId);
+  const facts = serverGroup && serverGroup.kind === 'sequence'
+    ? { sourceBranch: serverGroup.sourceBranch || '', pr: serverGroup.pr || null }
+    : { sourceBranch: (firstHist && (firstHist.sourceBranch || (firstHist.branch && firstHist.branch.source))) || '' };
+  const hhmm = (iso) => { const d = new Date(iso); return Number.isFinite(d.getTime()) ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : ''; };
+  const whenOf = (iso) => { const d = new Date(iso); if (!Number.isFinite(d.getTime())) return ''; return d.toDateString() === new Date().toDateString() ? hhmm(iso) : `${d.toLocaleDateString([], { weekday: 'short' })} ${hhmm(iso)}`; };
+  paintGroupPage(host.__gp, { row, project: row.groupName || '', tab, logs: levelAtLeast('expert'), labels, facts, now: Date.now() }, {
+    at: hhmm, when: whenOf,
     onAction: (aid, b) => groupAction(row, aid, b),
     onMore: (anchor) => openGroupMoreMenu(anchor, row),
     // One ship flow (D11): Create PR / View PR ▾ / View PRs ▾ on the status line, for every group kind.
@@ -36790,7 +36804,9 @@ function runsSchedItem(t) {
 const roundsSig = (r) => (r.rounds && r.rounds.length ? [r.roundsLine || '', r.roundsOwnLine ? 1 : 0, r.rounds.length,
   runsUi.groupsToggled.get(`rounds:${r.roundsId}`) ? 1 : 0, runsUi.roundsAll.has(`rounds:${r.roundsId}`) ? 1 : 0,
   r.rounds.map((rd) => [rd.n, rd.status, rd.words || '', rd.time, rd.href])] : 0);
-const runsRowSig = (r) => [r.key, r.pipelineId, r.href, r.title, r.model.state, roundsSig(r), r.model.symbol || '', r.model.line, r.model.pulse ? 1 : 0, r.count || '',
+// A group row paints its words and its line of runs (total, current, tone): a new word or tone rebuilds the row.
+const groupLineSig = (r) => { const l = rowRunsLine(r); return [listLine(r, { time: Number.isFinite(r.activityMs) ? rowTime(r.activityMs, Date.now()) : '' }), l ? [l.total, l.current, l.tone] : 0]; };
+const runsRowSig = (r) => [r.key, r.pipelineId, r.href, r.title, r.model.state, roundsSig(r), r.model.symbol || '', r.model.line, r.model.pulse ? 1 : 0, r.kind === 'chain' ? groupLineSig(r) : r.count || '',
   r.model.pr ? [r.model.pr.id, r.model.pr.word, r.model.pr.title, r.model.pr.icon, r.model.pr.pending ? 1 : 0] : 0, r.model.progress && r.model.progress.mode === 'stages' ? [r.model.progress.stage, r.model.progress.label] : 0,
   r.activityMs || 0, r.groupName, r.cost ?? null, r.costUsd ?? null, r.needs ? 1 : 0,
   r.kind === 'chain' ? [r.open ? 1 : 0, r.members.map((m) => [m.key, m.model.state, m.model.line, m.title, m.href, m.cost ?? null, m.model.symbol || '', roundsSig(m),
@@ -36902,13 +36918,10 @@ function paintRunsList() {
  *  is repainted in place too (paintStageBlocks): its fill is not in the row signature, so no rebuild would carry it (#1067). */
 function paintRunsProgress(host, model) {
   paintStageBlocks(host, model);
-  // #955: an open group's live members draw the same 3px line as their group row.
-  const rows = model.sections.flatMap((s) => (s.collapsed ? [] : s.rows))
-    .flatMap((r) => (r.kind === 'chain' ? [r, ...(r.open ? r.members || [] : [])] : []))
-    .filter((r) => r.model && r.model.progress);
+  // A group row's line of runs repaints in place (paintRowLine keeps its nodes on an equal line).
+  const rows = model.sections.flatMap((s) => (s.collapsed ? [] : s.rows)).filter((r) => r.kind === 'chain');
   for (const r of rows) {
-    // A group row's 3px line moves in place from its group fill (paintRowLine).
-    for (const line of host.querySelectorAll(`.runs-item[data-row-key="${cssEscape(r.key)}"] > a.runs-row > .runs-row-prog`)) paintRowLine(line, r);
+    for (const line of host.querySelectorAll(`.runs-item[data-row-key="${cssEscape(r.key)}"] > a.runs-row > .runs-row-runs`)) paintRowLine(line, r);
   }
 }
 // Frames arrive in bursts (one message fans out to several repaint hooks): paint once.

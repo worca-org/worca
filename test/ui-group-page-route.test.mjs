@@ -56,7 +56,7 @@ test('#group/:id for an unknown id says so; #group/:id renders a user group with
   ctx.go('group/g_1');
   await ctx.settle(6);
   const gp = pageOf(ctx).querySelector('.gpage');
-  assert.equal(gp.querySelector('.kind-chip').textContent, 'Group');
+  assert.match(gp.querySelector('.gpage-bar .rd-crumb[aria-current]').title, / · Group$/);
   assert.equal(gp.querySelector('.rd-tab[data-tab="overview"]'), null);
   ctx.go('group/p:gone');
   await ctx.settle(6);
@@ -71,11 +71,12 @@ test('#1747: a plain group\'s asking member — the page bar draws no Answer', a
   ctx.go('group/g_1');
   await ctx.settle(12);
   const gp = pageOf(ctx).querySelector('.gpage');
-  assert.equal(gp.querySelector('.kind-chip').textContent, 'Group');
+  assert.match(gp.querySelector('.gpage-bar .rd-crumb[aria-current]').title, / · Group$/);
   const slot = gp.querySelector('.gpage-question');
   assert.equal(slot.hidden, false);
   assert.ok(slot.querySelector('.qpanel:not(.hidden) [data-qpanel-submit]'), 'the member\'s form is drawn');
   assert.deepEqual(shownButtons(gp.querySelector('.gpage-bar')).map((b) => b.dataset.modelAction).filter(Boolean), ['stop']);
+  assert.deepEqual(shownButtons(gp.querySelector('.gcard-act-btns')).map((b) => b.dataset.modelAction).filter(Boolean), [], 'the card draws no Answer beside the form');
   assert.deepEqual(shownButtons(gp).filter((b) => b.classList.contains('btn-primary')).map((b) => b.closest('.gpage-question') === slot), [true]);
 });
 
@@ -142,7 +143,7 @@ test('#group/:chainId deep link loads the chains first; never "no longer exists"
   await ctx.settle(8);
   const gp = pageOf(ctx).querySelector('.gpage');
   assert.ok(gp, 'the chain page rendered');
-  assert.equal(gp.querySelector('.kind-chip').textContent, 'Chain');
+  assert.match(gp.querySelector('.gpage-bar .rd-crumb[aria-current]').title, / · Chain$/);
 });
 
 test('a finished member\'s row goes to its History page, not back to the group page', async () => {
@@ -152,7 +153,7 @@ test('a finished member\'s row goes to its History page, not back to the group p
   await ctx.settle(4);
   ctx.go('group/g_1');
   await ctx.settle(6);
-  const link = pageOf(ctx).querySelector('.run-member[data-key="p3"] .run-member-title');
+  const link = pageOf(ctx).querySelector('.gruns-row[data-key="p3"] .gruns-title');
   assert.equal(link.getAttribute('href'), '#history/acme/p3');
   link.click();
   await ctx.settle(6);
@@ -174,7 +175,7 @@ test('slice 3: Create PR on a ready user group opens the group dialog; the combi
   await ctx.settle(6);
   const hash = ctx.window.location.hash;
   const page = pageOf(ctx);
-  assert.equal(page.querySelector('.gpage-actions [data-model-action="ship"]:not([hidden])'), null, 'no Create PR in the bar (D10)');
+  assert.equal(page.querySelector('.gpage-bar [data-model-action="ship"]:not([hidden])'), null, 'no Create PR in the bar (D10)');
   page.querySelector('.gpage-card .rd-pr-slot button').click();
   await ctx.settle(4);
   const modal = ctx.window.document.getElementById('shipit-modal');
@@ -280,12 +281,12 @@ test('plan 04 C10: a run sequence lists as one group row; a waiting member opens
     await ctx.settle(6);
   }
   const members = () => [...list().querySelectorAll('.runs-item[data-row-key="chain:seq_0a1b2c3d"] > .runs-members > .runs-item')];
-  const member = (n) => members().find((m) => m.querySelector('.runs-row-title').textContent === `${n} · Step ${n}`);
+  const member = (n) => members().find((m) => m.querySelector('.runs-row-title').textContent === `Step ${n}` && m.querySelector('.runs-rail-num').textContent === String(n));
   assert.equal(members().length, 3, members().map((m) => m.textContent).join(' | '));
   assert.equal(member(1).querySelector('a.runs-row').getAttribute('href'), '#history/acme/p1');
   for (const n of [2, 3]) {
     assert.equal(member(n).querySelector('a.runs-row').getAttribute('href'), '#group/seq_0a1b2c3d', `run ${n} opens the sequence, not #schedules/once`);
-    assert.match(member(n).textContent, new RegExp(`starts after run ${n - 1}`));
+    assert.equal(member(n).dataset.mark, 'waiting', 'a waiting run is a hollow mark on the rail');
   }
   const menuOf = async (item) => {
     for (const m of doc.querySelectorAll('body > .wfv-menu')) m.remove();
@@ -305,7 +306,7 @@ test('plan 04 C10: a run sequence lists as one group row; a waiting member opens
   await ctx.settle(8);
   const gp = pageOf(ctx).querySelector('.gpage');
   assert.ok(gp, 'the sequence page rendered');
-  assert.equal(gp.querySelector('.kind-chip').textContent, 'Run sequence');
+  assert.match(gp.querySelector('.gpage-bar .rd-crumb[aria-current]').title, / · Run sequence$/);
 });
 
 test('plan 04 Δ7: a stopped sequence\'s group page head posts seq-retry to /api/run-sequences/<id>/retry; a refusal is a toast', async () => {
@@ -332,23 +333,23 @@ test('plan 04 Δ7: a stopped sequence\'s group page head posts seq-retry to /api
   await ctx.settle(8);
   const gp = pageOf(ctx).querySelector('.gpage');
   assert.ok(gp, 'the sequence page rendered');
-  const acts = gp.querySelector('.gpage-card .rd-head-acts');
+  const acts = gp.querySelector('.gcard .gcard-act-head');
   assert.deepEqual([...acts.querySelectorAll('[data-head]')].map((b) => b.dataset.head), ['seq-cancel', 'seq-skip', 'seq-retry']);
-  assert.equal(acts.querySelector('[data-head="seq-retry"]').textContent, 'Retry');
-  assert.equal(gp.querySelector('.gpage-card .run-status').dataset.text, '“Invites” failed. 1 run after it is waiting.', 'the stop line');
-  assert.equal(gp.querySelector('.gpage-card .rd-pr-slot [data-rd-cta="create"]'), null, 'a sequence draws no Create PR');
+  assert.equal(acts.querySelector('[data-head="seq-retry"]').textContent, 'Retry run 2');
+  assert.ok(gp.querySelector('.gcard-title').textContent, 'the card says what stopped');
+  assert.equal(gp.querySelector('.gcard .rd-pr-slot [data-rd-cta="create"]'), null, 'a sequence draws no Create PR');
   acts.querySelector('[data-head="seq-retry"]').click();
   await ctx.settle(4);
   assert.deepEqual(posts.map((p) => [p.url, JSON.parse(p.body)]), [['/api/run-sequences/seq_0a1b2c3d/retry', {}]]);
   doc.getElementById('toasts')?.replaceChildren();
   refuse = 'This run sequence is busy. Try again in a moment.';
-  gp.querySelector('.gpage-card .rd-head-acts [data-head="seq-skip"]').click();
+  gp.querySelector('.gcard .gcard-act-head [data-head="seq-skip"]').click();
   await ctx.settle(4);
   assert.equal(posts.at(-1).url, '/api/run-sequences/seq_0a1b2c3d/skip');
   const toast = doc.getElementById('toasts').textContent;
   assert.match(toast, /Could not skip/);
   assert.match(toast, /This run sequence is busy\. Try again in a moment\./);
-  assert.equal(gp.querySelector('.gpage-card .rd-head-acts [data-head="seq-skip"]').disabled, false, 'the refusal frees the button');
+  assert.equal(gp.querySelector('.gcard .gcard-act-head [data-head="seq-skip"]').disabled, false, 'the refusal frees the button');
 });
 
 test('chat flow C15: a growing sequence held at open plans: its sentence, Plan again and Build anyway posting /build; Runs counts build runs', async () => {
@@ -369,19 +370,19 @@ test('chat flow C15: a growing sequence held at open plans: its sentence, Plan a
   ctx.go('group/seq_0c0c0c0c');
   await ctx.settle(8);
   const gp = pageOf(ctx).querySelector('.gpage');
-  const acts = gp.querySelector('.gpage-card .rd-head-acts');
+  const acts = gp.querySelector('.gcard .gcard-act-head');
   assert.deepEqual([...acts.querySelectorAll('[data-head]')].map((b) => [b.dataset.head, b.textContent]),
     [['seq-cancel', 'Cancel the rest'], ['seq-retry', 'Plan again'], ['seq-build', 'Build anyway']]);
-  assert.equal(gp.querySelector('.gpage-card .run-status').dataset.text,
-    'Stopped · “Plan accounts” has 3 plans. 1 still have open points: Billing. Build anyway, or plan again.', 'the growth sentence, from the group\'s grow');
-  assert.equal(gp.querySelector('.rd-kv [data-fact="runs"] .rd-kv-v').textContent, 'Planning');
+  assert.equal(gp.querySelector('.gcard-help').textContent,
+    '“Plan accounts” has 3 plans. 1 still have open points: Billing. Build anyway, or plan again.', 'the growth sentence, from the group\'s grow');
+  assert.equal(gp.querySelector('.gruns-row .gruns-line').textContent, 'Planning');
   acts.querySelector('[data-head="seq-build"]').click();
   await ctx.settle(4);
   assert.deepEqual(posts, ['/api/run-sequences/seq_0c0c0c0c/build']);
   // Grown: the planning member is listed but the Runs fact counts the two build runs.
   ctx.go('group/seq_0d0d0d0d');
   await ctx.settle(8);
-  assert.match(pageOf(ctx).querySelector('.gpage .rd-kv [data-fact="runs"] .rd-kv-v').textContent, /^2 runs/);
+  assert.deepEqual([...pageOf(ctx).querySelectorAll('.gpage .gruns-num')].map((n) => n.textContent), ['', '1', '2'], 'the build runs count from 1');
 });
 
 test('plan 04 C10: the Schedules feed\'s sequence_stopped item opens its group page, found from the run groups by its member\'s run', async () => {
@@ -408,4 +409,44 @@ test('plan 04 C10: the Schedules feed\'s sequence_stopped item opens its group p
   item(2).querySelector('.sched-feed-open').click();
   await ctx.settle(4);
   assert.equal(ctx.window.location.hash, '#group/seq_0a1b2c3d');
+});
+
+// memberRun (app.js) is the only place a finished member's History clock reaches the card: the words rows build the runs by hand.
+const clockSeq = (stop, mb2) => ({ id: 'seq_0c10c10c', kind: 'sequence', title: 'Clock', projectKey: 'acme', planning: null, state: 'stopped', stop,
+  members: [
+    { position: 1, title: 'One', pipelineId: 'p1', ticketId: 't1', status: 'done', pr: null, ticket: null, after: null, adhoc: false },
+    { position: 2, title: 'Two', pipelineId: 'p2', ticketId: 't2', status: mb2, pr: null, ticket: null, after: null, adhoc: false }],
+  cost: { usd: 0, byPipeline: {} } });
+const hhmmOf = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+async function openClock(seq, hist) {
+  const ctx = await boot((url, o) => (url.startsWith('/api/run-groups') ? json({ groups: [seq] }) : url.startsWith('/api/history') ? json({ pipelines: hist }) : handler(url, o)));
+  await ctx.settle(4);
+  ctx.go('group/seq_0c10c10c');
+  await ctx.settle(8);
+  return pageOf(ctx).querySelector('.gpage');
+}
+
+test('memberRun: History elapsedMs sums into the card Time, and a stopped member reads "Stopped at" its mtime', async () => {
+  const mtime = Date.UTC(2026, 11, 5, 9, 7);
+  const gp = await openClock(clockSeq({ position: 2, title: 'Two', reason: 'stopped', waiting: 0, alsoSkips: [] }, 'stopped'), [
+    { id: 'p1', projectKey: 'acme', title: 'One', status: 'done', mtime: 1, elapsedMs: 10 * 60000 },
+    { id: 'p2', projectKey: 'acme', title: 'Two', status: 'stopped', mtime, elapsedMs: 35 * 60000 }]);
+  assert.equal(gp.querySelector('.gcard-stat[data-stat="time"] .gcard-stat-v').textContent, '45m');
+  assert.equal(gp.querySelector('.gruns-row[data-key="p2"] .gruns-line').textContent, `Stopped at ${hhmmOf(mtime)}`);
+});
+
+test('memberRun: an old run with elapsedMs null falls back to totalActiveMs', async () => {
+  const gp = await openClock(clockSeq({ position: 2, title: 'Two', reason: 'failed', waiting: 0, alsoSkips: [] }, 'error'), [
+    { id: 'p1', projectKey: 'acme', title: 'One', status: 'done', mtime: 1, elapsedMs: null, totalActiveMs: 20 * 60000 },
+    { id: 'p2', projectKey: 'acme', title: 'Two', status: 'error', mtime: 1, elapsedMs: null, totalActiveMs: 5 * 60000 }]);
+  assert.equal(gp.querySelector('.gcard-stat[data-stat="time"] .gcard-stat-v').textContent, '25m');
+});
+
+test('memberRun: a paused member carries limitResetAt to the card sentence', async () => {
+  const reset = Date.UTC(2026, 11, 5, 14, 30);
+  const seq = { ...clockSeq(null, 'paused'), state: 'running' };
+  const gp = await openClock(seq, [
+    { id: 'p1', projectKey: 'acme', title: 'One', status: 'done', mtime: 1, elapsedMs: 60000 },
+    { id: 'p2', projectKey: 'acme', title: 'Two', status: 'paused', pauseReason: 'usage_limit', limitResetAt: reset, mtime: 1, elapsedMs: 60000 }]);
+  assert.match(gp.textContent, new RegExp(`goes on by itself at ${hhmmOf(reset)}`));
 });

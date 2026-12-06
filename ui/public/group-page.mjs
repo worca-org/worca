@@ -1,20 +1,25 @@
-// ui/public/group-page.mjs — the group page (runs redesign spec §3.4, §3.5): the page for user groups, Run-after
-// chains and run sequences. Same head as the run page (run 3): the bar (crumbs, the one
-// primary action, Stop, ⋯) · title + kind · the card (status block, facts block, inline question) · tabs Runs ·
-// Decisions · Logs. Pure DOM; app.js owns the data (runs-list.mjs groupRow) and binds every dep. Classes
+// ui/public/group-page.mjs — the group page (runs redesign spec §3.4, §3.5; group card plan): the page for user groups,
+// Run-after chains and run sequences. The bar (Back, crumbs "Runs > title", Stop run N or Archive, ⋯) · the title and its
+// status line · the card (headline, line of runs, one action row, inline question; group-card.mjs) · tabs Runs ·
+// Decisions · Logs. The Runs tab is a rail of members and a facts footer. Pure DOM; app.js owns the data (runs-list.mjs groupRow) and binds every dep. Classes
 // use `gpage-`: group-picker.mjs owns `gp-`.
-import { paintRunStatus, syncActions, renderMemberRows, groupShipLine, groupBarShows } from './run-status-card.mjs';
 import { fmtUsd } from './graph/run-decor.mjs';
-import { groupKindWord, pageModel, paintCrumbs, buildFacts, setFactText, factRow, syncFacts, GROUP_FACTS } from './run-page-head.mjs';
+import { groupKindWord, paintCrumbs } from './run-page-head.mjs';
 import { icon } from './icons.mjs';
 import { groupHead } from './run-head.mjs';
-import { growStopText, isGrowStop, memberRunNumber, sequenceStopHead, sequenceStopLine } from '../../src/shared/run-sequence-words.mjs';
+import { prChip } from './runs-list.mjs';
+import { paintStatusDot } from './status-dot.mjs';
+import { buildGroupCard, paintGroupCard } from './group-card.mjs';
+import { paintRunsLine } from './runs-line.mjs';
+import { RUN_STATES } from '../../src/shared/run-model.mjs';
+import { isGrowStop, memberRunNumber } from '../../src/shared/run-sequence-words.mjs';
+import { groupCard, groupClock, memberLine, stageLineOf } from '../../src/shared/run-group-words.mjs';
 import { answerFieldOpen } from './ask/card-chrome.mjs';
 
 export const GROUP_TABS = Object.freeze([['runs', 'Runs'], ['decisions', 'Decisions'], ['logs', 'Logs']]);
 const el = (doc, tag, cls, text = '') => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 // Slice 3: replace a host's children only when their HTML changed. The last HTML is kept in a JS property, never in
-// the DOM. Contract: the member table (renderMemberRows) and the Logs items carry no listeners, so a kept node acts
+// the DOM. Contract: the member table (the Runs rows) and the Logs items carry no listeners, so a kept node acts
 // as a new one would. A row that gains a listener or other non-HTML state breaks that contract: bind it on the host.
 // A focused link in a replaced host moves to its successor: the link of the same class and href in the same row.
 function keepUnchanged(host, kids) {
@@ -31,20 +36,25 @@ function keepUnchanged(host, kids) {
 /** The page skeleton, built once per host. */
 export function buildGroupPage(doc) {
   const root = el(doc, 'div', 'gpage');
-  // Run 3 (D13): the run page's bar — Back (slide layout) or the crumbs (split), then the primary action, Stop, ⋯.
-  const bar = el(doc, 'div', 'gpage-bar rd-bar');
+  // The bar: Back (a 28px chevron), the crumbs "Runs > title", then Stop run N or Archive, then ⋯.
+  const bar = el(doc, 'div', 'gpage-bar');
   const back = el(doc, 'a', 'btn btn-sm btn-quiet btn-icon gpage-back');
-  back.append(icon(doc, 'chevron-left', 16));            // slice 2: the run page's 28px Back
+  back.append(icon(doc, 'chevron-left', 16));
   back.setAttribute('href', '#runs');
   back.setAttribute('aria-label', 'Back to Runs');
   back.title = 'Back to Runs';
   const crumbs = el(doc, 'nav', 'rd-crumbs');
   crumbs.setAttribute('aria-label', 'Breadcrumb');
   crumbs.hidden = true;
-  const stop = el(doc, 'button', 'btn btn-danger gpage-stop', 'Stop');
+  const stop = el(doc, 'button', 'btn gpage-stop');
   stop.type = 'button';
   stop.hidden = true;
+  stop.append(icon(doc, 'stop-square', 14), el(doc, 'span', 'gpage-stop-long', 'Stop'), el(doc, 'span', 'gpage-stop-short', 'Stop'));
   stop.addEventListener('click', () => { if (root.__onAction) root.__onAction('stop', stop); });
+  const archive = el(doc, 'button', 'btn gpage-archive', 'Archive');
+  archive.type = 'button';
+  archive.hidden = true;
+  archive.addEventListener('click', () => { if (root.__onAction) root.__onAction('archive', archive); });
   const more = el(doc, 'button', 'btn btn-quiet btn-icon gpage-more');
   more.type = 'button';
   more.setAttribute('aria-haspopup', 'menu');
@@ -53,23 +63,11 @@ export function buildGroupPage(doc) {
   more.title = 'More for this group';
   more.append(icon(doc, 'more', 16));
   more.addEventListener('click', () => { if (root.__onMore) root.__onMore(more); });
-  bar.append(back, crumbs, el(doc, 'span', 'gpage-spacer'), el(doc, 'span', 'gpage-actions'), stop, more);
+  bar.append(back, crumbs, el(doc, 'span', 'gpage-spacer'), stop, archive, more);
   const head = el(doc, 'header', 'gpage-head');
-  const titleRow = el(doc, 'div', 'rd-title-row');
-  titleRow.append(el(doc, 'h1', 'gpage-title rd-page-title'), el(doc, 'span', 'kind-chip'));
-  head.append(titleRow);
-  const card = el(doc, 'section', 'gpage-card rd-sheet');
-  const q = el(doc, 'div', 'gpage-question');
-  q.hidden = true;
-  // One ship flow (D11): the run page's head — the status line, then the head actions with the one PR slot.
-  const sheetHead = el(doc, 'div', 'rd-sheet-head');
-  const acts = el(doc, 'div', 'rd-head-acts');
-  const slot = el(doc, 'span', 'rd-pr-slot');
-  slot.hidden = true;
-  slot.setAttribute('data-needs-git', '');
-  acts.append(slot);
-  sheetHead.append(el(doc, 'div', 'run-status'), acts);
-  card.append(sheetHead, buildFacts(doc, GROUP_FACTS), q);
+  head.append(el(doc, 'h1', 'gpage-title rd-page-title'), el(doc, 'p', 'gpage-state'));
+  const card = buildGroupCard(doc);
+  card.classList.add('gpage-card');
   const tabs = el(doc, 'nav', 'gpage-tabs rd-tabs tabs');
   tabs.setAttribute('role', 'tablist');
   const panels = [];
@@ -84,7 +82,15 @@ export function buildGroupPage(doc) {
     p.setAttribute('role', 'tabpanel');
     panels.push(p);
   }
-  panels[0].append(el(doc, 'div', 'gpage-runs'), el(doc, 'p', 'gpage-ship'));
+  const facts = el(doc, 'dl', 'gpage-facts');
+  for (const [k, label] of [['project', 'Project'], ['from', 'Starts from'], ['pr', 'Pull request'], ['labels', 'Labels']]) {
+    const f = el(doc, 'div', 'gpage-fact');
+    f.dataset.fact = k;
+    f.hidden = true;
+    f.append(el(doc, 'dt', 'gpage-fact-k', label), el(doc, 'dd', 'gpage-fact-v'));
+    facts.append(f);
+  }
+  panels[0].append(el(doc, 'ol', 'gruns'), facts);
   panels[1].append(el(doc, 'div', 'gpage-decisions'));
   panels[2].append(el(doc, 'ul', 'gpage-logs'));
   root.append(bar, head, card, tabs, ...panels);
@@ -107,22 +113,6 @@ export function showCard(root) {
   return card;
 }
 
-/** The runs table and the Ship line (slice 3: a repaint that changes nothing keeps the nodes). */
-function paintRunsPart(root, row) {
-  const doc = root.ownerDocument;
-  keepUnchanged(root.querySelector('.gpage-runs'), [renderMemberRows(doc, row)]);
-  const line = groupShipLine(row);
-  const ship = root.querySelector('.gpage-ship');
-  ship.textContent = line;
-  ship.hidden = !line;
-}
-
-/** One ship flow (D11): a group's Create PR and View PR(s) live on the status line (docs/design-system.md
- *  "Placement"), never in the bar, for chains and user groups alike. */
-export function headerActions(m) {
-  return { ...m, actions: m.actions.filter((a) => a !== 'open-pr' && a !== 'ship') };
-}
-
 /** The group's distinct PRs in merge order, closed ones left out (prMenuItems' item shape). The group's own PR comes last unless a member already carries it. A PR several members share (a chain's One PR)
  *  belongs to the last of them: its head is that run's branch, so Fix conflicts and Watch PR act on it. */
 export function groupPrList(row) {
@@ -143,82 +133,159 @@ export function groupPrList(row) {
   return out;
 }
 
+const RAIL = Object.freeze({
+  done: { state: 'ready', dot: 'check', icon: 'check', word: 'Done' },
+  working: { state: 'working', dot: 'peach', pulse: true, word: 'Working' },
+  asks: { state: 'needs-you', dot: 'ask', symbol: 'question', word: 'Asks you' },
+  failed: { state: 'failed', dot: 'red', symbol: 'alert', word: 'Failed' },
+  stopped: { state: 'stopped', dot: 'dark-grey', word: 'Stopped' },
+  paused: { state: 'paused', dot: 'dark-grey', word: 'Paused' },
+  waiting: { state: 'waiting', dot: 'grey-ring', word: 'Waiting' },
+  skipped: { state: 'waiting', dot: 'grey-ring', word: 'Skipped' },
+  canceled: { state: 'waiting', dot: 'grey-ring', word: 'Canceled' },
+});
+const LIVE_STATE = new Set(['starting', 'working', 'needs-you', 'paused']);
+const clock = (ms) => `${String(new Date(ms).getHours()).padStart(2, '0')}:${String(new Date(ms).getMinutes()).padStart(2, '0')}`;
+
+/** One Runs-tab row (built fresh, then kept or replaced by keepUnchanged: it carries no listener). */
+function memberRow(doc, row, mb, ctx, isCurrent) {
+  const line = memberLine(row, mb, ctx);
+  const li = el(doc, 'li', `gruns-row${line.muted ? ' is-muted' : ''}`);
+  li.dataset.mark = line.mark;
+  li.dataset.key = mb.isPlanning ? 'planning' : String(mb.pipelineId || mb.ticketId || mb.position || '');
+  const rail = el(doc, 'span', 'gruns-rail');
+  const dot = el(doc, 'span', '');
+  paintStatusDot(dot, RAIL[line.mark] || RAIL.waiting);
+  rail.append(dot);
+  const title = el(doc, 'a', 'gruns-title', mb.isPlanning ? 'Planning' : (mb.title || '(untitled)'));
+  title.setAttribute('href', mb.href || '#runs');
+  title.title = title.textContent;
+  const main = el(doc, 'div', 'gruns-main');
+  main.append(title, el(doc, 'span', 'gruns-line', line.status));
+  const mini = el(doc, 'span', 'gruns-mini');
+  if (isCurrent && mb.model) { paintRunsLine(mini, stageLineOf(mb.model), { size: 'mini' }); mini.removeAttribute('hidden'); } else mini.hidden = true;
+  const pr = el(doc, 'span', 'gruns-pr');
+  const m = mb.model;
+  if (mb.adhoc) pr.append(el(doc, 'span', 'runs-indep', 'Independent'));
+  if (m && m.pr && !m.pr.pending) pr.append(prChip(doc, m.pr, { link: true }));
+  const go = el(doc, 'span', 'gruns-go');
+  go.setAttribute('aria-hidden', 'true');
+  go.append(icon(doc, 'chevron', 14));
+  li.append(rail, el(doc, 'span', 'gruns-num', line.number == null ? '' : String(line.number)), main, mini, pr,
+    el(doc, 'span', 'gruns-time', line.muted ? '' : line.time),
+    el(doc, 'span', 'gruns-cost mono', line.muted || mb.cost == null ? '' : fmtUsd(mb.cost)), line.muted ? el(doc, 'span', 'gruns-go') : go);
+  return li;
+}
+
+function setFact(root, key, value) {
+  const f = root.querySelector(`.gpage-fact[data-fact="${key}"]`);
+  const v = f.querySelector('.gpage-fact-v');
+  if (typeof value === 'string') { if (v.textContent !== value) v.textContent = value; }
+  f.hidden = !(typeof value === 'string' ? value : value > 0);
+  return v;
+}
+
 /**
- * Paint (idempotent). `view`: { row (groupRow output), project, tab, logs:boolean, labels: [] (the
- * members' labels) }.
+ * Paint (idempotent). `view`: { row (groupRow output), project, tab, logs:boolean, labels: [] (the members' labels),
+ * facts?: { sourceBranch?, pr?: { open, mode }, prBase?, checks?, watch? }, now? }.
  * `deps`: { onAction(id, btn), onTab(tab), onMore(anchor), mountQuestion(slot, member|null), plainQuestion?(slot) (true
- * while the just-mounted slot draws a plain run's form, so the bar draws no Answer), answerLabel?(),
- * mountDecisions(host, row), logsHref(member), labelChip(doc, label), paintHead?(acts, slot, head) }. paintHead paints
- * groupHead's head (Create PR, View PR ▾, View PRs ▾) into the card head; without it the slot stays hidden.
+ * while the just-mounted slot draws a plain run's form, so the card draws no Answer), answerLabel?(), mountDecisions(host,
+ * row), logsHref(member), labelChip(doc, label), paintHead?(acts, slot, head), at?(iso)→'HH:MM', when?(iso)→'Sat 21:04' }.
+ * paintHead paints groupHead's head (Create PR, View PR ▾, the stop answers) into the card's action row.
  */
 export function paintGroupPage(root, view, deps) {
   const doc = root.ownerDocument;
   const { row } = view;
   const m = row.model;
+  const now = view.now ?? Date.now();
+  const at = deps.at || ((iso) => clock(Date.parse(iso)));
+  const when = deps.when || at;
   root.__onTab = deps.onTab;
   root.__onAction = deps.onAction;
   root.__onMore = deps.onMore || null;
-  // The tab is resolved first: the status line reads it (D15).
   const offered = (id) => id !== 'logs' || !!view.logs;
   const tab = GROUP_TABS.some(([id]) => id === view.tab) && offered(view.tab) ? view.tab : 'runs';
   const title = root.querySelector('.gpage-title');
   title.textContent = row.title;
-  title.title = row.title;   // D13: the heading is one line cut with "…"; the full title is the tooltip
-  root.querySelector('.gpage-head .kind-chip').textContent = groupKindWord(row);   // run 3 (D7): the group's kind
+  title.title = row.title;   // the heading is one line cut with "…"; the full title is the tooltip
   paintCrumbs(root.querySelector('.gpage-bar .rd-crumbs'), [{ label: 'Runs', href: '#runs' }, { label: row.title }]);
-  // Plan 04 C10: a stopped run sequence says its stop as the notice does: "{head}. {line}". Chat flow C15: a growing
-  // sequence's growth stop says its one sentence; a stop of its planning run says no line, as nothing waits after it yet.
+  const crumb = root.querySelector('.gpage-bar .rd-crumb[aria-current]');
+  if (crumb) crumb.title = `${row.title} · ${groupKindWord(row)}`;   // the group's kind reads in the tooltip, not a chip
+  // The status line: the dot, the state word, the project, when it started (or finished).
+  const stateLine = root.querySelector('.gpage-state');
+  if (!stateLine.__sl) {
+    const d = el(doc, 'span', '');
+    const w = el(doc, 'b', 'gpage-state-word');
+    const rest = el(doc, 'span', 'gpage-state-rest');
+    stateLine.append(d, w, rest);
+    stateLine.__sl = { d, w, rest };
+  }
+  const { d: sdot, w: sword, rest: srest } = stateLine.__sl;
+  paintStatusDot(sdot, m);
+  const word = m.state === 'ready' ? 'Ready to ship' : (RUN_STATES[m.state] || {}).word || m.word;
+  if (sword.textContent !== word) sword.textContent = word;
+  const settled = m.state === 'ready' || m.state === 'in-review' || m.state === 'merged';
+  const started = (row.members || []).map((mb) => mb.startedAt).find(Boolean);
+  const ended = [...(row.members || [])].reverse().map((mb) => (mb.run && (mb.run.endedAt || mb.run.finishedAt)) || null).find(Boolean);
+  const stamp = settled && (ended || started) ? `finished ${when(ended || started)}` : started ? `started ${when(started)}` : '';
+  const restText = [view.project, stamp].filter(Boolean).map((t) => ` · ${t}`).join('');
+  if (srest.textContent !== restText) srest.textContent = restText;
+  stateLine.dataset.state = m.state;
+  // The card.
+  const cur = (row.members || []).find((mb) => mb.model === m.current) || null;
   const planningStop = !!row.stop && (row.members || []).some((mb) => mb.plans && mb.position === row.stop.position);
-  const stopLine = !row.stop ? '' : isGrowStop(row.stop) ? growStopText(row)
-    : planningStop ? `${sequenceStopHead(row.stop)}.` : `${sequenceStopHead(row.stop)}. ${sequenceStopLine(row.stop.waiting)}`;
-  const pm = stopLine ? { ...pageModel(m), line: stopLine, lineSaysState: false } : pageModel(m);
-  paintRunStatus(root.querySelector('.gpage-card .run-status'), pm, { hold: true });   // run 3 (D10); slice 3: keep the last bar
-  // Run 3 (D15): the facts block — Project, Runs, Total cost, Labels (the read-only union of the members' labels).
-  const kv = root.querySelector('.gpage-card > .rd-kv');
-  const { done, total } = m.count;
-  setFactText(kv, 'project', view.project || '');
-  // Said once: while the group bar shows, its label carries "{done} done"; the Runs fact then gives the total alone.
-  const runs = `${total} run${total === 1 ? '' : 's'}`;
-  // Chat flow C15: a growing sequence has no build run before its plans became runs (groupModel counts build runs only).
-  setFactText(kv, 'runs', m.count.text === 'Planning' ? 'Planning' : groupBarShows(pm) ? runs : `${runs} · ${done} done`);
-  // groupRow's costUsd is always a number: a group with no cost yet says nothing, never "$0.00".
-  setFactText(kv, 'cost', row.costUsd > 0 ? fmtUsd(row.costUsd) : '');
-  const labelsHost = factRow(kv, 'labels').querySelector('.rd-kv-v');
-  const labels = view.labels || [];
-  if (labelsHost.dataset.sig !== labels.join('\n')) {
-    labelsHost.dataset.sig = labels.join('\n');
-    labelsHost.replaceChildren(...labels.map((l) => (deps.labelChip ? deps.labelChip(doc, l) : el(doc, 'span', 'label-chip', l))));
-  }
-  syncFacts(kv);
-  const current = row.members.find((mb) => mb.model === m.current) || null;
-  // Stop acts on the member the status block names (the row ⋯ Stop's call); its title says which.
-  const stop = root.querySelector('.gpage-stop');
-  // A growing sequence (chat flow C15) numbers its build runs from 1; its planning run has no number.
-  stop.title = !current ? 'Stop' : current.plans ? 'Stop the planning run' : `Stop Run ${memberRunNumber(row, current) ?? current.position}`;
-  // Run 4 (D2): the question is mounted first, so the bar's Answer can name the card's own primary.
+  const ctx = { now, clock: groupClock, at, facts: view.facts || {} };
+  const gc = groupCard(row, ctx);
   const question = root.querySelector('.gpage-question');
-  deps.mountQuestion(question, current);
-  // #1747: a plain run's form drawn in the slot is the page's one primary.
+  deps.mountQuestion(question, cur);
   const plainForm = typeof deps.plainQuestion === 'function' && deps.plainQuestion(question) === true;
-  // An open stop's own primary is the page's one primary, as on the run page and the Chat card.
   const stopOpen = 'stop' in question.dataset && !question.hidden;
-  syncActions(root.querySelector('.gpage-actions'), headerActions(m), { own: { stop }, pool: [stop], onAction: deps.onAction,
-    disable: { 'ask-changes': "Ask for changes from the run's chat" }, labels: { answer: deps.answerLabel ? deps.answerLabel() : '' },
-    plain: answerFieldOpen(question) ? ['answer'] : [],
-    ...(stopOpen || plainForm ? { skip: ['answer'] } : {}) });
-  if (deps.paintHead) {
-    deps.paintHead(root.querySelector('.gpage-card .rd-head-acts'), root.querySelector('.gpage-card .rd-pr-slot'),
-      groupHead({ state: m.state, prs: groupPrList(row), stop: row.stop || null, owned: row.groupKind === 'sequence', planning: planningStop }));
-  }
+  const labels = gc.action ? gc.action.labels : {};
+  const stopWaiting = row.stop && row.stop.waiting === 0;
+  const words = { cancel: labels['seq-cancel'], skip: labels['seq-skip'], retry: labels['seq-retry'], ...(stopWaiting ? { endHere: labels['seq-skip'] } : {}) };
+  const head = groupHead({ state: m.state, prs: groupPrList(row), stop: row.stop || null, owned: row.groupKind === 'sequence', planning: planningStop,
+    words: gc.action && !(row.stop && isGrowStop(row.stop)) ? words : null });
+  const answer = deps.answerLabel ? deps.answerLabel() : '';
+  paintGroupCard(root.querySelector('.gcard'), gc, {
+    cost: row.costUsd > 0 ? fmtUsd(row.costUsd) : '', onAction: deps.onAction, head, paintHead: deps.paintHead,
+    labels: answer ? { answer } : {}, plain: answerFieldOpen(question) ? ['answer'] : [], skip: stopOpen || plainForm ? ['answer'] : [] });
+  // The header buttons: Stop run k while a run goes, Archive once nothing goes or waits, neither while a run waits on a call.
+  const members = row.members || [];
+  // Stop is offered only where the group model offers it: a finished chain whose PR needs a person offers its PR, not Stop.
+  const live = Array.isArray(m.actions) && m.actions.includes('stop') && members.some((mb) => mb.model && LIVE_STATE.has(mb.model.state));
+  const waiting = members.some((mb) => mb.model && mb.model.state === 'waiting');
+  const stop = root.querySelector('.gpage-stop');
+  const archive = root.querySelector('.gpage-archive');
+  const longText = !cur ? 'Stop' : cur.plans ? 'Stop the planning run' : `Stop run ${memberRunNumber(row, cur) ?? cur.position}`;
+  stop.hidden = !live;
+  if (live) stop.dataset.modelAction = 'stop'; else delete stop.dataset.modelAction;
+  stop.title = longText;
+  const long = stop.querySelector('.gpage-stop-long');
+  if (long.textContent !== longText) long.textContent = longText;
+  archive.hidden = live || waiting;
   for (const t of root.querySelectorAll('.gpage-tabs .rd-tab')) {
     t.hidden = !offered(t.dataset.tab);
     t.setAttribute('aria-selected', String(t.dataset.tab === tab));
     t.classList.toggle('active', t.dataset.tab === tab);
   }
   for (const p of root.querySelectorAll('.gpage-panel')) p.hidden = p.dataset.tab !== tab;
-  // Slice 3: a frame that changes nothing in the table keeps its nodes (a focused row, the scroll anchor).
-  paintRunsPart(root, row);
-  // D12: the rows carry no listeners, so keepUnchanged may keep or replace them (a focused run link moves to its successor).
+  // The Runs tab: a frame that changes nothing keeps the nodes (a focused row, the scroll anchor).
+  const items = [...(row.planning && row.planning.model ? [{ ...row.planning, isPlanning: true }] : []), ...members];
+  const mctx = { now, clock: groupClock, at };
+  const curOf = row.stop && !isGrowStop(row.stop) ? members.find((mb) => !mb.plans && mb.position === row.stop.position) || cur : cur;
+  keepUnchanged(root.querySelector('.gruns'), items.map((mb) => memberRow(doc, row, mb, mctx, !!curOf && mb === curOf && !settled)));
+  // The facts footer.
+  const f = view.facts || {};
+  setFact(root, 'project', view.project || '');
+  setFact(root, 'from', f.sourceBranch || '');
+  const pr = f.pr || null;
+  setFact(root, 'pr', row.groupKind !== 'sequence' || !pr ? '' : pr.open === 'none' ? 'none' : pr.mode === 'one' ? 'one, at the end' : pr.mode === 'stacked' ? 'one per run' : '');
+  const labelsHost = setFact(root, 'labels', (view.labels || []).length);
+  const labelList = view.labels || [];
+  if (labelsHost.dataset.sig !== labelList.join('\n')) {
+    labelsHost.dataset.sig = labelList.join('\n');
+    labelsHost.replaceChildren(...labelList.map((l) => (deps.labelChip ? deps.labelChip(doc, l) : el(doc, 'span', 'label-chip', l))));
+  }
   if (tab === 'decisions') deps.mountDecisions(root.querySelector('.gpage-decisions'), row);
   keepUnchanged(root.querySelector('.gpage-logs'), runLogItems(row, deps.logsHref).map((it) => {
     const li = el(doc, 'li', 'gpage-log');

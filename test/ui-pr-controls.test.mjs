@@ -1,6 +1,6 @@
 // test/ui-pr-controls.test.mjs — one look for every pull request control (docs/design-system.md, "PR controls"): Create PR
 // and Push are primary, View PR is secondary, every one is a .btn led by an icons.mjs glyph, none is full width, and the
-// run page's button sits in the header's group (run page restyle 10); the group page's in its card head.
+// run page's button sits in the header's group (run page restyle 10); the group page's in its card's action row.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -54,10 +54,10 @@ test('run page restyle 10: the one PR slot is in the header group; the card head
   assert.equal(page.querySelectorAll('.hd-header .hd-publish').length, 0, 'never in the Details header');
 });
 
-test('one ship flow: the group page card has the run page head with exactly one PR slot', () => {
+test('one ship flow: the group card action row has exactly one PR slot', () => {
   const root = buildGroupPage(doc());
   assert.equal(root.querySelectorAll('.rd-pr-slot').length, 1);
-  const slot = root.querySelector('.gpage-card > .rd-sheet-head > .rd-head-acts > .rd-pr-slot');
+  const slot = root.querySelector('.gpage-card .gcard-act-btns > .gcard-act-head > .rd-pr-slot');
   assert.ok(slot, 'the slot is in the card head');
   assert.ok(slot.hasAttribute('data-needs-git'), 'the slot hides with git off');
 });

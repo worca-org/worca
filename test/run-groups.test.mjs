@@ -137,6 +137,16 @@ test('a run sequence lists as kind sequence: four members, the first with its ru
   assert.deepEqual(Object.keys(g.cost).sort(), ['byPipeline', 'usd'].sort());
 });
 
+test('a run sequence\'s group carries sourceBranch, pr {open, mode} and createdAt (the group page\'s facts footer)', async () => {
+  const s = await teamAccounts();
+  const g = seqGroup(s.id);
+  assert.equal(g.sourceBranch, 'main');
+  assert.deepEqual([g.pr.open, g.pr.mode], ['draft', 'one']);
+  assert.equal(g.pr.url, null);
+  assert.equal(typeof g.createdAt, 'string');
+  assert.ok(g.createdAt.length > 10);
+});
+
 test('a run sequence: a finishing done member reads working, then done (Δ1: finishing is the liveness probe)', async () => {
   const s = await teamAccounts();
   getDb().prepare("UPDATE pipelines SET status = 'done' WHERE id = ?").run(s.run1);

@@ -1,15 +1,11 @@
 // ui/public/run-status-card.mjs — the one status block (runs redesign spec §3.4, §5.3): the run page (live and
-// finished) and the group page draw the dot or symbol, the status line, the group bar, the current
-// run's bar, the kind chip, the actions and the member rows from runModel / groupModel through this module. Pure DOM
+// finished) draws the dot or symbol, the status line, the stage bar and the actions from runModel / groupModel through this
+// module. The group page's card, rail and line of runs are group-card.mjs, group-page.mjs and runs-line.mjs. Pure DOM
 // over the host's ownerDocument; app.js and group-page.mjs bind the handlers.
 import { paintStatusDot } from './status-dot.mjs';
 import { paintProgressBar, paintChainBar } from './run-progress-bar.mjs';
-import { prChip } from './runs-list.mjs';
-import { fmtUsd } from './graph/run-decor.mjs';
 import { ACTION_LABEL } from '../../src/shared/run-model.mjs';
-import { memberRunNumber } from '../../src/shared/run-sequence-words.mjs';
 import { icon } from './icons.mjs';
-import { CREATE_PR_LABEL } from './ship-words.mjs';
 
 const BAR_STATES = new Set(['starting', 'working', 'needs-you', 'paused']);       // D20: the states the list draws a bar for
 const GROUP_ENDED = new Set(['ready', 'in-review', 'merged']);
@@ -242,7 +238,7 @@ export function paintRunStatus(host, m, { hold = false, lead = true, rest = true
  * ones; own elements elsewhere (the run page's bar) are only shown or hidden. `plain`: actions that are not the primary
  * here for now (Answer, while the waiting card's own field holds the primary).
  */
-export function syncActions(host, m, { own = {}, pool = [], covered = {}, disable = {}, labels = {}, skip = [], plain = [], onAction = () => {} } = {}) {
+export function syncActions(host, m, { own = {}, pool = [], covered = {}, disable = {}, labels = {}, skip = [], plain = [], small = true, onAction = () => {} } = {}) {
   if (!host) return;
   const doc = host.ownerDocument;
   // `skip`: actions this host leaves to another control (the run page's ⋯ owns Archive and Report, slice 2).
@@ -287,7 +283,7 @@ export function syncActions(host, m, { own = {}, pool = [], covered = {}, disabl
     const why = UNAVAILABLE[id] || disable[id] || '';
     b.disabled = !!why;
     b.title = why;
-    b.className = `btn btn-sm${id === primary ? ' btn-primary' : ''}`;
+    b.className = `btn${small ? ' btn-sm' : ''}${id === primary ? ' btn-primary' : ''}`;
     order.push(b);
   }
   for (const [id, b] of made) if (!want.includes(id) || drawn(id)) { b.remove(); made.delete(id); }
@@ -307,82 +303,4 @@ export function pauseResumeOwn(btn, status) {
   if (btn.dataset.action === 'resume') return { resume: btn };
   if (btn.dataset.action === 'pause' && status === 'running') return { pause: btn };
   return {};
-}
-
-/** QA 4: a member row's status text. The row's PR chip already shows the PR state, so the text never repeats it:
- *  merged reads "Done", and the chip's word and "PR #N" leave the line ("Needs you · Checks failing · PR #9" → "Needs you"). */
-export function memberStatusText(m) {
-  const text = statusText(m).text;
-  if (!m || !m.pr) return text;
-  if (m.state === 'merged') return 'Done';
-  const said = [` · ${m.pr.word}`, m.pr.number != null ? ` · PR #${m.pr.number}` : ''].filter(Boolean);
-  return said.reduce((t, s) => t.split(s).join(''), text) || m.word;
-}
-
-/** D11, D13: a group's member rows (Planning first, unnumbered), the same table on the group page and the chat card
- *  (A13, spec §3.4): each row is title over status, then PR, cost and a quiet chevron, with the title link stretched
- *  over the row. `oneLine` (Shaper's one card): the status sits right of the title on the same
- *  line, as a short state (`.run-member-state`), with no second line under the title. `suffix(mb)` → an element or
- *  null, drawn right after the title; without it nothing new is drawn. */
-export function renderMemberRows(doc, row, { oneLine = false, shortState = null, suffix = null } = {}) {
-  const ol = doc.createElement('ol');
-  ol.className = oneLine ? 'run-members is-table is-one-line' : 'run-members is-table';
-  const items = [...(row.planning && row.planning.model ? [{ ...row.planning, isPlanning: true }] : []), ...(row.members || [])];
-  for (const mb of items) {
-    const m = mb.model;
-    const li = doc.createElement('li');
-    li.className = 'run-member';
-    li.dataset.state = m.state;
-    li.dataset.key = mb.isPlanning ? 'planning' : String(mb.pipelineId || mb.ticketId || mb.position || '');
-    const unnumbered = mb.isPlanning || mb.plans || mb.adhoc || row.groupKind === 'user';
-    const dot = doc.createElement('span');
-    const name = mb.isPlanning ? 'Planning' : (mb.title || '(untitled)');
-    const title = textEl(doc, 'a', 'run-member-title', name);
-    title.setAttribute('href', mb.href || '#runs');
-    title.title = name;
-    // Small runs C2 (D13): a marked card's `shortState(mb)` names a member's state in one short word; null keeps dev's.
-    const said = typeof shortState === 'function' && !mb.isPlanning ? shortState(mb) : null;
-    const shown = typeof said === 'string' ? said : memberStatusText(m);
-    paintStatusDot(dot, m);
-    const line = textEl(doc, 'span', oneLine ? 'run-member-state' : 'run-member-line', shown);
-    const pr = textEl(doc, 'span', 'run-member-pr', '');
-    if (mb.adhoc) pr.append(textEl(doc, 'span', 'runs-indep', 'Independent'));
-    if (m.pr && !m.pr.pending) pr.append(prChip(doc, m.pr, { link: true }));
-    const num = textEl(doc, 'span', 'run-member-num', unnumbered ? '' : String(memberRunNumber(row, mb) ?? mb.position));
-    const main = textEl(doc, 'span', 'run-member-main', '');
-    main.append(title);
-    // Slice 11 of the small runs (D8): `suffix(mb)` may add one element right after the title (a fix run's cause).
-    const extra = typeof suffix === 'function' ? suffix(mb) : null;
-    if (extra) main.append(extra);
-    main.append(line);
-    const go = doc.createElement('span');
-    go.className = 'run-member-go';
-    go.setAttribute('aria-hidden', 'true');
-    go.append(icon(doc, 'chevron', 12));
-    li.append(dot, num, main, pr, textEl(doc, 'span', 'run-member-cost mono', mb.cost == null ? '' : fmtUsd(mb.cost)), go);
-    ol.append(li);
-  }
-  return ol;
-}
-
-/** D17: the group page's one ship line (a chain in the one ship flow, or a user group). */
-export function groupShipLine(row) {
-  if (!row || !['chain', 'user'].includes(row.groupKind) || !row.model) return '';
-  const { done, total } = row.model.count;
-  const native = (row.members || []).filter((mb) => !mb.adhoc);
-  const order = native.map((mb) => mb.position).join(' → ');
-  const indep = (row.members || []).filter((mb) => mb.adhoc).map((mb) => mb.position);
-  if (done < total) return `${CREATE_PR_LABEL} comes when all ${total} runs are done.`;
-  // A run that already has its own PR disables One in the dialog (groupShipChoice), so the line stops offering it.
-  const owned = (row.members || []).some((mb) => { const pr = mb.model && mb.model.pr; return !!(pr && pr.url && pr.id !== 'closed'); });
-  // Slice 3: a user group's runs are independent (every member is ad hoc): any merge order; One only when they combine.
-  if (row.groupKind === 'user') {
-    if (row.model.state === 'ready' && total >= 2) return owned ? 'Any order' : 'Any order, or as one PR when the runs combine';
-    return row.model.state === 'in-review' && row.model.prCount >= 2 ? 'Any order' : '';
-  }
-  const tail = `${owned ? '' : ', or ship as one PR'}${indep.length ? ` · ${indep.join(', ')} independent` : ''}`;
-  if (row.model.state === 'ready' && native.length >= 2) return `Merge in order ${order}${tail}`;
-  // Stacked PRs (2 or more) merge in order; one PR (a chain's, recorded on every run) has no order.
-  if (row.model.state === 'in-review' && row.model.prCount >= 2 && native.length >= 2) return `Merge in order ${order}`;
-  return '';
 }

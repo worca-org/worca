@@ -1311,3 +1311,14 @@ test('route DOM, run pages: fold false draws no toggle and no label, labelEl nam
   assert.equal(host.querySelector('.rd-route-dot').getAttribute('aria-label'), 'Paused');
   assert.ok(host.querySelector('.rd-route-dot').classList.contains('is-paused'));
 });
+
+test('groupHead with words: the group card\'s labels, same verbs; End here when nothing waits; old callers unchanged', () => {
+  const stop = (waiting) => ({ position: 3, title: 'Heading', reason: 'failed', waiting, alsoSkips: [] });
+  const words = { cancel: 'Cancel runs 4 and 5', skip: 'Skip run 3', retry: 'Retry run 3', endHere: 'End here' };
+  const rows = (h) => h.after.map((b) => [b.id, b.label, !!b.primary, !!b.quiet]);
+  assert.deepEqual(rows(groupHead({ state: 'failed', prs: [], stop: stop(2), owned: true, words })), [
+    ['seq-cancel', 'Cancel runs 4 and 5', false, true], ['seq-skip', 'Skip run 3', false, false], ['seq-retry', 'Retry run 3', true, false]]);
+  assert.deepEqual(rows(groupHead({ state: 'failed', prs: [], stop: stop(0), owned: true, words: { ...words, retry: 'Retry run 5' } })), [
+    ['seq-skip', 'End here', false, true], ['seq-retry', 'Retry run 5', true, false]]);
+  assert.deepEqual(rows(groupHead({ state: 'failed', prs: [], stop: stop(0), owned: true })).map((r) => r[1]), ['Cancel the rest', 'Skip', 'Retry'], 'without words, the old copy');
+});

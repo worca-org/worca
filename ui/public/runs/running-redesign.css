@@ -129,7 +129,40 @@ body.view-runs .main{display:flex;flex-direction:column;overflow:hidden;padding:
 .runs-members .runs-rounds-line,.runs-members .runs-rounds{margin-left:16px;}
 .runs-members .runs-rounds-line{margin-top:-2px;margin-bottom:4px;}
 /* A group row heads its runs. */
-.runs-row-chain > .runs-row-title,.runs-row-chat-group > .runs-row-title{font-weight:600;}
+.runs-row-chat-group > .runs-row-title{font-weight:600;}
+/* The group row (group row plan): a 15px / 600 title over a 13px second line whose first words are 500 ink, then the
+   thin line of runs. The 3-column grid stays; the anchor stacks its children and the dot's slot is as tall as the title
+   line plus the anchor's padding, so the dot sits on the title's centre. */
+.runs-row-chain > .runs-row-title{font:600 var(--fs-section)/var(--lh-body) var(--sans);min-width:0;}
+.runs-item.is-group > a.runs-row{flex-direction:column;flex-wrap:nowrap;align-items:stretch;padding:9px 0 11px;}
+.runs-item.is-group > .runs-pick,.runs-item.is-group > .runs-row-tail{height:40px;}
+/* ⌄ and ⋯ sit 2px below the title line's centre (the design's 32px buttons on a 22px line). */
+.runs-item.is-group > .runs-row-tail{box-sizing:border-box;padding-top:4px;}
+.runs-item.is-group .runs-row-sub{flex:none;font-size:var(--fs-body);line-height:var(--lh-body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.runs-row-lead{font-weight:500;color:var(--ink);}
+.runs-row-runs{display:block;margin-top:7px;padding-right:4px;}
+.runs-row-runs[hidden]{display:none;}
+.runs-item.is-group .runs-expand > .ic{transition:transform .2s ease;}
+.runs-item.is-group .runs-expand[aria-expanded="true"] > .ic{transform:rotate(180deg);}
+@media (prefers-reduced-motion: reduce){.runs-item.is-group .runs-expand > .ic{transition:none;}}
+/* The opened group: its runs on a rail (a check, a state dot or a hollow dot), 30px rows, a connector behind the marks. */
+.runs-item.is-group > .runs-rail-list{position:relative;padding:0 0 8px 0;}
+.runs-item.is-group > .runs-rail-list::before{content:'';position:absolute;top:15px;bottom:23px;left:19.25px;width:1.5px;background:var(--line-2);pointer-events:none;}
+.runs-rail-list > .runs-item.is-rail > .runs-pick{padding-left:0;justify-items:end;}
+.runs-rail-list .runs-pick,.runs-rail-list .runs-row-tail{height:30px;}
+@media (pointer: coarse){.runs-rail-list .runs-pick,.runs-rail-list .runs-row-tail{height:40px;}.runs-rail-list .runs-row{min-height:40px;}}
+.runs-rail-list > .runs-item.is-rail > a.runs-row{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;padding:0 8px;min-height:30px;font:var(--fs-body)/var(--lh-body) var(--sans);}
+.runs-rail{position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center;width:16px;height:18px;background:var(--rail-bg,var(--panel));}
+.runs-item.is-needs .runs-rail{--rail-bg:color-mix(in srgb,var(--amber) 8%,var(--panel));}
+.runs-item:has(> a.runs-row.selected) .runs-rail{--rail-bg:light-dark(color-mix(in srgb,rgb(25 25 27) 8%,var(--panel)),color-mix(in srgb,rgb(237 237 237) 14%,var(--panel)));}
+.runs-item.is-group:has(> a.runs-row.selected) .runs-rail{--rail-bg:color-mix(in srgb,var(--ink) 8%,var(--panel));}
+.runs-item.is-group:has(> a.runs-row.selected) .runs-rail-list > .runs-item:has(> a.runs-row.selected) .runs-rail{--rail-bg:light-dark(color-mix(in srgb,rgb(25 25 27) 8%,var(--panel)),color-mix(in srgb,rgb(237 237 237) 14%,var(--panel)));}
+.runs-rail .status-dot.is-grey-ring{background:var(--panel);box-shadow:none;border:1.5px solid var(--t-void);box-sizing:border-box;color:var(--t-void);}
+.runs-rail-num{flex:none;min-width:14px;text-align:center;color:var(--ink-2);font-variant-numeric:tabular-nums;}
+.runs-rail-list .runs-row-title{flex:1 1 auto;min-width:0;padding-left:0;font-size:inherit;font-weight:400;color:var(--ink);}
+.runs-rail-list > .runs-item.is-rail > a.runs-row[data-state="waiting"] .runs-row-title{color:var(--ink-2);}
+.runs-rail-list a.runs-row:hover .runs-row-title{text-decoration:underline;}
+.runs-rail-word{flex:none;color:var(--ink-2);}
 .runs-pr{display:inline-flex;gap:4px;align-items:center;font-size:12px;}
 .runs-pr > .ic{flex:none;}
 .runs-pr.is-draft{color:var(--ink-2);}

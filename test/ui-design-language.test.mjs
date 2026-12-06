@@ -44,6 +44,12 @@ test('radius tokens (decided 2026-10-19): xs 4, sm 6, md 8, lg 12, xl 20 (chat f
     /--r-card:var\(--r-md\);/, /--r-ctrl:var\(--r-sm\);/]) assert.match(root, re);
 });
 
+test('the ask tokens exist in :root with light-dark arms (group card, design 2026-12)', () => {
+  const root = ALL.find((r) => r.sel === ':root').body;
+  for (const t of ['ask', 'ask-bg', 'ask-ink', 'ask-disc']) assert.match(root, new RegExp(`--${t}:light-dark\\(#[0-9A-Fa-f]{6},#[0-9A-Fa-f]{6}\\);`), t);
+  assert.match(readFileSync(new URL('../docs/design-system.md', import.meta.url), 'utf8'), /`--ask`, `--ask-bg`, `--ask-ink`, `--ask-disc`/);
+});
+
 // The run page's status line (`.rl-`, docs/design-system.md › Corners) draws its track, fills, bubble, task cells and
 // round chip as pills too (Q4): a part passes when its last compound carries an `.rl-` class of its own (not one named
 // inside `:not/:has/:is/:where(…)` or an attribute value).
@@ -53,7 +59,7 @@ const rlPart = (s) => /\.rl-[\w-]/.test(s.replace(/:(?:not|has|is|where)\((?:[^(
 // ENDS in `.ask-composer-box`, `.rov-card` or `.rov-strip` (`.rov .rov-card` passes; `.rov-card.rov-extra`, `.rov-card:hover`
 // and `:is(.rov-card, .rov-strip)` do not). Chat flow C11: every card in the chat's widget column (`.chat-run-card`,
 // `.chat-widget`) and the conversation's live strip (`.chat-live-strip`) too.
-const lgPart = (s) => /(?:\.ask-composer-box|\.rov-card|\.rov-strip|\.chat-run-card|\.chat-widget|\.chat-live-strip)$/.test(s);
+const lgPart = (s) => /(?:\.ask-composer-box|\.rov-card|\.rov-strip|\.chat-run-card|\.chat-widget|\.chat-live-strip|\.gcard|\.gruns)$/.test(s);
 test('--r-pill only on the switch track and the run status line (.rl-), --r-lg only on the chat composer shell, the raised chat card and the run page\'s cards', () => {
   const uses = (tok) => ALL.filter((r) => decls(r.body, 'border-radius').some(([, v]) => v.includes(`var(--r-${tok})`)));
   assert.deepEqual(uses('pill').filter((r) => !splitTop(r.sel).every((s) => /^\.switch$/.test(s) || rlPart(s))).map((r) => where(r, 'pill')), []);
@@ -499,19 +505,17 @@ test('status lines: no state word in a colon form in run-model or run-progress (
   assert.deepEqual(bad, []);
 });
 
-// Fix 1: a member-row title is never link-styled — the one table rule sets ink and no underline, and no other rule
-// colours or underlines it. (The chat's large run card, whose member host dropped the cost under 480px, left in chat flow
-// plan C18: no rule is left for that host.)
+// Fix 1: a member-row title is never link-styled: the one rail rule sets ink and no underline at rest, and no other rule
+// colours or underlines it (hover underlines the row's title, which is the row's whole target).
 test('member rows: the title is ink with no underline at rest, on every surface (fix 1, spec §3.4)', () => {
-  const own = ALL.filter((r) => splitTop(r.sel).some((s) => /\.run-member-title(?![\w-])/.test(s.split(/\s+/).at(-1))));
-  const base = own.find((r) => r.sel === '.run-members.is-table .run-member-title');
-  assert.ok(base, 'the table title rule exists');
+  const own = ALL.filter((r) => splitTop(r.sel).some((s) => /\.gruns-title(?![\w-])/.test(s.split(/\s+/).at(-1))));
+  const base = own.find((r) => r.sel === '.gruns-title');
+  assert.ok(base, 'the rail title rule exists');
   assert.match(base.body, /color:var\(--ink\)/);
   assert.match(base.body, /text-decoration:none/);
-  const other = own.filter((r) => r !== base && !/:hover/.test(r.sel))
+  const other = own.filter((r) => r !== base && !/:hover/.test(r.sel) && !/\.is-muted/.test(r.sel))
     .flatMap((r) => decls(r.body, '(?:color|text-decoration(?:-line)?)').map(([p, v]) => where(r, `${p}:${v}`)));
   assert.deepEqual(other, []);
-  assert.equal(css.includes('chat-rc-members'), false, 'no rule for the large card\'s member host');
 });
 
 // QA 1: a badge is one word that is never cut. .auto-badge is a free-text workflow-name label (out of scope, plan §Open questions).
@@ -524,35 +528,20 @@ test('badges never truncate: no text-overflow on a badge class', () => {
 });
 
 // QA 8: narrow layouts follow their own container: the Progress card's numerals (the run card under 760px, run page
-// restyle run 06), the group page's table (.gpage-runs), and the facts block (.rd-kv, run 3 D8) in a narrow card.
-test('narrow layouts: the Progress numerals take the stat size, the facts block stacks label over value, group page rows put chip and cost under the title', () => {
+// restyle run 06), the group rail (.gruns), and the facts block (.rd-kv, run 3 D8) in a narrow card.
+test('narrow layouts: the Progress numerals take the stat size, the facts block stacks label over value, the group rail drops the mini line, then the time', () => {
   assert.ok(ALL.some((r) => r.sel === '.rov-num-v' && r.media === '@container rd (max-width: 759.98px)'
     && /(^|;)\s*font-size:var\(--fs-stat\)\s*(;|$)/.test(r.body)), 'the narrow numerals are --fs-stat');
   assert.ok(ALL.some((r) => r.sel === '.rd-kv' && /container:rd-kv \/ inline-size/.test(r.body)), 'the facts block is a container');
   const kv = css.match(/@container rd-kv \(max-width:420px\)\{([^\n]*)\}/);
   assert.ok(kv, 'the narrow facts block exists');
   assert.match(kv[1], /\.rd-kv-row\{grid-template-columns:minmax\(0,1fr\);/);
-  assert.ok(ALL.some((r) => r.sel === '.gpage-runs' && /container:gpage-runs \/ inline-size/.test(r.body)), 'the group table host is a container');
-  const at = css.indexOf('@container gpage-runs (max-width:480px)');
-  assert.ok(at > 0, 'the narrow group table block exists');
-  const block = css.slice(at, css.indexOf('\n}', at));
-  // Web UI review: "dot num main go" left the title ~96px and pushed rows past a 290px pane. Bundle QA 2: the number
-  // stays with the title on line 1 (the title spans both right columns); the chip and the cost share line 2.
-  assert.match(block, /\.run-members\.is-table\{grid-template-columns:12px 20px minmax\(0,1fr\) max-content;column-gap:8px;\}/);
-  assert.match(block, /\.run-members\.is-table > \.run-member\{[^}]*grid-template-areas:"dot num main main" "\. \. pr cost";/,
-    'bundle QA 2: the number stays with the title on line 1; chip and cost share line 2');
-  assert.match(block, /\.run-members\.is-table \.run-member-go\{display:none;?\}/);
-  assert.match(block, /\.run-members\.is-table \.run-member-title\{[^}]*-webkit-line-clamp:2;/);
-  assert.doesNotMatch(block, /flex-wrap:wrap/, 'the chip never wraps its icon away from its word');
-  // The chip's cell is capped at its column, so the chip's max-width:100% bites and a long word ends in an ellipsis
-  // (with justify-self:start alone the cell grows to the nowrap chip and the word runs over the cost).
-  assert.match(block, /\.run-members\.is-table \.run-member-pr\{min-width:0;max-width:100%;justify-self:start;\}/);
-  // The chip keeps icon and word on one line at every width; a too-narrow cell cuts the word with an ellipsis.
-  const chip = ALL.find((r) => r.sel === '.run-members.is-table .runs-pr');
-  assert.ok(chip, 'the member-row chip rule exists');
-  assert.match(chip.body, /flex-wrap:nowrap/);
-  assert.match(chip.body, /white-space:nowrap/);
-  assert.ok(ALL.some((r) => r.sel === '.run-members.is-table .runs-pr-word' && /text-overflow:ellipsis/.test(r.body)));
+  assert.ok(ALL.some((r) => r.sel === '.gruns' && /container:gruns \/ inline-size/.test(r.body)), 'the group rail host is a container');
+  assert.ok(css.includes('@container gruns (max-width:720px){.gruns-mini{display:none;}}'), 'the mini line gives way first');
+  assert.ok(css.includes('@container gruns (max-width:480px){.gruns-time,.gruns-mini{display:none;}}'), 'then the time');
+  // The title is the row's flexible part and is cut with an ellipsis, so cost and chip keep their columns.
+  assert.match(ALL.find((r) => r.sel === '.gruns-title').body, /text-overflow:ellipsis/);
+  assert.match(ALL.find((r) => r.sel === '.gruns-main').body, /min-width:0/);
 });
 
 // Design system (docs/design-system.md): the guide's tables match style.css, and drift only shrinks.
@@ -785,8 +774,24 @@ test('#955 Runs list: rows inside a group are one 26px line (40px on touch); a g
   assert.match(bodyOf('.runs-members .runs-pick'), /height:26px/);
   assert.match(bodyOf('.runs-members .runs-row-tail'), /height:26px/);
   assert.match(css, /@media \(pointer: coarse\)\{\.runs-members \.runs-pick,\.runs-members \.runs-row-tail\{height:40px;\}/);
-  assert.match(bodyOf('.runs-row-chain > .runs-row-title'), /font-weight:600/);
   assert.match(bodyOf('.runs-row-chat-group > .runs-row-title'), /font-weight:600/);
+  // The group row (group row plan): 15px / 600 title, a 13px second line whose lead words are 500 ink.
+  assert.match(bodyOf('.runs-row-chain > .runs-row-title'), /font:600 var\(--fs-section\)\/var\(--lh-body\) var\(--sans\)/);
+  assert.match(bodyOf('.runs-row-lead'), /font-weight:500/);
+  assert.match(bodyOf('.runs-row-lead'), /color:var\(--ink\)/);
+  assert.match(bodyOf('.runs-item.is-group .runs-row-sub'), /font-size:var\(--fs-body\)/);
+  assert.match(bodyOf('.runs-item.is-group > .runs-pick'), /height:40px/);
+  // The opened group's rail list: 30px rows (40px on touch), a connector behind the marks, 16x18 slots on the panel.
+  assert.match(bodyOf('.runs-rail-list .runs-pick'), /height:30px/);
+  assert.match(css, /@media \(pointer: coarse\)\{\.runs-rail-list \.runs-pick,\.runs-rail-list \.runs-row-tail\{height:40px;\}/);
+  assert.match(bodyOf('.runs-item.is-group > .runs-rail-list::before'), /width:1\.5px;background:var\(--line-2\)/);
+  assert.match(bodyOf('.runs-rail'), /width:16px;height:18px;background:var\(--rail-bg,var\(--panel\)\)/);
+  // The slot is opaque on every fill it sits on (it hides the connector): a Needs-you group, a selected member, a selected group.
+  assert.match(bodyOf('.runs-item.is-needs .runs-rail'), /--rail-bg:color-mix\(in srgb,var\(--amber\) 8%,var\(--panel\)\)/);
+  assert.match(bodyOf('.runs-item:has(> a.runs-row.selected) .runs-rail'), /--rail-bg:light-dark\(/);
+  assert.match(bodyOf('.runs-item.is-group:has(> a.runs-row.selected) .runs-rail'), /--rail-bg:color-mix\(in srgb,var\(--ink\) 8%,var\(--panel\)\)/);
+  assert.match(bodyOf('.runs-rail'), /z-index:1/);
+  assert.match(bodyOf('.runs-rail-num'), /font-variant-numeric:tabular-nums/);
   // Top-level rows unchanged.
   assert.match(bodyOf('.runs-row-title'), /font-weight:500/);
   assert.match(bodyOf('.runs-pick'), /height:36px/);
@@ -994,7 +999,7 @@ test('no glyph at the edge of a visible string; use icon(doc, …) (F-12)', () =
 const VIOLET_OK = new Set(['.badge.flag-stage-experimental', '.status-dot.is-violet', '.rg-orb-merged .rg-orb-bg', '.rg-orb-merged .rg-orb-line',
   '.sn-chip', '.sn-adorn.sn-loading .input', '.mk-t-chat', '.mk-dot-chat', '.rd-route-dot.is-merged',
   '.rd-fact-tx.is-merged', '.wft-crit-meta.is-exact', '.wft-sugg', '.wft-sugg-tag', '.wft-exact',   // workflow tests Part 4 (board 2): violet = an exact check, without AI
-  '.rl[data-tone="merged"] .rl-ink']);   // the run status line's merged fill (its only violet)
+  '.rl[data-tone="merged"] .rl-ink', '.rl-runs[data-tone="merged"] .rl-runs-fill', '.rl-runs[data-tone="merged"] .rl-runs-dot.is-cur']);   // the run status line's merged fill (its only violet)
 test('violet only inside Labs selectors and the merged dot and orb (F-13)', () => {
   const bad = ALL.filter((r) => r.sel !== ':root' && /var\(--violet/.test(r.body) && !splitTop(r.sel).every((s) => VIOLET_OK.has(s.trim())))
     .map((r) => where(r, 'violet'));

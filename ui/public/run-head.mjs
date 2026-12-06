@@ -289,13 +289,14 @@ function workspaceHead(f) {
  *  group is still ready (a partly shipped chain) Create PR stays as a head button beside them.
  *  Plan 04 C10: `owned` (a run sequence, whose pull request the sequence opens) draws no Create PR; View PR still shows
  *  when a member has one. `stop` (the sequence's stop: { alsoSkips }) adds its three answers after the PR control:
- *  Cancel the rest (quiet), Skip (titled with what it also leaves out), Retry (the primary).
+ *  Cancel the rest (quiet), Skip (titled with what it also leaves out), Retry (the primary). `words` (optional
+ *  { cancel, skip, retry, endHere }, the group card's board words) renames them; the verbs never change.
  *  Chat flow C15: `planning` (the stop is a growing sequence's planning run) draws no Skip: nothing waits after it yet. A
  *  growth stop (its four reasons) answers Cancel the rest, Plan again (a Retry of the planning run) and, for open plans,
  *  Build anyway (the primary there). */
-export function groupHead({ state, prs, stop = null, owned = false, planning = false }) {
+export function groupHead({ state, prs, stop = null, owned = false, planning = false, words = null }) {
   const ready = state === 'ready' && !owned;
-  const answers = !stop ? [] : stopAnswers(stop, planning);
+  const answers = !stop ? [] : stopAnswers(stop, planning, words);
   if (!prs.length) return { ...NONE, key: 'group', cta: ready ? { state: 'create' } : null, ...(answers.length ? { after: answers } : {}) };
   const cta = prs.length === 1
     ? { state: prs[0].merged ? 'merged' : 'view', href: prs[0].url, menu: true }
@@ -304,15 +305,18 @@ export function groupHead({ state, prs, stop = null, owned = false, planning = f
 }
 
 /** A stopped run sequence's answers in the head: see groupHead. */
-function stopAnswers(stop, planning) {
-  const cancel = btn('seq-cancel', 'Cancel the rest', { quiet: true });
+function stopAnswers(stop, planning, words = null) {
+  const w = words || {};
+  const cancel = btn('seq-cancel', w.cancel || 'Cancel the rest', { quiet: true });
   if (isGrowStop(stop)) {
     const open = stop.reason === 'open-plans';
     return [cancel, btn('seq-retry', 'Plan again', open ? {} : { primary: true }), ...(open ? [btn('seq-build', 'Build anyway', { primary: true })] : [])];
   }
   if (planning) return [cancel, btn('seq-retry', 'Retry', { primary: true })];
   const also = sequenceStopAlso(stop.alsoSkips);
-  return [cancel, btn('seq-skip', 'Skip', also ? { title: also } : {}), btn('seq-retry', 'Retry', { primary: true })];
+  // The group card's words (words.endHere): with nothing waiting the answers are End here (a Skip) and Retry run k.
+  if (w.endHere && stop.waiting === 0) return [btn('seq-skip', w.endHere, { quiet: true }), btn('seq-retry', w.retry || 'Retry', { primary: true })];
+  return [cancel, btn('seq-skip', w.skip || 'Skip', also ? { title: also } : {}), btn('seq-retry', w.retry || 'Retry', { primary: true })];
 }
 
 /** The route's Watch words (D16): status only; the ▾ menu edits Watch. */
