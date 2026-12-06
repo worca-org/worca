@@ -7,13 +7,13 @@ import { promisify } from 'node:util';
 import { dirname, basename, join, resolve, sep } from 'node:path';
 import { getDb, tx } from './db.mjs';
 import { worcaHome } from './projects.mjs';
-import { checkoutNameIn, createWorktree, removeWorktree, worktreePathForBranch, snapshotWorktreePatch, isAncestor } from './worktree.mjs';
+import { checkoutNameIn, createWorktree, removeWorktree, worktreePathForBranch, snapshotWorktreePatch } from './worktree.mjs';
 import { staleGitLockNote } from './git-lock.mjs';
 import { readRunManifest, writeRunManifest, updateRunManifest, rmGuarded, RETAIN_REASONS, liveRetainMembers } from './run-manifest.mjs';
 import { findPipelineRowById, retainedWorkFor, checkoutRecordsFor, readPrState, appendAuditById,
-  readStoreMeta, runRootSweepLookups, projectDirOfRow as projectDirOfSavedRow } from './artifacts.mjs';
+  readStoreMeta, runRootSweepLookups, projectDirOfRow as projectDirOfSavedRow, landedTip } from './artifacts.mjs';
 import { isNoProjectKey, NO_PROJECT_NAME } from '../shared/no-project.mjs';
-import { branchExists, branchPushedTo, restoreBranchFromRemote, prLifecycleState } from './git-info.mjs';
+import { branchExists, branchPushedTo, restoreBranchFromRemote, prLifecycleState, landedOnSource } from './git-info.mjs';
 import { actionsSettings } from './settings.mjs';
 import { busyRunIdsFromPidFile, actionsPidFile } from './actions/registry.mjs';
 import { terminalPidFile } from './terminal/paths.mjs';
@@ -90,12 +90,6 @@ function assertEligible(row, isLive) {
 }
 
 /** Drop registrations whose folder is gone, so a hand-deleted checkout never reads as "checked out elsewhere". */
-/** The member's recorded commit is an ancestor of its local source branch: its own branch's work is on the source. */
-async function commitOnSource(projectDir, br) {
-  if (!br?.commit || !br.source || !gitAvailable()) return false;
-  return isAncestor(projectDir, br.commit, `refs/heads/${br.source}`);
-}
-
 async function pruneWorktrees(projectDir) {
   if (!gitAvailable()) return;
   await execFileP('git', ['worktree', 'prune'], { cwd: projectDir, windowsHide: true }).catch(() => {});
@@ -143,10 +137,12 @@ export async function checkoutRunUnderLock({ id, members = null, by = null, poli
       if (existsSync(target)) throw cerr(`${target} already exists and is not this run's checkout. Move or delete it, then try again.`, 'TARGET_EXISTS');
       if (!(await branchExists(m.projectDir, feature))) {
         const pushed = await branchPushedTo(m.projectDir, feature);
-        // A run on its source branch whose own branch is gone: its work landed on the source after a refused merge
-        // back (artifacts.mjs settleLandedMergeBack reads it as merged), so it has no branch, as membersOfRow says of
-        // a recorded merge back. Only when its recorded commit is on the source: a branch deleted unmerged lost the work.
-        if (!pushed && m.br.sameAsSource === true && (await commitOnSource(m.projectDir, m.br))) { out.push({ projectKey: m.projectKey, state: 'no-branch' }); continue; }
+        // A run on its source branch whose own branch is gone and whose tip the source holds: its work landed after a
+        // refused merge back, so it has no branch, as membersOfRow says of a recorded merge back. landedOnSource is the
+        // rule artifacts.mjs settleLandedMergeBack reads too; a branch deleted unmerged stays BRANCH_MISSING.
+        if (!pushed && m.br.sameAsSource === true && (await landedOnSource(m.projectDir, { feature, source: m.br.source, sha: landedTip(m.br) }))) {
+          out.push({ projectKey: m.projectKey, state: 'no-branch' }); continue;
+        }
         if (!pushed || !(await restoreBranchFromRemote(m.projectDir, feature, pushed.remote))) {
           throw cerr(`The branch ${feature} no longer exists locally or on a remote.`, 'BRANCH_MISSING');
         }
