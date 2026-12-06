@@ -2,7 +2,7 @@
 name: cdp-proofs-read-real-home
 description: Read when a tools/verify-*-cdp.mjs proof fails before any page loads (e.g. "the mock run never reached the clarify question") on this Mac.
 paths: tools/verify-run-monitor-cdp.mjs, tools/verify-*-cdp.mjs
-updated: 2026-12-01T18:32:54.241Z
+updated: 2026-12-06T19:04:30.812Z
 author: Denislav Prinov
 ---
 
@@ -30,3 +30,13 @@ state.
   `readiness-added` frame then raises a one-time toast (`readiness-chip.mjs:87`). The audit catches the toast only
   when the frame lands before the sample.
 - Re-run once before you blame the diff. It passed on the re-run, on the chain base, and in the reviewer's own run.
+
+**`verify:chat-layout` is red at `53ff942f8` (2026-12-06, group row review), whatever the diff.** It fails with
+`FAIL a chat following one working and one finished run: the finished mock run ended`, even with a scratch HOME. The
+same check failed on a `git archive 53ff942f8` copy (with `node_modules` linked). Attribute it to the base, not to a
+change that touches only the Runs list.
+
+**A proof that mounts rows on an overlay must use the pane's real background.** `verify-group-row-cdp.mjs` painted
+the list on `var(--bg)`, while `.runs-list-pane` is `--panel`. Any slot that hides a line by painting `--panel` then
+looks wrong in the shots and right in the checks. It also hid the real defect: the slot shows white on tinted rows
+(`.is-needs` amber, selected fills). Sample such slots on every row fill.
