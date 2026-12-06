@@ -3,8 +3,9 @@
 // pure: the column measures the page and asks this. The one place of the width rule's numbers (D12; README question 4).
 // Also the person's closed chats (D15, W46), kept in the browser under WIDGETS_KEY; the head's button is the only writer.
 
-/** The column's width (chat flow C11: a 304px card inside a run group's outline); the CSS's 336px is pinned equal to it. */
-export const WIDGETS_COLUMN_W = 336;
+/** The room the column takes beside the conversation: its own 306px (a 286px card inside a run group's outline) and the
+ *  14px of the conversation's scrollbar at its right. The CSS's sizes are pinned equal to it. */
+export const WIDGETS_COLUMN_W = 320;
 /** The width the conversation keeps beside the column (README question 4). */
 export const WIDGETS_MIN_CONVO = 480;
 /** A phone is a window this wide or less (plan 02 contract change 7). */

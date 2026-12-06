@@ -330,3 +330,30 @@ test('design-system.md has a Chat moments entry', () => {
   const entry = doc.slice(at, doc.indexOf('\n### ', at + 5));
   for (const word of ['ui/public/chat/moments.mjs', '.chat-moments', '760px', '.pp-pop', '`[`', '`]`', '--amber', '--red']) assert.ok(entry.includes(word), word);
 });
+
+test('the chat head\'s tool icons are one joined group, as on the run page\'s bar; the Widgets button is not in it', () => {
+  const G = '.chat-head > .chat-tool-icons';
+  assert.equal(ruleBody(G), 'gap:0;', 'no gap: the icons overlap by 1px');
+  const icon = ruleBody(`${G} > .tool-icon`);
+  for (const d of ['width:32px', 'height:32px', 'background:var(--panel)', 'border-color:var(--line-2)', 'color:var(--ink)',
+    'border-top-left-radius:0', 'border-bottom-left-radius:0', 'border-top-right-radius:0', 'border-bottom-right-radius:0']) {
+    assert.ok(icon.includes(`${d};`), d);
+  }
+  // Every icon is in it, the Overview too (the run page's bar hides that one): no rule here names a kind.
+  assert.doesNotMatch(bare.match(/\.chat-head > \.chat-tool-icons[^{]*\{/g).join(''), /data-tool-kind|tool-icon-overview/);
+  assert.equal(ruleBody(`${G} > .tool-icon:hover:not(:disabled)`), 'background-color:var(--btn-hover);');
+  assert.equal(ruleBody(`${G} > .tool-icon[aria-pressed="true"]`), 'background:var(--hover);');
+  // The first icon on show takes the left corners, each later one gives them up and shows one divider; a hidden icon
+  // (Design off a design chat) is skipped. The last takes the right corners.
+  assert.equal(ruleBody(`${G} > .tool-icon:not([hidden])`), 'border-top-left-radius:var(--r-sm);border-bottom-left-radius:var(--r-sm);');
+  assert.equal(ruleBody(`${G} > .tool-icon:not([hidden]) ~ .tool-icon:not([hidden])`),
+    'margin-left:-1px; border-left-color:var(--line);border-top-left-radius:0;border-bottom-left-radius:0;');
+  assert.equal(ruleBody(`${G} > .tool-icon:last-child`), 'border-top-right-radius:var(--r-sm);border-bottom-right-radius:var(--r-sm);');
+  assert.equal(ruleBody(`${G} > .tool-icon:focus-visible`), 'position:relative;z-index:1;', 'a focused icon\'s ring is not painted over');
+  // The Widgets button's slot is the group's sibling, never its child (ask-panel.mjs buildHead).
+  const panel = readFileSync(new URL('../ui/public/ask-panel.mjs', import.meta.url), 'utf8');
+  const slot = panel.indexOf("el.widgetsHead = make('span', 'chat-widgets-head');");
+  const group = panel.indexOf("make('span', 'tool-icons chat-tool-icons')");
+  assert.ok(slot > 0 && group > slot, 'the Widgets slot is made first, on the head, then the group');
+  assert.ok(panel.slice(slot, group).includes('el.head.appendChild(el.widgetsHead);'));
+});

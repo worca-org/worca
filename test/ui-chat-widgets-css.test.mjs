@@ -1,6 +1,6 @@
 // test/ui-chat-widgets-css.test.mjs — the part of a chat's widgets (plan 02 C6, 02-2a2; the chip and the sheet, 02-3):
-// where it sits in parts.json, tokens only, the column's width and top, the card's look and its rise, the sheet over
-// the page and the chip above the message box.
+// where it sits in parts.json, tokens only, the column's width and top, the head and the scrollbar that run on past it,
+// the card's look and its rise, the sheet over the page and the chip above the message box.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -45,19 +45,42 @@ test('css: tokens only, no left edge, no !important', () => {
   }
 });
 
-test('css: the column is 336px, the same as WIDGETS_COLUMN_W; its insets are the canvas\'s: the head\'s 52px plus 4, 12px, 10px between groups', () => {
+test('css: the column takes WIDGETS_COLUMN_W (320px): its own width and the conversation\'s scrollbar at its right; it starts under the head\'s 52px', () => {
+  assert.equal(WIDGETS_COLUMN_W, 320);
+  const bar = Number(style.match(/\.chat-convo\{[^}]*\}/)[0].match(/--chat-scrollbar-w:(\d+)px;/)[1]);
+  const own = WIDGETS_COLUMN_W - bar;
   const col = body('.chat-widgets');
-  assert.match(col, new RegExp(`(?:^|;)flex:0 0 ${WIDGETS_COLUMN_W}px;`));
-  assert.match(col, new RegExp(`(?:^|;)width:${WIDGETS_COLUMN_W}px;`));
+  assert.match(col, new RegExp(`(?:^|;)flex:0 0 ${own}px;`));
+  assert.match(col, new RegExp(`(?:^|;)width:${own}px;`));
   assert.match(col, /(?:^|;)display:none;/, 'hidden unless the page says column');
-  assert.match(body('.chat-page[data-widgets="column"] .chat-widgets'), /^display:flex;?$/);
   const head = style.match(/\.chat-head\{[^}]*\}/)[0];
   const h = Number(head.match(/height:(\d+)px/)[1]);
   assert.equal(h, 52);
-  assert.match(col, new RegExp(`(?:^|;)padding:${h + 4}px 12px 12px 0;`));
+  const shown = body('.chat-page[data-widgets="column"] .chat-widgets');
+  assert.match(shown, /(?:^|;)display:flex;/);
+  assert.match(shown, new RegExp(`(?:^|;)margin:${h}px ${bar}px 0 0;`), 'under the head, the scrollbar\'s gutter free at its right');
+  assert.match(shown, /(?:^|;)position:relative;/, 'over the scrollport\'s empty right part, so the cards take the pointer');
+  assert.doesNotMatch(shown, /z-index/, 'no z-index: the conversation\'s popovers stay above it');
+  assert.match(col, /(?:^|;)padding:12px 0;/, '12px between the head and the first group, and under the last');
+  assert.doesNotMatch(col, /margin|position/, 'the sheet\'s aside keeps neither');
   assert.match(col, /(?:^|;)gap:10px;/);
   assert.match(col, /(?:^|;)overflow-y:auto;/);
   assert.match(col, /(?:^|;)background:var\(--panel\);/);
+});
+
+test('css: beside the column the head runs on to the page\'s right edge and the scrollbar sits right of the widgets; the text column stays centred', () => {
+  const W = WIDGETS_COLUMN_W;
+  assert.match(body('.chat-page[data-widgets="column"] .chat-head'), new RegExp(`^margin-right:-${W}px;?$`));
+  // The scrollport reaches W past the conversation and pads W back, on top of the transcript's own right padding.
+  const own = Number(style.match(/\.ask-transcript\{[^}]*\}/)[0].match(/padding:\d+px (\d+)px \d+px;/)[1]);
+  const port = body('.chat-page[data-widgets="column"] .chat-convo > .ask-transcript');
+  assert.match(port, new RegExp(`(?:^|;)margin-right:-${W}px;`));
+  assert.match(port, new RegExp(`(?:^|;)padding-right:${W + own}px;?$`));
+  assert.match(body('.chat-page[data-widgets="column"] .chat-convo'), /^overflow:visible;?$/, 'the head and the scrollport show past the conversation');
+  // Only beside the column: the chip, the sheet and a chat with no widget keep the conversation as it is.
+  const reach = RULES.filter((r) => /margin-right:-|overflow:visible/.test(r.body));
+  assert.equal(reach.length, 3);
+  assert.ok(reach.every((r) => r.sel.startsWith('.chat-page[data-widgets="column"] ')));
 });
 
 test('css: the card', () => {
@@ -70,10 +93,13 @@ test('css: the card', () => {
   assert.equal(RULES.some((r) => /box-shadow/.test(r.body) && !r.sel.includes('[data-widgets-sheet="open"]')), false,
     'no shadow (the sheet\'s own float is its only one)');
   const title = body('.chat-widget-title');
-  assert.match(title, /(?:^|;)font-size:var\(--fs-body\);/);
+  assert.match(title, /(?:^|;)font-size:var\(--fs-meta\);/);
   assert.match(title, /(?:^|;)font-weight:600;/);
   assert.match(title, /(?:^|;)margin:0;/);
-  assert.match(body('.chat-widget-sub'), /(?:^|;)font-size:var\(--fs-meta\);/);
+  assert.match(body('.chat-widget-sub'), /(?:^|;)font-size:var\(--fs-caption\);/);
+  assert.match(body('.chat-widget-row'), /(?:^|;)font-size:var\(--fs-meta\);/);
+  assert.match(body('.chat-widget-row.is-child'), /(?:^|;)font-size:var\(--fs-caption\);/);
+  assert.match(body('.chat-widget-end'), /(?:^|;)font-size:var\(--fs-caption\);/);
   assert.match(body('.chat-widget-row'), /(?:^|;)grid-template-columns:16px minmax\(0,1fr\) auto;/);
   assert.match(body('.chat-widget-row'), /(?:^|;)min-height:32px;/);
   assert.match(body('button.chat-widget-row'), /margin-inline:-8px;/);
@@ -136,6 +162,10 @@ test('css: the chip is capped at the text column', () => {
   assert.match(body('.chat-widgets-chip-more'), /(?:^|;)font-size:var\(--fs-meta\);/);
   assert.match(body('.chat-widgets-chip-mark:empty'), /^display:none;?$/);
   assert.match(body('.chat-widgets-head'), /^display:contents;?$/, 'an empty head slot adds no gap to the head\'s row');
+  // The head's icon: ink, its squares outlines until the button is pressed (the widgets show), then filled.
+  assert.match(body('.chat-widgets-toggle'), /^color:var\(--ink\);?$/);
+  assert.match(body('.chat-widgets-toggle[aria-pressed="true"] rect'), /^fill:currentColor;?$/);
+  assert.equal(RULES.filter((r) => /(?:^|;)fill:currentColor/.test(r.body)).length, 1, 'filled only while pressed');
   // The strip rides the dock's pointer rule: a direct child of the composer.
   assert.match(style, /\.chat-dock > \.ask-composer > \*\{pointer-events:auto;\}/);
 });

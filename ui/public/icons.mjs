@@ -115,8 +115,9 @@ export const ICONS = Object.freeze({
   attach: '<path d="M19.5 11.5l-7.3 7.3a4.5 4.5 0 0 1-6.4-6.4l7.6-7.6a3 3 0 0 1 4.2 4.2l-7.6 7.6a1.5 1.5 0 0 1-2.1-2.1l6.9-6.9"></path>',
   tag: '<path d="M3.5 12.5V5A1.5 1.5 0 0 1 5 3.5h7.5l8 8-9 9z"></path><circle cx="8" cy="8" r="1.5"></circle>',
   issue: '<circle cx="12" cy="12" r="8.5"></circle><circle cx="12" cy="12" r="1.5"></circle>',
-  // The chat head's Widgets button (chat/widgets-column.mjs): a rounded rectangle with a line at its right third.
-  'panel-right': '<rect x="3.5" y="4.5" width="17" height="15" rx="2"></rect><path d="M14.5 4.5v15"></path>',
+  // The chat head's Widgets button (chat/widgets-column.mjs): four rounded squares, two by two. They are outlines while
+  // the widgets are hidden; chat-widgets.css fills them while the widgets show.
+  widgets: '<rect x="3" y="3" width="7" height="7" rx="1.6"></rect><rect x="14" y="3" width="7" height="7" rx="1.6"></rect><rect x="3" y="14" width="7" height="7" rx="1.6"></rect><rect x="14" y="14" width="7" height="7" rx="1.6"></rect>',
   // The run status line's round chip (run-line.mjs): a counter-clockwise arrow, unlike `refresh`.
   'rotate-ccw': '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path>',
   // The run page's row that needs you and its Result verdict (run-overview.mjs): the canvas's triangle, unlike `alert`.

@@ -9,7 +9,7 @@
 // its placed graph needs. The transcript never scrolls sideways, its gutter is --chat-scrollbar-w with the dock fade
 // stopping at it, scrollers inside it keep the page's scrollbar-color (native bars), and its thumb (read from pixels)
 // is at least --chat-thumb-min long, proportional above that, inset at rest and wider on hover. A chat with two widgets
-// that follows two runs (plan 02, 02-3; chat flow C10-C12): the column is 336px, a chat following one working and one
+// that follows two runs (plan 02, 02-3; chat flow C10-C12): the column takes 320px, the chat head and the conversation's scrollbar run on past it, a chat following one working and one
 // finished run shows two run groups above the widgets, the working one first, the conversation keeps 480px, and the
 // head's Widgets button folds it to the chip above the composer and back.
 // The Chat home: the heading's top at 22% of the home's own height (22–28% of the content area), the stack top-aligned
@@ -395,7 +395,16 @@ try {
     const chip = page.querySelector('.chat-dock .ask-composer > .chat-widgets-chip'), box = R(page.querySelector('.chat-dock .ask-composer-box'));
     const cb = chip && !chip.hidden ? R(chip) : null;
     const groups = [...page.querySelectorAll(':scope > .chat-widgets > .chat-run-group')];
-    return { mode: page.dataset.widgets, colW: col ? col.width : 0, convoW: convo ? convo.width : 0,
+    const aside = page.querySelector(':scope > .chat-widgets'), tr = page.querySelector('.chat-convo > .ask-transcript');
+    const pr = R(page), hr = R(page.querySelector('.chat-convo > .chat-head')), trr = R(tr), tc = R(page.querySelector('.ask-transcript-col'));
+    // What the column takes: its box and its right margin (the scrollbar's gutter). The bar is one of the scrollport's
+    // two gutters (scrollbar-gutter: stable both-edges).
+    const take = col ? col.width + (parseFloat(getComputedStyle(aside).marginRight) || 0) : 0;
+    const reach = { page: pr.right, head: hr ? hr.right : 0, headB: hr ? hr.bottom : 0, port: trr ? trr.right : 0, col: col ? col.right : 0,
+      colT: col ? col.top : 0, bar: tr ? (tr.offsetWidth - tr.clientWidth) / 2 : 0, textCx: tc ? tc.left + tc.width / 2 : 0,
+      convoCx: convo ? convo.left + convo.width / 2 : 0,
+      hit: col ? (document.elementFromPoint(col.left + col.width / 2, col.top + 40)?.closest('.chat-widgets, .ask-transcript')?.className || '') : '' };
+    return { mode: page.dataset.widgets, colW: col ? col.width : 0, take, reach, convoW: convo ? convo.width : 0,
       cards: page.querySelectorAll(':scope > .chat-widgets > section.chat-widget').length,
       groups: groups.map((g) => ({ folded: g.dataset.folded === 'true', first: g === page.querySelector(':scope > .chat-widgets').firstElementChild,
         card: !!g.querySelector(':scope > section.chat-run-card:not([hidden])') })),
@@ -485,7 +494,13 @@ try {
       if (t === 'widgets') {
         const w0 = await ev(WIDGETS);
         check(`${w}px ${t}: the widgets column shows both cards`, w0.mode === 'column' && w0.cards === 2, JSON.stringify(w0));
-        check(`${w}px ${t}: the widgets column is 336px`, near(w0.colW, 336, 0.5), JSON.stringify(w0));
+        check(`${w}px ${t}: the widgets column takes 320px`, near(w0.take, 320, 0.5), JSON.stringify(w0));
+        const rc = w0.reach;
+        check(`${w}px ${t}: the chat head runs on over the widgets, to the page's right edge`, near(rc.head, rc.page, 0.5) && rc.colT >= rc.headB - 0.5, JSON.stringify(rc));
+        check(`${w}px ${t}: the conversation's scrollbar sits right of the widgets, at the page's right edge`,
+          near(rc.port, rc.page, 0.5) && rc.bar > 0 && rc.col <= rc.page - rc.bar + 0.5, JSON.stringify(rc));
+        check(`${w}px ${t}: beside the widgets the text column stays centred on the conversation`, near(rc.textCx, rc.convoCx, 0.5), JSON.stringify(rc));
+        check(`${w}px ${t}: a press on a widget reaches the widgets, not the scrollport under them`, /chat-widgets/.test(rc.hit), JSON.stringify(rc));
         check(`${w}px ${t}: a chat following one working and one finished run shows two run groups first, the working one open, the finished one folded`,
           w0.groups.length === 2 && w0.groups[0].first && w0.groups.every((g) => g.card) && !w0.groups[0].folded && w0.groups[1].folded, JSON.stringify(w0.groups));
         check(`${w}px ${t}: the conversation keeps at least 480px beside the widgets`, w0.convoW >= 480, JSON.stringify(w0));
@@ -502,7 +517,7 @@ try {
         const back = await pressToggle() && await until(`document.querySelector('[data-chat-page]').dataset.widgets === 'column'`);
         await settle(`${w} ${t} column`);
         const w2 = await ev(WIDGETS);
-        check(`${w}px ${t}: a second press brings the column back`, !!back && w2.mode === 'column' && near(w2.colW, 336, 0.5) && !w2.chip, JSON.stringify(w2));
+        check(`${w}px ${t}: a second press brings the column back`, !!back && w2.mode === 'column' && near(w2.take, 320, 0.5) && !w2.chip, JSON.stringify(w2));
       }
       if (t === 'cards') {
         // Scroll up the way a reader does (a wheel over the transcript), so the panel unpins and shows the pill.

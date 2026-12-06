@@ -44,9 +44,9 @@ const followsUrl = (threadId) => `/api/ask/threads/${encodeURIComponent(threadId
 const groupUrl = (threadId, key) => `${widgetsUrl(threadId)}/groups/${encodeURIComponent(key).replace(/%3A/gi, ':')}`;
 /** How long after a frame that may change what the chat follows the follows are read again (C10). */
 const FOLLOWS_AFTER_MS = 400;
-/** What a run card's status line loses to the column's width: the column's right inset (12), the group's outline and
- *  padding (2 + 8, each side) and the card's border and padding (1 + 16, each side). */
-const LINE_INSET = 12 + 2 * (2 + 8) + 2 * (1 + 16);
+/** What a run card's status line loses to the column's width: the group's outline and padding (2 + 8, each side) and
+ *  the card's border and padding (1 + 16, each side). */
+const LINE_INSET = 2 * (2 + 8) + 2 * (1 + 16);
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** A follow the column can paint (C10's shape; a key, a kind and a title). */
 const goodFollow = (f) => isObj(f) && typeof f.key === 'string' && !!f.key && (f.kind === 'run' || f.kind === 'sequence');
@@ -282,7 +282,8 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       else if (parts.btn.hasAttribute('aria-busy')) parts.btn.removeAttribute('aria-busy');
     }
 
-    // ---- the head's button (C11): hidden with no widget and in the side column; pressed while the cards show
+    // ---- the head's button (C11): hidden with no widget and in the side column; pressed while the cards show, and its
+    // four squares are then filled (chat-widgets.css)
     let toggle = null;
     if (head) {
       toggle = make(doc, 'button', 'btn btn-quiet btn-icon chat-head-btn chat-widgets-toggle');
@@ -292,7 +293,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       toggle.setAttribute('aria-controls', 'chat-widgets');
       toggle.setAttribute('aria-pressed', 'false');
       toggle.hidden = true;
-      toggle.append(icon(doc, 'panel-right', 16));
+      toggle.append(icon(doc, 'widgets', 16));
       toggle.addEventListener('click', () => pressToggle());
       head.append(toggle);
     }

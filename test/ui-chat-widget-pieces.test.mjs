@@ -213,7 +213,7 @@ const body = (sel) => {
   return r.body;
 };
 
-test('pieces: the look is the canvas\'s on the type scale, in tokens', () => {
+test('pieces: the look is the canvas\'s, one step of the type scale under it, in tokens', () => {
   assert.match(body('.chat-widget-row[data-piece]'), /grid-template-areas:"piece piece piece" "mark text end";/,
     'the piece above the row\'s line');
   assert.match(body('.chat-widget-row[data-piece="ring"]'), /grid-template-areas:"piece mark text end";/, 'the label beside the ring');
@@ -222,7 +222,9 @@ test('pieces: the look is the canvas\'s on the type scale, in tokens', () => {
   assert.match(body('.chat-piece-ring circle'), /stroke-width:7;/);
   assert.match(body('.chat-piece-ring .trk'), /^stroke:var\(--line\);?$/, 'ink on --line');
   assert.match(body('.chat-piece-ring .arc'), /stroke:var\(--ink\);/);
-  assert.match(body('.chat-piece-nums'), /font-size:var\(--fs-subpage\);/, '18px');
+  assert.match(body('.chat-piece-nums'), /font-size:var\(--fs-section\);/, '15px');
+  assert.match(body('.chat-piece-ring text'), /font-size:var\(--fs-body\);/, '13px');
+  assert.match(body('.chat-piece-files'), /font-size:var\(--fs-caption\);/, '11px');
   assert.match(body('.chat-piece-nums'), /font-weight:600;/);
   assert.match(body('.chat-piece-add'), /^color:var\(--green-ink-strong\);?$/);
   assert.match(body('.chat-piece-del'), /^color:var\(--red-ink-strong\);?$/);
@@ -230,8 +232,8 @@ test('pieces: the look is the canvas\'s on the type scale, in tokens', () => {
   assert.match(body('.chat-piece-bar-add'), /^background:var\(--green\);?$/);
   assert.match(body('.chat-piece-bar-del'), /^background:var\(--red\);?$/);
   const clock = body('.chat-piece-clock');
-  assert.match(clock, /font-size:var\(--fs-stat\);/, '22px, the scale\'s size nearest the canvas\'s 26px');
-  assert.match(clock, /line-height:28px;/);
+  assert.match(clock, /font-size:var\(--fs-subpage\);/, '18px');
+  assert.match(clock, /line-height:24px;/);
   assert.match(clock, /font-weight:600;/);
   assert.match(clock, /font-variant-numeric:tabular-nums;/);
   assert.equal(RULES.some((r) => /chat-piece/.test(r.sel) && /border-radius:50%|--r-pill/.test(r.body)), false, 'nothing round');

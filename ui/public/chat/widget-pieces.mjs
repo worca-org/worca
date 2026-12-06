@@ -111,7 +111,7 @@ function paintRing(doc, { ring, arc, text }, piece) {
   setAttr(arc, 'visibility', ratio > 0 ? 'visible' : 'hidden');
   const words = `${done}/${total}`;
   setText(text, words);
-  // The size steps down with the count's length (15, 12, then 11px); the longest is also held inside the ring.
+  // The size steps down with the count's length (13, then 11px); the longest is also held inside the ring.
   const fit = words.length <= 4 ? 'l' : words.length <= 5 ? 'm' : 's';
   setAttr(text, 'data-fit', fit);
   if (fit === 's') {

@@ -50,9 +50,12 @@ test('css: the group is a 2px dotted --group-line outline, the 20px corner, 8px 
   assert.doesNotMatch(g, /background/, 'an outline, not a card');
   has(body('.chat-run-group-head'), 'padding:2px 4px 0 16px');
   const project = body('.chat-run-group-project');
-  for (const d of ['font-size:13px', 'line-height:18px', 'font-weight:600', 'color:var(--ink-2)']) has(project, d);
+  for (const d of ['font-size:12px', 'line-height:16px', 'font-weight:600', 'color:var(--ink-2)']) has(project, d);
+  // The title takes two lines at most, then an ellipsis.
   const title = body('.chat-run-group-title');
-  for (const d of ['font-size:18px', 'line-height:24px', 'font-weight:600', 'text-overflow:ellipsis', 'white-space:nowrap', 'margin:0']) has(title, d);
+  for (const d of ['font-size:15px', 'line-height:20px', 'font-weight:600', 'display:-webkit-box', '-webkit-box-orient:vertical',
+    '-webkit-line-clamp:2', 'overflow:hidden', 'overflow-wrap:anywhere', 'margin:0']) has(title, d);
+  assert.doesNotMatch(title, /white-space:nowrap/, 'not held to one line');
   has(body('.chat-run-group > .chat-widget'), 'margin:0');
 });
 
@@ -60,14 +63,22 @@ test('css: the run\'s card is a widget card: --panel, 1px --line-2, the 12px cor
   const c = body('.chat-run-card');
   for (const d of ['background:var(--panel)', 'border:1px solid var(--line-2)', 'border-radius:var(--r-lg)', 'padding:14px 16px', 'gap:12px']) has(c, d);
   const words = body('.chat-run-words');
-  for (const d of ['font-size:13px', 'line-height:18px', 'color:var(--ink-2)', 'white-space:nowrap']) has(words, d);
+  for (const d of ['font-size:12px', 'line-height:16px', 'color:var(--ink-2)', 'white-space:nowrap']) has(words, d);
   has(body('.chat-run-word'), 'font-weight:600');
   has(body('.chat-run-word[data-tone="ask"]'), 'color:var(--amber-ink)');
   has(body('.chat-run-word[data-tone="done"]'), 'color:var(--green-ink)');
   has(body('.chat-run-word[data-tone="failed"]'), 'color:var(--red-ink)');
   const time = body('.chat-run-time');
-  for (const d of ['font-size:12px', 'font-variant-numeric:tabular-nums']) has(time, d);
-  has(body('.chat-run-head > .status-dot'), 'margin-top:5px');
+  for (const d of ['font-size:11px', 'font-variant-numeric:tabular-nums']) has(time, d);
+  has(body('.chat-run-head > .status-dot'), 'margin-top:4px');
+});
+
+test('css: in a card the run page\'s status line is one type step smaller: the bubble\'s name 12px, the names and the footer 11px', () => {
+  assert.match(body('.chat-run-line .rl-nm'), /^font-size:12px;?$/);
+  assert.match(body('.chat-run-line .rl-name,.chat-run-line .rl-foot'), /^font-size:11px;?$/);
+  const rl = cssRules(readFileSync('ui/public/runs/run-line.css', 'utf8'));
+  const size = (sel) => rl.find((r) => r.sel === sel && !r.media).body.match(/font-size:(\d+)px/)[1];
+  assert.deepEqual([size('.rl-nm'), size('.rl-name'), size('.rl-foot')], ['13', '12', '12'], 'the run page keeps its own');
 });
 
 test('css: the cells are 8px with --r-xs; a work cell breathes and stands still under reduced motion', () => {
@@ -86,7 +97,7 @@ test('css: the wait mark is a 24px circle ("?" on amber, "!" on red, else --fiel
   for (const d of ['width:24px', 'height:24px', 'border-radius:50%', 'background:var(--field)']) has(dot, d);
   has(body('.chat-run-wait-dot[data-kind="ask"]'), 'background:var(--amber-bg)');
   has(body('.chat-run-wait-dot[data-kind="failed"]'), 'background:var(--red-bg)');
-  for (const d of ['font-size:12px', 'line-height:16px', 'font-weight:600']) has(body('.chat-run-wait-title'), d);
+  for (const d of ['font-size:11px', 'line-height:16px', 'font-weight:600']) has(body('.chat-run-wait-title'), d);
   const ava = body('.chat-run-ava');
   for (const d of ['width:24px', 'height:24px', 'border-radius:50%']) has(ava, d);
   has(body('.chat-run-agent.is-idle'), 'opacity:.5');
@@ -99,9 +110,9 @@ test('css: the wait mark is a 24px circle ("?" on amber, "!" on red, else --fiel
   assert.deepEqual(tints(RULES, '.chat-run-ava'), want);
 });
 
-test('css: the result, the file and the sum line are 12px --ink-2 lines', () => {
+test('css: the result, the file and the sum line are 11px --ink-2 lines', () => {
   for (const sel of ['.chat-run-result', '.chat-run-sum', '.chat-run-more']) {
-    has(body(sel), 'font-size:12px');
+    has(body(sel), 'font-size:11px');
     has(body(sel), 'color:var(--ink-2)');
   }
   has(body('.chat-run-file-more'), 'color:var(--ink-3)');

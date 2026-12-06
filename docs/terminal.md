@@ -36,7 +36,8 @@ One more kind opens only from a chat: **Design** (a design chat's stage, see doc
 
 - **Header icons.** A run page's header row starts with Terminal, Browser and Files as one joined group; under 760px
   of the run screen (beside the Runs list that can be a wide window) the group hides and the header's ⋯ lists the
-  three. Chat pages show the Overview icon, then the tool icons. Changes is
+  three. Chat pages show the Overview icon, then the tool icons, as one joined group too; the chat's Widgets button
+  stays on its own before it. Changes is
   off. A tool icon focuses the newest tab of that kind on the page, or opens one; Shift-click always opens another.
   Shortcuts: Ctrl+\` Terminal, Ctrl+Shift+F Browser, Ctrl+Shift+E Files. Ctrl+\` on a terminal tab hides the
   panel again.

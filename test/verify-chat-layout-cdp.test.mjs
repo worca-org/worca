@@ -17,7 +17,7 @@ test('verify:chat-layout keeps its #959 checks', () => {
     'the hovered thumb fills out', "'Layout: wide answer'", "'Layout: long thread'", '--chat-scrollbar-w', 'scrollers inside the transcript stay native',
     // 02-3 Δ5: a chat with two widgets, the column at 1024 and 1440, the head's button to the chip and back.
     'writeWidgetList(', 'readWidgetDoc(', "'Layout: widgets'",
-    'the widget chat holds two widgets', 'the widgets column is 336px', 'the conversation keeps at least 480px beside the widgets',
+    'the widget chat holds two widgets', 'the widgets column takes 320px', 'the conversation keeps at least 480px beside the widgets',
     // Chat flow C10-C12: the widget chat follows one working and one finished run, each its own run group, first.
     'a chat following one working and one finished run', 'humanInLoop: false', 'store.linkRun(wg.id,', '.chat-widgets > .chat-run-group + .chat-run-group',
     'the working one open, the finished one folded',
@@ -29,7 +29,7 @@ test('verify:chat-layout keeps its #959 checks', () => {
   }
   assert.ok(!src.includes('--hide-scrollbars'), 'the proof needs classic scrollbars drawn');
   assert.doesNotMatch(src, /\.(?:chat|ask)-rc[ .-]/, 'no proof waits for the large run card (C18)');
-  assert.ok(!src.includes('the widgets column is 280px'), 'the column is 336px now (D14)');
+  assert.ok(!src.includes('the widgets column is 280px') && !src.includes('the widgets column is 336px'), 'the column takes 320px now');
   // Widgets need no flag (plan Task 1, D18): the proof sets none, and the CLI's server serves the column as it is.
   assert.doesNotMatch(src, /chatWidgets/, 'no Labs flag for the widgets');
   assert.match(src, /const CARDLESS = \[[^\]]*'widgets'[^\]]*\]/, 'the widget chat has no message card');

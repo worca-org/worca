@@ -284,8 +284,8 @@ test('chip: the head\'s button closes the column for this chat and opens it agai
   assert.equal(toggle.getAttribute('aria-label'), 'Widgets');
   assert.equal(toggle.title, 'Widgets');
   assert.equal(toggle.getAttribute('aria-controls'), 'chat-widgets');
-  assert.ok(toggle.querySelector('svg'), 'the panel-right icon');
-  assert.equal(toggle.getAttribute('aria-pressed'), 'true', 'the column shows');
+  assert.equal(toggle.querySelectorAll('svg > rect').length, 4, 'the widgets icon: four squares');
+  assert.equal(toggle.getAttribute('aria-pressed'), 'true', 'the column shows: the part fills the squares');
   r.press(toggle);
   assert.equal(r.page.dataset.widgets, 'chip', 'column → closed, the chip');
   assert.equal(r.sheet(), false);
@@ -366,14 +366,19 @@ test('chip: the chip\'s button and the head\'s are a .btn or a control the butto
   const allow = STRAY_SPEC.allow.join(',');
   assert.deepEqual(buttons.filter((b) => !b.classList.contains('btn') && !b.matches(allow)).map((b) => b.className), [],
     'a live audit counts no stray');
-  // The head's icon (panel-right): a rounded rectangle with a line at its right third, its own glyph.
-  assert.ok(Object.hasOwn(ICONS, 'panel-right'));
-  assert.match(ICONS['panel-right'], /^<rect [^>]*rx="2"><\/rect><path d="M[\d.]+ [\d.]+v[\d.]+"><\/path>$/);
-  assert.equal(Object.keys(ICONS).find((k) => ICONS[k] === ICONS['panel-right']), 'panel-right', 'copies no earlier glyph');
+  // The head's icon (widgets): four rounded squares, two by two, its own glyph. They carry no fill of their own: the
+  // part fills them while the button is pressed (test/ui-chat-widgets-css.test.mjs).
+  assert.ok(Object.hasOwn(ICONS, 'widgets'));
+  assert.equal(Object.hasOwn(ICONS, 'panel-right'), false, 'the old glyph left with its only use');
+  const squares = [...ICONS.widgets.matchAll(/<rect x="(\d+)" y="(\d+)" width="7" height="7" rx="1\.6"><\/rect>/g)].map((m) => `${m[1]},${m[2]}`);
+  assert.deepEqual(squares, ['3,3', '14,3', '3,14', '14,14']);
+  assert.equal(ICONS.widgets.replace(/<rect [^>]*><\/rect>/g, ''), '', 'nothing but the four squares');
+  assert.doesNotMatch(ICONS.widgets, /fill=/);
+  assert.equal(Object.keys(ICONS).find((k) => ICONS[k] === ICONS.widgets), 'widgets', 'copies no earlier glyph');
   const keys = Object.keys(ICONS);
   // Right after issue, and before briefcase (dev's run-page and Chat home glyphs sit between them since the merge).
-  assert.equal(keys[keys.indexOf('panel-right') - 1], 'issue');
-  assert.ok(keys.indexOf('panel-right') < keys.indexOf('briefcase'), 'between issue and briefcase');
-  assert.match(r.toggle().innerHTML, /M[\d.]+ [\d.]+v[\d.]+/, 'the toggle draws it');
+  assert.equal(keys[keys.indexOf('widgets') - 1], 'issue');
+  assert.ok(keys.indexOf('widgets') < keys.indexOf('briefcase'), 'between issue and briefcase');
+  assert.equal(r.toggle().querySelectorAll('svg > rect').length, 4, 'the toggle draws it');
   r.handle.destroy();
 });

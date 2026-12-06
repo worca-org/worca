@@ -10,20 +10,20 @@ const WIDE = 1440;
 const at = (pageW, chatsW, extra = {}) => widgetsMode({ count: 2, thread: 'ask_t1', pageW, chatsW, winW: WIDE, ...extra });
 
 test('layout: the constants are the one place of the numbers', () => {
-  assert.equal(WIDGETS_COLUMN_W, 336, 'chat flow C11: a 304px card in a run group\'s outline, 12px from the edge');
+  assert.equal(WIDGETS_COLUMN_W, 320, 'the column\'s own 306px (a 286px card in a run group\'s outline) and the scrollbar\'s 14px');
   assert.equal(WIDGETS_MIN_CONVO, 480);
   assert.equal(WIDGETS_PHONE_MAX, 760);
 });
 
 test('layout: the width rule at 480', () => {
   const rows = [
-    [1216, 340, {}, 'column'], // 540 left
-    [1172, 340, {}, 'column'], // 496
-    [1056, 340, {}, 'chip'], // 380
+    [1216, 340, {}, 'column'], // 556 left
+    [1172, 340, {}, 'column'], // 512
+    [1056, 340, {}, 'chip'], // 396
     [756, 340, {}, 'chip'],
-    [1056, 0, {}, 'column'], // 720
-    [1156, 340, {}, 'column'], // 480, the edge
-    [1155, 340, {}, 'chip'], // 479
+    [1056, 0, {}, 'column'], // 736
+    [1140, 340, {}, 'column'], // 480, the edge
+    [1139, 340, {}, 'chip'], // 479
   ];
   for (const [pageW, chatsW, extra, want] of rows) {
     assert.equal(at(pageW, chatsW, extra), want, `pageW ${pageW}, chatsW ${chatsW}, ${JSON.stringify(extra)}`);

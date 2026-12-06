@@ -419,7 +419,7 @@ test('no bordered box inside a bordered card (B2)', () => {
   assert.match(ov.body, /border:0;/);
 });
 
-test('chat widgets: no resting shadow, the 12px corner (chat flow C11), 13px titles', () => {
+test('chat widgets: no resting shadow, the 12px corner (chat flow C11), 12px titles', () => {
   // README S26, plan 02 D6: a widget card follows the system as it is (docs/design-system.md › Chat widgets).
   const widget = ALL.filter((r) => splitTop(r.sel).some((s) => /\.chat-widgets?(?![\w-])|\.chat-widget-|\.chat-run-|\.chat-cells?(?![\w-])/.test(s)));
   assert.ok(widget.length > 5, 'the part is in style.css');
@@ -432,9 +432,9 @@ test('chat widgets: no resting shadow, the 12px corner (chat flow C11), 13px tit
   assert.match(run.body, /background:var\(--panel\);/);
   assert.match(card.body, /border:1px solid var\(--line-2\);/);
   const title = ALL.find((r) => r.sel === '.chat-widget-title' && !r.media);
-  assert.match(title.body, /font-size:var\(--fs-body\);/);
+  assert.match(title.body, /font-size:var\(--fs-meta\);/);
   assert.match(title.body, /font-weight:600;/);
-  assert.match(ALL.find((r) => r.sel === ':root').body, /--fs-body:13px;/);
+  assert.match(ALL.find((r) => r.sel === ':root').body, /--fs-meta:12px;/);
 });
 
 test('run 4 D6: a question\'s options are divided rows, not boxes', () => {
@@ -1065,7 +1065,10 @@ test('chat cards: one width rule — no card kind sets a width in the conversati
     .flatMap((r) => decls(r.body, '(?:min-|max-)?width|margin-(?:left|right|inline)').map(([p, v]) => where(r, `${p}:${v}`)));
   assert.deepEqual(sized, []);
   // A card part sized off the transcript (cqi, vw) or pulled out by a negative or computed margin would break out.
-  const out = ALL.filter((r) => splitTop(r.sel).some((s) => /\.chat-convo\b|\.ask-msg\b/.test(s)))
+  // The scrollport itself is no card part: beside the widgets column it reaches past the conversation, so its scrollbar
+  // sits right of the widgets, and pads the same width back (test/ui-chat-widgets-css.test.mjs pins the pair).
+  const PORT = '.chat-page[data-widgets="column"] .chat-convo > .ask-transcript';
+  const out = ALL.filter((r) => r.sel !== PORT && splitTop(r.sel).some((s) => /\.chat-convo\b|\.ask-msg\b/.test(s)))
     .flatMap((r) => decls(r.body, '(?:min-)?width|margin(?:-(?:left|right|inline(?:-start|-end)?))?')
       .filter(([, v]) => /cqi|cqw|vw|--chat-card-max|calc\(|(?:^|\s)-/.test(v)).map(([p, v]) => where(r, `${p}:${v}`)));
   assert.deepEqual(out, [], 'no breakout rule: a graph well is as wide as its card');
