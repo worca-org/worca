@@ -301,6 +301,18 @@ test('answered: Working · title · View runs opens #group/seq_…; pokes of a m
   assert.deepEqual(c.rec.cleared, [1], 'done: no more reads');
 });
 
+test('answered: the list of who works now sits in the card right under the line, hidden while nobody works', async () => {
+  const view = { id: SEQ_ID, title: 'Team invites and billing', state: 'working', members: [{ position: 1, run: 'p_m1' }, { position: 2, run: null }] };
+  const c = await paint(SEQ, { readSequence: () => view }, { state: 'started', sequenceId: SEQ_ID });
+  const list = c.q('ul.rpc-agents');
+  assert.ok(list, 'the list is in the card');
+  assert.equal(list.parentNode, c.el);
+  assert.equal(c.q('.rpc-line').nextElementSibling, list);
+  assert.equal(list.hidden, true);
+  c.made.dispose();
+  assert.equal(c.q('.rpc-agents'), null);
+});
+
 test('answered done: the green dot, no word, the title; canceled: the dark grey dot and its word', async () => {
   const c = await paint(SEQ, { readSequence: () => ({ id: SEQ_ID, state: 'done', members: [] }) }, { state: 'started', sequenceId: SEQ_ID });
   const dot = c.q('.rpc-line .status-dot');

@@ -61,6 +61,34 @@
 .rpc-line > .ic,.rpc-line > .status-dot{flex-shrink:0;}
 .rpc-card:is([data-state="dismissed"],[data-state="superseded"]){background:transparent;box-shadow:none;}
 .rpc-card:is([data-state="dismissed"],[data-state="superseded"]) .rpc-line-title{color:var(--ink-2);font-weight:400;}
+/* Who works now, under a run's line (chat/run-line-agents.mjs): one small entry per agent at work, three at most. An
+   entry is two lines of text: a 6px amber dot that breathes, the step's name and its task; then a grey elbow and what
+   the agent does now, swept by a band of light (the Ask panel's sweep: a 220%-wide gradient clipped to the glyphs, so
+   the fill is clear). An agent that waits for an answer stands still, as every entry does under reduced motion, and
+   its words get a real colour back. --group-line is the mid grey of the elbow and of the band. */
+.rpc-agents{list-style:none;margin:8px 0 0;padding:0 0 0 16px;display:flex;flex-direction:column;gap:8px;font-size:var(--fs-body);line-height:18px;}
+.rpc-agent{min-width:0;}
+.rpc-agent-top{display:flex;align-items:center;gap:11px;min-width:0;}
+.rpc-agent-dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--amber);animation:rpc-agent-breathe 2s ease-in-out infinite;}
+.rpc-agent-who{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.rpc-agent-name{font-weight:600;}
+.rpc-agent-item{color:var(--ink-2);}
+.rpc-agent-sub{display:flex;align-items:flex-start;gap:6px;min-width:0;padding-left:17px;}
+.rpc-agent-elbow{flex:none;width:7px;height:7px;margin-top:2px;box-sizing:border-box;border-left:1.5px solid var(--group-line);border-bottom:1.5px solid var(--group-line);border-bottom-left-radius:var(--r-xs);}
+.rpc-agent-doing{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:linear-gradient(90deg,var(--ink-2) 0,var(--ink-2) 38%,var(--group-line) 50%,var(--ink-2) 62%,var(--ink-2) 100%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:rpc-agent-shimmer 2.4s linear infinite;}
+.rpc-agents-more{padding-left:17px;font-size:var(--fs-meta);color:var(--ink-2);}
+.rpc-agent.is-still .rpc-agent-dot{animation:none;}
+.rpc-agent.is-still .rpc-agent-doing{animation:none;background:none;color:var(--ink-2);}
+@keyframes rpc-agent-breathe{0%,100%{opacity:1;}50%{opacity:.4;}}
+@keyframes rpc-agent-shimmer{from{background-position:120% 0;}to{background-position:-100% 0;}}
+/* While agents show, the card's look moves to the run's line: the entries read as text under the run's pill, not as a
+   bigger card. The line takes its card's corner (inherit) and its one resting shadow; its hairline lies over the
+   card's, now clear, and the pill keeps its 42px (boxes are sized by their border), so nothing shifts when the list
+   comes and goes. */
+.rpc-card:has(> .rpc-agents:not([hidden])){background:none;border-color:transparent;box-shadow:none;}
+.rpc-card:has(> .rpc-agents:not([hidden])) > .rpc-line{min-height:42px;margin:-1px;border:1px solid var(--line);border-radius:inherit;background:var(--panel);box-shadow:var(--shadow-raised);}
 @media (prefers-reduced-motion: reduce){
   .rpc-start[data-busy] .rpc-progress{animation:none;transform:scaleX(1);}
+  .rpc-agent-dot{animation:none;}
+  .rpc-agent-doing{animation:none;background:none;color:var(--ink-2);}
 }

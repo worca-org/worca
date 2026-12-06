@@ -540,6 +540,16 @@ the title (one line, an ellipsis), the step (`.rpc-line-step`, `--ink-2`; it giv
 buttons: Stop (`.rpc-line-stop`, only when the run can be stopped from here) and View run (`.rpc-line-act`; a
 sequence's View runs is a link to its group). The row owns no timer: the panel's one run tick repaints it once a
 second while it shows. It sets `data-state`, `data-text` and `data-pr-unknown` for the moment track.
+Right under the line, in the same card, is who works now (`ul.rpc-agents`, `ui/public/chat/run-line-agents.mjs`;
+hidden while nobody works): one entry per agent at work, newest first, three at most, then "+N more agents"
+(`--fs-meta`, `--ink-2`). An entry is two lines of `--fs-body` text on 18px, 16px in and 8px apart: a 6px `--amber`
+dot that breathes (opacity 1 to .4, 2s), the step's name (600) and its task (`--ink-2`); then a 7px elbow
+(`--group-line`, its corner `--r-xs`) and what the agent does now in `--ink-2`, swept by a `--group-line` band (2.4s).
+An agent that waits for an answer stands still (`.is-still`), as every entry does under reduced motion. No icon, no
+time, nothing to press, and never a live region. While the list shows, the card's fill, hairline and shadow move to
+the line (`.rpc-card:has(> .rpc-agents:not([hidden])) > .rpc-line`, the one other rule that may use
+`--shadow-raised`; its corner is the card's, by `inherit`), so the entries read as text under the run's pill and the
+pill keeps its 42px.
 ### Chat moments
 The Chat page's conversation has a moment track (`ui/public/chat/moments.mjs`, `ui/public/chat/chat-moments.css`): a
 stack of ticks at the left edge of the conversation, one tick per message the person sent, that shows where each

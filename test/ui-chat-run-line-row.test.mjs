@@ -4,12 +4,15 @@
 // is gone, and the three data attributes the moment track reads. Also the run source the line reads (run-source.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 
 import { createRunLineRow, buildRunLineCard } from '../ui/public/chat/run-line-row.mjs';
 import { progressIdent, runRefOf, resolveRun, adoptLink, createRunSource } from '../ui/public/chat/run-source.mjs';
 import { cardStatus } from '../ui/public/chat/moments.mjs';
 import { NO_PROJECT_KEY, NO_PROJECT_NAME } from '../src/shared/no-project.mjs';
+import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { cssRules } from './helpers/css-rules.mjs';
 
 const RUN_ID = '0f0f0f0f-0000-4000-8000-0000000000aa';
 const PID = 'a1b2c3d4';
@@ -316,6 +319,221 @@ test('buildRunLineCard: a track_run card is the line in an .rpc-card; its tick a
   made.handle.linkChanged();
   made.dispose();
   assert.equal(t.rec.unsubs, 1);
+});
+
+// ---- who works now: the agents under the run's line ----
+
+/** A task agent of the fan-out step, at work. */
+const agent = (t, title) => row('n_write', 1, { executionId: `x:n_write:1:p1t${t}`, kind: 'task', taskId: `t${t}`, title,
+  phaseOrdinal: 1, taskIndex: t, taskTotal: 5, parentExecutionId: 'x:n_write:1', status: 'start' });
+/** A run this tab has live, with `n` task agents at work (or the rows given) and what each does. */
+function atWork(agents, { activity = {}, status = 'running', ...extra } = {}) {
+  const rows = typeof agents === 'number' ? Array.from({ length: agents }, (_, i) => agent(i + 1, `Plan ${i + 1}`)) : agents;
+  return snap(status, { ...extra, run: { stepper: PLANNER, status, steps: [row('n_read', 1), ...rows],
+    active: [{ nodeId: 'n_write', executionId: 'x:n_write:1' }], elapsedMs: 200_000, activity } });
+}
+const entries = (list) => [...list.querySelectorAll('li.rpc-agent')];
+const said = (list) => entries(list).map((li) => [li.querySelector('.rpc-agent-name').textContent,
+  li.querySelector('.rpc-agent-item').textContent, li.querySelector('.rpc-agent-doing').textContent]);
+
+test('the agents list is a ul.rpc-agents the row hands out, named, and hidden while nobody works', async () => {
+  const t = makeCtx({ runs: new Map([[RUN_ID, snap('running')]]) });
+  const l = await line(t);
+  const list = l.row.agents;
+  assert.equal(list.tagName, 'UL');
+  assert.equal(list.className, 'rpc-agents');
+  assert.equal(list.getAttribute('aria-label'), 'Agents working now');
+  assert.equal(list.hidden, true);
+  assert.equal(list.children.length, 0);
+  assert.equal(list.hasAttribute('aria-live'), false, 'never read out as it moves');
+});
+
+test('an agent at work: its step, its task and what it does now', async () => {
+  const t = makeCtx({ runs: new Map([[RUN_ID, atWork([agent(2, 'Invites')],
+    { activity: { 'x:n_write:1:p1t2': { text: 'Read src/billing.mjs', desc: '', at: 1 } } })]]) });
+  const l = await line(t);
+  const list = l.row.agents;
+  assert.equal(list.hidden, false);
+  assert.deepEqual(said(list), [['Write the plans', 'Invites', 'Reading src/billing.mjs']]);
+  const li = entries(list)[0];
+  assert.equal(li.dataset.key, 'x:n_write:1:p1t2');
+  assert.equal(li.classList.contains('is-still'), false);
+  assert.equal(li.querySelector('.rpc-agent-dot').getAttribute('aria-hidden'), 'true');
+  assert.equal(li.querySelector('.rpc-agent-elbow').getAttribute('aria-hidden'), 'true');
+  assert.equal(li.querySelector('.rpc-agent-who').textContent, 'Write the plans Invites', 'read as two words');
+  assert.equal(list.querySelector('button, a'), null, 'nothing to press');
+});
+
+test("a step's own agent has no task; with no tool line yet it reads Working", async () => {
+  const s = snap('running', { run: { stepper: PLANNER, status: 'running', steps: [row('n_read', 1, { status: 'start' })],
+    active: [{ nodeId: 'n_read', executionId: 'x:n_read:1' }] } });
+  const t = makeCtx({ runs: new Map([[RUN_ID, s]]) });
+  const l = await line(t);
+  assert.deepEqual(said(l.row.agents), [['Read the task', '', 'Working']]);
+  assert.equal(l.row.agents.querySelector('.rpc-agent-item').hidden, true);
+});
+
+test('the words follow the agent: a new tool line swaps the text and keeps the entry', async () => {
+  const s = atWork([agent(1, 'Roles')], { activity: { 'x:n_write:1:p1t1': { text: 'Read a.mjs', desc: '', at: 1 } } });
+  const t = makeCtx({ runs: new Map([[RUN_ID, s]]) });
+  const l = await line(t);
+  const before = entries(l.row.agents)[0];
+  s.run.activity['x:n_write:1:p1t1'] = { text: 'Bash npm test', desc: 'Run the invite tests', at: 2 };
+  l.row.update();                                    // the panel's one-second tick
+  assert.deepEqual(said(l.row.agents), [['Write the plans', 'Roles', 'Running the invite tests']]);
+  assert.equal(entries(l.row.agents)[0], before, 'the same entry: its motion does not start again');
+});
+
+test('more than three agents: the three newest, then how many more', async () => {
+  const t = makeCtx({ runs: new Map([[RUN_ID, atWork(5)]]) });
+  const l = await line(t);
+  const list = l.row.agents;
+  assert.deepEqual(said(list).map((x) => x[1]), ['Plan 5', 'Plan 4', 'Plan 3']);
+  const more = list.querySelector('li.rpc-agents-more');
+  assert.equal(more.textContent, '+2 more agents');
+  assert.equal(list.lastElementChild, more);
+  t.runs.set(RUN_ID, atWork(4));
+  t.poke(RUN_ID, 'state');
+  assert.equal(list.querySelector('li.rpc-agents-more').textContent, '+1 more agent');
+  t.runs.set(RUN_ID, atWork(3));
+  t.poke(RUN_ID, 'state');
+  assert.equal(entries(list).length, 3);
+  assert.equal(list.querySelector('li.rpc-agents-more'), null, 'three fit');
+});
+
+test('an agent that asks stands still and waits for the answer', async () => {
+  const pq = { id: 'q1', kind: 'clarify', nodeId: 'n_write', executionId: 'x:n_write:1:p1t1', questions: [{ id: 'a', question: 'Which plan?' }] };
+  const t = makeCtx({ runs: new Map([[RUN_ID, atWork([agent(1, 'Roles'), agent(2, 'Invites')],
+    { pendingQuestion: pq, activity: { 'x:n_write:1:p1t1': { text: 'Read a.mjs', desc: '', at: 1 } } })]]) });
+  const l = await line(t);
+  assert.deepEqual(said(l.row.agents), [['Write the plans', 'Invites', 'Working'], ['Write the plans', 'Roles', 'Waits for your answer']]);
+  assert.deepEqual(entries(l.row.agents).map((li) => li.classList.contains('is-still')), [false, true]);
+});
+
+test('an agent that stops leaves, the others keep their entries; a run that ended shows none', async () => {
+  const t = makeCtx({ runs: new Map([[RUN_ID, atWork([agent(1, 'Roles'), agent(2, 'Invites')])]]) });
+  const l = await line(t);
+  const list = l.row.agents;
+  const [invites] = entries(list);
+  t.runs.set(RUN_ID, atWork([{ ...agent(1, 'Roles'), status: 'done' }, agent(2, 'Invites')]));
+  t.poke(RUN_ID, 'state');
+  assert.deepEqual(said(list).map((x) => x[1]), ['Invites']);
+  assert.equal(entries(list)[0], invites);
+  t.runs.set(RUN_ID, atWork([{ ...agent(1, 'Roles'), status: 'done' }, { ...agent(2, 'Invites'), status: 'done' }]));
+  t.poke(RUN_ID, 'state');
+  assert.equal(list.hidden, true);
+  assert.equal(list.children.length, 0);
+  for (const status of ['paused', 'done', 'stopped', 'error']) {
+    const e = makeCtx({ runs: new Map([[RUN_ID, atWork(2, { status })]]) });
+    const ended = await line(e);
+    assert.equal(ended.row.agents.hidden, true, status);
+    assert.equal(ended.row.agents.children.length, 0, status);
+  }
+});
+
+test('a run this tab no longer holds keeps its words and shows no agents', async () => {
+  const t = makeCtx({ runs: new Map([[RUN_ID, atWork(2)]]) });
+  const l = await line(t);
+  assert.equal(entries(l.row.agents).length, 2);
+  t.runs.delete(RUN_ID);
+  l.row.update();
+  assert.equal(l.words()[0], 'Write the plans', 'the line keeps what it said');
+  assert.equal(l.row.agents.hidden, true, 'agents are only ever the ones seen at work now');
+});
+
+test("a sequence's line shows the agents of its run at work", async () => {
+  const view = { id: SEQ_ID, title: 'Team accounts', state: 'working', grow: { state: 'pending', workflowId: 'wf_build' },
+    members: [{ position: 1, title: 'Plan: Team accounts', state: 'working', run: 'p_plan01', plans: true, dependsOn: [] }] };
+  const planning = { source: 'live', runId: 'r-plan', pipelineId: 'p_plan01', status: 'running', terminal: false,
+    run: { stepper: PLANNER, status: 'running', steps: [row('n_read', 1), slice(1, 'done'), slice(2, 'start')],
+      active: [{ nodeId: 'n_write', executionId: 'x:n_write:1' }], elapsedMs: 200_000,
+      activity: { 'x:n_write:1:p1t2': { text: 'Grep invite', desc: '', at: 1 } } } };
+  const t = makeCtx({ runs: new Map([['r-plan', planning]]), readSequence: () => view });
+  const l = await line(t, { ident: { sequenceId: SEQ_ID } });
+  assert.deepEqual(said(l.row.agents), [['Write the plans', 'Invites', 'Searching invite']]);
+  view.state = 'done';
+  view.members[0].state = 'done';
+  l.row.update({ reread: true });
+  await settle();
+  assert.equal(l.row.agents.hidden, true, 'a finished sequence shows none');
+});
+
+test('destroy takes the agents list out of the page', async () => {
+  const t = makeCtx({ runs: new Map([[RUN_ID, atWork(1)]]) });
+  const l = await line(t);
+  l.el.after(l.row.agents);
+  assert.equal(l.row.agents.isConnected, true);
+  l.row.destroy();
+  assert.equal(l.row.agents.isConnected, false);
+});
+
+test('buildRunLineCard: the agents list sits in the card, right under the line', async () => {
+  const t = makeCtx({ runs: new Map([[RUN_ID, atWork(2)]]) });
+  const block = { kind: 'card', id: 'card_00000003', state: 'started', card: { type: 'progress', pipelineId: PID, runId: null, projectKey: 'acme-0001', title: 'Tracked' } };
+  const made = buildRunLineCard(block, t.ctx, { controls: t.controls });
+  assert.deepEqual([...made.el.children].map((c) => `${c.tagName.toLowerCase()}.${c.className}`), ['p.rpc-line', 'ul.rpc-agents']);
+  assert.equal(entries(made.el).length, 2);
+  made.dispose();
+  assert.equal(made.el.querySelector('.rpc-agents'), null);
+});
+
+// ---- who works now: the look (run-proposal-card.css, beside the line's own rules) ----
+
+const CARD_CSS = readFileSync(new URL('../ui/public/chat/run-proposal-card.css', import.meta.url), 'utf8');
+const CSS_RULES = cssRules(CARD_CSS);
+const cssBody = (sel, media = '') => {
+  const r = CSS_RULES.find((x) => x.sel === sel && x.media === media);
+  assert.ok(r, `${sel} ${media}`);
+  return r.body;
+};
+const hasDecl = (b, decl) => assert.match(b, new RegExp(`(?:^|;)${decl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')};`), decl);
+const REDUCED = '@media (prefers-reduced-motion: reduce)';
+
+test('css: the agents are small text under the line: 13px on 18px, 16px in, 8px apart, tokens only', () => {
+  const list = cssBody('.rpc-agents');
+  for (const d of ['list-style:none', 'margin:8px 0 0', 'padding:0 0 0 16px', 'gap:8px', 'font-size:var(--fs-body)', 'line-height:18px']) hasDecl(list, d);
+  hasDecl(cssBody('.rpc-agent-name'), 'font-weight:600');
+  hasDecl(cssBody('.rpc-agent-item'), 'color:var(--ink-2)');
+  for (const d of ['overflow:hidden', 'text-overflow:ellipsis', 'white-space:nowrap']) {
+    hasDecl(cssBody('.rpc-agent-who'), d);
+    hasDecl(cssBody('.rpc-agent-doing'), d);
+  }
+  const more = cssBody('.rpc-agents-more');
+  for (const d of ['font-size:var(--fs-meta)', 'color:var(--ink-2)']) hasDecl(more, d);
+  for (const r of CSS_RULES.filter((x) => x.sel.includes('.rpc-agent'))) {
+    assert.doesNotMatch(r.body, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|!important/i, r.sel);
+  }
+  assert.ok(readStyleCss().includes('.rpc-agents{'), 'assembled into style.css');
+});
+
+test('css: the 6px amber dot breathes and the words shimmer; an agent that waits, and reduced motion, stand still', () => {
+  const dot = cssBody('.rpc-agent-dot');
+  for (const d of ['width:6px', 'height:6px', 'border-radius:50%', 'background:var(--amber)']) hasDecl(dot, d);
+  assert.match(dot, /animation:rpc-agent-breathe 2s ease-in-out infinite/);
+  assert.match(CARD_CSS, /@keyframes rpc-agent-breathe\{0%,100%\{opacity:1;\}50%\{opacity:\.4;\}\}/, 'its opacity only');
+  const doing = cssBody('.rpc-agent-doing');
+  for (const d of ['background-clip:text', 'color:transparent']) hasDecl(doing, d);
+  assert.match(doing, /animation:rpc-agent-shimmer 2\.4s linear infinite/);
+  hasDecl(cssBody('.rpc-agent-elbow'), 'border-bottom-left-radius:var(--r-xs)');
+  // Standing still, the words get a real colour back: the sweep painted them through a transparent fill.
+  const stillWords = ['animation:none', 'background:none', 'color:var(--ink-2)'];
+  hasDecl(cssBody('.rpc-agent.is-still .rpc-agent-dot'), 'animation:none');
+  for (const d of stillWords) hasDecl(cssBody('.rpc-agent.is-still .rpc-agent-doing'), d);
+  hasDecl(cssBody('.rpc-agent-dot', REDUCED), 'animation:none');
+  for (const d of stillWords) hasDecl(cssBody('.rpc-agent-doing', REDUCED), d);
+});
+
+test("css: while agents show, the card's look moves to the line, so they read as text under it, not as a bigger card", () => {
+  const card = cssBody('.rpc-card:has(> .rpc-agents:not([hidden]))');
+  for (const d of ['background:none', 'border-color:transparent', 'box-shadow:none']) hasDecl(card, d);
+  const line = cssBody('.rpc-card:has(> .rpc-agents:not([hidden])) > .rpc-line');
+  // Its card's own corner (the card keeps it) and its card's one resting shadow.
+  for (const d of ['margin:-1px', 'border:1px solid var(--line)', 'border-radius:inherit', 'background:var(--panel)',
+    'box-shadow:var(--shadow-raised)']) hasDecl(line, d);
+  hasDecl(cssBody('.rpc-card'), 'border-radius:var(--r-lg)');
+  // The pill keeps its 42px (the card's two hairlines around the line's 40): boxes are sized by their border here.
+  hasDecl(line, 'min-height:42px');
+  assert.ok(readStyleCss().includes('\n*{box-sizing:border-box;}'), 'every box is a border box');
 });
 
 // ---- the run source (moved from the large card: its identity, its ref, its resolver) ----

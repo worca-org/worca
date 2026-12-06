@@ -743,6 +743,7 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     }
     if (old && old.parentNode === root) old.replaceWith(ln.el);
     else root.appendChild(ln.el);
+    if (ln.row) ln.el.after(ln.row.agents);   // who works now, right under the run's line (the row takes it out again)
   }
   function paintLine() {
     const kind = lineKindOf(cur);
@@ -1259,6 +1260,7 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
     }
     if (old && old.parentNode === root) old.replaceWith(ln.el);
     else root.appendChild(ln.el);
+    if (ln.row) ln.el.after(ln.row.agents);   // who works now, right under the run's line (the row takes it out again)
   }
   function paintLine() {
     const kind = sequenceLineKind(cur);

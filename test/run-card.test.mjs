@@ -6,7 +6,7 @@ import { runModel } from '../src/shared/run-model.mjs';
 import { runLine } from '../src/shared/run-line.mjs';
 import { runHeadlineMs } from '../src/shared/run-elapsed.mjs';
 import {
-  activityWords, askWordsOf, stopperOf, lineEndFor, runCardOf,
+  activityWords, askWordsOf, stopperOf, lineEndFor, runCardOf, workingAgentsOf,
 } from '../src/shared/run-card.mjs';
 import { stopperOf as followStopperOf } from '../src/core/ask/follow.mjs';
 
@@ -232,6 +232,67 @@ test('starting with a step already at work: its row, and no Worca row', () => {
   const c = card(RUN({ status: 'starting', steps: [row('n_plan', 1, live(1000))] }));
   assert.equal(c.state, 'starting');
   assert.deepEqual(c.agents.map((a) => a.name), ['Plan']);
+});
+
+// ---- workingAgentsOf: who works now, for the run's line in the conversation
+
+/** The agents as the conversation's line reads them: the page's model and line, as `card` builds them. */
+function working(run, activity = {}) {
+  const model = runModel(run, { now: NOW });
+  const line = runLine({ run, model, end: lineEndFor({ run, model }) });
+  return workingAgentsOf({ run, line, activity });
+}
+const IMPL_LIVE = (n) => RUN({
+  steps: [row('n_plan', 1), row('n_decomp', 1), ...Array.from({ length: n }, (_, i) => task(i + 1, live(9000 - i)))],
+  active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:1' }],
+});
+
+test('workingAgentsOf: a step at work is its name and what it does, in the words its card row says', () => {
+  const run = PLAN_LIVE();
+  const activity = { 'x:n_plan:1': { text: 'Read src/core/seats.mjs', desc: '', at: NOW - 1000 } };
+  assert.deepEqual(working(run, activity),
+    [{ key: 'x:n_plan:1', name: 'Plan', item: '', doing: 'Reading src/core/seats.mjs', idle: false }]);
+  assert.equal(working(run, activity)[0].doing, card(run, { activity }).agents[0].doing, 'the card beside the chat says the same');
+  assert.equal(working(run)[0].doing, 'Working', 'no activity yet');
+});
+
+test('workingAgentsOf: a task agent is its step, then its task; every agent is listed, newest first', () => {
+  const list = working(IMPL_LIVE(4), { 'x:n_impl:1:p1t4': { text: 'Edit src/a.mjs', desc: '', at: NOW } });
+  assert.deepEqual(list.map((a) => [a.name, a.item, a.doing]), [
+    ['Implementation', 'Task 4', 'Editing src/a.mjs'], ['Implementation', 'Task 3', 'Working'],
+    ['Implementation', 'Task 2', 'Working'], ['Implementation', 'Task 1', 'Working']]);
+  assert.deepEqual(list.map((a) => a.key), [4, 3, 2, 1].map((t) => `x:n_impl:1:p1t${t}`));
+});
+
+test('workingAgentsOf: the agent that asks waits for the answer; another agent keeps working', () => {
+  const run = RUN({ steps: [row('n_plan', 1, live(5000)), row('n_review', 1, live(3000))],
+    active: [{ nodeId: 'n_plan', executionId: 'x:n_plan:1' }, { nodeId: 'n_review', executionId: 'x:n_review:1' }],
+    pendingQuestion: { id: 'q1', kind: 'clarify', nodeId: 'n_plan', executionId: 'x:n_plan:1', questions: [{ id: 'a', question: 'Which plan?' }] } });
+  const activity = { 'x:n_plan:1': { text: 'Read a.mjs', desc: '', at: NOW }, 'x:n_review:1': { text: 'Read b.mjs', desc: '', at: NOW } };
+  assert.deepEqual(working(run, activity).map((a) => [a.name, a.doing, a.idle]),
+    [['Review', 'Reading b.mjs', false], ['Plan', 'Waits for your answer', true]]);
+});
+
+test('workingAgentsOf: nobody works: a run that starts, a paused run, a finished run', () => {
+  assert.deepEqual(working(RUN({ status: 'starting' })), [], 'no Worca row: the line says Starting');
+  assert.deepEqual(working(RUN({ status: 'paused', steps: [row('n_plan', 1, live(5000))], elapsedSince: null })), []);
+  assert.deepEqual(working(DONE()), []);
+  assert.deepEqual(workingAgentsOf(), []);
+});
+
+test('workingAgentsOf: a flow card, a bookend, a role review and a finished row are no agents', () => {
+  const run = RUN({
+    steps: [row('n_plan', 1), row('n_end', 1, live(1000)),
+      { executionId: 'x:preflight:1', nodeId: 'preflight', kind: 'cycle', status: 'start', activeMs: 0, runningSince: NOW - 500 },
+      row('n_review', 1, live(3000, { executionId: 'x:n_review:1:role-a', kind: 'task', taskId: 'role-security' })),
+      row('n_review', 1, live(2000))],
+    active: [{ nodeId: 'n_review', executionId: 'x:n_review:1' }],
+  });
+  assert.deepEqual(working(run).map((a) => a.name), ['Review']);
+});
+
+test("workingAgentsOf: with no line, the step's name is the graph's label", () => {
+  assert.deepEqual(workingAgentsOf({ run: IMPL_LIVE(1) }).map((a) => [a.name, a.item]), [['Implementation', 'Task 1']]);
 });
 
 // ---- pauses

@@ -192,6 +192,40 @@ function workingRows(run, nodes) {
   });
 }
 
+/**
+ * The rows at work with their words, newest first. While the run asks (`pq`), the asking row holds: found by its
+ * execution, else by its step, else every row.
+ * @returns {Array<{x:object, step:object|null, node:object|null, label:string, item:string, words:string,
+ *   idle:boolean}>} `step` is the row's stop on the line; `label` the step's name, `item` a task row's title ('' for a
+ *   step's own row), `words` what its newest tool line says it does (`Working` with none)
+ */
+function workersOf(r, l, activity, pq) {
+  const nodes = nodesOf(r.stepper);
+  const rows = TICKING.has(str(r.status)) ? workingRows(r, nodes).reverse() : [];
+  let marked = new Set();
+  if (pq) {
+    let hit = rows.filter((x) => pq.executionId && x.executionId === pq.executionId);
+    if (!hit.length && pq.nodeId != null) hit = rows.filter((x) => x.nodeId === pq.nodeId);
+    if (!hit.length && pq.nodeId == null) hit = rows;
+    marked = new Set(hit);
+  }
+  const lineSteps = l && Array.isArray(l.steps) ? l.steps : [];
+  const stepOf = (id) => lineSteps.find((s) => isObj(s) && s.id === id) || null;
+  const acts = isObj(activity) ? activity : {};
+  return rows.map((x) => {
+    const step = stepOf(x.nodeId);
+    const node = nodes.get(x.nodeId) || null;
+    const a = Object.hasOwn(acts, x.executionId) && isObj(acts[x.executionId]) ? acts[x.executionId] : null;
+    return {
+      x, step, node,
+      label: step && step.label ? step.label : String((node && (node.label || node.key)) || x.nodeId || ''),
+      item: x.kind === 'task' && x.title ? String(x.title) : '',
+      words: (a && activityWords(a.text, a.desc)) || 'Working',
+      idle: marked.has(x),
+    };
+  });
+}
+
 /** The words of a result: what the run left, and its one action (first match, by the pull request, then the state). */
 function resultOf(m, { canCreatePr, extras }) {
   const pr = isObj(m.pr) ? m.pr : null;
@@ -263,39 +297,21 @@ export function runCardOf({ run, model, line = null, activity = {}, extras = nul
   }
 
   // Who works: the rows in flight, newest first, at most two. While the run asks, the asking step's row holds.
-  const nodes = nodesOf(r.stepper);
-  const rows = TICKING.has(status) ? workingRows(r, nodes).reverse() : [];
-  let marked = new Set();
-  if (pq) {
-    let hit = rows.filter((x) => pq.executionId && x.executionId === pq.executionId);
-    if (!hit.length && pq.nodeId != null) hit = rows.filter((x) => x.nodeId === pq.nodeId);
-    if (!hit.length && pq.nodeId == null) hit = rows;
-    marked = new Set(hit);
-  }
-  const lineSteps = l && Array.isArray(l.steps) ? l.steps : [];
-  const stepOf = (id) => lineSteps.find((s) => isObj(s) && s.id === id) || null;
-  const acts = isObj(activity) ? activity : {};
-  const agents = rows.slice(0, AGENT_ROWS).map((x) => {
-    const idle = marked.has(x);
-    const step = stepOf(x.nodeId);
-    const node = nodes.get(x.nodeId);
-    const label = step && step.label ? step.label : String((node && (node.label || node.key)) || x.nodeId || '');
-    const a = Object.hasOwn(acts, x.executionId) && isObj(acts[x.executionId]) ? acts[x.executionId] : null;
-    return {
-      key: String(x.executionId),
-      name: x.kind === 'task' && x.title ? String(x.title) : label,
-      doing: idle ? 'Holds until you answer' : (a && activityWords(a.text, a.desc)) || 'Working',
-      time: { ms: msOf(x.activeMs), since: idle ? null : anchorOf(x.runningSince) },
-      fam: step ? str(step.fam) : str(node && node.color) || (node && node.kind === 'script' ? 'amber' : 'blue'),
-      icon: step ? str(step.icon) : '',
-      idle,
-    };
-  });
-  if (!rows.length && state === 'starting') {
+  const workers = workersOf(r, l, activity, pq);
+  const agents = workers.slice(0, AGENT_ROWS).map((w) => ({
+    key: String(w.x.executionId),
+    name: w.item || w.label,
+    doing: w.idle ? 'Holds until you answer' : w.words,
+    time: { ms: msOf(w.x.activeMs), since: w.idle ? null : anchorOf(w.x.runningSince) },
+    fam: w.step ? str(w.step.fam) : str(w.node && w.node.color) || (w.node && w.node.kind === 'script' ? 'amber' : 'blue'),
+    icon: w.step ? str(w.step.icon) : '',
+    idle: w.idle,
+  }));
+  if (!workers.length && state === 'starting') {
     agents.push({ key: 'worca', name: 'Worca', doing: setup || 'Getting the run ready', time: null, fam: 'slate', icon: '', idle: false });
   }
-  const extra = rows.length - Math.min(rows.length, AGENT_ROWS);
-  const busy = rows.length ? stepOf(rows[0].nodeId) : null;
+  const extra = workers.length - Math.min(workers.length, AGENT_ROWS);
+  const busy = workers.length ? workers[0].step : null;
   const waiting = busy && isObj(busy.tasks) && Array.isArray(busy.tasks.cells) ? busy.tasks.cells.filter((c) => c === 'todo').length : 0;
   const more = [extra > 0 ? `+${plural(extra, 'more agent')}` : '',
     waiting > 0 ? (waiting === 1 ? '1 task waits' : `${waiting} tasks wait`) : ''].filter(Boolean).join(' · ');
@@ -313,8 +329,25 @@ export function runCardOf({ run, model, line = null, activity = {}, extras = nul
     state,
     word: headline ? str(headline.title) : str(m.word),
     sub: headline ? str(headline.sub) : '',
-    clock, line: l, strip, wait, agents, agentCount: rows.length, more, file, result,
+    clock, line: l, strip, wait, agents, agentCount: workers.length, more, file, result,
   };
+}
+
+/**
+ * Who works now, for the run's line in the conversation: every agent at work, newest first, each its step's name, its
+ * task (a task agent's title, else '') and what it does, in the words its row on the run's card says. An agent the
+ * run's open question holds is `idle` and waits for the answer. Empty when nobody works: a run that only starts has
+ * no Worca row here (the line says Starting).
+ * @param {{run:object, line?:object|null, activity?:object}} input `line` is runLine's (the steps' names); `activity`
+ *   is `{ [executionId]: { text, desc, at } }`
+ * @returns {Array<{key:string, name:string, item:string, doing:string, idle:boolean}>}
+ */
+export function workingAgentsOf({ run, line = null, activity = {} } = {}) {
+  const r = isObj(run) ? run : {};
+  const pq = isObj(r.pendingQuestion) && !ENDED_STATUS.has(str(r.status)) ? r.pendingQuestion : null;
+  return workersOf(r, isObj(line) ? line : null, activity, pq).map((w) => ({
+    key: String(w.x.executionId), name: w.label, item: w.item, doing: w.idle ? 'Waits for your answer' : w.words, idle: w.idle,
+  }));
 }
 
 // ---- a run sequence (C9)

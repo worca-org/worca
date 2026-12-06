@@ -189,6 +189,14 @@ A run the chat follows with track_run, and a pull request's fix run, get the sam
 no large run card any more: each run the chat follows also has its card beside the chat, which says where the run is,
 who works and on what, and what it waits for ([Widgets on screen](#widgets-on-screen)).
 
+**Who works now, under the line.** While agents work in a run, they are listed right under that run's own line, so
+with several runs it is always clear whose they are. Each is two small lines: the step's name and its task ("Plan
+Invites"), then what the agent does at this moment ("Reading src/billing.mjs"), which changes as it moves on. An agent
+that waits for your answer stands still and reads "Waits for your answer". More than three in one run end with "+2
+more agents". When an agent stops, its entry goes; when nobody works (the run starts, is paused or has ended) there is
+only the line. The list says nothing about the steps: that is on the card beside the chat. For a run this tab does
+not follow live, the words are as new as the line's last read (every 30 seconds).
+
 **Stop on the line.** It never shows for a run that was interrupted. For a run this browser tab follows live (it gets
 the run's frames), it shows while the run works, asks or is paused; for any other run, only while it is paused. It
 opens the run page's own *Stop this run?* warning, and stops that one run, also when the run is one of a group.

@@ -111,6 +111,21 @@ test('started: the dot and word of runModel (Working), the title, View run calls
   assert.deepEqual(c.rec.opened, [{ ref: { runId: RUN_ID, pipelineId: PID, projectKey: PROJECT_CARD.projectKey, workspaceId: null }, opts: {} }]);
 });
 
+test('started: who works now sits in the card right under the line, and leaves with the line', async () => {
+  const run = { status: 'running', active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:1' }],
+    steps: [{ executionId: 'x:n_impl:1', nodeId: 'n_impl', kind: 'cycle', ordinal: 1, cycle: 1, status: 'start' }],
+    activity: { 'x:n_impl:1': { text: 'Edit src/share.mjs', desc: '', at: 1 } } };
+  const c = await paint(PROJECT_CARD, { state: 'started', runId: RUN_ID }, { runs: new Map([[RUN_ID, liveSnap('running', { run })]]) });
+  const list = c.q('ul.rpc-agents');
+  assert.ok(list, 'the list is in the card');
+  assert.equal(list.parentNode, c.el);
+  assert.equal(c.line().nextElementSibling, list);
+  assert.equal(list.hidden, false);
+  assert.equal(list.querySelector('.rpc-agent-doing').textContent, 'Editing src/share.mjs');
+  c.made.dispose();
+  assert.equal(c.q('.rpc-agents'), null);
+});
+
 test('a failed run reads Failed; a failed start with no run reads Not started with the error as its title', async () => {
   const runs = new Map([[RUN_ID, liveSnap('error')]]);
   const c = await paint(PROJECT_CARD, { state: 'failed', runId: RUN_ID }, { runs });

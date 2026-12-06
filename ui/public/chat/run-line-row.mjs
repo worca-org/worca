@@ -4,6 +4,8 @@
 // proposal card's started line, which uses it, as do the sequence card and the two drawers of a `progress` block
 // (buildRunLineCard: the registered builder and the panel's built-in one). The row owns no timer: its owner calls
 // update() (the panel's one-second run tick, a card's 30 s re-read) and the run store's frames repaint it at once.
+// Under the line: who works now (run-line-agents.mjs), one small entry per agent at work; the row hands the list out
+// (`agents`) and its host puts it right after the line.
 import { registerChatCard } from './extensions.mjs';
 import { paintStatusDot } from '../status-dot.mjs';
 import { PROGRESS_CARD_TYPE, TERMINAL_RUN_STATUS } from '../ask-run-card.mjs';
@@ -11,9 +13,10 @@ import { modelInput } from './run-model-input.mjs';
 import { clockWords } from './run-card-view.mjs';
 import { lineCache } from '../run-line.mjs';
 import { createRunSource, progressIdent, runRefOf, adoptLink } from './run-source.mjs';
+import { createRunLineAgents } from './run-line-agents.mjs';
 import { runModel, isFinishedState, RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { runLine } from '../../../src/shared/run-line.mjs';
-import { lineEndFor, runCardOf, sequenceLineOf } from '../../../src/shared/run-card.mjs';
+import { lineEndFor, runCardOf, sequenceLineOf, workingAgentsOf } from '../../../src/shared/run-card.mjs';
 import { stateMark } from '../../../src/shared/chat-widgets/view.mjs';
 
 /** A sequence state's dot: the run state whose look it takes (as the sequence card's line always had). */
@@ -52,9 +55,10 @@ export function stopShows(s, status = '') {
  *   onPaint?:() => void}} opts `ctx` is the cards' ctx (fetch, runStore, openRun, readSequence); `link` the chat's run
  *   link (its pipeline id and status), folded in before the first read; `poll` makes update() keep a run this tab gets
  *   no frames for current (the panel's tick); `onPaint` runs after every paint
- * @returns {{el:HTMLElement, update:(o?:{link?:object|null, block?:object, title?:string, reread?:boolean,
- *   tick?:boolean}) => void, focusables:() => HTMLElement[], answered:() => boolean, finished:() => boolean,
- *   ref:() => object, ident:object, destroy:() => void}}
+ * @returns {{el:HTMLElement, agents:HTMLElement, update:(o?:{link?:object|null, block?:object, title?:string,
+ *   reread?:boolean, tick?:boolean}) => void, focusables:() => HTMLElement[], answered:() => boolean,
+ *   finished:() => boolean, ref:() => object, ident:object, destroy:() => void}} `agents` is the list of who works now
+ *   (`ul.rpc-agents`, hidden while nobody does): the host puts it right after `el`, and destroy() takes it out
  */
 // `win` is part of the row's contract (C18) for a host that hands its window; the row owns no timer, so it reads none.
 export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, store = undefined, ident, link: firstLink = null,
@@ -105,6 +109,7 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
   }
   stop.addEventListener('click', pressStop);
   el.replaceChildren(mark, word, titleEl, step, time, stop, act);
+  const working = createRunLineAgents(doc);
 
   if (!seq) adoptLink(id, link);
   const source = seq ? null : createRunSource({ store: runStore, fetch: c.fetch, ident: id, now, onChange: () => paint() });
@@ -119,7 +124,8 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
     const fresh = id.pipelineId && runStore && typeof runStore.get === 'function' ? runStore.get(runId) : null;
     return !!(fresh && fresh.pipelineId === id.pipelineId);
   }
-  /** A snapshot's card words: runCardOf over runModel, with the run's status line when its facts hold a manifest. */
+  /** A snapshot's card words: runCardOf over runModel, with the run's status line when its facts hold a manifest; and
+   *  who works in it now, in the words the card beside the chat says (its `activity`). */
   function cardOf(s, key) {
     const input = modelInput(s, String(s.status || ''), null, doc);
     const t = now();
@@ -135,7 +141,8 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
       line = lines.get(key, at, sig, () => runLine({ run: input, model, end }));
       if (!isObj(line) || !Array.isArray(line.steps) || !line.steps.length) line = null;
     }
-    return { model, card: runCardOf({ run: input, model, line, now: t }) };
+    return { model, card: runCardOf({ run: input, model, line, now: t }),
+      agents: workingAgentsOf({ run: input, line, activity: isObj(input.activity) ? input.activity : {} }) };
   }
   function linkEnded() {
     return !!(link && link.status && TERMINAL_RUN_STATUS.has(String(link.status)));
@@ -152,6 +159,7 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
       stop.hidden = true;
       act.hidden = true;
       lastModel = null;
+      working.paint([]);
       return;
     }
     act.hidden = false;
@@ -163,10 +171,13 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
       setWords(shown.word, failed, '');
       stop.hidden = true;
       lastModel = null;
+      working.paint([]);
       return;
     }
     if (fresh) last = fresh;
-    const { model, card } = cardOf(s, 'run');
+    const { model, card, agents } = cardOf(s, 'run');
+    // Only the agents seen at work now: a lineage this tab dropped keeps its words, never its agents.
+    working.paint(fresh ? agents : []);
     lastModel = model;
     paintDot(model);
     el.dataset.state = model.state;
@@ -239,12 +250,15 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
     if (!v) {
       setWords(RUN_STATES.starting.word, '', '');
       stop.hidden = true;
+      working.paint([]);
       return;
     }
     const { cur, first } = partsOf(v);
     const src = SEQ_FINAL.has(state) ? memberSource(null) : memberSource(cur);
     const ms = src ? src.snap() : null;
-    const current = ms ? cardOf(ms, `m:${cur.run}`).card : null;
+    const atWork = ms ? cardOf(ms, `m:${cur.run}`) : null;
+    const current = atWork ? atWork.card : null;
+    working.paint(atWork ? atWork.agents : []);     // the member at work's
     let head = null;
     if (first && str(first.run)) {
       const fs = first === cur ? ms : snapOfRun(first.run);
@@ -324,6 +338,7 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
 
   return {
     el,
+    agents: working.el,
     ident: id,
     /** Repaint: a new link (the first `state` reveals the pipeline id; a resume moves the live id), a new block (a
      *  failed start's error), the clock. `reread` reads the run (or the sequence) again unless the tab has it live;
@@ -359,13 +374,14 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
       if (source) source.destroy();
       if (member) member.src.destroy();
       member = null;
+      working.el.remove();
     },
   };
 }
 
 /**
  * A `progress` block's card (a track_run card, a run proposal that started where the proposal card is not registered):
- * the run's line in an `.rpc-card`, as the started proposal card draws it.
+ * the run's line in an `.rpc-card`, as the started proposal card draws it, and who works now under it.
  * @param {object} block
  * @param {object} ctx the cards' ctx
  * @param {{controls?:object|null, runStore?:object|null, now?:() => number}} [opts] `now` the host's clock (the panel's)
@@ -387,7 +403,7 @@ export function buildRunLineCard(block, ctx, { controls = null, runStore = null,
   // live run id that is gone answers 404).
   const row = createRunLineRow({ doc, win: ctx.win || null, ctx, controls, store: runStore || ctx.runStore || null, ident,
     link: linkOf(), title: titleOf(block), poll: true, now });
-  root.appendChild(row.el);
+  root.append(row.el, row.agents);
   row.update({ block });
   let dead = false;
   const handle = {
