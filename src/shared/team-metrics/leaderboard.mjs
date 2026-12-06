@@ -55,7 +55,7 @@ export function buildLeaderboard(records, { range, now = Date.now(), mergedPrs =
   const totalRuns = inWindow.length;
   for (const r of inWindow) {
     let p = people.get(r.actor);
-    if (!p) people.set(r.actor, (p = { key: r.actor, label: r.actor, runs: 0, done: 0, costed: 0, usd: 0, prs: new Set() }));
+    if (!p) people.set(r.actor, (p = { key: r.actor, label: r.actorName || r.actor, runs: 0, done: 0, costed: 0, usd: 0, prs: new Set() }));
     p.runs++;
     if (r.result === 'done') p.done++;
     for (const key of mergedPrs.get(r.id) || []) p.prs.add(key);   // one pull request counts once per person, however many runs it carries

@@ -111,7 +111,7 @@ export function groupByPerson(items, { known = items } = {}) {
     if (!groups.has(key)) groups.set(key, { key, names: new Map(), items: [] });
     const g = groups.get(key);
     g.items.push(it);
-    const shown = it.actor ? String(it.actor).trim().replace(/\s+/g, ' ') : '';
+    const shown = it.actor ? String(it.actorName || it.actor).trim().replace(/\s+/g, ' ') : '';
     if (shown) g.names.set(shown, (g.names.get(shown) || 0) + (it.login && it.actor === it.login ? 0.5 : 1));
   }
   // Most frequent spelling; on a tie, a capitalised one ("Denislav Prinov" over "denislav prinov").
@@ -156,6 +156,7 @@ export function buildWorkItems(records, { prs = {}, outside = [], now = Date.now
         costUsd: isNum(r?.cost?.usd) ? r.cost.usd : 0,
         activeMs: isNum(r.activeMs) ? r.activeMs : e - s,
         actor: r.actor || null,
+        actorName: typeof r.actorName === 'string' && r.actorName ? r.actorName : null,
         actorKey: typeof r.actorKey === 'string' && r.actorKey ? r.actorKey : null,
         reviewCycles: isNum(r?.cycles?.review) ? r.cycles.review : 0,
       };
@@ -189,6 +190,8 @@ export function buildWorkItems(records, { prs = {}, outside = [], now = Date.now
       ticket: src ? { type: src.type || null, ref: src.ref || null, url: src.url || null, title: src.title || null } : null,
       branch: last?.git?.branch || null,
       actor: actors[0] || null,
+      // The known display name of a `HASH@shared` primary actor (never stored on the branch).
+      actorName: runs.find((x) => x.actor === actors[0] && x.actorName)?.actorName || null,
       // The primary actor's key (their runs first); older records carry none.
       actorKey: (runs.find((x) => x.actor === actors[0] && x.actorKey) || runs.find((x) => x.actorKey))?.actorKey || null,
       login: null,
