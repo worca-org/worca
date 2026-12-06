@@ -81,7 +81,6 @@ try {
   // ---- seed: settings, a git project, a live mock run, the chats
   await api('/api/settings', { uiLevel: 'expert' });
   await api('/api/onboarding', { welcomeSeen: true });
-  await api('/api/worca-level/ack', { what: 'welcome' });   // the level welcome is a second boot-time modal
   proj =realpathSync(await mkdtemp(path.join(tmpdir(), 'worca-chatlayout-proj-')));
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: proj });
   execFileSync('git', ['-c', 'user.email=proof@worca.local', '-c', 'user.name=proof', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: proj });

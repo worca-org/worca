@@ -148,12 +148,14 @@ test('helpers: tierRank, semverAtLeast, looksLikeSecret', () => {
   assert.equal(looksLikeSecret('abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst'), true);
 });
 
-test('metrics.showLevels is a bool of the default kind', () => {
-  const e = fieldMeta('metrics.showLevels');
-  assert.equal(e.type, 'bool'); assert.deepEqual(e.kinds, ['default']); assert.equal(e.group, 'runs');
-  assert.equal(validateValue(e, true), null);
-  assert.equal(validateValue(e, false), null);
-  assert.match(validateValue(e, 'yes'), /./);
+test('an old policy that still sets metrics.showLevels loads: the other fields stay, one unknown-field warning, no throw', () => {
+  const { doc, warnings } = normalizePolicyDoc({ fields: {
+    'metrics.showLevels': { kind: 'default', value: true },
+    'run.humanInLoop': { kind: 'default', value: false },
+  } });
+  assert.deepEqual(doc.fields, { 'run.humanInLoop': { kind: 'default', value: false } });
+  assert.deepEqual(warnings.filter((w) => /showLevels/.test(w)), ['unknown field metrics.showLevels']);
+  assert.equal(warnings.length, 1);
 });
 
 test('ask.webEnabled / ask.webAllowedDomains', () => {

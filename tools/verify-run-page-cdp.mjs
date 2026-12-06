@@ -80,7 +80,7 @@ const api = async (p, body, method = body ? 'POST' : 'GET') => {
   try { return { status: r.status, body: JSON.parse(t) }; } catch { return { status: r.status, body: t }; }
 };
 // Expert once, before any page loads (a later POST /api/settings resets data-theme through loadSettings); no Welcome.
-for (const [p, b] of [['/api/settings', { uiLevel: 'expert' }], ['/api/onboarding', { welcomeSeen: true }], ['/api/worca-level/ack', { what: 'welcome' }]]) {
+for (const [p, b] of [['/api/settings', { uiLevel: 'expert' }], ['/api/onboarding', { welcomeSeen: true }]]) {
   const r = await api(p, b);
   if (r.status !== 200) throw new Error(`POST ${p} -> ${r.status} ${JSON.stringify(r.body)}`);
 }

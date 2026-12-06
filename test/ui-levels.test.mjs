@@ -390,26 +390,6 @@ test('choose resolves true for a saved mode and false for a refused, failed or i
   assert.equal(await ctl.choose('nonsense'), false);
 });
 
-// ── (3) the Worca level elements in the catalogue ─────────────────────────────
-
-test('catalogue lists level elements', async () => {
-  const doc = readFileSync(join(__dir, '..', 'docs', 'ui-levels.md'), 'utf8');
-  const rows = doc.split('\n').filter((l) => l.startsWith('|'));
-  const rowFor = (re) => rows.find((l) => re.test(l));
-  await checkRows([
-    ['the level avatar art in the corner', /level avatar art in the corner/i],
-    ['the account-menu level card', /account-menu level card/i],
-    ['Profile (the level section)', /Profile \(the level section\)/],
-    ['the level celebration and summary', /level celebration and summary/i],
-    ['the Getting started level line', /Getting started level line/i],
-  ].map(([name, re]) => ({ name, run: () => {
-    const row = rowFor(re);
-    assert.ok(row, `the catalogue has no row for ${name}`);
-    assert.match(row, /\|\s*all\b[^|]*\|\s*$/, `${name} is not marked all`);
-  } })));
-  assert.match(doc, /Levels are not Interface modes: no level element carries `data-min-level`/);
-});
-
 test('catalogue: the chat card\'s Source branch shows at Simple under Chat asks me, and stays once picked', () => {
   const doc = readFileSync(join(__dir, '..', 'docs', 'ui-levels.md'), 'utf8');
   const row = doc.split('\n').find((l) => l.startsWith('| Ask: proposal card\'s Source branch'));
