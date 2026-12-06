@@ -295,9 +295,11 @@ A finished run's page offers **Create PR**. In the dialog you can edit the title
 description as soon as the dialog opens.
 
 The generated description covers what the PR will show: the run's branch against the branch picked in **Into**, read
-fresh from that remote. So a run started from a feature branch and shipped into `main` describes the earlier work on
-that branch too. If you pick another target, a draft you have not edited is written again for it; your own words and
-an edited draft stay. When the target cannot be read, the draft covers the run's own changes.
+fresh from that remote, with the messages of the commits it carries. So a run started from a feature branch and shipped
+into `main` describes the earlier work on that branch too, each run and each commit of yours. A change too large to
+read whole is described from those commit messages and a summary of the changed folders. If you pick another target, a
+draft you have not edited is written again for it; your own words and an edited draft stay. When the target cannot be
+read, the draft covers the run's own changes.
 
 Worca then pushes the branch and opens the PR. On GitHub it uses the GitHub CLI (`gh`). On
 [Azure DevOps](azure-devops.md) it uses a personal access token, and on [Bitbucket Cloud](bitbucket.md) an access

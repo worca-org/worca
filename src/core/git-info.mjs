@@ -1726,6 +1726,21 @@ export async function prChecks({ projectDir, prUrl } = {}) {
     status: prMergeStatus({ checks, mergeable: f.mergeable, mergeState: f.mergeState, reviewDecision: f.reviewDecision, draft: f.draft, base: f.base }) };
 }
 
+/**
+ * The commits `to` has and `from` does not, oldest first and without merges, as [{ subject, body }]: what a pull
+ * request of `to` into `from` carries. The newest `max` when there are more. [] on a git failure.
+ */
+export async function commitMessages(projectDir, from, to, { max = 200 } = {}) {
+  if (!projectDir || !from || !to) return [];
+  const r = await _run('git', ['log', '--no-merges', '--reverse', `--max-count=${max}`, '--format=%x1e%s%x1f%b', `${from}..${to}`, '--'],
+    { cwd: projectDir, timeout: DIFF_TIMEOUT_MS });
+  if (!r.ok) return [];
+  return String(r.stdout || '').split('\x1e').slice(1).map((rec) => {
+    const [subject = '', body = ''] = rec.split('\x1f');
+    return { subject: subject.trim(), body: body.trim() };
+  }).filter((c) => c.subject);
+}
+
 export async function commitSubjects(projectDir, from, to) {
   if (!projectDir || !from || !to) return { ok: false, subjects: [], error: 'projectDir, from and to are required' };
   const r = await _run('git', ['log', '--format=%s', `${from}..${to}`], { cwd: projectDir });
