@@ -66,7 +66,7 @@ const OPEN_BACKOFF_MS = 15;
 /** Latest schema version. Bump + append a new migration step when the DDL grows.
  *  Exported so migration tests assert "reached the module's current version"
  *  instead of hardcoding the number — a schema bump then touches no test file. */
-export const SCHEMA_VERSION = 110;
+export const SCHEMA_VERSION = 112;
 
 /** store_meta row holding the install's default guardrail set id (JSON string). */
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
@@ -964,6 +964,10 @@ const INCREMENTAL_COLUMNS = {
                             preset_id: 'TEXT' },   // v63: the run preset this run follows (read at fire time); NULL = none
   projects:               { vcs: 'TEXT' },   // v69: 'git' | 'none' (CONTRACT §1); NULL reads as 'git'
   wf_test_example_projects: { project_name: 'TEXT' },   // v104 (3a): the pinned project's name, for a project no longer registered
+  // Issue comments as an automation event, no version of their own; reconcileSchema adds them (the base DDL carries them)
+  automation_rules:       { options: 'TEXT' },   // JSON { comments, debounceMinutes }; NULL = none (no comment rounds, no debounce)
+  automation_events:      { due_at: 'TEXT', activity_at: 'TEXT',   // debounce: when a quiet item starts; the newest activity it accounts for
+                            follow_up: 'INTEGER NOT NULL DEFAULT 0' },   // 1 = one more round is owed after the run in progress
   tool_tabs:              { target: 'TEXT' },   // #1064 chat links: a Files tab's target — heals a tool_tabs table an earlier numbering (v84, v87) made without it
 };
 
@@ -1210,6 +1214,7 @@ CREATE TABLE IF NOT EXISTS automation_rules (
   workflow_id   TEXT,                                -- action run: the workflow it starts
   filter        TEXT NOT NULL DEFAULT '{}',          -- JSON { labels, excludeLabels, triggerLabel, allowLogins }
   limits        TEXT NOT NULL DEFAULT '{}',          -- JSON { dailyRuns, maxCostUsd, maxConcurrent }
+  options       TEXT,                                -- JSON { comments, debounceMinutes } (normalizeOptions); NULL = none
   guardrails_id TEXT NOT NULL DEFAULT 'secure',
   origin        TEXT NOT NULL DEFAULT 'rule',        -- rule | auto-handle
   enabled       INTEGER NOT NULL DEFAULT 1,
@@ -1224,7 +1229,7 @@ CREATE TABLE IF NOT EXISTS automation_events (
   rule_id     TEXT NOT NULL,
   project_key TEXT NOT NULL,
   repo        TEXT,
-  subject     TEXT NOT NULL,                         -- issue:o/r#42 | pr:o/r#7 | pr:o/r#7@<head sha> (review)
+  subject     TEXT NOT NULL,                         -- issue:o/r#42 | issue:o/r#42~r2 (a comment's round) | pr:o/r#7 | pr:o/r#7@<head sha> (review)
   kind        TEXT NOT NULL,                         -- issue | pr
   number      INTEGER,
   url         TEXT,
@@ -1234,7 +1239,7 @@ CREATE TABLE IF NOT EXISTS automation_events (
   action      TEXT,
   phase       TEXT,                                  -- propose: plan, then fix once approved
   via         TEXT NOT NULL,                         -- poll | webhook
-  status      TEXT NOT NULL,                         -- skipped | queued | starting | running | awaiting-approval | done | failed
+  status      TEXT NOT NULL,                         -- skipped | debouncing | queued | starting | running | awaiting-approval | done | failed
   reason      TEXT,
   run_id      TEXT,
   pipeline_id TEXT,
@@ -1244,6 +1249,9 @@ CREATE TABLE IF NOT EXISTS automation_events (
   posted      INTEGER NOT NULL DEFAULT 0,
   approved_by TEXT,
   cost_usd    REAL,
+  due_at      TEXT,                                  -- status debouncing: when the item has been quiet long enough to start
+  activity_at TEXT,                                  -- the newest activity (opened, trusted comment, start) this row accounts for
+  follow_up   INTEGER NOT NULL DEFAULT 0,            -- 1 = a trusted comment came in during the run: one more round after it
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL,
   UNIQUE (rule_id, subject)
@@ -1261,6 +1269,12 @@ CREATE TABLE IF NOT EXISTS automation_cursors (
 CREATE TABLE IF NOT EXISTS automation_deliveries (
   delivery_id TEXT PRIMARY KEY,
   received_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS automation_posted_comments (
+  repo        TEXT NOT NULL,                         -- lower-case owner/name, or the Azure DevOps repository slug
+  comment_id  TEXT NOT NULL,                         -- the id the host gave the comment Worca posted
+  posted_at   TEXT NOT NULL,
+  PRIMARY KEY (repo, comment_id)
 );
 `;
 
@@ -1420,6 +1434,13 @@ CREATE INDEX IF NOT EXISTS idx_shape_feature_notes_feature ON shape_feature_note
 // of a pipelines row whose branch is not valid JSON throw "malformed JSON".
 export const ROUND_OF_EXPR = "json_extract(CASE WHEN json_valid(branch) THEN branch END, '$.roundOf.pipelineId')";
 const ROUND_OF_INDEX_DDL = `CREATE INDEX IF NOT EXISTS idx_pipelines_round_of ON pipelines (${ROUND_OF_EXPR})`;
+
+// v111 (run groups): a feature's tickets are found by these two request paths (featurePipelineIds). Guarded by
+// json_valid like ROUND_OF_EXPR: an unguarded index would make every write of a non-JSON request throw.
+export const SLICE_FEATURE_EXPR = "json_extract(CASE WHEN json_valid(request) THEN request END, '$.shape.slice.feature')";
+export const VERIFY_FEATURE_EXPR = "json_extract(CASE WHEN json_valid(request) THEN request END, '$.shape.verify.featureId')";
+const SLICE_FEATURE_INDEX_DDL = `CREATE INDEX IF NOT EXISTS idx_scheduled_runs_slice_feature ON scheduled_runs (${SLICE_FEATURE_EXPR})`;
+const VERIFY_FEATURE_INDEX_DDL = `CREATE INDEX IF NOT EXISTS idx_scheduled_runs_verify_feature ON scheduled_runs (${VERIFY_FEATURE_EXPR})`;
 
 // v72 Requirements (plans/requirements-design.md §3): product-owner feature specs (FEAT-<seq>), their append-only
 // interview thread, the shared context per project/workspace, and the spend counted toward the limit (D9).
@@ -1705,6 +1726,7 @@ const INCREMENTAL_TABLES = {
   automation_events:     AUTOMATIONS_DDL,
   automation_cursors:    AUTOMATIONS_DDL,
   automation_deliveries: AUTOMATIONS_DDL,
+  automation_posted_comments: AUTOMATIONS_DDL,   // the comments Worca posted (comment rounds: Worca's own, by id)
   run_groups:        RUN_GROUPS_DDL,
   run_group_members: RUN_GROUPS_DDL,
   ask_chat_groups:   ASK_CHAT_GROUPS_DDL,      // v76 (#948 s3)
@@ -1754,6 +1776,8 @@ const INCREMENTAL_INDEXES = {
     table: 'scheduled_runs',
     ddl: 'CREATE INDEX IF NOT EXISTS idx_scheduled_runs_after ON scheduled_runs (after_id)',
   },
+  idx_scheduled_runs_slice_feature: { table: 'scheduled_runs', column: 'request', ddl: SLICE_FEATURE_INDEX_DDL },
+  idx_scheduled_runs_verify_feature: { table: 'scheduled_runs', column: 'request', ddl: VERIFY_FEATURE_INDEX_DDL },
   // An expression index on pipelines.branch: a minimal hand-seeded pipelines(id) has no such column to index.
   idx_pipelines_round_of: { table: 'pipelines', column: 'branch', ddl: ROUND_OF_INDEX_DDL },
   // A2: a resumed run finds its start by pipeline id (startByPipelineId); added after req_starts shipped.
@@ -2256,9 +2280,13 @@ function refreshPromoVideoSeed(db) {
   refreshShippedSeed(db, GRAPH_PROMO_VIDEO_WORKFLOW, promoVideoGraphFingerprint, PROMO_VIDEO_SHIPPED_FINGERPRINTS);
 }
 
+/** Agent-only config keys a seed refresh keeps on a card that is still an agent (see mergeShippedSeed). */
+const NODE_KEPT_AGENT_KEYS = ['session', 'timeLimitMinutes', 'idleLimitMinutes'];
+
 /** The pure half of refreshShippedSeed: the shipped shape `t` with the user's settings carried over from the
- *  `stored` row. Carried: the AGENT_TUNABLES and `config.session` on cards that are still agents (membership is
- *  the user's setting; the fingerprint cannot see config, and a session is never topology the refresh owns), the
+ *  `stored` row. Carried: the AGENT_TUNABLES, and `config.session` and the node limits (`timeLimitMinutes`,
+ *  `idleLimitMinutes`) on cards that are still agents (membership and limits are the user's settings; the
+ *  fingerprint cannot see config, and neither is topology the refresh owns), the
  *  stored viewport VERBATIM, and the other template extras (codeGraph, the session settings). A session the new
  *  structure leaves with one step, or non-consecutive, is kept on purpose: the composer shows its V26/V27 issue and
  *  Split, never a silent drop. */
@@ -2267,7 +2295,7 @@ export function mergeShippedSeed(stored, t) {
   const merged = t.nodes.map((n) => {
     const prev = storedNodes.get(n.id);
     if (!prev || !prev.config) return n;
-    const carry = (k) => AGENT_TUNABLES.includes(k) || (k === 'session' && n.kind === 'agent');
+    const carry = (k) => AGENT_TUNABLES.includes(k) || (NODE_KEPT_AGENT_KEYS.includes(k) && n.kind === 'agent');
     const kept = Object.fromEntries(Object.entries(prev.config).filter(([k]) => carry(k)));
     return Object.keys(kept).length ? { ...n, config: { ...(n.config || {}), ...kept } } : n;
   });
@@ -2475,7 +2503,7 @@ function renameStoredModelPins(db, from, to) {
 const auditV24 = (msg) => console.warn(`[worca] V24: ${msg}`);
 
 /** The pipeline_events line + stderr audit a swept v1 run gets. VERBATIM. */
-export const V1_RUN_RETIRED = 'paused on the v1 engine before the graph rework — not resumable';
+export const V1_RUN_RETIRED = 'paused on the v1 engine before the graph rework, so it is not resumable';
 
 /** Absolute path of the OPEN handle's main database file ('' for :memory:). */
 function mainDbFile(db) {
@@ -2532,7 +2560,7 @@ function backupBeforeV24(db) {
     if (usableBackup(bak)) return;
     throw new Error(`worca cannot take the pre-v24 database backup at ${bak}: `
       + `${err && err.message ? err.message : err}. The v2 upgrade rewrites saved `
-      + 'pipelines, so it refuses to run without one — free disk space or make '
+      + 'pipelines, so it refuses to run without one. Free disk space or make '
       + `${dirname(file)} writable and start worca again.`, { cause: err });
   }
 }
@@ -2590,7 +2618,7 @@ export function reconcileV1Workflows(db, { seed = false } = {}) {
   for (const row of live) {
     archive.run(now, row.id);
     report.archived.push(row.id);
-    auditV24(`archived v1 workflow ${row.id} (${row.name}) — v1 templates are not runnable on the graph engine`);
+    auditV24(`archived v1 workflow ${row.id} (${row.name}): v1 templates are not runnable on the graph engine`);
   }
 
   // 2) Seeds — EXISTING DBs only (fresh installs keep Default only, decision D7).
@@ -2604,7 +2632,7 @@ export function reconcileV1Workflows(db, { seed = false } = {}) {
       if (row) {
         if (row.archived_at) {
           report.seedsSkipped.push(t.id);
-          auditV24(`seed ${t.id} skipped — id held by an archived template`);
+          auditV24(`seed ${t.id} skipped: id held by an archived template`);
         }
         continue;                            // a LIVE v2 row with that id is the user's own
       }
@@ -2674,7 +2702,7 @@ export function reconcileV1Workflows(db, { seed = false } = {}) {
         const left = dropStale.run(wfId, oldId).changes;   // 0 unless the rename was ignored
         if (left) {
           report.overlaysDisplaced += left;
-          auditV24(`${wfId}: dropped ${left} stale "${oldId}" overlay row(s) — "${newId}" already carries a newer value`);
+          auditV24(`${wfId}: dropped ${left} stale "${oldId}" overlay row(s); "${newId}" already carries a newer value`);
         }
       }
     }
@@ -2704,7 +2732,7 @@ export function reconcileV1Workflows(db, { seed = false } = {}) {
     for (const r of stranded) {
       reset.run(DEFAULT_ID, r.project_key);
       report.activeReset.push(r.project_key);
-      auditV24(`project ${r.project_key}: active pipeline ${r.active_workflow_id} was archived — reset to wf_default`);
+      auditV24(`project ${r.project_key}: active pipeline ${r.active_workflow_id} was archived, reset to wf_default`);
     }
   }
   return report;
@@ -2745,6 +2773,27 @@ export function sweepV1Runs(db = getDb()) {
     auditV24(`run ${r.id}: ${V1_RUN_RETIRED}`);
   }
   return rows.map((r) => r.id);
+}
+
+/** v112 (one home for Shaper picks): the stored ids whose node rows move into wf_shape, best rank first. A frozen
+ *  literal: a migration is point-in-time and must not follow the shared list if it grows. */
+export const SHAPER_PICK_SOURCES_V112 = Object.freeze(['wf_shape_ux', 'wf_shape_req', 'wf_shape_slice_req', 'wf_shape_verify', 'wf_shape_ux_req', 'wf_shape_ux_slice_req', 'wf_shape_slice']);
+
+/** Copies, per (project, node) with no wf_shape row, the whole row of the best-ranked source into wf_shape, then drops
+ *  every source row. Runs inside the ladder's transaction. */
+function migrateShaperPicksHome(db) {
+  const sources = SHAPER_PICK_SOURCES_V112;
+  const marks = sources.map(() => '?').join(', ');
+  const cols = db.prepare('PRAGMA table_info(config_workflow_nodes)').all().map((c) => c.name).filter((n) => n !== 'workflow_id');
+  const list = cols.join(', ');
+  const rank = `CASE workflow_id ${sources.map((id, i) => `WHEN '${id}' THEN ${i}`).join(' ')} END`;
+  db.prepare(`INSERT INTO config_workflow_nodes (workflow_id, ${list})
+    SELECT 'wf_shape', ${list} FROM (
+      SELECT *, ROW_NUMBER() OVER (PARTITION BY project_key, node_id ORDER BY ${rank}) AS rk
+      FROM config_workflow_nodes s WHERE workflow_id IN (${marks})
+        AND NOT EXISTS (SELECT 1 FROM config_workflow_nodes h WHERE h.workflow_id = 'wf_shape' AND h.project_key = s.project_key AND h.node_id = s.node_id)
+    ) WHERE rk = 1`).run(...sources);
+  db.prepare(`DELETE FROM config_workflow_nodes WHERE workflow_id IN (${marks})`).run(...sources);
 }
 
 /**
@@ -3022,6 +3071,13 @@ export function migrate(db) {
     // v108 (per-step harness): config_workflow_nodes.engine — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps
     // v109 (Shaper D7): pipeline_events.meta — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps
     // v110 (several designs per chat): ask_threads.active_design_id — INCREMENTAL_COLUMNS
+    // v111 (run groups): expression indexes for a feature's tickets (featurePipelineIds)
+    if (current < 111 && hasSqliteObject(db, 'table', 'scheduled_runs')) {
+      db.exec(SLICE_FEATURE_INDEX_DDL);
+      db.exec(VERIFY_FEATURE_INDEX_DDL);
+    }
+    // v112 (one home for Shaper picks): every Shaper id's node rows move into wf_shape; the card and PATCH /api/config write there
+    if (current < 112 && hasSqliteObject(db, 'table', 'config_workflow_nodes')) migrateShaperPicksHome(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

@@ -7,8 +7,8 @@ asks; the last names the npm packages worca installs for MCP Test.
 ## ericc-ch/copilot-api
 
 `src/core/bridge/providers/copilot.mjs` carries the GitHub Copilot protocol
-constants — the device-flow client id and scope, the token-exchange endpoint,
-the gateway hosts and the editor request headers — as published in
+constants (the device-flow client id and scope, the token-exchange endpoint,
+the gateway hosts and the editor request headers) as published in
 [ericc-ch/copilot-api](https://github.com/ericc-ch/copilot-api). The
 translation layer under `src/core/bridge/translate/` was written for Worca; the
 same project, together with

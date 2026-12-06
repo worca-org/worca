@@ -2,12 +2,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // Outer isolation that outlives the per-suite before/after: /api/run returns a
 // runId and the orchestrator finishes ASYNC in-process, so a store write can
@@ -31,7 +30,7 @@ const graphBody = (name) => ({
 
 before(async () => {
   // Redirect the global ~/.worca-cc (workflow store) into a sandbox.
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-wfapi-'));
+  homeDir = tmpDir('worca-cc-wfapi-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1'; // keep /api/run offline
@@ -167,7 +166,7 @@ test('POST /api/run accepts a saved workflowId and rejects an unknown one with 4
   })).json();
   await checkRows([
     { name: 'POST /api/run accepts an explicit workflowId', run: async () => {
-      const projectDir = await mkdtemp(join(tmpdir(), 'worca-cc-run-'));
+      const projectDir = tmpDir('worca-cc-run-');
       const r = await fetch(`${base}/api/run`, {
         method: 'POST', headers: JSONH,
         body: JSON.stringify({ projectDir, prompt: 'demo task', mock: true, workflowId: wf.workflow.id }),
@@ -177,7 +176,7 @@ test('POST /api/run accepts a saved workflowId and rejects an unknown one with 4
       await rm(projectDir, { recursive: true, force: true });
     } },
     { name: 'POST /api/run rejects an unknown workflowId -> 400', run: async () => {
-      const projectDir = await mkdtemp(join(tmpdir(), 'worca-cc-run-'));
+      const projectDir = tmpDir('worca-cc-run-');
       const r = await fetch(`${base}/api/run`, {
         method: 'POST', headers: JSONH,
         body: JSON.stringify({ projectDir, prompt: 'demo task', mock: true, workflowId: 'wf_nope' }),
@@ -191,7 +190,7 @@ test('POST /api/run accepts a saved workflowId and rejects an unknown one with 4
 test('PATCH /api/config sets a node model+effort and a feedback cycle count; without projectDir it is a 400', async () => {
   await checkRows([
     { name: 'PATCH /api/config sets a node model+effort and a feedback cycle count', run: async () => {
-      const projectDir = await mkdtemp(join(tmpdir(), 'worca-cc-rc-'));
+      const projectDir = tmpDir('worca-cc-rc-');
       const wfId = 'wf_quickfix';
 
       let r = await fetch(`${base}/api/config`, {
@@ -230,7 +229,7 @@ test('POST /api/workflows rejects a v1 body with 400 and never writes a row', as
     body: JSON.stringify({ name: 'Legacy', steps: [[{ id: 's0_0', key: 'planner' }]], feedbacks: [] }),
   });
   assert.equal(res.status, 400);
-  assert.equal((await res.json()).error, 'v1 pipeline templates are no longer accepted — save a graph (version 2)');
+  assert.equal((await res.json()).error, 'v1 pipeline templates are no longer accepted; save a graph (version 2)');
   const list = await (await fetch(`${base}/api/workflows`)).json();
   assert.equal(list.workflows.some((w) => w.name === 'Legacy'), false);
 });

@@ -2,20 +2,19 @@
 // the usage-limit pause override read from the DB (listUsageLimitPauses) and the `usage-limits-changed` push.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { WebSocket } from 'ws';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const H = 3_600_000;
 let srv, base, wsBase, home, sandboxHome, mod, store, listUsageLimitPauses;
 const prevEnv = {};
 
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-usage-api-'));
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-usage-api-home-'));
+  home = tmpDir('worca-usage-api-');
+  sandboxHome = tmpDir('worca-usage-api-home-');
   for (const k of ['WORCA_HOME', 'HOME', 'USERPROFILE', 'WORCA_MOCK']) prevEnv[k] = process.env[k];
   process.env.WORCA_HOME = home;
   process.env.HOME = sandboxHome;

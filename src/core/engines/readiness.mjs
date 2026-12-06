@@ -21,9 +21,9 @@ async function claudeSignIn() {
   const bin = configuredClaudeBin();
   // A Windows npm shim that cannot be spawned reads as the same hint the run start and the Getting started tile show.
   const hint = explainUnspawnableCli(bin, CLAUDE_CLI);
-  if (hint) return { refusal: hint };
+  if (hint) return { refusal: hint, cause: 'cli' };
   const a = await probeClaudeAuth({ bin });
-  return a.state === 'signed-out' ? { refusal: 'Claude Code is not signed in — run claude, then /login' } : {};
+  return a.state === 'signed-out' ? { refusal: 'Claude Code is not signed in; run claude, then /login', cause: 'signin' } : {};
 }
 
 /** Whether worca's model relay can sign `name`'s calls in a remote sandbox (the credential in the server env: no spawn),
@@ -47,7 +47,7 @@ function sandboxSignIn(name, { backends, env }) {
  *   backends?:()=>object[], env?:object}} [o]
  *   preflights: a test seam replacing adapters' preflight by name. mock: every engine ready, nothing spawned.
  *   backends, env: test seams for the sandbox sign-in (the registered remote backends, the server env).
- * @returns {Promise<Array<{name:string, label:string, ready:boolean, reason:string|null, broker?:true,
+ * @returns {Promise<Array<{name:string, label:string, ready:boolean, reason:string|null, cause?:'missing'|'cli'|'signin', broker?:true,
  *   sandbox?:{titles:string[], ready:boolean, reason:string|null}}>>}
  */
 /** The engines this instance never starts, whatever their sign-in (the credential broker is on): no preflight, nothing
@@ -72,7 +72,9 @@ export async function engineReadiness({ force = false, now = Date.now(), mock = 
     let r;
     try { r = await check({}); } catch (err) { r = { warning: String(err?.message || err) }; }
     const sandbox = sandboxSignIn(e.name, { backends, env });
-    return { name: e.name, label: engineLabel(e.name), ready: !r?.refusal, reason: r?.refusal || r?.warning || null, ...(sandbox ? { sandbox } : {}) };
+    // `cause` (only on a refusal that names one: 'missing' | 'cli' | 'signin') lets a picker word it short.
+    return { name: e.name, label: engineLabel(e.name), ready: !r?.refusal, reason: r?.refusal || r?.warning || null,
+      ...(r?.refusal && r.cause ? { cause: r.cause } : {}), ...(sandbox ? { sandbox } : {}) };
   }));
   storeReadiness(list, now);
   return list;

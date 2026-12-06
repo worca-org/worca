@@ -13,6 +13,7 @@ import { markTile } from './brand-marks.mjs';
 import { openPicker } from './open-picker.mjs';
 import { placeFlyout } from '../side-flyout.mjs';
 import { icon } from '../icons.mjs';
+import { notReadyWord } from './harness-state.mjs';
 
 /** @typedef {{ id: string, name: string, note: string, blocked: boolean, title: string }} ColumnModel */
 /** @typedef {{ key: string, name: string, status: { word: string, tone: 'ok'|'need'|'off', title: string } | null, models: ColumnModel[] }} ColumnProvider */
@@ -31,7 +32,7 @@ function providerStatus(engine, name, models, rawRows, engines) {
     if (!models.length) return { word: 'No models yet', tone: 'off', title: '' };
     const row = Array.isArray(engines) ? engines.find((e) => e && e.name === engine) : null;
     if (!row) return null;
-    return row.ready ? { word: 'Ready', tone: 'ok', title: '' } : { word: 'Not ready', tone: 'off', title: str(row.reason) };
+    return row.ready ? { word: 'Ready', tone: 'ok', title: '' } : { word: notReadyWord(row), tone: 'off', title: str(row.reason) };
   }
   if (rawRows.length && rawRows.every((m) => m.needsSignIn)) return { word: models[0].note, tone: 'need', title: '' };
   return { word: 'Ready', tone: 'ok', title: '' };

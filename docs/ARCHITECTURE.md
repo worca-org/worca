@@ -1,31 +1,31 @@
 # Architecture
 
-You talk to Worca, Worca drives headless agent harnesses — Claude Code by
-default, or Codex, Copilot, Cursor, Gemini CLI, Goose, OpenCode and Qwen Code —
+You talk to Worca, Worca drives headless agent harnesses (Claude Code by
+default, or Codex, Copilot, Cursor, Gemini CLI, Goose, OpenCode and Qwen Code),
 and each harness talks to your model, cloud or on-prem. The host is your laptop
 or a server. Everything is a plugin.
 
-![The Worca stack — clients on top, the Worca host running @worca/app and the
+![The Worca stack; clients on top, the Worca host running @worca/app and the
 headless agent harnesses (Claude Code by default) in the middle, and model
 endpoints at the bottom](screenshots/architecture.png)
 
 - **You** reach the same engine four ways: the web UI, the CLI, the `/worca`
   skill inside Claude Code, and two-way chat (Telegram, Slack, Discord,
   Teams) for driving runs remotely.
-- **`@worca/app`** is one Node process — interactive (web UI) or headless
+- **`@worca/app`** is one Node process; interactive (web UI) or headless
   (CLI, skill, chat-driven server). A deterministic engine sequences the
   agents of your workflow; guardrails, costs & budgets, and plugins wrap
   every run.
-- **Harnesses** — the engine spawns one headless harness CLI process per agent
+- **Harnesses**: the engine spawns one headless harness CLI process per agent
   step (`claude`, `codex`, `copilot`, `cursor-agent`, `gemini`, `goose`,
-  `opencode`, `qwen`), inside the run's own git worktree — or, for a Folder project
+  `opencode`, `qwen`), inside the run's own git worktree; or, for a Folder project
   (or any project on a machine without git), a copy of the folder that you
-  apply back with **Apply to folder** — or, for a run with **No project**, the run's own
+  apply back with **Apply to folder**; or, for a run with **No project**, the run's own
   `work/` folder, whose files become its Artifacts. A run has a default harness
   (Claude Code unless you pick another; the others are beta), and a step whose
-  model pick names a harness runs there instead — see
+  model pick names a harness runs there instead, see
   [Per-step harness](models.md#per-step-harness).
-- **Models** — a model's connection decides which harness can run it. A
+- **Models**: a model's connection decides which harness can run it. A
   harness's own sign-in (Claude's, Codex's ChatGPT sign-in, Copilot's,
   Cursor's, Gemini CLI's, Goose's providers, OpenCode's, Qwen Code's) runs
   only in that harness. Routing env
@@ -52,7 +52,7 @@ ruleReach, ruleKind, unattachableMcp, chat]}`:
   normalizes its own CLI's output.
 - **Capabilities** (`src/core/engines/capabilities.mjs`) are declared, never probed at
   spawn: a missing key means capable, and a literal `false` swaps in the fallback that
-  `CAPABILITY_FALLBACKS` names and writes to the run log — no `resume` ⇒ interrupted
+  `CAPABILITY_FALLBACKS` names and writes to the run log; no `resume` ⇒ interrupted
   nodes re-run fresh, no `systemPromptFlag` ⇒ the system prompt is folded into the user
   prompt, no `cost` ⇒ *cost unknown*, never $0.00.
 - **Guardrails.** `unenforcedRules`/`partialRules` say which deny rules the harness
@@ -79,16 +79,16 @@ ruleReach, ruleKind, unattachableMcp, chat]}`:
 `wf_auto` is a reserved id, never a row. A run started on it gets a bootstrap
 manifest (`auto.status: 'deciding'`), and once the run row and run root exist the
 orchestrator's `_decideTopology()` hook runs the decision loop: one classifier
-call (`src/core/auto/classify.mjs`) — with a bounded read-only look at a detached
+call (`src/core/auto/classify.mjs`), with a bounded read-only look at a detached
 checkout (a 6-call prompt budget under a hard turn cap; the run's own worktree, or
 a throwaway worktree `src/core/auto/repo-look.mjs` lends a Claude Code chat's
 `propose_workflow`; on Claude Code it uses `Read`/`Grep`/`Glob` under `--max-turns`,
 on Codex or Copilot a read-only spawn with its shell off reads through worca's own
 `read_file`/`grep`/`glob` tools, `src/core/engines/codex-files-mcp.mjs`, behind the
 same secret-path denies, its calls capped by the adapter; a chat on any harness but
-Claude Code gets no look) — whose agent vocabulary is built from
+Claude Code gets no look), whose agent vocabulary is built from
 every registry entry's sidecar meta plus the agent file's YAML front matter
-(`src/core/frontmatter.mjs` — never the agent body) returns a small *shape*; the
+(`src/core/frontmatter.mjs`; never the agent body) returns a small *shape*; the
 shared assembler (`src/shared/graph/assemble.mjs`) turns it into a validated v2
 template (it also owns two scheduler-safety rules: `awaitAll` on a parallel
 group's successor and `LOOP_INTO_GROUP`); the matcher (`src/core/auto/match.mjs`)
@@ -105,12 +105,12 @@ While the proposal question is open the run row carries a setup-incomplete resum
 point with the pending proposal, so a pause, a cost cap or a server restart resumes
 into the same proposal without a second classifier call; Accept re-checks for a twin
 before saving a row. The recipe guide (`src/core/auto/recipes.mjs`) is an additive
-ladder — implementer only, + reviewer, + clarify/planner, + refiner — with the web
+ladder (implementer only, + reviewer, + clarify/planner, + refiner) with the web
 test pair, the decomposer and the plan reviewer as signal-gated modifiers.
 
 **Which harness decides.** The classifier is a helper job, like titles and summaries:
 it runs on the run's default harness when that harness runs helpers (Claude Code, Codex,
-Copilot — `helpers` in `src/shared/engine-switch.mjs`), and on Claude Code otherwise
+Copilot; `helpers` in `src/shared/engine-switch.mjs`), and on Claude Code otherwise
 (`helperEngineFor`, `src/core/model-env.mjs`), so an Auto run on Cursor, Gemini CLI,
 Goose, OpenCode or Qwen Code classifies on Claude Code: signed in, or with a model
 routed through an endpoint or provider. A chat's `propose_workflow` is not a run: its
@@ -133,7 +133,7 @@ forced fan-out), so the same row also runs on a project.
 
 **Human in the loop** is per run on a workspace, on by default: a workspace has no stored
 switch, so the run body carries `humanInLoop` (absent ⇒ true), and `--yes`/`auto` still
-forces it off. There is no decomposer on a workspace in this version — the classifier is
+forces it off. There is no decomposer on a workspace in this version; the classifier is
 told not to apply the large-task modifier, because the workspace implementer already runs
 one sub-agent per plan task (cap 8).
 
@@ -146,8 +146,8 @@ schedule, chain or slices yet).
 
 **Agents, scripts and graphs from Chat.** Ask has the Workflows chat's composer tools minus the canvas:
 `draft_agent` and `draft_script` put a draft card in the chat (nothing is written until the user presses Save, or saves
-it from the wizard Edit… opens), and `build_workflow` proposes a whole graph — scripts, gates, drafted keys, explicit
-wires — validated and laid out by `src/core/ask/composer-deps.mjs` on a working copy that starts from the empty
+it from the wizard Edit… opens), and `build_workflow` proposes a whole graph (scripts, gates, drafted keys, explicit
+wires) validated and laid out by `src/core/ask/composer-deps.mjs` on a working copy that starts from the empty
 template and the thread's own still-proposed draft cards. Its card (`ui/public/ask-composer-cards.mjs`, DOM shared with
 the Workflows chat through `ui/public/workflows/card-views.mjs`) saves the drafts it uses first, then the graph through
 the composer's Save path (`saveGraphWorkflow`, origin `auto`), and starts the same workflow-card event turn as
@@ -157,7 +157,7 @@ start no turn: the context header's `cards:` line reports their state.
 ## A gated node re-fires only when its gate re-opens
 
 A node with its `await` port wired re-fires when the **gate** is fresh, or when a
-fresh token arrives on one of its own loop inputs — not on any fresh input.
+fresh token arrives on one of its own loop inputs; not on any fresh input.
 Without that rule a gated node re-ran on a payload from inside a fix loop, i.e.
 concurrently with the very check it was waiting on, and its verdict could end the
 run while that check was still in flight.

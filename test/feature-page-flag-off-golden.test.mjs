@@ -11,11 +11,11 @@
 //   (cd "$D" && UPDATE_FEATURE_PAGE_GOLDEN=1 node tools/test.mjs test/feature-page-flag-off-golden.test.mjs)
 //   cp "$D/test/fixtures/shaper/feature-page-flag-off-golden.json" test/fixtures/shaper/
 // Do NOT regenerate it on a later tree: it is the proof that flag-off output never moved.
+// One exception (2026-12-05): run tags became "Tags", so the group page's Details row reads "Tags" where it read
+// "Labels". Recaptured once on the changed tree; the only difference in every case is that dt word.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { bootApp } from './helpers/run-page-boot.mjs';
@@ -23,6 +23,7 @@ import { getDb } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { createSliceFeature, featureView } from '../src/core/shape/features.mjs';
 import { applyFlags } from '../ui/public/flags.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const FIXTURE = new URL('./fixtures/shaper/feature-page-flag-off-golden.json', import.meta.url);
 const CAPTURED_AT = '94de52ef8';
@@ -42,7 +43,7 @@ after(() => { if (UPDATE) writeFileSync(FIXTURE, `${JSON.stringify(golden, null,
 
 const withFlag = async (on, fn) => {
   const prev = process.env.WORCA_FLAGS;
-  try { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS; return await fn(); }
+  try { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns'; return await fn(); }
   finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
 };
 
@@ -54,7 +55,7 @@ OUTLINE.slices[0].requirements = ['R-po-1'];
 OUTLINE.slices[1].requirements = ['R-po-2'];
 
 test('D3 golden: a marked feature\'s ship.smallRuns entries keep dev\'s keys with the flag off', async () => {
-  const project = mkdtempSync(join(tmpdir(), 'worca-feature-page-golden-proj-'));
+  const project = tmpDir('worca-feature-page-golden-proj-');
   try {
     seedPipelineRow({ id: 'fgold-marked', projectKey: projectKey(project), status: 'done', title: 'fgold-marked', branch: { source: 'main', feature: 'feat/fgold' } });
     getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?').run(JSON.stringify({ smallRuns: true }), 'fgold-marked');

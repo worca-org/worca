@@ -7,13 +7,13 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { existsSync, mkdtempSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gatherFacts } from '../src/core/worca-levels/facts.mjs';
 import { WORCA_LEVEL_COUNT } from '../src/shared/worca-levels.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const home = useTempHome(after);
 const REAL_HOME = process.env.HOME;
@@ -47,7 +47,7 @@ const live = (key) => store.readPerson(key)?.live ?? null;
 before(async () => {
   process.env.WORCA_MOCK = '1';
   process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
-  repoDir = mkdtempSync(join(tmpdir(), 'worca-cc-live-plugin-'));
+  repoDir = tmpDir('worca-cc-live-plugin-');
   cleanup.push(repoDir);
   writeFileSync(join(repoDir, 'worca-cc-plugin.json'), JSON.stringify({ name: 'live-src', version: '0.1.0', description: 'live fixture',
     taskSources: [{ id: 'main', displayName: 'Live', module: './connector/index.mjs', configSchema: [], inputs: [{ key: 'task', type: 'task-browser', label: 'Task' }] }] }));
@@ -108,7 +108,7 @@ test('plugin install: a failed install records nothing; a successful one records
 });
 
 test('workspace create: a rejected create records nothing; a created one records spaces with one poke', async () => {
-  const dirs = [0, 1, 2].map((i) => { const d = mkdtempSync(join(tmpdir(), `worca-cc-live-ws${i}-`)); writeFileSync(join(d, 'n.txt'), 'n\n'); cleanup.push(d); return d; });
+  const dirs = [0, 1, 2].map((i) => { const d = tmpDir(`worca-cc-live-ws${i}-`); writeFileSync(join(d, 'n.txt'), 'n\n'); cleanup.push(d); return d; });
   for (const [i, d] of dirs.entries()) assert.equal((await call('POST', '/api/projects', { name: `Live ${i}`, path: d })).status, 200);
 
   const rejected = await pokesDuring(() => call('POST', '/api/workspaces', { name: 'Live WS', projectPaths: [dirs[0]] }));

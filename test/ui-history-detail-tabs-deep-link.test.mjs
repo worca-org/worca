@@ -52,14 +52,15 @@ test('the WORKTREE card reads retained while running and flips released -> retai
 
       const sec = secOf(doc, 'overview');
       assert.equal(sec.hidden, false, 'results-null -> Overview is the default tab');
-      assert.match(sec.querySelector('.hd-ov-wt .hd-ov-wt-state').textContent, /^released$/,
-        'the deep-link stub carries no retainedWork');
+      // Run page restyle run 08 (C9): the Details strip's Worktree cell, its word capitalised.
+      const word = () => sec.querySelector('.rov-strip > [data-fact="worktree"] > .rd-kv-v').firstChild.textContent;
+      assert.equal(word(), 'Released', 'the deep-link stub carries no retainedWork');
 
       await deliverRows(ctx, [retainedRow()]);
       assert.equal(secOf(doc, 'overview'), sec, 'the SAME section node is repainted in place');
       assert.equal(sec.hidden, false, 'and the user never left the tab');
-      assert.equal(sec.querySelector('.hd-ov-wt .hd-ov-wt-state').textContent, 'retained');
-      assert.equal(sec.querySelectorAll('.hd-ov-wt').length, 1, 'the repaint replaces, never stacks');
+      assert.equal(word(), 'Retained');
+      assert.equal(sec.querySelectorAll('.rov-strip > [data-fact="worktree"] > .rd-kv-v > .copy-btn').length, 1, 'the repaint replaces, never stacks');
     } },
     { name: 'the WORKTREE card reads retained while the run is still running', run: async () => {
       // Running pipelines DO appear in History (listAllPipelines filters only
@@ -73,9 +74,12 @@ test('the WORKTREE card reads retained while running and flips released -> retai
       assert.ok(ctx.calls.some((c) => c.url.endsWith('/api/history')), 'History re-read this row\'s box');
       assert.ok(ctx.calls.some((c) => c.url.endsWith(DETAIL_URL)), 'the detail was fetched for this row');
       const sec = secOf(ctx.window.document, 'overview');
-      const row = sec.querySelector('.hd-ov-wt');
-      assert.equal(row.querySelector('.hd-ov-wt-state').textContent, 'retained');
-      assert.match(row.textContent, /\/tmp\/wt/, 'and it names the worktree it just called retained');
+      const cell = sec.querySelector('.rov-strip > [data-fact="worktree"] > .rd-kv-v');
+      assert.equal(cell.firstChild.textContent, 'Retained');
+      const copy = cell.querySelector('.copy-btn');
+      assert.equal(copy.title, '/tmp/wt', 'and it names the worktree it just called retained');
+      assert.match(copy.textContent, /\/tmp\/wt/, 'in the labelled copy button');
+      assert.equal(copy.classList.contains('hd-branch-copy'), false, 'never the header\'s branch copy');
     } },
   ]);
 });

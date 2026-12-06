@@ -3,8 +3,7 @@
 // a changed default never reaches an older run.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
@@ -16,10 +15,11 @@ import { generateTitle } from '../src/core/title.mjs';
 import { mockSpawnLog } from '../src/core/claude-runner.mjs';
 import { listModels, _setRoleAuthForTests, _resetRoleAuthForTests } from '../src/core/config.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const whome = useTempHome(after);
 const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK, TITLE: process.env.WORCA_TITLE_MODEL };
-const home = mkdtempSync(join(tmpdir(), 'worca-util-home-'));
+const home = tmpDir('worca-util-home-');
 process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 delete process.env.WORCA_TITLE_MODEL;
 after(() => {
@@ -101,7 +101,7 @@ test('classifier: off Claude the slot names a catalog model of the run engine, e
 });
 
 test('title: Codex takes its slot; a Claude project override replaces the Settings pick; Claude without one is unchanged', async () => {
-  const cwd = mkdtempSync(join(tmpdir(), 'worca-util-title-'));
+  const cwd = tmpDir('worca-util-title-');
   mockSpawnLog.length = 0;
   await generateTitle('Fix the login bug', { cwd, mock: true, engine: 'codex', model: 'gpt-5.5', effort: 'low' });
   assert.deepEqual(mockSpawnLog.at(-1), { engine: 'codex', sandbox: 'read-only', model: 'gpt-5.5' });
@@ -111,7 +111,7 @@ test('title: Codex takes its slot; a Claude project override replaces the Settin
   assert.equal(mockSpawnLog.at(-1).model, 'claude-haiku-5-5', 'no setting, no run model: Worca\'s Quick default');
   rmSync(cwd, { recursive: true, force: true });
 
-  const projectDir = mkdtempSync(join(tmpdir(), 'worca-util-run-'));
+  const projectDir = tmpDir('worca-util-run-');
   writeUser({ utilityModels: { codex: { title: { model: 'gpt-5.5', effort: 'low' }, memoryDefrag: { model: 'gpt-5.5', effort: 'medium' }, workspaceScan: { model: 'gpt-5.6-luna' } } } });
   const codexRun = createOrchestrator({ projectDir, claude: { mock: true, engine: 'codex' } });
   assert.equal((await codexRun._titleGenOpts()).model, 'gpt-5.5');
@@ -130,7 +130,7 @@ test('title: Codex takes its slot; a Claude project override replaces the Settin
 });
 
 test('memory defragment and workspace scan follow their own run\'s engine', async () => {
-  const projectDir = mkdtempSync(join(tmpdir(), 'worca-util-defrag-'));
+  const projectDir = tmpDir('worca-util-defrag-');
   writeUser({ utilityModels: { codex: { memoryDefrag: { model: 'gpt-5.5', effort: 'medium' }, workspaceScan: { model: 'gpt-5.6-luna' } } }, memory: { defrag: { model: 'claude-sonnet-5', effort: 'high' } } });
   const codexDefrag = createOrchestrator({ projectDir, workflowId: 'wf_memory_defrag', memoryScope: 'project', claude: { mock: true, engine: 'codex' } });
   assert.deepEqual((await codexDefrag._defragAgentPair()).pair, { model: 'gpt-5.5', effort: 'medium' });
@@ -178,7 +178,7 @@ test('requirementsInterview: assertRequirementsInterviewInput and the codex job 
 test('secondOpinion: Claude reads secondOpinionModel, Codex its utilityModels job; user-only; no model role', async () => {
   const { settingEntry, assertProjectSettingsPatch } = await import('../src/core/settings-cascade.mjs');
   const { roleOf, roleOfSettingId, roleOfJob } = await import('../src/shared/model-roles.mjs');
-  const projectDir = mkdtempSync(join(tmpdir(), 'worca-util-2nd-'));
+  const projectDir = tmpDir('worca-util-2nd-');
   assert.deepEqual(utilityModelFor('claude', 'secondOpinion'), { model: null, effort: null, source: 'default' });
   writeUser({ secondOpinionModel: { model: 'claude-haiku-4-5', effort: 'high' }, utilityModels: { codex: { secondOpinion: { model: 'gpt-5.5', effort: 'low' } } } });
   assert.deepEqual(utilityModelFor('claude', 'secondOpinion'), { model: 'claude-haiku-4-5', effort: 'high', source: 'user' });

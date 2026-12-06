@@ -3,9 +3,8 @@
 // per-agent picks (requestOptions). A mockup attached to run 1 must reach runs 2..N.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { link, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -15,6 +14,7 @@ import { scheduleStageDir } from '../src/core/scheduler.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { requestOptions } from '../src/core/shape/features.mjs';
 import { runBodyFromCard } from '../src/core/chat/card-render.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-run-inherit-');
 
@@ -28,7 +28,7 @@ const setPicked = (id, runOverlay) => setManifest(id, { runOverlay });
 const runDirOf = (p) => p.dir;   // createPipeline's run folder
 /** A file outside the run folder its agent could not read, and links to it put in the run's extras folder. */
 async function plantLinks(runDir) {
-  const scratch = await mkdtemp(join(tmpdir(), 'worca-run-inherit-secret-'));
+  const scratch = tmpDir('worca-run-inherit-secret-');
   dirs.push(scratch);
   const secret = join(scratch, 'secret.txt');
   await writeFile(secret, 'not for the agent\n');
@@ -46,7 +46,7 @@ const SETUP = {
 
 async function runWithFiles(setup = SETUP) {
   const projectDir = gitDir('run-inherit');
-  const scratch = await mkdtemp(join(tmpdir(), 'worca-run-inherit-files-'));
+  const scratch = tmpDir('worca-run-inherit-files-');
   dirs.push(projectDir, scratch);
   const mockup = join(scratch, 'mockup.html');
   await writeFile(mockup, '<h1>mockup</h1>\n');
@@ -91,7 +91,7 @@ test("stageFeatureFiles: an extras folder swapped for the agent's own, holding a
   const { rename, mkdir } = await import('node:fs/promises');
   await rename(join(runDir, 'extras'), join(runDir, 'extras-moved'));
   await mkdir(join(runDir, 'extras'));
-  const scratch = await mkdtemp(join(tmpdir(), 'worca-run-inherit-secret-'));
+  const scratch = tmpDir('worca-run-inherit-secret-');
   dirs.push(scratch);
   await writeFile(join(scratch, 'secret.txt'), 'secret\n');
   await symlink(join(scratch, 'secret.txt'), join(runDir, 'extras', 'mockup.html'));

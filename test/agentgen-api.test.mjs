@@ -16,14 +16,14 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { WebSocket } from 'ws';
 
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after); // outlives the per-suite hooks (background gen scratch writes)
 
@@ -35,14 +35,14 @@ const created = [];
 
 before(async () => {
   // A throwaway git repo to absorb anything cwd-relative (belt-and-braces).
-  cwdSandbox = mkdtempSync(join(tmpdir(), 'worca-cc-agentgenapi-cwd-'));
+  cwdSandbox = tmpDir('worca-cc-agentgenapi-cwd-');
   const g = (a) => spawnSync('git', a, { cwd: cwdSandbox });
   g(['init', '-q', '-b', 'main']); g(['config', 'user.email', 't@t']); g(['config', 'user.name', 't']);
   writeFileSync(join(cwdSandbox, 'README.md'), '# sandbox\n');
   g(['add', '-A']); g(['commit', '-qm', 'init']);
   process.chdir(cwdSandbox);
 
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-agentgenapi-'));
+  homeDir = tmpDir('worca-cc-agentgenapi-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';

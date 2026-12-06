@@ -8,7 +8,7 @@ import { ASK_ID_RE, findCard as askFindCard, getThread as askGetThread } from '.
 import { failedBecauseSignedOut } from '../../../src/core/claude-auth.mjs';
 import { readPrRemotePrefs, setPrRemotePrefs } from '../../../src/core/config.mjs';
 import { recordRunRelease, releaseVersionHint } from '../../../src/core/draft-release.mjs';
-import { FORGE_LABEL, forgeOfPrUrl, watchablePrUrl } from '../../../src/core/forge.mjs';
+import { FORGE_LABEL, forgeOfPrUrl } from '../../../src/core/forge.mjs';
 import { anyPrHost, hasGh, listRemoteBranches, listRemotes, prBaseBranch, prChecks, prMergeable, prProviderFor } from '../../../src/core/git-info.mjs';
 import { INTERACTIVE_TTL_MS, commitsBetween, fetchRemote, isSafeBranchName, isSafeRemoteName } from '../../../src/core/git-sync.mjs';
 import { actorOf, byActor } from '../../../src/core/identity.mjs';
@@ -228,7 +228,7 @@ async function createPrRoute(req, res, body, done) {
   let watching;
   if (body.watch === true) {
     watching = false;
-    if (watchablePrUrl(pr.url)) {
+    if (forgeOfPrUrl(pr.url)) {
       try {
         const w = setWatch({ prUrl: pr.url, pipelineId: pipelineIdForPr, memberKey: memberKey || '', pushRemote, enabled: true, enabledBy: actorOf(req) });
         watching = !!w.enabled;
@@ -246,7 +246,9 @@ function watchView(w) {
   return { watching: !!w?.enabled, status: w?.status || null, reason: w?.reason || null, activePipelineId: w?.activePipelineId || null,
     resolving: !!w?.pending?.conflict && w.pending.conflict.why !== 'behind',
     // A merge-first fix: the PR is behind its base and the base head passes the checks failing here.
-    mergingBase: w?.pending?.conflict?.why === 'behind' ? w.pending.conflict.base || null : null };
+    mergingBase: w?.pending?.conflict?.why === 'behind' ? w.pending.conflict.base || null : null,
+    // The fix runs the watch claimed (+1 each): the run page's "Watch stopped after N fix runs". 0 with no watch.
+    fixRuns: Number(w?.fixRuns) || 0 };
 }
 async function prWatchTarget(src, res) {
   const resolved = await resolvePrPipeline(src, res); if (!resolved) return null;
@@ -256,8 +258,11 @@ async function prWatchTarget(src, res) {
   const pr = target.memberKey
     ? readMemberPrStates(state.id || id)[target.memberKey]
     : readPrState(state.id || id);
-  if (!pr?.url || pr.state !== 'OPEN' || !watchablePrUrl(pr.url)) { badRequest(res, 'an open GitHub, Azure DevOps or Bitbucket pull request is required'); return null; }
-  return { state, id: state.id || id, target, pr };
+  // The gate is a recognized forge: every forge Worca automates (GitHub, Azure DevOps, Bitbucket Cloud and
+  // Bitbucket Server, #1792) has a real checks read and can be followed by PR Watch.
+  const forge = forgeOfPrUrl(pr?.url);
+  if (!pr?.url || pr.state !== 'OPEN' || !forge) { badRequest(res, 'an open GitHub, Azure DevOps or Bitbucket pull request is required'); return null; }
+  return { state, id: state.id || id, target, pr, forge };
 }
 app.get('/api/pr/watch', async (req, res) => {
   try { const t = await prWatchTarget(req.query, res); if (t) res.json(watchView(getWatch(t.pr.url))); }
@@ -345,7 +350,7 @@ app.post('/api/pr/describe', async (req, res) => {
   const life = new AbortController();
   res.on('close', () => { if (!res.writableEnded) life.abort(); });
   try {
-    const forge = body.forge === 'azure' || body.forge === 'bitbucket' ? body.forge : 'github';
+    const forge = body.forge === 'azure' || body.forge === 'bitbucket' || body.forge === 'bitbucket-server' ? body.forge : 'github';
     const text = await generatePrDescription(key, state.id || id, { baseBranch, signal: life.signal, forge });
     res.json({ ok: true, body: text });
   } catch (err) {

@@ -3,14 +3,14 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 let osHome, mod, store, srv, base, project;
@@ -22,7 +22,7 @@ let n = 0;
 const nextCardId = () => `card_${String(++n).padStart(8, '0')}`;
 
 before(async () => {
-  osHome = await mkdtemp(join(tmpdir(), 'worca-cc-actcards-os-'));   // settings.json lives under the OS home
+  osHome = tmpDir('worca-cc-actcards-os-');   // settings.json lives under the OS home
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK']) prevEnv[k] = process.env[k];
   process.env.HOME = osHome; process.env.USERPROFILE = osHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -87,11 +87,11 @@ test('receipt Revert after the user changed it again: 409 CHANGED_SINCE, nothing
   assert.equal((await post('/api/settings', { theme: 'light' })).status, 200);
   const r = await cardPost(s, { state: 'reverted' });
   assert.equal(r.status, 409);
-  assert.deepEqual(await r.json(), { error: 'Changed since — not reverted', code: 'CHANGED_SINCE' });
+  assert.deepEqual(await r.json(), { error: 'Changed since: not reverted', code: 'CHANGED_SINCE' });
   assert.equal((await get('/api/settings')).theme, 'light');
   const card = store.findCard(s.threadId, s.cardId).block;
   assert.equal(card.state, 'applied');
-  assert.deepEqual(card.card.result, { code: 'CHANGED_SINCE', error: 'Changed since — not reverted' });
+  assert.deepEqual(card.card.result, { code: 'CHANGED_SINCE', error: 'Changed since: not reverted' });
   await post('/api/settings', { theme: '' });
 });
 

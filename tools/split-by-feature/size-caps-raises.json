@@ -70,5 +70,7 @@
   { "file": "ui/server.mjs", "from": 10577, "to": 10588, "commit": "c3468f083",
     "why": "Secret vault slice 6 (on c3468f083): the start-time vault settle and migration call (2 lines), the import of the two flag helpers (1 line) and the flag-change handler that primes the key and migrates on the off-to-on edge (8 more lines than the one-line handler before); measured with wc -l on this branch merged with dev a2891abf7" },
   { "file": "ui/server.mjs", "from": 10922, "to": 10936, "commit": "4663003ae",
-    "why": "Secret vault (#1521) rebased onto dev a3cd8b9cc: the same 14 lines the three raises above recorded on the older dev (10574 to 10588: the startSecretsProbe and flag-helper imports, the probe call in the listen callback, the boot settle and migration call, the flag-change handler), now on top of the #1619 integration cap; measured with readServerSource on the rebase" }
+    "why": "Secret vault (#1521) rebased onto dev a3cd8b9cc: the same 14 lines the three raises above recorded on the older dev (10574 to 10588: the startSecretsProbe and flag-helper imports, the probe call in the listen callback, the boot settle and migration call, the flag-change handler), now on top of the #1619 integration cap; measured with readServerSource on the rebase" },
+  { "file": "ui/server.mjs", "from": 10936, "to": 10945, "commit": "0262861a0",
+    "why": "Chat runs: source branch gets four options (#1820) merged onto dev 0262861a0: the Fixed branch check and the same-name check of a branch the gate fills in on the start route (net 9 lines more than dev), the chatSourceBranchFixed pass-through on clone and settings, and the source-branch mode on the Ask context; measured with wc -l on this branch merged with dev"}
 ]

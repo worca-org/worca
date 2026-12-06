@@ -1,12 +1,12 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkConflictMerge } from '../src/core/git-info.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
-const dir = mkdtempSync(join(tmpdir(), 'conflict-merge-'));
+const dir = tmpDir('conflict-merge-');
 after(() => rmSync(dir, { recursive: true, force: true }));
 const git = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' } }).trim();
 const commit = (file, text, msg) => { writeFileSync(join(dir, file), text); git('add', file); git('commit', '-qm', msg); return git('rev-parse', 'HEAD'); };

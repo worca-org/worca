@@ -3,8 +3,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
-import { mkdtemp, writeFile, readFile, chmod } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile, readFile, chmod } from 'node:fs/promises';
 import { join, resolve, isAbsolute } from 'node:path';
 import {
   buildAskSpawnOptions, buildMcpConfig, buildMockMarkers, MCP_FORWARD_ENV,
@@ -168,7 +167,7 @@ test('memoryDir: the mount rides --add-dir plus the CLAUDE_CODE_ADDITIONAL_DIREC
 // ONE fake bin dumps both argv and env; one runClaude spawn (with a memoryDir and a caller
 // modelEnv) feeds the argv, env and memory-mount rows.
 test('fake bin: the recipe (with a memoryDir) reaches the spawned argv and env — flags, --add-dir last, sandbox var wins, CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1, WORCA_* scrubbed except WORCA_HOST_PID and WORCA_TEST_CONCURRENCY', POSIX_SHIM, async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'worca-ask-spawn-'));
+  const dir = tmpDir('worca-ask-spawn-');
   const envOut = join(dir, 'env.txt');
   const argvOut = join(dir, 'argv.txt');
   const bin = join(dir, 'fake-claude.sh');
@@ -316,6 +315,7 @@ test('webKeyVar refuses reserved and malformed key var names defensively (any ca
 import { createHash } from 'node:crypto';
 import { sandboxNote } from '../src/core/ask/spawn.mjs';
 import { keepListNames } from '../src/core/mcp/keep-list.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const sha = (t) => createHash('sha256').update(t).digest('hex');
 const REG = () => ({
@@ -385,6 +385,12 @@ test('§9.2 buildAskSpawnOptions registry: ToolSearch, grants, spawnEnv, redactV
   const args = buildClaudeArgs(o);
   assert.equal(args[args.indexOf('--tools') + 1], 'Task,Read,Grep,Glob,ToolSearch');
   assert.equal(args[args.indexOf('--allowedTools') + 1], 'Task,Read,Grep,Glob,ToolSearch,mcp__worca,mcp__postgres-ro_billing,mcp__sentry_billing');
+});
+
+test('a result with no copies still hands the chat spawn MCP_TIMEOUT (worca\'s own server), and nothing else', () => {
+  const none = { ...EMPTY(), env: { MCP_TIMEOUT: '60000' } };
+  assert.deepEqual(buildAskSpawnOptions({ ...base(), registry: none }).spawnEnv, { MCP_TIMEOUT: '60000' });
+  assert.deepEqual(buildAskSpawnOptions({ ...base(), registry: { ...none, env: { MCP_TIMEOUT: '45000' } } }).spawnEnv, { MCP_TIMEOUT: '45000' });
 });
 
 test('§5.5.1 a stdio copy adds the keep-list names present in worca\'s env to envAllowlist (every LC_*, REQUESTS_CA_BUNDLE); http-only adds none', (t) => {

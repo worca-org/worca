@@ -1,7 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { setNodeModel, setWireCycles, setStep } from '../src/core/config.mjs';
@@ -11,9 +10,10 @@ import {
   writeGraphWorkflow, readWorkflow, resolveGraph, workspaceVariants, workflowNodeDefaults,
   setWorkflowNodeDefaults, assertRunnableWorkflow,
 } from '../src/core/workflows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-const projectDir = mkdtempSync(join(tmpdir(), 'worca-cc-rg-'));
+const projectDir = tmpDir('worca-cc-rg-');
 const REG = () => loadAgentRegistry(undefined, { userAgentsDir: null });
 const GRAPH = (over = {}) => ({
   name: 'RG', domain: 'coding',
@@ -83,11 +83,11 @@ test('refusals: unknown key, un-ported sidecar, placeable:false', async () => {
   const ghost = GRAPH();
   ghost.nodes = ghost.nodes.map((n) => (n.id === 'n_plan' ? { ...n, key: 'ghost' } : n));
   const { id } = await writeGraphWorkflow({ ...ghost, id: 'wf_ghost' });
-  await assert.rejects(() => resolveGraph(projectDir, id, REG()), /unknown agent "ghost" — no such key in the registry/);
+  await assert.rejects(() => resolveGraph(projectDir, id, REG()), /unknown agent "ghost"; no such key in the registry/);
   const legacy = { ...REG(), planner: { ...REG().planner, inputs: undefined, outputs: undefined } };
   const { id: id2 } = await writeGraphWorkflow({ ...GRAPH(), id: 'wf_legacy' });
   await assert.rejects(() => resolveGraph(projectDir, id2, legacy),
-    /agent "planner" has no v2 ports — port its sidecar to metaVersion 2/);
+    /agent "planner" has no v2 ports; port its sidecar to metaVersion 2/);
   const scanner = GRAPH();
   scanner.nodes = scanner.nodes.map((n) => (n.id === 'n_plan' ? { ...n, key: 'workspaceScanner' } : n));
   const { id: id3 } = await writeGraphWorkflow({ ...scanner, id: 'wf_scanner' });
@@ -143,7 +143,7 @@ test('workflowNodeDefaults / setWorkflowNodeDefaults on a v2 row rewrite graph.n
 
 /** A script layer with one node-runtime script; `passAt` and a required `cmd` param. */
 function scriptLayer() {
-  const sdir = mkdtempSync(join(tmpdir(), 'worca-rg-scripts-'));
+  const sdir = tmpDir('worca-rg-scripts-');
   writeFileSync(join(sdir, 'runTests.mjs'), 'export default async () => ({ summary: "ok" });\n');
   writeFileSync(join(sdir, 'runTests.meta.json'), JSON.stringify({
     key: 'runTests', metaVersion: 2, runtime: 'node', file: 'runTests.mjs', timeoutMs: 20000,
@@ -201,7 +201,7 @@ test('resolveGraph: a script node resolves to a script ctx (merged params, timeo
 test('resolveGraph: an unknown script key throws the registry sentence; the run gate validates with scripts', async () => {
   const { scripts } = scriptLayer();
   const { id } = await writeGraphWorkflow({ ...SCRIPT_GRAPH({ params: { cmd: 'x' } }), id: 'wf_rg_script3' });
-  await assert.rejects(resolveGraph(projectDir, id, REG(), undefined, { scripts: {} }), { message: 'unknown script "runTests" — no such key in the registry' });
+  await assert.rejects(resolveGraph(projectDir, id, REG(), undefined, { scripts: {} }), { message: 'unknown script "runTests"; no such key in the registry' });
   await assert.rejects(assertRunnableWorkflow(id, { registry: REG(), scripts: {} }), (e) => e.code === 'INVALID_GRAPH' && /unknown script "runTests"/.test(e.message));
   const live = await assertRunnableWorkflow(id, { registry: REG(), scripts });
   assert.equal(live.id, id);

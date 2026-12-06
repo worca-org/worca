@@ -283,7 +283,7 @@ test('a chat-context block shows collapsed above the bubble: the reply, history 
   const link = box.querySelector('a.ask-user-context-link');
   assert.equal(link.getAttribute('href'), 'https://discord.com/channels/G1/C1/111');
   assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
-  assert.deepEqual([...box.querySelectorAll('.ask-user-context-f')].map((n) => n.textContent), ['notes.md', 'big.zip — not saved: this file type cannot be attached']);
+  assert.deepEqual([...box.querySelectorAll('.ask-user-context-f')].map((n) => n.textContent), ['notes.md', 'big.zip: not saved: this file type cannot be attached']);
   assert.equal(users[1].querySelector('.ask-user-bubble'), null, 'no empty bubble under a context-only message');
   assert.equal(users[1].querySelector('summary').textContent, 'Context from Discord: reply to Alice');
   assert.equal(users[2].querySelector('summary').textContent, 'Context from Slack: reply to Alice');

@@ -57,7 +57,7 @@ test('createAgent rejects a builtin-key collision and an empty markdown', async 
 test('createAgent refuses a key that differs from an existing agent only in case: one <key>.md on macOS and Windows', async () => {
   await assert.rejects(
     () => createAgent({ meta: { ...META, key: 'DocsWriter', displayName: 'DocsWriter' }, markdown: '# a different agent\n' }),
-    (e) => e.code === 'DUPLICATE' && /an agent "docsWriter" already exists — agent keys differ only in case/.test(e.message));
+    (e) => e.code === 'DUPLICATE' && /an agent "docsWriter" already exists; agent keys differ only in case/.test(e.message));
   assert.equal(await readFile(join(userAgentsDir(), 'docsWriter.md'), 'utf8'), MD, 'the existing agent is untouched');
   await assert.rejects(() => createAgent({ meta: { ...META, key: 'Planner' }, markdown: MD }), (e) => e.code === 'DUPLICATE', 'a built-in twin too');
 });
@@ -110,7 +110,7 @@ test('createAgent 400s with the meta v2 rule text, one rule per broken field', a
     [{ ...META, metaVersion: undefined, displayName: 'No Version' }, /sidecar requires metaVersion 2/],
     [{ ...META, displayName: 'No Out', outputs: [] }, /at least one output port is required/],
     [{ ...META, displayName: 'Await In', inputs: [{ id: 'await', type: 'md' }] },
-      /port id "await" is reserved \u2014 the engine synthesizes the await gate port on every agent node/],
+      /port id "await" is reserved; the engine synthesizes the await gate port on every agent node/],
     [{ ...META, displayName: 'Bad Id', inputs: [{ id: 'Plan Two', type: 'md' }] }, /bad port id "Plan Two"/],
     [{ ...META, displayName: 'Dup Id', inputs: [{ id: 'plan', type: 'md' }, { id: 'plan', type: 'json' }] },
       /duplicate port id "plan"/],
@@ -410,7 +410,7 @@ test('a variant whose sidecar cannot be written is warned about, not thrown', {
   // POSIX reports EACCES for a 0444 file; Windows reports EPERM for the same.
   assert.equal(out.warnings.length, 1, JSON.stringify(out.warnings));
   assert.match(out.warnings[0],
-    /^workspace variant "lockZws" could not adopt the new ports \(write failed: (EACCES|EPERM)\) — re-point it by hand$/);
+    /^workspace variant "lockZws" could not adopt the new ports \(write failed: (EACCES|EPERM)\); re-point it by hand$/);
   assert.equal(JSON.parse(await readFile(join(userAgentsDir(), 'lockBase.meta.json'), 'utf8')).inputs.length, 2,
     'the base save STANDS: a variant write failure never rolls it back');
 });

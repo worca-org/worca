@@ -71,7 +71,7 @@ export function renderDone(meta, payload = {}) {
     const isError = severity === 'error';
     const reason = payload.reason ? (describePauseReason(payload.reason) || payload.reason) : null;
     const parts = head(isError ? '\u{1F534}' : '⏸', meta);
-    parts.push(`   **Status:** paused${reason ? ` — ${reason}` : ''}`);
+    parts.push(`   **Status:** paused${reason ? `: ${reason}` : ''}`);
     if (payload.detail && payload.reason) {
       // Already bounded (PAUSE_DETAIL_MAX, middle-clipped so the runner's trailing
       // cause survives) — a head clip here would throw exactly that tail away.
@@ -175,7 +175,7 @@ export function renderQuestion(meta, payload = {}) {
       return `${g?.id}: ${clip120(g?.why)}${k === 'plain' ? '' : ` (${gapKindChip(k, criteria)})`}`;
     });
     capped(Array.isArray(stop.decided) ? stop.decided : [], (a) => `${a?.id} → fix · ${ANSWERED_BY_WORDS.away}`);
-    parts.push(`   Reply: \`/retry ${ref}\` — ${GAP_REPLY_WORDS.retry} · ${gapAnswerWords(meta.hasChat, { criteria })}`);
+    parts.push(`   Reply: \`/retry ${ref}\`: ${GAP_REPLY_WORDS.retry} · ${gapAnswerWords(meta.hasChat, { criteria })}`);
     return mdMsg(parts.join('\n'), 'warning');
   }
 
@@ -196,7 +196,7 @@ export function renderQuestion(meta, payload = {}) {
     // is tap-to-copy on Telegram, so the whole command — ref included — is one tap.
     const giveUp = giveUpOption(payload.recovery?.options).id === 'abort' ? 'abort the run' : 'pause the run';
     parts.push(kind === 'gate'
-      ? `   Reply: \`/approve ${ref}\` — no more cycles, continue · \`/retry ${ref}\` — run another cycle`
+      ? `   Reply: \`/approve ${ref}\`: no more cycles, continue · \`/retry ${ref}\`: run another cycle`
       : `   Reply: \`/approve ${ref}\` to retry · \`/abort ${ref}\` to ${giveUp}`);
     return mdMsg(parts.join('\n'), 'warning');
   }
@@ -226,7 +226,7 @@ export function renderQuestion(meta, payload = {}) {
     } catch {
       // A junk envelope must still NOTIFY — the notifier's guard would otherwise
       // swallow the throw and the user would never learn a run is waiting.
-      projection = `${String(payload.title || payload.form || 'form')}${payload.agent ? ` — ${payload.agent}` : ''}`;
+      projection = `${String(payload.title || payload.form || 'form')}${payload.agent ? ` (${payload.agent})` : ''}`;
     }
     for (const line of projection.split('\n')) parts.push(line ? `   ${line}` : '');
     if (webOnly) parts.push('   Answer this form in the worca web UI.');
@@ -268,7 +268,7 @@ export function renderAway(text) {
 export function renderPrWatch({ kind = 'needs-person', title = 'Pull request', message = '' } = {}) {
   const icon = kind === 'published' ? '✅' : kind === 'started' ? '🔧' : '⚠️';
   const severity = kind === 'needs-person' ? 'warning' : 'info';
-  return mdMsg(`${icon} **PR watch — ${String(title).slice(0, 80)}:** ${String(message).slice(0, 300)}`, severity);
+  return mdMsg(`${icon} **PR watch (${String(title).slice(0, 80)}):** ${String(message).slice(0, 300)}`, severity);
 }
 
 export function renderTest() {

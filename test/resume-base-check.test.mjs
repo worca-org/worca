@@ -5,11 +5,11 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm, writeFile, utimes } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const home = useTempHome(after, 'worca-cc-resume-base-');
 const saved = {};
@@ -18,7 +18,7 @@ process.env.HOME = home; process.env.USERPROFILE = home;
 
 let srv, base, root, runs, addProject, gitSync, seedPipeline, readCostCapOverride, getDb;
 before(async () => {
-  root = await mkdtemp(join(tmpdir(), 'resume-base-'));
+  root = tmpDir('resume-base-');
   process.env.GIT_CONFIG_GLOBAL = join(root, 'gitconfig'); process.env.GIT_CONFIG_NOSYSTEM = '1';
   await writeFile(process.env.GIT_CONFIG_GLOBAL, '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = dev\n');
   let app;

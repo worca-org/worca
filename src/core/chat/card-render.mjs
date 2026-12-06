@@ -135,7 +135,7 @@ function runCardText(block) {
   const t = cardTarget(c);
   const where = t === 'none' ? 'No project' : (t === 'workspace' ? c.workspaceName || c.workspaceId : c.projectName || c.projectKey) || '';
   const branch = c.sameAsSource === true ? ` · on ${c.sourceBranch || 'the source branch'}` : c.featureBranch ? ` · branch ${c.featureBranch}` : '';
-  const lines = [`**Proposed run** — ${clip(c.title || c.brief || 'run', 120)}`,
+  const lines = [`**Proposed run**: ${clip(c.title || c.brief || 'run', 120)}`,
     `${where} · workflow ${c.workflowName || c.workflowId || 'wf_default'} · guardrails ${c.guardrailsId || 'default'}${branch}`];
   if (c.brief) lines.push(`> ${clip(c.brief, 600).replace(/\n/g, '\n> ')}`);
   // An issue-backed card has no brief: show which task the run reads, as the browser card does. The card's title can be
@@ -143,7 +143,7 @@ function runCardText(block) {
   const s = c.source && typeof c.source === 'object' ? c.source : null;
   if (s) {
     const url = typeof s.url === 'string' && /^https?:\/\/\S+$/.test(s.url) && s.url.length <= 500 ? ` · <${s.url}>` : '';
-    const own = typeof s.title === 'string' && s.title.trim() && s.title.trim() !== String(c.title || '').trim() ? ` — ${clip(s.title, 120)}` : '';
+    const own = typeof s.title === 'string' && s.title.trim() && s.title.trim() !== String(c.title || '').trim() ? `: ${clip(s.title, 120)}` : '';
     const profile = typeof s.profile === 'string' && s.profile ? ` · profile ${clip(s.profile, 40)}` : '';
     lines.push(`Task: ${clip(s.displayName || s.plugin || 'task source', 60)} ${clip(s.taskId, 80)}${own}${profile}${url}`);
   }
@@ -193,12 +193,12 @@ export function renderCardPost(block, { issue, links }) {
     return { state, text: `**${clip(c.question || 'Which project is this for?', 300)}**\n${state === 'answered' ? `Answered: ${clip(picked, 200)}` : `_${state}_`}`, controls: [] };
   }
   if (c.type === 'progress') {
-    return { state, text: `**Run** ${clip(c.title || c.label || c.runId || '', 120)} — ${c.status || 'tracking'}`,
+    return { state, text: `**Run** ${clip(c.title || c.label || c.runId || '', 120)}, ${c.status || 'tracking'}`,
       controls: [...(links.run && c.runId ? [{ kind: 'link', label: 'Open run', url: links.run(c.runId) }] : []), ...open] };
   }
   // Every other card (D4 last rows): visible, pending in worca, nothing executable here.
   const label = c.type === 'receipt' ? 'Change applied' : `${c.type} card`;
-  const pending = state === 'proposed' ? ` — **needs worca**: open it there to review and decide.${open.length ? '' : `\n${NO_LINK_HINT}`}` : ` — _${state}_`;
+  const pending = state === 'proposed' ? `, **needs worca**: open it there to review and decide.${open.length ? '' : `\n${NO_LINK_HINT}`}` : `, _${state}_`;
   return { state, text: `**${clip(label, 60)}**${c.note ? `: ${clip(c.note, 200)}` : ''}${pending}`, controls: open };
 }
 

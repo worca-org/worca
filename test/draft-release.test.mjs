@@ -2,8 +2,7 @@
 // version hint, and git-info's latestTag / createDraftRelease.
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -13,12 +12,13 @@ import { writeStoreMeta } from '../src/core/artifacts.mjs';
 import { createSliceFeature, recordShip } from '../src/core/shape/features.mjs';
 import { draftReleasesOnMerge, recordRunRelease, releaseVersionHint } from '../src/core/draft-release.mjs';
 import { createDraftRelease, latestTag, _testing as gitInfo } from '../src/core/git-info.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-draft-release-');
 const tmp = [];
 after(() => { for (const d of tmp) rmSync(d, { recursive: true, force: true }); });
 afterEach(() => gitInfo.reset());
-const mkTmp = () => { const d = mkdtempSync(join(tmpdir(), 'worca-draft-release-repo-')); tmp.push(d); return d; };
+const mkTmp = () => { const d = tmpDir('worca-draft-release-repo-'); tmp.push(d); return d; };
 
 // The full slice shape: createSliceFeature builds slice 2's ticket through sliceBrief (inScope / outOfScope / acceptance).
 const slice = (n) => ({ id: `s${n}`, title: `Slice ${n}`, goal: `Goal ${n}`, inScope: [`do ${n}`], outOfScope: [], acceptance: [`ok ${n}`],

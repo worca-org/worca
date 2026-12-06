@@ -1,9 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb, prepare } from '../src/core/db.mjs';
@@ -11,6 +9,7 @@ import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';
 import { validateGraph } from '../src/shared/graph/validate.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // Outer isolation that outlives the per-suite before/after — lifted VERBATIM
 // from test/api-workflows.test.mjs:1-36 (only the mkdtemp prefix differs).
@@ -20,7 +19,7 @@ let homeDir, srv, base, prevHome;
 
 before(async () => {
   // Redirect the global ~/.worca-cc (workflow store) into a sandbox.
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-wfgraphapi-'));
+  homeDir = tmpDir('worca-cc-wfgraphapi-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1'; // keep /api/run offline
@@ -204,7 +203,7 @@ test('POST /api/workflows refuses a name that slugs onto wf_default with a 422',
   for (const name of ['Default', '  dEfAuLt  ', 'default!!']) {
     const r = await api('POST', '/api/workflows', { ...GOOD, name });
     assert.equal(r.status, 422, `name ${JSON.stringify(name)}`);
-    assert.deepEqual(r.body, { error: 'the name "Default" is reserved — choose another name' });
+    assert.deepEqual(r.body, { error: 'the name "Default" is reserved; choose another name' });
     assert.equal(r.body.errors, undefined, 'no issues array: the dialog must render `error` verbatim');
   }
   assert.equal(prepare('SELECT COUNT(*) AS n FROM workflows').get().n, before, 'no row was written');
@@ -233,7 +232,7 @@ test('POST /api/workflows answers 409 when the MINTED id is already taken', asyn
   const clash = await api('POST', '/api/workflows', bigger);
   assert.equal(clash.status, 409);
   assert.deepEqual(clash.body, {
-    error: 'a pipeline with the id "wf_full-copy" already exists — choose another name',
+    error: 'a pipeline with the id "wf_full-copy" already exists; choose another name',
     id: 'wf_full-copy',
   });
   assert.equal(clash.body.errors, undefined, 'no issues array: the dialog renders `error` verbatim');
@@ -262,7 +261,7 @@ test('POST /api/workflows answers ONE V1 issue for an over-limit graph', async (
   assert.equal(r.body.error, 'invalid graph');
   assert.equal(r.body.errors.length, 1, `one issue, got ${r.body.errors.length}`);
   assert.equal(r.body.errors[0].code, 'V1');
-  assert.equal(r.body.errors[0].message, 'template has 503 nodes — the limit is 80');
+  assert.equal(r.body.errors[0].message, 'template has 503 nodes; the limit is 80');
   assert.deepEqual(r.body.warnings, []);
   assert.equal(prepare('SELECT COUNT(*) AS n FROM workflows WHERE id = ?').get('wf_too-big').n, 0);
 });

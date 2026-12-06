@@ -77,7 +77,7 @@ export function agentPairText(nodes) {
  */
 export function checkStartPair({ model, effort } = {}, models = null) {
   const blank = (v) => v === undefined || v === null || (typeof v === 'string' && !v.trim());
-  if (blank(model)) return blank(effort) ? { pair: null } : { error: 'effort needs a model — an effort without a model means nothing' };
+  if (blank(model)) return blank(effort) ? { pair: null } : { error: 'effort needs a model: an effort without a model means nothing' };
   if (typeof model !== 'string' || model.length > 200) return { error: 'model must be a catalog model id' };
   if (!blank(effort) && typeof effort !== 'string') return { error: 'effort must be a string' };
   let id = model.trim();

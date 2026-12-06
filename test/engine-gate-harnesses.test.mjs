@@ -3,14 +3,13 @@
 // uses more than one harness each line names the harness and its steps, a one-harness run keeps today's lines.
 import { test, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { MEMORY_BLOCK_INTRO_LOCAL, MEMORY_BLOCK_INTRO_READ_LOCAL } from '../src/core/memory-store.mjs';
 import { ENGINE_PROJECT_FILES } from '../src/core/engines/project-files.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -39,7 +38,7 @@ test('a Claude-default run with a step on Codex meets Codex\'s gate, named with 
   const ok = withNodes(orch({ allowUnguardedEngine: true }), NODES());
   ok.guardrailPermissionRules = RULES; ok.guardrailsId = 'strict';
   const lines = ok._engineGate();
-  assert.ok(lines.some((l) => l.startsWith('engine codex (Plan): no allowedTools — ')), lines.join('\n'));
+  assert.ok(lines.some((l) => l.startsWith('engine codex (Plan): no allowedTools: ')), lines.join('\n'));
   assert.ok(lines.every((l) => l.startsWith('engine codex (Plan): ')), 'no line for Claude Code');
 });
 test('a one-harness run keeps today\'s lines, with no step names', () => {
@@ -77,7 +76,7 @@ test('the memory block is worded per harness; every harness\'s project files are
   // A local ordinary run: text L on every harness (C5).
   assert.ok(o._memoryBlockFor('planner', 'codex').includes(MEMORY_BLOCK_INTRO_READ_LOCAL));
   assert.ok(o._memoryBlockFor('implementer').includes(MEMORY_BLOCK_INTRO_LOCAL));
-  const wt = mkdtempSync(join(tmpdir(), 'psh-cfg-'));
+  const wt = tmpDir('psh-cfg-');
   const c = withNodes(orch(), { n: { nodeId: 'n', kind: 'agent', key: 'planner', model: 'x', engine: 'cursor' } });
   c.runCwd = wt; c.workDirs = new Map([['k', wt]]);
   await c._registerEngineConfig();

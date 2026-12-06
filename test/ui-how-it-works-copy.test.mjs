@@ -35,10 +35,12 @@ const withoutComments = (src) => src
   .split('\n').filter((l) => !/^\s*\/\//.test(l)).map((l) => l.replace(/\s\/\/\s.*$/, '')).join('\n');
 const words = (s) => s.split(/\s+/).filter(Boolean).length;
 
-test('every sidebar area (plus new and settings) has a guide', () => {
+test('every sidebar area (plus new, settings and design) has a guide', () => {
   const sidebar = read('ui/public/shell/sidebar.html');
   const navIds = [...sidebar.matchAll(/data-nav="([^"]+)"/g)].map((m) => m[1]);
-  const fromPage = new Set([...navIds.filter((id) => !RUNS_SUB_ROUTES.includes(id)), 'new', 'settings']);
+  assert.ok(!navIds.includes('design'), 'the sidebar has no Design row: the Chat home\'s Design tab is the way in');
+  // Design keeps its guide (the design start's ? opens it) though it has no sidebar row.
+  const fromPage = new Set([...navIds.filter((id) => !RUNS_SUB_ROUTES.includes(id)), 'new', 'settings', 'design']);
   assert.deepEqual([...fromPage].sort(), [...GUIDE_AREA_IDS].sort());
   for (const id of GUIDE_AREA_IDS) assert.ok(guideFor(id), `guide for ${id}`);
   assert.equal(guideFor('nope'), null);

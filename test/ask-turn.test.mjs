@@ -4,8 +4,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
-import { existsSync, readFileSync, statSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, statSync, rmSync } from 'node:fs';
 import { resolve as pathResolve, join } from 'node:path';
 import { projectKey } from '../src/core/store.mjs';
 import { addProject, displayPath } from '../src/core/projects.mjs';
@@ -20,6 +19,7 @@ import {
 } from '../src/core/ask/store.mjs';
 import { proposalFor } from './helpers/auto-proposal-fixture.mjs';
 import { scopeRefusalText } from '../src/core/ask/scope.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -1854,7 +1854,7 @@ test('away switches: notices read "Done — <line>." and a refusal names the run
         ['mcp__worca__set_away_now', { mode: 'x' }, 'error: set_away_now: mode must be', true],
       ]);
       assert.equal(seen.length, 3, 'an isError result applies nothing');
-      assert.deepEqual(notices, ['Done — Right now you count as away.', `Done — ${lines.p}`, 'Done — on run Fix login: never.']);
+      assert.deepEqual(notices, ['Done: Right now you count as away.', `Done: ${lines.p}`, 'Done: on run Fix login: never.']);
     } },
     { name: 'away switches: a finished run reaches the parent and the chat says why (Review Focus 4)', run: async () => {
       const seen = [];
@@ -1974,12 +1974,12 @@ test('MCP §10 Ask notices: one muted line per copy the CLI could not start (onc
       const { turn } = makeTurn(s, { mcp: MCP(['jira_shop']) }, { runClaudeImpl: tooLong });
       await turn.run();
       const lines = (id) => getMessage(id).blocks.filter((b) => b.kind === 'notice' && /too long for this model/.test(b.text)).map((b) => b.text);
-      assert.deepEqual(lines(s.asst.id), ['an MCP tool name is too long for this model — Test the servers in Billing (sentry_billing)']);
+      assert.deepEqual(lines(s.asst.id), ['an MCP tool name is too long for this model. Test the servers in Billing (sentry_billing)']);
       const tested = seed();
       const allTested = MCP(['jira_shop']);
       allTested.copies[0].untested = false;
       await makeTurn(tested, { mcp: allTested }, { runClaudeImpl: tooLong }).turn.run();
-      assert.deepEqual(lines(tested.asst.id), ['an MCP tool name is too long for this model — Test the servers in Billing, Shop'], 'none untested ⇒ every copy\'s set');
+      assert.deepEqual(lines(tested.asst.id), ['an MCP tool name is too long for this model. Test the servers in Billing, Shop'], 'none untested ⇒ every copy\'s set');
       const other = seed();
       // another 400 in the same "at most 128" words, about a message instead of a tool name
       const plain = makeTurn(other, { mcp: MCP() }, { runClaudeImpl: async () => { throw Object.assign(new Error('claude exited with code 1: API Error: 400 {"message":"messages.3.content.0.text: String should have at most 128 characters"}'), { errorClass: 'api' }); } }).turn;
@@ -2519,7 +2519,7 @@ test('P3: a noProject proposal in a pinned chat is validated without the pin and
 });
 
 test('P4: the default workspaceMemberKeys reads the real workspace registry (a member proposal lands, a non-member is rejected)', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-askturn-wsm-'));
+  const dir = tmpDir('worca-askturn-wsm-');
   const WS = 'wks-real-0000abcd';
   getDb().prepare("INSERT INTO workspaces (id, name, description, created_at, updated_at) VALUES (?, 'Real', '', '2026-10-18T00:00:00Z', '2026-10-18T00:00:00Z')").run(WS);
   getDb().prepare('INSERT INTO workspace_projects (workspace_id, project_key, ordinal) VALUES (?, ?, 0)').run(WS, dir);
@@ -2576,7 +2576,7 @@ test('P4 propose_scope_switch RESULT: a child ok mints ONE proposed scope-switch
       assert.ok(!(getMessage(s.asst.id).blocks || []).some((b) => b.kind === 'card' || b.kind === 'notice'));
     } },
     { name: 'the default parent check (no injected validator) reads the registry and carries the display path (S22/S45)', run: async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'worca-ask-turn-scope-'));
+      const dir = tmpDir('worca-ask-turn-scope-');
       try {
         const p = (await addProject({ name: 'scopeturn', path: dir })).find((x) => x.name === 'scopeturn');
         const s = seed();
@@ -2587,7 +2587,7 @@ test('P4 propose_scope_switch RESULT: a child ok mints ONE proposed scope-switch
       } finally { rmSync(dir, { recursive: true, force: true }); }
     } },
     { name: 'the default parent check refuses what the child may not have seen: a turn that started with a scope (D6), and a project this chat already had a card about (U14)', run: async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'worca-ask-turn-scope-'));
+      const dir = tmpDir('worca-ask-turn-scope-');
       try {
         const p = (await addProject({ name: 'scopeturn2', path: dir })).find((x) => x.name === 'scopeturn2');
         const scoped = seed();

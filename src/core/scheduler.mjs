@@ -318,7 +318,7 @@ export function updateTicket(id, { runAtMs, ifMissed, graceMin, after, afterPoli
     const why = resumeWaitError(chained, t.resumePipelineId);
     if (why) throw new Error(`updateTicket: ${why}`);
   }
-  if (chained && chained.kind === 'ticket' && chained.id === t.id) throw new Error('updateTicket: a ticket cannot wait on itself — it is this run');
+  if (chained && chained.kind === 'ticket' && chained.id === t.id) throw new Error('updateTicket: a ticket cannot wait on itself; it is this run');
   // A cycle through a paused run's resume (T waits on A while A's resume waits on T) never fires either side.
   if (chained && waitReaches(chained, { ticketId: t.id })) {
     const ref = afterRefOf(chained.id);
@@ -865,10 +865,10 @@ export function runChains({ isLive = null, keepDone = false, now = Date.now() } 
 export function resolveAfterRef(after, { projectDir = null, workspaceId = null, policy = 'done', selfId = null, isLive = null } = {}) {
   const id = after && typeof after === 'object' && typeof after.id === 'string' ? after.id.trim() : '';
   if (!id || !after || !AFTER_KINDS.includes(String(after.kind))) return { ok: false, error: 'after must be { kind: ticket | pipeline, id }' };
-  if (id.startsWith('sch_')) return { ok: false, error: 'after a repeating schedule is not supported — give the id of one of its runs' };
+  if (id.startsWith('sch_')) return { ok: false, error: 'after a repeating schedule is not supported; give the id of one of its runs' };
   const ref = afterRefOf(id);
   if (!ref) return { ok: false, error: `no run or scheduled run has id ${id}` };
-  if (ref.scheduleId) return { ok: false, error: 'after a repeating schedule is not supported — give the id of one of its runs' };
+  if (ref.scheduleId) return { ok: false, error: 'after a repeating schedule is not supported; give the id of one of its runs' };
   const name = `‘${ref.title || id.slice(0, 8)}’`;
   const wantKey = projectDir ? projectKey(projectDir) : null;
   if (isNoProjectKey(wantKey) || isNoProjectKey(ref.projectKey)) return { ok: false, error: NO_PROJECT_ERRORS.schedule };
@@ -884,7 +884,7 @@ export function resolveAfterRef(after, { projectDir = null, workspaceId = null, 
     if (waitReaches({ kind: ref.kind, id: ref.id }, { ticketId: selfId })) return { ok: false, error: `${name} already waits for this run` };
   }
   const p = predecessorState({ kind: ref.kind, id: ref.id }, { policy, isLive });
-  if (p.state === 'bad' || p.state === 'gone') return { ok: false, error: `${name} ${p.reason} — nothing to wait for` };
+  if (p.state === 'bad' || p.state === 'gone') return { ok: false, error: `${name} ${p.reason}; nothing to wait for` };
   return { ok: true, after: { kind: ref.kind, id: ref.id, title: ref.title || null, status: ref.status, pipelineId: ref.pipelineId || null } };
 }
 
@@ -1384,7 +1384,7 @@ export function recordOutcome(ticketId, { status, pipelineId = null, reason = nu
   } else if (status === 'paused') {
     // A usage limit the engine hit says how to continue now: on another engine.
     const others = usageLimitSwitches({ reason, limitEngine }, readyEnginesCached());
-    const hint = others.length ? `${detail ? ' —' : ''} resume on ${engineList(others)} to continue now.` : '';
+    const hint = others.length ? `${detail ? ';' : ''} resume on ${engineList(others)} to continue now.` : '';
     if (reason) addNotification({ ...base, kind: 'run_paused', message: `paused (${String(reason).replace(/_/g, ' ')})${detail ? `: ${detail}` : '.'}${hint}` });
     setLastResult(t.scheduleId, 'paused', now);
   } else if (status === 'stopped') {

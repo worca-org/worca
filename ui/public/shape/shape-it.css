@@ -340,24 +340,22 @@ div.gpage-question[data-stop] .qpanel-head{display:none;}
 .plan-full-view{display:flex;flex-direction:column;gap:8px;}
 .plan-actions .plan-more{margin-left:auto;}
 .plan-unmet{color:var(--ink-2);font-size:12px;}
-/* D31: a shaped run's bar — the three controls live in the ⋯ menu */
-.rd-bar-end[data-shaped] > :is(.rd-night-wrap,.rd-after,.term-opener){display:none;}
 .rd-bar-more{flex:none;}   /* ⋯ is .btn .btn-quiet .btn-icon in markup */
 /* Run 3 (D13): the bar is the primary action, Run after, Stop and ⋯ on every run page; ⋯ drives the controls hidden here.
-   Run after stays a quick button beside the Resume split and Stop (folded only on a shaped run's bar, above). */
+   Run after stays a quick button beside the Resume split and Stop on every run, a shaped one's too (run page restyle 09). */
 .rd .rd-bar-end > :is(.rd-night-wrap,.term-opener){display:none;}
 .hd .rd-bar-end > :is(.hd-save-preset,.term-opener){display:none;}
 /* At 290px the bar shrinks by rule: the primary label ellipsizes, Stop and the icon buttons keep their size. */
 .rd-bar-end,.gpage-actions{min-width:0;flex:0 1 auto;}
 :is(.rd-actions,.gpage-actions) .btn-primary{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.rd-bar-end :is(.btn-danger,.btn-icon){flex:none;}
+.rd-bar-end :is(.btn-danger,.btn-icon,.rd-stop,.hd-stop){flex:none;}
 /* One control size on both bars: the model's made .btn-sm actions (syncActions; the chat run card keeps them small)
-   the Resume split and the tool panel's icons come up to .btn's 32px and body size; the primary keeps its 600 weight, as everywhere (the
+   the Resume split, the tool panel's icons and the finished run's buttons (.rd-bar-result) come up to .btn's 32px and body size; the primary keeps its 600 weight, as everywhere (the
    button audit's rule). Child selectors only: the chat panel's Open full page / Close (.crp-bar-btns) keep their square. */
 :is(.rd,.hd) .rd-bar-end > .btn,
-:is(.rd,.hd) .rd-bar-end > :is(.rd-actions,.btn-split,.tool-icons) > .btn{height:32px;padding:0 12px;gap:6px;font-size:var(--fs-body);}
+:is(.rd,.hd) .rd-bar-end > :is(.rd-actions,.btn-split,.tool-icons,.rd-bar-result) > .btn{height:32px;padding:0 12px;gap:6px;font-size:var(--fs-body);}
 :is(.rd,.hd) .rd-bar-end > .btn.btn-icon,
-:is(.rd,.hd) .rd-bar-end > :is(.rd-actions,.btn-split,.tool-icons) > .btn.btn-icon{width:32px;padding:0;}
+:is(.rd,.hd) .rd-bar-end > :is(.rd-actions,.btn-split,.tool-icons,.rd-bar-result) > .btn.btn-icon{width:32px;padding:0;}
 /* ⋯ is .btn-quiet in markup; on the bar it wears its neighbours' border and fill. */
 :is(.rd,.hd) .rd-bar-end > :is(.rd-bar-more,.hd-bar-more){background:var(--panel);border-color:var(--line-2);color:var(--ink);}
 :is(.rd,.hd) .rd-bar-end > :is(.rd-bar-more,.hd-bar-more):hover:not(:disabled){background-color:var(--btn-hover);}
@@ -410,9 +408,6 @@ a.rd-crumb:hover{color:var(--ink);text-decoration:underline;}
 .chat-rc-member-open{display:flex;width:100%;gap:4px;background:none;border:0;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer;}
 .chat-rc-member-open:disabled{cursor:default;opacity:.7;}
 .chat-rc-member-open:focus-visible,.chat-rc-log-show:not(.btn):focus-visible{outline:2px solid currentColor;outline-offset:2px;}
-/* QA 1: the Shaper pin's badge sits inline after the label, sized and coloured like the feature-flag chip
-   (.flag-chip: 18px, violet for Labs). Never truncated. */
-.chat-home-act-badge{flex:none;box-sizing:border-box;display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:var(--r-xs);background:var(--slate-bg);color:var(--slate-ink);font-size:var(--fs-caption);font-weight:500;line-height:1;white-space:nowrap;}
 .shape-checklists{margin:12px 0;display:flex;flex-direction:column;gap:6px;}
 /* Small runs C2: the Overview's Agents section (.srows rows) sits like the Perspective checklists above. D2: so does the
    run's facts box (Starts from, Owns) above it. */
@@ -681,12 +676,12 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
   .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note > .ask-shipcard-ctl{flex-wrap:wrap;}
 }
 /* Shaper small runs D2 (D4): a marked feature's expanded Runs-list members are .srows rows: one line, at least 32px on a
-   fine pointer (a floor, never a cap). A staged live member keeps dev's whole in-anchor stage block, and coarse pointers
+   fine pointer (a floor, never a cap). Coarse pointers
    keep dev's 40px member rows (runs/running-redesign.css). */
 @media (pointer: fine){
-  .srows.runs-members > .runs-item > a.runs-row:not(:has(> .runs-stage)){min-height:calc(var(--row-line) + 12px);}
+  .srows.runs-members > .runs-item > a.runs-row{min-height:calc(var(--row-line) + 12px);}
   /* The dot and the ⋯ columns take the same floor, so the dot stays centred on the title's line. */
-  .srows.runs-members > .runs-item:not(:has(> a.runs-row > .runs-stage)) > :is(.runs-pick, .runs-row-tail){height:calc(var(--row-line) + 12px);}
+  .srows.runs-members > .runs-item > :is(.runs-pick, .runs-row-tail){height:calc(var(--row-line) + 12px);}
 }
 /* D4's truncation order: the title ellipsizes first (dev's member status gives way first, running-redesign.css), the line's
    short word and the right column (the PR chip) keep their width, so the title's min-width:0 takes the whole overflow. */

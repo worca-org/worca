@@ -1,6 +1,8 @@
 // test/ui-run-page-held-answer.test.mjs — Shaper small runs, slice 8 (R-po-5: G11, G12): the run page and the run
 // side panel of a run whose answer is held for another run's turn. They show one receipt line in a full sentence and no
-// question frame, the head reads the held words, and the stage bar stands still on the stage the run stopped in.
+// question frame, the head reads the held words, and the run status line stands on the step the run stopped in, as a
+// paused step, never an asking one (run page restyle: the Progress card took the status block's place, so its headline,
+// its row that needs you and the Now card are read here where dev's status block and stage bar were).
 // Harness: the REAL app.js under jsdom, one boot for the file (test/helpers/shared-app-boot.mjs).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -91,14 +93,14 @@ async function openStopRun(name, { panel = false, held = false, plain = false, s
   const screen = doc.querySelector(panel ? '[data-chat-panel] .crp-host > .rd' : '#run-detail');
   assert.ok(screen, 'the run screen');
   const head = () => ({
-    block: screen.querySelector('.rd-sheet .run-status'),
-    bar: screen.querySelector('.rd-sheet .run-status .run-prog'),
+    lead: screen.querySelector('.rd-glance .rov-lead'),                     // the Progress card
+    bar: screen.querySelector('.rd-glance .rov-lead > .rov-line > .rl'),    // its run status line
     line: screen.querySelector('.run-state-line'),
   });
   return {
     ctx, doc, screen, head, receipt: f.receipt,
     q: () => screen.querySelector('.qpanel'),
-    current: () => head().bar?.querySelector('.run-prog-sec.is-current')?.dataset.stage ?? null,
+    current: () => (head().bar?.querySelector('.rl-pill.is-cur')?.title || '').split(' · ')[0] || null,
     async hold() {
       stop = heldStop;
       ctx.dispatch({ type: 'shape-feature', id: 'feat-1' });
@@ -114,6 +116,13 @@ async function openStopRun(name, { panel = false, held = false, plain = false, s
     off: () => applyFlags({ shaperSmallRuns: false }, doc),
   };
 }
+
+/** What `el` shows: its text without its hidden parts (a hidden row keeps its last words). */
+const shownText = (el) => {
+  const copy = el.cloneNode(true);
+  for (const h of copy.querySelectorAll('[hidden]')) h.remove();
+  return copy.textContent;
+};
 
 /** The panel of a held answer: its one receipt row and nothing of a question frame. */
 function assertReceiptOnly(q, receipt, where) {
@@ -150,44 +159,54 @@ test('G12: the run side panel shows the same one receipt line and no question fr
   } finally { r.off(); }
 });
 
-for (const [name, stage] of [['plan', 'plan'], ['build', 'build'], ['review', 'review']]) {
-  test(`G11: a held run's stage bar has no pulse and no moving fill, and sits on the stage it will continue in (held in ${stage})`, async () => {
+for (const [name, step] of [['plan', 'refiner'], ['build', 'implementer'], ['review', 'reviewer']]) {
+  test(`G11: a held run's status line has no pulse and no asking step, and stays on the step it will continue in (held in ${name})`, async () => {
     const r = await openStopRun(name);
     try {
-      assert.equal(r.current(), stage, 'the fixture: the open stop\'s stage');
-      assert.notEqual(r.head().bar.dataset.still, 'on', 'an open stop\'s bar is not marked still');
+      assert.equal(r.current(), step, 'the fixture: the open stop\'s step');
+      assert.equal(r.head().bar.dataset.tone, 'asking', 'an open stop\'s line asks');
       await r.hold();
-      const { block, bar, line } = r.head();
-      assert.equal(bar.hidden, false, 'the bar is drawn');
-      assert.equal(bar.dataset.pulse, 'off', 'no pulse');
-      assert.equal(bar.dataset.still, 'on', 'no moving fill');
+      const { lead, bar, line } = r.head();
+      assert.equal(bar.parentElement.hidden, false, 'the line is drawn');
+      assert.equal(bar.dataset.tone, 'paused', 'no open question on the line');
       assert.equal(bar.querySelector('.is-pulse'), null);
-      assert.equal(bar.querySelectorAll('.run-prog-sec.is-current').length, 1);
-      assert.equal(r.current(), stage, 'the held answer does not move the stage');
-      // The head reads the held words, once, on a dot that does not pulse.
-      assert.equal(block.dataset.word, WORD);
+      assert.equal(bar.querySelectorAll('.rl-pill.is-cur').length, 1);
+      assert.equal(r.current(), step, 'the held answer does not move the step');
+      assert.equal(bar.querySelector('.rl-pill.is-cur').title, `${step} · paused`);
+      // The head reads the held words, in the header and as the card's headline, on a dot that does not pulse.
+      assert.equal(lead.querySelector('.rov-headline').textContent, WORD);
+      assert.equal(lead.dataset.tone, 'paused');
       assert.equal(line.dataset.text, WORD);
-      assert.equal(block.querySelectorAll('.status-dot.is-pulse').length + line.querySelectorAll('.status-dot.is-pulse').length, 0);
+      assert.equal(lead.querySelectorAll('.status-dot.is-pulse').length + line.querySelectorAll('.status-dot.is-pulse').length, 0);
       assert.ok(line.querySelector('.status-dot').classList.contains('is-dashed-ring'), 'the dashed ring');
-      assert.doesNotMatch(`${block.textContent} ${line.textContent}`, /waiting for you|needs you|(?<!continues )after run 7/i);
-      for (const el of r.screen.querySelectorAll('.run-status [title], .run-status [aria-label], .run-state-line, .run-state-line [title], .run-state-line [aria-label]')) {
+      assert.equal(lead.querySelector(':scope > .rov-need').hidden, true, 'no row that needs you');
+      assert.doesNotMatch(`${shownText(lead)} ${line.textContent}`, /waiting for you|needs you|\basking\b|(?<!continues )after run 7/i);
+      for (const el of r.screen.querySelectorAll('.rov-lead [title], .rov-lead [aria-label], .run-state-line, .run-state-line [title], .run-state-line [aria-label]')) {
+        if (el.closest('[hidden]')) continue;
         for (const text of [el.getAttribute('title'), el.getAttribute('aria-label')]) {
           if (text && /after run 7/.test(text)) assert.match(text, /continues after run 7/, 'no bare "after run 7" left in a title or name');
+          if (text && el.closest('.rov-lead')) assert.doesNotMatch(text, /\basking\b|needs you/i, 'no asking step or dot left in the card');
         }
       }
-      assertReceiptOnly(r.q(), r.receipt, `held in ${stage}`);
-      // The review's fit-2-1: the Overview's state line never calls a held answer an open question.
-      const ov = r.screen.querySelector('.rd-ov-state');
-      assert.ok(ov, 'the Overview state line');
-      assert.doesNotMatch(ov.textContent, /questions above/, 'no "Parked … until the questions above are answered"');
+      assertReceiptOnly(r.q(), r.receipt, `held in ${name}`);
+      // The review's fit-2-1: the Overview never calls a held answer an open question. The Now card reads as a parked
+      // run's (hidden when no step was in flight).
+      const now = r.screen.querySelector('.rov-pair > .rov-now');
+      assert.ok(now, 'the Now card');
+      if (!now.hidden) {
+        assert.equal(now.querySelector('.rov-title').textContent, 'Paused here');
+        assert.doesNotMatch(now.textContent, /asking/i);
+        assert.equal(now.querySelector('.status-dot[data-state="ask"]'), null);
+      }
+      assert.equal(now.hidden, name === 'plan', 'the plan stop has no step in flight');
     } finally { r.off(); }
   });
 }
 
 // The review's requirements-1-1: a shaped run waiting on its plan folds the status card away (D30, shape-it.css
 // `.rd-glance[data-shaper-wait] > .rd-sheet`). A held answer is one receipt line, not a question, so the card and its
-// still bar stay on screen.
-test('G11: a shaped run\'s held plan answer keeps the status card and its still bar (no Shaper wait fold)', async () => {
+// line stay on screen.
+test('G11: a shaped run\'s held plan answer keeps the status card and its line (no Shaper wait fold)', async () => {
   for (const panel of [false, true]) {
     const r = await openStopRun('plan', { shaping: true, panel });
     const where = panel ? 'side panel' : 'run page';
@@ -197,8 +216,8 @@ test('G11: a shaped run\'s held plan answer keeps the status card and its still 
       await r.hold();
       assertReceiptOnly(r.q(), r.receipt, where);
       assert.equal(glance().dataset.shaperWait, undefined, `${where}: no fold over a held answer`);
-      assert.equal(r.head().bar.hidden, false, `${where}: the bar is drawn`);
-      assert.equal(r.head().bar.dataset.still, 'on', `${where}: and still`);
+      assert.equal(r.head().bar.parentElement.hidden, false, `${where}: the line is drawn`);
+      assert.equal(r.head().bar.dataset.tone, 'paused', `${where}: and asks nothing`);
       await r.refuse('runs 2 and 3 clash in src/a.mjs');
       assert.equal(glance().dataset.shaperWait, 'plan', `${where}: a refused answer is a question again, folded as before`);
     } finally { r.off(); }
@@ -241,11 +260,11 @@ test('G11 plain wording: the held head names the run it continues after by its t
   const r = await openStopRun('plan', { held: true, plain: true });
   try {
     await r.ctx.settle(10);
-    const { block, line, bar } = r.head();
-    assert.equal(block.dataset.word, 'Answered · continues after Auth setup');
+    const { lead, line, bar } = r.head();
+    assert.equal(lead.querySelector('.rov-headline').textContent, 'Answered · continues after Auth setup');
     assert.equal(line.dataset.text, 'Answered · continues after Auth setup');
-    assert.doesNotMatch(`${block.textContent} ${line.textContent}`, /R-[a-z]+-\d+|run 7/);
-    assert.equal(bar.dataset.still, 'on');
+    assert.doesNotMatch(`${lead.querySelector('.rov-headline').textContent} ${bar.querySelector('.rl-say').textContent} ${line.textContent}`, /R-[a-z]+-\d+|run 7/);
+    assert.equal(bar.dataset.tone, 'paused');
     assertReceiptOnly(r.q(), 'Kept the 30-second timeout', 'plain');
   } finally { r.off(); _resetAnswerer(); }
 });

@@ -946,6 +946,14 @@ function sheetMark(doc, m) {
   return modelMark(doc, { id: String(m.catalogId || id), label: String(m.name || ''), upstream: { model: id } }, 'sm');
 }
 
+/** An import sheet row's box: a model already in the catalogue shows ticked and cannot be ticked again (every tick
+ *  count, select-all and collectImportSheet skip a disabled box, so it is never imported twice). */
+function sheetBox(doc, m, disabled = false) {
+  const cb = h(doc, 'input', 'mvi-cb'); cb.type = 'checkbox'; cb.value = m.id; cb.disabled = !!disabled;
+  if (m.inCatalog) { cb.checked = true; cb.disabled = true; cb.dataset.inCatalog = ''; cb.title = 'Already in the catalogue'; }
+  return cb;
+}
+
 /** The import sheet over GET /api/providers/copilot/models' list. */
 export function renderImportSheet(models, { doc = globalThis.document } = {}) {
   const root = h(doc, 'section', 'card mv-editor mvi');
@@ -973,7 +981,7 @@ export function renderImportSheet(models, { doc = globalThis.document } = {}) {
       const disabled = m.policyState && m.policyState !== 'enabled';
       if (disabled) tr.className = 'mvi-disabled';
       const cbTd = h(doc, 'td');
-      const cb = h(doc, 'input', 'mvi-cb'); cb.type = 'checkbox'; cb.value = m.id; cb.disabled = !!disabled;
+      const cb = sheetBox(doc, m, disabled);
       cbTd.appendChild(cb);
       tr.appendChild(cbTd);
       const nameTd = h(doc, 'td');
@@ -1024,7 +1032,7 @@ export function renderOpencodeSheet(models, { doc = globalThis.document } = {}) 
   root.dataset.source = 'opencode';
   root.appendChild(h(doc, 'h3', 'mv-editor-title', 'Import from OpenCode'));
   root.appendChild(h(doc, 'small', 'hint',
-    'The models your installed opencode can run — its configured provider keys and sign-ins, plus the free OpenCode Zen models. Each is added as an OpenCode model under the id above, so a run (or chat) on OpenCode calls it exactly as `opencode models` lists it.'));
+    'The models your installed opencode can run: its configured provider keys and sign-ins, plus the free OpenCode Zen models. Each is added as an OpenCode model under the id above, so a run (or chat) on OpenCode calls it exactly as `opencode models` lists it.'));
   if (!list.length) {
     root.appendChild(h(doc, 'div', 'hist-empty', 'opencode lists no models.'));
   } else {
@@ -1043,7 +1051,7 @@ export function renderOpencodeSheet(models, { doc = globalThis.document } = {}) 
       const tr = h(doc, 'tr');
       tr.dataset.id = m.id;
       const cbTd = h(doc, 'td');
-      const cb = h(doc, 'input', 'mvi-cb'); cb.type = 'checkbox'; cb.value = m.id;
+      const cb = sheetBox(doc, m);
       cbTd.appendChild(cb);
       tr.appendChild(cbTd);
       const nameTd = h(doc, 'td');
@@ -1145,7 +1153,7 @@ export function renderEndpointSheet(payload, { doc = globalThis.document } = {})
       const blocked = m.importable === false;
       if (blocked) tr.className = 'mvi-disabled';
       const cbTd = h(doc, 'td');
-      const cb = h(doc, 'input', 'mvi-cb'); cb.type = 'checkbox'; cb.value = m.id; cb.disabled = blocked;
+      const cb = sheetBox(doc, m, blocked);
       cbTd.appendChild(cb);
       tr.appendChild(cbTd);
       const nameTd = h(doc, 'td');

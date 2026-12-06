@@ -5,7 +5,8 @@ import { mountExecEnvPanel } from './exec-env-project-view.mjs';
 import { tagLevel } from './ui-level.mjs';
 import { ENGINE_NAMES } from '../../src/shared/engine-switch.mjs';
 import { PR_OPEN_LABELS, PR_SLICES_LABELS } from '../../src/shared/pr-auto.mjs';
-import { CHAT_SOURCE_BRANCH_ID, CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_LABELS, CHAT_SOURCE_BRANCH_INFO } from '../../src/shared/chat-source-branch.mjs';
+import { mountFixedBranchPicker } from './source-branch-picker.mjs';
+import { CHAT_SOURCE_BRANCH_ID, CHAT_SOURCE_BRANCH_FIXED_ID, CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_LABELS, CHAT_SOURCE_BRANCH_INFO, SOURCE_BRANCH_TEXT } from '../../src/shared/chat-source-branch.mjs';
 
 // A USD field's inherited value as the placeholder shows it: "$5.00", or "no cap" when unset.
 const usd = (value) => (value == null ? 'no cap' : `$${Number(value).toFixed(2)}`);
@@ -66,13 +67,24 @@ export function mountProjectSettings(host, { projectKey, projectDir, fetchFn = (
         const f = field(row.id);
         // The reviewers list is stored as an array but edited as text: join it for the input.
         const own = row.id === 'watch.trustedReviewers' && Array.isArray(f.own) ? f.own.join(', ') : f.own;
-        item.body.append(tagLevel(renderInheritField(doc, { ...row, ...(row.id === 'run.execEnv' && execEnvOptions ? { options: execEnvOptions } : {}), level: 'project', ...f, own }), row.minLevel));
+        const fieldEl = renderInheritField(doc, { ...row, ...(row.id === 'run.execEnv' && execEnvOptions ? { options: execEnvOptions } : {}), level: 'project', ...f, own });
+        item.body.append(tagLevel(fieldEl, row.minLevel));
+        if (row.id === CHAT_SOURCE_BRANCH_ID) mountFixedRow(fieldEl, item, data);
       }
       if (spec.key === 'exec') { const panel = doc.createElement('div'); panel.className = 'exec-env-panel'; item.body.append(panel); execEnvPanel = mountExecEnvPanel(panel, { projectKey, fetchFn, confirm }); }
       host.append(item.card); item.save.addEventListener('click', () => void save(item));
     }
     models.save.addEventListener('click', () => void save(models));
     const naming = namingCard(data); host.append(naming.card); naming.save.addEventListener('click', () => void save(naming));
+  };
+  // Fixed branch: the branch select shares the mode select's line and shows only while the mode reads Fixed branch.
+  const pickers = new WeakMap();
+  const mountFixedRow = (fieldEl, item, data) => {
+    const mode = fieldEl.querySelector('.inherit-input');
+    const picker = mountFixedBranchPicker(fieldEl.querySelector('.drow-control'), { projectDir, own: data.own[CHAT_SOURCE_BRANCH_FIXED_ID] ?? null, fetchFn: (u) => fetchFn(u), doc });
+    const sync = () => picker.setVisible(mode.value === 'fixed');
+    mode.addEventListener('change', sync); fieldEl.querySelector('.inherit-clear').addEventListener('click', sync); sync();
+    pickers.set(item, { picker, mode });
   };
   // Smart run naming (Labs): one stored block per project ({pattern, types}), edited as two inherit fields.
   const namingCard = (data) => {
@@ -95,6 +107,10 @@ export function mountProjectSettings(host, { projectKey, projectDir, fetchFn = (
       for (const k of ['pattern', 'types']) { const v = patch[`smartNaming.${k}`]; if (v === null) delete next[k]; else if (v !== undefined) next[k] = v; delete patch[`smartNaming.${k}`]; }
       patch.smartNaming = Object.keys(next).length ? next : null;
     }
+    const fixed = pickers.get(item);
+    // Fixed branch: the branch travels with the mode in one patch (the server refuses Fixed with no branch).
+    if (fixed && (fixed.picker.dirty() || patch[CHAT_SOURCE_BRANCH_ID] === 'fixed') && fixed.mode.value === 'fixed') patch[CHAT_SOURCE_BRANCH_FIXED_ID] = fixed.picker.read();
+    if (fixed && fixed.mode.value === 'fixed' && !fixed.picker.read()) { cardAlert(item.card, { title: 'Not saved', detail: SOURCE_BRANCH_TEXT.fixedPick }); return; }
     item.msg.textContent = Object.keys(patch).length ? '' : 'Nothing changed.';
     if (!Object.keys(patch).length) return;
     let response; let data;

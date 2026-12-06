@@ -3,9 +3,8 @@
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { app, runs, _testing } from '../ui/server.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
@@ -14,6 +13,7 @@ import { createSliceFeature } from '../src/core/shape/features.mjs';
 import { getTicket } from '../src/core/scheduler.mjs';
 import { addProject, removeProject } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let srv, base, home, prevHome, PROJECT;
 const OUTLINE = { why: 'w', slices: [1, 2, 3].map((i) => ({ id: `s${i}`, title: `Slice ${i}`, goal: 'g', inScope: [], outOfScope: [],
@@ -33,10 +33,10 @@ const sliceTickets = (fid) => getDb().prepare('SELECT ticket_id FROM shape_featu
   .all(fid).map((r) => r.ticket_id);
 
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-bulk-api-'));
+  home = tmpDir('worca-cc-bulk-api-');
   prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
   _resetForTests();
-  PROJECT = await mkdtemp(join(tmpdir(), 'worca-cc-bulk-proj-'));
+  PROJECT = tmpDir('worca-cc-bulk-proj-');
   await addProject({ name: 'bulk-proj', path: PROJECT });   // an interrupted run with a resume point resumes only while onboarded
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -89,7 +89,7 @@ test('API: Delete skips a live run ("stop it first") and stamps a finished one; 
   const done = (await seedPipeline(PROJECT, { status: 'done', title: 'Old run' })).id;
   runs.set('r3', { id: 'r3', pipelineId: 'p-busy', status: 'running', title: 'Busy run', orch: { stop() {} } });
   const d = await post('/api/runs/bulk', { action: 'delete', targets: [{ pipelineId: done }, { runId: 'r3' }] });
-  assert.deepEqual(d.body.skipped.map((s) => s.reason), ['still running — stop it first']);
+  assert.deepEqual(d.body.skipped.map((s) => s.reason), ['still running; stop it first']);
   assert.ok(getDb().prepare('SELECT deleted_at FROM pipelines WHERE id = ?').get(done).deleted_at);
   assert.equal((await post('/api/runs/bulk', { action: 'explode' })).status, 400);
   assert.equal((await post('/api/runs/bulk', { action: 'stop', targets: [null] })).status, 400);
@@ -104,7 +104,7 @@ test('API: an interrupted run archives and deletes, resume point or not; Stop st
   const listed = Object.fromEntries(h.pipelines.filter((p) => p.id === dead || p.id === parked).map((p) => [p.id, p.resumable]));
   assert.deepEqual(listed, { [dead]: false, [parked]: true });
   const st = await post('/api/runs/bulk', { action: 'stop', targets: [{ pipelineId: parked }] });
-  assert.deepEqual(st.body.skipped.map((s) => [s.title, s.reason]), [['Parked run', 'interrupted — resume it first']]);
+  assert.deepEqual(st.body.skipped.map((s) => [s.title, s.reason]), [['Parked run', 'interrupted; resume it first']]);
   // A parked lineage the server drove is still in the runs Map: archiving the run drops it, so no hello replays a ghost.
   runs.set('r-parked', { id: 'r-parked', pipelineId: parked, projectDir: PROJECT, status: 'interrupted', title: 'Parked run' });
   const tab = listen();
@@ -138,7 +138,7 @@ test('API: the run\'s own Archive (DELETE /api/runs/:id) takes an interrupted ru
 });
 
 test('API: an interrupted run whose project was removed lists as not resumable, archives and deletes; Resume says why', async () => {
-  const gone = await mkdtemp(join(tmpdir(), 'worca-cc-bulk-gone-'));
+  const gone = tmpDir('worca-cc-bulk-gone-');
   try {
     await addProject({ name: 'calculator', path: gone });
     const rp = { version: 2, nodeId: 'n1' };

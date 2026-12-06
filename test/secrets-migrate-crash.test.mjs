@@ -6,17 +6,17 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fileFakeOsStore, writeFakeState } from './helpers/os-store-fake.mjs';
 import { CANARY, liveEntries, readSecrets, secretSlots, seedLiterals } from './helpers/secret-literals.mjs';
 import { osItemName } from '../src/core/secrets/os-store.mjs';
 import { createVault } from '../src/core/secrets/vault.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const REPO = fileURLToPath(new URL('../', import.meta.url));
 const CHILD = fileURLToPath(new URL('./fixtures/secrets/settings-child.mjs', import.meta.url));
-const ROOT = mkdtempSync(join(tmpdir(), 'worca-migrate-crash-'));
+const ROOT = tmpDir('worca-migrate-crash-');
 const KEYS = ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_FLAGS', 'WORCA_TEST_OS_STORE'];
 const prev = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 after(() => {

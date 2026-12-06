@@ -120,6 +120,7 @@ async function boot({ url = 'http://localhost:4317/', storage = {}, projects = [
   }
   globalThis.window = window;
   globalThis.document = window.document;
+  window.__shapeFeatureBurstMs = 0;   // gathered frame refreshes fire on the next tick
   window.localStorage.clear();
   for (const [k, v] of Object.entries(storage)) window.localStorage.setItem(k, v);
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
@@ -162,6 +163,57 @@ test('a live run groups with its registered project even before History loads (G
   recv({ type: 'hello', runs: [live('r1')] });
   go(window, 'runs'); await settle(window);
   assert.equal(rowEl(doc, '[data-run-id="r1"]').closest('.runs-sec').dataset.section, `project:${KEY}`);
+});
+
+test('a feature row whose run is not in History names its project; a live run first seen without run-created takes its project from its state frame', async () => {
+  const { window, doc, recv } = await boot({
+    projects: [{ name: 'proj', path: PROJECT, exists: true, key: KEY }], history: [], storage: VIEW({ groupBy: 'project' }),
+    runGroups: [FEATURE_GROUP],
+  });
+  recv({ type: 'hello', runs: [live('r-live', { pipelineId: 'p-live' })] });
+  go(window, 'runs'); await settle(window);
+  const g = groupItem(doc, `chain:${FEATURE_GROUP.id}`);
+  assert.ok(g, 'the feature row is listed');
+  assert.equal(g.closest('.runs-sec').dataset.section, `project:${KEY}`);
+  assert.doesNotMatch(doc.getElementById('runs-list').textContent, /unknown project/);
+  // A live run known only from a `log` frame has no project: its state frame names it, and a later one never moves it.
+  recv({ type: 'log', runId: 'r-late', level: 'info', source: 'x', text: 'hi' });
+  recv({ type: 'state', runId: 'r-late', status: 'running', projectDir: PROJECT });
+  recv({ type: 'state', runId: 'r-late', status: 'running', projectDir: '/tmp/other' });
+  await settle(window);
+  const row = rowEl(doc, '[data-run-id="r-late"]');
+  assert.ok(row, 'the late run is listed');
+  assert.equal(row.closest('.runs-sec').dataset.section, `project:${KEY}`);
+});
+
+const TICKET_FIRST = (extra = {}) => ({ ...FEATURE_GROUP, members: FEATURE_GROUP.members.map((m, i) => (i === 0
+  ? { ...m, pipelineId: null, ticketId: 't1', status: null, ticket: { id: 't1', status: 'scheduled', runAt: null, after: false } }
+  : i === 1 ? { ...m, pipelineId: 'p-live', ticketId: null, status: 'running', ticket: null, ...extra } : m)) });
+
+test('a feature row whose first member is neither in History nor live takes its project from that member’s ticket', async () => {
+  const { window, doc, recv } = await boot({
+    projects: [{ name: 'proj', path: PROJECT, exists: true, key: KEY }], history: [], storage: VIEW({ groupBy: 'project' }),
+    // The first member is a ticket not started yet; the second one runs in this tab, elsewhere: position order wins.
+    runGroups: [TICKET_FIRST()],
+    tickets: [{ id: 't1', scheduleId: null, title: 'Store tags', status: 'scheduled', runAt: null, projectDir: PROJECT }],
+  });
+  recv({ type: 'hello', runs: [live('r-live', { pipelineId: 'p-live', projectDir: '/tmp/elsewhere' })] });
+  go(window, 'runs'); await settle(window);
+  const g = groupItem(doc, `chain:${FEATURE_GROUP.id}`);
+  assert.ok(g, 'the feature row is listed');
+  assert.equal(g.closest('.runs-sec').dataset.section, `project:${KEY}`);
+});
+
+test('a feature row whose first member is unknown is named by a later live member', async () => {
+  const { window, doc, recv } = await boot({
+    projects: [{ name: 'proj', path: PROJECT, exists: true, key: KEY }], history: [], storage: VIEW({ groupBy: 'project' }),
+    runGroups: [TICKET_FIRST()],
+  });
+  recv({ type: 'hello', runs: [live('r-live', { pipelineId: 'p-live', projectDir: PROJECT })] });
+  go(window, 'runs'); await settle(window);
+  const g = groupItem(doc, `chain:${FEATURE_GROUP.id}`);
+  assert.ok(g, 'the feature row is listed');
+  assert.equal(g.closest('.runs-sec').dataset.section, `project:${KEY}`);
 });
 
 test('a finished run still listed live ends its row with its History row’s PR chip', async () => {
@@ -326,7 +378,7 @@ test('the View menu: Show and Group by narrow and regroup the list, the chip res
       assert.equal(chip.querySelector('.runs-view-chip-t').textContent, 'Finished · 2 of 3 runs');
       await pickView(window, doc, 'Running');
       assert.deepEqual(titles(), ['r-live']);
-      assert.deepEqual(JSON.parse(window.localStorage.getItem('worca-cc.runs.view')), { show: 'running', groupBy: 'none', person: '', labels: [] });
+      assert.deepEqual(JSON.parse(window.localStorage.getItem('worca-cc.runs.view')), { show: 'running', groupBy: 'none', person: '', labels: [], tags: [] });
       const second = await boot({ storage: { 'worca-cc.runs.view': window.localStorage.getItem('worca-cc.runs.view') } });
       go(second.window, 'runs'); await settle(second.window);
       assert.equal(second.doc.getElementById('runs-view-chip').querySelector('.runs-view-chip-t').textContent, 'Running · 0 of 2 runs', 'the view survives a reload');
@@ -354,13 +406,13 @@ test('the View menu: Show and Group by narrow and regroup the list, the chip res
     { name: 'the old filter / group-by keys migrate once into the one view record', run: async () => {
       const { window, doc } = await boot({ storage: { 'worca-cc.runs.filter': 'live', 'worca-cc.runs.groupBy': 'project' } });
       go(window, 'runs'); await settle(window);
-      assert.deepEqual(JSON.parse(window.localStorage.getItem('worca-cc.runs.view')), { show: 'running', groupBy: 'project', person: '', labels: [] });
+      assert.deepEqual(JSON.parse(window.localStorage.getItem('worca-cc.runs.view')), { show: 'running', groupBy: 'project', person: '', labels: [], tags: [] });
       assert.equal(window.localStorage.getItem('worca-cc.runs.filter'), null);
       assert.equal(doc.querySelector('#runs-view-chip .runs-view-chip-t').textContent, 'Running · 0 of 2 runs', 'the chip names the filter, not the grouping');
       click(window, doc.querySelector('#runs-view-chip .runs-view-reset'));
       await settle(window);
       assert.equal(doc.getElementById('runs-view-chip').hidden, true);
-      assert.deepEqual(JSON.parse(window.localStorage.getItem('worca-cc.runs.view')), { show: 'all', groupBy: 'project', person: '', labels: [] }, 'the × keeps the grouping');
+      assert.deepEqual(JSON.parse(window.localStorage.getItem('worca-cc.runs.view')), { show: 'all', groupBy: 'project', person: '', labels: [], tags: [] }, 'the × keeps the grouping');
     } },
   ]);
 });
@@ -477,10 +529,11 @@ test('an archived run opened from the loaded feed shows its project in the glanc
   await pickView(window, doc, 'Archived');
   click(window, rowEl(doc, '[data-pipeline-id="cccc0009"]')); await settle(window);
   assert.equal(window.location.hash, `#history/${KEY}/cccc0009`);
-  const meta = doc.querySelector('#hist-detail .hd-glance .rd-page-meta');
-  assert.ok(meta, 'the glance head carries a meta line');
-  assert.doesNotMatch(meta.textContent, /\(no project\)/);
-  assert.match(meta.textContent, /proj/, 'the project name comes from the archived row');
+  // Run page restyle 09 (C4): the header's state line names the project.
+  const facts = doc.querySelector('#hist-detail .hd-header > .run-state-line .run-state-facts');
+  assert.ok(facts, 'the state line carries the facts');
+  assert.doesNotMatch(facts.textContent, /\(no project\)/);
+  assert.match(facts.textContent, /proj/, 'the project name comes from the archived row');
   assert.equal(doc.querySelector('#hist-detail .rd-page-title').textContent, 'Archived thing',
     'the title comes from the archived row, not the raw id');
 });
@@ -492,10 +545,10 @@ test('a deep-linked archived run on a cold feed repairs its stub record once the
   const { window, doc } = await boot({ url: `http://localhost:4317/#history/${KEY}/cccc0009` });
   await settle(window, 8);
   assert.equal(window.location.hash, `#history/${KEY}/cccc0009`);
-  const meta = doc.querySelector('#hist-detail .hd-glance .rd-page-meta');
-  assert.ok(meta, 'the glance head carries a meta line');
-  assert.doesNotMatch(meta.textContent, /\(no project\)/, 'the stub never sticks');
-  assert.match(meta.textContent, /proj/);
+  const facts = doc.querySelector('#hist-detail .hd-header > .run-state-line .run-state-facts');
+  assert.ok(facts, 'the state line carries the facts');
+  assert.doesNotMatch(facts.textContent, /\(no project\)/, 'the stub never sticks');
+  assert.match(facts.textContent, /proj/);
   assert.equal(doc.querySelector('#hist-detail .rd-page-title').textContent, 'Archived thing');
 });
 
@@ -645,7 +698,7 @@ test('a plain live run with a staged manifest draws its four-section stage block
     active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:1' }], subAgents: [], totalCostUsd: 0 });
   go(window, 'runs'); await settle(window);
   const row = rowEl(doc, '[data-run-id="r1"]');
-  assert.ok(row.querySelector('.runs-stage .run-prog-track'), 'the four-section stage block');
+  assert.equal(row.querySelector('.runs-stage'), null, 'no four-section stage block');
   assert.equal(row.querySelector('.runs-row-sub').textContent, 'Build', 'the Running section already says the state');
 });
 
@@ -1167,7 +1220,7 @@ test('run labels: the bar\'s Label picker shows a dash for a label some runs car
   assert.equal(doc.querySelectorAll('.label-picker').length, 1, 'the picker stays open across toggles');
 });
 
-test('run labels: search offers "Runs labelled hotfix" (and label:hotfix); it keeps matching rows; its chip × clears it; no Label button', async () => {
+test('run labels: search offers "Runs tagged hotfix" (and label:hotfix); it keeps matching rows; its chip × clears it; no Label button', async () => {
   for (const q of ['hotfix', 'label:hotfix']) {
     const history = [...HIST, LABELLED(['hotfix'])];
     const { window, doc, recv } = await boot({ history, labels: [{ label: 'hotfix', count: 1 }] });
@@ -1180,7 +1233,7 @@ test('run labels: search offers "Runs labelled hotfix" (and label:hotfix); it ke
     input.focus();
     input.value = q; input.dispatchEvent(new window.Event('input', { bubbles: true }));
     const opt = [...doc.querySelectorAll('#tsearch-pop [role="option"]')]
-      .find((o) => o.querySelector('.tsearch-title')?.textContent === 'Runs labelled hotfix');
+      .find((o) => o.querySelector('.tsearch-title')?.textContent === 'Runs tagged hotfix');
     assert.ok(opt, `"${q}" offers the label filter`);
     click(window, opt); await settle(window, 8);
     assert.equal(window.location.hash, '#runs', q);
@@ -1194,7 +1247,7 @@ test('run labels: search offers "Runs labelled hotfix" (and label:hotfix); it ke
   }
 });
 
-test('run labels: "Runs labelled hotfix" opens the filtered list, not the run the pane remembers', async () => {
+test('run labels: "Runs tagged hotfix" opens the filtered list, not the run the pane remembers', async () => {
   const { window, doc, recv } = await boot({ history: [...HIST, LABELLED(['hotfix'])], labels: [{ label: 'hotfix', count: 1 }] });
   labelsHello(recv);
   go(window, `history/${KEY}/aaaa0001`); await settle(window, 8);   // the pane now remembers a run outside the filter
@@ -1203,7 +1256,7 @@ test('run labels: "Runs labelled hotfix" opens the filtered list, not the run th
   input.focus();
   input.value = 'hotfix'; input.dispatchEvent(new window.Event('input', { bubbles: true }));
   const opt = [...doc.querySelectorAll('#tsearch-pop [role="option"]')]
-    .find((o) => o.querySelector('.tsearch-title')?.textContent === 'Runs labelled hotfix');
+    .find((o) => o.querySelector('.tsearch-title')?.textContent === 'Runs tagged hotfix');
   click(window, opt); await settle(window, 8);
   assert.equal(window.location.hash, '#runs');
   assert.equal(doc.getElementById('hist-shell').classList.contains('detail-open'), false, 'not the remembered run');
@@ -1231,6 +1284,9 @@ const ROLLOUT = { id: 'feat_000000000002', kind: 'feature', title: 'Complete Des
 const rollHist = (id, extra = {}) => ({ id, projectKey: KEY, projectName: 'proj', projectDir: PROJECT, title: id, status: 'done',
   startedAt: '2026-10-20T09:00:00Z', mtime: 1, ...extra });
 
+/** The run page's state line (run page restyle run 08: the card has no status block): its state, word and words. */
+const stateOf = (el) => { const l = el.closest('.rd, .hd').querySelector('.run-state-line');
+  return { state: l.dataset.state, word: l.querySelector('.run-state-word').textContent, text: l.dataset.text }; };
 test('D1/D2: a finished member still live, with no History PR yet, shows its group member\'s stored PR everywhere', async () => {
   const { window, doc, recv } = await boot({ runGroups: [ROLLOUT],
     history: [rollHist('p-roll1', { totalCostUsd: 135.95 }), rollHist('p-roll2', { totalCostUsd: 141.19 })] });
@@ -1251,7 +1307,7 @@ test('D1/D2: a finished member still live, with no History PR yet, shows its gro
   assert.equal(mm.querySelector('.runs-pr-word').textContent, 'Checks failing');
   go(window, `history/${KEY}/p-roll1`); await settle(window, 8);
   // Run 3 (D10): the run page's PR bar carries "PR #821", so its status line drops the second mention.
-  assert.equal(doc.querySelector('#hist-detail .hd-glance .run-status').dataset.text, 'Needs you · Checks failing',
+  assert.equal(stateOf(doc.querySelector('#hist-detail .hd-glance')).text, 'Needs you · Checks failing',
     'the run page reads what the list reads, without a second PR mention');
 });
 
@@ -2021,4 +2077,28 @@ test('s11 pointer: a Cmd-click, a Shift-click and a long press on a check row se
   await settle(w.window, 8);
   assert.equal(w.checked(), 0, 'long press');
   assert.equal(w.bulkBar().hidden, true, 'long press');
+});
+
+test('View › Tags opens the grouped filter; ticking a key narrows the rows; the chip × removes it; no per-row request', async () => {
+  const history = [LABELLED([], { tags: ['client:acme'] }), LABELLED([], { id: 'llll0002', title: 'Second', tags: ['team:web'] }), LABELLED([], { id: 'llll0003', title: 'Third' })];
+  const { window, doc, recv } = await boot({ history });
+  labelsHello(recv, false);
+  go(window, 'runs'); await settle(window);
+  await pickView(window, doc, 'Tags');
+  await settle(window, 8);
+  const filter = doc.querySelector('.tag-picker.tag-filter');
+  assert.ok(filter, 'View › Tags opens the filter');
+  assert.equal(filter.querySelector('.lp-search'), null, 'no search field');
+  const keys = [...filter.querySelectorAll('.tg-head')].map((h) => h.dataset.key);
+  assert.ok(keys.includes('client') && keys.includes('team'), keys.join());
+  tick(window, filter.querySelector('.tg-head[data-key="client"] .lp-check'));
+  await settle(window, 4);
+  const rows = () => [...doc.querySelectorAll('#runs-list a.runs-row')].map((r) => r.dataset.pipelineId).filter(Boolean);
+  assert.deepEqual(rows(), ['llll0001']);
+  const chip = doc.querySelector('#runs-label-filter .tag-kv');
+  assert.equal(chip.title, 'client');
+  click(window, chip.querySelector('.label-x'));
+  await settle(window, 4);
+  assert.equal(rows().length, 3);
+  assert.equal(doc.getElementById('runs-label-filter').hidden, true);
 });

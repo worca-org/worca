@@ -1,14 +1,13 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 let homeDir, srv, base, mod, store, prevHome;
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askq-'));
+  homeDir = tmpDir('worca-cc-askq-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
@@ -49,4 +48,24 @@ test('question card route: a junk choice is 400; a pick answers once (choice kep
   assert.deepEqual((reply.blocks || []).map((b) => b.kind), [], 'the event text names "the run", but the run arm stays off (no propose_run)');
   const again = await post(url, { choice: 'main' });
   assert.deepEqual([again.status, (await again.json()).error], [409, 'card is answered']);
+});
+
+test('shape-choice card: answered once, kept on reload, the event turn carries the follow sentence, no run starts', async () => {
+  await idle();
+  const { shapeChoiceCard } = await import('../src/core/ask/shape-choice.mjs');
+  const t = qThread(shapeChoiceCard(), 'card_0000cc02');
+  const url = `/api/ask/threads/${t.id}/cards/card_0000cc02`;
+  const r = await post(url, { choice: 'run_as_is' });
+  const j = await r.json();
+  assert.equal(r.status, 200);
+  assert.deepEqual([j.block.state, j.block.card.choice, j.block.card.flow], ['answered', 'run_as_is', 'shape-choice']);
+  await idle();
+  const msgs = store.listMessages(t.id);
+  assert.ok(msgs.some((m) => /^\[worca event\] question card card_0000cc02 answered: option "run_as_is".*Now propose_run the same task without `shape`\.$/.test(m.text)), 'the event turn ran for this card, with the follow sentence');
+  const reloaded = await (await fetch(`${base}/api/ask/threads/${t.id}`)).json();
+  const stored = reloaded.messages.flatMap((m) => m.blocks || []).find((b) => b.id === 'card_0000cc02');
+  assert.deepEqual([stored.state, stored.card.choice], ['answered', 'run_as_is']);
+  const again = await post(url, { choice: 'use_shaper' });
+  assert.deepEqual([again.status, (await again.json()).error], [409, 'card is answered']);
+  assert.deepEqual(store.listRunLinks(t.id), [], 'no run was started');
 });

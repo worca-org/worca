@@ -3,15 +3,15 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MIGRATE_LOCK_FILE, NOTICE_FILE } from '../src/core/secrets/files.mjs';
 import { acquireLock } from '../src/core/metrics/lock.mjs';
 import { ackNotice, readNotice, recordMoveNotice } from '../src/core/secrets/notice.mjs';
 import { keyName, mcpKeyName, noticeLines, pluginKeyName, settingsKeyName } from '../src/shared/secrets-notice.mjs';
 import { CANARY } from './helpers/secret-literals.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
-const ROOT = mkdtempSync(join(tmpdir(), 'worca-notice-'));
+const ROOT = tmpDir('worca-notice-');
 after(() => rmSync(ROOT, { recursive: true, force: true, maxRetries: 5 }));
 let n = 0;
 const newHome = () => mkdtempSync(join(ROOT, `h${++n}-`));

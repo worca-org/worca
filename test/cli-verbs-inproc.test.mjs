@@ -89,8 +89,8 @@ test('readScheduleFlags refuses a bad --after chain with its own message; the pr
   assert.deepEqual([ok.after.id, ok.afterPolicy, ok.sourceFromPrevious], [pred.id, 'any', true], 'the positive control: the prefix resolves');
   assert.equal(wantsSchedule({ after: '' }), true, '--after "" is a schedule that fails, never a run started now');
   await checkRows([
-    { name: 'a repeating schedule id', run: () => flagsRefused({ after: 'sch_deadbeef' }, /^a repeating schedule is not supported — give the id of one of its runs$/) },
-    { name: 'an occurrence of a repeating schedule, found by its prefix', run: () => flagsRefused({ after: occ.id.slice(0, 8) }, /^after a repeating schedule is not supported — give the id of one of its runs$/) },
+    { name: 'a repeating schedule id', run: () => flagsRefused({ after: 'sch_deadbeef' }, /^a repeating schedule is not supported; give the id of one of its runs$/) },
+    { name: 'an occurrence of a repeating schedule, found by its prefix', run: () => flagsRefused({ after: occ.id.slice(0, 8) }, /^after a repeating schedule is not supported; give the id of one of its runs$/) },
     { name: '--wait on a chained run', run: () => flagsRefused({ after: short, wait: true }, /^--wait needs --at: a run after another run is started by the Worca server/) },
     { name: 'a timed-only flag on a chained run', run: () => flagsRefused({ after: short, grace: '2h' }, /^--grace only applies to a timed schedule/) },
     { name: '--source-from-previous without --after', run: () => flagsRefused({ sourceFromPrevious: true, at: 'tomorrow 03:00' }, /^--source-from-previous needs --after$/) },
@@ -134,8 +134,8 @@ test('waitAndRun: Run now during the wait starts the run here through drive and 
   assert.equal(w.driven, 1, 'drive ran exactly once');
   assert.deepEqual(w.sleeps, [5000], 'one poll, capped at pollMs, then the forced ticket is due');
   assert.match(w.lines[0], /^Waiting here\. Ctrl\+C hands the run to the Worca server/);
-  assert.match(w.lines.join('\n'), /^ {2}starts .* — in /m);
-  assert.equal(w.lines.at(-1), 'Starting the scheduled run — Wait in process');
+  assert.match(w.lines.join('\n'), /^ {2}starts .*, in /m);
+  assert.equal(w.lines.at(-1), 'Starting the scheduled run: Wait in process');
   const t = getTicket(w.id);
   assert.equal(t.status, 'fired');
   assert.equal(t.pipelineId, 'abcd1234', 'drive\'s onPipelineId reached the ticket');
@@ -153,7 +153,7 @@ test('waitAndRun: a canceled ticket or a lost ownership ends the wait with exit 
     { name: 'ownership released (the server takes it over)', run: async () => {
       const w = await waitOn('Wait then release', (id) => releaseTicket(id));
       assert.deepEqual([w.code, w.driven], [0, 0]);
-      assert.equal(w.lines.at(-1), 'This terminal no longer owns the run — the Worca server will start it.');
+      assert.equal(w.lines.at(-1), 'This terminal no longer owns the run; the Worca server will start it.');
       const t = getTicket(w.id);
       assert.deepEqual([t.status, t.ownerPid], ['scheduled', null], 'it stays scheduled, for the server');
     } },
@@ -203,18 +203,18 @@ test('logs, runs, stop and pause refuse bad usage, unknown ids and ambiguous pre
   const refused = (call, re) => assert.rejects(call, failedWith(re));
   await checkRows([
     { name: 'logs: an id is required', run: () => refused(() => cmdLogs([], io), /^a run id is required/) },
-    { name: 'logs: an unknown option', run: () => refused(() => cmdLogs(['--watch', 'aaaaaaaa'], io), /^unknown option: --watch — see: worca logs help$/) },
+    { name: 'logs: an unknown option', run: () => refused(() => cmdLogs(['--watch', 'aaaaaaaa'], io), /^unknown option: --watch; see: worca logs help$/) },
     { name: 'logs: a bad --level', run: () => refused(() => cmdLogs(['--level', 'verbose', 'aaaaaaaa'], io), /^--level must be one of debug, info, warn, error, got: verbose$/) },
     { name: 'logs: one run at a time', run: () => refused(() => cmdLogs(['aaaaaaaa', 'bbbbbbbb'], io), /^one run at a time/) },
     { name: 'logs: an unknown run id refuses like worca runs does', run: () => refused(() => cmdLogs(['zzzz9999'], io), /^no run matches "zzzz9999" \(see: worca runs list\)$/) },
-    { name: 'logs: an ambiguous prefix names the match count', run: () => refused(() => cmdLogs(['fff1'], io), /^"fff1" matches 2 runs — use a longer id$/) },
+    { name: 'logs: an ambiguous prefix names the match count', run: () => refused(() => cmdLogs(['fff1'], io), /^"fff1" matches 2 runs; use a longer id$/) },
     { name: 'runs: an unknown verb or id is one combined error, never a silent list', run: () => refused(() => cmdRuns(['lst'], io), /^no run matches "lst", and "lst" is not a known verb either/) },
     { name: 'runs show: an unknown id', run: () => refused(() => cmdRuns(['show', 'zzzz9999'], io), /^no run matches "zzzz9999" \(see: worca runs list\)$/) },
     { name: 'runs: a bad --status', run: () => refused(() => cmdRuns(['--status', 'failed'], io), /^--status must be one of .*, got: failed$/) },
-    { name: 'runs: an unknown option', run: () => refused(() => cmdRuns(['list', '--bogus'], io), /^unknown option\(s\): --bogus — see: worca runs help$/) },
-    { name: 'stop: an unknown option', run: () => refused(() => cmdControl('stop', ['--watch', 'fff10001'], io), /^unknown option\(s\): --watch — see: worca stop help$/) },
+    { name: 'runs: an unknown option', run: () => refused(() => cmdRuns(['list', '--bogus'], io), /^unknown option\(s\): --bogus; see: worca runs help$/) },
+    { name: 'stop: an unknown option', run: () => refused(() => cmdControl('stop', ['--watch', 'fff10001'], io), /^unknown option\(s\): --watch; see: worca stop help$/) },
     { name: 'stop: an id is required', run: () => refused(() => cmdControl('stop', [], io), /^a run id is required/) },
-    { name: 'pause: an ambiguous prefix names the match count', run: () => refused(() => cmdControl('pause', ['fff1'], io), /^"fff1" matches 2 runs — use a longer id$/) },
+    { name: 'pause: an ambiguous prefix names the match count', run: () => refused(() => cmdControl('pause', ['fff1'], io), /^"fff1" matches 2 runs; use a longer id$/) },
     { name: 'stop: an unknown run id', run: () => refused(() => cmdControl('stop', ['zzzz9999'], io), /^no run matches "zzzz9999"/) },
   ]);
   assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM pipeline_commands').get().n, 0, 'no refusal enqueued a command');

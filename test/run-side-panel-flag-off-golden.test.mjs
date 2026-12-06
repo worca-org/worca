@@ -14,6 +14,21 @@
 //   cp "$D/test/fixtures/shaper/run-side-panel-flag-off-golden.json" test/fixtures/shaper/
 // (the sensitivity test fails on the checkpoint, by construction; the fixture is written all the same).
 // Do NOT regenerate it on a later tree: it is the proof that this output never moved.
+//
+// Captured again once, by the same steps, when the run page restyle (#1787) met slice 10 in a merge: the restyle redraws
+// the panel's Overview and tab bar on purpose, so the first fixture (a7ca6adc0) could not hold. The checkpoint is now
+// the restyle branch's tip before that merge (80e2b0361), a tree with the restyled panel and none of slice 10's source,
+// and the merged tree renders the eight cases byte-identical to it.
+//
+// And once more when that branch met #1805 in a merge (no "Not sandboxed" on a started Local run): the restyle had
+// moved those words into the Details strip's Sandbox cell, which a Local run no longer shows, so neither side's
+// fixture could hold. The checkpoint is that merge (97a9f6e59). The only change in the cases is the Local run's
+// Sandbox cell, now empty and hidden (node positions are written in the normalised form).
+//
+// And once more (2026-12-05) when the run page's tags became one tag line under the state line: the Details strip lost
+// its Labels and Cost tags rows, which the Overview section records (8 cases, two hidden rows each, nothing else). The
+// tag line is in the header, which this golden does not record. Recaptured with UPDATE_SHAPER_SIDE_PANEL_GOLDEN=1 on
+// the changed tree, and the fixture's diff read: only those two rows left each case's overview.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -24,7 +39,7 @@ import { applyFlags } from '../ui/public/flags.mjs';
 import { levelAtLeast } from '../ui/public/ui-level.mjs';
 
 const FIXTURE = new URL('./fixtures/shaper/run-side-panel-flag-off-golden.json', import.meta.url);
-const CAPTURED_AT = '4828bacc7';
+const CAPTURED_AT = '97a9f6e59';
 const UPDATE = process.env.UPDATE_SHAPER_SIDE_PANEL_GOLDEN === '1';
 if (UPDATE && process.env.CI) throw new Error('the flag-off run side panel golden is never regenerated on CI');
 const golden = UPDATE ? { capturedAt: CAPTURED_AT, cases: {} } : JSON.parse(readFileSync(FIXTURE, 'utf8'));
@@ -35,6 +50,9 @@ after(() => { if (UPDATE) writeFileSync(FIXTURE, `${JSON.stringify(golden, null,
 const CANON_RULES = {
   // `data-sig` values are paint signatures, not DOM shape.
   sig: [/ data-sig="[^"]*"/g, ' data-sig=""'],
+  // The Progress card's numerals (run page restyle run 06) split a value into number and unit spans, which the
+  // duration rule cannot see: a live run's Time differs when a minute turns between boots. Their data-text stays.
+  numeral: [/(<dd class="rov-num-v[^"]*"[^>]*>)[\s\S]*?<\/dd>/g, '$1</dd>'],
   // Durations and clocks are wall-clock (an elapsed live run).
   duration: [/\d+(\.\d+)?\s?(ms|s|m|h|d)\b/g, 'T'],
   clock: [/\d{1,2}:\d{2}(:\d{2})?/g, 'T'],
@@ -45,6 +63,9 @@ const CANON_RULES = {
   cardPlace: [/(class="node [^"]*" [^>]*style="[^"]*?)transform: translate\([^)]*\);/g, '$1transform: translate(Xpx, Ypx);'],
   // `gv-moving` is a transient animation class the graph drops on a timer.
   moving: [/ gv-moving(?=[" ])/g, ''],
+  // `is-still` is the run status line's first-paint class (ui/public/run-line.mjs), dropped two 16 ms timers later,
+  // while settle() waits zero-delay ticks: whether it is still there depends on load.
+  still: [/ is-still(?=[" ])/g, ''],
   // The route label counter is module-level in ui/public/run-head.mjs: it counts every route the page has drawn.
   routeLabel: [/rd-route-label-\d+/g, 'rd-route-label-N'],
   // Each case has its own pipeline id (app.js caches a pipeline's /slice answer for the life of the shared app).

@@ -1270,3 +1270,13 @@ test('H9 page: flag on, a marked feature\'s painted role button says criteria in
     assert.equal(design.querySelector('.ov-role-count').title, '1 of 3 criteria built');
   });
 });
+
+test('noCriteriaOf reads the raw owned and confirmed lists, so a feature with no criteria lists no role, even with a lead asking', async () => {
+  const { noCriteriaOf, overviewRolesOf } = await import('../ui/public/shape/overview-roles.mjs');
+  const feature = (smallRuns) => ({ ship: { smallRuns }, slices: [] });
+  assert.equal(noCriteriaOf(feature({ owned: [], confirmed: [] })), true);
+  assert.equal(noCriteriaOf(feature({ owned: [{ id: 'R-po-1' }], confirmed: [] })), false);
+  assert.equal(noCriteriaOf(feature({ owned: [], confirmed: [{ id: 'R-qa-1' }] })), false, 'a person-confirmed one is a criterion');
+  assert.equal(noCriteriaOf({ ship: {} }), false);
+  assert.deepEqual(overviewRolesOf(feature({ owned: [], confirmed: [] }), { asking: 'product' }), []);
+});

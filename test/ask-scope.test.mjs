@@ -1,8 +1,6 @@
 // test/ask-scope.test.mjs — P4 chat scope (CONTRACT §4): the pure rules in src/core/ask/scope.mjs.
 import { test, after } from 'node:test';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
 import {
@@ -16,6 +14,7 @@ import { buildRestoredPrompt } from '../src/core/ask/prompt.mjs';
 import { addProject, displayPath } from '../src/core/projects.mjs';
 import { createAskTools } from '../src/core/ask/tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -151,7 +150,7 @@ test('propose_scope_switch: listed only with its bundle and never in the Workflo
 });
 
 test('the real tool deps: scopeSwitch.validate reads the stored scope, the registry and the thread\'s earlier scope cards', async () => {
-  const projDir = mkdtempSync(join(tmpdir(), 'worca-ask-scope-proj-'));
+  const projDir = tmpDir('worca-ask-scope-proj-');
   after(() => rmSync(projDir, { recursive: true, force: true }));
   const p = (await addProject({ name: 'scopedemo', path: projDir })).find((x) => x.name === 'scopedemo');
   const t = createThread();

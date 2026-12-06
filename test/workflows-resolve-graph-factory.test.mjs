@@ -3,8 +3,7 @@
 // the Claude Code sign-in is dropped while signed out (with a note), and a user-set one is listed in `signInBlocked`.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -13,6 +12,7 @@ import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { addGlobalModel, removeGlobalModel } from '../src/core/settings.mjs';
 import { setNodeModel } from '../src/core/config.mjs';
 import { SHAPE_REQ_WORKFLOW_ID, WORKSPACE_SCAN_DEFAULT_MODELS } from '../src/core/graph/builtin-workflows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const prev = {};
@@ -21,7 +21,7 @@ let reg;
 const KEYS = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK'];
 const GW = 'gw-s46';
 before(async () => {
-  home = mkdtempSync(join(tmpdir(), 'worca-factory-home-'));
+  home = tmpDir('worca-factory-home-');
   for (const k of KEYS) prev[k] = process.env[k];
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   writeUser({});

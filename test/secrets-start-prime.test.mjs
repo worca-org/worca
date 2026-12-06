@@ -1,3 +1,4 @@
+import { tmpDir } from './helpers/tmp.mjs';
 // test/secrets-start-prime.test.mjs — the server start waits (bounded) for the vault key's prime before its
 // once-at-start consumers. With the secretVault flag on and a slow OS store, a chat channel worker started after the
 // settle gets its vaulted token on its first start; with a never-answering store the settle gives up as `locked` and
@@ -16,7 +17,7 @@ const { peekKey, readFakeCalls, writeFakeState } = await import('./helpers/os-st
 
 const REPO = fileURLToPath(new URL('../', import.meta.url));
 const CHILD = fileURLToPath(new URL('./fixtures/secrets/settings-child.mjs', import.meta.url));
-const ROOT = mkdtempSync(join(tmpdir(), 'worca-start-prime-'));
+const ROOT = tmpDir('worca-start-prime-');
 const KEYS = ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_FLAGS', 'WORCA_TEST_OS_STORE', 'WORCA_TEST_STORE_TIMEOUT_MS'];
 const prev = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 mkdirSync(join(ROOT, 'home'), { recursive: true });

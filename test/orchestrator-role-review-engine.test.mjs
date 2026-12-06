@@ -4,9 +4,8 @@
 // else the node's pair), merges the findings and hands plan and findings to one refiner. Mock mode, a git dir, no server.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { rm, readFile, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir, templateRepo } from './helpers/git-dir.mjs';
@@ -16,6 +15,7 @@ import { runClaude } from '../src/core/claude-runner.mjs';
 import { writeGraphWorkflow, readWorkflow } from '../src/core/workflows.mjs';
 import { setNodeModel } from '../src/core/config.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -23,7 +23,7 @@ let sandboxHome;
 const prevEnv = {};
 const ENV = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK_ROLE_REVIEW'];
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-role-engine-home-'));
+  sandboxHome = tmpDir('worca-role-engine-home-');
   for (const k of ENV) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;
@@ -167,7 +167,7 @@ test('a usage limit on a role slice that runs on a provider model names that pro
   const res = await limitedRun('security');
   assert.equal(res.status, 'paused', res.error);
   assert.equal(res.reason, 'usage_limit');
-  assert.match(res.detail, /^OpenAI-compatible limit — /);
+  assert.match(res.detail, /^OpenAI-compatible limit: /);
   assert.equal(res.limitEngine, null, 'another harness on the same provider would hit it too');
 });
 
@@ -176,7 +176,7 @@ test('a usage limit on a role slice that runs on the node\'s model is the sign-i
   assert.equal(res.status, 'paused', res.error);
   assert.equal(res.reason, 'usage_limit');
   assert.equal(res.limitEngine, 'claude');
-  assert.doesNotMatch(res.detail, /limit — /);
+  assert.doesNotMatch(res.detail, /limit: /);
 });
 
 // ── dispositions and counts (#990 slice 3): any sink answers in the dispositions file the findings name ──

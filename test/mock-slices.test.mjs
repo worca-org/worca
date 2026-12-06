@@ -2,13 +2,13 @@
 // "plan this in slices" in the task makes it write a two-slice outline and no plan; without either it writes the plan.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, access } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, readFile, access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runMock, mockPlanMarkdown, MOCK_OUTLINE, MOCK_OUTLINE_3 } from '../src/core/engines/mock.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const scratch = [];
-const tmp = async () => { const d = await mkdtemp(join(tmpdir(), 'worca-mock-sl-')); scratch.push(d); return d; };
+const tmp = async () => { const d = tmpDir('worca-mock-sl-'); scratch.push(d); return d; };
 after(async () => { for (const d of scratch) await rm(d, { recursive: true, force: true }); });
 
 const markers = (o) => Object.entries(o).map(([k, v]) => `${k}: ${v}`).join('\n');

@@ -6,8 +6,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { readServerSource } from '../src/core/read-server-source.mjs';
 import { JSDOM } from 'jsdom';
@@ -27,9 +26,11 @@ import { nightModeToggle } from '../src/core/settings.mjs';
 import { SHIPPING } from '../src/core/shape/ship-lock.mjs';
 import { createPrLabel } from '../ui/public/ship-words.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
-import { renderRunPrFact } from '../ui/public/pr-auto-view.mjs';
+import { prAutoOutcome } from '../ui/public/pr-auto-view.mjs';
+import { prStopLine, routeEnds } from '../ui/public/run-head.mjs';
 import { withEnv as withEnvVars } from './helpers/with-env.mjs';
 import { NO_ADO, REMOTES_V, okRun, failRun, argOf, ghCalls, git, shipKit } from './helpers/ship-world.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-shape-small-runs-ship-');
 
@@ -116,7 +117,7 @@ function forge(seen, { hold = () => null, answer = () => null } = {}) {
   });
   return bodies;
 }
-const shipT = (name, fn, env = {}) => test(name, () => withEnvVars({ ...NO_ADO, ...env }, async () => {
+const shipT = (name, fn, env = { WORCA_FLAGS: '-shaperSmallRuns' }) => test(name, () => withEnvVars({ ...NO_ADO, ...env }, async () => {
   try { await fn(); } finally { gitInfo.reset(); }
 }));
 const ship = (id, mode) => post(`/api/shape/features/${id}/ship`, { mode });
@@ -339,8 +340,13 @@ shipT('R-arch-6: a run outcome saved with the old reason reads in the new words,
   db.prepare('UPDATE pipelines SET pr_auto = ? WHERE id = ?').run(stored, w.pids[1]);
   const doc = new JSDOM('<!doctype html><body></body>').window.document;
   doc.documentElement.dataset.flags = 'shaperSmallRuns';   // the page the app serves with the flag on
-  const line = renderRunPrFact(doc, prAutoView(w.pids[1])).querySelector('.hd-pr-auto-outcome');
-  assert.equal(line.textContent, 'Not opened: each run of this feature ships its own pull request');
+  // Run page restyle run 08 (C8): the run page's route says it, in its Pull request stop (a finished one-PR slice).
+  const prAuto = prAutoView(w.pids[1]);
+  const f = { m: { state: 'ready', actions: [] }, gitChrome: true, prAuto, prOutcome: prAutoOutcome(prAuto, doc), canCreatePr: true,
+    group: { kind: 'feature', position: 2, total: 5, prev: null, buildsOn: false, root: 'main', shipMode: null, prevPrMerged: false } };
+  const line = prStopLine(f, routeEnds(f));
+  assert.ok(line.text.startsWith('Not opened: each run of this feature ships its own pull request · From the feature ('), line.text);
+  assert.equal(line.tone, '');
   assert.equal(db.prepare('SELECT pr_auto FROM pipelines WHERE id = ?').get(w.pids[1]).pr_auto, stored);
 }, SMALL_ON);
 
@@ -440,7 +446,7 @@ for (const mode of ['stacked', 'one']) {
   shipT(`D1 unmarked, flag on: ${mode} makes today's gh calls`, async () => {
     const off = []; forge(off);
     const a = plainWorld({ prs: false });
-    assert.equal((await withEnvVars({ WORCA_FLAGS: undefined }, () => ship(a.f.id, mode))).status, 200);
+    assert.equal((await withEnvVars({ WORCA_FLAGS: '-shaperSmallRuns' }, () => ship(a.f.id, mode))).status, 200);
     const on = []; forge(on);
     const b = plainWorld({ prs: false });
     const r = await ship(b.f.id, mode);
@@ -808,7 +814,7 @@ shipT('flag off: ship.smallRuns has no newPrs or carried, and order[].pr has no 
   const prs = sr.order.map((o) => o.pr).filter(Boolean);
   assert.equal(prs.length, 2);
   for (const pr of prs) assert.deepEqual(Object.keys(pr).sort(), ['number', 'url']);
-}, { WORCA_FLAGS: undefined });
+}, { WORCA_FLAGS: '-shaperSmallRuns' });
 
 test('the stacked ship loop asks the ledger\'s needsNewPr which runs need a pull request (R-arch-7), through features.mjs sliceNeedsPr', () => {
   const src = readServerSource(undefined, { routes: false });
@@ -847,7 +853,7 @@ function onePrSetting(w) {
 async function withAway(fn) {
   const keys = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK'];
   const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
-  const home = mkdtempSync(join(tmpdir(), 'worca-ship-notes-away-'));
+  const home = tmpDir('worca-ship-notes-away-');
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   try {
     mkdirSync(join(home, '.worca-cc'), { recursive: true });
@@ -1241,21 +1247,21 @@ shipT('R-po-6: flag on: the feature view\'s care log row carries the story\'s co
 
 shipT('R-po-6: flag off: the feature view\'s care log row has no story counts', async () => {
   assert.deepEqual(await careTexts(careLogWorld({ care: START_CARE, story: SAVED_STORY })), ["Care: Balanced · Worca's pick"]);
-}, { WORCA_FLAGS: undefined });
+}, { WORCA_FLAGS: '-shaperSmallRuns' });
 
 shipT('flag off: ship.smallRuns has no story key', async () => {
   const w = storyWorld({ care: START_CARE, story: SAVED_STORY });
   const sr = (await getFeature(w.f.id)).ship.smallRuns;
   assert.ok(sr.care, 'fixture: a marked feature');
   assert.equal('story' in sr, false);
-}, { WORCA_FLAGS: undefined });
+}, { WORCA_FLAGS: '-shaperSmallRuns' });
 
 // ── Shaper slice 12 (Step 6): the confirm and PUT refusals of a marked feature say "criterion" with the flag on ──────
 shipT('slice 12: confirm and PUT refusals of a marked feature say "criterion" with the flag on and "requirement" with it off', async () => {
   for (const on of [true, false]) {
     const w = smallWorld();
     const word = on ? 'criterion' : 'requirement';
-    const out = await withEnvVars(on ? SMALL_ON : { WORCA_FLAGS: undefined }, async () => {
+    const out = await withEnvVars(on ? SMALL_ON : { WORCA_FLAGS: '-shaperSmallRuns' }, async () => {
       const loose = await confirm(w.f.id, { id: 'R-x-9' });
       const notMet = await putMarks(w.f.id, [{ id: 'R-comp-4', mark: 'not-met', target: 'Run 5' }]);
       return { loose: [loose.status, await loose.json()], notMet: [notMet.status, await notMet.json()] };

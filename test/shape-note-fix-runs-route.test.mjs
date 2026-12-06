@@ -280,7 +280,7 @@ t('R-sec-1: an unknown feature, the flag off and a feature started without the f
   await refused('feat_nope', body, 404, { error: 'unknown feature' }, 'unknown feature');
   const w = notedFeature(SLOW);
   await say(w.f.id, 'fix');
-  await withEnv({ WORCA_FLAGS: undefined }, () => refused(w.f.id, body, 409, 'FLAG_OFF', 'the flag off'));
+  await withEnv({ WORCA_FLAGS: '-shaperSmallRuns' }, () => refused(w.f.id, body, 409, 'FLAG_OFF', 'the flag off'));
   const plain = plainWorld({ slices: 2, prs: false });
   await refused(plain.f.id, body, 409, 'NOT_SMALL_RUNS', 'started without the flag');
 });

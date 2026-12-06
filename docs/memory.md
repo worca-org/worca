@@ -27,9 +27,9 @@ In the project's **Memory** tab, **Notes | Team** switches between the two
 views. The **Team** view has a **Local · Team · Both** choice for which memory
 runs and chats load:
 
-- **Local** — this machine's notes only (team memory is off).
-- **Team** — the team's notes only.
-- **Both** — the team's notes and yours. Your note wins over the team's note
+- **Local**: this machine's notes only (team memory is off).
+- **Team**: the team's notes only.
+- **Both**: the team's notes and yours. Your note wins over the team's note
   of the same name.
 
 Each note carries a state: **Local only**, **Shared**, **Team only**,
@@ -68,8 +68,11 @@ While a run works, its agents can add a note, change one or empty one. After
 each step of a run on this machine, those notes go straight into memory,
 stamped with the run they came from. No one has to approve them. The run's log
 says what changed, in a line such as `Memory: +1 ~0 -0 by implementer: added
-testing.md`. The run's later steps still load the notes the run started with.
-The next run loads the new ones.
+testing.md`, and its page lists them in its **Memory** tab (Advanced), one row per
+note per step, from the moment the first one is stored; a row opens its note
+here (the row of a removed note or of a failed write opens nothing). The
+run's later steps still load the notes the run started with. The next run
+loads the new ones.
 
 An agent can also change the notes a step loads, for example under an engine
 other than Claude Code. After each step, Worca puts them back as the run started
@@ -132,9 +135,9 @@ to see what it replaces.
 
 ## Defragment
 
-Notes pile up. The health card at the top of a scope shows a badge — **No
+Notes pile up. The health card at the top of a scope shows a badge (**No
 memory yet**, **Healthy**, **Defragment due**, **Defragment overdue** or
-**Writes failing** — with the file count and the writes since the last
+**Writes failing**) with the file count and the writes since the last
 defragment. Click **Defragment** to merge duplicate topics, split overgrown
 files, drop stale rules and tighten the one-line descriptions.
 
@@ -151,7 +154,7 @@ Jobs › Helper jobs** for an engine that has that job, or under **Roles** for t
 
 ## Related
 
-- [ui-levels.md](ui-levels.md) — which controls show at which level.
-- [models.md](models.md) — the model a defragment run uses.
-- [runs.md](runs.md) — what a run is, and how to open it.
-- [storage.md](storage.md) — where Worca keeps memory on disk.
+- [ui-levels.md](ui-levels.md): which controls show at which level.
+- [models.md](models.md): the model a defragment run uses.
+- [runs.md](runs.md): what a run is, and how to open it.
+- [storage.md](storage.md): where Worca keeps memory on disk.

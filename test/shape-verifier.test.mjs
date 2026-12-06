@@ -1060,7 +1060,7 @@ async function storedFeature({ marked, id }) {
 async function flagged(on, fn) {
   const prev = process.env.WORCA_FLAGS;
   try {
-    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns';
     return await fn();
   } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
 }
@@ -1174,4 +1174,13 @@ test('s12 describeStop {criteria}: the plain change part counts criteria, "chang
   assert.equal(d(rowStop(2), two, true).main.label, 'Change 2 requirements, then check again');
   assert.equal(d(rowStop(2), two, true, { criteria: false }).main.label, 'Change 2 requirements, then check again');
   assert.equal(d(rowStop(1), picksOf(['change', '  ']), false).offReason, TEXT_FIRST);
+});
+
+test('verifyLines: a skipped check reads no criteria to verify; later keys count it like any line', () => {
+  const verify = { checks: [{ state: 'clean', skipped: 'no-criteria', result: null },
+    { state: 'clean', result: { held: ['R-po-1'], gaps: [] } }] };
+  assert.deepEqual(V.verifyLines(verify, { criteria: true }), ['Verifier skipped: no criteria left for a run to verify',
+    'Verified: the 1 criteria owned by runs hold in the main flow']);
+  assert.match(V.verifyLines(verify)[0], /no requirements left/);
+  assert.deepEqual(V.verifyLogEntries(verify).map((e) => e.key), ['verify-0', 'verify-1']);
 });

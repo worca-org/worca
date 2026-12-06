@@ -25,7 +25,7 @@
 // Regenerating snapshots is a reviewed step — diff every fixture before committing.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { rmSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,12 +41,13 @@ import {
   REGISTRY, TASK_PROMPT, ORDINAL, nodeId, BUILTIN_KEYS, PARITY_TPL,
   frontmatterTools, makeCtxFor, portsFn,
 } from './helpers/prompt-ctx.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // `store:'project'` allocations resolve under worcaHome() — isolate it FIRST.
 useTempHome(after);
 
 const scratch = [];
-const tmp = (p) => { const d = mkdtempSync(join(tmpdir(), p)); scratch.push(d); return d; };
+const tmp = (p) => { const d = tmpDir(p); scratch.push(d); return d; };
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true }); });
 const projectDir = tmp('worca-parity-proj-');
 const pipelineDir = tmp('worca-parity-pipe-');
@@ -426,4 +427,13 @@ test('#990 s5 the implementer gets the plan-concern block and marker only when c
   const over = buildAgentPrompt({ ...ctxFor('implementer'), planConcernOverride: { title: 'Use the DB' } });
   assert.match(over, /## Plan concern overridden/);
   assert.doesNotMatch(over, /MOCK_PLAN_CONCERN/);
+});
+
+test('wiring: a sonnet planner\'s fan-out block offers no opus; an opus planner\'s prompt is unchanged', () => {
+  const base = ctxFor('planner');
+  const sonnet = buildAgentPrompt({ ...base, claudeOpts: { ...base.claudeOpts, engine: 'claude', model: 'claude-sonnet-5-5' } });
+  assert.match(sonnet, /Legal values: `sonnet`, `haiku`\./);
+  assert.doesNotMatch(sonnet.slice(sonnet.indexOf('### Sub-agent model')), /opus/);
+  const opus = buildAgentPrompt({ ...base, claudeOpts: { ...base.claudeOpts, engine: 'claude', model: 'claude-opus-5-5' } });
+  assert.equal(opus, promptFor('planner'));
 });

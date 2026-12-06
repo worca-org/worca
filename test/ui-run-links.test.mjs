@@ -4,8 +4,7 @@
 // over hand-built rows, then the real Chat card and feature page over the 16-run feature.
 import { test, after, afterEach, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
@@ -14,10 +13,11 @@ import { withEnv } from './helpers/with-env.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { SIXTEEN_RUN_LINKS } from './helpers/shape-sixteen-runs.mjs';
 import { walked, walkWorld, cardHost, pageHost } from './helpers/shape-surfaces.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-run-links-');
 const trackDom = useDomRelease(afterEach);
-const root = mkdtempSync(join(tmpdir(), 'worca-run-links-proj-'));
+const root = tmpDir('worca-run-links-proj-');
 after(() => rmSync(root, { recursive: true, force: true }));
 before(() => { getDb(); });
 

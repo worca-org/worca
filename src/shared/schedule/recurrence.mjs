@@ -421,7 +421,7 @@ export function parseEvery(text) {
         continue;
       }
       const days = rule.freq === 'daily' && !rule.weekdays ? readDays(tok) : null;
-      if (!days) return { ok: false, error: `--every: cannot read "${tok}" — try "15m", "2h 09:00-18:00" or "30m 08:00-20:00 weekdays"` };
+      if (!days) return { ok: false, error: `--every: cannot read "${tok}"; try "15m", "2h 09:00-18:00" or "30m 08:00-20:00 weekdays"` };
       Object.assign(rule, days);
     }
     return { ok: true, rule };
@@ -455,7 +455,7 @@ export function parseEvery(text) {
     const d = days(unit);
     if (d.length && d.every((x) => WEEKDAYS.includes(x))) return { ok: true, rule: { freq: 'weekly', interval, weekdays: d, ...at } };
   }
-  return { ok: false, error: `--every: cannot read "${text}" — try "day 03:30", "weekdays 02:00", "day 09:00,17:00" or "15m 09:00-18:00"` };
+  return { ok: false, error: `--every: cannot read "${text}"; try "day 03:30", "weekdays 02:00", "day 09:00,17:00" or "15m 09:00-18:00"` };
 }
 
 /** One cron field -> the sorted values it names in [lo, hi], or null when unreadable. */
@@ -482,7 +482,7 @@ export function parseCron(text) {
   const f = String(text || '').trim().split(/\s+/);
   if (f.length !== 5) return { ok: false, error: '--cron needs five fields: minute hour day-of-month month day-of-week' };
   const [min, hour, dom, mon, dow] = f;
-  const hint = ' — minute and hour may be numbers, lists, ranges or */N; days must be a day-of-week set or one day-of-month; use --every for the rest';
+  const hint = '; minute and hour may be numbers, lists, ranges or */N; days must be a day-of-week set or one day-of-month; use --every for the rest';
   const mins = cronValues(min, 0, 59), hours = cronValues(hour, 0, 23);
   if (!mins || !hours) return { ok: false, error: `--cron: cannot read the minute or hour field${hint}` };
   if (mon !== '*') return { ok: false, error: `--cron: a month field is not supported${hint}` };
@@ -553,7 +553,7 @@ export function parseAt(text, { nowMs, tz }) {
     if (+r[4] > 23 || +r[5] > 59) return { ok: false, error: `--at: "${s}" is not a valid time` };
     return { ok: true, ms: zonedToUtc({ y: +r[1], m: +r[2], d: +r[3], hh: +r[4], mm: +r[5] }, tz) };
   }
-  return { ok: false, error: `--at: cannot read "${s}" — try "02:00", "tomorrow 02:00", "+90m" or "2026-09-19 02:00"` };
+  return { ok: false, error: `--at: cannot read "${s}"; try "02:00", "tomorrow 02:00", "+90m" or "2026-09-19 02:00"` };
 }
 
 /**

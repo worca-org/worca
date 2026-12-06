@@ -2,11 +2,10 @@
 // run finishes" (pr.open), with the team policy's workspaceRuns block over its fields, and nothing written on a refusal.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 let sandboxHome, srv, base, wsId, home, other, K;
@@ -23,7 +22,7 @@ const policy = (fields, workspaceRuns = {}) => K.writeTeamPolicyPrefs(K.projectK
 const D = (value) => ({ kind: 'default', value });
 
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-cc-wsset-home-'));
+  sandboxHome = tmpDir('worca-cc-wsset-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';

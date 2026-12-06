@@ -5,9 +5,7 @@
 // updated_at (the stats layer uses updated_at as the terminal-write proxy).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { getDb } from '../src/core/db.mjs';
@@ -15,12 +13,13 @@ import { persistPrState, readPrState, enrichPipelinesPr, writeStoreMeta } from '
 import { archivePipeline } from '../src/core/pipeline-delete.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { setWatch, updateWatch } from '../src/core/pr-watch.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 // A throwaway repo dir: only its projectKey + the store_meta `path` matter, every
 // git/gh call goes through the stubbed runner below.
-const repo = mkdtempSync(join(tmpdir(), 'worca-cc-prp-repo-'));
+const repo = tmpDir('worca-cc-prp-repo-');
 after(() => {
   gitInfo.reset();
   rmSync(repo, { recursive: true, force: true });

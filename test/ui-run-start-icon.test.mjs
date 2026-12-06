@@ -181,8 +181,8 @@ test('inventory: every site that paints a run button still calls the helper', ()
     ['ask-panel.mjs', "setRunButton(runNow, 'Run now')"],
     ['ask-panel.mjs', "setRunButton(apply, 'Run now')"],
     ['shape/plan-body.mjs', "label: 'Open in New run', icon: RUN_ICON"],
-    ['run-head.mjs', "btn('base-pipeline', 'Fix conflicts', { ...adv, icon: RUN_ICON"],
-    ['run-head.mjs', "btn('fix-conflicts', 'Fix conflicts', { icon: RUN_ICON"],
+    // Run page restyle run 07 (D21): Fix conflicts is the row that needs you's; the page gives it the run icon.
+    ['app.js', "(el.dataset.act === 'fix-conflicts' || el.dataset.act === 'base-pipeline') && !el.querySelector(':scope > .run-ic')) el.prepend(runIcon(document))"],
     ['run-head.mjs', "label: 'Fix conflicts', icon: RUN_ICON"],
     ['run-head.mjs', 'b.icon === RUN_ICON ? runIcon(doc)'],
     ['schedules-view.mjs', "setRunButton(runNow, 'Run now')"],

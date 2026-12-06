@@ -320,7 +320,7 @@ export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scop
           await writeFile(dest, live + '\n', 'utf8');
         }
         warnings.push(
-          `agent modified the worca-cc CLAUDE.md section in \`${e.path}\`; the block is disposable — ` +
+          `agent modified the worca-cc CLAUDE.md section in \`${e.path}\`; the block is disposable; ` +
           `rescued to \`${dest || '(no pipeline dir)'}\`; apply it to \`${e.source || 'the real dir'}\` manually if intended.`,
         );
         continue;
@@ -348,7 +348,7 @@ export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scop
         ? ` (not copied: over ${RESCUE_MAX_FILE_BYTES / 1024 / 1024} MB or unreadable: ${skipped.slice(0, 5).map((f) => `\`${f}\``).join(', ')}${skipped.length > 5 ? ` and ${skipped.length - 5} more` : ''})`
         : '';
       warnings.push(
-        `agent modified ${label}; the mount is disposable — rescued the ${changed.length} changed file(s) to \`${dest || '(no pipeline dir)'}\`${left}; ` +
+        `agent modified ${label}; the mount is disposable; rescued the ${changed.length} changed file(s) to \`${dest || '(no pipeline dir)'}\`${left}; ` +
         `apply it to \`${e.source || 'the real dir'}\` manually if intended.`,
       );
     } catch { /* rescue is best-effort per entry */ }

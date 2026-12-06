@@ -9,7 +9,7 @@ request behaves exactly as before.
 Worca shapes a thin or large task first. It asks at most 3 questions, writes a plan
 for the perspectives you pick, waits for your approval, and only then does the run
 build. The decisions are settled before the first line of code, so the run has
-nothing left to guess.
+nothing left to guess. A feature is built as small runs by default ([Small runs](#small-runs-shapersmallruns)).
 
 The plan is checked by rules, not by a model: the shape check reads the plan text
 and tells you what is missing. The approved plan is what the build follows, and the
@@ -17,11 +17,18 @@ review later checks the code against the checklists the plan ended with.
 
 ## Three ways in
 
-- **Shaper.** The default pin on the Chat home; it can be unpinned (see
+- **Shape a plan.** A card on the Chat home's Build tab (see
   [Chat home](chat-home.md)). Describe the task; Worca proposes a shaped run on a card.
-- **The nudge.** When Chat judges a task to have open decisions, the run card
-  offers **Shaper** next to **Run as is**, with an estimate of each.
+- **The question.** In a browser Chat, a big task gets the "plan it first?" question below; the run card itself
+  only shows the run and its settings, with **Start run**.
 - **New run.** The New run page links to the same flow.
+
+In a browser Chat, a big task is asked about before it is proposed: Chat writes one line and shows a
+"plan it first?" question, **Use Shaper** or **Run as is**. The answer decides which card Chat proposes next, and
+nothing starts until you press **Start run** on it. The chip, the Shape a plan card and "just run it" skip the question.
+Channel chats (Discord and the like), the Workflows chat and chats that follow a Shaper feature are not asked.
+A typed message, "use Shaper" or "run as is" included, leaves the question open; only a pick answers it.
+After **Run as is**, a change to that run before it starts gives the updated run card with no new question.
 
 ## Questions
 
@@ -257,7 +264,7 @@ approved, then `Feature · n/N`. Below the stats:
 - a row per run (`Planning · Done`, then `n · title · state`, or its pull request's
   state once it has one); a row opens that run in Chat's panel.
 
-A later run's **Answer** in Chat home opens the feature's thread. A slice is planned,
+A later run's **Answer** in the top bar's Activity opens that run, and the chat that follows it opens the feature's thread. A slice is planned,
 starting, shaping, waiting for your answers, waiting for approval, running, paused,
 done, stopped, error, failed, missed or canceled.
 
@@ -288,9 +295,8 @@ Resume, Re-plan the rest and Cancel the rest act on an active feature. Re-plan t
 rest also needs every run to be idle: stop a running one first. A refused action
 shows the server's reason on the card.
 
-**One card, three hosts.** The same card shows in the Chat thread, on the Plans tab
-and on the feature's group page (`#feature/…`). The Plans tab shows its log and
-actions with no step; its runs are on the group page. The group page has Runs,
+**One card, two hosts.** The same card shows in the Chat thread
+and on the feature's group page (`#feature/…`). Its runs are on the group page. The group page has Runs,
 Overview, Decisions and Logs tabs; the feature's log, actions and Ship block sit
 under Overview, and the open step's card sits in the page's status card. Saved
 notes show on the feature's chat card. The step card itself is the same on the run
@@ -315,8 +321,7 @@ the run's Perspective checklists in place.
 
 **Ship card.** Slices no longer open draft pull requests: a finished slice opens no
 PR of its own. When the last run is done, a **Ship card** appears once in the chat
-that started the feature, and the same card shows on the group page and the Plans
-tab. It reads `Ready to ship · 3 runs · 12 files · +840 −120` with the reason for its
+that started the feature, and the same card shows on the group page. It reads `Ready to ship · 3 runs · 12 files · +840 −120` with the reason for its
 suggestion, and has one **Create PR** button. The button opens the **Create PR**
 dialog, the same one a single run uses; the group page's status line has the same
 Create PR. The dialog's **Pull requests** zone offers **One** (one PR from the last
@@ -355,8 +360,8 @@ with generated notes. It never publishes the release. The check runs at start-up
 hourly, so the draft can take up to an hour to appear; a failure shows on the card
 and is not retried.
 
-**The Plans tab.** The Chat home lists shaped plans on a **Plans** tab, newest first,
-with their state. A sliced feature's row opens its card underneath.
+**Where plans show.** The Chat home no longer lists shaped plans. A shaped run's card shows in its Chat thread and on the
+feature's group page; the runs themselves are in the Runs list.
 
 ### Slices and code reviews carry the requirements
 
@@ -541,10 +546,8 @@ Shaper's Requirements step is a hold, like the plan approval, and it has its own
   supported by [QA and Security ▾].` Each picker opens a menu: the lead is one of Product, Engineering, Design, QA,
   Security and DevOps, and the supporters are switches (Product always reviews and is not listed). The first time, the
   lead reads `pick a role` and **Shape requirements** stays off until you pick one; your pick is remembered for next
-  time. **Shape requirements** is the primary button and **Run as is** steps back. A small task keeps **Shaper** and
-  **Run as is**, with the facts line and the perspective chips. A card proposed directly as Shaper gets the same
-  sentence and **Shape requirements** when medium or large, and it has no **Run as is**; a small or unsized one keeps
-  its fields and **Start planning**, with the facts line.
+  time. Medium or large, it shows **Shape requirements** as its primary button, with no **Run as is**. A small or unsized
+  one keeps its fields, the facts line and the perspective chips, and **Start planning**.
 - **With `shaperSmallRuns` on**, the Shaper card asks no role sentence. Under the facts line it shows two fact rows:
   `Your role` and `Supported by`. A message sent with a role (see Who is asking under Small runs) shows that role as
   plain text in the `Your role` row, and the supporters picker is the card's only control; the card reads no profile
@@ -612,10 +615,16 @@ API: `pr: { open?, slices? }` in the `POST /api/run` body (a bad value is a 400 
 
 ## Small runs (`shaperSmallRuns`)
 
-With the `shaperSmallRuns` flag on, a Shaper feature is built as small runs: each run owns at most a few requirements,
+The `shaperSmallRuns` flag is in beta and on by default. With it on, a Shaper feature is built as small runs: each run owns at most a few requirements,
 and the feature ships as one PR or as one PR per run, stacked ([Ship](#ship)). The flag is read when the planning run starts, and that run carries a
 small-runs marker. The Split and its Effort table are in [Plan in slices](#plan-in-slices), and the role folds of the
 Requirements card in [Requirements first](#requirements-first).
+
+**Turning it off.** Switch off **Shaper small runs** in Settings › Labs, run `worca flags off shaperSmallRuns`, or start
+Worca with `WORCA_FLAGS=-shaperSmallRuns`. It takes effect for the next Shaper start. A feature already started keeps
+the marker it started with. Its next runs still start from the latest finished run while the flag is on, and a feature
+with no marker started before the flag was on by default now takes its source branch and chain gate from the latest
+finished run too.
 
 The Shaper's items are story criteria; the Requirements feature's items are acceptance criteria. On a feature started
 with the flag, while the flag is on, the step and its tab read "Story criteria", counts read "1 criterion" or
@@ -733,7 +742,9 @@ The feature has one card, and its step heads read as the card shows them:
 Between Runs and Ship the card shows two states, not steps. **Build** goes run by run: the Planner, the role plan
 review, a Test writer separate from the Implementer when Effort asks for one, the Implementer and the reviewers. The
 **Verifier** then checks the feature as a whole. While a gap it found is being built, the card reads "Working"; once a
-check is clean, or you choose to ship with the gap, it reads "Ready to ship".
+check is clean, or you choose to ship with the gap, it reads "Ready to ship". A feature with no criterion for a run to verify
+skips the Verifier: a clean check marked "skipped" is put on record for the head, the Story criteria row reads "No criteria to
+verify", and the feature goes on to Ship.
 
 ### When the runs it builds on clash
 

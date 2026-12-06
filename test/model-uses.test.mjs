@@ -2,13 +2,13 @@
 // job that names a model id, project picks with their project's name, and clearModelUses keeping what is not the pick.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // Sandbox BEFORE src/core loads: settings.json lives under HOME, the DB under WORCA_HOME.
-const home = mkdtempSync(join(tmpdir(), 'worca-cc-model-uses-home-'));
-const whome = mkdtempSync(join(tmpdir(), 'worca-cc-model-uses-whome-'));
+const home = tmpDir('worca-cc-model-uses-home-');
+const whome = tmpDir('worca-cc-model-uses-whome-');
 const dirs = [home, whome];
 const prevEnv = {
   HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME,
@@ -78,8 +78,10 @@ test('R-arch-7: the Guide helper job: Claude only, the quick role, shown with sh
 const GUIDE_PICKS = { guideModel: { model: 'm7', effort: 'high' }, utilityModels: { claude: { guide: { model: 'm8' } } } };
 const usesOf = (id) => (modelUses({ projects: false })[id] || []).map((u) => [u.kind, u.engine, u.key, u.label]);
 
-test('modelUses / clearModelUses: flag off, the guide pick is a use named "Guide", and a clear removes it', async () => {
+test('modelUses / clearModelUses: flag off, the guide pick is a use named "Guide", and a clear removes it', async (t) => {
   writeSettings(GUIDE_PICKS);
+  t.after(() => setFlags({ shaperSmallRuns: null }));
+  await setFlags({ shaperSmallRuns: false });
   for (const id of ['m7', 'm8']) assert.deepEqual(usesOf(id), [['helper', 'claude', 'guide', 'Guide']], id);
   assert.equal(await clearModelUses('m7'), 1);
   assert.equal('guideModel' in readBack(), false);
@@ -87,7 +89,7 @@ test('modelUses / clearModelUses: flag off, the guide pick is a use named "Guide
 
 test('modelUses: with shaperSmallRuns on, the guide pick is a use named "Refiner"', async (t) => {
   writeSettings(GUIDE_PICKS);   // before setFlags: it rewrites the file that holds the stored flags
-  t.after(() => setFlags({ shaperSmallRuns: false }));
+  t.after(() => setFlags({ shaperSmallRuns: null }));
   await setFlags({ shaperSmallRuns: true });
   for (const id of ['m7', 'm8']) assert.deepEqual(usesOf(id), [['helper', 'claude', 'guide', 'Refiner']], id);
 });
@@ -169,8 +171,8 @@ test('modelUses / clearModelUses: under node:test without the sandbox opt-in, no
 test('projectModelPicks: step and node picks of every project, minus a project whose legacy customModels carry the id', async () => {
   writeSettings({});
   await addGlobalModel({ id: 'pm-1' });
-  const pA = mkdtempSync(join(tmpdir(), 'worca-cc-model-uses-pa-'));
-  const pB = mkdtempSync(join(tmpdir(), 'worca-cc-model-uses-pb-'));
+  const pA = tmpDir('worca-cc-model-uses-pa-');
+  const pB = tmpDir('worca-cc-model-uses-pb-');
   dirs.push(pA, pB);
   await addProject({ name: 'demo', path: pA });
   await setStep(pA, 'implementer', { model: 'pm-1' });

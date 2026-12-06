@@ -2,12 +2,12 @@
 // a new outline, the same outline (re-asked), or a plan instead (flat). A plan an earlier spawn left is never fresh.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileSha, outlineFileState } from '../src/core/shape/outline-file.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
-const dir = mkdtempSync(join(tmpdir(), 'worca-outline-file-'));
+const dir = tmpDir('worca-outline-file-');
 after(() => rmSync(dir, { recursive: true, force: true }));
 const file = join(dir, 'slices.json');
 const planFile = join(dir, 'plan.md');

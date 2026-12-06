@@ -113,7 +113,7 @@ function fsWarner(warnings) {
     seen.add(key);
     warnings.push(
       `\`${p}\` exists but could not be read (${code}); it contributes nothing to this ` +
-      'run\'s context — fix its permissions and re-run to include it.',
+      'run\'s context. Fix its permissions and re-run to include it.',
     );
   };
 }
@@ -337,7 +337,7 @@ export async function resolveImports(text, containingFile, depth = 0, { homeDir 
     // both left literal, but they are DIFFERENT operator problems, so the reported
     // reason says which (the sink appends the errno for the second case).
     let reason = '';
-    const body = await readTextMaybe(target, (_p, err) => { reason = ` — ${err?.code || err?.message}`; });
+    const body = await readTextMaybe(target, (_p, err) => { reason = ` (${err?.code || err?.message})`; });
     if (body === null) {
       unresolved.push(`@${spec} could not be resolved (looked at ${target})${reason}`);
       return `@${spec}`;
@@ -542,7 +542,7 @@ export async function assembleSkills({
       warnings.push(
         `skill resolution ${JSON.stringify(name)} was skipped: invalid skill name. A skill name ` +
         'becomes a directory under `.claude/skills/`, so it may contain only letters, digits, `.`, ' +
-        '`_` and `-` — this entry (from `run.json`) was not mounted.',
+        '`_` and `-`. This entry (from `run.json`) was not mounted.',
       );
       continue;
     }
@@ -560,8 +560,8 @@ export async function assembleSkills({
   for (const cand of candidates) {
     if (trackedNames.has(cand.name)) {
       warnings.push(
-        `skill \`${cand.name}\` is tracked in the checkout — keeping the project's own committed ` +
-        `version and skipping the mount from \`${cand.source}\`.`,
+        `skill \`${cand.name}\` is tracked in the checkout, so the project's own committed ` +
+        `version is kept and the mount is skipped the mount from \`${cand.source}\`.`,
       );
       continue;
     }
@@ -704,7 +704,7 @@ async function transformServer(name, raw, dir, platform) {
       // server un-wrapped and name the remedy (§5.5 platform scope, §8.16).
       warnings.push(
         `server \`${name}\` declares a project cwd; the POSIX cd-wrap is unavailable on Windows, ` +
-        'so it may fail to spawn — make its command path-independent or run worca under WSL.',
+        'so it may fail to spawn. Make its command path-independent or run worca under WSL.',
       );
     } else {
       // ARGV-SAFE: $1 is the dir, "$@" the original command + args. Every element
@@ -1081,11 +1081,11 @@ export async function auditAncestors(runRoot) {
     seen.add(dir);
     const md = join(dir, CLAUDE_MD_FILE);
     if (await exists(md)) {
-      warnings.push(`ancestor memory found at \`${md}\` — it loads into every node of this run (§8.6).`);
+      warnings.push(`ancestor memory found at \`${md}\`; it loads into every node of this run (§8.6).`);
     }
     const sk = join(dir, '.claude', 'skills');
     if (await isDir(sk)) {
-      warnings.push(`ancestor skills found at \`${sk}\` — they are visible to this run (§8.6).`);
+      warnings.push(`ancestor skills found at \`${sk}\`; they are visible to this run (§8.6).`);
     }
     const parent = dirname(dir);
     if (parent === dir) break;
@@ -1242,7 +1242,7 @@ export function generateClaudeMd({
     warnings.push(
       `generated run context is ${fmtNum(enc(head) + enc(memText))} bytes, above the ` +
       `${fmtNum(cap)}-byte contextMaxBytesTotal budget; the run roster/preamble was trimmed ` +
-      'before any project memory — raise contextMaxBytesTotal to keep the roster whole.',
+      'before any project memory. Raise contextMaxBytesTotal to keep the roster whole.',
     );
     const metaBudget = Math.max(0, cap - enc(memText));
     head = enc(minimalMeta) <= metaBudget ? minimalMeta : truncateBytes(minimalMeta, metaBudget);
@@ -1319,7 +1319,7 @@ export async function assembleRunContext({
   const rootUsable = !!projectsRoot && (await isDir(projectsRoot, onError));
   if (projectsRoot && !rootUsable && !projectsRootIsDefault) {
     warnings.push(
-      `projects root \`${projectsRoot}\` does not exist or could not be read — the root ` +
+      `projects root \`${projectsRoot}\` does not exist or could not be read, so the root ` +
       'context layer (memory, skills, MCP) contributes nothing to this run.',
     );
   }
@@ -1337,7 +1337,7 @@ export async function assembleRunContext({
     memberOk.set(m.projectKey, ok);
     if (!ok) {
       warnings.push(
-        `member \`${m.projectKey}\` real directory \`${m.projectDir}\` is missing or unreadable — ` +
+        `member \`${m.projectKey}\` real directory \`${m.projectDir}\` is missing or unreadable; ` +
         'degrading to worktree-only context for it (its committed blobs still exist in ' +
         `${repoRel(m)}).`,
       );
@@ -1364,7 +1364,7 @@ export async function assembleRunContext({
       if (!m.projectDir || isNoProjectKey(m.projectKey) || isUnder(m.projectDir, projectsRoot)) continue;   // P3: a run's own work/ is never a project
       warnings.push(
         `member \`${m.projectName || m.projectKey}\` at \`${m.projectDir}\` is not under the ` +
-        `projects root \`${projectsRoot}\` — registration is deliberately unconstrained (§5.1), so ` +
+        `projects root \`${projectsRoot}\`. Registration is deliberately unconstrained (§5.1), so ` +
         'this run proceeds and the root context layer is still injected; point `projectsRoot` at an ' +
         'ancestor of your projects if you expected that layer to cover this member natively.',
       );
@@ -1680,7 +1680,7 @@ export async function assembleRunContext({
   if (total > CONTEXT_SOFT_WARN_BYTES) {
     warnings.push(
       `generated run context is ${fmtNum(total)} bytes; every byte loads at launch in every node ` +
-      '(§8.7) — consider trimming project memory.',
+      '(§8.7). Consider trimming project memory.',
     );
   }
 

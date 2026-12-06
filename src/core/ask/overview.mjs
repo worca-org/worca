@@ -64,11 +64,13 @@ export async function listOutFiles(dir, { max = 500, depth = 4 } = {}) {
   return out;
 }
 
-/** A PR watch fix round's parent (the marker names round 1, `branch.roundOf.pipelineId`, with `by: 'watch'`), or null. */
+/** A PR watch fix round's parent (the marker names round 1, `branch.roundOf.pipelineId`, with `by: 'watch'`, or `by: 'resolve'` for a conflict-fix run), or null. */
 function watchParentOf(row) {
   const m = parse(row?.branch)?.roundOf;
-  return m && m.by === 'watch' && typeof m.pipelineId === 'string' && PID_RE.test(m.pipelineId) && m.pipelineId !== row.id ? m.pipelineId : null;
+  return m && (m.by === 'watch' || m.by === 'resolve') && typeof m.pipelineId === 'string' && PID_RE.test(m.pipelineId) && m.pipelineId !== row.id ? m.pipelineId : null;
 }
+/** True for a conflict-fix run (marker `by: 'resolve'`), false for a Watch PR fix run. */
+function isResolveFix(row) { return parse(row?.branch)?.roundOf?.by === 'resolve'; }
 /** A round's number from its own marker (Infinity for a legacy fix run with none: it sorts by its start). */
 function roundNo(row) { const n = parse(row?.branch)?.roundOf?.round; return Number.isInteger(n) ? n : Infinity; }
 const usable = (row) => !!row && !row.deleted_at;
@@ -245,7 +247,7 @@ export async function buildThreadOverview(threadId, deps) {
   const rounds = parents.length && typeof deps.roundsOf === 'function' ? deps.roundsOf(parents) : null;
   for (const [origin, list] of rounds instanceof Map ? rounds : []) {
     for (const r of Array.isArray(list) ? list : []) {
-      if (!r || r.by !== 'watch' || typeof r.pipelineId !== 'string' || !PID_RE.test(r.pipelineId)) continue;
+      if (!r || (r.by !== 'watch' && r.by !== 'resolve') || typeof r.pipelineId !== 'string' || !PID_RE.test(r.pipelineId)) continue;
       noteFix(r.pipelineId, r.pipelineId, null);
       if (!fixes.get(r.pipelineId).parent) fixes.get(r.pipelineId).parent = origin;
     }
@@ -262,7 +264,7 @@ export async function buildThreadOverview(threadId, deps) {
     .map(({ row, runId }, i) => {
       const runEngine = runEngineOf(row);
       const runEngines = runEnginesOfRow(row);
-      return { runId, pipelineId: row.id, n: i + 1, status: row.status || 'unknown', phase: row.phase || null,
+      return { runId, pipelineId: row.id, n: i + 1, ...(isResolveFix(row) ? { by: 'resolve' } : {}), status: row.status || 'unknown', phase: row.phase || null,
         ...(withCost ? { costUsd: costOf(row, runEngine, runEngines), runEngine, ...(runEngines ? { runEngines } : {}) } : {}), startedAt: row.started_at || null, href: hrefOf(row) };
     });
   for (const r of runs) r.fixes = fixRows(r.pipelineId, true);

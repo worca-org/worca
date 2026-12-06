@@ -1,7 +1,7 @@
 // test/checkout.test.mjs — check out, discard and cap for finished runs (issue #529).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm, symlink, realpath } from 'node:fs/promises';
+import { writeFile, rm, symlink, realpath } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
@@ -14,11 +14,12 @@ import { templateRepo } from './helpers/git-dir.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
-import { createWorktree, sweepRunRoots } from '../src/core/worktree.mjs';
+import { checkoutNameIn, createWorktree, sweepRunRoots } from '../src/core/worktree.mjs';
 import { readRunManifest } from '../src/core/run-manifest.mjs';
 import { checkoutRecordsFor, lookupPipelineRow, runRootSweepLookups } from '../src/core/artifacts.mjs';
 import { archivePipeline } from '../src/core/pipeline-delete.mjs';
 import { canon, checkoutRun, discardCheckout, enforceCheckoutCap, membersOfRow, setSetupState } from '../src/core/checkout.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-cc-checkout-');
 
@@ -35,7 +36,7 @@ async function seedDoneRun(repo, feature, { status = 'done', runRootMode = 'deta
   const { id, dir, key } = await seedPipeline(repo, { status,
     branch: { source: 'main', feature, runRootMode, worktreeRemoved: true, branchKept: true } });
   const worktreeDir = runRootMode === 'detached'
-    ? join(worcaHome(), 'runs', id, 'repos', key)
+    ? join(worcaHome(), 'runs', id, 'repos', checkoutNameIn(key, repo))   // the name createWorktree gives it (#411)
     : join(await realpath(repo), '.worca-cc', 'worktrees', id);
   getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.worktreeDir', ?) WHERE id = ?`).run(worktreeDir, id);
   return { id, dir, key };
@@ -45,7 +46,7 @@ async function seedDoneRun(repo, feature, { status = 'done', runRootMode = 'deta
 async function seedWithRemoteOnlyBranch(branch) {
   const origin = await freshRepo();
   git(origin, ['branch', branch]);
-  const repo = await mkdtemp(join(tmpdir(), 'worca-cc-co-clone-'));
+  const repo = tmpDir('worca-cc-co-clone-');
   created.push(repo);
   git(tmpdir(), ['clone', '-q', origin, repo]);
   git(repo, ['config', 'user.email', 't@t']);
@@ -106,6 +107,17 @@ test('missing local branch: restored from the remote-tracking ref, else BRANCH_M
   assert.equal(r.members[0].state, 'checked-out');
   const { id: id2 } = await seedDoneRun(await freshRepo(), 'worca-cc/gone');
   await assert.rejects(checkoutRun({ id: id2 }), (e) => e.code === 'BRANCH_MISSING');
+});
+
+test('a round on its source whose own branch is gone: no-branch, never BRANCH_MISSING (its work landed on the source)', async () => {
+  const repo = await freshRepo();
+  const { id } = await seedDoneRun(repo, 'worca-cc/round-2');
+  // The stored merge back was refused (the source was checked out elsewhere); the work landed later and the branch went.
+  getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.sameAsSource', json('true'), '$.mergeBack', json(?)) WHERE id = ?`)
+    .run(JSON.stringify({ merged: false, kind: 'in-use' }), id);
+  const r = await checkoutRun({ id, by: 'test' });
+  assert.equal(r.members[0].state, 'no-branch', JSON.stringify(r));
+  assert.equal(checkoutRecordsFor(getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(id)), null, 'nothing stamped');
 });
 
 test('refuses running, interrupted, retained, archived and branch-less runs', async () => {
@@ -175,7 +187,7 @@ test('a re-checkout after the folder was deleted by hand resets setup to pending
 test('a second checkout of a symlinked or non-canonical recorded path is idempotent', async () => {
   const repo = await freshRepo(); git(repo, ['branch', 'worca-cc/c']);
   const { id } = await seedDoneRun(repo, 'worca-cc/c');
-  const linkParent = await mkdtemp(join(tmpdir(), 'act-link-'));
+  const linkParent = tmpDir('act-link-');
   created.push(linkParent);
   const link = join(linkParent, 'home');
   await symlink(worcaHome(), link, process.platform === 'win32' ? 'junction' : undefined);

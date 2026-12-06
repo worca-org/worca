@@ -3,8 +3,7 @@
 // temp dir (useDir) and the clock is faked (setNow); nothing here talks to a host.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,11 +12,12 @@ import {
   stamp, _testing as store,
 } from '../src/core/pr-status-cache.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const NOW = Date.parse('2026-11-15T12:00:00Z');
 const dirs = [];
-const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'worca-prstatus-')); dirs.push(d); return d; };
+const tmp = () => { const d = tmpDir('worca-prstatus-'); dirs.push(d); return d; };
 afterEach(() => {
   store.reset();
   while (dirs.length) rmSync(dirs.pop(), { recursive: true, force: true });

@@ -52,9 +52,9 @@ export const PR_DESCRIPTION_SYSTEM_PROMPT = [
 ].join(' ');
 
 /** The system prompt for the PR host: GitHub's as before; Azure DevOps names the host and its 4,000-char cap;
- *  Bitbucket names the host and plain markdown (it renders no GitHub-only syntax). */
+ *  Bitbucket (Cloud or a self-hosted Server) names the host and plain markdown (it renders no GitHub-only syntax). */
 export function prDescriptionSystemPrompt(forge = 'github') {
-  if (forge === 'bitbucket') {
+  if (forge === 'bitbucket' || forge === 'bitbucket-server') {
     return PR_DESCRIPTION_SYSTEM_PROMPT
       .replace('a GitHub pull request', 'a Bitbucket pull request')
       .replace('GitHub-flavored markdown', 'plain markdown (no task lists, no HTML)');
@@ -152,7 +152,7 @@ export async function generatePrDescription(key, id, {
     ...(setting !== undefined ? { own: typeof setting === 'string' && setting.trim() ? { model: setting.trim() } : null } : {}),
   });
   if (pick.refusal) throw new JobModelRefusal(pick.refusal);
-  if (pick.stale) console.warn(`[worca] prDescriptionModel ${JSON.stringify(pick.stale)} cannot run here — PR descriptions use ${pick.model || 'the CLI default'}`);
+  if (pick.stale) console.warn(`[worca] prDescriptionModel ${JSON.stringify(pick.stale)} cannot run here; PR descriptions use ${pick.model || 'the CLI default'}`);
   const model = pick.model || '';
 
   const patch = await readFile(join(dir, DIFF_PATCH_FILE), 'utf8').catch(() => '');

@@ -10,10 +10,13 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { fakeClock } from './helpers/design-clock.mjs';
 import { DID, BID, A1, build, plan, agent, snapshot } from './helpers/design-stage-frames.mjs';
 import { createDesignStudio, createDesignStartPage } from '../ui/public/design/studio.mjs';
+import { takeStart } from '../ui/public/design/library.mjs';
+import { createDesignMemory, DESIGN_KEY } from '../ui/public/design/design-memory.mjs';
+import { createDesignStartSettings, _resetDesignStartSettings } from '../ui/public/design/start-settings.mjs';
 
 const trackDom = useDomRelease(afterEach);
 const mounted = [];
-afterEach(() => { while (mounted.length) mounted.pop().destroy(); });
+afterEach(() => { while (mounted.length) mounted.pop().destroy(); _resetDesignStartSettings(); });
 
 const NS = 'worca-design';
 const NEW_ID = 'd_0000000000aa';
@@ -35,7 +38,10 @@ const ROW = { id: BID, designId: DID, round: 1, kind: 'first', status: 'building
  *   (or with none) the post gets the 201.
  */
 function rig({ detail = DETAIL, detailStatus, createChat, promptAnswers = [], confirmAnswers = [], pictures, attach = true, designId = DID, start = false, setComposer, onCards,
-  list = [], limits, all = false, onAll, images, creates = [], designs, onSwitch } = {}) {
+  list = [], limits, all = false, onAll, images, creates = [], designs, onSwitch, memory } = {}) {
+  // `hold.on` makes every GET of the design's detail wait for `hold.release()`.
+  const hold = { on: false, p: null, release: () => {} };
+  hold.p = new Promise((res) => { hold.release = res; });
   const clock = fakeClock();
   const dom = trackDom(new JSDOM('<!doctype html><html><body><header id="head"><span id="hs"></span></header><div id="slot"></div><div id="tab"></div></body></html>', { url: 'http://localhost/' }));
   const win = dom.window;
@@ -67,6 +73,7 @@ function rig({ detail = DETAIL, detailStatus, createChat, promptAnswers = [], co
     if (url === '/api/design') return reply(200, list);
     if (url === '/api/design/limits' && limits !== undefined) return reply(200, limits);
     if (url === '/api/images' && images !== undefined) return reply(200, images);
+    if (/^\/api\/design\/d_[0-9a-f]{12}$/.test(url)) { if (hold.on) await hold.p; }
     if (/^\/api\/design\/d_[0-9a-f]{12}$/.test(url)) return detailStatus ? reply(detailStatus, { error: 'Design not found' }) : reply(200, detail);
     if (url === `/api/design/${DID}/pictures` && pictures !== undefined) return reply(200, pictures);
     return reply(404, { error: 'not found' });
@@ -81,7 +88,7 @@ function rig({ detail = DETAIL, detailStatus, createChat, promptAnswers = [], co
   }
   let studio = null;
   studio = createDesignStudio({
-    ...deps, designId, headSlot: doc.getElementById('hs'), sendWs: (m) => ws.push(m), ...(designs ? { designs } : {}), ...(onSwitch ? { onSwitch } : {}),
+    ...deps, designId, headSlot: doc.getElementById('hs'), sendWs: (m) => ws.push(m), ...(designs ? { designs } : {}), ...(onSwitch ? { onSwitch } : {}), ...(memory ? { memory } : {}),
     // The real dock puts the plan list in its column; the stand-in does the same.
     createChat: createChat || ((o) => { o.host.append(o.planList.el); return { destroy() {} }; }),
     prompt: () => Promise.resolve(promptAnswers.shift() ?? null),
@@ -106,7 +113,7 @@ function rig({ detail = DETAIL, detailStatus, createChat, promptAnswers = [], co
     post(f, { ...fields, ns: NS, v: 1, n, t });
   };
   const settle = async () => { await studio.ready; for (let i = 0; i < 6; i += 1) await flush(); };
-  return { studio, win, doc, clock, q, qa, posts, gets, sent, ws, nav, titles, shown: () => shown, fireStageMsg, settle, paint: () => clock.frame(), tick: flush, slot, tab };
+  return { hold, studio, win, doc, clock, q, qa, posts, gets, sent, ws, nav, titles, shown: () => shown, fireStageMsg, settle, paint: () => clock.frame(), tick: flush, slot, tab };
 }
 
 test('one head row: the kind and ⋯ sit beside the title, ⋯ leads to All designs; the dock is made with P5\'s names', async () => {
@@ -363,6 +370,19 @@ test('the start\'s Build fast label reads the server\'s cap', async () => {
   ext.endNodes[0].querySelector('.dz-fast-input').click();
   assert.equal(cap().hidden, true);
 });
+test('a pick made on another start-settings instance shows on the start\'s gear, and the start sends it', async () => {
+  const other = rig({ start: true, setComposer: () => null });
+  const gear = createDesignStartSettings({ doc: other.doc, win: other.win, fetch: async () => ({ ok: false, status: 404, json: async () => ({}) }) });
+  other.doc.body.append(gear.el);
+  const box = gear.el.querySelector('.dz-fast-input');
+  box.click();                                       // Build fast off, on the Chat home's gear
+  let ext = null;
+  const s = rig({ start: true, setComposer: (e) => { ext = e; return null; } });
+  await s.tick();
+  assert.equal(ext.endNodes[0].querySelector('.dz-fast-input').checked, false, 'the start\'s gear shows the pick');
+  await ext.send({ text: 'A page', files: [], projectKey: null });
+  assert.equal(s.posts.find((p) => p.url === '/api/design').body.fast, false);
+});
 const READY = { configured: true, settable: true, keyMissing: false, model: 'gpt-image-2.6-flare' };
 const gated = [409, { error: 'Codex runs unguarded.', code: 'engine-gated', overridable: true, engine: 'codex', label: 'Codex', reasons: ['Codex runs unguarded.'], notes: [] }];
 
@@ -402,6 +422,18 @@ test('the start\'s send meets the engine gate: Cancel is quiet, a refusal is the
   s.page.destroy();
   assert.equal(s.doc.querySelector('.viewer-modal'), null, 'no dialog left on document.body');
   assert.deepEqual(s.nav, []);
+});
+test('the start\'s send answered after the page was left navigates nowhere and keeps no message', async () => {
+  takeStart(NEW_ID);   // the start store is module-level: earlier rows left their message under the same id
+  let ext = null;
+  const s = rig({ start: true, setComposer: (e) => { ext = e; return null; } });
+  await s.tick(); await s.tick();
+  const sent = ext.send({ text: 'A tea shop page', files: [], projectKey: null });   // the POST is in flight
+  s.page.destroy();
+  assert.deepEqual(await sent, { ok: false, quiet: true });
+  assert.equal(s.posts.length, 1, 'precondition: the POST went out and was answered');
+  assert.deepEqual(s.nav, [], 'the person is not pulled to the design');
+  assert.equal(takeStart(NEW_ID), null, 'no start message was kept for it');
 });
 
 // Several designs per chat: the head's switch between the chat's designs.
@@ -474,4 +506,109 @@ test('an open switch menu closes with the studio', async () => {
   assert.ok(q('.wfv-menu'), 'precondition: the menu is open');
   studio.destroy();
   assert.equal(q('.wfv-menu'), null);
+});
+
+// The view the person left comes back (design-memory.mjs): saved on detach, destroy and pagehide, restored after open.
+const memStore = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), map: m }; };
+const FINISHED = { ...DETAIL, design: { ...DETAIL.design, version: 2 }, plan: { canvas: { w: 1280 }, sections: [{ id: 'a', job: 'A', estHeight: 600 }] }, build: { ...ROW, status: 'done', endedAt: '2026-11-05T10:06:14Z' } };
+const RECTS = { scrollX: 0, scrollY: 640, vw: 1440, vh: 900, docH: 6000, sections: [] };
+
+test('memory: detach saves the stage view, and the next attach restores it', async () => {
+  const store = memStore();
+  const memory = createDesignMemory({ storage: store });
+  const r = rig({ detail: FINISHED, memory });
+  await r.settle();
+  r.studio.stage().setViewport('phone');
+  r.fireStageMsg('rects', RECTS);
+  r.studio.detachStage();
+  const saved = JSON.parse(store.map.get(DESIGN_KEY)).views[DID];
+  assert.deepEqual([saved.viewport, saved.y, saved.sig.version], ['phone', 640, 2]);
+  await r.studio.attachStage(r.tab); await r.settle();
+  assert.equal(r.studio.stage().model().view.viewport, 'phone');
+});
+
+test('memory: a detach before the detail answered writes nothing; destroy and pagehide save', async () => {
+  const store = memStore();
+  const memory = createDesignMemory({ storage: store });
+  const r = rig({ detail: FINISHED, memory, attach: false });
+  await r.settle();
+  r.hold.on = true;
+  const pending = r.studio.attachStage(r.tab);
+  for (let i = 0; i < 4; i += 1) await r.tick();
+  assert.equal(r.studio.hasStage(), true, 'the stage is built and waits for its GET');
+  r.studio.detachStage();
+  r.hold.release(); await pending; await r.settle();
+  assert.equal(store.map.has(DESIGN_KEY), false, 'a stage that never opened saves nothing');
+  r.hold.on = false;
+  await r.studio.attachStage(r.tab); await r.settle();
+  r.studio.stage().setViewport('tablet');
+  r.fireStageMsg('rects', RECTS);
+  r.win.dispatchEvent(new r.win.Event('pagehide'));
+  assert.equal(JSON.parse(store.map.get(DESIGN_KEY)).views[DID].viewport, 'tablet', 'pagehide writes the view');
+  r.studio.stage().setViewport('phone');
+  r.studio.destroy();
+  assert.equal(JSON.parse(store.map.get(DESIGN_KEY)).views[DID].viewport, 'phone', 'destroy (a chat switch) saves');
+});
+
+test('memory: pagehide is listened to only while the stage is attached', async () => {
+  const memory = createDesignMemory({ storage: memStore() });
+  const r = rig({ detail: FINISHED, memory, attach: false });
+  await r.settle();
+  const live = new Set();
+  const add = r.win.addEventListener.bind(r.win); const remove = r.win.removeEventListener.bind(r.win);
+  r.win.addEventListener = (t, fn, o) => { if (t === 'pagehide') live.add(fn); add(t, fn, o); };
+  r.win.removeEventListener = (t, fn, o) => { if (t === 'pagehide') live.delete(fn); remove(t, fn, o); };
+  await r.studio.attachStage(r.tab); await r.settle();
+  assert.equal(live.size, 1);
+  r.studio.detachStage();
+  assert.equal(live.size, 0);
+});
+
+test('memory: a 404 detail forgets the design, and a stored view of a changed design is dropped', async () => {
+  const store = memStore();
+  const memory = createDesignMemory({ storage: store });
+  memory.markSeen('ask_0000000a', DID);
+  memory.saveView(DID, { sig: { kind: 'web', canvasW: 1280, sections: 1, version: 1 }, viewport: 'phone', scale: null, y: 10, hud: false, slide: null, filmT: null });
+  const gone = rig({ detailStatus: 404, memory });
+  await gone.settle();
+  assert.equal(memory.seen('ask_0000000a', DID), false);
+  assert.equal(memory.viewOf(DID), null);
+  memory.saveView(DID, { sig: { kind: 'web', canvasW: 1280, sections: 1, version: 1 }, viewport: 'phone', scale: null, y: 10, hud: false, slide: null, filmT: null });
+  const r = rig({ detail: FINISHED, memory });   // version 2 now
+  await r.settle();
+  assert.equal(memory.viewOf(DID), null, 'dropped');
+  assert.equal(r.studio.stage().model().view.viewport, 'desktop');
+});
+
+test('memory: Delete in the studio forgets the design', async () => {
+  const memory = createDesignMemory({ storage: memStore() });
+  memory.markSeen('ask_0000000a', DID);
+  const r = rig({ detail: FINISHED, memory, confirmAnswers: [true] });
+  await r.settle();
+  const btn = r.q('#hs [data-dz-more]');
+  btn.click();
+  const del = [...r.qa('.menu.dz-more .menu-item')][2];
+  del.click(); await r.tick(); await r.tick();
+  assert.equal(r.sent.at(-1).method, 'DELETE');
+  assert.equal(memory.seen('ask_0000000a', DID), false);
+});
+
+test('memory: a detach between stage.open and the restore keeps the saved view and leaks no pagehide listener', async () => {
+  const memory = createDesignMemory({ storage: memStore() });
+  memory.saveView(DID, { sig: { kind: 'web', canvasW: 1280, sections: 1, version: 2 }, viewport: 'phone', scale: null, y: 10, hud: false, slide: null, filmT: null });
+  const r = rig({ detail: FINISHED, memory, attach: false });
+  await r.settle();
+  const live = new Set();
+  const add = r.win.addEventListener.bind(r.win); const remove = r.win.removeEventListener.bind(r.win);
+  r.win.addEventListener = (t, fn, o) => { if (t === 'pagehide') live.add(fn); add(t, fn, o); };
+  r.win.removeEventListener = (t, fn, o) => { if (t === 'pagehide') live.delete(fn); remove(t, fn, o); };
+  r.hold.on = true;
+  const pending = r.studio.attachStage(r.tab);
+  for (let i = 0; i < 4; i += 1) await r.tick();
+  const stage = r.studio.stage();
+  const open = stage.open.bind(stage);
+  stage.open = async (d) => { await open(d); r.studio.detachStage(); };
+  r.hold.release(); await pending; await r.settle();
+  assert.notEqual(memory.viewOf(DID), null, 'the saved view survives');
+  assert.equal(live.size, 0, 'no pagehide listener left behind');
 });

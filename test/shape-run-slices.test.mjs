@@ -237,7 +237,7 @@ test('resolveShapeRequest C5: a Verifier ticket keeps its requirement texts and 
 useTempHome(after);   // the live flag reads settings too: never the developer's
 function withFlag(on, fn) {
   const prev = process.env.WORCA_FLAGS;
-  if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+  if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns';
   try { return fn(); } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
 }
 const NO_EX = (n) => ({ ok: false, passed: 8 - n, total: 8, items: Array.from({ length: n }, (_, i) => ({ id: `R-po-${i + 1}`, pass: false, code: 'no-example' })) });

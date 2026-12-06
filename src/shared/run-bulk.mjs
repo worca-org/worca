@@ -33,11 +33,11 @@ export function bulkVerdict(action, t, { inGroup = false } = {}) {
 }
 
 export function skipReason(action, t) {
-  if (action === 'stop') return t.status === 'interrupted' ? 'interrupted — resume it first' : t.state === 'waiting' ? 'not started yet' : 'already finished';
+  if (action === 'stop') return t.status === 'interrupted' ? 'interrupted; resume it first' : t.state === 'waiting' ? 'not started yet' : 'already finished';
   // A waiting member carries its ticketId too (rowTarget): say "not started yet" before "never started".
   if (t.state === 'waiting') return 'not started yet';
   if (t.ticketId && !t.pipelineId) return 'never started';
-  if (action === 'delete') return 'still running — stop it first';
+  if (action === 'delete') return 'still running; stop it first';
   return t.state === 'waiting' ? 'not started yet' : 'still running';
 }
 

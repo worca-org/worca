@@ -5,8 +5,7 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
@@ -14,6 +13,7 @@ import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { releaseDom } from './helpers/jsdom-release.mjs';
 import { applyFlags, currentFlags } from '../ui/public/flags.mjs';
 import { applyLevel } from '../ui/public/ui-level.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // Records every interval of this process, wrapped before the helper wraps the same global, so a test can tell the
 // app's import-time 1 s tick from one a test started.
@@ -322,7 +322,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const url = (rel) => JSON.stringify(pathToFileURL(join(ROOT, rel)).href);
 
 function runFixture(body) {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-shared-boot-'));
+  const dir = tmpDir('worca-cc-shared-boot-');
   try {
     const file = join(dir, 'fixture.test.mjs');
     writeFileSync(file, [

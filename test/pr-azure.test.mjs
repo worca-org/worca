@@ -64,7 +64,7 @@ test('Azure PR provider', async () => {
       az._testing.setFetch(f);
       const r = await az.createPr({ base: 'm', head: 'h', title: 'T', baseRepo: REPO, pushRepo: { ...REPO, name: 'fork', repo: 'api-fork' }, env: ENV });
       assert.equal(r.kind, 'unsupported');
-      assert.match(r.error, /forks\) are not supported yet — push to origin/);
+      assert.match(r.error, /forks\) are not supported yet; push to origin/);
       assert.equal(f.calls.length, 0);
     } },
     { name: 'create: workItemRefs when a work item id is given', run: async () => {

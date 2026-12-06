@@ -12,7 +12,7 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { fakeClock } from './helpers/design-clock.mjs';
 import { cssRules } from './helpers/css-rules.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
-import { makeDesign } from '../ui/public/design/library.mjs';
+import { makeDesign, startDesign, takeStart } from '../ui/public/design/library.mjs';
 import { openEngineGateDialog } from '../ui/public/design/engine-gate-dialog.mjs';
 
 const trackDom = useDomRelease(afterEach);
@@ -196,4 +196,28 @@ test('on a phone the three buttons wrap inside the card: `.confirm-actions` does
   const rules = cssRules(readStyleCss()).filter((r) => r.sel === '.dz-gate-modal .confirm-actions' && !r.media);
   assert.equal(rules.length, 1);
   assert.match(rules[0].body, /(^|;)\s*flex-wrap:\s*wrap\s*(;|$)/);
+});
+
+test('startDesign posts kind/fast/title/projectKey, keeps the start and navigates to #design/<id>; a refusal navigates nowhere and keeps nothing', async () => {
+  const mk = (replies) => {
+    const r = rig(replies);
+    const nav = [];
+    const fetch = async (url, init) => reply(...(replies.shift() || [500, {}]));
+    const bodies = [];
+    const go = (o) => startDesign({ doc: r.doc, fetch: async (u, i) => { bodies.push(JSON.parse(i.body)); return fetch(u, i); }, navigate: (h) => nav.push(h), ...o });
+    return { go, nav, bodies };
+  };
+  const ok = mk([created('d_a b')]);
+  const res = await ok.go({ kind: 'pitch', text: 'Ask for money\nmore', files: ['f'], projectKey: 'demo' });
+  assert.deepEqual(res, { ok: true, id: 'd_a b' });
+  assert.deepEqual(ok.bodies, [{ kind: 'pitch', fast: true, title: 'Ask for money', projectKey: 'demo' }]);
+  assert.deepEqual(ok.nav, ['#design/d_a%20b']);
+  assert.deepEqual(takeStart('d_a b'), { text: 'Ask for money\nmore', files: ['f'] });
+  const rich = mk([created('d_b')]);
+  await rich.go({ kind: 'web', text: 'x', models: { a: 'b' }, pictures: false, fast: false });
+  assert.deepEqual(rich.bodies[0], { kind: 'web', fast: false, title: 'x', models: { a: 'b' }, pictures: false });
+  const bad = mk([[500, { error: 'nope' }]]);
+  const fail = await bad.go({ kind: 'web', text: 'x' });
+  assert.equal(fail.ok, false);
+  assert.deepEqual(bad.nav, []);
 });

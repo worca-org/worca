@@ -463,7 +463,7 @@ async function recordImpl(harness, { status, error = null, now = new Date() }) {
     : await resolveProjectSink(harness.projectDir, { discover: teamRunDiscover(harness.workMode || 'git', harness.projectDir) });
   if (!sink.ok) {
     if (sink.reason === 'delegate-invalid' || sink.reason === 'home-stale' || sink.code === 'CONFIG_UNKNOWN') {
-      log(harness, 'warn', `team metrics: not recorded — ${sink.detail}`);
+      log(harness, 'warn', `team metrics: not recorded: ${sink.detail}`);
       // The header prints the reason; 'not-enabled' would read "(not enabled)" for a branch that
       // simply could not be fetched yet.
       const reason = sink.code === 'CONFIG_UNKNOWN' ? 'config-unknown' : sink.reason;

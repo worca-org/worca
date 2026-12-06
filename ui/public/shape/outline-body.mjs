@@ -104,7 +104,7 @@ export function renderOutlineBody(panel, pq, deps) {
     const n = outline.slices.length;
     list.replaceChildren(...outline.slices.map((s, i) => runItem(s, i, n)));
     const left = (outline.leftOut || []).filter((e) => e.reason);
-    leftOut.textContent = left.length ? `Left out: ${left.map((e) => `${e.id} — ${e.reason}`).join('; ')}` : '';
+    leftOut.textContent = left.length ? `Left out: ${left.map((e) => `${e.id}: ${e.reason}`).join('; ')}` : '';
     leftOut.hidden = !left.length;
     summary.textContent = outlineSummary(outline, plan.round || 1);
     checks.update(runWorded(checkSlices(outline)));

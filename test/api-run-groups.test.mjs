@@ -3,12 +3,11 @@
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { app, runs } from '../ui/server.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let srv, base, home, prevHome, PROJECT;
 
@@ -21,10 +20,10 @@ const get = (path) => call('GET', path);
 const del = (path) => call('DELETE', path);
 
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-groups-api-'));
+  home = tmpDir('worca-cc-groups-api-');
   prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
   _resetForTests();
-  PROJECT = await mkdtemp(join(tmpdir(), 'worca-cc-groups-proj-'));
+  PROJECT = tmpDir('worca-cc-groups-proj-');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;

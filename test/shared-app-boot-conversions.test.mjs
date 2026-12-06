@@ -8,11 +8,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as acorn from 'acorn';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { listTestNames } from '../tools/test-each-alone.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // The speed-up tool owns the sibling rule. Loaded this way so a tool that does not load fails only the tests that need it.
 const speedup = await import('../tools/ui-boot-speedup.mjs').catch((error) => ({ error }));
@@ -39,7 +39,7 @@ const BASELINE = {
   // so tests made in a loop, and subtests, count one each.
   'test/run-page-flag-off-golden.test.mjs': 5,
   'test/ui-ask-form-panel.test.mjs': 5,
-  'test/ui-chat-home-app.test.mjs': 21,
+  'test/ui-chat-home-app.test.mjs': 11,
   'test/ui-chat-run-controls.test.mjs': 23,
   'test/ui-cost-breakdown.test.mjs': 10,
   'test/ui-folder-run-history.test.mjs': 18,
@@ -50,7 +50,7 @@ const BASELINE = {
   'test/ui-history-detail.test.mjs': 48,
   'test/ui-limit-reset.test.mjs': 20,
   'test/ui-log-filter-session.test.mjs': 11,
-  'test/ui-newpipeline-shape-link.test.mjs': 7,
+  'test/ui-newpipeline-shape-link.test.mjs': 6,
   'test/ui-no-project-run-page.test.mjs': 11,
   'test/ui-plan-panel.test.mjs': 16,
   'test/ui-question-panel.test.mjs': 4,
@@ -334,7 +334,7 @@ const node = (args, extraEnv = {}) => {
 
 // Runs a file whole through the runner, counting every app.js load of its process from outside the helper.
 function runWhole(file) {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-app-loads-'));
+  const dir = tmpDir('worca-cc-app-loads-');
   try {
     const counter = join(dir, 'count-app-loads.mjs');
     const loads = join(dir, 'loads.txt');

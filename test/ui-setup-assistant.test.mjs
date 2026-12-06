@@ -9,7 +9,9 @@ import { JSDOM } from 'jsdom';
 import {
   SETUP_STEPS, TEST_PASS_MS, LOGIN_RETRY_STEPS, proxyKey, initialAnswers, rolePatch, diffRows, buildApplyBody, nextGate, networkAnswered, CLAUDE_MISSING_LINE,
   stepOfField, setupStepForSignIn, safeHttpUrl, openSetupAssistant, teamNotice, askEngineOf, NO_CHANGES_LINE,
+  normalizeGheHost, copilotHostOf, copilotHostMove, GHE_HOST_LINE, COPILOT_MOVE_LINE,
 } from '../ui/public/setup-assistant.mjs';
+import { normalizeGheHost as coreNormalizeGheHost, copilotBlockHost } from '../src/core/ghe-host.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { backdropClick, pressEscape, discardPrompt, keepEditing, discardChanges } from './helpers/popups.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
@@ -271,6 +273,100 @@ test('pure helpers: proxyKey, initialAnswers, buildApplyBody, rolePatch, diffRow
       assert.deepEqual([...LOGIN_RETRY_STEPS], ['proxy-swap', 'proxy-login']);
     } },
   ]);
+});
+
+// ── 1b. GHE.com tenant: the browser's host rule and the move helper ──
+
+const GHE_ACCEPTED = ['acme.ghe.com', ' https://Acme.GHE.com/ ', 'a.ghe.com', 'a-b.ghe.com', `${'a'.repeat(63)}.ghe.com`];
+const GHE_REFUSED = ['', 'ghe.com', 'http://acme.ghe.com', 'acme.ghe.com/x', 'acme.ghe.com:443', 'u@acme.ghe.com', 'a.b.ghe.com', '-a.ghe.com', 'a-.ghe.com',
+  `${'a'.repeat(64)}.ghe.com`, 'acme.ghe.com//', 'acme.ghe.com?x', null, 42];
+
+test('GHE.com host: the browser copy equals src/core normalizeGheHost and copilotBlockHost on every fixture', () => {
+  for (const v of GHE_ACCEPTED) {
+    assert.equal(typeof coreNormalizeGheHost(v), 'string', `core accepts ${JSON.stringify(v)}`);
+    assert.equal(normalizeGheHost(v), coreNormalizeGheHost(v), JSON.stringify(v));
+  }
+  for (const v of GHE_REFUSED) {
+    assert.equal(coreNormalizeGheHost(v), null, `core refuses ${JSON.stringify(v)}`);
+    assert.equal(normalizeGheHost(v), null, JSON.stringify(v));
+  }
+  for (const accountType of ['individual', 'business', 'enterprise', 'ghe-com', '']) {
+    for (const host of [...GHE_ACCEPTED, ...GHE_REFUSED]) {
+      assert.equal(copilotHostOf(accountType, host), copilotBlockHost({ accountType, enterpriseHost: host }), `${accountType} ${JSON.stringify(host)}`);
+    }
+  }
+});
+
+test('copilotHostMove: github.com↔tenant and tenant↔tenant move; Individual/Business/Enterprise and the same tenant typed differently do not; not connected or broker on is null', () => {
+  const providersOn = (copilot) => ({ ...PROVIDERS, copilot: { connected: true, login: 'jdoe', ...copilot } });
+  const onGithub = saved({ providers: providersOn({ accountType: 'individual', enterpriseHost: null, githubHost: 'github.com' }) });
+  const onTenant = saved({ providers: providersOn({ accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubHost: 'acme.ghe.com' }) });
+  const answers = (s, plan, host = '') => { const a = initialAnswers({ saved: s, entry: 'rerun' }); a.access.copilotAccount = plan; a.access.copilotHost = host; return a; };
+  assert.equal(initialAnswers({ saved: onTenant, entry: 'rerun' }).access.copilotHost, 'acme.ghe.com', 'the saved host starts the answer');
+  assert.equal(initialAnswers({ saved: onGithub, entry: 'rerun' }).access.copilotHost, '');
+  assert.equal(copilotHostMove(onGithub, initialAnswers({ saved: onGithub, entry: 'rerun' })), null, 'untouched');
+  assert.deepEqual(copilotHostMove(onGithub, answers(onGithub, 'ghe-com', ' https://Acme.ghe.com/ ')), { from: 'github.com', to: 'acme.ghe.com' });
+  assert.deepEqual(copilotHostMove(onGithub, answers(onGithub, 'ghe-com', 'acme.ghe.com/x')), { from: 'github.com', to: null }, 'a host not valid yet still moves');
+  assert.deepEqual(copilotHostMove(onTenant, answers(onTenant, 'ghe-com', 'globex.ghe.com')), { from: 'acme.ghe.com', to: 'globex.ghe.com' });
+  assert.deepEqual(copilotHostMove(onTenant, answers(onTenant, 'business', 'acme.ghe.com')), { from: 'acme.ghe.com', to: 'github.com' });
+  assert.equal(copilotHostMove(onTenant, answers(onTenant, 'ghe-com', ' https://ACME.ghe.com/ ')), null, 'the same tenant typed differently');
+  for (const plan of ['business', 'enterprise', 'individual']) assert.equal(copilotHostMove(onGithub, answers(onGithub, plan)), null, plan);
+  const hostless = saved({ providers: providersOn({ accountType: 'ghe-com', enterpriseHost: null, githubHost: null }) });
+  assert.deepEqual(copilotHostMove(hostless, answers(hostless, 'individual')), { from: null, to: 'github.com' }, 'a saved tenant setting without a usable host moves to anything');
+  const off = initialAnswers({ saved: saved(), entry: 'rerun' }); off.access.copilotAccount = 'ghe-com'; off.access.copilotHost = 'acme.ghe.com';
+  assert.equal(copilotHostMove(saved(), off), null, 'not connected');
+  const noCopilot = answers(onGithub, 'ghe-com', 'acme.ghe.com'); noCopilot.access.copilot = false;
+  assert.equal(copilotHostMove(onGithub, noCopilot), null, 'Copilot off');
+  const brokered = saved({ providers: BROKER('set') });
+  assert.equal(copilotHostMove(brokered, answers(brokered, 'ghe-com', 'acme.ghe.com')), null, 'broker on');
+  assert.equal(typeof GHE_HOST_LINE, 'string'); assert.equal(typeof COPILOT_MOVE_LINE, 'string');
+});
+
+test('buildApplyBody(GHE.com): a signed-in tenant rides { accountType, enterpriseHost (normalized), signIn }; a host-only change rides; another plan never carries enterpriseHost; unchanged sends no copilot block', () => {
+  const tenant = (copilot = {}) => saved({ providers: { ...PROVIDERS, copilot: { connected: true, login: 'jdoe', accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubHost: 'acme.ghe.com', ...copilot } } });
+  const fresh = saved(); const a = initialAnswers({ saved: fresh, entry: 'rerun' });
+  a.access.copilot = true; a.access.copilotAccount = 'ghe-com'; a.access.copilotHost = ' https://Acme.GHE.com/ '; a.access.copilotConnected = true; a.access.copilotLogin = 'jdoe';
+  assert.deepEqual(buildApplyBody(fresh, a).access.copilot, { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', signIn: true }, 'signed in on the tenant in the dialog');
+  const s = tenant(); const same = initialAnswers({ saved: s, entry: 'rerun' });
+  assert.equal(buildApplyBody(s, same).access, undefined, 'unchanged: no copilot block');
+  same.access.copilotHost = ' https://ACME.ghe.com/ ';
+  assert.equal(buildApplyBody(s, same).access, undefined, 'the same tenant typed differently is no change');
+  const other = initialAnswers({ saved: s, entry: 'rerun' }); other.access.copilotHost = 'globex.ghe.com';
+  assert.deepEqual(buildApplyBody(s, other).access.copilot, { accountType: 'ghe-com', enterpriseHost: 'globex.ghe.com', signIn: true }, 'a host-only change rides');
+  other.access.importModels = ['gpt-6-sol'];
+  assert.deepEqual(buildApplyBody(s, other).access.copilot, { accountType: 'ghe-com', enterpriseHost: 'globex.ghe.com', signIn: true, importModels: ['gpt-6-sol'] });
+  for (const plan of ['business', 'individual']) {
+    const b = initialAnswers({ saved: s, entry: 'rerun' }); b.access.copilotAccount = plan;
+    assert.deepEqual(buildApplyBody(s, b).access.copilot, { accountType: plan, signIn: true }, `${plan} never carries the host`);
+  }
+  const bad = initialAnswers({ saved: s, entry: 'rerun' }); bad.access.copilotHost = ' acme.ghe.com/x ';
+  assert.deepEqual(buildApplyBody(s, bad).access.copilot, { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com/x', signIn: true }, 'a bypassed gate reaches the server as typed, trimmed');
+  const brokered = saved({ providers: BROKER('set') }); const c = initialAnswers({ saved: brokered, entry: 'rerun' });
+  c.access.copilotAccount = 'ghe-com'; c.access.copilotHost = 'acme.ghe.com'; c.access.importModels = ['gpt-6-sol'];
+  assert.deepEqual(buildApplyBody(brokered, c).access, { copilot: { importModels: ['gpt-6-sol'] } }, 'broker on: imports only');
+});
+
+test('nextGate(access) with GHE.com: an empty or invalid host gives GHE_HOST_LINE before the sign-in gate; a moved connected account gives COPILOT_MOVE_LINE; a same-host plan change passes; broker on skips both', () => {
+  const gate = (s, a) => nextGate('access', a, { saved: s });
+  const fresh = saved(); const a = initialAnswers({ saved: fresh, entry: 'rerun' });
+  a.access.copilot = true; a.access.claude = true; a.access.copilotAccount = 'ghe-com';
+  for (const host of ['', '   ', 'acme.ghe.com/x', 'ghe.com']) { a.access.copilotHost = host; assert.deepEqual(gate(fresh, a), { ok: false, reason: GHE_HOST_LINE }, JSON.stringify(host)); }
+  a.access.copilotHost = ' https://Acme.ghe.com/ ';
+  assert.deepEqual(gate(fresh, a), { ok: false, reason: 'Sign in to GitHub Copilot to continue' }, 'a valid host: the sign-in gate follows');
+  a.access.copilot = false; a.access.claude = false;
+  assert.deepEqual(gate(fresh, a), { ok: false, reason: 'Pick at least one source' }, 'no source first');
+  const onGithub = saved({ providers: { ...PROVIDERS, copilot: { connected: true, login: 'jdoe', accountType: 'individual', enterpriseHost: null, githubHost: 'github.com' } } });
+  const b = initialAnswers({ saved: onGithub, entry: 'rerun' });
+  assert.deepEqual(gate(onGithub, b), { ok: true, reason: '' });
+  b.access.copilotAccount = 'business';
+  assert.deepEqual(gate(onGithub, b), { ok: true, reason: '' }, 'Business uses github.com too');
+  b.access.copilotAccount = 'ghe-com'; b.access.copilotHost = '';
+  assert.deepEqual(gate(onGithub, b), { ok: false, reason: GHE_HOST_LINE }, 'the host gate comes before the move gate');
+  b.access.copilotHost = 'acme.ghe.com';
+  assert.deepEqual(gate(onGithub, b), { ok: false, reason: COPILOT_MOVE_LINE });
+  const brokered = saved({ providers: BROKER('set') }); const c = initialAnswers({ saved: brokered, entry: 'rerun' });
+  c.access.copilotAccount = 'ghe-com'; c.access.copilotHost = '';
+  assert.deepEqual(gate(brokered, c), { ok: true, reason: '' }, 'broker on: no host gate');
 });
 
 // ── 2. the dialog ──
@@ -1127,46 +1223,402 @@ test('Model access › Copilot: the waiting line names the host the sign-in star
   } finally { plain.close(); }
 });
 
-test('Model access › Copilot: a saved GHE.com tenant is shown, not offered a Plan; Apply never moves it off the tenant', async () => {
-  const copilot = { connected: true, accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubHost: 'acme.ghe.com', login: 'jdoe' };
-  const providers = { ...PROVIDERS, copilot };
-  const h = await open({ entry: 'rerun', providers, routes: COPILOT_ROUTES() });
+// ── Model access › Copilot › a GHE.com tenant ──
+
+const copilotOn = (over = {}) => ({ ...PROVIDERS, copilot: { connected: false, login: null, accountType: 'individual', enterpriseHost: null, githubHost: 'github.com', ...over } });
+/** What the server answers once the tenant is saved: the PATCH answer is providersState(). */
+const TENANT = (over = {}) => copilotOn({ accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubHost: 'acme.ghe.com', ...over });
+const TENANT_LOGIN = { deviceCode: 'd1', userCode: 'ABCD-1234', verificationUri: 'https://acme.ghe.com/login/device', interval: 0, host: 'acme.ghe.com' };
+/** The Copilot routes for a tenant: PATCH /api/providers/copilot, then the login and its polls on acme.ghe.com. */
+const TENANT_ROUTES = ({ patch = reply(TENANT()), pollAnswers = [reply({ ok: true, login: 'jdoe' })] } = {}) => ({
+  ...COPILOT_ROUTES(pollAnswers), '/api/providers/copilot': patch, '/api/providers/copilot/login': reply(TENANT_LOGIN),
+});
+const planButton = (h, plan) => h.$(`.sa-copilot .seg button[data-value="${plan}"]`);
+const hostField = (h) => h.field('access.copilot.enterpriseHost');
+const patches = (h) => h.log.filter((r) => r.url === '/api/providers/copilot' && r.method === 'PATCH');
+const logins = (h) => h.log.filter((r) => r.url === '/api/providers/copilot/login' && r.method === 'POST');
+
+test('Model access › Copilot › GHE.com tenant: host field for GHE.com only; Sign in PATCHes plan and host before the login; the wait and the link name the tenant; Apply carries enterpriseHost', async () => {
+  const h = await open({ entry: 'rerun', routes: { ...TENANT_ROUTES(), '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) } });
   try {
     await h.goTo('access');
-    assert.equal(h.$('.sa-copilot .seg'), null, 'no Plan control: none of its plans is the tenant');
-    assert.equal(h.$('.sa-cp-tenant').textContent, 'GHE.com tenant: acme.ghe.com. Change it under Models › Providers.');
+    assert.deepEqual(h.$$('.sa-copilot .seg button').map((b) => b.textContent), ['Individual', 'Business', 'Enterprise', 'GHE.com tenant']);
+    assert.equal(hostField(h), undefined, 'no host field for Individual');
+    await h.click(planButton(h, 'ghe-com'));
+    assert.equal(planButton(h, 'ghe-com').getAttribute('aria-pressed'), 'true');
+    assert.equal(hostField(h).closest('.field').querySelector('label').textContent, 'GHE.com host');
+    assert.equal(hostField(h).placeholder, 'acme.ghe.com');
+    assert.match(hostField(h).closest('.field').textContent, /Your tenant, like acme\.ghe\.com\. Sign-in, models and quota then use it\./);
+    assert.equal(h.status().textContent, GHE_HOST_LINE, 'Next waits for a host');
+    await h.type('access.copilot.enterpriseHost', ' https://Acme.ghe.com/ ');
+    await h.click('.sa-cp-signin');
+    assert.equal(patches(h).length, 1);
+    assert.deepEqual(patches(h)[0].body, { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' });
+    assert.ok(h.log.indexOf(patches(h)[0]) < h.log.indexOf(logins(h)[0]), 'the plan is saved before the sign-in starts');
+    assert.equal(h.$('.mv-cp-status').textContent, 'Waiting for approval on acme.ghe.com…');
+    assert.equal(h.$('.mv-cp-open').getAttribute('href'), 'https://acme.ghe.com/login/device');
+    assert.equal(h.$('.mv-cp-open').textContent, 'Open acme.ghe.com/login/device');
+    await h.flush();
+    assert.match(h.$('.sa-copilot').textContent, /Connected as @jdoe/);
+    assert.equal(h.status().textContent, '', 'signed in on the tenant: nothing asks to move');
+    await h.goTo('review');
+    await h.click('.sa-next');
+    assert.deepEqual(h.applies().at(-1).body.access.copilot, { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', signIn: true });
   } finally { h.close(); }
-  const s = saved({ providers });
-  const a = initialAnswers({ saved: s, entry: 'rerun' });
-  assert.equal(a.access.copilotAccount, 'ghe-com', 'the answer is the saved account type');
-  assert.equal(buildApplyBody(s, a).access, undefined, 'nothing changed: no account change, so no sign-out of the tenant');
-  a.access.importModels = ['gpt-6-sol'];
-  assert.deepEqual(buildApplyBody(s, a).access.copilot, { signIn: true, importModels: ['gpt-6-sol'] }, 'an import keeps the tenant: no accountType, so the server re-checks no host');
-  const none = saved({ providers: { ...PROVIDERS, copilot: { ...copilot, connected: false, githubHost: null, enterpriseHost: 'acme.ghe.com/path' } } });
-  const h2 = await open({ entry: 'rerun', providers: none.providers, routes: COPILOT_ROUTES() });
-  try {
-    await h2.goTo('access');
-    if (!h2.$('.sa-src-copilot').checked) await h2.toggle('.sa-src-copilot');
-    assert.match(h2.$('.sa-cp-tenant').textContent, /^GHE\.com tenant: no valid host saved\./, 'a tenant setting without a usable host says so');
-  } finally { h2.close(); }
 });
 
-test('Model access › Copilot: a tenant saved after the wizard opened is never sent off its host, whatever plan the answers kept', () => {
-  const individual = saved();
-  const a = initialAnswers({ saved: individual, entry: 'rerun' });
-  a.access.copilot = true;
-  assert.equal(buildApplyBody(individual, a).access, undefined, 'a saved Individual account with its answer kept: no account change');
-  // Another tab saves a GHE.com tenant, and the wizard re-reads the saved settings but keeps its answers (load({ keepAnswers: true })).
-  const copilot = { connected: true, accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubHost: 'acme.ghe.com', login: 'jdoe' };
-  const tenant = saved({ providers: { ...PROVIDERS, copilot } });
-  assert.equal(a.access.copilotAccount, 'individual', 'the kept answer is still the old plan');
-  assert.equal(buildApplyBody(tenant, a).access, undefined, 'the saved tenant is the account: nothing to move, nothing to sign out');
-  a.access.importModels = ['gpt-6-sol'];
-  assert.deepEqual(buildApplyBody(tenant, a).access.copilot, { signIn: true, importModels: ['gpt-6-sol'] }, 'an import rides on the tenant, never on the kept plan');
-  // A plan the person picks while no tenant is saved still rides.
-  const picked = initialAnswers({ saved: individual, entry: 'rerun' });
-  picked.access.copilot = true; picked.access.copilotAccount = 'business';
-  assert.deepEqual(buildApplyBody(individual, picked).access.copilot, { accountType: 'business', signIn: true });
+test('GHE.com without a valid host: Sign in refuses with GHE_HOST_LINE, the host field marked aria-invalid, and no PATCH or login sent', async () => {
+  const h = await open({ entry: 'rerun', routes: TENANT_ROUTES() });
+  try {
+    await h.goTo('access');
+    await h.click(planButton(h, 'ghe-com'));
+    for (const typed of ['', 'acme.ghe.com/x']) {
+      if (typed) await h.type('access.copilot.enterpriseHost', typed);
+      await h.click('.sa-cp-signin');
+      assert.equal(h.status().textContent, GHE_HOST_LINE, JSON.stringify(typed));
+      assert.ok(h.status().classList.contains('err'), 'shown as the error');
+      assert.equal(hostField(h).getAttribute('aria-invalid'), 'true');
+      assert.equal(h.doc.activeElement, hostField(h));
+      assert.equal(patches(h).length, 0); assert.equal(logins(h).length, 0);
+      assert.equal(h.$('.mv-cp-code'), null);
+      assert.equal(h.$('.sa-cp-signin').disabled, false, 'nothing is in flight');
+    }
+  } finally { h.close(); }
+});
+
+test('Sign in with the saved plan and host sends no PATCH; a refused PATCH shows its message and starts no login', async () => {
+  const same = await open({ entry: 'rerun', providers: TENANT(), routes: TENANT_ROUTES() });
+  try {
+    await same.goTo('access');
+    assert.equal(hostField(same).value, 'acme.ghe.com', 'the saved host fills the field');
+    await same.click('.sa-cp-signin');
+    assert.equal(patches(same).length, 0, 'the saved plan and host: nothing to save');
+    assert.equal(logins(same).length, 1);
+    assert.equal(same.$('.mv-cp-status').textContent, 'Waiting for approval on acme.ghe.com…');
+  } finally { same.close(); }
+  // Only a refusal that names the host marks the host field; any other (a settings write error) leaves it alone.
+  const HOST_ERROR = 'enterpriseHost must be a GHE.com host like acme.ghe.com, with no path, port or credentials';
+  for (const [patch, text, marked] of [[reply({ error: 'Not allowed here' }, 400), 'Not allowed here', false], [reply({ error: HOST_ERROR }, 400), HOST_ERROR, true],
+    [reply({}, 200), "Couldn't save the GitHub Copilot plan", false]]) {
+    const refused = await open({ entry: 'rerun', routes: TENANT_ROUTES({ patch }) });
+    try {
+      await refused.goTo('access');
+      await refused.click(planButton(refused, 'ghe-com'));
+      await refused.type('access.copilot.enterpriseHost', 'acme.ghe.com');
+      await refused.click('.sa-cp-signin');
+      assert.equal(patches(refused).length, 1);
+      assert.equal(logins(refused).length, 0, 'no login after a refused save, or an answer that is not the providers state');
+      assert.equal(refused.status().textContent, text);
+      assert.equal(hostField(refused).getAttribute('aria-invalid'), marked ? 'true' : null, text);
+      assert.equal(refused.$('.sa-cp-signin').disabled, false, 'Sign in is ready again');
+      assert.equal(refused.$('.mv-cp-code'), null);
+    } finally { refused.close(); }
+  }
+});
+
+const polls = (h) => h.log.filter((r) => r.url.startsWith('/api/providers/copilot/login/'));
+
+test('a plan pick or a host edit while a code is pending cancels it: the code box goes, no poll runs, no answer changes', async () => {
+  const pick = await open({ entry: 'rerun', providers: TENANT(), routes: TENANT_ROUTES() });
+  try {
+    await pick.goTo('access');
+    await pick.click('.sa-cp-signin');
+    assert.equal(pick.$('.mv-cp-code').textContent, 'ABCD-1234');
+    assert.equal(pick.queue.length, 1, 'the poll is armed');
+    await pick.click(planButton(pick, 'business'));
+    assert.equal(pick.$('.mv-cp-code'), null, 'the code box is gone');
+    assert.equal(pick.queue.length, 0, 'no poll timer is left');
+    await pick.flush();
+    assert.equal(polls(pick).length, 0, 'the dropped code is never polled');
+    assert.doesNotMatch(pick.$('.sa-copilot').textContent, /Connected as/);
+    assert.equal(pick.$('.sa-cp-signin').disabled, false);
+  } finally { pick.close(); }
+
+  const edit = await open({ entry: 'rerun', providers: TENANT(), routes: TENANT_ROUTES() });
+  try {
+    await edit.goTo('access');
+    await edit.click('.sa-cp-signin');
+    assert.equal(edit.queue.length, 1);
+    await edit.type('access.copilot.enterpriseHost', 'globex.ghe.com');
+    assert.equal(edit.$('.mv-cp-code'), null, 'a host edit drops the code too');
+    assert.equal(edit.queue.length, 0);
+    await edit.flush();
+    assert.equal(polls(edit).length, 0);
+    assert.equal(hostField(edit).value, 'globex.ghe.com', 'what was typed stays');
+    assert.equal(edit.log.some((r) => r.url === '/api/providers/copilot/models'), false);
+  } finally { edit.close(); }
+
+  // A poll already on the wire when the plan changes: its approval must not connect the answer or load models.
+  const gate = deferred();
+  const inFlight = await open({ entry: 'rerun', providers: TENANT(), routes: { ...TENANT_ROUTES(), '/api/providers/copilot/login/': () => gate.promise } });
+  try {
+    await inFlight.goTo('access');
+    await inFlight.click('.sa-cp-signin');
+    const flushing = inFlight.flush();
+    await inFlight.settle();
+    assert.equal(polls(inFlight).length, 1, 'the poll is on the wire');
+    await inFlight.click(planButton(inFlight, 'business'));
+    gate.resolve(reply({ ok: true, login: 'jdoe' }));
+    await flushing; await inFlight.settle();
+    assert.doesNotMatch(inFlight.$('.sa-copilot').textContent, /Connected as/);
+    assert.equal(inFlight.log.some((r) => r.url === '/api/providers/copilot/models'), false, 'no models for a superseded sign-in');
+    assert.equal(inFlight.queue.length, 0);
+  } finally { inFlight.close(); }
+});
+
+test('a plan change while the save is in flight starts no login; the Sign in button stays disabled until that save answers', async () => {
+  const save = deferred();
+  const h = await open({ entry: 'rerun', routes: { ...TENANT_ROUTES(), '/api/providers/copilot': (_o, n) => (n === 1 ? save.promise : reply(copilotOn({ accountType: 'business' }))) } });
+  try {
+    await h.goTo('access');
+    await h.click(planButton(h, 'ghe-com'));
+    await h.type('access.copilot.enterpriseHost', 'acme.ghe.com');
+    await h.click('.sa-cp-signin');
+    assert.equal(patches(h).length, 1);
+    assert.equal(h.$('.sa-cp-signin').disabled, true, 'busy while the save is out');
+    await h.click(planButton(h, 'business'));
+    assert.equal(h.$('.sa-cp-signin').disabled, true, 'a plan change does not free the button before the save answers');
+    save.resolve(reply(TENANT()));
+    await h.settle();
+    assert.equal(logins(h).length, 0, 'the overtaken sign-in starts no login');
+    assert.equal(h.$('.mv-cp-code'), null);
+    assert.equal(h.$('.sa-cp-signin').disabled, false, 'free once the save answered');
+    assert.equal(planButton(h, 'business').getAttribute('aria-pressed'), 'true', 'the screen keeps the new plan');
+    await h.click('.sa-cp-signin');
+    assert.equal(patches(h).length, 2);
+    assert.deepEqual(patches(h)[1].body, { accountType: 'business' }, 'the saved tenant is replaced by what the screen shows');
+    assert.equal(logins(h).length, 1);
+  } finally { h.close(); }
+});
+
+const moveAsk = (h) => h.$('.sa-cp-move');
+
+test('connected on github.com: picking GHE.com asks inline (sign-out line names @jdoe and github.com), blocks Next with COPILOT_MOVE_LINE and sends nothing; Cancel restores Individual and the saved host; Switch and sign in PATCHes once and signs in on the tenant', async () => {
+  const h = await open({ entry: 'rerun', providers: copilotOn({ connected: true, login: 'jdoe' }), routes: TENANT_ROUTES() });
+  try {
+    await h.goTo('access');
+    assert.match(h.$('.sa-copilot').textContent, /Connected as @jdoe/);
+    assert.equal(moveAsk(h), null, 'nothing asked yet');
+    await h.click(planButton(h, 'ghe-com'));
+    assert.ok(moveAsk(h), 'the ask shows');
+    assert.ok(moveAsk(h).querySelector('.badge.amber'));
+    assert.equal(moveAsk(h).querySelector('.sa-cp-move-title').textContent, 'Switch to your GHE.com tenant?', 'no valid host yet');
+    assert.match(moveAsk(h).textContent, /This signs you out of GitHub Copilot \(@jdoe\), because the sign-in belongs to github\.com\./);
+    assert.equal(h.$('.sa-cp-switch'), null, 'Use another account is not offered while the ask is up');
+    assert.equal(h.writes().length, 0, 'nothing sent by a pick');
+    // A confirm while the host is not valid sends nothing.
+    await h.click('.sa-cp-move-go');
+    assert.equal(h.status().textContent, GHE_HOST_LINE); assert.ok(h.status().classList.contains('err'));
+    assert.equal(hostField(h).getAttribute('aria-invalid'), 'true');
+    assert.equal(h.writes().length, 0);
+    // The title follows the typed host in place, without rebuilding the field.
+    const field = hostField(h); const title = moveAsk(h).querySelector('.sa-cp-move-title');
+    await h.type('access.copilot.enterpriseHost', ' https://Acme.ghe.com/ ');
+    assert.equal(hostField(h), field, 'the host field is not rebuilt by typing');
+    assert.equal(title.isConnected, true);
+    assert.equal(title.textContent, 'Switch to acme.ghe.com?');
+    assert.equal(h.status().textContent, COPILOT_MOVE_LINE);
+    assert.equal(h.next().disabled, true, 'Next waits for the choice');
+    assert.equal(h.writes().length, 0);
+    // Cancel: back to Individual and the saved host, nothing sent.
+    await h.click('.sa-cp-move-cancel');
+    assert.equal(planButton(h, 'individual').getAttribute('aria-pressed'), 'true');
+    assert.equal(moveAsk(h), null); assert.equal(hostField(h), undefined);
+    assert.ok(h.$('.sa-cp-switch'), 'Use another account is back');
+    assert.equal(h.writes().length, 0, 'Cancel sends nothing');
+    assert.equal(h.next().disabled, false);
+    await h.click(planButton(h, 'ghe-com'));
+    assert.equal(hostField(h).value, '', 'the saved host (none) came back, not the cancelled text');
+    // Switch and sign in: one PATCH, then the device flow on the tenant.
+    await h.type('access.copilot.enterpriseHost', 'acme.ghe.com');
+    await h.click('.sa-cp-move-go');
+    assert.equal(patches(h).length, 1, 'one save, no second one from the sign-in');
+    assert.deepEqual(patches(h)[0].body, { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' });
+    assert.equal(logins(h).length, 1);
+    assert.ok(h.log.indexOf(patches(h)[0]) < h.log.indexOf(logins(h)[0]));
+    assert.equal(moveAsk(h), null);
+    assert.equal(h.$('.mv-cp-code').textContent, 'ABCD-1234');
+    assert.equal(h.$('.mv-cp-status').textContent, 'Waiting for approval on acme.ghe.com…');
+    await h.flush();
+    assert.match(h.$('.sa-copilot').textContent, /Connected as @jdoe/);
+    assert.equal(moveAsk(h), null, 'signed in on the tenant: no ask');
+    assert.equal(h.next().disabled, false);
+  } finally { h.close(); }
+});
+
+test('connected: a Business pick (same GitHub host) asks nothing and keeps Use another account', async () => {
+  const h = await open({ entry: 'rerun', providers: copilotOn({ connected: true, login: 'jdoe' }), routes: TENANT_ROUTES() });
+  try {
+    await h.goTo('access');
+    await h.click(planButton(h, 'business'));
+    assert.equal(moveAsk(h), null);
+    assert.ok(h.$('.sa-cp-switch'), 'Use another account stays');
+    assert.equal(h.next().disabled, false);
+    assert.equal(h.writes().length, 0);
+  } finally { h.close(); }
+});
+
+test('connected: leaving a tenant for Individual asks, and a server that keeps the sign-in (a token from the shell) starts no new flow', async () => {
+  const h = await open({ entry: 'rerun', providers: TENANT({ connected: true, login: 'jdoe' }),
+    routes: { ...TENANT_ROUTES({ patch: reply(copilotOn({ connected: true, login: 'jdoe' })) }) } });
+  try {
+    await h.goTo('access');
+    assert.equal(hostField(h).value, 'acme.ghe.com');
+    await h.click(planButton(h, 'individual'));
+    assert.equal(moveAsk(h).querySelector('.sa-cp-move-title').textContent, 'Switch to github.com?');
+    assert.match(moveAsk(h).textContent, /because the sign-in belongs to acme\.ghe\.com\./);
+    await h.click('.sa-cp-move-go');
+    assert.deepEqual(patches(h).map((r) => r.body), [{ accountType: 'individual' }]);
+    assert.equal(logins(h).length, 0, 'the server still holds a sign-in: nothing to sign in to');
+    assert.match(h.$('.sa-copilot').textContent, /Connected as @jdoe/);
+    assert.equal(moveAsk(h), null);
+    assert.equal(h.$('.mv-cp-code'), null);
+  } finally { h.close(); }
+});
+
+test('Skip step and the ask\'s Cancel wait while a Copilot save is in flight: the move goes on, on the answers on screen, and signs in once', async () => {
+  const save = deferred();
+  const h = await open({ entry: 'rerun', providers: copilotOn({ connected: true, login: 'jdoe' }), routes: { ...TENANT_ROUTES(), '/api/providers/copilot': () => save.promise } });
+  try {
+    await h.goTo('access');
+    await h.click(planButton(h, 'ghe-com'));
+    await h.type('access.copilot.enterpriseHost', 'acme.ghe.com');
+    await h.click('.sa-cp-move-go');
+    assert.equal(patches(h).length, 1);
+    assert.equal(h.$('.sa-skip').textContent, 'Skip step');
+    assert.equal(h.$('.sa-skip').disabled, true, 'Skip would reset the answers the save and the sign-in are about to use');
+    assert.equal(h.$('.sa-cp-move-cancel').disabled, true, 'the save is already out: Cancel cannot send nothing');
+    await h.click('.sa-skip'); await h.click('.sa-cp-move-cancel');
+    assert.equal(h.title(), 'Where should Worca get its models?', 'still on the step');
+    assert.equal(planButton(h, 'ghe-com').getAttribute('aria-pressed'), 'true');
+    save.resolve(reply(TENANT()));
+    await h.settle();
+    assert.equal(patches(h).length, 1, 'no second save');
+    assert.equal(logins(h).length, 1);
+    assert.equal(h.$('.mv-cp-code').textContent, 'ABCD-1234');
+    assert.equal(h.$('.sa-skip').disabled, false, 'free once the save answered');
+  } finally { h.close(); }
+});
+
+test('Skip step with a code pending drops the code and its poll, so nothing connects the reset answers; a poll already on the wire is ignored', async () => {
+  const pending = await open({ entry: 'rerun', providers: copilotOn(), routes: TENANT_ROUTES() });
+  try {
+    await pending.goTo('access');
+    await pending.click(planButton(pending, 'ghe-com'));
+    await pending.type('access.copilot.enterpriseHost', 'acme.ghe.com');
+    await pending.click('.sa-cp-signin');
+    assert.equal(pending.queue.length, 1, 'the poll is armed');
+    await pending.click('.sa-skip');
+    assert.equal(pending.queue.length, 0, 'no poll timer is left');
+    await pending.flush();
+    assert.equal(polls(pending).length, 0);
+    await pending.goTo('access');
+    assert.equal(pending.$('.mv-cp-code'), null);
+    assert.equal(planButton(pending, 'ghe-com').getAttribute('aria-pressed'), 'true', 'the reset answers are the saved tenant');
+    assert.equal(hostField(pending).value, 'acme.ghe.com');
+    assert.equal(pending.$('.sa-cp-signin').disabled, false);
+  } finally { pending.close(); }
+
+  const gate = deferred();
+  const inFlight = await open({ entry: 'rerun', providers: TENANT(), routes: { ...TENANT_ROUTES(), '/api/providers/copilot/login/': () => gate.promise } });
+  try {
+    await inFlight.goTo('access');
+    await inFlight.click('.sa-cp-signin');
+    const flushing = inFlight.flush(); await inFlight.settle();
+    assert.equal(polls(inFlight).length, 1, 'the poll is on the wire');
+    await inFlight.click('.sa-skip');
+    gate.resolve(reply({ ok: true, login: 'jdoe' }));
+    await flushing; await inFlight.settle();
+    await inFlight.goTo('access');
+    assert.doesNotMatch(inFlight.$('.sa-copilot').textContent, /Connected as/);
+    assert.equal(inFlight.log.some((r) => r.url === '/api/providers/copilot/models'), false, 'no models for a superseded sign-in');
+  } finally { inFlight.close(); }
+});
+
+const OLD_MODELS = { models: [{ id: 'old-model', name: 'Old Account Model', catalogId: 'copilot-old-model', inCatalog: false }] };
+
+test('a model list on the wire when a move overtakes it is dropped: the old account\'s models never show, and the next Models step asks again', async () => {
+  // The sign-in's own list: its poll answered ok, /models is pending, then Individual → GHE.com tenant is confirmed.
+  const tail = deferred();
+  const h = await open({ entry: 'rerun', providers: copilotOn(), routes: { ...TENANT_ROUTES(), '/api/providers/copilot/models': (_o, n) => (n === 1 ? tail.promise : reply({ models: [] })) } });
+  try {
+    await h.goTo('access');
+    await h.click('.sa-cp-signin');
+    const flushing = h.flush(); await h.settle();
+    await h.click(planButton(h, 'ghe-com'));
+    await h.type('access.copilot.enterpriseHost', 'acme.ghe.com');
+    await h.click('.sa-cp-move-go');
+    assert.equal(logins(h).length, 2, 'the move signs in on the tenant');
+    tail.resolve(reply(OLD_MODELS));
+    await flushing; await h.settle();
+    await h.goTo('models');
+    assert.doesNotMatch(h.$('.sa-roles').textContent, /Old Account Model/);
+  } finally { h.close(); }
+
+  // The Models step's own fetch: Back to Model access and a host edit overtake it.
+  const list = deferred();
+  const step = await open({ entry: 'rerun', providers: copilotOn({ connected: true, login: 'jdoe' }),
+    routes: { ...TENANT_ROUTES(), '/api/providers/copilot/models': (_o, n) => (n === 1 ? list.promise : reply({ models: [{ ...OLD_MODELS.models[0], id: 'new-model', name: 'New Account Model', catalogId: 'copilot-new-model' }] })) } });
+  const modelReads = () => step.log.filter((r) => r.url === '/api/providers/copilot/models').length;
+  try {
+    await step.goTo('models');
+    assert.equal(modelReads(), 1);
+    await step.goTo('access');
+    await step.click(planButton(step, 'ghe-com'));
+    list.resolve(reply(OLD_MODELS)); await step.settle();
+    await step.goTo('models');
+    assert.equal(modelReads(), 2, 'the dropped list leaves the step free to ask again');
+    assert.doesNotMatch(step.$('.sa-roles').textContent, /Old Account Model/);
+    assert.match(step.$('.sa-roles').textContent, /New Account Model/);
+  } finally { step.close(); }
+});
+
+test('a refusal on screen goes with the plan pick or the ask\'s Cancel that makes it moot', async () => {
+  const ask = await open({ entry: 'rerun', providers: copilotOn({ connected: true, login: 'jdoe' }), routes: TENANT_ROUTES() });
+  try {
+    await ask.goTo('access');
+    for (const leave of [() => ask.click('.sa-cp-move-cancel'), () => ask.click(planButton(ask, 'individual'))]) {
+      await ask.click(planButton(ask, 'ghe-com'));
+      await ask.click('.sa-cp-move-go');
+      assert.equal(ask.status().textContent, GHE_HOST_LINE);
+      await leave();
+      assert.equal(ask.status().textContent, '', 'the host line is stale once the plan is not GHE.com');
+      assert.equal(ask.status().classList.contains('err'), false);
+      assert.equal(ask.next().disabled, false);
+    }
+  } finally { ask.close(); }
+  const signIn = await open({ entry: 'rerun', routes: TENANT_ROUTES() });
+  try {
+    await signIn.goTo('access');
+    await signIn.click(planButton(signIn, 'ghe-com'));
+    await signIn.click('.sa-cp-signin');
+    assert.equal(signIn.status().textContent, GHE_HOST_LINE);
+    await signIn.click(planButton(signIn, 'individual'));
+    assert.equal(signIn.status().textContent, 'Sign in to GitHub Copilot to continue', 'only the gate speaks now');
+    assert.equal(signIn.status().classList.contains('err'), false);
+  } finally { signIn.close(); }
+});
+
+test('Use another account: one sign-out at a time (the button waits for its answer); a plan pick meanwhile leaves the account signed out and starts no sign-in', async () => {
+  const out = deferred();
+  const providers = { ...PROVIDERS, copilot: { connected: true, accountType: 'individual', login: 'jdoe' } };
+  const h = await open({ entry: 'rerun', providers, routes: { ...COPILOT_ROUTES(), '/api/providers/copilot/logout': () => out.promise } });
+  const logouts = () => h.log.filter((r) => r.url === '/api/providers/copilot/logout').length;
+  try {
+    await h.goTo('access');
+    await h.click('.sa-cp-switch');
+    await h.click('.sa-cp-switch-go');
+    assert.equal(logouts(), 1);
+    assert.equal(h.$('.sa-cp-switch-go').disabled, true, 'a second click is refused while the first is out');
+    await h.click('.sa-cp-switch-go');
+    assert.equal(logouts(), 1);
+    await h.click(planButton(h, 'business'));
+    out.resolve(reply({ ok: true })); await h.settle();
+    assert.equal(logins(h).length, 0, 'overtaken: no sign-in the person did not ask for');
+    assert.equal(h.$('.mv-cp-code'), null);
+    assert.doesNotMatch(h.$('.sa-copilot').textContent, /Connected as/, 'the server is signed out, and the screen says so');
+    assert.equal(h.$('.sa-cp-signin').disabled, false);
+  } finally { h.close(); }
 });
 
 test('Model access › a saved API key: the field says how to replace it', async () => {

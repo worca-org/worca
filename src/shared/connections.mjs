@@ -131,8 +131,8 @@ export function suggestModelHandle(upstreamId, provider = 'gw') {
 /** "Runs on Claude Code and OpenAI Codex — …" for the model editor: what a connection reaches, in words. */
 export function runsOnText(connection) {
   const hs = harnessesOf({ connection });
-  if (connection.kind === 'signin') return `Runs on ${engineLabel(connection.engine)} only — a subscription works in its own harness.`;
-  if (connection.kind === 'env') return 'Runs on Claude Code only — the routing env is Claude Code\'s.';
+  if (connection.kind === 'signin') return `Runs on ${engineLabel(connection.engine)} only. A subscription works in its own harness.`;
+  if (connection.kind === 'env') return 'Runs on Claude Code only. The routing env is Claude Code\'s.';
   return hs.includes('codex')
     ? `Runs on Claude Code (through worca's bridge) and ${engineLabel('codex')} (directly).`
     : `Runs on Claude Code, through worca's bridge. ${engineLabel('codex')} reaches only an OpenAI-compatible Responses endpoint without OpenRouter routing.`;

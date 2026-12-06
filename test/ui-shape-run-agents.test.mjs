@@ -106,6 +106,9 @@ test('a live Care run\'s Agents section is inside the card\'s .rd-sheet-nav, not
   assert.ok(box.closest('.rd-sheet-nav'), 'inside the card');
   assert.equal(box.closest('.hd-ov-below'), null, 'not under the card');
   assert.equal(box.closest('.rd-run-agents').hidden, false);
+  // Run page restyle run 08 (D22): the Agents host is its own card shell, in the nav's .hd-ov under the Details strip.
+  assert.ok(box.closest('.rd-run-agents').matches('.rov-card.rov-extra'));
+  assert.ok(box.closest('.rd-sheet-nav > .hd-ov > .rd-run-agents'));
   const dev = await bootApp({ fetchHandler: (u) => (u.endsWith('/api/history') ? ok({ pipelines: [], ghAvailable: false }) : ok({})) });
   helloRun(dev, { runId: 'r-dev', pipelineId: 'p3', stepper: manifest(null), steps, active: [] });
   dev.go('running/r-dev');

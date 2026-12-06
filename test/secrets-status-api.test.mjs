@@ -3,8 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { readServerSource } from '../src/core/read-server-source.mjs';
@@ -13,6 +12,7 @@ import { osItemName } from '../src/core/secrets/os-store.mjs';
 import { createVault } from '../src/core/secrets/vault.mjs';
 import { fileFakeOsStore, peekKey, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
 import { ptyAvailable, runInTerminal } from './helpers/terminal-cli.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const KEYS = ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_PROJECTS_ROOT', 'WORCA_FLAGS', 'WORCA_TEST_OS_STORE', 'WORCA_TEST_STORE_TIMEOUT_MS'];
 const CANARY = 'CANARY-probe-text-a81c';
@@ -20,7 +20,7 @@ let root, home, state, item, srv, base, routes;
 const prev = {};
 
 before(async () => {
-  root = mkdtempSync(join(tmpdir(), 'worca-secrets-api-'));
+  root = tmpDir('worca-secrets-api-');
   for (const k of KEYS) prev[k] = process.env[k];
   const worca = join(root, 'worca');
   home = join(worca, '.worca-cc');

@@ -491,7 +491,7 @@ function ensureOverviewParts(root, card, on) {
     host.hidden = true;
     card.querySelector(':scope > .rd-sheet-head').after(kv, host);
   }
-  // Slice 5 (D6): the tile row's host, right after the facts block. Never .rd-facts, which the run page's painter owns.
+  // Slice 5 (D6): the tile row's host, right after the facts block (its own class: the run pages draw no tiles).
   if (!tiles) card.querySelector(':scope > .rd-kv:not(.gpage-labels)').after(el(doc, 'div', 'gpage-tiles'));
 }
 

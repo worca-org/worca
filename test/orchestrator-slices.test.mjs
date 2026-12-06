@@ -3,10 +3,16 @@
 // withdrawn paths, the audit wording, and Approve each slice's plan (L1, L2, L5, L7, F25, F32, F37).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+
+// Shaper small runs are on by default; the tests that do not switch them on test the earlier path, so the file locks the flag off.
+{
+  const was = process.env.WORCA_FLAGS;
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
+  after(() => { if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was; });
+}
+import { rm, writeFile, readFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -18,13 +24,14 @@ import { createSliceFeature } from '../src/core/shape/features.mjs';
 import { MOCK_OUTLINE } from '../src/core/engines/mock.mjs';
 import { getTicket } from '../src/core/scheduler.mjs';
 import { readNightDecisions } from '../src/core/night/store.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-slices-home-'));
+  sandboxHome = tmpDir('worca-slices-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;
@@ -647,7 +654,7 @@ const NINE = { why: '', slices: Array.from({ length: 9 }, (_, i) => ({ id: `s${i
   dependsOn: i ? [`s${i}`] : [], estimate: 'medium' })) };
 async function nineSliceAsk(flags) {
   const prev = process.env.WORCA_FLAGS;
-  if (flags) process.env.WORCA_FLAGS = flags; else delete process.env.WORCA_FLAGS;
+  if (flags) process.env.WORCA_FLAGS = flags; else process.env.WORCA_FLAGS = '-shaperSmallRuns';
   try {
     let wrote = false;
     const h = start({ afterSpawn: async (nc, ctx) => {
@@ -706,7 +713,7 @@ test('B4: ctx.shapeSlicing.care is the run\'s Care and the Planner prompt names 
 
 test('B4: a run started with the flag off keeps dev\'s rules when the flag turns on mid-run', async () => {
   const prev = process.env.WORCA_FLAGS;
-  delete process.env.WORCA_FLAGS;
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
   try {
     const h = start({ beforeSpawn: (nc) => { if (nc.key === 'planner') process.env.WORCA_FLAGS = 'shaperSmallRuns'; } },
       (q, orch) => orch.answer(q.id, { decision: 'stop' }));

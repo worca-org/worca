@@ -2547,7 +2547,7 @@ test('brief page, made: the brief card, its four sections, the edited mark and t
   assert.deepEqual([...card.querySelectorAll('.req-rewrite')].map((b) => b.closest('[data-section]').getAttribute('data-section')), ['users']);
   const rw = card.querySelector('.req-rewrite');
   assert.equal(rw.textContent, 'Let Worca rewrite this');
-  assert.equal(rw.getAttribute('aria-label'), 'Let Worca rewrite this — Who uses it');
+  assert.equal(rw.getAttribute('aria-label'), 'Let Worca rewrite this: Who uses it');
   // empty sections
   const e = await openBrief(madeBody({ brief: madeRow({ sections: { product: '', users: [], terms: [], areas: [] }, edited: {} }) }));
   assert.deepEqual([...e.host.querySelectorAll('section[aria-label="The brief"] .req-sect')].map((s) => text(s.querySelector('.hint'))), ['Not yet.', 'Not yet.', 'Not yet.', 'Not yet.']);
