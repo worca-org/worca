@@ -328,6 +328,9 @@ When the branch has an open pull request, the pull request owns its conflicts:
   are refused until it finishes, so nothing moves the branch under it.
 - The other way round, while a Fix in terminal is open on the branch, Watch PR starts no fix run
   on it. Closing that terminal lets the watch go on.
+- The same holds for any terminal or running action in the run's local copy of the branch: a fix that
+  is due waits, and the PR shows **Watch waiting** with what holds it (on the run page, the chat run card
+  and the PR link's tooltip). Close the terminal, or let the action finish, and the fix run starts.
 
 ## Workspace stacks
 

@@ -3,6 +3,56 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Shaper builds features as small runs by default
+
+**Shaper small runs moved from Labs to Beta and are on by default.**
+
+Pick Shaper and a feature is built as small runs: Start with Effort, Story criteria, Runs, a Verifier and Ship, with nothing to switch on first. To go back to the earlier Shaper path, switch off **Shaper small runs** in Settings › Labs or run `worca flags off shaperSmallRuns`. Ordinary runs are not changed.
+
+Chips: Shaper · small runs · beta: on by default
+
+Read it: [Shaper](../shape-it-first.md#small-runs-shapersmallruns)
+
+Pull requests (add each number when it opens):
+
+- Shaper small runs: Beta, on by default
+
+## Chat runs: source branch gets four options
+
+**A chat run now starts from the checked-out branch by default, and the setting has four options: Auto (HEAD), Chat asks me, Chat decides and Fixed branch.**
+
+Pick it per project under Settings › Chat, or when you add a project. **Chat asks me** keeps the old "the chat asks you for a branch first" behaviour (a Start from Discord, Slack or Telegram now asks it in the conversation). **Chat decides** lets the chat choose a branch from the conversation and falls back to the checked-out branch. **Fixed branch** starts from the branch you pick, local or remote only, and refuses to start when that branch is gone.
+
+Projects that never chose a value now start from the checked-out branch instead of waiting for a pick on the card. A branch the chat names, or you pick on the card, always wins.
+
+Chips: Chat, Project settings
+
+Read it: [Runs](../runs.md#chat-runs-source-branch)
+
+Pull requests (add each number when it opens):
+
+- Chat runs: source branch gets four options, with Auto (HEAD) as the default
+
+## Agent steps no longer stop on a clock unless you ask
+
+**A run no longer pauses because a step took long or stayed quiet. You can still set a limit on one step.**
+
+Every agent step used to run under a worca-wide time limit and idle limit (90 and 20 minutes in the last release). Healthy runs paused on them, and Resume started the step again.
+
+Now a step has no limit. In the workflow editor, an agent card's More holds Time limit (min) and Idle limit (min). Both are empty, and empty means no limit.
+
+Set one, and only that step gets it. When it is hit, the run pauses at that step and the message says where the limit is set. Raise or clear it there and save (publish it as the version in use, when the workflow has versions), and Resume re-runs the step under the new limit. The idle limit still waits while the agent's processes are busy.
+
+The workflow-wide limits and the `WORCA_NODE_TIME_LIMIT_MIN` and `WORCA_NODE_IDLE_LIMIT_MIN` env vars are gone.
+
+Chips: Workflows · Runs
+
+Read it: [Workflows](../workflows.md#a-full-screen-editor)
+
+Pull requests (add each number when it opens):
+
+- Agent node time limits, off by default (#1646)
+
 ## A run page's progress, one stop per step
 
 **A run's page now shows its progress as one line with a stop for each step of its workflow.**
@@ -70,7 +120,7 @@ The engine is stored in the scan pick, so automatic re-scans reuse it. A non-Cla
 
 Pick **GHE.com tenant**, type `acme.ghe.com` and press **Sign in**: the row is saved with the same checks as **Save**, then the sign-in starts on that host, and the waiting line names it. A save the server refuses shows "Not saved" and starts no sign-in. With nothing changed in the row, Sign in sends no save, as before.
 
-The setup assistant's waiting line now names the host the sign-in started on instead of always saying github.com. A saved GHE.com tenant shows its host there instead of the Plan control, so Apply no longer moves it back to github.com.
+The setup assistant's waiting line now names the host the sign-in started on instead of always saying github.com.
 
 Chips: Models
 
@@ -79,6 +129,20 @@ Read it: [Providers](../models.md#providers)
 Pull requests (add each number when it opens):
 
 - Sign in saves an unsaved GHE.com host first
+
+## Setup assistant signs in to Copilot on your GHE.com tenant
+
+**The first-run Setup assistant now signs in to GitHub Copilot on a GHE.com tenant, not only on github.com.**
+
+On **Model access**, the Copilot plan has a fourth choice, **GHE.com tenant**, and a **GHE.com host** field for `acme.ghe.com`. **Next** waits for a host that is a bare `<tenant>.ghe.com`. **Sign in with GitHub** first saves the plan and the host, the way Models › Providers does, then asks your tenant for the code, so the wait line and the **Open** link name `acme.ghe.com` instead of github.com. The save stays if you close the dialog. Change the plan or the host while a code is on screen and the code is dropped, so a sign-in never lands on an answer the screen no longer shows. When you are already signed in and the plan or host would move the account to another GitHub host, the dialog asks first: **Switch and sign in** signs you out and starts the sign-in on the new host, and **Cancel** puts the old plan and host back. Individual, Business and Enterprise never ask, because all three use github.com. **Apply** carries the host too, and setup's `access.copilot.enterpriseHost` is checked like Models › Providers. With the credential broker on, the Copilot sign-in stays on the broker's key page and the dialog shows no plan or host; the key page signs in on your tenant only when the broker's Copilot slot points at it (`exchangeUrl` and `deviceBaseUrl`), and otherwise uses github.com.
+
+Chips: Setup assistant · GHE.com tenant plan · host field · saved before the code · asks before a host move
+
+Read it: [Setup assistant](../setup-assistant.md)
+
+Pull requests (add each number when it opens):
+
+- Setup assistant: GitHub Copilot sign-in on a GHE.com tenant
 
 ## Chat moments
 
@@ -562,7 +626,7 @@ Pull requests (add each number when it opens):
 
 **Use GitHub Copilot with a GitHub Enterprise Cloud data-residency tenant.**
 
-The Copilot card has a fourth account type, **GHE.com tenant**, and a **GHE.com host** field for `acme.ghe.com`. Sign-in, models, quota and every request then go to your tenant instead of github.com, and the sign-in link shows the tenant's own address. Changing the host signs you out first, after asking, because a sign-in belongs to one GitHub host. The same works from `worca models set copilot accountType=ghe-com enterpriseHost=…` and from Ask Worca. On a hosted instance with an outbound allow policy, worca lets the tenant through for you; the credential broker trusts a Copilot slot's own tenant gateway. When GitHub signs you in but then refuses Copilot access, the card now says so with GitHub's own reason (no more "stored token — sign in again"), and the server log records it.
+The Copilot card has a fourth account type, **GHE.com tenant**, and a **GHE.com host** field for `acme.ghe.com`. Sign-in, models, quota and every request then go to your tenant instead of github.com, and the sign-in link shows the tenant's own address. Changing the host signs you out first, after asking, because a sign-in belongs to one GitHub host. The same works from `worca models set copilot accountType=ghe-com enterpriseHost=…` and from Ask Worca. On a hosted instance with an outbound allow policy, worca lets the tenant through for you; the credential broker trusts a Copilot slot's own tenant gateway. When GitHub signs you in but then refuses Copilot access, the card now says so with GitHub's own reason (no more "stored token; sign in again"), and the server log records it.
 
 Chips: GHE.com tenant account type · host field · sign-in on your tenant · signs out on a host change · broker tenant gateway · egress allow added · honest refusal reason
 
@@ -941,8 +1005,8 @@ Upgrading: plugin calls that went direct now go to the proxy. Add a tracker on y
 
 **Workspaces stop silently defaulting to a scan model.**
 
-A workspace keeps the scan model it was created with, and every re-scan — the automatic one
-after **Add projects** / **Remove**, and the header's Re-scan — runs on that saved pick. A
+A workspace keeps the scan model it was created with, and every re-scan (the automatic one
+after **Add projects** / **Remove**, and the header's Re-scan) runs on that saved pick. A
 workspace with no saved model (an older workspace, or one whose saved model left the catalog)
 does not fall back to a default: the re-scan opens the choose-a-model window (the same menu as
 the create wizard, pre-filled from Settings › Runs › Workspaces). Save it and the scan runs on
@@ -1003,8 +1067,8 @@ Pull requests (add each number when it opens):
 **The chat that opened a pull request sees its fix runs.**
 
 A pull-request card in Ask Worca now shows the PR's Watch PR status, live. When Watch PR (or Resolve) starts a fix run
-on that PR, the chat gets a live run card for it by itself — what started it (conflicts, failing checks, review
-comments) and, at the end, whether the fix was pushed — even when the chat was closed.
+on that PR, the chat gets a live run card for it by itself, showing what started it (conflicts, failing checks, review
+comments) and, at the end, whether the fix was pushed, even when the chat was closed.
 
 Chips: Ask Worca · Watch PR · fix runs
 

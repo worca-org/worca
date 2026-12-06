@@ -2,6 +2,13 @@
 // run in its own folder with its work/ files as artifacts, the same with git missing, and resumeTargetDirs' reserved key.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+
+// Shaper small runs are on by default; this file tests the earlier path, so it locks the flag off.
+{
+  const was = process.env.WORCA_FLAGS;
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
+  after(() => { if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was; });
+}
 import { appServer } from './helpers/app-server.mjs';
 import { mkdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';

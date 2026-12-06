@@ -1854,7 +1854,7 @@ test('away switches: notices read "Done — <line>." and a refusal names the run
         ['mcp__worca__set_away_now', { mode: 'x' }, 'error: set_away_now: mode must be', true],
       ]);
       assert.equal(seen.length, 3, 'an isError result applies nothing');
-      assert.deepEqual(notices, ['Done — Right now you count as away.', `Done — ${lines.p}`, 'Done — on run Fix login: never.']);
+      assert.deepEqual(notices, ['Done: Right now you count as away.', `Done: ${lines.p}`, 'Done: on run Fix login: never.']);
     } },
     { name: 'away switches: a finished run reaches the parent and the chat says why (Review Focus 4)', run: async () => {
       const seen = [];
@@ -1974,12 +1974,12 @@ test('MCP §10 Ask notices: one muted line per copy the CLI could not start (onc
       const { turn } = makeTurn(s, { mcp: MCP(['jira_shop']) }, { runClaudeImpl: tooLong });
       await turn.run();
       const lines = (id) => getMessage(id).blocks.filter((b) => b.kind === 'notice' && /too long for this model/.test(b.text)).map((b) => b.text);
-      assert.deepEqual(lines(s.asst.id), ['an MCP tool name is too long for this model — Test the servers in Billing (sentry_billing)']);
+      assert.deepEqual(lines(s.asst.id), ['an MCP tool name is too long for this model. Test the servers in Billing (sentry_billing)']);
       const tested = seed();
       const allTested = MCP(['jira_shop']);
       allTested.copies[0].untested = false;
       await makeTurn(tested, { mcp: allTested }, { runClaudeImpl: tooLong }).turn.run();
-      assert.deepEqual(lines(tested.asst.id), ['an MCP tool name is too long for this model — Test the servers in Billing, Shop'], 'none untested ⇒ every copy\'s set');
+      assert.deepEqual(lines(tested.asst.id), ['an MCP tool name is too long for this model. Test the servers in Billing, Shop'], 'none untested ⇒ every copy\'s set');
       const other = seed();
       // another 400 in the same "at most 128" words, about a message instead of a tool name
       const plain = makeTurn(other, { mcp: MCP() }, { runClaudeImpl: async () => { throw Object.assign(new Error('claude exited with code 1: API Error: 400 {"message":"messages.3.content.0.text: String should have at most 128 characters"}'), { errorClass: 'api' }); } }).turn;

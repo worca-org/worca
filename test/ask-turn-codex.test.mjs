@@ -71,14 +71,14 @@ test('a Codex turn spawns codex read-only with the worca MCP server; the whole m
 
 test('codexPreflight refusal: ask-error code codex-not-ready, a notice with the setup link, no spawn', async () => {
   const s = seed();
-  const { turn, frames, calls } = makeTurn(s, {}, { codexPreflight: async () => ({ refusal: 'codex is not signed in — run `codex login`' }), runClaudeImpl: async (o) => reply(o) });
+  const { turn, frames, calls } = makeTurn(s, {}, { codexPreflight: async () => ({ refusal: 'codex is not signed in; run `codex login`' }), runClaudeImpl: async (o) => reply(o) });
   await turn.run();
   assert.equal(calls.length, 0);
   const err = frames.find((f) => f.type === 'ask-error');
   assert.equal(err.code, CODEX_NOT_READY_CODE);
-  assert.equal(err.message, 'codex is not signed in — run `codex login`');
+  assert.equal(err.message, 'codex is not signed in; run `codex login`');
   const notice = getMessage(s.asst.id).blocks.find((b) => b.kind === 'notice');
-  assert.equal(notice.text, "OpenAI Codex isn't ready: codex is not signed in — run `codex login`");
+  assert.equal(notice.text, "OpenAI Codex isn't ready: codex is not signed in; run `codex login`");
   assert.equal(notice.href, CODEX_SETUP_DOCS_URL);
   assert.equal(notice.hrefLabel, 'OpenAI Codex setup');
 });

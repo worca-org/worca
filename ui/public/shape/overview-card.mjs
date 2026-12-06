@@ -10,7 +10,7 @@ import { loadAnswerer } from '../answerer.mjs';
 import { isPlainLead } from '../../../src/shared/answerer.mjs';
 import { roleOfPerspective } from '../../../src/shared/shape/feature-record.mjs';
 import { pickReasonShown } from '../../../src/shared/shape/stored-words.mjs';
-import { overviewRolesOf, renderOverviewRoles } from './overview-roles.mjs';
+import { noCriteriaOf, overviewRolesOf, renderOverviewRoles } from './overview-roles.mjs';
 import { statTiles } from '../stat-tiles.mjs';
 import { fmtUsd, fmtDur } from '../graph/run-decor.mjs';
 import { groupBarShows } from '../run-status-card.mjs';
@@ -108,17 +108,19 @@ export function overviewCardModel(feature, row, { plain = false, costUsd, now = 
     runsBar: { show: groupBarShows(m), done: bar.valueNow, total: bar.valueMax, fraction: bar.fill, text: bar.label },
     tiles: tilesOf(feature, done, total, costUsd, now, criteria),
     criteria,
+    noCriteria: noCriteriaOf(feature),
   };
 }
 
 /** Slice 6 (D12): the role buttons are rebuilt only when a role's key, badge, dot or count changes; a rebuild gives the
  *  focus back to the button of the same role. No role paints the row empty, so syncFacts hides it. */
-function paintRoles(host, roles) {
-  const sig = JSON.stringify(roles.map((r) => [r.key, r.badge, r.dot, r.built, r.total]));
+function paintRoles(host, roles, { noCriteria = false, criteria = false } = {}) {
+  const sig = JSON.stringify([noCriteria, criteria, roles.map((r) => [r.key, r.badge, r.dot, r.built, r.total])]);
   if (host.dataset.sig === sig) return;
   host.dataset.sig = sig;
   const a = host.ownerDocument.activeElement;
   const had = a && host.contains(a) && a.matches('button.ov-role') ? a.dataset.role : null;
+  if (noCriteria) { host.replaceChildren(host.ownerDocument.createTextNode(`No ${criteriaWords(criteria).many} to verify`)); return; }
   host.replaceChildren(...(roles.length ? [renderOverviewRoles(host.ownerDocument, roles)] : []));
   if (had) [...host.querySelectorAll('button.ov-role')].find((b) => b.dataset.role === had)?.focus({ preventScroll: true });
 }
@@ -151,7 +153,7 @@ export function paintOverviewCard(card, model) {
       host.replaceChildren(...(e.chosen || e.pick ? [renderEffortLine(doc, effortLineModel(e))] : []));
     }
     paintCriteriaLabel(factRow(labels, 'requirements').querySelector('.rd-kv-k'), model.criteria === true);
-    paintRoles(factRow(labels, 'requirements').querySelector('.rd-kv-v'), model.roles);
+    paintRoles(factRow(labels, 'requirements').querySelector('.rd-kv-v'), model.roles, { noCriteria: model.noCriteria === true, criteria: model.criteria === true });
     syncFacts(labels);
   }
   renderRoute(card.querySelector(':scope > .gpage-route'), model.route, {});

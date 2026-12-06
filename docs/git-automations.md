@@ -69,16 +69,20 @@ stands in for the model.
 workflow, or run a workflow that answers with one comment and labels, see [Comment and labels](#comment-and-labels)),
 and optionally:
 
-- **Only with these labels** — the issue or PR must carry one of them.
-- **Skip issues with these labels** (`filter.excludeLabels`, up to 20) — any one of them stops the rule, for example an
+- **Only with these labels**: the issue or PR must carry one of them.
+- **Skip issues with these labels** (`filter.excludeLabels`, up to 20): any one of them stops the rule, for example an
   "in progress" status label a person sets while they work on the issue.
-- **Trigger label** (default `worca`) — see below.
-- **Also trust these logins** — people who are not collaborators but may start runs.
-- **Limits** — runs per day (default 10), a cost cap per run (default $5) and how many event runs may
+- **Trigger label** (default `worca`): see below.
+- **Also trust these logins**: people who are not collaborators but may start runs.
+- **Only with the trigger label when labelled** (`filter.untrustedLabels`, up to 20): an issue or PR with one of these
+  labels counts as from an outsider, whoever opened it, so it starts only once a maintainer adds the trigger label. For
+  reports a sync files under a maintainer's account, for example a `source: users` label. See
+  [Who can start a run](#who-can-start-a-run).
+- **Limits**: runs per day (default 10), a cost cap per run (default $5) and how many event runs may
   run at once in the project (default 1).
-- **Re-run on comments** (`options.comments`, "Issue opened" rules that run a workflow) — a trusted author's new comment
+- **Re-run on comments** (`options.comments`, "Issue opened" rules that run a workflow): a trusted author's new comment
   starts another round. See [Comments and debounce](#comments-and-debounce).
-- **Wait for quiet** (`options.debounceMinutes`, 0 to 60) — an issue starts only after that many minutes without new
+- **Wait for quiet** (`options.debounceMinutes`, 0 to 60): an issue starts only after that many minutes without new
   activity. The default is 3 minutes for a rule that re-runs on comments and none for any other rule.
 
 Each switch and each rule shows its limits on a line of their own. **Edit limits** changes them: on every rule, and
@@ -198,7 +202,8 @@ A rule that re-runs on comments treats the conversation on an issue as part of t
 - **Which issues.** Only an issue the rule has already **run** (or has let in and is still waiting on). A comment never
   turns an issue the rule skipped before any run into a run: one from an author who is not trusted, one opened before
   the rule or while Worca was off, or one stopped by a skip label. For those the go-ahead is still the trigger label
-  added by someone with triage access, which goes through the normal first look. A comment on an issue the rule never
+  added by someone with triage access, which goes through the normal first look (for an issue from before the rule,
+  see [Start an earlier issue with the trigger label](#delivery)). A comment on an issue the rule never
   saw starts nothing either.
 - **Wait for quiet.** A new issue, and the round a comment asks for, start only once the issue has had no new activity
   (the issue opened, or a trusted comment) for the rule's debounce time, 3 minutes by default. Each trusted comment in
@@ -309,12 +314,29 @@ or a webhook and a poll seeing the same issue never start it twice. The first po
 stores where it is; an item opened before its rule was turned on, or more than 6 hours before Worca first
 saw it (Worca was not running), is never replayed: the same rule missed schedule slots follow.
 
+**Start an earlier issue with the trigger label.** An issue rule starts such an issue when someone with triage access
+adds the rule's trigger label after the rule was turned on. Labelling an issue updates it, so the next poll (or the
+`labeled` webhook) sees it and Worca reads the issue's label events for when the label was added. A label that was
+already on the issue when the rule was turned on starts nothing. The issue then goes through the normal first look:
+closed issues, Worca's own and skip labels (`excludeLabels`) still win, a debounce counts from now, and the rule's
+limits apply, so labelling many old issues queues them under the daily cap. It starts once: later edits with the
+label still on change nothing, and a second look is a comment, as for any issue the rule has run. Pull requests are
+not started this way.
+
 ## Who can start a run
 
 Only trusted authors start runs: OWNER, MEMBER or COLLABORATOR on the repository (the rule Watch PR
 applies to review comments), plus the logins a rule adds. An issue from anyone else starts nothing and
 costs nothing; it shows in Activity as skipped. A maintainer starts it by adding the rule's trigger label
 (only people with triage access can label).
+
+A rule can also hold back items by label, whoever opened them: with **Only with the trigger label when labelled**
+(`filter.untrustedLabels`), an item carrying one of those labels is treated as from an outsider. The author's role
+and the rule's extra logins do not count for it; it is skipped as "needs the trigger label" until a maintainer adds
+the trigger label, and then it starts like any other. Use it for issues a tool files under a maintainer's account,
+such as reports synced from a support inbox, that should run only when someone picks them. While the trigger label
+is on the item, trusted comments start rounds as usual; once it is removed, they do not. Skip labels
+(`excludeLabels`) still win over the trigger label.
 
 Watch PR (the run's own watcher on a created PR) trusts the same authors for its inline review triggers, plus
 the logins in the project's **Pull requests › Reviewers that may trigger a fix** setting; PR-level comments count

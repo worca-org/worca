@@ -117,7 +117,7 @@ function forge(seen, { hold = () => null, answer = () => null } = {}) {
   });
   return bodies;
 }
-const shipT = (name, fn, env = {}) => test(name, () => withEnvVars({ ...NO_ADO, ...env }, async () => {
+const shipT = (name, fn, env = { WORCA_FLAGS: '-shaperSmallRuns' }) => test(name, () => withEnvVars({ ...NO_ADO, ...env }, async () => {
   try { await fn(); } finally { gitInfo.reset(); }
 }));
 const ship = (id, mode) => post(`/api/shape/features/${id}/ship`, { mode });
@@ -446,7 +446,7 @@ for (const mode of ['stacked', 'one']) {
   shipT(`D1 unmarked, flag on: ${mode} makes today's gh calls`, async () => {
     const off = []; forge(off);
     const a = plainWorld({ prs: false });
-    assert.equal((await withEnvVars({ WORCA_FLAGS: undefined }, () => ship(a.f.id, mode))).status, 200);
+    assert.equal((await withEnvVars({ WORCA_FLAGS: '-shaperSmallRuns' }, () => ship(a.f.id, mode))).status, 200);
     const on = []; forge(on);
     const b = plainWorld({ prs: false });
     const r = await ship(b.f.id, mode);
@@ -814,7 +814,7 @@ shipT('flag off: ship.smallRuns has no newPrs or carried, and order[].pr has no 
   const prs = sr.order.map((o) => o.pr).filter(Boolean);
   assert.equal(prs.length, 2);
   for (const pr of prs) assert.deepEqual(Object.keys(pr).sort(), ['number', 'url']);
-}, { WORCA_FLAGS: undefined });
+}, { WORCA_FLAGS: '-shaperSmallRuns' });
 
 test('the stacked ship loop asks the ledger\'s needsNewPr which runs need a pull request (R-arch-7), through features.mjs sliceNeedsPr', () => {
   const src = readServerSource(undefined, { routes: false });
@@ -1247,21 +1247,21 @@ shipT('R-po-6: flag on: the feature view\'s care log row carries the story\'s co
 
 shipT('R-po-6: flag off: the feature view\'s care log row has no story counts', async () => {
   assert.deepEqual(await careTexts(careLogWorld({ care: START_CARE, story: SAVED_STORY })), ["Care: Balanced · Worca's pick"]);
-}, { WORCA_FLAGS: undefined });
+}, { WORCA_FLAGS: '-shaperSmallRuns' });
 
 shipT('flag off: ship.smallRuns has no story key', async () => {
   const w = storyWorld({ care: START_CARE, story: SAVED_STORY });
   const sr = (await getFeature(w.f.id)).ship.smallRuns;
   assert.ok(sr.care, 'fixture: a marked feature');
   assert.equal('story' in sr, false);
-}, { WORCA_FLAGS: undefined });
+}, { WORCA_FLAGS: '-shaperSmallRuns' });
 
 // ── Shaper slice 12 (Step 6): the confirm and PUT refusals of a marked feature say "criterion" with the flag on ──────
 shipT('slice 12: confirm and PUT refusals of a marked feature say "criterion" with the flag on and "requirement" with it off', async () => {
   for (const on of [true, false]) {
     const w = smallWorld();
     const word = on ? 'criterion' : 'requirement';
-    const out = await withEnvVars(on ? SMALL_ON : { WORCA_FLAGS: undefined }, async () => {
+    const out = await withEnvVars(on ? SMALL_ON : { WORCA_FLAGS: '-shaperSmallRuns' }, async () => {
       const loose = await confirm(w.f.id, { id: 'R-x-9' });
       const notMet = await putMarks(w.f.id, [{ id: 'R-comp-4', mark: 'not-met', target: 'Run 5' }]);
       return { loose: [loose.status, await loose.json()], notMet: [notMet.status, await notMet.json()] };

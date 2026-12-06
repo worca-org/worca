@@ -132,7 +132,7 @@ before(async () => {
   gitInit(projectDir);
   const { addProject, listProjects } = await import('../src/core/projects.mjs');
   await addProject({ name: 'demo', path: projectDir });
-  await setCurrentSourceBranch(projectDir);   // branchless chat cards on git repos keep today's path (Current (checked out))
+  await setCurrentSourceBranch(projectDir);   // branchless chat cards on git repos keep today's path (Auto (HEAD))
   projectKey = (await listProjects()).find((p) => p.path === projectDir).key;
 });
 
@@ -915,7 +915,7 @@ test('15. budget blocked', async () => {
     const n = newPostsIn().length;
     say('hi');
     await waitFor(() => newPostsIn().length > n);
-    assert.equal(textOf(newPostsIn().at(-1)), 'Total cost limit reached — nothing was sent to the model. Raise the limit in worca Settings.');
+    assert.equal(textOf(newPostsIn().at(-1)), 'Total cost limit reached; nothing was sent to the model. Raise the limit in worca Settings.');
     await settle();
     assert.equal(asstRows(b.askThreadId), a);
     assert.equal(userRowCount(b.askThreadId), u);

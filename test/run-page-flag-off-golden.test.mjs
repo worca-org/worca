@@ -83,7 +83,7 @@ OUTLINE.slices[0].requirements = ['R-po-1'];
 let project;
 const withFlag = async (on, fn) => {
   const prev = process.env.WORCA_FLAGS;
-  try { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS; return await fn(); }
+  try { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns'; return await fn(); }
   finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
 };
 const feature = async (id, marked) => {
@@ -147,7 +147,8 @@ test('/slice and /api/run-groups: flag off for a marked feature equals flag on f
   // Equality.
   same(keysOf(API.marked.false), keysOf(API.plain.true), '/slice · marked off = unmarked on');
   same(groupKeys(API.groups.markedOff), groupKeys(API.groups.plainOn), '/api/run-groups · marked off = unmarked on');
-  assert.equal(API.dev.true.status, 404, '/slice · dev run, flag on is no slice');
+  assert.equal(API.dev.true.status, 200, '/slice · dev run, flag on is no slice: an empty answer');
+  assert.deepEqual(API.dev.true.body, { slice: null });
   same(keysOf(API.dev.false), keysOf(API.dev.true), '/slice · dev run off = on');
 });
 

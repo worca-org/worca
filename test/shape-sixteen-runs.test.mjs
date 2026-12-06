@@ -105,7 +105,7 @@ test('contrast (D3): M3 with run 2 asking a non-stop question keeps the slot: no
   assert.deepEqual(startable(world(root, { done: M3_DONE, states: { ...M3, 2: { asking: true } } })), []);
 });
 
-test('flag off: sliceChainGate answers null for every not-started run (dev\'s gate decides)', () => withEnvVars({ WORCA_FLAGS: undefined }, () => {
+test('flag off: sliceChainGate answers null for every not-started run (dev\'s gate decides)', () => withEnvVars({ WORCA_FLAGS: '-shaperSmallRuns' }, () => {
   const fx = world(root, { done: M3_DONE, states: M3 });
   for (let run = 2; run <= 16; run++) {
     assert.equal(sliceChainGate(getTicket(fx.ticketOf(run)), {}, { flagEnabled: () => false }), null, `run ${run}`);
@@ -228,7 +228,7 @@ test('T5 (R-qa-10): a canceled dependency: cannotStart, never nextTurn; the canc
 
 test('T6: flag off, or an unmarked feature: no new keys, and the members carry no slice', () => {
   const fx = world(root, 'busy');
-  withEnvVars({ WORCA_FLAGS: undefined }, () => {
+  withEnvVars({ WORCA_FLAGS: '-shaperSmallRuns' }, () => {
     const slices = featureView(fx.featureId, { live: fx.live }).slices;
     for (const s of slices) for (const k of ['cannotStart', 'nextTurn']) assert.equal(k in s, false, `${s.index} ${k}`);
     const pick = (s) => Object.fromEntries(['index', 'state', 'kind', 'stop', 'waitsFor'].filter((k) => k in s).map((k) => [k, s[k]]));
@@ -320,7 +320,7 @@ test('S3-T6 buildsOn: every flag-on slice carries its direct builds-on runs in b
     const { view, members } = views(fx);
     for (const m of [view, members]) for (const { run, dependsOn } of SIXTEEN_RUN_LINKS) assert.deepEqual(m.get(run).buildsOn, [...dependsOn], `run ${run}`);
   });
-  withEnvVars({ WORCA_FLAGS: undefined }, () => {
+  withEnvVars({ WORCA_FLAGS: '-shaperSmallRuns' }, () => {
     for (const s of featureView(fx.featureId, { live: fx.live }).slices) assert.equal('buildsOn' in s, false, `run ${s.index}`);
   });
 });
@@ -350,7 +350,7 @@ test('S11-T3 run 2 is needed by 7 and 8 and waits for nothing; run 16 started is
 
 test('S11-T4 flag off or unmarked feature: no links key; flag on: no top-level waitsFor / neededBy / buildsOn', () => {
   const fx = world(root, S11_STATE);
-  withEnvVars({ WORCA_FLAGS: undefined }, () => {
+  withEnvVars({ WORCA_FLAGS: '-shaperSmallRuns' }, () => {
     assert.equal('links' in sliceOfPipeline(fx.pipelineOf(7), { live: fx.live }), false);
   });
   withEnvVars(ON, () => {
@@ -494,7 +494,7 @@ test('S6 (D16): the chat tools never take a failed run for the open step: failed
 
 test('S6-T4 (D1): flag off or unmarked: no asks key, and ask is today\'s first-live-ask pointer', async () => {
   const fx = world(root, 'busy');
-  await withEnvVars({ WORCA_FLAGS: undefined }, () => {
+  await withEnvVars({ WORCA_FLAGS: '-shaperSmallRuns' }, () => {
     const v = viewOf(fx);
     assert.equal('asks' in v, false);
     assert.deepEqual(v.ask, { index: 2, runId: 'r2', pipelineId: fx.pipelineOf(2), id: 'q2', kind: 'plan' });
@@ -966,7 +966,7 @@ test('take-in (D8): a combine check that fails refuses with its error; nothing i
 
 test('F1 (R-arch-11): with the flag off, on an unmarked feature or on a source-branch run, the take-in makes no git call and changes no record', async () => {
   const setups = [
-    ['flag off', { WORCA_FLAGS: undefined }, () => {}],
+    ['flag off', { WORCA_FLAGS: '-shaperSmallRuns' }, () => {}],
     ['unmarked feature', ON, ({ fx }) => getDb().prepare('UPDATE pipelines SET shape_stats = ? WHERE id = ?')
       .run(JSON.stringify({ smallRuns: false }), fx.pipelineOf(7))],
     ['a run on its source branch', ON, (_w, eight) => { eight.h.state.branch.sameAsSource = true; eight.h.state.branches[eight.key].sameAsSource = true; }],
@@ -1223,7 +1223,7 @@ test('F1 (R-arch-9): flag off, or an unmarked feature: the gate answers null wit
   let gitCalls = 0;
   const seams = (on) => ({ flagEnabled: () => on, checkCombine: async () => { gitCalls++; return { status: 'clean' }; },
     isAncestor: async () => { gitCalls++; return false; } });
-  await withEnvVars({ WORCA_FLAGS: undefined }, async () => {
+  await withEnvVars({ WORCA_FLAGS: '-shaperSmallRuns' }, async () => {
     assert.equal(await sliceCombineGate(ticket, own, seams(false)), null);
     // A hold left from while the flag was on is not read.
     setClashHold(ticketId, { reason: CLASH, runs: [2, 3], files: ['src/a.mjs'], at: Date.now() });
@@ -1270,7 +1270,7 @@ const s5 = (states = {}) => world(root, { done: S5_DONE, states: { 5: { pipe: 'p
 const WORKING = { pipe: 'running' };
 const RESUMING = { pipe: 'paused', resuming: true };
 const PAUSED = { pipe: 'paused' };
-const OFF = { WORCA_FLAGS: undefined };
+const OFF = { WORCA_FLAGS: '-shaperSmallRuns' };
 const replan = (fx) => replanRest(fx.featureId, { live: fx.live });
 const busy = (fx, live = fx.live) => busySliceOf(fx.featureId, { live });
 const stillGoing = (n) => ({ status: 409, error: `Slice ${n} is still going: stop it first, then re-plan the rest` });
@@ -1661,7 +1661,7 @@ test('RS3 (R-arch-5): a sibling still merging its work back does not block the r
     [['worktree', 'info', 'waiting for run 3 to finish merging its work back before taking it in']]);
 }));
 
-test('RS4 (R-arch-5, flag off): a resume leaves the record deep-equal to the one before and merges nothing', () => withEnvVars({ WORCA_FLAGS: undefined }, async () => {
+test('RS4 (R-arch-5, flag off): a resume leaves the record deep-equal to the one before and merges nothing', () => withEnvVars({ WORCA_FLAGS: '-shaperSmallRuns' }, async () => {
   const w = siblingWorld();
   const { repo, fx } = w;
   commitNine(w);
@@ -1718,7 +1718,7 @@ test('RS5 (R-arch-5): a resume runs the stop\'s take-in when a stop\'s answer wo
   for (const [now, env, want] of [
     [true, ON, [['takeInBeforeAnswer', { onResume: true }]]],
     [false, ON, [['_takeInLatestFinished', { smallRuns: true }]]],
-    [false, { WORCA_FLAGS: undefined }, [['_takeInLatestFinished', { smallRuns: false }]]],
+    [false, { WORCA_FLAGS: '-shaperSmallRuns' }, [['_takeInLatestFinished', { smallRuns: false }]]],
   ]) {
     await withEnvVars(env, async () => {
       const { h, calls } = routedHarness(now);

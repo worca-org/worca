@@ -97,8 +97,8 @@ test('guideModel(): the console warnings of a bad stored value name Refiner', (t
   settings.guideModel();
   const lines = warn.mock.calls.map((c) => String(c.arguments[0]));
   assert.equal(lines.length, 2, lines.join('\n'));
-  assert.match(lines[0], /^\[worca\] invalid guideModel .* — Refiner uses the cheapest ready Claude model$/);
-  assert.match(lines[1], /^\[worca\] invalid guideModel .* — Refiner uses the model's default effort$/);
+  assert.match(lines[0], /^\[worca\] invalid guideModel .*; Refiner uses the cheapest ready Claude model$/);
+  assert.match(lines[1], /^\[worca\] invalid guideModel .*; Refiner uses the model's default effort$/);
 });
 
 test('setGuideModel: validated against the catalog, stored under guideModel, null deletes the key; other keys stay', async () => {

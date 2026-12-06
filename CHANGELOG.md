@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Chat runs: source branch gets four options
+
+- **Four options** for what a chat run starts from when the chat names no branch: **Auto (HEAD)**, **Chat asks me**, **Chat decides** and **Fixed branch**. Set per project under Settings › Chat, and in Add project.
+- **Auto (HEAD) is the new default.** A project that never chose a value now starts from the checked-out branch and its run card has Start available at once; it used to wait for a branch pick.
+- **Fixed branch** starts from the branch you pick (local or remote only). A fixed branch that no longer exists refuses Start with a message naming it and pointing at the setting.
+- **Chat decides** lets the chat pick a branch from the conversation, and falls back to Auto (HEAD).
+- A stored **Ask me on the card** now reads as **Chat asks me**; **Current (checked out)** and **Only when the chat names one** keep their behaviour under the new names. A Start from a chat app of a card with no branch now asks the question in the conversation.
+
 ### Worca moved to worca-org
 
 - Worca moved to [github.com/worca-org/worca](https://github.com/worca-org/worca). Old links, clones and forks keep working.
@@ -10,6 +18,14 @@
 - The old name, `ghcr.io/sinishadjukic/worca`, gets the same releases for a while. A later release says when it stops. Older versions stay there.
 - The built-in plugin marketplace moves with the repo. Plugins installed from it keep their update notices.
 - To check an image signature, accept both repositories: see [Verify](docs/docker.md).
+
+### Git automations: labels that need the trigger label
+
+- **New rule setting: Only with the trigger label when labelled** (`filter.untrustedLabels`). An issue or PR with one of these labels starts only once a maintainer adds the rule's trigger label, even when a collaborator opened it. Useful for reports a tool files under a maintainer's account. Activity shows such an item as skipped, "it has a label that needs the trigger label", and adding the label starts it on the next poll. Skip labels still win over the trigger label, and comment rounds run only while the trigger label is on the item.
+
+### Git automations: the trigger label starts an earlier issue
+
+- **Add the rule's trigger label to an issue from before the rule, or from while Worca was off, and the rule starts it.** It used to be skipped for its age with no way to start it. The label must be added after the rule was turned on (Worca reads the issue's label events); a label already on the issue starts nothing. The issue then gets the normal first look: skip labels still win, a debounce counts from the label, and the rule's limits apply, so labelling many old issues queues them under the daily cap. It starts once. Issues only, not pull requests. See [Delivery](docs/git-automations.md#delivery).
 
 ### Git automations: a rule that answers with one comment and labels
 
@@ -55,7 +71,7 @@
 - **A host change signs you out in the same write** (a sign-in belongs to one GitHub host), the card asks first, and a sign-in that finishes after the host changed stores nothing. Individual, Business and Enterprise keep the sign-in.
 - **Credential broker:** a Copilot slot whose `exchangeUrl` / `deviceBaseUrl` name a tenant trusts that tenant's gateway (`https://*.<tenant>.ghe.com`) as well as `*.githubcopilot.com`; slots naming two different tenants are refused. See [Credential broker](docs/credential-broker.md).
 - **Platform egress policy:** in `allow` mode, worca's own proxy adds the configured tenant (`<t>.ghe.com`, `.<t>.ghe.com`), live and logged; `WORCA_EGRESS_DENY` still wins. The Docker egress overlay needs `.<t>.ghe.com` added by hand.
-- **Honest errors when GitHub refuses Copilot after sign-in.** A 401/403 from the token exchange now shows GitHub's own reason and link, including a single-sign-on requirement. During sign-in the card says the sign-in on `<host>` worked but GitHub refused Copilot access, and what to ask your admin, instead of "rejected the stored token — sign in again"; that wording is kept for a token that was stored and later fails. The server log records the status, URL and GitHub's message (never a token), once per ten minutes per distinct refusal. The credential broker's key page does the same.
+- **Honest errors when GitHub refuses Copilot after sign-in.** A 401/403 from the token exchange now shows GitHub's own reason and link, including a single-sign-on requirement. During sign-in the card says the sign-in on `<host>` worked but GitHub refused Copilot access, and what to ask your admin, instead of "rejected the stored token; sign in again"; that wording is kept for a token that was stored and later fails. The server log records the status, URL and GitHub's message (never a token), once per ten minutes per distinct refusal. The credential broker's key page does the same.
 
 ### Pull a feature from Requirements into a run
 

@@ -36,7 +36,7 @@ export const SCHEDULE_VALUE_FLAGS = {
   '--after': 'after',
 };
 
-export const SCHEDULE_HELP = `worca schedule — manage scheduled runs
+export const SCHEDULE_HELP = `worca schedule: manage scheduled runs
 
 Create one by adding a time to any run command:
   worca --prompt "<task>" --at "tomorrow 02:00"          Run once, later
@@ -106,7 +106,7 @@ export function resolveAfterId(prefix, fail) {
   // A series id (what `worca schedule list` prints under Repeating) is refused with the pinned sentence
   // here; an OCCURRENCE's ticket id is found below (every scheduled_runs row, occurrences included) so
   // resolveAfterRef can refuse it with the same sentence — hidden, it would read "no run matches".
-  if (q.startsWith('sch_')) fail('a repeating schedule is not supported — give the id of one of its runs');
+  if (q.startsWith('sch_')) fail('a repeating schedule is not supported; give the id of one of its runs');
   // Both tables by prefix, straight from the DB: listTickets() is ORDER BY run_at (500 rows by default,
   // 2000 at most), and an after-ticket sits at the 9999 sentinel — on a busy home it is the first row dropped.
   const like = `${q.replace(/[\\%_]/g, '\\$&')}%`;
@@ -121,7 +121,7 @@ export function resolveAfterId(prefix, fail) {
       .all(like).filter((p) => !seen.has(p.id)).map((p) => ({ kind: 'pipeline', id: p.id })),
   ];
   if (!hits.length) fail(`no run or scheduled run matches "${q}"`);
-  if (hits.length > 1) fail(`"${q}" matches ${hits.length > 20 ? 'more than 20' : hits.length} runs — use a longer id`);   // both queries are capped at 21: the count is exact below 21
+  if (hits.length > 1) fail(`"${q}" matches ${hits.length > 20 ? 'more than 20' : hits.length} runs; use a longer id`);   // both queries are capped at 21: the count is exact below 21
   return hits[0];
 }
 
@@ -163,7 +163,7 @@ export function readScheduleFlags(flags, { fail, now = Date.now(), projectDir = 
   }
   if (flags.grace !== undefined) {
     const g = parseGrace(flags.grace);
-    if (g == null) fail(`--grace: cannot read "${flags.grace}" — try 90m, 6h or 1d (at most 7d)`);
+    if (g == null) fail(`--grace: cannot read "${flags.grace}"; try 90m, 6h or 1d (at most 7d)`);
     out.graceMin = g;
   }
   if (flags.at) {
@@ -283,7 +283,7 @@ export async function createFromFlags(flags, { projectDir, extras, promptText, s
       id, title, projectDir, request, rule: spec.rule, overlap: spec.overlap, maxFailures: spec.maxFailures,
       ifMissed: spec.ifMissed, graceMin: spec.graceMin, createdBy: CLI_ACTOR,
     }));
-    out(`${c('green', 'Scheduled')} ${c('bold', schedule.id)} — ${describeRule(schedule.rule)} (${spec.tz})`);
+    out(`${c('green', 'Scheduled')} ${c('bold', schedule.id)}: ${describeRule(schedule.rule)} (${spec.tz})`);
     if (ticket) out(`  Next run: ${formatInstant(Date.parse(ticket.runAt), spec.tz, { withYear: true })} (in ${formatCountdown(Date.parse(ticket.runAt) - Date.now())})`);
   } else {
     const id = randomUUID();
@@ -330,7 +330,7 @@ export async function waitAndRun({
     released = true;
     try { releaseTicket(ticketId); } catch { /* best effort */ }
     process.stdout.write('\n');
-    out(c('yellow', 'Stopped waiting. The run stays scheduled — the Worca server will start it (worca ui).'));
+    out(c('yellow', 'Stopped waiting. The run stays scheduled; the Worca server will start it (worca ui).'));
     out(c('gray', `  To cancel it instead: worca schedule cancel ${ticketId.slice(0, 8)}`));
     process.exit(0);
   };
@@ -342,13 +342,13 @@ export async function waitAndRun({
       const t = getTicket(ticketId);
       if (!t) { out(c('yellow', 'The scheduled run was removed.')); return 0; }
       if (t.status === 'canceled') { out(c('yellow', 'The scheduled run was canceled.')); return 0; }
-      if (t.status !== 'scheduled') { out(c('yellow', `The scheduled run is now ${t.status} — another Worca process took it.`)); return 0; }
-      if (t.ownerPid !== process.pid) { out(c('yellow', 'This terminal no longer owns the run — the Worca server will start it.')); return 0; }
+      if (t.status !== 'scheduled') { out(c('yellow', `The scheduled run is now ${t.status}; another Worca process took it.`)); return 0; }
+      if (t.ownerPid !== process.pid) { out(c('yellow', 'This terminal no longer owns the run; the Worca server will start it.')); return 0; }
       const now = Date.now();
       const due = t.forced || Date.parse(t.runAt) <= now;
       if (due) break;
       heartbeatTicket(ticketId);
-      const line = `  starts ${formatInstant(Date.parse(t.runAt), tz)} — in ${formatCountdown(Date.parse(t.runAt) - now)}`;
+      const line = `  starts ${formatInstant(Date.parse(t.runAt), tz)}, in ${formatCountdown(Date.parse(t.runAt) - now)}`;
       if (line !== lastLine) {
         if (process.stdout.isTTY) process.stdout.write(`\r\x1b[2K${line}`); else out(line);
         lastLine = line;
@@ -371,7 +371,7 @@ export async function waitAndRun({
   if (!t.forced && late > 5 * 60_000) {
     addNotification({ kind: 'late', severity: 'info', ticketId, projectDir: t.projectDir, title: t.title, message: `started late. It was due at ${t.runAt}.` });
   }
-  out(c('cyan', `Starting the scheduled run — ${t.title || ticketId.slice(0, 8)}`));
+  out(c('cyan', `Starting the scheduled run: ${t.title || ticketId.slice(0, 8)}`));
   let res;
   try {
     res = await drive((pipelineId) => { try { setTicketPipeline(ticketId, pipelineId); } catch { /* decoration */ } });
@@ -398,7 +398,7 @@ function resolveItem(ref, fail) {
       .all(`${q.replace(/[\\%_]/g, '\\$&')}%`).map((r) => ({ kind: 'once', item: getTicket(r.id) })),
   ];
   if (!hits.length) fail(`no scheduled run or schedule matches "${q}" (see: worca schedule list)`);
-  if (hits.length > 1) fail(`"${q}" matches ${hits.length} items — use a longer id`);
+  if (hits.length > 1) fail(`"${q}" matches ${hits.length} items; use a longer id`);
   return hits[0];
 }
 
@@ -435,7 +435,7 @@ export async function cmdSchedule(argv, { out, c, fail }) {
       }
     }
     const unread = unreadCount('schedule');
-    if (unread) out(c('yellow', `\n${unread} unread problem${unread === 1 ? '' : 's'} — worca schedule log --unread`));
+    if (unread) out(c('yellow', `\n${unread} unread problem${unread === 1 ? '' : 's'}: worca schedule log --unread`));
     return 0;
   }
 
@@ -451,7 +451,7 @@ export async function cmdSchedule(argv, { out, c, fail }) {
   }
 
   const known = new Set(['show', 'run-now', 'move', 'cancel', 'skip', 'pause', 'resume']);
-  if (!known.has(verb)) fail(`unknown schedule command "${verb}" — see: worca schedule help`);
+  if (!known.has(verb)) fail(`unknown schedule command "${verb}"; see: worca schedule help`);
   // The item is the first bare argument that is not a value flag's VALUE: `move --after <id> <ticket>`
   // must move <ticket>, not resolve <id> as the item and then refuse it as "this run".
   const VALUE_FLAGS = new Set(['--at', '--after']);
@@ -474,7 +474,7 @@ export async function cmdSchedule(argv, { out, c, fail }) {
     } else {
       if (item.after) out(`  after      ${afterLabel(item)}`);
       else out(`  when       ${when(item.runAt)}`);
-      out(`  status     ${item.status}${item.failReason ? ` — ${item.failReason}` : ''}`);
+      out(`  status     ${item.status}${item.failReason ? `: ${item.failReason}` : ''}`);
       if (item.after) out(`  on error   ${item.after.policy === 'any' ? 'start anyway' : 'do not start'}`);
       if (item.sourceFromPrevious) out(`  source     the run before it`);
       if (item.pipelineId) out(`  pipeline   ${item.pipelineId}`);
@@ -493,19 +493,19 @@ export async function cmdSchedule(argv, { out, c, fail }) {
     const t = kind === 'recurring' ? runScheduleNow(item.id, { by: CLI_ACTOR }) : requestRunNow(item.id, { by: CLI_ACTOR });
     if (!t) fail(`${label} is ${item.status} and cannot be started`);
     out(`Asked ${c('bold', label)} to start now.`);
-    if (!(await serverIsUp()) && t.ownerPid == null) out(c('yellow', 'Note: no Worca server is up — it starts as soon as `worca ui` runs.'));
+    if (!(await serverIsUp()) && t.ownerPid == null) out(c('yellow', 'Note: no Worca server is up; it starts as soon as `worca ui` runs.'));
     return 0;
   }
   if (verb === 'cancel') {
     if (kind === 'recurring') { deleteSchedule(item.id); out(`Deleted the repeating schedule ${c('bold', label)}.`); return 0; }
-    if (item.scheduleId) fail(`${label} is the next run of ${item.scheduleId} — use: worca schedule skip ${item.scheduleId}`);
+    if (item.scheduleId) fail(`${label} is the next run of ${item.scheduleId}; use: worca schedule skip ${item.scheduleId}`);
     if (!cancelTicket(item.id, { by: CLI_ACTOR })) fail(`${label} is ${item.status} and can no longer be canceled`);
     out(`Canceled ${c('bold', label)}.`);
     return 0;
   }
   if (verb === 'move') {
-    if (kind === 'recurring') fail('a repeating schedule has no single time — delete it and create a new one, or edit it in the UI');
-    if (item.scheduleId) fail(`${label} is the next run of ${item.scheduleId} and cannot be moved — skip it instead`);
+    if (kind === 'recurring') fail('a repeating schedule has no single time; delete it and create a new one, or edit it in the UI');
+    if (item.scheduleId) fail(`${label} is the next run of ${item.scheduleId} and cannot be moved; skip it instead`);
     const i = rest.indexOf('--at');
     const inline = rest.find((a) => a.startsWith('--at='));
     const value = inline ? inline.slice(5) : (i !== -1 ? rest[i + 1] : undefined);

@@ -133,12 +133,6 @@ a.rov-sub:hover{color:var(--ink);}
 .rov-strip > .rd-kv-row > :is(.rd-kv-k,.rd-kv-v){grid-area:1 / 1;min-width:0;}
 .rov-strip > .rd-kv-row > .rd-kv-k{align-self:start;justify-self:start;}
 .rov-strip .rd-kv-v{position:relative;align-items:center;align-content:flex-start;column-gap:8px;padding-top:18px;}
-.rov-strip :is(.rd-labels,.rd-cost-row,.hd-tags){display:contents;}
-/* Labels and Cost tags: the control sits among the chips (in .rd-labels, .hd-tags), so it leaves their flow and
-   centres on the dd, which fills the cell. It is 72px at most (its own box clips the rest), and the value keeps those
-   72px and 12px more clear of it while the control shows. */
-.rov-strip .rd-kv-v :is(.rd-labels-edit,.hd-tags-edit){position:absolute;inset-inline-end:0;top:50%;translate:0 -50%;max-width:72px;overflow:hidden;}
-.rov-strip .rd-kv-v:has(:is(.rd-labels-edit,.hd-tags-edit):not([hidden])){padding-inline-end:84px;}
 /* Group, Sandbox, Worktree: the control is the dd's own child. The dd is one line, so the control never wraps under
    the value: the value at the top, the control 12px after it at the right, centred on the line and pulled back up by
    the label line, so it centres on the whole cell; a wrapped note grows the cell. Short of room: a control with fixed
@@ -156,7 +150,7 @@ a.rov-sub:hover{color:var(--ink);}
 .rov-strip .rd-kv-v > .rd-group-add,.rov-strip [data-fact="sandbox"] .rd-kv-v > :is(a,.link-btn),.rov-strip [data-fact="worktree"] .rd-kv-v > .copy-btn.btn-icon{flex-shrink:0;white-space:nowrap;}
 .rov-strip [data-fact="worktree"] .rd-kv-v > :is(.copy-btn:not(.btn-icon),.hint){min-width:0;}
 .rov-strip > .rd-kv-row > .rd-kv-v > .rd-group-add.btn-quiet,.rov-strip > [data-fact="worktree"] > .rd-kv-v > .copy-btn.btn-quiet{margin-inline-start:auto;}
-.rov-strip :is(.rd-labels-none,.rd-kv-none){color:var(--ink-2);}
+.rov-strip .rd-kv-none{color:var(--ink-2);}
 
 /* D22: the blocks the canvas does not draw wear the card shell, in the nav's .hd-ov under the Details strip, 16px
    apart: the run's facts (with a stopped run's stop line), its agents, the findings (titled), the Perspective checklists

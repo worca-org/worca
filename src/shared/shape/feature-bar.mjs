@@ -23,7 +23,9 @@ export function featureBar({ done, total, fraction, verifier = false, check = nu
   const allDone = T >= 1 && d === T;
   const state = check && typeof check === 'object' ? check.state : null;
   const passed = allDone && state === 'passed';
+  const skipped = allDone && state === 'skipped';
   const all = T === 1 ? 'The run is done' : `All ${T} runs done`;
+  if (skipped) return out(1, all, T + 1, T + 1);
   const label = !allDone ? counted : passed ? `${all} · checked` : state === 'verifying' ? `${all} · the Verifier is checking` : `${T} of ${plural(T, 'run')} done`;
   return out(passed ? 1 : (f * T) / (T + 1), label, d + (passed ? 1 : 0), T + 1);
 }
@@ -39,5 +41,5 @@ export function featureBarOf(row) {
   const count = m.count || {};
   const checks = Array.isArray(row.checks) ? row.checks : [];
   return featureBar({ done: count.done, total: count.total, fraction: m.progress?.fraction ?? 0, verifier: row.smallRuns === true,
-    check: checks.at(-1) ?? null });
+    check: checks.at(-1) ?? (row.noCriteria === true ? { state: 'skipped' } : null) });
 }

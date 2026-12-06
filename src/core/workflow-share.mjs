@@ -146,9 +146,9 @@ export function exportContentOf(row, use = 'draft') {
 export async function exportGraphJson(id, { use = 'draft' } = {}) {
   const tpl = exportContentOf(await readWorkflow(id), use);
   if (!tpl) throw err(`workflow not found: ${id}`, 'NOT_FOUND');
-  if (tpl.auto) throw err('the Auto entry has no graph to export — it is decided per run', 'UNSUPPORTED');
+  if (tpl.auto) throw err('the Auto entry has no graph to export; it is decided per run', 'UNSUPPORTED');
   if (tpl.version !== 2) {
-    throw err(`workflow ${id} is a v1 template — open and save it in the Workflows view first`, 'UNSUPPORTED');
+    throw err(`workflow ${id} is a v1 template; open and save it in the Workflows view first`, 'UNSUPPORTED');
   }
   const out = {
     version: 2,
@@ -182,7 +182,7 @@ export function summarizeUnknownAgents(errors) {
   }
   if (!keys.length) return null;
   return `this workflow references ${keys.length} agent${keys.length === 1 ? '' : 's'} not installed here `
-    + `(${keys.join(', ')}) — ask its author to share it as a plugin `
+    + `(${keys.join(', ')}); ask its author to share it as a plugin `
     + '(worca workflow export <id> --format plugin), which bundles them';
 }
 
@@ -190,7 +190,7 @@ export function summarizeUnknownAgents(errors) {
  *  re-save of a loaded row; an import never trusts an id from a file. */
 function prepareGraph(body, { keepId, name }) {
   if (Number(body?.version) !== 2) {
-    throw err('v1 pipeline templates are no longer accepted — save a graph (version 2)', 'BAD_REQUEST');
+    throw err('v1 pipeline templates are no longer accepted; save a graph (version 2)', 'BAD_REQUEST');
   }
   const override = typeof name === 'string' ? name.trim() : '';
   const graph = {
@@ -248,7 +248,7 @@ export async function saveGraphWorkflow(body, { registry, agentsDir, origin = nu
   if (confirmScripts === true) {
     const scriptNodes = listScriptNodes(graph, scripts);
     if (scriptNodes.length && !scriptNodesConfirmed(acceptScripts, scriptNodes)) {
-      throw err(`this workflow runs commands on this machine (${scriptNodes.map((n) => `${n.displayName} · ${n.nodeId}`).join(', ')}) — review them on the card, then save again`,
+      throw err(`this workflow runs commands on this machine (${scriptNodes.map((n) => `${n.displayName} · ${n.nodeId}`).join(', ')}); review them on the card, then save again`,
         'SCRIPTS_UNCONFIRMED', { scriptNodes });
     }
   }
@@ -283,7 +283,7 @@ export async function importGraphWorkflow(body, { name, registry, scripts, agent
   const requestedName = graph.name;
   if (dryRun) return { workflow: null, warnings, requestedName, renamed: false, scriptNodes };
   if (scriptNodes.length && acceptScripts !== true) {
-    throw err(`this workflow runs commands on this machine (${scriptNodes.map((n) => `${n.displayName} · ${n.nodeId}`).join(', ')}) — review them, then import again with the scripts accepted`,
+    throw err(`this workflow runs commands on this machine (${scriptNodes.map((n) => `${n.displayName} · ${n.nodeId}`).join(', ')}); review them, then import again with the scripts accepted`,
       'SCRIPTS_UNCONFIRMED', { scriptNodes });
   }
   const m = SUFFIX_RE.exec(requestedName);
@@ -303,5 +303,5 @@ export async function importGraphWorkflow(body, { name, registry, scripts, agent
       candidate = `${base} (${n})`;
     }
   }
-  throw err(`could not find a free name for "${requestedName}" after ${SUFFIX_CAP} tries — pass --name`, 'ID_TAKEN');
+  throw err(`could not find a free name for "${requestedName}" after ${SUFFIX_CAP} tries; pass --name`, 'ID_TAKEN');
 }

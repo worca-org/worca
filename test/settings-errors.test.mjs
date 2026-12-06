@@ -64,9 +64,13 @@ test('the chatLinksInPanel label (issue 1064)', () => {
 
 test('chat.sourceBranch: its field label is the setting name, and a refusal names the field', () => {
   assert.equal(SETTINGS_FIELD_LABELS['chat.sourceBranch'], CHAT_SOURCE_BRANCH_SETTING);
-  const reply = settingsErrorReply(new Error('chat.sourceBranch must be one of current | ask | require'), 'chat');
+  const reply = settingsErrorReply(new Error('chat.sourceBranch must be one of current | require | decide | fixed'), 'chat');
   assert.equal(reply.field, 'chat.sourceBranch');
   assert.match(reply.error, /^“Chat runs: source branch” must be one of/);
+});
+
+test('chat.sourceBranchFixed has its own field label', () => {
+  assert.equal(SETTINGS_FIELD_LABELS['chat.sourceBranchFixed'], 'Chat runs: fixed branch');
 });
 
 test('the per-project refusal maps to field chat.sourceBranch and names the project\'s Settings', () => {

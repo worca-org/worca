@@ -92,7 +92,7 @@ const PAUSED_WHY = Object.freeze({ drain: 'worca was stopping', 'usage limit': '
   'cost pipeline': 'its cost limit was reached', 'cost total': 'the total budget was reached',
   'cost pipeline policy': 'the team cost cap was reached', 'cost total policy': 'the team cost cap was reached',
   'night guardrail': 'an Away mode limit was reached', error: 'it hit an error', recoverable: 'it hit an error' });
-const RESUME_ON = /\s*—?\s*resume on (.+?) to continue now\.$/;
+const RESUME_ON = /\s*[;—]?\s*resume on (.+?) to continue now\.$/;
 
 /** A feed message as plain words ("paused · worca was stopping") and its raw detail, for the row's tooltip. The server's
  *  stored text is unchanged (src/core/scheduler.mjs recordOutcome), so rows written before this read the same way. */

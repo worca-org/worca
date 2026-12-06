@@ -393,11 +393,10 @@ const tools = createAskTools(fake);
 test('propose_run explains the "Chat runs: source branch" modes and says to ask the user for the branch', () => {
   const def = tools.list().find((d) => d.name === 'propose_run');
   const text = `${def.description} ${def.inputSchema.properties.sourceBranch.description}`;
-  assert.match(text, /Only when the chat names one/);
-  assert.match(text, /Ask me on the card/);
-  assert.match(text, /Current \(checked out\)/);
+  for (const label of ['Auto (HEAD)', 'Chat asks me', 'Chat decides', 'Fixed branch']) assert.ok(text.includes(label), label);
   assert.match(text, /ask the user which branch/i);
-  assert.match(def.description, /never guess/i);
+  assert.match(text, /Chat decides = you may choose a branch/);
+  assert.match(def.description, /only when the source branch line of the context says Chat decides/);
 });
 
 test('propose_run says the source-branch setting is the project\'s, set in its Settings › Chat', () => {
@@ -1404,6 +1403,8 @@ test('propose_run: shape and assess exist only with the perspective keys', async
       assert.deepEqual(s.properties.assess.properties.size.enum, ['small', 'medium', 'large']);
       assert.equal(s.properties.assess.properties.openDecisions.maxItems, 6);
       assert.deepEqual(s.properties.assess.properties.perspectives.items.enum, [...PERSPECTIVE_KEYS]);
+      assert.equal(s.properties.assess.properties.runAsIs.type, 'boolean');
+      assert.match(s.properties.assess.properties.runAsIs.description, /just run it/);
     } },
     { name: 'defaultToolDeps carries the perspective keys', run: () => {
       const d = defaultToolDeps({ threadId: null });
@@ -1545,4 +1546,20 @@ test('Small runs C4: change_requirement is listed only with the small-runs bundl
     .call('change_requirement', { featureId: 'f1', requirement: 'R-po-1', text: 'retry once', reason: 'r' });
   assert.deepEqual([ok.ok, ok.requested], [true, { kind: 'requirement', featureId: 'f1', requirement: 'R-po-1', text: 'retry once', reason: 'r' }]);
   assert.deepEqual(seen.at(-1), ['requirement', { featureId: 'f1', requirement: 'R-po-1', text: 'retry once', reason: 'r' }]);
+});
+
+// "Plan it first?" (shape-choice.mjs): ask_question in a browser chat is a second listing variant.
+test('ask_question: browser variant only with shapeChoice plus shape fields and no composer; the channel variant is untouched', async () => {
+  const { PERSPECTIVE_KEYS } = await import('../src/shared/shape/perspectives.mjs');
+  const names = (deps) => createAskTools({ limits: ASK_LIMITS, ...deps }).list().filter((d) => d.name === 'ask_question');
+  const gate = { gate: () => ({ kind: 'mint' }), validateQuestion: () => ({ ok: true, card: {} }) };
+  assert.equal(names({}).length, 0);
+  assert.equal(names({ shapeChoice: gate }).length, 0, 'no shape fields: not listed');
+  assert.equal(names({ shapeChoice: gate, perspectiveKeys: [...PERSPECTIVE_KEYS], askMode: 'composer' }).length, 0, 'not on a composer');
+  const [browser] = names({ shapeChoice: gate, perspectiveKeys: [...PERSPECTIVE_KEYS] });
+  assert.match(browser.description, /"plan it first\?" question/);
+  assert.deepEqual(Object.keys(browser.inputSchema.properties), ['answer', 'question', 'heading', 'why', 'options']);
+  const [channel] = names({ chatQuestions: { validate: () => ({ ok: true }) }, shapeChoice: gate, perspectiveKeys: [...PERSPECTIVE_KEYS] });
+  assert.match(channel.description, /chat-channel conversation/);
+  assert.deepEqual(Object.keys(channel.inputSchema.properties), ['answer', 'question', 'options', 'placeholder']);
 });

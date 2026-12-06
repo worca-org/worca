@@ -36,7 +36,7 @@ const UP = { status: 'up-to-date', base: 'feat/log-ux', behind: 0, at: AT };
 const withCheck = (rec, over = {}) => ({ ...DETAIL, state: { ...DETAIL.state, ...over, branch: { ...DETAIL.state.branch, baseCheck: rec } } });
 
 /** Boot the detail with `rec` stored; `answer(action, body)` fakes the POST routes. Records each POST. */
-async function bootBase(rec, { answer = () => ok({ ok: true }), detail = withCheck(rec), rows = [ROW], more = () => null } = {}) {
+async function bootBase(rec, { answer = () => ok({ ok: true }), detail = withCheck(rec), rows = [ROW], more = () => null, prep = null } = {}) {
   const posts = [];
   const ctx = await bootDetail({ rows, detail, arms: (url, opts, box) => {
     const extra = more(url, opts, box); if (extra) return extra;
@@ -49,9 +49,10 @@ async function bootBase(rec, { answer = () => ok({ ok: true }), detail = withChe
     if (url.endsWith('/api/terminal')) return ok({ enabled: false, sessions: [] });
     return null;
   } });
+  ctx.posts = posts;
+  if (prep) await prep(ctx);
   await openDetail(ctx);
   await settle(ctx.window, 6);
-  ctx.posts = posts;
   return ctx;
 }
 const doc = (ctx) => ctx.window.document;
@@ -253,6 +254,33 @@ test('auto check on open: a branch never checked is checked once, quietly, and r
   assert.equal(ctx.posts.length, 1);
 });
 
+// The run of the open pipeline is known to this tab: a live or still-finishing run is never asked about its base.
+const runFrames = (status, extra = {}) => (ctx) => {
+  app.recv({ type: 'run-created', runId: `run-${ctx.id}`, title: 'r', projectDir: '/tmp/proj', kind: 'run', status: 'starting', startedAt: new Date().toISOString() });
+  app.recv({ type: 'state', runId: `run-${ctx.id}`, id: ctx.id, status, ...extra });
+};
+const AUTO_OK = () => ok({ ok: true, members: [{ projectKey: KEY, baseCheck: CONFLICTS }], settled: {} });
+
+test('no auto check while the run is live or finishing; it runs after the settle frame, once', async () => {
+  const live = await bootBase(null, { answer: AUTO_OK, prep: runFrames('running') });
+  assert.deepEqual(live.posts, [], 'a live run is not asked');
+  const ctx = await bootBase(null, { answer: AUTO_OK, prep: runFrames('done') });
+  assert.deepEqual(ctx.posts, [], 'created by run-created, not settled yet: the finishing window');
+  app.recv({ type: 'pipelines-changed', action: 'updated', settledRunId: `run-${ctx.id}` });
+  await deliver(ctx, [ROW]);
+  assert.deepEqual(ctx.posts.map((x) => x.body), [{ auto: true }]);
+});
+
+test('a refused auto check (409) stays armed: the next repaint asks again; a stored answer does not', async () => {
+  let n = 0;
+  const ctx = await bootBase(null, { answer: () => { n += 1; return n === 1 ? fail(409, { code: 'NOT_FINISHED' }) : AUTO_OK(); } });
+  assert.equal(ctx.posts.length, 1);
+  await deliver(ctx, [ROW]);
+  assert.equal(ctx.posts.length, 2, 're-armed by the 409');
+  await deliver(ctx, [ROW]);
+  assert.equal(ctx.posts.length, 2, 'a 200 does not re-arm');
+});
+
 test('a merged or closed PR is final: no line and no automatic check, even for a stale "behind" check', async () => {
   const old = { ...CLEAN, at: new Date(Date.now() - 10 * 60_000).toISOString() };
   for (const state of ['MERGED', 'CLOSED']) {
@@ -411,19 +439,19 @@ test('1692 conflicts, no pull request: the lines on the branch row; the row that
   const ctx = await bootBase({ ...CONFLICTS, at: now(-3 * 60_000) }, { more: publishArm('published'),
     answer: (action) => (action === 'resolve-terminal' ? ok({ ok: true, session: { id: 's1' }, conflicts: ['a.js', 'b.js'] }) : ok({ ok: true })) });
   const row = current(ctx);
-  // Run page restyle run 07 (S16): the head has no button left (Try it and Create PR step aside, Fix conflicts is the
-  // row's), so its group goes home, hidden, and the route row holds none.
+  // Run page restyle run 07 (S16): Create PR steps aside and Fix conflicts is the row's; Try it stays in the header's
+  // group, so the route row holds no button.
   assert.equal(row.className, 'rd-route-row is-problem');
   // Run page restyle run 08 (C8): the branch line's parts, the first capitalised.
   assert.equal(row.querySelector('.rd-route-second').firstChild.textContent, 'Changes done');
   assert.match(row.querySelector('.rd-route-second').textContent, /^Changes done · published to origin/);
   assert.deepEqual(lines(row), ['Conflicts in 2 files', 'a.js', 'b.js']);
   assert.match(row.querySelector('.rd-route-check').title, /checked 3 min ago/);
-  assert.deepEqual(headIds(ctx), [], 'Try it and Create PR step aside; Fix conflicts is the row\'s');
-  // Run page restyle 10 (C6): Try it and the control would be the header group's; it stays empty and hidden.
+  assert.deepEqual(headIds(ctx), [], 'Create PR steps aside; Fix conflicts is the row\'s');
+  // Run page restyle 10 (C6): Try it is the header group's, and it stays beside the conflicts: the branch holds the work.
   const group = doc(ctx).querySelector('#hist-detail .hd-header .rd-bar-end > .rd-bar-result');
-  assert.equal(group.hidden, true, 'the header group has nothing');
-  assert.equal(group.querySelector('[data-head]'), null);
+  assert.equal(group.hidden, false, 'the header group keeps Try it');
+  assert.deepEqual([...group.querySelectorAll('[data-head]')].map((b) => b.dataset.head), ['try']);
   const acts = glance(ctx).querySelector('.rd-head-acts');
   assert.equal(acts.hidden, true);
   assert.equal(acts.parentNode, glance(ctx).querySelector('.rd-sheet-head'));
@@ -432,7 +460,7 @@ test('1692 conflicts, no pull request: the lines on the branch row; the row that
   const rowActs = [...need.querySelectorAll('[data-act]')].map((b) => b.dataset.act);
   assert.deepEqual(rowActs, ['base-pipeline', 'base-pipeline-more']);
   // The state line says the run's state; the conflicts are the row that needs you's (run 07). Run page restyle 10: the
-  // head's group is home and hidden, so the head has nothing left and is bare.
+  // head's own buttons are none, so the head row is bare.
   const line = doc(ctx).querySelector('#hist-detail .hd-header > .run-state-line');
   assert.equal(line.dataset.text, 'Ready to ship · not in feat/log-ux yet');
   assert.equal(glance(ctx).querySelector('.rd-sheet-head').classList.contains('is-bare'), true, 'its hidden group is home: no button in the head row');

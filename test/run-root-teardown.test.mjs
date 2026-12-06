@@ -14,7 +14,7 @@ import { realpathSync } from 'node:fs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, mkdir, readFile, realpath, utimes } from 'node:fs/promises';
-import { existsSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, writeFileSync, readFileSync, mkdirSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
@@ -24,6 +24,7 @@ import { worcaHome } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { readPipelineForResume, readPipelineByKey, listPipelines } from '../src/core/artifacts.mjs';
 import { setActionsSettings } from '../src/core/settings.mjs';
+import { checkoutRun } from '../src/core/checkout.mjs';
 import {
   readRunManifest, updateRunManifest, claudeMdFenceBegin, CLAUDE_MD_FENCE_END, RUN_ROOT_KNOWN_SET, scanStrayEntries,
 } from '../src/core/run-manifest.mjs';
@@ -1074,6 +1075,29 @@ test('detached: same-branch + main checked out in ANOTHER worktree → in-use, a
     assert.equal(b.mergeBack.paths.length, 1);
     assert.equal(realpathSync(b.mergeBack.paths[0]), realpathSync(other));
     assert.ok(branchList(repo).includes(b.feature));
+  });
+});
+
+test("detached: a round's source checked out in Worca's own checkout of the run before → merged back there, the checkout shows the work", async () => {
+  const repo = await freshRepo();
+  await withMode('detached', async () => {
+    // Round 1: a run on its own feature branch, then Check out (the person tries it locally).
+    const first = createOrchestrator({ projectDir: repo, prompt: 'Add login flow', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+    const r1 = await first.run();
+    assert.equal(r1.status, 'done', JSON.stringify(r1));
+    const feature = first.getState().branch.feature;
+    const { members: [co] } = await checkoutRun({ id: first.getState().id });
+    assert.equal(git(co.worktreeDir, 'rev-parse', '--abbrev-ref', 'HEAD'), feature);
+    // Round 2 runs on that feature branch and merges back into it.
+    const orch = sameRun(repo, { source: feature });
+    const res = await orch.run();
+    assert.equal(res.status, 'done', JSON.stringify(res));
+    const b = orch.getState().branch;
+    assert.equal(b.mergeBack.merged, true, JSON.stringify(b.mergeBack));
+    assert.equal(b.mergeBack.holder, first.getState().id);
+    assert.equal(git(repo, 'rev-parse', feature), b.mergeBack.sha);
+    assert.equal(readFileSync(join(co.worktreeDir, 'agent-output.txt'), 'utf8'), 'work\n', 'the checkout moved with its branch');
+    assert.ok(!branchList(repo).includes(b.feature), 'the hidden branch is gone after the merge back');
   });
 });
 

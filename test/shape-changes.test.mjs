@@ -302,7 +302,7 @@ const reqWork = ({ status = 'active', states = ['done', 'running', 'planned'], o
 };
 const REQ_IN = { featureId: 'f1', requirement: 'R-po-3', text: 'reset emails retry once', reason: 'once is enough' };
 
-test('C4: shapeToolFit(requirement) gives the req-change card with the owner\'s case; each refusal verbatim', () => {
+test('C4: shapeToolFit(requirement) gives the req-change card with the owner\'s case; each refusal verbatim', () => withSmallRunsFlag(false, () => {
   const r = shapeToolFit('requirement', REQ_IN, reqWork());
   assert.deepEqual(r, { ok: true, card: { type: 'req-change', featureId: 'f1', featureTitle: 'Reset emails', requirement: 'R-po-3',
     from: 'requirement 3', to: 'reset emails retry once', reason: 'once is enough', landsAs: 'not-started' } });
@@ -317,7 +317,7 @@ test('C4: shapeToolFit(requirement) gives the req-change card with the owner\'s 
   assert.equal(shapeToolFit('requirement', { ...REQ_IN, text: 'x'.repeat(301) }, reqWork()).error, 'text must be at most 300 characters');
   assert.equal(shapeToolFit('requirement', { ...REQ_IN, reason: ' ' }, reqWork()).error, 'reason is required');
   assert.equal(shapeToolFit('requirement', REQ_IN, reqWork({ status: 'canceled' })).error, 'Reset emails is canceled');
-});
+}));
 
 test('C4: applyRequirementCard applies the card\'s one change as a chat change', () => {
   const calls = [];
@@ -330,7 +330,7 @@ test('C4: applyRequirementCard applies the card\'s one change as a chat change',
 // ── Shaper slice 12 (Step 6): a marked feature's change refusals say "criterion" with the flag on ────────────────────
 function withSmallRunsFlag(on, fn) {
   const prev = process.env.WORCA_FLAGS;
-  if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+  if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns';
   try { return fn(); } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
 }
 const REQ_VIEW = { id: 'f1', title: 'Reset emails', status: 'active', ship: { acceptance: { agreed: [{ id: 'R-po-1', text: 'requirement 1' }] } } };

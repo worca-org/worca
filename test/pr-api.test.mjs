@@ -1034,7 +1034,7 @@ test('POST /api/pr Azure fork (push to another repo) -> 422 unsupported before a
   assert.equal(r.status, 422);
   const j = await r.json();
   assert.equal(j.kind, 'unsupported');
-  assert.match(j.error, /forks\) are not supported yet — push to origin/);
+  assert.match(j.error, /forks\) are not supported yet; push to origin/);
   assert.ok(!seen.some((s) => s.argv[1] === 'push'), 'nothing was pushed');
   assert.equal(calls.length, 0, 'no REST call');
 }));
@@ -1170,7 +1170,7 @@ test('POST /api/pr Bitbucket fork (push to another repo) -> 422 unsupported befo
   stubBb(calls);
   const r = await post({ projectKey: betaKey, id: betaId, pushRemote: 'fork', baseRemote: 'origin' });
   assert.equal(r.status, 422);
-  assert.match((await r.json()).error, /Bitbucket pull requests between repositories \(forks\) are not supported yet — push to origin/);
+  assert.match((await r.json()).error, /Bitbucket pull requests between repositories \(forks\) are not supported yet; push to origin/);
   assert.ok(!seen.some((s) => s.argv[1] === 'push'));
   assert.equal(calls.length, 0);
 }));
@@ -1300,6 +1300,21 @@ test('POST /api/pr body order: description -> Closes line', async () => {
   stubForkRepo(seen);
   assert.equal((await post({ projectKey: betaKey, id, body: 'x', pushRemote: 'origin', baseRemote: 'origin' })).status, 200);
   assert.equal(bodyArg(seen), 'x\n\nCloses up/repo#42', 'a PR into me/repo names the repo');
+});
+
+test('POST /api/pr: a prompt run that names issues of the base repo gets a Refs line, never a Closes line', async () => {
+  const { id, dir } = await createPipeline(betaRepo, { prompt: 'Follow-up of issue #17, see https://github.com/up/repo/issues/9 and other/repo#3.',
+    title: 'Prompt feature', startedBy: 'grace@example.com' });
+  await writeState(dir, { projectKey: betaKey, id, title: 'Prompt feature', status: 'done',
+    branch: { source: 'main', feature: 'worca-cc/prompt-refs-run', branchKept: true } });
+  let seen = [];
+  stubForkRepo(seen);
+  assert.equal((await post({ projectKey: betaKey, id, body: 'Did it.', ...FORK })).status, 200);
+  assert.equal(bodyArg(seen), 'Did it.\n\nRefs #17, #9');
+  seen = [];
+  stubForkRepo(seen);
+  assert.equal((await post({ projectKey: betaKey, id, body: 'Did it. Refs #2', ...FORK })).status, 200);
+  assert.equal(bodyArg(seen), 'Did it. Refs #2', 'a description that links an issue is left alone');
 });
 
 test('POST /api/pr adds no Closes line for a prompt run, a PR-URL source, or a description that already closes the issue', async () => {

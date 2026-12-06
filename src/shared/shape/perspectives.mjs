@@ -149,7 +149,7 @@ export function normalizePerspectives(raw, { smallRuns = false } = {}) {
   const keys = smallRuns === true ? KEYS_WITH_COMPLIANCE : PERSPECTIVE_KEYS;
   const unknown = raw.filter((k) => typeof k !== 'string' || !keys.includes(k));
   if (unknown.length) {
-    return { ok: false, error: `unknown perspective(s): ${unknown.map(String).join(', ')} — known: ${keys.join(', ')}` };
+    return { ok: false, error: `unknown perspective(s): ${unknown.map(String).join(', ')}; known: ${keys.join(', ')}` };
   }
   const picked = new Set(['product', ...raw]);
   return { ok: true, perspectives: keys.filter((k) => picked.has(k)) };

@@ -375,7 +375,7 @@ export async function createWorktree({
   if (!branch) throw new Error('featureBranch resolves to empty after sanitize');
   // Compare sanitized forms so case/format variants of the same name don't slip past.
   if (branch === sanitizeBranchName(sourceBranch)) {
-    throw new Error(`featureBranch and sourceBranch both resolve to "${branch}" — they must differ`);
+    throw new Error(`featureBranch and sourceBranch both resolve to "${branch}"; they must differ`);
   }
 
   const base = baseDir
@@ -970,7 +970,7 @@ export async function sweepRunRoots({
       if (typeof statusOf !== 'function') throw new Error('statusOf callback is required');
       status = statusOf(id);
     } catch (err) {
-      const reason = `skip ${dir}: pipelines-row lookup FAILED (${err?.message || err}) — leaving it untouched`;
+      const reason = `skip ${dir}: pipelines-row lookup FAILED (${err?.message || err}); leaving it untouched`;
       out.failed.push(dir);
       out.warnings.push(reason);
       say('warn', reason);
@@ -1000,7 +1000,7 @@ export async function sweepRunRoots({
       try {
         retained = await retainOf(id);
       } catch (err) {
-        const reason = `skip ${dir}: retention lookup FAILED (${err?.message || err}) — leaving it untouched`;
+        const reason = `skip ${dir}: retention lookup FAILED (${err?.message || err}); leaving it untouched`;
         out.failed.push(dir);
         out.warnings.push(reason);
         say('warn', reason);
@@ -1030,7 +1030,7 @@ export async function sweepRunRoots({
         if (!st.ok || String(st.stdout || '').trim()) dirty.push(m.worktreeDir);
       }
       if (dirty.length) {
-        const reason = `keep ${dir} (${status}): uncommitted work in ${dirty.join(', ')} — the run ended before its work was committed`;
+        const reason = `keep ${dir} (${status}): uncommitted work in ${dirty.join(', ')}; the run ended before its work was committed`;
         out.keep.push(dir);
         out.warnings.push(reason);
         say('warn', reason);
@@ -1071,7 +1071,7 @@ export async function sweepRunRoots({
         try {
           h = await harvestWorkOf(id, dir, pipelineDir);
         } catch (err) {
-          const reason = `skip ${dir}: work/ harvest FAILED (${err?.message || err}) — leaving it untouched`;
+          const reason = `skip ${dir}: work/ harvest FAILED (${err?.message || err}); leaving it untouched`;
           out.failed.push(dir);
           out.warnings.push(reason);
           say('warn', reason);
@@ -1110,7 +1110,7 @@ export async function sweepRunRoots({
       try {
         members = await membersOf(id);
       } catch (err) {
-        const reason = `skip ${dir}: member lookup FAILED (${err?.message || err}) — leaving it untouched`;
+        const reason = `skip ${dir}: member lookup FAILED (${err?.message || err}); leaving it untouched`;
         out.failed.push(dir);
         out.warnings.push(reason);
         say('warn', reason);
@@ -1208,7 +1208,7 @@ export async function sweepLegacyWorktrees(projectDir, {
       if (typeof statusOf !== 'function') throw new Error('statusOf callback is required');
       status = statusOf(id);
     } catch (err) {
-      const reason = `skip ${dir}: pipelines-row lookup FAILED (${err?.message || err}) — leaving it untouched`;
+      const reason = `skip ${dir}: pipelines-row lookup FAILED (${err?.message || err}); leaving it untouched`;
       out.failed.push(dir);
       out.warnings.push(reason);
       say('warn', reason);

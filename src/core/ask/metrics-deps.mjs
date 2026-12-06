@@ -61,7 +61,7 @@ export async function applyMetricsChange(card, io = {}) {
         mode: card.mode, attribution: card.attribution || 'git-user', delegateTo: card.delegateTo || null, change: card.change === true,
       });
       const action = r && r.action ? String(r.action) : 'enabled';
-      return { ok: true, action, detail: action === 'joined' ? 'the branch already existed — joined it' : action === 'created' ? 'branch created on origin' : action };
+      return { ok: true, action, detail: action === 'joined' ? 'the branch already existed; joined it' : action === 'created' ? 'branch created on origin' : action };
     }
     case 'record':
       setRecord(await projectPath(card.projectKey), card.record === true);

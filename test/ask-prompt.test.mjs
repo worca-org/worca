@@ -281,6 +281,21 @@ test('context header: the spec layout, exactly — plus the [pinned by the user]
       assert.ok(!ws.includes('project:'), 'absent lines are omitted');
       assert.ok(!ws.includes('runs from this thread'), 'empty lists are omitted');
     } },
+    { name: 'source branch line: each mode for a project, fixed with its name, a workspace by member key; absent when not resolved', run: async () => {
+      const base = { view: 'chat', now: CTX.now };
+      const line = (sb) => buildContextHeader({ ...base, project: { name: 'Demo', key: 'demo-1', sourceBranch: sb } }).split('\n').filter((l) => l.startsWith('source branch:'));
+      assert.deepEqual(line({ mode: 'current' }), ['source branch: Auto (HEAD)']);
+      assert.deepEqual(line({ mode: 'require' }), ['source branch: Chat asks me']);
+      assert.deepEqual(line({ mode: 'decide' }), ['source branch: Chat decides']);
+      assert.deepEqual(line({ mode: 'fixed', branch: 'release/x' }), ['source branch: Fixed branch release/x']);
+      assert.deepEqual(line(undefined), []);
+      assert.deepEqual(line({ mode: 'bogus' }), []);
+      const h = buildContextHeader({ ...base, project: { name: 'Demo', key: 'demo-1', sourceBranch: { mode: 'decide' } }, pinned: true });
+      assert.ok(h.indexOf('project: Demo') < h.indexOf('source branch:') && h.indexOf('source branch:') < h.indexOf('workspace: -'));
+      const ws = buildContextHeader({ ...base, workspace: { id: 'wks-team-0000abcd', name: 'Team', members: ['app', 'web'],
+        sourceBranches: [{ key: 'api-1', mode: 'current' }, { key: 'web-2', mode: 'decide' }] } });
+      assert.ok(ws.includes('\nsource branch: api-1 Auto (HEAD); web-2 Chat decides\n'), ws);
+    } },
     { name: '#397: a pinned scope renders the [pinned by the user] marker on the scope line only', run: async () => {
       const h = buildContextHeader({ ...CTX, pinned: true });
       assert.ok(h.includes('project: worca-cc (key worca-cc-551183d0) [pinned by the user]\n'), h);
@@ -989,9 +1004,9 @@ test('shape section: after mcp and before commands, only with shape; the default
   const cat = { projects: [], workspaces: [], workflows: [] };
   const plain = buildSystemPrompt(cat);
   assert.equal(buildSystemPrompt(cat, { shape: false }), plain);
-  assert.equal(buildSystemPrompt(cat, { shape: true }), `${plain}\n\n${renderShapeSection()}`);
-  assert.equal(buildSystemPrompt(cat, { shape: true, commands: true }), `${plain}\n\n${renderShapeSection()}\n\n${renderCommandsSection()}`, 'commands stay last');
-  const s = renderShapeSection();
+  assert.equal(buildSystemPrompt(cat, { shape: true }), `${plain}\n\n${renderShapeSection({ askFirst: true })}`, 'a browser chat gets the ask-first lines');
+  assert.equal(buildSystemPrompt(cat, { shape: true, commands: true }), `${plain}\n\n${renderShapeSection({ askFirst: true })}\n\n${renderCommandsSection()}`, 'commands stay last');
+  const s = renderShapeSection({ askFirst: true });
   assert.match(s, /^## Shaper\n/);
   for (const phrase of ['shape: { perspectives }', 'at most 3 questions', 'Shape this task first', 'assess: { size, openDecisions, perspectives }',
     'Never give workflowId, when, every or after with shape']) assert.ok(s.includes(phrase), `states: ${phrase}`);
@@ -1094,10 +1109,11 @@ test('chat channel section: only for a mirrored thread, after shape and before c
   const plain = buildSystemPrompt(cat, { shape: true });
   assert.equal(buildSystemPrompt(cat, { shape: true, chat: null }), plain, 'an unbound thread is byte-identical');
   const s = renderChatChannelSection({ platform: 'discord' });
-  assert.equal(buildSystemPrompt(cat, { shape: true, chat: { platform: 'discord' } }), `${plain}\n\n${s}`);
+  const channelBase = `${buildSystemPrompt(cat)}\n\n${renderShapeSection()}`;
+  assert.equal(buildSystemPrompt(cat, { shape: true, chat: { platform: 'discord' } }), `${channelBase}\n\n${s}`);
   assert.equal(buildSystemPrompt(cat, { shape: true, commands: true, chat: { platform: 'discord' } }),
-    `${plain}\n\n${s}\n\n${renderCommandsSection()}`, 'commands stay last');
-  assert.ok(buildSystemPrompt(cat, { shape: true }).includes(renderShapeSection()));
+    `${channelBase}\n\n${s}\n\n${renderCommandsSection()}`, 'commands stay last');
+  assert.ok(buildSystemPrompt(cat, { shape: true }).includes(renderShapeSection({ askFirst: true })));
   assert.match(s, /^## Chat channel\n/);
   assert.match(s, /a Discord thread/);
   assert.match(renderChatChannelSection({}), /a chat-app thread/);
@@ -1149,4 +1165,19 @@ test('the tool tabs line is shed before the text attachments (issue 1064 slice 3
 test('the tool tabs line names a Files tab\'s path and line (issue 1064)', () => {
   const h = buildContextHeader({ tabs: [{ id: 'tab_aa1', kind: 'files', path: 'src/a.js', line: 12, openedBy: 'assistant', scope: 'chat' }], now: CTX.now });
   assert.deepEqual(h.split('\n').filter((l) => l.startsWith('tool tabs:')), ['tool tabs: tab_aa1 files src/a.js:12 (opened by you)']);
+});
+
+test('shape section: the ask-first lines only in a browser chat; a channel and a design chat keep today\'s section byte for byte', async () => {
+  const { renderShapeSection } = await import('../src/core/ask/prompt.mjs');
+  const cat = { projects: [], workspaces: [], workflows: [] };
+  const browser = buildSystemPrompt(cat, { shape: true });
+  for (const phrase of ['propose_run may answer `askFirst`', 'call ask_question with its `ask` input', '"Use Shaper" means propose_run the same task again with `shape`',
+    '"Run as is" means propose_run it again without `shape`', 'assess.runAsIs: true']) assert.ok(browser.includes(phrase), phrase);
+  assert.ok(browser.includes('end your turn with no more text'));
+  assert.equal(browser.includes('write its `line`'), false);
+  const today = renderShapeSection();
+  assert.equal(today.includes('askFirst'), false);
+  assert.ok(renderShapeSection({ askFirst: true }).startsWith(today.replace(/\n$/, '')));
+  assert.equal(buildSystemPrompt(cat, { shape: true, chat: { platform: 'discord' } }).includes('askFirst'), false);
+  assert.equal(buildSystemPrompt(cat, { shape: true, designChat: true }).includes('askFirst'), false);
 });

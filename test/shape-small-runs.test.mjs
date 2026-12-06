@@ -42,11 +42,11 @@ const mk = (n) => {
 };
 const sliceRows = (fid) => getDb().prepare('SELECT * FROM shape_feature_slices WHERE feature_id = ? ORDER BY idx').all(fid);
 
-/** Runs `fn` with WORCA_FLAGS unset, then with `shaperSmallRuns` on, restoring the env afterwards. */
+/** Runs `fn` with `-shaperSmallRuns` (off), then with `shaperSmallRuns` on, restoring the env afterwards. */
 function offAndOn(fn) {
   const prev = process.env.WORCA_FLAGS;
   try {
-    delete process.env.WORCA_FLAGS;
+    process.env.WORCA_FLAGS = '-shaperSmallRuns';
     assert.equal(shaperSmallRunsOn(), false, 'flag off');
     const off = fn();
     process.env.WORCA_FLAGS = 'shaperSmallRuns';
@@ -58,10 +58,14 @@ function offAndOn(fn) {
   }
 }
 
-test('helper: off by default', () => {
+test('helper: on by default, off when the flag is switched off', () => {
   const prev = process.env.WORCA_FLAGS;
-  delete process.env.WORCA_FLAGS;
-  try { assert.equal(shaperSmallRunsOn(), false); } finally { if (prev !== undefined) process.env.WORCA_FLAGS = prev; }
+  try {
+    delete process.env.WORCA_FLAGS;
+    assert.equal(shaperSmallRunsOn(), true);
+    process.env.WORCA_FLAGS = '-shaperSmallRuns';
+    assert.equal(shaperSmallRunsOn(), false);
+  } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
 });
 
 test('helper: WORCA_FLAGS turns it on', () => {
@@ -127,10 +131,14 @@ test('splitRules (B4 D3): {} without the marker; the raw Care position with it',
   assert.deepEqual(splitRules({ smallRuns: true }), { smallRuns: true, care: undefined });
 });
 
-test('splitRulesOptions: {} by default, {smallRuns:true, care:\'balanced\'} with the injected reader on', () => {
+test('splitRulesOptions: the on options by default, {} with the flag off, {smallRuns:true, care:\'balanced\'} with the injected reader on', () => {
   const prev = process.env.WORCA_FLAGS;
-  delete process.env.WORCA_FLAGS;
-  try { assert.deepEqual(splitRulesOptions(), {}); } finally { if (prev !== undefined) process.env.WORCA_FLAGS = prev; }
+  try {
+    delete process.env.WORCA_FLAGS;
+    assert.deepEqual(splitRulesOptions(), { smallRuns: true, care: 'balanced' });
+    process.env.WORCA_FLAGS = '-shaperSmallRuns';
+    assert.deepEqual(splitRulesOptions(), {});
+  } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
   assert.deepEqual(splitRulesOptions({ flagEnabled: () => false }), {});
   assert.deepEqual(splitRulesOptions({ flagEnabled: (k) => k === 'shaperSmallRuns' }), { smallRuns: true, care: 'balanced' });
 });

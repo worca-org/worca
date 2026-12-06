@@ -194,8 +194,6 @@ test('runWorking is null for a held run: paused, asking, failed or stopped', () 
 
 // ── R-qa-2: the guard walk ─────────────────────────────────────────────────
 const NEVER_A_DETAIL = new Set(['building', 'planning', 'reviewing', 'done', ...Object.values(STAGE_LABEL)]);
-/** What a barred row may never show: a stage word, `building` or `done`. */
-const BAR_SAYS = /\b(?:Plan|Build|Review|Ready)\b|\bbuilding\b|\bdone\b/;
 
 /** The Runs list, the feature open, over one marked feature group. */
 function runsList(d, group, over = {}) {
@@ -210,8 +208,9 @@ function barredRow(group) {
   const item = [...host.querySelectorAll('.runs-item[data-level="member"]')]
     .find((i) => i.querySelector(':scope > a.runs-row > .runs-row-title').textContent.startsWith('9 · '));
   assert.ok(item, 'run 9 has a member row');
-  const bar = item.querySelector(':scope > a.runs-row > .runs-stage');
-  const titles = [item, ...item.querySelectorAll('*')].filter((e) => !e.closest('.runs-stage'))
+  const bar = item.querySelector(':scope > a.runs-row > .runs-row-prog');
+  assert.equal(item.querySelector('.runs-stage'), null, 'no stage block');
+  const titles = [item, ...item.querySelectorAll('*')]
     .map((e) => e.getAttribute('title')).filter(Boolean);
   return { item, bar, sub: item.querySelector(':scope > a.runs-row > .runs-row-sub')?.textContent ?? '', titles };
 }
@@ -253,13 +252,11 @@ for (const w of WALK) {
     assert.ok(!NEVER_A_DETAIL.has(work.detail), `the detail "${work.detail}"`);
 
     const group = workingGroup(w.state);
-    // Beside the bar: the detail only, or no word.
+    // The Runs list draws no stage block, so the row's own line says the stage and the detail.
     const barred = barredRow(group);
-    assert.ok(barred.bar, 'the member row draws its stage bar');
-    assert.equal(barred.sub, work.detail, 'the barred row says the detail alone');
-    assert.doesNotMatch(barred.sub, BAR_SAYS);
-    assert.ok(barred.titles.some((t) => t.includes(w.line)), `a title keeps "${w.line}": ${JSON.stringify(barred.titles)}`);
-    // No bar: the stage leads.
+    assert.ok(barred.bar, 'the member row draws its 3px line');
+    assert.equal(barred.sub, w.line, 'the row says the stage and the detail');
+    // The Chat card and the Runs tab: the stage leads.
     for (const [name, word] of [['Chat card', cardWord(group)], ['Runs tab', pageStatus(doc(), groupRow(group, { now: NOW }).members).get(9).word]]) {
       assert.ok(String(word).startsWith(progress.label), `${name}: "${word}" starts with ${progress.label}`);
       assert.equal(word, w.line, name);
@@ -286,7 +283,7 @@ test('R-qa-2 the review fix never reads "building" while the bar is on Review', 
   assert.equal(runProgress(fix.state).label, 'Review', 'the bar is on Review');
   const group = workingGroup(fix.state);
   const barred = barredRow(group);
-  assert.equal(barred.sub, 'fixing 1 finding');
+  assert.equal(barred.sub, 'Review · fixing 1 finding');
   assert.equal(cardWord(group), 'Review · fixing 1 finding');
   for (const text of [barred.sub, cardWord(group), runPage(group).line]) assert.doesNotMatch(text, /building/);
 });
@@ -297,8 +294,7 @@ test('R-po-5 example: run 9 fixing a review finding reads "Review · fixing 1 fi
   const fix = WALK.find((w) => w.name === 'review fix');
   const group = workingGroup(fix.state);
   const barred = barredRow(group);
-  assert.equal(barred.sub, 'fixing 1 finding', 'beside its bar');
-  assert.ok(barred.titles.some((t) => t.includes('Review · fixing 1 finding')), 'the row\'s title keeps the stage');
+  assert.equal(barred.sub, 'Review · fixing 1 finding', 'the Runs list row keeps the stage word');
   assert.equal(cardWord(group), 'Review · fixing 1 finding', 'the row with no bar');
   assert.equal(pageStatus(doc(), groupRow(group, { now: NOW }).members).get(9).word, 'Review · fixing 1 finding');
   const featureRow = runsList(doc(), group).querySelector('.runs-item[data-row-key="chain:feat_1"] > a.runs-row > .runs-row-sub');
@@ -327,7 +323,7 @@ test('R-po-5 example, narrowed to a role: run 9\'s row reads "R-ux-9 · Review �
   host.dispose();
 });
 
-test('a bar ahead of the snapshot (the list\'s memo on Review, the snapshot in Build): the barred row shows the detail alone', () => {
+test('a bar ahead of the snapshot (the list\'s memo on Review, the snapshot in Build): the row says its own line and draws no stage block', () => {
   for (const [state, detail] of [[runState({ done: ['n_clarify', 'n_plan', 'n_roles', 'n_refine'], active: ['n_tests'] }), 'writing tests'],
     [runState({ done: ['n_clarify', 'n_plan', 'n_roles', 'n_refine', row('n_tests')], active: ['n_impl'] }), '']]) {
     const group = workingGroup(state, { memo: { fraction: 0.6, stage: 2 } });
@@ -335,6 +331,6 @@ test('a bar ahead of the snapshot (the list\'s memo on Review, the snapshot in B
     assert.equal(group.members[8].snap.stageProgress.label, 'Build', 'the fixture: the snapshot is in Build');
     const barred = barredRow(group);
     assert.ok(barred.bar);
-    assert.equal(barred.sub, detail);
+    assert.ok(barred.sub.endsWith(detail), barred.sub);
   }
 });

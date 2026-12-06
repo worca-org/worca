@@ -746,7 +746,7 @@ test('legacy: the changed (primary) member keeps its branch; the unchanged membe
   assert.equal(meta.branches[projectKey(oDir)].branchDeleted.reason, 'unchanged');
   // Audit names the drop. appendAudit writes the DB timeline (pipeline_events), not a file.
   const lines = auditLines(st.id);
-  assert.ok(lines.some((t) => t.includes(`deleted branch \`${oRec.feature}\` — no changes`)), lines.join('\n'));
+  assert.ok(lines.some((t) => t.includes(`deleted branch \`${oRec.feature}\`; no changes`)), lines.join('\n'));
   assert.ok(lines.some((t) => t.includes(`kept branch \`${pRec.feature}\``)), 'the kept member keeps today\'s wording');
 });
 

@@ -19,9 +19,9 @@ const menuRow = (d, label) => menuRows(d).find((r) => r.querySelector('.wfv-menu
 const ROLE_TID = 'ask_0000a5ed';
 const ROLE_CARD = {
   target: 'project', projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/tmp/p', workspaceId: null, workspaceName: null, members: null,
-  workflowId: 'wf_default', workflowName: 'Default', guardrailsId: 'normal', brief: 'Add export', title: 'Add export', sourceBranch: '',
+  workflowId: 'wf_shape', workflowName: 'Shaper', guardrailsId: 'normal', brief: 'Add export', title: 'Add export', sourceBranch: '',
   featureBranch: 'worca/add-export', sourceBranchByKey: null, note: '', attachments: [],
-  nudge: { reason: 'decisions', size: 'large', openDecisions: ['Storage engine'], perspectives: ['qa'], estimates: { asIs: null, shaped: null }, asIsAuto: false },
+  shape: { perspectives: ['qa'], size: 'large' },
 };
 const MESSAGES = [
   { id: 'askm_u0000001', threadId: ROLE_TID, seq: 1, role: 'user', blocks: [], status: null, createdAt: 't',
@@ -111,7 +111,7 @@ test('the app, loaded on a deep link to Settings › Chat, shows one "Your role"
   assert.equal(timesSaid(card, 'Your role'), 1);
   assert.equal(card.querySelectorAll('#chatRoleHost button').length, 1);
   const labs = card.querySelector('.drow-label > label + a.flag-chip');
-  assert.equal(labs?.textContent, 'Labs', 'the Labs chip sits right after the row label');
+  assert.equal(labs?.textContent, 'Beta', 'the Beta chip sits right after the row label');
   assert.equal(card.querySelector('#chatRoleHost button').id, card.querySelector('.drow-label > label').getAttribute('for'));
   await saveAnswerer('qa', a.window.fetch);     // a Shaper card saves a role elsewhere
   a.go('settings/general'); await a.settle(8);

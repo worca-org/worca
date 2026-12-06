@@ -301,7 +301,7 @@ test('recovery arm: Pause parks the run (paused · error) and exits non-zero', P
   assert.equal(r.code, 1, `an error-pause exits non-zero\n${r.stdout}`);
 
   // Rendered by askRecovery.
-  assert.match(r.stdout, /Recoverable auth error — the pipeline could not reach the model\./);
+  assert.match(r.stdout, /Recoverable auth error. The pipeline could not reach the model\./);
   assert.match(r.stdout, /Fix: re-authenticate \(claude setup-token or \/login\) in another terminal, then retry\./);
   assert.match(r.stdout, /^ {2}1\) Retry$/m);
   assert.match(r.stdout, /^ {2}2\) Pause the run/m);
@@ -416,7 +416,7 @@ test('MAJ-7: /dev/null stdin without --yes refuses before anything is created', 
   assert.equal(r.code, 2, `expected the fail() exit code\nstdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
   assert.equal(
     r.stderr.trim(),
-    'worca: stdin cannot answer prompts (it is /dev/null or closed) — pass --yes for a non-interactive run.',
+    'worca: stdin cannot answer prompts (it is /dev/null or closed); pass --yes for a non-interactive run.',
   );
   // Refused BEFORE start(): the orchestrator constructor is pure, so no pipeline
   // row, no run root, no worktree and no agent spend. (The one-line
@@ -443,7 +443,7 @@ test('MAJ-7: stdin closed mid-run stops the run and exits non-zero', async () =>
   assert.equal(r.timedOut, false, r.stdout);
   assert.notEqual(r.code, 0, `expected a non-zero exit\nstdout:\n${r.stdout}`);
   assert.match(r.stderr, /Failed to read answer: /);
-  assert.match(r.stderr, /worca: cannot continue without an answer — stopping the run\. Use --yes for a non-interactive run\./);
+  assert.match(r.stderr, /worca: cannot continue without an answer; stopping the run\. Use --yes for a non-interactive run\./);
   // The row must not be left `running` for a later doctor sweep to reap.
   const rows = pipelineStatuses();
   assert.equal(rows.filter((p) => p.status === 'running').length, 0, JSON.stringify(rows));
@@ -486,7 +486,7 @@ test('MAJ-7: a question that cannot be READ (rl already closed) stops the run to
   assert.equal(r.sent, 2, r.stdout);
   assert.notEqual(r.code, 0, `expected a non-zero exit\nstdout:\n${r.stdout}`);
   assert.match(r.stderr, /Failed to read answer: readline was closed/);
-  assert.match(r.stderr, /worca: cannot continue without an answer — stopping the run\. Use --yes for a non-interactive run\./);
+  assert.match(r.stderr, /worca: cannot continue without an answer; stopping the run\. Use --yes for a non-interactive run\./);
   assert.match(r.stdout, /Pipeline stopped\./);
   const rows = pipelineStatuses();
   assert.equal(rows.filter((p) => p.status === 'running').length, 0, JSON.stringify(rows));

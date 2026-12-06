@@ -48,7 +48,7 @@ after(async () => {
   rmSync(worcaHome, { recursive: true, force: true });
 });
 
-const SIGNED_OUT = { name: 'claude', label: 'Claude Code', ready: false, reason: 'Claude Code is not signed in — run claude, then /login' };
+const SIGNED_OUT = { name: 'claude', label: 'Claude Code', ready: false, reason: 'Claude Code is not signed in; run claude, then /login' };
 const state = { readiness: [SIGNED_OUT], userSignIn: false, engine: 'claude' };
 const ask = createAskModels({ listModels: (dir) => listModels(dir), askPrefs: () => ({ engine: 'claude', slots: {} }), codexAvailable: () => true, copilotAvailable: () => true });
 const deps = {

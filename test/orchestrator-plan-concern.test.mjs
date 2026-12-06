@@ -1,6 +1,13 @@
 // test/orchestrator-plan-concern.test.mjs — #990 s5: the implementer's plan concern re-raises the plan approval.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+
+// Shaper small runs are on by default; the tests that do not switch them on test the earlier path, so the file locks the flag off.
+{
+  const was = process.env.WORCA_FLAGS;
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
+  after(() => { if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was; });
+}
 import { rm, readFile, writeFile, symlink, utimes, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -317,7 +324,7 @@ test('slice 12: a marked run with the flag on writes "Concern about a criterion 
     const h = start({ projectDir: gitDir(tag), workflowId: req.workflowId, shape: req.shape });
     h.orch._planCheck = async () => ({ ok: true, passed: 8, total: 8, items: [] });
     h.orch.on('question', (q) => { if (q.kind === 'care') setImmediate(() => h.orch.answer(q.id, { care: { position: q.care.pick.position } })); });
-    if (flagOffAtRequirements) h.orch.on('exec', (e) => { if (e.nodeId === 'n_reqrefine' && e.status === 'start') delete process.env.WORCA_FLAGS; });
+    if (flagOffAtRequirements) h.orch.on('exec', (e) => { if (e.nodeId === 'n_reqrefine' && e.status === 'start') process.env.WORCA_FLAGS = '-shaperSmallRuns'; });
     assert.equal((await h.done).status, 'done');
     assert.equal(h.orch._shapeRec?.smallRuns, true, 'the fixture: a marked run');
     assert.ok(h.plans.some((q) => q.concern?.kind === 'requirement'), 'the fixture: a plan ask carries a requirement concern');

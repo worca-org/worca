@@ -143,12 +143,12 @@ test('task-source cards start from chat with the browser\'s source body (ask-pan
   assert.deepEqual(bare.source, { type: 'plugin', plugin: 'mock-source', sourceId: 'mock', taskId: 'MOCK-1' }, 'no profile, no inputs: no keys');
   const post = renderCardPost({ id: 'card_00000009', kind: 'card', state: 'proposed', card: { ...SRC, sourceWarning: 'could not reach Jira issues just now (network)' } }, { issue, links });
   assert.deepEqual(post.controls.map((c) => c.label), ['Start run', 'Not now', 'Request changes', 'Open in worca']);
-  assert.match(post.text, /^\*\*Proposed run\*\* — Fix the login redirect\n/);
+  assert.match(post.text, /^\*\*Proposed run\*\*: Fix the login redirect\n/);
   assert.match(post.text, /\nTask: Jira issues PROJ-7 · profile cloud · <https:\/\/jira\.example\/browse\/PROJ-7>/);
   // The model may title the card itself (proposal.mjs prefers inp.title): the person still sees the task's own title.
   const retitled = renderCardPost({ id: 'card_00000009', kind: 'card', state: 'proposed', card: { ...SRC, title: 'Login fix' } }, { issue, links });
-  assert.match(retitled.text, /^\*\*Proposed run\*\* — Login fix\n/);
-  assert.match(retitled.text, /\nTask: Jira issues PROJ-7 — Fix the login redirect · profile cloud · <https:/);
+  assert.match(retitled.text, /^\*\*Proposed run\*\*: Login fix\n/);
+  assert.match(retitled.text, /\nTask: Jira issues PROJ-7: Fix the login redirect · profile cloud · <https:/);
   assert.match(post.text, /_could not reach Jira issues just now \(network\)_/);
   assert.equal(isValidMessage({ title: null, severity: 'info', body: [{ kind: 'markdown', value: post.text }], controls: post.controls }), true);
   const odd = renderCardPost({ id: 'card_00000009', kind: 'card', state: 'proposed', card: { ...SRC, source: { ...SRC.source, url: 'javascript:alert(1)' } } }, { issue, links });

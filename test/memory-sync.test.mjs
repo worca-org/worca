@@ -98,7 +98,7 @@ test('syncBack: a new file without frontmatter lands repaired in the store; the 
   assert.equal(await readFile(join(mount, 'project', 'traps.md'), 'utf8'), 'The build needs npm ci.\n', 'nothing is written into the mount');
   assert.equal(r.baseline['project/traps.md'], `stored:${hashText('The build needs npm ci.\n')}:${hashText(stored.text)}`);
   assert.equal((await readMemory(root, projectScope('beta-2222bbbb'), 'notes')).meta.name, 'notes', 'the declared name is repaired to the stem');
-  assert.equal(warns.filter((w) => /project\/notes\.md declares name "other" — repaired to the filename stem "notes"/.test(w)).length, 1, warns.join('\n'));
+  assert.equal(warns.filter((w) => /project\/notes\.md declares name "other"; repaired to the filename stem "notes"/.test(w)).length, 1, warns.join('\n'));
   assert.equal((await readScopeState(root, projectScope('beta-2222bbbb'))).writesSinceDefrag, 3);
   const snaps = await listSnapshots(root, projectScope('beta-2222bbbb'));
   assert.equal(snaps.length, 1, 'ONE snapshot per scope per sync');
@@ -288,13 +288,13 @@ test('marker: the store changed between the rejection and the deletion ⇒ kept 
   const s2 = await syncBack({ root, mount, dirs, baseline: s1.baseline, source: 'run:p1', now: NOW, caps: CAPS, onWarn: (w) => warnings.push(w) });
   assert.deepEqual(s2.deleted, []);
   assert.ok(await readMemory(root, GLOBAL_SCOPE, 'a'), 'the user edit survives');
-  assert.ok(warnings.some((w) => /changed in the store since this run mounted it — kept/.test(w)), warnings.join('\n'));
+  assert.ok(warnings.some((w) => /changed in the store since this run mounted it; kept/.test(w)), warnings.join('\n'));
   // Legacy: a P1 ledger marker without the store hash — the store never vouched for anything.
   const legacy = { 'global/a.md': 'rejected:deadbeefdeadbeefdeadbeefdeadbeefdeadbeef' };
   const w3 = [];
   const s3 = await syncBack({ root, mount, dirs, baseline: legacy, source: 'run:p1', now: NOW, caps: CAPS, onWarn: (w) => w3.push(w) });
   assert.deepEqual(s3.deleted, []);
-  assert.ok(w3.some((w) => /deleted by the run after a rejected write — the store's version is kept/.test(w)), w3.join('\n'));
+  assert.ok(w3.some((w) => /deleted by the run after a rejected write; the store's version is kept/.test(w)), w3.join('\n'));
   assert.ok(await readMemory(root, GLOBAL_SCOPE, 'a'));
 });
 
@@ -352,7 +352,7 @@ test('a file rejected, then accepted after a store edit, still warns that the ru
   const warnings = [];
   const s2 = await syncBack({ root, mount, dirs: mdirs, baseline: s1.baseline, source: 'run:p1', now: NOW, caps: CAPS, onWarn: (w) => warnings.push(w) });
   assert.deepEqual(s2.modified, [{ scope: 'global', name: 'a' }]);
-  assert.ok(warnings.some((w) => /global\/a\.md changed in the store since this run mounted it — the run's version wins/.test(w)), warnings.join('\n'));
+  assert.ok(warnings.some((w) => /global\/a\.md changed in the store since this run mounted it; the run's version wins/.test(w)), warnings.join('\n'));
   assert.match((await readMemory(root, GLOBAL_SCOPE, 'a')).body, /trimmed by the run/);
 });
 
@@ -548,10 +548,10 @@ test('syncBack: a mount scope folder swapped for a link is skipped like a missin
   assert.equal(await readMemory(root, projectScope('beta-2222bbbb'), 'x'), null, 'nothing imported through the link');
   assert.ok(await readMemory(root, projectScope('beta-2222bbbb'), 'conv'), 'nothing deleted');
   assert.equal(r.baseline['project/conv.md'], m.baseline['project/conv.md'], 'the baseline is kept for the next sync');
-  assert.deepEqual(warns, ['memory: mount dir project is missing — skipped this sync (nothing deleted)']);
+  assert.deepEqual(warns, ['memory: mount dir project is missing; skipped this sync (nothing deleted)']);
 });
 
-const C7 = (key) => `memory: ${key} is already in the store and was not mounted by this run — the run's version wins (the store's version is kept in .history)`;
+const C7 = (key) => `memory: ${key} is already in the store and was not mounted by this run; the run's version wins (the store's version is kept in .history)`;
 
 test('C7: a changed file whose name the store holds while the baseline vouches for no store hash: the run wins, reported modified, warned by name, the store\'s text in the snapshot', async () => {
   const scope = projectScope('beta-2222bbbb');
@@ -589,7 +589,7 @@ test('C7: a changed file whose name the store holds while the baseline vouches f
       await writeFile(join(mount, 'global', 'testing.md'), cur.replace(/T1\n$/, 'T-from-run\n'));
       const r = await sync();
       assert.deepEqual(refs(r.modified), ['global/testing']);
-      assert.deepEqual(warns, ['memory: global/testing.md changed in the store since this run mounted it — the run\'s version wins (the store\'s version is kept in .history)']);
+      assert.deepEqual(warns, ['memory: global/testing.md changed in the store since this run mounted it; the run\'s version wins (the store\'s version is kept in .history)']);
     } },
     { name: 'C7 (c): an edit of a note the baseline vouches for (the store unchanged) warns nothing', run: async () => {
       const { root, mount, warns, sync } = await fixture();
@@ -777,7 +777,7 @@ async function withFsHook(name, wrap, fn) {
 }
 const noLinks = process.platform === 'win32';                                // a symlink needs a privilege there
 const noModes = process.platform === 'win32' || process.getuid?.() === 0;    // root and Windows ignore a folder's mode
-const missingDir = (rel) => `memory: mount dir ${rel} is missing — skipped this sync (nothing deleted)`;
+const missingDir = (rel) => `memory: mount dir ${rel} is missing; skipped this sync (nothing deleted)`;
 
 test('syncBack C8: the writable copy, or a folder above a scope folder, swapped for a link is skipped: nothing imported through it, nothing deleted, the link target untouched', async () => {
   if (noLinks) return;
@@ -872,7 +872,7 @@ test('syncBack C8: a note swapped for a link or a FIFO after the listing is neve
         const r = await run;
         assert.deepEqual([r.added, r.modified, r.rejected], [[], [], []]);
         assert.equal(await readMemory(root, GLOBAL_SCOPE, 'pipe'), null);
-        assert.deepEqual(warns, ['memory: cannot read global/pipe.md: EINVAL — skipped this sync']);
+        assert.deepEqual(warns, ['memory: cannot read global/pipe.md: EINVAL; skipped this sync']);
       } finally { if (fd !== null) fs.closeSync(fd); await run.catch(() => {}); }
     } },
     { name: 'rewritten after the listing', run: async () => {
@@ -889,7 +889,7 @@ test('syncBack C8: a note swapped for a link or a FIFO after the listing is neve
       assert.deepEqual(r1.added, []);
       assert.equal(await readMemory(root, GLOBAL_SCOPE, 'late'), null, 'not stored this sync');
       assert.equal('global/late.md' in r1.baseline, false);
-      assert.deepEqual(warns, ['memory: global/late.md changed while it was synced — skipped this sync']);
+      assert.deepEqual(warns, ['memory: global/late.md changed while it was synced; skipped this sync']);
       const r2 = await sync({ baseline: r1.baseline });
       assert.deepEqual(refs(r2.added), ['global/late']);
       assert.match((await readMemory(root, GLOBAL_SCOPE, 'late')).body, /Second text\./);
@@ -899,7 +899,7 @@ test('syncBack C8: a note swapped for a link or a FIFO after the listing is neve
 
 test('syncBack C8: a scope folder swapped for a link mid-sync — just before its listing, or right after the store took a note — is never imported from, reported, written into or read as deleted; the next scope still syncs', async () => {
   if (noLinks) return;
-  const swappedDir = (rel) => `memory: mount dir ${rel} changed while it was synced — the rest of it waits for the next sync (nothing deleted)`;
+  const swappedDir = (rel) => `memory: mount dir ${rel} changed while it was synced; the rest of it waits for the next sync (nothing deleted)`;
   /** Move `<mount>/<rel>` to a new folder and put a link to `victim` in its place; answers the moved folder. */
   const swap = async (mount, rel, victim) => {
     const away = join(await tmp('worca-mem-away-'), rel);

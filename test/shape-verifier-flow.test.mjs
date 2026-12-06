@@ -41,7 +41,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 useTempHome(after, 'worca-verifier-');
 const flags = process.env.WORCA_FLAGS;
 process.env.WORCA_FLAGS = 'shaperSmallRuns';
-after(() => { if (flags === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = flags; });
+after(() => { if (flags === undefined) process.env.WORCA_FLAGS = '-shaperSmallRuns'; else process.env.WORCA_FLAGS = flags; });
 
 const git = (cwd, ...args) => { const r = spawnSync('git', args, { cwd, encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
 const root = tmpDir('worca-verifier-proj-');
@@ -534,7 +534,7 @@ test('a failed Verifier run records nothing; flag off starts no Verifier', () =>
   const b2 = JSON.stringify(w2.outline());
   w2.verifierSettles(null, 'done');
   assert.equal(JSON.stringify(w2.outline()), b2);
-  process.env.WORCA_FLAGS = '';
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
   try {
     const w3 = world();
     w3.settle(w3.pids[3]);
@@ -547,7 +547,7 @@ test('a failed Verifier run records nothing; flag off starts no Verifier', () =>
 // (the card's Resume) instead of keeping Ship at NOT_READY for good. A run reads done before its commit and teardown: the
 // server's `finishing` probe answers for a run it holds, and the clock (MERGE_BACK_WAIT_MS) only for a run no process holds.
 const aged = (pid, ms) => getDb().prepare('UPDATE pipelines SET updated_at = ? WHERE id = ?').run(new Date(Date.now() - ms).toISOString(), pid);
-const flagOff = (fn) => { process.env.WORCA_FLAGS = ''; try { return fn(); } finally { process.env.WORCA_FLAGS = 'shaperSmallRuns'; } };
+const flagOff = (fn) => { process.env.WORCA_FLAGS = '-shaperSmallRuns'; try { return fn(); } finally { process.env.WORCA_FLAGS = 'shaperSmallRuns'; } };
 const OLD = MERGE_BACK_WAIT_MS + 1000;
 
 test('a Verifier run that settled with the flag off reads halted once the flag is on again; Resume starts a fresh check, then Ready to ship', async () => {
@@ -940,13 +940,54 @@ test('no check on record with the flag on (the last run settled with it off): no
   assert.equal(w.view().ship.ready, true);
 });
 
-test('every requirement confirmed by a person: the check still runs, and Ship waits for it', async () => {
+test('every requirement confirmed by a person: no Verifier run starts, a clean skip check stands in and Ship is ready', async () => {
   const w = world();
   getDb().prepare('UPDATE shape_features SET requirement_kinds = ? WHERE id = ?')
     .run(JSON.stringify(Object.fromEntries(AGREED.map((a) => [a.id, { kind: 'confirmed', role: 'qa' }]))), w.f.id);
+  const before = ticketCount();
   w.settle(w.pids[3]);
-  assert.equal(w.view().ship.ready, false);
-  await w.verifierSettles({ result: { held: [], gaps: [] }, decision: null }).out;
+  assert.equal(ticketCount(), before, 'no Verifier ticket');
+  const checks = w.outline().verify.checks;
+  assert.equal(checks.length, 1);
+  assert.deepEqual([checks[0].state, checks[0].skipped, checks[0].result, checks[0].ticketId], ['clean', 'no-criteria', null, null]);
+  assert.equal(w.view().verify.skipped, true);
+  assert.equal(w.view().ship.ready, true);
+  assert.deepEqual(w.calls.offer, [], 'a slice settle gets its Ship offer from the server, not from here');
+  assert.equal(startVerifyCheck(w.f.id), null, 'a second call for the same head adds nothing');
+  assert.equal(w.outline().verify.checks.length, 1);
+});
+
+const noneOwned = (w) => getDb().prepare('UPDATE shape_features SET requirement_kinds = ? WHERE id = ?')
+  .run(JSON.stringify(Object.fromEntries(AGREED.map((a) => [a.id, { kind: 'confirmed', role: 'qa' }]))), w.f.id);
+
+test('no owned criteria: a fix round that moves the head writes a new skip and offers Ship exactly once', async () => {
+  const w = world();
+  noneOwned(w);
+  w.settle(w.pids[3]);
+  const r = w.round(2, 'done');
+  w.commit(4);
+  await w.settle(r);
+  assert.equal(w.checks().length, 2);
+  assert.equal(w.checks().at(-1).headSha, w.headSha());
+  assert.deepEqual(w.calls.offer, [w.pids[3]]);
+});
+
+test('no owned criteria and no tip sha for the head: nothing is written', () => {
+  const w = world();
+  noneOwned(w);
+  getDb().prepare('UPDATE pipelines SET branch = ? WHERE id = ?').run(JSON.stringify({ source: 'main', feature: 'feat/does-not-exist' }), w.pids[3]);
+  w.settle(w.pids[3]);
+  assert.deepEqual(w.checks(), []);
+});
+
+test('no owned criteria: Resume on a halted check answers verified and writes one skip', () => {
+  const w = world();
+  w.settle(w.pids[3]);
+  w.verifierSettles(null, 'error');
+  assert.equal(w.view().verify.state, 'halted');
+  noneOwned(w);
+  assert.deepEqual(resumeFeature(w.f.id, { live: () => null }), { action: 'verified' });
+  assert.deepEqual(w.checks().map((c) => c.skipped), [undefined, 'no-criteria'].slice(1));
   assert.equal(w.view().ship.ready, true);
 });
 

@@ -1032,7 +1032,7 @@ export function renderOpencodeSheet(models, { doc = globalThis.document } = {}) 
   root.dataset.source = 'opencode';
   root.appendChild(h(doc, 'h3', 'mv-editor-title', 'Import from OpenCode'));
   root.appendChild(h(doc, 'small', 'hint',
-    'The models your installed opencode can run — its configured provider keys and sign-ins, plus the free OpenCode Zen models. Each is added as an OpenCode model under the id above, so a run (or chat) on OpenCode calls it exactly as `opencode models` lists it.'));
+    'The models your installed opencode can run: its configured provider keys and sign-ins, plus the free OpenCode Zen models. Each is added as an OpenCode model under the id above, so a run (or chat) on OpenCode calls it exactly as `opencode models` lists it.'));
   if (!list.length) {
     root.appendChild(h(doc, 'div', 'hist-empty', 'opencode lists no models.'));
   } else {

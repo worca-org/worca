@@ -89,7 +89,7 @@ test('API: Delete skips a live run ("stop it first") and stamps a finished one; 
   const done = (await seedPipeline(PROJECT, { status: 'done', title: 'Old run' })).id;
   runs.set('r3', { id: 'r3', pipelineId: 'p-busy', status: 'running', title: 'Busy run', orch: { stop() {} } });
   const d = await post('/api/runs/bulk', { action: 'delete', targets: [{ pipelineId: done }, { runId: 'r3' }] });
-  assert.deepEqual(d.body.skipped.map((s) => s.reason), ['still running — stop it first']);
+  assert.deepEqual(d.body.skipped.map((s) => s.reason), ['still running; stop it first']);
   assert.ok(getDb().prepare('SELECT deleted_at FROM pipelines WHERE id = ?').get(done).deleted_at);
   assert.equal((await post('/api/runs/bulk', { action: 'explode' })).status, 400);
   assert.equal((await post('/api/runs/bulk', { action: 'stop', targets: [null] })).status, 400);
@@ -104,7 +104,7 @@ test('API: an interrupted run archives and deletes, resume point or not; Stop st
   const listed = Object.fromEntries(h.pipelines.filter((p) => p.id === dead || p.id === parked).map((p) => [p.id, p.resumable]));
   assert.deepEqual(listed, { [dead]: false, [parked]: true });
   const st = await post('/api/runs/bulk', { action: 'stop', targets: [{ pipelineId: parked }] });
-  assert.deepEqual(st.body.skipped.map((s) => [s.title, s.reason]), [['Parked run', 'interrupted — resume it first']]);
+  assert.deepEqual(st.body.skipped.map((s) => [s.title, s.reason]), [['Parked run', 'interrupted; resume it first']]);
   // A parked lineage the server drove is still in the runs Map: archiving the run drops it, so no hello replays a ghost.
   runs.set('r-parked', { id: 'r-parked', pipelineId: parked, projectDir: PROJECT, status: 'interrupted', title: 'Parked run' });
   const tab = listen();

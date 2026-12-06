@@ -67,7 +67,7 @@ test('--no-human without --yes: no proposal prompt, the run completes; on a save
   assert.equal(saved.status, 0, saved.stderr + saved.stdout);
   assert.match(saved.stdout, /--no-human only affects the Auto workflow/);
   const h = runCli(['--help']);
-  assert.match(h.stdout, /--workflow <id>\s+Saved pipeline template to run \(default: wf_default — the built-in graph\)/);
+  assert.match(h.stdout, /--workflow <id>\s+Saved pipeline template to run \(default: wf_default, the built-in graph\)/);
   assert.match(h.stdout, /auto \(= wf_auto\) lets worca pick the workflow per task/);
   assert.match(h.stdout, /--no-human\s+Auto workflow only: no proposal, no clarify, no agent questions \(loop-budget, recovery, cost and error pauses still apply\)/);
 });
@@ -105,7 +105,7 @@ test('finding 4: --no-human with an unanswerable stdin is refused BEFORE any row
   assert.equal(r.status, 2, `expected the fail() exit code\nstdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
   assert.equal(
     r.stderr.trim(),
-    'worca: stdin cannot answer prompts (it is /dev/null or closed) — --no-human leaves the loop-budget and recovery gates interactive; pass --yes for a non-interactive run.',
+    'worca: stdin cannot answer prompts (it is /dev/null or closed); --no-human leaves the loop-budget and recovery gates interactive; pass --yes for a non-interactive run.',
   );
   assert.equal(rows(), before, 'refused before start(): no pipelines row');
 });

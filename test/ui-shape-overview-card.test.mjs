@@ -480,12 +480,13 @@ test('Requirements row: an unchanged repaint keeps the button nodes and the focu
   assert.equal(p.doc.activeElement, before[2]);
 });
 
-test('Requirements row: no role, no button, and the row is hidden', () => {
+test('Requirements row: no role, no button, and the row reads No criteria to verify', () => {
   const p = page({ ledger: ROLE_LEDGER });
   assert.equal(roleButtons(p.root).length, 5, 'the fixture: five roles');
   p.paint({ ledger: [] });
   assert.equal(p.root.querySelector('.ov-role'), null);
-  assert.equal(labelRow(p.root, 'requirements').hidden, true);
+  assert.equal(labelRow(p.root, 'requirements').hidden, false);
+  assert.match(labelRow(p.root, 'requirements').textContent, /No (criteria|requirements) to verify/);
   p.paint({ ledger: ROLE_LEDGER });
   assert.equal(labelRow(p.root, 'requirements').hidden, false);
   assert.equal(roleButtons(p.root).length, 5);
@@ -552,7 +553,8 @@ test('effort row: an origin run with no stored reason has no reason clause', () 
 test('missing values: rows left out', () => {
   const noGoal = page({ overview: { goal: '', branch: 'feat/p3', started: 'dev', reason: '' }, ledger: [], base: null });
   assert.equal(labelRow(noGoal.root, 'goal').hidden, true, 'neither a goal nor a request sentence');
-  assert.equal(labelRow(noGoal.root, 'requirements').hidden, true, 'an empty ledger');
+  assert.equal(labelRow(noGoal.root, 'requirements').hidden, false, 'an empty ledger: the row says there is nothing to verify');
+  assert.match(labelRow(noGoal.root, 'requirements').textContent, /No (criteria|requirements) to verify/);
   assert.equal(labelRow(noGoal.root, 'effort').hidden, false);
   assert.deepEqual(routeRows(noGoal.root).map((r) => r[0]), ['feat/p3', 'Pull request'], 'no base: no base row');
   // A view with no `overview` key (the server's read failed): the rows hide or fall back, nothing is made up.

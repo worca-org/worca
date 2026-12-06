@@ -81,7 +81,7 @@ export function skillCountsText(x) {
 }
 /** A skill whose frontmatter declares hooks (user decision U1: shown, never refused). The words of P1's SKILL_HOOKS_TEXT
  *  (src/core/skills-registry/texts.mjs), which a ui/public module cannot import: test/ui-skills-view.test.mjs keeps them equal. */
-export const SKILL_HOOKS_TEXT = "declares hooks — they run shell commands outside Worca's guardrails when the skill is used";
+export const SKILL_HOOKS_TEXT = "declares hooks; they run shell commands outside Worca's guardrails when the skill is used";
 /** A POSIX shell script in the skill: badged "shell scripts — Windows" (spec §5 Isolation). */
 export const hasShellScripts = (x) => Array.isArray(x.scripts) && x.scripts.some((p) => /\.sh$/i.test(String(p)));
 /** A set's skill card state line (spec §6.2), in the server's reason order (views.mjs skillReason, the order the "Skills

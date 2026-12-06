@@ -108,7 +108,7 @@ test('Worca plugin: use 1 bundles version 1 (its agent, its graph); the slug sta
   const manifest = JSON.parse(await readFile(join(dir1, 'worca-cc-plugin.json'), 'utf8'));
   assert.equal(manifest.name, 'use-one', 'the plugin name is the folder\'s, never the version\'s');
   assert.equal(manifest.worca.exports['export-use'].name, 'Export Use Draft', 'the export entry names the workflow itself');
-  assert.equal(manifest.description, 'Workflows shared from Worca — Export Use Draft');
+  assert.equal(manifest.description, 'Workflows shared from Worca: Export Use Draft');
   for (const use of ['abc', 'live']) {
     await assert.rejects(exportWorkflowPlugin({ workflowId: ID, targetDir: join(await tmp(), 'x'), dryRun: true, use }), { code: 'BAD_REQUEST' });
   }

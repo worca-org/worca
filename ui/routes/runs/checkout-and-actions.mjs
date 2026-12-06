@@ -18,6 +18,7 @@ import { INTERACTIVE_TTL_MS, branchCheckouts, checkBaseMerge, startConflictMerge
 import { actorOf, byActor } from '../../../src/core/identity.mjs';
 import { FIX_WORKFLOW_ID, getWatch, watchActive } from '../../../src/core/pr-watch.mjs';
 import { createPresetFromRun, readRunSetup } from '../../../src/core/run-presets-store.mjs';
+import { nextRound, releaseRound, roundOrigin } from '../../../src/core/shape/rounds.mjs';
 import { readRunTags } from '../../../src/core/run-tags-store.mjs';
 import { readRunLabels } from '../../../src/core/run-labels-store.mjs';
 import { inheritFromRun } from '../../../src/core/run-inherit.mjs';
@@ -586,15 +587,20 @@ app.post('/api/runs/:id/resolve-pipeline', async (req, res) => {
     // Mark BEFORE the start: the run's own post-run step settles this mark, so it must exist before the run can end.
     const mark = resolveMark('pipeline', rec, { by });
     updateBranchRecords(row.id, [m.projectKey], (br) => { br.baseResolve = mark; });
+    // The fix run is the next round of the run it resolves (of round 1 when that run is itself a round), so the Runs
+    // list, the chat's run card and the Overview group it like a Watch PR fix round.
+    let roundOf = null;
+    try { const origin = roundOrigin(row.id); roundOf = { pipelineId: origin, round: nextRound(origin), request: `Resolve conflicts with ${c.base}`.slice(0, 200), by: 'resolve' }; } catch { roundOf = null; }
     let out;
     try {
       // mergeIn: the ref the brief tells the agent to merge, so the run's diff counts only the resolution.
-      out = await startRunAs(req, body, { _resolveOf: { runId: row.id, member: m.projectKey },
+      out = await startRunAs(req, body, { _resolveOf: { runId: row.id, member: m.projectKey }, ...(roundOf ? { _roundOf: roundOf } : {}),
         ...(parentInputs.extrasPaths.length ? { _extrasPaths: parentInputs.extrasPaths, _dropOnceCopied: parentInputs.drop } : {}),
         ...(typeof rec.baseRef === 'string' ? { _mergeIn: { ref: rec.baseRef } } : {}) });
     } catch (e) { out = { status: 500, body: { error: e?.message || String(e) } }; }
     if (out.status !== 200 || !out.body?.runId) {
       await parentInputs.drop();   // the copies of the parent's files, for a run that did not start
+      if (roundOf) releaseRound(roundOf.pipelineId, roundOf.round);
       updateBranchRecords(row.id, [m.projectKey], (br) => { if (br.baseResolve?.at === mark.at && !br.baseResolve.runId) delete br.baseResolve; });
       return res.status(out.status === 200 ? 500 : out.status).json(out.body || { error: 'the run did not start' });
     }

@@ -1,10 +1,10 @@
 // test/helpers/source-branch-current.mjs
 // Server suites that start a branchless chat card on a git repo keep today's path under the "Chat runs: source branch"
-// default (ask): each project they register says `current`. The setting is per project only.
+// default (Auto (HEAD), `current`): each project they register says so explicitly. The setting is per project only.
 import { rmSync } from 'node:fs';
 import { tmpDir } from './tmp.mjs';
 
-/** Set each REGISTERED project's own "Chat runs: source branch" to Current (checked out). */
+/** Set each REGISTERED project's own "Chat runs: source branch" to Auto (HEAD). */
 export async function setCurrentSourceBranch(...projectDirs) {
   // Imported here: a suite may point HOME / WORCA_HOME at its sandbox before the core is first loaded.
   const { writeProjectSettings } = await import('../../src/core/settings-cascade.mjs');

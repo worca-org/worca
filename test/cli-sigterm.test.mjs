@@ -97,8 +97,8 @@ test('SIGTERM pauses a --yes run mid-step: exit 143, a v2 resume point, and `wor
   assert.ok(r.sentAt, `the Clarify step never started:\n${r.stdout}\n${r.stderr}`);
   assert.equal(r.signal, null, 'the CLI handled SIGTERM instead of dying of it');
   assert.equal(r.code, 143, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
-  assert.equal(r.stdout.match(/^SIGTERM received — pausing the run…$/gm)?.length, 1, r.stdout);
-  assert.match(r.stdout, /Pipeline paused: worca was stopped — the process received SIGTERM/);
+  assert.equal(r.stdout.match(/^SIGTERM received; pausing the run…$/gm)?.length, 1, r.stdout);
+  assert.match(r.stdout, /Pipeline paused: worca was stopped; the process received SIGTERM/);
   assert.doesNotMatch(r.stdout, /Pipeline stopped\./, 'the second SIGTERM did not turn the pause into a stop');
   const id = pipelineIdFrom(r.stdout);
   assert.ok(id, `no resume hint in:\n${r.stdout}`);

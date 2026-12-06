@@ -126,7 +126,7 @@ function whereOf(b) {
  *  @param {Record<string,string>} labels model id → catalog label */
 export function signInRefusalText(blocked, labels) {
   const items = (Array.isArray(blocked) ? blocked : []).map((b) => `${whereOf(b)} names ${labelOf(labels, b.model)}`);
-  return `Claude Code isn't signed in, and ${items.join('; ')}, which ${items.length > 1 ? 'need' : 'needs'} it — pick a model routed through a provider on the Models page, or sign in (run \`claude\`, then /login)`;
+  return `Claude Code isn't signed in, and ${items.join('; ')}, which ${items.length > 1 ? 'need' : 'needs'} it; pick a model routed through a provider on the Models page, or sign in (run \`claude\`, then /login)`;
 }
 
 /** The step refusal's text (resolveGraph `roleUnset`), in the job refusal's words (model-roles.mjs roleUnsetMessage):

@@ -30,7 +30,7 @@ const DESIGN = { id: 'd_000000000001', title: 'Apsida landing page', kind: 'web'
 // calls records {method, url}, plus body only when the request has one.
 // `answers` replaces what confirm and prompt resolve, one per call in order; `deleteAnswers` and `patchAnswers` are the
 // [status, body] replies of DELETE and PATCH, one per call, then 200.
-function rigMore({ live = false, answers = null, prompts: promptAnswers = null, deleteAnswers = [], patchAnswers = [] } = {}) {
+function rigMore({ live = false, answers = null, prompts: promptAnswers = null, deleteAnswers = [], patchAnswers = [], onDeleted = false } = {}) {
   const dom = trackDom(new JSDOM('<!doctype html><html><body><div class="chat-head"></div></body></html>', { url: 'http://localhost/' }));
   const win = dom.window;
   const doc = win.document;
@@ -42,6 +42,7 @@ function rigMore({ live = false, answers = null, prompts: promptAnswers = null, 
   const prompted = [];
   const navs = [];
   const renamed = [];
+  const forgot = [];
   async function fetch(url, init = {}) {
     const method = String(init.method ?? 'GET').toUpperCase();
     calls.push({ method, url, ...(init.body != null ? { body: JSON.parse(init.body) } : {}) });
@@ -62,10 +63,12 @@ function rigMore({ live = false, answers = null, prompts: promptAnswers = null, 
     navigate: (hash) => { navs.push(hash); },
     buildLive: () => live,
     onRenamed: (row) => { renamed.push(row); },
+    onForget: (id) => { forgot.push(id); },
+    onDeleted: onDeleted ? () => { forgot.push('deleted'); } : null,
   });
   made.push(more);
   const items = () => [...doc.querySelectorAll('.menu .menu-item')];
-  return { more, doc, win, button, calls, confirms, prompted, navs, renamed, items, tick: flush };
+  return { more, doc, win, button, calls, confirms, prompted, navs, renamed, forgot, items, tick: flush };
 }
 
 const NOW = new Date(2026, 10, 5, 14, 0).getTime();   // Thursday
@@ -284,4 +287,13 @@ test('the Pictures row paints only the newest answer and says when what it shows
   assert.equal(await fourth, false, 'the same answer changes nothing');
   const model = pics.el.querySelector('.dz-pics-model');
   assert.deepEqual([pics.ready(), model.textContent, model.title], [true, 'gpt-image-2.6-flare', 'gpt-image-2.6-flare']);
+});
+
+test('More: a 2xx Delete forgets the design before onDeleted; a refused one forgets nothing', async () => {
+  const ok = rigMore({ onDeleted: true });
+  ok.button.click(); ok.items()[1].click(); await ok.tick(); await ok.tick();
+  assert.deepEqual(ok.forgot, ['d_000000000001', 'deleted']);
+  const no = rigMore({ answers: [true, false], deleteAnswers: [[409, { error: 'running' }]] });
+  no.button.click(); no.items()[1].click(); await no.tick(); await no.tick();
+  assert.deepEqual(no.forgot, []);
 });

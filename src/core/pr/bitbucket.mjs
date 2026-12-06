@@ -151,7 +151,7 @@ async function mergeableOf(p, number, src, dst, env) {
 const commitOf = (side) => side?.commit?.hash;
 
 export function forkRefusal(baseRepo) {
-  return `Bitbucket pull requests between repositories (forks) are not supported yet — push to ${baseRepo?.name || 'the base remote'}.`;
+  return `Bitbucket pull requests between repositories (forks) are not supported yet; push to ${baseRepo?.name || 'the base remote'}.`;
 }
 
 /** { ok } | { ok:false, reason } — no network. */
@@ -367,7 +367,7 @@ function contextsOf(p, statuses, headSha) {
     const state = STATUS_STATE[s.state] || 'PENDING';
     const n = pipelineNo(p, s);
     if (n != null) {
-      return { type: 'check', databaseId: n, name: statusName(p, s), isRequired: false, runId: null,
+      return { type: 'check', databaseId: n, name: statusName(p, s), isRequired: false,
         status: state === 'PENDING' ? 'IN_PROGRESS' : 'COMPLETED',
         conclusion: state === 'PENDING' ? null : state === 'SUCCESS' ? 'SUCCESS' : 'FAILURE', detailsUrl: s.url };
     }
@@ -526,11 +526,6 @@ export async function failedBuildLog({ prUrl, databaseId, env = process.env } = 
     }
     return { ok: true, text: parts.join('\n\n') };
   } catch (e) { return watchFailure(e); }
-}
-
-/** Bitbucket checks carry no runId (D5), so the watcher never asks for a re-run; any call is refused. */
-export async function requeueEvaluation() {
-  return { ok: false, class: 'failed', error: 'Bitbucket checks cannot be re-run from worca' };
 }
 
 /** Reply on a review thread (`threadId` = its root comment id); it stays open for the reviewer. */

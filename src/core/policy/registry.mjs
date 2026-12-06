@@ -55,7 +55,7 @@ export const FIELDS = Object.freeze([
   { key: 'ask.maxBudgetUsd', group: 'ask', label: 'Per-turn cost cap (USD)', help: 'Chat per-turn cap; null means no cap.', type: 'usd-or-null', min: 0.1, max: 100, kinds: ['default'], local: 'askMaxBudgetUsd' },
   // The two web fields only ever NARROW, and bind (no "go past it"): web access is opt-in per developer, and the policy
   // branch is writable by whoever can push to the repo — so a policy may switch it off or cap the hosts, never widen.
-  { key: 'ask.webEnabled', group: 'ask', label: 'Web access', help: 'Off switches Chat web access off for chats pinned to this project. A policy can never switch it on — each developer opts in.', type: 'bool', kinds: ['soft'], offOnly: true, local: 'askWeb.enabled' },
+  { key: 'ask.webEnabled', group: 'ask', label: 'Web access', help: 'Off switches Chat web access off for chats pinned to this project. A policy can never switch it on; each developer opts in.', type: 'bool', kinds: ['soft'], offOnly: true, local: 'askWeb.enabled' },
   { key: 'ask.webAllowedDomains', group: 'ask', label: 'Web allowlist', help: 'The most a developer may allow (example.com or *.example.com): hosts outside this list are dropped from their own Ask web allowlist. It never adds a host.', type: 'string[]', kinds: ['soft'], domains: true, local: 'askWeb.allowedDomains' },
   { key: 'guardrails.default', group: 'guardrails', label: 'Default set', help: 'What the New run picker starts on. A built-in id, a user set id, or gp:<name> for a set this policy ships.', type: 'string', kinds: ['default'] },
   { key: 'guardrails.minimum', group: 'guardrails', label: 'Minimum tier', help: 'A run whose set ranks below this warns and is recorded.', type: 'enum', values: TIERS, kinds: ['soft'] },
@@ -175,7 +175,7 @@ function normalizeMcpEntry(e) {
     for (const [k, v] of Object.entries(rawValues)) {
       const f = fields ? fields.get(k) : null;
       if (fields ? !f : !MCP_VALUE_KEY_RE.test(k)) return { error: `values.${k}: no such field` };
-      if (f?.secret) return { error: `values.${k}: a secret field — each developer sets it` };
+      if (f?.secret) return { error: `values.${k}: a secret field; each developer sets it` };
       const bad = typeof v === 'string' ? screenNonSecretValue(v) : 'must be a string';
       if (bad) return { error: `values.${k}: ${bad}` };
       values[k] = v;
@@ -214,7 +214,7 @@ const SKILL_PLUGIN_RE = /^(?=.{1,64}$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 /** One `skills.required` entry → { entry: { plugin, skill } } (other keys dropped), or { error }. Plugin skills only (F8). */
 function normalizeSkillEntry(e) {
   if (!isPlainObject(e)) return { error: 'must be an object' };
-  if (e.plugin === undefined) return { error: 'an entry is { "plugin", "skill" } — plugin skills only' };
+  if (e.plugin === undefined) return { error: 'an entry is { "plugin", "skill" }; plugin skills only' };
   if (!(typeof e.plugin === 'string' && SKILL_PLUGIN_RE.test(e.plugin))) return { error: `plugin "${shown(e.plugin)}" is not a valid plugin name` };
   if (!(typeof e.skill === 'string' && e.skill.length <= SKILL_NAME_MAX && SKILL_NAME_RE.test(e.skill))) return { error: `skill "${shown(e.skill)}" is not a valid skill name` };
   if (RESERVED_SKILL_NAMES.includes(e.skill)) return { error: `skill "${e.skill}" is a reserved name` };
@@ -228,7 +228,7 @@ export function normalizeSkillsRequired(list) {
     const { entry, error } = normalizeSkillEntry(e);
     // One skill name per set (skills registry spec §3.2): the Team set holds every entry, so a name is listed once.
     const prev = entry && value.find((x) => x.skill === entry.skill);
-    const why = error || (!prev ? null : prev.plugin === entry.plugin ? 'listed twice' : `a skill named ${entry.skill} is already listed (from ${prev.plugin}) — one name per Team set`);
+    const why = error || (!prev ? null : prev.plugin === entry.plugin ? 'listed twice' : `a skill named ${entry.skill} is already listed (from ${prev.plugin}); one name per Team set`);
     if (why) { dropped.push(`${skillLabel(e, i)}: ${why}`); return; }
     value.push(entry);
   });
@@ -275,7 +275,7 @@ function baseError(meta, value) {
     case 'int': return Number.isInteger(value) && value >= (meta.min ?? -Infinity) && value <= (meta.max ?? Infinity) ? null : `must be an integer between ${meta.min} and ${meta.max}`;
     case 'bool':
       if (typeof value !== 'boolean') return 'must be true or false';
-      return meta.offOnly && value !== false ? 'a team policy can only switch web access off — turning it on is each developer\'s own choice' : null;
+      return meta.offOnly && value !== false ? 'a team policy can only switch web access off; turning it on is each developer\'s own choice' : null;
     case 'enum': return meta.values.includes(value) ? null : `must be one of ${meta.values.join(' | ')}`;
     case 'string': return typeof value === 'string' && value.trim() && value.length <= TEXT_MAX ? null : 'must be a non-empty string';
     case 'semver': return typeof value === 'string' && SEMVER_RE.test(value) ? null : 'must be a version like 1.4.0';
@@ -305,7 +305,7 @@ function baseError(meta, value) {
           if (!isPlainObject(p.config)) return `${p.name}: config must be an object`;
           for (const [k, v] of Object.entries(p.config)) {
             if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') return `${p.name}: config.${k} must be a string, number or boolean`;
-            if (typeof v === 'string' && looksLikeSecret(v)) return `${p.name}: config.${k} looks like a secret — secrets never go on the branch`;
+            if (typeof v === 'string' && looksLikeSecret(v)) return `${p.name}: config.${k} looks like a secret; secrets never go on the branch`;
           }
         }
       }
@@ -371,8 +371,8 @@ export function normalizeEntry(key, raw) {
   if (!meta.kinds.includes(kind)) {
     // A kind the field does not accept: `hard` is the documented downgrade; anything else is
     // a hand edit the editor would never produce.
-    if (kind === 'hard' && meta.kinds.includes('soft')) { warning = `${key}: hard constraints are not enforced by this version — treated as soft`; }
-    else if (kind === 'hard' && meta.kinds.includes('default')) { warning = `${key}: hard constraints are not enforced by this version — treated as default`; }
+    if (kind === 'hard' && meta.kinds.includes('soft')) { warning = `${key}: hard constraints are not enforced by this version; treated as soft`; }
+    else if (kind === 'hard' && meta.kinds.includes('default')) { warning = `${key}: hard constraints are not enforced by this version; treated as default`; }
     else return { entry: null, warning: `${key}: kind "${kind}" is not allowed (accepts ${meta.kinds.join(' | ')})` };
   }
   // mcpServers, skills, tagDimensions: a per-entry normalizer — bad entries are dropped one warning each, the rest stays.
@@ -388,7 +388,7 @@ export function normalizeEntry(key, raw) {
     else if (a === 'requireReason') { if (typeof raw[a] === 'boolean') entry.requireReason = raw[a]; else warning ||= `${key}: requireReason must be true | false (ignored)`; }
     else if (a === 'window') { if (WINDOWS.includes(raw[a])) entry.window = raw[a]; else warning ||= `${key}: window must be weekly | monthly (ignored)`; }
   }
-  return { entry, warning, dropped: (mcp?.dropped || []).map((d) => `${key}: ${d} — entry dropped`) };
+  return { entry, warning, dropped: (mcp?.dropped || []).map((d) => `${key}: ${d}; entry dropped`) };
 }
 
 /** The kind the RUNTIME applies: hard is reserved and reads as soft (or default when the field is default-only). */
@@ -402,7 +402,7 @@ function normalizeFieldMap(raw, warnings, prefix = '') {
   if (raw == null) return out;
   if (!isPlainObject(raw)) { warnings.push(`${prefix || 'fields'}: not an object — ignored`); return out; }
   for (const key of Object.keys(raw)) {
-    if (prefix === 'workspaceRuns' && fieldMeta(key)?.workspaceRuns === false) { warnings.push(`workspaceRuns.${key}: not allowed for workspace runs — dropped`); continue; }
+    if (prefix === 'workspaceRuns' && fieldMeta(key)?.workspaceRuns === false) { warnings.push(`workspaceRuns.${key}: not allowed for workspace runs; dropped`); continue; }
     const { entry, warning, dropped = [] } = normalizeEntry(key, raw[key]);
     for (const w of warning ? [warning, ...dropped] : dropped) warnings.push(prefix ? `${prefix}.${w}` : w);
     if (entry) out[key] = entry;
@@ -413,7 +413,7 @@ function normalizeFieldMap(raw, warnings, prefix = '') {
 const GUARDRAIL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 function normalizeGuardrailSets(raw, warnings) {
   if (raw == null) return [];
-  if (!Array.isArray(raw)) { warnings.push('catalogs.guardrailSets: not a list — ignored'); return []; }
+  if (!Array.isArray(raw)) { warnings.push('catalogs.guardrailSets: not a list; ignored'); return []; }
   const out = []; const seen = new Set();
   for (const s of raw) {
     if (!isPlainObject(s) || typeof s.id !== 'string' || !GUARDRAIL_ID_RE.test(s.id)) { warnings.push('catalogs.guardrailSets: an entry without a valid id was dropped'); continue; }
@@ -433,14 +433,14 @@ function normalizeGuardrailSets(raw, warnings) {
 
 function normalizeModels(raw, warnings) {
   if (raw == null) return [];
-  if (!Array.isArray(raw)) { warnings.push('catalogs.models: not a list — ignored'); return []; }
+  if (!Array.isArray(raw)) { warnings.push('catalogs.models: not a list; ignored'); return []; }
   const out = []; const seen = new Set();
   for (const m of raw) {
     if (!isPlainObject(m) || typeof m.id !== 'string' || !MODEL_ID_RE.test(m.id)) { warnings.push('catalogs.models: an entry without a valid id was dropped'); continue; }
     const lc = m.id.toLowerCase();
     if (seen.has(lc)) { warnings.push(`catalogs.models: duplicate id ${m.id} dropped`); continue; }
     const entry = { id: m.id, label: clip(typeof m.label === 'string' && m.label.trim() ? m.label : m.id, 80) };
-    if (m.engine !== undefined && !MODEL_ENGINES.includes(m.engine)) { warnings.push(`catalogs.models: ${m.id}: engine must be ${MODEL_ENGINES.join(', ')} — entry dropped`); continue; }
+    if (m.engine !== undefined && !MODEL_ENGINES.includes(m.engine)) { warnings.push(`catalogs.models: ${m.id}: engine must be ${MODEL_ENGINES.join(', ')}; entry dropped`); continue; }
     const engine = m.engine || 'claude';
     const codex = engine === 'codex';                 // KEEP: the upstream check below reads `codex`
     const allowed = engine === 'claude' ? EFFORTS : effortsForEngine(engine);
@@ -448,34 +448,34 @@ function normalizeModels(raw, warnings) {
     entry.efforts = efforts.length ? efforts : (engine === 'claude' ? ['medium', 'high'] : [...allowed]);
     if (OWN_SIGNIN_ENGINES.includes(engine)) {
       // A model of an own-sign-in engine (Cursor, Gemini CLI, Goose, OpenCode, Qwen Code) runs through the engine's own sign-in: no routing env, no upstream.
-      if (m.env != null) { warnings.push(`catalogs.models: ${m.id}: ${aModelOf(engine)} takes no env — entry dropped`); continue; }
-      if (m.upstream != null) { warnings.push(`catalogs.models: ${m.id}: ${aModelOf(engine)} takes no upstream — entry dropped`); continue; }
+      if (m.env != null) { warnings.push(`catalogs.models: ${m.id}: ${aModelOf(engine)} takes no env; entry dropped`); continue; }
+      if (m.upstream != null) { warnings.push(`catalogs.models: ${m.id}: ${aModelOf(engine)} takes no upstream; entry dropped`); continue; }
       const idWhy = modelIdProblem(engine, m.id);
-      if (idWhy) { warnings.push(`catalogs.models: ${m.id}: ${idWhy} — entry dropped`); continue; }
+      if (idWhy) { warnings.push(`catalogs.models: ${m.id}: ${idWhy}; entry dropped`); continue; }
       entry.engine = engine;
     }
     if (engine === 'copilot') {
       // A copilot model runs through the Copilot CLI's own sign-in: no routing env, no upstream.
-      if (m.env != null) { warnings.push(`catalogs.models: ${m.id}: a copilot model takes no env — entry dropped`); continue; }
-      if (m.upstream != null) { warnings.push(`catalogs.models: ${m.id}: a copilot model takes no upstream — entry dropped`); continue; }
+      if (m.env != null) { warnings.push(`catalogs.models: ${m.id}: a copilot model takes no env; entry dropped`); continue; }
+      if (m.upstream != null) { warnings.push(`catalogs.models: ${m.id}: a copilot model takes no upstream; entry dropped`); continue; }
       entry.engine = 'copilot';
     }
     if (codex) {
       // §3.1a: codex ignores routing env. Its upstream (an OpenAI-compatible endpoint) is checked below.
-      if (m.env != null) { warnings.push(`catalogs.models: ${m.id}: a codex model takes no env — entry dropped`); continue; }
+      if (m.env != null) { warnings.push(`catalogs.models: ${m.id}: a codex model takes no env; entry dropped`); continue; }
       entry.engine = 'codex';
     }
     if (m.env != null) {
-      if (!isPlainObject(m.env)) { warnings.push(`catalogs.models: ${m.id}: env is not an object — dropped`); continue; }
+      if (!isPlainObject(m.env)) { warnings.push(`catalogs.models: ${m.id}: env is not an object; dropped`); continue; }
       const env = {}; let bad = null;
       for (const [k, v] of Object.entries(m.env)) {
         if (!/^[A-Z][A-Z0-9_]{0,127}$/.test(k)) { bad = `env key ${k} is not a valid variable name`; break; }
         if (/^WORCA_/.test(k)) { bad = `env key ${k} is reserved`; break; }
         if (typeof v !== 'string' || !v) { bad = `env ${k} must be a non-empty string`; break; }
-        if (looksLikeSecret(v)) { bad = `env ${k} looks like a secret — use \${VAR} indirection`; break; }
+        if (looksLikeSecret(v)) { bad = `env ${k} looks like a secret; use \${VAR} indirection`; break; }
         env[k] = v;
       }
-      if (bad) { warnings.push(`catalogs.models: ${m.id}: ${bad} — entry dropped`); continue; }
+      if (bad) { warnings.push(`catalogs.models: ${m.id}: ${bad}; entry dropped`); continue; }
       entry.env = env;
     }
     // A bridged model (model-bridge-design.md §6.3): a policy may ship the
@@ -491,7 +491,7 @@ function normalizeModels(raw, warnings) {
         const clash = upstream ? upstreamEnvConflict(entry.env) : null;
         if (clash) throw new Error(`env key ${clash} is set by the bridge for an upstream entry`);
       } catch (e) {
-        warnings.push(`catalogs.models: ${m.id}: ${e.message} — entry dropped`); continue;
+        warnings.push(`catalogs.models: ${m.id}: ${e.message}; entry dropped`); continue;
       }
       if (upstream) entry.upstream = upstream;
     }
@@ -534,7 +534,7 @@ export function normalizePolicyDoc(raw) {
   if (mcp) {
     mcp.value = mcp.value.filter((e) => {
       if (!e.plugin || plugins.has(e.plugin)) return true;
-      warnings.push(`mcp.required: ${e.plugin}/${e.server}: plugin ${e.plugin} is not in plugins.required — entry dropped`);
+      warnings.push(`mcp.required: ${e.plugin}/${e.server}: plugin ${e.plugin} is not in plugins.required; entry dropped`);
       return false;
     });
   }
@@ -542,7 +542,7 @@ export function normalizePolicyDoc(raw) {
   if (skills) {
     skills.value = skills.value.filter((e) => {
       if (plugins.has(e.plugin)) return true;
-      warnings.push(`skills.required: ${e.plugin}/${e.skill}: plugin ${e.plugin} is not in plugins.required — entry dropped`);
+      warnings.push(`skills.required: ${e.plugin}/${e.skill}: plugin ${e.plugin} is not in plugins.required; entry dropped`);
       return false;
     });
   }

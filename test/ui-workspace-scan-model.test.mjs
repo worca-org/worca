@@ -164,7 +164,7 @@ test('Re-scan of a pick-less workspace (428 SCAN_MODEL_REQUIRED) opens the windo
     ws: [WS[1]],   // pick-less Beta only
     // The FIRST /scan answers 428; the follow-up (with the picked model) succeeds.
     scanAnswers: (i) => (i === 0
-      ? { status: 428, body: { code: 'SCAN_MODEL_REQUIRED', error: 'This workspace has no scan model saved (or the saved model is no longer available) — choose one to scan.' } }
+      ? { status: 428, body: { code: 'SCAN_MODEL_REQUIRED', error: 'This workspace has no scan model saved (or the saved model is no longer available); choose one to scan.' } }
       : null),
   });
   await open(window, 'wks-b2b2b2b2b2b2000002');
@@ -196,7 +196,7 @@ test('Re-scan of a pick-less workspace (428 SCAN_MODEL_REQUIRED) opens the windo
 test('dismissing the pick-a-model window skips the re-scan with a clear message', async () => {
   const { window, putBodies, scanPosts } = await boot({
     ws: [WS[1]],
-    scanAnswers: () => ({ status: 428, body: { code: 'SCAN_MODEL_REQUIRED', error: 'This workspace has no scan model saved (or the saved model is no longer available) — choose one to scan.' } }),
+    scanAnswers: () => ({ status: 428, body: { code: 'SCAN_MODEL_REQUIRED', error: 'This workspace has no scan model saved (or the saved model is no longer available); choose one to scan.' } }),
   });
   await open(window, 'wks-b2b2b2b2b2b2000002');
   click(window, window.document.querySelector('#ws-detail .ws-rescan'));
@@ -206,7 +206,7 @@ test('dismissing the pick-a-model window skips the re-scan with a clear message'
   assert.equal(window.document.getElementById('scan-model-modal').classList.contains('hidden'), true);
   assert.equal(putBodies.length, 0, 'dismissing writes nothing');
   assert.equal(scanPosts.length, 1, 'the refused POST is not retried');
-  assert.match(window.document.querySelector('#ws-detail .pd-error').textContent, /choose a scan model/, 'the page explains why it did not scan');
+  assert.match(window.document.querySelector('#ws-detail .pd-error').textContent, /choose a scan model/i, 'the page explains why it did not scan');
 });
 
 test('a member change of a pick-less workspace (rescan.needsModel) opens the window; Save PUTs the pick and re-scans with it (autoRescan)', async () => {
@@ -257,7 +257,7 @@ const consent = async (window) => {
 test('a 428 naming codex opens the window on codex, lists codex models only, and Save PUTs the pick with engine codex', async () => {
   const { window, putBodies, scanPosts } = await boot({
     ws: [WS[1]],
-    scanAnswers: (i) => (i === 0 ? { status: 428, body: { code: 'SCAN_MODEL_REQUIRED', engine: 'codex', error: `No scan model is set for ${engineLabel('codex')} — choose one to scan.` } } : null),
+    scanAnswers: (i) => (i === 0 ? { status: 428, body: { code: 'SCAN_MODEL_REQUIRED', engine: 'codex', error: `No scan model is set for ${engineLabel('codex')}; choose one to scan.` } } : null),
   });
   await open(window, 'wks-b2b2b2b2b2b2000002');
   click(window, window.document.querySelector('#ws-detail .ws-rescan'));

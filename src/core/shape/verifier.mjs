@@ -152,11 +152,13 @@ export function shipStopped(featureId, cover, probes, prs, failed = null) {
 /**
  * D7: start the next check when every run is done and every round over, no check is verifying and the latest check is not
  * for this head (checkedHead). Round: after `gaps` the series goes on (round + 1, same extra); otherwise a new series
- * starts at round 1. With every requirement confirmed by a person the check still runs: without one, nothing ships. A
+ * starts at round 1. With no requirement a run owns (none, or every one confirmed by a person) no Verifier run starts: a clean check marked
+ * `skipped: 'no-criteria'` is written for the head instead, so the feature goes on to Ship. With no tip sha for the head
+ * nothing is written. A
  * halted latest check is replaced by a fresh one for the same round, whatever the head. Nothing starts with the flag off
  * (its result would not be recorded), while a run is still `finishing` (its own settle starts the check), or while the
  * feature is shipping.
- * One tx. → {round, ticketId} | null
+ * One tx. → {round, ticketId} | {round, skipped: true} | null
  */
 export function startVerifyCheck(featureId, { by = null, now = Date.now(), finishing = () => false, deps = {} } = {}) {
   if (!shaperSmallRunsOn(deps)) return null;
@@ -177,6 +179,18 @@ export function startVerifyCheck(featureId, { by = null, now = Date.now(), finis
     if (!retry && latest && latest.head && latest.head.pipelineId === head.pipelineId
       && (view.ship.mode || !ENDED.has(latest.state) || checkedHead(f, latest))) return;
     const owned = ownedOf(f);
+    if (!owned.length) {
+      // Nothing for a Verifier run to judge: a check that is clean for the head stands in for the run (D1), so every reader
+      // that needs a check on record for this head still finds one. Without the head's tip the check could never match it.
+      const headSha = tipsOf(f)[head.pipelineId] || null;
+      if (!headSha) return;
+      const round = nextCheckRound(latest);
+      writeChecks(f, [...checks, { round, ticketId: null, pipelineId: null, head: { index: head.index, pipelineId: head.pipelineId },
+        headSha, tips: tipsOf(f), state: 'clean', skipped: 'no-criteria', result: null, gapRuns: [], extra: 0,
+        fixCycles: fixCyclesOf(f.id), at: iso(now) }], now);
+      out = { round, skipped: true };
+      return;
+    }
     const series = latest && latest.state === 'gaps';
     const round = retry ? retry.round : nextCheckRound(latest);
     const extra = retry ? retry.extra || 0 : series ? latest.extra || 0 : 0;
@@ -524,6 +538,12 @@ export function verifyAfterSettled(state, deps = {}) {
     if (!shaperSmallRunsOn(deps) || !state || !state.id || !(state.status === 'done' || HALTED_RUN.has(state.status))) return undefined;
     const tick = () => { try { if (deps.tick) deps.tick(); } catch { /* a hint only */ } };
     const paint = (fid) => { try { if (deps.broadcastFeature) deps.broadcastFeature(fid); } catch { /* a hint only */ } };
+    const offerLast = (fid) => {
+      if (!deps.offerShip) return undefined;
+      const last = featureView(fid)?.slices.at(-1)?.pipelineId || null;
+      return Promise.resolve().then(() => deps.offerShip(last))
+        .catch((err) => console.error(`[worca-ui] ship card failed: ${err?.message || err}`));
+    };
     const vc = verifyCheckOfPipeline(state.id);
     if (vc && state.status !== 'done') { paint(vc.featureId); return undefined; }
     if (vc) {
@@ -540,16 +560,16 @@ export function verifyAfterSettled(state, deps = {}) {
         && startVerifyCheck(f.id, { finishing: deps.finishing, deps });
       paint(vc.featureId);
       if (r.added.length || again) tick();
-      if (again) return undefined;
-      if (!ENDED.has(r.check.state) || !deps.offerShip) return undefined;
-      const last = featureView(vc.featureId)?.slices.at(-1)?.pipelineId || null;
-      return Promise.resolve().then(() => deps.offerShip(last))
-        .catch((err) => console.error(`[worca-ui] ship card failed: ${err?.message || err}`));
+      if (again && !again.skipped) return undefined;
+      if (!again && !ENDED.has(r.check.state)) return undefined;
+      return offerLast(vc.featureId);
     }
     const at = featureOfPipeline(roundOrigin(state.id));
     if (!at || !at.featureId || !smallRunsOfFeature(at.featureId)) return undefined;
-    if (startVerifyCheck(at.featureId, { finishing: deps.finishing, deps })) { paint(at.featureId); tick(); }
-    return undefined;
+    const started = startVerifyCheck(at.featureId, { finishing: deps.finishing, deps });
+    if (started) { paint(at.featureId); tick(); }
+    // A skip is no Verifier run: a slice's settle gets its Ship offer from afterRunSettled, a round's is made here.
+    return started && started.skipped && roundOrigin(state.id) !== state.id ? offerLast(at.featureId) : undefined;
   } catch (err) {
     console.error(`[worca-ui] verifier failed: ${err?.message || err}`);
     return undefined;
@@ -794,6 +814,7 @@ export function verifyView(f, live = () => null, slices = null, finishing = () =
     state, round, ...(rule ? { fixRuns: fixRunsOf(f.outline, round) } : {}), fixCycles: Number.isInteger(c.fixCycles) ? c.fixCycles : fixCyclesOf(f.id),
     held: c.result && Array.isArray(c.result.held) ? c.result.held.length : 0,
     owned: ownedOf(f).length,
+    ...(c.skipped ? { skipped: true } : {}),
     // Slice 8 (D11): the run of each gap by id; a check stored before the gate aligns them by position.
     gaps: gaps.map((g, i) => {
       const run = c.gapRunOf && typeof c.gapRunOf === 'object' ? c.gapRunOf[g.id] : c.gapRuns?.[i];

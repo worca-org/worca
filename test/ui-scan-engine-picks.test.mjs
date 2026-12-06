@@ -96,11 +96,11 @@ test('scanPickToSend: engine-free only for an untouched Claude pick with no stor
 
 test('scanNoteText: the Models-page note, the off-Claude notes, nothing on Claude', () => {
   const L = engineLabel('codex');
-  assert.equal(scanNoteText({ engine: 'codex', listEmpty: true, untouched: true, hasPickForEngine: false }), `No model in your catalog runs on ${L} — add one on the Models page.`);
+  assert.equal(scanNoteText({ engine: 'codex', listEmpty: true, untouched: true, hasPickForEngine: false }), `No model in your catalog runs on ${L}; add one on the Models page.`);
   assert.equal(scanNoteText({ engine: 'codex', listEmpty: false, untouched: false, hasPickForEngine: false }), `Project agents run on the scan model on ${L}.`);
   assert.equal(scanNoteText({ engine: 'codex', listEmpty: false, untouched: true, hasPickForEngine: true }), `Project agents run on the scan model on ${L}.`);
   assert.equal(scanNoteText({ engine: 'codex', listEmpty: false, untouched: true, hasPickForEngine: false }),
     `Project agents run on the scan model on ${L}. Until you change a field, the scan uses ${L}'s Workspace scan setting, else your Everyday tasks role, else ${L}'s default.`);
   assert.equal(scanNoteText({ engine: 'claude', listEmpty: false, untouched: true, hasPickForEngine: false }), '');
-  assert.equal(scanNoteText({ engine: 'claude', listEmpty: true, untouched: true, hasPickForEngine: false }), `No model in your catalog runs on ${engineLabel('claude')} — add one on the Models page.`);
+  assert.equal(scanNoteText({ engine: 'claude', listEmpty: true, untouched: true, hasPickForEngine: false }), `No model in your catalog runs on ${engineLabel('claude')}; add one on the Models page.`);
 });

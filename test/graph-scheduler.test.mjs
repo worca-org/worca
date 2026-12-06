@@ -427,8 +427,8 @@ test('10 quiescence without an End token resolves done with the warning', async 
   // output whose token had nowhere to go — here the checker's CLEAN arm, which this
   // fixture leaves unwired on purpose.
   assert.deepEqual(st.warnings, [
-    'finished at quiescence — End not reached',
-    'dead-ended output: n_check.pass — fired with no wire',
+    'finished at quiescence: End not reached',
+    'dead-ended output: n_check.pass: fired with no wire',
   ]);
 });
 
@@ -471,8 +471,8 @@ test('10b the dead-end set rides the snapshot: a resumed run still names it', as
   const st = second.scheduler.getState();
   assert.equal(st.endReached, false);
   assert.deepEqual(st.warnings, [
-    'finished at quiescence — End not reached',
-    'dead-ended outputs: n_check.pass, n_hold.done — fired with no wire',
+    'finished at quiescence: End not reached',
+    'dead-ended outputs: n_check.pass, n_hold.done: fired with no wire',
   ], 'the restored dead end is named beside the one the resumed leg found');
 });
 

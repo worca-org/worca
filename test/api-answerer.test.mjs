@@ -55,14 +55,14 @@ test('PUT architect, then GET returns architect', async () => {
   assert.deepEqual(await get(), { lead: 'architect' });
 });
 
-test('PUT boss is refused with 400 BAD_LEAD and settings.json is unchanged', async () => {
+test('PUT boss is refused with 400 BAD_LEAD and settings.json is unchanged', () => withFlags(undefined, async () => {
   const before = settingsBytes();
   const r = await put({ lead: 'boss' });
   assert.equal(r.status, 400);
   assert.deepEqual(await r.json(), { error: { code: 'BAD_LEAD', message: 'Pick one of: product, architect, ux, qa, security, devops' } });
   assert.equal(settingsBytes(), before);
   assert.deepEqual(await get(), { lead: 'architect' });
-});
+}));
 
 test('per person: two signed-in names keep two leads', async () => {
   process.env.WORCA_IDENTITY_HEADER = 'x-test-user';
@@ -80,7 +80,7 @@ test('per person: two signed-in names keep two leads', async () => {
 test('PUT compliance: 400 BAD_LEAD with the flag off, 200 on; after the flag goes off, GET reads lead null', async () => {
   const prevFlags = process.env.WORCA_FLAGS;
   try {
-    delete process.env.WORCA_FLAGS;
+    process.env.WORCA_FLAGS = '-shaperSmallRuns';
     const off = await put({ lead: 'compliance' });
     assert.equal(off.status, 400);
     const offBody = await off.json();
@@ -93,7 +93,7 @@ test('PUT compliance: 400 BAD_LEAD with the flag off, 200 on; after the flag goe
     assert.deepEqual(await get(), { lead: 'compliance' });
     const bad = await (await put({ lead: 'boss' })).json();
     assert.match(bad.error.message, /compliance/, 'the refusal lists the leads the flag allows');
-    delete process.env.WORCA_FLAGS;
+    process.env.WORCA_FLAGS = '-shaperSmallRuns';
     assert.deepEqual(await get(), { lead: null });
   } finally {
     if (prevFlags === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prevFlags;
@@ -131,7 +131,7 @@ test('POST /api/run with no shape.lead: the saved lead with the flag on, Product
     writeFileSync(join(home, '.worca-cc', 'settings.json'), JSON.stringify(map));
     assert.deepEqual(await get(), { lead: null });
     assert.equal((await startShaped()).lead, 'product');
-    delete process.env.WORCA_FLAGS;
+    process.env.WORCA_FLAGS = '-shaperSmallRuns';
     assert.equal((await startShaped()).lead, undefined);
   } finally {
     if (prevFlags === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prevFlags;
@@ -147,7 +147,7 @@ function seedProfiles(map) {
 }
 async function withFlags(value, fn) {
   const prev = process.env.WORCA_FLAGS;
-  if (value === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = value;
+  if (value === undefined) process.env.WORCA_FLAGS = '-shaperSmallRuns'; else process.env.WORCA_FLAGS = value;
   try { await fn(); } finally {
     if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev;
   }

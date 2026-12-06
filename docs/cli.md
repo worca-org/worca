@@ -61,6 +61,13 @@ worca workflow import my-flow.json
 worca workflow export wf_my-flow --format plugin --target ./my-flow-plugin
 worca workflow export wf_my-flow --format plugin --marketplace <id> --dry-run
 
+# marketplaces: a git repo of plugins
+worca marketplace add owner/repo        # or a GitHub URL or a local git path
+worca marketplace list                  # ids, and how many plugins each lists
+worca marketplace refresh [id]
+worca marketplace remove <id>           # installed plugins stay
+worca plugin install <name> [--marketplace <id>]
+
 # scripts: list, scaffold and test a script card — no server needed
 worca script list
 worca script new runTests --runtime shell

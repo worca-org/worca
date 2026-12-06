@@ -427,6 +427,16 @@ test('a #running/ link from chat history for a finished run opens its saved page
       const toasts = [...window.document.querySelectorAll('.toast.info')].filter((t) => t.textContent.includes('no longer open'));
       assert.equal(toasts.length, 1);
     } },
+    { name: 'a known run without a link (empty 200): #runs and one info toast', run: async () => {
+      const route = (u) => (u.includes('/api/run-links/') ? answer(200, { pipelineId: null, historyKey: null }) : undefined);
+      const { window, recv } = await boot({ url: 'http://localhost:4317/#running/run-old-1', route });
+      await settle(window);
+      recv({ type: 'hello', runs: [] });
+      await settle(window, 6);
+      assert.equal(window.location.hash, '#runs');
+      const toasts = [...window.document.querySelectorAll('.toast.info')].filter((t) => t.textContent.includes('no longer open'));
+      assert.equal(toasts.length, 1);
+    } },
     { name: 'the person moved on before the answer: no navigation', run: async () => {
       let release;
       const route = (u) => (u.includes('/api/run-links/') ? new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => ({ pipelineId: 'p-chat', historyKey: 'k' }) }); }) : undefined);

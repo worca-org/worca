@@ -172,7 +172,7 @@ test('a Team action on a present doc forgets the skills it no longer lists — n
 test('Forget: unlisted skills while the doc still requires any; the whole record once it requires nothing; 409 on a list it cannot read', async () => {
   put('sets', { ...sets(), teams: { [HOME]: { ...sets().teams[HOME], skills: { ...sets().teams[HOME].skills, [ID(DEPLOY)]: { enabled: true, consent: skillConsentHash(DEPLOY) } } } } });
   cache(policy([NOTES]), ['skills.required: acme/Bad: skill "Bad" is not a valid skill name — entry dropped']);
-  await assert.rejects(() => teamForget(HOME), { status: 409, message: `this Worca cannot read every skill the policy of ${HOME} lists — nothing was removed` });
+  await assert.rejects(() => teamForget(HOME), { status: 409, message: `this Worca cannot read every skill the policy of ${HOME} lists; nothing was removed` });
   assert.equal(Object.keys(sets().teams[HOME].skills).length, 2);
   cache(policy([NOTES]));
   await teamForget(HOME);

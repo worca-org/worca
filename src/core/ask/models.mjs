@@ -222,8 +222,8 @@ export function createAskModels({
         if (m.needsSignIn) {
           entry.needsSignIn = true;
           const row = isOpenRouterModel(m.id) ? 'OpenRouter' : PROVIDER_ROW[m.bridged] || m.bridged;
-          entry.signInMessage = m.signInReason === 'no_key' ? `No API key for ${row} — Models › Providers › ${row}.`
-            : `Not signed in to ${row} — Models › Providers › ${row}.`;
+          entry.signInMessage = m.signInReason === 'no_key' ? `No API key for ${row}: Models › Providers › ${row}.`
+            : `Not signed in to ${row}: Models › Providers › ${row}.`;
         }
       }
       // With the credential broker on, plugin secrets are never read: the broker's key

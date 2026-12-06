@@ -414,7 +414,7 @@ test('slice 12: a marked feature\'s Verifier line says "1 changed criterion" wit
   const lineOf = async ({ marked = true, on = true, tag }) => {
     process.env.WORCA_MOCK_VERIFY = JSON.stringify([['R-po-2']]);
     const prev = process.env.WORCA_FLAGS;
-    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns';
     try {
       const h = start({ ref: { texts: TEXTS, featureId: verifiedFeature({ marked }) }, tag,
         on: { gate: reply(decide({ id: 'R-po-2', answer: 'change', text: 'requirement 2, new words' })) } });

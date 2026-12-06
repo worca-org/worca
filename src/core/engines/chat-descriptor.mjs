@@ -72,7 +72,7 @@ export function makeChatDescriptor({
     listRates: typeof listRates === 'function' ? listRates : () => null,
     resumeNotFound,
     notReady: Object.freeze({ code: `${engine}-not-ready`, docsUrl: engineSetupDocs(engine), prefix: `${short} isn't ready`, setupLabel: `${short} setup`, flag: notReadyFlag || `${engine}Setup` }),
-    shellTrippedMessage: shellTrippedMessage || `${label} tried to run a shell command although it was given none — worca stopped the turn.`,
+    shellTrippedMessage: shellTrippedMessage || `${label} tried to run a shell command although it was given none; worca stopped the turn.`,
     images: chat.images === true, pdfs: chat.pdfs === true, turnImages: turnImages === true,
     titles: titles === true,
     metaTools: Object.freeze([...metaTools]),

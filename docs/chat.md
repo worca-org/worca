@@ -229,6 +229,6 @@ Whisper and Kokoro run in the browser, so audio never leaves the computer. You c
 own speech server. Voice needs `https://` or `localhost`. It listens in about 99 languages, and the built-in voice
 speaks English. See [Voice mode](speech.md) and [Voice languages](speech-languages.md).
 
-![The Chat page with its chat list: a finished "Paginate the search endpoint" run card for nimbus-crm with elapsed time, cost, its workflow graph and the result — Ready to ship, +29 −2 across 4 files, the top changed files listed — then a follow-up answer about the docs repository](screenshots/ask-worca.png)
+![The Chat page with its chat list: a finished "Paginate the search endpoint" run card for nimbus-crm with elapsed time, cost, its workflow graph and the result (Ready to ship, +29 −2 across 4 files, the top changed files listed) then a follow-up answer about the docs repository](screenshots/ask-worca.png)
 
 ![Chat agent mode: the chat "Run the CRM tests" with a Command card for npm test in nimbus-crm · main, exit 0, its 13-line output open showing one passing test, and the answer below it, beside the Terminal pane on the right with the chat's tab and the same bash session's npm test output](screenshots/ask-terminal.png)

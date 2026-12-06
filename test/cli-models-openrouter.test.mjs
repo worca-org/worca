@@ -96,7 +96,7 @@ test('set openrouter: a field the block does not have and a non-boolean allowFal
 test('test openrouter: reachable, the key\'s limits on one line, the key never printed', async () => {
   const { code, text } = await run(['test', 'openrouter']);
   assert.equal(code, 0);
-  assert.match(text, /✓ openrouter reachable — 5 models listed/);
+  assert.match(text, /✓ openrouter reachable: 5 models listed/);
   assert.match(text, /credit \$10\.00 of \$10\.00 left · free-model requests today 1000 \/ 1000/);
   assert.ok(!text.includes(SECRET) && !text.includes('sk-or'), 'neither the key nor its label');
   // A key OpenRouter rejects fails the test even though the model list (keyless) answered.

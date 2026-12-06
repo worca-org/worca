@@ -167,7 +167,7 @@ test('a usage limit on a role slice that runs on a provider model names that pro
   const res = await limitedRun('security');
   assert.equal(res.status, 'paused', res.error);
   assert.equal(res.reason, 'usage_limit');
-  assert.match(res.detail, /^OpenAI-compatible limit — /);
+  assert.match(res.detail, /^OpenAI-compatible limit: /);
   assert.equal(res.limitEngine, null, 'another harness on the same provider would hit it too');
 });
 
@@ -176,7 +176,7 @@ test('a usage limit on a role slice that runs on the node\'s model is the sign-i
   assert.equal(res.status, 'paused', res.error);
   assert.equal(res.reason, 'usage_limit');
   assert.equal(res.limitEngine, 'claude');
-  assert.doesNotMatch(res.detail, /limit — /);
+  assert.doesNotMatch(res.detail, /limit: /);
 });
 
 // ── dispositions and counts (#990 slice 3): any sink answers in the dispositions file the findings name ──

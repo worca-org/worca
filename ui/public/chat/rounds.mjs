@@ -2,13 +2,13 @@
 // extras) and its stopped watch (snap.watch). Pure: the controller hands each round's live snapshot through `snapOf`.
 // The live round's status line is runModel's (its `round` input, from liveRound), not this module's.
 import { roundText } from '../../../src/shared/shape/feature-log.mjs';
-import { watchStoppedText } from './pr-watch-words.mjs';
+import { watchStoppedText, watchWaitingText } from './pr-watch-words.mjs';
 
 /** @returns {{log: Array<{key: string, run: null, text: string, detail: string[]}>, watch: {text: string, prUrl: string|null}|null}} */
 export function roundsModel(snap) {
   const list = (snap && Array.isArray(snap.rounds)) ? snap.rounds : [];
   const lastFix = [...list].reverse().find((r) => r.by === 'watch');
-  const wText = watchStoppedText(snap && snap.watch, lastFix ? lastFix.kinds : []);
+  const wText = watchStoppedText(snap && snap.watch, lastFix ? lastFix.kinds : []) || watchWaitingText(snap && snap.watch);
   const watch = wText ? { text: wText, prUrl: snap.watch.prUrl || null } : null;
   if (!list.length) return { log: [], watch };
   const log = [{ key: 'round-1', run: null, text: roundText(1, snap.title || ''), detail: [] },

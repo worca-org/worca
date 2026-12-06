@@ -9,6 +9,8 @@ import { runPageOn } from './helpers/run-page-boot.mjs';
 import { composerAddons } from '../ui/public/chat/extensions.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { applyFlags } from '../ui/public/flags.mjs';
+import { takeStart } from '../ui/public/design/library.mjs';
+import { _resetDesignStartSettings } from '../ui/public/design/start-settings.mjs';
 
 const app = useSharedApp({ before, beforeEach, after });
 const openRunPage = runPageOn(app);
@@ -25,7 +27,7 @@ const HROW = (o) => ({ id: 'aaaa0001', title: 'T', status: 'done', startedAt: '2
   totalCostUsd: 0.5, totalActiveMs: 60000, mtime: Date.parse('2026-10-10T11:00:00.000Z'), projectKey: 'k1', projectName: 'Proj A', projectDir: '/tmp/p', ...o });
 
 const SITE = { key: 'site-00000001', name: 'site', path: '/w/p/site', displayPath: '/w/p/site', exists: true, vcs: 'none' };
-function arms({ history = [], threads = [], settings = { chat: { scriptTools: false } }, sources = [], workflows = [], create = false, design = null } = {}) {
+function arms({ history = [], threads = [], settings = { chat: { scriptTools: false } }, sources = [], workflows = [], create = false, design = null, gear = false } = {}) {
   return (url, opts = {}) => {
     if (create && url === '/api/projects/create') {
       const b = JSON.parse(opts.body || '{}');
@@ -34,6 +36,9 @@ function arms({ history = [], threads = [], settings = { chat: { scriptTools: fa
       return Promise.resolve({ ok: true, status: 201, json: async () => ({ project: p, projects: [p], root: '/w/p', rootDisplay: '/w/p' }) });
     }
     if (design && url === '/api/design' && String(opts.method || 'GET').toUpperCase() === 'POST') return design(opts);
+    if (gear && url.startsWith('/api/design/models')) return ok({ engine: 'claude', label: 'Claude Code', efforts: [], models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: [] }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', efforts: [] }],
+      picks: {}, defaults: { lead: { model: 'claude-opus-5-5', effort: '', source: 'default' }, builder: { model: 'claude-opus-5-5', effort: '', source: 'default' } } });
+    if (gear && url === '/api/images') return ok({ configured: true, model: 'img-1' });
     if (url === '/api/history') return ok({ pipelines: history, ghAvailable: false, prHosts: {} });
     if (url.startsWith('/api/ask/threads?limit=')) return ok({ threads, total: threads.length });
     if (url === '/api/settings') return ok(settings);
@@ -121,6 +126,141 @@ test('a Pitch deck card starts a design: chip, verb and placeholder, then POST /
   assert.equal(lead.querySelector('.chat-design-format'), null, 'the chip is spent');
 });
 
+const createdGated = (bodies) => (opts) => {
+  bodies.push(JSON.parse(opts.body));
+  if (bodies.length === 1) return Promise.resolve({ ok: false, status: 409, json: async () => ({ error: 'x', code: 'engine-gated', overridable: true, engine: 'codex', label: 'OpenAI Codex', reasons: ['x'], notes: [] }) });
+  return Promise.resolve({ ok: true, status: 201, json: async () => ({ design: { id: 'd_x' }, threadId: null }) });
+};
+const created = (bodies) => (opts) => { bodies.push(JSON.parse(opts.body)); return Promise.resolve({ ok: true, status: 201, json: async () => ({ design: { id: 'd_x' }, threadId: null }) }); };
+
+test('a gated Pitch deck card opens the allow dialog in place; Allow re-posts with allowUnguarded and the engine; Cancel keeps the chip and the text', async () => {
+  const bodies = [];
+  const gate = { error: 'Codex runs unguarded.', code: 'engine-gated', overridable: true, engine: 'codex', label: 'OpenAI Codex', reasons: ['Codex runs unguarded.'], notes: [] };
+  const ctx = await bootChat({ design: (opts) => {
+    bodies.push(JSON.parse(opts.body));
+    if (bodies.length < 3) return Promise.resolve({ ok: false, status: 409, json: async () => gate });
+    return Promise.resolve({ ok: true, status: 201, json: async () => ({ design: { id: 'd_x' }, threadId: null }) });
+  } }, { designOn: true });
+  const doc = ctx.window.document;
+  pickTab(doc, 'design');
+  card(doc, 'pitch').click();
+  const input = doc.querySelector('[data-chat-page] .ask-input');
+  input.value = 'Seed round deck';
+  doc.querySelector('[data-chat-page] [data-ask-send]').click();
+  await ctx.settle(10);
+  const dialog = () => doc.querySelector('.dz-gate-modal');
+  assert.ok(dialog(), 'the allow dialog opens in place');
+  assert.equal(bodies.length, 1);
+  [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Cancel').click();
+  await ctx.settle(6);
+  assert.equal(dialog(), null);
+  assert.ok(doc.querySelector('[data-chat-page] [data-chat-composer-lead] .chat-design-format'), 'the chip stays');
+  assert.equal(input.value, 'Seed round deck', 'and the text');
+  doc.querySelector('[data-chat-page] [data-ask-send]').click();
+  await ctx.settle(10);
+  [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Allow unguarded').click();
+  await ctx.settle(10);
+  assert.equal(bodies.length, 3);
+  assert.deepEqual([bodies[2].allowUnguarded, bodies[2].engine], [true, 'codex']);
+});
+
+test('an armed card shows the gear; Build fast off reaches POST /api/design as fast:false', async () => {
+  _resetDesignStartSettings();
+  const bodies = [];
+  const ctx = await bootChat({ design: created(bodies) }, { designOn: true });
+  const doc = ctx.window.document;
+  const lead = () => doc.querySelector('[data-chat-page] [data-chat-composer-lead]');
+  assert.equal(lead().querySelector('.dz-set'), null, 'no gear before a format is armed');
+  pickTab(doc, 'design');
+  card(doc, 'pitch').click();
+  assert.ok(lead().querySelector('.chat-design-format .dz-set'), 'the gear beside the chip');
+  const fast = lead().querySelector('.dz-fast-input');
+  assert.equal(fast.checked, true);
+  fast.click();
+  doc.querySelector('[data-chat-page] .ask-input').value = 'Seed round deck';
+  doc.querySelector('[data-chat-page] [data-ask-send]').click();
+  await ctx.settle(10);
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].fast, false);
+  assert.equal(lead().querySelector('.dz-set'), null, 'the gear goes with the chip');
+  _resetDesignStartSettings();
+});
+
+test('the gear\'s Lead model and Pictures reach POST /api/design through app.js\'s startDesign forward', async () => {
+  _resetDesignStartSettings();
+  const bodies = [];
+  const ctx = await bootChat({ design: created(bodies), gear: true }, { designOn: true });
+  const doc = ctx.window.document;
+  const lead = () => doc.querySelector('[data-chat-page] [data-chat-composer-lead]');
+  pickTab(doc, 'design');
+  card(doc, 'pitch').click();
+  await ctx.settle(8);
+  lead().querySelector('.dz-set-btn').click();
+  lead().querySelector('.dz-model-btn[data-role="lead"]').click();
+  const menu = doc.querySelector('.ask-pop-model:not([hidden])');
+  assert.ok(menu, 'the model menu opens');
+  [...menu.querySelectorAll('.ask-model-item')].find((b) => b.textContent.trim() === 'Sonnet 5.5').click();
+  await ctx.settle(6);
+  const pics = lead().querySelector('.dz-pics-input');
+  assert.ok(pics, 'the Pictures switch is shown');
+  pics.click();
+  doc.querySelector('[data-chat-page] .ask-input').value = 'Seed round deck';
+  doc.querySelector('[data-chat-page] [data-ask-send]').click();
+  await ctx.settle(10);
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].pictures, false, 'Pictures off');
+  assert.equal(bodies[0].models.lead.model, 'claude-sonnet-5-5', 'the Lead pick');
+  _resetDesignStartSettings();
+});
+
+test('the gear\'s engine reaches the gate: Use Claude keeps the Lead pick when the picks were made on Claude', async () => {
+  _resetDesignStartSettings();
+  const bodies = [];
+  const ctx = await bootChat({ design: createdGated(bodies), gear: true }, { designOn: true });
+  const doc = ctx.window.document;
+  const lead = () => doc.querySelector('[data-chat-page] [data-chat-composer-lead]');
+  pickTab(doc, 'design');
+  card(doc, 'pitch').click();
+  await ctx.settle(8);
+  lead().querySelector('.dz-set-btn').click();
+  lead().querySelector('.dz-model-btn[data-role="lead"]').click();
+  [...doc.querySelector('.ask-pop-model:not([hidden])').querySelectorAll('.ask-model-item')].find((b) => b.textContent.trim() === 'Sonnet 5.5').click();
+  await ctx.settle(6);
+  doc.querySelector('[data-chat-page] .ask-input').value = 'Seed round deck';
+  doc.querySelector('[data-chat-page] [data-ask-send]').click();
+  await ctx.settle(10);
+  [...doc.querySelectorAll('.dz-gate-modal button')].find((b) => b.textContent === 'Use Claude').click();
+  await ctx.settle(10);
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[1].engine, 'claude');
+  assert.equal(bodies[1].models?.lead?.model, 'claude-sonnet-5-5', 'the picks were made on claude: they stay');
+  _resetDesignStartSettings();
+});
+
+test('a Pitch deck send with a file: POST /api/design, the file is kept for the design\'s first message, the composer\'s chips go, no message in the home chat', async () => {
+  const bodies = [];
+  const ctx = await bootChat({ design: created(bodies) }, { designOn: true });
+  const win = ctx.window;
+  const doc = win.document;
+  pickTab(doc, 'design');
+  card(doc, 'pitch').click();
+  const fileInput = doc.querySelector('[data-chat-page] input[type="file"]');
+  Object.defineProperty(fileInput, 'files', { value: [new win.File(['brand notes'], 'brand.md', { type: 'text/markdown' })], configurable: true });
+  fileInput.dispatchEvent(new win.Event('change'));
+  await ctx.settle(8);
+  assert.deepEqual([...doc.querySelectorAll('[data-chat-page] .ask-chip-name')].map((n) => n.textContent), ['brand.md']);
+  doc.querySelector('[data-chat-page] .ask-input').value = 'Seed round deck';
+  doc.querySelector('[data-chat-page] [data-ask-send]').click();
+  await ctx.settle(10);
+  assert.equal(bodies.length, 1);
+  const kept = takeStart('d_x');
+  assert.equal(kept.text, 'Seed round deck');
+  assert.deepEqual(kept.files.map((f) => f.name), ['brand.md']);
+  assert.equal(Buffer.from(kept.files[0].dataBase64, 'base64').toString(), 'brand notes');
+  assert.deepEqual([...doc.querySelectorAll('[data-chat-page] .ask-chip-name')], [], 'the chips went with the send');
+  assert.equal(ctx.calls.some((c) => /\/messages$/.test(c.url) && String(c.opts?.method || '').toUpperCase() === 'POST'), false, 'no message in the home chat');
+});
+
 test('setting a format clears the intent and the reverse', async () => {
   const ctx = await bootChat({}, { designOn: true });
   const doc = ctx.window.document;
@@ -158,6 +298,25 @@ test('leaving Chat drops an armed design format: Runs and back shows no chip, an
   assert.ok(newBtn, 'precondition: the New chat button exists');
   newBtn.dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true, cancelable: true }));
   assert.equal(lead.querySelector('.chat-design-format'), null, 'New chat drops the format');
+});
+
+test('Your designs opens the designs list: the hash is #chat/new/design/all and the start page shows its full grid', async () => {
+  const TEN = Array.from({ length: 10 }, (_, i) => ({ id: `d_${String(i + 1).padStart(12, '0')}`, title: `Design ${i + 1}`, kind: 'web', status: 'done', updatedAt: '2026-11-05T10:00:00Z', costUsd: 0, thumb: null }));
+  const ctx = await bootApp({ fetchHandler: (url, opts = {}) => (String(opts.method || 'GET').toUpperCase() === 'GET' && url === '/api/design'
+    ? Promise.resolve({ ok: true, status: 200, json: async () => TEN, text: async () => JSON.stringify(TEN) }) : arms({})(url, opts)) });
+  applyFlags({ design: true }, ctx.window.document);
+  ctx.go('chat/new');
+  await ctx.settle(6);
+  const doc = ctx.window.document;
+  pickTab(doc, 'design');
+  const link = doc.querySelector('[data-chat-home] a.chat-feat-designs');
+  assert.equal(link.textContent, 'Your designs');
+  link.dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  if (ctx.window.location.hash !== '#chat/new/design/all') ctx.window.location.hash = link.getAttribute('href');   // jsdom does not follow an anchor's default action
+  await ctx.settle(10);
+  assert.equal(ctx.window.location.hash, '#chat/new/design/all');
+  const slot = doc.querySelector('.chat-page[data-view="design"] [data-chat-design]');
+  assert.deepEqual([slot.querySelectorAll('.dz-designs a.dz-tile').length, slot.querySelector('[data-dz-show-all]').textContent], [10, 'Show fewer']);
 });
 
 test('design flag off: no Design tab', async () => {

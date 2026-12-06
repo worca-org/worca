@@ -114,7 +114,7 @@ test('j/k. a placeholder candidate stays as-is with an explanation naming the pa
   assert.match(msg, /placeholder/);
   assert.ok(msg.includes(COPILOT_NESTED));
   assert.ok(msg.includes('WORCA_COPILOT_BIN'));
-  assert.ok(msg.startsWith(`"copilot" resolves to a script shim (${SHIM}) — the npm install of GitHub Copilot CLI. `));
+  assert.ok(msg.startsWith(`"copilot" resolves to a script shim (${SHIM}), the npm install of GitHub Copilot CLI. `));
 });
 
 test('l. a shim run by another interpreter stays as-is; the hint names the env var', () => {

@@ -96,7 +96,7 @@ export function cloneEventPrompt({ cardId, state, card = {}, result = null }) {
 /** The user-row notice above the event turn. */
 export function cloneNoticeText({ state, card = {}, result = null }) {
   const s = clip(card.summary, 160);
-  if (state === 'declined') return `Declined — ${s}`;
-  if (state === 'failed') return `Could not clone — ${s}: ${clip(result?.error || 'unknown error', 200)}`;
-  return `Cloned — ${s}${result?.project?.path ? ` · ${clip(result.project.path, 200)}` : ''}`;
+  if (state === 'declined') return `Declined: ${s}`;
+  if (state === 'failed') return `Could not clone (${s}): ${clip(result?.error || 'unknown error', 200)}`;
+  return `Cloned: ${s}${result?.project?.path ? ` · ${clip(result.project.path, 200)}` : ''}`;
 }

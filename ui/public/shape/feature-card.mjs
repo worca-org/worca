@@ -4,7 +4,7 @@
 // head, status line, bars and member rows. Plus the painter for the run card's step log slot. s3: it owns
 // SLICE_STATE_LABELS and the controls feature-actions.mjs paints.
 import { stepKind, isRequirementsAsk } from './step-card.mjs';
-import { watchStoppedText } from '../chat/pr-watch-words.mjs';
+import { watchStoppedText, watchWaitingText } from '../chat/pr-watch-words.mjs';
 import { icon } from '../icons.mjs';
 import { buildCheckRows } from './check-row.mjs';
 import { FEATURE_KIND } from '../run-status-card.mjs';
@@ -108,7 +108,7 @@ export function featureCardModel({ own = null, card = null, snapOf = () => null 
   const ideas = (view.notes && view.notes.ideas) || 0;
   const watched = slices.find((s) => s.watch);
   const lastFix = watched ? [...(watched.rounds || [])].reverse().find((r) => r.by === 'watch') : null;
-  const wText = watched ? watchStoppedText(watched.watch, lastFix ? lastFix.kinds : []) : null;
+  const wText = watched ? watchStoppedText(watched.watch, lastFix ? lastFix.kinds : []) || watchWaitingText(watched.watch) : null;
   // The slice rows' Requirements folds: each reviewed slice's check, keyed as renderMemberRows keys a member.
   const requirementChecks = Object.fromEntries(slices.filter((s) => s.requirements && s.requirements.check && (s.pipelineId || s.ticketId))
     .map((s) => [s.pipelineId || s.ticketId, s.requirements.check]));

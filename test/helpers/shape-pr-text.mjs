@@ -16,10 +16,10 @@ import { createPrAutoFinisher } from '../../src/core/pr-auto-finish.mjs';
 import { buildRunReport, renderIssueBodyFull } from '../../src/core/run-report.mjs';
 import { tmpDir } from './tmp.mjs';
 
-/** Runs `fn` with WORCA_FLAGS set to shaperSmallRuns (`on`) or unset, and restores it after. */
+/** Runs `fn` with WORCA_FLAGS set to shaperSmallRuns (`on`) or -shaperSmallRuns, and restores it after. */
 export const withFlag = async (on, fn) => {
   const prev = process.env.WORCA_FLAGS;
-  try { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS; return await fn(); }
+  try { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns'; return await fn(); }
   finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
 };
 

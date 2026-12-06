@@ -30,7 +30,7 @@ after(() => rmSync(root, { recursive: true, force: true }));
 before(() => { getDb(); });
 
 const SMALL_ON = { WORCA_FLAGS: 'shaperSmallRuns' };
-const SMALL_OFF = { WORCA_FLAGS: undefined };
+const SMALL_OFF = { WORCA_FLAGS: '-shaperSmallRuns' };
 const ON = { flagEnabled: () => true };
 const OFF = { flagEnabled: () => false };
 

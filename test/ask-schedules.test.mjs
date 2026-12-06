@@ -217,7 +217,7 @@ test('schedule cards: decline/apply on a one-off; edit/delete on a series', asyn
       assert.equal(res.body.block.state, 'declined');
       assert.equal((await (await fetch(`${base}/api/schedules/${runId}`)).json()).item.runAt, at, 'decline changed nothing');
       let snap = await snapshot(t.id);
-      assert.ok(snap.messages.some((m) => (m.blocks || []).some((b) => b.kind === 'notice' && /^Declined — Move "Upgrade deps"/.test(b.text))), 'the notice row');
+      assert.ok(snap.messages.some((m) => (m.blocks || []).some((b) => b.kind === 'notice' && /^Declined: Move "Upgrade deps"/.test(b.text))), 'the notice row');
 
       // move again → apply: the ticket moves, the card says so, the event turn answers.
       ({ cards } = await turn(t.id, `move ${runId} a bit later`));

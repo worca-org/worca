@@ -159,7 +159,7 @@ test('support: every lockdown flag in --help and the verified version, else a re
   assert.deepEqual(await qwenAskSupport({ bin: helpBin(dir, 'q1', { version: '0.26.1', help: qHelp }) }), {});
   assert.match((await qwenAskSupport({ bin: helpBin(dir, 'q2', { version: '0.25.0', help: qHelp }) })).refusal, /0\.25\.0; a chat needs Qwen Code 0\.26\.1 or newer/);
   assert.match((await qwenAskSupport({ bin: helpBin(dir, 'q3', { version: '0.27.0', help: '  --core-tools x' }) })).refusal, /has no --exclude-tools, --allowed-mcp-server-names/);
-  assert.match((await qwenAskSupport({ bin: join(dir, 'missing') })).refusal, /cannot run .* \(ENOENT\) — install Qwen Code/);
+  assert.match((await qwenAskSupport({ bin: join(dir, 'missing') })).refusal, /cannot run .* \(ENOENT\): install Qwen Code/);
   const gHelp = '      --admin-policy  x\n      --allowed-mcp-server-names  x\n  -e, --extensions  x';
   assert.deepEqual(await geminiAskSupport({ bin: helpBin(dir, 'g1', { version: '0.65.0', help: gHelp }) }), {});
   assert.match((await geminiAskSupport({ bin: helpBin(dir, 'g2', { version: '0.63.0', help: gHelp }) })).refusal, /Gemini CLI 0\.65\.0 or newer/);

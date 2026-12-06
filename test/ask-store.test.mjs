@@ -13,7 +13,7 @@ import {
   ASK_ID_RE, newAskId, askRoot, attachmentsDir, askOutDir,
   createThread, getThread, listThreads, updateThread, setThreadTitle, addThreadTotals, addThreadContexts, deleteThread, sweepEmptyThreads,
   countThreads, listThreadIds, countWorktrees, countAttachments,
-  appendMessage, getMessage, listMessages, finishMessage, setMessageBlocks, findCard, updateCardBlock, sweepStreamingMessages,
+  appendMessage, getMessage, listMessages, finishMessage, setMessageBlocks, lastCardOfFlow, findCard, updateCardBlock, sweepStreamingMessages,
   findPullRequestCards, findFixRunCards,
   addAttachment, listAttachments, getAttachment, readAttachmentText, readAttachmentRaw,
   attachmentPath, attachmentSourcePath, attachmentSourceOrigin,
@@ -1036,4 +1036,28 @@ test('the list row names the active design, else the newest', () => {
   const elsewhere = createDesign({ kind: 'web', title: 'Elsewhere', threadId: createThread({ title: 'another chat' }).id });
   setActiveDesign(t.id, elsewhere.id);
   assert.equal(row().designId, newer.id, 'a pick naming another chat\'s design: the newest of this chat');
+});
+
+test('lastCardOfFlow: the newest shape-choice card of the thread, null without one, a text-only mention skipped', () => {
+  const card = (id, state) => ({ kind: 'card', id, state, card: { type: 'question', flow: 'shape-choice' } });
+  const a = createThread();
+  assert.equal(lastCardOfFlow(a.id, 'shape-choice'), null);
+  const put = (tid, text, blocks) => { const m = appendMessage(tid, { role: 'assistant', text }); setMessageBlocks(m.id, blocks); };
+  put(a.id, 'one', [card('c1', 'answered')]);
+  put(a.id, 'two', [card('c2', 'proposed')]);
+  put(a.id, 'says "flow":"shape-choice" in text', [{ kind: 'notice', text: 'n' }]);
+  const got = lastCardOfFlow(a.id, 'shape-choice');
+  assert.deepEqual([got.id, got.state], ['c2', 'proposed']);
+  const b = createThread();
+  assert.equal(lastCardOfFlow(b.id, 'shape-choice'), null);
+  assert.equal(lastCardOfFlow('', 'shape-choice'), null);
+});
+
+test('cards: a design-gate card takes a card sub-patch (the gate fields and designId)', () => {
+  const t = createThread();
+  appendMessage(t.id, { role: 'assistant', status: 'done', blocks: [{ kind: 'card', id: 'card_0000aa01', state: 'gated', card: { type: 'design-gate', engine: 'codex', label: 'OpenAI Codex', overridable: true, reasons: ['r'], notes: [] } }] });
+  const gate = updateCardBlock(t.id, 'card_0000aa01', { card: { engine: 'gemini', overridable: false } });
+  assert.deepEqual([gate.state, gate.card.engine, gate.card.overridable, gate.card.label], ['gated', 'gemini', false, 'OpenAI Codex']);
+  const started = updateCardBlock(t.id, 'card_0000aa01', { state: 'started', card: { designId: 'd_000000000001' } });
+  assert.deepEqual([started.state, started.card.designId, started.card.type], ['started', 'd_000000000001', 'design-gate']);
 });

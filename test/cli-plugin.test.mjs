@@ -232,7 +232,7 @@ test('plugin list prints the API-3 data-contract line for an outdated plugin', a
   const list = await run(['plugin', 'list'], { home });
   assert.equal(list.code, 0, list.stderr);
   assert.match(list.stdout,
-    /built for plugin API 1; this version of worca requires plugin API 3 for agents and pipeline templates \u2014 update or reinstall the plugin \(1 agent\(s\), 0 template\(s\) ignored\)/);
+    /built for plugin API 1; this version of worca requires plugin API 3 for agents and pipeline templates; update or reinstall the plugin \(1 agent\(s\), 0 template\(s\) ignored\)/);
 
   const clean = join(await freshDir('worca-cc-plugin-init-'), 'fresh-plugin');
   await run(['plugin', 'init', 'fresh-plugin', '--dir', clean, '--with', 'task-source,agents'], { home });
@@ -609,7 +609,7 @@ test('plugin update applies only the commit it showed: a tip that moves while th
   const code = await new Promise((res) => child.on('close', (c) => res(c ?? 0)));
   assert.match(stdout, new RegExp(`^upd-plugin: ${v1.slice(0, 7)} -> ${v2.slice(0, 7)}$`, 'm'), 'the prompt showed v2');
   assert.equal(code, 1, stdout + stderr);
-  assert.equal(stderr, `worca plugin update: plugin "upd-plugin" moved on since the preview (${v2.slice(0, 7)} → ${v3.slice(0, 7)}) — review the update again\n`);
+  assert.equal(stderr, `worca plugin update: plugin "upd-plugin" moved on since the preview (${v2.slice(0, 7)} → ${v3.slice(0, 7)}); review the update again\n`);
   const lock = JSON.parse(await readFile(join(home, '.worca-cc', 'plugins', 'plugins.lock.json'), 'utf8'));
   assert.equal(lock['upd-plugin'].pinnedSha, v1, 'nothing applied');
 });
@@ -623,7 +623,7 @@ test('plugin purge deletes a removed plugin\'s leftover data/ — the command th
   await mkdir(join(pdir, 'data'), { recursive: true });
   await writeFile(join(pdir, 'data', 'secrets.json'), '{"token":"x"}');
   const removed = await run(['plugin', 'remove', 'purge-plugin'], { home });
-  assert.match(removed.stdout, /^data\/ kept — remove it with: worca plugin purge purge-plugin$/m);
+  assert.match(removed.stdout, /^data\/ kept; remove it with: worca plugin purge purge-plugin$/m);
   assert.equal((await run(['plugin', 'remove', 'purge-plugin'], { home })).code, 1, 'remove of a removed plugin is refused');
   assert.equal(existsSync(join(pdir, 'data', 'secrets.json')), true, 'remove never deletes leftover data/');
   const purged = await run(['plugin', 'purge', 'purge-plugin'], { home });

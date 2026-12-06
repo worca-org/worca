@@ -3,6 +3,13 @@
 // Boot = the server-mock-mode recipe (temp home + WORCA_MOCK BEFORE the dynamic import; listen on the MODULE server).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+
+// Shaper small runs are on by default; this file tests the earlier path, so it locks the flag off.
+{
+  const was = process.env.WORCA_FLAGS;
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
+  after(() => { if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was; });
+}
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -736,7 +743,7 @@ test('guardrails: a Changes round from a run with no stored set lands on Normal,
     await waitFor(() => audit().some((t) => /Guardrails: Normal, not Permissive/.test(t)), 60000);
     const got = await startedGuardrails(runId);
     assert.equal(got.id, 'normal');
-    assert.match(got.note, /Guardrails: Normal, not Permissive — the install default is Permissive/);
+    assert.match(got.note, /Guardrails: Normal, not Permissive: the install default is Permissive/);
   });
 });
 

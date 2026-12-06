@@ -15,7 +15,8 @@ A plugin is a git repo or a folder with a `worca-cc-plugin.json`. It can contrib
 - MCP servers for the [registry](mcp-servers.md)
 
 Install plugins from the **Marketplace** page's Browse tab (Advanced), or with `worca plugin install`. **Add
-marketplace** takes a GitHub URL, `owner/repo` or a local path.
+marketplace** takes a GitHub URL, `owner/repo` or a local path. A marketplace is only a git repo laid out the right
+way: see [Plugin marketplaces](marketplaces.md) to publish your own.
 
 On a machine without git, marketplaces and installs still work for GitHub repositories over HTTPS, and a local
 plugin folder is linked. Other sources say `Needs git`.
@@ -38,7 +39,8 @@ exactly the commit you reviewed.
 `worca plugin update --diff` adds the full diff. `worca plugin purge <name>` deletes the settings and secrets a
 removed plugin left behind.
 
-To package your own, use **Export…** on a saved workflow or More › **Share as plugin** on the Models page. See the
+To package your own, use **Export…** on a saved workflow or More › **Share as plugin** on the Models page, then
+publish it as described in [Plugin marketplaces](marketplaces.md). See the
 [authoring guide](../.claude/skills/creating-worca-cc-plugins/SKILL.md).
 
 ## The built-in marketplace

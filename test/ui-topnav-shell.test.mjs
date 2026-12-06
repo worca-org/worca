@@ -265,10 +265,10 @@ test('New run (the Runs page head) opens #new, and is never marked current', asy
   assert.equal($('#runs-new').classList.contains('active'), false);
 });
 
-test('the sidebar has no New run row: 14 pages, Chat first; New run is the Runs page\'s button', () => {
+test('the sidebar has no New run row: 13 pages, Chat first; New run is the Runs page\'s button', () => {
   const doc = new JSDOM(html).window.document;
   assert.equal(doc.querySelector('.nav [data-nav="new"]'), null);
-  assert.equal(doc.querySelectorAll('.nav button[data-nav]').length, 14);
+  assert.equal(doc.querySelectorAll('.nav button[data-nav]').length, 13);
   assert.equal(doc.querySelector('.nav').firstElementChild.dataset.nav, 'chat');
 });
 

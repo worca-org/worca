@@ -3,6 +3,13 @@
 // never-listed ids. The server is booted in-process for GET /api/workflows only.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+
+// Shaper small runs are on by default; this file tests the earlier path, so it locks the flag off.
+{
+  const was = process.env.WORCA_FLAGS;
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
+  after(() => { if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was; });
+}
 import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
@@ -195,6 +202,8 @@ test('C2: withTestWriter adds n_tests between refine and impl and validates with
     assert.equal(t.kind, 'agent');
     assert.equal(t.key, TEST_WRITER_AGENT_KEY);
     assert.equal(t.config?.extraInputs, undefined, 'requirements is the sidecar\'s own input');
+    assert.deepEqual(t.config, { fanOut: false }, 'the Test writer starts with fan-out off');
+    assert.equal(node(g, 'n_impl').config.fanOut, false);
     assert.deepEqual(node(g, 'n_impl').config.extraInputs, [{ id: 'tests', type: 'md' }]);
     assert.deepEqual(g.wires.slice(wf.wires.length).map(edge),
       ['wt1 n_refine.plan->n_tests.plan', 'wt2 n_task.task->n_tests.requirements', 'wt3 n_tests.tests->n_impl.tests']);

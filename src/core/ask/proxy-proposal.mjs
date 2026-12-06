@@ -52,7 +52,7 @@ export function createProxyChangeValidator({ current, preview }) {
     const b = flat(before); const a = flat(after);
     const changes = Object.keys(LABELS).filter((f) => !same(b[f], a[f]))
       .map((f) => ({ field: f, label: LABELS[f], before: show(f, b[f]), after: show(f, a[f]) }));
-    if (!changes.length) return { ok: false, errors: ['these are the stored proxy settings already — nothing would change'] };
+    if (!changes.length) return { ok: false, errors: ['these are the stored proxy settings already; nothing would change'] };
     const note = clip(typeof inp.note === 'string' ? inp.note.trim() : '', 200);
     return { ok: true, card: { type: 'proxy', kind: 'settings', patch, changes,
       summary: clip(changes.map((c) => `${c.label}: ${c.after}`).join('; '), 300),
@@ -80,7 +80,7 @@ export function proxyEventPrompt({ cardId, state, card = {}, result = null }) {
 }
 export function proxyNoticeText({ state, card = {}, result = null }) {
   const s = clip(card.summary, 120);
-  if (state === 'declined') return `Declined — ${s}`;
-  if (state === 'failed') return `Could not apply — ${s}: ${clip(result?.error || 'unknown error', 200)}`;
-  return `Applied — ${s}${result?.detail ? ` · ${clip(result.detail, 200)}` : ''}`;
+  if (state === 'declined') return `Declined: ${s}`;
+  if (state === 'failed') return `Could not apply (${s}): ${clip(result?.error || 'unknown error', 200)}`;
+  return `Applied: ${s}${result?.detail ? ` · ${clip(result.detail, 200)}` : ''}`;
 }

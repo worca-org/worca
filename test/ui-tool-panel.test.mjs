@@ -35,7 +35,7 @@ function fakeOverview() {
     expand: (id) => log.push(['expand', id]),
     viewKey: () => key };
 }
-function boot({ ctx = RUN_A, storage = memStore(), sheet = false, suggest = null, mirror = null, overview = null, extra = [] } = {}) {
+function boot({ ctx = RUN_A, storage = memStore(), sheet = false, suggest = null, mirror = null, overview = null, extra = [], refreshSessions = undefined } = {}) {
   const dom = new JSDOM('<!doctype html><body><div class="app"><div class="bar"><span class="tool-icons" data-tool-icons></span></div></div></body>', { url: 'http://localhost/' });
   const win = dom.window;
   win.matchMedia = () => ({ matches: sheet, addEventListener() {}, removeEventListener() {} });
@@ -47,7 +47,7 @@ function boot({ ctx = RUN_A, storage = memStore(), sheet = false, suggest = null
   registry.register({ ...fakeKind('changes', 40, log), strip: true });   // a stand-in kind with a header icon (the real Changes is turned off)
   for (const k of extra) registry.register(k(log));
   const model = createTabModel({ storage });
-  const panel = createToolPanel({ doc: win.document, win, registry, model, getPageContext: () => env.ctx, suggest, mirror, overview });
+  const panel = createToolPanel({ doc: win.document, win, registry, model, getPageContext: () => env.ctx, suggest, mirror, overview, refreshSessions });
   win.document.body.append(panel.root);
   panel.syncIcons();
   const doc = win.document;
@@ -960,4 +960,36 @@ test('showKind honours the kind\'s pick: a tab, fresh, or null (the newest); set
   b.panel.setTabState(first.id, { title: 'Renamed' });
   assert.ok(b.tabsText().includes('Renamed'), b.tabsText().join(','));
   assert.equal(b.model.get(first.id).state.title, 'Renamed');
+});
+
+test('stateIn: open and front for the current chat, null for another scope, read-only, and it follows a moved page first', async () => {
+  const b = boot({ ctx: OS_CHAT_A });
+  const here = { type: 'chat', id: 'ask_0000aaaa' };
+  assert.deepEqual(b.panel.stateIn(here), { open: false, front: null });
+  await b.panel.open();
+  await tick();
+  const st = b.panel.stateIn(here);
+  assert.equal(st.open, true);
+  assert.equal(st.front?.id ?? null, b.model.active(b.panel.view())?.id ?? null);
+  assert.equal(b.panel.stateIn({ type: 'chat', id: 'ask_0000bbbb' }), null, 'another scope');
+  const before = b.storage.getItem(TOOLS_KEY);
+  b.panel.stateIn(here);
+  b.panel.stateIn({ type: 'chat', id: 'ask_0000bbbb' });
+  assert.equal(b.storage.getItem(TOOLS_KEY), before, 'read-only: the stored tabs are unchanged');
+  b.env.ctx = OS_CHAT_B;   // the page moved, and no timer has run yet
+  assert.equal(b.panel.stateIn({ type: 'chat', id: 'ask_0000bbbb' })?.open, false, 'it sees the new chat at once');
+  assert.equal(b.panel.stateIn(here), null);
+});
+
+test('stateIn: a panel whose open is still waiting on the sessions reads as open', async () => {
+  const first = boot({ ctx: OS_CHAT_A });
+  await first.panel.open();
+  await tick();
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const b = boot({ ctx: OS_CHAT_A, storage: first.storage, refreshSessions: () => held });
+  b.panel.onContextChange();
+  assert.equal(b.panel.isOpen(), false, 'open() is parked on the sessions');
+  assert.equal(b.panel.stateIn({ type: 'chat', id: 'ask_0000aaaa' })?.open, true);
+  release(); await tick();
 });

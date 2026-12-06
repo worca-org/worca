@@ -6,6 +6,7 @@ import { modelFacts } from '../../../src/core/model-tiers.mjs';
 import { effectiveNightConfig } from '../../../src/core/night/effective.mjs';
 import { projectKey } from '../../../src/core/store.mjs';
 import { isSafeWorkflowId } from '../../../src/core/workflows.mjs';
+import { shaperPickHome } from '../../../src/core/graph/builtin-workflows.mjs';
 import { badRequest, resolveProjectDir, runs } from '../../server.mjs';
 
 export function register(app) {
@@ -119,8 +120,9 @@ app.patch('/api/config', async (req, res) => {
     if (body.nodes && typeof body.nodes === 'object') {
       const bad = workflowIdError('node');
       if (bad) return badRequest(res, bad);
+      // Every Shaper id keeps its node picks in one place (wf_shape); feedbacks and wires below stay per id.
       for (const [nodeId, sel] of Object.entries(body.nodes)) {
-        await setNodeModel(projectDir, workflowId, nodeId, {
+        await setNodeModel(projectDir, shaperPickHome(workflowId), nodeId, {
           model: sel && sel.model, effort: sel && sel.effort,
           fanOut: sel && sel.fanOut, askQuestions: sel && sel.askQuestions,
           subagentModel: sel && sel.subagentModel, roles: sel ? sel.roles : undefined,

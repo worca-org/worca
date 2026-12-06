@@ -289,7 +289,8 @@ test('renderMemoryBlock: parser contract (heading, one intro line, one dir line 
       assert.ok(!MEMORY_BLOCK_INTRO.includes('\n'), 'one line: memoryDirsFromPrompt stops at the first blank line');
       // The write policy (trigger + categories + anti-list + budget) costs bytes on EVERY agent
       // spawn, so the bound is generous enough for it and no more: still a pointer, not a page.
-      assert.ok(Buffer.byteLength(a, 'utf8') < 2100, `a pointer, not an index (measured with short test dirs): ${Buffer.byteLength(a, 'utf8')}`);
+      assert.ok(Buffer.byteLength(a, 'utf8') < 2250, `a pointer, not an index (measured with short test dirs): ${Buffer.byteLength(a, 'utf8')}`);
+      assert.match(MEMORY_BLOCK_INTRO, /A limit of the current run or its workflow .* is not a project convention: never write it as a note\./, 'the write rules say a run or workflow limit is not a note');
       assert.match(MEMORY_BLOCK_INTRO, /The directories below hold the WRITABLE copy/, 'the dir lines are where to write');
       assert.match(MEMORY_BLOCK_INTRO, /`\.claude\/rules\/worca` is Claude Code's own and a write there is refused as a sensitive path, so never write there/, 'the old target is named as forbidden, with the CLI\'s reason');
       const C = String.fromCharCode;
@@ -367,7 +368,7 @@ test('renderMemoryBlock: a team folder adds ONE sentence to the ONE intro line; 
   // The intro sends the built-in Explore and Plan sub-agents (they load no rules) to "the directories below" only.
   assert.match(team, /from \/w\/\.claude\/rules\/worca\/team \(an Explore or Plan sub-agent reads them there\);/, 'those sub-agents are told where the team notes are');
   assert.deepEqual(memoryDirsFromPrompt(team), ['/m/global', '/m/project'], 'the mock parser still reads the dir lines only');
-  assert.equal(renderMemoryBlock(sections, { teamDir: null }), plain, 'no team folder: byte-identical (the < 2100-byte pin holds)');
+  assert.equal(renderMemoryBlock(sections, { teamDir: null }), plain, 'no team folder: byte-identical (the < 2250-byte pin holds)');
   assert.match(renderMemoryBlock(sections, { engine: 'codex', teamDir: '/t' }), /are under \/t — read the ones whose `description` fits your task too/);
 });
 
@@ -413,7 +414,7 @@ test('renderMemoryBlock local: text L on Claude Code and on Codex, with and with
       assert.deepEqual(memoryDirsFromPrompt(block), ['/m/global', '/m/project']);
       assert.equal(renderMemoryBlock(sections, { engine, local: true, direct: true }), block, 'with local, direct changes nothing');
       // Deliberate: L is about 2 170 bytes, above P's < 2100 pin; its own bound, on renders without a team folder.
-      assert.ok(Buffer.byteLength(block, 'utf8') < 2300, `text L stays a pointer, not an index (short test dirs): ${Buffer.byteLength(block, 'utf8')}`);
+      assert.ok(Buffer.byteLength(block, 'utf8') < 2450, `text L stays a pointer, not an index (short test dirs): ${Buffer.byteLength(block, 'utf8')}`);
     } })),
     ...engines.map(({ engine, intro, never, place }) => ({ name: `${engine}: L says the store gets the notes with no approval, counts the budget per run and names the read-only copy as the place to read`, run: () => {
       assert.ok(intro.includes(DIRECT), 'the direct clause');

@@ -554,7 +554,7 @@ test('R-ux-1: inserting the switch refits the bar once, through the one new add-
       if (typeof fit === 'function') ctx.refit = () => { refits += 1; fit(); };
     },
   });
-  assert.deepEqual(keys, ['announce', 'attachedFiles', 'doc', 'fetch', 'focus', 'refit', 'runStore', 'scope', 'setPlaceholder', 'thread', 'threadId']);
+  assert.deepEqual(keys, ['announce', 'attachedFileData', 'attachedFiles', 'clearAttachedFiles', 'doc', 'fetch', 'focus', 'refit', 'runStore', 'scope', 'setPlaceholder', 'thread', 'threadId']);
   const set = async () => { c.intent.set('shape', { focus: false }); await c.settle(); };
   refits = 0;   // count from here: only inserts and removals matter
   await set();
@@ -779,3 +779,26 @@ for (const [name, guideOn] of [['on', true], ['off', false]]) {
     else assert.equal(Object.hasOwn(c.rec.messageBodies[0], 'storySwitch'), false);
   });
 }
+
+test('addonCtx.attachedFileData returns copies of the chips\' files as { name, dataBase64 }; clearAttachedFiles empties the chips', async (t) => {
+  let actx = null;
+  const c = await composer(t, { pin: null, picker: false, guide: false, probe: (ctx) => { actx = ctx; } });
+  const files = [new c.window.File(['one'], 'a.md', { type: 'text/plain' }), new c.window.File(['two'], 'b.txt', { type: 'text/plain' })];
+  const input = c.doc.querySelector('input[type="file"]');
+  Object.defineProperty(input, 'files', { value: files, configurable: true });
+  input.dispatchEvent(new c.window.Event('change'));
+  for (let i = 0; i < 6; i += 1) await c.tick();
+  assert.equal(actx.attachedFiles(), 2);
+  const data = actx.attachedFileData();
+  assert.deepEqual(data.map((f) => Object.keys(f).sort()), [['dataBase64', 'name'], ['dataBase64', 'name']]);
+  assert.deepEqual(data.map((f) => f.name), ['a.md', 'b.txt']);
+  assert.equal(Buffer.from(data[0].dataBase64, 'base64').toString(), 'one');
+  data[0].name = 'changed';
+  assert.equal(actx.attachedFileData()[0].name, 'a.md', 'a fresh array of copies each time');
+  actx.clearAttachedFiles(actx.attachedFileData().slice(0, 1));
+  assert.deepEqual(actx.attachedFileData().map((f) => f.name), ['b.txt'], 'only the sent file goes: the other stays');
+  actx.clearAttachedFiles();
+  assert.equal(actx.attachedFiles(), 0);
+  assert.deepEqual([...c.doc.querySelectorAll('.ask-chip-name')], [], 'the chips go');
+  assert.deepEqual(actx.attachedFileData(), []);
+});

@@ -117,7 +117,7 @@ export async function openWorkspaceRunPrs(pipelineId, state, { draft = true, act
       (e) => onDraftFallback?.({ ...e, name: m.name }));
     if (!out.ok) { prs.push({ name: m.name, repo: null, url: null, error: out.error }); continue; }
     prs.push({ name: m.name, repo: out.repo, url: out.pr.url, closes: !!out.closes, draft: !!out.newDraft, existed: !!out.pr.existed, fellBack: !!out.fellBack });
-    if (!out.pr.existed && deps.watchablePrUrl(out.pr.url)) {
+    if (!out.pr.existed && deps.forgeOfPrUrl(out.pr.url)) {
       try {
         deps.setWatch({ prUrl: out.pr.url, pipelineId: out.pipelineIdForPr, memberKey: m.memberKey, pushRemote: out.pushRemote, enabled: true, enabledBy: actor });
         deps.broadcast(deps.prWatchFrame(out.pipelineIdForPr, m.memberKey));

@@ -991,14 +991,7 @@ test('the stylesheet: a strip cell keeps the value under its label and the contr
   const dd = rule('.rov-strip .rd-kv-v');
   assert.equal(dd['padding-top'], '18px', 'one label line');
   assert.equal(dd['align-content'], 'flex-start', 'a cell its row stretches keeps its value lines at the top');
-  assert.equal(dd.position, 'relative', 'the Labels and Cost tags control centres on the dd');
-  // Labels and Cost tags: the control sits among the chips, so it leaves their flow; the value keeps its room.
-  const nested = rule('.rov-strip .rd-kv-v :is(.rd-labels-edit,.hd-tags-edit)');
-  assert.deepEqual([nested.position, nested['inset-inline-end'], nested.top, nested.translate], ['absolute', '0', '50%', '0 -50%']);
-  assert.equal(nested.overflow, 'hidden');
-  const room = rule('.rov-strip .rd-kv-v:has(:is(.rd-labels-edit,.hd-tags-edit):not([hidden]))')['padding-inline-end'];
-  assert.match(nested['max-width'] || '', /^\d+px$/);
-  assert.equal(room, `${parseFloat(nested['max-width']) + 12}px`, 'the control at its widest and 12px, only while it shows');
+  assert.equal(dd.position, 'relative');
   // Group, Sandbox, Worktree: the control is the dd's own child, beside the value on one line.
   const own = rule('.rov-strip .rd-kv-v:has(> .rd-group-add),.rov-strip [data-fact="sandbox"] .rd-kv-v:has(> :is(a,.link-btn)),.rov-strip [data-fact="worktree"] .rd-kv-v:has(> :is(.copy-btn,.hint))');
   assert.equal(own['flex-wrap'], 'nowrap', 'the control never wraps under the value');

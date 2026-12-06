@@ -125,3 +125,9 @@ test('brain is the run page\'s Memory tab glyph (its More row): the canvas\'s ni
   assert.match(ICONS.brain, /^(?:<path d="[^"]+"><\/path>)+$/);
   assert.deepEqual(Object.keys(ICONS).filter((n) => n !== 'brain' && ICONS[n] === ICONS.brain), []);
 });
+
+test('one tag glyph: Settings › Tags uses the same shapes as the tag icon', () => {
+  const html = readFileSync(new URL('../ui/public/settings/settings.html', import.meta.url), 'utf8');
+  const tab = html.match(/data-tab="tags"[^>]*>(.*?)<\/button>/s)[1];
+  assert.ok(tab.includes(ICONS.tag), 'the Tags tab draws ICONS.tag');
+});

@@ -134,17 +134,17 @@ test('run view: stored answers load on open; a night-decision frame updates the 
   assert.equal(screen.querySelector('.rd-away-note'), null, 'no note of its own');
   assert.equal(note.hidden, false, 'the row shows on a live run');
   assert.equal(note.dataset.need, 'away');
-  assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 2 answers while you were away — 1 to check.');
+  assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 2 answers while you were away, 1 to check.');
   assert.equal(note.querySelector('.rov-need-ic').dataset.icon, 'warn');
   ctx.dispatch({ type: 'night-decision', runId: RUN.runId, seq: 9, id: 'gate-w-2', kind: 'gate',
     record: { questionId: 'gate-w-2', kind: 'gate', at: '2026-01-01T13:40:00', choice: 'continue', strategy: 'rule', confidence: null, flagged: true, rationale: 'critical remain' } });
   await settle();
-  assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 3 answers while you were away — 2 to check.');
+  assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 3 answers while you were away, 2 to check.');
   // A limit row is not an answer.
   ctx.dispatch({ type: 'night-decision', runId: RUN.runId, seq: 11, id: 'clarify-g-3', kind: 'clarify',
     record: { questionId: 'clarify-g-3', kind: 'clarify', choice: null, strategy: 'guardrail', guardrail: 'maxDecisions', confidence: null, flagged: true, rationale: 'Paused: worca answered 1 times on this run, the limit you set.' } });
   await settle();
-  assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 3 answers while you were away — 2 to check.', 'a pause is not an answer');
+  assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 3 answers while you were away, 2 to check.', 'a pause is not an answer');
   // "See the answers" opens the Q&A tab.
   note.querySelector('[data-act="away-answers"]').click();
   ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
@@ -648,7 +648,7 @@ test('away row: counts every answer of every ask, the checks apart; the run page
   const note = screen.querySelector('.rd-sheet .rov-lead > .rov-need');
   assert.equal(note.hidden, false);
   assert.equal(note.dataset.need, 'away');
-  assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 6 answers while you were away — 2 to check.');
+  assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 6 answers while you were away, 2 to check.');
   assert.doesNotMatch(note.textContent, /\$|NaN|undefined/, 'the row names no cost');
 });
 

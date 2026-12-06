@@ -73,7 +73,7 @@ export function isSharedPoolRateLimit(err) {
 /** The fix text a rate-limit pause carries ('' when there is nothing specific to say). */
 export function rateLimitHint(err) {
   if (!isSharedPoolRateLimit(err)) return '';
-  return "the provider's shared free pool is saturated — every user of this free model shares it, " +
+  return "the provider's shared free pool is saturated; every user of this free model shares it, " +
     "so this is not worca's max-concurrent setting. Use the paid variant, add your own provider key " +
     '(BYOK) on the provider, or give the model a fallback model list';
 }
@@ -208,7 +208,7 @@ export function freeDailyHint(err, { now = Date.now(), used = null, limit = null
   const at = freeDailyResetAt(err, now);
   const hhmm = new Date(at).toISOString().slice(11, 16);
   const count = Number.isFinite(limit) && limit > 0 ? ` (${Number.isFinite(used) ? used : limit} / ${limit})` : '';
-  return `OpenRouter's free-model requests for today are used up${count} — they reset at ${hhmm} UTC, in ${untilText(at - now)}. ` +
+  return `OpenRouter's free-model requests for today are used up${count}; they reset at ${hhmm} UTC, in ${untilText(at - now)}. ` +
     'Resume after the reset, or switch this step to a paid model';
 }
 

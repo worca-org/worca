@@ -38,14 +38,14 @@ test('an ENOENT is tagged with the resolver explanation, and cliRefusal replaces
   const err = await run();
   assert.equal(err.cliHint, 'hint for gemini:gemini');
   const text = cliRefusal({ bin: 'gemini', err, install: 'npm i -g @google/gemini-cli' });
-  assert.equal(text, 'cannot run gemini (ENOENT) — hint for gemini:gemini');
+  assert.equal(text, 'cannot run gemini (ENOENT): hint for gemini:gemini');
   assert.ok(!text.includes('npm i -g'));
 });
 
 test('no shim found: cliRefusal keeps the site\'s install tail verbatim', async () => {
   _testing.set({ execFile: enoent, explain: () => null });
   const err = await run();
-  assert.equal(cliRefusal({ bin: 'gemini', err, install: 'install it' }), 'cannot run gemini (ENOENT) — install it');
+  assert.equal(cliRefusal({ bin: 'gemini', err, install: 'install it' }), 'cannot run gemini (ENOENT): install it');
 });
 
 test('a synchronous throw from execFile reaches the callback, tagged', async () => {
