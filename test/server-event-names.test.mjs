@@ -15,6 +15,7 @@ import { EventEmitter } from 'node:events';
 import { runs, _testing, buildWorkspaceMembers, firstInjectionSource } from '../ui/server.mjs';
 import { alreadyApplied, noteBoot } from '../ui/public/ws-seq.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { logBatchOf } from '../src/core/run-replay.mjs';
 
 function makeEntry(overrides = {}) {
   return {
@@ -452,7 +453,7 @@ test('replayEntry sends the run once: a buffered state frame is skipped when the
   assert.deepEqual(sent(makeEntry({ id: 'uuid-REPLAY-2', events })), [['log', 'a'], ['state', 'old']]);
 });
 
-test('replayEntry without logs leaves out the log frames; sendLogBatch sends them all, in order, as one frame', () => {
+test('replayEntry without logs leaves out the log frames; logBatchOf holds them all, in order, as one frame', () => {
   const capture = () => { const out = []; return { out, ws: { readyState: 1, OPEN: 1, send: (s) => out.push(JSON.parse(s)) } }; };
   const events = [{ type: 'log', text: 'a', seq: 1 }, { type: 'exec', seq: 2 }, { type: 'log', text: 'b', seq: 3 }, { type: 'question', id: 'q1', seq: 4 }];
   const entry = makeEntry({ id: 'uuid-LAZY-1', events, pendingQuestion: { id: 'q1' } });
@@ -462,10 +463,8 @@ test('replayEntry without logs leaves out the log frames; sendLogBatch sends the
   const full = capture();
   _testing.replayEntry(full.ws, entry);
   assert.deepEqual(full.out.map((f) => f.type), ['log', 'exec', 'log', 'question']);
-  const batch = capture();
-  _testing.sendLogBatch(batch.ws, entry);
-  assert.equal(batch.out.length, 1);
-  assert.deepEqual([batch.out[0].type, batch.out[0].runId, batch.out[0].lines.map((l) => [l.text, l.seq])], ['log-batch', 'uuid-LAZY-1', [['a', 1], ['b', 3]]]);
+  const batch = logBatchOf(entry.id, entry.events);
+  assert.deepEqual([batch.type, batch.runId, batch.lines.map((l) => [l.text, l.seq])], ['log-batch', 'uuid-LAZY-1', [['a', 1], ['b', 3]]]);
 });
 
 // Session groups (Task 43): a session's transitions reach the browser live, tagged like every run event.

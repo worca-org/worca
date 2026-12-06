@@ -2564,15 +2564,14 @@ function handleServerMessage(msg) {
   // already applied, or every earlier log line shows twice (ws-seq.mjs).
   if (alreadyApplied(r, msg)) return;
 
+  // Lazy logs: the batch repaints only what shows log lines (onLogBatch), like a `log` frame, not the whole page.
+  if (msg.type === 'log-batch') { onLogBatch(r, msg); return; }
   // The frame a log line comes from, so a lazily loaded batch can slot in around it (log-batch.mjs).
   frameSeq = typeof msg.seq === 'number' ? msg.seq : null;
   switch (msg.type) {
     case 'log':
-      // Lazy logs: a run subscribed without them takes no line until its batch arrives (onLogBatch).
+      // A run subscribed without its lines takes none until its batch arrives (onLogBatch).
       if (!r.logsLazy) onLog(r, msg);
-      break;
-    case 'log-batch':
-      onLogBatch(r, msg);
       break;
     case 'question':
       onQuestion(r, msg);

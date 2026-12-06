@@ -1220,13 +1220,8 @@ wss.on('connection', (ws, req) => {
     }
     if (msg && typeof msg.type === 'string' && msg.type.startsWith('term-')) { handleTerminalMessage(ws, msg); return; }
     const subId = msg && msg.type === 'subscribe' ? (msg.runId || msg.genId || msg.benchId || msg.instanceId) : null;
-    if (subId && runs.has(subId)) {
-      replayEntry(ws, runs.get(subId), { logs: msg.logs !== false });
-    }
-    // A page that subscribed without logs asks for them when it shows the run: one frame, not one per line.
-    if (msg && msg.type === 'logs' && typeof msg.runId === 'string' && runs.has(msg.runId)) {
-      sendLogBatch(ws, runs.get(msg.runId));
-    }
+    if (subId && runs.has(subId)) replayEntry(ws, runs.get(subId), { logs: msg.logs !== false });
+    if (msg && msg.type === 'logs' && runs.has(msg.runId)) send(ws, logBatchOf(msg.runId, runs.get(msg.runId).events));   // run-replay.mjs
     const askThreadId = msg && msg.type === 'subscribe' && typeof msg.threadId === 'string' ? msg.threadId : null;
     if (askThreadId && askJobs.has(askThreadId) && askSocketSees(ws, askThreadId)) {
       replayAskJob(ws, askJobs.get(askThreadId));
@@ -1270,25 +1265,12 @@ function sendStateSnapshot(ws, entry) {
 // state over an already-running pipeline and routes its answer to a no-longer-
 // pending id ("answer() ignored"). So a question whose id no longer matches the
 // active pending question is skipped on replay; every other event passes through.
-// A buffered `state` frame is skipped when the closing snapshot will be sent: it is the same run, only older.
-// `logs: false` leaves out the `log` frames: a page loading shows one run, so the others' lines (hundreds each)
-// wait until it opens them and asks (sendLogBatch).
+// `logs: false` leaves out the `log` frames (run-replay.mjs replayFrames).
 function replayEntry(ws, entry, { logs = true } = {}) {
   const pendingId = (entry.pendingQuestion && entry.pendingQuestion.id) || null;
   const snapshots = !!(entry.orch && entry.orch.state && typeof entry.orch.getState === 'function');
-  for (const ev of entry.events) {
-    if (ev.type === 'question' && ev.id !== pendingId) continue;
-    if (ev.type === 'state' && snapshots) continue;
-    if (ev.type === 'log' && !logs) continue;
-    send(ws, ev);
-  }
+  for (const ev of replayFrames(entry.events, { pendingId, snapshots, logs })) send(ws, ev);
   sendStateSnapshot(ws, entry);
-}
-
-// Every buffered `log` frame of a run, in order, as ONE `log-batch` frame. The socket is ordered, so each later
-// `log` frame on it is newer than the batch.
-function sendLogBatch(ws, entry) {
-  send(ws, { type: 'log-batch', runId: entry.id, lines: entry.events.filter((ev) => ev.type === 'log') });
 }
 
 const askBus = new EventEmitter(); askBus.setMaxListeners(0);
@@ -1414,13 +1396,10 @@ function emitDiffCommentsChanged(runId) {
 // `seq` numbers the entry's events so a client that reconnects (and is replayed the whole
 // buffer) skips what it already applied (ui/public/ws-seq.mjs); BOOT_ID in `hello` tells it
 // when a restarted server numbers from 1 again.
-// A `state` frame is a full deep copy of the run (tens of KB, dozens per run): only the newest stays buffered, so a
-// page that loads and subscribes is not replayed every snapshot the run ever had (replayEntry ends with a fresh one).
 function bufferEvent(entry, event) {
   entry.seq = (entry.seq || 0) + 1;
   const tagged = { ...event, runId: entry.id, seq: entry.seq };
-  if (tagged.type === 'state') entry.events = entry.events.filter((ev) => ev.type !== 'state');
-  entry.events.push(tagged);
+  entry.events = bufferWith(entry.events, tagged);   // only the newest `state` stays (run-replay.mjs)
   if (entry.events.length > MAX_BUFFER) entry.events.splice(0, entry.events.length - MAX_BUFFER);
   return tagged;
 }
@@ -3722,6 +3701,7 @@ import * as runSkillHost from '../src/core/skills-registry/host.mjs';
 import * as runSkillTexts from '../src/core/skills-registry/texts.mjs';
 import * as runSkillPolicy from '../src/core/policy/effective.mjs';
 import { ROUTE_SEGMENTS } from './routes/index.mjs';
+import { bufferWith, logBatchOf, replayFrames } from '../src/core/run-replay.mjs';
 import { noteStoreCheck, startSecretsProbe } from './routes/settings/secrets.mjs';
 import { migrateSecretsIfEnabled, vaultInUse } from '../src/core/secrets/flag.mjs';
 import { askCardRoute, askDesignHandoff } from './routes/chat/thread-cards.mjs';
@@ -10943,7 +10923,7 @@ export const _testing = {
   setUpdateMockOverride: (v) => { updateMockOverride = typeof v === 'boolean' ? v : null; },
   resetUpdateRequest: () => { updateRequested = false; },
   pkgVersion: RUNNING_VERSION,
-  wireRun, summarizeRuns, replayEntry, sendLogBatch, scanRequest, fireTicket, afterMembersChanged, markResumedRescan, wireAgentGen, startAgentGen, wireScriptBench, startScriptBench,
+  wireRun, summarizeRuns, replayEntry, scanRequest, fireTicket, afterMembersChanged, markResumedRescan, wireAgentGen, startAgentGen, wireScriptBench, startScriptBench,
   chatActions, chatRouter, channelHost, handleChatInbound, enqueueChatWork, answerRun,
   chatNotifier, resumeRun, resolveHljsAssets, resolveBrandIconsDir, resolveEsmAsset, askJobs, startAskTurn, askAgentRelay, askFollowers, askDeleting, resolveAskContext, flipCard, askWebAccessFor, switchThreadScope,
   startCloneJob, followCloneCard, CLONE_JOBS, GIT_ONLY_ROUTES, MARKET_JOBS, pruneMarketJobs, marketJobFailure,

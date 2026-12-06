@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './jsdom-release.mjs';
 import { readIndexHtml } from '../../src/core/read-index-html.mjs';
+import { lazyLogServer } from './lazy-log-server.mjs';
 
 // Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
@@ -24,13 +25,15 @@ export async function bootApp({ fetchHandler, hooks = null, local = null } = {})
   window.Element.prototype.scrollIntoView = function () {};
 
   const wsBox = { ws: null };
+  const logServer = lazyLogServer();
   window.WebSocket = class {
     constructor() {
       this.readyState = 1; // OPEN — app.js gates backfill subscribes on wsReady
       this._listeners = {};
       wsBox.ws = this;
     }
-    send() {}
+    // The server's half of lazy run logs: a `logs` ask is answered from the log frames delivered so far.
+    send(data) { logServer.reply(data, (msg) => this.dispatch('message', { data: JSON.stringify(msg) })); }
     close() {}
     addEventListener(type, fn) {
       (this._listeners[type] ||= []).push(fn);
@@ -72,7 +75,7 @@ export async function bootApp({ fetchHandler, hooks = null, local = null } = {})
   await new Promise((r) => setTimeout(r, 0));
 
   function dispatch(msg) {
-    wsBox.ws.dispatch('message', { data: JSON.stringify(msg) });
+    wsBox.ws.dispatch('message', { data: JSON.stringify(logServer.stamp(msg)) });
   }
   function go(hash) {
     window.location.hash = hash;

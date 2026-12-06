@@ -39,6 +39,7 @@ import { useDomRelease } from './jsdom-release.mjs';
 import { readIndexHtml } from '../../src/core/read-index-html.mjs';
 import { applyFlags, currentFlags } from '../../ui/public/flags.mjs';
 import { applyLevel } from '../../ui/public/ui-level.mjs';
+import { lazyLogServer } from './lazy-log-server.mjs';
 
 const appPath = fileURLToPath(new URL('../../ui/public/app.js', import.meta.url));
 const require = createRequire(import.meta.url);
@@ -97,6 +98,13 @@ export function useSharedApp(hooks, options = {}) {
   const calls = [];
   const wsBox = { ws: null };
   const runIds = new Set();   // every run id a server frame of this file named (reset step 3 drops their parked copies)
+  let logServer = lazyLogServer();
+  const stampLog = (data) => {
+    if (typeof data !== 'string' || !data.includes('"log"')) return data;
+    let msg;
+    try { msg = JSON.parse(data); } catch { return data; }
+    return msg?.type === 'log' ? JSON.stringify(logServer.stamp(msg)) : data;
+  };
   const noteRunIds = (data) => {
     let msg;
     try { msg = JSON.parse(data); } catch { return; }
@@ -176,6 +184,7 @@ export function useSharedApp(hooks, options = {}) {
     app.recv({ type: 'hello', runs: seen.map((runId) => ({ runId, status: 'paused', kind: 'run' })), bootId: `shared-app-boot-${++resets}` });
     if (seen.length) app.recv({ type: 'pipelines-changed', removedRunIds: seen });
     await app.settle(3);
+    logServer = lazyLogServer();   // the earlier tests' lines are gone with their runs
     // 4. overlays
     for (const d of document.querySelectorAll('dialog[open]')) {
       try { d.close(); } catch { /* not a dialog jsdom can close */ }
@@ -220,11 +229,12 @@ export function useSharedApp(hooks, options = {}) {
         this._listeners = {};
         wsBox.ws = this;
       }
-      send() {}
+      // The server's half of lazy run logs: a `logs` ask is answered from the log frames delivered so far.
+      send(data) { logServer.reply(data, (msg) => this.dispatch('message', { data: JSON.stringify(msg) })); }
       close() {}
       addEventListener(type, fn) { (this._listeners[type] ||= []).push(fn); }
       dispatch(type, evt) {
-        if (type === 'message') noteRunIds(evt?.data);
+        if (type === 'message') { noteRunIds(evt?.data); evt = { ...evt, data: stampLog(evt?.data) }; }
         (this._listeners[type] || []).forEach((fn) => fn(evt));
       }
     };
