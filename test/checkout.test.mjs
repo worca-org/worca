@@ -109,15 +109,34 @@ test('missing local branch: restored from the remote-tracking ref, else BRANCH_M
   await assert.rejects(checkoutRun({ id: id2 }), (e) => e.code === 'BRANCH_MISSING');
 });
 
-test('a round on its source whose own branch is gone: no-branch, never BRANCH_MISSING (its work landed on the source)', async () => {
+/** A round on its source whose merge back was refused (the source was checked out elsewhere); its own branch was then
+ *  deleted, after being fast-forwarded into the source by hand (`merged`) or not. */
+async function seedGoneRound({ merged }) {
   const repo = await freshRepo();
+  git(repo, ['switch', '-q', '-c', 'worca-cc/round-2']);
+  await writeFile(join(repo, 'work.txt'), 'work\n');
+  git(repo, ['add', 'work.txt']);
+  git(repo, ['commit', '-q', '-m', 'round work']);
+  const commit = git(repo, ['rev-parse', 'HEAD']).stdout.trim();
+  git(repo, ['switch', '-q', 'main']);
+  if (merged) git(repo, ['merge', '-q', '--ff-only', 'worca-cc/round-2']);
+  git(repo, ['branch', '-D', 'worca-cc/round-2']);
   const { id } = await seedDoneRun(repo, 'worca-cc/round-2');
-  // The stored merge back was refused (the source was checked out elsewhere); the work landed later and the branch went.
-  getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.sameAsSource', json('true'), '$.mergeBack', json(?)) WHERE id = ?`)
-    .run(JSON.stringify({ merged: false, kind: 'in-use' }), id);
+  getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.commit', ?, '$.sameAsSource', json('true'), '$.mergeBack', json(?)) WHERE id = ?`)
+    .run(commit, JSON.stringify({ merged: false, kind: 'in-use' }), id);
+  return id;
+}
+
+test('a round on its source whose own branch is gone: no-branch, never BRANCH_MISSING (its work landed on the source)', async () => {
+  const id = await seedGoneRound({ merged: true });
   const r = await checkoutRun({ id, by: 'test' });
   assert.equal(r.members[0].state, 'no-branch', JSON.stringify(r));
   assert.equal(checkoutRecordsFor(getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(id)), null, 'nothing stamped');
+});
+
+test('a round whose own branch is gone but whose commit is not on the source: still BRANCH_MISSING', async () => {
+  const id = await seedGoneRound({ merged: false });
+  await assert.rejects(checkoutRun({ id, by: 'test' }), (e) => e.code === 'BRANCH_MISSING');
 });
 
 test('refuses running, interrupted, retained, archived and branch-less runs', async () => {

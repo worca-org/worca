@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { dirname, basename, join, resolve, sep } from 'node:path';
 import { getDb, tx } from './db.mjs';
 import { worcaHome } from './projects.mjs';
-import { checkoutNameIn, createWorktree, removeWorktree, worktreePathForBranch, snapshotWorktreePatch } from './worktree.mjs';
+import { checkoutNameIn, createWorktree, removeWorktree, worktreePathForBranch, snapshotWorktreePatch, isAncestor } from './worktree.mjs';
 import { staleGitLockNote } from './git-lock.mjs';
 import { readRunManifest, writeRunManifest, updateRunManifest, rmGuarded, RETAIN_REASONS, liveRetainMembers } from './run-manifest.mjs';
 import { findPipelineRowById, retainedWorkFor, checkoutRecordsFor, readPrState, appendAuditById,
@@ -90,6 +90,12 @@ function assertEligible(row, isLive) {
 }
 
 /** Drop registrations whose folder is gone, so a hand-deleted checkout never reads as "checked out elsewhere". */
+/** The member's recorded commit is an ancestor of its local source branch: its own branch's work is on the source. */
+async function commitOnSource(projectDir, br) {
+  if (!br?.commit || !br.source || !gitAvailable()) return false;
+  return isAncestor(projectDir, br.commit, `refs/heads/${br.source}`);
+}
+
 async function pruneWorktrees(projectDir) {
   if (!gitAvailable()) return;
   await execFileP('git', ['worktree', 'prune'], { cwd: projectDir, windowsHide: true }).catch(() => {});
@@ -139,8 +145,8 @@ export async function checkoutRunUnderLock({ id, members = null, by = null, poli
         const pushed = await branchPushedTo(m.projectDir, feature);
         // A run on its source branch whose own branch is gone: its work landed on the source after a refused merge
         // back (artifacts.mjs settleLandedMergeBack reads it as merged), so it has no branch, as membersOfRow says of
-        // a recorded merge back.
-        if (!pushed && m.br.sameAsSource === true) { out.push({ projectKey: m.projectKey, state: 'no-branch' }); continue; }
+        // a recorded merge back. Only when its recorded commit is on the source: a branch deleted unmerged lost the work.
+        if (!pushed && m.br.sameAsSource === true && (await commitOnSource(m.projectDir, m.br))) { out.push({ projectKey: m.projectKey, state: 'no-branch' }); continue; }
         if (!pushed || !(await restoreBranchFromRemote(m.projectDir, feature, pushed.remote))) {
           throw cerr(`The branch ${feature} no longer exists locally or on a remote.`, 'BRANCH_MISSING');
         }
