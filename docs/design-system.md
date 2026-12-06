@@ -680,18 +680,18 @@ latest stay centred on the conversation. The column is `position: relative` with
 scrollport's empty right part and takes the pointer there, and the conversation's popovers still open above it.
 Run groups (chat flow C11, `ui/public/chat/chat-run-cards.css`): every run the chat follows (a run it started, a run it
 tracks, each run of a run sequence it started; `GET /api/ask/threads/:id/follows`, going first, then the three newest
-that ended) is `div.chat-run-group[role=group]`, named "{project}, {title}": a 2px dotted `--group-line` outline with the 20px
-corner (`--r-xl`), padding 8px, 8px between its cards, no fill and no shadow. Its head (padding 2px 4px 0 16px) names
-the project (a 13px folder icon and the name, 12px / 16px 600 `--ink-2`; absent with no project) over the title (15px /
-20px 600, two lines at most, then an ellipsis), with the house small icon button (`.chat-run-group-fold`, "Fold {title}" /
+that ended) is `div.chat-run-group[role=group]`, named by the run's title: a 2px dotted `--group-line` outline with the 20px
+corner (`--r-xl`), padding 8px, 8px between its cards, no fill and no shadow. Its head (padding 2px 4px 0 16px) is
+the title (15px / 20px 600, two lines at most, then an ellipsis, 4px down so its first line sits on the fold's centre;
+no project line, since a chat works in one project), with the house small icon button (`.chat-run-group-fold`, "Fold {title}" /
 "Unfold {title}", `aria-expanded`, a chevron down while open and right while folded) at the right. A group is always
 one run: a run sequence is never a group, each of its runs is one. A group has no ×: it
 leaves when the run leaves the follows. Inside: the run's card first, then each widget about that run (its `about`, or
 the one run all its rows are bound to; a widget about a whole run sequence is about several runs and stays loose), each
 keeping its own fold and ×. A followed run's group is open while the run goes and folded once it ended, unless the person chose
 (`groupFold`, stored with the widgets, `POST …/widgets/groups/:key`). Folded, the outline, the head and the run's card
-stay; the card drops its agent rows, its "more" line and its file, and ends with one line (`.chat-run-sum`) joining each
-docked widget's title and sub-line with " · "; the docked widgets are hidden.
+stay; the card drops its agent rows, its "more" line and its file; the docked widgets are hidden, and no line names
+them.
 The run's card (`section.chat-run-card`, named by the run's title; `ui/public/chat/run-card-view.mjs`) is a widget card:
 `--panel`, a 1px `--line-2` border, the 12px corner, padding 14px 16px, 12px between its parts, no shadow. Its head is
 the shared status dot, the state word (600; `--ink`, amber ink while it asks, green ink when done, red ink when failed)
@@ -702,9 +702,12 @@ as 8px cells (`.chat-cells`, `.chat-cell[data-state]` done, work, wait, failed;
 `--r-xs`), what it waits on (a 24px round mark: `?` on amber, `!` on red, the clock or the pause icon on `--field`; an 11px
 title and line; one small primary button: Answer, Resume, Open), who works (at most two rows: a 24px round avatar in
 the step's own family tint, as `.rl-ava` draws it, the step's name and time, what it does in `--ink-2`; an idle row at
-half opacity), "+N more agents · N tasks wait", the newest file (a `.row-btn` "Open {name}" with "+N" in `--ink-3`) and
-the result (11px `--ink-2`: View PR is a link that opens the pull request in a new tab; Create PR and Fix conflicts are
-Advanced buttons beside a quiet Open link that shows at every level). A part with nothing to show is `hidden`.
+half opacity), "+N more agents · N tasks wait", the newest file the run wrote (a `.row-btn` "Open {name}" with "+N" in
+`--ink-3`; what the run was started with, its prompt, a workspace's description, its plan and the files handed to it, is
+never that file, nor counted) and the result: its action alone at the card's right edge, with no text beside it, since
+the head's word says how the run ended (View PR is a link that opens the pull request in a new tab; Create PR and Fix
+conflicts are Advanced buttons beside a quiet Open link that shows at every level). A part with nothing to show is
+`hidden`.
 The column shows while the conversation keeps 480px (`WIDGETS_MIN_CONVO`): the page's width, less the Chats list's
 push width, less 320, must be 480 or more; a run group counts as a card. The measure is always the page
 (a `ResizeObserver` on `.chat-page` and `.chat-history`), never `.chat-convo`, whose width follows the decision; one

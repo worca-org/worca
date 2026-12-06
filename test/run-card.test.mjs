@@ -391,42 +391,37 @@ test('failed with no message kept', () => {
 test('a pull request is open', () => {
   const c = card(DONE({ pr: PR() }));
   assert.equal(c.state, 'in-review');
-  assert.deepEqual(c.result, { text: 'PR #1852 · open on GitHub', act: { id: 'view-pr', label: 'View PR', href: URL_PR } });
+  assert.deepEqual(c.result, { act: { id: 'view-pr', label: 'View PR', href: URL_PR } }, 'the action alone: a result has no words');
   assert.equal(c.wait, null);
   assert.deepEqual(c.agents, []);
   const failing = card(DONE({ pr: PR({ checks: { state: 'failing', total: 5, failed: 1, pending: 0 } }) }));
   assert.equal(failing.state, 'needs-you');
-  assert.deepEqual(failing.result, { text: '1 of 5 checks failed · PR #1852',
-    act: { id: 'view-pr', label: 'View PR', href: URL_PR } }, 'any other state of an open request');
+  assert.deepEqual(failing.result, { act: { id: 'view-pr', label: 'View PR', href: URL_PR } }, 'any other state of an open request');
 });
 
 test('the pull request has conflicts', () => {
   const c = card(DONE({ pr: PR({ mergeable: 'CONFLICTING' }) }));
   assert.equal(c.state, 'needs-you');
-  assert.deepEqual(c.result, { text: 'Conflicts with the base branch · PR #1852', act: { id: 'fix-conflicts', label: 'Fix conflicts' } });
+  assert.deepEqual(c.result, { act: { id: 'fix-conflicts', label: 'Fix conflicts' } });
 });
 
 test('merged: with its number, with none, and in its base with no request of its own', () => {
-  // Already in its base through another branch: run-model's own words, and Open (there is no request to view).
-  assert.deepEqual(card(DONE({ inBase: { base: 'main' } })).result, { text: 'Merged · in main', act: { id: 'open', label: 'Open' } });
-  assert.deepEqual(card(DONE({ pr: PR({ state: 'MERGED' }) })).result,
-    { text: 'Merged · PR #1852', act: { id: 'view-pr', label: 'View PR', href: URL_PR } });
+  // Already in its base through another branch: Open (there is no request to view).
+  assert.deepEqual(card(DONE({ inBase: { base: 'main' } })).result, { act: { id: 'open', label: 'Open' } });
+  assert.deepEqual(card(DONE({ pr: PR({ state: 'MERGED' }) })).result, { act: { id: 'view-pr', label: 'View PR', href: URL_PR } });
   const azure = 'https://dev.azure.com/acme/app/_git/app/pullrequest/7';
-  assert.deepEqual(card(DONE({ pr: { url: azure, state: 'MERGED' } })).result,
-    { text: 'Merged', act: { id: 'view-pr', label: 'View PR', href: azure } });
+  assert.deepEqual(card(DONE({ pr: { url: azure, state: 'MERGED' } })).result, { act: { id: 'view-pr', label: 'View PR', href: azure } });
   // Only a web address is a link: anything else reads Open.
-  assert.deepEqual(card(DONE({ pr: { url: 'javascript:alert(1)', state: 'MERGED' } })).result,
-    { text: 'Merged', act: { id: 'open', label: 'Open' } });
+  assert.deepEqual(card(DONE({ pr: { url: 'javascript:alert(1)', state: 'MERGED' } })).result, { act: { id: 'open', label: 'Open' } });
 });
 
 test('ready and a PR can be made', () => {
-  const extras = { results: { additions: 822, deletions: 120, filesChanged: 14 } };
-  const c = card(DONE(), { canCreatePr: true, extras });
+  const c = card(DONE(), { canCreatePr: true });
   assert.equal(c.state, 'ready');
-  assert.deepEqual(c.result, { text: 'Ready to ship · +822 −120 in 14 files', act: { id: 'create-pr', label: 'Create PR' } });
-  assert.equal(card(DONE(), { canCreatePr: true }).result.text, 'Ready to ship', 'no extras yet');
-  assert.equal(card(DONE(), { canCreatePr: true, extras: { results: { additions: 1, deletions: 0, filesChanged: 1 } } }).result.text,
-    'Ready to ship · +1 −0 in 1 file');
+  assert.deepEqual(c.result, { act: { id: 'create-pr', label: 'Create PR' } });
+  // What the run changed is not said beside the button: its results change nothing here.
+  assert.deepEqual(card(DONE(), { canCreatePr: true, extras: { results: { additions: 822, deletions: 120, filesChanged: 14 } } }).result,
+    { act: { id: 'create-pr', label: 'Create PR' } });
 });
 
 test('a closed pull request is ready to ship again', () => {
@@ -437,7 +432,7 @@ test('a closed pull request is ready to ship again', () => {
 
 test('ready, but no PR can be made here: the line, with Open', () => {
   const c = card(DONE(), { canCreatePr: false });
-  assert.deepEqual(c.result, { text: 'Ready to ship', act: { id: 'open', label: 'Open' } });
+  assert.deepEqual(c.result, { act: { id: 'open', label: 'Open' } });
 });
 
 test('finished with nothing to ship: its own line with Open, never Create PR', () => {
@@ -446,15 +441,15 @@ test('finished with nothing to ship: its own line with Open, never Create PR', (
   const c = card(DONE({ branch: dropped }), { canCreatePr: true });
   assert.equal(c.state, 'ready');
   assert.equal(c.word, 'Done');
-  assert.deepEqual(c.result, { text: 'Done', act: { id: 'open', label: 'Open' } });
+  assert.deepEqual(c.result, { act: { id: 'open', label: 'Open' } });
   // A Folder run lands through its Apply bar.
-  assert.deepEqual(card(DONE({ workMode: 'folder' }), { canCreatePr: true }).result, { text: 'Finished', act: { id: 'open', label: 'Open' } });
+  assert.deepEqual(card(DONE({ workMode: 'folder' }), { canCreatePr: true }).result, { act: { id: 'open', label: 'Open' } });
 });
 
 test('stopped', () => {
   const c = card(RUN({ status: 'stopped', steps: [row('n_plan', 1, { status: 'stopped' })] }));
   assert.equal(c.state, 'stopped');
-  assert.deepEqual(c.result, { text: 'Stopped', act: { id: 'open', label: 'Open' } });
+  assert.deepEqual(c.result, { act: { id: 'open', label: 'Open' } });
   assert.equal(c.wait, null);
 });
 
@@ -490,6 +485,20 @@ test('the newest file, and how many others', () => {
   assert.deepEqual(card(PLAN_LIVE(), { files }).file, { path: 'reports/x/report.html', name: 'report.html', more: 2 });
   assert.deepEqual(card(PLAN_LIVE(), { files: [{ relPath: 'a.md' }] }).file, { path: 'a.md', name: 'a.md', more: 0 });
   assert.equal(card(PLAN_LIVE(), { files: [] }).file, null);
+});
+
+test('what the run was started with is never its file: the prompt, a workspace\'s description, the plan and files handed to it', () => {
+  const started = [{ relPath: 'prompt.md', kind: 'prompt' }, { relPath: 'workspace-description.md', kind: 'workspace-description' },
+    { relPath: 'extras/plan-0a1b2c3d.md', kind: 'plan' }, { relPath: 'extras/notes.md', kind: 'extra' }];
+  assert.equal(card(PLAN_LIVE(), { files: [{ relPath: 'prompt.md', kind: 'prompt' }] }).file, null, 'a run that has only its prompt');
+  assert.equal(card(PLAN_LIVE(), { files: started }).file, null);
+  // What the run writes shows, and only that is counted: a plan it wrote is kind `plan` too, under plans/.
+  const wrote = [{ relPath: 'plans/team-invites.md', kind: 'plan' }, { relPath: 'reviews/review-1.md', kind: 'review' }];
+  assert.deepEqual(card(PLAN_LIVE(), { files: [...started, ...wrote] }).file, { path: 'reviews/review-1.md', name: 'review-1.md', more: 1 });
+  assert.deepEqual(card(PLAN_LIVE(), { files: [wrote[0], ...started] }).file, { path: 'plans/team-invites.md', name: 'team-invites.md', more: 0 },
+    'a start file indexed later does not take the row');
+  // A file named prompt.md that the run wrote is its own.
+  assert.deepEqual(card(PLAN_LIVE(), { files: [{ relPath: 'out/prompt.md', kind: 'output' }] }).file, { path: 'out/prompt.md', name: 'prompt.md', more: 0 });
 });
 
 test('no line: the model word, no sub', () => {

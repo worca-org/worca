@@ -243,6 +243,26 @@ test('the newest file comes from the run\'s artifacts read, every page of it', a
   r.facts.destroy();
 });
 
+test('a run that has only what it was started with shows no file: each artifact\'s kind reaches the card', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const r = rig({ snaps: [held(moment(3))], answers: {
+    [`/api/runs/${P}/artifacts`]: json(200, { artifacts: [{ relPath: 'prompt.md', kind: 'prompt' }], truncated: false }),
+  } });
+  const f = follow({ liveId: 'r1' });
+  r.facts.want([f]);
+  r.facts.cardOf(f);
+  await flush(30);
+  assert.equal(r.facts.cardOf(f).file, null, 'the prompt is not the run\'s newest file');
+  // Once the run writes one, that is the file, and the prompt is not counted beside it.
+  r.answers[`/api/runs/${P}/artifacts`] = json(200, { artifacts: [{ relPath: 'prompt.md', kind: 'prompt' },
+    { relPath: 'plans/team-invites.md', kind: 'plan' }], truncated: false });
+  r.runStore.poke('r1', 'artifact');
+  t.mock.timers.tick(400);
+  await flush(30);
+  assert.deepEqual(r.facts.cardOf(f).file, { path: 'plans/team-invites.md', name: 'team-invites.md', more: 0 });
+  r.facts.destroy();
+});
+
 test('a held run that ended takes its pull request from the server\'s read', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const PR = { url: 'https://github.com/acme/app/pull/12', number: 12, state: 'open' };

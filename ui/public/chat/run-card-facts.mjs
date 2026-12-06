@@ -6,7 +6,7 @@
 // for a run that has not ended is a run with no row yet: its card shows the Worca row and the read repeats after 2 s; so
 // does a follow that names no run yet (a sequence's first run before it has a row). A planning run (`follow.plans`) also
 // reads its tasks (`GET /api/runs/:id/tasks`): the rows of its Plans card (`plansOf`, C9's planRowsOf, D23). The newest
-// file comes from the run's artifacts, every page of them. The status line is runLine's, kept in a lineCache. One tick a
+// file comes from the run's artifacts, every page of them, each with its kind (what a run is started with is not shown). The status line is runLine's, kept in a lineCache. One tick a
 // second repaints the clocks, and picks up new activity, while a card that has not ended is shown. No DOM: the column
 // paints (run-card-view.mjs).
 import { snapshotFromState } from '../ask-run-card.mjs';
@@ -160,7 +160,7 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
       const { status, body } = await getJson(filesUrl(pid, offset));
       if (destroyed || files.get(pid) !== e) return;
       if (status !== 200 || !isObj(body) || !Array.isArray(body.artifacts)) { ok = status === 404; break; }
-      for (const a of body.artifacts) if (isObj(a) && str(a.relPath)) list.push({ relPath: a.relPath });
+      for (const a of body.artifacts) if (isObj(a) && str(a.relPath)) list.push({ relPath: a.relPath, kind: str(a.kind) });
       if (!Number.isInteger(body.nextOffset) || body.nextOffset <= offset) break;
       offset = body.nextOffset;
     }
@@ -269,8 +269,7 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
     const pid = str(s.pipelineId);
     const fileKey = s.source === 'rest' ? `${input.status}|${readNo.get(s) || 0}` : input.status;
     const card = runCardOf({ run: input, model, line, activity: isObj(input.activity) ? input.activity : {},
-      extras: s.results ? { results: s.results } : null, files: pid ? filesOf(pid, fileKey) : null,
-      canCreatePr: !!canCreatePr(), now: t });
+      files: pid ? filesOf(pid, fileKey) : null, canCreatePr: !!canCreatePr(), now: t });
     // The server words a question it holds (askWordsOf, `live.asking`): its own text, which the bare words lose.
     const pq = s.source === 'rest' && isObj(input.pendingQuestion) ? input.pendingQuestion : null;
     if (pq && card.wait && card.wait.kind === 'ask') {

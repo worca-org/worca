@@ -1,8 +1,9 @@
 // ui/public/chat/run-card-view.mjs — a followed run's card beside the chat (chat flow plan C12, D11): it paints a RunCard
 // of src/shared/run-card.mjs and nothing else: no network, no panel. The head says the state and the clock, the line
 // is the run page's own status line (paintRunLine), then the checks, what the run waits on, who works on what, the
-// newest file and the result with its one action. A repaint writes only what changed (a MutationObserver sees nothing
-// on an equal paint), so the focus and the line's motion stay. Every text goes in through textContent.
+// newest file the run wrote and the result's one action: the head's word says how the run ended, so the action's row
+// holds no text. A repaint writes only what changed (a MutationObserver sees nothing on an equal paint), so the focus
+// and the line's motion stay. Every text goes in through textContent.
 import { paintStatusDot } from '../status-dot.mjs';
 import { icon } from '../icons.mjs';
 import { paintRunLine } from '../run-line.mjs';
@@ -114,7 +115,6 @@ function build(doc) {
   const fileName = make(doc, 'span', 'chat-run-file-name', file);
   const fileMore = make(doc, 'span', 'chat-run-file-more', file);
   const result = make(doc, 'div', 'chat-run-result', el);
-  const resultText = make(doc, 'span', 'chat-run-result-text', result);
   const resultLink = make(doc, 'a', 'link-btn chat-run-result-link', result);
   resultLink.target = '_blank';
   resultLink.rel = 'noopener noreferrer';
@@ -123,11 +123,10 @@ function build(doc) {
   const resultOpen = make(doc, 'a', 'link-btn chat-run-result-open', result);
   resultOpen.href = '#';
   resultOpen.textContent = 'Open';
-  const sum = make(doc, 'div', 'chat-run-sum', el);
   return {
     el,
     parts: { dot, word, sub, time, line, strip, cells, wait, waitDot, waitTitle, waitText, waitAct, agents, more, file,
-      fileName, fileMore, result, resultText, resultLink, resultAct, resultOpen, sum },
+      fileName, fileMore, result, resultLink, resultAct, resultOpen },
   };
 }
 
@@ -217,18 +216,18 @@ function paintAgents(p, card, opts, folded) {
   });
 }
 
+/** The result's row: its action and nothing else. */
 function paintResult(p, result) {
-  setHidden(p.result, !result);
-  if (!result) return;
-  setText(p.resultText, result.text);
-  const act = result.act || null;
-  const isLink = !!act && act.id === 'view-pr' && typeof act.href === 'string' && !!act.href;
+  const act = result && result.act ? result.act : null;
+  setHidden(p.result, !act);
+  if (!act) return;
+  const isLink = act.id === 'view-pr' && typeof act.href === 'string' && !!act.href;
   setHidden(p.resultLink, !isLink);
   if (isLink) {
     setAttr(p.resultLink, 'href', act.href);
     setText(p.resultLink, act.label);
   }
-  const isBtn = !!act && !isLink;
+  const isBtn = !isLink;
   setHidden(p.resultAct, !isBtn);
   if (isBtn) setText(p.resultAct, act.label);
   const advanced = isBtn && ADVANCED_ACTS.has(act.id);
@@ -244,8 +243,8 @@ function paintResult(p, result) {
  * @param {object} card the RunCard (src/shared/run-card.mjs)
  * @param {{answer?:Function, resume?:Function, open?:Function, viewPr?:Function, createPr?:Function,
  *   openFile?:Function}} handlers
- * @param {{now?:number, width?:number, title?:string, folded?:boolean, sum?:string}} [opts] the clock's now, the line's
- *   width (the column's), the run's title (the card's name), whether its group is folded and the folded card's last line
+ * @param {{now?:number, width?:number, title?:string, folded?:boolean}} [opts] the clock's now, the line's width (the
+ *   column's), the run's title (the card's name) and whether its group is folded
  * @returns {Element}
  */
 export function paintRunCard(doc, el, card, handlers = {}, opts = {}) {
@@ -318,8 +317,5 @@ export function paintRunCard(doc, el, card, handlers = {}, opts = {}) {
   }
 
   paintResult(p, c.result || null);
-  const sum = folded && typeof o.sum === 'string' ? o.sum : '';
-  setText(p.sum, sum);
-  setHidden(p.sum, !sum);
   return el;
 }

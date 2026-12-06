@@ -244,37 +244,34 @@ function workersOf(r, l, activity, pq) {
   });
 }
 
-/** The words of a result: what the run left, and its one action (first match, by the pull request, then the state). */
-function resultOf(m, { canCreatePr, extras }) {
+/** A result: the one action an ended run leaves (first match, by the pull request, then the state). It has no words:
+ *  the head says how the run ended. */
+function resultOf(m, { canCreatePr }) {
   const pr = isObj(m.pr) ? m.pr : null;
   const viewPr = () => (webUrl(pr.url) ? { id: 'view-pr', label: 'View PR', href: pr.url } : open());
-  if (pr && pr.id === 'merged') {
-    return { text: pr.inBase ? str(pr.word) || 'Merged' : pr.number != null ? `Merged · PR #${pr.number}` : 'Merged', act: viewPr() };
-  }
-  if (pr && pr.id === 'conflicts') return { text: str(pr.title), act: { id: 'fix-conflicts', label: 'Fix conflicts' } };
-  if (pr && pr.id !== 'closed') return { text: str(pr.title), act: viewPr() };
+  if (pr && pr.id === 'conflicts') return { act: { id: 'fix-conflicts', label: 'Fix conflicts' } };
+  if (pr && pr.id !== 'closed') return { act: viewPr() };
   // A finished run with nothing to ship (the model offers no action: a run that changed nothing, a Folder run, one
-  // without a project) says its own line.
+  // without a project) only opens.
   const ships = !Array.isArray(m.actions) || m.actions.length > 0;
-  if (m.state === 'ready' && canCreatePr && ships) {
-    const r = isObj(extras) && isObj(extras.results) ? extras.results : null;
-    const known = r && ['additions', 'deletions', 'filesChanged'].every((k) => r[k] != null && Number.isFinite(Number(r[k])));
-    const stat = known ? ` · +${countOf(r.additions)} −${countOf(r.deletions)} in ${plural(countOf(r.filesChanged), 'file')}` : '';
-    return { text: `Ready to ship${stat}`, act: { id: 'create-pr', label: 'Create PR' } };
-  }
-  if (m.state === 'stopped') return { text: 'Stopped', act: open() };
-  return { text: str(m.line), act: open() };
+  if (m.state === 'ready' && canCreatePr && ships) return { act: { id: 'create-pr', label: 'Create PR' } };
+  return { act: open() };
 }
+
+/** What a run is started with, never its card's file: its prompt, a workspace's description, and the plan and the files
+ *  handed to it (copied under `extras/`, src/core/artifacts.mjs). */
+const START_KINDS = new Set(['prompt', 'workspace-description']);
+const startedWith = (f) => START_KINDS.has(str(f.kind)) || /^extras[\\/]/.test(str(f.relPath || f.path));
 
 /**
  * A run's card (C8).
- * @param {{run:object, model:object, line?:object|null, activity?:object, extras?:object|null,
- *   files?:Array<{relPath?:string, path?:string}>|null, canCreatePr?:boolean, now?:number}} input
+ * @param {{run:object, model:object, line?:object|null, activity?:object,
+ *   files?:Array<{relPath?:string, path?:string, kind?:string}>|null, canCreatePr?:boolean, now?:number}} input
  *   `model` is runModel's, `line` runLine's (with lineEndFor's end); `activity` is `{ [executionId]: { text, desc, at } }`;
- *   `files` are the run's artifacts, oldest first; `extras` the run's results once it ended.
+ *   `files` are the run's artifacts, oldest first, each with its kind.
  * @returns {object} the RunCard
  */
-export function runCardOf({ run, model, line = null, activity = {}, extras = null, files = null, canCreatePr = false, now } = {}) {
+export function runCardOf({ run, model, line = null, activity = {}, files = null, canCreatePr = false, now } = {}) {
   const r = isObj(run) ? run : {};
   const m = isObj(model) ? model : {};
   const l = isObj(line) ? line : null;
@@ -337,14 +334,14 @@ export function runCardOf({ run, model, line = null, activity = {}, extras = nul
   const more = [extra > 0 ? `+${plural(extra, 'more agent')}` : '',
     waiting > 0 ? (waiting === 1 ? '1 task waits' : `${waiting} tasks wait`) : ''].filter(Boolean).join(' · ');
 
-  // The newest file: the caller hands them oldest first.
-  const list = (Array.isArray(files) ? files : []).filter((f) => isObj(f) && str(f.relPath || f.path));
+  // The newest file the run wrote: the caller hands them oldest first, and what the run was started with is no news.
+  const list = (Array.isArray(files) ? files : []).filter((f) => isObj(f) && str(f.relPath || f.path) && !startedWith(f));
   const last = list.length ? str(list[list.length - 1].relPath || list[list.length - 1].path) : '';
   const file = last ? { path: last, name: last.split(/[\\/]/).pop(), more: list.length - 1 } : null;
 
   // The result, once the run ended: a failed run has its wait row instead, and pending checks hold it back.
   const result = !ended || state === 'failed' || (status === 'done' && pr && pr.id === 'running') ? null
-    : resultOf(m, { canCreatePr, extras });
+    : resultOf(m, { canCreatePr });
 
   return {
     state,

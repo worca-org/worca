@@ -1,13 +1,11 @@
 /* Chat flow C11, C12: the runs a chat follows, in the widget column (docs/design-system.md › Chat widgets). Each followed run
-   or run sequence is a group, a 2px dotted outline (--group-line, the 20px --r-xl corner) naming its project and title, that
+   or run sequence is a group, a 2px dotted outline (--group-line, the 20px --r-xl corner) naming its title (no project line: a chat works in one project), that
    holds the run's card (chat/run-card-view.mjs) and the widgets about that run. The card is a widget card: --panel, 1px
    --line-2, the 12px corner, no shadow. Its checks are cells of their own (.chat-cells): the status line's .rl-cell is
    scoped to .rl. The group's title is 15px and takes two lines at most; every other text is 12px or 11px. Tokens only. */
 .chat-run-group{flex:none;display:flex;flex-direction:column;gap:8px;padding:8px;border:2px dotted var(--group-line);border-radius:var(--r-xl);}
 .chat-run-group-head{display:flex;align-items:flex-start;gap:8px;padding:2px 4px 0 16px;}
-.chat-run-group-names{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;}
-.chat-run-group-project{display:flex;align-items:center;gap:4px;min-width:0;font-size:12px;line-height:16px;font-weight:600;color:var(--ink-2);}
-.chat-run-group-project-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.chat-run-group-names{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;padding-top:4px;}
 .chat-run-group-title{min-width:0;margin:0;font-size:15px;line-height:20px;font-weight:600;color:var(--ink);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere;}
 .chat-run-group-fold{flex:none;}
 /* A docked widget is the card's width: the outline's padding is its inset, not the loose card's 10px. */
@@ -69,10 +67,9 @@
 .chat-run-file{display:flex;align-items:center;gap:6px;min-width:0;}
 .chat-run-file-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .chat-run-file-more{flex:none;color:var(--ink-3);}
-.chat-run-result{display:flex;align-items:center;gap:8px;min-width:0;font-size:11px;line-height:16px;color:var(--ink-2);}
-.chat-run-result-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+/* The result's row holds its action and nothing else, at the card's right edge: the head's word says how the run ended. */
+.chat-run-result{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0;font-size:11px;line-height:16px;color:var(--ink-2);}
 .chat-run-result-link,.chat-run-result-act,.chat-run-result-open{flex:none;}
-.chat-run-sum{font-size:11px;line-height:16px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 /* C19, D22: the live strip where the column has no room (chat/live-strip.mjs): one card like the widget cards (--panel,
    1px --line-2, the 12px corner, no shadow) above the chip, one 40px row button per run at work, three at most, then
    "+N more". A row is the run's agent (28px here), its title over its words, its cells or round, its time. */

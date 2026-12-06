@@ -192,7 +192,7 @@ test('app: a chat\'s stored widget shows in the column beside the conversation',
   const group = aside.querySelector(`:scope > .chat-run-group[data-key="run:${PID}"]`);
   assert.ok(group, 'the followed run is a group in the column');
   assert.equal(aside.firstElementChild, group, 'before the widgets');
-  assert.equal(group.getAttribute('aria-label'), 'worca, Build it');
+  assert.equal(group.getAttribute('aria-label'), 'Build it', 'named by its title alone, though the follow names its project');
   // controls → chatRunControls: Resume resumes in place (POST /api/resume), it opens nothing.
   const resume = group.querySelector('.chat-run-wait button');
   assert.equal(resume && resume.textContent, 'Resume');

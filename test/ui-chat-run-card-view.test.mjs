@@ -71,9 +71,10 @@ test('working, one agent: the head, the line, the agent row and what waits; noth
   assert.equal(ava.className, 'chat-run-ava h-peach', 'the step\'s family');
   assert.ok(ava.querySelector('svg path'), 'the step\'s own glyph');
   assert.equal(q(el, '.chat-run-more').textContent, '5 tasks wait');
-  for (const sel of ['.chat-run-wait', '.chat-run-result', '.chat-run-file', '.chat-run-strip', '.chat-run-sum']) {
+  for (const sel of ['.chat-run-wait', '.chat-run-result', '.chat-run-file', '.chat-run-strip']) {
     assert.equal(shown(el, sel), false, `${sel} has nothing to show`);
   }
+  assert.equal(el.querySelector('.chat-run-sum'), null, 'no line of the docked widgets\' names');
 });
 
 test('an agent glyph is sanitized and an unknown family reads blue', () => {
@@ -143,10 +144,12 @@ test('failed: "!" on red, the word in red ink, Open calls open', () => {
 test('done: the result links the pull request; viewPr gets its address and the link does not navigate', () => {
   const m = mount();
   const el = paint(m, card({ state: 'in-review', word: 'In review', clock: { ms: 1862000, since: null },
-    result: { text: 'Fix the login', act: { id: 'view-pr', label: 'View PR', href: URL_PR } } }));
+    result: { act: { id: 'view-pr', label: 'View PR', href: URL_PR } } }));
   assert.equal(q(el, '.chat-run-word').dataset.tone, 'done');
   assert.equal(q(el, '.chat-run-time').textContent, '31m 02s');
-  assert.equal(q(el, '.chat-run-result-text').textContent, 'Fix the login');
+  // The row holds its action and nothing else: no words beside it, whatever the result carries.
+  assert.equal(el.querySelector('.chat-run-result-text'), null);
+  assert.equal(q(el, '.chat-run-result').textContent, 'View PROpen', 'the link, and the hidden Open: no other text');
   const a = q(el, '.chat-run-result-link');
   assert.deepEqual([a.hidden, a.getAttribute('href'), a.target, a.rel, a.textContent],
     [false, URL_PR, '_blank', 'noopener noreferrer', 'View PR']);
@@ -159,7 +162,7 @@ test('done: the result links the pull request; viewPr gets its address and the l
   // Without a viewPr handler the link opens the pull request itself.
   const m2 = mount();
   delete m2.handlers.viewPr;
-  const el2 = paint(m2, card({ result: { text: 'x', act: { id: 'view-pr', label: 'View PR', href: URL_PR } } }));
+  const el2 = paint(m2, card({ result: { act: { id: 'view-pr', label: 'View PR', href: URL_PR } } }));
   const ev2 = new m2.win.MouseEvent('click', { bubbles: true, cancelable: true });
   q(el2, '.chat-run-result-link').dispatchEvent(ev2);
   assert.equal(ev2.defaultPrevented, false);
@@ -168,7 +171,7 @@ test('done: the result links the pull request; viewPr gets its address and the l
 test('Create PR and Fix conflicts are Advanced, with a quiet Open beside them at every level', () => {
   const m = mount();
   const el = paint(m, card({ state: 'ready', word: 'Ready to ship',
-    result: { text: 'Ready to ship · +3 −1 in 2 files', act: { id: 'create-pr', label: 'Create PR' } } }));
+    result: { act: { id: 'create-pr', label: 'Create PR' } } }));
   const btn = q(el, '.chat-run-result-act');
   assert.deepEqual([btn.hidden, btn.textContent, btn.dataset.minLevel], [false, 'Create PR', 'advanced']);
   assert.equal(btn.className, 'btn btn-sm chat-run-result-act');
@@ -179,17 +182,26 @@ test('Create PR and Fix conflicts are Advanced, with a quiet Open beside them at
   click(m, open);
   assert.deepEqual(m.calls, [['createPr'], ['open']]);
   m.calls.length = 0;
-  paint(m, card({ state: 'needs-you', word: 'Conflicts',
-    result: { text: 'It conflicts with main', act: { id: 'fix-conflicts', label: 'Fix conflicts' } } }), {}, el);
+  paint(m, card({ state: 'needs-you', word: 'Conflicts', result: { act: { id: 'fix-conflicts', label: 'Fix conflicts' } } }), {}, el);
   assert.deepEqual([btn.textContent, btn.dataset.minLevel], ['Fix conflicts', 'advanced']);
   click(m, btn);
   assert.deepEqual(m.calls, [['open']], 'Fix conflicts opens the run');
   m.calls.length = 0;
-  paint(m, card({ state: 'stopped', word: 'Stopped', result: { text: 'Stopped', act: { id: 'open', label: 'Open' } } }), {}, el);
+  paint(m, card({ state: 'stopped', word: 'Stopped', result: { act: { id: 'open', label: 'Open' } } }), {}, el);
   assert.equal(btn.hasAttribute('data-min-level'), false, 'a plain Open is for every level');
   assert.equal(open.hidden, true);
   click(m, btn);
   assert.deepEqual(m.calls, [['open']]);
+});
+
+test('a result with words and no action shows no row: the row is for the action alone', () => {
+  const m = mount();
+  const el = paint(m, card({ state: 'stopped', word: 'Stopped', result: { text: 'Stopped', act: null } }));
+  assert.equal(shown(el, '.chat-run-result'), false);
+  paint(m, card({ state: 'stopped', word: 'Stopped', result: { text: 'Stopped', act: { id: 'open', label: 'Open' } } }), {}, el);
+  assert.equal(shown(el, '.chat-run-result'), true);
+  assert.equal(q(el, '.chat-run-result-act').textContent, 'Open');
+  assert.ok(!q(el, '.chat-run-result').textContent.includes('Stopped'), 'the words are never painted');
 });
 
 test('the newest file: "Open {name}", "+{more}", and openFile gets its path', () => {
@@ -215,20 +227,20 @@ test('the checks strip: one cell per check, in its state', () => {
   assert.equal(el.querySelectorAll('.chat-cell').length, 2, 'cells go with the checks');
 });
 
-test('folded: the head, the line, the wait and the result stay; the agents, more and file go; the sum line shows', () => {
+test('folded: the head, the line, the wait and the result stay; the agents, more and file go; no line names the widgets it hides', () => {
   const m = mount();
   const c = { ...cardOf(3), wait: { kind: 'clock', title: 'Waiting for checks', text: '', act: null },
-    file: { path: 'a.md', name: 'a.md', more: 0 }, result: { text: 'x', act: null } };
+    file: { path: 'a.md', name: 'a.md', more: 0 }, result: { act: { id: 'open', label: 'Open' } } };
   const el = paint(m, c, { folded: true, sum: 'Plans 1 of 4 built · Tests 212 of 214 pass' });
   assert.equal(el.dataset.folded, 'true');
   for (const sel of ['.chat-run-head', '.chat-run-line', '.chat-run-wait', '.chat-run-result']) assert.equal(shown(el, sel), true, sel);
   assert.deepEqual([...el.querySelectorAll('.chat-run-agent')].map((r) => r.hidden), [true, true]);
   assert.equal(shown(el, '.chat-run-more'), false);
   assert.equal(shown(el, '.chat-run-file'), false);
-  assert.equal(q(el, '.chat-run-sum').textContent, 'Plans 1 of 4 built · Tests 212 of 214 pass');
-  paint(m, c, { folded: false, sum: 'ignored' }, el);
+  assert.equal(el.querySelector('.chat-run-sum'), null);
+  assert.ok(!el.textContent.includes('Plans 1 of 4 built'), 'a sum handed in is not painted');
+  paint(m, c, { folded: false }, el);
   assert.equal(el.hasAttribute('data-folded'), false);
-  assert.equal(shown(el, '.chat-run-sum'), false, 'the sum line is for a folded card only');
   assert.equal(shown(el, '.chat-run-more'), true);
 });
 
@@ -237,14 +249,14 @@ test('a repaint with nothing new writes nothing; a new now moves the clock alone
   const c = { ...cardOf(3), clock: { ms: 60000, since: NOW - 5000 }, file: { path: 'a.md', name: 'a.md', more: 1 },
     wait: { kind: 'pause', title: 'Paused', text: 't', act: { id: 'resume', label: 'Resume' } },
     strip: ['done', 'work'] };
-  const ended = { ...c, state: 'ready', clock: { ms: 1862000, since: null }, result: { text: 'r', act: { id: 'create-pr', label: 'Create PR' } } };
-  const el2 = paint(m, ended, { folded: true, sum: 's' });
+  const ended = { ...c, state: 'ready', clock: { ms: 1862000, since: null }, result: { act: { id: 'create-pr', label: 'Create PR' } } };
+  const el2 = paint(m, ended, { folded: true });
   const el = paint(m, c);
   const mo = new m.win.MutationObserver(() => {});
   mo.observe(m.host, { subtree: true, childList: true, attributes: true, characterData: true });
   assert.equal(paint(m, c, {}, el), el, 'the same element');
   paint(m, { ...c }, {}, el);
-  paint(m, { ...ended }, { folded: true, sum: 's' }, el2);
+  paint(m, { ...ended }, { folded: true }, el2);
   assert.deepEqual(mo.takeRecords(), [], 'an equal paint queues no record');
   paint(m, c, { now: NOW + 1000 }, el);
   const recs = mo.takeRecords();

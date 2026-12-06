@@ -440,13 +440,15 @@ narrow window, a phone or in the side column they fold to one strip above the me
 or card's mark and title, and "+N" for the others. Click it to open the cards in a sheet over the right side of the
 chat; Escape, a click beside the sheet or the head's **Widgets** button closes it, and the focus goes back to the strip.
 
-**Runs the chat follows** come first, each in its own group: a dotted outline that names the run's project and title,
+**Runs the chat follows** come first, each in its own group: a dotted outline that names the run's title,
 with the run's card inside. A group is always one run. A chat follows a run it started from a proposal card, a run it
 tracks (track_run) and every run of a run sequence it started: a sequence has no group of its own, each of its runs
 has one, from the moment the run starts. It shows every run still going and the three that ended last.
 
 - The run's card shows the state and the clock, the run page's status line, the checks as small cells, what the run
-  waits on, who works (two agents at most, then "+N more agents"), the newest file and, once it is done, the result.
+  waits on, who works (two agents at most, then "+N more agents"), the newest file the run wrote (never what it was
+  started with: its prompt, its plan, the files handed to it) and, once it is done, the result's action, with no text
+  beside it: the head says how the run ended.
   What it waits on has one button: **Answer** scrolls to the run's question in the chat, **Resume** resumes a paused
   run, **Open** opens the run. In the result, **View PR** opens the pull request in a new tab, **Create PR** and
   **Fix conflicts** (Advanced) start as on the run page, and **Open** opens the run. A run that changed no code, as a

@@ -49,8 +49,10 @@ test('css: the group is a 2px dotted --group-line outline, the 20px corner, 8px 
   for (const d of ['border:2px dotted var(--group-line)', 'border-radius:var(--r-xl)', 'padding:8px', 'gap:8px', 'flex-direction:column']) has(g, d);
   assert.doesNotMatch(g, /background/, 'an outline, not a card');
   has(body('.chat-run-group-head'), 'padding:2px 4px 0 16px');
-  const project = body('.chat-run-group-project');
-  for (const d of ['font-size:12px', 'line-height:16px', 'font-weight:600', 'color:var(--ink-2)']) has(project, d);
+  // No project line: a chat works in one project, so the head is the title and the fold.
+  assert.ok(!RULES.some((r) => /\.chat-run-group-project\b/.test(r.sel)), 'no project line rule');
+  // The title's first line (20px) sits on the 28px fold's centre line: 4px down from the head's top.
+  has(body('.chat-run-group-names'), 'padding-top:4px');
   // The title takes two lines at most, then an ellipsis.
   const title = body('.chat-run-group-title');
   for (const d of ['font-size:15px', 'line-height:20px', 'font-weight:600', 'display:-webkit-box', '-webkit-box-orient:vertical',
@@ -110,10 +112,15 @@ test('css: the wait mark is a 24px circle ("?" on amber, "!" on red, else --fiel
   assert.deepEqual(tints(RULES, '.chat-run-ava'), want);
 });
 
-test('css: the result, the file and the sum line are 11px --ink-2 lines', () => {
-  for (const sel of ['.chat-run-result', '.chat-run-sum', '.chat-run-more']) {
+test('css: the result and the more line are 11px --ink-2 lines; the result\'s row is its action alone, at the right', () => {
+  for (const sel of ['.chat-run-result', '.chat-run-more']) {
     has(body(sel), 'font-size:11px');
     has(body(sel), 'color:var(--ink-2)');
   }
   has(body('.chat-run-file-more'), 'color:var(--ink-3)');
+  // No words beside the action, and no line that names a folded group's widgets.
+  has(body('.chat-run-result'), 'justify-content:flex-end');
+  for (const gone of ['chat-run-result-text', 'chat-run-sum']) {
+    assert.ok(!RULES.some((r) => r.sel.includes(gone)), `no ${gone} rule`);
+  }
 });

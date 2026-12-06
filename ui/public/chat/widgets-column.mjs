@@ -12,7 +12,7 @@
 // changes is said through the panel's polite region (C13): a widget shown for the first time in a chat, a button's new
 // state; never a row. No state in module scope.
 // The runs the chat follows come first (chat flow C10, C11): each RUN is a group (`div.chat-run-group`, a dotted outline
-// named "{project}, {title}") holding the run's card (run-card-view.mjs, its facts from run-card-facts.mjs) and the
+// named by the run's title; no project line, a chat works in one project) holding the run's card (run-card-view.mjs, its facts from run-card-facts.mjs) and the
 // widgets about that run, in the follows' order; the loose widgets follow in their stored order. A group is always one
 // run: a run sequence's runs are groups of their own, and a widget about a whole sequence is loose. A group folds (the
 // choice is stored with the widgets, `POST …/widgets/groups/:key`) and has no ×: it leaves with the follow.
@@ -21,7 +21,7 @@
 // The chat head's label says how many of the followed runs need the person, start or work (C19), on every width.
 // A planning run's group docks a Plans card first (D23, C9's planRowsOf through the facts' `plansOf`): one row per plan
 // that run writes, a docked widget card Worca draws itself, so its fold stays in this tab and it has no ×; it shows once
-// a plan is known, and folded, its title and sub-line lead the card's sum line.
+// a plan is known. A folded group shows its run's card alone: nothing stands in for the widgets it hides.
 // The agents that work now in the followed runs are one line on top of the message box (agents-line.mjs), the last
 // thing in the chat on every width, with the column shown, folded to a chip or closed: the panel hands its slot
 // (`agents`). A press on a run's name in it takes the conversation to that run's anchor (run-line-row.mjs) and lights
@@ -450,16 +450,13 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       el.setAttribute('role', 'group');
       const head = make(doc, 'div', 'chat-run-group-head');
       const names = make(doc, 'div', 'chat-run-group-names');
-      const project = make(doc, 'span', 'chat-run-group-project');
-      const projectName = make(doc, 'span', 'chat-run-group-project-name');
-      project.append(icon(doc, 'folder', 13), projectName);
       const title = make(doc, 'h3', 'chat-run-group-title');
       names.append(title);
       const fold = make(doc, 'button', 'btn btn-sm btn-icon chat-run-group-fold');
       fold.type = 'button';
       head.append(names, fold);
       el.append(head);
-      const g = { el, head, names, project, projectName, title, fold, card: null, glyph: null, follow: null };
+      const g = { el, head, names, title, fold, card: null, glyph: null, follow: null };
       g.handlers = cardHandlers(g);
       fold.addEventListener('click', () => { if (g.follow) foldGroup(g.follow); });
       return g;
@@ -484,23 +481,18 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       };
     }
 
-    function paintGroup(g, f, folded, sum) {
+    function paintGroup(g, f, folded) {
       const title = String(f.title ?? '');
-      const project = typeof f.project === 'string' ? f.project : '';
-      setAttr(g.el, 'aria-label', project ? `${project}, ${title}` : title);
+      setAttr(g.el, 'aria-label', title);
       setAttr(g.el, 'data-key', f.key);
       setAttr(g.el, 'data-folded', String(folded));
-      if (project) {
-        setText(g.projectName, project);
-        if (g.project.parentNode !== g.names) g.names.insertBefore(g.project, g.title);
-      } else if (g.project.parentNode) g.project.remove();   // no project: no project line
       setText(g.title, title);
       setAttr(g.fold, 'aria-expanded', String(!folded));
       setAttr(g.fold, 'aria-label', `${folded ? 'Unfold' : 'Fold'} ${title}`);
       const glyph = folded ? 'chevron' : 'chevron-down';
       if (g.glyph !== glyph) { g.glyph = glyph; g.fold.replaceChildren(icon(doc, glyph, 16)); }
       const card = runFacts.cardOf(f);
-      g.card = paintRunCard(doc, g.card, card || {}, g.handlers, { now: now(), width: lineW, title, folded, sum });
+      g.card = paintRunCard(doc, g.card, card || {}, g.handlers, { now: now(), width: lineW, title, folded });
       if (g.card.hidden !== !card) g.card.hidden = !card;   // no facts yet: the outline and the head only
       if (g.head.nextSibling !== g.card) g.el.insertBefore(g.card, g.head.nextSibling);
       return card;
@@ -603,10 +595,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
         const folded = foldedOf(f);
         const mine = docked.get(f.key) || [];
         const plans = plansView(f);
-        // Folded, the card ends with each docked widget's title and sub-line (C11), the Plans card's first.
-        const sum = folded ? [...(plans ? [plans] : []), ...mine.map((w) => views.get(w.id))]
-          .map((v) => [v.title, v.sub].filter(Boolean).join(' ')).filter(Boolean).join(' · ') : '';
-        const card = paintGroup(g, f, folded, sum);
+        const card = paintGroup(g, f, folded);
         groupCards.set(f.key, card || null);
         if (!firstGroup) firstGroup = { title: String(f.title ?? ''), state: card ? card.state : null };
         if (!seenG.has(f.key)) { seenG.add(f.key); ctx.announce(`Shown beside the chat: ${String(f.title ?? '')}`); }
