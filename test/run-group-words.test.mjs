@@ -64,6 +64,23 @@ test('board 4: paused, ready, in review, merged', () => {
   assert.deepEqual([m.headline, m.line.tone, act(m).title, act(m).help], ['Merged', 'merged', 'PR #1812 merged into dev', '']);
 });
 
+test('a stack landed by its last run\'s PR: Merged, the PR and the branch it went into', () => {
+  const done = { status: 'done', endReached: true };
+  const pr = { url: 'https://github.com/acme/app/pull/1899', number: 1899, state: 'MERGED', base: 'feat/chat-flow' };
+  const stack = (members, more = {}) => groupRow({ id: 'seq_1', groupKind: 'sequence', title: 'Build combined run cards', source: 'feat/chat-flow', members, ...more }, { now: NOW });
+  const row = stack([{ position: 1, title: 'A', pipelineId: 'p1', run: done }, { position: 2, title: 'B', pipelineId: 'p2', run: { ...done, pr } }]);
+  const c = groupCard(row, { now: NOW, at });
+  assert.deepEqual([c.headline, c.sub, c.tone, c.line.tone], ['Merged', '2 runs done', 'merged', 'merged']);
+  assert.deepEqual(act(c), { title: 'PR #1899 merged into feat/chat-flow', help: 'It held the work of all two runs.', verbs: ['open-pr'], labels: { 'open-pr': 'View PR' } });
+  // A growing sequence's one build run: nothing to add about "all runs".
+  const grown = stack([{ position: 1, title: 'Plan', pipelineId: 'p1', plans: true, run: done }, { position: 2, title: 'B', pipelineId: 'p2', run: { ...done, pr } }],
+    { grow: { state: 'done', plans: 1 } });
+  assert.deepEqual([groupCard(grown, { now: NOW, at }).headline, act(groupCard(grown, { now: NOW, at })).help], ['Merged', '']);
+  // Without the start branch (not a stack) the row reads as before.
+  const plain = groupRow({ id: 'g', groupKind: 'user', title: 'T', members: [{ position: 1, title: 'A', pipelineId: 'p1', run: done }, { position: 2, title: 'B', pipelineId: 'p2', run: { ...done, pr } }] }, { now: NOW });
+  assert.equal(groupCard(plain, { now: NOW, at }).headline, 'Ready to ship');
+});
+
 test('board 1: one stopped run; 6 and 13 runs ready', () => {
   const c = card('one-stopped');
   assert.deepEqual([c.headline, c.sub, c.help], ['Run 1 was stopped', '', 'Stopped at 11:40. No run is queued after it.']);

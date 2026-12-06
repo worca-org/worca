@@ -194,7 +194,7 @@ const MEASURE = `(() => {
   const vis = (e) => !!e && getComputedStyle(e).display !== 'none' && e.getClientRects().length > 0;
   return { card: cb, over, head: box(q('.gcard-head')), hl: box(q('.gcard-hl')), stats: box(q('.gcard-stats')),
     act: box(q('.gcard-act')), text: box(q('.gcard-act-text')), btns: box(q('.gcard-act-btns')), btnCount: card.querySelectorAll('.gcard-act-btns button').length,
-    actHidden: q('.gcard-act') ? q('.gcard-act').hidden : true,
+    actHidden: q('.gcard-act') ? q('.gcard-act').hidden : true, dot: box(q('.gcard-act .status-dot')),
     nums: [...card.querySelectorAll('.rl-runs-num')].filter((n) => !n.hidden && vis(n)).map((n) => n.textContent),
     stopLong: vis(q('.gpage-stop-long')), stopShort: vis(q('.gpage-stop-short')), stopShortText: q('.gpage-stop-short') && q('.gpage-stop-short').textContent,
     times: [...document.querySelectorAll('#gc-host .gruns-time')].filter(vis).length,
@@ -218,6 +218,12 @@ for (const theme of THEMES) {
   }
 }
 check(!results.checks.some((c) => !c.ok && /sticks out/.test(c.what)), 'no element overflows its card horizontally (23 states, 3 widths, 2 themes)');
+// The action row's dot is round: its 16x22 slot centres it and never sizes it.
+{
+  const dots = Object.entries(m).filter(([, g]) => !g.actHidden && g.dot);
+  const egg = dots.filter(([, g]) => Math.abs(g.dot.w - g.dot.h) > 0.5 || g.dot.w > 16.5);
+  check(dots.length > 0 && egg.length === 0, `the action row's dot is as wide as it is tall (${dots.length} rows${egg.length ? `; ${egg[0][0]} is ${egg[0][1].dot.w}x${egg[0][1].dot.h}` : ''})`);
+}
 await setTheme('light');
 
 // 1440: the card is at most 1040px wide.

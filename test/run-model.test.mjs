@@ -552,3 +552,38 @@ test('D8 (pr-fix-rounds-stacking): a round never needs you through its PR or its
 });
 
 
+
+test('a stack whose last run\'s PR is merged into the branch run 1 started from is Merged (every run built on the one before)', () => {
+  const done = { status: 'done', endReached: true };
+  const pr = (n, o = {}) => ({ url: `https://github.com/o/r/pull/${n}`, number: n, state: 'MERGED', ...o });
+  const stack = (members, more = {}) => groupModel({ kind: 'sequence', source: 'feat/chat-flow', members, ...more });
+  const g = stack([done, { ...done, pr: pr(1899, { base: 'feat/chat-flow' }) }]);
+  assert.deepEqual([g.state, g.line, g.word], ['merged', 'Merged', 'Merged']);
+  assert.deepEqual(g.landed, { base: 'feat/chat-flow', number: 1899, url: pr(1899).url });
+  assert.equal(g.count.text, '2/2');
+  // The base decides: a PR merged into the branch of the run before it carried nothing into the start branch.
+  const stacked = stack([done, { ...done, pr: pr(2, { base: 'worca-cc/run-1' }) }]);
+  assert.deepEqual([stacked.state, stacked.landed], ['ready', undefined]);
+  assert.equal(stack([done, { ...done, pr: pr(2) }]).state, 'ready', 'a base nobody read proves nothing');
+  // A start branch named by its remote-tracking ref is the same branch.
+  assert.equal(groupModel({ kind: 'chain', source: 'origin/dev', members: [done, { ...done, pr: pr(3, { base: 'dev' }) }] }).state, 'merged');
+  assert.equal(groupModel({ kind: 'chain', source: 'feat/dev', members: [done, { ...done, pr: pr(3, { base: 'dev' }) }] }).state, 'ready');
+  // Only a stack: without `source` (a user group, a forked chain) each run ships on its own.
+  assert.equal(groupModel({ kind: 'chain', members: [done, { ...done, pr: pr(4, { base: 'feat/chat-flow' }) }] }).state, 'ready');
+  // The last run decides, not an earlier one; only a merged PR lands (an open one keeps today's reading).
+  assert.equal(stack([{ ...done, pr: pr(5, { base: 'feat/chat-flow' }) }, done]).state, 'ready');
+  assert.equal(stack([done, { ...done, pr: pr(6, { base: 'feat/chat-flow', state: 'OPEN' }) }]).state, 'ready');
+  // Every run merged by its own PR reads as before: `landed` names only a merge that carried runs without one.
+  const each = stack([{ ...done, pr: pr(8, { base: 'feat/chat-flow' }) }, { ...done, pr: pr(9, { base: 'feat/chat-flow' }) }]);
+  assert.deepEqual([each.state, each.landed, each.prCount], ['merged', undefined, 2]);
+  // A run still going, failed or waiting keeps the group there.
+  assert.equal(stack([{ status: 'error' }, { ...done, pr: pr(7, { base: 'feat/chat-flow' }) }]).state, 'failed');
+  // A growing sequence's planning run is no run of the stack: its one build run decides.
+  const grown = stack([{ ...done, plans: true }, { ...done, pr: pr(1897, { base: 'feat/chat-flow' }) }], { grow: { state: 'done', plans: 1 } });
+  assert.deepEqual([grown.state, grown.count.text], ['merged', '1/1']);
+});
+
+test('prState keeps the base the host named, and only then', () => {
+  assert.equal(prState({ url: 'https://github.com/o/r/pull/1', number: 1, state: 'MERGED', base: 'dev' }).base, 'dev');
+  assert.ok(!('base' in prState({ url: 'https://github.com/o/r/pull/1', number: 1, state: 'MERGED' })));
+});

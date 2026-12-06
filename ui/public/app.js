@@ -36428,24 +36428,33 @@ chatDeps.chatRunRows = (refs) => (Array.isArray(refs) ? refs : []).map((ref) => 
   const h = histOf(ref.pipelineId || '');
   return h ? runItemRow({ hist: runsHistItem(h) }) : null;
 });
+/** A group member's PR with the base its group list read for it (a run-groups member's `pr.base`, a chain member's
+ *  `prBase`): the History row's PR may predate that read. Only for the same PR. */
+function withPrBase(pr, m) {
+  const base = (m.pr && m.pr.base) || m.prBase || '';
+  const url = (m.pr && m.pr.url) || m.prUrl || '';
+  return pr && base && !pr.base && (!pr.url || !url || pr.url === url) ? { ...pr, base } : pr;
+}
+/** A member still in this tab's live map: its PR takes the base too. */
+const memberLivePr = (x, m) => (x && x.pr && withPrBase(x.pr, m) !== x.pr ? { ...x, pr: withPrBase(x.pr, m) } : x);
 function memberRun(m) {
   const h = histOf(m.pipelineId);
   // Runs redesign slice 4 (D24): a member's round / Watch PR facts pass through untouched; the run model words them.
   const facts = { round: m.round || (h && h.round) || null, watch: m.watch || (h && h.watch) || null };
   // A chain member carries its PR as `prUrl` (a shared One PR before History has it), a run-groups member as `pr`.
-  if (h) return { status: h.status, pauseReason: h.pauseReason, pr: runPrFor(h, m.pr || (m.prUrl ? { url: m.prUrl } : null)), ...(h.inBase ? { inBase: h.inBase } : {}), ...(h.prUnknown ? { prUnknown: true } : {}), ...(memberPrsOf(h).length ? { memberPrs: memberPrsOf(h) } : {}),
+  if (h) return { status: h.status, pauseReason: h.pauseReason, pr: withPrBase(runPrFor(h, m.pr || (m.prUrl ? { url: m.prUrl } : null)), m), ...(h.inBase ? { inBase: h.inBase } : {}), ...(h.prUnknown ? { prUnknown: true } : {}), ...(memberPrsOf(h).length ? { memberPrs: memberPrsOf(h) } : {}),
     // The group card's time and "Stopped at": the History row's own clock figures (never invented on the member).
     ...(Number.isFinite(h.elapsedMs) ? { elapsedMs: h.elapsedMs } : Number.isFinite(h.totalActiveMs) && h.totalActiveMs > 0 ? { elapsedMs: h.totalActiveMs } : {}),
     ...(h.status === 'stopped' && h.mtime ? { stoppedAt: h.mtime } : {}), ...(h.limitResetAt ? { limitResetAt: h.limitResetAt } : {}), ...facts };
   if (m.status) return { status: m.status, pr: runPrFor(null, m.pr), ...facts };
-  return { status: CHAIN_MEMBER_STATUS[m.state] || 'stopped', pr: runPrFor(null, m.prUrl ? { url: m.prUrl } : null), ...facts };
+  return { status: CHAIN_MEMBER_STATUS[m.state] || 'stopped', pr: withPrBase(runPrFor(null, m.prUrl ? { url: m.prUrl } : null), m), ...facts };
 }
 /** A live chain member has no /api/run-groups entry: once it has ended with no History PR, its chain's prUrl fills in. */
 const withChainPr = (x, m) => (x && !x.pr && m.prUrl && isTerminalStatus(x.status) ? { ...x, pr: runPrFor(null, { url: m.prUrl }) } : x);
 
 /** A group (a Run-after chain from schedulesView, or a user group / run sequence from /api/run-groups) as the list's group
  *  item: members carry their raw run from this tab's live map, else memberRun, else their ticket. */
-function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null, grow = null }) {
+function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null, grow = null, source = null }) {
   // /api/run-groups members carry no projectKey / historyKey (src/core/run-groups.mjs member()), so a finished member's
   // href would fall back to the group page itself: the History row knows the project.
   const histPk = (pid) => (pid ? (((state.historyAll || []).find((p) => p && p.id === pid)) || {}).projectKey || '' : '');
@@ -36457,7 +36466,7 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null
     // so runModel reads "Waiting · starts after run 1"; a timed ticket keeps its start time instead.
     // D2: a live member reads what its run page reads (rdModelRun: History PR, else the stored member PR, D1; Watch PR;
     // inBase). The raw live run carries no PR, so a finished member with failing checks read "Ready to ship".
-    const run = r ? withChainPr(rdModelRun(r), m) : (m.pipelineId ? memberRun(m)
+    const run = r ? memberLivePr(withChainPr(rdModelRun(r), m), m) : (m.pipelineId ? memberRun(m)
       : { ticket: { status: m.ticket ? m.ticket.status : 'scheduled', runAt: m.ticket && !m.ticket.after ? m.ticket.runAt : null,
         // #1096: a chain root that only waits for another run names that run ("starts after <title>").
         after: m.after ? { index: m.after } : m.waitsFor && m.waitsFor.title ? { title: m.waitsFor.title } : null,
@@ -36492,16 +36501,19 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null
   return { id, groupKind, title, members: items, groupKey: g.key, groupName: g.name, memo: memoFor(`group:${id}:${sig}`),
     cost, liveCost, costMemo: memoFor(`cost:${id}:${sig}`),
     ...(stop ? { stop } : {}),     // plan 04 C10: a stopped run sequence's stop, as the server sends it
-    ...(grow ? { grow } : {}) };   // chat flow C15: a growing run sequence's growth (its stop's sentence, its count)
+    ...(grow ? { grow } : {}),     // chat flow C15: a growing run sequence's growth (its stop's sentence, its count)
+    // A stack's start branch (a run sequence's sourceBranch, an unforked chain's `source`): the last run's PR merged
+    // into it means every run is merged (run-model.mjs groupModel `landed`).
+    ...(source ? { source } : {}) };
 }
 function runsGroupItems() {
   const owned = new Set((state.runGroups || []).flatMap((g) => g.members.flatMap((m) => [m.pipelineId && `p:${m.pipelineId}`, m.ticketId && `t:${m.ticketId}`])).filter(Boolean));
   const own = (state.runGroups || []).map((g) => runsGroupItem({ id: g.id, groupKind: g.kind, title: g.title, members: g.members, cost: g.cost || null,
-    stop: g.stop || null, grow: g.grow || null }));
+    stop: g.stop || null, grow: g.grow || null, source: g.kind === 'sequence' ? g.sourceBranch || null : null }));
   // A run group stands for any chain that shares a member with it (a feature's Run-after chain).
   const chains = schedulesView.chains()
     .filter((c) => !c.members.some((m) => owned.has(`p:${m.pipelineId}`) || owned.has(`t:${m.ticketId}`)))
-    .map((c) => runsGroupItem({ id: c.id, groupKind: 'chain', title: c.title, members: c.members }));   // never c.feature (D29)
+    .map((c) => runsGroupItem({ id: c.id, groupKind: 'chain', title: c.title, members: c.members, source: c.source || null }));   // never c.feature (D29)
   return [...own, ...chains];
 }
 /** Run groups: user groups and run sequences (D10), reloaded at boot and on run-groups-changed, schedules-changed and

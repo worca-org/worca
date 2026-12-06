@@ -5,6 +5,7 @@ import { getDb } from '../../../src/core/db.mjs';
 import { createOrchestratorFor } from '../../../src/core/engine-select.mjs';
 import { actorOf, byActor } from '../../../src/core/identity.mjs';
 import { listNotifications, unreadCount } from '../../../src/core/notifications.mjs';
+import { fillPrBases, prBaseWanted } from '../../../src/core/pr-base.mjs';
 import { listProjects } from '../../../src/core/projects.mjs';
 import { readPreset } from '../../../src/core/run-presets-store.mjs';
 import { AFTER_POLICIES, afterRefOf, createTicket, dependentsOfRun, dependentsOfWorkflow, getSchedule, getTicket, listSchedules, listTickets, previousBranchesOf, resolveAfterRef, resumeWaitError, runChains, scheduleCounts } from '../../../src/core/scheduler.mjs';
@@ -38,14 +39,18 @@ app.get('/api/schedules', (req, res) => {
     const projectDir = resolveProjectDir(req.query.projectDir) || null;
     const workspaceId = typeof req.query.workspaceId === 'string' && req.query.workspaceId.trim() ? req.query.workspaceId.trim() : null;
     const all = req.query.all === '1' || req.query.all === 'true';
+    const chains = runChains({ isLive: liveProbe, keepDone: true });
     res.json({
       schedules: listSchedules({ projectDir, workspaceId }).map(schedulePresetName),
       tickets: listTickets({ projectDir, workspaceId, all }).map(withAfter).map(ticketPresetName),
       // Run progress (P8): every open "Run after" chain, unscoped (a chain may cross projects).
-      chains: runChains({ isLive: liveProbe, keepDone: true }),
+      chains,
       counts: { ...scheduleCounts(), unread: unreadCount('schedule', { reader: notifReader(req) }) },
       defaults: scheduleDefaults(),
     });
+    // A chain whose last run's PR is merged: its base says whether the whole chain landed (pr-base.mjs). Read after the
+    // answer, once per PR; the chains are sent again when a base was written.
+    void fillPrBases(prBaseWanted({ chains })).then((n) => { if (n) emitChanged('schedules-changed', 'pr-base'); });
   } catch (err) {
     res.status(500).json({ error: err && err.message ? err.message : String(err) });
   }

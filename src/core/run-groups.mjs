@@ -19,7 +19,9 @@ const prOf = (r) => {
   if (!r || (!r.pr_url && r.pr_number == null)) return null;
   let v = null;
   try { v = r.pr_verdict ? JSON.parse(r.pr_verdict) : null; } catch { v = null; }
-  return { url: r.pr_url || null, number: r.pr_number ?? null, state: r.pr_state || null, ...(v && typeof v === 'object' ? v : {}) };
+  // `base` (pr_base): the branch the PR merges into, once read (pr-base.mjs); the group model's `landed` compares it.
+  return { url: r.pr_url || null, number: r.pr_number ?? null, state: r.pr_state || null, ...(v && typeof v === 'object' ? v : {}),
+    ...(r.pr_base ? { base: r.pr_base } : {}) };
 };
 // An after-ticket's run_at is a far-future sentinel (scheduler.mjs AFTER_RUN_AT): never a start time. `held` is set
 // only while the ticket waits on a stopped sequence (below).
@@ -29,7 +31,7 @@ function pipelineRows(ids) {
   if (!ids.length) return new Map();
   // Deleted rows are read too: purgePipeline keeps the row and its status, so a deleted member still counts as the run
   // it was, not fall through runModel to 'stopped' and become the group's current member.
-  const rows = getDb().prepare(`SELECT id, title, status, pr_url, pr_number, pr_state, pr_verdict, project_key FROM pipelines
+  const rows = getDb().prepare(`SELECT id, title, status, pr_url, pr_number, pr_state, pr_verdict, pr_base, project_key FROM pipelines
     WHERE id IN (${qs(ids)})`).all(...ids);
   return new Map(rows.map((r) => [r.id, r]));
 }

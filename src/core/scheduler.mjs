@@ -723,7 +723,7 @@ export function stackedPrBaseOf(pipelineId, chain) {
 // ── run progress: chains (spec 2026-10-14 run-progress P8) ───────────────────
 
 const CHAIN_TICKET_SQL = 'SELECT id, title, status, after_kind, after_id, pipeline_id, resume_pipeline_id, source_from_previous, project_key, project_dir, workspace_id, created_at FROM scheduled_runs';
-const CHAIN_PIPELINE_SQL = 'SELECT id, title, status, target, project_key, workspace_key, branch, pr_url, pr_state, archived_at, started_at, updated_at, resume_point IS NOT NULL AS resumable FROM pipelines WHERE id = ?';
+const CHAIN_PIPELINE_SQL = 'SELECT id, title, status, target, project_key, workspace_key, branch, pr_url, pr_state, pr_base, archived_at, started_at, updated_at, resume_point IS NOT NULL AS resumable FROM pipelines WHERE id = ?';
 const WAITING_TICKET = new Set(['scheduled', 'firing']);
 const PR_URL_RE = /^https:\/\/\S+$/i;   // the expander makes it a link: never a javascript:/data: href
 
@@ -750,8 +750,9 @@ function chainStillShipping(members, now) {
  * branch whole. A link whose predecessor ticket was purged starts its own chain; a hand-made cycle
  * has no root and is never listed. Only a link that starts on the previous run's branch (source_from_previous) joins
  * a chain (#1096): a timing-only wait starts its own chain, and that root member says what it waits for. Read-only.
- * Member: { ticketId, pipelineId, title, state: done|current|waiting|failed, prUrl, prState, archived, historyKey, projectKey,
- * workspaceId, projectDir, after }; the root also has waitsFor: { title } | null.
+ * Member: { ticketId, pipelineId, title, state: done|current|waiting|failed, prUrl, prState, prBase?, archived, historyKey, projectKey,
+ * workspaceId, projectDir, after }; the root also has waitsFor: { title } | null. A chain without a fork also has
+ * `source`, the branch its first run started from.
  * `keepDone: 'all'` keeps every all-done chain (the ship route's lookup; its own checks say what is left to ship).
  * @param {{isLive?: (q:{id:string, pipelineId:string|null}) => boolean, keepDone?: boolean|'all', now?: number}} [opts]
  * @returns {Array<{id:string, title:string|null, members:object[]}>}
@@ -801,6 +802,7 @@ export function runChains({ isLive = null, keepDone = false, now = Date.now() } 
     const title = (pt && pt.title) || (row && row.title) || null;
     return title ? { title } : null;
   };
+  const sources = new Map();   // node key → the branch its run started from
   const member = (n) => {
     const t = n.ticket;
     const row = n.pipelineId ? db.prepare(CHAIN_PIPELINE_SQL).get(n.pipelineId) || null : null;
@@ -819,10 +821,13 @@ export function runChains({ isLive = null, keepDone = false, now = Date.now() } 
     else state = 'failed';                              // canceled | skipped | failed | missed
     const projectKey = (row && row.target === 'project' ? row.project_key : null) || (t && t.project_key) || null;
     const branch = row && row.target === 'project' ? parseJson(row.branch, null) : null;
+    if (branch && typeof branch.source === 'string' && branch.source) sources.set(n.key, branch.source);
     return {
       ticketId: t ? t.id : null, pipelineId: n.pipelineId, title: (t && t.title) || (row && row.title) || null, state,
       prUrl: row && typeof row.pr_url === 'string' && PR_URL_RE.test(row.pr_url) ? row.pr_url : null,
       prState: row && row.pr_state ? String(row.pr_state).toUpperCase() : null, archived: !!(row && row.archived_at),
+      // The branch the recorded PR merges into, once it was read (pr-base.mjs); the key only then.
+      ...(row && row.pr_url && row.pr_base ? { prBase: String(row.pr_base) } : {}),
       // One ship flow: Create PR needs a project run on its own branch; `stacks` = it started from the previous run's.
       canPr: !!(branch && branch.feature && !branch.branchDeleted), stacks: !!(t && t.source_from_previous),
       endedAt: (row && (row.updated_at || row.started_at)) || null,
@@ -855,7 +860,10 @@ export function runChains({ isLive = null, keepDone = false, now = Date.now() } 
     // One ship flow (D8): an all-done chain stays listed (asked for by GET /api/schedules) until it is shipped and its
     // PRs end, or a run is archived; so it can read Ready to ship, then In review.
     if (!live && !(keepDone && members.every((m) => m.state === 'done') && (keepDone === 'all' || chainStillShipping(members, now)))) continue;
-    out.push({ id: root.key, title: members[0].title, members });
+    // A chain without a fork is a stack (each run starts from the branch of the run before it): `source` names the
+    // branch its first run started from, which the group model compares with the last run's PR base (`landed`).
+    const source = members.every((m, i) => i === 0 || m.after === i) ? sources.get(root.key) || null : null;
+    out.push({ id: root.key, title: members[0].title, members, ...(source ? { source } : {}) });
   }
   return out;
 }

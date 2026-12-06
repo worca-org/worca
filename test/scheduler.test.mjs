@@ -8,7 +8,7 @@ import { hostname } from 'node:os';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { getDb } from '../src/core/db.mjs';
-import { persistPrState } from '../src/core/artifacts.mjs';
+import { persistPrBase, persistPrState } from '../src/core/artifacts.mjs';
 import {
   createTicket, getTicket, listTickets, updateTicket, cancelTicket, requestRunNow, claimTicket,
   releaseTicket, setTicketPipeline, createSchedule, getSchedule, listSchedules, updateSchedule,
@@ -1244,6 +1244,23 @@ test('runChains({ keepDone }): a chain with a run still without a PR reads Ready
   assert.ok(listed(T0 + 10 * CHAIN_SHIP_WINDOW_MS), 'an open PR keeps it listed past the window');
   persistPrState('kw00000a', { url: 'https://github.com/o/r/pull/7', number: 7, state: 'CLOSED' });
   assert.equal(listed(T0 + 10 * CHAIN_SHIP_WINDOW_MS), false, 'a closed PR ends it');
+});
+
+test('runChains: a chain without a fork names the branch its first run started from; a member carries its PR base once read', () => {
+  chainRun('kb00000a', 'main', 'feat/kb-a');
+  chainRun('kb00000b', 'feat/kb-a', 'feat/kb-b');
+  chainFire('kb00000b', { kind: 'pipeline', id: 'kb00000a' });
+  persistPrState('kb00000b', { url: 'https://github.com/o/r/pull/21', number: 21, state: 'MERGED' });
+  const chain = () => runChains({ keepDone: 'all', now: T0 }).find((c) => c.id === 'p:kb00000a');
+  assert.equal(chain().source, 'main');
+  assert.ok(chain().members.every((m) => !('prBase' in m)), 'no base read yet: no key');
+  assert.equal(persistPrBase('kb00000b', 'https://github.com/o/r/pull/21', 'main'), true);
+  assert.deepEqual(chain().members.map((m) => m.prBase), [undefined, 'main']);
+  // A fork: two runs start from the first run's branch, so the last run does not hold the other's work.
+  chainRun('kb00000c', 'feat/kb-a', 'feat/kb-c');
+  chainFire('kb00000c', { kind: 'pipeline', id: 'kb00000a' });
+  assert.equal(chain().members.length, 3);
+  assert.ok(!('source' in chain()), 'a forked chain is no stack');
 });
 
 test('runChains({ keepDone }): a finished chain with a run that can have no PR is not listed; members carry canPr and stacks', () => {

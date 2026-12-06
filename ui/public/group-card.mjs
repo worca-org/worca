@@ -92,11 +92,15 @@ export function paintGroupCard(root, gc, opts = {}) {
     if (opts.paintHead && opts.head) opts.paintHead(headHost, $('.rd-pr-slot'), opts.head);
     return;
   }
+  // The dot is a child of the 16x22 slot: paintStatusDot owns its element's class and size, so the slot never sizes it.
   const icon = $('.gcard-act-icon');
   if (icon.dataset.tone !== a.icon) {
     icon.dataset.tone = a.icon;
-    if (MARK[a.icon]) paintStatusDot(icon, MARK[a.icon]); else icon.replaceChildren();
-    icon.classList.add('gcard-act-icon');
+    if (MARK[a.icon]) {
+      const dot = icon.ownerDocument.createElement('span');
+      paintStatusDot(dot, MARK[a.icon]);
+      icon.replaceChildren(dot);
+    } else icon.replaceChildren();
   }
   setText($('.gcard-act-title'), a.title || '');
   const ah = $('.gcard-act-help');

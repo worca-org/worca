@@ -47,6 +47,15 @@ const finished = (n, kind, run, pr = null) => {
 };
 const seqStop = (n, cur, run, st) => { const g = raw('sequence', n, cur, run); g.members = g.members.map((mb) => (mb.ticketId && !mb.run ? { ...mb, run: { ticket: { status: 'scheduled', held: true } } } : mb)); g.stop = st; return groupRow(g, { now: NOW }); };
 
+// A sequence whose last run's PR is merged into the branch run 1 started from (groupModel `landed`): run 1 has no PR.
+const landed = () => {
+  const g = raw('sequence', 2, 0, null, { title: 'Build combined run cards', titles: ['Group page card and line of runs', 'Group row in the Runs list'] });
+  g.source = 'feat/chat-flow';
+  g.members = g.members.map((mb, i) => ({ ...mb, run: { ...done(i),
+    pr: i === 1 ? { url: 'https://github.com/acme/app/pull/1899', number: 1899, state: 'MERGED', base: 'feat/chat-flow' } : null } }));
+  return groupRow(g, { now: NOW });
+};
+
 const make = (key, board, kind, row, facts = {}) => ({ key, board, kind, row, facts, now: NOW });
 const lineRow = (n, cur) => row('chain', n, cur, WORKING, { titles: Array.from({ length: n }, (_, i) => TITLES[i % TITLES.length]) });
 
@@ -61,6 +70,7 @@ export const GROUP_CARD_STATES = [
   make('ready', 4, 'chain', finished(5, 'chain', done(4))),
   make('in-review', 4, 'chain', finished(5, 'chain', done(4), { url: 'https://github.com/acme/app/pull/1812', number: 1812, state: 'OPEN' }), { pr: { base: 'dev', checks: 'passing', watch: true } }),
   make('merged', 4, 'chain', finished(5, 'chain', done(4), { url: 'https://github.com/acme/app/pull/1812', number: 1812, state: 'MERGED' }), { pr: { base: 'dev' } }),
+  make('landed', 4, 'sequence', landed(), { sourceBranch: 'feat/chat-flow', pr: { open: 'none', mode: 'one' } }),
   make('one-stopped', 1, 'sequence', seqStop(1, 1, STOPPED, stop(1, TITLES[0], 'stopped', 0)), { sourceBranch: 'dev' }),
   make('working-6', 1, 'chain', row('chain', 6, 4, WORKING)),
   make('ready-6', 1, 'chain', finished(6, 'chain', done(5))),

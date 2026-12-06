@@ -259,6 +259,10 @@ export function groupCard(row, ctx = {}) {
     if (m.prUnknown) { card.help = ''; return card; }
     if (state === 'ready') {
       act('done', 'No pull request yet', stackWords(row, runs), owns ? [] : ['ship'], { ship: 'Create PR' });
+    } else if (m.landed) {
+      // The last run's PR went into the branch the first run started from (groupModel `landed`): it held every run's work.
+      const num = m.landed.number != null ? `PR #${m.landed.number}` : 'The pull request';
+      act('merged', `${num} merged into ${m.landed.base}`, total > 1 ? `It held the work of all ${countWord(total)} runs.` : '', ['open-pr'], { 'open-pr': 'View PR' });
     } else {
       const prs = m.prCount || 1;
       // The number comes from the members' PRs (a /api/run-groups group carries none of its own): one distinct PR, one number.

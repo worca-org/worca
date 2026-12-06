@@ -147,6 +147,15 @@ test('a run sequence\'s group carries sourceBranch, pr {open, mode} and createdA
   assert.ok(g.createdAt.length > 10);
 });
 
+test('a run sequence\'s member PR carries its base once it was read (pr_base), and only then', async () => {
+  const s = await teamAccounts();
+  const url = 'https://github.com/o/r/pull/31';
+  getDb().prepare("UPDATE pipelines SET status = 'done', pr_url = ?, pr_number = 31, pr_state = 'MERGED' WHERE id = ?").run(url, s.run1);
+  assert.deepEqual(seqGroup(s.id).members[0].pr, { url, number: 31, state: 'MERGED' });
+  getDb().prepare('UPDATE pipelines SET pr_base = ? WHERE id = ?').run('main', s.run1);
+  assert.deepEqual(seqGroup(s.id).members[0].pr, { url, number: 31, state: 'MERGED', base: 'main' });
+});
+
 test('a run sequence: a finishing done member reads working, then done (Δ1: finishing is the liveness probe)', async () => {
   const s = await teamAccounts();
   getDb().prepare("UPDATE pipelines SET status = 'done' WHERE id = ?").run(s.run1);

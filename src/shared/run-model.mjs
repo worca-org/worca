@@ -120,7 +120,9 @@ export function prState(pr) {
   const word = id === 'closed' && parseAzurePrUrl(url) ? 'Abandoned'
     : id === 'closed' && parseBitbucketPrUrl(url) ? 'Declined' : PR_STATES[id].word;
   return { id, ...PR_STATES[id], icon: gitIcon(s, pr), word, number, url, title, needsYou: id === 'conflicts' || id === 'failing',
-    ...(pr.pending ? { pending: true } : {}) };
+    ...(pr.pending ? { pending: true } : {}),
+    // The branch the PR merges into, when the host's answer named it (`pipelines.pr_base`): groupModel's `landed` reads it.
+    ...(typeof pr.base === 'string' && pr.base ? { base: pr.base } : {}) };
 }
 
 // #784's order for a workspace run's member PRs (what needs a person first), on the chip's ids.
@@ -360,12 +362,20 @@ const doneLike = (m) => FINISHED.has(m.state) || !!m.prNeeds;
 const asPart = (m) => ({ state: doneLike(m) ? 'done' : m.state === 'failed' ? 'failed'
   : LIVE.has(m.state) ? 'current' : 'waiting', progress: m.progress });
 
+/** A stack's start branch and a PR's base name one branch: the same name, or the start named by its `origin/` ref
+ *  (in-base.mjs reads a source the same way). */
+const sameBranch = (source, base) => source === base || source === `origin/${base}`;
+
 /**
  * A group's model (a Run-after chain, a user group or a run sequence, spec §2.1 "Status line (group)", §2.2, §2.3).
- * @param {{kind:'chain'|'user'|'sequence', title?:string, members:object[], pr?:object, memo?:object, grow?:object|null}} group
+ * @param {{kind:'chain'|'user'|'sequence', title?:string, members:object[], pr?:object, memo?:object, grow?:object|null, source?:string|null}} group
  *   `pr`: the group's own PR when it shipped as one. `grow` (chat flow C15): a growing run sequence's growth; its
  *   planning run (a member with `plans: true`) is no run a person counts: "Run k of n" and the count read its build runs
  *   only, the planning run reads "Planning", and the count says Planning until the plans became runs.
+ *   `source`: the branch the first run started from, given ONLY for a stack (every run started from the branch of the
+ *   run before it: a run sequence, a Run-after chain without a fork). The last run's branch then holds the work of every
+ *   run, so its PR merged into `source` (the PR's `base`) merged them all: the group is Merged and says so in `landed`
+ *   ({ base, number, url }), whatever PR the runs before it have or lack. A base nobody read proves nothing.
  */
 export function groupModel(group, opts = {}) {
   const g = group || {};
@@ -378,12 +388,18 @@ export function groupModel(group, opts = {}) {
   const failed = members.find((m) => m.state === 'failed');
   const current = failed || members.find((m) => LIVE.has(m.state)) || members.find((m) => m.state === 'waiting')
     || (members.every(doneLike) ? null : members.find((m) => m.state === 'stopped')) || null;
+  // A stack whose last run's PR is merged into the branch the first run started from (see `source` above).
+  const lastPr = typeof g.source === 'string' && g.source && builds.length ? builds[builds.length - 1].pr : null;
+  const landing = lastPr && lastPr.id === 'merged' && lastPr.base && sameBranch(g.source, lastPr.base)
+    ? { base: lastPr.base, number: lastPr.number, url: lastPr.url } : null;
+  let landed = null;   // set only when the landing is what makes the group Merged (not its own PR, not every run's)
   let state;
   if (current) state = current.state;
   // Every member settled while the plans are not runs yet: still growing, or a growth stop (held or failed).
   else if (planning) state = g.grow.state === 'pending' ? 'working' : 'stopped';
   else if (pr) state = pr.id === 'merged' ? 'merged' : pr.id === 'closed' ? 'ready' : 'in-review';
   else if (members.length && members.every((m) => m.state === 'merged')) state = 'merged';
+  else if (landing) { state = 'merged'; landed = landing; }
   else {
     // One ship flow (clarify 2): In review once every run not yet merged has an open PR; one still without a PR keeps
     // the group Ready to ship (Create PR then makes only the missing ones).
@@ -446,5 +462,6 @@ export function groupModel(group, opts = {}) {
       : g.kind === 'sequence' ? ACTIONS[state].filter((a) => !SEQUENCE_OWNS.has(a))
       : current && current.held ? ACTIONS[state].filter((a) => a !== 'start-now') : [...ACTIONS[state]],
     prNeeds: prNeedsCurrent && members.every(doneLike), pr, prCount, prUrl, count: { done, total, text: planning ? 'Planning' : `${done}/${total}` }, progress, current, members, builds,
-    ...(prUnknown ? { prUnknown: true, ...PR_UNKNOWN_LOOK } : {}) };
+    ...(prUnknown ? { prUnknown: true, ...PR_UNKNOWN_LOOK } : {}),
+    ...(landed ? { landed } : {}) };
 }

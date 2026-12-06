@@ -4,6 +4,7 @@ import { appendAuditById, persistPrState, readPipelineStateById } from '../../..
 import { anyPrHost, listRemotes, prBaseBranch } from '../../../src/core/git-info.mjs';
 import { checkCombine, writeCombinedBranch } from '../../../src/core/git-sync.mjs';
 import { actorOf, byActor } from '../../../src/core/identity.mjs';
+import { fillPrBases, prBaseWanted } from '../../../src/core/pr-base.mjs';
 import { PR_BODY_MAX } from '../../../src/core/pr-description.mjs';
 import { RunGroupError, addRunsToGroup, createRunGroup, listRunGroups, removeFromGroup, restoreRunGroups, skipError } from '../../../src/core/run-groups.mjs';
 import { rememberUndo, takeUndo } from '../../../src/core/undo-tokens.mjs';
@@ -142,7 +143,15 @@ app.post('/api/run-groups/:id/ship', async (req, res) => {
 });
 
 const groupError = (res, err) => (err instanceof RunGroupError ? res.status(err.status).json({ error: err.message, code: err.code }) : res.status(500).json({ error: String(err.message || err) }));
-app.get('/api/run-groups', (req, res) => { try { res.json({ groups: listRunGroups({ live: liveAskOf, finishing: isFinishingRun }) }); } catch (err) { groupError(res, err); } });
+app.get('/api/run-groups', (req, res) => {
+  try {
+    const groups = listRunGroups({ live: liveAskOf, finishing: isFinishingRun });
+    res.json({ groups });
+    // A run sequence whose last run's PR is merged: its base says whether the whole sequence landed (pr-base.mjs).
+    // Read after the answer, once per PR; the list is sent again when a base was written.
+    void fillPrBases(prBaseWanted({ groups })).then((n) => { if (n) emitChanged('run-groups-changed', 'pr-base'); });
+  } catch (err) { groupError(res, err); }
+});
 app.post('/api/run-groups', (req, res) => {
   try {
     const ids = runGroupIds(res, req.body);

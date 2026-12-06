@@ -482,6 +482,11 @@ The Runs list's groups (runs redesign §3.3) are the one new named state of the 
   which archive deletes with the run folder. `pipelines.prompt` keeps only the person's own request, `''` when none.
 - `pipelines.pr_verdict` is the last CI, mergeability, draft and review verdict the PR refresh read for an open GitHub
   PR (JSON). The Runs list's PR chip ("Checks failing", "Conflicts", …) reads it through `readPrState`.
+- `pipelines.pr_base` (no version of its own, added with the incremental columns) is the branch the recorded PR merges
+  into; NULL = never read. No list read asks for it: `src/core/pr-base.mjs` reads it from the PR's host once, for the
+  merged PR of the last run of a run sequence or of a Run-after chain without a fork, after `GET /api/run-groups` or
+  `GET /api/schedules` answered. A group whose last run's PR is merged into the branch its first run started from
+  reads Merged (`groupModel`'s `landed`). Recording another PR for the run clears it.
 - `run_labels` (v67): one row per (run, label), `added_at` keeps the order on the run; survives archive and restore,
   removed with the run on a hard delete; never read by Statistics or the team metrics record.
 

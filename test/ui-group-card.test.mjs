@@ -123,6 +123,32 @@ test('kinds: a chain failed draws no seq-* button; a ready sequence draws no Cre
   assert.equal(seq.card.querySelector('.gcard-act-title').textContent, 'No pull request yet');
 });
 
+test('a sequence landed by its last run\'s PR: Merged, the PR and its branch on the action row, View PR', () => {
+  const { card } = mount('landed');
+  assert.equal(card.querySelector('.gcard-title').textContent, 'Merged');
+  assert.equal(card.querySelector('.gcard-sub').textContent, '2 runs done');
+  assert.equal(card.dataset.tone, 'merged');
+  assert.equal(card.querySelector('.gcard-act-title').textContent, 'PR #1899 merged into feat/chat-flow');
+  assert.equal(card.querySelector('.gcard-act-help').textContent, 'It held the work of all two runs.');
+  assert.ok(card.querySelector('.gcard-act-icon .status-dot.is-violet'));
+  assert.deepEqual(buttons(card).filter(Boolean), ['View PR']);
+  assert.equal(card.querySelector('.gcard-line .rl-runs').dataset.tone, 'merged');
+});
+
+test('the action row\'s dot is a child of its slot: the 16x22 slot never sizes the round dot', () => {
+  for (const key of ['ready', 'in-review', 'failed', 'asks']) {
+    const { card, paint } = mount(key);
+    const slot = card.querySelector('.gcard-act-icon');
+    assert.equal(slot.className, 'gcard-act-icon', `${key}: the slot keeps its own class only`);
+    assert.equal(slot.children.length, 1);
+    assert.ok(slot.firstElementChild.classList.contains('status-dot'), `${key}: the dot is the slot's child`);
+    assert.ok(!slot.firstElementChild.classList.contains('gcard-act-icon'));
+    const dot = slot.firstElementChild;
+    paint();
+    assert.equal(slot.firstElementChild, dot, `${key}: a repaint keeps the dot`);
+  }
+});
+
 test('the question slot sits inside the card after the action row; the slot keeps its class', () => {
   const { card } = mount('asks');
   const kids = [...card.children].map((c) => c.className);

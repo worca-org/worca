@@ -231,6 +231,13 @@ The sequence decides its pull requests, from its `pr` (`open`: `none`, `draft` o
   before it until that one merges.
 - **No pull request** (`open: "none"`). Nothing is opened, and no run logs why.
 
+Every run starts from the branch of the run before it, so the last run's branch holds the work of all of them. When
+the last run's pull request is merged into the sequence's source branch, the sequence reads **Merged** ("PR #1899
+merged into dev"), whatever pull request the runs before it have or lack, and however it was opened (by the sequence,
+from the run's page, or by hand). A pull request merged into another branch, such as the branch of the run before it,
+does not count. Worca asks the PR's host for that branch once, after it first sees the PR merged, and keeps it in
+`pipelines.pr_base` (see [Storage](storage.md)). A Run-after chain without a fork is read the same way.
+
 A run's page reads "From the run sequence" beside the PR setting, and its breadcrumb reads "Runs › {sequence title} ›
 Run {k} of {n}".
 

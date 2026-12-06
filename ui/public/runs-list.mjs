@@ -551,7 +551,9 @@ function groupModelOf(g, { now = Date.now() } = {}) {
   const runOf = (mb) => mb.run || (mb.status ? { status: mb.status } : {});
   // Chat flow C15: a growing sequence's planning member (`plans`) and its `grow` reach groupModel, which counts build runs only.
   const raw = (g.members || []).map((mb) => ({ ...runOf(mb), memo: mb.memo || null, ...(mb.plans ? { plans: true } : {}) }));
-  return groupModel({ kind: modelKind(g.groupKind), title: g.title, members: raw, pr: g.pr || null, memo: g.memo || null, grow: g.grow || null }, { now });
+  // `source` (a stack's start branch, set by app.js runsGroupItem for a run sequence and an unforked chain): groupModel's `landed`.
+  return groupModel({ kind: modelKind(g.groupKind), title: g.title, members: raw, pr: g.pr || null, memo: g.memo || null, grow: g.grow || null,
+    source: g.source || null }, { now });
 }
 
 /** One group (chain, user group or run sequence) as a list row. Members keep their order; `count` is "2/3". */

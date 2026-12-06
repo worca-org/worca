@@ -1652,10 +1652,12 @@ export function persistPrState(pipelineId, pr) {
       try { wasDraft = !!(was?.pr_verdict && JSON.parse(was.pr_verdict).draft); } catch { /* unreadable: not a draft */ }
       changed = !was || was.pr_url !== pr.url || (was.pr_state ?? 'OPEN') !== (pr.state ?? 'OPEN')
         || (!!pr.verdict && !!pr.verdict.draft !== wasDraft);   // Draft to Ready changes the chip too
+      // pr_base names the base of the recorded PR: another PR (a new URL) starts without one.
       getDb().prepare(
-        `UPDATE pipelines SET pr_url = ?, pr_number = ?, pr_state = ?, pr_checked_at = ?,
+        `UPDATE pipelines SET pr_base = CASE WHEN pr_url = ? THEN pr_base ELSE NULL END,
+           pr_url = ?, pr_number = ?, pr_state = ?, pr_checked_at = ?,
            pr_verdict = COALESCE(?, pr_verdict) WHERE id = ?`,
-      ).run(pr.url, pr.number ?? null, pr.state ?? 'OPEN', new Date().toISOString(),
+      ).run(pr.url, pr.url, pr.number ?? null, pr.state ?? 'OPEN', new Date().toISOString(),
         pr.verdict ? JSON.stringify(pr.verdict) : null, pipelineId);   // the verdict is written when the lookup read one, kept otherwise
     });
     if (changed) tellPrRecorded(pipelineId, null);
@@ -1670,19 +1672,31 @@ export function persistPrState(pipelineId, pr) {
  * @param {string} pipelineId
  * The stored CI verdict (pr_verdict: draft / reviewDecision / mergeable / checks) is spread onto the PR, and `fixing`
  * says a Watch PR fix run is live on it right now (runs redesign §2.1a, D31).
- * @returns {{ url:string, number:(number|null), state:string, draft?, reviewDecision?, mergeable?, checks?, fixing? }|null}
+ * `base` is the branch the PR merges into, once it was read (pr_base; pr-base.mjs).
+ * @returns {{ url:string, number:(number|null), state:string, draft?, reviewDecision?, mergeable?, checks?, fixing?, base? }|null}
  */
 export function readPrState(pipelineId) {
   if (!pipelineId) return null;
   try {
-    const row = getDb().prepare('SELECT pr_url, pr_number, pr_state, pr_verdict FROM pipelines WHERE id = ?').get(pipelineId);
+    const row = getDb().prepare('SELECT pr_url, pr_number, pr_state, pr_verdict, pr_base FROM pipelines WHERE id = ?').get(pipelineId);
     if (!row || !row.pr_url) return null;
     let v = null;
     try { v = row.pr_verdict ? JSON.parse(row.pr_verdict) : null; } catch { v = null; }
-    // `fixing` only when true, so every caller's existing deepEqual on a PR with no verdict and no fix run holds.
+    // `fixing` and `base` only when set, so every caller's existing deepEqual on a PR with no verdict and no fix run holds.
     return { url: row.pr_url, number: row.pr_number ?? null, state: row.pr_state ?? 'OPEN', ...(v || {}),
+      ...(row.pr_base ? { base: row.pr_base } : {}),
       ...(watchActive(getWatch(row.pr_url)) ? { fixing: true } : {}) };
   } catch { return null; }
+}
+
+/** The base of a run's recorded PR, written once it was read from the host (pr-base.mjs). Only for the PR the row
+ *  still names. Never touches updated_at. @returns {boolean} written */
+export function persistPrBase(pipelineId, prUrl, base) {
+  if (!pipelineId || !prUrl || typeof base !== 'string' || !base) return false;
+  try {
+    return getDb().prepare('UPDATE pipelines SET pr_base = ? WHERE id = ? AND pr_url = ? AND pr_base IS NOT ?')
+      .run(base, pipelineId, prUrl, base).changes > 0;
+  } catch { return false; }
 }
 
 /**
