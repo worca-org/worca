@@ -29707,7 +29707,7 @@ function hdCanTry(record, st, retained, provisional) {
   return hasOwnBranch(record) && BASE_FINISHED.has(st && st.status) && !retained && !provisional;
 }
 
-/** [{ key, name, rec, published, resolving, prOpen }] from the detail state; a row-level summary newer than the
+/** [{ key, name, rec, published, resolving, fixing, prOpen }] from the detail state; a row-level summary newer than the
  *  detail wins (no file list then). `published`: the branch's last recorded push. `prOpen`: the branch has an open
  *  PR, whose Overview row owns the pipeline Resolve. A branch whose PR is merged or closed is final: it is left out
  *  (after a squash merge it would always read "behind, merges cleanly"), so it gets no line and no automatic check. */
@@ -29720,13 +29720,16 @@ function hdBaseMembers(record, data) {
     return Object.entries(st.branches || {}).filter(([, br]) => br && br.feature && br.branchKept !== false && !br.branchDeleted)
       .filter(([key]) => !BASE_PR_FINAL.has(prStateOf(rows.get(key) && rows.get(key).pr)))
       .map(([key, br]) => ({ key, name: names.get(key) || key, rec: newerBaseCheck(br.baseCheck, rows.get(key) && rows.get(key).baseCheck),
-        published: br.published || null, resolving: !!br.baseResolve, prOpen: prStateOf(rows.get(key) && rows.get(key).pr) === 'OPEN' }));
+        published: br.published || null, resolving: !!br.baseResolve, fixing: hdBaseFixing(br), prOpen: prStateOf(rows.get(key) && rows.get(key).pr) === 'OPEN' }));
   }
   const br = st.branch || {};
   if (BASE_PR_FINAL.has(prStateOf(record && record.pr))) return [];
   return br.feature ? [{ key: null, name: null, rec: newerBaseCheck(br.baseCheck, record && record.baseCheck),
-    published: br.published || null, resolving: !!br.baseResolve, prOpen: prStateOf(record && record.pr) === 'OPEN' }] : [];
+    published: br.published || null, resolving: !!br.baseResolve, fixing: hdBaseFixing(br), prOpen: prStateOf(record && record.pr) === 'OPEN' }] : [];
 }
+/** Issue 1741: a Resolve in a pipeline's run holds the branch until its mark settles (base-conflicts.mjs
+ *  assertNotResolving): no second fix is offered meanwhile. */
+const hdBaseFixing = (br) => !!(br.baseResolve && br.baseResolve.via === 'pipeline');
 
 function paintHdBase(screen, record, data) {
   const box = screen.querySelector('.hd-base-check');
@@ -29813,12 +29816,12 @@ function hdBaseItem(screen, record, data, m) {
   // check, and to finish a resolution (it settles and pushes; the automatic check does not).
   const recheck = md.status === 'error' || m.resolving;
   // An open PR's pipeline fix is Watch PR's Resolve, on the PR row in the Overview tab: it pushes to the PR.
-  const pipelineFix = btn('hd-base-pipeline', 'Resolve in a pipeline', md.canResolve && !m.prOpen, (b) => hdBaseAction(screen, record, data, m, 'resolve-pipeline', b));
+  const pipelineFix = btn('hd-base-pipeline', 'Resolve in a pipeline', md.canResolve && !m.prOpen && !m.fixing, (b) => hdBaseAction(screen, record, data, m, 'resolve-pipeline', b));
   setRunButton(pipelineFix, 'Resolve in a pipeline');   // it starts a fix run
   li.append(
     btn('hd-base-update', 'Update branch', md.canUpdate, (b) => hdBaseAction(screen, record, data, m, 'update-branch', b)),
     pipelineFix,
-    btn('hd-base-terminal', 'Resolve in a terminal', md.canResolve, (b) => hdBaseAction(screen, record, data, m, 'resolve-terminal', b)),
+    btn('hd-base-terminal', 'Resolve in a terminal', md.canResolve && !m.fixing, (b) => hdBaseAction(screen, record, data, m, 'resolve-terminal', b)),
     btn('hd-base-recheck', 'Re-check', recheck, (b) => hdBaseAction(screen, record, data, m, 'base-check', b)),
   );
   // D19: the last action's result or refusal for this member (kept across repaints by member key).
@@ -41140,7 +41143,7 @@ function baseLineOf(record, data) {
   const md = baseCheckModel(m.rec);
   const quiet = ['none', 'up-to-date', 'no-branch'].includes(md.status);   // shown only for a pending resolution or an answer
   return { tone: md.tone, label: quiet ? '' : md.label, when: md.when, files: md.files, more: md.more, canUpdate: md.canUpdate, canResolve: md.canResolve,
-    recheck: md.status === 'error' || m.resolving, prOpen: m.prOpen, msg: (hdBaseMsgsFor === record.id && hdBaseMsgs.get('')) || null };   // another run's answer is never shown
+    fixing: m.fixing, recheck: md.status === 'error' || m.resolving, prOpen: m.prOpen, msg: (hdBaseMsgsFor === record.id && hdBaseMsgs.get('')) || null };   // another run's answer is never shown
 }
 
 /** Issue 1692: a head button's id to its base-check route (hdBaseAction). */
@@ -41406,7 +41409,7 @@ function rovNeedFacts(screen, f, extra = {}) {
     ask: t && t.pendingQuestion ? needAsk(t, t.pendingQuestion) : null,
     pause,
     end: RD_TERMINAL.includes(status) ? needEnd(st, { by: needStopBy(seen && seen.lastAction), finishedAtMs: seen && seen.finishedAtMs }) : null,
-    base: f.baseLine ? { canResolve: !!f.baseLine.canResolve, prOpen: !!f.baseLine.prOpen, name: f.base || '' } : null,
+    base: f.baseLine ? { canResolve: !!f.baseLine.canResolve, prOpen: !!f.baseLine.prOpen, fixing: !!f.baseLine.fixing, name: f.base || '' } : null,
     review: files.length ? { sandbox: execEnvTitle(st.execEnv), files } : null,
     network: null,
     away: awayAnswerCounts(Array.isArray(data.awayAnswers) ? data.awayAnswers : []),

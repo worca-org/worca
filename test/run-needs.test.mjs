@@ -396,6 +396,12 @@ test('conflicts: the watch, canResolvePr, a fixing watch, the base branch and it
   assert.equal(runNeed({ status: 'done', pr: null, base, level: 'nonsense' }).id, 'conflicts', 'an unknown level reads Expert');
   assert.equal(runNeed({ status: 'done', pr: null, base: { ...base, prOpen: true } }), null, 'base.prOpen gives no base branch');
   assert.equal(runNeed({ status: 'done', pr: null, base: { ...base, canResolve: false } }), null);
+  // Issue 1741: a fix run holding the branch keeps the row and drops Fix conflicts.
+  const held = runNeed({ status: 'done', pr: null, base: { ...base, fixing: true } });
+  assert.deepEqual([held.id, held.text, held.actions], ['conflicts', 'This branch conflicts with main. A fix run is merging it in.', []]);
+  // A Resolve with Watch off: case 10 names the fix run, and case 11 offers no second one.
+  const offFixing = runNeeds({ status: 'done', pr, watch: WATCH({ watching: false, status: 'fixing', resolving: true }) });
+  assert.deepEqual(offFixing.map((n) => [n.id, n.actions.map((a) => a.id)]), [['fixing', ['watch']], ['conflicts', []]]);
   // The PR branch needs an open PR; the base branch needs none open.
   assert.deepEqual(ids(runNeeds({ status: 'done', pr: { ...OPEN, open: false, problem: 'conflicts' }, watch: WATCH() })), [],
     'a closed PR raises no PR branch');
