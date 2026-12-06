@@ -1,7 +1,7 @@
 ---
 name: deleted-test-covered-elsewhere
 description: Read when a plan deletes or moves a test (a host page's view test too) because the new module's tests cover it: its guards can lose their only pin
-updated: 2026-12-05T21:21:30.658Z
+updated: 2026-12-06T01:41:06.020Z
 author: Denislav Prinov
 ---
 
@@ -86,3 +86,10 @@ the comment above it), and a converted file that loses tests needs its `BASELINE
 comment above `BASELINE`). An earlier phase that deleted seven `ui-chat-panel*` files and a `ui-limit-reset` sibling
 left both for the next task: the row is red only once that file is in a scoped run, so a task whose list does not hold
 it never sees it. After deleting any `test/*.test.mjs`, run that file too.
+
+**Removing a whole surface trims rows in SURVIVING files too (chat run panel removal, review cycle 2, 2026-12-06).**
+Re-pinning only the deleted files' cases missed two kept guards whose only pins were rows cut from files that stay:
+app.js `chatRunControls.resume`'s `pokeAskRuns(null, 'resume')` (`ui-chat-run-controls` "follows a resume at once (no
+frame)") and `chatRoute`'s old-address tail (two `ui-chat-page-app` rows). Run each kept-line mutant on the checkpoint's
+MODIFIED test files as well (`git diff --stat <ckpt> -- test/` lists them). A null-runId poke still has live readers:
+`run-line-row` `ownRun(null)` is true (it repaints) and `run-card-facts` calls `changed()`.
