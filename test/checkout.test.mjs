@@ -16,7 +16,7 @@ import { worcaHome } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { checkoutNameIn, createWorktree, sweepRunRoots } from '../src/core/worktree.mjs';
 import { readRunManifest } from '../src/core/run-manifest.mjs';
-import { checkoutRecordsFor, lookupPipelineRow, runRootSweepLookups } from '../src/core/artifacts.mjs';
+import { checkoutRecordsFor, lookupPipelineRow, runRootSweepLookups, sourceShipFacts } from '../src/core/artifacts.mjs';
 import { archivePipeline } from '../src/core/pipeline-delete.mjs';
 import { canon, checkoutRun, discardCheckout, enforceCheckoutCap, membersOfRow, setSetupState } from '../src/core/checkout.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -109,15 +109,50 @@ test('missing local branch: restored from the remote-tracking ref, else BRANCH_M
   await assert.rejects(checkoutRun({ id: id2 }), (e) => e.code === 'BRANCH_MISSING');
 });
 
-test('a round on its source whose own branch is gone: no-branch, never BRANCH_MISSING (its work landed on the source)', async () => {
+/** A round on its source whose merge back was refused (the source was checked out elsewhere); its own branch was then
+ *  deleted, after being fast-forwarded into the source by hand (`merged`) or not. `tip` says where the record keeps the
+ *  round's tip: 'mergeBack' (mergeBack.sha, what a refused merge back records now), 'commit' (branch.commit, an older
+ *  record) or 'none'. */
+async function seedGoneRound({ merged, tip = 'mergeBack' }) {
   const repo = await freshRepo();
+  git(repo, ['switch', '-q', '-c', 'worca-cc/round-2']);
+  await writeFile(join(repo, 'work.txt'), 'work\n');
+  git(repo, ['add', 'work.txt']);
+  git(repo, ['commit', '-q', '-m', 'round work']);
+  const sha = git(repo, ['rev-parse', 'HEAD']).stdout.trim();
+  git(repo, ['switch', '-q', 'main']);
+  if (merged) git(repo, ['merge', '-q', '--ff-only', 'worca-cc/round-2']);
+  git(repo, ['branch', '-D', 'worca-cc/round-2']);
   const { id } = await seedDoneRun(repo, 'worca-cc/round-2');
-  // The stored merge back was refused (the source was checked out elsewhere); the work landed later and the branch went.
+  const mergeBack = { merged: false, kind: 'in-use', reason: 'main is checked out elsewhere', ...(tip === 'mergeBack' ? { sha } : {}) };
   getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.sameAsSource', json('true'), '$.mergeBack', json(?)) WHERE id = ?`)
-    .run(JSON.stringify({ merged: false, kind: 'in-use' }), id);
-  const r = await checkoutRun({ id, by: 'test' });
-  assert.equal(r.members[0].state, 'no-branch', JSON.stringify(r));
-  assert.equal(checkoutRecordsFor(getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(id)), null, 'nothing stamped');
+    .run(JSON.stringify(mergeBack), id);
+  if (tip === 'commit') getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.commit', ?) WHERE id = ?`).run(sha, id);
+  return { id, repo };
+}
+const rowOf = (id) => getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(id);
+
+test('a round on its source whose own branch is gone: no-branch, never BRANCH_MISSING (its work landed on the source)', async () => {
+  for (const tip of ['mergeBack', 'commit']) {
+    const { id } = await seedGoneRound({ merged: true, tip });
+    const r = await checkoutRun({ id, by: 'test' });
+    assert.equal(r.members[0].state, 'no-branch', `${tip}: ${JSON.stringify(r)}`);
+    assert.equal(checkoutRecordsFor(rowOf(id)), null, 'nothing stamped');
+  }
+});
+
+test('a round whose own branch is gone but whose tip is not on the source, or not recorded: still BRANCH_MISSING', async () => {
+  for (const [merged, tip] of [[false, 'mergeBack'], [false, 'commit'], [true, 'none']]) {
+    const { id } = await seedGoneRound({ merged, tip });
+    await assert.rejects(checkoutRun({ id, by: 'test' }), (e) => e.code === 'BRANCH_MISSING', `merged ${merged}, tip ${tip}`);
+  }
+});
+
+test('the run page settles a refused merge back by the same rule as Check out', async () => {
+  const merged = await seedGoneRound({ merged: true });
+  assert.equal((await sourceShipFacts(rowOf(merged.id), merged.repo)).mergeBack.merged, true, 'landed by hand');
+  const lost = await seedGoneRound({ merged: false });
+  assert.equal((await sourceShipFacts(rowOf(lost.id), lost.repo)).mergeBack.merged, false, 'deleted unmerged: still not merged back');
 });
 
 test('refuses running, interrupted, retained, archived and branch-less runs', async () => {

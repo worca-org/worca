@@ -22,7 +22,7 @@ import { harvestWork, WORK_ARTIFACT_KIND } from './no-project-work.mjs';
 import { updateRunManifest } from './run-manifest.mjs';
 import { listProjects, worcaHome, runOnboarded } from './projects.mjs';
 import { claimRunDir, claimRunExtras, shareFailureReason } from './agent-pool.mjs';
-import { branchExists, diffShortstat, anyPrHost, commitsAhead, withRefSnapshot } from './git-info.mjs';
+import { branchExists, diffShortstat, anyPrHost, commitsAhead, withRefSnapshot, landedOnSource } from './git-info.mjs';
 import { readPrStatusFor } from './pr-status-read.mjs';
 import { getDb, tx } from './db.mjs';
 import { cleanOutcome } from './shape/rounds.mjs';
@@ -2236,14 +2236,21 @@ export function mergeBackFor(row) {
   return members.length ? { merged: members.every((m) => m.merged === true), members } : null;
 }
 
+/** The tip a refused merge back left on the hidden branch: the one the merge back read (mergeBack.sha), else the
+ *  last commit teardown made (an older record). Its source holding it is what "landed" means once the branch is gone. */
+export const landedTip = (br) => br?.mergeBack?.sha || br?.commit || null;
+
 /** A recorded "not merged back" goes stale once the work lands by hand (or the source catches up): the hidden branch
- *  is then gone or no longer ahead of its source, and the card's "the work is on <branch>" is false. Read live, like
- *  retainedWorkFor's self-clearing; the stored record is left as it was. Single-project rows only (`repoDir`). */
-async function settleLandedMergeBack(mb, repoDir, feature, source) {
+ *  is then not ahead of its source, or gone with its tip on the source (git-info landedOnSource, the rule Check out
+ *  uses too), and the card's "the work is on <branch>" is false. A branch deleted unmerged stays not merged back.
+ *  Read live, like retainedWorkFor's self-clearing; the stored record is left as it was. Single-project rows only
+ *  (`repoDir`; `br` is the row's branch record). */
+async function settleLandedMergeBack(mb, repoDir, br) {
+  const feature = br?.feature ?? null; const source = br?.source ?? null;
   if (!mb || mb.merged || !repoDir || !feature || !source) return mb;
   const members = await Promise.all(mb.members.map(async (m) => {
     if (m.merged !== false || m.branch !== feature) return m;
-    const landed = !(await branchExists(repoDir, feature)) || (await commitsAhead(repoDir, source, feature)) === 0;
+    const landed = await landedOnSource(repoDir, { feature, source, sha: landedTip(br) });
     return landed ? { ...m, merged: true, kind: null, reason: null, landed: true } : m;
   }));
   return { merged: members.every((m) => m.merged === true), members };
@@ -2258,7 +2265,7 @@ export async function sourceShipFacts(row, repoDir) {
   const branchObj = j(row.branch, null);
   const feature = branchObj?.feature ?? null;
   const source = branchObj?.source ?? null;
-  const mergeBack = await settleLandedMergeBack(mergeBackFor(row), repoDir, feature, source);
+  const mergeBack = await settleLandedMergeBack(mergeBackFor(row), repoDir, branchObj);
   if (!mergeBack) return null;
   const out = { sameAsSource: true, sourceBranch: source, mergeBack: { merged: mergeBack.merged } };
   if (mergeBack.merged === true && repoDir && source) {
@@ -2615,7 +2622,7 @@ async function rowToHistoryEntry(row, repoDir = null, opts = {}) {
     }
   }
   const { cost, active } = totalsFor(row);
-  const mergeBack = await settleLandedMergeBack(mergeBackFor(row), repoDir, feature, source);
+  const mergeBack = await settleLandedMergeBack(mergeBackFor(row), repoDir, branchObj);
   const entry = {
     id: row.id,
     dir: row.dir,
