@@ -217,8 +217,9 @@ words ("Run 3 of 5", "Run 2 asks you", "5 runs done"); it has no "2/3" count. Ad
     remembered per browser.
 - **Sections** under All: Needs you, Running, Recent (Show older). Each run appears once.
 - **Say each thing once** (decided 2026-10-18):
-  - Group row: no count. Its second line leads with where the group is, in 500 ink ("Run 3 of 5", "Run 2 asks you",
-    "Run 3 failed", "Run 3 was stopped", "Paused at run 3", "5 runs done"), then the rest in `--ink-2` ("Heading and first
+  - Group row: no count. It is set as any top-level row, with a chain mark before its title. Its second line leads
+    with where the group is ("Run 3 of 5", "Run 2 asks you",
+    "Run 3 failed", "Run 3 was stopped", "Paused at run 3", "5 runs done"), then the rest, all in `--ink-2` ("Heading and first
     lines", "2 runs wait · 16:41", "usage limit, goes on at 18:00", "Ready to ship · 17:20", "PR #1812 in review",
     "Merged · Tue"). The lead always says the state, in every section.
   - Single row status line = **where it is** only: "Plan" / "Build". The state is not repeated
@@ -226,7 +227,7 @@ words ("Run 3 of 5", "Run 2 asks you", "5 runs done"); it has no "2/3" count. Ad
     word leads: "Merged · Fri", "Failed at Review · Fri", "Waiting · starts 03:00".
   - Project: shown only when the listed runs span more than one project; never when grouped by project.
 - **Row (single):** dot · title · status line · stage block if live · ⋯.
-- **Row (group):** dot · title (15px / 600) · second line (13px: lead words, rest) · the thin line of runs · ⌄ · ⋯.
+- **Row (group):** dot · chain mark · title · second line (lead words, rest) · the thin line of runs · ⌄ · ⋯. Set as a single row (13px / 500 over 12px).
   Opened, its runs are a rail list, 30px rows (40px on touch): a mark (check, state dot or hollow dot), the number,
   the name, and at the right the stage word of the current run or "Stopped" / "Failed" / "Asks you" / "Paused" of a
   member in that state. A connector line runs behind the marks. Members carry no PR chip; each keeps its ⋯.

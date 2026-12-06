@@ -1257,6 +1257,13 @@ test('a group row draws lead, rest and the line of runs; no count, no PR chip', 
   const a = later.querySelector(':scope > a.runs-row');
   assert.equal(a.querySelector('.runs-row-lead').textContent, 'Run 3 of 5');
   assert.equal(a.querySelector('.runs-row-sub').textContent, 'Run 3 of 5 · Heading and first lines');
+  // The chain mark leads the title: a 13px link glyph, hidden from a screen reader (the line says "Run 3 of 5"), named on hover.
+  const mark = a.querySelector(':scope > .runs-row-title > .runs-chain-mark');
+  assert.equal(a.querySelector(':scope > .runs-row-title').firstChild, mark);
+  assert.equal(mark.getAttribute('aria-hidden'), 'true');
+  assert.equal(mark.title, 'Chained runs');
+  assert.equal(mark.querySelector('svg').getAttribute('width'), '13');
+  assert.equal(a.querySelector(':scope > .runs-row-title').textContent, st('later-works').item.title, 'the title text is unchanged');
   const line = a.querySelector('.runs-row-runs');
   assert.equal(line.getAttribute('aria-hidden'), 'true');
   assert.equal(line.querySelector('.rl-runs[data-size="row"]') !== null, true);
@@ -1279,6 +1286,7 @@ test('a group row draws lead, rest and the line of runs; no count, no PR chip', 
 test('a single row and a chat group row are unchanged', () => {
   const single = paintRow({ ...groupRowOf('working', 1, ''), kind: 'hist', key: 'hist:x', title: 'Solo', href: '#h', pipelineId: 'x', projectKey: 'k', model: { ...RUN_STATES.working, state: 'working', line: 'Working', pr: null, progress: null, word: 'Working', dot: 'peach' }, members: undefined, rounds: undefined });
   assert.equal(single.classList.contains('is-group'), false);
+  assert.equal(single.querySelector('.runs-chain-mark'), null, 'a single run has no chain mark');
   assert.ok(single.querySelector(':scope > a.runs-row > .runs-row-right'));
 });
 
@@ -1287,6 +1295,7 @@ test('an opened group lists its runs on a rail: marks, numbers, names and the st
   const open = paintRow(GROUP_ROW_STATES.find((s) => s.key === 'open').item, { open: true });
   const list = open.querySelector(':scope > .runs-members.runs-rail-list');
   const rows = [...list.querySelectorAll(':scope > .runs-item.is-rail')];
+  assert.equal(list.querySelector('.runs-chain-mark'), null, 'the runs inside carry no chain mark');
   assert.deepEqual(rows.map((r) => r.dataset.mark), ['done', 'done', 'working', 'waiting', 'waiting']);
   assert.deepEqual(rows.map((r) => r.querySelector('.runs-rail-num').textContent), ['1', '2', '3', '4', '5']);
   assert.deepEqual(rows.map((r) => r.querySelector('.runs-row-title').textContent), ['Rename anchors to moments', 'Left track, one per message', 'Heading and first lines', 'Keep moments after reload', 'Tests and docs']);
@@ -1308,4 +1317,5 @@ test('a stopped run reads Stopped on the rail; a user group has no numbers', asy
   assert.deepEqual([...stopped.querySelectorAll('.runs-rail-word')].map((n) => n.textContent), ['Stopped']);
   const user = paintRow(GROUP_ROW_STATES.find((s) => s.key === 'asks-user').item, { open: true });
   assert.deepEqual([...user.querySelectorAll('.runs-rail-num')].map((n) => n.textContent), ['', '', '']);
+  assert.equal(user.querySelector(':scope > a.runs-row .runs-chain-mark').title, 'Group of runs', 'a group with no order is not called chained');
 });

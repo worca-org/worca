@@ -1106,12 +1106,18 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
   const title = textEl(doc, 'span', 'runs-row-title', position ? `${position} · ${r.title}` : r.title);
   const mark = r.kind === 'chat' ? chatMark(doc, r) : null;   // a chat a chat integration opened: its platform's logo; a design chat: Design's
   if (mark) title.prepend(mark);
+  if (groupRowTop) {
+    // The group row is set as any top-level row; this mark before its title says it holds several runs.
+    const chain = icon(doc, 'link', 13, 'runs-chain-mark');
+    chain.title = r.groupKind === 'user' ? 'Group of runs' : 'Chained runs';
+    title.prepend(chain);
+  }
   const lab = level === 'top' ? rowLabels(doc, r.labels) : null;
   const subClass = r.model.prUnknown ? 'runs-row-sub tone-muted' : 'runs-row-sub';   // the muted unknown look
   let sub = bare || (stack && !r.roundsOwnLine) ? null : textEl(doc, 'span', subClass, line);
   let runsHost = null;
   if (groupRowTop) {
-    // Lead words (500, ink) say where the group is, the rest follows; the line of runs sits under both.
+    // Lead words say where the group is, the rest follows; the line of runs sits under both.
     const words = groupRowLine(r, { time, at: clockWord });
     const rest = [...words.rest, ...(spansProjects && r.groupName ? [r.groupName] : [])];
     sub = doc.createElement('span');

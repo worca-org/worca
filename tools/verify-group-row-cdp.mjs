@@ -3,8 +3,9 @@
 // lines, the thin line of runs and the opened rail list, as the app serves them (/style.css), on the mock engine. Every
 // state of test/fixtures/group-row-states.mjs (built through the real groupRow) is handed to the page as JSON and drawn
 // with renderRunsList in a list column at 1440, 1136 and 390px, light and dark, and shot. Asserts: title and second line
-// are one line each; lead words weigh 500 in --ink; the title is 15px / 600 and the sub 13px; the dot and the title line
-// share a centre (±0.5px), the ⌄ and ⋯ sit on it + 2 (±1); the line of runs is 12px high, 7px under the second line, its
+// are one line each; the row is set as any top-level row (title 13px / 500, second line 12px, its lead words the line's
+// own weight and colour) with a 13px chain mark before the title; the dot and the title line share a centre (±0.5px),
+// the ⌄ and ⋯ sit on it (±1); the line of runs is 12px high, 7px under the second line, its
 // dots at (k-0.5)/N, 20 dots with no numbers, absent in done / review / merged / one-run rows; the opened row's members
 // are 30px high and the connector's centre is the rail mark's (±0.5); nothing sticks out of the column.
 // NOT part of `npm test`: it needs Chrome. Run: npm run verify:group-row [-- --out DIR]
@@ -185,7 +186,8 @@ const MEASURE = `(() => {
   const members = mem.map((m) => ({ h: m.querySelector(':scope > a.runs-row').getBoundingClientRect().height, mark: box(m.querySelector('.runs-rail .status-dot')), slot: box(m.querySelector('.runs-rail')) }));
   const conn = mem.length ? (() => { const l = q('.runs-rail-list'); const cb = getComputedStyle(l, '::before'); const lb = l.getBoundingClientRect(); return { cx: lb.left + parseFloat(cb.left) + parseFloat(cb.width) / 2 }; })() : null;
   return { host: hb, over, title: box(title), sub: box(sub), runs: box(runs), line: box(line), dot: box(q('.runs-pick .status-dot', item)), expand: box(q('.runs-expand', item)), more: box(q(':scope > .runs-row-tail .runs-more', item)),
-    titleFont: [cs(title, 'fontSize'), cs(title, 'fontWeight')], subFont: cs(sub, 'fontSize'), leadFont: [cs(lead, 'fontWeight'), cs(lead, 'color')], inkColor: (() => { const d = document.createElement('div'); d.style.color = 'var(--ink)'; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; })(),
+    mark: box(q('.runs-chain-mark', title)), markFirst: !!title && title.firstElementChild === q('.runs-chain-mark', title), markColor: cs(q('.runs-chain-mark', title), 'color'), rowPad: [cs(a, 'paddingTop'), cs(a, 'paddingBottom')],
+    titleFont: [cs(title, 'fontSize'), cs(title, 'fontWeight')], subFont: cs(sub, 'fontSize'), subInk: [cs(sub, 'fontWeight'), cs(sub, 'color')], leadFont: [cs(lead, 'fontWeight'), cs(lead, 'color')], inkColor: (() => { const d = document.createElement('div'); d.style.color = 'var(--ink)'; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; })(),
     titleOne: oneLine(title), subOne: oneLine(sub), subEllipsis: cs(sub, 'textOverflow'), dots: [...(line ? line.querySelectorAll('.rl-runs-dot') : [])].map((d) => ({ left: d.style.left, cur: d.classList.contains('is-cur') })),
     nums: line ? line.querySelectorAll('.rl-runs-num').length : 0, bubble: line ? line.querySelectorAll('.rl-runs-bubble').length : 0, tone: line && line.dataset.tone, hasLine: !!line && runs && !runs.hidden,
     members, conn, memCount: mem.length };
@@ -207,11 +209,14 @@ for (const theme of THEMES) {
       const exp = INPUTS[key].expect;
       check(r.over.length === 0, `${tag}: nothing sticks out of the column${r.over.length ? ` (${r.over[0]})` : ''}`);
       check(r.titleOne && r.subOne, `${tag}: the title and the second line are one line each`);
-      check(r.titleFont[0] === '15px' && r.titleFont[1] === '600', `${tag}: title 15px / 600 (${r.titleFont})`);
-      check(r.subFont === '13px', `${tag}: second line 13px (${r.subFont})`);
-      check(r.leadFont[0] === '500' && r.leadFont[1] === r.inkColor, `${tag}: lead words 500 in --ink (${r.leadFont})`);
+      check(r.titleFont[0] === '13px' && r.titleFont[1] === '500', `${tag}: title 13px / 500, as a single row (${r.titleFont})`);
+      check(r.subFont === '12px', `${tag}: second line 12px (${r.subFont})`);
+      check(r.leadFont[0] === r.subInk[0] && r.leadFont[1] === r.subInk[1] && r.leadFont[1] !== r.inkColor, `${tag}: lead words are plain second line text (${r.leadFont})`);
+      check(r.rowPad[0] === '8px' && r.rowPad[1] === '8px', `${tag}: the row's own 8px padding (${r.rowPad})`);
+      check(!!r.mark && r.markFirst && r.mark.w === 13 && r.mark.h === 13 && r.markColor === r.subInk[1], `${tag}: a 13px chain mark in --ink-2 leads the title (${r.mark && r.mark.w})`);
+      check(!!r.mark && near(r.mark.cy, r.title.cy, 1.5), `${tag}: the chain mark sits on the title line (${r.mark && r.mark.cy} vs ${r.title && r.title.cy})`);
       check(near(r.dot && r.dot.cy, r.title && r.title.cy, 0.5), `${tag}: the dot sits on the title line's centre (${r.dot && r.dot.cy} vs ${r.title && r.title.cy})`);
-      check(near(r.expand && r.expand.cy, (r.title && r.title.cy) + 2, 1) && near(r.more && r.more.cy, (r.title && r.title.cy) + 2, 1), `${tag}: ⌄ and ⋯ sit on the title centre + 2`);
+      check(near(r.expand && r.expand.cy, r.title && r.title.cy, 1) && near(r.more && r.more.cy, r.title && r.title.cy, 1), `${tag}: ⌄ and ⋯ sit on the title centre`);
       if (exp.line) {
         check(r.hasLine && r.line.h === 12, `${tag}: the line of runs is 12px high (${r.line && r.line.h})`);
         check(near(r.runs.t - r.sub.b, 7, 0.5), `${tag}: it sits 7px under the second line (${r.runs.t - r.sub.b})`);

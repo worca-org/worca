@@ -130,16 +130,14 @@ body.view-runs .main{display:flex;flex-direction:column;overflow:hidden;padding:
 .runs-members .runs-rounds-line{margin-top:-2px;margin-bottom:4px;}
 /* A group row heads its runs. */
 .runs-row-chat-group > .runs-row-title{font-weight:600;}
-/* The group row (group row plan): a 15px / 600 title over a 13px second line whose first words are 500 ink, then the
-   thin line of runs. The 3-column grid stays; the anchor stacks its children and the dot's slot is as tall as the title
-   line plus the anchor's padding, so the dot sits on the title's centre. */
-.runs-row-chain > .runs-row-title{font:600 var(--fs-section)/var(--lh-body) var(--sans);min-width:0;}
-.runs-item.is-group > a.runs-row{flex-direction:column;flex-wrap:nowrap;align-items:stretch;padding:9px 0 11px;}
-.runs-item.is-group > .runs-pick,.runs-item.is-group > .runs-row-tail{height:40px;}
-/* ⌄ and ⋯ sit 2px below the title line's centre (the design's 32px buttons on a 22px line). */
-.runs-item.is-group > .runs-row-tail{box-sizing:border-box;padding-top:4px;}
-.runs-item.is-group .runs-row-sub{flex:none;font-size:var(--fs-body);line-height:var(--lh-body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.runs-row-lead{font-weight:500;color:var(--ink);}
+/* The group row is set as any top-level row: the same 13px / 500 title, 12px status line, padding and 36px slots. What
+   tells it apart is the chain mark before its title (as a chat's platform mark, .chat-origin), then the thin line of
+   runs while a run is current. The anchor stacks its children so the status line stays one line with an ellipsis. */
+.runs-row-chain > .runs-row-title{min-width:0;}
+.runs-chain-mark{display:inline-block;line-height:0;vertical-align:-2px;margin-right:5px;color:var(--ink-2);}
+.runs-chain-mark svg{display:block;}
+.runs-item.is-group > a.runs-row{flex-direction:column;flex-wrap:nowrap;align-items:stretch;}
+.runs-item.is-group .runs-row-sub{flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .runs-row-runs{display:block;margin-top:7px;padding-right:4px;}
 .runs-row-runs[hidden]{display:none;}
 .runs-item.is-group .runs-expand > .ic{transition:transform .2s ease;}

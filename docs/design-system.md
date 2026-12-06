@@ -989,10 +989,11 @@ a coloured word for a state.
   moved row takes the focus and the same `--row-open` fill for 1.5 s (`.is-landed`, static, so nothing to reduce): the
   one moment two rows are lit.
 - Two row levels in the Runs list and the Chats column. A top-level row (a single run, Needs you, a group row) has a
-  13px / 500 title over a 12px status line. A group row's title is 15px / 600 over a 13px second line whose first
-  words are 500 ink (where the group is: "Run 3 of 5"), then the rest in `--ink-2`; under it the line of runs (one dot
-  per run, no numbers, no bubble), gone when every run is done, in review or merged and for a one-run group. A group
-  row has no count and no PR chip. Its members open as a rail list, 30px rows (40px on touch): rail mark, number,
+  13px / 500 title over a 12px status line. A group row is set the same; a 13px chain mark (`link`, `--ink-2`,
+  tooltip "Chained runs", or "Group of runs" for a group with no order) before its title tells it apart. Its status
+  line leads with where the group is ("Run 3 of 5"), then the rest, all in `--ink-2`; under it the line of runs (one
+  dot per run, no numbers, no bubble), gone when every run is done, in review or merged and for a one-run group. A
+  group row has no count and no PR chip. Its members open as a rail list, 30px rows (40px on touch): rail mark, number,
   title, and the state or stage word at the right; each keeps its link and its ⋯ (28px), with no PR chip. A row inside
   a chat group is one line, 26px (40px on touch screens): a 12px / 400 title, then its status at the right (it drops
   the Working / Starting word its dot says and ellipsises first), then its PR chip; no label chips and no Independent

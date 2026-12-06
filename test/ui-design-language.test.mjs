@@ -775,12 +775,16 @@ test('#955 Runs list: rows inside a group are one 26px line (40px on touch); a g
   assert.match(bodyOf('.runs-members .runs-row-tail'), /height:26px/);
   assert.match(css, /@media \(pointer: coarse\)\{\.runs-members \.runs-pick,\.runs-members \.runs-row-tail\{height:40px;\}/);
   assert.match(bodyOf('.runs-row-chat-group > .runs-row-title'), /font-weight:600/);
-  // The group row (group row plan): 15px / 600 title, a 13px second line whose lead words are 500 ink.
-  assert.match(bodyOf('.runs-row-chain > .runs-row-title'), /font:600 var\(--fs-section\)\/var\(--lh-body\) var\(--sans\)/);
-  assert.match(bodyOf('.runs-row-lead'), /font-weight:500/);
-  assert.match(bodyOf('.runs-row-lead'), /color:var\(--ink\)/);
-  assert.match(bodyOf('.runs-item.is-group .runs-row-sub'), /font-size:var\(--fs-body\)/);
-  assert.match(bodyOf('.runs-item.is-group > .runs-pick'), /height:40px/);
+  // The group row reads as any top-level row (13px / 500 title, 12px status line, 36px slots): no font, colour or
+  // height of its own. A chain mark before its title is what tells it apart.
+  assert.doesNotMatch(bodyOf('.runs-row-chain > .runs-row-title'), /font/);
+  assert.equal(bodyOf('.runs-row-lead'), '', 'the lead words are plain status line text');
+  assert.doesNotMatch(bodyOf('.runs-item.is-group .runs-row-sub'), /font-size|line-height/);
+  assert.match(bodyOf('.runs-item.is-group .runs-row-sub'), /text-overflow:ellipsis/);
+  assert.equal(bodyOf('.runs-item.is-group > .runs-pick'), '');
+  assert.equal(bodyOf('.runs-item.is-group > .runs-row-tail'), '');
+  assert.doesNotMatch(bodyOf('.runs-item.is-group > a.runs-row'), /padding/);
+  assert.match(bodyOf('.runs-chain-mark'), /display:inline-block;line-height:0;vertical-align:-2px;margin-right:5px;color:var\(--ink-2\)/);
   // The opened group's rail list: 30px rows (40px on touch), a connector behind the marks, 16x18 slots on the panel.
   assert.match(bodyOf('.runs-rail-list .runs-pick'), /height:30px/);
   assert.match(css, /@media \(pointer: coarse\)\{\.runs-rail-list \.runs-pick,\.runs-rail-list \.runs-row-tail\{height:40px;\}/);
