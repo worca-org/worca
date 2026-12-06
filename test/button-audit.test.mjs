@@ -245,6 +245,16 @@ test('the Jobs tab\'s harness tiles, role tiles and model pickers are controls, 
   assert.deepEqual(auditStray(doc.getElementById('v'), STRAY_SPEC, { rect: () => ({ width: 10, height: 10 }) }), []);
 });
 
+test('the agent icon picker\'s trigger, gallery tiles and tile remove are controls, not §1.2 buttons or strays', () => {
+  for (const hook of ['button.aip-preview', 'button.aip-tile', 'button.aip-tile-x']) {
+    assert.ok(BUTTON_SPEC.controls.includes(hook) && STRAY_SPEC.allow.includes(hook), hook);
+  }
+  const doc = new JSDOM('<div id="v"><button class="aip-preview aip-transient" aria-haspopup="true">Default icon</button><button class="aip-tile aip-default" aria-pressed="true"></button><button class="aip-tile" aria-pressed="false"></button><button class="aip-tile-x" aria-label="Remove My logo from the gallery"></button><button class="btn btn-sm aip-upload">Upload image</button></div>').window.document;
+  const controls = BUTTON_SPEC.controls.join(',');
+  assert.deepEqual([...doc.querySelectorAll('button')].filter((b) => !b.classList.contains('btn') && !b.closest(controls)).map((b) => b.className), []);
+  assert.deepEqual(auditStray(doc.getElementById('v'), STRAY_SPEC, { rect: () => ({ width: 10, height: 10 }) }), []);
+});
+
 test('the model picker\'s inherit row is a control; its rows are options and Add model a quiet button', () => {
   assert.ok(BUTTON_SPEC.controls.includes('button.mdl-cols-inherit') && STRAY_SPEC.allow.includes('button.mdl-cols-inherit'));
   const doc = new JSDOM('<div id="v"><button class="menu-item mdl-cols-inherit">inherit</button><button class="menu-item mdl-cols-row" role="option">Opus 5.5</button><button class="btn btn-sm btn-quiet mdl-cols-add">Add model</button></div>').window.document;

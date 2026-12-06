@@ -304,6 +304,8 @@ import { createThinkingOrb } from './thinking-orb.mjs';
 import { renderAutoProposal, proposalBands } from './auto-proposal.mjs';
 import { portsFnFor } from '../../src/shared/graph/ports.mjs';
 import { indexByKey } from '../../src/shared/graph/agent-meta.mjs';
+import { coerceAgentIcon, coerceDraftIcon } from '../../src/shared/graph/agent-icon.mjs';
+import { createAgentIconPicker } from './agent-icon-picker.mjs';
 import { stepOrder } from '../../src/shared/graph/steps.mjs';
 import { SESSION_DEFAULT_LABEL, sessionStartNotices } from '../../src/shared/graph/sessions.mjs';
 import { isBrowsableKind } from '../../src/shared/artifact-kinds.mjs';
@@ -4085,7 +4087,7 @@ function wfvChatActions() {
     saveAgentDraft: async (d) => {
       try {
         const res = await fetch('/api/agents', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ meta: { ...(d.meta || {}), key: d.key }, markdown: d.markdown || '' }) });
+          body: JSON.stringify({ meta: coerceDraftIcon({ ...(d.meta || {}), key: d.key }), markdown: d.markdown || '' }) });
         const data = await safeJson(res);
         if (!res.ok) return { ok: false, error: data.error || `HTTP ${res.status}` };
         await invalidateAgentCaches();             // the Library row exists before it is shown
@@ -4333,7 +4335,7 @@ function wfvGoCanvas() {
 // The headless-Chrome probe seam (tools/verify-composer-cdp.mjs): the live engine and its view.
 if (typeof window !== 'undefined') window.__gv = () => (gvComposer ? { c: gvComposer, v: gvComposer.view } : null);
 if (typeof window !== 'undefined') window.__gvImport = (obj) => gvImportWorkflowObject(obj);   // test seam for the Import dialog
-if (typeof window !== 'undefined') window.__wfv = { routeWorkflows, wfvOpenSheet, wfvCloseSheet, openAgentDraft, openScriptDraft, openBuildFromAsk, sheet: () => wfvSheet, library: () => wfvLibrary, chat: () => wfvChat, session: WFV_SESSION };
+if (typeof window !== 'undefined') window.__wfv = { chatActions: () => wfvChatActions(), routeWorkflows, wfvOpenSheet, wfvCloseSheet, openAgentDraft, openScriptDraft, openBuildFromAsk, sheet: () => wfvSheet, library: () => wfvLibrary, chat: () => wfvChat, session: WFV_SESSION };
 
 // Leave-guard: the engine stays MOUNTED (DOM + undo ring), its document listeners go, the sheet closes.
 function workflowsExit() {
@@ -12394,6 +12396,9 @@ async function duplicateAgentCard(a) {
   const { key, origin, agentFile, agentPath, descriptionDerived, ...rest } = full.meta || {};
   const meta = { ...rest, displayName: `${full.meta.displayName || a.key} (copy)` };
   if (descriptionDerived) meta.description = '';
+  // A legacy or hand-edited icon is coerced, never refused: Duplicate is not a place a person picked it.
+  meta.icon = coerceAgentIcon(rest.icon);
+  if (!meta.icon) delete meta.icon;
   try {
     const res = await fetch('/api/agents', {
       method: 'POST',
@@ -12452,7 +12457,7 @@ const PORT_OWN_KEYS = ['id', 'type', 'required', 'loop', 'expands', 'as', 'direc
  * worca's field survives an edit by an older one.
  */
 const AGENT_OWN_KEYS = [
-  'key', 'displayName', 'description', 'color', 'runnerType', 'order', 'domain', 'scope', 'icon',
+  'key', 'displayName', 'description', 'color', 'runnerType', 'order', 'domain', 'scope', 'icon', 'iconImage',
   'fanOut', 'asksQuestions', 'questionsLocked', 'questionsDefault', 'inputs', 'outputs', 'verdict',
   'sideEffect', 'mockRole', 'wantsRequest', 'workspaceFanOut', 'workspaceStrategy',
   'workspaceVariantOf', 'placeable', 'requiresSkills', 'promptHints', 'metaVersion', 'ask',
@@ -12818,6 +12823,9 @@ function disposeAgentForm(root) {
     try { row.__editor?.destroy(); } catch { /* already gone */ }
     try { row.__preview?.dispose(); } catch { /* Task 7; absent until then */ }
   }
+  for (const el of root.querySelectorAll('.aip-root')) {
+    try { el.__picker?.destroy(); } catch { /* already gone */ }
+  }
 }
 
 /** One ports section (head + list + the section-level hint). */
@@ -12984,12 +12992,20 @@ function agentFormRender(host, meta, opts = {}) {
       placeholder: 'required for verifiers, e.g. review-cycle{cycle}.json',
     })),
   );
+  const iconPicker = createAgentIconPicker({
+    doc: document,
+    value: { icon: m.icon || '', iconImage: m.iconImage || '' },
+    getColor: () => m.color || 'amber',
+    agents: state.agentsList,
+    fetchImpl: (...a) => fetch(...a),
+    confirm: confirmModal,
+  });
   const row3 = document.createElement('div');
   row3.className = 'row-3';
   row3.append(
     fmField('Domain', fmInput('agent-f-domain', m.domain || '', { placeholder: 'general' })),
     fmField('Scope', fmSelect('agent-f-scope', AGENT_SCOPES, m.scope || 'project')),
-    fmField('Icon (SVG path)', fmInput('agent-f-icon', m.icon || '', { placeholder: '<path d="…"/>' })),
+    fmField('Icon', iconPicker.el, 'agent-icon-field'),
   );
   frag.append(row1, row2, row3, fmHint('pf-hint-agent'));
   frag.append(buildPortsSection('in', m.inputs), buildPortsSection('out', m.outputs));
@@ -13115,7 +13131,12 @@ function bindAgentForm(host) {
     }
   });
   // One handler for every field: the hint set is a pure function of the form.
-  host.addEventListener('change', () => refreshAgentForm(host));
+  host.addEventListener('change', (ev) => {
+    if (ev.target && ev.target.matches && ev.target.matches('.agent-f-color')) {
+      for (const p of host.querySelectorAll('.aip-root')) p.__picker?.setColor(ev.target.value);
+    }
+    refreshAgentForm(host);
+  });
   // `change` on a text input only fires on blur; the id/filename/verdict hints
   // must track typing, so mirror it on input.
   host.addEventListener('input', (ev) => {
@@ -13194,6 +13215,8 @@ function agentFormRead(host) {
   if (val('agent-f-scope') === 'workspace-only') meta.scope = 'workspace-only';
   const icon = val('agent-f-icon').trim();
   if (icon) meta.icon = icon;
+  const iconImage = val('agent-f-iconimage').trim();
+  if (iconImage) meta.iconImage = iconImage;
   const sideEffect = val('agent-f-sideeffect');
   if (sideEffect) meta.sideEffect = sideEffect;
   const mockRole = val('agent-f-mockrole');
@@ -13267,7 +13290,7 @@ async function openAgentSheet(key, { edit = false } = {}) {
  *  form row Save would refuse included — against what openAgentEdit painted. A hidden pane (never opened, Cancelled,
  *  saved) holds none. A form's live preview is not in it: trying the form there changes nothing Save writes. */
 function agentEditSnap(pane) {
-  return JSON.stringify([...pane.querySelectorAll('input, select, textarea')].filter((n) => !n.closest('.afm-preview'))
+  return JSON.stringify([...pane.querySelectorAll('input, select, textarea')].filter((n) => !n.closest('.afm-preview') && !n.closest('.aip-transient'))
     .map((n) => (n.type === 'checkbox' ? n.checked : n.value)));
 }
 function agentEditDirty(pane) {
@@ -13304,10 +13327,15 @@ async function openAgentEdit(card, a) {
 
 // #555: Save shows busy → "Saved"; a client rule is a field error on the offending input, a
 // server refusal a card alert above the buttons; success closes the pane and raises a toast.
+const ICON_STAGED_MSG = 'Add this icon to the gallery or cancel it before saving.';
 async function saveAgentEdit(card, a, pane) {
   clearFieldErrors(pane);
   cardAlert(pane, null);
   const { problems, problemFields, ...body } = agentFormRead(pane);
+  if (pane.querySelector('.agent-f-iconstaged')?.value === '1') {   // D8: a staged icon is neither saved nor dropped
+    fieldError(pane.querySelector('.aip-root'), ICON_STAGED_MSG, { focus: true });
+    return;
+  }
   // The rules the store cannot see (decisions P20, P21): two rows with one form id, a row with none.
   if (problems.length) {
     problemFields.forEach(([input, rule], i) => fieldError(input, rule, { focus: i === 0 }));
@@ -16434,7 +16462,7 @@ async function enterAgentWizard({ draft = null } = {}) {
 
 /** The chat's agent card → Edit…: the wizard's review step with the draft (#workflows/agents/new, so Back works). */
 async function openAgentDraft(draft) {
-  wfvPendingDraft.agent = draft;
+  wfvPendingDraft.agent = draft && draft.meta ? { ...draft, meta: coerceDraftIcon(draft.meta) } : draft;
   if (location.hash.slice(1) === 'workflows/agents/new') await routeWorkflows('agents/new');
   else location.hash = 'workflows/agents/new';
 }
@@ -16554,6 +16582,10 @@ async function saveGeneratedAgent() {
   // derived key left the card offering to save, and to place, the unedited draft as a second agent).
   if (state.agentWizard.chatKey) meta.key = state.agentWizard.chatKey;
   else delete meta.key;
+  if (root.querySelector('.agent-f-iconstaged')?.value === '1') {   // D8: no fieldError surface here (m2)
+    if (el.agwMsg) { el.agwMsg.textContent = ICON_STAGED_MSG; el.agwMsg.className = 'form-msg err'; }
+    return;
+  }
   if (problems.length) {   // decision P20: two rows with one form id never reach the store
     if (el.agwMsg) { el.agwMsg.textContent = problems.join(' · '); el.agwMsg.className = 'form-msg err'; }
     return;

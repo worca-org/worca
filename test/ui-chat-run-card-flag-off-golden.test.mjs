@@ -13,6 +13,8 @@
 //   (cd "$D" && UPDATE_SHAPER_CHAT_CARD_GOLDEN=1 node --test test/ui-chat-run-card-flag-off-golden.test.mjs)
 //   cp "$D/test/fixtures/shaper/chat-run-card-flag-off-golden.json" test/fixtures/shaper/
 // Do NOT regenerate it on a later tree: it is the proof that this output never moved.
+// (Re-taken once for the agent icon picker: an icon-less agent's canvas tile now draws the placeholder icon; nothing
+// else in the cases changed.)
 import { test, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';

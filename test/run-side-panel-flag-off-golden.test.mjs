@@ -29,6 +29,9 @@
 // its Labels and Cost tags rows, which the Overview section records (8 cases, two hidden rows each, nothing else). The
 // tag line is in the header, which this golden does not record. Recaptured with UPDATE_SHAPER_SIDE_PANEL_GOLDEN=1 on
 // the changed tree, and the fixture's diff read: only those two rows left each case's overview.
+//
+// Re-taken once more for the agent icon picker: an icon-less agent's tile now draws the placeholder icon; nothing else
+// in the cases changed.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';

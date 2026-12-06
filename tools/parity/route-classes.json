@@ -1,4 +1,5 @@
 {
+  "DELETE /api/agent-icons/:id": {"class": "probe", "reason": "unknown id answers 404"},
   "DELETE /api/agents/:key": {"class": "probe", "reason": "deleteAgent of unknown key answers 404 via agentErrorStatus"},
   "DELETE /api/ask/groups/:id": {"class": "probe", "reason": "askGroupFor answers 404 for an unknown group before any delete"},
   "DELETE /api/ask/groups/:id/threads/:threadId": {"class": "probe", "reason": "askGroupFor answers 404 for an unknown group first"},
@@ -57,6 +58,7 @@
   "DELETE /api/workspaces/:id/runs/:runId/comments/:cid": {"class": "probe", "reason": "workspace key/cid validators answer 4xx"},
   "GET /api/actions/launchers": {"class": "probe", "reason": "PATH lookup and nativeDialogAvailable only; opens no picker"},
   "GET /api/actions/running": {"class": "probe", "reason": "in-memory list of running actions"},
+  "GET /api/agent-icons": {"class": "probe", "reason": "local custom-icon read"},
   "GET /api/agents": {"class": "probe", "reason": "local agent registry read"},
   "GET /api/agents/:key": {"class": "probe", "reason": "local read; 404 for an unknown key"},
   "GET /api/answerer": {"class": "probe", "reason": "local read"},
@@ -347,6 +349,7 @@
   "POST /api/actions/instances/:instanceId/stop": {"class": "probe", "reason": "404 when no such running action"},
   "POST /api/actions/launchers/browse": {"class": "probe", "reason": "400 without kind before any native picker"},
   "POST /api/actions/launchers/try": {"class": "skip", "reason": "required skip: launches an editor/terminal (server.mjs:8856)"},
+  "POST /api/agent-icons": {"class": "probe", "reason": "empty body refused 400 ICON_UNREADABLE before any write"},
   "POST /api/agents": {"class": "probe", "reason": "createAgent refuses missing key/markdown -> 400"},
   "POST /api/agents/generate": {"class": "probe", "reason": "400 without name, before any spawn"},
   "POST /api/agents/generate/stop": {"class": "probe", "reason": "no genId: no-op, answers {ok:true}"},

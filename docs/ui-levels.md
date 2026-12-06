@@ -328,6 +328,15 @@ gated: the view shows the same controls at every level.
 | Behind the flag `workflowTests`, Simple (Part 4): in the example editor, Your criteria with their trust lines and Switch, Checked with, A result you liked; in the check dialog, Every quote is in the files, Numbers come from the files, No personal data, Links work, and Worca's suggestion; in Test a version, Checking your criteria; side by side, Your criteria · checked by Worca with Why, Proof, Agree and Disagree, and the pair question; Compare's By criterion and its checking card; Check the checker; How reliable is Worca's checking and its card on the Tests list; in Use this run as a test example, the result you liked and the suggested criteria | all |
 | Export as a Claude Code skill or a Worca plugin (the shared Export dialog) | E |
 
+In the agent sheet, the icon picker replaces the old "Icon (SVG path)" box, at every
+level. The field shows the current icon; clicking it opens a popover with a searchable
+gallery (a Default icon tile that clears the choice, the built-in agent icons, a general
+set and the custom icons), an upload of a PNG up to 5 MB (shrunk to fit 128 × 128 before
+it is stored) or an SVG up to 100 KB (still images only), and pasted drawing markup. Pasted markup is turned into a tinted icon; an
+uploaded image keeps its own colours. Custom icons are shared across the installation,
+and anyone who can reach the server can delete one from the gallery. Deleting a gallery
+icon does not change any agent. An agent with no icon shows the neutral sun placeholder.
+
 The old addresses `#composer`, `#agents`, `#scripts` and `#agent-create` land
 inside the view.
 

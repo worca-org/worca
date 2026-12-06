@@ -10,6 +10,7 @@
 //   (cd "$D" && UPDATE_SHAPER_CARD_GOLDEN=1 node --test test/shape-card-flag-off-golden.test.mjs)
 //   cp "$D/test/fixtures/shaper/card-flag-off-golden.json" test/fixtures/shaper/
 // Do NOT regenerate it on a later tree: it is the proof that flag-off output never moved.
+// (Re-taken once for FEAT-3: icon-less manifest agents now draw the user-agent placeholder icon.)
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
