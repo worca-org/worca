@@ -1,5 +1,5 @@
 // ui/routes/chat/follows.mjs — feature "chat" (docs/chat.md): what a chat follows (chat flow plan C10). One entry per
-// run the chat holds a link to and per run sequence it started, in the order and cut of `followsOf`
+// run: each run the chat holds a link to and each run of a run sequence it started, in the order and cut of `followsOf`
 // (src/core/ask/follows.mjs). The column beside the chat paints one group per entry. The owner check is the thread
 // middleware's in ui/server.mjs: another person's chat is 404 before this route runs.
 import { getThread as askGetThread, listRunLinks } from '../../../src/core/ask/store.mjs';

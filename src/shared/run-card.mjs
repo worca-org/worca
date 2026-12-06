@@ -1,7 +1,8 @@
 // src/shared/run-card.mjs — a followed run's card beside the chat, as data (chat flow plan C8, C9, D11, D23). The card
 // is the run page's own status line plus who works and on what: the head's words are the line's headline (runLine),
-// so the chat and the run page never disagree. A run sequence gets one line of its own (one stop per member, or the
-// planning run's steps then one stop per plan) and one card, and a sequence that grows its runs from plans lists them.
+// so the chat and the run page never disagree. Every run has its own card, a run sequence's runs too: a sequence has no
+// card. It keeps one line of its own for the conversation (sequenceLineOf: one stop per member, or the planning run's
+// steps then one stop per plan), and its planning run's card comes with the plans that run writes (planRowsOf).
 // Pure: data in, data out; imports only src/shared. The browser builds the cards; the server shares the words.
 //
 // Two rules of ui/public are restated here, as run-progress.mjs and chat-widgets/facts.mjs restate theirs (shared code
@@ -235,7 +236,10 @@ function resultOf(m, { canCreatePr, extras }) {
   }
   if (pr && pr.id === 'conflicts') return { text: str(pr.title), act: { id: 'fix-conflicts', label: 'Fix conflicts' } };
   if (pr && pr.id !== 'closed') return { text: str(pr.title), act: viewPr() };
-  if (m.state === 'ready' && canCreatePr) {
+  // A finished run with nothing to ship (the model offers no action: a run that changed nothing, a Folder run, one
+  // without a project) says its own line.
+  const ships = !Array.isArray(m.actions) || m.actions.length > 0;
+  if (m.state === 'ready' && canCreatePr && ships) {
     const r = isObj(extras) && isObj(extras.results) ? extras.results : null;
     const known = r && ['additions', 'deletions', 'filesChanged'].every((k) => r[k] != null && Number.isFinite(Number(r[k])));
     const stat = known ? ` · +${countOf(r.additions)} −${countOf(r.deletions)} in ${plural(countOf(r.filesChanged), 'file')}` : '';
@@ -512,76 +516,25 @@ export function sequenceLineOf({ view, head = null } = {}) {
   };
 }
 
-/** The sequence's state as a run model's, for the status dot. */
-const SEQ_STATE = Object.freeze({ working: 'working', 'needs-you': 'needs-you', waiting: 'waiting', stopped: 'failed', canceled: 'stopped' });
-
-/**
- * A run sequence's card (C9): the line's words; who works, what it waits for, the newest file and the clock from the
- * working member's own card; the result from the sequence's one pull request.
- * @param {{view:object, head?:object|null, current?:object|null, now?:number}} input `current` is the working member's
- *   RunCard (runCardOf); `now` is the caller's tick, read by the painter.
- * @returns {object} the RunCard
- */
-export function sequenceCardOf({ view, head = null, current = null } = {}) {
-  const v = isObj(view) ? view : {};
-  const line = sequenceLineOf({ view: v, head });
-  const c = isObj(current) ? current : null;
-  const st = str(v.state);
-  const url = isObj(v.pr) ? webUrl(v.pr.url) : '';
-  const { builds } = partsOf(v);
-  const built = builds.filter((m) => m.state === 'done').length;
-  return {
-    state: st === 'done' ? (url ? 'in-review' : 'ready') : Object.hasOwn(SEQ_STATE, st) ? SEQ_STATE[st] : 'waiting',
-    word: line.headline.title,
-    sub: line.headline.sub,
-    clock: c && isObj(c.clock) ? c.clock : null,
-    line,
-    strip: c && Array.isArray(c.strip) ? c.strip : null,
-    wait: st === 'stopped' ? { kind: 'failed', title: line.headline.sub, text: '', act: open() } : c && isObj(c.wait) ? c.wait : null,
-    agents: c && Array.isArray(c.agents) ? c.agents : [],
-    agentCount: c ? countOf(c.agentCount) : 0,
-    more: c ? str(c.more) : '',
-    file: c && isObj(c.file) ? c.file : null,
-    result: st !== 'done' ? null
-      : url ? { text: 'Pull request', act: { id: 'view-pr', label: 'View PR', href: url } }
-        : { text: `${built} of ${builds.length} built`, act: open() },
-  };
-}
-
-/** A build run's row, by its state (D23). */
-const BUILD_ROW = Object.freeze({
-  waiting: ['wait', 'Planned'], working: ['work', 'Building'], 'needs-you': ['ask', 'Needs you'], paused: ['ask', 'Needs you'],
-  done: ['done', 'Built'], failed: ['failed', 'Failed'], stopped: ['failed', 'Failed'], skipped: ['wait', 'Skipped'],
-  canceled: ['wait', 'Canceled'],
-});
-/** A plan's row before growth, by its task's state (a task cell's word is read too). */
+/** A plan's row, by its task's state (a task cell's word is read too): a written plan is done. */
 const TASK_ROW = Object.freeze({
   pending: ['todo', ''], todo: ['todo', ''], running: ['work', 'Planning'], now: ['work', 'Planning'], start: ['work', 'Planning'],
-  done: ['wait', 'Planned'], failed: ['failed', 'Failed'], fail: ['failed', 'Failed'], error: ['failed', 'Failed'],
+  done: ['done', 'Done'], failed: ['failed', 'Failed'], fail: ['failed', 'Failed'], error: ['failed', 'Failed'],
 });
 
 /**
- * A growing sequence's plans, one row each (D23): before it grew, the tasks of its planning run's step with task
- * cells; after, its build runs. null for a plain sequence.
- * @param {{view:object, headTasks?:Array<{title:string, state:string}>|null}} input
- * @returns {{sub:string, rows:Array<{mark:string, text:string, end:string}>}|null}
+ * A planning run's plans, one row each (D23): the tasks of its step with task cells. A row says how far the PLAN is
+ * (not started, planning, done): the run that builds a plan has its own card, so a row never says "building".
+ * @param {{tasks?:Array<{title:string, state:string}>|null}} input
+ * @returns {{sub:string, rows:Array<{mark:string, text:string, end:string}>}|null} null with no task
  */
-export function planRowsOf({ view, headTasks = null } = {}) {
-  const v = isObj(view) ? view : null;
-  if (!v || !isObj(v.grow)) return null;
-  const { builds } = partsOf(v);
-  if (builds.length) {
-    const rows = builds.map((m) => {
-      const [mark, end] = Object.hasOwn(BUILD_ROW, m.state) ? BUILD_ROW[m.state] : ['wait', ''];
-      return { mark, text: str(m.title), end };
-    });
-    return { sub: `${builds.filter((m) => m.state === 'done').length} of ${builds.length} built`, rows };
-  }
-  const tasks = (Array.isArray(headTasks) ? headTasks : []).filter(isObj);
-  const rows = tasks.map((t) => {
+export function planRowsOf({ tasks = null } = {}) {
+  const list = (Array.isArray(tasks) ? tasks : []).filter(isObj);
+  if (!list.length) return null;
+  const rows = list.map((t) => {
     const [mark, end] = Object.hasOwn(TASK_ROW, t.state) ? TASK_ROW[t.state] : ['todo', ''];
     return { mark, text: str(t.title), end };
   });
-  const planned = tasks.filter((t) => t.state === 'done').length;
-  return { sub: tasks.length ? `${planned} of ${tasks.length} planned` : '', rows };
+  const done = list.filter((t) => t.state === 'done').length;
+  return { sub: `${done} of ${list.length} done`, rows };
 }

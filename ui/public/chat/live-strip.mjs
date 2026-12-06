@@ -19,8 +19,6 @@ const ENDED = new Set(['ready', 'done', 'in-review', 'merged', 'failed', 'stoppe
 /** The step colours an avatar restates (`.chat-run-ava.h-<fam>`). */
 const FAMILIES = new Set(['flow', 'violet', 'blue', 'green', 'red', 'peach', 'amber', 'teal', 'pink', 'indigo', 'lime', 'cocoa',
   'slate']);
-/** A line stop's state → a cell's (`.chat-cell[data-state]`): a sequence's members. */
-const STOP_CELL = Object.freeze({ done: 'done', running: 'work', asking: 'wait', paused: 'wait', failed: 'failed', stopped: 'failed' });
 /** A task cell's state → a cell's: a step's tasks. */
 const TASK_CELL = Object.freeze({ done: 'done', now: 'work', fail: 'failed' });
 /** The label's dot, by what it says. */
@@ -72,12 +70,11 @@ function wordsOf(card) {
   return { head, line: [head, who].filter(Boolean).join(' · ') };
 }
 
-/** The cells a row shows: a sequence's members, else the working step's tasks; null with a round chip or none. */
-function cellsOf(kind, card) {
+/** The cells a row shows: the working step's tasks; null with a round chip or none. */
+function cellsOf(card) {
   const line = isObj(card) && isObj(card.line) ? card.line : null;
   if (!line || (isObj(line.chip) && Number(line.chip.n) >= 2)) return null;
   const steps = Array.isArray(line.steps) ? line.steps.filter(isObj) : [];
-  if (kind === 'sequence') return steps.length ? steps.map((s) => STOP_CELL[s.state] || 'todo') : null;
   const cur = Number.isInteger(line.cur) && line.cur >= 0 ? steps[line.cur] : null;
   const cells = cur && isObj(cur.tasks) && Array.isArray(cur.tasks.cells) ? cur.tasks.cells : null;
   return cells && cells.length ? cells.map((s) => TASK_CELL[s] || 'todo') : null;
@@ -118,8 +115,8 @@ function paintAva(row, card) {
 }
 
 /** The cells or the round chip, between the words and the time (one of them, or neither). */
-function paintTrail(doc, row, kind, card) {
-  const cells = cellsOf(kind, card);
+function paintTrail(doc, row, card) {
+  const cells = cellsOf(card);
   const round = cells ? 0 : roundOf(card);
   if (cells) {
     if (!row.cells) { row.cells = make(doc, 'span', 'chat-cells'); row.cells.setAttribute('role', 'img'); }
@@ -128,7 +125,7 @@ function paintTrail(doc, row, kind, card) {
     while (row.cells.children.length < cells.length) make(doc, 'span', 'chat-cell', row.cells);
     cells.forEach((s, i) => setAttr(row.cells.children[i], 'data-state', s));
     const done = cells.filter((s) => s === 'done').length;
-    setAttr(row.cells, 'aria-label', `${done} of ${cells.length} ${kind === 'sequence' ? 'runs' : 'tasks'} done`);
+    setAttr(row.cells, 'aria-label', `${done} of ${cells.length} tasks done`);
   } else if (row.cells && row.cells.parentNode) row.cells.remove();
   if (round) {
     if (!row.round) row.round = make(doc, 'span', 'chat-live-round');
@@ -141,7 +138,7 @@ function paintTrail(doc, row, kind, card) {
  * Paint the strip's rows into `el` (its role and name are the host's). Idempotent: an equal paint writes nothing.
  * @param {Document} doc
  * @param {HTMLElement} el
- * @param {Array<{key:string, kind:'run'|'sequence', title:string, card:object|null}>} rows the live follows, in order
+ * @param {Array<{key:string, title:string, card:object|null}>} rows the live follows, in order
  * @param {{now?:number, onPress?:(key:string, button:HTMLElement) => void}} [opts]
  */
 export function paintLiveStrip(doc, el, rows, { now = Date.now(), onPress = null } = {}) {
@@ -165,7 +162,7 @@ export function paintLiveStrip(doc, el, rows, { now = Date.now(), onPress = null
     setText(row.title, title);
     setText(row.doing, line);
     setHidden(row.doing, !line);
-    paintTrail(doc, row, r.kind, r.card);
+    paintTrail(doc, row, r.card);
     const clock = isObj(r.card) ? r.card.clock : null;
     setText(row.time, clockWords(clock, { now }));
     setHidden(row.time, !clock);

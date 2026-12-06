@@ -199,9 +199,9 @@ test('run groups (chat flow C11): POST folds or opens a group; GET carries the f
     assert.equal(sock.widgetFrames().length, 1, 'no change, no frame');
     const open = await call('POST', `/api/ask/threads/${id}/widgets/groups/${KEY}`, { folded: false });
     assert.deepEqual(open.body, { rev: 2 });
-    await call('POST', `/api/ask/threads/${id}/widgets/groups/seq:seq_0123456789ab`, { folded: true });
+    await call('POST', `/api/ask/threads/${id}/widgets/groups/seq:seq_0123456789ab:2`, { folded: true });   // a sequence's run
     const got = (await call('GET', `/api/ask/threads/${id}/widgets`)).body;
-    assert.deepEqual(got.groupFold, { [KEY]: 'open', 'seq:seq_0123456789ab': 'folded' });
+    assert.deepEqual(got.groupFold, { [KEY]: 'open', 'seq:seq_0123456789ab:2': 'folded' });
     assert.deepEqual(sock.widgetFrames().map((f) => f.rev), [1, 2, 3]);
   } finally { sock.close(); }
   const rev = widgets.readWidgetDoc(id).rev;

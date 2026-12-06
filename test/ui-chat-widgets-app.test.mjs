@@ -201,11 +201,13 @@ test('app: a chat\'s stored widget shows in the column beside the conversation',
   await ctx.settle(6);
   assert.ok(urls(from).includes('/api/resume'), 'controls: ' + JSON.stringify(urls(from)));
   assert.equal(ctx.window.location.hash, `#chat/${TID}`, 'resumed in place');
-  // run-groups-changed (handled before the ask-* fan-out) reads the follows again while the chat follows a sequence.
-  followed = [FOLLOW, { ...FOLLOW, key: `seq:${SEQ}`, kind: 'sequence', run: null, liveId: null, sequence: SEQ, title: 'Build all in a row' }];
+  // run-groups-changed (handled before the ask-* fan-out) reads the follows again while the chat follows a run of a
+  // sequence (its next run is a new follow). A sequence's run is a group of its own, as any run.
+  followed = [FOLLOW, { ...FOLLOW, key: `seq:${SEQ}:1`, run: null, liveId: null, sequence: SEQ, origin: 'sequence', cardId: null,
+    title: 'Roles and permissions' }];
   ctx.dispatch({ type: 'ask-run-status', threadId: TID, runId: 'r7', pipelineId: PID, status: 'running' });
   await wait400();
-  assert.ok(aside.querySelector(`:scope > .chat-run-group[data-key="seq:${SEQ}"]`), 'the sequence is followed');
+  assert.ok(aside.querySelector(`:scope > .chat-run-group[data-key="seq:${SEQ}:1"]`), "the sequence's run is followed, as its own group");
   reads = followGets();
   ctx.dispatch({ type: 'run-groups-changed' });
   await wait400();

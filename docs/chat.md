@@ -164,9 +164,10 @@ itself under the same rules as any run card. It starts one [run sequence](run-se
    the run before.
 3. The sequence opens one pull request at the end.
 
-Beside the chat, the sequence's group starts with a **Plans** card once a plan is known: one row per plan with its
-state, "2 of 4 planned" while the planning run works and "1 of 4 built" after. Worca draws it, so it has no ×; it
-leaves with its group.
+Beside the chat every run of the sequence has its own group: the planning run, then each run that builds a plan, once
+it starts. The planning run's group has a **Plans** card once a plan is known: one row per plan with the plan's own
+state, such as "2 of 4 done" while the planning run works. A plan is done once it is written; the run that builds it
+says how far the build is, in its own group. Worca draws the Plans card, so it has no ×; it leaves with its group.
 
 **Only real questions.** The planning run decides by itself how many plans the task takes and what each plan owns:
 it never asks you to confirm the split. It asks only what only you can know, such as a goal that can be read two ways
@@ -434,15 +435,16 @@ or card's mark and title, and "+N" for the others. Click it to open the cards in
 chat; Escape, a click beside the sheet or the head's **Widgets** button closes it, and the focus goes back to the strip.
 
 **Runs the chat follows** come first, each in its own group: a dotted outline that names the run's project and title,
-with the run's card inside. A chat follows a run it started from a proposal card, a run it tracks (track_run) and a run
-sequence it started. It shows every run still going and the three that ended last.
+with the run's card inside. A group is always one run. A chat follows a run it started from a proposal card, a run it
+tracks (track_run) and every run of a run sequence it started: a sequence has no group of its own, each of its runs
+has one, from the moment the run starts. It shows every run still going and the three that ended last.
 
 - The run's card shows the state and the clock, the run page's status line, the checks as small cells, what the run
   waits on, who works (two agents at most, then "+N more agents"), the newest file and, once it is done, the result.
   What it waits on has one button: **Answer** scrolls to the run's question in the chat, **Resume** resumes a paused
   run, **Open** opens the run. In the result, **View PR** opens the pull request in a new tab, **Create PR** and
-  **Fix conflicts** (Advanced) start as on the run page, and **Open** opens the run (a run sequence's page for a
-  sequence).
+  **Fix conflicts** (Advanced) start as on the run page, and **Open** opens the run. A run that changed no code, as a
+  run that only writes plans, reads **Done** and offers no Create PR.
 - A widget about that run, or one whose rows all follow it, sits in the group under the run's card, with its own fold
   and ×.
 - A group is open while its run goes and folds once the run ended, unless you folded or opened it yourself (the choice

@@ -30,8 +30,9 @@ export const EMPTY_WIDGET_DOC = Object.freeze({
   groupFold: Object.freeze({}), writers: Object.freeze({}), eventProposals: Object.freeze([]),
 });
 
-/** A run group's key: one of the three forms of a follow's key (chat flow C10): a card, a run's pipeline id, a sequence. */
-export const GROUP_KEY_RE = /^(?:card:card_[0-9a-f]{8}|run:[0-9a-f]{8}|seq:seq_[0-9a-f]{12})$/;
+/** A run group's key: one of the three forms of a follow's key (chat flow C10): a card, a run's pipeline id, a sequence's
+ *  member (its sequence and position; a sequence's bare id is the key of a group it had before every run got its own). */
+export const GROUP_KEY_RE = /^(?:card:card_[0-9a-f]{8}|run:[0-9a-f]{8}|seq:seq_[0-9a-f]{12}(?::[1-9][0-9]{0,2})?)$/;
 /** The group folds kept per chat; past it the oldest go. */
 export const GROUP_FOLD_MAX = 50;
 /** The event proposals kept per chat; past it the oldest go (the column's own event buttons are always kept). */

@@ -64,6 +64,13 @@ const NO_SHIP = [
   ['git missing, open PR', FIN({ gitChrome: false, pr: PR }), 'in-review', 'In review', 'In review · PR #759', ['open-pr']],
   ['git missing, closed PR', FIN({ gitChrome: false, pr: { ...PR, state: 'CLOSED' } }), 'ready', 'Finished', 'Finished', []],
   ['branch.workMode only', FIN({ branch: { workMode: 'folder', changes: CH('applied', { added: 1 }) } }), 'ready', 'Applied', 'Applied · 1 file changed', []],
+  // A git run that changed nothing (a run that only writes plans): its branch was dropped at teardown, so nothing ships.
+  ['git, branch dropped as unchanged', FIN({ branch: { source: 'main', feature: 'worca-cc/plan-0a1b2c3d', branchKept: false,
+    branchDeleted: { reason: 'unchanged', at: '2026-12-06T15:13:33.089Z' } } }), 'ready', 'Done', 'Done', []],
+  ['a workspace run: its branch record is its first member\'s only', FIN({ branches: { a: {}, b: {} }, branch: { source: 'main', feature: 'f',
+    branchDeleted: { reason: 'unchanged', at: '2026-12-06T15:13:33.089Z' } } }), 'ready', 'Ready', 'Ready to ship', ['ship']],
+  ['a workspace row', FIN({ target: 'workspace', branch: { source: 'main', feature: 'f', branchDeleted: { reason: 'unchanged', at: 'x' } } }),
+    'ready', 'Ready', 'Ready to ship', ['ship']],
   ['own changes: null beats branch.changes', FIN({ workMode: 'folder', changes: null, branch: { workMode: 'folder', changes: CH('applied', { added: 5 }) } }),
     'ready', 'Finished', 'Finished', []],
   ['failed Folder run: not reworded', R({ status: 'error', workMode: 'folder', changes: CH('pending', { added: 1 }),

@@ -30,7 +30,7 @@ test('a row\'s text is `Building plan 2 of 4 · Review: Reading the diff`', () =
   const { window } = new JSDOM('<!doctype html><div class="chat-live-strip" role="group" aria-label="Runs of this chat"></div>');
   const doc = window.document;
   const el = doc.querySelector('.chat-live-strip');
-  paintLiveStrip(doc, el, [{ key: 'k1', kind: 'run', title: 'Team invites', card: card() }], { now: NOW });
+  paintLiveStrip(doc, el, [{ key: 'k1', title: 'Team invites', card: card() }], { now: NOW });
   const rows = [...el.querySelectorAll(':scope > button.row-btn.chat-live-row')];
   assert.equal(rows.length, 1);
   const row = rows[0];
@@ -46,20 +46,20 @@ test('a row\'s text is `Building plan 2 of 4 · Review: Reading the diff`', () =
   assert.deepEqual([...row.querySelectorAll('.chat-cell')].map((c) => c.dataset.state), ['done', 'work', 'todo', 'todo'], 'the step\'s tasks');
   assert.equal(row.querySelector('.chat-cells').getAttribute('aria-label'), '1 of 4 tasks done');
   // No agent, no step: the word alone; a round of 2 or more is a round chip in the cells' place.
-  paintLiveStrip(doc, el, [{ key: 'k1', kind: 'run', title: 'Team invites',
+  paintLiveStrip(doc, el, [{ key: 'k1', title: 'Team invites',
     card: card({ sub: '', agents: [], line: { steps: [{ id: 'a', state: 'running', round: 2 }], cur: 0, chip: { n: 2, last: false } } }) }], { now: NOW });
   assert.equal(el.querySelector('.chat-live-row'), row, 'a repaint keeps the row');
   assert.equal(row.querySelector('.chat-live-doing').textContent, 'Building');
   assert.equal(row.getAttribute('aria-label'), 'Team invites, Building, open its card');
   assert.equal(row.querySelector('.chat-cells'), null);
   assert.equal(row.querySelector('.chat-live-round').textContent, 'round 2');
-  // A sequence's cells are its members; a step's tasks are the cells of a run.
-  paintLiveStrip(doc, el, [{ key: 's1', kind: 'sequence', title: 'Roles and invites', card: card({ line: { cur: 1, chip: null,
+  // A row's cells are its working step's tasks, a sequence's run like any other; a step with none has no cells.
+  paintLiveStrip(doc, el, [{ key: 's1', title: 'Roles and invites', card: card({ line: { cur: 1, chip: null,
     steps: [{ id: 'm1', state: 'done' }, { id: 'm2', state: 'running' }, { id: 'm3', state: 'asking' }, { id: 'm4', state: 'todo' }] } }) },
-  { key: 'k2', kind: 'run', title: 'Fix the login', card: card({ line: { cur: 0, chip: null,
+  { key: 'k2', title: 'Fix the login', card: card({ line: { cur: 0, chip: null,
     steps: [{ id: 'a', state: 'running', tasks: { total: 3, done: 1, cells: ['done', 'now', 'fail'] } }] } }) }], { now: NOW });
-  const [seq, run] = el.querySelectorAll('.chat-live-row');
-  assert.deepEqual([...seq.querySelectorAll('.chat-cell')].map((c) => c.dataset.state), ['done', 'work', 'wait', 'todo']);
+  const [plain, run] = el.querySelectorAll('.chat-live-row');
+  assert.equal(plain.querySelector('.chat-cells'), null, 'no task, no cells: the stops of a line are never cells');
   assert.deepEqual([...run.querySelectorAll('.chat-cell')].map((c) => c.dataset.state), ['done', 'work', 'failed']);
   assert.equal(el.querySelectorAll('.chat-live-row').length, 2, 'a row that left is gone');
 });

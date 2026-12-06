@@ -260,7 +260,7 @@ An idle chat shows the chat bubble line icon in the dot's place (`ui/public/stat
 | grey | `.status-dot.is-grey` | paused; an idle chat |
 | dark grey | `.status-dot.is-dark-grey` | stopped |
 | grey ring | `.status-dot.is-grey-ring` | waiting; a session that has not started (Sessions tab) |
-| dashed ring | `.status-dot.is-todo` | a plan not yet planned: a growing run sequence's Plans card (chat widgets' `todo` mark) |
+| dashed ring | `.status-dot.is-todo` | a plan not yet planned: a planning run's Plans card (chat widgets' `todo` mark) |
 
 ### Stat tiles (checked)
 A row of number tiles, each the value above its label. The module is `ui/public/stat-tiles.mjs`: `statTiles(doc, tiles)`
@@ -624,15 +624,16 @@ that edge, right of the widgets. The conversation keeps its own box: its head an
 latest stay centred on the conversation. The column is `position: relative` with no z-index: it lies over the
 scrollport's empty right part and takes the pointer there, and the conversation's popovers still open above it.
 Run groups (chat flow C11, `ui/public/chat/chat-run-cards.css`): every run the chat follows (a run it started, a run it
-tracks, a run sequence it started; `GET /api/ask/threads/:id/follows`, going first, then the three newest that ended)
-is `div.chat-run-group[role=group]`, named "{project}, {title}": a 2px dotted `--group-line` outline with the 20px
+tracks, each run of a run sequence it started; `GET /api/ask/threads/:id/follows`, going first, then the three newest
+that ended) is `div.chat-run-group[role=group]`, named "{project}, {title}": a 2px dotted `--group-line` outline with the 20px
 corner (`--r-xl`), padding 8px, 8px between its cards, no fill and no shadow. Its head (padding 2px 4px 0 16px) names
 the project (a 13px folder icon and the name, 12px / 16px 600 `--ink-2`; absent with no project) over the title (15px /
 20px 600, two lines at most, then an ellipsis), with the house small icon button (`.chat-run-group-fold`, "Fold {title}" /
-"Unfold {title}", `aria-expanded`, a chevron down while open and right while folded) at the right. A group has no ×: it
+"Unfold {title}", `aria-expanded`, a chevron down while open and right while folded) at the right. A group is always
+one run: a run sequence is never a group, each of its runs is one. A group has no ×: it
 leaves when the run leaves the follows. Inside: the run's card first, then each widget about that run (its `about`, or
-the one run all its rows are bound to; a member run of a followed sequence is that sequence's), each keeping its own
-fold and ×. A followed run's group is open while the run goes and folded once it ended, unless the person chose
+the one run all its rows are bound to; a widget about a whole run sequence is about several runs and stays loose), each
+keeping its own fold and ×. A followed run's group is open while the run goes and folded once it ended, unless the person chose
 (`groupFold`, stored with the widgets, `POST …/widgets/groups/:key`). Folded, the outline, the head and the run's card
 stay; the card drops its agent rows, its "more" line and its file, and ends with one line (`.chat-run-sum`) joining each
 docked widget's title and sub-line with " · "; the docked widgets are hidden.
@@ -659,7 +660,7 @@ A card (`section.chat-widget`, named by its title) follows the system as it is: 
 holding one button (`.chat-widget-fold`): the title at 12px / 600 and an 11px `--ink-3` sub-line (a count such as
 "4 files" or "Step 2 of 3"); a click folds the card (`aria-expanded`, `data-folded`, the rows `hidden`). Beside it the
 quiet × (`.chat-widget-hide`, "Hide {title}") hides the card, with Undo in a toast; it shows on hover and on focus, and
-always on a touch screen. A card Worca draws itself (`hideable: false`: a growing run sequence's Plans card) has no ×;
+always on a touch screen. A card Worca draws itself (`hideable: false`: a planning run's Plans card) has no ×;
 it leaves with its group. Rows are a grid of a 16px mark, the text (12px, one line, an ellipsis) and the end text (11px
 `--ink-3`). A row that opens something is a `.row-btn` named "Open {text}", with a 14px chevron, its hover reaching 8px
 past the card's text on each side; a child row (an item of a step) is 28px high, 11px, `--ink-2`, indented 24px. More

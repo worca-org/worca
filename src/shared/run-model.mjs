@@ -286,8 +286,10 @@ function workModeOf(r) {
   return 'git';
 }
 /** A finished run with nothing to ship (Projects, any way): a Folder run lands its changes through its Apply bar
- *  ("Applied · 14 files changed"), a run without a project leaves only its files, and a git run where git is missing
- *  (`gitChrome: false`) shows no git chrome. null for a run that ships by pull request. */
+ *  ("Applied · 14 files changed"), a run without a project leaves only its files, a git run where git is missing
+ *  (`gitChrome: false`) shows no git chrome, and a git run in one project that changed nothing has no branch left (its
+ *  branch record says `branchDeleted`: dropped at teardown as unchanged, as a run that only writes plans is), so it is
+ *  Done. null for a run that ships by pull request. */
 function finishedWords(r, mode) {
   if (mode === 'folder') {
     // An own `changes` (even null) wins over the branch record: a workspace run's branch mirrors its FIRST member only.
@@ -298,7 +300,11 @@ function finishedWords(r, mode) {
     const word = total === 0 ? 'Finished' : c && c.state === 'applied' ? 'Applied' : c && c.state === 'discarded' ? 'Discarded' : 'Finished';
     return { word, line: join(word, total == null ? '' : total === 0 ? 'no files changed' : `${plural(total, 'file')} changed`) };
   }
-  return mode === 'none' || r.gitChrome === false ? { word: 'Finished', line: 'Finished' } : null;
+  if (mode === 'none' || r.gitChrome === false) return { word: 'Finished', line: 'Finished' };
+  // A workspace run's branch record mirrors its first member only: the others may have work to ship.
+  const one = r.target !== 'workspace' && !(r.branches && typeof r.branches === 'object');
+  const br = one && r.branch && typeof r.branch === 'object' ? r.branch : null;
+  return br && br.branchDeleted ? { word: 'Done', line: 'Done' } : null;
 }
 
 /**

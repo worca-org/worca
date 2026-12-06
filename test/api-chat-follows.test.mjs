@@ -46,7 +46,7 @@ const pipeline = (id, { title, status, projectKey = 'web-app-0a0b0c0d', workspac
 };
 const FOLLOW_KEYS = ['at', 'cardId', 'ended', 'key', 'kind', 'liveId', 'origin', 'project', 'run', 'sequence', 'title'];
 
-test('GET follows: C10\'s shape: card, tracked, workspace and no-project runs, a sequence; a member\'s link is never listed', async () => {
+test('GET follows: C10\'s shape: card, tracked, workspace and no-project runs, a sequence\'s first run; a member\'s link is never listed', async () => {
   artifacts.writeStoreMeta('web-app-0a0b0c0d', 'project', { key: 'web-app-0a0b0c0d', name: 'web-app', path: home });
   const id = store.createThread({ title: 'chat' }).id;
   pipeline('1a2b3c4d', { title: 'Fix the login', status: 'done' });
@@ -65,9 +65,10 @@ test('GET follows: C10\'s shape: card, tracked, workspace and no-project runs, a
   assert.deepEqual(Object.keys(r.body), ['follows']);
   const { follows } = r.body;
   for (const f of follows) assert.deepEqual(Object.keys(f).sort(), FOLLOW_KEYS, f.key);
-  assert.equal(follows[0].key, `seq:${s.id}`, 'the sequence goes on: first');
-  assert.deepEqual({ ...follows[0], at: '' }, { key: `seq:${s.id}`, kind: 'sequence', run: null, liveId: null, sequence: s.id,
-    title: 'Team accounts', project: 'web-app', origin: 'sequence', cardId: null, ended: false, at: '' });
+  assert.equal(follows[0].key, `seq:${s.id}:1`, 'the sequence goes on: its first run is first');
+  assert.deepEqual({ ...follows[0], at: '' }, { key: `seq:${s.id}:1`, kind: 'run', run: null, liveId: null, sequence: s.id,
+    title: 'Roles', project: 'web-app', origin: 'sequence', cardId: null, ended: false, at: '' });
+  assert.ok(follows.every((f) => f.kind === 'run'), 'every follow is one run: the sequence is no follow of its own');
   const ended = follows.slice(1);
   assert.deepEqual(ended.map((f) => f.key).sort(), ['card:card_0a0b0c0d', 'run:2b3c4d5e', 'run:3c4d5e6f'], 'no member link');
   const by = Object.fromEntries(ended.map((f) => [f.key, f]));

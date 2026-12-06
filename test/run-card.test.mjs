@@ -419,6 +419,17 @@ test('ready, but no PR can be made here: the line, with Open', () => {
   assert.deepEqual(c.result, { text: 'Ready to ship', act: { id: 'open', label: 'Open' } });
 });
 
+test('finished with nothing to ship: its own line with Open, never Create PR', () => {
+  // A git run that changed nothing (a run that only writes plans): the model offers no action.
+  const dropped = { source: 'main', feature: 'worca-cc/plan-0a1b2c3d', branchKept: false, branchDeleted: { reason: 'unchanged', at: 'x' } };
+  const c = card(DONE({ branch: dropped }), { canCreatePr: true });
+  assert.equal(c.state, 'ready');
+  assert.equal(c.word, 'Done');
+  assert.deepEqual(c.result, { text: 'Done', act: { id: 'open', label: 'Open' } });
+  // A Folder run lands through its Apply bar.
+  assert.deepEqual(card(DONE({ workMode: 'folder' }), { canCreatePr: true }).result, { text: 'Finished', act: { id: 'open', label: 'Open' } });
+});
+
 test('stopped', () => {
   const c = card(RUN({ status: 'stopped', steps: [row('n_plan', 1, { status: 'stopped' })] }));
   assert.equal(c.state, 'stopped');

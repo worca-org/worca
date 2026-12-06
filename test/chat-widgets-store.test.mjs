@@ -425,8 +425,9 @@ test('swap: a held button that is no longer on its widget only ends the hold', (
 const KEY = 'card:card_1a2b3c4d';
 
 test('group keys: the three forms of a follow\'s key (C10)', () => {
-  for (const k of [KEY, 'run:3f9a1c2e', 'seq:seq_0123456789ab']) assert.match(k, GROUP_KEY_RE, k);
-  for (const k of ['nope', 'card:x', 'run:3F9A1C2E', 'run:3f9a1c2', 'seq:seq_1', 'card:card_1a2b3c4d ', 'group:seq_0123456789ab', '']) {
+  for (const k of [KEY, 'run:3f9a1c2e', 'seq:seq_0123456789ab', 'seq:seq_0123456789ab:1', 'seq:seq_0123456789ab:20']) assert.match(k, GROUP_KEY_RE, k);
+  for (const k of ['nope', 'card:x', 'run:3F9A1C2E', 'run:3f9a1c2', 'seq:seq_1', 'card:card_1a2b3c4d ', 'group:seq_0123456789ab', '',
+    'seq:seq_0123456789ab:', 'seq:seq_0123456789ab:0', 'seq:seq_0123456789ab:1:2', 'seq:seq_0123456789ab:1000']) {
     assert.doesNotMatch(k, GROUP_KEY_RE, k);
   }
 });

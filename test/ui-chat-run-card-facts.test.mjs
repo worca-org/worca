@@ -1,7 +1,8 @@
 // test/ui-chat-run-card-facts.test.mjs — the data of the run cards beside a chat (chat flow plan C11, C7): a run the
 // tab holds moves with the run store; one it does not hold is read over REST (`live` fills the question, the activity
-// and the error) and read again while it works; a run with no row yet shows the Worca row; a growing sequence reads
-// its first run's tasks; the clocks tick for shown cards only. A fake run store and `fetch`, mocked timers, the run
+// and the error) and read again while it works; a run with no row yet shows the Worca row; a sequence's run is a run
+// like any other (no sequence is ever read), and its planning run reads its tasks for the Plans card; the clocks tick
+// for shown cards only. A fake run store and `fetch`, mocked timers, the run
 // line's own fixtures. The last test boots the real app once: its run store hands on what a step does now (C7).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -258,77 +259,68 @@ test('a held run that ended takes its pull request from the server\'s read', asy
   r.facts.destroy();
 });
 
-test('a growing sequence reads its first run\'s tasks, and its working member is its card\'s run', async (t) => {
+/** A sequence's run as the server lists it (followsOf): one run, keyed by its sequence and position. */
+const member = (position, over = {}) => follow({ key: `seq:${SEQ}:${position}`, sequence: SEQ, origin: 'sequence', ...over });
+
+test('a sequence\'s run is a run of its own: its own card, its own actions, and no sequence is read', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const first = moment(3);                          // its Implementation step lists 8 plans
-  const view = { id: SEQ, title: 'Team invites', state: 'working', pr: null, grow: { from: P }, members: [
-    { position: 1, title: 'Plan the work', state: 'working', run: P, plans: true },
-  ] };
   const r = rig({ answers: {
-    [`/api/run-sequences/${SEQ}`]: json(200, view),
-    [RUN_URL]: json(200, { state: restState(first), live: live(), extras: null }),
-    [`/api/runs/${P}/tasks`]: json(200, { tasks: [
-      { node: 'n_implementer', id: 't1', title: 'Roles', status: 'done' }, { node: 'n_reviewer', id: 'x1', title: 'Other step', status: 'pending' },
-      { node: 'n_implementer', id: 't2', title: 'Invites', status: 'running' }, { node: 'n_implementer', id: 't3', title: 'Emails', status: 'pending' },
-    ] }),
+    [RUN_URL]: json(200, { state: restState(moment(3)), live: live(), extras: null }),
+    [`/api/ask/runs/${Q}`]: json(200, { state: restState(moment(1), { id: Q, title: 'Plan the work', status: 'done' }), live: null, extras: null }),
   } });
-  const f = { key: `seq:${SEQ}`, kind: 'sequence', run: null, liveId: null, sequence: SEQ, title: 'Team invites', project: 'app',
-    origin: 'sequence', cardId: null, ended: false, at: '2026-12-05T11:00:00.000Z' };
-  r.facts.want([f]);
-  for (let i = 0; i < 4; i++) { r.facts.cardOf(f); await flush(); }
-  assert.equal(r.asked(`/api/runs/${P}/tasks`), 1, 'the first run\'s tasks are read');
-  const c = r.facts.cardOf(f);
-  assert.equal(c.word, 'Planning');
-  assert.deepEqual(c.line.steps.slice(4, 8).map((s) => s.label), ['Roles', 'Invites', 'Emails', 'Plan 4'],
-    'a stop per plan, by its task of the step with the task cells');
-  assert.equal(r.facts.refOf(f).pipelineId, P, 'its actions go to the working member');
-  // The column reads the sequence again with the follows.
-  r.facts.again();
-  await flush();
-  assert.equal(r.asked(`/api/run-sequences/${SEQ}`), 2);
+  const build = member(2, { title: 'Roles' });
+  const plan = member(1, { run: Q, title: 'Plan the work', ended: true, plans: true });
+  r.facts.want([build, plan]);
+  for (let i = 0; i < 4; i++) { r.facts.cardOf(build); r.facts.cardOf(plan); await flush(); }
+  const c = r.facts.cardOf(build);
+  assert.equal(c.state, 'working');
+  assert.equal(c.line.steps.length, moment(3).stepper.graph.nodes.filter((n) => n.kind === 'agent').length, 'its own steps, no stop of another run');
+  assert.equal(r.facts.refOf(build).pipelineId, P, 'its actions go to itself');
+  assert.equal(r.facts.refOf(plan).pipelineId, Q);
+  assert.deepEqual([...r.facts.runsOf(build)], [P]);
+  assert.deepEqual([...r.facts.runsOf(plan)], [Q]);
+  assert.ok(!r.calls.some((u) => u.startsWith('/api/run-sequences/')), 'no sequence is read: the server lists its runs');
+  assert.equal(r.facts.again, undefined);
   r.facts.destroy();
 });
 
-// Chat flow D23, C9 (p6-t2): the Plans card's rows. Before the sequence grew, the tasks of its first run's step with task
-// cells, by their status; after, its build runs, by their state. None for a plain sequence or a run.
-test('plansOf: a growing sequence\'s plans, from its first run\'s tasks, then from its build runs; null for a plain one', async (t) => {
+test('a sequence\'s first run with no row yet starts: the Worca row, and nothing is read', async () => {
+  const r = rig();
+  const f = member(1, { run: null, liveId: null });
+  r.facts.want([f]);
+  await flush();
+  const c = r.facts.cardOf(f);
+  assert.equal(c.state, 'starting');
+  assert.deepEqual(c.agents.map((a) => [a.name, a.doing]), [['Worca', 'Getting the run ready']]);
+  assert.deepEqual(r.calls, []);
+  assert.equal(r.facts.cardOf(member(1, { run: null, ended: true })).word, 'Deleted', 'ended with no run: gone');
+  r.facts.destroy();
+});
+
+// Chat flow D23, C9: the Plans card's rows are the planning run's own: the tasks of its step with task cells, by their
+// status. A written plan is done; what builds it later is another run's card. None for any other run.
+test('plansOf: a planning run\'s plans, from its tasks; a written plan is done; null for any other run', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const PLAIN = 'seq_000000000002';
-  let view = { id: SEQ, title: 'Team invites', state: 'working', pr: null, grow: { state: 'planning', workflowId: 'wf_plan_it' },
-    members: [{ position: 1, title: 'Plan the work', state: 'working', run: P, plans: true }] };
   const r = rig({ answers: {
-    [`/api/run-sequences/${SEQ}`]: () => json(200, view),
-    [`/api/run-sequences/${PLAIN}`]: json(200, { id: PLAIN, title: 'Two runs', state: 'working', pr: null,
-      members: [{ position: 1, title: 'One', state: 'working', run: Q }, { position: 2, title: 'Two', state: 'waiting', run: null }] }),
     [RUN_URL]: json(200, { state: restState(moment(3)), live: live(), extras: null }),
     [`/api/runs/${P}/tasks`]: json(200, { tasks: [
       { node: 'n_implementer', id: 't1', title: 'Roles', status: 'done' }, { node: 'n_reviewer', id: 'x1', title: 'Other step', status: 'pending' },
       { node: 'n_implementer', id: 't2', title: 'Invites', status: 'running' }, { node: 'n_implementer', id: 't3', title: 'Emails', status: 'pending' },
       { node: 'n_implementer', id: 't4', title: 'Billing', status: 'error' } ] }),
   } });
-  const f = { key: `seq:${SEQ}`, kind: 'sequence', run: null, liveId: null, sequence: SEQ, title: 'Team invites', project: 'app',
-    origin: 'sequence', cardId: null, ended: false, at: '2026-12-05T11:00:00.000Z' };
-  const plain = { ...f, key: `seq:${PLAIN}`, sequence: PLAIN, title: 'Two runs' };
-  r.facts.want([f, plain]);
-  for (let i = 0; i < 4; i++) { r.facts.plansOf(f); r.facts.plansOf(plain); await flush(); }
-  assert.deepEqual(r.facts.plansOf(f), { sub: '1 of 4 planned', rows: [
-    { mark: 'wait', text: 'Roles', end: 'Planned' },
+  const f = member(1, { title: 'Plan the work', plans: true });
+  r.facts.want([f]);
+  for (let i = 0; i < 4; i++) { r.facts.plansOf(f); await flush(); }
+  assert.deepEqual(r.facts.plansOf(f), { sub: '1 of 4 done', rows: [
+    { mark: 'done', text: 'Roles', end: 'Done' },
     { mark: 'work', text: 'Invites', end: 'Planning' },
     { mark: 'todo', text: 'Emails', end: '' },
     { mark: 'failed', text: 'Billing', end: 'Failed' },
   ] });
   assert.equal(r.asked(`/api/runs/${P}/tasks`), 1, 'read once');
-  assert.equal(r.facts.plansOf(plain), null, 'a plain sequence has no plans');
-  assert.equal(r.facts.plansOf(follow()), null, 'nor has a run');
-  // It grew: the build runs, by their state.
-  view = { ...view, members: [{ position: 1, title: 'Plan the work', state: 'done', run: P, plans: true },
-    { position: 2, title: 'Roles', state: 'working', run: Q }, { position: 3, title: 'Invites', state: 'waiting', run: null }] };
-  r.facts.again();
-  await flush();
-  assert.deepEqual(r.facts.plansOf(f), { sub: '0 of 2 built', rows: [
-    { mark: 'work', text: 'Roles', end: 'Building' },
-    { mark: 'wait', text: 'Invites', end: 'Planned' },
-  ] });
+  assert.equal(r.facts.plansOf(member(2)), null, 'a build run has no plans');
+  assert.equal(r.facts.plansOf(follow()), null, 'nor has any other run');
+  assert.equal(r.facts.plansOf(member(1, { run: null, plans: true })), null, 'nor a planning run with no row yet');
   r.facts.destroy();
   assert.equal(r.facts.plansOf(f), null, 'nothing after destroy');
 });

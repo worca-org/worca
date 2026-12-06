@@ -13,6 +13,20 @@ Pull requests (add each number when it opens):
 
 - Shaper Rebuild M5: the old Shaper removed
 
+## Beside a chat, every run has its own group
+
+**A large task's planning run and each run that builds a plan now have their own group beside the chat. A written plan reads Done.**
+
+Before, a task that was planned first showed as one group: when the first build run started, the planning run's card turned into the build run's. Now the planning run keeps its group and its card, and each build run gets a new one above it when it starts. The Plans card sits in the planning run's group and says how far each plan is as a plan: a plan is done once it is written. How far its build is, the build run's own card says. A run that changed no code, as a run that only writes plans, reads Done and no longer offers Create PR.
+
+Chips: Chat · Runs
+
+Read it: [Chat › Widgets beside the chat](../chat.md#widgets-beside-the-chat)
+
+Pull requests (add each number when it opens):
+
+- Chat flow: one group per run beside the chat; a written plan reads Done
+
 ## A chat's runs open on the Runs page
 
 **View run now opens the run's own page on the Runs page. A chat's widgets and its replies to runs are on for everyone.**

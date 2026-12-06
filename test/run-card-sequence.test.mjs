@@ -1,11 +1,12 @@
-// test/run-card-sequence.test.mjs — a run sequence as one line and one card, and a growing sequence's plans
-// (chat flow plan C9, D23). Views are plain objects in the SequenceView's shape (src/core/run-sequences.mjs), with and
+// test/run-card-sequence.test.mjs — a run sequence as one line (the conversation's; beside the chat every run has its own
+// card, so a sequence has none), and the plans a planning run writes (chat flow plan C9, D23). Views are plain objects in the SequenceView's shape (src/core/run-sequences.mjs), with and
 // without C15's `grow` and `members[].plans`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { runLine } from '../src/shared/run-line.mjs';
-import { sequenceLineOf, sequenceCardOf, planRowsOf } from '../src/shared/run-card.mjs';
+import * as runCard from '../src/shared/run-card.mjs';
+import { sequenceLineOf, planRowsOf } from '../src/shared/run-card.mjs';
 import { growStopText } from '../src/shared/run-sequence-words.mjs';
 
 const T0 = '2026-12-05T10:00:00.000Z';
@@ -219,7 +220,6 @@ test('a growth stop: the line says growStopText\'s one sentence, for every reaso
       state: 'stopped', stop: { position: 1, title: 'Plan: Team accounts', reason: grow.reason, waiting: 0, alsoSkips: [] } });
     const l = sequenceLineOf({ view: v });
     assert.equal(l.headline.sub, growStopText(v), JSON.stringify(grow));
-    assert.equal(sequenceCardOf({ view: v }).wait.title, growStopText(v), JSON.stringify(grow));
   }
 });
 
@@ -286,99 +286,41 @@ test('the painter takes it', async () => {
   }
 });
 
-// ---- sequenceCardOf
+// ---- a sequence has no card
 
-const CURRENT = {
-  state: 'working', word: 'Implementation', sub: 'task 1 of 5', clock: { ms: 1000, since: 5 }, line: null, strip: null,
-  wait: null, agents: [{ key: 'x:n_impl:1', name: 'Implementation', doing: 'Reading a.mjs', time: null, fam: 'blue', icon: '', idle: false }],
-  agentCount: 1, more: '', file: { path: 'docs/plan.md', name: 'plan.md', more: 0 }, result: null,
-};
-
-test("sequenceCardOf: the line's words, the working member's agents, wait, file and clock", () => {
-  const v = plain(['done', 'working', 'waiting', 'waiting']);
-  const c = sequenceCardOf({ view: v, current: CURRENT, now: 0 });
-  const l = sequenceLineOf({ view: v });
-  assert.equal(c.word, 'Working');
-  assert.equal(c.sub, 'run 2 of 4');
-  assert.deepEqual(c.line, l);
-  assert.equal(c.state, 'working');
-  assert.equal(c.agents, CURRENT.agents);
-  assert.equal(c.agentCount, 1);
-  assert.equal(c.file, CURRENT.file);
-  assert.deepEqual(c.clock, CURRENT.clock);
-  assert.equal(c.wait, null);
-  assert.equal(c.result, null);
-  const none = sequenceCardOf({ view: plain(['waiting', 'waiting', 'waiting', 'waiting'], { state: 'waiting' }), now: 0 });
-  assert.deepEqual(none.agents, []);
-  assert.equal(none.agentCount, 0);
-  assert.equal(none.clock, null);
-  assert.equal(none.wait, null);
-  assert.equal(none.state, 'waiting');
-});
-
-test('sequenceCardOf: a stopped sequence waits on the person, with Open', () => {
-  const v = plain(['done', 'failed', 'waiting', 'waiting'], { state: 'stopped',
-    stop: { position: 2, title: 'Invites', reason: 'failed', waiting: 2, alsoSkips: [] } });
-  const c = sequenceCardOf({ view: v, current: { ...CURRENT, state: 'failed', wait: { kind: 'failed', title: 'x', text: '', act: null } }, now: 0 });
-  assert.deepEqual(c.wait, { kind: 'failed', title: '“Invites” failed', text: '', act: { id: 'open', label: 'Open' } });
-  assert.equal(c.state, 'failed');
-});
-
-test("sequenceCardOf: the result is the sequence's pull request, else how many were built", () => {
-  const withPr = sequenceCardOf({ view: plain(['done', 'done', 'done', 'done'], { state: 'done', pr: { open: 'draft', mode: 'one', url: URL_PR } }), now: 0 });
-  assert.deepEqual(withPr.result, { text: 'Pull request', act: { id: 'view-pr', label: 'View PR', href: URL_PR } });
-  assert.equal(withPr.state, 'in-review');
-  const without = sequenceCardOf({ view: plain(['done', 'done', 'done', 'done'], { state: 'done' }), now: 0 });
-  assert.deepEqual(without.result, { text: '4 of 4 built', act: { id: 'open', label: 'Open' } });
-  // Only a web address is the pull request's link.
-  const odd = sequenceCardOf({ view: plain(['done', 'done', 'done', 'done'], { state: 'done', pr: { open: 'draft', mode: 'one', url: 'javascript:alert(1)' } }), now: 0 });
-  assert.deepEqual(odd.result, { text: '4 of 4 built', act: { id: 'open', label: 'Open' } });
-  assert.equal(without.state, 'ready');
-  assert.equal(sequenceCardOf({ view: plain(['done', 'canceled', 'canceled', 'canceled'], { state: 'canceled' }), now: 0 }).state, 'stopped');
+test('a sequence has no card of its own: each of its runs has one', () => {
+  assert.equal(runCard.sequenceCardOf, undefined);
 });
 
 // ---- planRowsOf
 
-test('planRowsOf: null for a plain sequence', () => {
-  assert.equal(planRowsOf({ view: plain(['done', 'working', 'waiting', 'waiting']) }), null);
-  assert.equal(planRowsOf({ view: null }), null);
-});
-
-test('planRowsOf: before growth, one row per task of the planning step', () => {
-  const headTasks = [{ title: 'Roles and permissions', state: 'done' }, { title: 'Invites', state: 'running' },
+test("planRowsOf: one row per plan the planning run's step lists, by the plan's own state", () => {
+  const tasks = [{ title: 'Roles and permissions', state: 'done' }, { title: 'Invites', state: 'running' },
     { title: 'Billing data', state: 'pending' }, { title: 'Billing page', state: 'pending' }];
-  const p = planRowsOf({ view: growing('working'), headTasks });
-  assert.equal(p.sub, '1 of 4 planned');
+  const p = planRowsOf({ tasks });
+  assert.equal(p.sub, '1 of 4 done');
   assert.deepEqual(p.rows, [
-    { mark: 'wait', text: 'Roles and permissions', end: 'Planned' },
+    { mark: 'done', text: 'Roles and permissions', end: 'Done' },
     { mark: 'work', text: 'Invites', end: 'Planning' },
     { mark: 'todo', text: 'Billing data', end: '' },
     { mark: 'todo', text: 'Billing page', end: '' },
   ]);
-  assert.deepEqual(planRowsOf({ view: growing('working') }), { sub: '', rows: [] }, 'no tasks known yet');
   // A task cell's word reads the same as the task's state.
-  const words = (state) => planRowsOf({ view: growing('working'), headTasks: [{ title: 'A', state }] }).rows[0];
-  assert.deepEqual(['todo', 'now', 'start', 'failed', 'fail', 'error'].map(words).map((r) => [r.mark, r.end]),
-    [['todo', ''], ['work', 'Planning'], ['work', 'Planning'], ['failed', 'Failed'], ['failed', 'Failed'], ['failed', 'Failed']]);
+  const words = (state) => planRowsOf({ tasks: [{ title: 'A', state }] }).rows[0];
+  assert.deepEqual(['todo', 'now', 'start', 'failed', 'fail', 'error', 'odd'].map(words).map((r) => [r.mark, r.end]),
+    [['todo', ''], ['work', 'Planning'], ['work', 'Planning'], ['failed', 'Failed'], ['failed', 'Failed'], ['failed', 'Failed'], ['todo', '']]);
 });
 
-test('planRowsOf: after growth, one row per build run', () => {
-  const v = growing('done', ['waiting', 'working', 'needs-you', 'paused', 'done', 'failed', 'stopped', 'skipped', 'canceled'],
-    { state: 'done', workflowId: 'wf_build' });
-  v.members.forEach((m, i) => { if (i > 0) m.title = `Plan ${i}`; });
-  const p = planRowsOf({ view: v, headTasks: [{ title: 'ignored', state: 'done' }] });
-  assert.deepEqual(p.rows, [
-    { mark: 'wait', text: 'Plan 1', end: 'Planned' },
-    { mark: 'work', text: 'Plan 2', end: 'Building' },
-    { mark: 'ask', text: 'Plan 3', end: 'Needs you' },
-    { mark: 'ask', text: 'Plan 4', end: 'Needs you' },
-    { mark: 'done', text: 'Plan 5', end: 'Built' },
-    { mark: 'failed', text: 'Plan 6', end: 'Failed' },
-    { mark: 'failed', text: 'Plan 7', end: 'Failed' },
-    { mark: 'wait', text: 'Plan 8', end: 'Skipped' },
-    { mark: 'wait', text: 'Plan 9', end: 'Canceled' },
-  ]);
-  assert.equal(p.sub, '1 of 9 built');
-  const four = planRowsOf({ view: growing('done', ['done', 'working', 'waiting', 'waiting'], { state: 'done', workflowId: 'wf_build' }) });
-  assert.equal(four.sub, '1 of 4 built');
+test('planRowsOf: a written plan is done, whatever builds it later; no row ever says building', () => {
+  const p = planRowsOf({ tasks: [{ title: 'Remove levels', state: 'done' }] });
+  assert.deepEqual(p, { sub: '1 of 1 done', rows: [{ mark: 'done', text: 'Remove levels', end: 'Done' }] });
+  // The run that builds a plan is no input: the rows read the plans only.
+  assert.deepEqual(planRowsOf({ tasks: [{ title: 'Remove levels', state: 'done' }], view: { members: [{ position: 2, state: 'working' }] } }), p);
+});
+
+test('planRowsOf: null with no plan known', () => {
+  assert.equal(planRowsOf({ tasks: [] }), null);
+  assert.equal(planRowsOf({ tasks: null }), null);
+  assert.equal(planRowsOf({ tasks: [7, 'x', null] }), null);
+  assert.equal(planRowsOf(), null);
 });

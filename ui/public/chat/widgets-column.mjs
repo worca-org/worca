@@ -11,16 +11,17 @@
 // card's button and the chip's are one button, with one in-flight guard; its hold comes back with the next signal. What
 // changes is said through the panel's polite region (C13): a widget shown for the first time in a chat, a button's new
 // state; never a row. No state in module scope.
-// The runs the chat follows come first (chat flow C10, C11): each is a group (`div.chat-run-group`, a dotted outline
+// The runs the chat follows come first (chat flow C10, C11): each RUN is a group (`div.chat-run-group`, a dotted outline
 // named "{project}, {title}") holding the run's card (run-card-view.mjs, its facts from run-card-facts.mjs) and the
-// widgets about that run, in the follows' order; the loose widgets follow in their stored order. A group folds (the
+// widgets about that run, in the follows' order; the loose widgets follow in their stored order. A group is always one
+// run: a run sequence's runs are groups of their own, and a widget about a whole sequence is loose. A group folds (the
 // choice is stored with the widgets, `POST …/widgets/groups/:key`) and has no ×: it leaves with the follow.
 // Where there is no room and a followed run has not ended, the live strip (live-strip.mjs, C19) stands where the chip is:
 // one row per such run, a press opens the sheet at that run's group; the chip then follows it only for the loose widgets.
 // The chat head's label says how many of the followed runs need the person, start or work (C19), on every width.
-// A growing sequence's group docks a Plans card first (D23, C9's planRowsOf through the facts' `plansOf`): one row per
-// plan, a docked widget card Worca draws itself, so its fold stays in this tab and it has no ×; it shows once a plan is
-// known, and folded, its title and sub-line lead the card's sum line.
+// A planning run's group docks a Plans card first (D23, C9's planRowsOf through the facts' `plansOf`): one row per plan
+// that run writes, a docked widget card Worca draws itself, so its fold stays in this tab and it has no ×; it shows once
+// a plan is known, and folded, its title and sub-line lead the card's sum line.
 import { widgetView, bindTargets, widgetMark, aboutOf } from '../../../src/shared/chat-widgets/view.mjs';
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { createWidgetFacts } from './widget-facts.mjs';
@@ -40,7 +41,7 @@ const widgetUrl = (threadId, id) => `${widgetsUrl(threadId)}/${encodeURIComponen
 const pressUrl = (threadId, widgetId, buttonId) =>
   `${widgetUrl(threadId, widgetId)}/buttons/${encodeURIComponent(buttonId)}/press`;
 const followsUrl = (threadId) => `/api/ask/threads/${encodeURIComponent(threadId)}/follows`;
-/** A group's key keeps its `:` (C10's forms are `card:…`, `run:…`, `seq:…`); anything else is encoded. */
+/** A group's key keeps its `:` (C10's forms are `card:…`, `run:…`, `seq:…:N`); anything else is encoded. */
 const groupUrl = (threadId, key) => `${widgetsUrl(threadId)}/groups/${encodeURIComponent(key).replace(/%3A/gi, ':')}`;
 /** How long after a frame that may change what the chat follows the follows are read again (C10). */
 const FOLLOWS_AFTER_MS = 400;
@@ -48,8 +49,8 @@ const FOLLOWS_AFTER_MS = 400;
  *  the card's border and padding (1 + 16, each side). */
 const LINE_INSET = 2 * (2 + 8) + 2 * (1 + 16);
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-/** A follow the column can paint (C10's shape; a key, a kind and a title). */
-const goodFollow = (f) => isObj(f) && typeof f.key === 'string' && !!f.key && (f.kind === 'run' || f.kind === 'sequence');
+/** A follow the column can paint (C10's shape; a key and a run's kind: every follow is one run). */
+const goodFollow = (f) => isObj(f) && typeof f.key === 'string' && !!f.key && f.kind === 'run';
 /** What a button's new state is said as (C13). */
 const STATE_WORDS = Object.freeze({ ready: 'ready', waiting: 'waiting for your answer', starting: 'starting', scheduled: 'scheduled' });
 
@@ -129,7 +130,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
     let firstLoose = null;       // the first loose widget's view, and how many loose widgets: the chip beside the strip
     let looseCount = 0;
     const groupCards = new Map(); // follow key → its RunCard as last painted (null: no facts yet): the strip and the label
-    const planCards = new Map();  // follow key → { el, key }: a growing sequence's Plans card (D23)
+    const planCards = new Map();  // follow key → { el, key }: a planning run's Plans card (D23)
     const plansFolded = new Set(); // follow keys whose Plans card is folded in this tab
     let stripKeys = new Set();   // the follow keys the strip shows a row of now
     let lineW = 0;               // the width last given to the run cards' status lines
@@ -186,7 +187,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       const on = stripOn(shown);
       if (strip.hidden !== !on) strip.hidden = !on;
       if (!on) { stripKeys = new Set(); return; }
-      const rows = liveFollows().map((f) => ({ key: f.key, kind: f.kind, title: String(f.title ?? ''), card: groupCards.get(f.key) ?? null }));
+      const rows = liveFollows().map((f) => ({ key: f.key, title: String(f.title ?? ''), card: groupCards.get(f.key) ?? null }));
       paintLiveStrip(doc, strip, rows, { now: now(), onPress: (key, btn) => openSheet(btn, key) });
       stripKeys = new Set(rows.slice(0, strip.querySelectorAll(':scope > .chat-live-row').length).map((r) => r.key));
     }
@@ -420,19 +421,11 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
     /** C11: a group's fold. The person's choice wins; else open while the run goes and folded once it ended. */
     const foldedOf = (f) => (groupFold[f.key] === 'folded' ? true : groupFold[f.key] === 'open' ? false : !!f.ended);
 
-    /** run or sequence → the key of the group a widget about it docks in: a run's own group, else (a member run) its
-     *  sequence's. */
+    /** run → the key of the group a widget about it docks in: that run's own group. A widget about a run sequence is
+     *  about several runs, so it docks nowhere. */
     function dockIndex(fl) {
       const by = new Map();
-      for (const f of fl) {
-        if (f.kind === 'sequence') continue;
-        for (const id of runFacts.runsOf(f)) if (!by.has(`run:${id}`)) by.set(`run:${id}`, f.key);
-      }
-      for (const f of fl) {
-        if (f.kind !== 'sequence') continue;
-        if (f.sequence && !by.has(`group:${f.sequence}`)) by.set(`group:${f.sequence}`, f.key);
-        for (const id of runFacts.runsOf(f)) if (!by.has(`run:${id}`)) by.set(`run:${id}`, f.key);
-      }
+      for (const f of fl) for (const id of runFacts.runsOf(f)) if (!by.has(`run:${id}`)) by.set(`run:${id}`, f.key);
       return by;
     }
 
@@ -460,11 +453,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
     /** What a run card's actions do (C12): every control is called with the run's fullest reference. */
     function cardHandlers(g) {
       const ref = () => runFacts.refOf(g.follow);
-      const openIt = () => {
-        const f = g.follow;
-        if (f && f.kind === 'sequence' && f.sequence) openGroup(f.sequence);   // the sequence's own page
-        else openRun(ref());
-      };
+      const openIt = () => openRun(ref());
       return {
         answer: () => {
           const r = ref();
@@ -502,12 +491,12 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       return card;
     }
 
-    /** A growing sequence's Plans card's view (D23): its plans as rows, once one is known; else null. */
+    /** A planning run's Plans card's view (D23): the plans it writes as rows, once one is known; else null. */
     function plansView(f) {
-      if (f.kind !== 'sequence' || !f.sequence) return null;
+      if (f.plans !== true) return null;
       const p = runFacts.plansOf(f);
       if (!p || !Array.isArray(p.rows) || !p.rows.length) return null;
-      return { id: `plans:${f.sequence}`, title: 'Plans', sub: p.sub, folded: plansFolded.has(f.key), rows: p.rows, hideable: false };
+      return { id: `plans:${f.key}`, title: 'Plans', sub: p.sub, folded: plansFolded.has(f.key), rows: p.rows, hideable: false };
     }
 
     /** The Plans card of the group of `f`, built or repainted; said the first time it shows, as a widget is. Its fold is
@@ -584,7 +573,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       const loose = [];
       for (const w of list) {
         const a = aboutOf(w);
-        const key = a ? dock.get(a.run ? `run:${a.run}` : `group:${a.group}`) : null;
+        const key = a && a.run ? dock.get(`run:${a.run}`) : null;
         if (key) { if (!docked.has(key)) docked.set(key, []); docked.get(key).push(w); }
         else loose.push(w);
       }
@@ -694,9 +683,6 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       if (res.status === 404) follows = [];
       else if (!res.ok) return;
       else follows = Array.isArray(body && body.follows) ? body.follows.filter(goodFollow) : [];
-      // A sequence's members move with no run frame here: the ones already read are read again with the follows, before
-      // `want` starts the first read of a new one (so a new sequence is read once).
-      runFacts.again();
       runFacts.want(follows);
       paint();
     }
@@ -721,7 +707,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
     function onFrame(frame) {
       if (destroyed || !isObj(frame) || !thread || !wanted()) return;
       if (frame.type === 'run-groups-changed') {
-        if (shownFollows().some((f) => f.kind === 'sequence')) refollowSoon();
+        if (shownFollows().some((f) => f.sequence)) refollowSoon();   // a sequence's next run is a new follow
         return;
       }
       if (frame.threadId !== thread) return;

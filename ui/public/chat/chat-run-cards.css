@@ -26,6 +26,9 @@
    under the dots and the footer 11px. The painter measures its names in place, so its layout follows. */
 .chat-run-line .rl-nm{font-size:12px;}
 .chat-run-line .rl-name,.chat-run-line .rl-foot{font-size:11px;}
+/* A finished run's line has no bubble. In a card the 37px it would stand in go, so the full line sits right under the
+   head; the zone keeps its own height (the painter's), and the clip keeps its hover slots off the head. */
+.chat-run-line .rl:is([data-tone="done"],[data-tone="review"],[data-tone="merged"]) .rl-zone{margin-top:-37px;clip-path:inset(37px -8px -8px -8px);}
 .chat-cells{display:flex;gap:3px;}
 .chat-cell{flex:1 1 0;height:8px;border-radius:var(--r-xs);background:var(--line-2);}
 .chat-cell[data-state="done"]{background:var(--green);}
