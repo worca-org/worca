@@ -1042,7 +1042,7 @@ test('Generate with AI posts the run + base branch, reads "Generating…" while 
   await settle(ctx.window);
   assert.equal(describeCalls(ctx).length, 1);
   assert.deepEqual(JSON.parse(describeCalls(ctx)[0].opts.body),
-    { projectDir: '/tmp/proj', projectKey: KEY, id: ROW.id, baseBranch: 'feat/log-ux' });
+    { projectDir: '/tmp/proj', projectKey: KEY, id: ROW.id, baseBranch: 'feat/log-ux', baseRemote: 'origin' });
   assert.equal(genBtnOf(modal).disabled, true);
   assert.equal(genBtnOf(modal).textContent, 'Generating…');
   assert.equal(stopBtnOf(modal).hidden, false, 'a generation in flight can be stopped');
@@ -1162,7 +1162,7 @@ test('autoGeneratePrDescription on: opening drafts once with the chosen base, no
   await settle(window, 6);
   assert.equal(describeCalls(ctx).length, 1, 'one draft per open');
   assert.deepEqual(JSON.parse(describeCalls(ctx)[0].opts.body),
-    { projectDir: '/tmp/proj', projectKey: KEY, id: ROW.id, baseBranch: 'feat/log-ux' });
+    { projectDir: '/tmp/proj', projectKey: KEY, id: ROW.id, baseBranch: 'feat/log-ux', baseRemote: 'origin' });
   assert.equal(confirmOpen(window), false, 'an empty description is never asked about');
   assert.equal(genBtnOf(modal).textContent, 'Generating…');
   assert.equal(stopBtnOf(modal).hidden, false, 'the automatic draft can be stopped');

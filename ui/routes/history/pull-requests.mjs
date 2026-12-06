@@ -331,16 +331,35 @@ app.post('/api/pr/resolve', async (req, res) => {
 // drafts a PR description from the run's persisted artifacts (pr-description.mjs).
 // Never cached and never submitted — the text only fills the modal's textarea.
 // No gh needed. A request the client abandons (Cancel, the modal closing) aborts
-// the call. `forge` ('azure' | 'bitbucket', else GitHub) picks the host's system prompt.
-// body: { id, projectKey | projectDir, baseBranch?, forge? } -> 200 { ok, body }
+// the call. `forge` ('azure' | 'bitbucket', else GitHub) picks the host's system prompt. `baseRemote` (else the
+// dialog's default) is the remote whose default branch holds the PR template; on GitHub, the run's source issue
+// fills the template's empty `Closes #` as Create PR would name it (#N in the issue's repo, else owner/repo#N).
+// body: { id, projectKey | projectDir, baseBranch?, baseRemote?, forge? } -> 200 { ok, body }
 // | 400 | 404 | 500, or 409 code 'claude-signed-out' (mapped like the overview route).
 // ---------------------------------------------------------------------------
+/** The describe route's base remote (the named one when the repo has it, else the dialog's default) and, on GitHub,
+ *  the run's issue as its PR would reference it. A git failure gives neither; a workspace run has no template. */
+async function describeTarget(state, id, named, forge) {
+  const target = state.target === 'workspace' ? null : prTargetFor(state);
+  if (!target?.repoDir) return { baseRemote: undefined, issueRef: null };
+  const rl = await listRemotes(target.repoDir).catch(() => null);
+  if (!rl?.ok) return { baseRemote: undefined, issueRef: null };
+  const name = rl.remotes.some((r) => r.name === named) ? named : defaultPrRemotes(rl.remotes, readPrRemotePrefs(target.repoDir)).baseRemote;
+  const remote = rl.remotes.find((r) => r.name === name) || null;
+  const issue = forge === 'github' ? runSourceIssue(state.id || id, { baseRemote: remote }) : null;
+  const inBase = issue && String(remote?.slug || '').toLowerCase() === issue.slug.toLowerCase();
+  return { baseRemote: name || undefined, issueRef: issue ? (inBase ? `#${issue.number}` : `${issue.slug}#${issue.number}`) : null };
+}
+
 app.post('/api/pr/describe', async (req, res) => {
   const body = req.body || {};
   let baseBranch;
   if (body.baseBranch !== undefined && body.baseBranch !== null) {
     baseBranch = typeof body.baseBranch === 'string' ? body.baseBranch.trim() : '';
     if (!isSyntacticRef(baseBranch)) return badRequest(res, `invalid base branch: ${String(body.baseBranch).slice(0, 80)}`);
+  }
+  if (body.baseRemote !== undefined && body.baseRemote !== null && !isSafeRemoteName(body.baseRemote)) {
+    return badRequest(res, `invalid base remote: ${String(body.baseRemote).slice(0, 80)}`);
   }
   const resolved = await resolvePrPipeline(body, res);
   if (!resolved) return;
@@ -351,7 +370,8 @@ app.post('/api/pr/describe', async (req, res) => {
   res.on('close', () => { if (!res.writableEnded) life.abort(); });
   try {
     const forge = body.forge === 'azure' || body.forge === 'bitbucket' || body.forge === 'bitbucket-server' ? body.forge : 'github';
-    const text = await generatePrDescription(key, state.id || id, { baseBranch, signal: life.signal, forge });
+    const { baseRemote, issueRef } = await describeTarget(state, id, body.baseRemote, forge).catch(() => ({ issueRef: null }));
+    const text = await generatePrDescription(key, state.id || id, { baseBranch, baseRemote, issueRef, signal: life.signal, forge });
     res.json({ ok: true, body: text });
   } catch (err) {
     if (life.signal.aborted) return;                 // the client is gone; nobody to answer
