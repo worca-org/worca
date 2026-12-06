@@ -292,16 +292,20 @@ test('rowToHistoryEntry: a "not merged back" member whose work has landed (or wh
   const mainTip = spawnSync('git', ['rev-parse', 'main'], { cwd: repo, encoding: 'utf8' }).stdout.trim();
   const gone = await seedPipeline(repo, { title: 'Gone', status: 'done', startedAt: '2026-06-02T00:00:00Z',
     branch: { source: 'main', feature: 'worca-cc/deleted-after-merge', sameAsSource: true, mergeBack: { ...notMb, sha: mainTip } } });
-  // Deleted with no tip on main to show for it: the work may be lost, so the card stays.
+  // Deleted with a recorded tip main does not hold: the work may be lost, so the card stays.
   const lost = await seedPipeline(repo, { title: 'Lost', status: 'done', startedAt: '2026-06-02T00:00:00Z',
-    branch: { source: 'main', feature: 'worca-cc/deleted-unmerged', sameAsSource: true, mergeBack: notMb } });
+    branch: { source: 'main', feature: 'worca-cc/deleted-unmerged', sameAsSource: true, mergeBack: { ...notMb, sha: 'f'.repeat(40) } } });
+  // Deleted, from an older record with no tip to check: reads as landed, as before the tip was recorded.
+  const older = await seedPipeline(repo, { title: 'Older', status: 'done', startedAt: '2026-06-02T00:00:00Z',
+    branch: { source: 'main', feature: 'worca-cc/deleted-older', sameAsSource: true, mergeBack: notMb } });
   const open = await seedPipeline(repo, { title: 'Open', status: 'done', startedAt: '2026-06-02T00:00:00Z',
     branch: { source: 'main', feature: 'worca-cc/feat-1', sameAsSource: true, mergeBack: notMb } });
   const rows = await listPipelines(repo);
   const at = (id) => rows.find((r) => r.id === id).mergeBack;
   assert.equal(at(landed.id).merged, true, 'the branch is already in main');
   assert.equal(at(gone.id).merged, true, 'gone, and its recorded tip is on main');
-  assert.equal(at(lost.id).merged, false, 'gone with no recorded tip on main: still not merged back');
+  assert.equal(at(lost.id).merged, false, 'gone with its recorded tip not on main: still not merged back');
+  assert.equal(at(older.id).merged, true, 'gone with no tip recorded: reads as landed, as before');
   assert.equal(at(open.id).merged, false, 'a branch still ahead of main keeps the card');
   assert.equal(at(open.id).members[0].kind, 'diverged');
 });

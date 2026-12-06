@@ -132,17 +132,18 @@ async function seedGoneRound({ merged, tip = 'mergeBack' }) {
 }
 const rowOf = (id) => getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(id);
 
-test('a round on its source whose own branch is gone: no-branch, never BRANCH_MISSING (its work landed on the source)', async () => {
-  for (const tip of ['mergeBack', 'commit']) {
-    const { id } = await seedGoneRound({ merged: true, tip });
+test('a round on its source whose own branch is gone with its tip on the source, or with no tip recorded: no-branch', async () => {
+  // No tip recorded (an older record whose teardown made no commit): nothing to check, so it reads as before.
+  for (const [merged, tip] of [[true, 'mergeBack'], [true, 'commit'], [true, 'none'], [false, 'none']]) {
+    const { id } = await seedGoneRound({ merged, tip });
     const r = await checkoutRun({ id, by: 'test' });
-    assert.equal(r.members[0].state, 'no-branch', `${tip}: ${JSON.stringify(r)}`);
+    assert.equal(r.members[0].state, 'no-branch', `merged ${merged}, tip ${tip}: ${JSON.stringify(r)}`);
     assert.equal(checkoutRecordsFor(rowOf(id)), null, 'nothing stamped');
   }
 });
 
-test('a round whose own branch is gone but whose tip is not on the source, or not recorded: still BRANCH_MISSING', async () => {
-  for (const [merged, tip] of [[false, 'mergeBack'], [false, 'commit'], [true, 'none']]) {
+test('a round whose own branch is gone but whose recorded tip is not on the source: still BRANCH_MISSING', async () => {
+  for (const [merged, tip] of [[false, 'mergeBack'], [false, 'commit']]) {
     const { id } = await seedGoneRound({ merged, tip });
     await assert.rejects(checkoutRun({ id, by: 'test' }), (e) => e.code === 'BRANCH_MISSING', `merged ${merged}, tip ${tip}`);
   }
@@ -153,6 +154,8 @@ test('the run page settles a refused merge back by the same rule as Check out', 
   assert.equal((await sourceShipFacts(rowOf(merged.id), merged.repo)).mergeBack.merged, true, 'landed by hand');
   const lost = await seedGoneRound({ merged: false });
   assert.equal((await sourceShipFacts(rowOf(lost.id), lost.repo)).mergeBack.merged, false, 'deleted unmerged: still not merged back');
+  const older = await seedGoneRound({ merged: false, tip: 'none' });
+  assert.equal((await sourceShipFacts(rowOf(older.id), older.repo)).mergeBack.merged, true, 'no tip recorded: reads as before');
 });
 
 test('refuses running, interrupted, retained, archived and branch-less runs', async () => {
