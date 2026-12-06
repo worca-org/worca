@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { dirname, basename, join, resolve, sep } from 'node:path';
 import { getDb, tx } from './db.mjs';
 import { worcaHome } from './projects.mjs';
-import { checkoutNameIn, createWorktree, removeWorktree, worktreePathForBranch, snapshotWorktreePatch } from './worktree.mjs';
+import { checkoutNameIn, createWorktree, removeWorktree, worktreePathForBranch, snapshotWorktreePatch, runGitCapture } from './worktree.mjs';
 import { staleGitLockNote } from './git-lock.mjs';
 import { readRunManifest, writeRunManifest, updateRunManifest, rmGuarded, RETAIN_REASONS, liveRetainMembers } from './run-manifest.mjs';
 import { findPipelineRowById, retainedWorkFor, checkoutRecordsFor, readPrState, appendAuditById,
@@ -395,9 +395,8 @@ export async function releaseCheckoutForArchive({ id, stopServices = async () =>
   if (!recs.length) return { released: [] };
   for (const rec of recs) {
     if (rec.external || !existsSync(rec.worktreeDir)) continue;
-    const st = await execFileP('git', ['status', '--porcelain'], { cwd: rec.worktreeDir, windowsHide: true })
-      .then((r) => r.stdout, () => null);
-    if (st === null || st.trim()) {
+    const st = await runGitCapture(rec.worktreeDir, ['status', '--porcelain']);
+    if (!st.ok || st.stdout.trim()) {
       throw cerr(`cannot archive: the checkout at ${rec.worktreeDir} has uncommitted changes; commit or discard them first`, 'RETAINED_WORKTREE');
     }
   }
