@@ -1,7 +1,7 @@
 ---
 name: deleted-test-covered-elsewhere
 description: Read when a plan deletes or moves a test (a host page's view test too) because the new module's tests cover it: its guards can lose their only pin
-updated: 2026-12-06T01:41:06.020Z
+updated: 2026-12-06T02:52:15.257Z
 author: Denislav Prinov
 ---
 
@@ -93,3 +93,7 @@ app.js `chatRunControls.resume`'s `pokeAskRuns(null, 'resume')` (`ui-chat-run-co
 frame)") and `chatRoute`'s old-address tail (two `ui-chat-page-app` rows). Run each kept-line mutant on the checkpoint's
 MODIFIED test files as well (`git diff --stat <ckpt> -- test/` lists them). A null-runId poke still has live readers:
 `run-line-row` `ownRun(null)` is true (it repaints) and `run-card-facts` calls `changed()`.
+Cycle 3 (2026-12-06): a removed HOST's tests also pinned shared run-page lines it only routed through. The header
+Actions pill's `onClick` (`hdGoDetails('actions')` / `rdGoDetails('actions')` in `paintActionsHeaders`) and the saved
+arm's `replaceState` in `focusLogFilter` were red only in `ui-chat-panel-hops`. Mutate every page line a host test
+clicked, on the page's own files.
