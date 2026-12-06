@@ -140,10 +140,11 @@ let siblingInputs = null;
 // Files of the committed record that were deleted with the feature they tested (the record's list is sha256-pinned, so
 // it keeps them): plan 08, 08-4 removed the New run Shape link; 08-6 the Shaper's app wiring; 08-7b the run page's
 // flag-off golden; the chat flow plan (D17) the chat's own run panel and its seven test files.
+// The Worca levels removal deleted ui-worca-level-app.
 const RETIRED = new Set(['test/ui-newpipeline-shape-link.test.mjs', 'test/ui-shape-app-wiring.test.mjs',
   'test/run-page-flag-off-golden.test.mjs', 'test/ui-chat-panel.test.mjs', 'test/ui-chat-panel-context.test.mjs',
   'test/ui-chat-panel-handoff.test.mjs', 'test/ui-chat-panel-hops.test.mjs', 'test/ui-chat-panel-keys.test.mjs',
-  'test/ui-chat-panel-saved.test.mjs', 'test/ui-chat-panel-view.test.mjs']);
+  'test/ui-chat-panel-saved.test.mjs', 'test/ui-chat-panel-view.test.mjs', 'test/ui-worca-level-app.test.mjs']);
 function siblings(file) {
   if (!siblingInputs) {
     assert.ok(!speedup.error, `tools/ui-boot-speedup.mjs loads: ${speedup.error?.message}`);

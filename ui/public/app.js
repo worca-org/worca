@@ -338,7 +338,6 @@ import { mcpRunsLabel, renderMcpRunsPop, renderRunSkills } from './mcp-run-picke
 import { aggregate, toCsv, recordTags } from '../../src/shared/team-metrics/aggregate.mjs';
 import { recordFacts, heatGrid, missingKeyTodos } from '../../src/shared/team-metrics/cost-facts.mjs';
 import { buildWorkItems, prLookupFor } from '../../src/shared/team-metrics/timeline.mjs';
-import { buildLeaderboard, mergedPrKeys, mergedLookupGaps, leaderboardRecords, LEADERBOARD_RANGES } from '../../src/shared/team-metrics/leaderboard.mjs';
 import { renderTimeline, renderTimelinePopover, timelineWindow, shiftAnchor, TL_MODES, TL_ZOOMS } from './team-metrics-timeline.mjs';
 import {
   renderProjectTmCell, renderProjectTmChip, projectTmSummary, renderEnableDialogBody, renderMetricsHomePicker, renderWsMetricsRow, renderWsSummary, renderRouteResults, renderWsMetricsPending } from './team-metrics-surfaces.mjs';
@@ -435,10 +434,6 @@ import { openLabelPicker, closeLabelPickerFor, fetchLabels, labelChip } from './
 import { labelStates, applyLabelChange, normaliseLabel } from '../../src/shared/run-labels.mjs';
 import { renderLabelsSection, runCount } from './labels-settings.mjs';
 import { makeSwitch } from './switch.mjs';
-import { createWorcaLevelWiring } from './worca-level/app-wiring.mjs';
-import { ownFinishedRun } from './worca-level/notices.mjs';
-import { fetchWorcaLevel } from './worca-level/model.mjs';
-import { paintModeSuggestion, ackModeSuggestion } from './worca-level/mode-suggestion.mjs';
 import { installFetchDedup } from './fetch-dedup.mjs';
 
 // With site data blocked, Chrome throws SecurityError on merely reading `localStorage`. Every bare `localStorage` in
@@ -1650,7 +1645,6 @@ async function loadWhoami() {
     paintAccount();
     paintIdentityCard(document.getElementById('acct-id'), acctState.account);
     if (viewer.shared) repaintPeople();
-    if (viewer.shared && tmState.data && currentView() === 'team-metrics') renderTeamMetrics();   // the viewer's row knows its level now
   } catch { /* nobody is shown */ }
 }
 
@@ -1665,17 +1659,17 @@ function repaintPeople() {
 
 // ── The account corner and its menu (account-menu.mjs) ─────────────────────────
 // The corner sits at the foot of the sidebar: the avatar (who is looking), the usage rings (usage-view.mjs),
-// a violet dot while away. Its menu opens upward: the level card, "Signed in as" (a shared identity only), the spend
+// a violet dot while away. Its menu opens upward: "Signed in as" (a shared identity only), the spend
 // card with Usage under it (a side menu), the Away and Keep awake switches, then the preferences: the team setup notice,
-// the appearance icons, Interface mode (a side menu) and Settings last. A level, a switch or a theme change leaves it
+// the appearance icons, Interface mode (a side menu) and Settings last. A switch or a theme change leaves it
 // open; a route closes it.
 const acctState = { account: describeAccount(null), away: null };   // away: describeAwayRow's last answer
 const acctBtn = document.getElementById('side-acct');
 const acctMenu = document.getElementById('acct-menu');
-// focusChecked: false — a keyboard open lands on the first item (the level card, else the spend card), not on the
+// focusChecked: false — a keyboard open lands on the first item, not on the
 // checked theme icon.
 // The team setup notice repaints each time the menu opens (paintTeamNotice is a hoisted function declaration below).
-const acctFly = createFlyout({ trigger: acctBtn, menu: acctMenu, mode: 'up', focusChecked: false, onOpen: () => { void paintTeamNotice(); }, onClose: () => worca.maybeDialog() });
+const acctFly = createFlyout({ trigger: acctBtn, menu: acctMenu, mode: 'up', focusChecked: false, onOpen: () => { void paintTeamNotice(); } });
 paintAppearanceIcon(document.querySelector('#acct-menu .theme-sect > .mi-ic'));
 // Interface mode's side menu hangs off the menu (side-flyout closes it with the menu, and Escape
 // closes it first); ui-level.mjs fills it, and a pick there is a choose like a dialog card.
@@ -1728,33 +1722,9 @@ function paintUsage() {
   if (acctFly.isOpen()) acctFly.reposition();
   usageFly.reposition();
 }
-// The worca level (worca-level/app-wiring.mjs): the last served view feeds the corner avatar, the shelf and the menu row.
-// The menu's level card opens with the menu (a click or Enter); nothing opens on hover or focus. A person with no level yet
-// gets the initials and a way into setup: 'rerun' at the access step for the sign-in ('fix' would pre-tick Copilot).
-const worca = createWorcaLevelWiring({
-  // repaint: the corner, then the shelf, the pill and the settings row (paintOnboarding), then the mode banner, then Team metrics' levels
-  menu: acctMenu, repaint: () => { paintAccount(); if (gs.status) paintOnboarding(); paintModeBanner(); repaintTmLevels(); }, isSettled: () => gs.settled, setupOpen: () => !!setupDialog,
-  hashNow: () => location.hash, runStatus: (runId) => runs.get(runId)?.status,   // the route gate: a result route is on screen, a live run is not
-  initials: () => acctState.account.initials || '',
-  onFinishSetup: () => { acctFly.close(); openSetup({ entry: 'first' }); },
-  onSignIn: () => { acctFly.close(); openSetup({ entry: 'rerun', step: 'access' }); },
-});
-/** The interface-mode suggestion: the mode changes only on the accept click (levelCtl.choose), never on its own. */
-function paintModeBanner() {
-  const answer = (mode, what) => ackModeSuggestion(mode, what).then((view) => worca.adoptView(view)).catch((e) => console.warn(`worca level: could not acknowledge the mode suggestion: ${e.message}`));
-  paintModeSuggestion(document, worca.state.view, {
-    currentMode: currentLevel(),
-    onAccept: (mode) => { void levelCtl.choose(mode).then((saved) => (saved ? answer(mode, 'accepted') : undefined)); },   // a refused save records nothing (R-po-15, I-10)
-    onDismiss: (mode) => { void answer(mode, 'dismissed'); },
-  });
-}
 function paintAccount() {
-  const view = worca.state.view;
-  const level = view && view.level;
   paintAccountCorner(acctBtn, acctState.account, {
     budget: budgetState.budget, away: acctState.away?.state === 'away',
-    avatar: level ? { src: level.avatar, alt: level.name } : null,
-    noLevel: !!view && view.level === null,   // no level yet: initials and a dot; an unknown view (null) shows no dot (I-7)
     usageParts: ringParts(currentUsageModel()),
   });
 }
@@ -1802,7 +1772,6 @@ function handleServerMessage(msg) {
   if (/-changed$/.test(msg.type) || DEDUP_RESET_FRAMES.has(msg.type)) { try { window.fetch?.dedupInvalidate?.(); } catch { /* not wrapped */ } }
 
   if (msg.type === 'hello') {
-    worca.onServerMessage('hello');   // a reconnect refetches the level (also after a failed load)
     conn.back();
     onHello(msg);
     refreshRunningActions();
@@ -1812,7 +1781,6 @@ function handleServerMessage(msg) {
     if (Array.isArray(msg.extensionPairs)) msg.extensionPairs.forEach((r) => void promptExtensionPair(r));
     return;
   }
-  worca.onServerMessage(msg.type);   // the level may have moved; the handlers below still run
   if (msg.type === 'flags') {                 // D6: a flag changed (Settings in any tab, or the API)
     applyFlags(msg.flags);
     if (flagsTabCtl && currentView() === 'settings' && currentSettingsTab === 'experimental') void flagsTabCtl.load();
@@ -7164,8 +7132,6 @@ function finishRun(r, status, frame) {
   if (r._finished) return;
   r._finished = true;
   r._finishedAs = status;   // onDone re-arms a run that finished as paused (it is stopped later)
-  const finishedRun = ownFinishedRun(r, status, frame, viewer);   // the run-finished message (worca-level/notices.mjs)
-  if (finishedRun) worca.queueRunFinished(finishedRun);
   scheduleOnboardingRefresh();
   r._decorSeq = (r._decorSeq || 0) + 1;   // isLive(r) reads _finished/status/pendingQuestion
   applyServerStatus(r, status);
@@ -24329,7 +24295,6 @@ async function paintPooledBudgetTile(scopeId, records) {
  *  tmState: tmState's initialiser reads it, and a const read above its declaration throws. */
 const TM_RUN_PAGE = 50;
 const TM_VIEW_KEY = 'worca.teamMetrics.view';
-const TM_LB_RANGE_KEY = 'worca.teamMetrics.lbRange';
 const TM_VIEW_CHIPS = ['overview', 'person', 'cost'];
 // 'tag' was the By cost tag chip (#718 slice 4); the Cost and value report replaced it (labels-cost-tags s4).
 const storedTmView = () => { const v = storedChoice(TM_VIEW_KEY, [...TM_VIEW_CHIPS, 'tag'], 'overview'); return v === 'tag' ? 'cost' : v; };
@@ -24346,9 +24311,6 @@ const tmState = {
   cache: new Map(),                 // scopeId → last payload this session: switching back paints at once
   tab: 'overview',                  // 'overview' | 'timeline' — the hash param (#team-metrics/timeline)
   view: storedTmView(),             // the Overview tab's chip (#718 slice 4)
-  lbRange: storedChoice(TM_LB_RANGE_KEY, LEADERBOARD_RANGES, 'this-month'),   // the By person leaderboard's own period
-  paintedLevel: null,               // the viewer's level as the last paint showed it (repaintTmLevels repaints only when it moves)
-  viewerMatch: null,                // { data, labels }: the actor labels that are the viewer, per loaded payload
   // Timeline: calendar position, grouping (kept per viewer) and the tile filter.
   tl: {
     zoom: 'month', anchor: Date.now(), filter: null,
@@ -24456,7 +24418,6 @@ async function loadTeamMetricsView({ refresh = false } = {}) {
   if (refresh) {   // Refresh re-asks for the PRs too, and forgets what the lookups said: a warning outlives no successful Refresh
     const p = tmPrsFor(tmState.scopeId);
     p.asked.clear(); p.events = null; p.status = null; p.gen++;
-    if (data.display?.levels === true) void worca.reload();   // and, when levels show, reads the viewer's level again so a level-up shows
   }
   renderTeamMetrics();
   body.removeAttribute('aria-busy');
@@ -24582,8 +24543,7 @@ async function ensureTmPrs() {
 }
 
 /**
- * One lookup of the pull requests behind `need` (records), shared by the Timeline and the By person
- * leaderboard. Asked once per run per session, answer or not: a failing lookup must not loop
+ * One lookup of the pull requests behind `need` (records), used by the Timeline. Asked once per run per session, answer or not: a failing lookup must not loop
  * (render → ask → fail → render). Refresh clears the set and tries again. `onStart` paints the
  * "checking" state once the records are marked asked. Callers repaint with repaintTmAfterPrs. A Refresh bumps
  * `pr.gen`: an answer (or failure) of a lookup that started before it is dropped.
@@ -24611,69 +24571,10 @@ async function askTmPrs(scopeId, need, onStart) {
   }
 }
 
-/** After a lookup: repaint the surface that is on screen for that scope (the repaint asks for whatever is still unasked). */
+/** After a lookup: repaint the Timeline when it is on screen for that scope (the repaint asks for whatever is still unasked). */
 function repaintTmAfterPrs(scopeId) {
   if (tmState.scopeId !== scopeId || currentView() !== 'team-metrics') return;
   if (tmState.tab === 'timeline') { tmState.tlKeepScroll = true; renderTmTimeline(); }
-  else if (tmState.view === 'person') renderTeamMetrics();
-}
-
-/** The By person leaderboard's merged runs: asks for the pull requests of the card's window, like the Timeline does. */
-async function ensureTmLeaderboardPrs() {
-  const scopeId = tmState.scopeId;
-  const pr = tmPrsFor(scopeId);
-  if (pr.inflight || !tmState.data || tmState.tab === 'timeline' || tmState.view !== 'person') return;
-  const need = leaderboardRecords(tmState.data.records, tmState.lbRange, Date.now()).filter((r) => !pr.asked.has(r.id));
-  if (!need.length) return;
-  await askTmPrs(scopeId, need, renderTeamMetrics);
-  repaintTmAfterPrs(scopeId);
-}
-
-/** Does this actor label name the viewer? A shared sign-in knows its name; otherwise the server's names and the viewer's actor key decide. */
-function tmIsViewerLabel(label) {
-  if (!label) return false;
-  if (viewer.shared) return isViewer(label);
-  const data = tmState.data;
-  if (!data) return false;
-  if (tmState.viewerMatch?.data !== data) {
-    const who = data.viewer || {};
-    const labels = new Set((who.names || []).map((n) => String(n).toLowerCase()));
-    if (who.actorKey) for (const r of data.records || []) if (r.actor && r.actorKey === who.actorKey) labels.add(r.actor.toLowerCase());
-    tmState.viewerMatch = { data, labels };
-  }
-  return tmState.viewerMatch.labels.has(String(label).toLowerCase());
-}
-
-/** The viewer's live level (worca.state.view.level: the account corner's own view): null = none yet, undefined = not read yet. */
-function tmViewerLevel() {
-  const view = worca.state.view;
-  if (!view) return undefined;
-  const l = view.level;
-  return l && l.key ? { key: l.key, name: l.name, avatar: l.avatar } : null;
-}
-
-/** The one level source for every person on the page: the viewer's own level, "Level unknown" for everyone else (levels are private to a machine). */
-function tmLevelFor(label) {
-  if (!tmIsViewerLabel(label)) return { state: 'unknown' };
-  const level = tmViewerLevel();
-  if (level === undefined) return { state: 'unknown' };
-  return level ? { state: 'known', ...level } : { state: 'none' };
-}
-
-const sameTmLevel = (a, b) => (a?.key ?? null) === (b?.key ?? null) && (a?.name ?? null) === (b?.name ?? null) && (a?.avatar ?? null) === (b?.avatar ?? null);
-
-/** The level wiring read a new view: repaint Team metrics when the viewer's level moved and the page shows levels. */
-function repaintTmLevels() {
-  if (!tmState.data || tmState.data.display?.levels !== true || currentView() !== 'team-metrics') return;
-  const now = tmViewerLevel();
-  // "not read yet" (undefined) and "no level" (null) paint differently, so the move from one to the other is a change.
-  if ((now === undefined) === (tmState.paintedLevel === undefined) && sameTmLevel(now, tmState.paintedLevel)) return;
-  renderTeamMetrics();
-}
-
-/** 'loading' until every run in the card's window has been asked about; what the answer could not cover is mergedLookupGaps' to say. */
-function tmMergedState(pr, windowRecords) {
-  return pr.loading || windowRecords.some((r) => !pr.asked.has(r.id)) ? 'loading' : 'ok';
 }
 
 function closeTlPopover() { document.querySelectorAll('.tl-pop').forEach((p) => p.remove()); }
@@ -24789,30 +24690,14 @@ function renderTeamMetrics() {
     });
     costEl = r.el;
   }
-  // By person: the leaderboard card, always over every loaded record (its own period, not the page's range or filters).
-  let leaderboard = null;
-  let mergedState = 'ok';
-  if (view === 'person' && tmState.tab !== 'timeline') {
-    const now = Date.now();
-    const pr = tmPrsFor(tmState.scopeId);
-    leaderboard = buildLeaderboard(data.records, { range: tmState.lbRange, now, mergedPrs: mergedPrKeys(pr.map, data.records) });
-    mergedState = tmMergedState(pr, leaderboardRecords(data.records, tmState.lbRange, now));
-  }
-  // Levels show only when the team policy says so (metrics.showLevels, served as data.display.levels): without it no level is read or drawn.
-  const showLevels = data.display?.levels === true;
-  tmState.paintedLevel = showLevels ? tmViewerLevel() : null;
-  // A repaint (a period click, the PR answer) must not drop the keyboard focus on a period button.
-  const focusedRange = body.contains(document.activeElement) ? document.activeElement.dataset?.lbRange : null;
   body.classList.remove('is-loading');
-  body.replaceChildren(renderTeamMetricsBody(agg, { doc: document, now: Date.now(), scopeKind: data.scope?.kind || 'project', sort: tmState.sort, filter: tmState.filter, homeHint, runLimit: tmState.runLimit, tagKeys, tagDims: tmState.dims, view, costEl, levelFor: showLevels ? tmLevelFor : null, leaderboard, lbRange: tmState.lbRange, mergedState, mergedGaps: leaderboard ? mergedLookupGaps(tmPrsFor(tmState.scopeId).status) : undefined }));
-  if (focusedRange) body.querySelector(`[data-lb-range="${focusedRange}"]`)?.focus();
+  body.replaceChildren(renderTeamMetricsBody(agg, { doc: document, now: Date.now(), scopeKind: data.scope?.kind || 'project', sort: tmState.sort, filter: tmState.filter, homeHint, runLimit: tmState.runLimit, tagKeys, tagDims: tmState.dims, view, costEl }));
   tmState.lastAgg = agg;
   // The #tm-tag select, beside the range controls (replaced on every render; hidden with the flag off).
   const tagSel = renderTagFilterSelect(data.records || [], tmState.tag, { doc: document });
   if (tmState.tab === 'timeline' || view === 'cost') tagSel.hidden = true;
   const oldTag = document.getElementById('tm-tag');
   oldTag?.replaceWith(tagSel);
-  void ensureTmLeaderboardPrs();
   void paintPooledBudgetTile(tmState.scopeId, data.records || []);   // team policy (design board 10): advisory tile, when the scope's policy sets one
   const chips = document.getElementById('tm-filters');
   const active = Object.entries(tmState.filter).filter(([, v]) => v != null);
@@ -24872,15 +24757,6 @@ if (tmSection) {
       tmState.view = viewBtn.dataset.tmView;
       storeChoice(TM_VIEW_KEY, tmState.view);
       renderTeamMetrics();
-      return;
-    }
-    const lbBtn = e.target.closest('[data-lb-range]');
-    if (lbBtn) {
-      if (LEADERBOARD_RANGES.includes(lbBtn.dataset.lbRange)) {
-        tmState.lbRange = lbBtn.dataset.lbRange;
-        storeChoice(TM_LB_RANGE_KEY, tmState.lbRange);
-        renderTeamMetrics();
-      }
       return;
     }
     if (e.target.closest('#tm-timeline')) { onTimelineClick(e); return; }
@@ -40862,34 +40738,21 @@ const gs = { status: null, settled: false, guide: null, spot: null, seq: 0, navi
 let gsPillHost = null;
 let gsWelcomeUnbind = null;
 let setupDialog = null;
-/** The ready screen's facts, in three calls: Setup is finished, the Claude sign-in is read fresh, then the level view.
- *  Null when the first or the last call fails; the screen is then a plain one. */
+/** The ready screen's facts: Setup is marked finished, the Claude sign-in is read fresh, then `missing` names what is
+ *  still open (`['provider']` while no model provider is signed in). Null when marking Setup finished fails. */
 async function finishSetup() {
   if (!(await setOnboardingPrefs({ setupFinished: true }))) return null;
   await loadOnboarding({ recheck: true });
-  let view;
-  try { view = await fetchWorcaLevel(); } catch (e) { console.warn(`setup: could not read your level: ${e.message}`); return null; }
-  if (!view || typeof view !== 'object') return null;
-  const held = view.level?.index ?? 0;
-  const lv = view.celebration?.index === 1 ? view.celebration : null;
-  const next = (Array.isArray(view.ladder) ? view.ladder : []).find((l) => l.index === (lv ? 2 : held + 1));
-  return {
-    earned: !!lv, held,
-    level: lv ? { index: lv.index, name: lv.name, avatar: lv.avatar, hue: lv.hue } : null,
-    missing: Array.isArray(view.setup?.missing) ? view.setup.missing : [],
-    nextName: lv ? (view.nextLevel?.name ?? null) : null,
-    nextNeeds: lv && next ? next.items.filter((i) => !i.done).map((i) => i.label) : [],
-  };
+  return { missing: gs.status && gs.status.providerSignedIn === false ? ['provider'] : [] };
 }
 /** The setup assistant (D18). A second open while one is up moves it to `step` instead. */
 function openSetup({ entry = 'rerun', step = 'check', team = null, teamHash = null } = {}) {
   if (setupDialog) { setupDialog.goTo(step); return; }
   setMobileNavOpen(false);
-  const deps = { finishSetup, levelIndex: () => (worca.state.view ? (worca.state.view.level?.index ?? 0) : null) };
+  const deps = { finishSetup };
   setupDialog = openSetupAssistant({ doc: document, entry, step, team, deps, onClose: (how, { applied = false, next, readyShown = false, finishing = false } = {}) => {
     setupDialog = null;
     if (next) location.hash = next;
-    queueMicrotask(worca.maybeDialog);   // after the branch below has shown (or not shown) the first-run welcome
     // A7: a first start always continues to the welcome; a finished re-run that applied something ends on the
     // doors, and a Finish with nothing applied goes back to the page; a fix-it run (entry 'fix') returns to
     // the page it came from (product-1-2).
@@ -40993,7 +40856,7 @@ function paintOnboarding() {
   paintShelf();
   const pill = gsEnsurePillHost();
   if (pill) {
-    renderGettingStartedPill(pill, gs.status, () => showView('getting-started'), worca.state.view);
+    renderGettingStartedPill(pill, gs.status, () => showView('getting-started'));
     pill.querySelector('.gs-pill')?.classList.toggle('active', currentShownView === 'getting-started');
   }
   paintGsSettings();
@@ -41015,7 +40878,6 @@ function paintShelf({ entering = false } = {}) {
     hideLabel: gs.status.hidden ? 'Show in sidebar' : 'Hide from sidebar',
     animate: appearing,
     level: currentLevel(),
-    worcaLevel: worca.state.view,
   });
 }
 
@@ -41039,7 +40901,7 @@ function paintGsSettings() {
   if (!btn || !gs.status) return;
   const { done, total } = { done: doneCount(gs.status), total: GETTING_STARTED_STEPS.length };
   btn.textContent = gs.status.hidden ? 'Show again' : 'Open checklist';
-  const pillText = gsPillText(gs.status, worca.state.view);
+  const pillText = gsPillText(gs.status);
   setGsSettingsMsg(`${gs.status.hidden ? 'Hidden from the sidebar' : 'In the sidebar'} · ${done} of ${total} done${pillText ? ` · ${pillText}` : ''}`);
 }
 // Settings › General › Setup assistant: Run setup (AC-4.4).
@@ -41068,7 +40930,7 @@ function showWelcome({ force = false } = {}) {
   gs.welcomeShown = true;
   if (gsWelcomeUnbind) { gsWelcomeUnbind(); gsWelcomeUnbind = null; }   // A6: never two sets of door listeners
   setMobileNavOpen(false);   // a phone drawer opened before the onboarding fetch landed must not stay up behind the dialog
-  const close = () => { modal.classList.add('hidden'); if (gsWelcomeUnbind) { gsWelcomeUnbind(); gsWelcomeUnbind = null; } worca.maybeDialog(); };
+  const close = () => { modal.classList.add('hidden'); if (gsWelcomeUnbind) { gsWelcomeUnbind(); gsWelcomeUnbind = null; } };
   gsWelcomeUnbind = bindWelcome(modal, {
     win: window,
     onDoor: (step) => { close(); setOnboardingPrefs({ welcomeSeen: true }); startGuide(step); },
@@ -41613,7 +41475,6 @@ function endGuide() {
   gs.guide = null;
   clearInterval(gs.poll); gs.poll = 0;
   for (const t of GS_WATCH_EVENTS) document.removeEventListener(t, gsOnPageChange, true);
-  queueMicrotask(worca.maybeDialog);   // a guide that ended frees a waiting level dialog (unless a new guide already lit)
 }
 // A guide's next hop is a pure function of the page and of what this run has passed, so
 // ANY interaction the user makes (typing the prompt, flipping Mock, a nav click) can move
@@ -41743,7 +41604,7 @@ function onboardingViewChanged(name) {
   document.querySelector('.gs-pill')?.classList.toggle('active', name === 'getting-started');
 }
 
-void loadOnboarding().finally(() => { gs.settled = true; worca.maybeDialog(); });   // the first answer (or its failure) lets the worca dialog know what the first-run welcome will do
+void loadOnboarding().finally(() => { gs.settled = true; });
 void paintTeamNotice();
 
 const views = $$('.view');
@@ -41780,7 +41641,7 @@ const navLinks = $$('.nav button[data-nav], #acct-settings');
 // guardrails LEFT this array: it is a Settings tab now, reached as #settings/guardrails
 // (old addresses redirect — see MOVED_ROUTES). The Add-ons pages went the other way:
 // Settings tabs once, pages of their own now (Providers then became a tab of Models).
-const VIEW_NAMES = ['chat', 'design', 'new', 'getting-started', 'runs', 'running', 'schedules', 'history', 'stats', 'team-metrics', 'team-policy', 'workflows', 'requirements', 'workspaces', 'workspace-create', 'projects', 'settings', 'marketplace', 'connectors', 'models', 'profile', 'group'];
+const VIEW_NAMES = ['chat', 'design', 'new', 'getting-started', 'runs', 'running', 'schedules', 'history', 'stats', 'team-metrics', 'team-policy', 'workflows', 'requirements', 'workspaces', 'workspace-create', 'projects', 'settings', 'marketplace', 'connectors', 'models', 'group'];
 // One Runs page, four route names: the bare list (#runs), the two run routes every deep link already uses
 // (#running/<id>…, #history/<projectKey>/<id>…) and the group page's (#group/<id>…, run 3 D1).
 // All four render the `data-view="runs"` section and light the one Runs nav button.
@@ -41866,7 +41727,6 @@ const levelListeners = [];
 function onLevelChange(fn) { levelListeners.push(fn); }
 document.addEventListener('worca:level', () => {
   paintLevelBanner();
-  paintModeBanner();             // a suggestion at or below the new mode is no longer due
   paintSideEdges();              // rows came or went
   for (const fn of levelListeners) { try { fn(currentLevel()); } catch (e) { console.warn('[worca] level repaint failed', e); } }
 });
@@ -42226,9 +42086,6 @@ function showView(name, param = '') {
       });
     }
   }
-  worca.onRouteChange();   // a level dialog waiting for a result route (Runner) or a settled route
-  if (prevView !== name) worca.onViewShown(name);   // once per navigation, not per repaint: Statistics, Team metrics and Team policy feed the level
-  if (name === 'profile') worca.showProfile(document.getElementById('profile-level-host'), () => currentShownView === 'profile');   // #profile/level
   if (name === 'new') {
     loadTaskSources(); applyBudgetToNewView(); refreshMentionHighlights();
     restoreNewRunAttach();
@@ -44630,7 +44487,7 @@ else showView(VIEW_NAMES.includes(bootView) ? bootView : 'chat', VIEW_NAMES.incl
 refreshAllCounts();
 refreshBudget();
 startBudgetTick();
-void loadWhoami().then(worca.boot);
+void loadWhoami();
 void refreshVersionStatus();   // sidebar "Update available" marker (#841)
 // ...and again when the tab regains focus, so a tab left open for days still sees a new release. A GET
 // only: the server's cache decides whether npm is asked.

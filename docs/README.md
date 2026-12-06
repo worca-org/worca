@@ -7,7 +7,6 @@ Start with the [project README](../README.md) for what Worca is and a quick star
 - [Install](install.md) — npm, requirements, the container image and a hosted setup; running the web UI ([which setup fits you](choose-a-setup.md))
 - [Getting started](getting-started.md) — the welcome dialog, the Getting started checklist and its spotlight guides
 - [UI levels](ui-levels.md) — Simple, Advanced and Expert: what each interface mode shows, and where every element sits
-- [Worca levels](worca-levels.md) — the five levels that show how far into Worca you have got, how to reach each one and where to see yours
 - [CLI](cli.md) — common commands, exit codes and the `/worca` skill for Claude Code
 - [Why Worca](why-worca.md) — the eight differentiators, and the use cases each one unlocks
 - [Architecture](ARCHITECTURE.md) — the whole stack in one picture, and how Auto picks a run's topology

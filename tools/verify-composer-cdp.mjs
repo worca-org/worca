@@ -91,9 +91,9 @@ const base = `http://127.0.0.1:${srv.address().port}`;
 // a fresh WORCA_HOME would otherwise serve Simple and hide what they measure.
 { const r = await fetch(`${base}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uiLevel: 'expert' }) });
   if (!r.ok) throw new Error(`could not pin the interface mode: HTTP ${r.status}`); }
-// The worca-level welcome is a boot-time modal; acknowledge it so it never covers the canvas.
-{ const r = await fetch(`${base}/api/worca-level/ack`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ what: 'welcome' }) });
-  if (!r.ok) throw new Error(`could not acknowledge the worca-level welcome: HTTP ${r.status}`); }
+// The first-run welcome is a boot-time modal; mark it seen so it never covers the canvas.
+{ const r = await fetch(`${base}/api/onboarding`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ welcomeSeen: true }) });
+  if (!r.ok) throw new Error(`could not dismiss the welcome: HTTP ${r.status}`); }
 log(`server ${base}`);
 
 // ---- chrome + cdp

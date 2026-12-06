@@ -142,7 +142,6 @@
   "test/ui-topnav-search-app.test.mjs",
   "test/ui-topnav-shell.test.mjs",
   "test/ui-whats-new.test.mjs",
-  "test/ui-worca-level-app.test.mjs",
   "test/ui-workflows-app.test.mjs",
   "test/ui-workspace-guide.test.mjs",
   "test/ui-workspace-map-tab.test.mjs",

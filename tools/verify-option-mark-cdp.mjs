@@ -74,7 +74,6 @@ const post = (url, body) => fetch(`${base}${url}`, { method: 'POST', headers: { 
 const posted = async (res, what) => { const r = await res; if (!r.ok) throw new Error(`${what}: HTTP ${r.status} ${await r.text()}`); return r.json(); };
 await posted(post('/api/settings', { uiLevel: 'expert' }), 'pin the interface mode');
 await posted(post('/api/onboarding', { welcomeSeen: true, roleDefaultsNoticeSeen: true }), 'skip onboarding');
-await posted(post('/api/worca-level/ack', { what: 'welcome' }), 'acknowledge the worca level welcome');
 await addProject({ name: 'Proof', path: proj });
 const key = projectKey(proj);
 
