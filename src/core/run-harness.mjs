@@ -906,6 +906,11 @@ function folderNameStatus(files) {
   return files.map((f) => ({ path: f.path, status: f.change === 'added' ? 'A' : f.change === 'deleted' ? 'D' : 'M' }));
 }
 
+/** Whose answer a text or result belongs to: the step execution, or the role on the legacy path that has no attr. */
+const answerKey = (role, attr) => attr?.executionId ?? role;
+/** The same text but for whitespace (a harness joins its messages with '\n' or a blank line). */
+const sameText = (a, b) => String(a).replace(/\s+/g, ' ').trim() === String(b).replace(/\s+/g, ' ').trim();
+
 export class RunHarness extends EventEmitter {
   constructor(opts) {
     super();
@@ -9165,8 +9170,7 @@ export class RunHarness extends EventEmitter {
   _onResultEvent(role, e, attr) {
     // A session member's result (session-host.mjs): its SessionHost booked the turn through _bookSessionTurn already.
     if (e.sessionBooked) {
-      const text = (e.text || '').trim();
-      if (text) this._log(role, 'info', text, attr);
+      this._logResultText(role, e, attr);
       return;
     }
     const rawCost = this._sessionCostDelta(e, attr?.stepKey);
@@ -9205,8 +9209,7 @@ export class RunHarness extends EventEmitter {
         }
       } catch { /* derived state — never fail the run over it */ }
     }
-    const text = (e.text || '').trim();
-    if (text) this._log(role, 'info', text, attr);
+    this._logResultText(role, e, attr);
     // §10: a first-party 400 on an over-long MCP tool name fails the whole turn; name the
     // registry copies whose tools were never checked (no current Test), once per run.
     if (e.isError && !this._mcpNameWarned && this.mcpLayer?.copies.length) {
@@ -9345,7 +9348,28 @@ export class RunHarness extends EventEmitter {
     if (e.delta) return; // the pipeline never asks for partial messages
     const { source, logAttr } = this._sourceFor(role, e.parentId, attr);
     const text = (e.text || '').trim();
-    if (text) this._log(source, 'info', text, logAttr);
+    if (!text) return;
+    this._log(source, 'info', text, logAttr);
+    // The turn's answer so far, for _logResultText: the main agent's own text only.
+    if (e.parentId == null && e.from !== 'user') {
+      const key = answerKey(role, attr);
+      const said = (this._answerTexts ||= new Map()).get(key) || [];
+      this._answerTexts.set(key, [...said, text]);
+    }
+  }
+
+  // A result's text, unless it only repeats what _onTextEvent already logged for this turn: Claude Code's result is
+  // its last message, Codex / Gemini / Goose / Copilot / Cursor join the messages with '\n', OpenCode with a blank
+  // line. A result with text no message showed (an error, a harness that reports the answer only there) is logged.
+  _logResultText(role, e, attr) {
+    const key = answerKey(role, attr);
+    const said = this._answerTexts?.get(key) || [];
+    this._answerTexts?.delete(key);   // the turn is over: a resumed turn starts again
+    const text = (e.text || '').trim();
+    if (!text) return;
+    const same = (a) => sameText(a, text);
+    if (said.length && (same(said.at(-1)) || same(said.join('\n')))) return;
+    this._log(role, 'info', text, attr);
   }
 
   // Agent memory (memory-write-split design §4): pair every Write/Edit aimed at a memory directory
