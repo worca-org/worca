@@ -1,14 +1,17 @@
 ---
 name: run-worktree-needs-npm-ci
 description: Read before running tests, fetching dev, or writing under .claude/ in a worca run worktree — no node_modules, maybe no remote, .claude writes refused.
-updated: 2026-11-28T10:36:19.449Z
+updated: 2026-12-06T00:18:23.541Z
 author: Bulibas
 ---
 
 **No `node_modules`.** A run worktree (`~/.worca-cc/runs/<id>/repos/<key>`) is checked out without it (the real
 checkout may lack it too). A test file that imports a dependency (e.g. `test/ask-api-threads.test.mjs` imports `ws`)
 fails whole-file with `ERR_MODULE_NOT_FOUND: Cannot find package 'ws'`, while pure-module and jsdom tests pass and
-hide it. Run `npm install --no-audit --no-fund --no-package-lock` once before the first test (`node_modules` is
+hide it. A `node_modules` that IS there can be stale (2026-12-06, run b4f3c13c: a real dir lacking `fflate`,
+`morphdom`, `docx-preview`; the full suite read 3203 fails, all `ERR_MODULE_NOT_FOUND` / "installed dependencies do
+not match", a wasted ~25 min run). Scoped jsdom runs passed and hid it, so its presence proves nothing.
+Run `npm install --no-audit --no-fund --no-package-lock` once before the first test (`node_modules` is
 gitignored, adds nothing to the diff). Since `4cf9cf079` (2026-10-22, on dev) the repo tracks NO `package-lock.json`,
 so `npm ci` on a dev-based worktree refuses ("can only install with an existing package-lock.json"); and a plain
 `npm install` writes an UNTRACKED, non-ignored lockfile that teardown's `git add -A` would commit. Plans' Setup lines
