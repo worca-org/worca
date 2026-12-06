@@ -360,3 +360,12 @@ test('a read-only codex spawn (a utility job over untrusted input) gets a scrubb
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a reasoning item is a thinking event; an empty one is dropped', () => {
+  const n = createCodexNormalizer();
+  assert.deepEqual(n.push({ type: 'item.completed', item: { id: 'item_0', type: 'reasoning', text: '**Reading a.txt**' } }),
+    [{ type: 'thinking', text: '**Reading a.txt**', parentId: null, messageId: 'item_0' }]);
+  assert.deepEqual(n.push({ type: 'item.completed', item: { id: 'item_1', type: 'reasoning', text: ' ' } }), []);
+  assert.deepEqual(n.push({ type: 'item.started', item: { id: 'item_2', type: 'reasoning', text: 'x' } }), [], 'only a completed item');
+  assert.equal(n.finish().text, '', 'reasoning is never the answer');
+});

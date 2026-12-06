@@ -233,6 +233,7 @@ The **Auto** workflow option is available for both targets; a project and a work
 | Run without a project (No project): the Artifacts tab, opened first; the No project chip | S |
 | Live log pane (run page › Logs), log search / copy / auto-scroll, Summaries / Raw switch (flag `commandSummaries`) | A |
 | Step log drawer under the Workflow graph (a card or execution-row click; Open in Logs, resize, close), Summaries / Raw switch (flag `commandSummaries`) | A; follows the Logs tab |
+| Thinking rows in the run log: the model's reasoning, one collapsed row per block (chevron, **Thinking — <first line>**, a tooltip that it is the model's own description, sometimes a summary) that opens to the full text | follows the Logs tab |
 | Branch chip, progress n/m · step on the card, model · effort pill, graph zoom cluster | A |
 | Auto proposal Revise; Artifacts tab | A |
 | Actions tab, Create PR 'Try it first' button and strip | A |

@@ -3289,6 +3289,8 @@ export class GraphOrchestrator extends RunHarness {
         ...(this._testConnectors() === 'pretend' ? { pluginsOff: true } : {}) } : {}),
       // Workflow tests 3a (D56): nothing leaves a try: its spawns carry the hook and the guard env, its script steps the env.
       ...(this._tryGuard() ? { tryGuard: this._tryGuard() } : {}),
+      // The run log's Thinking rows (_recordCapabilities): set only on a Claude Code that takes --thinking-display.
+      ...(this._thinkingDisplay ? { thinkingDisplay: this._thinkingDisplay } : {}),
       // Skills registry (design §4.3): one --plugin-dir per set plugin of the run; undefined without
       // set skills, [] once the layer is blocked — runOpts emits nothing for either.
       skillPluginDirs: this.skillLayer?.pluginDirs,

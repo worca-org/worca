@@ -69,6 +69,7 @@ import { startLiveEgress, egressNotice } from '../core/egress-policy.mjs';
 import { gitState, GIT_MISSING } from '../core/git-available.mjs';
 import { workModeOfRow, workModeForStart, effectiveWorkMode } from '../core/project-kind.mjs';
 // Static on purpose (issue #841): after `npm i -g` the files on disk are the new version's.
+import { compactLogText } from '../../ui/public/log-line.mjs';
 import { superviseUi } from '../core/ui-supervisor.mjs';
 import { SUPERVISOR_ENV, DRY_RUN_ENV, runNpmInstall, readUpdateRecord, writeUpdateRecord } from '../core/ui-update.mjs';
 
@@ -736,10 +737,10 @@ async function attachAndDrive(orch, flags, start) {
     if (line) out(line);
   });
 
-  orch.on('log', ({ source, level, text }) => {
+  orch.on('log', ({ source, level, text, kind }) => {
     if (answering) return; // avoid interleaving with an open question prompt
     const color = LEVEL_COLOR[level] || 'reset';
-    out(c('gray', `  [${source}] `) + c(color, text));
+    out(c('gray', `  [${source}] `) + c(color, compactLogText({ text, kind, level })));   // a reasoning entry is one line here
   });
 
   orch.on('artifact', ({ kind, path }) => {

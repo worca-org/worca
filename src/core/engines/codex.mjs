@@ -665,11 +665,16 @@ export function createCodexNormalizer({ model, priorUsage = null, unpriced = fal
       }
       case 'web_search':
         return finish(it, searchCall(it), { toolUseId: it.id, isError: false, text: '', content: '' });
+      case 'reasoning': {
+        // The model's reasoning summary ({ id, text }): the run log's Thinking row.
+        const t = text(it.text);
+        return t.trim() ? [{ type: 'thinking', text: t, parentId: null, messageId: it.id }] : [];
+      }
       case 'error':
         // Non-fatal notices (skill budget, model metadata): the run goes on.
         return text(it.message) ? [{ type: 'stderr', stream: 'err', text: `codex: ${it.message}` }] : [];
       default:
-        return []; // reasoning, todo_list: nothing worca reads
+        return []; // todo_list: nothing worca reads
     }
   }
 
