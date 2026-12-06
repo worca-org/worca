@@ -43,7 +43,7 @@
    "payload": {
     "source": "planner",
     "level": "debug",
-    "text": "← result ok toolu_00",
+    "text": "← mcp__worca__propose_run ok",
     "ts": "<T>",
     "nodeId": "n1",
     "executionId": "x:n1:1",

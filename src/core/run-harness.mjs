@@ -549,19 +549,29 @@ function describeToolUses(calls, projectDir) {
     const target = toolTarget(c.name, c.input, projectDir);
     const text = target ? `${c.name} ${target}` : c.name;
     const d = c.name === 'Bash' && typeof c.input?.description === 'string' ? clip(c.input.description, BASH_DESC_MAX) : '';
-    return d ? { text, desc: d } : { text };
+    const out = d ? { text, desc: d } : { text };
+    return typeof c.toolUseId === 'string' ? { ...out, toolUseId: c.toolUseId } : out;
   });
 }
 
 /**
- * Describe the results of a normalized `toolResult` event as short outcome
- * one-liners (`result ok <id8>` / `result error <id8>`). The 8-char tool_use_id
- * prefix matches worca's contract and is enough to correlate a result with its
- * call within one turn. Mirrors describeToolUses: the `← ` arrow prefix is added
- * by the caller.
+ * Describe the results of a normalized `toolResult` event as short outcome one-liners that name the
+ * call they answer: `<call text> ok` / `<call text> failed`, where `<call text>` is exactly what
+ * describeToolUses logged on the `→` line, looked up by tool_use id in `calls` (Map<`scope\0id`, text>, consumed
+ * as it is used; `scope` is the execution id, since Codex ids repeat across concurrent executions). Claude ids all start with the same prefix, so the id itself cannot tell calls apart.
+ * A result whose call was never seen reads `tool ok` / `tool failed`, then the id's last 6 chars when it has one. The
+ * `← ` arrow prefix is added by the caller.
  */
-function describeToolResults(results) {
-  return results.map((r) => `result ${r.isError ? 'error' : 'ok'} ${typeof r.toolUseId === 'string' ? r.toolUseId.slice(0, 8) : '?'}`);
+function describeToolResults(results, calls, scope = '') {
+  return results.map((r) => {
+    const id = typeof r.toolUseId === 'string' ? r.toolUseId : '';
+    const key = `${scope}\u0000${id}`;
+    const known = id ? calls.get(key) : undefined;
+    if (known !== undefined) calls.delete(key);
+    const outcome = r.isError ? 'failed' : 'ok';
+    if (known !== undefined) return `${known} ${outcome}`;
+    return id ? `tool ${outcome} ${id.slice(-6)}` : `tool ${outcome}`;
+  });
 }
 
 /**
@@ -1223,6 +1233,8 @@ export class RunHarness extends EventEmitter {
     // last: Map<key.id, { ...key, ok, reason }> }. Filled by _trackMemoryCalls/_trackMemoryResults from every tool event,
     // drained by _takeFailedMemoryWrites at sync time.
     this._memoryWrites = new Map();
+    // tool_use id -> the `→` line text of that call, so the `←` result line can name its call; consumed on the result.
+    this._toolCallText = new Map();
     // Memory usage (memory-usage.mjs): Map<executionId, tally> of the note reads seen in tool events — a Set.add per
     // event, no I/O; merged into <worcaHome>/memory-usage at that execution's sync-back.
     this._memoryUsage = new Map();
@@ -9361,7 +9373,8 @@ export class RunHarness extends EventEmitter {
     this._recordSkills(e.calls, e.parentId, attr);
     this._recordGraphify(e.calls, e.parentId, attr);
     const { source, logAttr } = this._sourceFor(role, e.parentId, attr);
-    for (const { text, desc } of describeToolUses(e.calls, this.projectDir)) {
+    for (const { text, desc, toolUseId } of describeToolUses(e.calls, this.projectDir)) {
+      if (toolUseId) this._toolCallText.set(`${attr?.executionId ?? ''}\u0000${toolUseId}`, text);
       this._log(source, 'debug', `→ ${text}`, desc ? { ...(logAttr || {}), desc } : logAttr);
     }
   }
@@ -9377,7 +9390,7 @@ export class RunHarness extends EventEmitter {
   _onToolResultEvent(role, e, attr) {
     this._trackMemoryResults(e.results, attr);
     const { source, logAttr } = this._sourceFor(role, e.parentId, attr);
-    for (const line of describeToolResults(e.results)) {
+    for (const line of describeToolResults(e.results, this._toolCallText, attr?.executionId ?? '')) {
       this._log(source, 'debug', `← ${line}`, logAttr);
     }
   }
