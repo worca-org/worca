@@ -24,10 +24,26 @@
 .rpc-target,.rpc-wf{display:inline-flex;align-items:center;gap:4px;min-width:0;}
 .rpc-steps{display:inline-flex;gap:4px;margin-inline-end:2px;}
 .rpc-steps .rpc-dot{display:block;width:6px;height:6px;border-radius:50%;background:currentColor;}
-.rpc-branch{display:flex;align-items:center;gap:4px;margin:4px 0 0;min-width:0;font-family:var(--mono);font-size:var(--fs-meta);line-height:16px;color:var(--ink-2);white-space:nowrap;}
-.rpc-branch-from,.rpc-card .rpc-pick-branch{flex-shrink:0;max-width:30%;overflow:hidden;text-overflow:ellipsis;}
-.rpc-card .rpc-pick-branch{font-family:var(--sans);font-weight:500;}
+/* The branches (C9b), two rows of 20px with 4px between them, beside one drawing 14px wide and as tall as both (44px,
+   chat/run-proposal-card.mjs BRANCH_GRAPHS): one dot per row, at the row's middle, the source's on the spine and the
+   second row's on a line of its own (another branch) or back on the spine (the same branch). The rows start 20px in, where the text of
+   a row with its own 14px icon starts (a run that makes no branch: the first row alone, the branch icon). The source
+   of one project is a button that opens the branch picker: the name in the strong ink, a small arrow, a hover fill
+   that reaches 6px past the text without moving it. */
+.rpc-branch{position:relative;display:flex;flex-direction:column;gap:4px;margin:6px 0 0;min-width:0;font-family:var(--mono);font-size:var(--fs-meta);line-height:16px;color:var(--ink-2);white-space:nowrap;}
+.rpc-branch-row{display:flex;align-items:center;gap:6px;height:20px;min-width:0;}
+.rpc-branch-row > .ic{flex-shrink:0;}
+.rpc-branch-graph{position:absolute;left:0;top:0;display:block;width:14px;height:44px;}
+.rpc-branch-graph > svg{display:block;}
+.rpc-branch-graph ~ .rpc-branch-row{padding-left:20px;}
+.rpc-branch-from{min-width:0;overflow:hidden;text-overflow:ellipsis;}
+.rpc-pick-branch{display:inline-flex;align-items:center;gap:4px;min-width:0;height:20px;margin:0 0 0 -6px;padding:0 6px;border:0;border-radius:var(--r-sm);background:none;font:inherit;color:var(--ink);cursor:pointer;}
+.rpc-pick-branch:hover,.rpc-pick-branch[aria-expanded="true"]{background:var(--hover);}
+.rpc-pick-branch:focus-visible{outline:2px solid var(--ink);outline-offset:1px;}
+.rpc-pick-branch > .ic{flex-shrink:0;color:var(--ink-3);}
+.rpc-pick-branch.is-needed{font-family:var(--sans);font-weight:600;color:var(--blue-ink-strong);}
 .rpc-branch-to{display:flex;min-width:0;}
+.rpc-branch-same{min-width:0;overflow:hidden;text-overflow:ellipsis;font-family:var(--sans);}
 .rpc-branch-head{min-width:0;overflow:hidden;text-overflow:ellipsis;}
 .rpc-branch-tail{flex-shrink:0;}
 .rpc-extra{display:flex;align-items:flex-start;gap:4px;margin:8px 0 0;font-size:var(--fs-meta);line-height:16px;}
@@ -42,7 +58,31 @@
 .rpc-progress{position:absolute;inset:0;z-index:-1;background:var(--on-ink-wash);transform:scaleX(0);transform-origin:left center;pointer-events:none;}
 .rpc-start[data-busy] .rpc-progress{animation:rpc-fill 1400ms cubic-bezier(.23,1,.32,1) forwards;}
 @keyframes rpc-fill{to{transform:scaleX(1);}}
-.rpc-card[data-state="starting"] .rpc-actions .btn:not([data-busy]),.rpc-card[data-state="starting"] .rpc-more{color:var(--ink-3);pointer-events:none;}
+.rpc-card[data-state="starting"] .rpc-actions .btn:not([data-busy]),.rpc-card[data-state="starting"] .rpc-more,.rpc-card[data-state="starting"] .rpc-pick-branch{color:var(--ink-3);pointer-events:none;}
+/* The source branch picker (chat/branch-tree.mjs): a menu surface with a field and two trees, Local and Remote. A
+   tree's row is its arrow (turned down while open), its name and its count; its branches hang from a hairline under
+   the arrow. The branch in use has the check. The list scrolls; the field stays, and so does the row of the tree
+   whose branches are passing under it. */
+.rpc-tree-pop{position:fixed;z-index:60;display:flex;flex-direction:column;width:300px;max-width:calc(100vw - 16px);max-height:min(60vh,420px);padding:8px;}
+.rpc-tree-find{flex-shrink:0;width:100%;}
+.rpc-tree{flex:1;min-height:0;margin-top:6px;overflow:auto;}
+.rpc-tree-root{outline:none;}
+.rpc-tree-root[hidden],.rpc-tree-group[hidden],.rpc-tree-leaf[hidden],.rpc-tree-note[hidden]{display:none;}
+.rpc-tree-row{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:6px;min-height:28px;padding:0 6px;border-radius:var(--r-sm);background:var(--menu);color:var(--ink-2);font-size:var(--fs-meta);font-weight:600;cursor:pointer;user-select:none;}
+.rpc-tree-row:hover,.rpc-tree-root:focus-visible > .rpc-tree-row{background:var(--hover);}
+.rpc-tree-arrow{flex-shrink:0;}
+.rpc-tree-root[aria-expanded="true"] > .rpc-tree-row > .rpc-tree-arrow{transform:rotate(90deg);}
+.rpc-tree-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.rpc-tree-n{color:var(--ink-3);font-weight:400;font-variant-numeric:tabular-nums;}
+.rpc-tree-group{margin-left:11px;padding-left:5px;border-left:1px solid var(--line-2);}
+.rpc-tree-leaf{display:grid;grid-template-columns:12px minmax(0,1fr) auto;align-items:center;column-gap:6px;min-height:28px;padding:0 6px;border-radius:var(--r-sm);font-family:var(--mono);font-size:var(--fs-meta);cursor:pointer;outline:none;}
+.rpc-tree-leaf:hover,.rpc-tree-leaf:focus-visible{background:var(--hover);}
+.rpc-tree-check{display:inline-flex;}
+.rpc-tree-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.rpc-tree-leaf[aria-selected="true"] > .rpc-tree-name{font-weight:600;}
+.rpc-tree-hint{font-family:var(--sans);color:var(--ink-3);}
+.rpc-tree-note,.rpc-tree-empty{margin:0;padding:6px 6px 6px 24px;font-size:var(--fs-meta);line-height:16px;color:var(--ink-3);}
+.rpc-tree-empty{padding-left:6px;}
 /* C15: several runs in a row. More opens the members under line 2: one row per run, at least 32px, a hairline between
    rows; the number, the title, then what it builds on and its files. Line 4 names the branches after the source. */
 .rpc-members{list-style:none;margin:8px 0 0;padding:0;}

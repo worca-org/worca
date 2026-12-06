@@ -154,10 +154,12 @@ test('the refused card: the branch rule, the card\'s type, an unknown chat or ca
   assert.deepEqual(await door(ghostThread), await fromCard(ghostThread));
   const ghostCard = { askThreadId: thread.id, askCardId: 'card_0e0e0e0e' };
   assert.deepEqual(await fromCard(ghostCard), { status: 400, body: { error: 'unknown askCardId' } });
+  // A branch picked on the card wins over the one the card names: it starts, as the route's door does.
   const named = sequenceCard({ sourceBranch: branch });
-  assert.deepEqual(await fromCard(named, { sourceBranch: branch }), { status: 400, body: { error: 'This card already names its branch.' } });
-  assert.deepEqual(await door({ ...named, sourceBranch: branch }), await fromCard(named, { sourceBranch: branch }));
-  assert.equal(cardOf(named).state, 'proposed');
+  const picked = await fromCard(named, { sourceBranch: branch });
+  assert.equal(picked.status, 201, JSON.stringify(picked.body));
+  assert.equal(cardOf(named).state, 'started');
+  assert.deepEqual(await door({ ...named, sourceBranch: branch }), { status: 409, body: { error: 'card is started' } });
   assert.deepEqual(await fromCard({ askThreadId: '../x', askCardId: 'card_0e0e0e0e' }), { status: 400, body: { error: 'invalid askThreadId or askCardId' } });
 });
 

@@ -464,6 +464,22 @@ test('prepare: a throw while staging member 2 removes the folder member 1 staged
   assert.deepEqual(listSeqDirs(), before, 'the folder member 1 staged went with the throw');
 });
 
+test('prepare: syncBeforeStart rides the first run only; a plans-first sequence keeps it for its first build run', async () => {
+  const r = await prepareRunSequence(prepInput({ sourceBranch: 'main', syncBeforeStart: true }), fakeDeps());
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.prepared.members.map((m) => m.request.syncBeforeStart), [true, undefined]);
+  const none = await prepareRunSequence(prepInput({ sourceBranch: 'main' }), fakeDeps());
+  assert.deepEqual(none.prepared.members.map((m) => 'syncBeforeStart' in m.request), [false, false]);
+  const pf = await prepareRunSequence(prepInput({ workflowId: 'wf_build', sourceBranch: 'main', syncBeforeStart: true, members: undefined,
+    plansFirst: { workflowId: 'wf_default', prompt: 'Plan team accounts' } }), fakeDeps());
+  assert.equal(pf.ok, true, JSON.stringify(pf));
+  assert.equal(pf.prepared.members[0].request.syncBeforeStart, true);
+  assert.equal(pf.prepared.grow.syncBeforeStart, true);
+  const pfNone = await prepareRunSequence(prepInput({ workflowId: 'wf_build', sourceBranch: 'main', members: undefined,
+    plansFirst: { workflowId: 'wf_default', prompt: 'Plan team accounts' } }), fakeDeps());
+  assert.equal('syncBeforeStart' in pfNone.prepared.grow, false);
+});
+
 test('prepare: checkShared decides the shared settings every member carries, and its refusal stores nothing (M4, C1)', async () => {
   const seen = [];
   const checkShared = async (q) => { seen.push(q); return { shared: { ...q.shared, guardrailsId: 'normal' } }; };

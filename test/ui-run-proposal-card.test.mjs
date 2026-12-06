@@ -9,6 +9,7 @@ import { SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
 import { NEEDS_REPO_NOTE } from '../src/shared/no-project.mjs';
 import { RUN_PROPOSAL_BUILDER, buildRunProposalCard, buildRunSequenceCard, prefillFromProposal, registerRunProposalCard } from '../ui/public/chat/run-proposal-card.mjs';
 import { chatCardBuilder, _resetChatExtensions } from '../ui/public/chat/extensions.mjs';
+import { iconSvg } from '../ui/public/icons.mjs';
 import {
   IMPLEMENT_REVIEW, PROJECT_CARD, SCHEDULED_CARD, ISSUE_CARD, MODELS_CARD, WARNING_CARD, LARGE_CARD, WORKSPACE_CARD,
   proposalBlock,
@@ -24,7 +25,7 @@ function makeCtx(over = {}) {
   const dom = new JSDOM('<!doctype html><html><body><main id="m"></main></body></html>', { url: 'http://localhost/' });
   const doc = dom.window.document;
   if (over.git === false) doc.documentElement.dataset.git = 'off';
-  const rec = { starts: [], posts: [], announced: [], opened: [], confirms: [], focused: 0, branchReads: [], defaultsReads: [] };
+  const rec = { starts: [], posts: [], announced: [], opened: [], confirms: [], focused: 0, branchReads: [], branchOpts: [], defaultsReads: [] };
   const ctx = {
     doc, win: dom.window,
     threadId: () => TID,
@@ -34,7 +35,8 @@ function makeCtx(over = {}) {
     startRun: async (body) => { rec.starts.push(body); return over.startRun ? over.startRun(body, rec.starts.length) : { ok: true, data: { runId: 'run-1' } }; },
     runDefaults: async (target) => { rec.defaultsReads.push(target); return over.runDefaults ? over.runDefaults(target) : DEFAULTS; },
     tagRules: async () => (over.tagRules ? over.tagRules() : { dims: [], enforce: false }),
-    branchesOf: async (dir) => { rec.branchReads.push(dir); return over.branchesOf ? over.branchesOf(dir) : { status: 'ok', branches: ['main', 'dev'], current: 'main' }; },
+    branchesOf: async (dir, opts) => { rec.branchReads.push(dir); if (opts) rec.branchOpts.push(opts); return over.branchesOf ? over.branchesOf(dir) : { status: 'ok', branches: ['main', 'dev'], current: 'main' }; },
+    ...(over.cardPicks ? { cardPicks: over.cardPicks } : {}),
     cardOptions: async () => ({ projects: [{ path: '/repos/shareloom-app', name: 'shareloom-app', vcs: over.vcs || 'git' }],
       workflows: [{ ...IMPLEMENT_REVIEW, needsRepo: true }, { id: 'wf_auto', name: 'Auto', auto: true }],
       guardrails: [{ id: 'normal', name: 'Normal' }, { id: 'secure', name: 'Strict' }], workspaces: [], guardrailsDefault: 'normal' }),
@@ -87,7 +89,7 @@ test('the four lines: title, brief, project · workflow with its step dots, main
   assert.equal(c.q('.rpc-branch-from').textContent, 'main');
   assert.equal(c.q('.rpc-branch-head').textContent, 'fix/duplicate');
   assert.equal(c.q('.rpc-branch-tail').textContent, '-invites');
-  assert.equal(c.q('.rpc-branch-arrow').getAttribute('aria-hidden'), 'true');
+  assert.equal(c.q('.rpc-branch-arrow'), null, 'two rows: no arrow');
   assert.equal(c.q('.rpc-branch .sr-only').textContent, ' to ');
   assert.equal(c.q('.rpc-extra'), null, 'no extra line: nothing applies');
   assert.equal(c.q('.rpc-chips'), null, 'no chips at the defaults');
@@ -419,7 +421,7 @@ test('a branch needed: Pick a branch, the warning line, Start aria-disabled; a p
   const pick = c.q('.rpc-pick-branch');
   assert.ok(pick);
   assert.equal(pick.textContent, 'Pick a branch');
-  assert.equal(pick.getAttribute('aria-haspopup'), 'menu');
+  assert.equal(pick.getAttribute('aria-haspopup'), 'dialog');
   assert.equal(c.q('.rpc-extra').textContent, SOURCE_BRANCH_TEXT.pick);
   assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), 'true');
   click(c.q('.rpc-start'));
@@ -427,10 +429,10 @@ test('a branch needed: Pick a branch, the warning line, Start aria-disabled; a p
   assert.equal(c.rec.starts.length, 0, 'Start waits for the pick');
   click(pick);
   await settle();
-  const menu = c.doc.querySelector('[role="menu"]');
-  assert.equal(menu.getAttribute('aria-label'), 'Source branch');
-  const items = [...menu.querySelectorAll('[role="menuitemradio"]')];
-  assert.deepEqual(items.map((b) => b.textContent), ['main', 'dev']);
+  const pop = c.doc.querySelector('.rpc-tree-pop');
+  assert.equal(pop.getAttribute('aria-label'), 'Source branch');
+  const items = [...pop.querySelectorAll('.rpc-tree-leaf[data-from="local"]')];
+  assert.deepEqual(items.map((b) => b.dataset.name), ['main', 'dev']);
   click(items[1]);
   await settle();
   assert.equal(c.q('.rpc-pick-branch').textContent, 'dev');
@@ -439,6 +441,7 @@ test('a branch needed: Pick a branch, the warning line, Start aria-disabled; a p
   click(c.q('.rpc-start'));
   await settle();
   assert.equal(c.rec.starts[0].sourceBranch, 'dev');
+  assert.equal('syncBeforeStart' in c.rec.starts[0], false, 'a local pick leaves the sync to the project');
 });
 
 // #1820: a failed defaults read holds nothing back; the server checks the source branch again at Start.
@@ -451,7 +454,7 @@ test('the branch gate: Start waits while it loads; a failed defaults read asks f
   assert.equal(c.rec.starts.length, 0);
   answer(null);
   await settle();
-  assert.equal(c.q('.rpc-pick-branch'), null, 'a failed read: no picker');
+  assert.equal(c.q('.rpc-pick-branch').textContent, 'main', 'a failed read asks for nothing: the checked-out branch');
   assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), null);
   click(c.q('.rpc-start'));
   await settle();
@@ -465,7 +468,7 @@ test('fixed mode names the fixed branch and asks nothing; Start sends no branch 
   const fixed = { ...DEFAULTS, chatSourceBranch: { mode: 'fixed', source: 'project', branch: 'release/x', needs: [] } };
   const c = await paint({ ...PROJECT_CARD, sourceBranch: null }, { runDefaults: () => fixed });
   assert.equal(c.q('.rpc-branch-from').textContent, 'Fixed branch: release/x');
-  assert.equal(c.q('.rpc-pick-branch'), null);
+  assert.equal(c.q('.rpc-pick-branch').textContent, 'Fixed branch: release/x', 'the source can still be changed');
   assert.deepEqual(c.rec.branchReads, [], 'the checked-out branch is never read');
   assert.match(c.q('.rpc-branch').title, /^Fixed branch: release\/x → /);
   click(c.q('.rpc-start'));
@@ -634,6 +637,175 @@ test('no Shaper control anywhere: no button whose text names Shape or Shaper', a
   }
 });
 
+// ---- the branch block: two rows, and a source the person can change ----
+
+const REMOTE = { name: 'origin', branches: ['main', 'dev', 'release/2'] };
+const withRemote = () => ({ status: 'ok', branches: ['main', 'dev'], current: 'main', remote: REMOTE });
+const leaf = (c, from, name) => c.doc.querySelector(`.rpc-tree-leaf[data-from="${from}"][data-name="${name}"]`);
+
+const dots = (svg) => [...svg.querySelectorAll('circle')].map((d) => [d.getAttribute('cx'), d.getAttribute('cy')]);
+
+test('the branch block is two rows beside one drawing, one dot per row; another branch: its dot is on a line of its own', async () => {
+  const c = await paint(PROJECT_CARD);
+  const rows = c.qa('.rpc-branch > .rpc-branch-row');
+  assert.equal(rows.length, 2);
+  assert.ok(rows[0].classList.contains('is-from') && rows[1].classList.contains('is-to'));
+  assert.equal(rows[0].querySelector('.rpc-branch-from').textContent, 'main');
+  assert.equal(rows[1].querySelector('.rpc-branch-to').textContent, 'fix/duplicate-invites');
+  assert.equal(rows[0].querySelector('.rpc-branch-to'), null);
+  const graph = c.q('.rpc-branch > .rpc-branch-graph');
+  assert.equal(graph.getAttribute('aria-hidden'), 'true');
+  const svg = graph.querySelector('svg');
+  assert.deepEqual([svg.getAttribute('width'), svg.getAttribute('height')], ['14', '44'], 'as tall as the two rows and the gap between them');
+  assert.equal(graph.dataset.shape, 'fork');
+  assert.ok(svg.querySelector('.rpc-graph-spine'), 'the line the source branch is');
+  assert.ok(svg.querySelector('.rpc-graph-branch'), 'the line that leaves it');
+  // One dot per row, at the row's middle (10 and 34 of 44), and no other dot: the source's on the spine (3.5), the new
+  // branch's on its own line (10.5).
+  assert.deepEqual(dots(svg), [['3.5', '10'], ['10.5', '34']]);
+  assert.equal(c.qa('.rpc-branch-graph').length, 1, 'one drawing, not one per paint');
+  for (const r of rows) assert.equal(r.querySelector(':scope > .ic'), null, 'the rows have no icon of their own');
+});
+
+test('a run that makes no branch has one row, with the branch icon and no drawing', async () => {
+  const c = await paint({ ...PROJECT_CARD, featureBranch: null, memoryScope: 'project' });
+  const rows = c.qa('.rpc-branch > .rpc-branch-row');
+  assert.equal(rows.length, 1);
+  assert.equal(c.q('.rpc-branch-graph'), null);
+  assert.equal(rows[0].querySelector(':scope > .ic').innerHTML, iconSvg('git', 14));
+  assert.equal(c.q('.rpc-branch').title, 'main');
+});
+
+test('the second row when no new branch is named: the same branch, or a new branch', async () => {
+  const same = await paint({ ...PROJECT_CARD, sameAsSource: true, featureBranch: null });
+  assert.equal(same.q('.rpc-branch-row.is-to .rpc-branch-same').textContent, 'the same branch');
+  assert.equal(same.q('.rpc-branch').title, 'Commits onto main');
+  const none = await paint({ ...PROJECT_CARD, featureBranch: null });
+  assert.equal(none.q('.rpc-branch-row.is-to .rpc-branch-same').textContent, 'a new branch');
+  assert.equal(none.q('.rpc-branch').title, 'main → a new branch');
+  assert.equal(none.q('.rpc-branch-graph').dataset.shape, 'fork', 'a new branch is another branch');
+});
+
+test('a run on its source branch has another drawing: both dots on the spine, the work leaving it and merging back', async () => {
+  const same = await paint({ ...PROJECT_CARD, sameAsSource: true, featureBranch: null });
+  const graph = same.q('.rpc-branch > .rpc-branch-graph');
+  assert.equal(graph.dataset.shape, 'merge');
+  const svg = graph.querySelector('svg');
+  assert.ok(svg.querySelector('.rpc-graph-spine') && svg.querySelector('.rpc-graph-branch'));
+  assert.deepEqual(dots(svg), [['3.5', '10'], ['3.5', '34']], 'one dot per row, both on the one branch');
+  const other = await paint(PROJECT_CARD);
+  assert.notEqual(other.q('.rpc-branch-graph').innerHTML, graph.innerHTML, 'two drawings, told apart at a glance');
+});
+
+test('the source is a button, also on a card that names its branch; a branch under Local replaces it', async () => {
+  const c = await paint(PROJECT_CARD, { branchesOf: withRemote });
+  const pick = c.q('.rpc-branch-row.is-from .rpc-pick-branch');
+  assert.equal(pick.tagName, 'BUTTON');
+  assert.equal(pick.textContent, 'main');
+  assert.equal(pick.getAttribute('aria-label'), 'Source branch: main. Change');
+  assert.deepEqual(c.rec.branchReads, [], 'no branch list is read before the button is pressed');
+  click(pick);
+  await settle();
+  assert.deepEqual(c.rec.branchReads, ['/repos/shareloom-app', '/repos/shareloom-app'], 'the local list at once, the remote with its fetch');
+  assert.deepEqual(c.rec.branchOpts, [{ fresh: true }], 'only the remote read asks for a fetch');
+  const pop = c.doc.querySelector('.rpc-tree-pop');
+  assert.deepEqual([...pop.querySelectorAll('.rpc-tree-root')].map((r) => r.dataset.root), ['local', 'remote']);
+  assert.equal(leaf(c, 'local', 'main').getAttribute('aria-selected'), 'true', 'the card\'s branch is the one in use');
+  assert.equal(leaf(c, 'local', 'main').querySelector('.rpc-tree-hint').textContent, 'current');
+  click(leaf(c, 'local', 'dev'));
+  await settle();
+  assert.equal(c.q('.rpc-pick-branch').textContent, 'dev');
+  assert.equal(c.q('.rpc-branch').title, 'dev → fix/duplicate-invites');
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.rec.starts[0].sourceBranch, 'dev', 'the pick wins over the card\'s branch');
+  assert.equal('syncBeforeStart' in c.rec.starts[0], false);
+});
+
+test('a branch under Remote reads origin/<branch>, and Start sends it with syncBeforeStart', async () => {
+  const c = await paint(PROJECT_CARD, { branchesOf: withRemote });
+  click(c.q('.rpc-pick-branch'));
+  await settle();
+  click(c.doc.querySelector('.rpc-tree-root[data-root="remote"] > .rpc-tree-row'));
+  click(leaf(c, 'remote', 'release/2'));
+  await settle();
+  assert.equal(c.q('.rpc-pick-branch').textContent, 'origin/release/2');
+  assert.equal(c.q('.rpc-branch').title, 'origin/release/2 → fix/duplicate-invites');
+  click(c.q('.rpc-pick-branch'));
+  await settle();
+  assert.equal(leaf(c, 'remote', 'release/2').getAttribute('aria-selected'), 'true');
+  assert.equal(c.doc.querySelector('.rpc-tree-root[data-root="remote"]').getAttribute('aria-expanded'), 'true');
+  click(c.q('.rpc-pick-branch'));
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.rec.starts[0].sourceBranch, 'release/2');
+  assert.equal(c.rec.starts[0].syncBeforeStart, true);
+});
+
+test('a pick takes the lines about the old source away: the source warning, and a held line that names it', async () => {
+  const warned = await paint({ ...PROJECT_CARD, sourceWarning: 'main is 3 commits behind origin' }, { branchesOf: withRemote });
+  assert.equal(warned.q('.rpc-extra').textContent, 'Main is 3 commits behind origin');
+  click(warned.q('.rpc-pick-branch'));
+  await settle();
+  click(leaf(warned, 'local', 'dev'));
+  await settle();
+  assert.equal(warned.q('.rpc-extra'), null);
+
+  const why = 'Starts from main, a local-only branch. Choose origin/dev if this should ship on its own.';
+  const held = await paint(PROJECT_CARD, { branchesOf: withRemote }, { held: { code: 'confirm', why } });
+  assert.equal(held.q('.rpc-extra').textContent, why);
+  click(held.q('.rpc-pick-branch'));
+  await settle();
+  click(leaf(held, 'local', 'dev'));
+  await settle();
+  assert.equal(held.q('.rpc-extra'), null, 'the line named the branch that was replaced');
+
+  const other = await paint(PROJECT_CARD, { branchesOf: withRemote }, { held: { code: 'confirm', why: 'This deletes the old export. Check first.' } });
+  click(other.q('.rpc-pick-branch'));
+  await settle();
+  click(leaf(other, 'local', 'dev'));
+  await settle();
+  assert.equal(other.q('.rpc-extra').textContent, 'This deletes the old export. Check first.', 'a line about something else stays');
+});
+
+test('the pick is the host\'s (ctx.cardPicks): a card built again for the same block shows it and sends it', async () => {
+  const cardPicks = new Map();
+  const c = await paint(PROJECT_CARD, { branchesOf: withRemote, cardPicks });
+  click(c.q('.rpc-pick-branch'));
+  await settle();
+  click(leaf(c, 'local', 'dev'));
+  await settle();
+  assert.deepEqual(cardPicks.get(c.block.id), { from: 'local', name: 'dev' });
+  c.made.dispose();
+  const again = buildRunProposalCard(c.block, c.ctx);
+  c.doc.getElementById('m').replaceChildren(again.el);
+  await settle();
+  assert.equal(again.el.querySelector('.rpc-pick-branch').textContent, 'dev');
+  click(again.el.querySelector('.rpc-start'));
+  await settle();
+  assert.equal(c.rec.starts[0].sourceBranch, 'dev');
+  again.handle.blockChanged({ ...c.block, state: 'started', runId: 'run-1' });
+  assert.equal(cardPicks.has(c.block.id), false, 'an answered card keeps no pick');
+  again.dispose();
+});
+
+test('a workspace card has no source button, and its two rows all the same', async () => {
+  const ws = await paint(WORKSPACE_CARD);
+  assert.equal(ws.q('.rpc-pick-branch'), null);
+  assert.equal(ws.qa('.rpc-branch-row').length, 2, 'the two rows all the same');
+});
+
+test('Advanced opens New run with the picked branch', async () => {
+  const c = await paint(PROJECT_CARD, { branchesOf: withRemote });
+  click(c.q('.rpc-pick-branch'));
+  await settle();
+  click(leaf(c, 'local', 'dev'));
+  await settle();
+  click(c.q('.rpc-adv'));
+  await settle();
+  assert.equal(c.rec.opened[0].sourceBranch, 'dev');
+});
+
 test('Tab order: More, the branch button, Advanced, Decline, Start', async () => {
   const ask = { ...DEFAULTS, chatSourceBranch: { mode: 'require', source: 'project', needs: [{ key: 'k', name: 'shareloom-app' }] } };
   const c = await paint({ ...PROJECT_CARD, sourceBranch: null }, { runDefaults: () => ask });
@@ -641,14 +813,14 @@ test('Tab order: More, the branch button, Advanced, Decline, Start', async () =>
     ['rpc-more', 'rpc-pick-branch', 'rpc-adv', 'rpc-decline', 'rpc-start']);
 });
 
-test('dispose closes an open branch menu', async () => {
+test('dispose closes an open branch picker', async () => {
   const ask = { ...DEFAULTS, chatSourceBranch: { mode: 'require', source: 'project', needs: [{ key: 'k', name: 'shareloom-app' }] } };
   const c = await paint({ ...PROJECT_CARD, sourceBranch: null }, { runDefaults: () => ask });
   click(c.q('.rpc-pick-branch'));
   await settle();
-  assert.ok(c.doc.querySelector('[role="menu"]'));
+  assert.ok(c.doc.querySelector('.rpc-tree-pop'));
   c.made.dispose();
-  assert.equal(c.doc.querySelector('[role="menu"]'), null);
+  assert.equal(c.doc.querySelector('.rpc-tree-pop'), null);
 });
 
 // Review cycle 1, issue 6 and minor 5: a late answer meets a card that moved on in another tab.

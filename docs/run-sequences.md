@@ -55,10 +55,11 @@ POST /api/run-sequences
 - A card of another kind answers 400 "This card does not propose a run sequence."; a card that was already started,
   declined or replaced answers 409 `card is <state>`. While one press is being started, another press of the same card
   answers 409 "This card is being started.", so two presses start one sequence.
-- **The branch rule.** `sourceBranch` is taken only when the card names no branch; a card that names one and a body
-  that names another (or the same one) answers 400 "This card already names its branch." When neither names one, the
-  project's **Chat runs: source branch** setting ([Runs](runs.md#chat-runs-source-branch)) decides, as for a run
-  card's Start:
+- **The branch rule.** `sourceBranch` in the body is the branch the person picked on the card: it wins over the one
+  the card names. `syncBeforeStart` (true or false; anything else answers 400 "syncBeforeStart must be true or false")
+  comes with a branch picked under **Remote**: the first run, and a plans-first sequence's first build run, start from
+  the remote's copy of that branch. When neither the body nor the card names a branch, the project's
+  **Chat runs: source branch** setting ([Runs](runs.md#chat-runs-source-branch)) decides, as for a run card's Start:
   - **Auto (HEAD)** (the default) and **Chat decides**: the sequence starts from the branch checked out in the
     project.
   - **Chat asks me**: the door answers 400 with `code: "source-branch-required"` and the project's key in `members`,

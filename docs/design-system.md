@@ -526,9 +526,12 @@ its own: `--panel`, a 1px `--line` hairline, the 12px corner (`--r-lg`), the sof
 (its only use) and 560px at most, on the column's left edge. Inside, 16px padding, Worca's font and colours, the 28px
 small buttons and the one 18px chip; no part is a pill and every inner corner is 4–6px or round (the step dots). The
 lines: the title (`--fs-section`, 600, one line); the brief clamped to two lines with More, or a tracker issue's chip and
-title; the meta line (`--fs-meta`, `--ink-2`): the target, a `·`, up to eight step dots and the workflow; the branch line
-(`--mono`, one row): the source (or Pick a branch), an arrow and the feature branch, whose head gives way first and whose
-tail stays; one extra line (a refusal, what to pick, a warning or the note: `--amber-ink-strong` or `--ink-2`, an icon
+title; the meta line (`--fs-meta`, `--ink-2`): the target, a `·`, up to eight step dots and the workflow; the branches
+(`--mono`, two 20px rows beside one 14px drawing with one filled 4px dot per row, at the row's middle, and no other dot:
+the source's dot is on the spine; the second row's is on a line of its own that leaves the spine when the work goes to
+another branch, and back on the spine, with the work's line leaving and merging back, when the run commits onto its
+source): the source, a button with a small arrow where it can be changed (or Pick a branch), then the feature branch,
+whose head gives way first and whose tail stays; one extra line (a refusal, what to pick, a warning or the note: `--amber-ink-strong` or `--ink-2`, an icon
 before it); then the actions row: Advanced, the chips of what differs from the defaults, and Decline and Start (or
 Schedule) on the right. Starting, Start keeps its width and fills left to right in `--on-ink-wash` (1.4s, held full under
 reduced motion) while every other control greys. Used by the run proposal card (`ui/public/chat/run-proposal-card.mjs`).

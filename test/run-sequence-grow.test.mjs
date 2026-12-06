@@ -122,6 +122,19 @@ test('four plans become members 2 to 5, each dependsOn moved up by one: a real r
   assert.deepEqual(sequenceOfPipeline(p.id), { id: made.id, title: 'Team accounts', position: 1, total: 4 });
 });
 
+test('a Grow that asks for the sync before the start gives it to member 2 alone (the first build run, on the source branch)', async () => {
+  const made = makeGrowing({ grow: { ...GROW, syncBeforeStart: true } });
+  planned(made);
+  const w = fakeDeps((id) => indexOf(id, FOUR));
+  await growSequences({ now: T0 + 1000, deps: w.deps });
+  assert.equal(ticketAt(made.id, 2).request.syncBeforeStart, true);
+  for (const k of [3, 4, 5]) assert.equal('syncBeforeStart' in ticketAt(made.id, k).request, false, `member ${k}`);
+  const plain = makeGrowing();
+  planned(plain);
+  await growSequences({ now: T0 + 2000, deps: w.deps });
+  assert.equal('syncBeforeStart' in ticketAt(plain.id, 2).request, false);
+});
+
 test('member 2 is due now on the source branch, 3 to 5 wait under hold, each after the ticket before, from its branch', async () => {
   const made = makeGrowing();
   planned(made);

@@ -57,7 +57,7 @@ const DOOR_KEYS = new Set(['title', 'projectKey', 'sourceBranch', 'pr', 'workflo
   'guardrailsId', 'engine', 'execEnv', 'tags', 'labels', 'nightMode', 'mock', 'overlay']);
 const SHARED_KEYS = ['guardrailsId', 'engine', 'execEnv', 'tags', 'labels', 'nightMode', 'mock', 'overlay'];
 /** The card's door body (C4): everything else is read from the stored card. */
-const CARD_DOOR_KEYS = new Set(['askThreadId', 'askCardId', 'sourceBranch']);
+const CARD_DOOR_KEYS = new Set(['askThreadId', 'askCardId', 'sourceBranch', 'syncBeforeStart']);
 /** Cards whose door is between its first check and its flip ("<thread>:<card>"): a second press meets it. */
 const cardsStarting = new Set();
 
@@ -205,28 +205,31 @@ const isAskId = (v) => typeof v === 'string' && ASK_ID_RE.test(v);
 const cardDoor = (b) => Object.hasOwn(b, 'askThreadId') || Object.hasOwn(b, 'askCardId');
 
 /**
- * The card's door (C4, 04-2): `{ askThreadId, askCardId, sourceBranch? }` starts the sequence a stored `run-sequence`
- * card proposes, under "Chat runs: source branch" (D19), and flips the card to `started` with `sequenceId`. The route
- * checks the body's shape; startSequenceFromCard does the rest, as the person who pressed.
+ * The card's door (C4, 04-2): `{ askThreadId, askCardId, sourceBranch?, syncBeforeStart? }` starts the sequence a stored
+ * `run-sequence` card proposes, under "Chat runs: source branch" (D19), and flips the card to `started` with
+ * `sequenceId`. `sourceBranch` is the branch the person picked on the card; `syncBeforeStart` comes with one picked
+ * under Remote. The route checks the body's shape; startSequenceFromCard does the rest, as the person who pressed.
  */
 async function startFromCard(req, res, b) {
   for (const k of Object.keys(b)) if (!CARD_DOOR_KEYS.has(k)) return badRequest(res, `unknown field "${k}"`);
   if (!Object.hasOwn(b, 'askThreadId') || !Object.hasOwn(b, 'askCardId')) return badRequest(res, 'askThreadId and askCardId must be provided together');
   const { askThreadId: threadId, askCardId: cardId } = b;
   if (!isAskId(threadId) || !isAskId(cardId)) return badRequest(res, 'invalid askThreadId or askCardId');   // Δ1, before any read
-  const a = await startSequenceFromCard({ threadId, cardId, actor: actorOf(req), sourceBranch: b.sourceBranch });
+  if (b.syncBeforeStart !== undefined && b.syncBeforeStart !== null && typeof b.syncBeforeStart !== 'boolean') return badRequest(res, 'syncBeforeStart must be true or false');
+  const a = await startSequenceFromCard({ threadId, cardId, actor: actorOf(req), sourceBranch: b.sourceBranch, syncBeforeStart: b.syncBeforeStart });
   res.status(a.status).json(a.body);
 }
 
 /**
  * The sequence card's door without a request (chat flow C6): what the card's door does after the body's shape check —
  * the card's type and state, the one-start lock, the branch rule, prepare, the re-check, the create, the flip (which
- * also clears `starting` and `held`, C4) and what created() does after. Reads no viewer: `actor` is the person the
- * start is for. Answers the draining 503 too, so a start made in-process cannot pass a drain. A throw stays a throw
+ * also clears `starting` and `held`, C4) and what created() does after. The branch rule: a branch picked on the card
+ * (`sourceBranch`) wins over the one the card names; with neither, "Chat runs: source branch" decides. Reads no viewer:
+ * `actor` is the person the start is for. Answers the draining 503 too, so a start made in-process cannot pass a drain. A throw stays a throw
  * (createPreparedSequence rethrows): the route answers it 500, the chat's starter reads it as a refusal.
  * → { status: 201, body: { id } } | { status: 400|409|422|503, body: { error, code?, fields?, members? } }
  */
-export async function startSequenceFromCard({ threadId, cardId, actor = null, sourceBranch = null } = {}) {
+export async function startSequenceFromCard({ threadId, cardId, actor = null, sourceBranch = null, syncBeforeStart = null } = {}) {
   const bad = (error) => ({ status: 400, body: { error } });
   if (DRAIN.on) return { status: 503, body: DRAIN_REFUSAL };
   if (!isAskId(threadId) || !isAskId(cardId)) return bad('invalid askThreadId or askCardId');   // Δ1, before any read
@@ -240,7 +243,6 @@ export async function startSequenceFromCard({ threadId, cardId, actor = null, so
   if (cardsStarting.has(key)) return { status: 409, body: { error: 'This card is being started.' } };
   let picked = sourceBranch === undefined || sourceBranch === null ? null : sourceBranch;
   const cardBranch = typeof card.sourceBranch === 'string' && card.sourceBranch.trim() ? card.sourceBranch : null;
-  if (cardBranch && picked !== null) return bad('This card already names its branch.');
   cardsStarting.add(key);   // set before the first await: a second press meets it
   try {
     if (!cardBranch && picked === null) {
@@ -250,7 +252,7 @@ export async function startSequenceFromCard({ threadId, cardId, actor = null, so
       if (refused) return { status: 400, body: refused };
       picked = asked.sourceBranch ?? null;
     }
-    const r = await prepareRunSequence(sequenceInputFromCard(card, { threadId, cardId, actor, sourceBranch: picked }), prepareDeps());
+    const r = await prepareRunSequence(sequenceInputFromCard(card, { threadId, cardId, actor, sourceBranch: picked, syncBeforeStart }), prepareDeps());
     if (!r.ok) return refusalOf(r);
     // The card may have been started elsewhere (its own Start) during the awaits: nothing starts twice.
     const now = findCard(threadId, cardId);

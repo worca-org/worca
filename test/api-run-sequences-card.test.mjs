@@ -123,9 +123,13 @@ test('sequenceInputFromCard: members in position order, a plan through planInput
     members: [{ title: 'A', prompt: 'Do A', dependsOn: [] }, { title: 'B', plan: { file: 'docs/b.md' }, dependsOn: [1], workflowId: 'wf_y' }],
     askThreadId: 'ask_00000001', askCardId: 'card_00000001', actor: 'pat',
   });
-  // The card's branch wins; the picked one is used only when the card names none.
-  assert.equal(sequenceInputFromCard({ ...card, sourceBranch: 'main' }, { threadId: 't', cardId: 'c', sourceBranch: 'dev' }).sourceBranch, 'main');
+  // The branch picked on the card wins over the one the card names; none picked: the card's.
+  assert.equal(sequenceInputFromCard({ ...card, sourceBranch: 'main' }, { threadId: 't', cardId: 'c', sourceBranch: 'dev' }).sourceBranch, 'dev');
+  assert.equal(sequenceInputFromCard({ ...card, sourceBranch: 'main' }, { threadId: 't', cardId: 'c' }).sourceBranch, 'main');
   assert.equal(sequenceInputFromCard(card, { threadId: 't', cardId: 'c', sourceBranch: 'dev' }).sourceBranch, 'dev');
+  // A pick under Remote asks for the sync before the start; nothing else carries the key.
+  assert.equal(sequenceInputFromCard(card, { threadId: 't', cardId: 'c', sourceBranch: 'dev', syncBeforeStart: true }).syncBeforeStart, true);
+  assert.equal('syncBeforeStart' in sequenceInputFromCard(card, { threadId: 't', cardId: 'c', sourceBranch: 'dev' }), false);
   // A run's plan keeps its files; a card with no settings shares nothing.
   const fromRun = sequenceInputFromCard({ members: [{ position: 1, title: 'R', plan: { from: 'run', run: 'ab12cd34', path: 'p.md', files: ['x.md'] } }] },
     { threadId: 't', cardId: 'c' });
@@ -347,16 +351,32 @@ test('the picked branch is used when the card names none', async () => {
   assert.equal(cardOf(link).sequenceId, r.body.id);
 });
 
-test('a card that names a branch refuses another in the body', async () => {
+test('a branch in the body wins over the one the card names (the person picked another on the card)', async () => {
+  const link = sequenceCard({ sourceBranch: branch });
+  const r = await door({ ...link, sourceBranch: PICKED });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(seqRow(r.body.id).source_branch, PICKED);
+  assert.equal(ticketRequest(memberRows(r.body.id)[0].ticket_id).sourceBranch, PICKED);
+  assert.equal(cardOf(link).state, 'started');
+});
+
+test('syncBeforeStart in the body rides the first run only (a branch picked under Remote); anything but a boolean is refused', async () => {
   const link = sequenceCard({ sourceBranch: branch });
   const before = counts();
-  for (const sourceBranch of [PICKED, branch]) {
-    const r = await door({ ...link, sourceBranch });
-    assert.equal(r.status, 400);
-    assert.deepEqual(r.body, { error: 'This card already names its branch.' });
-  }
-  assert.equal(cardOf(link).state, 'proposed');
+  const bad = await door({ ...link, sourceBranch: PICKED, syncBeforeStart: 'yes' });
+  assert.equal(bad.status, 400);
+  assert.deepEqual(bad.body, { error: 'syncBeforeStart must be true or false' });
   assert.deepEqual(counts(), before);
+  const r = await door({ ...link, sourceBranch: PICKED, syncBeforeStart: true });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const rows = memberRows(r.body.id);
+  assert.equal(ticketRequest(rows[0].ticket_id).syncBeforeStart, true);
+  assert.equal(ticketRequest(rows[0].ticket_id).sourceBranch, PICKED);
+  assert.equal('syncBeforeStart' in ticketRequest(rows[1].ticket_id), false, 'a later run starts on the branch of the one before');
+  const plain = sequenceCard({ sourceBranch: branch });
+  const p = await door(plain);
+  assert.equal(p.status, 201, JSON.stringify(p.body));
+  assert.equal('syncBeforeStart' in ticketRequest(memberRows(p.body.id)[0].ticket_id), false, 'nothing picked: the project\'s own sync setting');
 });
 
 test("no branch under 'Chat asks me' is refused with sourceBranchRefusal, and nothing is queued", async () => {

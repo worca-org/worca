@@ -5,12 +5,16 @@
 // what the card named (runBodyFromCard); the server's flip frame, never this card, shows the run once it starts.
 // After an answer the same element is one line (C10, 05-3): the run's dot and word with View run, Declined with Undo,
 // Superseded with See newer, Scheduled with Edit, or Not started. The handle takes every state change in place.
+// The branches are two rows beside one drawing: where the run starts, on the spine, and where its work goes, on the
+// branch that leaves the spine and merges back into it. The source of one project is a button: it opens the branch
+// picker (chat/branch-tree.mjs: Local and Remote, each with its branches), and the branch picked there is the one Start
+// sends, whatever the card named.
 import { registerChatCard } from './extensions.mjs';
 import { icon } from '../icons.mjs';
 import { renderStatusDot } from '../status-dot.mjs';
 import { createRunLineRow } from './run-line-row.mjs';
 import { RUN_REREAD_MS } from './run-source.mjs';
-import { toggleMenu } from '../workflows/menu.mjs';
+import { openBranchTree } from './branch-tree.mjs';
 import { gitOn } from '../git-gate.mjs';
 import { projectKind } from '../run-kind.mjs';
 import { actionError } from '../action-errors.mjs';
@@ -97,11 +101,142 @@ function failureText(what, r) {
   return String((r && r.error) || '');
 }
 
+/** A branch picked on the card, as the card reads it: its name under Local, `<remote>/<name>` under Remote. */
+const pickText = (pick) => (pick.from === 'remote' ? `${pick.remote || 'origin'}/${pick.name}` : pick.name);
+/** What Start adds for a picked branch: its name, and for one under Remote the sync that starts the run from the
+ *  remote's copy (a branch under Local leaves the sync to the project's own setting, as a named branch does). */
+const pickStart = (pick) => ({ sourceBranch: pick.name, ...(pick.from === 'remote' ? { syncBeforeStart: true } : {}) });
+/** Whether a sentence names this branch as a word of its own (never as a part of another name). */
+function namesBranch(text, name) {
+  if (!text || !name) return false;
+  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^A-Za-z0-9_/-])${esc}($|[^A-Za-z0-9_/-])`).test(text);
+}
+
+/**
+ * The drawings beside the two branch rows, 14 by 44: two 20px rows and the 4px between them, in the icon set's stroke
+ * (2 of 24 at 14px). Each row has one dot, at its middle (10 and 34), and there is no other dot: a dot's row says
+ * which line of text it is, its column says which branch. The spine (3.5) is the source branch, its dot by the first
+ * row.
+ *   fork:  the work goes to another branch. A line leaves the spine and ends at the second row's dot, on a column of
+ *          its own (10.5); the spine goes on past it.
+ *   merge: the run commits onto its source branch. The second row's dot is on the spine too; the work leaves the
+ *          spine and comes back into it.
+ * The markup is this module's own literal, never data.
+ */
+const GRAPH_OPEN = '<svg width="14" height="44" viewBox="0 0 14 44" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">';
+/** A row's dot: filled, 4px, so it reads as that row's mark at a glance (the step dots of the line above are filled too). */
+const DOT = '<circle r="2" fill="currentColor" stroke="none" ';
+const BRANCH_GRAPHS = Object.freeze({
+  fork: `${GRAPH_OPEN}<path class="rpc-graph-spine" d="M3.5 12v30"></path>`
+    + '<path class="rpc-graph-branch" d="M3.5 13c0 6 7 5 7 11v8"></path>'
+    + `${DOT}cx="3.5" cy="10"></circle>${DOT}cx="10.5" cy="34"></circle></svg>`,
+  merge: `${GRAPH_OPEN}<path class="rpc-graph-spine" d="M3.5 12v20"></path>`
+    + '<path class="rpc-graph-branch" d="M3.5 12c0 4 7 2.5 7 6.5v7c0 4-7 2.5-7 6.5"></path>'
+    + `${DOT}cx="3.5" cy="10"></circle>${DOT}cx="3.5" cy="34"></circle></svg>`,
+});
+
+/**
+ * The branch block of a proposed card (C9b), two rows beside one drawing (BRANCH_GRAPHS), each row by its dot: the
+ * source, and where the work goes (another branch, or the source itself: the two have different drawings). A run that
+ * makes no branch has the first row alone, with the branch icon. The card says what each row reads (`paint`); this keeps the elements, so the source button and its
+ * focus stay through every repaint, and it opens the branch picker under that button. The local branches are read once
+ * per card, on the first need; the remote's on every opening (the server keeps its fetch 45 s).
+ * `onPick({ from, name, remote? })` gets the branch a person picked.
+ */
+function createBranchBlock({ doc, ctx, projectDir, isIdle, onPick }) {
+  const make = (tag, cls, text) => {
+    const n = doc.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+  const el = make('div', 'rpc-branch');
+  const fromRow = make('div', 'rpc-branch-row is-from');
+  const toRow = make('div', 'rpc-branch-row is-to');
+  const from = make('span', 'rpc-branch-from');
+  const to = make('span', 'sr-only', ' to ');
+  const pick = make('button', 'rpc-pick-branch');
+  pick.type = 'button';
+  pick.setAttribute('aria-haspopup', 'dialog');
+  pick.setAttribute('aria-expanded', 'false');
+  pick.addEventListener('click', () => { void open(); });
+  const graph = make('span', 'rpc-branch-graph');
+  graph.setAttribute('aria-hidden', 'true');
+  el.appendChild(fromRow);
+  let lone = null;   // the first row stands alone, with its own icon (null: nothing painted yet)
+  let local = null;
+  let menu = null;
+  let opening = false;
+  let inUse = null;
+  const read = (...opts) => (typeof ctx.branchesOf === 'function'
+    ? Promise.resolve().then(() => ctx.branchesOf(projectDir, ...opts)).catch(() => null) : Promise.resolve(null));
+  /** The local branches and the checked-out one, read once; a read that failed is made again at the next need. */
+  function branches() {
+    if (!local) {
+      const mine = read().then((b) => { if ((!b || b.status === 'failed') && local === mine) local = null; return b; });
+      local = mine;
+    }
+    return local;
+  }
+  const showing = () => Boolean(menu) && menu.el.isConnected;
+  function close() { if (showing()) menu.close(); menu = null; }
+  async function open() {
+    if (opening || !isIdle()) return;
+    if (showing()) { close(); return; }   // the button's second press closes its popover
+    opening = true;
+    try {
+      const remote = read({ fresh: true }).then((b) => (b && b.remote) || null);
+      const b = await branches();
+      if (!isIdle() || !pick.isConnected) return;
+      const names = b && Array.isArray(b.branches) ? b.branches : [];
+      menu = openBranchTree({ doc, anchor: pick, local: names, current: b && b.current && b.current !== 'HEAD' ? b.current : null, remote,
+        picked: inUse, localNote: b && b.status === 'empty' ? SOURCE_BRANCH_TEXT.empty : SOURCE_BRANCH_TEXT.failed, onPick });
+    } finally { opening = false; }
+  }
+  return {
+    el,
+    branches,
+    close,
+    /**
+     * @param {object} o
+     * @param {string} o.source  what the first row reads
+     * @param {boolean} o.canPick  the source is a button
+     * @param {boolean} o.needed  nothing is picked yet and Start waits for it (the button is the row's call to act)
+     * @param {Node|null} o.dest  the second row's words; null: no second row
+     * @param {boolean} o.merges  the work goes back onto the source branch itself (the merge drawing, not the fork)
+     * @param {string} o.tip  the block's tooltip
+     * @param {{from:string, name:string}|null} o.inUse  the branch the picker marks as the one in use
+     */
+    paint({ source, canPick, needed = false, dest = null, merges = false, tip = '', inUse: use = null }) {
+      inUse = use;
+      from.textContent = source;
+      if (canPick) {
+        if (from.parentNode !== pick) pick.replaceChildren(from, icon(doc, 'chevron-down', 12, 'ic rpc-pick-arrow'));
+        pick.classList.toggle('is-needed', needed);
+        if (needed) pick.removeAttribute('aria-label'); else pick.setAttribute('aria-label', `Source branch: ${source}. Change`);
+      } else close();
+      const shown = canPick ? pick : from;
+      const alone = !dest;
+      if (shown.parentNode !== fromRow || alone !== lone) fromRow.replaceChildren(...(alone ? [icon(doc, 'git', 14)] : []), shown);
+      lone = alone;
+      if (dest) {
+        const shape = merges ? 'merge' : 'fork';
+        if (graph.dataset.shape !== shape) { graph.dataset.shape = shape; graph.innerHTML = BRANCH_GRAPHS[shape]; }
+        if (graph.parentNode !== el) el.prepend(graph);
+        toRow.replaceChildren(to, dest);
+        if (toRow.parentNode !== el) el.appendChild(toRow);
+      } else { graph.remove(); toRow.remove(); }
+      el.title = tip;
+    },
+  };
+}
+
 /**
  * New run's prefill from the stored card (C14: the 05-2b and 05-6 keys). Every setting the proposal holds comes along:
  * the per-agent models as a rerun hold with no run id (the run-only lane, never `rerunOf`), or the preset alone when
  * the card names one; the PR choice, the schedule, the plan, the chat's requirements, and the card link, so a start
- * there marks the card started. `sourceBranch` is a branch the person picked on the card.
+ * there marks the card started. `sourceBranch` is a branch the person picked on the card: it wins over the card's own.
  * @returns {Promise<object>}
  */
 export async function prefillFromProposal(block, ctx, { sourceBranch = '' } = {}) {
@@ -130,7 +265,7 @@ export async function prefillFromProposal(block, ctx, { sourceBranch = '' } = {}
     p.sourceBranch = card.sourceBranch || sourceBranch || '';
     if (isObject(card.sourceBranchByKey)) p.sourceBranchByKey = { ...card.sourceBranchByKey };
   } else if (target === 'project') {
-    p.sourceBranch = card.sourceBranch || sourceBranch || '';
+    p.sourceBranch = sourceBranch || card.sourceBranch || '';
     p.projectDir = card.projectDir;
   }
   const files = Array.isArray(card.attachments) ? card.attachments.filter((a) => a && a.id) : [];
@@ -148,6 +283,7 @@ export async function prefillFromProposal(block, ctx, { sourceBranch = '' } = {}
     for (const k of ['workflowId', 'guardrailsId', 'engine', 'execEnv', 'tags', 'sourceBranch', 'sourceBranchByKey', 'featureBranch', 'sameAsSource']) {
       if (sent[k] !== undefined) over[k] = Array.isArray(sent[k]) ? sent[k].slice() : isObject(sent[k]) ? { ...sent[k] } : sent[k];
     }
+    if (target === 'project' && sourceBranch) over.sourceBranch = sourceBranch;
     p.overPreset = over;
   }
   else if (sent.overlay && isObject(sent.overlay.nodes)) {
@@ -208,11 +344,13 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
   const target = cardTarget(card);
   const scheduled = isScheduled(card);
   const holds = ctx.cardHolds || createCardHolds();
+  // A branch picked on the card is the host's, per card id (as the holds are): a card built again shows it.
+  const picks = ctx.cardPicks instanceof Map ? ctx.cardPicks : new Map();
   const st = {
     dead: false, starting: false, declining: false, opening: false,
-    refusal: '', forced: null, picked: '', menu: null,
+    refusal: '', forced: null, pick: picks.get(block.id) || null,
     gate: undefined, defaults: undefined, options: null, tags: null, folder: false,
-    current: '', branches: null,
+    current: '',
   };
   const make = (tag, cls, text) => {
     const n = doc.createElement(tag);
@@ -334,8 +472,9 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
   full.appendChild(meta);
   paintSteps();
 
-  // Line 4: the branches (C9b), and the extra line (C9c); both left out when empty.
-  const branch = make('p', 'rpc-branch');
+  // Line 4: the branches (C9b), two rows, and the extra line (C9c); both left out when empty.
+  const branchBlock = createBranchBlock({ doc, ctx, projectDir: card.projectDir, isIdle: () => !st.dead && !st.starting, onPick: setPick });
+  const branch = branchBlock.el;
   const extra = make('p', 'rpc-extra');
   const actions = make('div', 'rpc-actions');
   full.appendChild(actions);
@@ -425,52 +564,50 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     return needs.filter((n) => n && !(n.key && byKey[n.key])).map((n) => n.name || n.key);
   }
   function loadCurrent() {
-    need('branchesOf', card.projectDir).then((b) => {
+    branchBlock.branches().then((b) => {
       if (st.dead || !b) return;
       if (b.current && b.current !== 'HEAD') { st.current = b.current; paint(); }
     });
   }
-  function branchList() {
-    if (!st.branches) st.branches = need('branchesOf', card.projectDir);
-    return st.branches;
+  /** The source is one branch of one project, so the person can change it here (a workspace's are in Advanced; a run
+   *  on the branch of the run before it has none to pick). */
+  function changeable() { return target === 'project' && branchShown() && !chainsOnPrevious(card); }
+  /** The branch the card starts from when the person picks nothing, or '' while only the server knows it. */
+  function ownSource() { return card.sourceBranch || (fixedSource() ? String(st.gate.branch || '') : st.current) || ''; }
+  /** A branch picked in the picker; null takes the pick back. Kept by the host, so a card built again has it. */
+  function setPick(pick) {
+    st.pick = pick || null;
+    if (st.pick) { picks.set(block.id, st.pick); st.forced = null; } else picks.delete(block.id);
+    paint();
   }
-  async function openPicker(anchor) {
-    if (st.starting) return;
-    const b = await branchList();
-    if (st.dead || !anchor.isConnected) return;
-    const names = b && Array.isArray(b.branches) ? b.branches : [];
-    const items = names.length
-      ? names.map((name) => ({ label: name, checked: name === st.picked, onSelect: () => { st.picked = name; st.forced = null; paint(); } }))
-      : [{ label: b && b.status === 'empty' ? SOURCE_BRANCH_TEXT.empty : SOURCE_BRANCH_TEXT.failed, disabled: true }];
-    st.menu = toggleMenu({ doc, anchor, items, label: 'Source branch' });
-  }
-  function paintBranch() {
-    if (!branchShown()) { branch.remove(); return; }
-    let source;
-    let sourceText;
-    if (card.sourceBranch) source = sourceText = card.sourceBranch;
-    else if (target === 'workspace') sourceText = 'current branches';
-    else if (needsPick() || (st.picked && gateApplies())) source = sourceText = st.picked;
-    else if (fixedSource()) sourceText = fixedBranchLabel(st.gate.branch);
-    else sourceText = st.current || 'current branch';
-    const parts = [icon(doc, 'git', 14)];
-    if (target === 'project' && !card.sourceBranch && gateApplies() && (needsPick() || st.picked)) {
-      const pick = button('link-btn rpc-pick-branch', st.picked || 'Pick a branch');
-      pick.setAttribute('aria-haspopup', 'menu');
-      pick.addEventListener('click', () => openPicker(pick));
-      parts.push(pick);
-    } else parts.push(make('span', 'rpc-branch-from', sourceText));
-    const feature = card.sameAsSource === true ? '' : String(card.featureBranch || '');
-    const shown = source || sourceText;
+  /** Where the run's work goes, as the second row reads it: `{ node, text }`, or null when the run makes no branch. */
+  function destOf() {
+    const words = (text) => ({ node: make('span', 'rpc-branch-same', text), text });
+    if (card.sameAsSource === true) return words('the same branch');
+    const feature = String(card.featureBranch || '');
     if (feature) {
-      const arrow = make('span', 'rpc-branch-arrow', '→');
-      arrow.setAttribute('aria-hidden', 'true');
       const [head, tail] = splitBranchTail(feature);
       const to = make('span', 'rpc-branch-to');
       to.append(make('span', 'rpc-branch-head', head), make('span', 'rpc-branch-tail', tail));
-      parts.push(arrow, make('span', 'sr-only', ' to '), to);
+      return { node: to, text: feature };
     }
-    let tip = card.sameAsSource === true ? `Commits onto ${shown}` : feature ? `${shown} → ${feature}` : shown;
+    if (card.memoryScope) return null;   // a memory run writes notes, never a branch
+    return words(target === 'workspace' ? 'a new branch in each repo' : 'a new branch');
+  }
+  function paintBranch() {
+    if (!branchShown()) { branchBlock.close(); branch.remove(); return; }
+    const canPick = changeable();
+    const picked = canPick ? st.pick : null;
+    const needed = canPick && !picked && needsPick();
+    let source;
+    if (picked) source = pickText(picked);
+    else if (card.sourceBranch) source = card.sourceBranch;
+    else if (target === 'workspace') source = 'current branches';
+    else if (needed) source = 'Pick a branch';
+    else if (fixedSource()) source = fixedBranchLabel(st.gate.branch);
+    else source = st.current || 'current branch';
+    const dest = destOf();
+    let tip = card.sameAsSource === true ? `Commits onto ${source}` : dest ? `${source} → ${dest.text}` : source;
     if (target === 'workspace' && isObject(card.sourceBranchByKey)) {
       const members = Array.isArray(card.members) ? card.members : [];
       for (const [key, br] of Object.entries(card.sourceBranchByKey)) {
@@ -478,17 +615,13 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
         tip += ` · ${name}: ${br}`;
       }
     }
-    const note = card.sourceRef ? sourceRefNote(card.sourceRef) : '';
+    // What the proposal read about its own branch (remote only, behind) says nothing about a picked one.
+    const note = !picked && card.sourceRef ? sourceRefNote(card.sourceRef) : '';
     if (note) tip += ` · ${note}`;
-    branch.title = tip;
-    // Keep the focused picker in place: a repaint that would only rebuild it leaves it alone.
-    const live = branch.querySelector('.rpc-pick-branch');
-    if (live && parts[1].classList.contains('rpc-pick-branch') && live.textContent === parts[1].textContent && doc.activeElement === live) {
-      if (!branch.isConnected) meta.after(branch);
-      return;
-    }
-    branch.replaceChildren(...parts);
-    if (!branch.isConnected) meta.after(branch);
+    const own = ownSource();
+    const inUse = picked || (own ? { from: card.sourceBranch && card.sourceRef && card.sourceRef.remoteOnly ? 'remote' : 'local', name: own } : null);
+    branchBlock.paint({ source, canPick, needed, dest: dest && dest.node, merges: card.sameAsSource === true, tip, inUse });
+    if (branch.parentNode !== full) meta.after(branch);
   }
 
   // ---- the extra line (C9c), the first that applies ----
@@ -503,22 +636,29 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
   }
   function blockers() {
     const out = [];
-    if (needsPick() && !st.picked) out.push(SOURCE_BRANCH_TEXT.pick);
+    if (needsPick() && !st.pick) out.push(SOURCE_BRANCH_TEXT.pick);
     const names = memberNeeds();
     if (names.length) out.push(`${SOURCE_BRANCH_TEXT.members(names)} Advanced has the branches.`);
     const tags = tagProblem();
     if (tags) out.push(`${tags}. Advanced has the tags.`);
     return out;
   }
+  /** A line about the branch the card came with is no longer true once the person picked another: one that names it. */
+  function replaced(text) {
+    const pick = changeable() ? st.pick : null;
+    const own = ownSource();
+    return Boolean(pick) && pickText(pick) !== own && namesBranch(text, own);
+  }
   function extraLine() {
     if (st.refusal) return { text: st.refusal, tone: 'warn', status: true };
     // Why Worca held the card (C4); a press of Start clears it, as it clears a refusal.
     const why = st.starting ? '' : heldWhy(cur);
-    if (why) return { text: why, tone: 'warn' };
+    if (why && !replaced(why)) return { text: why, tone: 'warn' };
     const b = blockers();
     if (b.length) return { text: b[0], tone: 'warn' };
     if (card.warning) return { text: String(card.warning), tone: 'warn' };
-    if (card.sourceWarning) return { text: upperFirst(String(card.sourceWarning)), tone: 'warn' };
+    // The proposal's line about its own source branch: gone with that branch.
+    if (card.sourceWarning && !(changeable() && st.pick)) return { text: upperFirst(String(card.sourceWarning)), tone: 'warn' };
     if (needsRepo()) return { text: NEEDS_REPO_NOTE, tone: 'warn' };
     if (card.note) return { text: String(card.note), tone: 'note' };
     return null;
@@ -600,8 +740,9 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
       st.refusal = `${e.title}: ${e.detail}`;
     } else if (r && r.code === 'source-branch-required') {
       st.starting = false;
+      st.pick = null;
+      picks.delete(block.id);
       st.forced = Array.isArray(r.members) ? r.members : [];
-      st.picked = '';
     } else {
       st.starting = false;
       st.refusal = r && r.plain ? String(r.error) : failureText(scheduled ? 'schedule the run' : 'start the run', r);
@@ -634,7 +775,8 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
       if (ex.extras.length) body.extras = ex.extras;
     }
     if (reqs.length) body.requirements = reqs;
-    if (target === 'project' && st.picked && !body.sourceBranch && !body.sourceFromPrevious) body.sourceBranch = st.picked;
+    // The branch picked on the card wins over the one the card named (a run on the branch of the one before has none).
+    if (st.pick && changeable() && !body.sourceFromPrevious) Object.assign(body, pickStart(st.pick));
     let r;
     try { r = await ctx.startRun(body); } catch (err) { r = { ok: false, error: 'network error', cause: err }; }
     settle(hold, r);
@@ -660,7 +802,7 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     if (st.dead || st.starting || st.declining || st.opening) return;
     st.opening = true;
     try {
-      const p = await prefillFromProposal(block, ctx, { sourceBranch: st.picked });
+      const p = await prefillFromProposal(block, ctx, { sourceBranch: st.pick && changeable() ? st.pick.name : '' });
       if (p && !st.dead) ctx.openNewRun(p);
     } catch (err) {
       if (!st.dead) { st.refusal = String((err && err.message) || err); paint(); }
@@ -825,8 +967,10 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     st.starting = false;
     st.declining = false;   // the answer came: an Undo back to proposed must find the card live
     st.refusal = '';        // an old refusal never waits behind a line for the next proposed paint
+    st.pick = null;         // an answered card keeps no pick: an Undo shows the proposal as it came
+    picks.delete(block.id);
     holds.releaseId(block.id);
-    if (st.menu && st.menu.el && st.menu.el.isConnected) st.menu.close();
+    branchBlock.close();
     full.hidden = true;
     root.removeAttribute('data-expanded');
     root.dataset.state = startingNow(cur) ? 'starting' : String(cur.state);
@@ -876,8 +1020,7 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     dispose() {
       st.dead = true;
       stopFollow();
-      if (st.menu && st.menu.el && st.menu.el.isConnected) st.menu.close();
-      st.menu = null;
+      branchBlock.close();
     },
   };
 }
@@ -932,8 +1075,10 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
   // Plans first (C16): the one member is the planning run; how many runs follow is known only once it planned.
   const plansFirst = isObject(card.plansFirst);
   const holds = ctx.cardHolds || createCardHolds();
-  const st = { dead: false, starting: false, declining: false, refusal: '', forced: false, picked: '', menu: null,
-    gate: undefined, defaults: undefined, current: '', branches: null };
+  // A branch picked on the card is the host's, per card id (as the holds are): a card built again shows it.
+  const picks = ctx.cardPicks instanceof Map ? ctx.cardPicks : new Map();
+  const st = { dead: false, starting: false, declining: false, refusal: '', forced: false, pick: picks.get(block.id) || null,
+    gate: undefined, defaults: undefined, current: '' };
   const make = (tag, cls, text) => {
     const el = doc.createElement(tag);
     if (cls) el.className = cls;
@@ -1012,8 +1157,9 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
   else meta.append(make('span', 'rpc-target', card.projectName || ''), sep(), make('span', 'rpc-seq-count', `${n} runs`), sep(), wf);
   full.appendChild(meta);
 
-  // Line 4 (C9b): the source, then one branch per run, each on the one before; the extra line (C9c).
-  const branch = make('p', 'rpc-branch');
+  // Line 4 (C9b), two rows: the source, then one branch per run, each on the one before; the extra line (C9c).
+  const branchBlock = createBranchBlock({ doc, ctx, projectDir: card.projectDir, isIdle: () => !st.dead && !st.starting, onPick: setPick });
+  const branch = branchBlock.el;
   const extra = make('p', 'rpc-extra');
   const actions = make('div', 'rpc-actions');
   full.appendChild(actions);
@@ -1039,7 +1185,7 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
     const g = d && d.chatSourceBranch;
     st.gate = g && Array.isArray(g.needs) ? g : null;
     if (gateApplies() && !needsPick() && !fixedSource()) {
-      need('branchesOf', card.projectDir).then((b) => {
+      branchBlock.branches().then((b) => {
         if (st.dead || !b || !b.current || b.current === 'HEAD') return;
         st.current = b.current;
         paint();
@@ -1060,44 +1206,36 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
   }
   /** #1820 "Fixed branch": member 1 starts from the project's Fixed branch (the door fills it in at Start). */
   function fixedSource() { return gateApplies() && Boolean(st.gate) && st.gate.mode === 'fixed'; }
-  async function openPicker(anchor) {
-    if (st.starting) return;
-    if (!st.branches) st.branches = need('branchesOf', card.projectDir);
-    const b = await st.branches;
-    if (st.dead || !anchor.isConnected) return;
-    const list = b && Array.isArray(b.branches) ? b.branches : [];
-    const items = list.length
-      ? list.map((name) => ({ label: name, checked: name === st.picked, onSelect: () => { st.picked = name; st.forced = false; paint(); } }))
-      : [{ label: b && b.status === 'empty' ? SOURCE_BRANCH_TEXT.empty : SOURCE_BRANCH_TEXT.failed, disabled: true }];
-    st.menu = toggleMenu({ doc, anchor, items, label: 'Source branch' });
+  /** The branch the card starts from when the person picks nothing, or '' while only the door knows it. */
+  function ownSource() { return card.sourceBranch || (fixedSource() ? String(st.gate.branch || '') : st.current) || ''; }
+  /** A branch picked in the picker; null takes the pick back. Kept by the host, so a card built again has it. */
+  function setPick(pick) {
+    st.pick = pick || null;
+    if (st.pick) { picks.set(block.id, st.pick); st.forced = false; } else picks.delete(block.id);
+    paint();
   }
   function paintBranch() {
-    if (!branchShown()) { branch.remove(); return; }
-    const picking = gateApplies() && (needsPick() || st.picked);
-    const sourceText = card.sourceBranch || (picking ? st.picked : fixedSource() ? fixedBranchLabel(st.gate.branch) : (st.current || 'current branch'));
-    const parts = [icon(doc, 'git', 14)];
-    if (picking) {
-      const pick = button('link-btn rpc-pick-branch', st.picked || 'Pick a branch');
-      pick.setAttribute('aria-haspopup', 'menu');
-      pick.addEventListener('click', () => openPicker(pick));
-      parts.push(pick);
-    } else parts.push(make('span', 'rpc-branch-from', sourceText));
-    const arrow = make('span', 'rpc-branch-arrow', '→');
-    arrow.setAttribute('aria-hidden', 'true');
+    if (!branchShown()) { branchBlock.close(); branch.remove(); return; }
+    const needed = !st.pick && needsPick();
+    const source = st.pick ? pickText(st.pick)
+      : card.sourceBranch || (needed ? 'Pick a branch' : fixedSource() ? fixedBranchLabel(st.gate.branch) : (st.current || 'current branch'));
     const runs = plansFirst ? 'a branch per plan, each on the one before' : `${n} branches, each on the one before`;
-    parts.push(arrow, make('span', 'sr-only', ' to '), make('span', 'rpc-seq-branches', runs));
-    branch.title = `${sourceText || 'Pick a branch'} → ${runs}`;
-    const live = branch.querySelector('.rpc-pick-branch');
-    if (live && picking && live.textContent === parts[1].textContent && doc.activeElement === live) return;
-    branch.replaceChildren(...parts);
-    if (!branch.isConnected) meta.after(branch);
+    const own = ownSource();
+    branchBlock.paint({ source, canPick: true, needed, dest: make('span', 'rpc-seq-branches', runs), tip: `${source} → ${runs}`,
+      inUse: st.pick || (own ? { from: 'local', name: own } : null) });
+    if (branch.parentNode !== full) meta.after(branch);
+  }
+  /** A line about the branch the card came with is no longer true once the person picked another: one that names it. */
+  function replaced(text) {
+    const own = ownSource();
+    return Boolean(st.pick) && pickText(st.pick) !== own && namesBranch(text, own);
   }
   function extraLine() {
     if (st.refusal) return { text: st.refusal, tone: 'warn', status: true };
     // Why Worca held the card (C4); a press of Start clears it, as it clears a refusal.
     const why = st.starting ? '' : heldWhy(cur);
-    if (why) return { text: why, tone: 'warn' };
-    if (needsPick() && !st.picked) return { text: SOURCE_BRANCH_TEXT.pick, tone: 'warn' };
+    if (why && !replaced(why)) return { text: why, tone: 'warn' };
+    if (needsPick() && !st.pick) return { text: SOURCE_BRANCH_TEXT.pick, tone: 'warn' };
     if (card.warning) return { text: String(card.warning), tone: 'warn' };
     if (card.note) return { text: String(card.note), tone: 'note' };
     return null;
@@ -1130,7 +1268,7 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
     }));
     if (!chips.isConnected) answer.before(chips);
   }
-  function blocked() { return gateLoading() || (needsPick() && !st.picked); }
+  function blocked() { return gateLoading() || (needsPick() && !st.pick); }
   function paintStart() {
     startLabel.textContent = st.starting ? 'Starting…' : plansFirst ? 'Start' : `Start ${n} runs`;
     start.toggleAttribute('data-busy', st.starting);
@@ -1167,8 +1305,9 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
       st.refusal = `${e.title}: ${e.detail}`;
     } else if (r && r.code === 'source-branch-required') {
       st.starting = false;
+      st.pick = null;
+      picks.delete(block.id);
       st.forced = true;
-      st.picked = '';
     } else {
       st.starting = false;
       st.refusal = failureText('start the runs', r);
@@ -1185,7 +1324,8 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
     st.refusal = '';
     paint();
     ctx.announce(plansFirst ? 'Starting: plans first' : `Starting ${n} runs`);
-    const opts = !card.sourceBranch && st.picked ? { sourceBranch: st.picked } : {};
+    // The branch picked on the card wins over the one the card named; none picked: the door reads the card.
+    const opts = st.pick ? pickStart(st.pick) : {};
     let r;
     try { r = await ctx.startSequence(block, opts); } catch (err) { r = { ok: false, error: 'network error', cause: err }; }
     settle(hold, r && typeof r === 'object' ? r : { ok: false, error: 'The start was not answered.' });
@@ -1330,8 +1470,10 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
     st.starting = false;
     st.declining = false;
     st.refusal = '';
+    st.pick = null;   // an answered card keeps no pick: an Undo shows the proposal as it came
+    picks.delete(block.id);
     holds.releaseId(block.id);
-    if (st.menu && st.menu.el && st.menu.el.isConnected) st.menu.close();
+    branchBlock.close();
     full.hidden = true;
     if (list) list.hidden = true;
     root.removeAttribute('data-expanded');
@@ -1382,8 +1524,7 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
     dispose() {
       st.dead = true;
       stopFollow();
-      if (st.menu && st.menu.el && st.menu.el.isConnected) st.menu.close();
-      st.menu = null;
+      branchBlock.close();
     },
   };
 }

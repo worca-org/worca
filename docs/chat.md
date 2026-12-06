@@ -94,9 +94,16 @@ a branch to pick, a warning or the note). A card that waits for you starts nothi
 **Schedule · <when>** for a proposal that names a time (see [Scheduled runs](scheduled-runs.md#chat)); **Decline** sets
 it aside. A card started twice at once, by your click and by Worca, starts one run, never two. Chips next to
 **Advanced** name what the proposal changes from your defaults (engine, guardrails, models, pull request, files, tags,
-preset). When **Chat runs: source branch** asks you to choose and the proposal names no branch, **Pick a branch** sits
-on the branch line and Start waits for your pick. **Advanced** opens New run with everything the card holds, to change
-anything before you start. A proposal saved before this card that suggested shaping the work first now reads
+preset). The branches are two rows beside one small drawing, each row next to its dot: the branch the run starts from,
+then where its work goes (the new branch, **the same branch**, or for several runs **a branch per plan, each on the one
+before**). When the work goes to another branch, its dot sits on a line of its own that leaves the source's line; when
+the run commits onto the source branch, both dots sit on the one line and the work leaves it and merges back. On a card for
+one project the source is a button: it opens a list with two trees, **Local** and **Remote**, each with its branches
+and a field that filters both. The branch you pick replaces the one the proposal named, and Start uses it; one picked
+under **Remote** starts the run from the remote's copy of that branch. A line on the card that was about the old
+branch goes away with it. When **Chat runs: source branch** asks you to choose and the proposal names no branch, the
+button reads **Pick a branch** and Start waits for your pick. **Advanced** opens New run with everything the card
+holds, to change anything before you start. A proposal saved before this card that suggested shaping the work first now reads
 **Not available any more** with its title, and has no buttons.
 
 Several plans to build one after another become one **card for several runs**: the title, the plans (**More** lists

@@ -5775,6 +5775,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
   /** The run proposal card's press holds, per card id (issue 6): they outlive a card rebuilt by a chat switch. */
   const proposalHolds = createCardHolds();
+  /** The source branch a person picked on a proposed card, by card id: a card built again (a chat switch) shows it. */
+  const proposalPicks = new Map();
   /** The ONE ctx every registered card builder gets (CONTRACT §2, plus openShipIt for P2 and runLinkFor for P3). */
   const cardCtx = {
     doc, win, fetch,
@@ -5801,13 +5803,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     focusComposer: () => focusComposer(),
     // The four-line run proposal card (plan 05, C11, 05-2b).
     cardHolds: proposalHolds,
+    cardPicks: proposalPicks,
     startRun: (body) => postRunStart(body, { fetch, chooseSyncRefusal, askTwoChoice }),
     // Several runs in a row (plan 05 C15, 05-5): plan 04's card door, and the sequence the answered line reads.
     startSequence: (block, opts) => postSequenceStart(block, opts),
     readSequence: (id) => cardJson(`/api/run-sequences/${encodeURIComponent(id)}`),
     runDefaults: (target) => cardRunDefaults(target),
     tagRules: (target) => cardJson(`/api/tag-dimensions${cardTargetQuery(target)}`),
-    branchesOf: (projectDir) => cardBranches(projectDir),
+    branchesOf: (projectDir, opts) => cardBranches(projectDir, opts),
     cardOptions: () => loadCardOptions(),
     cardExtras: (attachments, threadId) => collectCardExtras({ pills: Array.isArray(attachments) ? attachments.filter((a) => a && a.id) : [] }, threadId || st.threadId),
     requirementsFor: (cardId) => requirementsForCard(cardId),
@@ -5872,11 +5875,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (t.projectDir) return `?projectDir=${encodeURIComponent(t.projectDir)}`;
     return '';
   }
-  /** ctx.startSequence (05-5): POST plan 04's card door with the card's chat and id, and the branch picked on its line 4.
+  /** ctx.startSequence (05-5): POST plan 04's card door with the card's chat and id, and the branch picked on its line 4
+   *  (one under Remote with `syncBeforeStart`, so the first run starts from the remote's copy).
    *  → { ok: true, id } or { ok: false, status, error, code?, members? }; a network failure carries `cause`. */
-  async function postSequenceStart(block, { sourceBranch = '' } = {}) {
+  async function postSequenceStart(block, { sourceBranch = '', syncBeforeStart = null } = {}) {
     const body = { askThreadId: st.threadId, askCardId: block && block.id };
     if (sourceBranch) body.sourceBranch = sourceBranch;
+    if (sourceBranch && typeof syncBeforeStart === 'boolean') body.syncBeforeStart = syncBeforeStart;
     let res;
     try {
       res = await fetch('/api/run-sequences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -5918,12 +5923,18 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     st.cardDefaults.set(q, { at, p });
     return p;
   }
-  /** GET /api/branches → `{ status: 'ok' | 'empty' | 'failed', branches, current }`. */
-  async function cardBranches(projectDir) {
-    const body = await cardJson(`/api/branches?projectDir=${encodeURIComponent(projectDir || '')}`);
-    if (!body) return { status: 'failed', branches: [], current: null };
-    const branches = Array.isArray(body.branches) ? body.branches.filter((b) => typeof b === 'string') : [];
-    return { status: branches.length ? 'ok' : 'empty', branches, current: typeof body.current === 'string' ? body.current : null };
+  /** GET /api/branches → `{ status: 'ok' | 'empty' | 'failed', branches, current }`. With `fresh` the server fetches
+   *  the project's remote first (it keeps a fetch 45 s), and the answer also has `remote`: `{ name, branches, stale? }`
+   *  (stale: the remote could not be reached, the names are from the last fetch), or null when there is none to list. */
+  async function cardBranches(projectDir, { fresh = false } = {}) {
+    const body = await cardJson(`/api/branches?projectDir=${encodeURIComponent(projectDir || '')}${fresh ? '&fresh=1' : ''}`);
+    if (!body) return { status: 'failed', branches: [], current: null, ...(fresh ? { remote: null } : {}) };
+    const names = (list) => (Array.isArray(list) ? list.filter((b) => typeof b === 'string') : []);
+    const branches = names(body.branches);
+    const out = { status: branches.length ? 'ok' : 'empty', branches, current: typeof body.current === 'string' ? body.current : null };
+    if (!fresh) return out;
+    const r = body.remote && typeof body.remote === 'object' && typeof body.remote.name === 'string' ? body.remote : null;
+    return { ...out, remote: r ? { name: r.name, branches: names(r.branches), ...(body.stale ? { stale: true } : {}) } : null };
   }
   /** Ask Worca's drafted agent / script cards and its graph card (ask-composer-cards.mjs): the Workflows chat's cards
    *  without a canvas, their actions app.js's (composerActions). Made on first use (never during construction). */

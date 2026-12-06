@@ -151,7 +151,8 @@ async function growLocked(id, { force, now, isLive, d }) {
       staged.push(k);            // before the await: a staging that throws after writing leaves no folder behind
       const r = await memberRequest({ id, k, n: i + 1, title, workflowId: g.workflowId, member: m, common: g.shared || {},
         overlay: g.overlay || null, projectDir, projectKey: f.seq.project_key, actor: owner.createdBy || null,
-        sourceBranch: k === 2 ? f.seq.source_branch : null }, d.planForTicket ? { planForTicket: d.planForTicket } : {});
+        sourceBranch: k === 2 ? f.seq.source_branch : null, syncBeforeStart: k === 2 ? g.syncBeforeStart : null },
+      d.planForTicket ? { planForTicket: d.planForTicket } : {});
       if (!r.ok) {
         removeSequenceFiles(id, staged);
         staged = [];

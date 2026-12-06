@@ -140,9 +140,9 @@ test('the sequence door\'s lock answer writes no held', async () => {
   assert.equal(box.block.state, 'proposed', 'the card still reads proposed: the winner\'s own answer decides the rest');
   assert.equal(box.block.held, undefined);
   // Any other refusal of the sequence door holds the card.
-  const other = rig({ seqDoor: async () => ({ status: 400, body: { error: 'This card already names its branch.' } }) });
+  const other = rig({ seqDoor: async () => ({ status: 400, body: { error: 'The branch dev does not exist in acme-web.' } }) });
   await other.start({ card: SEQ_CARD });
-  assert.deepEqual(other.calls.patches, [held('This card already names its branch.')]);
+  assert.deepEqual(other.calls.patches, [held('The branch dev does not exist in acme-web.')]);
 });
 
 test('it never sends a consent: the door\'s overridable refusals are refusals, asked once', async () => {

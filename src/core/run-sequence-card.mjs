@@ -1,6 +1,7 @@
 // src/core/run-sequence-card.mjs — the card's door input (plan 04 C6, README S19): a stored `run-sequence` card read as
 // prepareRunSequence's input. Everything comes from the card; the door adds only the chat it came from, who pressed
-// Start and, when the card names no branch, the branch picked on it. Nothing here knows which workflow wrote a plan.
+// Start and the branch the person picked on it (it wins over the one the card names). Nothing here knows which workflow
+// wrote a plan.
 // A plans-first card (chat flow C16) hands the door `plansFirst` from its one planning member, in place of `members`.
 import { planInputOfCard } from '../shared/plan-input.mjs';
 
@@ -31,12 +32,13 @@ function plansFirstOf(pf, member) {
 }
 
 /**
- * prepareRunSequence's input from a stored S19 card (C6). `sourceBranch` is the card's, else the argument (the branch
- * picked on the card), else null (prepareRunSequence then falls back to the checked-out branch; the door decides first).
+ * prepareRunSequence's input from a stored S19 card (C6). `sourceBranch` is the argument (the branch picked on the
+ * card), else the card's, else null (prepareRunSequence then falls back to the checked-out branch; the door decides
+ * first). `syncBeforeStart` (a branch picked under Remote) is passed on only when it is a boolean.
  * @param {object} card the block's `card` ({ type: 'run-sequence', title, projectKey, workflowId, pr, members, … })
- * @param {{ threadId: string, cardId: string, actor?: string|null, sourceBranch?: string|null }} link
+ * @param {{ threadId: string, cardId: string, actor?: string|null, sourceBranch?: string|null, syncBeforeStart?: boolean|null }} link
  */
-export function sequenceInputFromCard(card, { threadId, cardId, actor = null, sourceBranch = null }) {
+export function sequenceInputFromCard(card, { threadId, cardId, actor = null, sourceBranch = null, syncBeforeStart = null }) {
   const c = card && typeof card === 'object' ? card : {};
   const shared = Object.fromEntries(SHARED_KEYS.filter((k) => present(c[k])).map((k) => [k, c[k]]));
   if (present(c.nodes)) shared.overlay = { nodes: c.nodes };
@@ -48,7 +50,8 @@ export function sequenceInputFromCard(card, { threadId, cardId, actor = null, so
   return {
     title: c.title,
     projectKey: c.projectKey,
-    sourceBranch: namedBranch(c.sourceBranch) || namedBranch(sourceBranch),
+    sourceBranch: namedBranch(sourceBranch) || namedBranch(c.sourceBranch),
+    ...(typeof syncBeforeStart === 'boolean' ? { syncBeforeStart } : {}),
     pr: c.pr && typeof c.pr === 'object' ? { ...c.pr } : undefined,
     workflowId: c.workflowId,
     shared,

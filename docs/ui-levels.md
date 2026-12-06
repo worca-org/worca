@@ -446,7 +446,7 @@ missing (`data-needs-git`), at every level.
 | Ask: chat, history, attachments, a run's line in the conversation (its dot, word, title, step and time, View run) | S |
 | Ask: run proposal card — title, brief and More, project and workflow, branches, the chips, the extra line, Advanced, Decline, Start (or Schedule), and its one line after an answer (View run, Undo, See newer, Edit) | S |
 | Ask: proposal card's Source branch when "Chat runs: source branch" is Chat asks me and the card has no branch: the field, its "Pick a branch…" option and its hint; it stays shown once a branch is picked on that card | S — otherwise A, as before |
-| Ask: run proposal card's Pick a branch when 'Chat runs: source branch' is Chat asks me and the card has no branch | S |
+| Ask: run proposal card's source branch button (Pick a branch when 'Chat runs: source branch' is Chat asks me and the card has no branch) and its Local / Remote branch list | S |
 | Ask: card for several runs — members under More, Start N runs, View runs | S |
 | Ask: the environment card (a project's environment spec, a build of its template or image, or its sandbox network and template / image field): target line, before → after rows, Keep as is / Apply (Build) | S — it answers what the person asked the chat for |
 | Tool panel beside the chat and run pages: the icon strip, Overview, Terminal, Browser, Files and Design tabs (no run: View run opens it on the Runs page), Pick element | S — never level-gated; the chat's tab tools ride the `toolPanel` flag |

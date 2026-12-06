@@ -85,18 +85,20 @@ export function leavesNoPlansRefusal(template, workflowId) {
 /**
  * One member's stored request (C3), its plan staged under sequenceFilesDir(id, k) when it has one: the request literal
  * prepareRunSequence builds, shared with run-sequence-grow.mjs (C15). `overlay` rides only a member on the sequence's
- * own workflow (the caller decides); `sourceBranch` only member 1's (or a growth's first build run's). The caller
- * removes what was staged when it refuses.
+ * own workflow (the caller decides); `sourceBranch` only member 1's (or a growth's first build run's), and with it
+ * `syncBeforeStart` when the start asked for one (a branch picked under Remote: the run starts from the remote's copy).
+ * The caller removes what was staged when it refuses.
  * @returns {Promise<{ ok: true, request: object } | { ok: false, error: string }>} error = `Run {k}: …`
  */
 export async function memberRequest({ id, k, n = k, title, workflowId, member, common = {}, overlay = null, projectDir, projectKey, actor = null,
-  sourceBranch = null }, { planForTicket = stagePlan } = {}) {
+  sourceBranch = null, syncBeforeStart = null }, { planForTicket = stagePlan } = {}) {
   const m = member && typeof member === 'object' ? member : {};
   const request = { projectDir, title, workflowId, ...common,
     ...(given(overlay) ? { overlay } : {}),
     ...(given(m.plan) ? { plan: m.plan } : { prompt: m.prompt }),
     internal: actor ? { startedBy: actor } : {} };
   if (sourceBranch) request.sourceBranch = sourceBranch;
+  if (sourceBranch && typeof syncBeforeStart === 'boolean') request.syncBeforeStart = syncBeforeStart;
   if (!given(m.plan)) return { ok: true, request };
   const r = await planForTicket(request, sequenceFilesDir(id, k), { projectDir, projectKey, workspaceId: null });
   return r.ok ? { ok: true, request: r.request } : { ok: false, error: `Run ${n}: ${r.error}` };
@@ -184,13 +186,16 @@ export async function prepareRunSequence(input, deps) {
   }
   const common = Object.fromEntries(SHARED_KEYS.filter((key) => given(shared[key])).map((key) => [key, shared[key]]));
 
+  // The start's own sync choice (a branch picked under Remote): the first run's, and a growth's first build run's.
+  const sync = typeof inp.syncBeforeStart === 'boolean' ? inp.syncBeforeStart : null;
   const id = newSequenceId();
   const prepared = [];
   try {
     for (const { k, m, workflowId } of members) {
       const title = trimmed(m.title);
       const r = await memberRequest({ id, k, title, workflowId, member: m, common, projectDir, projectKey, actor,
-        overlay: given(shared.overlay) && workflowId === inp.workflowId ? shared.overlay : null, sourceBranch: k === 1 ? sourceBranch : null },
+        overlay: given(shared.overlay) && workflowId === inp.workflowId ? shared.overlay : null, sourceBranch: k === 1 ? sourceBranch : null,
+        syncBeforeStart: k === 1 ? sync : null },
       { planForTicket });
       if (!r.ok) {
         removeSequenceFiles(id);
@@ -205,6 +210,7 @@ export async function prepareRunSequence(input, deps) {
   return { ok: true, prepared: {
     id, title: trimmed(inp.title), projectKey, projectDir, sourceBranch, pr: { open: prOpen, mode: given(pr.mode) ? pr.mode : 'one' },
     members: prepared, askThreadId: inp.askThreadId || null, askCardId: inp.askCardId || null, actor,
-    ...(pf ? { grow: { v: 1, workflowId: inp.workflowId, shared: common, ...(given(shared.overlay) ? { overlay: shared.overlay } : {}), state: 'pending' } } : {}),
+    ...(pf ? { grow: { v: 1, workflowId: inp.workflowId, shared: common, ...(given(shared.overlay) ? { overlay: shared.overlay } : {}),
+      ...(sync !== null ? { syncBeforeStart: sync } : {}), state: 'pending' } } : {}),
   } };
 }
