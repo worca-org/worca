@@ -1220,9 +1220,8 @@ wss.on('connection', (ws, req) => {
     }
     if (msg && typeof msg.type === 'string' && msg.type.startsWith('term-')) { handleTerminalMessage(ws, msg); return; }
     const subId = msg && msg.type === 'subscribe' ? (msg.runId || msg.genId || msg.benchId || msg.instanceId) : null;
-    if (subId && runs.has(subId)) {
-      replayEntry(ws, runs.get(subId));
-    }
+    if (subId && runs.has(subId)) replayEntry(ws, runs.get(subId), { logs: msg.logs !== false });
+    if (msg && msg.type === 'logs' && runs.has(msg.runId)) send(ws, logBatchOf(msg.runId, runs.get(msg.runId).events));   // run-replay.mjs
     const askThreadId = msg && msg.type === 'subscribe' && typeof msg.threadId === 'string' ? msg.threadId : null;
     if (askThreadId && askJobs.has(askThreadId) && askSocketSees(ws, askThreadId)) {
       replayAskJob(ws, askJobs.get(askThreadId));
@@ -1266,12 +1265,11 @@ function sendStateSnapshot(ws, entry) {
 // state over an already-running pipeline and routes its answer to a no-longer-
 // pending id ("answer() ignored"). So a question whose id no longer matches the
 // active pending question is skipped on replay; every other event passes through.
-function replayEntry(ws, entry) {
+// `logs: false` leaves out the `log` frames (run-replay.mjs replayFrames).
+function replayEntry(ws, entry, { logs = true } = {}) {
   const pendingId = (entry.pendingQuestion && entry.pendingQuestion.id) || null;
-  for (const ev of entry.events) {
-    if (ev.type === 'question' && ev.id !== pendingId) continue;
-    send(ws, ev);
-  }
+  const snapshots = !!(entry.orch && entry.orch.state && typeof entry.orch.getState === 'function');
+  for (const ev of replayFrames(entry.events, { pendingId, snapshots, logs })) send(ws, ev);
   sendStateSnapshot(ws, entry);
 }
 
@@ -1401,7 +1399,7 @@ function emitDiffCommentsChanged(runId) {
 function bufferEvent(entry, event) {
   entry.seq = (entry.seq || 0) + 1;
   const tagged = { ...event, runId: entry.id, seq: entry.seq };
-  entry.events.push(tagged);
+  entry.events = bufferWith(entry.events, tagged);   // only the newest `state` stays (run-replay.mjs)
   if (entry.events.length > MAX_BUFFER) entry.events.splice(0, entry.events.length - MAX_BUFFER);
   return tagged;
 }
@@ -3703,6 +3701,7 @@ import * as runSkillHost from '../src/core/skills-registry/host.mjs';
 import * as runSkillTexts from '../src/core/skills-registry/texts.mjs';
 import * as runSkillPolicy from '../src/core/policy/effective.mjs';
 import { ROUTE_SEGMENTS } from './routes/index.mjs';
+import { bufferWith, logBatchOf, replayFrames } from '../src/core/run-replay.mjs';
 import { noteStoreCheck, startSecretsProbe } from './routes/settings/secrets.mjs';
 import { migrateSecretsIfEnabled, vaultInUse } from '../src/core/secrets/flag.mjs';
 import { askCardRoute, askDesignHandoff } from './routes/chat/thread-cards.mjs';
@@ -10924,7 +10923,7 @@ export const _testing = {
   setUpdateMockOverride: (v) => { updateMockOverride = typeof v === 'boolean' ? v : null; },
   resetUpdateRequest: () => { updateRequested = false; },
   pkgVersion: RUNNING_VERSION,
-  wireRun, summarizeRuns, scanRequest, fireTicket, afterMembersChanged, markResumedRescan, wireAgentGen, startAgentGen, wireScriptBench, startScriptBench,
+  wireRun, summarizeRuns, replayEntry, scanRequest, fireTicket, afterMembersChanged, markResumedRescan, wireAgentGen, startAgentGen, wireScriptBench, startScriptBench,
   chatActions, chatRouter, channelHost, handleChatInbound, enqueueChatWork, answerRun,
   chatNotifier, resumeRun, resolveHljsAssets, resolveBrandIconsDir, resolveEsmAsset, askJobs, startAskTurn, askAgentRelay, askFollowers, askDeleting, resolveAskContext, flipCard, askWebAccessFor, switchThreadScope,
   startCloneJob, followCloneCard, CLONE_JOBS, GIT_ONLY_ROUTES, MARKET_JOBS, pruneMarketJobs, marketJobFailure,

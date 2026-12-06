@@ -333,3 +333,41 @@ test('ensureSetupMarker credits a non-fresh install once, leaves a fresh install
     } },
   ]);
 });
+
+// ---- teamMetricsEnabled: listScopes is slow, so its answer is kept between page loads ----
+
+test('teamMetricsEnabled: one listScopes read per minute, shared while in flight, dropped on a metrics change', async () => {
+  const { teamMetricsEnabled, TEAM_METRICS_TTL_MS } = await import('../src/core/onboarding.mjs');
+  const { metricsEvents } = await import('../src/core/metrics/sync.mjs');
+  metricsEvents.emit('changed', { action: 'test-reset' });
+  let t = 1_000_000;
+  const now = () => t;
+  let calls = 0;
+  let enabled = true;
+  const list = async () => { calls += 1; return { anyEnabled: enabled }; };
+  await checkRows([
+    { name: 'two calls at once read once and agree', run: async () => {
+      const [a, b] = await Promise.all([teamMetricsEnabled({ list, now }), teamMetricsEnabled({ list, now })]);
+      assert.equal(a, true); assert.equal(b, true); assert.equal(calls, 1);
+    } },
+    { name: 'a later call inside the minute reuses the answer', run: async () => {
+      enabled = false; t += TEAM_METRICS_TTL_MS - 1;
+      assert.equal(await teamMetricsEnabled({ list, now }), true); assert.equal(calls, 1);
+    } },
+    { name: 'past the minute it reads again', run: async () => {
+      t += 1;
+      assert.equal(await teamMetricsEnabled({ list, now }), false); assert.equal(calls, 2);
+    } },
+    { name: 'a metrics change drops the kept answer', run: async () => {
+      enabled = true; metricsEvents.emit('changed', { action: 'enabled' });
+      assert.equal(await teamMetricsEnabled({ list, now }), true); assert.equal(calls, 3);
+    } },
+    { name: 'a failed read answers false and is not kept', run: async () => {
+      metricsEvents.emit('changed', { action: 'test-reset' });
+      const failing = async () => { calls += 1; throw new Error('offline'); };
+      assert.equal(await teamMetricsEnabled({ list: failing, now }), false);
+      assert.equal(await teamMetricsEnabled({ list, now }), true); assert.equal(calls, 5);
+    } },
+  ]);
+  metricsEvents.emit('changed', { action: 'test-reset' });
+});
