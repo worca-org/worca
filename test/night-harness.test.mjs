@@ -190,7 +190,7 @@ test('a --yes form auto-answer records the auto actor, so its stored row names n
 // not, the run must not open the ask-then-resume loop (the --yes branch would answer a form with nobody's values).
 async function primedQuestions(neverDecide) {
   await setNightMode({ enabled: true, graceMinutes: 1, neverDecide });
-  const dir = await mkdtemp(join(tmpdir(), 'worca-night-prime-'));
+  const dir = tmpDir('worca-night-prime-');
   const { id } = await seedPipeline(dir);
   const orch = createOrchestrator({ projectDir: dir, auto: true, nightClock: fakeClock() });
   orch.pipeline = { id, dir };
