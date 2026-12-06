@@ -2,9 +2,8 @@
 // --yes and Away exclusion, resume while held, and the unshaped run that never holds (shape-it-first D2, D12).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { rm, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -23,7 +22,7 @@ useTempHome(after);
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-plan-home-'));
+  sandboxHome = tmpDir('worca-plan-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;
@@ -359,10 +358,10 @@ test('the unshaped copy of wf_shape stores no checklist and results.json has non
 /** Runs `fn` with WORCA_FLAGS set to `shaperSmallRuns` (on) or unset (off), restoring it afterwards. */
 async function withSmallRuns(on, fn) {
   const prev = process.env.WORCA_FLAGS;
-  if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+  if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns';
   try { return await fn(); } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
 }
-const setFlag = (on) => { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS; };
+const setFlag = (on) => { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns'; };
 const statsOf = (pid) => JSON.parse(getDb().prepare('SELECT shape_stats FROM pipelines WHERE id = ?').get(pid)?.shape_stats || 'null');
 const approveAll = (q, orch) => orch.answer(q.id, { decision: 'approve' });
 const auditOf = (pid) => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(pid).map((r) => r.text);
@@ -481,6 +480,7 @@ test('B1 audit: an outline ask\'s line is unchanged with the marker', async () =
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { careOfPipeline } from '../src/core/shape/small-runs.mjs';
 import { careOfRow } from '../src/shared/shape/feature-record.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const ROLES = { deep: { model: 'claude-sonnet-5' }, everyday: { model: 'claude-haiku-4-5' }, quick: { model: 'claude-haiku-4-5' } };
 /** Runs `fn` with the flag on and the install roles of the fixture, restoring both. */
@@ -726,7 +726,7 @@ test('slice 12: a marked run whose flag goes off while its requirements ask is o
     orch.on('question', (q) => {
       if (q.kind === 'care') setImmediate(() => pickCare(q, orch));
       else if (q.kind === 'plan') {
-        if (q.plan?.criteria || q.plan?.error) delete process.env.WORCA_FLAGS;   // flag off before the answer is audited
+        if (q.plan?.criteria || q.plan?.error) process.env.WORCA_FLAGS = '-shaperSmallRuns';   // flag off before the answer is audited
         setImmediate(() => orch.answer(q.id, { decision: 'approve' }));
       } else if (q.kind === 'clarify' || q.kind === 'questions') setImmediate(() => orch.answer(q.id, { answers: [] }));
     });

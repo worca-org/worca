@@ -1,7 +1,7 @@
 // A detached run's temp files live in <runRoot>/scratch, which never outlives the run, even when the root is retained.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runOpts } from '../src/core/phases.mjs';
@@ -10,6 +10,7 @@ import { isReservedModelEnvKey } from '../src/core/model-env.mjs';
 import { runScratchDir, removeRunScratch, scanStrayEntries, playwrightSocketsDir } from '../src/core/run-manifest.mjs';
 import { keepListNames } from '../src/core/mcp/keep-list.mjs';
 import { sweepRunRoots } from '../src/core/worktree.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const CALL = { role: 'implementer', prompt: 'p', systemPrompt: 's' };
 const ROOT = '/h/.worca-cc/runs/r1';
@@ -59,7 +60,7 @@ test('TMPDIR survives the run env, and a model env still cannot set it', () => {
 });
 
 function fixture() {
-  const home = mkdtempSync(join(tmpdir(), 'worca-scratch-'));
+  const home = tmpDir('worca-scratch-');
   const root = join(home, 'runs', 'r1');
   mkdirSync(join(root, '.scratch', 'clone'), { recursive: true });
   mkdirSync(join(root, 'repos', 'shop'), { recursive: true });

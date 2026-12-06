@@ -1,8 +1,7 @@
 // test/server-counts-broadcast.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { _resetForTests } from '../src/core/db.mjs';
@@ -10,12 +9,13 @@ import { recordArtifact, writeStoreMeta } from '../src/core/artifacts.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let srv, httpBase, wsBase, homeDir, prevHome;
 const created = []; // throwaway git repos to clean up
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-bcast-'));
+  homeDir = tmpDir('worca-cc-bcast-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   _resetForTests();

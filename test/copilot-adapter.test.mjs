@@ -4,8 +4,7 @@
 // classification, the preflight and the spawn path.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync, existsSync, readdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, mkdirSync, writeFileSync, chmodSync, rmSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   buildCopilotArgs, copilotRulePlan, copilotToolPlan, copilotMcpServers, copilotUnattachableMcp, mcpEnvRefNames,
@@ -19,6 +18,7 @@ import { CAPABILITY_KEYS } from '../src/core/engines/capabilities.mjs';
 import { fakeCopilot } from './helpers/fake-copilot.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const FIX = new URL('./fixtures/copilot/', import.meta.url);
 const fixturePath = (name) => new URL(name, FIX).pathname;
@@ -26,7 +26,7 @@ const frames = (name) => readFileSync(new URL(name, FIX), 'utf8').split('\n').fi
 useTempHome(after);
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX script fixtures' } : {};
 const dirs = [];
-const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'worca-copilot-')); dirs.push(d); return d; };
+const tmp = () => { const d = tmpDir('worca-copilot-'); dirs.push(d); return d; };
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 
 function replay(name, opts = {}) {
@@ -464,7 +464,7 @@ test('copilotAskSupport: every lockdown flag must be in --help', POSIX, async ()
   assert.deepEqual(await copilotAskSupport({ bin }), {});
   const old = join(dir, 'copilot-old');
   writeFileSync(old, `#!/bin/sh\ncat <<'EOF'\nUsage: copilot [options]\n      --disable-builtin-mcps\n      --available-tools-x\nEOF\n`, { mode: 0o755 });
-  assert.match((await copilotAskSupport({ bin: old })).refusal, /this copilot has no --available-tools, --disallow-temp-dir, --no-custom-instructions, --additional-mcp-config to lock a chat down — update the GitHub Copilot CLI to 1\.0\.100 or newer/);
+  assert.match((await copilotAskSupport({ bin: old })).refusal, /this copilot has no --available-tools, --disallow-temp-dir, --no-custom-instructions, --additional-mcp-config to lock a chat down; update the GitHub Copilot CLI to 1\.0\.100 or newer/);
 });
 
 test('preflight: a missing binary refuses the run; a working one passes', POSIX, async () => {

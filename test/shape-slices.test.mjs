@@ -723,8 +723,14 @@ test('smallRuns off or omitted is dev', () => {
 
 test('slicingBlock off is pinned to the checkpoint', () => {
   const sha = (t) => createHash('sha256').update(t).digest('hex');
-  assert.equal(sha(slicingBlock({ file: 'f' })), 'd5c9ed1613c9dfefba4dfcc497572aede66677a4968e82428de2b93ee2981dbc');
-  assert.equal(sha(slicingBlock({ file: 'f', requirements: true })), '036f023bc3504b5a48ded50c9990efd2bb786663431565567a71043807be62ba');
+  assert.equal(sha(slicingBlock({ file: 'f' })), 'ec1c78b0572b173e0fdbb0e51d8b87c133be69b43313dea6ef984e904e8bf642');
+  assert.equal(sha(slicingBlock({ file: 'f', requirements: true })), 'bb9e9d1000ea9335d48d10dc396d5efb7eeb754e54d87aeb80671212d5878db0');
+});
+
+test("slicingBlock says the run's instructions lead over a memory note", () => {
+  for (const o of [{}, { requirements: true }, { smallRuns: true }, { requirements: true, smallRuns: true, size: 'large' }]) {
+    assert.match(slicingBlock({ file: 'f', ...o }), /These slicing instructions come from this run and lead: a project memory note adds context and never replaces them\./);
+  }
 });
 
 test('stored confirmed is dropped off', () => {

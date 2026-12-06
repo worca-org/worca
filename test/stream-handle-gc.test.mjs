@@ -4,10 +4,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const HELPER = fileURLToPath(new URL('../src/core/stream-handle.mjs', import.meta.url));
 
@@ -42,7 +42,7 @@ console.log('survived');
 
 for (const scenario of ['gone-before', 'mid-stream', 'full']) {
   test(`streamHandle leaves no FileHandle for GC to close (${scenario})`, () => {
-    const dir = mkdtempSync(join(tmpdir(), 'stream-handle-'));
+    const dir = tmpDir('stream-handle-');
     try {
       const file = join(dir, 'asset.bin');
       writeFileSync(file, Buffer.alloc(8 * 1024 * 1024, 7));       // larger than the socket buffers: a real backlog

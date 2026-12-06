@@ -8,9 +8,8 @@
 // full agentgen-api boot (cwd git sandbox — the mock pipeline runs for real).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { WebSocket } from 'ws';
@@ -21,6 +20,7 @@ import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { holdMockTurn, isToolResult } from './helpers/ask-hold.mjs';
 import { withNoGit } from './helpers/git-off.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -39,10 +39,10 @@ function gitInit(dir) {
 }
 
 before(async () => {
-  cwdSandbox = mkdtempSync(join(tmpdir(), 'worca-cc-askwfcards-cwd-'));
+  cwdSandbox = tmpDir('worca-cc-askwfcards-cwd-');
   gitInit(cwdSandbox);
   process.chdir(cwdSandbox);
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askwfcards-'));
+  homeDir = tmpDir('worca-cc-askwfcards-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   // settings.json lives under HOME, not WORCA_HOME: the budget tests' cost-limit
@@ -60,9 +60,9 @@ before(async () => {
   // POST /api/workspaces takes `projectPaths` and rejects fewer than 2 members
   // ("a workspace needs at least 2 member projects"), so a second registered
   // project is part of the fixture (dry-run-verified).
-  projectDir = mkdtempSync(join(tmpdir(), 'worca-cc-askwfcards-proj-'));
+  projectDir = tmpDir('worca-cc-askwfcards-proj-');
   gitInit(projectDir);
-  projectDir2 = mkdtempSync(join(tmpdir(), 'worca-cc-askwfcards-proj2-'));
+  projectDir2 = tmpDir('worca-cc-askwfcards-proj2-');
   gitInit(projectDir2);
   const { addProject, listProjects } = await import('../src/core/projects.mjs');
   await addProject({ name: 'demo', path: projectDir });

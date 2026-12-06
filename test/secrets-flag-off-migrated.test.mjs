@@ -6,7 +6,6 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { osItemName } from '../src/core/secrets/os-store.mjs';
@@ -14,10 +13,11 @@ import { isVaultRef } from '../src/core/secrets/refs.mjs';
 import { createVault } from '../src/core/secrets/vault.mjs';
 import { fileFakeOsStore, writeFakeState } from './helpers/os-store-fake.mjs';
 import { secretFiles, secretSlots } from './helpers/secret-literals.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 const CHILD = 'test/fixtures/secrets/settings-child.mjs';
-const ROOT = mkdtempSync(join(tmpdir(), 'worca-flag-off-migrated-'));
+const ROOT = tmpDir('worca-flag-off-migrated-');
 after(() => rmSync(ROOT, { recursive: true, force: true, maxRetries: 5 }));
 const NEW = 'plain-after-flag-off-77';
 

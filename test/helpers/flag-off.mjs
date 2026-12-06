@@ -5,12 +5,12 @@
 // every forbidden module the flag-off run imported. stdout is compared; stderr is not.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { VAULT_NAME_PREFIX } from '../../src/core/secrets/files.mjs';
 import { readFakeCalls, writeFakeState } from './os-store-fake.mjs';
+import { tmpDir } from './tmp.mjs';
 
 const REPO = fileURLToPath(new URL('../../', import.meta.url));
 const RECORDER = pathToFileURL(fileURLToPath(new URL('./import-recorder.mjs', import.meta.url))).href;
@@ -79,7 +79,7 @@ function runSide(root, name, steps, extraEnv) {
  * (`rmSync(root, { recursive: true, force: true, maxRetries: 5 })`) in `after`, once every child has exited.
  */
 export function runFlagOffPair({ steps, forbidModules = [] }) {
-  const root = mkdtempSync(join(tmpdir(), 'worca-flag-off-'));
+  const root = tmpDir('worca-flag-off-');
   const state = join(root, 'fake', 'state.json');
   writeFakeState(state, { state: 'available' });
   const baseline = runSide(root, 'baseline', steps, {});

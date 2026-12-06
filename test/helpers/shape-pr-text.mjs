@@ -6,8 +6,6 @@
 // The caller owns the temp home (useTempHome) and the DB. Run ids come from a counter of this module.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { seedPipelineRow } from './db-seed.mjs';
 import { getDb } from '../../src/core/db.mjs';
@@ -16,11 +14,12 @@ import { createSliceFeature, featureView, featureShipInput, slicePrPreamble, ref
 import { shipFeature } from '../../src/core/shape/ship.mjs';
 import { createPrAutoFinisher } from '../../src/core/pr-auto-finish.mjs';
 import { buildRunReport, renderIssueBodyFull } from '../../src/core/run-report.mjs';
+import { tmpDir } from './tmp.mjs';
 
-/** Runs `fn` with WORCA_FLAGS set to shaperSmallRuns (`on`) or unset, and restores it after. */
+/** Runs `fn` with WORCA_FLAGS set to shaperSmallRuns (`on`) or -shaperSmallRuns, and restores it after. */
 export const withFlag = async (on, fn) => {
   const prev = process.env.WORCA_FLAGS;
-  try { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS; return await fn(); }
+  try { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns'; return await fn(); }
   finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
 };
 
@@ -73,7 +72,7 @@ let seq = 0;
  * the Effort outcome line.
  */
 export async function seedFeature({ marked = false, flag = false } = {}) {
-  const project = mkdtempSync(join(tmpdir(), 'worca-pr-text-golden-proj-'));
+  const project = tmpDir('worca-pr-text-golden-proj-');
   const ids = [`goldrun${++seq}`, `goldrun${++seq}`];
   for (const id of ids) {
     seedPipelineRow({ id, projectKey: projectKey(project), status: 'done', title: 'Golden run', startedAt: AT, updatedAt: AT,

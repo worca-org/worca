@@ -2,18 +2,17 @@
 // (cascading-settings-design.md §3.1a): step, node, shared-workflow and node-defaults writers.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { setStep, setNodeModel, readConfig, resolveRunConfig } from '../src/core/config.mjs';
 import { nodeDefaultsError } from '../src/core/workflow-share.mjs';
 import { sanitizeNodeDefaults } from '../src/core/workflows.mjs';
 import { _resetForTests, getDb, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const dirs = [];
 const prev = process.env.WORCA_HOME;
 beforeEach(async () => {
-  const whome = await mkdtemp(join(tmpdir(), 'worca-eng-val-'));
+  const whome = tmpDir('worca-eng-val-');
   dirs.push(whome);
   _resetForTests();
   process.env.WORCA_HOME = whome;
@@ -23,7 +22,7 @@ after(async () => {
   if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev;
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })));
 });
-const freshProject = async () => { const d = await mkdtemp(join(tmpdir(), 'worca-eng-val-proj-')); dirs.push(d); return d; };
+const freshProject = async () => { const d = tmpDir('worca-eng-val-proj-'); dirs.push(d); return d; };
 
 test('setStep and setNodeModel validate a pick against its own engine\'s efforts', async () => {
   const p = await freshProject();
@@ -74,7 +73,7 @@ test('a project node pick names its harness: set, cleared by null or \'\', kept 
   await setNodeModel(p, 'wf_x', 'n1', { model: 'gpt-5.5', engine: 'codex' });
   await setNodeModel(p, 'wf_x', 'n1', { fanOut: true });
   assert.deepEqual(await n1(), { fanOut: true }, 'no model, no engine');
-  assert.equal(SCHEMA_VERSION, 111);
+  assert.equal(SCHEMA_VERSION, 113);
   assert.ok(getDb().prepare('PRAGMA table_info(config_workflow_nodes)').all().some((c) => c.name === 'engine'));
 });
 test('a project pick\'s harness is refused when it is no harness, has no model, or does not run the model', async () => {

@@ -27,9 +27,8 @@ import { TRY_STAYS_IN_COPY_TEXT } from '../shared/workflow-tests/project-text.mj
 import { workspaceMembers } from './workspace-prs.mjs';
 import { worcaHome } from './projects.mjs';
 import { getDb, tx } from './db.mjs';
-import { removeWorktree, snapshotWorktreePatch, commitStagedWork, commitOf, indexTracks } from './worktree.mjs';
-import { fastForwardTo } from './git-sync.mjs';
-import { updateBranchRecords, withRunLock } from './checkout.mjs';
+import { memberCheckoutDir, removeWorktree, snapshotWorktreePatch, commitStagedWork, commitOf, indexTracks } from './worktree.mjs';
+import { updateBranchRecords, withRunLock, fastForwardSource } from './checkout.mjs';
 import { MEMORY_RULES_REL } from './memory-sync.mjs';
 import { staleGitLockNote } from './git-lock.mjs';
 import {
@@ -195,7 +194,7 @@ export async function archivePipeline({ projectDir = null, key = null, workspace
   const metaUnreadable = row.target === 'workspace' ? unreadable(row.workspace_meta) : unreadable(row.branch);
   if (metaUnreadable && existsSync(runRoot)) {
     throw err(
-      `cannot archive: retention metadata is unreadable, so retained uncommitted work inside ${runRoot} cannot be ruled out — inspect and remove that run root, then archive again`,
+      `cannot archive: retention metadata is unreadable, so retained uncommitted work inside ${runRoot} cannot be ruled out; inspect and remove that run root, then archive again`,
       'RETAINED_WORKTREE',
     );
   }
@@ -429,7 +428,7 @@ async function releaseRetainedTargets({ row, state, targets, runDir, report, sta
     for (const [scope, entries] of Object.entries(manifest?.injectedPaths || {})) {
       const baseDir = scope === 'runRoot'
         ? runRoot
-        : targets.find((t) => t.projectKey === scope)?.worktreeDir || join(runRoot, 'repos', scope);
+        : memberCheckoutDir(targets, scope, join(runRoot, 'repos'));
       const warnings = await rescueModifiedMounts({
         baseDir, entries, pipelineDir: runDir, scope, pipelineId: row.id,
       });
@@ -604,15 +603,15 @@ const parseJson = (t) => {
  */
 async function finishMergeBack({ row, projectDir, br, branch }) {
   const at = new Date().toISOString();
-  const notMerged = (kind, reason, paths = null) => ({ merged: false, kind, reason, at,
-    ...(Array.isArray(paths) && paths.length ? { paths } : {}) });
+  const notMerged = (kind, reason, paths = null, holder = null) => ({ merged: false, kind, reason, at,
+    ...(Array.isArray(paths) && paths.length ? { paths } : {}), ...(holder ? { holder } : {}) });
   if (row.status !== 'done') return notMerged('not-done', `the run ended ${row.status || 'early'}`);
   try {
     const to = await commitOf(projectDir, `refs/heads/${branch}`);
     if (!to) return notMerged('failed', `could not read ${branch}`);
-    const r = await fastForwardTo(projectDir, { base: br.source, to, message: `worca: fast-forward ${br.source} to run ${row.id}` });
-    if (!r.ok) return notMerged(r.kind, r.error, r.paths);
-    return { merged: true, sha: r.to, commits: r.commits, at };
+    const r = await fastForwardSource({ projectDir, base: br.source, to, message: `worca: fast-forward ${br.source} to run ${row.id}` });
+    if (!r.ok) return notMerged(r.kind, r.error, r.paths, r.holder);
+    return { merged: true, sha: r.to, commits: r.commits, at, ...(r.holder ? { holder: r.holder } : {}) };
   } catch (e) {
     return notMerged('failed', e?.message || String(e));
   }

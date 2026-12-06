@@ -6,7 +6,7 @@
 // + the catalog test-guard opt-in, plus a DB reset since observeModelCost writes).
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -19,6 +19,7 @@ import { addGlobalModel, updateGlobalModel } from '../src/core/settings.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { getDb, _resetForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const dirs = [];
 const prevEnv = {
@@ -26,8 +27,8 @@ const prevEnv = {
   WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK,
 };
 beforeEach(async () => {
-  const home = await mkdtemp(join(tmpdir(), 'worca-cc-mco-home-'));
-  const whome = await mkdtemp(join(tmpdir(), 'worca-cc-mco-whome-'));
+  const home = tmpDir('worca-cc-mco-home-');
+  const whome = tmpDir('worca-cc-mco-whome-');
   dirs.push(home, whome);
   _resetForTests();
   process.env.HOME = home; process.env.USERPROFILE = home;

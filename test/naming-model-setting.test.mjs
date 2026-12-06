@@ -6,11 +6,11 @@
 // HOME is sandboxed and the test runner's HOME guard lifted.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile, mkdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -18,7 +18,7 @@ let home, srv, base, runs;
 const prev = {};
 const JSONH = { 'Content-Type': 'application/json' };
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-namingmodel-'));
+  home = tmpDir('worca-cc-namingmodel-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK']) prev[k] = process.env[k];
   process.env.HOME = home; process.env.USERPROFILE = home;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -104,7 +104,7 @@ test('settings: namingModel round-trips through the API, validates BEFORE any wr
     assert.equal('namingModel' in (await settingsJson()), false, 'cleared tidily');
   }
   // A POST naming no SETTINGS_POST_KEYS key clears root — pin that this key is not such a POST.
-  const rootDir = await mkdtemp(join(tmpdir(), 'worca-cc-namingmodel-root-'));
+  const rootDir = tmpDir('worca-cc-namingmodel-root-');
   try {
     assert.equal((await (await post({ root: rootDir })).json()).root, rootDir);
     j = await (await post({ namingModel: { model: 'claude-opus-5-5' } })).json();

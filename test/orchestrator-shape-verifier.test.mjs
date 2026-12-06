@@ -4,9 +4,8 @@
 // run dir; `decision` is the normalized answer object.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { rm, readFile, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -21,6 +20,7 @@ import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { createSliceFeature } from '../src/core/shape/features.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -28,7 +28,7 @@ let sandboxHome;
 const prevEnv = {};
 const ENV_KEYS = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_FLAGS', 'WORCA_MOCK_VERIFY'];
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-verifier-home-'));
+  sandboxHome = tmpDir('worca-verifier-home-');
   for (const k of ENV_KEYS) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;
@@ -414,7 +414,7 @@ test('slice 12: a marked feature\'s Verifier line says "1 changed criterion" wit
   const lineOf = async ({ marked = true, on = true, tag }) => {
     process.env.WORCA_MOCK_VERIFY = JSON.stringify([['R-po-2']]);
     const prev = process.env.WORCA_FLAGS;
-    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns';
     try {
       const h = start({ ref: { texts: TEXTS, featureId: verifiedFeature({ marked }) }, tag,
         on: { gate: reply(decide({ id: 'R-po-2', answer: 'change', text: 'requirement 2, new words' })) } });

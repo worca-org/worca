@@ -6,8 +6,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
@@ -17,6 +16,7 @@ import { createNotifier } from '../src/core/chat/notifier.mjs';
 import { chatPrefs, setChatPrefs } from '../src/core/settings.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { verifyStop } from '../src/shared/shape/verifier.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -152,7 +152,7 @@ test('sendTest: explicit action, reports per-chat results, errors on missing con
 
 test('chatPrefs/setChatPrefs: defaults ON, merge-patch, unknown keys rejected', async () => {
   const prevHome = process.env.HOME;
-  const home = mkdtempSync(join(tmpdir(), 'worca-cc-chatprefs-'));
+  const home = tmpDir('worca-cc-chatprefs-');
   process.env.HOME = home;
   try {
     assert.deepEqual(chatPrefs(), { notify: { done: true, error: true, question: true, paused: true, away: true, prWatch: true }, channels: {}, scriptTools: true, suggestions: true, summariseCommands: true });
@@ -247,7 +247,7 @@ test('Watch PR: notifyPrWatch renders started/published as info and needs-person
   notifier.notifyPrWatch({ kind: 'needs-person', title: 'https://github.com/o/r/pull/1', message: 'cap' });
   await settle();
   assert.equal(sent.length, 4);
-  assert.match(sent[0].message.body[0].value, /PR watch — https:\/\/github\.com\/o\/r\/pull\/1:\*\* Fix run 1 of 3 started\./);
+  assert.match(sent[0].message.body[0].value, /PR watch \(https:\/\/github\.com\/o\/r\/pull\/1\):\*\* Fix run 1 of 3 started\./);
   assert.equal(sent[0].message.severity, 'info');
   assert.equal(sent[2].message.severity, 'warning');
   sent.length = 0;

@@ -181,7 +181,7 @@ function listWhere(visibleTo, mode, alias, query, { show = null, ids = null, des
   // #948 s2: 'all' = not archived, 'archived' = archived only; null (every caller before s2) = both.
   if (show === 'all') where.push(`${alias}archived_at IS NULL`);
   else if (show === 'archived') where.push(`${alias}archived_at IS NOT NULL`);
-  // The Chats column beside Design: only chats with a design (designs.thread_id, which a chat's start_design sets too).
+  // The Chats column's Designs view: only chats with a design (designs.thread_id, which a chat's start_design sets too).
   if (designs) where.push(`EXISTS (SELECT 1 FROM designs d WHERE d.thread_id = ${alias}id)`);
   if (Array.isArray(ids)) {
     if (!ids.length) where.push('0');
@@ -818,6 +818,24 @@ function cardsMentioning(needle) {
   return out;
 }
 
+/** The newest card block of the thread whose `card.flow` is `flow`, or null: the instr() prefilter returns only messages
+ *  whose JSON mentions the flow, newest first, and only those are parsed. Throws on a DB error. */
+export function lastCardOfFlow(threadId, flow) {
+  if (!threadId || !flow) return null;
+  getDb();
+  const needle = `"flow":${JSON.stringify(flow)}`;
+  const rows = prepare('SELECT blocks FROM ask_messages WHERE thread_id = ? AND blocks IS NOT NULL AND instr(blocks, ?) > 0 ORDER BY seq DESC').all(threadId, needle);
+  for (const r of rows) {
+    const blocks = parse(r.blocks, null);
+    if (!Array.isArray(blocks)) continue;
+    for (let i = blocks.length - 1; i >= 0; i--) {
+      const b = blocks[i];
+      if (b && b.kind === 'card' && b.card && typeof b.card === 'object' && b.card.flow === flow) return structuredClone(b);
+    }
+  }
+  return null;
+}
+
 /** The applied pull-request cards that opened this PR — its url, or one workspace member's (receipt.mjs prCardResult):
  *  how PR watch reaches their chats without a turn. → [{ threadId, cardId, pipelineId, projectKey, workspaceId, memberKey }] */
 export function findPullRequestCards(prUrl) {
@@ -846,7 +864,7 @@ const CARD_PATCH_KEYS = ['state', 'runId', 'error', 'workflowId', 'scheduledFor'
  *  METRICS, POLICY, SCHEDULE, MODEL or MCP card (card.type 'metrics' | 'policy' | 'schedule' | 'model' | 'mcp', whose `result` lands at Apply),
  *  a COMMAND card (its helper-job `summary`, #911 slice 2), a QUESTION card (its `choice` / `answerText`), a PR fix-run `progress` card, whose outcome lands later,
  *  and a Design chat card (`design-round`: its build's outcome; `design-questions`: its answers; `design-sound`: its answers, its kept
- *  brief cleared, `keyNeeded`) also take a SHALLOW `card` sub-patch; a run
+ *  brief cleared, `keyNeeded`; `design-gate`: the gate fields and `designId`) also take a SHALLOW `card` sub-patch; a run
  *  card's `card` is never touched (its key set is pinned). The 'proposed' precondition is the caller's (route) business. */
 export function updateCardBlock(threadId, cardId, patch = {}) {
   return tx(() => {
@@ -865,7 +883,7 @@ export function updateCardBlock(threadId, cardId, patch = {}) {
         || b.card.type === 'canvas-edit' || b.card.type === 'workflow-build' || b.card.type === 'agent-draft' || b.card.type === 'script-draft'
         || b.card.type === 'scope-switch' || b.card.type === 'project' || b.card.type === 'command' || b.card.type === 'script-approval'
         || (b.card.type === 'progress' && !!b.card.fix) || b.card.type === 'question'
-        || b.card.type === 'design-round' || b.card.type === 'design-questions' || b.card.type === 'design-sound'));
+        || b.card.type === 'design-round' || b.card.type === 'design-questions' || b.card.type === 'design-sound' || b.card.type === 'design-gate'));
       return { ...b, ...allowed, ...(sub && subPatchable ? { card: { ...(b.card || {}), ...sub } } : {}) };
     });
     prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), found.message.id);

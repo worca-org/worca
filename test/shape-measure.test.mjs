@@ -2,9 +2,7 @@
 // recorded on this machine in shape_feature_figures, and read back per Care position. Real DB through useTempHome.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync, rmSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { getDb } from '../src/core/db.mjs';
@@ -17,10 +15,11 @@ import {
   MEASURE_MIN_FEATURES, NOT_ENOUGH_HISTORY, featureFinished, recordFeatureFigures, recordFiguresAfterRun, featureFigures,
   figuresByCare, summarizeFigures, recordSettledFigures,
 } from '../src/core/shape/measure.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-shape-measure-');
 
-const root = mkdtempSync(join(tmpdir(), 'worca-shape-measure-proj-'));
+const root = tmpDir('worca-shape-measure-proj-');
 after(() => rmSync(root, { recursive: true, force: true }));
 before(() => { getDb(); });
 
@@ -28,7 +27,7 @@ before(() => { getDb(); });
 async function withSmallRuns(on, fn) {
   const prev = process.env.WORCA_FLAGS;
   try {
-    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns';
     assert.equal(shaperSmallRunsOn(), on);
     return await fn();
   } finally {
@@ -245,7 +244,7 @@ test('flag off: both entry points answer flag-off and write nothing, even for an
   // The test seam wins over the env both ways.
   process.env.WORCA_FLAGS = 'shaperSmallRuns';
   assert.deepEqual(recordFeatureFigures(fid, { deps: { flagEnabled: () => false } }), { recorded: false, reason: 'flag-off' });
-  delete process.env.WORCA_FLAGS;
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
   assert.equal(count(), 0);
 }));
 

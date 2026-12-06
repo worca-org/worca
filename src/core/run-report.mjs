@@ -756,7 +756,7 @@ function pasteTail(payload) {
     '',
     '---',
     '',
-    `**Paste the full JSON report below** (schema v${payload.schemaVersion}) — Worca put it on ` +
+    `**Paste the full JSON report below** (schema v${payload.schemaVersion}); Worca put it on ` +
     'your clipboard when you opened this link. If the paste comes up empty, press ' +
     '**Copy JSON** in the Worca report dialog and try again.',
     '',
@@ -810,7 +810,7 @@ function detailsBlock(payload, json) {
     '---',
     '',
     '<details>',
-    `<summary>Full JSON report (schema v${payload.schemaVersion} — ${counts})</summary>`,
+    `<summary>Full JSON report (schema v${payload.schemaVersion}, ${counts})</summary>`,
     '',
     `${fence}json`,
     json,

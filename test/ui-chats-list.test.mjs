@@ -1,7 +1,7 @@
 // test/ui-chats-list.test.mjs — the Chats column's pure model (issue #948 slice 2, ui/public/chats-list.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildChatsModel, chatRow, chatArchivePlan, chatRowMenuItems, chatsViewChip, loadChatsView, CHATS_VIEW_KEY,
+import { CHATS_SHOW, cleanChatsView, buildChatsModel, chatRow, chatArchivePlan, chatRowMenuItems, chatsViewChip, loadChatsView, CHATS_VIEW_KEY,
   chatGroupRow, chatGroupMenuItems, CHAT_KINDS } from '../ui/public/chats-list.mjs';
 import { CHAT_BUSY, chatGroupBusyText } from '../src/shared/chat-busy.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
@@ -307,4 +307,17 @@ test('View › Runs › Under chats: a chat\'s started runs fold under it as its
   assert.equal(row(buildChatsModel({ threads, runRows, toggled: new Map([['chat:a', false]]), now: NOW }), 'a').open, false);
   assert.equal(row(buildChatsModel({ threads, runRows, view: { runs: 'separate' }, now: NOW }), 'a').members, undefined);
   assert.equal(row(buildChatsModel({ threads, now: NOW }), 'a').members, undefined, 'no runRows: chats only');
+});
+
+test('Designs is a Show option: last in the list, named in the chip, and read as All with Design off without touching storage', () => {
+  assert.deepEqual(CHATS_SHOW.at(-1), ['designs', 'Designs']);
+  assert.equal(chatsViewChip({ show: 'designs', sort: 'activity', groupBy: 'date' }, { shown: 2 }), 'Designs · 2 chats');
+  const stored = JSON.stringify({ show: 'designs' });
+  let writes = 0;
+  const storage = { getItem: () => stored, setItem: () => { writes += 1; } };
+  assert.equal(loadChatsView(storage).show, 'designs');
+  assert.equal(loadChatsView(storage, { designOn: false }).show, 'all');
+  assert.equal(cleanChatsView({ show: 'designs' }, { designOn: false }).show, 'all');
+  assert.equal(cleanChatsView({ show: 'needs' }, { designOn: false }).show, 'needs', 'only Designs is dropped');
+  assert.equal(writes, 0, 'loading writes nothing back');
 });

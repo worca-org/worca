@@ -2,12 +2,26 @@
 // preflight, cached for the TTL; Claude always ready; mock reports every engine ready and spawns nothing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { claudeReady } from '../src/core/onboarding.mjs';
 import { engineReadiness } from '../src/core/engines/readiness.mjs';
 import { readyEnginesCached, resetEngineReadiness } from '../src/core/engines/ready-cache.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
+
+test('a refusal\'s cause rides its row; a warning or a refusal without one adds none', async () => {
+  resetEngineReadiness();
+  const preflights = { codex: async () => ({ refusal: 'codex is not signed in', cause: 'signin' }),
+    copilot: async () => ({ refusal: 'cannot run copilot (ENOENT)', cause: 'missing' }), cursor: async () => ({ refusal: 'odd' }),
+    gemini: async () => ({ warning: 'w', cause: 'signin' }), goose: async () => ({}), opencode: async () => ({}), qwen: async () => ({}) };
+  const rows = await engineReadiness({ preflights, force: true, mock: false, backends: () => [] });
+  const of = (n) => rows.find((r) => r.name === n);
+  assert.deepEqual(of('codex'), { name: 'codex', label: 'OpenAI Codex', ready: false, reason: 'codex is not signed in', cause: 'signin' });
+  assert.equal(of('copilot').cause, 'missing');
+  assert.ok(!('cause' in of('cursor')), 'no cause named: none');
+  assert.ok(!('cause' in of('gemini')), 'a warning is ready: no cause');
+  resetEngineReadiness();
+});
 
 test('runs each preflight once per TTL; claude is always ready; a refusal is not ready', async () => {
   resetEngineReadiness();
@@ -48,7 +62,7 @@ test('a preflight that throws is a warning, still ready', async () => {
 });
 
 test('claude: an unspawnable Windows npm shim is not ready, with the same hint the Getting started tile shows', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-readiness-'));
+  const dir = tmpDir('worca-cc-readiness-');
   const saved = { path: process.env.PATH, w: process.env.WORCA_CLAUDE_BIN, o: process.env.ORCH_CLAUDE_BIN, mock: process.env.WORCA_MOCK };
   const platformDesc = Object.getOwnPropertyDescriptor(process, 'platform');
   try {

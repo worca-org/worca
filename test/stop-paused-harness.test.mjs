@@ -6,8 +6,7 @@
 // a stop never both win, and a stop or pause mailed while a resume rehydrates is executed.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, existsSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync, execFileSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -16,6 +15,7 @@ import { getDb } from '../src/core/db.mjs';
 import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { createOrchestratorFor } from '../src/core/engine-select.mjs';
 import { enqueuePipelineCommand, controlCheckIntervalMs } from '../src/core/pipeline-commands.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 // The harness reads the control poll period when it takes ownership: poll every 25 ms here, not every 1 s.
@@ -29,7 +29,7 @@ const engine = ENGINES[0];
 const okVerifier = async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' });
 
 function gitDir() {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-stop-paused-'));
+  const dir = tmpDir('worca-cc-stop-paused-');
   execSync('git init -q && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init', { cwd: dir });
   return dir;
 }
@@ -233,7 +233,7 @@ const branchOf = (id) => JSON.parse(getDb().prepare('SELECT branch FROM pipeline
 const folderDirs = [];
 after(() => { for (const d of folderDirs) rmSync(d, { recursive: true, force: true }); });
 async function pausedFolderRun() {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-stop-paused-folder-')); folderDirs.push(dir);
+  const dir = tmpDir('worca-cc-stop-paused-folder-'); folderDirs.push(dir);
   writeFileSync(join(dir, 'keep.txt'), 'mine\n');
   let orch;
   orch = engine.create({
@@ -294,7 +294,7 @@ test('folder: a strict resume whose copy was deleted ends with copy missing and 
   rmSync(copy, { recursive: true, force: true });
   const r = await createOrchestratorFor({ projectDir: dir, auto: true, claude: { mock: true }, resume: readPipelineForResume(id) });
   const res = await r.resume();
-  assert.equal(res.status, 'error'); assert.match(res.error, /^copy missing: .* — cannot resume$/);
+  assert.equal(res.status, 'error'); assert.match(res.error, /^copy missing: .*; cannot resume$/);
   assert.deepEqual([existsSync(join(dir, 'src')), existsSync(join(dir, 'wip.txt'))], [false, false]);
 });
 

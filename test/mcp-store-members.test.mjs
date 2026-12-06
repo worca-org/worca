@@ -54,7 +54,7 @@ test('secrets: null clears, $env stored verbatim, $env only MCP_*, url secrets U
     { values: { org: 'org ghp_' + 'a'.repeat(36) } }, { values: { org: '{X}' } }, { values: 'x' }, { enabled: 'yes' }, { secrets: 5 }, { secrets: [] },
   ];
   for (const patch of refused) await assert.rejects(putMember('billing', S, patch, { def }), status(400), JSON.stringify(patch));
-  await assert.rejects(putMember('billing', S, { values: { org: 'https://x.dev/?token=abc' } }, { def }), { message: 'values.org: looks like a secret — make this field secret' });
+  await assert.rejects(putMember('billing', S, { values: { org: 'https://x.dev/?token=abc' } }, { def }), { message: 'values.org: looks like a secret; make this field secret' });
   await assert.rejects(putMember('billing', S, {}, {}), status(400));
   await assert.rejects(putMember('nope', S, {}, { def }), status(404));
   await putMember('billing', S, { values: { org: 'acme' } }, { def });

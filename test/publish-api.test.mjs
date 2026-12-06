@@ -6,8 +6,7 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app } from '../ui/server.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
@@ -17,6 +16,7 @@ import { writeStoreMeta, readPrState, findPipelineRowById } from '../src/core/ar
 import { readPrRemotePrefs, setPrRemotePrefs } from '../src/core/config.mjs';
 import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { withEnv } from './helpers/with-env.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const WITH_ADO = { WORCA_ADO_TOKEN: 'pat', WORCA_ADO_READ_TOKEN: undefined, WORCA_ADO_WRITE_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined };
 const FEATURE = 'worca-cc/my-feature-pp';
@@ -26,18 +26,18 @@ const WS_KEY = `workspaces/${WK}`;
 let srv, base, home, prevHome, repo, key, id, runningId, apiDir, webDir, wsId;
 
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-pub-'));
+  home = tmpDir('worca-cc-pub-');
   prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
   _resetForTests();
-  repo = await mkdtemp(join(tmpdir(), 'worca-cc-pub-repo-'));
+  repo = tmpDir('worca-cc-pub-repo-');
   const seeded = await seedPipeline(repo, { title: 'My feature', status: 'done', startedAt: '2026-06-01T00:00:00Z',
     branch: { source: 'main', feature: FEATURE, branchKept: true } });
   id = seeded.id; key = seeded.key;
   writeStoreMeta(key, 'project', { key, name: 'Beta', path: repo });
   ({ id: runningId } = await seedPipeline(repo, { title: 'Still going', status: 'running', startedAt: '2026-06-02T00:00:00Z',
     branch: { source: 'main', feature: 'worca-cc/still-going', branchKept: true } }));
-  apiDir = await mkdtemp(join(tmpdir(), 'worca-cc-pub-api-'));
-  webDir = await mkdtemp(join(tmpdir(), 'worca-cc-pub-web-'));
+  apiDir = tmpDir('worca-cc-pub-api-');
+  webDir = tmpDir('worca-cc-pub-web-');
   const members = [
     { projectKey: 'api-00000001', projectDir: apiDir, projectName: 'api' },
     { projectKey: 'web-00000002', projectDir: webDir, projectName: 'web' },
@@ -233,7 +233,7 @@ test('POST publish refuses an Azure fork with 422 before anything is pushed, lik
   assert.equal(r.status, 422);
   const j = await r.json();
   assert.equal(j.kind, 'unsupported');
-  assert.match(j.error, /forks\) are not supported yet — push to origin/);
+  assert.match(j.error, /forks\) are not supported yet; push to origin/);
   assert.equal(pushes(seen).length, 0, 'nothing was pushed');
 }));
 

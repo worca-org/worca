@@ -72,7 +72,7 @@ const MAX_PLAN_ERRORS = 20;
 const LOST_SESSION_RE = /No conversation found/i;
 /** The line an adapter logs when the session it was told to resume is gone and it starts a fresh one on the same
  *  prompt (Gemini, Qwen, OpenCode, Cursor): on a resumed spawn that outcome is a lost session (L8.30). */
-const FRESH_START_RE = /^\[worca\] [a-z]+: (session|chat) .* is gone — starting a fresh one$/;
+const FRESH_START_RE = /^\[worca\] [a-z]+: (session|chat) .* is gone(?:;| —) starting a fresh one$/;
 /** Error classes that hit every agent alike: the whole build pauses (L2.7). */
 const HALT_CLASSES = new Set(['usage_limit', 'auth', 'quota', 'model']);
 /** Transient error classes: that agent resumes once after `retryDelayMs` (L2.7). */

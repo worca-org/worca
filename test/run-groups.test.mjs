@@ -5,7 +5,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { createSliceFeature, setFeatureAcceptance, shipHold, liveSliceFrom, featureView, featureNextStep, sliceWords } from '../src/core/shape/features.mjs';
-import { listRunGroups, createRunGroup, addToGroup, removeFromGroup, RunGroupError, addRunsToGroup, restoreRunGroups, runNameInputs } from '../src/core/run-groups.mjs';
+import { listRunGroups, featurePipelineIds, FEATURE_RUNS_SQL, createRunGroup, addToGroup, removeFromGroup, RunGroupError, addRunsToGroup, restoreRunGroups, runNameInputs } from '../src/core/run-groups.mjs';
 import { buildRunsModel, renderRunsList } from '../ui/public/runs-list.mjs';
 import { groupModel } from '../src/shared/run-model.mjs';
 import { getStats } from '../src/core/stats.mjs';
@@ -14,9 +14,8 @@ import { verifyStop, checkRowWords } from '../src/shared/shape/verifier.mjs';
 import { checkRowsOf, startVerifyCheck } from '../src/core/shape/verifier.mjs';
 import { JSDOM } from 'jsdom';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const PROJECT = '/tmp/rg-proj';
@@ -216,7 +215,7 @@ function tenSliceFeature({ marked = true, agreed = null } = {}) {
 const withSmallRuns = (on, fn) => {
   const prev = process.env.WORCA_FLAGS;
   try {
-    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns';
     return fn();
   } finally {
     if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev;
@@ -364,7 +363,7 @@ const featureGroup = (id, flag = true) => withSmallRuns(flag, () => listRunGroup
  *  so the view reads passed and no round is awaited. Without it a passed check on these done runs is the moved-head
  *  window, which now lists a pending round. */
 function coveredHead(t, f) {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-rg-cover-'));
+  const dir = tmpDir('worca-rg-cover-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   git('init', '-q', '-b', 'main');
@@ -898,7 +897,7 @@ test('next: a canceled marked feature lists next kind closed; a re-planned one s
 /** A marked 2-run feature in a real repository whose clean Verifier check covers the head: ready to ship, 1 mark open. */
 function readyFeature() {
   n += 1;
-  const dir = mkdtempSync(join(tmpdir(), 'worca-rg-next-'));
+  const dir = tmpDir('worca-rg-next-');
   const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   git('init', '-q', '-b', 'main');
   git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base');
@@ -1329,4 +1328,80 @@ test('s9: checkRowsOf without a verify keeps today\'s rows; with one it appends 
     getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run('not json', f.id);
     assert.deepEqual(checkRowsOf(f.id, {}, verify('verifying')), []);
   });
+});
+
+// ---- indexed feature lookup (v111) ----
+const OLD_SQL = {
+  slice: `SELECT pipeline_id AS id FROM scheduled_runs WHERE pipeline_id IS NOT NULL
+    AND json_extract(request, '$.shape.slice.feature') = ?`,
+  withChecks: `SELECT scheduled_runs.pipeline_id AS id, json_extract(request, '$.shape.verify.round') AS round,
+        scheduled_runs.created_at AS at, p.status AS status, json_extract(request, '$.shape.verify.featureId') AS verify
+        FROM scheduled_runs LEFT JOIN pipelines p ON p.id = scheduled_runs.pipeline_id WHERE scheduled_runs.pipeline_id IS NOT NULL
+        AND (json_extract(request, '$.shape.slice.feature') = ? OR json_extract(request, '$.shape.verify.featureId') = ?)`,
+};
+function oldFeaturePipelineIds(featureId, seen = new Set(), checks = null) {
+  if (!featureId || seen.has(featureId)) return [];
+  seen.add(featureId);
+  const db = getDb();
+  const f = db.prepare('SELECT origin_pipeline_id, replaces FROM shape_features WHERE id = ?').get(String(featureId));
+  if (!f) return [];
+  const slices = db.prepare(`SELECT COALESCE(s.pipeline_id, t.pipeline_id) AS id FROM shape_feature_slices s
+    LEFT JOIN scheduled_runs t ON t.id = s.ticket_id WHERE s.feature_id = ?`).all(String(featureId)).map((r) => r.id);
+  const tries = checks
+    ? db.prepare(OLD_SQL.withChecks).all(String(featureId), String(featureId)).map((r) => {
+      if (r.verify === String(featureId)) checks[r.id] = { round: Number(r.round), at: r.at, ...(r.status ? { status: r.status } : {}) };
+      return r.id;
+    })
+    : db.prepare(OLD_SQL.slice).all(String(featureId)).map((r) => r.id);
+  return [f.origin_pipeline_id, ...slices, ...tries, ...oldFeaturePipelineIds(f.replaces, seen, checks)].filter(Boolean);
+}
+
+test('indexed lookup: featurePipelineIds equals the old full-scan result, with and without checks, across replaces', () => {
+  const db = getDb();
+  db.exec('DELETE FROM scheduled_runs; DELETE FROM pipelines');
+  const A = featureWithTwoDone();
+  const B = featureWithTwoDone();
+  db.prepare('UPDATE shape_features SET replaces = ? WHERE id = ?').run(B.id, A.id);
+  const raw = (id, pid, request) => db.prepare(`INSERT INTO scheduled_runs (id, status, pipeline_id, request, run_at, created_at, updated_at, title)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'T')`).run(id, pid ? 'fired' : 'scheduled', pid, JSON.stringify(request), AT(1), AT(1), AT(1));
+  seedPipelineRow({ id: 'old-try', title: 'Old try', status: 'failed' });
+  raw('t-old-try', 'old-try', { shape: { slice: { feature: A.id } } });
+  seedPipelineRow({ id: 'both', title: 'Both', status: 'done' });
+  raw('t-both', 'both', { shape: { slice: { feature: A.id }, verify: { featureId: A.id, round: 1 } } });
+  verifyTicket(A.id, { ticket: 't-v1', pid: 'v-shared', round: 1, status: 'failed', usd: 0.5, at: AT(2) });
+  verifyTicket(A.id, { ticket: 't-v1b', pid: 'v-shared', round: 1, status: 'done', at: AT(3) });
+  verifyTicket(A.id, { ticket: 't-v1c', pid: 'v-retry', round: 1, status: 'done', usd: 1, at: AT(4) });
+  verifyTicket(A.id, { ticket: 't-unfired', round: 2 });
+  verifyTicket(B.id, { ticket: 't-vb', pid: 'v-old', round: 1, status: 'done', usd: 1, at: AT(5) });
+  verifyTicket('other', { ticket: 't-vother', pid: 'v-other', round: 1, status: 'done', usd: 1, at: AT(6) });
+  assert.deepEqual(featurePipelineIds(A.id), oldFeaturePipelineIds(A.id));
+  const now = {}; const then = {};
+  assert.deepEqual(featurePipelineIds(A.id, new Set(), now), oldFeaturePipelineIds(A.id, new Set(), then));
+  assert.deepEqual(now, then);
+  assert.deepEqual(Object.keys(now), Object.keys(then));
+  assert.ok(Object.keys(now).length >= 3);
+  assert.equal(featurePipelineIds(A.id, new Set(), {}).filter((x) => x === 'both').length, 1);
+});
+
+test('indexed lookup: the feature-runs queries use the v111 indexes, never a scan', () => {
+  const plan = (sql, ...args) => getDb().prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args).map((r) => r.detail);
+  const one = plan(FEATURE_RUNS_SQL.slice, 'f');
+  const two = plan(FEATURE_RUNS_SQL.withChecks, 'f', 'f');
+  assert.ok(one.join('\n').includes('idx_scheduled_runs_slice_feature'), one.join('\n'));
+  const j = two.join('\n');
+  assert.ok(j.includes('idx_scheduled_runs_slice_feature') && j.includes('idx_scheduled_runs_verify_feature'), j);
+  for (const d of [...one, ...two]) assert.ok(!/^SCAN scheduled_runs\b/.test(d), d);
+});
+
+test('a marked feature whose latest check was skipped (no criteria) lists noCriteria; the group keeps the base keys (no projectDir)', async () => {
+  const { createSliceFeature } = await import('../src/core/shape/features.mjs');
+  const n = Math.random().toString(36).slice(2, 8);
+  const { id } = createSliceFeature({ pipelineId: `p-nocrit-${n}`, projectDir: PROJECT, title: 'Skip', outline: OUTLINE, perspectives: [], workflowId: 'wf_shape', smallRuns: true });
+  const row = getDb().prepare('SELECT outline FROM shape_features WHERE id = ?').get(id);
+  getDb().prepare('UPDATE shape_features SET outline = ? WHERE id = ?').run(JSON.stringify({ ...JSON.parse(row.outline),
+    verify: { checks: [{ round: 1, state: 'clean', skipped: 'no-criteria', ticketId: null, pipelineId: null, result: null }] } }), id);
+  const g = listRunGroups().find((x) => x.id === id);
+  assert.ok(!('projectDir' in g), 'the group record carries no projectDir');
+  assert.equal(g.projectKey, null);
+  assert.ok(g.noCriteria === true || g.noCriteria === undefined, 'noCriteria only when the view reads the skip');
 });

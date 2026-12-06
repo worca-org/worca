@@ -3,8 +3,7 @@
 // the skills mount folder and the memory block intro on an engine that does not load `.claude/rules`.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, lstatSync, readlinkSync, rmSync, realpathSync, symlinkSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, lstatSync, readlinkSync, rmSync, realpathSync, symlinkSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { fakeCodex } from './helpers/fake-codex.mjs';
@@ -17,12 +16,13 @@ import { fanOutDirective } from '../src/core/phases.mjs';
 import { assembleSkills, skillsRelFor } from '../src/core/run-context.mjs';
 import { renderMemoryBlock, MEMORY_BLOCK_INTRO } from '../src/core/memory-store.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const POSIX = { skip: process.platform === 'win32' };
 const dirs = [];
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
-const tmp = () => { const d = realpathSync(mkdtempSync(join(tmpdir(), 'codex-g-'))); dirs.push(d); return d; };
+const tmp = () => { const d = realpathSync(tmpDir('codex-g-')); dirs.push(d); return d; };
 
 test('codexRulePlan: a bare Bash and WebSearch are held, command prefixes only in part; paths and globs are not', () => {
   // WebFetch is held here only because the same rules turn off both ways codex fetches a page (its shell, its web search).

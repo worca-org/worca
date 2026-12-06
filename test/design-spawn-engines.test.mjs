@@ -6,10 +6,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { framesOf, newBuild, newDesign, useDesignEnv, waitForFrame, waitUntil } from './helpers/design-fixture.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
@@ -25,6 +22,7 @@ import { getAgent, getBuild, listAgents } from '../src/core/design/store.mjs';
 import { codexResumeNotFound } from '../src/core/engines/codex.mjs';
 import { stopBridge } from '../src/core/bridge/server.mjs';
 import { addGlobalModel, updateProvider } from '../src/core/settings.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useDesignEnv(after);
 const D = newDesign();
@@ -51,7 +49,7 @@ const again = (buildId, runner = mockRun) => {
 };
 /** A folder outside every design, removed after the file. */
 const outsideDir = () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'dse-outside-')));
+  const dir = realpathSync(tmpDir('dse-outside-'));
   after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 };

@@ -1,11 +1,11 @@
 // The helper call (plans/requirements-9c-design.md §4, D12, D13). Fake run and fake gate only: no CLI is spawned.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { removeCodexThread } from '../src/core/engines/codex.mjs';
 import { helperCall, HelperCallError } from '../src/core/helper-call/index.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const RETRY = { WORCA_RECOVERY_BACKOFF_MS: '0' };
 const ok = async () => null;
@@ -48,7 +48,7 @@ test('an engine outside the offered list is NOT_OFFERED', async () => {
 
 test('a gate refusal is NOT_READY in the D13 words, with the docs link and no spawn', async () => {
   const { run, calls } = runner();
-  const gate = async () => ({ message: 'codex is not signed in — run `codex login`', notReady: true });
+  const gate = async () => ({ message: 'codex is not signed in; run `codex login`', notReady: true });
   await assert.rejects(helperCall({ ...base, engine: 'codex', profile: 'none' }, { run, gate }), (e) => {
     assert.equal(e.code, 'NOT_READY');
     assert.equal(e.message, "OpenAI Codex isn't signed in. Sign in, or change the model.");
@@ -117,7 +117,7 @@ test('a gemini result with usage and rates is estimated, with the notice', async
 
 const rollout = (dir, thread) => join(dir, `rollout-2026-11-10T10-00-00-${thread}.jsonl`);
 function tempHome() {
-  const home = mkdtempSync(join(tmpdir(), 'codex-helper-'));
+  const home = tmpDir('codex-helper-');
   const dir = join(home, 'sessions', '2026', '11', '10');
   mkdirSync(dir, { recursive: true });
   return { home, dir, remove: (t) => removeCodexThread(t, { homes: [home] }) };
@@ -176,7 +176,7 @@ test('a failed codex call carries the notices on the error', async () => {
 });
 
 test('the files server config is deleted after the call', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'helper-mcp-'));
+  const dir = tmpDir('helper-mcp-');
   try {
     const cfg = join(dir, 'mcp.json');
     const w = () => { writeFileSync(cfg, '{}'); return cfg; };

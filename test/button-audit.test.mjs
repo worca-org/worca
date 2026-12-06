@@ -110,7 +110,7 @@ const BORDER = { borderTopWidth: '1px', borderRightWidth: '1px', borderBottomWid
 
 test('auditSurface: each rule returns for its failing fixture (review A–C)', () => {
   assert.deepEqual(surface('<button class="tab" id="t">x</button>', { heights: { t: 36 } }), ['control-height']);
-  assert.deepEqual(surface('<button class="chat-home-act" id="a">x</button>', { heights: { a: 78 } }), ['control-height']);
+  assert.deepEqual(surface('<button class="chat-feat-tab" id="a">x</button>', { heights: { a: 36 } }), ['control-height']);
   assert.deepEqual(surface('<button class="info-tip" id="i">i</button>', { heights: { i: 16 } }), ['control-height']);
   assert.deepEqual(surface('<div id="d">x</div>', { styles: { d: { boxShadow: 'rgba(0, 0, 0, 0.1) 0px 6px 28px 0px' } } }), ['shadow-at-rest']);
   assert.deepEqual(surface('<button class="tab" id="t">x</button>', { styles: { t: { backgroundColor: 'rgb(25, 25, 27)' } } }), ['boxed-tab']);
@@ -119,14 +119,10 @@ test('auditSurface: each rule returns for its failing fixture (review A–C)', (
   assert.deepEqual(surface('<div class="tabs"><span class="flag-chip">Beta</span></div>'), ['chip-outside-label']);
 });
 
-test('auditSurface: a Chat home tile that wears .btn.btn-lg is a 40px control (F-15)', () => {
-  assert.deepEqual(surface('<button class="btn btn-lg chat-home-act" id="a">New run</button>', { heights: { a: 40 } }), []);
-});
-
 test('auditSurface: the passing fixture returns nothing', () => {
   assert.deepEqual(surface(`<div class="tabs"><button class="tab">General <span class="flag-chip">Beta</span></button></div>
-    <button class="chat-home-act" id="a">New run</button><button class="info-tip" id="i">i</button>
-    <div id="f">menu</div><section class="card" id="c"><div class="file" id="fz">Choose files</div></section>`, { heights: { a: 56, i: 28 },
+    <button class="chat-feat-tab" id="a">Build</button><button class="info-tip" id="i">i</button>
+    <div id="f">menu</div><section class="card" id="c"><div class="file" id="fz">Choose files</div></section>`, { heights: { a: 32, i: 28 },
     styles: { f: { position: 'fixed', boxShadow: 'rgba(0, 0, 0, 0.1) 0px 6px 28px 0px' }, c: BORDER, fz: BORDER } }), []);
 });
 
@@ -153,13 +149,13 @@ test('the Chat › Plans row and the release row links are controls, not §1.2 b
 });
 
 test('B7: the run page\'s "Add tags" is a quiet sm button with a short label — no finding', () => {
-  assert.deepEqual(run('<button class="btn btn-sm btn-quiet hd-tags-edit" data-h="28">Add cost tags</button>'), []);
+  assert.deepEqual(run('<button class="btn btn-sm btn-quiet tag-line-btn" data-h="28">Add tags</button>'), []);
 });
 
 test('QA 1: a truncated badge fails the surface audit; a whole one passes', () => {
-  assert.deepEqual(surface('<button class="chat-home-act" id="t"><span class="chat-home-act-badge" id="b">Labs</span></button>',
+  assert.deepEqual(surface('<button class="btn" id="t"><span class="flag-badge" id="b">Labs</span></button>',
     { heights: { t: 60 }, sizes: { b: { scroll: 81, client: 59 } } }), ['badge-truncated']);
-  assert.deepEqual(surface('<button class="chat-home-act" id="t"><span class="chat-home-act-badge" id="b">Labs</span></button>',
+  assert.deepEqual(surface('<button class="btn" id="t"><span class="flag-badge" id="b">Labs</span></button>',
     { heights: { t: 60 }, sizes: { b: { scroll: 81, client: 81 } } }), []);
 });
 
@@ -199,6 +195,21 @@ test('auditType: the Chat home hero (--fs-hero, 32px) is a step of the scale (do
   const doc = new JSDOM('<body><h1 class="chat-home-title">What should worca do?</h1></body>').window.document;
   const env = { style: () => ({ fontSize: '32px' }), rect: () => ({ width: 10, height: 10 }) };
   assert.deepEqual(auditType(doc.body, TYPE_SPEC, env), []);
+});
+
+test('auditType: the run page\'s numerals (--fs-display, 28px) are a step of the scale (docs/design-system.md › Type)', () => {
+  assert.ok(TYPE_SPEC.sizes.includes(28));
+  const doc = new JSDOM('<body><dd class="rov-num-v"><span class="rov-num-n">58</span></dd></body>').window.document;
+  const env = { style: () => ({ fontSize: '28px' }), rect: () => ({ width: 10, height: 10 }) };
+  assert.deepEqual(auditType(doc.body, TYPE_SPEC, env), []);
+});
+
+test('auditSurface: the run page\'s card shell (.rov-card) is a card, so a box bordered inside it fails; it is no control', () => {
+  assert.ok(SURFACE_SPEC.cards.includes('.rov-card'));
+  assert.deepEqual(surface('<section class="rov-card" id="c"><div class="hd-ov-verdict" id="n">x</div></section>', { styles: { c: BORDER, n: BORDER } }),
+    ['nested-border']);
+  assert.deepEqual(surface('<section class="rov-card" id="c"><div class="hd-ov-verdict" id="n">x</div></section>', { styles: { c: BORDER } }), []);
+  assert.equal(BUTTON_SPEC.controls.some((c) => /rov/.test(c)), false, 'nothing of the run page\'s cards joins the controls');
 });
 
 test('auditStray: a button outside .btn and outside the shared controls is listed; .btn, chips, tabs and rows are not', () => {

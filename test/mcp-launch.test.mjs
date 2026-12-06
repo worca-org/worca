@@ -5,17 +5,17 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { keepListNames } from '../src/core/mcp/keep-list.mjs';
 import { childEnv, parseLaunchArgs, spawnPlan, winShimLine, scopeLauncherEnv } from '../src/core/mcp/launch.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const LAUNCH = fileURLToPath(new URL('../src/core/mcp/launch.mjs', import.meta.url));
 const POSIX = { skip: process.platform === 'win32' ? 'POSIX signals and env casing' : false };
-const dir = mkdtempSync(join(tmpdir(), 'worca-mcp-launch-'));
+const dir = tmpDir('worca-mcp-launch-');
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 /** Run the launcher with exactly `env`; resolves { code, stdout, stderr }. `onStdout` sees each chunk. */

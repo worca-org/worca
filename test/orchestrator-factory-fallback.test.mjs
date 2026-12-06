@@ -4,8 +4,14 @@
 // It needs the orchestrator and a git dir (no browser, no server).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+
+// Shaper small runs are on by default; this file tests the earlier path, so it locks the flag off.
+{
+  const was = process.env.WORCA_FLAGS;
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
+  after(() => { if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was; });
+}
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -14,6 +20,7 @@ import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { readWorkflow, writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { addGlobalModel } from '../src/core/settings.mjs';
 import { CLAUDE_AUTH_ENV_KEYS, CLAUDE_AUTH_ENV_FLAGS, clearClaudeAuthCache } from '../src/core/preflight.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const KEYS = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK'];
@@ -21,7 +28,7 @@ const prev = {};
 let home;
 const GW = 'gw-s46';
 before(async () => {
-  home = mkdtempSync(join(tmpdir(), 'worca-factory-orch-home-'));
+  home = tmpDir('worca-factory-orch-home-');
   for (const k of KEYS) prev[k] = process.env[k];
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   await addGlobalModel({ id: GW, label: 'Copilot Claude Sonnet 4.6', efforts: ['medium', 'high', 'xhigh'], env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9' } });
@@ -125,7 +132,7 @@ test('user-set Opus 5.5 Plan Review step while signed out: the start is refused 
   const h = start({ claudeAuth: authOf('signed-out') });
   const res = await h.done;
   assert.equal(res.status, 'error');
-  assert.match(res.error, /^engine claude: Claude Code isn't signed in, and Models › Jobs › Steps › Plan Review names Opus 5\.5, which needs it — pick a model routed through a provider on the Models page, or sign in/);
+  assert.match(res.error, /^engine claude: Claude Code isn't signed in, and Models › Jobs › Steps › Plan Review names Opus 5\.5, which needs it; pick a model routed through a provider on the Models page, or sign in/);
   assert.deepEqual(h.execs.filter((e) => e.agentKey), [], 'no agent ran');
 });
 

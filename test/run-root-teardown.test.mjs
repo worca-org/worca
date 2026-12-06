@@ -13,18 +13,18 @@
 import { realpathSync } from 'node:fs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, mkdir, readFile, realpath, utimes } from 'node:fs/promises';
-import { existsSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { rm, writeFile, mkdir, readFile, realpath, utimes } from 'node:fs/promises';
+import { existsSync, writeFileSync, readFileSync, mkdirSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
-import { createWorktree } from '../src/core/worktree.mjs';
+import { checkoutNameIn, createWorktree } from '../src/core/worktree.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { readPipelineForResume, readPipelineByKey, listPipelines } from '../src/core/artifacts.mjs';
 import { setActionsSettings } from '../src/core/settings.mjs';
+import { checkoutRun } from '../src/core/checkout.mjs';
 import {
   readRunManifest, updateRunManifest, claudeMdFenceBegin, CLAUDE_MD_FENCE_END, RUN_ROOT_KNOWN_SET, scanStrayEntries,
 } from '../src/core/run-manifest.mjs';
@@ -33,6 +33,7 @@ import { STALE_INDEX_LOCK_MS } from '../src/core/git-lock.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -40,7 +41,7 @@ const created = [];
 after(() => Promise.all(created.map((d) => rm(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }))));
 
 async function tmp(prefix = 'worca-cc-rrt-') {
-  const dir = await mkdtemp(join(tmpdir(), prefix));
+  const dir = tmpDir(prefix);
   created.push(dir);
   return realpath(dir);   // macOS /var -> /private/var, matching git's own reports
 }
@@ -66,7 +67,7 @@ function showFile(dir, branch, path) {
 // Phase 3's assembleRunContext reads the §5.1 ROOT layer, whose default is the
 // developer's real home. Pin it at an empty dir so these orchestrator-driven tests
 // stay hermetic (and so a stray ~/CLAUDE.md can never change an assertion).
-const HERMETIC_PROJECTS_ROOT = mkdtempSync(join(tmpdir(), 'worca-cc-rrt-proot-'));
+const HERMETIC_PROJECTS_ROOT = tmpDir('worca-cc-rrt-proot-');
 after(() => rmSync(HERMETIC_PROJECTS_ROOT, { recursive: true, force: true }));
 
 async function withMode(mode, fn) {
@@ -189,7 +190,7 @@ test('detached + keep on-success: a finished run keeps its checkout, protected a
       const st = orch.getState();
       const key = projectKey(repo);
       const runRoot = join(worcaHome(), 'runs', st.id);
-      assert.ok(existsSync(join(runRoot, 'repos', key)), 'the checkout is re-created at runs/<id>/repos/<key>');
+      assert.ok(existsSync(join(runRoot, 'repos', checkoutNameIn(key, repo))), 'the checkout is re-created at runs/<id>/repos/<key>');
       assert.equal((await readRunManifest(runRoot))?.retain?.reason, 'checkout');
       // A later persist of the in-memory state must not erase the targeted checkout stamp.
       await orch._persist();
@@ -253,8 +254,8 @@ test('detached: a failed teardown commit retains the worktree + run root and per
 // the §8.11 scan must stay silent about them.
 test('a Cursor run\'s .cursor config at a workspace run root is a known entry, not a stray', async () => {
   assert.ok(RUN_ROOT_KNOWN_SET.has('.cursor'));
-  const runRoot = mkdtempSync(join(tmpdir(), 'worca-cc-cursor-root-'));
-  const pipelineDir = mkdtempSync(join(tmpdir(), 'worca-cc-cursor-pipe-'));
+  const runRoot = tmpDir('worca-cc-cursor-root-');
+  const pipelineDir = tmpDir('worca-cc-cursor-pipe-');
   try {
     mkdirSync(join(runRoot, '.cursor'));
     writeFileSync(join(runRoot, '.cursor', 'cli.json'), '{}');
@@ -988,7 +989,7 @@ test('workspace members snapshot to distinct retained-work-<key>.patch files', a
     projectDir: repo, pipelineId: 'snapkey01', sourceBranch: 'main', featureBranch: 'worca-cc/snapkey01',
   });
   await writeFile(join(wt.worktreeDir, 'w.txt'), 'x\n');
-  const dir = await mkdtemp(join(tmpdir(), 'worca-snapkey-'));
+  const dir = tmpDir('worca-snapkey-');
   orch.pipeline = { id: 'snapkey01', dir };
   orch.isWorkspace = true;
   await orch._snapshotRetained({ worktreeDir: wt.worktreeDir }, 'proj-0000abcd');
@@ -1074,6 +1075,29 @@ test('detached: same-branch + main checked out in ANOTHER worktree → in-use, a
     assert.equal(b.mergeBack.paths.length, 1);
     assert.equal(realpathSync(b.mergeBack.paths[0]), realpathSync(other));
     assert.ok(branchList(repo).includes(b.feature));
+  });
+});
+
+test("detached: a round's source checked out in Worca's own checkout of the run before → merged back there, the checkout shows the work", async () => {
+  const repo = await freshRepo();
+  await withMode('detached', async () => {
+    // Round 1: a run on its own feature branch, then Check out (the person tries it locally).
+    const first = createOrchestrator({ projectDir: repo, prompt: 'Add login flow', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+    const r1 = await first.run();
+    assert.equal(r1.status, 'done', JSON.stringify(r1));
+    const feature = first.getState().branch.feature;
+    const { members: [co] } = await checkoutRun({ id: first.getState().id });
+    assert.equal(git(co.worktreeDir, 'rev-parse', '--abbrev-ref', 'HEAD'), feature);
+    // Round 2 runs on that feature branch and merges back into it.
+    const orch = sameRun(repo, { source: feature });
+    const res = await orch.run();
+    assert.equal(res.status, 'done', JSON.stringify(res));
+    const b = orch.getState().branch;
+    assert.equal(b.mergeBack.merged, true, JSON.stringify(b.mergeBack));
+    assert.equal(b.mergeBack.holder, first.getState().id);
+    assert.equal(git(repo, 'rev-parse', feature), b.mergeBack.sha);
+    assert.equal(readFileSync(join(co.worktreeDir, 'agent-output.txt'), 'utf8'), 'work\n', 'the checkout moved with its branch');
+    assert.ok(!branchList(repo).includes(b.feature), 'the hidden branch is gone after the merge back');
   });
 });
 

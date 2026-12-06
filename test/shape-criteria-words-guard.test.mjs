@@ -9,8 +9,7 @@
 // (walkWorld) and the ready-to-ship feature of test/helpers/shape-pr-text.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -54,10 +53,11 @@ import { verifyStop } from '../src/shared/shape/verifier.mjs';
 import { shipStop } from '../src/shared/shape/ship-stops.mjs';
 import { shipLedger, careOutcome } from '../src/shared/shape/ship-ledger.mjs';
 import * as runAgents from '../src/shared/shape/run-agents.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-criteria-guard-');
 const app = useSharedApp({ before, beforeEach, after }, { flags: { shaperSmallRuns: true } });
-const projectRoot = mkdtempSync(join(tmpdir(), 'worca-criteria-guard-proj-'));
+const projectRoot = tmpDir('worca-criteria-guard-proj-');
 after(() => rmSync(projectRoot, { recursive: true, force: true }));
 
 // ── the H8 set (D11): closed, every entry hit by the attached state ───────────────────────────────────────────────────

@@ -4,9 +4,8 @@
 // cases, a fake runs map whose orch.stop / orch.answer record calls.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { rmSync, writeFileSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -21,6 +20,7 @@ import { applyRequirementChange, createRequirementChanges } from '../src/core/sh
 import { createHeldStops } from '../src/core/shape/held-stops.mjs';
 import { planStop } from '../src/shared/shape/run-stops.mjs';
 import { reqChangeNotice } from '../src/shared/shape/req-change.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-mid-build-');
 const flags = process.env.WORCA_FLAGS;
@@ -28,7 +28,7 @@ process.env.WORCA_FLAGS = 'shaperSmallRuns';
 after(() => { if (flags === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = flags; });
 
 const git = (cwd, ...args) => { const r = spawnSync('git', args, { cwd, encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
-const root = mkdtempSync(join(tmpdir(), 'worca-mid-build-proj-'));
+const root = tmpDir('worca-mid-build-proj-');
 after(() => rmSync(root, { recursive: true, force: true }));
 before(() => {
   getDb();

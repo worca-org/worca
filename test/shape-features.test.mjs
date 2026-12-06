@@ -2,10 +2,16 @@
 // slice tickets, the feature view and its actions. Real DB through useTempHome, rows through seedPipelineRow.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+
+// Shaper small runs are on by default; the tests that do not switch them on test the earlier path, so the file locks the flag off.
+{
+  const was = process.env.WORCA_FLAGS;
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
+  after(() => { if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was; });
+}
+import { mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { replanBrief, changelogWithFeature } from '../src/shared/shape/slices.mjs';
 import { shipChangelogSlices } from '../src/core/shape/ship.mjs';
@@ -36,10 +42,11 @@ import * as FEATURES from '../src/core/shape/features.mjs';
 import { createPrLabel } from '../ui/public/ship-words.mjs';
 import { featureFilesDir } from '../src/core/run-inherit.mjs';
 import { runOrderLayout } from '../ui/public/shape/run-order-map.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-shape-features-');
 
-const root = mkdtempSync(join(tmpdir(), 'worca-shape-features-proj-'));
+const root = tmpDir('worca-shape-features-proj-');
 const PK = () => projectKey(root);
 after(() => rmSync(root, { recursive: true, force: true }));
 before(() => { getDb(); });
@@ -1135,7 +1142,7 @@ const DEFAULT_CARE = { position: 'balanced', chosenBy: 'default', worcaPick: nul
 function withSmallRuns(on, fn) {
   const prev = process.env.WORCA_FLAGS;
   try {
-    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns';
     assert.equal(shaperSmallRunsOn(), on);
     return fn();
   } finally {
@@ -1316,7 +1323,7 @@ test('small runs on: an appended run and the acceptance marks leave the stored k
 async function withSmallRunsAsync(on, fn) {
   const prev = process.env.WORCA_FLAGS;
   try {
-    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns';
     return await fn();
   } finally {
     if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev;
@@ -2577,7 +2584,7 @@ test('next: a Split ask whose slices have no dependsOn falls back to the run cou
 
 /** A marked 2-run feature in a real repository whose clean Verifier check covers the head, with 2 marks open. */
 function readyWithTwoMarks() {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-shape-features-next-'));
+  const dir = tmpDir('worca-shape-features-next-');
   const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   git('init', '-q', '-b', 'main');
   git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base');

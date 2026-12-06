@@ -1415,7 +1415,7 @@ test('office in the popup: with a pdf URL it frames the converted PDF; 501 says 
       const officeImport = async (u) => { imports.push(u); p.win.JSZip = JSZip; };
       await p.open({ urls, artifact: XLSX, deps: { loadOfficeLite: () => import('../ui/public/artifacts/office-lite.mjs'), officeImport } }).ready;
       const root = p.doc.querySelector('.apv');
-      assert.equal(root.querySelector('.apv-stage .olp[data-office-path="sheet"] .olp-note').textContent, 'Simplified preview \u2014 install LibreOffice for full fidelity');
+      assert.equal(root.querySelector('.apv-stage .olp[data-office-path="sheet"] .olp-note').textContent, 'Simplified preview: install LibreOffice for full fidelity');
       assert.equal(root.querySelector('.olp table.olp-table tbody td').textContent, 'Item');
       assert.equal(root.querySelector('.apv-info-note'), null, 'not the info view');
       assert.ok(root.querySelector('.apv-head .apv-dl'), 'the header Download stays');

@@ -197,7 +197,7 @@ export function createScheduleChangeValidator({ getItem, afterRef = null, now = 
         if (kind === 'recurring' && item.status === 'ended') return { ok: false, errors: ['this schedule has ended'] };
         if (kind === 'once' && !['scheduled', 'missed'].includes(item.status)) return { ok: false, errors: [`this run is ${item.status} and cannot be started`] };
         card.before = kind === 'recurring' ? beforeSeries() : beforeCurrent();
-        card.summary = kind === 'recurring' ? `Run "${title}" once now — the schedule keeps its times` : `Start "${title}" now instead of ${card.before.when}`;
+        card.summary = kind === 'recurring' ? `Run "${title}" once now; the schedule keeps its times` : `Start "${title}" now instead of ${card.before.when}`;
         break;
       }
       case 'move': {
@@ -311,7 +311,7 @@ export function scheduleEventPrompt({ cardId, state, card = {}, result = null })
 /** The user-row notice above the event turn. */
 export function scheduleNoticeText({ state, card = {}, result = null }) {
   const s = clip(card.summary, 160);
-  if (state === 'declined') return `Declined — ${s}`;
-  if (state === 'failed') return `Could not apply — ${s}: ${clip(result?.error || 'unknown error', 200)}`;
-  return `Applied — ${s}${result?.detail ? ` · ${clip(result.detail, 200)}` : ''}`;
+  if (state === 'declined') return `Declined: ${s}`;
+  if (state === 'failed') return `Could not apply (${s}): ${clip(result?.error || 'unknown error', 200)}`;
+  return `Applied: ${s}${result?.detail ? ` · ${clip(result.detail, 200)}` : ''}`;
 }

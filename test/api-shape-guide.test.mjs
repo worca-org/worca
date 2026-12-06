@@ -7,23 +7,23 @@
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let home, srv, base, prev;
 
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-guideapi-'));
+  home = tmpDir('worca-cc-guideapi-');
   prev = {};
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_PROJECTS_ROOT',
     'WORCA_IDENTITY_HEADER', 'WORCA_IDENTITY_TRUSTED_PROXIES', 'WORCA_FLAGS']) prev[k] = process.env[k];
   process.env.HOME = home; process.env.USERPROFILE = home; delete process.env.WORCA_HOME;
   delete process.env.WORCA_PROJECTS_ROOT;
   delete process.env.WORCA_IDENTITY_HEADER;
-  delete process.env.WORCA_FLAGS;
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   _resetForTests();
   const { app } = await import('../ui/server.mjs');
@@ -67,7 +67,7 @@ const DEFAULTS = { on: true, offerSeen: false, rowsOpen: false };
 
 async function withFlags(value, fn) {
   const was = process.env.WORCA_FLAGS;
-  if (value === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = value;
+  if (value === undefined) process.env.WORCA_FLAGS = '-shaperSmallRuns'; else process.env.WORCA_FLAGS = value;
   try { await fn(); } finally {
     if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was;
   }

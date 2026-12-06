@@ -1,16 +1,16 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { applyExport } from '../src/core/workflow-export.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { writeKeyGraph, createV2Agent } from './helpers/export-fixtures.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 const dirs = [];
-const tmp = async () => { const d = await mkdtemp(join(tmpdir(), 'wf-exp-ag-')); dirs.push(d); return d; };
+const tmp = async () => { const d = tmpDir('wf-exp-ag-'); dirs.push(d); return d; };
 after(async () => { await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))); });
 
 test('every subagent_type dispatched in SKILL.md has a matching agent .md whose name is identical', async () => {

@@ -2,14 +2,14 @@
 // (extension/dist/{chrome,edge,firefox}/) and nothing else of it: no source, no E2E suite, no *-test build, no zip.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { checkPackFiles, packJsonPaths } from '../tools/check-pack.mjs';
 import { npmCommand } from '../src/core/npm-command.mjs';
 import { FIREFOX_CI_JOB, CI_ONLY } from '../tools/readiness/e2e.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PKG = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
@@ -38,7 +38,7 @@ test('checkPackFiles accepts the three builds and flags everything else', () => 
 
 // Hermetic: a throwaway package with this repo's real `files` list and .gitignore, and every kind of extension file.
 // Proves npm itself (not just our checker) packs the three builds despite .gitignore and leaves the rest out.
-const tmp = mkdtempSync(join(tmpdir(), 'worca-pack-'));
+const tmp = tmpDir('worca-pack-');
 after(() => rmSync(tmp, { recursive: true, force: true }));
 test('npm pack --dry-run, real files list: the three builds in, source / *-test / zips / e2e out', () => {
   const put = (p, s = 'x') => { mkdirSync(dirname(join(tmp, p)), { recursive: true }); writeFileSync(join(tmp, p), s); };

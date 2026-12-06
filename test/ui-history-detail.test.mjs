@@ -311,11 +311,11 @@ test('an in-flight Archive survives a concurrent repaint (never a second DELETE)
 // Retained work
 // ---------------------------------------------------------------------------
 
-// Slice 3 (D13): kept work has no banner; the card head carries Discard · Apply to branch, the route its patch and
-// commands.
+// Kept work has no banner; the head says it, the row that needs you carries Discard · Apply to branch (run page restyle
+// run 07, S16: case 2), the route its patch and commands.
 const KEPT_LINE = 'Needs you · the changes could not be committed';
-const keptBtn = (doc, id) => doc.querySelector(`#hist-detail .hd-glance .rd-head-acts [data-head="${id}"]`);
-const statusLine = (doc) => doc.querySelector('#hist-detail .hd-glance .rd-sheet .run-status').dataset.line;
+const keptBtn = (doc, id) => doc.querySelector(`#hist-detail .hd-glance .rov-lead > .rov-need[data-need="kept"] [data-act="${id}"]`);
+const statusLine = (doc) => doc.querySelector('#hist-detail .hd-header > .run-state-line').dataset.text;   // run page restyle run 08: no status block
 const keptShown = (doc) => statusLine(doc) === KEPT_LINE;
 const PATCH_DETAIL = { ...DETAIL, artifacts: [{ kind: 'retained-work-patch', relPath: 'retained-work.patch' }] };
 
@@ -432,19 +432,22 @@ test('deep link derives retained work from state.branch.commitFailed, then DEFER
 // Cost-pause banner + resume gating
 // ---------------------------------------------------------------------------
 
-test('a deep-linked cost-paused run gains its banner exactly once when the row arrives', async () => {
+test('a deep-linked cost-paused run gains the row\'s cost case once the row arrives', async () => {
   const ctx = await bootDetail({ rows: [], detail: PAUSED_DETAIL, deepLink: true });
   await settle(ctx.window, 5);
   const doc = ctx.window.document;
-  assert.equal(doc.querySelector('#hist-detail .hd-banners .cost-banner'), null,
-    'the stub carries no pauseReason and the detail payload none either');
+  const row = () => doc.querySelector('#hist-detail .rov-lead > .rov-need');
+  assert.notEqual(row().dataset.need, 'cost', 'the stub carries no pauseReason and the detail payload none either');
 
   await deliverRows(ctx, [{ ...ROW, status: 'paused', pauseReason: 'cost_total' }]);
-  assert.equal(doc.querySelectorAll('#hist-detail .hd-banners .cost-banner').length, 1);
+  assert.equal(row().dataset.need, 'cost');
+  assert.equal(row().querySelector('.rov-need-text').textContent, 'Total budget reached');
+  const settings = row().querySelector('[data-act="open-settings"]');
 
-  // An idempotent repaint must not stack a second banner.
+  // A repaint that changes nothing keeps the row's nodes.
   await deliverRows(ctx, [{ ...ROW, status: 'paused', pauseReason: 'cost_total' }]);
-  assert.equal(doc.querySelectorAll('#hist-detail .hd-banners .cost-banner').length, 1);
+  assert.equal(row().querySelector('[data-act="open-settings"]'), settings);
+  assert.equal(doc.querySelector('#hist-detail .cost-banner'), null, 'no banner');
 });
 
 test('a failed resume keeps its title across a repaint; a later budget block still disables it', async () => {
@@ -755,7 +758,8 @@ const TRY_MODEL = (instances = []) => ({ enabled: true, finished: true, workspac
     builtins: [] }], instances });
 const WEB_READY = { instanceId: `act:${ROW.id}:${KEY}:web`, runId: ROW.id, member: KEY, actionId: 'web', label: 'Web', kind: 'service',
   status: 'ready', ports: { PORT: 4417 }, url: 'http://localhost:4417', startedAt: 1, readyError: null };
-const headOf = (doc, id) => doc.querySelector(`#hist-detail .hd-glance .rd-head-acts [data-head="${id}"]`);
+// Run page restyle 10 (C6): the Try it step is the header group's.
+const headOf = (doc, id) => doc.querySelector(`#hist-detail .rd-bar-result [data-head="${id}"]`);
 const pathOf = (url) => new URL(url, 'http://localhost:4317').pathname;
 
 test('head Try it: Checking out…, Setting up…, then Start <first service>, then Open :port and Stop', async () => {
@@ -1131,10 +1135,11 @@ test('F-2: the Local copy row, the Overview WORKTREE row and the Actions tab rea
   await openDetail(ctx, 'details/overview');
   await settle(ctx.window, 6);
   const doc = ctx.window.document;
-  const wt = () => doc.querySelector('#hist-detail .hd-ov-wt');
-  assert.match(wt().textContent, /checked out/);
-  assert.doesNotMatch(wt().textContent, /released/);
-  assert.match(wt().querySelector('.hd-ov-wt-path').title, /\/tmp\/co/);
+  // Run page restyle run 08 (C9): the Details strip's Worktree cell.
+  const wt = () => doc.querySelector('#hist-detail .rov-strip > [data-fact="worktree"] > .rd-kv-v');
+  assert.equal(wt().firstChild.textContent, 'Checked out');
+  assert.doesNotMatch(wt().textContent, /Released/);
+  assert.match(wt().querySelector('.copy-btn').title, /\/tmp\/co/);
   assert.match(checkoutTextOf(doc), /^Local copy open · since /);
   assert.equal(secOf(doc, 'overview').querySelector('.act-strip'), null, 'no Actions strip on the Overview');
   const offersCheckout = () => [...secOf(doc, 'actions').querySelectorAll('button')].some((b) => b.textContent.startsWith('Check out'));
@@ -1143,7 +1148,7 @@ test('F-2: the Local copy row, the Overview WORKTREE row and the Actions tab rea
   await deliverRows(ctx, [ROW]);
   ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'actions-changed', action: 'checkout' }) });
   await settle(ctx.window, 6);
-  assert.match(wt().textContent, /released/);
+  assert.equal(wt().firstChild.textContent, 'Released');
   assert.equal(simpleRowOf(doc), null, 'the Local copy row goes with the checkout');
   openTab(ctx.window, doc.querySelector('#hist-detail .hd-tab[data-sec="actions"]'));
   await settle(ctx.window, 6);
@@ -1205,11 +1210,15 @@ async function oneArchiveInMore(level) {
   assert.equal(reachableArchive(screen).length, 0, 'no Archive on the page outside the ⋯');
   assert.equal(screen.querySelectorAll('.rd-actions [data-model-action="archive"], .rd-actions [data-model-action="report"]').length, 0);
   assert.equal(screen.querySelector('.hd-more, .hd-menu'), null, 'the Details ⋯ is gone');
+  // The run screen's bar shows the tools at every width, so ⋯ lists none, wide or narrow.
+  assert.equal(itemsOf(openMore(ctx)).some((b) => labelOf(b) === 'Terminal'), false, 'wide: no Terminal item');
+  openMore(ctx);                                                  // the toggle closes it
+  screen.querySelector('.hd').getBoundingClientRect = () => ({ width: 700, height: 600, top: 0, left: 0, right: 700, bottom: 600 });
   const menu = openMore(ctx);
   const items = itemsOf(menu);
   assert.equal(items.filter((b) => labelOf(b) === 'Archive').length, 1);
   assert.deepEqual(items.map(labelOf).slice(-2), ['Report this run', 'Archive']);
-  assert.equal(items.find((b) => labelOf(b) === 'Terminal').querySelector('.wfv-menu-hint').textContent, 'Ctrl+`');
+  assert.equal(items.some((b) => labelOf(b) === 'Terminal'), false, 'narrow: no Terminal item either');
   const archive = items.find((b) => labelOf(b) === 'Archive');
   assert.ok(archive.classList.contains('is-danger'));
   archive.click();

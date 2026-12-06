@@ -4,7 +4,6 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { withEnv as withEnvVars } from './helpers/with-env.mjs';
@@ -18,9 +17,10 @@ import { sliceSourceOf } from '../src/core/shape/chain.mjs';
 import { shipFeature, onePrBody, SHIP_MODES, SHIP_CARD_VERBS, shipCardVerb } from '../src/core/shape/ship.mjs';
 // A namespace read, so a missing new export (shipChain) fails only its own tests, not the whole file.
 import * as SHIP from '../src/core/shape/ship.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-shape-ship-');
-const root = mkdtempSync(join(tmpdir(), 'worca-shape-ship-proj-'));
+const root = tmpDir('worca-shape-ship-proj-');
 after(() => rmSync(root, { recursive: true, force: true }));
 before(() => { getDb(); });
 // File-wide: every git command in this file reads a temp global config, not the machine's.
@@ -509,7 +509,7 @@ test('unmarked feature: flag on lists the same PRs as flag off', async () => {
       bases: [7, 8, 9, 10].map((run) => stackedPrBase(fx.pipelineOf(run), chainBaseBranchesOf(fx.pipelineOf(run)))) };
   };
   const on = await withEnvVars(ON, read);
-  const off = await withEnvVars({ WORCA_FLAGS: undefined }, read);
+  const off = await withEnvVars({ WORCA_FLAGS: '-shaperSmallRuns' }, read);
   assert.deepEqual(on, off);
   assert.equal(on.opened.length, 4, 'every run keeps its pull request');
   assert.equal(on.ship.smallRuns, undefined);

@@ -9,9 +9,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm, realpath } from 'node:fs/promises';
+import { rm, realpath } from 'node:fs/promises';
 import { existsSync, realpathSync, mkdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -26,6 +25,7 @@ import { projectKey, noProjectWorkDir, NO_PROJECT_KEY } from '../src/core/store.
 import { getDb } from '../src/core/db.mjs';
 import { posix } from './helpers/posix-path.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
@@ -276,8 +276,8 @@ test('resume an unregistered cwd project -> resolves past "not onboarded"', asyn
   // realpath: macOS mkdtemp returns a /var -> /private/var symlinked path while
   // the child's process.cwd() is physical; keep the test focused on the cwd
   // fallback itself rather than projectKey's symlink canonicalization.
-  const projDir = await realpath(await mkdtemp(join(tmpdir(), 'worca-cc-cliresume-proj-')));
-  const goneWt = await mkdtemp(join(tmpdir(), 'worca-cc-cliresume-wt-'));
+  const projDir = await realpath(tmpDir('worca-cc-cliresume-proj-'));
+  const goneWt = tmpDir('worca-cc-cliresume-wt-');
   await rm(goneWt, { recursive: true, force: true }); // worktree no longer exists
   try {
     const { id } = await seedPipeline(projDir, {
@@ -302,7 +302,7 @@ test('resume an unregistered cwd project -> resolves past "not onboarded"', asyn
 // point under test and the caller would read "has no resume point" (exit 1).
 // (Without this test the CLI refusal is dead code — it was, measured.)
 test('resume refuses a v1 resume point: exit 2 and the retirement message', async () => {
-  const projDir = await realpath(await mkdtemp(join(tmpdir(), 'worca-cc-cliresume-v1-')));
+  const projDir = await realpath(tmpDir('worca-cc-cliresume-v1-'));
   try {
     const { id } = await seedPipeline(projDir, {
       title: 'v1 point run', status: 'paused',
@@ -310,7 +310,7 @@ test('resume refuses a v1 resume point: exit 2 and the retirement message', asyn
     });
     const r = await run(['resume', id, '--mock', '--yes'], { cwd: projDir });
     assert.equal(r.code, 2, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
-    assert.match(r.stderr, /^worca resume: paused on the v1 engine before the graph rework — not resumable$/m,
+    assert.match(r.stderr, /^worca resume: paused on the v1 engine before the graph rework, so it is not resumable$/m,
       `stderr: ${r.stderr}`);
   } finally {
     await rm(projDir, { recursive: true, force: true });
@@ -329,7 +329,7 @@ test('resume a run without a project -> its own work folder, never "not onboarde
   const r = await run(['resume', id, '--mock', '--yes']);
   assert.equal(r.code, 1, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
   assert.doesNotMatch(r.stderr, /not onboarded/i, `stderr: ${r.stderr}`);
-  assert.match(r.stderr, /work folder missing: .*[\\/]runs[\\/][0-9a-f]{8}[\\/]work — cannot resume/, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
+  assert.match(r.stderr, /work folder missing: .*[\\/]runs[\\/][0-9a-f]{8}[\\/]work; cannot resume/, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
   void dir;
 });
 
@@ -371,7 +371,7 @@ test('resume --confirm-model: refused when nothing is pending, on a mismatch, an
 // Workflow tests 3a (final review round 2): `worca resume` refuses a test try, as the server does; it would otherwise resolve
 // the try's project key to the person's folder.
 test('resume refuses a workflow-test try: exit 1, before any project is resolved', async () => {
-  const projDir = await realpath(await mkdtemp(join(tmpdir(), 'worca-cc-cliresume-try-')));
+  const projDir = await realpath(tmpDir('worca-cc-cliresume-try-'));
   try {
     const { id } = await seedPipeline(projDir, { title: 'Test: x · try 1', status: 'paused', resumePoint: graphResumePoint({ pipelineDir: projDir }) });
     getDb().prepare('UPDATE pipelines SET is_test = 1 WHERE id = ?').run(id);

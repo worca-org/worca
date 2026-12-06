@@ -3,13 +3,124 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Shaper builds features as small runs by default
+
+**Shaper small runs moved from Labs to Beta and are on by default.**
+
+Pick Shaper and a feature is built as small runs: Start with Effort, Story criteria, Runs, a Verifier and Ship, with nothing to switch on first. To go back to the earlier Shaper path, switch off **Shaper small runs** in Settings › Labs or run `worca flags off shaperSmallRuns`. Ordinary runs are not changed.
+
+Chips: Shaper · small runs · beta: on by default
+
+Read it: [Shaper](../shape-it-first.md#small-runs-shapersmallruns)
+
+Pull requests (add each number when it opens):
+
+- Shaper small runs: Beta, on by default
+
+## Chat runs: source branch gets four options
+
+**A chat run now starts from the checked-out branch by default, and the setting has four options: Auto (HEAD), Chat asks me, Chat decides and Fixed branch.**
+
+Pick it per project under Settings › Chat, or when you add a project. **Chat asks me** keeps the old "the chat asks you for a branch first" behaviour (a Start from Discord, Slack or Telegram now asks it in the conversation). **Chat decides** lets the chat choose a branch from the conversation and falls back to the checked-out branch. **Fixed branch** starts from the branch you pick, local or remote only, and refuses to start when that branch is gone.
+
+Projects that never chose a value now start from the checked-out branch instead of waiting for a pick on the card. A branch the chat names, or you pick on the card, always wins.
+
+Chips: Chat, Project settings
+
+Read it: [Runs](../runs.md#chat-runs-source-branch)
+
+Pull requests (add each number when it opens):
+
+- Chat runs: source branch gets four options, with Auto (HEAD) as the default
+
+## Agent steps no longer stop on a clock unless you ask
+
+**A run no longer pauses because a step took long or stayed quiet. You can still set a limit on one step.**
+
+Every agent step used to run under a worca-wide time limit and idle limit (90 and 20 minutes in the last release). Healthy runs paused on them, and Resume started the step again.
+
+Now a step has no limit. In the workflow editor, an agent card's More holds Time limit (min) and Idle limit (min). Both are empty, and empty means no limit.
+
+Set one, and only that step gets it. When it is hit, the run pauses at that step and the message says where the limit is set. Raise or clear it there and save (publish it as the version in use, when the workflow has versions), and Resume re-runs the step under the new limit. The idle limit still waits while the agent's processes are busy.
+
+The workflow-wide limits and the `WORCA_NODE_TIME_LIMIT_MIN` and `WORCA_NODE_IDLE_LIMIT_MIN` env vars are gone.
+
+Chips: Workflows · Runs
+
+Read it: [Workflows](../workflows.md#a-full-screen-editor)
+
+Pull requests (add each number when it opens):
+
+- Agent node time limits, off by default (#1646)
+
+## A run page's progress, one stop per step
+
+**A run's page now shows its progress as one line with a stop for each step of its workflow.**
+
+The line sits in the Progress card that now leads the Overview, on a live run and a finished one, and in the Chat run panel too. A bubble sits on the step the run is on. A step that fans out shows its tasks as cells in the bubble, a step that runs again shows its round, and when a review sends work back an arrow draws the way back while the review waits under the line. A finished run fills the line, green once its pull request is open and violet once it is merged. Point at a step to read its name and state; a screen reader reads the steps as a list.
+
+The state line under the run's title now names the step where it named the stage: "Paused · Implementation", not "Paused · Build" (on every tab but the Overview). The Runs list, the chat run card and the group page keep the four-stage bar. A run saved before workflows had steps, and an Auto run while it chooses its workflow, keep the old progress bar on their page too.
+
+The Progress card says where the run is in a large headline, with its time and cost as large numbers beside it (and, once the run is done, how many files it changed, a link to its Diff). Agent time is the time's tooltip. The time, cost and changes tiles are gone, and the rest of the card follows in one column, the live workflow last. The reason a run waits or stopped ("cost limit") is said in the state line under the title, on every tab but the Overview.
+
+A saved run's Agents tab now names the model each step ran, as the live one does.
+
+The Progress card now ends with **the row that needs you**: the one thing the run needs from you, most urgent first, with the button that does it. A waiting question is summed up there (its card stays above the tabs), and so are kept work (Discard, Apply to branch), a cost or team-cap pause (Continue without cap, Continue past team cap), an error pause, the usage limit (Resume at), a failure, a stop, a pull request's conflicts (Fix conflicts), failing checks and a fix run (the Watch switch, at every level), a watch that stopped (Ask for changes, which posts to the run's chat and opens it), the files a sandbox changed, Away mode's answers, the run's warnings and the files outside the checkout. Each of those banners and notices is gone from the run page, its head buttons and the Chat run panel, which now looks like the page.
+
+Under the Progress card, **Now** says what runs: the step, the model it runs on and its time, said once, or one row per task or step running side by side, each with its own time counting up, every second; a paused run says where it waits and a failed or stopped one where it stopped. A row opens the Workflow tab. Once the run has finished its work, **Result** takes its place: the review's verdict ("No blocking issues flagged", or how many things to check), the tasks done, the files changed with their lines added and removed, and the artifacts, each a way into its tab. Beside it, **Where the work is** draws the route in larger stops: every stop shows, the branch says where the agents are, a parked run's branch where they pick up, the pull request is its link with "Open" and GitHub's verdict (or "conflicts with dev"), and before a pull request opens its stop says what the run's pull request policy does ("Not opened by this run · Worca default", "Opens when the changes are done · Project setting", then the outcome), so the Pull request row is gone. The branch's own buttons end the route's current row. The status block above them is gone too: the headline says the state once.
+
+The run's facts are now the **Details** strip: Labels, Cost tags, Group ("None" and Add), Sandbox (where the agents run, which used to be a line under the status), Rerun and, on a finished run at Expert, its Worktree. The findings, the Perspective checklists, the skills and a Shaper run's facts and agents follow the strip, each in a card of its own, and the run's live workflow stays last.
+
+The header row now reads the tools first: **Terminal**, **Browser** and **Files** as one joined group, then Run after, the run's Pause or Resume and Stop, then ⋯. Run after is there on every run, a shaped one too, and never in ⋯. Resume is the one primary button wherever it shows, and Stop is a plain button with a red mark. On a narrow run page (under 760px of the page itself, which beside the Runs list can be a 1280px window) the tools leave the row and ⋯ lists them. ⋯ now reads Save as preset and Rerun first, then Away mode, then Report this run and Archive. A waiting question is answered on its card above the tabs: the bar has no Answer, in the Chat run panel too. The line under the title now names the project and when the run started, with the person who started it and the Folder or No project chip; on the Overview it reads just the state, the project and the time, and the other tabs add the step and the reason. The Details strip has no Project cell any more.
+
+A finished run's buttons now sit in the header row too, between Stop and ⋯, on every tab: **Try it** (and its next step, Setting up… then Start and Open), then the pull request button, **Create PR**, **Push** or **View PR ▾** (a workspace's **View PRs ▾**, with its Create PR while one is due), and a failed run's **Report**. Try it stays while the pull request is open, as it does once a run is ready. In the Chat run panel they are a row of their own under the line that says the state. The branch's own buttons (How to merge, Link remote, Publish or Push changes, Update, Re-check, Fix in terminal, Discard or Apply to folder) stay at the end of the route's current row in Where the work is. A failed run with no route, which had Report as that card's only button, no longer shows the card.
+
+The fogged picture of the workflow is now the **Live workflow** card at the end of the Overview (**Workflow** once the run ended), on a finished run's page too. It shows the run's whole graph, crisp, with its status beside the title ("Implementation is running · step 3 of 4"). Its switch shows or hides it, and your choice is remembered for every run; until you use it, the card is open while a run works, asks for you or failed, and closed while it is paused or finished. On a run page under 760px wide, while the run goes, it shows only the running step, with the steps before and after it under it. The Chat run panel shows the card at every width. **Open the workflow** and **Whole pipeline** open the Workflow tab. A new browser check, `npm run verify:run-page`, now opens a run on the full page and in the Chat run panel at six widths, in light and dark, while it waits for an answer and once it is done, and checks the header, the tabs, the Overview's cards and this card on each.
+
+Chips: Runs
+
+Read it: [Runs › Following runs live](../runs.md#following-runs-live)
+
+Pull requests (add each number when it opens):
+
+- Run page restyle 04 of 13: the line on the run pages
+- Run page restyle 05 of 13: Overview foundations
+- Run page restyle 06 of 13: the Progress card
+- Run page restyle 07 of 13: the row that needs you
+- Run page restyle 08 of 13: Now, Result, Where the work is, and the Details strip
+- Run page restyle 09 of 13: the header row
+- Run page restyle 10 of 13: the finished run's buttons in the header
+- Run page restyle 12 of 13: the Live workflow card, and the proof of the whole page
+
+## A run's memory changes, in their own tab
+
+**A run that changed Worca's memory now has a Memory tab, with a count, after Artifacts.**
+
+The tab shows as soon as a live run stores its first note, and stays on the finished run. It holds one card, "Memory changes", with a row for each note the run wrote, removed or left waiting for approval (a run in a sandbox), per step, with the agent that wrote it, in two columns on a wide page. A row opens the note in its Memory view (the row of a removed note or of a failed write opens nothing). A write the store refused, or one that failed, is listed too, its "refused" or "failed" in red with the reason on hover, but alone it makes no tab. The tab is at Advanced; the Memory changes block it replaces sat under the saved run's Overview card at Expert.
+
+While a live run's questions wait, the Q&A tab counts them in amber. In a narrow Chat run panel the tab counts now stay: only the tab icons hide.
+
+Chips: Runs · Memory
+
+Read it: [Runs › A run's record](../runs.md#a-runs-record), [Memory › What runs write](../memory.md#what-runs-write)
+
+Pull requests (add each number when it opens):
+
+- Run page restyle 11 of 13: the Memory tab
+
+## Workspace scans run on any engine
+
+**A Workspace scan can carry an engine, and its models are checked against that engine.**
+
+The engine is stored in the scan pick, so automatic re-scans reuse it. A non-Claude engine falls back to its own Workspace scan setting, then the Everyday tasks role, then Worca's default, and asks when none exists.
+
 ## Sign in saves your GHE.com host first
 
 **Sign in on the GitHub Copilot row now saves an Account and GHE.com host you have not saved yet, so a GHE.com tenant signs in on `<tenant>.ghe.com`, not github.com.**
 
 Pick **GHE.com tenant**, type `acme.ghe.com` and press **Sign in**: the row is saved with the same checks as **Save**, then the sign-in starts on that host, and the waiting line names it. A save the server refuses shows "Not saved" and starts no sign-in. With nothing changed in the row, Sign in sends no save, as before.
 
-The setup assistant's waiting line now names the host the sign-in started on instead of always saying github.com. A saved GHE.com tenant shows its host there instead of the Plan control, so Apply no longer moves it back to github.com.
+The setup assistant's waiting line now names the host the sign-in started on instead of always saying github.com.
 
 Chips: Models
 
@@ -18,6 +129,20 @@ Read it: [Providers](../models.md#providers)
 Pull requests (add each number when it opens):
 
 - Sign in saves an unsaved GHE.com host first
+
+## Setup assistant signs in to Copilot on your GHE.com tenant
+
+**The first-run Setup assistant now signs in to GitHub Copilot on a GHE.com tenant, not only on github.com.**
+
+On **Model access**, the Copilot plan has a fourth choice, **GHE.com tenant**, and a **GHE.com host** field for `acme.ghe.com`. **Next** waits for a host that is a bare `<tenant>.ghe.com`. **Sign in with GitHub** first saves the plan and the host, the way Models › Providers does, then asks your tenant for the code, so the wait line and the **Open** link name `acme.ghe.com` instead of github.com. The save stays if you close the dialog. Change the plan or the host while a code is on screen and the code is dropped, so a sign-in never lands on an answer the screen no longer shows. When you are already signed in and the plan or host would move the account to another GitHub host, the dialog asks first: **Switch and sign in** signs you out and starts the sign-in on the new host, and **Cancel** puts the old plan and host back. Individual, Business and Enterprise never ask, because all three use github.com. **Apply** carries the host too, and setup's `access.copilot.enterpriseHost` is checked like Models › Providers. With the credential broker on, the Copilot sign-in stays on the broker's key page and the dialog shows no plan or host; the key page signs in on your tenant only when the broker's Copilot slot points at it (`exchangeUrl` and `deviceBaseUrl`), and otherwise uses github.com.
+
+Chips: Setup assistant · GHE.com tenant plan · host field · saved before the code · asks before a host move
+
+Read it: [Setup assistant](../setup-assistant.md)
+
+Pull requests (add each number when it opens):
+
+- Setup assistant: GitHub Copilot sign-in on a GHE.com tenant
 
 ## Chat moments
 
@@ -501,7 +626,7 @@ Pull requests (add each number when it opens):
 
 **Use GitHub Copilot with a GitHub Enterprise Cloud data-residency tenant.**
 
-The Copilot card has a fourth account type, **GHE.com tenant**, and a **GHE.com host** field for `acme.ghe.com`. Sign-in, models, quota and every request then go to your tenant instead of github.com, and the sign-in link shows the tenant's own address. Changing the host signs you out first, after asking, because a sign-in belongs to one GitHub host. The same works from `worca models set copilot accountType=ghe-com enterpriseHost=…` and from Ask Worca. On a hosted instance with an outbound allow policy, worca lets the tenant through for you; the credential broker trusts a Copilot slot's own tenant gateway. When GitHub signs you in but then refuses Copilot access, the card now says so with GitHub's own reason (no more "stored token — sign in again"), and the server log records it.
+The Copilot card has a fourth account type, **GHE.com tenant**, and a **GHE.com host** field for `acme.ghe.com`. Sign-in, models, quota and every request then go to your tenant instead of github.com, and the sign-in link shows the tenant's own address. Changing the host signs you out first, after asking, because a sign-in belongs to one GitHub host. The same works from `worca models set copilot accountType=ghe-com enterpriseHost=…` and from Ask Worca. On a hosted instance with an outbound allow policy, worca lets the tenant through for you; the credential broker trusts a Copilot slot's own tenant gateway. When GitHub signs you in but then refuses Copilot access, the card now says so with GitHub's own reason (no more "stored token; sign in again"), and the server log records it.
 
 Chips: GHE.com tenant account type · host field · sign-in on your tenant · signs out on a host change · broker tenant gateway · egress allow added · honest refusal reason
 
@@ -880,8 +1005,8 @@ Upgrading: plugin calls that went direct now go to the proxy. Add a tracker on y
 
 **Workspaces stop silently defaulting to a scan model.**
 
-A workspace keeps the scan model it was created with, and every re-scan — the automatic one
-after **Add projects** / **Remove**, and the header's Re-scan — runs on that saved pick. A
+A workspace keeps the scan model it was created with, and every re-scan (the automatic one
+after **Add projects** / **Remove**, and the header's Re-scan) runs on that saved pick. A
 workspace with no saved model (an older workspace, or one whose saved model left the catalog)
 does not fall back to a default: the re-scan opens the choose-a-model window (the same menu as
 the create wizard, pre-filled from Settings › Runs › Workspaces). Save it and the scan runs on
@@ -942,8 +1067,8 @@ Pull requests (add each number when it opens):
 **The chat that opened a pull request sees its fix runs.**
 
 A pull-request card in Ask Worca now shows the PR's Watch PR status, live. When Watch PR (or Resolve) starts a fix run
-on that PR, the chat gets a live run card for it by itself — what started it (conflicts, failing checks, review
-comments) and, at the end, whether the fix was pushed — even when the chat was closed.
+on that PR, the chat gets a live run card for it by itself, showing what started it (conflicts, failing checks, review
+comments) and, at the end, whether the fix was pushed, even when the chat was closed.
 
 Chips: Ask Worca · Watch PR · fix runs
 
@@ -1032,3 +1157,11 @@ Read it: [Requirements](../requirements.md#pull-from-requirements)
 Pull requests (add each number when it opens):
 
 - Requirements: attach features in Chat and New run
+
+## A new Chat home and one Activity panel
+
+**The Chat home now has four feature tabs, Build, Review, Design and Automate, with a card for each thing you can start, and the top bar has one Activity panel.**
+
+A card sets up the composer and nothing more: New run, Shape a plan and Schedule arm their chip, Fix an issue, Research and the review cards leave a starter prompt, and a Design card adds a removable format chip so your send starts a design. **More actions** holds Add project, Readiness check, Tidy memory and your pinned workflows. The old quick-action row, the run and chat tabs and the promos are gone from the home, and the home sits a little above the middle of the page.
+
+**Activity** shows Needs you first, then Recent, then **See all activity**, with one badge: the amber Needs you count, else a neutral count of what is new since you last opened it. The Scheduled tab moved out; Schedules stay in the sidebar.

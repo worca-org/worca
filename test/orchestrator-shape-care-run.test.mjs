@@ -3,9 +3,15 @@
 // resolves to dev's slice graph. Mock engine.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+
+// Shaper small runs are on by default; the tests that do not switch them on test the earlier path, so the file locks the flag off.
+{
+  const was = process.env.WORCA_FLAGS;
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
+  after(() => { if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was; });
+}
+import { rm } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -18,6 +24,7 @@ import { createSliceFeature } from '../src/core/shape/features.mjs';
 import { getTicket } from '../src/core/scheduler.mjs';
 import { normalizeOutline, sliceBrief } from '../src/shared/shape/slices.mjs';
 import { MOCK_OUTLINE } from '../src/core/engines/mock.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -25,7 +32,7 @@ let sandboxHome;
 const prevEnv = {};
 const ENV_KEYS = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_FLAGS', 'WORCA_MOCK_ROLE_REVIEW'];
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-care-run-home-'));
+  sandboxHome = tmpDir('worca-care-run-home-');
   for (const k of ENV_KEYS) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;
@@ -39,7 +46,7 @@ after(async () => {
 
 const SHAPE = { perspectives: ['product', 'architect', 'qa'] };
 const DEV = JSON.parse(readFileSync(new URL('./fixtures/shape-slice-graphs-dev.json', import.meta.url), 'utf8'));
-const setFlag = (on) => { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS; };
+const setFlag = (on) => { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns'; };
 async function withFlag(on, fn) {
   const prev = process.env.WORCA_FLAGS;
   setFlag(on);

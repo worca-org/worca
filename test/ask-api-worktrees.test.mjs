@@ -4,22 +4,22 @@
 // ask-api-threads.test.mjs (temp home BEFORE the dynamic import).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 let homeDir, repoDir, srv, base, wsBase, prevHome, projectKey, threadId, wt;
 
 before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-askwt-'));
-  repoDir = await mkdtemp(join(tmpdir(), 'worca-cc-askwt-repo-'));
+  homeDir = tmpDir('worca-cc-askwt-');
+  repoDir = tmpDir('worca-cc-askwt-repo-');
   const g = (args) => spawnSync('git', args, { cwd: repoDir });
   g(['init', '-q', '-b', 'main']);
   g(['config', 'user.email', 't@t']); g(['config', 'user.name', 't']);

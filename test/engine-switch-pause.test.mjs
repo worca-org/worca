@@ -4,8 +4,6 @@
 // Any other pause, and a spent OpenRouter free allowance, records none; a resume clears it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -17,12 +15,13 @@ import { ENGINES } from '../src/shared/engine-switch.mjs';
 import { MODEL_ENGINES, RUN_ENGINES, HELPER_ENGINES, ASK_ENGINES, helperEngineFor, CURSOR_EFFORTS, effortsForEngine, OWN_SIGNIN_ENGINES } from '../src/core/model-env.mjs';
 import { listEngines } from '../src/core/engines/index.mjs';
 import { fmtRunCost } from '../src/core/chat/renderers.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 process.env.WORCA_RECOVERY_BACKOFF_MS = '0';
 
 function gitDir() {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-cc-engswitch-'));
+  const dir = tmpDir('worca-cc-engswitch-');
   execSync('git init -q && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init', { cwd: dir });
   return dir;
 }
@@ -173,7 +172,7 @@ test('a usage limit on a provider model names the provider and offers no other e
   const { addGlobalModel } = await import('../src/core/settings.mjs');
   // settings.json follows HOME, not WORCA_HOME (useTempHome): sandbox it for the catalog write, put it back after.
   const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
-  const home = mkdtempSync(join(tmpdir(), 'worca-cc-engswitch-home-'));
+  const home = tmpDir('worca-cc-engswitch-home-');
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   t.after(() => { for (const [k, v] of [['HOME', prev.HOME], ['USERPROFILE', prev.USERPROFILE], ['WORCA_TEST_ALLOW_HOME_FALLBACK', prev.ALLOW]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
   await addGlobalModel({ id: 'gw-limited', upstream: { provider: 'openai', api: 'openai-chat', model: 'x', baseUrl: 'http://127.0.0.1:9/v1' } });
@@ -186,7 +185,7 @@ test('a usage limit on a provider model names the provider and offers no other e
   assert.equal(res.status, 'paused');
   assert.equal(res.reason, 'usage_limit');
   assert.equal(res.limitEngine, null, 'another harness on the same provider would hit it too');
-  assert.match(res.detail, /^OpenAI-compatible limit — /);
+  assert.match(res.detail, /^OpenAI-compatible limit: /);
   const audit = getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ?').all(orch.state.id).map((e) => e.text).join('\n');
   assert.match(audit, /Resume after the reset, or resume with another model\./);
   assert.doesNotMatch(audit, /continue now on/);

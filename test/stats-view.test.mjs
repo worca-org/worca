@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import {
   BUDGET_WARN_AT, renderKpiRow,
-  renderCostPauseBanner, renderStatsBody,
+  costPauseWords, fmtResetAt, renderStatsBody,
   renderGroupsCard, groupsToCsv, statsQuery, renderStatsView,
   renderSpendChart, renderPeopleCard, renderShapingCard,
 } from '../ui/public/stats-view.mjs';
@@ -79,31 +79,18 @@ test('renderKpiRow: a payload without the new fields renders zeros, not a throw'
   assert.match(tiles[3].querySelector('.stat-sub').textContent, /no sessions in this period/);
 });
 
-test('renderCostPauseBanner: cb-pipeline offers override + settings with both figures; cb-total has no override and names the reset moment', async () => {
-  await checkRows([
-    { name: 'renderCostPauseBanner: cb-pipeline has override + settings actions and both figures', run: () => {
-      const el = renderCostPauseBanner(
-        { pauseReason: 'cost_pipeline', pipelineId: 'pl_1', totalCostUsd: 25.13 },
-        { doc, budget: { ...BUDGET, pipelineLimitUsd: 25 } });
-      assert.ok(el.classList.contains('cb-pipeline'));
-      const override = el.querySelector('.cb-override');
-      assert.equal(override.textContent, 'Continue without cap (this pipeline)');
-      assert.equal(override.dataset.pipelineId, 'pl_1');
-      assert.match(el.textContent, /\$25\.13/);
-      assert.match(el.textContent, /\$25\.00/);
-      assert.ok(el.querySelector('.cb-settings'));
-    } },
-    { name: 'renderCostPauseBanner: cb-total has no override, names the reset moment', run: () => {
-      const el = renderCostPauseBanner(
-        { pauseReason: 'cost_total', pipelineId: 'pl_2', totalCostUsd: 9 },
-        { doc, budget: { ...BUDGET, windowSpendUsd: 52.13, totalLimitUsd: 50, blocked: true } });
-      assert.ok(el.classList.contains('cb-total'));
-      assert.equal(el.querySelector('.cb-override'), null);
-      assert.match(el.textContent, /\$52\.13/);
-      assert.match(el.textContent, /total limit/);
-      assert.match(el.textContent, /resets/);
-    } },
-  ]);
+// Run page restyle plan 2 (C4): the row that needs you says a cost pause in these words (run 08: no banner is left to
+// compare them with). The reset moment is local time, so it is built with the view's own formatter.
+test('costPauseWords: the pipeline reasons in words, the figures formatted', () => {
+  assert.deepEqual(costPauseWords({ pauseReason: 'cost_pipeline', pipelineId: 'pl_1', totalCostUsd: 25.13 }, { budget: { ...BUDGET, pipelineLimitUsd: 25 } }), {
+    title: 'Pipeline cost limit reached',
+    text: "This pipeline's estimated cost hit $25.13 of its $25.00 limit. Raise or clear the limit in Settings, or continue without a cap." });
+  assert.deepEqual(costPauseWords({ pauseReason: 'cost_total', pipelineId: 'pl_2', totalCostUsd: 9 }, { budget: { ...BUDGET, windowSpendUsd: 52.13, totalLimitUsd: 50 } }), {
+    title: 'Total budget reached',
+    text: `Estimated spend is $52.13 of the $50.00 total limit this week. Resumes are blocked until the budget resets ${fmtResetAt(BUDGET.windowEndMs)}, or until you raise the total limit in Settings.` });
+  assert.equal(costPauseWords({ pauseReason: 'cost_pipeline' }).title, 'Pipeline cost limit reached');
+  assert.equal(costPauseWords({ pauseReason: 'cost_total' }).title, 'Total budget reached');
+  assert.match(costPauseWords({ pauseReason: 'cost_pipeline', totalCostUsd: 3 }, { fmt: { usd: (n) => `USD${n}` } }).text, /hit USD3 of its USD0 limit/);
 });
 
 const SPEND = {

@@ -75,7 +75,9 @@ async function pausedCard(ctx, { limitResetAt, reason = 'usage_limit', detail = 
   return page;
 }
 
-const copyOf = (page) => page.querySelector('.rd-ov-state .rd-ov-copy');
+// Run page restyle run 07: the notice is the Progress card's row that needs you, case 4 (and the saved page's too).
+const NOTICE = '.rov-lead > .rov-need[data-need="usage-limit"]';
+const copyOf = (page) => page.querySelector(`${NOTICE} .rov-need-text`);
 const iso = (ms) => new Date(ms).toISOString();
 const ticket = (over = {}) => ({ id: 'ticket-9', runAt: iso(Date.now() + 3 * 60 * MIN), status: 'scheduled', resumePipelineId: 'pl_1', scheduleId: null, ...over });
 
@@ -94,7 +96,7 @@ test('B: names the reset time with a countdown; the button posts the +5m ticket 
   assert.match(copy.textContent, /It resets at/);
   assert.match(copy.textContent, /in 2h/);
   assert.equal(copy.querySelector('time').textContent, hhmm(reset));
-  const btn = page.querySelector('.rd-ov-state .limit-resume');
+  const btn = page.querySelector(`${NOTICE} .limit-resume`);
   assert.ok(btn, 'the Resume-at button shows');
   assert.equal(btn.textContent, `Resume at ${hhmm(reset + 5 * MIN)}`);
   const hashBefore = ctx.window.location.hash;
@@ -109,8 +111,8 @@ test('B: names the reset time with a countdown; the button posts the +5m ticket 
   assert.equal(body.scheduledFor, iso(reset + 5 * MIN));
   assert.equal(ctx.window.location.hash, hashBefore, 'no navigation');
   assert.match(copyOf(page).textContent, /Resumes automatically at/);
-  assert.ok(page.querySelector('.rd-ov-state .limit-cancel'), 'Cancel replaces the button');
-  assert.equal(page.querySelector('.rd-ov-state .limit-resume'), null);
+  assert.ok(page.querySelector(`${NOTICE} .limit-cancel`), 'Cancel replaces the button');
+  assert.equal(page.querySelector(`${NOTICE} .limit-resume`), null);
 });
 
 test('B, failed post: a 500 leaves B and toasts "Could not schedule the resume"', async () => {
@@ -118,10 +120,10 @@ test('B, failed post: a 500 leaves B and toasts "Could not schedule the resume"'
   server.resumeStatus = 500;
   const ctx = await boot({ level: 'simple', server });
   const page = await pausedCard(ctx, { limitResetAt: iso(Date.now() + 2 * 60 * MIN) });
-  page.querySelector('.rd-ov-state .limit-resume').click();
+  page.querySelector(`${NOTICE} .limit-resume`).click();
   await ctx.settle(8);
   assert.match(copyOf(page).textContent, /It resets at/);
-  const btn = page.querySelector('.rd-ov-state .limit-resume');
+  const btn = page.querySelector(`${NOTICE} .limit-resume`);
   assert.ok(btn && !btn.disabled, 'the button is back for a retry');
   assert.match(ctx.doc.querySelector('.toasts').textContent, /Could not schedule the resume/);
 });
@@ -134,7 +136,7 @@ test('C: a schedules-changed frame moves an open page B→C; Cancel deletes the 
   ctx.recv({ type: 'schedules-changed' });
   await ctx.settle(10);
   assert.match(copyOf(page).textContent, /Resumes automatically at/);
-  const cancel = page.querySelector('.rd-ov-state .limit-cancel');
+  const cancel = page.querySelector(`${NOTICE} .limit-cancel`);
   assert.ok(cancel);
   ctx.server.tickets = [];
   cancel.click();
@@ -142,7 +144,7 @@ test('C: a schedules-changed frame moves an open page B→C; Cancel deletes the 
   assert.equal(ctx.server.deletes.length, 1);
   assert.match(ctx.server.deletes[0], /\/api\/schedules\/ticket-9$/);
   assert.match(copyOf(page).textContent, /It resets at/);
-  assert.ok(page.querySelector('.rd-ov-state .limit-resume'));
+  assert.ok(page.querySelector(`${NOTICE} .limit-resume`));
 });
 
 /** Browsers blur a focused button the moment it becomes disabled; jsdom does not. Mimic the browser. */
@@ -167,13 +169,13 @@ test('keyboard: focus moves Resume at → Cancel → Resume at instead of fallin
   const ctx = await boot({ level: 'simple' });
   const page = await pausedCard(ctx, { limitResetAt: iso(Date.now() + 2 * 60 * MIN) });
   await onOverview(ctx);
-  const btn = page.querySelector('.rd-ov-state .limit-resume');
+  const btn = page.querySelector(`${NOTICE} .limit-resume`);
   blurOnDisable(btn);
   btn.focus();
   assert.equal(ctx.doc.activeElement, btn);
   btn.click();
   await ctx.settle(8);
-  const cancel = page.querySelector('.rd-ov-state .limit-cancel');
+  const cancel = page.querySelector(`${NOTICE} .limit-cancel`);
   assert.ok(cancel);
   assert.equal(ctx.doc.activeElement, cancel, 'Cancel took the focus');
   ctx.server.tickets = [];
@@ -181,7 +183,7 @@ test('keyboard: focus moves Resume at → Cancel → Resume at instead of fallin
   cancel.focus();
   cancel.click();
   await ctx.settle(8);
-  const again = page.querySelector('.rd-ov-state .limit-resume');
+  const again = page.querySelector(`${NOTICE} .limit-resume`);
   assert.ok(again);
   assert.equal(ctx.doc.activeElement, again, 'Resume at took the focus back');
 });
@@ -190,18 +192,18 @@ test('keyboard: a later repaint (the schedules-changed frame after the request) 
   const ctx = await boot({ level: 'simple' });
   const page = await pausedCard(ctx, { limitResetAt: iso(Date.now() + 2 * 60 * MIN) });
   await onOverview(ctx);
-  const btn = page.querySelector('.rd-ov-state .limit-resume');
+  const btn = page.querySelector(`${NOTICE} .limit-resume`);
   blurOnDisable(btn);
   btn.focus();
   ctx.server.tickets = [ticket()];
   btn.click();
   await ctx.settle(8);
-  const cancel = page.querySelector('.rd-ov-state .limit-cancel');
+  const cancel = page.querySelector(`${NOTICE} .limit-cancel`);
   assert.equal(ctx.doc.activeElement, cancel);
   // The server's broadcast arrives after the POST resolved: schedulesView reloads and the notice repaints.
   ctx.recv({ type: 'schedules-changed' });
   await ctx.settle(10);
-  const rebuilt = page.querySelector('.rd-ov-state .limit-cancel');
+  const rebuilt = page.querySelector(`${NOTICE} .limit-cancel`);
   assert.ok(rebuilt);
   assert.equal(ctx.doc.activeElement, rebuilt, 'the repaint did not drop focus to <body>');
 });
@@ -210,7 +212,7 @@ test('B′: a reset more than the margin past reads "It reset at" with no button
   const ctx = await boot({ level: 'simple' });
   const page = await pausedCard(ctx, { limitResetAt: iso(Date.now() - 10 * MIN) });
   assert.match(copyOf(page).textContent, /It reset at/);
-  assert.equal(page.querySelector('.rd-ov-state .limit-resume'), null);
+  assert.equal(page.querySelector(`${NOTICE} .limit-resume`), null);
 });
 
 test('D: a firing ticket reads "resuming…"', async () => {
@@ -228,7 +230,7 @@ async function noticeAtLevel(level) {
   const reset = Date.now() + 2 * 60 * MIN;
   const page = await pausedCard(ctx, { limitResetAt: iso(reset) });
   assert.match(copyOf(page).textContent, /It resets at/);
-  assert.equal(page.querySelector('.rd-ov-state .limit-resume').hidden, false);
+  assert.equal(page.querySelector(`${NOTICE} .limit-resume`).hidden, false);
   const item = page.querySelector('.rd-resume-limit');
   assert.equal(item.hidden, false, 'B unhides the menu item');
   assert.match(item.querySelector('b').textContent, new RegExp(`Resume at ${hhmm(reset + 5 * MIN)}`));
@@ -269,7 +271,7 @@ test('menu item: clicking it posts the same ticket as the button', async () => {
   assert.equal(ctx.server.posts[0].scheduledFor, iso(reset + 5 * MIN));
 });
 
-test('History: a paused saved run with state.limitResetAt shows .hd-limit-notice in B', async () => {
+test('History: a paused saved run with state.limitResetAt shows the row\'s usage-limit notice in B', async () => {
   const reset = Date.now() + 2 * 60 * MIN;
   const ctx = await bootDetail({
     rows: [{ ...H_ROW, status: 'paused', pauseReason: 'usage_limit' }],
@@ -277,7 +279,7 @@ test('History: a paused saved run with state.limitResetAt shows .hd-limit-notice
   });
   await openDetail(ctx, '');
   await hSettle(ctx.window, 6);
-  const notice = ctx.window.document.querySelector('#hist-detail .hd-limit-notice');
+  const notice = ctx.window.document.querySelector(`#hist-detail ${NOTICE}`);
   assert.ok(notice && !notice.hidden, 'the notice is visible');
   assert.match(notice.textContent, /It resets at/);
   assert.ok(notice.querySelector('.limit-resume'));
@@ -359,4 +361,24 @@ test('settings: #prAutoDescribe paints from GET, Save posts autoGeneratePrDescri
   const saved = server.posts.find((p) => p.settings);
   assert.ok(saved, 'Save posted');
   assert.deepEqual(saved.settings, { autoGeneratePrDescription: true });
+});
+
+// Run page restyle run 07: on the saved page the minute tick and the schedules frames repaint through paintHdLive, whose
+// end repaints the row that needs you (no head paint comes with them).
+test('History: a schedules-changed frame moves the saved row B→C', async () => {
+  server = makeServer();
+  const reset = Date.now() + 2 * 60 * MIN;
+  const ctx = await bootDetail({
+    rows: [{ ...H_ROW, status: 'paused', pauseReason: 'usage_limit' }],
+    detail: { ...H_DETAIL, state: { ...H_DETAIL.state, status: 'paused', pauseReason: 'usage_limit', pauseDetail: DETAIL_TEXT, limitEngine: 'claude', limitResetAt: iso(reset) } },
+  });
+  await openDetail(ctx, '');
+  await hSettle(ctx.window, 6);
+  const notice = () => ctx.window.document.querySelector(`#hist-detail ${NOTICE}`);
+  assert.match(notice().textContent, /It resets at/);
+  server.tickets = [ticket({ resumePipelineId: H_ROW.id })];
+  app.recv({ type: 'schedules-changed' });
+  await hSettle(ctx.window, 10);
+  assert.match(notice().textContent, /Resumes automatically at/);
+  assert.ok(notice().querySelector('.limit-cancel'), 'Cancel replaces Resume at');
 });

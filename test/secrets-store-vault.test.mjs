@@ -4,11 +4,11 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createFakeOsStore, fileFakeOsStore, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
-const ROOT = mkdtempSync(join(tmpdir(), 'worca-store-vault-'));
+const ROOT = tmpDir('worca-store-vault-');
 const KEYS = ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_FLAGS', 'WORCA_TEST_OS_STORE'];
 const prev = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 const STATE = join(ROOT, 'fake', 'state.json');

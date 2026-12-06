@@ -5,15 +5,14 @@
 // route_members over file remotes.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { makeOrigin, cloneAs, useGitSandbox } from './helpers/metrics-git.mjs';
 import { makeRecord } from './fixtures/team-metrics/records.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const skip = process.platform === 'win32';
-const root = mkdtempSync(join(tmpdir(), 'worca-ask-metrics-deps-'));
+const root = tmpDir('worca-ask-metrics-deps-');
 useTempHome(after);
 useGitSandbox(before, after);
 after(() => rmSync(root, { recursive: true, force: true }));

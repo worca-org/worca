@@ -23,9 +23,8 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, readFile, readdir } from 'node:fs/promises';
+import { mkdir, writeFile, rm, readFile, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { getDb, _resetForTests, prepare, SCHEMA_VERSION } from '../src/core/db.mjs';
@@ -37,6 +36,7 @@ import { listWorkflows } from '../src/core/workflows.mjs';
 import { projectKey, projectStorePath } from '../src/core/store.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let home, prevHome, repoA, repoB;
 const RUN_ID = 'abcd1234';
@@ -50,7 +50,7 @@ async function freshRepo(prefix) {
 before(async () => {
   // Own throwaway home; flip WORCA_HOME and drop any singleton from another file
   // BEFORE we seed, so the very first getDb() in this file opens against THIS home.
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-upgrade-'));
+  home = tmpDir('worca-cc-upgrade-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = home;
   _resetForTests();

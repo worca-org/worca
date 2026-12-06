@@ -2,9 +2,8 @@
 // captures (test/fixtures/goose), MCP wrappers, error classes, preflight and the spawn path.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   buildGooseArgs, createGooseNormalizer, classifyGooseError, gooseSessionOf, GOOSE_SESSION_PREFIX, splitGooseModel,
@@ -14,12 +13,13 @@ import {
 import { EVENT_TYPES, isNormalized } from '../src/core/engines/events.mjs';
 import { CAPABILITY_KEYS } from '../src/core/engines/capabilities.mjs';
 import { fakeGoose } from './helpers/fake-goose.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const FIX = new URL('./fixtures/goose/', import.meta.url);
 const frames = (name) => readFileSync(new URL(name, FIX), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
 const dirs = [];
-const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'worca-goose-')); dirs.push(d); return d; };
+const tmp = () => { const d = tmpDir('worca-goose-'); dirs.push(d); return d; };
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const replay = (name, opts = {}) => {
   const n = createGooseNormalizer({ sessionName: 'worca-test-1', ...opts });
@@ -196,7 +196,7 @@ test('spawn: headless env, prompt on stdin, MCP through a wrapper named after th
   assert.match(wrapper, /exec 'gh-mcp' '--stdio'/);
   assert.ok(!wrapper.includes('s3cret'), 'no secret value on disk');
   assert.deepEqual(readdirSync(base), [], 'the wrappers are removed after the spawn');
-  assert.ok(events.some((e) => e.type === 'stderr' && /not attached on goose — web \(remote\)/.test(e.text)));
+  assert.ok(events.some((e) => e.type === 'stderr' && /not attached on goose; web \(remote\)/.test(e.text)));
   const result = events.find((e) => e.type === 'result');
   assert.equal(result.costUsd, 0.0012);
   assert.match(result.sessionId, /^goose:worca-/);
@@ -230,7 +230,7 @@ test('spawn: resume passes --resume --name; a gone session retries fresh once, s
   const events = [];
   const r = await runGooseProcess({ cwd: tmp(), bin: gone.bin, prompt: 'p', resumeSessionId: 'goose:worca-1-abc', scratchBase: tmp(), onEvent: (e) => events.push(e) });
   assert.equal(r.text, 'fresh');
-  assert.ok(events.some((e) => e.type === 'stderr' && /is gone — starting a fresh one/.test(e.text)));
+  assert.ok(events.some((e) => e.type === 'stderr' && /is gone; starting a fresh one/.test(e.text)));
   assert.ok(!second.args().includes('--resume'));
 });
 

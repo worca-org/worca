@@ -4,16 +4,17 @@
 // the output walk.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, utimesSync, rmSync, realpathSync } from 'node:fs';
+import { mkdirSync, writeFileSync, symlinkSync, utimesSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { mimeForPath } from '../src/shared/artifact-kinds.mjs';
 import { buildThreadOverview, listOutFiles, OVERVIEW_LIMIT } from '../src/core/ask/overview.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const TID = 'ask_0000aaaa';
 const dirs = [];
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
-const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'worca-overview-')); dirs.push(d); return d; };
+const tmp = () => { const d = tmpDir('worca-overview-'); dirs.push(d); return d; };
 
 const row = (id, over = {}) => ({ id, title: `Run ${id}`, status: 'done', phase: 'done', total_cost_usd: 1.5, started_at: `2026-10-0${id.at(-1)}T00:00:00.000Z`,
   project_key: 'app-0000aaaa', target: 'project', branch: JSON.stringify({ source: 'dev', feature: `feat/${id}` }), outcome: null, resume_point: null, deleted_at: null, ...over });
@@ -425,4 +426,38 @@ test('Artifacts › designs: a chat with two designs lists both, once each', asy
   const o = await buildThreadOverview(TID, deps({ listMessages: () => [], designIdsOfThread: () => ['d_0000000000b1', 'd_0000000000b2'],
     originDesignIds: () => ['d_0000000000b2'], getDesign: (id) => known[id] || null }));
   assert.deepEqual(o.artifacts.filter((a) => a.source === 'design').map((a) => a.designId), ['d_0000000000b2', 'd_0000000000b1']);
+});
+
+test('a conflict-fix run (round marker by: resolve) nests under the run it resolves, never a row of its own', async () => {
+  const mk = (origin, round) => JSON.stringify({ source: 'dev', feature: 'feat/x', resolves: { runId: origin }, roundOf: { pipelineId: origin, round, by: 'resolve', request: 'Resolve conflicts with dev' } });
+  const rows = new Map([
+    ['aaaa0001', row('aaaa0001')],
+    ['aaaa0002', row('aaaa0002')],
+    ['bbbb0001', row('bbbb0001', { branch: mk('aaaa0001', 2), status: 'running', phase: 'implement', started_at: '2026-10-08T00:00:00.000Z' })],
+  ]);
+  const o = await buildThreadOverview(TID, deps({
+    listRunLinks: () => [{ threadId: TID, runId: 'r-1', pipelineId: 'aaaa0001', cardId: 'card_1' }, { threadId: TID, runId: 'r-2', pipelineId: 'aaaa0002', cardId: 'card_2' },
+      { threadId: TID, runId: 'r-b', pipelineId: 'bbbb0001', cardId: 'card_b' }],
+    findPipelineRowById: (id) => rows.get(id) || null,
+    scheduleRunIds: () => [],
+    roundsOf: (ids) => new Map(ids.includes('aaaa0001') ? [['aaaa0001', [{ round: 2, pipelineId: 'bbbb0001', status: 'running', request: '', by: 'resolve' }]]] : []),
+    followedRunOf: () => null,
+  }));
+  assert.deepEqual(o.runs.map((r) => r.pipelineId).sort(), ['aaaa0001', 'aaaa0002'], 'the fix run is not a started row');
+  assert.deepEqual(o.runs.find((r) => r.pipelineId === 'aaaa0001').fixes.map((f) => [f.pipelineId, f.n, f.status]), [['bbbb0001', 1, 'running']]);
+  assert.deepEqual(o.runs.find((r) => r.pipelineId === 'aaaa0002').fixes, [], 'a plain run is unchanged');
+});
+
+test('a conflict-fix run that is NOT linked to the chat is found only through roundsOf and listed under its origin, marked by: resolve', async () => {
+  const mk = JSON.stringify({ source: 'dev', feature: 'feat/x', resolves: { runId: 'aaaa0001' }, roundOf: { pipelineId: 'aaaa0001', round: 2, by: 'resolve', request: 'Resolve conflicts with dev' } });
+  const rows = new Map([['aaaa0001', row('aaaa0001')], ['bbbb0001', row('bbbb0001', { branch: mk, status: 'running', phase: 'implement' })]]);
+  const o = await buildThreadOverview(TID, deps({
+    listRunLinks: () => [{ threadId: TID, runId: 'r-1', pipelineId: 'aaaa0001', cardId: 'card_1' }],
+    findPipelineRowById: (id) => rows.get(id) || null,
+    scheduleRunIds: () => [],
+    roundsOf: (ids) => new Map(ids.includes('aaaa0001') ? [['aaaa0001', [{ round: 2, pipelineId: 'bbbb0001', status: 'running', request: '', by: 'resolve' }]]] : []),
+    followedRunOf: () => null,
+  }));
+  assert.deepEqual(o.runs.map((r) => r.pipelineId), ['aaaa0001']);
+  assert.deepEqual(o.runs[0].fixes.map((f) => [f.pipelineId, f.n, f.by]), [['bbbb0001', 1, 'resolve']]);
 });

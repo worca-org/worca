@@ -1,15 +1,14 @@
 // test/workflow-test-judge-models.test.mjs — D87, D105: Claude models only, and the suggestion is one the workflow does not write with.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { _resetForTests } from '../src/core/db.mjs';
 import { connectionLabel } from '../src/shared/connections.mjs';
 import { claudeModels, paysFor, suggestJudgeModel, withJudgeModel, checkJudgeModel } from '../src/core/workflow-tests/judge-models.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const homes = [];
-beforeEach(async () => { const d = await mkdtemp(join(tmpdir(), 'worca-cc-wftjm-')); homes.push(d); _resetForTests(); process.env.WORCA_HOME = d; });
+beforeEach(async () => { const d = tmpDir('worca-cc-wftjm-'); homes.push(d); _resetForTests(); process.env.WORCA_HOME = d; });
 after(async () => { _resetForTests(); delete process.env.WORCA_HOME; await Promise.all(homes.map((d) => rm(d, { recursive: true, force: true }))); });
 
 // Rows as listModels() composes them: `harnesses` is what runsOn reads first (connections.mjs harnessesOf).
@@ -152,7 +151,7 @@ test('a Deep role on a hidden built-in is followed; judgeModelOfExample: stored 
   const { _setRoleAuthForTests, _resetRoleAuthForTests } = await import('../src/core/config.mjs');
   const { mkdtempSync } = await import('node:fs');
   const prev = { HOME: process.env.HOME, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
-  process.env.HOME = mkdtempSync(join(tmpdir(), 'worca-cc-wftjm-home-')); process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+  process.env.HOME = tmpDir('worca-cc-wftjm-home-'); process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   try {
     _setRoleAuthForTests('signed-in'); _resetFollowedJudgeForTests();
     await setModelRoles({ claude: { deep: { model: 'claude-haiku-4-5' } } });
@@ -181,7 +180,7 @@ test('followedJudge: memoised 10 s per workflow and sign-in state, `fresh` reads
   const { roleUnsetMessage } = await import('../src/core/model-roles.mjs');
   const { mkdtempSync } = await import('node:fs');
   const prev = { HOME: process.env.HOME, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
-  process.env.HOME = mkdtempSync(join(tmpdir(), 'worca-cc-wftjm-home-')); process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+  process.env.HOME = tmpDir('worca-cc-wftjm-home-'); process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   const realNow = Date.now;
   const deep = (model) => setModelRoles({ claude: { deep: { model } } });
   const at = (wf, o = {}) => followedJudge(wf, { catalog: CATALOG, writers: new Set(), ...o });

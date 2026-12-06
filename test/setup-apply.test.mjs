@@ -8,6 +8,7 @@ import { appServer } from './helpers/app-server.mjs';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const HOME = useTempHome(after);
 const REAL = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
@@ -187,6 +188,61 @@ test('access.copilot.accountType ghe-com without a host is a field error naming 
   assert.deepEqual(writes, []);
 });
 
+test('access.copilot ghe-com with enterpriseHost: stored normalized in the one write; signIn verifies after it', async () => {
+  seed({});
+  const { deps, writes, calls } = fakeDeps();
+  let storedWhenVerified;
+  deps.verifyCopilot = async () => { calls.push('copilot-signin'); storedWhenVerified = read().providers; return { ok: true }; };
+  const { plan, out } = await applyAll({ access: { copilot: { accountType: 'ghe-com', enterpriseHost: ' https://Acme.GHE.com/ ', signIn: true } } }, deps);
+  assert.deepEqual(plan.written, ['providers']);
+  assert.deepEqual(writes, [['providers']]);
+  assert.deepEqual(read().providers, { copilot: { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' } });
+  assert.deepEqual(storedWhenVerified, { copilot: { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' } });   // the sign-in check runs on the tenant, after the write
+  assert.deepEqual(calls, ['copilot-signin']);
+  assert.equal(out.ok, true);
+});
+
+test('access.copilot.enterpriseHost refusals: a bad host and a host without ghe-com are field errors naming the field; nothing written', async () => {
+  seed({ theme: 'dark' });
+  const before = readFileSync(settingsPath(), 'utf8');
+  for (const [copilot, line] of [
+    [{ accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com/x' }, '“GitHub Copilot · GHE.com host” must be a GHE.com host like acme.ghe.com, with no path, port or credentials.'],
+    [{ accountType: 'ghe-com', enterpriseHost: 'http://acme.ghe.com' }, null],
+    [{ accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com:443' }, null],
+    [{ accountType: 'ghe-com', enterpriseHost: 'ghe.com' }, null],
+    [{ accountType: 'ghe-com', enterpriseHost: 'a.b.ghe.com' }, null],
+    [{ accountType: 'business', enterpriseHost: 'acme.ghe.com' }, '“This setting” has a value Worca can’t use.'],
+    [{ enterpriseHost: 'acme.ghe.com' }, '“This setting” has a value Worca can’t use.'],
+  ]) {
+    const { deps, writes } = fakeDeps();
+    await assert.rejects(planSetupApply({ access: { copilot: { ...copilot, signIn: true } } }, deps), (e) => {
+      assert.ok(e instanceof SetupFieldError, JSON.stringify(copilot));
+      assert.equal(e.field, 'access.copilot.enterpriseHost', JSON.stringify(copilot));
+      if (line) assert.equal(e.message, line);
+      assert.doesNotMatch(e.message, /enterpriseHost/);
+      return true;
+    });
+    assert.deepEqual(writes, []);
+  }
+  assert.equal(readFileSync(settingsPath(), 'utf8'), before);
+});
+
+test('a ghe-com apply on the saved tenant keeps the sign-in; another tenant drops token and login in the same write', async () => {
+  const signedIn = { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubToken: 'gho_test', login: 'ada' };
+  seed({ providers: { copilot: signedIn } });
+  const same = fakeDeps();
+  const kept = await applyAll({ access: { copilot: { accountType: 'ghe-com', enterpriseHost: 'ACME.ghe.com', signIn: true } } }, same.deps);
+  assert.deepEqual(kept.plan.written, []);
+  assert.deepEqual(same.writes, []);
+  assert.deepEqual(read().providers.copilot, signedIn);
+  assert.deepEqual(same.calls, ['copilot-signin']);
+
+  const other = fakeDeps();
+  await applyAll({ access: { copilot: { accountType: 'ghe-com', enterpriseHost: 'globex.ghe.com', signIn: true } } }, other.deps);
+  assert.deepEqual(other.writes, [['providers']]);
+  assert.deepEqual(read().providers.copilot, { accountType: 'ghe-com', enterpriseHost: 'globex.ghe.com' });
+});
+
 test('AC-3.3: one write, one ordered result per side effect', async () => {
   seed({});
   const { deps, writes, calls } = fakeDeps();
@@ -318,7 +374,7 @@ test('a role on a model neither in the catalog nor imported is still refused, fi
     access: { copilot: { importModels: ['claude-opus-5.5'] } },
     models: { modelRoles: { claude: { deep: { model: 'copilot-not-picked' } } } },
   }, deps), (err) => err instanceof SetupFieldError && err.field.startsWith('models.modelRoles')
-    && /unknown model "copilot-not-picked" — add it to the catalog first/.test(err.message));
+    && /unknown model "copilot-not-picked"; add it to the catalog first/.test(err.message));
   assert.equal(readFileSync(settingsPath(), 'utf8'), before);
 });
 
@@ -328,7 +384,7 @@ test('a pending Copilot model on a Codex role is refused: Copilot imports run on
   await assert.rejects(planSetupApply({
     access: { copilot: { importModels: ['claude-opus-5.5'] } },
     models: { modelRoles: { codex: { deep: { model: 'copilot-claude-opus-5.5' } } } },
-  }, deps), (err) => err.field.startsWith('models.modelRoles') && /runs on Claude Code — this slot picks a model OpenAI Codex can run/.test(err.message));
+  }, deps), (err) => err.field.startsWith('models.modelRoles') && /runs on Claude Code; this slot picks a model OpenAI Codex can run/.test(err.message));
 });
 
 test('a failed import marks its role tests not run and offers Retry from the import', async () => {
@@ -520,7 +576,7 @@ test('models.askModels: an unknown model is refused with the Chat model label, f
   await assert.rejects(planSetupApply({ models: { askModels: { claude: { model: 'no-such-model' } } } }, deps), (e) => {
     assert.ok(e instanceof SetupFieldError);
     assert.equal(e.field, 'models.askModels.claude');
-    assert.match(e.message, /^“Chat model”: unknown model "no-such-model" — add it to the catalog first\.$/);
+    assert.match(e.message, /^“Chat model”: unknown model "no-such-model"; add it to the catalog first\.$/);
     assert.doesNotMatch(e.message, INTERNAL_KEY);
     return true;
   });
@@ -876,7 +932,7 @@ test('flag on: Setup stores the OpenAI key as a reference', async () => {
   const { tmpdir } = await import('node:os');
   const { writeFakeState } = await import('./helpers/os-store-fake.mjs');
   const { isVaultRef } = await import('../src/core/secrets/refs.mjs');
-  const state = join(mkdtempSync(join(tmpdir(), 'worca-setup-fake-')), 'state.json');
+  const state = join(tmpDir('worca-setup-fake-'), 'state.json');
   writeFakeState(state, { state: 'available' });
   const prev = { WORCA_FLAGS: process.env.WORCA_FLAGS, WORCA_TEST_OS_STORE: process.env.WORCA_TEST_OS_STORE };
   Object.assign(process.env, { WORCA_FLAGS: 'secretVault', WORCA_TEST_OS_STORE: state });
@@ -899,7 +955,7 @@ test('flag on, store locked before vaulting: a reference that appears before the
   const { mkdtempSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { writeFakeState } = await import('./helpers/os-store-fake.mjs');
-  const dir = mkdtempSync(join(tmpdir(), 'worca-setup-locked-'));
+  const dir = tmpDir('worca-setup-locked-');
   const state = join(dir, 'state.json');
   writeFakeState(state, { state: 'locked' });
   const prev = { WORCA_FLAGS: process.env.WORCA_FLAGS, WORCA_TEST_OS_STORE: process.env.WORCA_TEST_OS_STORE, WORCA_HOME: process.env.WORCA_HOME };

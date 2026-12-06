@@ -42,6 +42,25 @@ test('roundLine (D7): the request and the outcome, else the status; a live round
   assert.equal(roundLine({ n: 5, request: 'x', outcome: { kind: 'ended', reason: 'merged' }, status: 'done' }, NOW), 'Round 5 · x · PR merged');
   assert.equal(roundLine({ n: 6, request: 'tighten the copy', status: 'error' }, NOW), 'Round 6 · tighten the copy · failed');
   assert.equal(roundLine({ n: 9, request: 'merge dev in', status: 'running', activityMs: NOW }, NOW), 'Round 9 · merge dev in · running');
+  assert.equal(roundLine({ n: 2, request: 'Finish the scan', status: 'done', notMergedBack: 'feat/scan' }, NOW), 'Round 2 · not merged back · Finish the scan');
+});
+
+test('a round whose merge back into its feature was refused: the stack says so and lists under Needs you', () => {
+  const nm = { sameAsSource: true, sourceBranch: 'feat/scan', mergeBack: { merged: false } };
+  const req = { pipelineId: '2302da6f', round: 2, request: 'Finish the scan' };
+  const origin = hist('2302da6f', { title: 'Workspace scan', run: { status: 'done' } });
+  const round = hist('8fd9f332', { title: 'Engine selector', mtime: Date.parse(at(29, 9, 16)), roundOf: req,
+    run: { status: 'done', round: req, ...nm } });
+  const model = buildRunsModel({ history: [origin, round], now: NOW });
+  const needs = model.sections.find((s) => s.id === 'needs');
+  assert.ok(needs, 'a Needs you section');
+  const head = needs.rows.find((r) => r.pipelineId === '2302da6f');
+  assert.ok(head, 'the stack is in Needs you');
+  assert.match(head.roundsLine, /^Round 2 · not merged back · Finish the scan/);
+  // The same round merged back reads done and needs nothing.
+  const merged = hist('8fd9f332', { ...round, run: { ...round.run, mergeBack: { merged: true } } });
+  const ok = buildRunsModel({ history: [origin, merged], now: NOW });
+  assert.equal(ok.sections.find((s) => s.id === 'needs'), undefined);
 });
 
 test('a stack draws its line and a closed toggle; open shows the newest 5 and "+2 earlier"; all shows 7', () => {

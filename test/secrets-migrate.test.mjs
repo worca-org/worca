@@ -6,13 +6,13 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fakeAccounts, fileFakeOsStore, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
 import { diffTrees, snapshotTree } from './helpers/flag-off.mjs';
 import { CANARY, MCP_SERVER, PLUGIN, SAVED_AT, liveEntries, readSecrets, secretFiles, secretSlots, seedLiterals } from './helpers/secret-literals.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
-const ROOT = mkdtempSync(join(tmpdir(), 'worca-migrate-'));
+const ROOT = tmpDir('worca-migrate-');
 const KEYS = ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_FLAGS', 'WORCA_TEST_OS_STORE', 'WORCA_TEST_MIGRATE_WAIT_MS'];
 const prev = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 Object.assign(process.env, { WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_FLAGS: 'secretVault' });

@@ -358,7 +358,7 @@ test('v3 — the reconcile words (the mock\'s three), history with no reason, me
   assert.equal(lost.querySelector('.rs-reconcile').textContent.trim(), '⚠ not reconciled', 'the CLI\'s words for the same report');
   assert.equal(word({ ...S, status: 'done', reconcile: undefined }), '', 'no check in the report: no tick');
   const h = renderSessionCard({ ...S, history: [{ kind: 'degrade', reason: null }, { kind: 'resume', reason: null }, { kind: 'pause', reason: 'pause' }, { kind: 'degrade', reason: 'the Labs flag sessionGroups is off' }] }, { doc, labelOf });
-  assert.deepEqual([...h.querySelectorAll('.rs-history li')].map((li) => li.textContent), ['runs as separate sessions', 'resumed', 'paused', 'runs as separate sessions — the One session Labs flag is off']);
+  assert.deepEqual([...h.querySelectorAll('.rs-history li')].map((li) => li.textContent), ['runs as separate sessions', 'resumed', 'paused', 'runs as separate sessions: the One session Labs flag is off']);
   const three = renderSessionCard({ ...S, members: ['n_impl', 'n_review', 'n_docs'] }, { doc, labelOf: (id) => ({ n_impl: 'Implementation', n_review: 'Review', n_docs: 'Docs' })[id] });
   assert.doesNotMatch(three.querySelector('.rs-legend').textContent, /Docs/, 'a member with no turn yet is no $0.00 share');
   assert.equal(three.querySelectorAll('.rs-bar > span').length, 3);

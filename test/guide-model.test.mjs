@@ -4,12 +4,12 @@
 // Claude model; none ready, no model. settings.json lives under HOME, so HOME is sandboxed before src/core loads.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpDir } from './helpers/tmp.mjs';
 
-const home = mkdtempSync(join(tmpdir(), 'worca-cc-guidemodel-home-'));
-const whome = mkdtempSync(join(tmpdir(), 'worca-cc-guidemodel-whome-'));
+const home = tmpDir('worca-cc-guidemodel-home-');
+const whome = tmpDir('worca-cc-guidemodel-whome-');
 const prevEnv = {
   HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME,
   WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK,
@@ -97,8 +97,8 @@ test('guideModel(): the console warnings of a bad stored value name Refiner', (t
   settings.guideModel();
   const lines = warn.mock.calls.map((c) => String(c.arguments[0]));
   assert.equal(lines.length, 2, lines.join('\n'));
-  assert.match(lines[0], /^\[worca\] invalid guideModel .* — Refiner uses the cheapest ready Claude model$/);
-  assert.match(lines[1], /^\[worca\] invalid guideModel .* — Refiner uses the model's default effort$/);
+  assert.match(lines[0], /^\[worca\] invalid guideModel .*; Refiner uses the cheapest ready Claude model$/);
+  assert.match(lines[1], /^\[worca\] invalid guideModel .*; Refiner uses the model's default effort$/);
 });
 
 test('setGuideModel: validated against the catalog, stored under guideModel, null deletes the key; other keys stay', async () => {

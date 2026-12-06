@@ -3,12 +3,12 @@
 // and GET /api/run-defaults naming each step slot's source.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 let sandboxHome, srv, base, projectDir;
@@ -17,7 +17,7 @@ const post = async (p, b) => { const r = await fetch(`${base}${p}`, { method: 'P
 const get = async (p) => { const r = await fetch(`${base}${p}`); return { status: r.status, body: await r.json() }; };
 
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-cc-engset-home-'));
+  sandboxHome = tmpDir('worca-cc-engset-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -56,7 +56,7 @@ test('a model of the other engine, or an effort the engine lacks, is refused nam
   const wrong = await post('/api/settings', { stepModels: { codex: { reviewer: { model: 'claude-opus-5-5' } } } });
   assert.equal(wrong.status, 400);
   // #555: the error names the visible label; `field` keeps the slot.
-  assert.equal(wrong.body.error, '“Step models”: "claude-opus-5-5" runs on Claude Code — this slot picks a model OpenAI Codex can run.');
+  assert.equal(wrong.body.error, '“Step models”: "claude-opus-5-5" runs on Claude Code; this slot picks a model OpenAI Codex can run.');
   assert.equal(wrong.body.field, 'stepModels.codex.reviewer');
   const effort = await post('/api/settings', { stepModels: { codex: { reviewer: { effort: 'max' } } } });
   assert.equal(effort.status, 400);
@@ -76,7 +76,7 @@ test('POST /api/settings utilityModels: Codex helper slots; Claude ones are toda
   assert.equal(claude.body.error, 'Claude’s helper models are set in Title generation model, Auto workflow model, PR description model and Defragment model.');
   assert.equal(claude.body.field, 'utilityModels.claude');
   const wrong = await post('/api/settings', { utilityModels: { codex: { overview: { model: 'claude-opus-5-5' } } } });
-  assert.equal(wrong.body.error, '“Helper models”: "claude-opus-5-5" runs on Claude Code — this slot picks a model OpenAI Codex can run.');
+  assert.equal(wrong.body.error, '“Helper models”: "claude-opus-5-5" runs on Claude Code; this slot picks a model OpenAI Codex can run.');
   assert.equal(wrong.body.field, 'utilityModels.codex.overview');
   const job = await post('/api/settings', { utilityModels: { codex: { summary: { model: 'gpt-5.5' } } } });
   assert.equal(job.status, 400);

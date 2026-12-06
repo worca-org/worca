@@ -6,18 +6,18 @@ import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isGitRepo, primeGitRepoFacts, _isGitRepoTesting } from '../src/core/workspaces.mjs';
 import { canonicalProjectRoot, _resetCanonicalRootCache, gitMarker, noRepoFrom } from '../src/core/store.mjs';
 import { guardedGitEnv, _testing as guardTesting } from '../src/core/git-guard.mjs';
 import { withRefSnapshot, branchExists, _testing as gitInfoTesting } from '../src/core/git-info.mjs';
 import { cliReady, _testing as cliTesting } from '../src/core/cli-resolve.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const made = [];
 after(() => { for (const d of made) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
-const tmp = () => { const d = realpathSync(mkdtempSync(join(tmpdir(), 'worca-cc-spawncache-'))); made.push(d); return d; };
+const tmp = () => { const d = realpathSync(tmpDir('worca-cc-spawncache-')); made.push(d); return d; };
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 const commit = (cwd) => git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'c');
 

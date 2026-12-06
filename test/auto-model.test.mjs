@@ -1,10 +1,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { resolveAutoModel, AUTO_MODEL_ENV } from '../src/core/auto/model.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const MODELS = [{ id: 'claude-opus-5-5' }, { id: 'claude-sonnet-5' }, { id: 'claude-sonnet-4-6' }, { id: 'my-proxy' }];
 
@@ -35,7 +34,7 @@ test('no Sonnet cascade: the role, then the run\'s model, then Worca\'s default'
 test('the classifier\'s role effort reaches the round', async () => {
   const { createOrchestrator } = await import('../src/core/orchestrator.mjs');
   const { execFileSync } = await import('node:child_process');
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-automodel-eff-'));
+  const dir = tmpDir('worca-cc-automodel-eff-');
   execFileSync('git', ['init', '-q'], { cwd: dir });
   const orch = createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true } });
   orch._jobModel = async (job, o) => ({ job, model: 'claude-opus-5-5', effort: 'max', source: 'role', refusal: null, seen: o });
@@ -52,7 +51,7 @@ test('the classifier refuses with no model at all, and its effort never rides on
   const { createOrchestrator } = await import('../src/core/orchestrator.mjs');
   const { JobModelRefusal } = await import('../src/core/model-roles.mjs');
   const { execFileSync } = await import('node:child_process');
-  const dir = await mkdtemp(join(tmpdir(), 'worca-cc-automodel-ref-'));
+  const dir = tmpDir('worca-cc-automodel-ref-');
   execFileSync('git', ['init', '-q'], { cwd: dir });
   const make = (pick, claude = {}) => {
     const orch = createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true, ...claude } });
@@ -81,7 +80,7 @@ test('the classifier refuses with no model at all, and its effort never rides on
 // The settings tier: sandbox HOME (settings.json lives under HOME, not WORCA_HOME).
 let home, srv, base, prev;
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-automodel-'));
+  home = tmpDir('worca-cc-automodel-');
   prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK, [AUTO_MODEL_ENV]: process.env[AUTO_MODEL_ENV] };
   process.env.HOME = home; process.env.USERPROFILE = home; delete process.env.WORCA_HOME; delete process.env[AUTO_MODEL_ENV];
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -122,7 +121,7 @@ test('settings: autoWorkflowModel round-trips through the API, validates BEFORE 
   // The route CLEARS root for a POST that names no SETTINGS_POST_KEYS key — pin the
   // CONSEQUENCE, not just the list membership (measured: with the key missing from
   // the list, an autoWorkflowModel-only POST wiped root and no existing test noticed).
-  const rootDir = await mkdtemp(join(tmpdir(), 'worca-cc-automodel-root-'));
+  const rootDir = tmpDir('worca-cc-automodel-root-');
   try {
     assert.equal((await (await post({ root: rootDir })).json()).root, rootDir);
     await post({ autoWorkflowModel: 'claude-opus-5-5' });

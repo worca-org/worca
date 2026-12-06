@@ -1,8 +1,7 @@
 // test/design-build-lead.test.mjs — Design P2 Task 10: the DesignBuild lead pass and the slot semaphore.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { framesOf, newBuild, newDesign, useDesignEnv, waitForFrame } from './helpers/design-fixture.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
@@ -15,6 +14,7 @@ import { designCaps } from '../src/core/design/limits.mjs';
 import { ASK_DENY_RULES } from '../src/core/ask/deny-rules.mjs';
 import { defaultGuardrailSetId, readGuardrailSet } from '../src/core/guardrail-store.mjs';
 import { guardrailsToPermissionRules } from '../src/core/guardrails.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useDesignEnv(after);
 
@@ -145,7 +145,7 @@ test('each spawn takes the global slot, then waits out the stagger; every exit r
 });
 
 test("a registered project is named to the lead and added to its dirs", async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-design-proj-'));
+  const dir = tmpDir('worca-design-proj-');
   after(() => rmSync(dir, { recursive: true, force: true }));
   await addProject({ name: 'brandsite', path: dir });
   const p = (await listProjects()).find((x) => x.name === 'brandsite');
@@ -156,7 +156,7 @@ test("a registered project is named to the lead and added to its dirs", async ()
 });
 
 test('a picked project: every agent may read it, the lead is told how to shoot its screens, and no MCP server is staged', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-design-pics-'));
+  const dir = tmpDir('worca-design-pics-');
   after(() => rmSync(dir, { recursive: true, force: true }));
   await addProject({ name: 'picsite', path: dir });
   const p = (await listProjects()).find((x) => x.name === 'picsite');
@@ -182,7 +182,7 @@ test('a picked project: every agent may read it, the lead is told how to shoot i
 });
 
 test('M8: every process of a real build carries the read denies, and the guardrail set once a project is attached', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-design-deny-'));
+  const dir = tmpDir('worca-design-deny-');
   after(() => rmSync(dir, { recursive: true, force: true }));
   await addProject({ name: 'denysite', path: dir });
   const p = (await listProjects()).find((x) => x.name === 'denysite');

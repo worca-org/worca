@@ -36,6 +36,13 @@ export function runWordOf(slice) {
 const slicesOf = (f) => (Array.isArray(f.slices) ? f.slices.filter((s) => s && Number.isInteger(s.index)) : []);
 const idsOf = (s) => (s.requirements && Array.isArray(s.requirements.ids) ? s.requirements.ids : []);
 
+/** D5: a feature that holds no criteria at all (none owned by a run, none confirmed by a person). Read from the raw lists,
+ *  not from ledgerEntries, which keeps only the entries marked `shown` (set with the flag on). */
+export function noCriteriaOf(feature) {
+  const sr = feature && feature.ship && feature.ship.smallRuns;
+  return !!sr && !(sr.owned ?? []).length && !(sr.confirmed ?? []).length;
+}
+
 /**
  * The roles of the Requirements row: the asking role first (a CONFIRM_ROLES key), then the Requirements tab's order,
  * only roles that hold an entry plus the asking role. [] without a small-runs ledger. Pure.
@@ -43,7 +50,7 @@ const idsOf = (s) => (s.requirements && Array.isArray(s.requirements.ids) ? s.re
  * @returns {Array<{ key, label, perspective, badge, dot, built, total, name, count }>}
  */
 export function overviewRolesOf(feature, { asking = null, criteria = false } = {}) {
-  if (!feature || !feature.ship || !feature.ship.smallRuns) return [];
+  if (!feature || !feature.ship || !feature.ship.smallRuns || noCriteriaOf(feature)) return [];
   const entries = ledgerEntries(feature);
   const slices = slicesOf(feature);
   const started = slices.some((s) => runWordOf(s) !== 'waits');

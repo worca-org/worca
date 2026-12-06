@@ -1,7 +1,7 @@
 # The Runs list
 
 The Runs list is where you find, sort and tidy your runs. Each row is one run, with its status dot and status line.
-You can put runs in groups, ship a group with one **Create PR**, label runs, act on several at once and archive the
+You can put runs in groups, ship a group with one **Create PR**, tag runs, act on several at once and archive the
 ones you are done with. Most of it works from the keyboard.
 
 **Where to find it:** **Runs** in the sidebar. A run opens beside the list.
@@ -44,25 +44,27 @@ Under **One** you write the title and description (a [Shaper feature](shape-it-f
 takes every run's summary). With several PRs, each takes its own run's summary. The button
 reads **Create PR**, or **Create 3 PRs** for three.
 
-## Labels
+## Tags
 
-Labels are free words such as `hotfix` or `needs demo`, shown as chips after a run's title. They are an experimental
-feature, so turn on **Run labels** in Settings › Labs first (see [Feature flags](feature-flags.md)).
+A tag with a key, such as `client:acme`, shows on a run's tag line and allocates cost. A free tag is one word such as `hotfix` or
+`needs demo`, shown as a chip after a run's title. Free tags are an experimental feature, so turn on **Free tags** in Settings › Labs
+first (see [Feature flags](feature-flags.md)); tags with a key need no flag.
 
-- To label runs, select them and click **Label** in the bar below the list. Tick the labels to add or remove, or type
+- To tag runs with free tags, select them and click **Tag** in the bar below the list. Tick the tags to add or remove, or type
   a new word and pick **Create "…"**.
-- To filter the list, search for a label in the top search bar and pick **Runs labelled …**. A chip row appears above
-  the list, and the list shows runs with any of the chosen labels. Click a chip's **×** to drop it.
-- Settings › Labels & cost tags › Labels lists the words in use and lets you rename or delete one.
+- To filter the list, choose **View › Tags**: the keys come first, each with its values, then the free tags. Tick a key for any value, or a value
+  for that one. A run must match every key you chose (any of its chosen values), and any of the chosen free tags. You can also search for a free
+  tag in the top search bar and pick **Runs tagged …**. A chip row appears above the list; click a chip's **×** to drop it.
+- Settings › Tags › Free tags lists the words in use and lets you rename, merge or delete one.
 
 ## Select several runs
 
 Choose **Select** in the View menu, or hold Ctrl (⌘ on a Mac) and click a row. **Shift**-click adds every row between
 the last one you picked and this one. A checkbox appears on each row, and **Select all** ticks every row you can see.
 
-A bar at the bottom shows `3 selected` and one button per action: **Label**, **Group**, **Stop**, **Archive** and **Delete**. All but **Label** show the number of
+A bar at the bottom shows `3 selected` and one button per action: **Tag**, **Group**, **Stop**, **Archive** and **Delete**. All but **Tag** show the number of
 runs they apply to. **Group** and **Delete** need Advanced and up, and
-**Label** needs the flag above. A run an action can't apply to is skipped, and a note names it. For
+**Tag** needs the flag above. A run an action can't apply to is skipped, and a note names it. For
 example, you can't stop a run that already finished. **Cancel** ends the selection.
 
 ## Archive
@@ -103,4 +105,4 @@ With rows selected, **S**, **E** and **G** act on the whole selection.
 
 - [Runs](runs.md): what a run does and what you can do on its page.
 - [UI levels](ui-levels.md): which controls show at Simple, Advanced and Expert.
-- [Feature flags](feature-flags.md): turning on Run labels.
+- [Feature flags](feature-flags.md): turning on Free tags.

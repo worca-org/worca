@@ -2,13 +2,13 @@
 // src/core/worca-levels/store.mjs — persisted per-person worca-level JSON (I-8).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync, chmodSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const REAL_HOME = process.env.HOME;
 const REAL_USERPROFILE = process.env.USERPROFILE;
-const home = mkdtempSync(join(tmpdir(), 'worca-levels-store-'));
+const home = tmpDir('worca-levels-store-');
 process.env.HOME = home;                     // the file lives under HOME/.worca-cc, beside away-people.json
 process.env.USERPROFILE = home;
 

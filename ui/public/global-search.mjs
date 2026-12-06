@@ -121,12 +121,12 @@ function otherRows(src, tz) {
       rows.push({ kind: 'ticket', id: String(t.id), title: String(t.title || 'Scheduled run'), meta: ticketMeta(t, tz), href: '#schedules/once' });
     }
   }
-  // D17: a Runs list label filter. Matched by the word and by `label:word`, never by its "Runs labelled" title.
+  // D17: a Runs list label filter. Matched by the word and by `label:word`, never by its "Runs tagged" title.
   for (const l of list(src.labels)) {
     const label = String(l);
-    if (label) rows.push({ kind: 'label', id: label, title: `Runs labelled ${label}`, meta: 'Runs filter', label });
+    if (label) rows.push({ kind: 'label', id: label, title: `Runs tagged ${label}`, meta: 'Runs filter', label });
   }
-  return rows.map((row) => ({ row, hay: (row.kind === 'label' ? `${row.label} label:${row.label}` : `${row.title} ${row.meta}`).toLowerCase() }));
+  return rows.map((row) => ({ row, hay: (row.kind === 'label' ? `${row.label} label:${row.label} tag:${row.label}` : `${row.title} ${row.meta}`).toLowerCase() }));
 }
 
 const SUB_MAX = 120;

@@ -481,11 +481,11 @@ test('s19: the confirm-in-place phase clicks Answer on the chat-less Verifier ti
   assert.ok(at >= 0, 'the confirm-in-place phase');
   const body = s.slice(at, s.indexOf('\n}\n', at));
   assert.match(body, /verifyStop\(|VSTOP|VPQ/, 'a seeded Verifier run waiting at its gap stop');
-  for (const needle of ['setVerify(', '#chat/new', '.chat-run-tile-answer', '#feature/', '.gpage-question', 'THEMES', '1280', 'check(']) {
+  for (const needle of ['setVerify(', '#chat/new', '#topnav-activity', '.activity-row', '.activity-pill', 'THEMES', '1280', 'check(']) {
     assert.ok(body.includes(needle), needle);
   }
   for (const theme of ['light', 'dark']) {
-    assert.match(body, new RegExp(`[\`'/]chat-home-verifier-answer-(\\$\\{theme\\}|${theme})\\.png`), `the ${theme} screenshot`);
+    assert.match(body, new RegExp(`[\`'/]activity-verifier-needs-(\\$\\{theme\\}|${theme})\\.png`), `the ${theme} screenshot`);
   }
 });
 

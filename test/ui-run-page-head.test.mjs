@@ -43,14 +43,14 @@ test('crumbs: Runs › group › Run 2 for a member, Runs › group for a group 
 test('facts block: one row per fact, hidden while empty', () => {
   const d = doc();
   const kv = buildFacts(d, GROUP_FACTS);
-  assert.deepEqual([...kv.querySelectorAll('.rd-kv-k')].map((k) => k.textContent), ['Project', 'Runs', 'Total cost', 'Labels']);
+  assert.deepEqual([...kv.querySelectorAll('.rd-kv-k')].map((k) => k.textContent), ['Project', 'Runs', 'Total cost', 'Tags']);
   setFactText(kv, 'project', 'Acme web');
   setFactText(kv, 'cost', '');
   syncFacts(kv);
   assert.equal(kv.querySelector('[data-fact="project"]').hidden, false);
   assert.equal(kv.querySelector('[data-fact="cost"]').hidden, true);
   assert.equal(kv.querySelector('[data-fact="labels"]').hidden, true);
-  assert.deepEqual(RUN_FACTS.map(([k]) => k), ['project', 'branch', 'labels', 'tags', 'group']);
+  assert.deepEqual(RUN_FACTS.map(([k]) => k), ['project', 'branch', 'group']);
 });
 
 const INDEX = readIndexHtml();
@@ -73,11 +73,21 @@ test('run head: no kind chip in either template; the h1 stays the focus target',
   }
 });
 
-test('facts block: Group is the last row in both templates', () => {
+test('facts block: the Details strip\'s cells in their order in both templates (C9)', () => {
   for (const id of ['run-detail-tpl', 'hist-detail-tpl']) {
-    const kv = tpl(id).querySelector('dl.rd-kv[aria-label="Run facts"]');
-    assert.deepEqual([...kv.children].map((r) => r.dataset.fact), ['project', 'labels', 'tags', 'pr-auto', 'rerun', 'group'], id);
-    assert.ok(kv.lastElementChild.querySelector('.rd-group-line'), `${id}: the group line is in the last row`);
+    const kv = tpl(id).querySelector('.rd-sheet.rov > dl.rd-kv.rov-strip[aria-label="Details"]');
+    // No Pull request row: the route's PR stop says the policy (C8). The saved page adds its Worktree cell (Expert, git).
+    const saved = id === 'hist-detail-tpl';
+    // Run page restyle 09 (S17): no Project cell: the header's state line names the project and the start time.
+    assert.deepEqual([...kv.children].map((r) => r.dataset.fact), ['group', 'sandbox', 'rerun', ...(saved ? ['worktree'] : [])], id);
+    assert.ok(kv.querySelector('[data-fact="group"] > .rd-group-line'), `${id}: the group line is the Group cell's value`);
+    assert.deepEqual([...kv.children].map((r) => r.querySelector('.rd-kv-k').textContent),
+      ['Group', 'Sandbox', 'Rerun', ...(saved ? ['Worktree'] : [])], `${id}: the labels`);
+    if (saved) {
+      const wt = kv.querySelector('[data-fact="worktree"]');
+      assert.equal(wt.dataset.minLevel, 'expert');
+      assert.ok(wt.hasAttribute('data-needs-git'));
+    }
   }
 });
 

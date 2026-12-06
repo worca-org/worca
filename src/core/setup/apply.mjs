@@ -24,13 +24,13 @@ export const SETUP_GROUPS = Object.freeze({
     'hideBuiltinModels', 'sync', 'networkWait', 'execEnv']),
 });
 const PROVIDER_FIELDS = Object.freeze({
-  copilot: ['accountType', 'signIn', 'importModels'],
+  copilot: ['accountType', 'enterpriseHost', 'signIn', 'importModels'],
   openai: ['baseUrl', 'apiKey', 'importModels'],
   anthropic: ['baseUrl', 'apiKey'],
 });
 // The labels Models › Providers shows (ui/public/bridge-view.mjs PROVIDER_LABELS and its field labels).
 export const PROVIDER_LABELS = Object.freeze({ copilot: 'GitHub Copilot', openai: 'OpenAI-compatible', anthropic: 'Anthropic-compatible' });
-const PROVIDER_FIELD_LABELS = Object.freeze({ baseUrl: 'Base URL', apiKey: 'API key', accountType: 'Account type', importModels: 'Import models' });
+const PROVIDER_FIELD_LABELS = Object.freeze({ baseUrl: 'Base URL', apiKey: 'API key', accountType: 'Account type', enterpriseHost: 'GHE.com host', importModels: 'Import models' });
 // The Network proxy card's login labels (ui/public/settings-network-proxy.mjs).
 export const LOGIN_LABELS = Object.freeze({ domain: 'Domain', user: 'User name', password: 'Password' });
 const WORK_NEXT = Object.freeze({
@@ -210,6 +210,7 @@ export async function planSetupApply(body, deps = {}) {
     const patch = {};
     if (own(a, 'baseUrl')) patch.baseUrl = a.baseUrl;
     if (own(a, 'accountType')) patch.accountType = a.accountType;
+    if (own(a, 'enterpriseHost')) patch.enterpriseHost = a.enterpriseHost;   // raw: nextProviders normalizes, validates and reconciles it like PATCH
     if (own(a, 'apiKey') && !isMaskedEcho(a.apiKey)) {
       const err = typeof a.apiKey === 'string' && a.apiKey.trim() ? d.brokerRefusal('store a provider key') : null;
       if (err) refused.push({ id: `provider-key.${name}`, label: `${PROVIDER_LABELS[name]} · API key`, state: 'refused', line: err.message });

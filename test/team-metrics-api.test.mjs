@@ -2,8 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { makeOrigin, cloneAs, useGitSandbox, git } from './helpers/metrics-git.mjs';
@@ -15,10 +14,11 @@ import { defaultMetricsDeps } from '../src/core/ask/metrics-deps.mjs';
 import { createAskTools } from '../src/core/ask/tools.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const skip = process.platform === 'win32';
 useTempHome(after);
-const root = mkdtempSync(join(tmpdir(), 'worca-tm-api-'));
+const root = tmpDir('worca-tm-api-');
 let srv, base, mod, sync;
 const JSONH = { 'Content-Type': 'application/json' };
 const get = (p) => fetch(`${base}${p}`);

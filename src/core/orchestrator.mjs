@@ -23,7 +23,7 @@ import {
   RunHarness, isAbort, isPause, pauseErr, firstLine, jsonClone,
   clipMiddle, sumStepActive, normalizeClarifyAnswer, findDisabledPluginFor,
 } from './run-harness.mjs';
-import { resolveGraph, loadAgentFile, GRAPH_DEFAULT_WORKFLOW, writeGraphWorkflow, readWorkflow, isReservedWorkflowId } from './workflows.mjs';
+import { resolveGraph, loadAgentFile, GRAPH_DEFAULT_WORKFLOW, writeGraphWorkflow, readWorkflow, readRunnableWorkflow, isReservedWorkflowId } from './workflows.mjs';
 import { loadScriptRegistry } from './script-registry.mjs';
 import { loadAgentRegistry } from './agent-registry.mjs';
 import { AUTO_WORKFLOW_ID, AUTO_WORKFLOW_NAME, SHAPE_WORKFLOW_ID, SHAPE_UX_WORKFLOW_ID, SHAPE_SLICE_REQ_WORKFLOW_IDS, withoutRequirementsInput } from './graph/builtin-workflows.mjs';
@@ -99,7 +99,8 @@ import { noModelLines } from './role-defaults.mjs';
 import { jobSlotPair } from './settings-cascade.mjs';
 import { resolveDefragModel, agentPairText } from './memory-defrag-model.mjs';
 import { roleOf, resolveJobModel, JobModelRefusal } from './model-roles.mjs';
-import { describeScanModels } from './workspace-scan-run.mjs';
+import { describeScanModels, pickEngine } from './workspace-scan-run.mjs';
+import { pinsSubagentModel } from '../shared/engine-switch.mjs';
 import { assembleShape, normalizeShape, ShapeError } from '../shared/graph/assemble.mjs';
 import { blockingIssues } from '../shared/graph/verdict.mjs';
 import { RECIPE_SHAPES } from './auto/recipes.mjs';
@@ -308,7 +309,7 @@ export class GraphOrchestrator extends RunHarness {
     // off the resolved graph (a project's own pick, a team default or the template's model): a run
     // log line, and an audit line queued until the pipeline dir exists (RunHarness._pendingAudits).
     if (defrag && defrag.warning) {
-      const text = `${defrag.warning} — the run uses ${agentPairText(this.resolved.nodeCtx)}`;
+      const text = `${defrag.warning}; the run uses ${agentPairText(this.resolved.nodeCtx)}`;
       this._log('orchestrator', 'warn', text);
       this._pendingAudits.push(`${text}.`);
     }
@@ -450,13 +451,15 @@ export class GraphOrchestrator extends RunHarness {
    */
   _scanModelPins() {
     if (!this._isWorkspaceScan()) return null;
-    if ((this.claude.engine || 'claude') !== 'claude') {
-      const pick = resolveJobModel('workspaceScan', { engine: this.claude.engine, scope: { workspace: true } });
+    const engine = this.claude.engine || 'claude';
+    const m = this.opts.scanModels;
+    const picked = m && typeof m === 'object' && (m.scanModel || m.source === 'role') && pickEngine(m) === engine;
+    if (!picked && engine !== 'claude') {
+      const pick = resolveJobModel('workspaceScan', { engine, scope: { workspace: true } });
       if (!pick.model) return null;
       return { agentPair: { model: pick.model, effort: pick.effort || null }, subagentPin: null };
     }
-    const m = this.opts.scanModels;
-    if (!m || typeof m !== 'object' || (!m.scanModel && m.source !== 'role')) return null;
+    if (!picked) return null;
     this._log('orchestrator', 'info', `Workspace scan models: ${describeScanModels(m)} (${m.source || 'explicit'})`);
     if (m.warning) {
       this._log('orchestrator', 'warn', m.warning);
@@ -465,7 +468,7 @@ export class GraphOrchestrator extends RunHarness {
     return {
       // No scan model ("Let Claude Code decide" as the Everyday tasks role): no pair, the nodes name no model.
       agentPair: m.scanModel ? { model: m.scanModel, effort: m.scanEffort || null } : null,
-      subagentPin: { model: m.agentModel, effort: m.agentEffort },
+      subagentPin: pinsSubagentModel(engine) ? { model: m.agentModel, effort: m.agentEffort } : null,
     };
   }
 
@@ -636,7 +639,7 @@ export class GraphOrchestrator extends RunHarness {
         this._auto.pending = null;                       // answered: the next round classifies afresh
         this._auto.feedback.push(answer.text);
         this._auto.prior = shape;
-        this._log('orchestrator', 'info', `auto: revise — ${clipMiddle(answer.text, 200)}`);
+        this._log('orchestrator', 'info', `auto: revise; ${clipMiddle(answer.text, 200)}`);
         // PR #434 review, finding 2: until the NEXT round's own stamp the feedback lives only in
         // memory, and that round opens with a 60–120 s classifier call. A hard kill in that
         // window (ui/server.mjs shutdown() never pauses runs; the boot reconcile keeps the row's
@@ -728,7 +731,7 @@ export class GraphOrchestrator extends RunHarness {
       // the run log is then the only place the user can learn why the run used models they
       // never picked, so say it here regardless of the switch.
       if (ignoredProjectOverrides) {
-        this._log('orchestrator', 'warn', `auto: this project's saved per-node/wire settings for "${match.candidate.name}" (${match.candidate.id}) are not applied — Auto owns the tuning`);
+        this._log('orchestrator', 'warn', `auto: this project's saved per-node/wire settings for "${match.candidate.name}" (${match.candidate.id}) are not applied; Auto owns the tuning`);
       }
     }
     const proposal = buildProposal({
@@ -740,7 +743,7 @@ export class GraphOrchestrator extends RunHarness {
       isWorkspace: this.isWorkspace, members: this.isWorkspace ? this.members.map((m) => m.projectName || m.projectKey) : [],
     });
     this._log('orchestrator', 'info',
-      `auto: round ${round} proposed "${proposal.name}" (${Object.keys(proposal.nodes).length} agents) — ${match ? `same shape as saved workflow "${match.candidate.name}" (${match.candidate.id})` : 'no saved workflow has this shape; Accept saves a new one'}`);
+      `auto: round ${round} proposed "${proposal.name}" (${Object.keys(proposal.nodes).length} agents); ${match ? `same shape as saved workflow "${match.candidate.name}" (${match.candidate.id})` : 'no saved workflow has this shape; Accept saves a new one'}`);
     return { proposal, template, match, tunables, shape: assembled.shape };
   }
 
@@ -787,7 +790,7 @@ export class GraphOrchestrator extends RunHarness {
       // (both keyed by the assembled node ids) onto the twin's node ids.
       const late = findEquivalentWorkflow(template, await autoCandidates());
       if (late) {
-        this._log('orchestrator', 'info', `auto: saved workflow "${late.candidate.name}" (${late.candidate.id}) appeared while the proposal was open — reusing it`);
+        this._log('orchestrator', 'info', `auto: saved workflow "${late.candidate.name}" (${late.candidate.id}) appeared while the proposal was open; reusing it`);
         match = late;
         tunables = remapTunables(tunables, late.nodeMap);
         answer = { ...answer, nodes: remapTunables(answer.nodes || {}, late.nodeMap) };
@@ -853,10 +856,10 @@ export class GraphOrchestrator extends RunHarness {
     this._emit('state', this.getState());
     await this._persist();
     if (fallback) {
-      await appendAudit(this.pipeline.dir, `Auto workflow: the classifier was unreachable (${fallback}) — running the default workflow **${name}** (${via === 'reused' ? `saved workflow ${workflowId}` : `saved as ${workflowId}`}).`).catch(() => {});
+      await appendAudit(this.pipeline.dir, `Auto workflow: the classifier was unreachable (${fallback}); running the default workflow **${name}** (${via === 'reused' ? `saved workflow ${workflowId}` : `saved as ${workflowId}`}).`).catch(() => {});
     } else {
       this._log('orchestrator', 'info', `auto: accepted → "${name}" (${workflowId}, ${via})`);
-      await appendAudit(this.pipeline.dir, `Auto workflow: **${name}** — ${via === 'reused' ? `reusing saved workflow ${workflowId}` : `saved as ${workflowId}`}.`).catch(() => {});
+      await appendAudit(this.pipeline.dir, `Auto workflow: **${name}**; ${via === 'reused' ? `reusing saved workflow ${workflowId}` : `saved as ${workflowId}`}.`).catch(() => {});
     }
     return { manifest, agentKeys: new Set(this.resolved.agentKeys), workflow: { id: workflowId, name: this.resolved.template.name || name } };
   }
@@ -875,7 +878,7 @@ export class GraphOrchestrator extends RunHarness {
         onRetry: ({ attempt, cls, delayMs, err }) => {
           spent += Number(err?.costUsd) || 0;
           this._log('orchestrator', 'warn',
-            `auto: classifier ${cls} — retrying in ${Math.round(delayMs / 100) / 10}s (retry ${attempt}/${HELPER_RETRY_ATTEMPTS}): ${firstLine(err?.detail || err?.message)}`);
+            `auto: classifier ${cls}; retrying in ${Math.round(delayMs / 100) / 10}s (retry ${attempt}/${HELPER_RETRY_ATTEMPTS}): ${firstLine(err?.detail || err?.message)}`);
         },
       });
       if (spent) res.costUsd = (Number(res.costUsd) || 0) + spent;
@@ -906,7 +909,7 @@ export class GraphOrchestrator extends RunHarness {
     }
     const match = findEquivalentWorkflow(assembled.template, await autoCandidates());
     this._log('orchestrator', 'warn',
-      `auto: the workflow classifier failed (${cls}) after ${HELPER_RETRY_ATTEMPTS} retries — running the default workflow "${match ? match.candidate.name : assembled.shape.name}" instead: ${cause}`);
+      `auto: the workflow classifier failed (${cls}) after ${HELPER_RETRY_ATTEMPTS} retries; running the default workflow "${match ? match.candidate.name : assembled.shape.name}" instead: ${cause}`);
     return this._autoAdopt({
       template: match ? match.candidate : assembled.template, match,
       tunables: match ? remapTunables(assembled.tunables, match.nodeMap) : assembled.tunables,
@@ -1079,7 +1082,7 @@ export class GraphOrchestrator extends RunHarness {
       if (!key || Object.hasOwn(reg, key)) continue;
       const plugin = findDisabledPluginFor(key, 'scripts');
       missing.push(plugin
-        ? `script "${key}" comes from disabled plugin "${plugin}" — enable it`
+        ? `script "${key}" comes from disabled plugin "${plugin}"; enable it`
         : `script "${key}" is not installed (removed plugin?)`);
     }
     if (missing.length) {
@@ -1207,7 +1210,7 @@ export class GraphOrchestrator extends RunHarness {
       // The scheduler's log is ONE-ARG (`log(QUIESCENCE_WARNING)`, scheduler.mjs:936).
       log: (line, attrs = null) => this._log('orchestrator', 'warn', String(line), attrs),
       onSliceSkip: ({ nodeId, taskId, title, executionId }) => {
-        const line = `${nodeId}: task "${title || taskId}" already finished in the earlier attempt — not run again.`;
+        const line = `${nodeId}: task "${title || taskId}" already finished in the earlier attempt; not run again.`;
         this._log('orchestrator', 'info', line, { nodeId, executionId });
         void appendAudit(this.pipeline.dir, line).catch(() => {});
       },
@@ -2485,7 +2488,7 @@ export class GraphOrchestrator extends RunHarness {
       }
       const read = normalizeOutline(keepConfirmed(raw, keptRoles), { agreed, ...rules });
       if (!read.ok || read.outline.slices.length < 2) {
-        await appendAudit(this.pipeline.dir, `${label}: ${read.ok ? 'a one-slice outline' : `an unreadable outline (${read.error})`} — planning the whole task.`).catch(() => {});
+        await appendAudit(this.pipeline.dir, `${label}: ${read.ok ? 'a one-slice outline' : `an unreadable outline (${read.error})`}; planning the whole task.`).catch(() => {});
         this._retireOrphanFeature();
         this._shapingOutlineDecision(null, { decision: 'flat' });
         return this._resumeOutline(nc, ctx, { decision: 'flat' });
@@ -2673,7 +2676,7 @@ export class GraphOrchestrator extends RunHarness {
     // read before the pause is carried in the resume point (D9).
     const held = read.none && this._planConcernHeld?.id === id ? this._planConcernHeld.concern : null;
     if (read.none && !held) {
-      if (read.stale) this._log('orchestrator', 'info', `${label}: ${pc.file} predates this execution — not read`);
+      if (read.stale) this._log('orchestrator', 'info', `${label}: ${pc.file} predates this execution; not read`);
       return result;
     }
     if (!held && !read.concern) {
@@ -2979,7 +2982,7 @@ export class GraphOrchestrator extends RunHarness {
     const pq = this.pendingQuestion;
     if (!pq) return false;
     this.pendingQuestion = null;
-    this._log('orchestrator', 'info', `End reached — withdrawing pending ${pq.kind} "${pq.id}"`);
+    this._log('orchestrator', 'info', `End reached; withdrawing pending ${pq.kind} "${pq.id}"`);
     pq.resolve(pq.kind === 'gate' ? { decision: 'continue' } : pq.kind === PLAN_ASK_KIND ? { decision: 'withdrawn' } : { answers: [] });
     return true;
   }
@@ -4094,7 +4097,7 @@ export class GraphOrchestrator extends RunHarness {
       const why = prepared.errors.map((e) => `${e.path ? `${e.path}: ` : ''}${e.message}`).join('; ');
       this._log(agentLabel, 'warn', `form "${payload.form}" was refused: ${why}`, attr);
       await appendAudit(this.pipeline.dir,
-        `${agentLabel}: form "${payload.form}" was refused — ${why}`).catch(() => {});
+        `${agentLabel}: form "${payload.form}" was refused; ${why}`).catch(() => {});
       if (attempt === 2) break;
 
       // ONE repair round: the errors + the schema, and the SAME file to rewrite.
@@ -4150,7 +4153,7 @@ export class GraphOrchestrator extends RunHarness {
       const read = await readAskFile(qPath);
       if (read.kind === 'none') {
         if (read.malformed) {
-          await appendAudit(this.pipeline.dir, `${agentLabel}: questions file was malformed — proceeding without asking (round ${round}).`).catch(() => {});
+          await appendAudit(this.pipeline.dir, `${agentLabel}: questions file was malformed; proceeding without asking (round ${round}).`).catch(() => {});
         }
         break;
       }
@@ -4282,15 +4285,15 @@ export class GraphOrchestrator extends RunHarness {
     // Ids collide, escape the pipeline dir or fan out without bound: refuse, never run it half-right.
     const problems = decompositionProblems(doc.raw, this.pipeline.dir);
     if (problems.length) {
-      throw Object.assign(new Error(`${node.id}: the decomposition on "${args.expandsPort}" cannot be fanned out — ${problems.join('; ')}`),
+      throw Object.assign(new Error(`${node.id}: the decomposition on "${args.expandsPort}" cannot be fanned out; ${problems.join('; ')}`),
         { code: 'BAD_DECOMPOSITION', errorClass: null });
     }
     if (!phases.length) {
       this._log(node.id, 'warn',
         `no runnable phases in the decomposition bound to "${args.expandsPort}"`
-        + `${token?.path ? ` (${token.path})` : ''} — running one normal execution instead`, attr);
+        + `${token?.path ? ` (${token.path})` : ''}; running one normal execution instead`, attr);
       await appendAudit(this.pipeline.dir,
-        `${node.id}: the decomposition on \`${args.expandsPort}\` carried no runnable phases — `
+        `${node.id}: the decomposition on \`${args.expandsPort}\` carried no runnable phases; `
         + 'running one normal execution with that input unbound.').catch(() => {});
       return { phases: [] };
     }
@@ -4590,7 +4593,7 @@ export class GraphOrchestrator extends RunHarness {
     if (args.phaseStatus === 'running') {
       appendAudit(this.pipeline.dir, `Phase ${args.phase}: task(s) starting.`).catch(() => {});
     } else if (args.phaseStatus === 'error') {
-      appendAudit(this.pipeline.dir, `Phase ${args.phase}: a task failed — aborting the run.`).catch(() => {});
+      appendAudit(this.pipeline.dir, `Phase ${args.phase}: a task failed; aborting the run.`).catch(() => {});
     }
     return {};
   }
@@ -5105,10 +5108,35 @@ export class GraphOrchestrator extends RunHarness {
     this._emit('state', this.getState());
   }
 
+  /** E4 node limits (#1646): a limit pause says the limit is "set on this node in the workflow editor, where it can be
+   *  raised or cleared", so a resume takes each agent cell's `timeLimitMinutes` / `idleLimitMinutes` from the saved
+   *  workflow, matched by node id (a key the saved node lacks is cleared). Only those two keys. A run that started from
+   *  a named version reads the version in use now (readRunnableWorkflow 'live': an unpublished draft edit does not
+   *  apply), a run of the row reads the row. A workflow that is gone, archived (it counts as gone) or unreadable, or a
+   *  node it no longer has as an agent, keeps the frozen values. */
+  async _adoptSavedNodeLimits(manifest) {
+    const cells = manifest?.graph?.nodes;
+    if (!this.workflowId || !Array.isArray(cells)) return;
+    const use = Number.isInteger(manifest.workflowVersion?.no) ? 'live' : 'draft';
+    let saved = null;
+    try { saved = await readRunnableWorkflow(this.workflowId, { use }); } catch { saved = null; }
+    const byId = new Map((Array.isArray(saved?.nodes) ? saved.nodes : []).map((n) => [n.id, n]));
+    for (const cell of cells) {
+      const node = byId.get(cell.id);
+      if (cell.kind !== 'agent' || node?.kind !== 'agent') continue;
+      const config = { ...(cell.config || {}) };
+      for (const key of ['timeLimitMinutes', 'idleLimitMinutes']) {
+        if (node.config?.[key] === undefined) delete config[key]; else config[key] = node.config[key];
+      }
+      cell.config = config;
+    }
+  }
+
   /**
    * Restore the v2 run position — called by _engineRun({resume}) INSIDE the
    * shell's try, after state.*, pipeline, registry and agentPrompts are back.
-   * The snapshot is authoritative and the workflow ROW is never read: the frozen
+   * The snapshot is authoritative and the workflow ROW is read only for the agent
+   * nodes' time limits (_adoptSavedNodeLimits): the frozen
    * manifest supplies the topology, ports and effective budgets, the live
    * registry only the executor-side meta. Overlays are NOT refreshed — re-reading
    * them would let a config edit made while the run sat paused change the model
@@ -5150,6 +5178,7 @@ export class GraphOrchestrator extends RunHarness {
     const frozen = rp.manifest || this.state.stepper;
     const manifest = this._resumeEngineSwitch ? manifestWithoutEngines(frozen) : frozen;
     this.state.stepper = manifest;
+    await this._adoptSavedNodeLimits(manifest);
     this.scriptRegistry = loadScriptRegistry({ scriptsDir: this.opts.scriptsDir, agentKeys: Object.keys(this.registry || {}) });
     this._adoptResolvedGraph(resolvedFromManifest(manifest, this.registry, this.scriptRegistry));
     this._noteRunEngines();

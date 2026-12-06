@@ -36,7 +36,7 @@ function historyWords(h) {
   const reason = h.reason && h.reason !== h.kind ? sessionReasonText(h.reason) : '';
   const word = HISTORY_WORDS[h.kind] || h.kind;
   if (!reason) return word;
-  return h.kind === 'resume' ? `${word} after ${reason}` : h.kind === 'degrade' ? `${word} — ${reason}` : `${word} (${reason})`;
+  return h.kind === 'resume' ? `${word} after ${reason}` : h.kind === 'degrade' ? `${word}: ${reason}` : `${word} (${reason})`;
 }
 /** A summary status that is not a close: the session was still working when its last record was written. */
 const WORKING = new Set(['busy', 'idle', 'cold', 'paused']);

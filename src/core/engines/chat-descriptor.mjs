@@ -45,7 +45,8 @@ const ready = async () => ({});
  *   metaTools           the engine's own tools a chat keeps (named and justified in plans/), as the stream names them:
  *                       the watchdog and the self-test allow them beside worca's (Goose: load_skill)
  *   modelProblem(id)    why a model of this engine cannot run a chat (a provider that is itself an agent CLI, one that
- *                       refuses a request without the shell), or null; the picker leaves such a model out
+ *                       refuses a request without the shell), or null; the picker shows such a model greyed out
+ *   modelProblemShort(id) the same reason in a few words, for the picker's row (the full one is its tip); else the full one
  *   ownFolder           a chat runs in a folder of its own under the scratch dir (the engine keeps sessions per folder)
  *   threadServerAlias   the engine names MCP tools by the alias a chat attaches worca's server under, and a resumed
  *                       session keeps calling the names it learned: the alias is seeded by the thread (OpenCode)
@@ -55,7 +56,7 @@ const ready = async () => ({});
 export function makeChatDescriptor({
   engine, lockdown, bin = null, askSupport = ready, selfTest = null, preflight = ready, listRates = null, resumeNotFound = never,
   setupLabel, noLockdownMessage, shellTrippedMessage, titles = true, suggestionModel = CHAT_MODEL, prompt = {},
-  notReadyFlag, metaTools = [], modelProblem = null, ownFolder = false, turnImages = false, threadServerAlias = false, signIn = () => [],
+  notReadyFlag, metaTools = [], modelProblem = null, modelProblemShort = null, ownFolder = false, turnImages = false, threadServerAlias = false, signIn = () => [],
 }) {
   const label = engineLabel(engine);
   const chat = ENGINES[engine]?.chat || { images: false, pdfs: false };
@@ -71,11 +72,12 @@ export function makeChatDescriptor({
     listRates: typeof listRates === 'function' ? listRates : () => null,
     resumeNotFound,
     notReady: Object.freeze({ code: `${engine}-not-ready`, docsUrl: engineSetupDocs(engine), prefix: `${short} isn't ready`, setupLabel: `${short} setup`, flag: notReadyFlag || `${engine}Setup` }),
-    shellTrippedMessage: shellTrippedMessage || `${label} tried to run a shell command although it was given none — worca stopped the turn.`,
+    shellTrippedMessage: shellTrippedMessage || `${label} tried to run a shell command although it was given none; worca stopped the turn.`,
     images: chat.images === true, pdfs: chat.pdfs === true, turnImages: turnImages === true,
     titles: titles === true,
     metaTools: Object.freeze([...metaTools]),
     modelProblem: typeof modelProblem === 'function' ? modelProblem : () => null,
+    modelProblemShort: typeof modelProblemShort === 'function' ? modelProblemShort : () => null,
     ownFolder: ownFolder === true,
     threadServerAlias: threadServerAlias === true,
     signIn: typeof signIn === 'function' ? signIn : () => [],

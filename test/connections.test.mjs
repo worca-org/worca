@@ -4,9 +4,7 @@
 // Also: a gateway twin of a built-in id gets an id of its own (R6). Sandboxes HOME (settings.json) and WORCA_HOME.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import {
   connectionOf, harnessesOf, runsOn, effortOn, effortsOn, connectionLabel, connectionKey, suggestModelHandle, runsOnText, codexReaches, pickEffortsOn,
 } from '../src/shared/connections.mjs';
@@ -14,12 +12,13 @@ import { listModels, enginesOfModel, engineOfModel, modelRunsOn, modelForEngine,
 import { addGlobalModel } from '../src/core/settings.mjs';
 import { findCodexEndpointEntry } from '../src/core/engines/codex-endpoint.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const dirs = [];
 const prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 beforeEach(async () => {
-  const home = await mkdtemp(join(tmpdir(), 'worca-conn-home-'));
-  const whome = await mkdtemp(join(tmpdir(), 'worca-conn-whome-'));
+  const home = tmpDir('worca-conn-home-');
+  const whome = tmpDir('worca-conn-whome-');
   dirs.push(home, whome);
   _resetForTests();
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_HOME = whome;
@@ -96,14 +95,14 @@ test('catalog: an OpenAI Responses endpoint added once runs on Claude Code and C
   assert.equal(modelConnection('openai-gpt-5.5').kind, 'provider');
   // A sign-in model stays in its own harness; the run-level refusal names where it runs.
   assert.equal(modelRunsOn('gpt-5.6-sol', 'claude'), false);
-  assert.match(foreignRunModel('gpt-5.6-sol', 'claude'), /runs on codex, not on claude — .*--engine codex/);
+  assert.match(foreignRunModel('gpt-5.6-sol', 'claude'), /runs on codex, not on claude; .*--engine codex/);
   assert.equal(modelRunsOn('totally-unknown', 'claude'), null, 'an id no catalog knows: undecided');
   assert.deepEqual(modelConnection('claude-opus-5-5'), { kind: 'signin', engine: 'claude' });
 });
 
 test('R6: a gateway twin of a Codex built-in id gets an id of its own; the endpoint is still sent the model id', async () => {
   await assert.rejects(() => addGlobalModel({ id: 'gpt-5.5', env: { ANTHROPIC_BASE_URL: 'https://gw' } }),
-    /"gpt-5.5" is the id of Codex's built-in gpt-5.5 \(ChatGPT sign-in\) — give this entry its own id, such as "gw-gpt-5.5", and set ANTHROPIC_MODEL=gpt-5.5 in its env/);
+    /"gpt-5.5" is the id of Codex's built-in gpt-5.5 \(ChatGPT sign-in\); give this entry its own id, such as "gw-gpt-5.5", and set ANTHROPIC_MODEL=gpt-5.5 in its env/);
   await assert.rejects(() => addGlobalModel({ id: 'gpt-5.5', upstream: RESPONSES }),
     /such as "openai-gpt-5.5", and keep gpt-5.5 as its upstream model id/);
   const m = await addGlobalModel({ id: 'gw-gpt-5.5', env: { ANTHROPIC_BASE_URL: 'https://gw', ANTHROPIC_MODEL: 'gpt-5.5' } });

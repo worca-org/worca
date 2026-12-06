@@ -381,7 +381,7 @@ const GEMINI_SPEC = Object.freeze({
   name: 'gemini', label: 'Gemini CLI', prefix: GEMINI_SESSION_PREFIX, envPrefixes: ['GEMINI_', 'GOOGLE_'],
   classify: classifyGeminiError, resumeNotFoundRe: GEMINI_RESUME_NOT_FOUND_RE,
   // Gemini prints a policy file error as one block: the file, the reason, its details (the pattern), a Suggestion.
-  fatalStderrRe: GEMINI_POLICY_ERROR_RE, fatalDetailEndRe: /^Suggestion:/, fatalMessage: 'Gemini CLI could not load worca\'s policy file, so the guardrail rules would not hold — stopped',
+  fatalStderrRe: GEMINI_POLICY_ERROR_RE, fatalDetailEndRe: /^Suggestion:/, fatalMessage: 'Gemini CLI could not load worca\'s policy file, so the guardrail rules would not hold; stopped',
   createNormalizer: createGeminiNormalizer,
   askLockdown: GEMINI_ASK_LOCKDOWN,
   prepare({ cwd, bin, sys, prompt, model, effort, servers, permissionRules, includeDirs, scratchDir, noGit, ask, probe }) {

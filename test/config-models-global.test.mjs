@@ -8,9 +8,7 @@
 // the global catalog lives).
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 
 import {
   listModels, resolveModelEnv, setStep, setNodeModel, addCustomModel,
@@ -22,6 +20,7 @@ import { EFFORTS, TIER_MODEL_ENV_KEYS, PROVIDER_MODE_ENV_KEYS } from '../src/cor
 import { getDb, _resetForTests } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const dirs = [];
 const prevEnv = {
@@ -29,8 +28,8 @@ const prevEnv = {
   WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK,
 };
 async function freshStores() {
-  const home = await mkdtemp(join(tmpdir(), 'worca-cc-gm-home-'));
-  const whome = await mkdtemp(join(tmpdir(), 'worca-cc-gm-whome-'));
+  const home = tmpDir('worca-cc-gm-home-');
+  const whome = tmpDir('worca-cc-gm-whome-');
   dirs.push(home, whome);
   _resetForTests();
   process.env.HOME = home; process.env.USERPROFILE = home;
@@ -38,7 +37,7 @@ async function freshStores() {
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1'; // catalog guard: HOME is sandboxed above
 }
 async function freshProject() {
-  const d = await mkdtemp(join(tmpdir(), 'worca-cc-gm-proj-'));
+  const d = tmpDir('worca-cc-gm-proj-');
   dirs.push(d);
   return d;
 }

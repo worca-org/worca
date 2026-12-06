@@ -3,11 +3,11 @@
 // (GET /api/pipelines/:id/rerun, POST .../rerun/check).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, unlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -21,9 +21,9 @@ const rowOf = (id) => db.prepare('SELECT * FROM pipelines WHERE id = ?').get(id)
 const count = () => db.prepare('SELECT COUNT(*) AS n FROM pipelines').get().n;
 
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-cc-rerun-home-'));
-  projectsRoot = await mkdtemp(join(tmpdir(), 'worca-cc-rerun-proot-'));
-  scratch = await mkdtemp(join(tmpdir(), 'worca-cc-rerun-files-'));
+  sandboxHome = tmpDir('worca-cc-rerun-home-');
+  projectsRoot = tmpDir('worca-cc-rerun-proot-');
+  scratch = tmpDir('worca-cc-rerun-files-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_PROJECTS_ROOT', 'WORCA_MOCK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';

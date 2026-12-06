@@ -6,13 +6,13 @@
 // settings.json lives under HOME: HOME sandboxed, the runner's HOME guard lifted.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { setWorkspaceScanPick } from '../src/core/workspaces.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -39,7 +39,7 @@ async function untilSettled(runId, ms = 60000) {
 }
 
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-cc-wsm-home-'));
+  sandboxHome = tmpDir('worca-cc-wsm-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -73,7 +73,7 @@ test('workspaceScan settings: unset + default pair, round trip, 400 on a bad pic
       assert.deepEqual(j.workspaceScanDefault, { scanModel: 'claude-sonnet-5-5', scanEffort: 'medium', agentModel: 'sonnet', agentEffort: 'medium' });
     } },
     { name: 'POST /api/settings workspaceScan: round trip, 400 on a bad pick (nothing written), null clears, root untouched', run: async () => {
-      const root = await mkdtemp(join(tmpdir(), 'worca-cc-wsm-root-'));
+      const root = tmpDir('worca-cc-wsm-root-');
       created.push(root);
       assert.equal((await (await post('/api/settings', { root })).json()).root, root);
       const ok = await (await post('/api/settings', { workspaceScan: PICK })).json();

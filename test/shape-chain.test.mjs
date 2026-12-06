@@ -3,9 +3,8 @@
 // source, the one-PR ship check (real git) and the flag on → off round trip. Real DB through useTempHome.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
@@ -22,15 +21,16 @@ import { latestFinishedSlice, latestFinishedSource, sliceChainGate, sliceSourceO
 // Namespace reads, so a missing new export (the dependency combine) fails only its own test, not the whole file.
 import * as CHAIN from '../src/core/shape/chain.mjs';
 import * as FEATURES from '../src/core/shape/features.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-shape-chain-');
 
-const root = mkdtempSync(join(tmpdir(), 'worca-shape-chain-proj-'));
+const root = tmpDir('worca-shape-chain-proj-');
 after(() => rmSync(root, { recursive: true, force: true }));
 before(() => { getDb(); });
 
 const SMALL_ON = { WORCA_FLAGS: 'shaperSmallRuns' };
-const SMALL_OFF = { WORCA_FLAGS: undefined };
+const SMALL_OFF = { WORCA_FLAGS: '-shaperSmallRuns' };
 const ON = { flagEnabled: () => true };
 const OFF = { flagEnabled: () => false };
 
@@ -202,7 +202,7 @@ test('sliceSourceOf: the latest finished branch, {pending:true} while it merges 
 
 const git = (cwd, ...args) => { const r = spawnSync('git', args, { cwd, encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
 test('headMissingSlice: a done slice whose tip is not in the head branch; null when all are', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-shape-chain-git-'));
+  const dir = tmpDir('worca-shape-chain-git-');
   try {
     git(dir, 'init', '-q', '-b', 'main'); git(dir, 'config', 'user.email', 't@t'); git(dir, 'config', 'user.name', 't');
     git(dir, 'config', 'commit.gpgsign', 'false');
@@ -229,7 +229,7 @@ test('headMissingSlice: a done slice with no branch record is refused', async ()
 });
 
 test('headMissingSlice: a git failure is refused', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'worca-shape-chain-nogit-'));
+  const dir = tmpDir('worca-shape-chain-nogit-');
   try {
     const a = pipe('done', { branch: { source: 'main', feature: 'feat/a' } });
     assert.deepEqual(await headMissingSlice(dir, 'feat/b', [{ index: 1, pipelineId: a }]), { index: 1 });
@@ -984,7 +984,7 @@ const tookInOnce = (r, d) => ({ ...r, source: d.branch, sourceFrom: r.sourceFrom
 
 test("A2 (R-qa-2): run 6's PR diff after 3 take-ins from unrelated bases holds only its own and carried work", (t) => withEnvVars(SMALL_ON, async () => {
   quiet();
-  const dir = mkdtempSync(join(tmpdir(), 'worca-shape-chain-takein-'));
+  const dir = tmpDir('worca-shape-chain-takein-');
   try {
     git(dir, 'init', '-q', '-b', 'main'); git(dir, 'config', 'user.email', 't@t'); git(dir, 'config', 'user.name', 't');
     git(dir, 'config', 'commit.gpgsign', 'false');

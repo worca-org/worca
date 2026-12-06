@@ -78,5 +78,5 @@ test('an interrupted History row offers Archive and Delete, resume point or not,
   const by = Object.fromEntries(rows.map((r) => [r.pipelineId, barModel([rowTarget(r)])]));
   assert.deepEqual([by.p1.archive.count, by.p1.delete.count, by.p1.stop.count], [1, 1, 0]);
   assert.deepEqual([by.p2.archive.count, by.p2.delete.count, by.p2.stop.count], [1, 1, 0]);
-  assert.equal(by.p2.stop.title, 'Skipped 1 interrupted — resume it first: Parked.');
+  assert.equal(by.p2.stop.title, 'Skipped 1 interrupted; resume it first: Parked.');
 });

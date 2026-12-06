@@ -130,14 +130,14 @@ export async function createAgent({ meta: rawMeta, markdown } = {}) {
   const all = loadAgentRegistry();
   const existing = all[key];
   if (existing && existing.origin === 'builtin') {
-    throw err(`"${key}" is a built-in agent — duplicate it under a new name instead`, 'BUILTIN');
+    throw err(`"${key}" is a built-in agent; duplicate it under a new name instead`, 'BUILTIN');
   }
   if (existing) throw err(`a user agent "${key}" already exists`, 'DUPLICATE');
   // macOS and Windows filesystems are case-INSENSITIVE: `codeReviewer` and `codereviewer` are two registry keys but
   // ONE <key>.md and ONE <key>.meta.json, so a key differing only in case would overwrite the other agent without a word.
   const twin = Object.keys(all).find((k) => k !== key && k.toLowerCase() === key.toLowerCase());
   if (twin) {
-    throw err(`an agent "${twin}" already exists — agent keys differ only in case, and one file holds both on macOS and Windows`, 'DUPLICATE');
+    throw err(`an agent "${twin}" already exists; agent keys differ only in case, and one file holds both on macOS and Windows`, 'DUPLICATE');
   }
   const dir = requireUserDir();
   await mkdir(dir, { recursive: true });
@@ -198,8 +198,8 @@ async function propagateToVariants(key, baseMeta, dir) {
   for (const variant of Object.values(loadAgentRegistry())) {
     if (!variant || variant.workspaceVariantOf !== key) continue;
     if (variant.origin !== 'user') {
-      warnings.push(`workspace variant "${variant.key}" (${variant.origin}) still declares the old ports `
-        + '— workspace runs using it will be refused until it is updated');
+      warnings.push(`workspace variant "${variant.key}" (${variant.origin}) still declares the old ports; `
+        + 'workspace runs using it will be refused until it is updated');
       continue;
     }
     const raw = {
@@ -220,7 +220,7 @@ async function propagateToVariants(key, baseMeta, dir) {
     const merged = issues.length ? null : normalizeMeta(raw);
     if (!merged) {
       warnings.push(`workspace variant "${variant.key}" could not adopt the new ports `
-        + `(${issues.join('; ') || 'invalid agent metadata'}) — re-point it by hand`);
+        + `(${issues.join('; ') || 'invalid agent metadata'}); re-point it by hand`);
       continue;
     }
     try {
@@ -229,7 +229,7 @@ async function propagateToVariants(key, baseMeta, dir) {
       // Only the fs CODE: the message carries the absolute home path, which no
       // banner may surface. `updatedVariants` lists what was actually written.
       warnings.push(`workspace variant "${variant.key}" could not adopt the new ports `
-        + `(write failed: ${e?.code || 'unknown error'}) — re-point it by hand`);
+        + `(write failed: ${e?.code || 'unknown error'}); re-point it by hand`);
       continue;
     }
     updated.push(variant.key);
@@ -271,12 +271,12 @@ export async function updateAgent(key, { meta: rawMeta, markdown } = {}) {
   if (!AGENT_KEY_RE.test(String(key || ''))) throw err(`agent not found: ${key}`, 'NOT_FOUND');
   const existing = loadAgentRegistry()[key];
   if (existing && existing.origin === 'builtin') {
-    throw err(`"${key}" is a built-in agent — duplicate it instead of editing`, 'BUILTIN');
+    throw err(`"${key}" is a built-in agent; duplicate it instead of editing`, 'BUILTIN');
   }
   const origin = String(existing?.origin || '');
   if (origin.startsWith('plugin:')) {
     throw Object.assign(
-      new Error(`agent "${key}" is managed by plugin "${origin.slice('plugin:'.length)}" — disable or uninstall the plugin instead`),
+      new Error(`agent "${key}" is managed by plugin "${origin.slice('plugin:'.length)}"; disable or uninstall the plugin instead`),
       { code: 'PLUGIN' },
     );
   }
@@ -324,12 +324,12 @@ export async function deleteAgent(key) {
   const existing = loadAgentRegistry()[key];
   if (existing && existing.origin === 'builtin') {
     // "duplicate it" must appear here: the API test pins /duplicate it/i on DELETE.
-    throw err(`"${key}" is a built-in agent and cannot be deleted — duplicate it under a new name instead`, 'BUILTIN');
+    throw err(`"${key}" is a built-in agent and cannot be deleted; duplicate it under a new name instead`, 'BUILTIN');
   }
   const origin = String(existing?.origin || '');
   if (origin.startsWith('plugin:')) {
     throw Object.assign(
-      new Error(`agent "${key}" is managed by plugin "${origin.slice('plugin:'.length)}" — disable or uninstall the plugin instead`),
+      new Error(`agent "${key}" is managed by plugin "${origin.slice('plugin:'.length)}"; disable or uninstall the plugin instead`),
       { code: 'PLUGIN' },
     );
   }
@@ -341,8 +341,8 @@ export async function deleteAgent(key) {
       || (wf.nodes || []).some((n) => n && n.kind === 'agent' && n.key === key))
     .map((wf) => wf.name || wf.id);
   if (refs.length) {
-    throw err(`agent "${key}" is used by saved workflow(s): ${refs.join(', ')} `
-      + '— delete or edit those first (archived rows count)', 'REFERENCED');
+    throw err(`agent "${key}" is used by saved workflow(s): ${refs.join(', ')}; `
+      + 'delete or edit those first (archived rows count)', 'REFERENCED');
   }
   // A workspace variant substitutes for its target agent by KEY: deleting the
   // target would leave the variant pointing at nothing, and the substitution
@@ -351,8 +351,8 @@ export async function deleteAgent(key) {
     .filter((m) => m && m.workspaceVariantOf === key)
     .map((m) => m.key);
   if (variants.length) {
-    throw err(`agent "${key}" is the workspace variant target of: ${variants.join(', ')} `
-      + '— delete or re-point those first', 'REFERENCED');
+    throw err(`agent "${key}" is the workspace variant target of: ${variants.join(', ')}; `
+      + 'delete or re-point those first', 'REFERENCED');
   }
   const dir = requireUserDir();
   await rm(join(dir, `${key}.meta.json`), { force: true });

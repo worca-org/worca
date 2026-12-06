@@ -250,9 +250,12 @@ test('History Clarify attribution: answered by <name>/you/nobody, and Away mode 
   ]);
 });
 
-test('History run page Away-mode answers: no "Answered for you" section; a card note counts the ones to check and opens Q&A, absent when none', async () => {
-  const histFetch = (decisions, detail = detailOf({})) => (u) => {
-    if (u.includes('/api/night-decisions')) return ok({ decisions: u.includes(encodeURIComponent(DETAIL_ROW.id)) ? decisions : [] });
+// Run page restyle run 07: the saved Away answers come with the detail (`awayAnswers`) and are the row that needs you's
+// case 15; the page reads no /api/night-decisions.
+const awayRow = (doc) => doc.querySelector('#hist-detail .rd-sheet .rov-lead > .rov-need');
+test('History run page Away-mode answers: no "Answered for you" section; the row that needs you counts the ones to check and opens Q&A, absent when none', async () => {
+  const histFetch = (decisions, base = detailOf({})) => (u) => {
+    const detail = { ...base, ...(decisions.length ? { awayAnswers: decisions } : {}) };
     if (u.endsWith('/api/history/pr')) return ok({ ok: true });
     if (u.endsWith('/diff')) return fail(404, { error: 'no diff' });
     if (u.endsWith('/log')) return fail(404, { error: 'no log' });
@@ -261,7 +264,7 @@ test('History run page Away-mode answers: no "Answered for you" section; a card 
     return null;
   };
   await checkRows([
-    { name: 'History run page: the answers live in the Q&A tab; the note\'s "See the answers" opens it', run: async () => {
+    { name: 'History run page: the answers live in the Q&A tab; the row\'s "See the answers" opens it', run: async () => {
       const decisions = [
         { questionId: 'clarify-1', kind: 'clarify', choice: 'pg', strategy: 'weights', flagged: false, rationale: 'q1: the agent recommended this at 80%' },
         { questionId: 'gate-1', kind: 'gate', choice: 'another', strategy: 'rule', flagged: true, rationale: '2 critical issues left, one more fix round' },
@@ -273,47 +276,93 @@ test('History run page Away-mode answers: no "Answered for you" section; a card 
       go(ctx.window, `history/${KEY}/${DETAIL_ROW.id}`);
       await settle(ctx.window, 8);
       assert.equal(ctx.doc.querySelector('#hist-detail .rd-night-sec, #hist-detail .hd-night-sec'), null, 'no "Answered for you" section any more');
-      const note = ctx.doc.querySelector('#hist-detail .rd-sheet .rd-away-note');
+      const note = awayRow(ctx.doc);
       assert.equal(note.hidden, false);
-      note.querySelector('button').click();
+      assert.equal(note.dataset.need, 'away');
+      note.querySelector('[data-act="away-answers"]').click();
       await settle(ctx.window, 4);
       assert.equal(ctx.doc.querySelector('#hist-detail .hd-tab.active').dataset.sec, 'clarify', 'See the answers opens Q&A');
     } },
-    { name: 'History run page: a note at the top of the card says how many answers to check', run: async () => {
+    { name: 'History run page: the row says how many answers to check', run: async () => {
       const decisions = [
         { questionId: 'clarify-1', kind: 'clarify', choice: 'a | b', strategy: 'weights', flagged: true, questions: [{ id: 'q1', choice: 'a', flagged: false }, { id: 'q2', choice: 'b', flagged: true }] },
         { questionId: 'gate-1', kind: 'gate', choice: 'continue', strategy: 'rule', flagged: false },
       ];
       const note = await detailNote(decisions);
       assert.equal(note.hidden, false);
-      assert.equal(note.querySelector('.rd-away-note-text').textContent, 'Away mode: 3 answers while you were away — 1 to check.');
-      assert.equal(note.querySelector('button').textContent, 'See the answers');
-      assert.equal((await detailNote([])).hidden, true);
+      assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 3 answers while you were away, 1 to check.');
+      assert.equal(note.querySelector('[data-act="away-answers"]').textContent, 'See the answers');
+      assert.equal(note.querySelector('.rov-need-ic').dataset.icon, 'warn', 'an answer to check makes it a warning');
+      assert.notEqual((await detailNote([])).dataset.need, 'away');
     } },
-    { name: 'History run page: no Away mode answers, no note', run: async () => {
+    { name: 'History run page: no Away mode answers, no Away row', run: async () => {
       const ctx = await boot({ whoami: SOLO, fetchHandler: histFetch([]) });
       go(ctx.window, `history/${KEY}/${DETAIL_ROW.id}`);
       await settle(ctx.window, 8);
-      assert.equal(ctx.doc.querySelector('#hist-detail .rd-sheet .rd-away-note').hidden, true);
-      assert.equal(ctx.doc.querySelector('#hist-detail .rd-night-sec'), null);
+      assert.notEqual(awayRow(ctx.doc).dataset.need, 'away');
+      assert.equal(ctx.doc.querySelector('#hist-detail .rd-away-note, #hist-detail .rd-night-sec'), null);
+      assert.equal(ctx.calls.filter((u) => u.includes('/api/night-decisions')).length, 0, 'no night-decisions read');
     } },
   ]);
 });
 
 async function detailNote(decisions) {
   const ctx = await boot({ whoami: SOLO, fetchHandler: (u) => {
-    if (u.includes('/api/night-decisions')) return ok({ decisions });
     if (u.endsWith('/api/history/pr')) return ok({ ok: true });
     if (u.endsWith('/diff')) return fail(404, { error: 'no diff' });
     if (u.endsWith('/log')) return fail(404, { error: 'no log' });
     if (u.endsWith('/api/history')) return ok({ pipelines: [DETAIL_ROW], ghAvailable: false });
-    if (u.endsWith(`/api/history/${KEY}/${DETAIL_ROW.id}`)) return ok(detailOf({}));
+    if (u.endsWith(`/api/history/${KEY}/${DETAIL_ROW.id}`)) return ok({ ...detailOf({}), ...(decisions.length ? { awayAnswers: decisions } : {}) });
     return null;
   } });
   go(ctx.window, `history/${KEY}/${DETAIL_ROW.id}`);
   await settle(ctx.window, 8);
-  return ctx.doc.querySelector('#hist-detail .rd-sheet .rd-away-note');
+  return awayRow(ctx.doc);
 }
+
+// Run page restyle run 07: the row's case 8 names who stopped the run (a person's stop only). The live page reads the
+// run's lastAction; the saved page reads it from the run this tab saw (hdPipelineRun), as the saved state has none.
+test('the row that needs you: "Stopped by <name>" on the live page and on the saved page of a run this tab saw stop', async () => {
+  const stopRow = (doc, screen) => doc.querySelector(`${screen} .rd-sheet .rov-lead > .rov-need`);
+  const hello = (ctx, runId) => ctx.dispatch({ type: 'hello', runs: [{ runId, pipelineId: DETAIL_ROW.id, title: 'Fix it', projectDir: '/tmp/proj',
+    status: 'running', kind: 'run', startedAt: DETAIL_ROW.startedAt }] });
+  const stop = (ctx, runId, by) => {
+    ctx.dispatch({ type: 'state', runId, id: DETAIL_ROW.id, status: 'stopped', lastAction: { kind: 'stop', by } });
+    ctx.dispatch({ type: 'done', runId, status: 'stopped' });
+  };
+  await checkRows([
+    { name: 'live: "Stopped by <name>." with the finish this tab saw', run: async () => {
+      const ctx = await boot({ whoami: SHARED, fetchHandler: (u) => (u.endsWith('/api/history') ? ok({ pipelines: [], ghAvailable: false }) : null) });
+      hello(ctx, 'r-stop1');
+      go(ctx.window, 'running/r-stop1');
+      await settle(ctx.window, 6);
+      stop(ctx, 'r-stop1', 'grace@example.com');
+      await settle(ctx.window, 6);
+      const row = stopRow(ctx.doc, '#run-detail');
+      assert.equal(row.dataset.need, 'stopped');
+      assert.match(row.querySelector('.rov-need-text').textContent, /^Stopped by grace@example\.com\. Finished at \d\d:\d\d\.$/);
+    } },
+    { name: 'saved: "Stopped by you." from the run this tab saw stop', run: async () => {
+      const detail = detailOf({ status: 'stopped' });
+      const ctx = await boot({ whoami: SHARED, fetchHandler: (u) => {
+        if (u.endsWith('/api/history/pr')) return ok({ ok: true });
+        if (u.endsWith('/diff')) return fail(404, { error: 'no diff' });
+        if (u.endsWith('/log')) return fail(404, { error: 'no log' });
+        if (u.endsWith('/api/history')) return ok({ pipelines: [{ ...DETAIL_ROW, status: 'stopped' }], ghAvailable: false });
+        if (u.endsWith(`/api/history/${KEY}/${DETAIL_ROW.id}`)) return ok(detail);
+        return null;
+      } });
+      hello(ctx, 'r-stop2');
+      stop(ctx, 'r-stop2', ME);
+      await settle(ctx.window, 4);
+      go(ctx.window, `history/${KEY}/${DETAIL_ROW.id}`);
+      await settle(ctx.window, 8);
+      const row = stopRow(ctx.doc, '#hist-detail');
+      assert.equal(row.dataset.need, 'stopped');
+      assert.match(row.querySelector('.rov-need-text').textContent, /^Stopped by you\. Finished at \d\d:\d\d\.$/);
+    } },
+  ]);
+});
 
 // ── Schedules: created by / changed by (step 4) ──────────────────────────────────
 
@@ -371,6 +420,47 @@ test('Schedules: \'by <creator>\' with Created/Changed by on a shared deployment
         assert.equal(nightly.querySelector('.sched-by'), null);
         assert.equal([...nightly.querySelectorAll('.sched-k')].some((k) => /by$/.test(k.textContent)), false);
       }
+    } },
+  ]);
+});
+
+// Run page restyle 09 (C4, I18): the person chip and the run's kind chip ride in the header state line's chips, the person
+// first, after every paint path (the person is prepended, the kind appended); the hidden .hd-row2 keeps no person chip.
+test('the state line\'s chips: the person, then the run\'s kind, live and saved, and still in that order after a repaint', async () => {
+  const chipsOf = (doc, screen) => [...doc.querySelectorAll(`${screen} :is(.rd-header,.hd-header) > .run-state-line > .run-state-chips > *`)]
+    .map((c) => (c.classList.contains('person-chip') ? `person:${c.querySelector('.person-chip-name').textContent}`
+      : c.classList.contains('kind-chip') ? `kind:${c.textContent}` : c.className));
+  await checkRows([
+    { name: 'live: a folder run started by another person', run: async () => {
+      const ctx = await boot({ whoami: SHARED, fetchHandler: (u) => (u.endsWith('/api/history') ? ok({ pipelines: [], ghAvailable: false }) : null) });
+      ctx.dispatch({ type: 'hello', runs: [{ runId: 'r-chip1', pipelineId: DETAIL_ROW.id, title: 'Fix it', projectDir: '/tmp/proj',
+        status: 'running', kind: 'run', startedAt: DETAIL_ROW.startedAt, startedBy: 'grace@example.com' }] });
+      ctx.dispatch({ type: 'state', runId: 'r-chip1', id: DETAIL_ROW.id, status: 'running', steps: [], workMode: 'folder', branch: { workMode: 'folder' } });
+      go(ctx.window, 'running/r-chip1');
+      await settle(ctx.window, 6);
+      assert.deepEqual(chipsOf(ctx.doc, '#run-detail'), ['person:grace@example.com', 'kind:Folder']);
+      ctx.dispatch({ type: 'state', runId: 'r-chip1', id: DETAIL_ROW.id, status: 'running', steps: [], workMode: 'folder', branch: { workMode: 'folder' }, totalCostUsd: 0.4 });
+      await settle(ctx.window, 6);
+      assert.deepEqual(chipsOf(ctx.doc, '#run-detail'), ['person:grace@example.com', 'kind:Folder'], 'after a state frame');
+    } },
+    { name: 'saved: a no-project run started by another person', run: async () => {
+      const row = { ...DETAIL_ROW, workMode: 'none', startedBy: 'grace@example.com' };
+      const detail = detailOf({ workMode: 'none', startedBy: 'grace@example.com' });
+      const ctx = await boot({ whoami: SHARED, fetchHandler: (u) => {
+        if (u.endsWith('/api/history/pr')) return ok({ ok: true });
+        if (u.endsWith('/diff')) return fail(404, { error: 'no diff' });
+        if (u.endsWith('/log')) return fail(404, { error: 'no log' });
+        if (u.endsWith('/api/history')) return ok({ pipelines: [{ ...row }], ghAvailable: false });
+        if (u.endsWith(`/api/history/${KEY}/${DETAIL_ROW.id}`)) return ok(detail);
+        return null;
+      } });
+      go(ctx.window, `history/${KEY}/${DETAIL_ROW.id}`);
+      await settle(ctx.window, 8);
+      assert.deepEqual(chipsOf(ctx.doc, '#hist-detail'), ['person:grace@example.com', 'kind:No project']);
+      assert.equal(ctx.doc.querySelector('#hist-detail .hd-row2 .person-chip'), null, 'the hidden status row has none');
+      ctx.dispatch({ type: 'pipelines-changed' });
+      await settle(ctx.window, 8);
+      assert.deepEqual(chipsOf(ctx.doc, '#hist-detail'), ['person:grace@example.com', 'kind:No project'], 'after a History broadcast');
     } },
   ]);
 });

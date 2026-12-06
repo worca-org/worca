@@ -219,3 +219,16 @@ test('R-qa-3 guard: fix runs added through one memo step the fill back, and chec
   const again = at(D(19), [row(1, 'gaps', { gaps: 4 }), row(2, 'verifying', { fixRuns: 4 })]);
   assert.ok(again.fill < 1 && again.valueNow < again.valueMax, JSON.stringify(again));
 });
+
+test('skipped check: a full bar when all runs are done, no "checked" word; short of full otherwise', async () => {
+  const { featureBar, featureBarOf } = await import('../src/shared/shape/feature-bar.mjs');
+  const done = featureBar({ done: 3, total: 3, fraction: 1, verifier: true, check: { state: 'skipped' } });
+  assert.equal(done.full, true);
+  assert.equal(done.valueNow, done.valueMax);
+  assert.equal(done.label, 'All 3 runs done');
+  assert.equal(featureBar({ done: 1, total: 1, fraction: 1, verifier: true, check: { state: 'skipped' } }).label, 'The run is done');
+  assert.equal(featureBar({ done: 1, total: 3, fraction: 0.3, verifier: true, check: { state: 'skipped' } }).full, false);
+  const row = { smallRuns: true, noCriteria: true, model: { count: { done: 2, total: 2 }, progress: { fraction: 1 } } };
+  assert.equal(featureBarOf(row).full, true);
+  assert.equal(featureBarOf({ ...row, noCriteria: false }).full, false);
+});

@@ -16,7 +16,7 @@ a `color-mix()` recipe used twice is a named token (`--btn-hover`, `--red-tint`,
 | amber | `--amber*` | needs you, attention, waiting; a PR problem | a brand mark, "not installed", "built-in" |
 | red | `--red*` | failed, destructive | a warning that needs no action |
 | blue | `--blue*` | information (the Beta chip), in-progress text, links | a status dot (except the route's with-reviewers circle `.rd-route-dot.is-review`), a bar, team policy |
-| violet | `--violet*` | Labs only (the merged status dot, the merged run orb and the run page route's merged circle `.rd-route-dot.is-merged` and merged words `.rd-fact-tx.is-merged` are the named exceptions, as is workflow tests' "Can be checked exactly" line under a criterion `.wft-crit-meta.is-exact` and the "Worca suggests" box `.wft-sugg` with its tag `.wft-sugg-tag`, and the "Can be checked exactly" pill `.wft-exact` in Compare by criterion (an exact check, without AI); the Marketplace chat kind tile and dot follow its kind colours, › Marketplace exceptions) | sources, "Official", policy, a badge, a chart series |
+| violet | `--violet*` | Labs only (the merged status dot, the merged run orb and the run page route's merged circle `.rd-route-dot.is-merged` and merged words `.rd-fact-tx.is-merged` are the named exceptions, as is workflow tests' "Can be checked exactly" line under a criterion `.wft-crit-meta.is-exact` and the "Worca suggests" box `.wft-sugg` with its tag `.wft-sugg-tag`, and the "Can be checked exactly" pill `.wft-exact` in Compare by criterion (an exact check, without AI), and the run status line's merged fill `.rl[data-tone="merged"] .rl-ink`; the Marketplace chat kind tile and dot follow its kind colours, › Marketplace exceptions) | sources, "Official", policy, a badge, a chart series |
 | slate | `--slate*` | neutral metadata: a source, "Official", policy (`.badge.slate`) | a state |
 Status-dot exceptions: peach = working (it pulses), violet = merged. They are the dots only, never a badge.
 Shaper run row words: `waiting for you` takes `--amber-ink-strong` and `failed` `--red-ink-strong`, so both reach 4.5:1 on the page ground `--bg` (5.38:1 and 5.08:1 light; dark is the same value).
@@ -44,7 +44,8 @@ One scale, no half sizes. Use the tokens; never type a px size that is not a ste
 | `--fs-subpage` | 18px | 1.25 | sub-page titles (`.subpage-title`), 600 |
 | `--fs-page` | 22px | 1.25 | page titles (`.page-title`, the run and group page title), 700, -0.02em; the run and group page title is one line, cut with "…" |
 | `--fs-stat` | 22px | 1.25 | stat tile values |
-| `--fs-hero` | 32px | 1.25 | the Chat home hero only (22px under 760px) |
+| `--fs-display` | 28px | 1.25 | the run page's headline and numerals |
+| `--fs-hero` | 32px | 1.25 | the Chat home hero (22px under 760px) |
 `--lh-body` is 1.5 and `--lh-title` is 1.25. A subsection or field label is 13px / 600. Relative sizes are allowed
 only for code inside text (`.92em`) and the workflow graph's zoom (`calc(… * var(--gv-scale))`). Drift that later
 slices remove is listed in `test/fixtures/design-debt.json` under `typeScale`; that list only shrinks.
@@ -62,9 +63,11 @@ list cards. Chat message cards keep their own.
 | `--r-xs` | 4px | chips, badges, tags, inner segments |
 | `--r-sm` | 6px | buttons, fields, segmented controls, filter chips, menu items, highlighted list rows |
 | `--r-md` | 8px | cards, dialogs, menus, popovers |
-| `--r-lg` | 12px | the chat composer only |
-Dots, avatars, spinners, radios and switch knobs may be round; the switch track is the one pill. A highlighted list row
-(selected, Needs you) takes the 6px corner and drops its own divider, like a sidebar nav item.
+| `--r-lg` | 12px | the chat composer and the run page's cards |
+The 12px corner is on the chat composer shell and, on the run page, on `.rov-card` and `.rov-strip` by name and nowhere
+else (the Task tab's card stays 8px). Dots, avatars, spinners, radios and switch knobs may be round; the switch track is the one pill. The run page's status line
+(`.rl-`) also draws its track, fills, bubble, task cells and round chip as pills (an open question for the owner). A
+highlighted list row (selected, Needs you) takes the 6px corner and drops its own divider, like a sidebar nav item.
 
 ### Sizes (checked)
 | Size | Height | For |
@@ -91,7 +94,7 @@ their ⌄, ⋯ and checkbox are `tabindex="-1"`.
 
 ### Motion
 Motion shows a change of state and never decorates: short fades, no slide, bounce, count-up, spinner or skeleton, and
-nothing that runs without a state change; under reduced motion it stops. The named exceptions are the away screensaver (it starts after the idle time chosen in Settings › Appearance (off by default) and is off under reduced motion) and the Design stage (› Design stage exceptions).
+nothing that runs without a state change; under reduced motion it stops. The named exceptions are the away screensaver (it starts after the idle time chosen in Settings › Appearance (off by default) and is off under reduced motion) and the Design stage (› Design stage exceptions), and the run page's status line (`.rl-`: its bubble glides any distance, drops and rises with an overshoot, its running bubble pulses and its lit task cell breathes; all of it is off under reduced motion).
 
 ## Components
 ### Button (checked)
@@ -132,9 +135,10 @@ A copy-labelled `.btn` that is not a `.copy-btn`, or a `.copied` toggled outside
 Every pull request button and link looks the same everywhere (`test/ui-pr-controls.test.mjs`).
 1. Variant. Create PR and Push are the ship actions: `.btn.btn-primary`. View PR is navigation: a plain secondary
    `.btn`, for an open PR and a merged one alike. Nothing is a custom pill.
-2. Size by context. On a page (the run page's card head, the History Details header, the Create PR dialog) `.btn`, 32px.
-   Inside a card or bar (the Chat run card, the Chat pull request card, the run and group page bar buttons that
-   `syncActions` makes) `.btn.btn-sm`, 28px. Never full width (`.btn-block`).
+2. Size by context. On a page (the run pages' header group, the History Details header, the Create PR dialog) `.btn`,
+   32px; the run pages' bar brings the buttons `syncActions` makes up to the same 32px. Inside a card or the group
+   page's bar (the Chat run card, the Chat pull request card, the group page bar buttons that `syncActions` makes)
+   `.btn.btn-sm`, 28px. Never full width (`.btn-block`).
 3. Icon. Every PR button leads with one glyph from `icon(doc, name, size)` (`ui/public/icons.mjs`): 16px on `.btn`,
    14px on `.btn-sm`. Create PR `pr-create`; View PR `pull-request` while the PR is open, `merge` once merged; Push
    `arrow-up`.
@@ -160,21 +164,27 @@ Every pull request button and link looks the same everywhere (`test/ui-pr-contro
    labels in it are nouns ("Into", "Push remote", "Draft").
 5. Links. A PR text link (`.rd-prs-link`, the route's PR link `.rd-fact-link`, `.chat-rc-watch-pr`, `.ask-prcard-link`, `.ask-shipcard-pr`,
    `.hd-pr-repo-link`) is `--blue-ink-strong`, weight 600.
-Placement: on the run page the PR control sits in the head's button group at every level (`.rd-head-acts`, the
-`.rd-pr-slot` among the head buttons: Try it, Publish, Update, Re-check, Create PR, Push, Fix conflicts, Ask for changes,
-Discard / Apply, How to merge, Report), with at most one primary, last. The group ends the current row of "Where the
-work is" (`.rd-route-row.has-acts`; a folded route's one line), so every button of the branch is in that box; under
-420px of route width it wraps under the row, on the text's edge. A card with no route keeps the group in its head
-(`.rd-sheet-head`), centred on the status line. A button with other ways is one split (`.rd-head-split`, the PR
-control's shape): `Fix conflicts │ ▾` holds "Fix in terminal". View PR is a split button `View PR │ ▾`
+Placement: on the run pages the PR control sits in the header's finished-run group at every level (`.rd-bar-result`,
+between Stop and ⋯ on the title row: the Try it step, then the `.rd-pr-slot`, a workspace's Create PR, and Report on a
+failed run), with at most one primary (run page restyle 10). Try it stays while a pull request is open; a merged one has
+none. In the Chat run panel the group is its own wrapping row under the state line. The branch's own buttons (Publish /
+Push changes, Update, Re-check, Fix in terminal, How to merge, Link remote, Discard / Apply to folder) are the head's
+button group (`.rd-head-acts`). Fix conflicts, Ask for changes and kept work's Discard / Apply to branch are the row
+that needs you's (`.rov-need`, below), not the head's. The head's group ends the current row of "Where the work is"
+(`.rd-route-row.has-acts`; a folded route's one line), so every button of the branch is in that box; under 420px of
+route width it wraps under the row, on the text's edge. A card with no route keeps the group in its head
+(`.rd-sheet-head`), centred on the status line. The head draws no split of its own now (`.rd-head-split` waits for
+run 8); it keeps "Fix in terminal" as its own button only where the row does not offer it in its
+`Fix conflicts │ ▾`. View PR is a split button `View PR │ ▾`
 (`.btn-split.mini.rd-pr-split`): the main half opens the PR, the ▾ (PR scope) holds Watch (Advanced and above), Copy PR
 link and Fix conflicts (while the PR conflicts). A workspace run has one `View PRs ▾` button that lists each member's PR.
 The group page has the same head: Create PR, View PR ▾ or View PRs ▾ on the status line; View PRs ▾ holds each PR, then
 Watch PRs and Copy PR links.
 A user group's dialog offers One / N separate; One waits on the combine check (`The 3 runs combine without conflicts`,
 or why it is off) and ships from a new branch named after the group. Its ship line reads `Any order`.
-Nothing PR-related sits in the bar or in a PR bar; the PR's checks and Watch words are the route's pull request row. Runs list PR
-chips (`.runs-pr`) are chips, not PR controls.
+On a run page the header's finished-run group is the bar's one PR-related place (run page restyle 10 reversed "nothing
+PR-related in the bar" for the run page only); there is no PR bar, and the PR's checks and Watch words are the route's
+pull request row. Runs list PR chips (`.runs-pr`) are chips, not PR controls.
 ### Field
 `.input` / `.select` / text, number and select elements: 32px, 13px, `--field` fill, 6px corner, ink border on focus.
 `.input-sm` / `.select-sm`: 28px, 12px. `.select-fit` on a `.select` inside a `.drow-control` sizes it to its content
@@ -212,14 +222,18 @@ shows, so its selects keep their content width and search shares the switch row 
 ### Tabs
 `.tabs` / `.tab`: underline tabs, 32px, never boxed (checked).
 Overflow under "More" is opt-in per row (`initDetailTabs` `overflow`); only the run pages use it. Every shown tab sits
-on the one line, in table order: Overview, Task, Diff / Changes, Artifacts, Actions, Workflow, Q&A, Logs, Sessions,
-Agents. "More" appears only when the line does not hold them all (`tab-fold.mjs`, by measured width; no setting and no
+on the one line, in table order: Overview, Task, Diff / Changes, Artifacts, Memory (a run that changed memory; a
+brain icon), Actions, Workflow, Q&A, Logs, Sessions, Agents. "More" appears only when the line does not hold them all
+(`tab-fold.mjs`, by measured width; no setting and no
 level rule): the tabs fold into it one at a time from the right end, until the line fits. They come back in reverse order
 as the width grows, and "More" goes away with the last of them. The line never wraps and never scrolls. "More" is a
 `.tab`-styled button (`.tab-more`, never `role=tab`) with a 12px `chevron-down` and `aria-haspopup="menu"`, opening the
 shared menu (`toggleMenu`): one row per folded tab with its icon, its name
 and its count as the hint. Overview, the open tab and "More" are never folded: an open tab past the fold point is the
 last one on the line, just before "More". The label is "More", never "…", which is the run's ⋯ menu.
+A tab's count (`.rd-tab-badge`, `.hd-tab-badge`) shows at every width, in the Chat run panel too. While a live run's
+questions wait, Q&A counts them in amber (`.is-attn`: `--amber-ink-strong` on `--amber-bg`); the open tab's count is
+blue, as every open count is, and a folded Q&A gives its count to More's row without the amber.
 The group page's tabs (Runs, Overview, Decisions, Logs; Logs at Expert) do not fold. A marked Shaper feature's page
 (flag `shaperSmallRuns`) reads Overview, Requirements, Decisions, Cost, Log instead, with the tabs directly under the
 title and the status card inside Overview as its first thing: Log is offered at every UI level there. Its
@@ -233,7 +247,7 @@ border, ink text. Never a solid ink fill. A count sits in `.n`. It is the only f
 `proj-fchip` and `mcp-chip` are gone (checked).
 ### Chips and badges
 One chip: 18px, 11px / 500 sans, 4px corner, filled, no border (checked). The Labs (violet) and Beta (blue) flag chips are
-the reference size. Colour carries meaning only. The "Suggested" chip on the New run form's title and branch (`.sn-chip`, Smart run naming) is a permitted Labs-violet use: the whole feature is a Labs feature. Cost-tag chips (`.tag-chip`), the Projects sync pill (`.ps-pill`), the
+the reference size. Colour carries meaning only. The "Suggested" chip on the New run form's title and branch (`.sn-chip`, Smart run naming) is a permitted Labs-violet use: the whole feature is a Labs feature. Tag chips (`.tag-chip`), the Projects sync pill (`.ps-pill`), the
 Chat command card's state (`.ask-cmd-pill`), the Team policy tab count (`.tp-tab-badge`) and a small-runs feature's need count (`.kind-chip[data-need]`, neutral, after the kind chip in the Chat card and feature page heads, only while it is above zero) are the same chip; on the
 active tab the count turns neutral (`--line-2` fill, ink text). A chat command in summary mode (flag `commandSummaries`) shows the runs status dot and no state chip; a lone command is a line like that head (its summary · time ›, no card, no dot) that opens to its detail; consecutive commands share one card under a quiet disclosure head (`--ink-2`, `--hover`, › turning down), folded until the person opens it (a failure shows only as the red `N failed`; a running group puts Stop beside the head), with the rows split by one `--line`; an opened command uses `--field` boxes (command, folder chip, output panel); the full card keeps `.ask-cmd-pill`. The missing-key slot is the one outlined chip: a 1px dashed
 `--amber` outline on a transparent fill. A removable chip's × is a 14px quiet button inside the chip. A source, "Official"
@@ -313,7 +327,7 @@ or an extra run that builds on nothing (no link is drawn into it) stands in the 
 | lit run | `.rom-run.is-lit::before` | the pointed or kept run's still ring: 22px, `2px solid var(--ink)`, on the run box, never on the pulsing dot; no transition |
 | number | `.rom-n` | the run's number above its dot, centred, on `--bg`, its bottom 11px over the dot's centre, 11px `--ink-2` (§Charts) |
 
-The map is placed on the feature page's Runs tab only, behind a Show order / Hide order toggle (the run page's
+The map is placed on the feature page's Runs tab only, behind a Show order / Hide order toggle (the route fold's
 `.rd-route-toggle` pattern: a quiet small button with a chevron, `aria-expanded`, `aria-controls`). It is closed each time
 the page opens and offered only from 5 runs whose links branch or join (`showOrderOffered`), never for a plain chain. The
 Chat card and the Runs sidebar never show it. `ui/public/group-page.mjs` `syncShowOrder` creates and removes the node.
@@ -395,27 +409,22 @@ height, so a pick never shifts the card.
 
 ### Stat tiles (checked)
 A row of number tiles, each the value above its label. The module is `ui/public/stat-tiles.mjs`: `statTiles(doc, tiles)`
-builds the row from `{ value, label, cls?, title?, href? }` specs, and `glanceTiles(doc, opts, fmt)` maps the run page's
-facts onto it with the formatters its host passes. Its hosts are the live and saved run pages (`ui/public/app.js`, which
-passes its own `fmtDuration`, `fmtUsd` and line counts) and the feature page's Overview card in the feature layout
-(`ui/public/shape/overview-card.mjs`: runs done, requirements built, cost, time, spelled with `run-decor.mjs`'s `fmtUsd`
-and `fmtDur`, so the cost reads as the Cost tab's Total). Tested by `test/ui-stat-tiles.test.mjs`,
-`test/stat-tiles-run-page-snapshot.test.mjs` (the run page's tiles, frozen byte for byte) and
-`test/ui-shape-overview-card.test.mjs`.
+builds the row from `{ value, label, cls?, title?, href? }` specs. Its host is the feature page's Overview card in the
+feature layout (`ui/public/shape/overview-card.mjs`: runs done, requirements built, cost, time, spelled with
+`run-decor.mjs`'s `fmtUsd` and `fmtDur`, so the cost reads as the Cost tab's Total). Tested by
+`test/ui-stat-tiles.test.mjs` and `test/ui-shape-overview-card.test.mjs`.
 
 Rules: tiles hold numbers only, never an id or a sentence; the label sits under the value. Tiles stand in one row while
-they fit, and 2 × 2 when the run page's facts are 420px or narrower, or the feature card is 520px or narrower; a lone third
-tile spans the row. There is no cost tile before there is a cost. A tile is read, never pressed: only the run page's files
-tile is a link (to the diff). Tokens: the tile is `--field` with `--r-ctrl`, the value `--fs-stat` bold in tabular
-figures, the label `--fs-meta` in `--ink-2`; no motion, no shadow, no theme rule.
+they fit, and 2 × 2 when the feature card is 520px or narrower; a lone third tile spans the row. There is no cost tile
+before there is a cost. A tile is read, never pressed: the builder can wrap one as a link, and no page passes one now.
+Tokens: the tile is `--field` with `--r-ctrl`, the value `--fs-stat` bold in tabular figures, the label `--fs-meta` in
+`--ink-2`; no motion, no shadow, no theme rule.
 
 | Part | Class | Means |
 |---|---|---|
 | row | `.rd-stats` | the grid of tiles; `data-n` holds the tile count |
-| link | `.rd-stat-link` | the run page's files tile wrapped as a link to the diff, the text colour kept |
-| time | `.run-time` | the run page's ticking time value, rewritten in place each second; no rule of its own |
-| files | `.fc-tile` | a folder run's changed files counts, in the stat face |
-| feature host | `.gpage-tiles` | the Overview card's tile row host after the Project row, in the feature layout only; never `.rd-facts`, so it never ticks |
+| link | `.rd-stat-link` | a tile wrapped as a link, the text colour kept; no page passes one now |
+| feature host | `.gpage-tiles` | the Overview card's tile row host after the Project row, in the feature layout only |
 
 ### Role row (checked)
 The Overview card's Requirements row on the feature page, in the feature layout only. The module is
@@ -647,7 +656,7 @@ spend card.
 ### Card head
 The first line of a card is its headline. When the page title sits above the card (the group page), the state is the
 headline: `.run-status-word`, 1–3 words at `--fs-section` / 600 / `--lh-title`, never truncated, the status dot centred
-on it and the head buttons and the Live switch centred on its line (`.rd-sheet-head`, `--rd-word-line`). Under it,
+on it and the head buttons centred on its line (`.rd-sheet-head`, `--rd-word-line`). Under it,
 `.run-status-detail`: 12px `--ink-2`, at most 2 lines (the whole text as its tooltip), and only what no row below says
 ("not in dev yet", "Failed · Build · Implementation" → "Build · Implementation", "14 files changed in a copy",
 "conflicts with dev", GitHub's verdict); absent otherwise. A reason that leads somewhere is the status itself as one
@@ -655,17 +664,25 @@ on it and the head buttons and the Live switch centred on its line (`.rd-sheet-h
 your confirmation reads "Needs your confirmation: R-ux-2", linked to its Ship card on Requirements.
 
 On the run page the state is not the card's: the header's state line under the title says it on every tab
-(`.run-state-line`: the dot or symbol, the state word at 13px / 600, then "· step or stage" in `--ink-2`, one line, the
-step cut with "…"). The card's head shows only what that line does not say, a reason, a timing or a verdict ("cost
-limit") on the head buttons' line, and nothing otherwise. A finished run whose card has a route says that reason in
-the state line too ("Needs you · conflicts with dev", "Ready to ship · not in dev yet"), its buttons end the route's
-current row, and the card has no head row: it starts at "Where the work is". While a question waits, the state line and the card's status block both
-lead to it. Both are painted from one model (`statusSplit`), so their words and colour cannot differ.
+(`.run-state-line`: the dot or symbol, the state word at 13px / 600, then "· step" in `--ink-2`, then the facts,
+"· project · started 13:21" in `--ink-2` (a saved run's day and clock, with no "started"), then the chips: the person
+on a shared deployment, then the run's Folder or No project chip; one line, the facts cut with "…" first, then the
+step). The step is the one the run status line's bubble is on, and none while it has no bubble; a run
+whose line has no steps keeps the step it said (see Run status line). Since run page restyle run 06 the state line
+also says the reason, a timing or a verdict for every run ("Paused · cost limit", "Needs you · conflicts with dev",
+"Ready to ship · not in dev yet"). Since run 09 the Overview reads as drawn, the mark, the word, the project and the
+time: the step and the reason hide while it is the open tab and show on every other tab. The line's name for a screen
+reader (`data-text`) is the state, the step and the reason, never the facts. Since run 08 the card has no status block: it starts with Progress (`.rov-lead`: the
+headline says the state once, then Time and Cost, then the run status line, or for a line with no steps the old stage
+bar, `.rov-oldbar`), the role reviews are the Now card's rows, and the branch's own buttons end the route's current row, or,
+with no route, sit in the Where the work is card's head; the finished run's buttons are the header's (see Run header). While a question waits, only the state line leads to it. The
+state line and the headline are painted from one model, so their words and colour cannot differ.
 
 A card with its own title
 (the chat run card) keeps the state at 13px / 600 under it. Its head is one row centred on the title's line box (no
-margin on the title, no nudge on the dot), the project is the meta line right under it, and a single run has no kind
-chip, as the run page title (a PR fix run's fix line leads with "PR fix run"); a group keeps its chip
+margin on the title, no nudge on the dot), the project is the meta line right under it, and a single run's title has
+no kind chip, as the run page title, whose state line under it carries the Folder or No project chip (a PR fix run's
+fix line leads with "PR fix run"); a group keeps its chip
 (`Feature · 3 runs`, `Shaping`), as the group page title. Titles are static or short ("Change Away mode?"); dynamic
 names go in the target or meta line (`.ask-mcard-target`); a title that can still grow (a run or feature name) gets
 an ellipsis and its text as a tooltip. Chips say the kind or state once; the line after a chip never repeats its word.
@@ -677,37 +694,182 @@ where that stop's own main is the one primary, and absent while Worca works or t
 carries `aria-disabled` and its reason as `title` and `aria-description`; a refusal shows in a
 `p.run-status-err[role="alert"]` beside it. The chat card's state line holds the same main at its right. There is no
 Create PR and no View PR ▾ in the head: Create N PRs is on the Ship card, and the PR actions are in the page bar's ⋯ menu.
+### Run header
+The run page's header row (`.rd-bar-end`, live and saved, ending the title row on the full page and the bar in the Chat
+run panel) reads the tools, Run after, the run's state buttons, the finished run's buttons, then ⋯ (run page restyle 09
+and 10). The tools are the tool
+panel's strip, Terminal, Browser and Files (Design when it shows), drawn as one joined group of 32px icons: each icon
+draws its own edge, neighbours overlap by 1px so one `--line` divider shows, and only the group's outer corners are
+`--r-sm`; the tool panel's Overview icon is not shown there. The group follows the run screen, not the window: under
+760px of the `rd` container it hides and ⋯ lists the tools; the Chat run panel never shows it. Run after (Advanced)
+shows on every run, a shaped one too, and is never a ⋯ item. Resume is the view's one primary wherever it shows (its
+caret too); Stop is a plain `.btn` with a red glyph. While a question waits its card above the tabs holds the one
+primary: the bar has no Answer, on the page or in the panel. The finished run's buttons (`.rd-bar-result`, run page
+restyle 10) are the Try it step, then the pull request control (Create PR, Push or View PR │ ▾; a workspace's View PRs ▾,
+then its Create PR while one is due), and Report on a failed run (never primary), at every level, at most one primary.
+On the full page the row never wraps: the group gives way with "…" and the ▾ never shrinks. In the Chat run panel it is
+its own wrapping row right under the state line, and the View PR ▾ menu opens under the whole group at its left edge.
 ### Route
-The run page card's read-only "Where the work is" route (`.rd-route`, `ui/public/run-head.mjs` `routeModel` /
-`renderRoute`), under the status line after a `--line` divider, at every level from the start of the run. The label
-"Where the work is" is sentence case, 12px `--ink-2` (`.rd-route-label`, the facts labels' style), and names the `ol`
-(`aria-labelledby`). One row per place the work passes through, in order: the PR path (the run's branch → Pull request →
+The run page's read-only "Where the work is" route (`.rd-route`, `ui/public/run-head.mjs` `routeModel` /
+`renderRoute`), in the Where the work is card (`.rov-where`), at every level from the start of the run. The card's
+title (`h2.rov-title`, "Where the work is") names the card and the `ol` (`aria-labelledby`, the route's own id,
+`routeLabelId`); the run pages pass it as `labelEl`, so the route draws no label of its own. One row per place the
+work passes through, in order: the PR path (the run's branch → Pull request →
 where it lands), the Push path (the source branch, after the run's own branch when it was not merged back → the remote,
 `remote/source`), a Folder run (The run's copy → the project folder) and a workspace (one row per member: its name, then
 `branch → target` in mono; an unchanged member reads "No changes in this repository"). Where a feature's or chain's run
 lands is the feature's base (`landingOf`), never the previous run's branch; while the group lists load it reads "The
-base branch". Each row is a 20px circle (`.rd-route-dot`: an 11px `icons.mjs` icon for the kind of place, `git`,
-`pull-request`, `merge`, `remote` or `folder`; a 1.5px ring in the state's colour, its `aria-label` the state word), the
-place (mono names truncate with an ellipsis, the full name in `title`) and one quiet 12px `--ink-2` status line
-(`.rd-route-second`, it wraps). States: working peach (pulses), done green, problem amber, review blue (with reviewers),
-failed red, merged violet, closed slate, future a hollow `--line-2` ring. A 1px connector runs under each circle but the
-last, `--green` between two done or merged rows (`.is-linked`), `--line-2` otherwise. The current row
-(`aria-current="step"`) is the first row in progress, needing someone or failed, else the last row that is not future.
+base branch". Each row is a 28px circle (`.rd-route-dot`: a 14px `icons.mjs` icon for the kind of place, `git`,
+`pull-request`, `merge`, `remote` or `folder`, sized by `renderRoute`'s `iconSize`; a 2px ring in the state's colour, its
+`aria-label` the state word), the place (mono names truncate with an ellipsis, the full name in `title`) on the circle's
+line, and one quiet 12px `--ink-2` status line (`.rd-route-second`, it wraps); 16px between rows. States: working peach
+(pulses), paused slate (a parked run's branch), done green, problem amber, review green (with reviewers), failed red,
+merged violet, closed slate, future a hollow `--line-2` ring. A 2px dotted `--line-2` connector runs under each circle
+but the last, solid `--green` between two done or merged rows (`.is-linked`; after a merged pull request too). The
+current row (`aria-current="step"`) is the first row in progress, needing someone or failed, else the last row that is
+not future. A branch line is its parts joined by " · ", the first capitalised: "Agents are working here" ("Builds on
+Run 2 · agents are working here"), "Agents pick up here when it resumes", "Changes done · published to origin".
 The run's own branch row carries the copy button (`.rd-route-copy`, `.btn.btn-sm.btn-quiet`, never shrinks; `margin-block:-4px`
-keeps the place line 20px so the name centres on its circle; the copied tick as `.hd-branch-copy`). The status lines hold what the facts rows used to: the checks line in its colour
-(`--green-ink` passed, `--blue-ink` running, `--amber-ink` failed; GitHub's verdict stays in the head status line),
-Download patch, `Commit it yourself` and `Watching` (a ▾ opener at Advanced and up) as `button.rd-fact-act`, View fix
-run, and the Watch-stopped hint and a failed Resolve's error each on their own line. The route's PR is a plain
-`owner/repo#N` link (`.rd-fact-link`): the circle and the status line carry its state, so it has no `prChip`; the Runs
-list keeps the `prChip` with its state word, since a list row has no circle. At an end state (merged, PR closed,
-pushed, applied or discarded, every changed workspace member merged) the route folds to one line (`.rd-route-fold`,
-for example "Merged into dev · worca/worka-cc#905") with a `Show route` / `Hide route` toggle (`.rd-route-toggle`,
-`aria-expanded`); the choice is remembered once for every run page (`worca-cc.run.showRoute`).
+keeps the place line short so the name centres on its circle; the copied tick as `.hd-branch-copy`). The status lines hold what the facts rows used to: the checks line in its colour
+(`--green-ink` passed, `--blue-ink` running, `--amber-ink` failed), Download patch, `Commit it yourself` and `Watching`
+(a ▾ opener at Advanced and up) as `button.rd-fact-act`, View fix run, and a failed Resolve's error on its own line.
+The route's pull request is its `owner/repo#N` link alone (`.rd-fact-link`; a feature's one PR too): the circle and
+the status line carry its state, so it has no `prChip`; the Runs list keeps the `prChip` with its state word, since a
+list row has no circle. An open PR's line reads "Open", then the checks line and the watch words, then GitHub's
+verdict ("waiting for a review"), or, while it conflicts, "conflicts with dev" in `--amber-ink` in the verdict's
+place; a merged one reads "Merged" (the violet state), a closed one "Closed without merging". Before a pull request
+exists its stop reads the run's PR policy (`prStopLine`, the policy read by `pr-auto-view.mjs` `loadRunPrAuto`), so
+the run page has no Pull request fact row: nothing while a live run's policy is unread, "Not opened by this run ·
+Worca default" for a run that opens none, "Opens when the changes are done · Project setting" (or "as a draft")
+while it works, a one-PR feature slice's "Opens from the feature's Ship card · From the feature (…)", an exempt run's
+reason, and once it finished its outcome ("Not opened: <reason>", "Waiting for the feature"). Without a pull request
+the landing reads "Lands here when a pull request is merged". The run pages never fold the route (`fold: false`):
+every stop shows at every state. `renderRoute` keeps its fold for a caller that does not pass `fold: false` (one line,
+`.rd-route-fold`, with a `Show route` / `Hide route` toggle, `.rd-route-toggle`).
 
 The feature page (feature layout) draws the same Route in its Overview card (`.gpage-route`), never folded, with three
 rows: the feature's branch, the Pull request and the base branch. Their status lines read how many runs are in the
 branch ("3 of 5 runs are in it", "Nothing is in it yet"), when the PR opens or which PRs are open ("Opens at Ship",
 "#12 is open"), and "When the feature ships".
+### Run status line
+The run page's one-line status bar: `src/shared/run-line.mjs` is its model, `ui/public/run-line.mjs` paints it, on every
+frame and writing nothing when nothing changed. One stop per workflow step, a bubble on the step the run is on, the
+steps that sent work back waiting under the line, the way back, and the task cells of a step that fans out. It sits in
+the run card's Progress card, under its headline and numerals (`.rov-line`, `.rov-lead`'s child after `.rov-head`), on
+four hosts with one painter: the live and the saved run page, each on the full page and in the chat's run panel. It shows at every level.
+A run whose line has no steps (a v1 manifest, an Auto run still choosing its workflow) shows the old stage bar under
+it instead (`.rov-lead > .rov-oldbar`, `paintProgressBar`), with its "Run progress" focus stop on the live page, and
+the header's state line keeps the step it said (with the reason off the Overview, as for every run); the Progress card's
+headline is then the page model's word. A line with steps hides that bar, and nothing in it takes the focus. The Runs list,
+the chat run card, the home tile and the group page keep the four-stage bar.
+The line is not a control: nothing in it takes focus, and a step's name and state show on hover (`title`). A screen
+reader reads the steps as an ordered list, each with its state, and one sentence spoken when the step, the state, the
+round or the send-back changes (a finished task is not).
+
+| Part | Class | Means |
+|---|---|---|
+| Host | `.rov-line` | The host in the Progress card (`.rov-lead`), full card width; the painter owns its `hidden` and its children |
+| Line | `.rl` | The bar, a `role="group"` named "Run progress"; `data-tone` is running, asking, paused, failed, stopped, done, review or merged |
+| Steps | `.rl-steps` | The steps as a list for screen readers only, each "Name · state"; the bubble's step has `aria-current="step"` |
+| Bubble | `.rl-pill` | A step's name pill: `.is-cur` the step the run is on, `.is-park` a step that sent work back and waits under the line |
+| Dot | `.rl-dot` | One stop per step on the track: `.is-run` another running step, `.is-held` on the stretch that runs again |
+| Task cells | `.rl-cells` | The bubble's tasks, one `.rl-cell` each, merged into one part per state when they do not fit |
+| Round | `.rl-rc` | The bubble's round from round 2, "· last" on the last round its loop allows |
+| Send-back | `.rl-arrow` | The way back from the step that sent the work to the bubble's step, `.is-on` while it shows |
+| Sentence | `.rl-say` | The one sentence for screen readers (`role="status"`) |
+| Footer | `.rl-foot` | Under a bar too tight for names: the step before the bubble and the next one, or the others running |
+### Run page cards
+The run page's Overview is one column of cards (`ui/public/runs/run-overview.css`, run page restyle plan 2): Progress,
+Now or Result beside Where the work is, the Details strip, then the blocks the canvas does not draw. Progress leads, on
+both run pages and in the Chat run panel (`section.rov-card.rov-lead`): the headline and its sub (the run status
+line's words, `paintRovHeadline`), Time and Cost as large numerals and Changes once the run is done
+(`dl.rov-nums`, `paintRovNums`; a cost note joins the Cost label), then the
+run status line in `.rov-line`. The run pages draw no stat tiles. Then, side by side (one column in a card under
+760px), Now or Result beside Where the work is (`div.rov-pair`; with one hidden the other takes the row, an empty pair
+takes no room). Now (`section.rov-card.rov-now`, `paintRovNow`) says what runs: one step names its step, model and
+time once in its step line; several tasks or steps each get a row (`button.row-btn.rov-row`, into the Workflow tab),
+each with its step's time, which the page's one ticker moves; the role reviews follow. A parked run reads "Paused
+here", a failed or stopped one "Where it stopped"; with nothing running it says what happens ("Setting up the
+worktree", "Between steps"). Once the run finished its work Result takes its place (`section.rov-card.rov-result`,
+`paintRovResult`): the review's verdict as its first row, with the product's chip, then the tasks done, the files
+changed (+added −removed, into the Diff tab; a Folder run's copy, into Changes) and the artifacts (Advanced; Simple on
+a run without a project); a row whose data has not landed is left out, and a card with no row hides. Where the work
+is (`section.rov-card.rov-where`) holds the route (see Route), the branch's own buttons and the Local copy group, and
+hides with nothing to show (a failed run with no route: its Report is the header's). The Details strip follows (`dl.rd-kv.rov-strip`, "Details"): Group
+(Advanced: "None" and Add), Sandbox (where the agents run; a Local run has no cell), Rerun and, on a saved
+git run, Worktree (Expert: Released, Retained or Checked out, then its note or its path's copy button), each cell its
+label over its value and its one control at the right. Then the blocks the canvas does not draw, each in the card
+shell: a Shaper run's stop line and facts, its agents, the findings (titled "Findings"), the Perspective checklists and
+the skills (Advanced). The card's last block is the Live workflow card (`section.rov-card.rwf`, `paintWorkflowCard`):
+its head is one centred row that wraps, the title ("Live workflow", "Workflow" once the run ended) and its status on
+one baseline ("Implement is running · step 2 of 5", "Failed at Plan · step 2 of 5", "Finished · all 5 steps done"),
+then the head's link and the product's switch; under 760px of the run screen the title and the status stack beside the
+switch. The switch is one stored choice for every run; until it is used, the card is open while the run works, asks or
+failed, and closed while it is paused or finished, and a closed card is its head alone. Open, it shows the whole graph in
+the product's 300px graph well (fitted down to 0.3×, then scrolling sideways), or, under 760px of the run screen while
+the run goes, the running step alone in a 260px well with no border or fill, its dotted ground fading toward the edges,
+and "After … · next …" under it. One link per view: "Open the workflow ›" in the head of the whole view, "Whole
+pipeline ›" under the step view; both open the Workflow tab. A run's Memory
+changes are its Memory tab (`div.rov-card.rmem`, "Memory changes", one row per note per execution: the path, its state,
+the agent; a Row button that opens the note, or a plain row when it opens nothing; two columns from 872px of content),
+and nothing sits under the card. One card shell
+dresses them all, for the run page only: `.rov-card` is `--panel` with a 1px `--line` border, the 12px corner
+(`--r-lg`) and `--pad-card`; `.rov-card-head` is a baseline row, the title left and a quiet 12px `--ink-2` note right;
+`.rov-title` is `--fs-section` / 600 / -0.01em. The headline is `--fs-display` and its sub `--fs-section`, at every width, the
+numerals `--fs-display` (`--fs-stat` narrow), and every other canvas size snaps to the nearest step. The Details
+strip (`dl.rd-kv.rov-strip`) has the same corner; its ground is `--panel` and each cell draws its own hairlines, a
+1px `--line` outline over the 1px gaps, so a part-filled last row shows the ground, not a grey block. A block the
+canvas does not draw (`.rov-extra`) keeps its heading and content and loses its own box, so no box is bordered inside
+a card but one: the Live workflow card's whole graph keeps its bordered well and its cards, as the Main artboard draws
+(the button audit's `nested-border` rule counts `.rov-card` as a card). The product's
+controls stay as they are: the 32px button, the split, the switch, the status dot, the Row button and the `--ink`
+focus ring. The old hooks (`.rd-sheet`, `.rd-kv`, `.rd-route`) keep their names; their run-page look is `.rov`-scoped,
+so the group and feature pages do not change.
+The Progress card ends with the row that needs you (`div.rov-need`, `paintRovNeed`; run-needs.mjs `runNeed` picks the
+one case, most urgent first, and the page fills its input): a 16px icon (the status dot for a question, a failure or
+work under way), one line of words (`role="status"`, a quote cut to one line), "+N more" when a case has more, then
+its controls: plain buttons, links with a chevron, a Watch switch and at most one primary (the waiting question's card
+keeps the page's one primary, so the row's Answer is plain). Details opens a list under the row; Ask for changes opens
+the one-line field there. Every banner and notice of the run page is a case of this row: cost and team-cap pauses,
+error pauses, the network wait, the sandbox review, the usage limit, kept work, Away mode's answers, the warnings and
+the files outside the checkout. A row with nothing to say is hidden. It shows at every level; a single action may
+carry `data-min-level`.
+### Tags (checked)
+Tags are one thing on the surface: a key with a value (`client:acme`) or a free tag (`hotfix`). One `tag` icon (`ICONS.tag`
+in `ui/public/icons.mjs`, the same glyph as Settings › Tags and the top search's tag rows). The parts live in
+`ui/public/tag-line.mjs`, `ui/public/tag-picker.mjs` and `src/shared/tag-groups.mjs`; the tests are `test/ui-tag-line.test.mjs`
+and `test/ui-tag-picker.test.mjs`.
+
+- **The tag line** sits directly under the run's state line on both run pages and in the chat run panel. With nothing on it,
+  the quiet button reads "Add tags". With tags the button is the icon alone ("Edit tags"), followed by the key-cap chips (Settings
+  keys first, then the others A–Z), a dashed slot for each mandatory key the run lacks, a divider and the free tags. The line
+  never shows a ×; removing happens in the picker. It wraps, and a long value is cut with an ellipsis while its `title` holds all of it.
+- **The key-cap chip** is a label chip whose key sits in a cap (`--ink-2`, the key's dot colour from `labelHue`) and whose value
+  is in ink. A grandfathered bare key shows the cap alone.
+- **The picker** is one level only: a key and its values. Each key has a head (chevron, dot, key, "required", the run's value
+  while closed) and rows of radios, because a key holds one value. Free tags are checkboxes under a divider. A change applies at
+  once; a refused one puts the row back and the page says why. Arrows move, Right opens, Left closes, Space or Enter chooses, Esc closes.
+- **The filter** (View › Tags on the Runs list) has the same groups with ticks, no search and no counts. A key tick means any value.
+
+| Part | Class | Means |
+|---|---|---|
+| Tag line | `.tag-line` | The row under the state line; wraps. |
+| Tag line button | `.tag-line-btn` | The quiet icon button that opens the picker; kept across repaints. |
+| Divider | `.tag-line-sep` | Separates tags with a key from free tags. |
+| Key-cap chip | `.tag-kv` | A label chip with the key in a cap. |
+| Key cap | `.tag-kv-cap` | The dot and the key. |
+| Key name | `.tag-kv-key` | The key, in `--ink-2`. |
+| Picker | `.tag-picker` | The popover, 280px (full width under 480px). |
+| Filter | `.tag-filter` | The picker with ticks, for the Runs list. |
+| Key head | `.tg-head` | A key's row: chevron, dot, key. |
+| Chevron | `.tg-chev` | Open or closed. |
+| Current value | `.tg-current` | The run's value, shown while the group is closed. |
+| Values | `.tg-values` | The rows under an open head. |
+| Value row | `.tg-val` | One radio (picker) or tick (filter). |
+| Divider | `.tg-sep` | Between keys and free tags. |
+| Note | `.tg-note` | A status line: unknown key, value not on the list. |
+| Near match | `.tg-near` | "Did you mean client?" |
+
 ### Workflow canvas: session tray
 One session (2–4 consecutive agent steps run together) is drawn as a tray behind its member cards, in the
 `.gv-sessions` layer (z 0, before the wire SVG, so wires and the glass cards stay on top). Anatomy: the tray
@@ -967,8 +1129,9 @@ way back: Back sits in the foot.
 `div.mdl-hx` (`role="group"`) of `button.mdl-hx-t` (`aria-pressed`; `ui/public/models/harness-tiles.mjs`): one tile per
 harness, picked by sight, on the Jobs tab (Expert) and in Add model's sign-in step. A 6-column grid with 8px gaps, two
 per row at 860px and below. A tile has 10px padding, a 1px `--line` border, an 8px corner and the `--panel` fill: its
-36px mark, the name (12px / 600, one line) and its State word at 11px with a 6px dot (`Ready`, `Not ready`; on the Jobs
-tab `Ready · Default for new runs`); a Beta chip sits in its top corner. `.best` (Claude Code) spans two columns and two
+36px mark, the name (12px / 600, one line) and its State word at 11px with a 6px dot (`Ready`, or the short not-ready word
+of `ui/public/models/harness-state.mjs`: `Not installed`, `Can't run`, `Not signed in`, `Locked`, else `Not ready`; on
+the Jobs tab `Ready · Default for new runs`); a Beta chip sits in its top corner. `.best` (Claude Code) spans two columns and two
 rows, with 16px padding, a 72px mark, a 15px name over a 12px State word, a 24px tick disc and the `Best performance`
 chip (`.badge.mdl-best`, white on worca's blue gradient); at 860px and below it keeps the full row at one row's height.
 `.on` (the pick, `aria-pressed="true"`) is a 1px ink edge and a 20px ink tick disc in the bottom corner
@@ -1035,33 +1198,44 @@ a coloured word for a state.
 - Page header: title, then one short intro sentence (`.page-intro`), then content. A full-bleed editor (Workflows) has
   no page header; the Marketplace's tabs are its header (Marketplace exceptions). The Models page's tabs are its header
   too: no intro, a line icon before each tab's name (Models tabs).
-- Stat tiles hold numbers only (time, cost, files changed). A list of chips goes in its own labelled row, for example
-  the Cost tags row in the run page's facts block, never stacked inside a tile. The value is sans with tabular figures.
+- Stat tiles hold numbers only (the feature card's runs, cost and time). The run pages draw none: their time and cost
+  are the Progress card's numerals. A list of chips goes in its own labelled row, for example the tag line of
+  the run page, never stacked inside a tile or a numeral. The value is sans with tabular figures.
 - Run and group pages share one head: the bar (Back, a 28px chevron `Back to Runs`, in every layout; the breadcrumb
-  `Runs › Run tags › Run 2` beside it when the list stands beside the page; Run after; on the right the one primary
-  action, Stop, ⋯), the title (one line, cut with "…" where the column ends; the cut is CSS only, the stored name is
+  `Runs › Run tags › Run 2` beside it when the list stands beside the page; on a run page the tools, Run after, the
+  run's state buttons, the finished run's buttons and ⋯, see Run header; on the group page Run after, then on the right the one primary action,
+  Stop, ⋯), the title (one line, cut with "…" where the column ends; the cut is CSS only, the stored name is
   whole, its tooltip holds it, and the bar repeats it once the title scrolls away). A run page's title has no kind chip:
   a run in a group has no group row in its facts block, and the breadcrumb names and links its group. A group page's
   title keeps its kind chip (`Feature` / `Chain` / `Group`). The run page's header has no box: its edges are the tabs'
   and the content's, and under the title row it holds the state line (see Card head); `.pd-header` (project and
-  workspace pages) keeps its box. Then the card: the status block (on the group page the state word as the card's
-  headline with its detail under it; on the run page only the reason the state line leaves out), the head buttons at its
-  right, centred on that line, with the PR control among them; see Card head and PR controls. Beside the stage bar the
-  run page's state line names only the step (`Working · Refine Plan`); the stage is on the bar. Then the route ("Where the work is") under a `--line` divider, the facts block (`.rd-kv`: Project, Labels, Cost tags and Group, in that order; 12px
-  `--ink-2` labels, 13px values, one row per fact and one place to edit it; a quiet button that leads a value pulls back
-  by its padding so its text sits on the value column), then the tiles (`--fs-stat` sans values with tabular figures,
-  `--pad-tile` padding). No PR bar, no kept-work, merge-back or Apply box: their actions are head buttons.
+  workspace pages) keeps its box. Then the card. On the group page: the status block (the state word as the card's
+  headline with its detail under it), the head buttons at its right, centred on that line, with the PR control among
+  them (see Card head and PR controls), then the route ("Where the work is") under a `--line` divider and the facts
+  block (`.rd-kv`: 12px `--ink-2` labels, 13px values, one row per fact and one place to edit it; a quiet button that
+  leads a value pulls back by its padding so its text sits on the value column). On the run page there is no status
+  block: the Progress card leads (its headline, Time and Cost, the run status line; see Run page cards and Run status
+  line), the state line says the state, the project and the start time, and off the Overview the reason and the step
+  the line is on where it named the stage (`Paused · Implementation`), then Now or Result beside Where the work is (its
+  route ends with the branch's own buttons; the pull request control is the header's) and the Details strip (Group, Sandbox, Rerun, Worktree), each
+  fact a cell. The
+  group and feature pages add their tiles under it (`--fs-stat` sans values with tabular figures, `--pad-tile`
+  padding); the run pages have none. No PR bar, no kept-work, merge-back or Apply box: their actions are head buttons
+  (on a run page the pull request control, Try it and Report are the header's).
   The branch's own facts are lines of the route, never of the header: the branch row says "published to origin" or
   "not published", and the base check (`.rd-route-check`, the tone dot, then its files in mono) sits under the row that
   waits: the pull request's while one is open, else the branch's. Those lines carry no buttons.
   On the group page a live update never moves the card. Once a stage bar has painted, between two runs or before a
   run's stages are known, it keeps its last paint (its edge still) until the next run has a bar. It hides only when a
   run needs you through its PR, or the group fails, stops or ends. This is the group page's one exception to "waiting
-  runs have no bar"; list rows and the run page keep that rule.
-- The run page's ⋯ holds run-scope actions, the same on the live and saved pages at every level: Away mode (while
-  live), Save as preset, Terminal (Ctrl+`), then Report this run and Archive (Restore once archived). Archive asks
+  runs have no bar"; list rows keep that rule, and the run page's status line shows in every state.
+- The run page's ⋯ holds run-scope actions, the same on the live and saved pages at every level: Save as preset,
+  Rerun, Away mode (while live), the tools only while the run screen is under 760px and not in the Chat run panel
+  (Terminal Ctrl+`, Browser Ctrl+Shift+F, Files Ctrl+Shift+E; a disabled tool keeps its reason as its tooltip), then
+  Report this run and Archive (Restore once archived). Archive asks
   "Archive this run?" and is disabled, with the reason as its tooltip, while a local copy is open or kept work waits.
-  The bar never makes an Archive or Report button: a failed run's Report this run is in ⋯ and in the card head.
+  The bar makes no Archive button. Report this run is in ⋯; a failed run also shows Report in the header's
+  finished-run group.
   ⋯ = this run; ▾ = this pull request.
 - Runs navigation: every row opens its own page in the right pane and the list stays. A group row opens the group
   page; the ⌄ only expands. One row is highlighted at a time, the one whose page is open: a collapsed group whose run
@@ -1087,7 +1261,7 @@ a coloured word for a state.
   the tone map (`verifierMarkTone`): a finished round, gaps or passed, is done; see "Verifier mark". It is never selected
   (Space does nothing on it) and it never says `Ready to ship`: the group row says it. A failed Verifier round or an
   open confirmation outranks In review, also when every run has an open pull request.
-- Search is the top bar's "Search or ask" only. A list filter is chosen there ("Runs labelled hotfix", `label:hotfix`),
+- Search is the top bar's "Search or ask" only. A list filter is chosen there ("Runs tagged hotfix", `label:hotfix`),
   not from a filter button in the list's header. The Marketplace's Browse search is one exception
   (Marketplace exceptions); the Models Catalogue's own "Search models" field, with its All, In use and Needs setup
   filter chips (Just imported after an import) and its Source select, is the other, and Connectors' Servers and Skills toolbars use the Catalogue's grammar (search, filter chips, Source select), a third; the design start's "Search designs" field over its tiles is a fourth.

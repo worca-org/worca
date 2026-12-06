@@ -3,9 +3,7 @@
 // and asserts equal results: the fixed point later slices prove "flag off = dev" against.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync, rmSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { getDb, closeDb } from '../src/core/db.mjs';
@@ -16,10 +14,11 @@ import { checkSlices } from '../src/shared/shape/slices.mjs';
 import { shaperSmallRunsOn, splitRulesOptions, splitRules, smallRunsAtStart, smallRunsOfPipeline, smallRunsOfFeature, careOfPipeline, careOfFeature, prototypeOfPipeline, prototypeOfFeature } from '../src/core/shape/small-runs.mjs';
 import { buildShapeStats, shapeRecordFrom } from '../src/core/shape/stats.mjs';
 import { resolveShapeRequest } from '../src/core/shape/run.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-shape-small-runs-');
 
-const root = mkdtempSync(join(tmpdir(), 'worca-shape-small-runs-proj-'));
+const root = tmpDir('worca-shape-small-runs-proj-');
 after(() => rmSync(root, { recursive: true, force: true }));
 before(() => { getDb(); });
 
@@ -43,11 +42,11 @@ const mk = (n) => {
 };
 const sliceRows = (fid) => getDb().prepare('SELECT * FROM shape_feature_slices WHERE feature_id = ? ORDER BY idx').all(fid);
 
-/** Runs `fn` with WORCA_FLAGS unset, then with `shaperSmallRuns` on, restoring the env afterwards. */
+/** Runs `fn` with `-shaperSmallRuns` (off), then with `shaperSmallRuns` on, restoring the env afterwards. */
 function offAndOn(fn) {
   const prev = process.env.WORCA_FLAGS;
   try {
-    delete process.env.WORCA_FLAGS;
+    process.env.WORCA_FLAGS = '-shaperSmallRuns';
     assert.equal(shaperSmallRunsOn(), false, 'flag off');
     const off = fn();
     process.env.WORCA_FLAGS = 'shaperSmallRuns';
@@ -59,10 +58,14 @@ function offAndOn(fn) {
   }
 }
 
-test('helper: off by default', () => {
+test('helper: on by default, off when the flag is switched off', () => {
   const prev = process.env.WORCA_FLAGS;
-  delete process.env.WORCA_FLAGS;
-  try { assert.equal(shaperSmallRunsOn(), false); } finally { if (prev !== undefined) process.env.WORCA_FLAGS = prev; }
+  try {
+    delete process.env.WORCA_FLAGS;
+    assert.equal(shaperSmallRunsOn(), true);
+    process.env.WORCA_FLAGS = '-shaperSmallRuns';
+    assert.equal(shaperSmallRunsOn(), false);
+  } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
 });
 
 test('helper: WORCA_FLAGS turns it on', () => {
@@ -128,10 +131,14 @@ test('splitRules (B4 D3): {} without the marker; the raw Care position with it',
   assert.deepEqual(splitRules({ smallRuns: true }), { smallRuns: true, care: undefined });
 });
 
-test('splitRulesOptions: {} by default, {smallRuns:true, care:\'balanced\'} with the injected reader on', () => {
+test('splitRulesOptions: the on options by default, {} with the flag off, {smallRuns:true, care:\'balanced\'} with the injected reader on', () => {
   const prev = process.env.WORCA_FLAGS;
-  delete process.env.WORCA_FLAGS;
-  try { assert.deepEqual(splitRulesOptions(), {}); } finally { if (prev !== undefined) process.env.WORCA_FLAGS = prev; }
+  try {
+    delete process.env.WORCA_FLAGS;
+    assert.deepEqual(splitRulesOptions(), { smallRuns: true, care: 'balanced' });
+    process.env.WORCA_FLAGS = '-shaperSmallRuns';
+    assert.deepEqual(splitRulesOptions(), {});
+  } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
   assert.deepEqual(splitRulesOptions({ flagEnabled: () => false }), {});
   assert.deepEqual(splitRulesOptions({ flagEnabled: (k) => k === 'shaperSmallRuns' }), { smallRuns: true, care: 'balanced' });
 });

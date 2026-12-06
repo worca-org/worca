@@ -23,7 +23,7 @@ The results come in groups:
 |---|---|
 | **Chats** | a chat by its title, a message in it, or its topic group |
 | **Runs** | a run by its title, project, state or tag |
-| **Projects, workflows, schedules** | a project, a workspace, a workflow, a repeating schedule, a scheduled one-off run, and a **Runs labelled** row that filters the Runs list by that label |
+| **Projects, workflows, schedules** | a project, a workspace, a workflow, a repeating schedule, a scheduled one-off run, and a **Runs tagged** row that filters the Runs list by that tag |
 | **Settings** | a Settings tab or a card inside one |
 | **Add-ons** | a setting on the Marketplace, Connectors or Models pages |
 | **Plugins** | an installed plugin or one you can install from a marketplace |

@@ -54,7 +54,7 @@ there.
 When a No-project message is clearly about one of your projects, Ask asks with a card: **Switch to <name>** or
 **Continue without project**. The same message continues once you choose. It never switches on its own.
 
-A project you create or add from a chat card, the chat home's **Add project** tile or the scope menu's **Add
+A project you create or add from a chat card, the chat home's **More actions › Add project** or the scope menu's **Add
 project…** becomes that chat's scope.
 
 ## Changes are cards you confirm
@@ -229,6 +229,6 @@ Whisper and Kokoro run in the browser, so audio never leaves the computer. You c
 own speech server. Voice needs `https://` or `localhost`. It listens in about 99 languages, and the built-in voice
 speaks English. See [Voice mode](speech.md) and [Voice languages](speech-languages.md).
 
-![The Chat page with its chat list: a finished "Paginate the search endpoint" run card for nimbus-crm with elapsed time, cost, its workflow graph and the result — Ready to ship, +29 −2 across 4 files, the top changed files listed — then a follow-up answer about the docs repository](screenshots/ask-worca.png)
+![The Chat page with its chat list: a finished "Paginate the search endpoint" run card for nimbus-crm with elapsed time, cost, its workflow graph and the result (Ready to ship, +29 −2 across 4 files, the top changed files listed) then a follow-up answer about the docs repository](screenshots/ask-worca.png)
 
 ![Chat agent mode: the chat "Run the CRM tests" with a Command card for npm test in nimbus-crm · main, exit 0, its 13-line output open showing one passing test, and the answer below it, beside the Terminal pane on the right with the chat's tab and the same bash session's npm test output](screenshots/ask-terminal.png)

@@ -2,20 +2,18 @@
 // merged per node over the project layer, and an effort only travels with the model that named it.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { setNodeModel, setStep } from '../src/core/config.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { writeGraphWorkflow, resolveGraph } from '../src/core/workflows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-rgo-home-'));
+  sandboxHome = tmpDir('worca-rgo-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 });
@@ -24,7 +22,7 @@ after(async () => {
   await rm(sandboxHome, { recursive: true, force: true });
   await rm(projectDir, { recursive: true, force: true });
 });
-const projectDir = mkdtempSync(join(tmpdir(), 'worca-cc-rgo-'));
+const projectDir = tmpDir('worca-cc-rgo-');
 const REG = () => loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
 const GRAPH = {
   id: 'wf_rgo', name: 'RGO', domain: 'coding',
@@ -109,4 +107,34 @@ test('a node without a role review has no roles key; Auto ignores the project la
   assert.deepEqual(auto.nodes.n_reviewer.roles, { security: { model: 'claude-haiku-4-5', effort: 'medium', source: 'template' } });
   const pinned = await resolveGraph(projectDir, id, REG(), undefined, { agentPair: { model: 'claude-opus-5-5' } });
   assert.equal(Object.hasOwn(pinned.nodes.n_reviewer, 'roles'), false, 'an agentPair pin skips role picks');
+});
+
+test('Shaper: a wf_shape pick reaches the planning, story and Verifier runs through resolveGraph', async () => {
+  const dir = tmpDir('worca-cc-shp-');
+  try {
+    await setNodeModel(dir, 'wf_shape', 'n_plan', { model: 'claude-opus-5-5' });
+    await setNodeModel(dir, 'wf_shape', 'n_verify', { model: 'claude-haiku-4-5' });
+    for (const id of ['wf_shape_req', 'wf_shape_slice_req', 'wf_shape_ux_req']) {
+      assert.equal((await resolveGraph(dir, id, REG())).nodes.n_plan.model, 'claude-opus-5-5', id);
+    }
+    assert.equal((await resolveGraph(dir, 'wf_shape_verify', REG())).nodes.n_verify.model, 'claude-haiku-4-5');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('Shaper: a wf_shape_ux pick shows on wf_shape_ux_req and not on wf_shape_req', async () => {
+  const dir = tmpDir('worca-cc-shp-');
+  try {
+    await setNodeModel(dir, 'wf_shape_ux', 'n_plan', { model: 'claude-haiku-4-5' });
+    assert.equal((await resolveGraph(dir, 'wf_shape_ux_req', REG())).nodes.n_plan.model, 'claude-haiku-4-5');
+    assert.notEqual((await resolveGraph(dir, 'wf_shape_req', REG())).nodes.n_plan.model, 'claude-haiku-4-5');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('Shaper: a per-run overlay still beats the wf_shape project pick', async () => {
+  const dir = tmpDir('worca-cc-shp-');
+  try {
+    await setNodeModel(dir, 'wf_shape', 'n_plan', { model: 'claude-opus-5-5' });
+    const g = await resolveGraph(dir, 'wf_shape_req', REG(), undefined, { overlay: { nodes: { n_plan: { model: 'claude-haiku-4-5' } } } });
+    assert.equal(g.nodes.n_plan.model, 'claude-haiku-4-5');
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

@@ -8,8 +8,7 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { app } from '../ui/server.mjs';
@@ -30,6 +29,7 @@ import { getWatch } from '../src/core/pr-watch.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { setMockSourceResponses } from '../src/core/plugin-shim.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const NO_ADO = { WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, WORCA_ADO_WRITE_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined };
 const WITH_ADO = { ...NO_ADO, WORCA_ADO_TOKEN: 'pat' };
@@ -39,12 +39,12 @@ const WITH_BB = { ...NO_ADO, ...NO_BB, WORCA_BB_TOKEN: 'bbtok' };
 let srv, base, home, prevHome, betaKey, betaId, betaRepo;
 
 before(async () => {
-  home = await mkdtemp(join(tmpdir(), 'worca-cc-pr-'));
+  home = tmpDir('worca-cc-pr-');
   prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
   _resetForTests(); // open the DB under this temp home
   // Seed via the production writer; createPipeline's ensureMeta writes the store_meta
   // (path = the repo dir) the PR route reads for projectDir. Pin name to 'Beta'.
-  betaRepo = await mkdtemp(join(tmpdir(), 'worca-cc-pr-repo-'));
+  betaRepo = tmpDir('worca-cc-pr-repo-');
   const seeded = await seedPipeline(betaRepo, { title: 'My feature', status: 'stopped',
     startedAt: '2026-06-01T00:00:00Z',
     branch: { source: 'main', feature: 'worca-cc/my-feature-pp', branchKept: true, commit: 'abc' } });
@@ -255,7 +255,7 @@ test('GET /api/history is PR-light: no inline pr even when an OPEN PR exists', a
 test('GET /api/runs?projectDir still returns inline pr (per-project withPr unchanged)', async () => {
   // Only /api/history went two-phase; the per-project /api/runs arm KEEPS withPr:true
   // and must still attach pr inline. Seed under the real projectKey so the lookup hits.
-  const repoDir = await mkdtemp(join(tmpdir(), 'worca-cc-runs-repo-'));
+  const repoDir = tmpDir('worca-cc-runs-repo-');
   const key = projectKey(repoDir);
   const { id: rpId } = await seedPipeline(repoDir, { title: 'Runs feat', status: 'stopped',
     startedAt: '2026-06-01T00:00:00Z',
@@ -696,7 +696,7 @@ const shipGroup = (id, body) => fetch(`${base}/api/run-groups/${encodeURICompone
 const combineOf = async (id) => (await fetch(`${base}/api/run-groups/${encodeURIComponent(id)}/combine`)).json();
 /** A real repo with dev and 3 done runs on their own branches off dev; `files[i]` is what run i edits. → { dir, pids, gid } */
 async function userGroup3(tag, files = ['a.txt', 'b.txt', 'c.txt']) {
-  const dir = await mkdtemp(join(tmpdir(), `worca-ug-${tag}-`));
+  const dir = tmpDir(`worca-ug-${tag}-`);
   for (const a of [['init', '-q', '-b', 'dev'], ['config', 'user.email', 't@t'], ['config', 'user.name', 't'], ['config', 'commit.gpgsign', 'false']]) sh(dir, ...a);
   for (const f of new Set(files)) writeFileSync(join(dir, f), 'base\n');
   sh(dir, 'add', '-A'); sh(dir, 'commit', '-qm', 'init');
@@ -1034,7 +1034,7 @@ test('POST /api/pr Azure fork (push to another repo) -> 422 unsupported before a
   assert.equal(r.status, 422);
   const j = await r.json();
   assert.equal(j.kind, 'unsupported');
-  assert.match(j.error, /forks\) are not supported yet — push to origin/);
+  assert.match(j.error, /forks\) are not supported yet; push to origin/);
   assert.ok(!seen.some((s) => s.argv[1] === 'push'), 'nothing was pushed');
   assert.equal(calls.length, 0, 'no REST call');
 }));
@@ -1094,10 +1094,10 @@ test('POST /api/pr/mergeable reads an Azure PR URL over REST', () => withEnv(WIT
 test('GET /api/history and /api/runs expose prHosts next to ghAvailable', () => withEnv(WITH_ADO, async () => {
   stubAzureRepo([]);
   const h = await (await fetch(`${base}/api/history`)).json();
-  assert.deepEqual(h.prHosts, { github: true, azure: true, bitbucket: false });
+  assert.deepEqual(h.prHosts, { github: true, azure: true, bitbucket: false, 'bitbucket-server': false });
   assert.equal(h.ghAvailable, true);
   const r = await (await fetch(`${base}/api/runs?projectDir=${encodeURIComponent(betaRepo)}`)).json();
-  assert.deepEqual(r.prHosts, { github: true, azure: true, bitbucket: false });
+  assert.deepEqual(r.prHosts, { github: true, azure: true, bitbucket: false, 'bitbucket-server': false });
 }));
 
 test('POST /api/pr links the Azure Boards work item a run came from', () => withEnv(WITH_ADO, async () => {
@@ -1170,7 +1170,7 @@ test('POST /api/pr Bitbucket fork (push to another repo) -> 422 unsupported befo
   stubBb(calls);
   const r = await post({ projectKey: betaKey, id: betaId, pushRemote: 'fork', baseRemote: 'origin' });
   assert.equal(r.status, 422);
-  assert.match((await r.json()).error, /Bitbucket pull requests between repositories \(forks\) are not supported yet — push to origin/);
+  assert.match((await r.json()).error, /Bitbucket pull requests between repositories \(forks\) are not supported yet; push to origin/);
   assert.ok(!seen.some((s) => s.argv[1] === 'push'));
   assert.equal(calls.length, 0);
 }));
@@ -1302,6 +1302,21 @@ test('POST /api/pr body order: description -> Closes line', async () => {
   assert.equal(bodyArg(seen), 'x\n\nCloses up/repo#42', 'a PR into me/repo names the repo');
 });
 
+test('POST /api/pr: a prompt run that names issues of the base repo gets a Refs line, never a Closes line', async () => {
+  const { id, dir } = await createPipeline(betaRepo, { prompt: 'Follow-up of issue #17, see https://github.com/up/repo/issues/9 and other/repo#3.',
+    title: 'Prompt feature', startedBy: 'grace@example.com' });
+  await writeState(dir, { projectKey: betaKey, id, title: 'Prompt feature', status: 'done',
+    branch: { source: 'main', feature: 'worca-cc/prompt-refs-run', branchKept: true } });
+  let seen = [];
+  stubForkRepo(seen);
+  assert.equal((await post({ projectKey: betaKey, id, body: 'Did it.', ...FORK })).status, 200);
+  assert.equal(bodyArg(seen), 'Did it.\n\nRefs #17, #9');
+  seen = [];
+  stubForkRepo(seen);
+  assert.equal((await post({ projectKey: betaKey, id, body: 'Did it. Refs #2', ...FORK })).status, 200);
+  assert.equal(bodyArg(seen), 'Did it. Refs #2', 'a description that links an issue is left alone');
+});
+
 test('POST /api/pr adds no Closes line for a prompt run, a PR-URL source, or a description that already closes the issue', async () => {
   let seen = [];
   stubForkRepo(seen);
@@ -1415,7 +1430,7 @@ test('POST /api/push: pushes the SOURCE branch of a merged-back same-branch run 
 test('POST /api/push records the push; the history entry reads pushed, then ahead after a new local commit', async () => {
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8',
     env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' } }).trim();
-  const root = await mkdtemp(join(tmpdir(), 'worca-cc-push-'));
+  const root = tmpDir('worca-cc-push-');
   try {
     const repo = join(root, 'repo'), bare = join(root, 'origin.git');
     git(root, 'init', '-q', '--bare', bare);
@@ -1518,7 +1533,7 @@ test('a requirements slice\'s PR body says which R-ids it satisfies', async () =
   const { normalizeOutline, settleLeftOut } = await import('../src/shared/shape/slices.mjs');
   const { criteriaList } = await import('../src/shared/review/coverage.mjs');
   const { readFile } = await import('node:fs/promises');
-  const dir = await mkdtemp(join(tmpdir(), 'worca-pr-req-'));
+  const dir = tmpDir('worca-pr-req-');
   const req = join(dir, 'requirements.md');
   const slicesFile = join(dir, 'slices.json');
   const text = `# Requirements\n\n${MOCK_REQUIREMENTS_CRITERIA.map(([id, t]) => `- **${id}** ${t}`).join('\n')}\n`;

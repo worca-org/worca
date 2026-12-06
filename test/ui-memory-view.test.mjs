@@ -458,22 +458,24 @@ test('an Ask card handoff carrying memoryScope paints the seg and rides the next
   assert.equal(run.body.memoryScope, 'project', 'the proposal scope was not silently turned into global');
 });
 
-// ---- History detail: the Memory changes chips (agent-memory-design.md §6 / B6) ----
-// buildHdOverview is the only site that renders them; the History screen itself is exercised by
-// test/ui-history-detail.test.mjs, so the chips are driven through the same test hook it uses.
+// ---- History detail: the Memory tab's rows (agent-memory-design.md §6 / B6; run page restyle 11, C9) ----
+// buildHdMemory is the saved screen's Memory tab body (the Overview's chips became that tab); the History screen itself
+// is exercised by test/ui-history-detail-tabs.test.mjs, so the rows are driven through the same test hook it uses. A
+// row is a plain link (an <a>: this file's click helper sends a plain Event, which jsdom does not follow), so each case
+// reads its href.
 const HD_STATE = {
   id: 'p1', status: 'done', startedAt: '2026-09-09T10:00:00Z', totalActiveMs: 1000, totalCostUsd: 0.1,
   stepper: null, steps: [], active: [], warnings: [], wireDeliveries: {}, gate: null,
 };
 
-test('History memory chips: added/modified link to the Memory view, rejected writes link to the stored file, deleted and FAILED writes are inert (failed red with reason)', async () => {
+test('History memory rows: added/updated link to the Memory view, refused writes link to the stored file, removed and FAILED writes open nothing (failed red with reason)', async () => {
   const { window } = await boot();
   await checkRows([
-    { name: 'History memory chips: added and modified files link to their Memory view, a deleted one stays inert', run: async () => {
+    { name: 'History memory rows: added and updated notes link to their Memory view, a removed one is no link; the Overview has no memory block', run: async () => {
       const doc = window.document;
       const sec = doc.createElement('div');
       const record = { id: 'p1', projectKey: 'alpha-00000001', title: 't' };
-      window.__np.buildHdOverview(sec, record, {
+      const data = {
         state: HD_STATE,
         results: null,
         memory: { changes: [{ nodeId: 'n_impl', agentKey: 'implementer',
@@ -481,48 +483,54 @@ test('History memory chips: added/modified link to the Memory view, rejected wri
           modified: [{ scope: 'project', name: 'conv' }],
           deleted: [{ scope: 'global', name: 'old' }],
           rejected: [] }] },
-      });
-      const chips = [...sec.querySelectorAll('.hd-mem-chip')];
-      assert.deepEqual(chips.map((c) => c.tagName), ['BUTTON', 'BUTTON', 'SPAN']);
-      click(window, chips[0]);
-      assert.equal(window.location.hash, '#settings/memory/testing');
-      click(window, chips[1]);
-      assert.equal(window.location.hash, '#projects/alpha-00000001/memory/conv', 'the mount-relative scope resolved to this run\'s project');
+      };
+      window.__np.buildHdMemory(sec, record, data);
+      const rows = [...sec.querySelectorAll('.rmem-row')];
+      assert.deepEqual(rows.map((r) => [r.tagName, r.getAttribute('href'), r.querySelector('.rmem-path').textContent]), [
+        ['A', '#settings/memory/testing', 'global/testing.md'],
+        ['A', '#projects/alpha-00000001/memory/conv', 'project/conv.md'],
+        ['DIV', null, 'global/old.md'],
+      ], 'the mount-relative scope resolved to this run\'s project');
+      const ov = doc.createElement('div');
+      window.__np.buildHdOverview(ov, record, data);
+      assert.equal(ov.querySelector('.hd-ov-mem:not(.hd-ov-skills)'), null, 'the Overview has no Memory changes block');
     } },
-    { name: 'History memory chips: a rejected write links to the stored file; a project chip with no key does not', run: async () => {
+    { name: 'History memory rows: a refused write links to the stored file; a project row with no key does not', run: async () => {
       const doc = window.document;
       const sec = doc.createElement('div');
-      window.__np.buildHdOverview(sec, { id: 'p1', projectKey: 'alpha-00000001', title: 't' }, {
+      window.__np.buildHdMemory(sec, { id: 'p1', projectKey: 'alpha-00000001', title: 't' }, {
         state: HD_STATE, results: null,
         memory: { changes: [{ nodeId: 'n', agentKey: null, added: [], modified: [], deleted: [],
           rejected: [{ scope: 'global', name: 'huge', reason: 'over the 32768-byte cap' }] }] },
       });
-      const rej = sec.querySelector('.hd-mem-rej');
-      assert.equal(rej.tagName, 'BUTTON');
-      assert.equal(rej.title, 'over the 32768-byte cap');
-      click(window, rej);
-      assert.equal(window.location.hash, '#settings/memory/huge');
+      const rej = sec.querySelector('.rmem-row');
+      assert.equal(rej.tagName, 'A');
+      assert.equal(rej.getAttribute('href'), '#settings/memory/huge');
+      assert.equal(rej.querySelector('.rmem-state').title, 'over the 32768-byte cap');
+      assert.ok(rej.querySelector('.rmem-state').classList.contains('is-bad'));
       const sec2 = doc.createElement('div');
-      window.__np.buildHdOverview(sec2, { id: 'p2', projectKey: '', title: 't' }, {
+      window.__np.buildHdMemory(sec2, { id: 'p2', projectKey: '', title: 't' }, {
         state: HD_STATE, results: null,
         memory: { changes: [{ nodeId: 'n', agentKey: null, added: [{ scope: 'project', name: 'lesson' }], modified: [], deleted: [], rejected: [] }] },
       });
-      assert.equal(sec2.querySelector('.hd-mem-chip').tagName, 'SPAN', 'no project key, nothing to open');
+      assert.equal(sec2.querySelector('.rmem-row').tagName, 'DIV', 'no project key, nothing to open');
     } },
-    { name: 'History memory chips: a FAILED write is an inert red chip with the reason as title — there is nothing in the store to open', run: async () => {
+    { name: 'History memory rows: a FAILED write is a red row with the reason as title, and no link — there is nothing in the store to open', run: async () => {
       const doc = window.document;
       const sec = doc.createElement('div');
-      window.__np.buildHdOverview(sec, { id: 'p1', projectKey: 'alpha-00000001', title: 't' }, {
+      window.__np.buildHdMemory(sec, { id: 'p1', projectKey: 'alpha-00000001', title: 't' }, {
         state: HD_STATE, results: null,
         memory: { changes: [{ nodeId: 'n', agentKey: 'implementer', added: [], modified: [], deleted: [], rejected: [],
           failed: [{ scope: 'project', name: 'trap', reason: 'written into the read-only rules copy — Claude requested permissions to edit /x which is a sensitive file.' }] }] },
       });
-      const chip = sec.querySelector('.hd-mem-chip[data-kind="fail"]');
-      assert.ok(chip, 'the failed chip renders');
-      assert.equal(chip.tagName, 'SPAN', 'never a button: no stored file to open');
-      assert.equal(chip.textContent, '⊘ project/trap.md');
-      assert.ok(chip.classList.contains('hd-mem-rej'), 'the rejected colour (no new CSS class, no new contrast-baseline signature)');
-      assert.match(chip.title, /read-only rules copy/);
+      const row = sec.querySelector('.rmem-row');
+      assert.ok(row, 'the failed row renders');
+      assert.equal(row.tagName, 'DIV', 'never a link: no stored file to open');
+      assert.equal(row.querySelector('.rmem-path').textContent, 'project/trap.md');
+      const st = row.querySelector('.rmem-state');
+      assert.equal(st.textContent, 'failed');
+      assert.ok(st.classList.contains('is-bad'), 'red, as a refused write');
+      assert.match(st.title, /read-only rules copy/);
     } },
   ]);
 });

@@ -206,7 +206,7 @@ function buildResultSummary(row, bundle, event) {
     : event === 'completed' ? 'completed'
       : event === 'pr-opened' ? 'PR opened'
         : row.status;
-  const lines = [`### Worca CC run \`${row.id}\` — ${header}`];
+  const lines = [`### Worca CC run \`${row.id}\`: ${header}`];
   if (row.title) lines.push('', `**${row.title}**`);
   if (event === 'started') {
     lines.push('', 'Worca CC started working on this ticket.');
@@ -219,7 +219,7 @@ function buildResultSummary(row, bundle, event) {
     return lines.join('\n');
   }
   if (event === 'completed') {
-    lines.push('', bundle?.prUrl ? `**Completed — PR opened:** ${bundle.prUrl}` : '**Completed — no PR opened yet.**');
+    lines.push('', bundle?.prUrl ? `**Completed, PR opened:** ${bundle.prUrl}` : '**Completed, no PR opened yet.**');
   }
   const s = bundle?.results?.summary; // { filesNew, filesChanged, filesDeleted, linesAdded, linesRemoved, blockingIssues, nitpicks }
   if (s) {

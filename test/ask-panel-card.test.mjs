@@ -68,7 +68,7 @@ function sourceBranchGate(recorder, q) {
   const raw = recorder.sourceBranchMode ?? 'current';
   const mode = typeof raw === 'function' ? raw(q.get('projectDir') || q.get('workspaceId') || '') : raw;
   const source = recorder.sourceBranchSource || 'user';
-  if (mode === 'current') return { mode, source, needs: [] };
+  if (mode !== 'require') return { mode, source, branch: recorder.sourceBranchFixed || null, needs: [] };
   if (q.get('workspaceId')) {
     const keys = recorder.sourceBranchNeeds || ['proj-00000001', 'lib-00000002'];
     const sources = recorder.sourceBranchSources || {};
@@ -176,8 +176,8 @@ test('ask-panel-card: proposed project card renders the form; Start posts the ex
   assert.equal(proj.value, '/repos/proj');
   assert.match([...proj.options].find((o) => o.value === '/repos/other').textContent, /\(missing\)/);
   const src = cardEl.querySelector('.ask-card-source');
-  assert.equal(src.options[0].value, '', 'Current (checked out) first');
-  assert.equal(src.options[0].textContent, 'Current (checked out)');
+  assert.equal(src.options[0].value, '', 'Auto (HEAD) first');
+  assert.equal(src.options[0].textContent, 'Auto (HEAD)');
   cardEl.querySelector('[data-ask-card-start]').click();
   await ctx.tick(); await ctx.tick();
   assert.equal(rec.runBodies.length, 1);
@@ -1557,25 +1557,32 @@ const shapeRow = (name, run) => ({ name, run });
 
 test('ask-panel-card: Shape it first on the run proposal card', async () => {
   await checkRows([
-    shapeRow('card.nudge: "Shape it first" posts shape and wf_shape; "Run as is" posts neither', async () => {
-      const rec = {};
-      const ctx = await openWithCard(SMALL_NUDGED_CARD, rec);
-      const cardEl = ctx.doc.querySelector('.ask-card');
-      assert.ok(cardEl.querySelector('.shape-card'), 'the nudge renders');
-      assert.equal(cardEl.querySelector('.shape-card').nextElementSibling.querySelector('.ask-rp-sec-title').textContent, 'Where it runs');
-      const shapeBtn = cardEl.querySelector('[data-ask-card-shape]');
-      assert.equal(shapeBtn.textContent, 'Shaper');
-      const startBtn = cardEl.querySelector('[data-ask-card-start]');
-      assert.equal(shapeBtn.nextElementSibling, startBtn, 'Shape it first sits before Start');
-      assert.equal(startLabel(startBtn), 'Run as is');
-      shapeBtn.click();
-      for (let i = 0; i < 6; i++) await ctx.tick();
-      assert.equal(rec.runBodies[0].workflowId, 'wf_shape');
-      assert.deepEqual(rec.runBodies[0].shape, { perspectives: ['product', 'architect'], size: 'small' });
-      startBtn.click();
-      for (let i = 0; i < 6; i++) await ctx.tick();
-      assert.equal(rec.runBodies[1].workflowId, 'wf_default');
-      assert.equal('shape' in rec.runBodies[1], false);
+    shapeRow('a stored card carrying `nudge` is the ordinary card', async () => {
+      const baseRec = {};
+      const baseCtx = await openWithCard(PROJECT_CARD, baseRec);
+      baseCtx.doc.querySelector('.ask-card [data-ask-card-start]').click();
+      for (let i = 0; i < 6; i++) await baseCtx.tick();
+      const ordinary = { ...baseRec.runBodies[0] };
+      delete ordinary.askCardId; delete ordinary.askThreadId;
+      for (const card of [SMALL_NUDGED_CARD, NUDGED_CARD]) {
+        const rec = {};
+        const ctx = await openWithCard(card, rec);
+        const cardEl = ctx.doc.querySelector('.ask-card');
+        assert.equal(cardEl.querySelector('.shape-card'), null);
+        assert.equal(cardEl.querySelector('.shape-facts'), null);
+        assert.equal(cardEl.querySelector('[data-ask-card-shape]'), null);
+        const startBtn = cardEl.querySelector('[data-ask-card-start]');
+        assert.equal(startLabel(startBtn), 'Start run');
+        assert.ok(startBtn.classList.contains('btn-primary'));
+        assert.equal(cardEl.querySelector('.ask-card-workflow').disabled, false);
+        startBtn.click();
+        for (let i = 0; i < 6; i++) await ctx.tick();
+        const body = { ...rec.runBodies[0] };
+        delete body.askCardId; delete body.askThreadId;
+        assert.deepEqual(body, ordinary);
+        assert.equal(body.workflowId, 'wf_default');
+        assert.equal('shape' in body, false);
+      }
     }),
     shapeRow('card.shape: the workflow select is disabled and Start, labelled "Start planning" with its icon, posts shape', async () => {
       const rec = {};
@@ -1612,14 +1619,16 @@ test('ask-panel-card: Shape it first on the run proposal card', async () => {
       for (let i = 0; i < 6; i++) await ctx.tick();
       assert.deepEqual(rec.runBodies[0].shape, { perspectives: ['product', 'architect'] });
     }),
-    shapeRow('a nudged card loaded from the thread shows the nudge, and keeps it when a hello re-renders the chat', async () => {
+    shapeRow('a nudged card loaded from the thread is the ordinary card, before and after a hello re-render', async () => {
       const ctx = await openFromSnapshot({ kind: 'card', id: CARD_ID, state: 'proposed', card: NUDGED_CARD });
       assert.ok(ctx.doc.querySelector('.ask-card [data-ask-card-start]'), 'the card loaded from the thread');
-      assert.ok(ctx.doc.querySelector('.shape-card'), 'the nudge renders');
+      assert.equal(ctx.doc.querySelector('.shape-card'), null);
+      assert.equal(ctx.doc.querySelector('[data-ask-card-shape]'), null);
       ctx.panel.onHello([]);                       // the hello's resync re-renders the open chat
       await settleCard(ctx);
-      assert.ok(ctx.doc.querySelector('.shape-card'), 'the nudge stays');
-      assert.ok(ctx.doc.querySelector('[data-ask-card-shape]'));
+      assert.equal(ctx.doc.querySelector('.shape-card'), null);
+      assert.equal(ctx.doc.querySelector('[data-ask-card-shape]'), null);
+      assert.equal(startLabel(ctx.doc.querySelector('[data-ask-card-start]')), 'Start run');
     }),
     shapeRow('a STARTED card whose block still carries card.nudge is not remounted by a hello', async () => {
       const ctx = await openFromSnapshot({ kind: 'card', id: CARD_ID, state: 'started', runId: 'run-uuid-1', card: NUDGED_CARD });
@@ -1629,14 +1638,14 @@ test('ask-panel-card: Shape it first on the run proposal card', async () => {
       await settleCard(ctx);
       assert.equal(ctx.doc.querySelector('.ask-card a[href="#running/run-uuid-1"]'), before, 'same element');
     }),
-    shapeRow('while a start is in flight "Shape it first" is disabled (a second click posts nothing)', async () => {
+    shapeRow('while a start is in flight the ordinary Start of a nudged card is disabled (a second click posts nothing)', async () => {
       const rec = { runResponse: new Promise(() => {}) };
       const ctx = await openWithCard(SMALL_NUDGED_CARD, rec);
-      const shapeBtn = ctx.doc.querySelector('[data-ask-card-shape]');
-      shapeBtn.click();
+      const startBtn = ctx.doc.querySelector('[data-ask-card-start]');
+      startBtn.click();
       for (let i = 0; i < 6; i++) await ctx.tick();
-      assert.equal(shapeBtn.disabled, true);
-      shapeBtn.click();
+      assert.equal(startBtn.disabled, true);
+      startBtn.click();
       for (let i = 0; i < 6; i++) await ctx.tick();
       assert.equal(rec.runBodies.length, 1);
     }),
@@ -1656,8 +1665,28 @@ test('ask-panel-card: Shape it first on the run proposal card', async () => {
       const cardEl = ctx.doc.querySelector('.ask-card');
       assert.equal(cardEl.querySelector('.shape-card'), null);
       assert.equal(cardEl.querySelector('[data-ask-card-shape]'), null);
-      assert.equal(startLabel(cardEl.querySelector('[data-ask-card-start]')), 'Start run');
+      const start = cardEl.querySelector('[data-ask-card-start]');
+      assert.equal(startLabel(start), 'Start run');
+      assert.ok(start.classList.contains('btn-primary'));
+      assert.ok(!start.classList.contains('btn-quiet'));
       assert.equal(cardEl.querySelector('.ask-card-workflow').disabled, false);
+    }),
+    shapeRow('a `card.shape` card renders exactly as before', async () => {
+      const rec = {};
+      const ctx = await openWithCard(SHAPED_CARD, rec, { fetchHandler: shapeListed(rec) });
+      const cardEl = ctx.doc.querySelector('.ask-card');
+      assert.equal(cardEl.querySelector('.ask-rp-kicker').textContent, 'Shaper');
+      const start = cardEl.querySelector('[data-ask-card-start]');
+      assert.equal(startLabel(start), 'Start planning');
+      assert.ok(start.classList.contains('btn-primary'));
+      assert.equal(cardEl.querySelector('.ask-card-workflow').disabled, true);
+      start.click();
+      for (let i = 0; i < 6; i++) await ctx.tick();
+      assert.ok(rec.runBodies[0].shape);
+      const direct = await openDirect(DIRECT_SHAPE, {}, { lead: 'qa' });
+      const sb = direct.cardEl.querySelector('[data-ask-card-shape]');
+      assert.equal(sb.textContent, 'Shape requirements');
+      assert.ok(sb.classList.contains('btn-primary'));
     }),
     shapeRow('card.shape: Start sends exactly today\'s body', async () => {
       const rec = {};
@@ -1731,7 +1760,7 @@ const userMsg = (seq, text) => ({ id: `askm_u000000${seq}`, threadId: TID, seq, 
 test('a stored Shaper message shows the chip and the person\'s text, never the lead', async () => {
   const ctx = await openThread([userMsg(1, `${LEAD}\n\nUploads fail on large files`), userMsg(2, LEAD), userMsg(3, 'plain')]);
   const rows = [...ctx.doc.querySelectorAll('.ask-msg-user')];
-  assert.equal(rows[0].querySelector('.ask-user-intent').textContent, 'Shaper');
+  assert.equal(rows[0].querySelector('.ask-user-intent').textContent, 'Shape a plan');
   assert.equal(rows[0].querySelector('.ask-user-bubble').textContent, 'Uploads fail on large files');
   assert.equal(rows[1].querySelector('.ask-user-bubble'), null, 'a lead-only message has no empty bubble');
   assert.equal(rows[2].querySelector('.ask-user-intent'), null);
@@ -2629,7 +2658,7 @@ test('P4 (SEAMS S12): a Folder project, or no git, has no branch rows on the run
       assert.equal(rec.branchCalls.length, 1);
       const [libName, libChip, libRest] = subOf(cardEl);
       assert.deepEqual([libName, libChip], ['lib', 'kind-chip kind-git']);
-      assert.match(libRest, /^ · branch Current \(checked out\) · feature /, 'today\'s branch words follow the chip');
+      assert.match(libRest, /^ · branch Auto \(HEAD\) · feature /, 'today\'s branch words follow the chip');
       ctx.panel.destroy();
     } },
     { name: 'git missing on this machine (data-git="off"): a Git project shows none either', run: async () => {
@@ -2698,7 +2727,7 @@ test('project card (ChatCreate board): Name / Folder / Kind rows; Create / Decli
   ctx.doc.querySelector('[data-ask-projectcard="proposed"] [data-ask-project-decline]').click(); await ctx.tick();
   assert.deepEqual(rec.cardPosts.at(-1), ['card_00000022', { state: 'declined' }]);
   push('card_00000022', 'declined', {}, 8);
-  assert.ok([...ctx.doc.querySelectorAll('.ask-card-stub')].some((x) => x.textContent === 'Declined — Create landing-page'));
+  assert.ok([...ctx.doc.querySelectorAll('.ask-card-stub')].some((x) => x.textContent === 'Declined: Create landing-page'));
 });
 
 // P5: lib is a Folder member — the card's members carry workMode 'folder', the live list carries vcs.
@@ -2833,7 +2862,7 @@ test('#959 run proposal: shared fields (.select/.input), the branch carries its 
 
 // Per-role picks (#990 slice 2): a role-review node's declared roles get one Agents row each — a model select and
 // effort pills only — and an edited row rides the run as overlay.nodes[id].roles[key].
-const { GRAPH_SHAPE_WORKFLOW } = await import('../src/core/graph/builtin-workflows.mjs');
+const { GRAPH_SHAPE_WORKFLOW, GRAPH_SHAPE_UX_WORKFLOW } = await import('../src/core/graph/builtin-workflows.mjs');
 const { loadAgentRegistry } = await import('../src/core/agent-registry.mjs');
 const { PERSPECTIVES } = await import('../src/shared/shape/perspectives.mjs');
 const SHAPE_AGENTS = Object.entries(loadAgentRegistry(undefined, { userAgentsDir: null })).map(([key, m]) => ({ ...m, key }));
@@ -2841,8 +2870,9 @@ const SONNET = { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', efforts: ['medium
 const shapeLane = (rec) => {
   const base = shapeListed(rec);
   Object.assign(rec, { agents: SHAPE_AGENTS, extraModels: [SONNET] });
-  return (url, opts) => (url.split('?')[0] === '/api/workflows/wf_shape'
-    ? { ok: true, status: 200, json: async () => structuredClone(GRAPH_SHAPE_WORKFLOW) } : base(url, opts));
+  const graphs = { wf_shape: GRAPH_SHAPE_WORKFLOW, wf_shape_ux: GRAPH_SHAPE_UX_WORKFLOW };
+  return (url, opts) => (graphs[url.split('?')[0].replace('/api/workflows/', '')] && url.startsWith('/api/workflows/')
+    ? { ok: true, status: 200, json: async () => structuredClone(graphs[url.split('?')[0].replace('/api/workflows/', '')]) } : base(url, opts));
 };
 const roleTile = (lane, key) => lane.querySelector(`.ask-rp-role[data-node-id="n_roles"][data-role="${key}"]`);
 const pickModel = (ctx, sel, id) => { sel.value = id; sel.dispatchEvent(new ctx.window.Event('change', { bubbles: true })); };
@@ -2926,6 +2956,40 @@ test('ask-panel-card: per-role Agents rows on a role-review node', async () => {
   ]);
 });
 
+// One home for Shaper picks: either variant's card reads its stored picks from wf_shape and saves under the id it was given
+// (PATCH /api/config maps it to wf_shape).
+const UX_CARD = { ...SHAPED_CARD, workflowId: 'wf_shape_ux', shape: { perspectives: ['ux'] } };
+test('ask-panel-card: a Shaper card reads its stored picks from wf_shape', async () => {
+  await checkRows([
+    shapeRow('a wf_shape_ux card shows the model stored under wf_shape on its Plan row', async () => {
+      const rec = {};
+      const h = shapeLane(rec);
+      Object.assign(rec, { configWorkflows: { wf_shape: { nodes: { n_plan: { model: SONNET.id } }, feedbacks: {} } } });
+      const ctx = await openWithCard(UX_CARD, rec, { fetchHandler: h });
+      assert.equal(trigger(await laneOf(ctx), 'n_plan').value, SONNET.id);
+    }),
+    shapeRow('a wf_shape card shows it too', async () => {
+      const rec = {};
+      const h = shapeLane(rec);
+      Object.assign(rec, { configWorkflows: { wf_shape: { nodes: { n_plan: { model: SONNET.id } }, feedbacks: {} } } });
+      const ctx = await openWithCard(SHAPED_CARD, rec, { fetchHandler: h });
+      assert.equal(trigger(await laneOf(ctx), 'n_plan').value, SONNET.id);
+    }),
+    shapeRow('on a wf_shape_ux card, Save as project defaults re-sends the other roles stored under wf_shape, under the card\'s own id', async () => {
+      const rec = {};
+      const h = shapeOn(rec, { roles: { product: { model: SONNET.id, effort: 'high' } } });
+      const ctx = await openWithCard(UX_CARD, rec, { fetchHandler: h });
+      const lane = await laneOf(ctx);
+      pickModel(ctx, roleTile(lane, 'security').querySelector('.ask-rp-model'), 'claude-haiku-4-5');
+      const save = ctx.doc.querySelector('[data-ctl="saveDefaults"]');
+      save.checked = true; save.dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
+      await start(ctx);
+      assert.equal(rec.configWrites[0].body.workflowId, 'wf_shape_ux');
+      assert.deepEqual(Object.keys(rec.configWrites[0].body.nodes.n_roles.roles).sort(), ['product', 'security']);
+    }),
+  ]);
+});
+
 // A role row's harness (spec 2026-11-26 "The surfaces"): a soft role runs on its node's harness, "Node's model" names
 // the node's pick with its harness, a role re-pinned to its own model's harness rides, and a Default harness change keeps
 // a pinned role.
@@ -2979,8 +3043,7 @@ test('ask-panel-card: a role row follows its node\'s harness', async () => {
   ]);
 });
 
-// Requirements first: a medium or large nudge shows Shape requirements (primary) and Run as is (quiet);
-// the first time, Shape requirements is aria-disabled and described by "You lead as" until a lead is picked.
+// Requirements first: a medium or large nudge is the ordinary card (the Shaper offer moved to the question card).
 const REQ_NUDGE = { ...NUDGE, perspectives: ['architect', 'qa'] };
 const answererApi = (rec, { lead = null, putFails = false } = {}) => {
   const base = apiHandler(rec);
@@ -3002,86 +3065,38 @@ const openRequirements = async (nudge, rec, answerer) => {
 };
 const settle = async (ctx) => { for (let i = 0; i < 8; i++) await ctx.tick(); };
 
-test('ask-panel-card: large nudge, first time', async () => {
-  await checkRows([
-    shapeRow('Shape requirements is the one primary, aria-disabled and described by "You lead as"; a click posts nothing', async () => {
-      const rec = {};
-      const ctx = await openRequirements(REQ_NUDGE, rec, { lead: null });
-      const cardEl = ctx.doc.querySelector('.ask-card');
-      const shapeBtn = cardEl.querySelector('[data-ask-card-shape]');
-      const startBtn = cardEl.querySelector('[data-ask-card-start]');
-      assert.equal(shapeBtn.textContent, 'Shape requirements');
-      assert.ok(shapeBtn.classList.contains('btn-primary'));
-      assert.ok(startBtn.classList.contains('btn-quiet') && !startBtn.classList.contains('btn-primary'));
-      assert.equal(startLabel(startBtn), 'Run as is');
-      assert.equal(cardEl.querySelector('.shape-choice'), null);
-      assert.equal(shapeBtn.getAttribute('aria-disabled'), 'true');
-      assert.equal(ctx.doc.getElementById(shapeBtn.getAttribute('aria-describedby')).textContent, 'You lead as');
-      shapeBtn.click();
-      await settle(ctx);
-      assert.equal(rec.runBodies, undefined, 'blocked: nothing was started');
-    }),
-    shapeRow('picking a lead enables it; the click saves it once and starts with shape.lead', async () => {
-      const rec = {};
-      const ctx = await openRequirements(REQ_NUDGE, rec, { lead: null });
-      const cardEl = ctx.doc.querySelector('.ask-card');
-      cardEl.querySelector('.shape-lead-pick').click();
-      const items = [...ctx.doc.querySelectorAll('.wfv-menu [role="menuitemradio"]')];
-      items[1].click();
-      const shapeBtn = cardEl.querySelector('[data-ask-card-shape]');
-      assert.equal(shapeBtn.hasAttribute('aria-disabled'), false);
-      assert.equal(shapeBtn.hasAttribute('aria-describedby'), false);
-      assert.equal(rec.puts, undefined, 'a pick alone does not save');
-      shapeBtn.click();
-      await settle(ctx);
-      assert.deepEqual(rec.puts, [{ lead: 'architect' }]);
-      assert.equal(rec.runBodies[0].workflowId, 'wf_shape');
-      assert.deepEqual(rec.runBodies[0].shape, { lead: 'architect', perspectives: ['product', 'architect', 'qa'], size: 'large' });
-    }),
-    shapeRow('a saved lead needs no pick and no save; Run as is posts neither shape nor lead', async () => {
-      const rec = {};
-      const ctx = await openRequirements(REQ_NUDGE, rec, { lead: 'qa' });
-      const cardEl = ctx.doc.querySelector('.ask-card');
-      const shapeBtn = cardEl.querySelector('[data-ask-card-shape]');
-      assert.equal(shapeBtn.hasAttribute('aria-disabled'), false);
-      shapeBtn.click();
-      await settle(ctx);
-      assert.equal(rec.puts, undefined);
-      assert.equal(rec.runBodies[0].shape.lead, 'qa');
-      cardEl.querySelector('[data-ask-card-start]').click();
-      await settle(ctx);
-      assert.equal(rec.runBodies[1].workflowId, 'wf_default');
-      assert.equal('shape' in rec.runBodies[1], false);
-    }),
-    shapeRow('a failing save shows the error toast and the run still starts', async () => {
-      const rec = {};
-      const ctx = await openRequirements(REQ_NUDGE, rec, { lead: null, putFails: true });
-      const cardEl = ctx.doc.querySelector('.ask-card');
-      cardEl.querySelector('.shape-lead-pick').click();
-      [...ctx.doc.querySelectorAll('.wfv-menu [role="menuitemradio"]')][3].click();
-      cardEl.querySelector('[data-ask-card-shape]').click();
-      await settle(ctx);
-      assert.equal(rec.runBodies.length, 1);
-      assert.match(ctx.doc.querySelector('.toast.err .tt')?.textContent ?? '', /Could not save your lead role\. It is used for this run only\./);
-    }),
-    shapeRow('a small nudge keeps Shaper and Run as is (btn-primary), with the facts line', async () => {
-      const rec = {};
-      const ctx = await openRequirements({ ...REQ_NUDGE, size: 'small' }, rec, { lead: 'qa' });
-      const cardEl = ctx.doc.querySelector('.ask-card');
-      const shapeBtn = cardEl.querySelector('[data-ask-card-shape]');
-      const startBtn = cardEl.querySelector('[data-ask-card-start]');
-      assert.equal(shapeBtn.textContent, 'Shaper');
-      assert.ok(!shapeBtn.classList.contains('btn-primary'));
-      assert.ok(startBtn.classList.contains('btn-primary'));
-      assert.equal(startLabel(startBtn), 'Run as is');
-      assert.ok(cardEl.querySelector('.shape-facts'));
-      assert.ok(cardEl.querySelector('.shape-chips'));
-    }),
-  ]);
+test('ask-panel-card: a medium or large nudge is the ordinary card', async () => {
+  await checkRows([REQ_NUDGE, { ...REQ_NUDGE, size: 'medium' }].map((nudge) => shapeRow(`size ${nudge.size}`, async () => {
+    const rec = {};
+    const ctx = await openRequirements(nudge, rec, { lead: null });
+    const cardEl = ctx.doc.querySelector('.ask-card');
+    assert.equal(cardEl.querySelector('[data-ask-card-shape]'), null);
+    assert.equal(cardEl.querySelector('.shape-lead-line'), null);
+    const startBtn = cardEl.querySelector('[data-ask-card-start]');
+    assert.ok(startBtn.classList.contains('btn-primary') && !startBtn.classList.contains('btn-quiet'));
+    assert.equal(startLabel(startBtn), 'Start run');
+    assert.equal(rec.answerer, undefined);
+    startBtn.click();
+    await settle(ctx);
+    assert.equal(rec.runBodies[0].workflowId, 'wf_default');
+    assert.equal('shape' in rec.runBodies[0], false);
+    assert.equal(rec.puts, undefined, 'no /api/answerer write');
+  })));
+});
+
+test('ask-panel-card: a failing lead save on a direct card shows the error toast and the run still starts', async () => {
+  const rec = {};
+  const { ctx, cardEl } = await openDirect(DIRECT_SHAPE, rec, { lead: null, putFails: true });
+  cardEl.querySelector('.shape-lead-pick').click();
+  [...ctx.doc.querySelectorAll('.wfv-menu [role="menuitemradio"]')][3].click();
+  cardEl.querySelector('[data-ask-card-shape]').click();
+  await settle(ctx);
+  assert.equal(rec.runBodies.length, 1);
+  assert.match(ctx.doc.querySelector('.toast.err .tt')?.textContent ?? '', /Could not save your lead role\. It is used for this run only\./);
 });
 
 // Literal, captured before the direct-card change. tag-input-list-N: the tag input's datalist id is a per-process counter.
-const GOLDEN_DIRECT_ASK_CARD = `<div class="ask-card ask-rp"><header class="ask-rp-head"><div class="ask-rp-eyebrow"><span class="ask-rp-kicker ask-rp-kicker-shape">Shaper</span><span class="ask-rp-from">from this chat</span></div><div class="ask-rp-title"><input type="text" aria-label="Run title" placeholder="Run title"><span class="ask-rp-edit">✎ click to rename</span></div><div class="ask-rp-tags"><div class="tag-input"><span class="tag-input-chips"></span><input class="input tag-input-text" placeholder="client:acme, team:web…" aria-label="Cost tags" list="tag-input-list-N"><datalist id="tag-input-list-N"></datalist><span class="hint tag-input-hint" aria-live="polite"></span></div><span class="tag-rule-pickers"></span></div></header><div class="ask-rp-sec ask-rp-shape-main"><div class="ask-rp-brief-preview">Fix the login bug</div><button class="link-btn ask-rp-brief-more" type="button" data-ask-card-brief-more="">Show brief</button><div class="ask-rp-sec ask-rp-brief-host" hidden=""><div class="ask-rp-sec-head"><span class="ask-rp-sec-title">Task brief</span><span class="ask-rp-sec-sub">what the first agent reads · Markdown ok</span><div class="ask-rp-pills"></div></div><textarea class="ask-card-brief ask-rp-brief" aria-label="Task brief" style="height: 2px;"></textarea><div class="ask-rp-brief-foot"><span><kbd>@</kbd> mention an attached file</span><span class="ask-rp-count">17 chars</span></div></div><div class="ask-card-target"><div class="ask-rp-grid two"><div class="ask-rp-field"><span class="ask-rp-label">Project</span><select class="select ask-card-project-select" aria-label="Project"><option value="/repos/proj">proj</option><option value="/repos/other">other (missing)</option></select></div><div class="ask-rp-field" data-needs-git=""><span class="ask-rp-label">Base branch</span><select class="select ask-card-source" aria-label="Source branch"><option value="">Current (checked out)</option><option value="main">main</option><option value="dev">dev</option></select></div></div></div><div class="ask-rp-field"><span class="ask-rp-label">Perspectives</span><div class="shape-card"><div class="shape-chips" role="group" aria-label="Perspectives"><button type="button" class="shape-chip on" data-perspective="product" title="Problem, goal, users, success criteria, out of scope." aria-pressed="true" disabled="" data-locked="1">Product</button><button type="button" class="shape-chip on" data-perspective="qa" title="Acceptance criteria as testable checks, a test plan with file names." aria-pressed="true">QA</button><button type="button" class="shape-chip on" data-perspective="security" title="Trust boundaries, inputs, secrets, permissions, abuse cases." aria-pressed="true">Security</button><button type="button" class="shape-chip-more">+ 5 more</button></div></div></div><div class="ask-rp-shape-what"><span class="ask-rp-label">What happens</span><span>Up to 3 questions, then a plan you approve.</span></div></div><details class="ask-rp-adv disclosure" data-ask-card-advanced=""><summary class="ask-rp-adv-sum">Advanced · Claude Code · Normal guardrails · 3 agents on workflow defaults</summary><p class="ask-rp-why">UI-only change on one module.</p><div class="ask-rp-sec"><div class="ask-rp-sec-head"><span class="ask-rp-sec-title">Where it runs</span><span class="ask-rp-sec-sub">proj · branch Current (checked out) · feature worca/fix-login</span><div class="seg seg-sm ask-card-seg" role="tablist" data-min-level="advanced"><button class="ask-card-seg-btn" type="button" role="tab" data-ask-card-seg="none" aria-selected="false">No project</button><button class="ask-card-seg-btn on" type="button" role="tab" data-ask-card-seg="project" aria-selected="true">Project</button><button class="ask-card-seg-btn" type="button" role="tab" data-ask-card-seg="workspace" aria-selected="false">Workspace</button></div></div><div class="ask-rp-grid two ask-rp-adv-branch"><div class="ask-rp-field" data-min-level="advanced" data-level-keep="1" data-needs-git=""><span class="ask-rp-label">Feature branch<span class="ask-rp-hint"> · created for the run</span></span><input type="text" class="input ask-card-feature" aria-label="Feature branch" title="worca/fix-login"></div><div class="ask-rp-field" data-min-level="advanced" data-needs-git=""><span class="ask-rp-label">Run on the source branch<span class="ask-rp-hint"> · commits onto the source branch</span></span><label class="switch-row"><input type="checkbox" class="sw-input ask-card-same-source" role="switch" aria-label="Run on the source branch"><span class="switch" aria-hidden="true"></span><span class="switch-why" hidden=""></span></label></div></div><div class="ask-rp-grid wf-row"><div class="ask-rp-field"><span class="ask-rp-label">Workflow</span><select class="select ask-card-workflow" aria-label="Workflow" disabled=""><option value="wf_default">Default</option></select><span class="ask-rp-wfdesc" data-for="workflow">3 agents · 1 loop · Review → Implement, max 3 cycles</span></div><div class="ask-rp-field" data-min-level="advanced"><span class="ask-rp-label">Engine</span><select class="select ask-card-engine" aria-label="Engine"><option value="">Claude Code (default)</option><option value="claude" hidden="">Claude Code</option><option value="codex">OpenAI Codex (Beta)</option><option value="copilot">GitHub Copilot (Beta)</option><option value="cursor">Cursor (Beta)</option><option value="gemini">Gemini CLI (Beta)</option><option value="goose">Goose (Beta)</option><option value="opencode">OpenCode (Beta)</option><option value="qwen">Qwen Code (Beta)</option></select></div><div class="ask-rp-field" data-min-level="advanced" data-level-keep="1"><span class="ask-rp-label">Guardrails</span><select class="select ask-card-guardrails" aria-label="Guardrails"><option value="permissive">Permissive</option><option value="normal">Normal</option><option value="strict">Strict</option></select><span class="ask-rp-wfdesc" data-for="guardrails">Applies to every agent in this run</span></div></div><div class="ask-rp-grid wf-row"><div class="ask-rp-field" data-min-level="advanced"><span class="ask-rp-label">Pull request when done</span><select class="select ask-card-pr" aria-label="Pull request when done"><option value="">Use the setting</option><option value="none">Don't create a PR</option><option value="draft">Create a draft PR</option><option value="ready">Create a PR ready for review</option></select></div></div></div><div class="ask-rp-sec ask-rp-lane" data-min-level="expert"><div class="ask-rp-sec-head"><span class="ask-rp-sec-title">Agents</span><span class="ask-rp-sec-sub">proposed by Worca · 0 overrides of the workflow defaults</span><button class="ask-rp-mini" type="button" hidden="">Reset to proposal</button></div><div class="ask-rp-agents"><div class="ask-rp-tile" data-node-id="n_plan"><div class="ask-rp-tile-l1"><span class="ask-rp-acc violet"></span><div class="ask-rp-name"><b>Plan</b><small>step 1 · workflow default</small></div><select class="select ask-rp-model" aria-label="Model for Plan"><option value="">inherit (workflow default)</option><optgroup label="Claude sign-in"><option value="claude-opus-5-5">Opus 5.5</option><option value="claude-fable-5-1">Fable 5.1 (1M)</option><option value="claude-haiku-4-5">Haiku 4.5</option></optgroup></select><div class="ask-rp-eff unset" role="radiogroup" aria-label="Effort for Plan"><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false" disabled="">medium</button><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false" disabled="">high</button><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false" disabled="">xhigh</button><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false" disabled="">max</button></div></div><div class="ask-rp-tile-l2"><label class="switch-row ask-rp-ctl"><input type="checkbox" class="sw-input" role="switch" aria-label="Fan-out" data-ctl="fanOut"><span class="switch" aria-hidden="true"></span><span class="switch-label">Fan-out</span><span class="switch-why" hidden=""></span></label><label class="ask-rp-ctl"><span>Sub-agents</span><select class="select ask-rp-subagent" aria-label="Sub-agent model for Plan" title="Model for the sub-agents this node spawns (needs fan-out)"><option value="">subs: default (agent picks)</option><option value="sonnet" title="Always Claude's Sonnet: sub-agents don't follow your model roles">subs: Sonnet (everyday tasks)</option><option value="opus" title="Always Claude's Opus: sub-agents don't follow your model roles">subs: Opus (deep thinking)</option><option value="fable" title="Always Claude's Fable: sub-agents don't follow your model roles">subs: Fable (premium)</option><option value="auto">subs: agent picks</option><option value="inherit">subs: inherit</option></select></label><label class="switch-row ask-rp-ctl"><input type="checkbox" class="sw-input" role="switch" aria-label="Questions" data-ctl="questions"><span class="switch" aria-hidden="true"></span><span class="switch-label">Questions</span><span class="switch-why" hidden=""></span></label></div></div><div class="ask-rp-tile" data-node-id="n_impl"><div class="ask-rp-tile-l1"><span class="ask-rp-acc green"></span><div class="ask-rp-name"><b>Implement</b><small>step 2 · workflow default</small></div><select class="select ask-rp-model" aria-label="Model for Implement"><option value="">inherit (workflow default)</option><optgroup label="Claude sign-in"><option value="claude-opus-5-5">Opus 5.5</option><option value="claude-fable-5-1">Fable 5.1 (1M)</option><option value="claude-haiku-4-5">Haiku 4.5</option></optgroup></select><div class="ask-rp-eff" role="radiogroup" aria-label="Effort for Implement"><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false">medium</button><button class="ask-rp-effbtn on" type="button" role="radio" aria-checked="true">high</button><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false">xhigh</button><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false">max</button></div></div><div class="ask-rp-tile-l2"><label class="switch-row ask-rp-ctl"><input type="checkbox" class="sw-input" role="switch" aria-label="Fan-out" data-ctl="fanOut"><span class="switch" aria-hidden="true"></span><span class="switch-label">Fan-out</span><span class="switch-why" hidden=""></span></label><label class="ask-rp-ctl"><span>Sub-agents</span><select class="select ask-rp-subagent" aria-label="Sub-agent model for Implement" title="Model for the sub-agents this node spawns (needs fan-out)"><option value="">subs: default (agent picks)</option><option value="sonnet" title="Always Claude's Sonnet: sub-agents don't follow your model roles">subs: Sonnet (everyday tasks)</option><option value="opus" title="Always Claude's Opus: sub-agents don't follow your model roles">subs: Opus (deep thinking)</option><option value="fable" title="Always Claude's Fable: sub-agents don't follow your model roles">subs: Fable (premium)</option><option value="auto">subs: agent picks</option><option value="inherit">subs: inherit</option></select></label><label class="switch-row ask-rp-ctl"><input type="checkbox" class="sw-input" role="switch" aria-label="Questions" data-ctl="questions"><span class="switch" aria-hidden="true"></span><span class="switch-label">Questions</span><span class="switch-why" hidden=""></span></label></div></div><div class="ask-rp-tile" data-node-id="n_rev"><div class="ask-rp-tile-l1"><span class="ask-rp-acc peach"></span><div class="ask-rp-name"><b>Review</b><small>step 3 · workflow default</small></div><select class="select ask-rp-model" aria-label="Model for Review"><option value="">inherit (workflow default)</option><optgroup label="Claude sign-in"><option value="claude-opus-5-5">Opus 5.5</option><option value="claude-fable-5-1">Fable 5.1 (1M)</option><option value="claude-haiku-4-5">Haiku 4.5</option></optgroup></select><div class="ask-rp-eff unset" role="radiogroup" aria-label="Effort for Review"><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false" disabled="">medium</button><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false" disabled="">high</button><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false" disabled="">xhigh</button><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false" disabled="">max</button></div></div><div class="ask-rp-tile-l2"><label class="switch-row ask-rp-ctl"><input type="checkbox" class="sw-input" role="switch" aria-label="Fan-out" data-ctl="fanOut"><span class="switch" aria-hidden="true"></span><span class="switch-label">Fan-out</span><span class="switch-why" hidden=""></span></label><label class="ask-rp-ctl"><span>Sub-agents</span><select class="select ask-rp-subagent" aria-label="Sub-agent model for Review" title="Model for the sub-agents this node spawns (needs fan-out)"><option value="">subs: default (agent picks)</option><option value="sonnet" title="Always Claude's Sonnet: sub-agents don't follow your model roles">subs: Sonnet (everyday tasks)</option><option value="opus" title="Always Claude's Opus: sub-agents don't follow your model roles">subs: Opus (deep thinking)</option><option value="fable" title="Always Claude's Fable: sub-agents don't follow your model roles">subs: Fable (premium)</option><option value="auto">subs: agent picks</option><option value="inherit">subs: inherit</option></select></label></div></div><div class="ask-rp-agents-foot"><span class="ask-rp-foot-text">Runs on this project's agent settings</span><label class="switch-row ask-rp-ctl"><input type="checkbox" class="sw-input" role="switch" aria-label="Save as project defaults" data-ctl="saveDefaults"><span class="switch" aria-hidden="true"></span><span class="switch-label">Save as project defaults</span><span class="switch-why" hidden=""></span></label></div></div></div><div class="ask-rp-adv-sched"><button class="btn btn-sm btn-quiet ask-card-not-now ask-card-later" type="button" data-ask-card-schedule="" title="Start this run later" data-min-level="advanced">Schedule…</button></div></details><div class="ask-card-err"></div><footer class="ask-rp-foot"><button class="link-btn ask-card-open-np" type="button" data-ask-card-open-np="">↗ Open in New run</button><button class="btn btn-sm btn-quiet ask-card-not-now" type="button" data-ask-card-dismiss="">Not now</button><button class="btn btn-sm btn-primary" type="button" data-ask-card-start="" title=""><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l14 8-14 8V4Z"></path></svg>Start planning</button></footer></div>`;
+const GOLDEN_DIRECT_ASK_CARD = `<div class="ask-card ask-rp"><header class="ask-rp-head"><div class="ask-rp-eyebrow"><span class="ask-rp-kicker ask-rp-kicker-shape">Shaper</span><span class="ask-rp-from">from this chat</span></div><div class="ask-rp-title"><input type="text" aria-label="Run title" placeholder="Run title"><span class="ask-rp-edit">✎ click to rename</span></div><div class="ask-rp-tags"><div class="tag-input"><span class="tag-input-chips"></span><input class="input tag-input-text" placeholder="client:acme, team:web…" aria-label="Cost tags" list="tag-input-list-N"><datalist id="tag-input-list-N"></datalist><span class="hint tag-input-hint" aria-live="polite"></span></div><span class="tag-rule-pickers"></span></div></header><div class="ask-rp-sec ask-rp-shape-main"><div class="ask-rp-brief-preview">Fix the login bug</div><button class="link-btn ask-rp-brief-more" type="button" data-ask-card-brief-more="">Show brief</button><div class="ask-rp-sec ask-rp-brief-host" hidden=""><div class="ask-rp-sec-head"><span class="ask-rp-sec-title">Task brief</span><span class="ask-rp-sec-sub">what the first agent reads · Markdown ok</span><div class="ask-rp-pills"></div></div><textarea class="ask-card-brief ask-rp-brief" aria-label="Task brief" style="height: 2px;"></textarea><div class="ask-rp-brief-foot"><span><kbd>@</kbd> mention an attached file</span><span class="ask-rp-count">17 chars</span></div></div><div class="ask-card-target"><div class="ask-rp-grid two"><div class="ask-rp-field"><span class="ask-rp-label">Project</span><select class="select ask-card-project-select" aria-label="Project"><option value="/repos/proj">proj</option><option value="/repos/other">other (missing)</option></select></div><div class="ask-rp-field" data-needs-git=""><span class="ask-rp-label">Base branch</span><select class="select ask-card-source" aria-label="Source branch"><option value="">Auto (HEAD)</option><option value="main">main</option><option value="dev">dev</option></select></div></div></div><div class="ask-rp-field"><span class="ask-rp-label">Perspectives</span><div class="shape-card"><div class="shape-chips" role="group" aria-label="Perspectives"><button type="button" class="shape-chip on" data-perspective="product" title="Problem, goal, users, success criteria, out of scope." aria-pressed="true" disabled="" data-locked="1">Product</button><button type="button" class="shape-chip on" data-perspective="qa" title="Acceptance criteria as testable checks, a test plan with file names." aria-pressed="true">QA</button><button type="button" class="shape-chip on" data-perspective="security" title="Trust boundaries, inputs, secrets, permissions, abuse cases." aria-pressed="true">Security</button><button type="button" class="shape-chip-more">+ 5 more</button></div></div></div><div class="ask-rp-shape-what"><span class="ask-rp-label">What happens</span><span>Up to 3 questions, then a plan you approve.</span></div></div><details class="ask-rp-adv disclosure" data-ask-card-advanced=""><summary class="ask-rp-adv-sum">Advanced · Claude Code · Normal guardrails · 3 agents on workflow defaults</summary><p class="ask-rp-why">UI-only change on one module.</p><div class="ask-rp-sec"><div class="ask-rp-sec-head"><span class="ask-rp-sec-title">Where it runs</span><span class="ask-rp-sec-sub">proj · branch Auto (HEAD) · feature worca/fix-login</span><div class="seg seg-sm ask-card-seg" role="tablist" data-min-level="advanced"><button class="ask-card-seg-btn" type="button" role="tab" data-ask-card-seg="none" aria-selected="false">No project</button><button class="ask-card-seg-btn on" type="button" role="tab" data-ask-card-seg="project" aria-selected="true">Project</button><button class="ask-card-seg-btn" type="button" role="tab" data-ask-card-seg="workspace" aria-selected="false">Workspace</button></div></div><div class="ask-rp-grid two ask-rp-adv-branch"><div class="ask-rp-field" data-min-level="advanced" data-level-keep="1" data-needs-git=""><span class="ask-rp-label">Feature branch<span class="ask-rp-hint"> · created for the run</span></span><input type="text" class="input ask-card-feature" aria-label="Feature branch" title="worca/fix-login"></div><div class="ask-rp-field" data-min-level="advanced" data-needs-git=""><span class="ask-rp-label">Run on the source branch<span class="ask-rp-hint"> · commits onto the source branch</span></span><label class="switch-row"><input type="checkbox" class="sw-input ask-card-same-source" role="switch" aria-label="Run on the source branch"><span class="switch" aria-hidden="true"></span><span class="switch-why" hidden=""></span></label></div></div><div class="ask-rp-grid wf-row"><div class="ask-rp-field"><span class="ask-rp-label">Workflow</span><select class="select ask-card-workflow" aria-label="Workflow" disabled=""><option value="wf_default">Default</option></select><span class="ask-rp-wfdesc" data-for="workflow">3 agents · 1 loop · Review → Implement, max 3 cycles</span></div><div class="ask-rp-field" data-min-level="advanced"><span class="ask-rp-label">Engine</span><select class="select ask-card-engine" aria-label="Engine"><option value="">Claude Code (default)</option><option value="claude" hidden="">Claude Code</option><option value="codex">OpenAI Codex (Beta)</option><option value="copilot">GitHub Copilot (Beta)</option><option value="cursor">Cursor (Beta)</option><option value="gemini">Gemini CLI (Beta)</option><option value="goose">Goose (Beta)</option><option value="opencode">OpenCode (Beta)</option><option value="qwen">Qwen Code (Beta)</option></select></div><div class="ask-rp-field" data-min-level="advanced" data-level-keep="1"><span class="ask-rp-label">Guardrails</span><select class="select ask-card-guardrails" aria-label="Guardrails"><option value="permissive">Permissive</option><option value="normal">Normal</option><option value="strict">Strict</option></select><span class="ask-rp-wfdesc" data-for="guardrails">Applies to every agent in this run</span></div></div><div class="ask-rp-grid wf-row"><div class="ask-rp-field" data-min-level="advanced"><span class="ask-rp-label">Pull request when done</span><select class="select ask-card-pr" aria-label="Pull request when done"><option value="">Use the setting</option><option value="none">Don't create a PR</option><option value="draft">Create a draft PR</option><option value="ready">Create a PR ready for review</option></select></div></div></div><div class="ask-rp-sec ask-rp-lane" data-min-level="expert"><div class="ask-rp-sec-head"><span class="ask-rp-sec-title">Agents</span><span class="ask-rp-sec-sub">proposed by Worca · 0 overrides of the workflow defaults</span><button class="ask-rp-mini" type="button" hidden="">Reset to proposal</button></div><div class="ask-rp-agents"><div class="ask-rp-tile" data-node-id="n_plan"><div class="ask-rp-tile-l1"><span class="ask-rp-acc violet"></span><div class="ask-rp-name"><b>Plan</b><small>step 1 · workflow default</small></div><select class="select ask-rp-model" aria-label="Model for Plan"><option value="">inherit (workflow default)</option><optgroup label="Claude sign-in"><option value="claude-opus-5-5">Opus 5.5</option><option value="claude-fable-5-1">Fable 5.1 (1M)</option><option value="claude-haiku-4-5">Haiku 4.5</option></optgroup></select><div class="ask-rp-eff unset" role="radiogroup" aria-label="Effort for Plan"><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false" disabled="">medium</button><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false" disabled="">high</button><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false" disabled="">xhigh</button><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false" disabled="">max</button></div></div><div class="ask-rp-tile-l2"><label class="switch-row ask-rp-ctl"><input type="checkbox" class="sw-input" role="switch" aria-label="Fan-out" data-ctl="fanOut"><span class="switch" aria-hidden="true"></span><span class="switch-label">Fan-out</span><span class="switch-why" hidden=""></span></label><label class="ask-rp-ctl"><span>Sub-agents</span><select class="select ask-rp-subagent" aria-label="Sub-agent model for Plan" title="Model for the sub-agents this node spawns (needs fan-out)"><option value="">subs: default (agent picks)</option><option value="sonnet" title="Always Claude's Sonnet: sub-agents don't follow your model roles">subs: Sonnet (everyday tasks)</option><option value="opus" title="Always Claude's Opus: sub-agents don't follow your model roles">subs: Opus (deep thinking)</option><option value="fable" title="Always Claude's Fable: sub-agents don't follow your model roles">subs: Fable (premium)</option><option value="auto">subs: agent picks</option><option value="inherit">subs: inherit</option></select></label><label class="switch-row ask-rp-ctl"><input type="checkbox" class="sw-input" role="switch" aria-label="Questions" data-ctl="questions"><span class="switch" aria-hidden="true"></span><span class="switch-label">Questions</span><span class="switch-why" hidden=""></span></label></div></div><div class="ask-rp-tile" data-node-id="n_impl"><div class="ask-rp-tile-l1"><span class="ask-rp-acc green"></span><div class="ask-rp-name"><b>Implement</b><small>step 2 · workflow default</small></div><select class="select ask-rp-model" aria-label="Model for Implement"><option value="">inherit (workflow default)</option><optgroup label="Claude sign-in"><option value="claude-opus-5-5">Opus 5.5</option><option value="claude-fable-5-1">Fable 5.1 (1M)</option><option value="claude-haiku-4-5">Haiku 4.5</option></optgroup></select><div class="ask-rp-eff" role="radiogroup" aria-label="Effort for Implement"><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false">medium</button><button class="ask-rp-effbtn on" type="button" role="radio" aria-checked="true">high</button><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false">xhigh</button><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false">max</button></div></div><div class="ask-rp-tile-l2"><label class="switch-row ask-rp-ctl"><input type="checkbox" class="sw-input" role="switch" aria-label="Fan-out" data-ctl="fanOut"><span class="switch" aria-hidden="true"></span><span class="switch-label">Fan-out</span><span class="switch-why" hidden=""></span></label><label class="ask-rp-ctl"><span>Sub-agents</span><select class="select ask-rp-subagent" aria-label="Sub-agent model for Implement" title="Model for the sub-agents this node spawns (needs fan-out)"><option value="">subs: default (agent picks)</option><option value="sonnet" title="Always Claude's Sonnet: sub-agents don't follow your model roles">subs: Sonnet (everyday tasks)</option><option value="opus" title="Always Claude's Opus: sub-agents don't follow your model roles">subs: Opus (deep thinking)</option><option value="fable" title="Always Claude's Fable: sub-agents don't follow your model roles">subs: Fable (premium)</option><option value="auto">subs: agent picks</option><option value="inherit">subs: inherit</option></select></label><label class="switch-row ask-rp-ctl"><input type="checkbox" class="sw-input" role="switch" aria-label="Questions" data-ctl="questions"><span class="switch" aria-hidden="true"></span><span class="switch-label">Questions</span><span class="switch-why" hidden=""></span></label></div></div><div class="ask-rp-tile" data-node-id="n_rev"><div class="ask-rp-tile-l1"><span class="ask-rp-acc peach"></span><div class="ask-rp-name"><b>Review</b><small>step 3 · workflow default</small></div><select class="select ask-rp-model" aria-label="Model for Review"><option value="">inherit (workflow default)</option><optgroup label="Claude sign-in"><option value="claude-opus-5-5">Opus 5.5</option><option value="claude-fable-5-1">Fable 5.1 (1M)</option><option value="claude-haiku-4-5">Haiku 4.5</option></optgroup></select><div class="ask-rp-eff unset" role="radiogroup" aria-label="Effort for Review"><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false" disabled="">medium</button><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false" disabled="">high</button><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false" disabled="">xhigh</button><button class="ask-rp-effbtn" type="button" role="radio" aria-checked="false" disabled="">max</button></div></div><div class="ask-rp-tile-l2"><label class="switch-row ask-rp-ctl"><input type="checkbox" class="sw-input" role="switch" aria-label="Fan-out" data-ctl="fanOut"><span class="switch" aria-hidden="true"></span><span class="switch-label">Fan-out</span><span class="switch-why" hidden=""></span></label><label class="ask-rp-ctl"><span>Sub-agents</span><select class="select ask-rp-subagent" aria-label="Sub-agent model for Review" title="Model for the sub-agents this node spawns (needs fan-out)"><option value="">subs: default (agent picks)</option><option value="sonnet" title="Always Claude's Sonnet: sub-agents don't follow your model roles">subs: Sonnet (everyday tasks)</option><option value="opus" title="Always Claude's Opus: sub-agents don't follow your model roles">subs: Opus (deep thinking)</option><option value="fable" title="Always Claude's Fable: sub-agents don't follow your model roles">subs: Fable (premium)</option><option value="auto">subs: agent picks</option><option value="inherit">subs: inherit</option></select></label></div></div><div class="ask-rp-agents-foot"><span class="ask-rp-foot-text">Runs on this project's agent settings</span><label class="switch-row ask-rp-ctl"><input type="checkbox" class="sw-input" role="switch" aria-label="Save as project defaults" data-ctl="saveDefaults"><span class="switch" aria-hidden="true"></span><span class="switch-label">Save as project defaults</span><span class="switch-why" hidden=""></span></label></div></div></div><div class="ask-rp-adv-sched"><button class="btn btn-sm btn-quiet ask-card-not-now ask-card-later" type="button" data-ask-card-schedule="" title="Start this run later" data-min-level="advanced">Schedule…</button></div></details><div class="ask-card-err"></div><footer class="ask-rp-foot"><button class="link-btn ask-card-open-np" type="button" data-ask-card-open-np="">↗ Open in New run</button><button class="btn btn-sm btn-quiet ask-card-not-now" type="button" data-ask-card-dismiss="">Not now</button><button class="btn btn-sm btn-primary" type="button" data-ask-card-start="" title=""><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l14 8-14 8V4Z"></path></svg>Start planning</button></footer></div>`;
 
 // A direct Shaper card (card.shape), medium or large: Shape requirements is the only start
 // button, under today's small card without Perspectives and What happens. Small or no size: today's card plus the facts line.
@@ -3265,7 +3280,7 @@ async function withSentCard({ card, role = null, lead = null, flags = 'shaperSma
   } finally { globalThis.fetch = realFetch; }
 }
 const roleRow = (cardEl) => cardEl.querySelector('.shape-card .rd-kv-row');
-const CARDS_UNDER_FLAG = [['a nudged card', { nudge: REQ_NUDGE }], ['a direct card', { shape: DIRECT_SHAPE }]];
+const CARDS_UNDER_FLAG = [['a direct card', { shape: DIRECT_SHAPE }]];
 
 test('ask-panel-card: Compliance sent, the profile cleared: the card reads Compliance and Shape requirements starts a Compliance-led run (R-qa-8, R-arch-5)', async () => {
   await checkRows(CARDS_UNDER_FLAG.map(([name, card]) => shapeRow(name, () => withSentCard({ card, role: 'compliance', lead: null }, async ({ ctx, rec, card: cardEl }) => {
@@ -3310,7 +3325,7 @@ test('ask-panel-card: no role sent: the picker is the first fact row, Shape requ
 });
 
 test('ask-panel-card: no role sent, a QA pick on the card: the click reads no profile, saves the pick once and starts with it (R-arch-8)', async () => {
-  await withSentCard({ card: { nudge: REQ_NUDGE }, role: null, lead: 'architect' }, async ({ ctx, rec, card: cardEl }) => {
+  await withSentCard({ card: { shape: DIRECT_SHAPE }, role: null, lead: 'architect' }, async ({ ctx, rec, card: cardEl }) => {
     const pickBtn = roleRow(cardEl())?.querySelector('.shape-lead-pick');
     assert.equal(pickBtn?.textContent, 'Engineering', 'the saved lead presets the first fact row');
     pickBtn.click();
@@ -3327,7 +3342,7 @@ test('ask-panel-card: no role sent, a QA pick on the card: the click reads no pr
 });
 
 test('ask-panel-card: flag off, a message that carries a role line changes nothing: the sentence, and blocked until a lead (R-arch-1)', async () => {
-  await withSentCard({ card: { nudge: REQ_NUDGE }, role: 'compliance', lead: null, flags: '' }, async ({ ctx, rec, card: cardEl }) => {
+  await withSentCard({ card: { shape: DIRECT_SHAPE }, role: 'compliance', lead: null, flags: '' }, async ({ ctx, rec, card: cardEl }) => {
     assert.equal(cardEl().querySelector('.shape-lead-facts'), null);
     assert.match(cardEl().querySelector('.shape-lead-line').textContent, /^You lead as pick a role, supported by /);
     const shapeBtn = cardEl().querySelector('[data-ask-card-shape]');
@@ -3346,10 +3361,10 @@ const targetSubOf = (cardEl) => cardEl.querySelector('.ask-rp-sec-head .ask-rp-s
 const pickBranch = (ctx, sel, value) => { sel.value = value; sel.dispatchEvent(new ctx.window.Event('change', { bubbles: true })); };
 const typeInto = (ctx, inp, value) => { inp.value = value; inp.dispatchEvent(new ctx.window.Event('input', { bubbles: true })); };
 
-test('source branch, project card under ask: the field asks for a branch, every start button waits, a pick lifts it in the same event', async () => {
+test('source branch, project card under require: the field asks for a branch, every start button waits, a pick lifts it in the same event', async () => {
   await checkRows([
     { name: 'ask: Pick a branch…, branch not picked, Start and Schedule… off, the exact hint, aria-describedby', run: async () => {
-      const rec = { sourceBranchMode: 'ask' };
+      const rec = { sourceBranchMode: 'require' };
       const ctx = await openWithCard(PROJECT_CARD, rec);
       const cardEl = ctx.doc.querySelector('.ask-card');
       const sel = srcSelOf(cardEl);
@@ -3375,8 +3390,8 @@ test('source branch, project card under ask: the field asks for a branch, every 
       start.click(); await ctx.tick(); await ctx.tick();
       assert.equal(rec.runBodies[0].sourceBranch, 'dev');
     } },
-    { name: 'R-ux-7: at Simple the field is kept visible under ask; under current it is Advanced with no keep', run: async () => {
-      const ask = await openWithCard(PROJECT_CARD, { sourceBranchMode: 'ask' });
+    { name: 'R-ux-7: at Simple the field is kept visible under require; under current it is Advanced with no keep', run: async () => {
+      const ask = await openWithCard(PROJECT_CARD, { sourceBranchMode: 'require' });
       ask.doc.documentElement.dataset.level = 'simple';
       const f = srcFieldOf(ask.doc.querySelector('.ask-card'));
       assert.equal(f.dataset.levelKeep, '1');
@@ -3387,30 +3402,54 @@ test('source branch, project card under ask: the field asks for a branch, every 
       assert.equal(g.dataset.minLevel, 'advanced');
       assert.equal('levelKeep' in g.dataset, false);
     } },
-    { name: 'R-ux-8: no hint under current, nor on a proposed-branch card under ask', run: async () => {
+    { name: 'R-ux-8: no hint under current, nor on a proposed-branch card under require', run: async () => {
       const cur = await openWithCard(PROJECT_CARD, {});
       assert.equal(branchHint(cur.doc.querySelector('.ask-card')), null);
       assert.equal(cur.doc.querySelector('[data-ask-card-start]').disabled, false);
-      const named = await openWithCard({ ...PROJECT_CARD, sourceBranch: 'main' }, { sourceBranchMode: 'ask' });
+      const named = await openWithCard({ ...PROJECT_CARD, sourceBranch: 'main' }, { sourceBranchMode: 'require' });
       const cardEl = named.doc.querySelector('.ask-card');
       assert.equal(branchHint(cardEl), null);
       assert.equal(srcSelOf(cardEl).value, 'main');
       assert.equal(cardEl.querySelector('[data-ask-card-start]').disabled, false);
     } },
+    { name: 'one branch: preselected under require (Start enabled); Auto keeps the placeholder', run: async () => {
+      const req = await openWithCard(PROJECT_CARD, { sourceBranchMode: 'require', branches: ['main'] });
+      const cardEl = req.doc.querySelector('.ask-card');
+      assert.equal(srcSelOf(cardEl).value, 'main');
+      assert.equal(branchHint(cardEl), null);
+      assert.equal(cardEl.querySelector('[data-ask-card-start]').disabled, false);
+      const cur = await openWithCard(PROJECT_CARD, { branches: ['main'] });
+      assert.equal(srcSelOf(cur.doc.querySelector('.ask-card')).value, '');
+    } },
     { name: 'the empty and failed hints point to the chat; the project-layer hint names the project Settings', run: async () => {
-      const empty = await openWithCard(PROJECT_CARD, { sourceBranchMode: 'ask', branches: [] });
+      const empty = await openWithCard(PROJECT_CARD, { sourceBranchMode: 'require', branches: [] });
       assert.equal(branchHint(empty.doc.querySelector('.ask-card')).textContent, 'No branches found. Ask in the chat which branch to use.');
-      const failed = await openWithCard(PROJECT_CARD, { sourceBranchMode: 'ask', branchesFail: true });
+      const failed = await openWithCard(PROJECT_CARD, { sourceBranchMode: 'require', branchesFail: true });
       assert.equal(branchHint(failed.doc.querySelector('.ask-card')).textContent, 'Could not load the branches. Ask in the chat which branch to use.');
       const proj = await openWithCard(PROJECT_CARD, { sourceBranchMode: 'require', sourceBranchSource: 'project' });
       assert.equal(branchHint(proj.doc.querySelector('.ask-card')).textContent,
         "Pick a source branch to start this run. Set in this project's Settings › Chat › Chat runs: source branch.");
     } },
-    { name: 'D12: a failed run-defaults read counts as ask', run: async () => {
+    { name: 'a failed run-defaults read leaves Start available (the server re-checks on Start)', run: async () => {
       const ctx = await openWithCard(PROJECT_CARD, { gateFail: true });
       const cardEl = ctx.doc.querySelector('.ask-card');
-      assert.equal(cardEl.querySelector('[data-ask-card-start]').disabled, true);
-      assert.equal(branchHint(cardEl).textContent, PICK_HINT);
+      assert.equal(cardEl.querySelector('[data-ask-card-start]').disabled, false);
+      assert.equal(branchHint(cardEl), null);
+    } },
+    { name: 'fresh project: Start is available with no branch pick', run: async () => {
+      const ctx = await openWithCard(PROJECT_CARD, { current: 'feat/x' });
+      const cardEl = ctx.doc.querySelector('.ask-card');
+      assert.equal(cardEl.querySelector('[data-ask-card-start]').disabled, false);
+      assert.equal(srcSelOf(cardEl).options[0].textContent, 'Auto (HEAD): feat/x');
+    } },
+    { name: 'Chat decides reads like Auto (HEAD); fixed: the source option reads Fixed branch: release/x', run: async () => {
+      const decide = await openWithCard(PROJECT_CARD, { current: 'feat/x', sourceBranchMode: 'decide' });
+      assert.equal(srcSelOf(decide.doc.querySelector('.ask-card')).options[0].textContent, 'Auto (HEAD): feat/x');
+      const fixed = await openWithCard(PROJECT_CARD, { sourceBranchMode: 'fixed', sourceBranchFixed: 'release/x' });
+      const cardEl = fixed.doc.querySelector('.ask-card');
+      assert.equal(srcSelOf(cardEl).options[0].textContent, 'Fixed branch: release/x');
+      assert.equal(cardEl.querySelector('[data-ask-card-start]').disabled, false);
+      assert.match(targetSubOf(cardEl), / · branch Fixed branch: release\/x · feature /);
     } },
   ]);
 });
@@ -3428,14 +3467,14 @@ test('source branch, current: names the checked-out branch; Start waits for the 
   assert.doesNotMatch(targetSubOf(cardEl), /branch/, 'no branch words while loading');
   release();
   for (let i = 0; i < 4; i++) await ctx.tick();
-  assert.equal(sel.options[0].textContent, 'Current (checked out): feat/x');
-  assert.match(targetSubOf(cardEl), / · branch Current \(checked out\): feat\/x · feature /);
+  assert.equal(sel.options[0].textContent, 'Auto (HEAD): feat/x');
+  assert.match(targetSubOf(cardEl), / · branch Auto \(HEAD\): feat\/x · feature /);
   assert.equal(start.disabled, false);
   assert.equal(branchHint(cardEl), null);
 });
 
 test('source branch: a project change on the card to an ask project drops the branch and disables Start', async () => {
-  const rec = { sourceBranchMode: (dir) => (dir === '/repos/other' ? 'ask' : 'current') };
+  const rec = { sourceBranchMode: (dir) => (dir === '/repos/other' ? 'require' : 'current') };
   const ctx = await openWithCard({ ...PROJECT_CARD, sourceBranch: 'main' }, rec);
   const cardEl = ctx.doc.querySelector('.ask-card');
   const start = cardEl.querySelector('[data-ask-card-start]');
@@ -3451,7 +3490,7 @@ test('source branch: a project change on the card to an ask project drops the br
 test('source branch: no blocker clears another (tag, startCard finally, workflow reset, Change… pick)', async () => {
   await checkRows([
     { name: 'an enforced tag still missing keeps Start off after a branch is picked', run: async () => {
-      const rec = { sourceBranchMode: 'ask', tagRules: { source: 'settings', home: null, enforce: true, prefill: [], dims: [CC_DIM] } };
+      const rec = { sourceBranchMode: 'require', tagRules: { source: 'settings', home: null, enforce: true, prefill: [], dims: [CC_DIM] } };
       const { ctx, card } = await openFlagged({ ...PROJECT_CARD }, rec);
       await ctx.tick(); await ctx.tick();
       const start = card.querySelector('[data-ask-card-start]');
@@ -3460,7 +3499,7 @@ test('source branch: no blocker clears another (tag, startCard finally, workflow
       assert.equal(start.title, 'Add Cost centre to start');
     } },
     { name: 'startCard finally after a refused POST keeps the branch gate', run: async () => {
-      const rec = { sourceBranchMode: 'ask', runResponse: { ok: false, status: 403, json: async () => ({ error: 'cost limit' }) } };
+      const rec = { sourceBranchMode: 'require', runResponse: { ok: false, status: 403, json: async () => ({ error: 'cost limit' }) } };
       const ctx = await openWithCard(PROJECT_CARD, rec);
       const cardEl = ctx.doc.querySelector('.ask-card');
       const start = cardEl.querySelector('[data-ask-card-start]');
@@ -3472,7 +3511,7 @@ test('source branch: no blocker clears another (tag, startCard finally, workflow
       assert.equal(start.disabled, true, 'the finally never re-enables a branchless Start');
     } },
     { name: 'the workflow change reset keeps the branch gate', run: async () => {
-      const ctx = await openWithCard({ ...PROJECT_CARD, workflowId: 'wf_gone' }, { sourceBranchMode: 'ask' });
+      const ctx = await openWithCard({ ...PROJECT_CARD, workflowId: 'wf_gone' }, { sourceBranchMode: 'require' });
       const cardEl = ctx.doc.querySelector('.ask-card');
       const wf = cardEl.querySelector('.ask-card-workflow');
       pickBranch(ctx, wf, 'wf_default');
@@ -3481,7 +3520,7 @@ test('source branch: no blocker clears another (tag, startCard finally, workflow
       assert.equal(cardEl.querySelector('[data-ask-card-start]').disabled, false);
     } },
     { name: 'a proposed after + sourceFromPrevious card: Schedule enabled under ask, Start now waits; a Change… pick to a time gates Schedule', run: async () => {
-      const ctx = await openWithCard({ ...PROJECT_CARD, schedule: AFTER_S }, { sourceBranchMode: 'ask' });
+      const ctx = await openWithCard({ ...PROJECT_CARD, schedule: AFTER_S }, { sourceBranchMode: 'require' });
       const cardEl = ctx.doc.querySelector('.ask-card');
       const go = cardEl.querySelector('[data-ask-card-start]');
       assert.equal(go.disabled, false, 'Schedule starts on the previous run\'s branch');
@@ -3518,15 +3557,15 @@ test('source branch: a server 400 source-branch-required on a current-painted ca
 });
 
 test('source branch: Folder projects and git off are never blocked for a branch, under ask', async () => {
-  const folder = await openWithCard({ ...PROJECT_CARD }, { sourceBranchMode: 'ask', projects: [{ name: 'proj', path: '/repos/proj', exists: true, vcs: 'none' }] });
+  const folder = await openWithCard({ ...PROJECT_CARD }, { sourceBranchMode: 'require', projects: [{ name: 'proj', path: '/repos/proj', exists: true, vcs: 'none' }] });
   assert.equal(folder.doc.querySelector('[data-ask-card-start]').disabled, false);
   assert.equal(branchHint(folder.doc.querySelector('.ask-card')), null);
-  const off = await openWithCard({ ...PROJECT_CARD }, { sourceBranchMode: 'ask' }, { git: 'off' });
+  const off = await openWithCard({ ...PROJECT_CARD }, { sourceBranchMode: 'require' }, { git: 'off' });
   assert.equal(off.doc.querySelector('[data-ask-card-start]').disabled, false);
 });
 
 test('source branch: the Shaper direct card under ask — Shape requirements aria-disabled and inert, Schedule… off', async () => {
-  const rec = { sourceBranchMode: 'ask' };
+  const rec = { sourceBranchMode: 'require' };
   const { ctx, cardEl } = await openDirect(DIRECT_SHAPE, rec, { lead: 'qa' });
   const shapeBtn = cardEl.querySelector('[data-ask-card-shape]');
   assert.equal(shapeBtn.getAttribute('aria-disabled'), 'true');
@@ -3545,7 +3584,7 @@ test('source branch: the Shaper direct card under ask — Shape requirements ari
 test('source branch, workspace card: the members that need a branch, the default covers them, a 400 repaints', async () => {
   await checkRows([
     { name: 'needs [proj]: placeholders, the hint, Start off, the members details closed, the default input described', run: async () => {
-      const rec = { sourceBranchMode: 'ask', sourceBranchNeeds: ['proj-00000001'] };
+      const rec = { sourceBranchMode: 'require', sourceBranchNeeds: ['proj-00000001'] };
       const ctx = await openWithCard(WS_CARD, rec);
       for (let i = 0; i < 3; i++) await ctx.tick();
       const cardEl = ctx.doc.querySelector('.ask-card');
@@ -3567,7 +3606,7 @@ test('source branch, workspace card: the members that need a branch, the default
       assert.equal(rec.runBodies[0].sourceBranch, 'main');
     } },
     { name: 'typing only the member\'s own input also covers it', run: async () => {
-      const ctx = await openWithCard(WS_CARD, { sourceBranchMode: 'ask', sourceBranchNeeds: ['proj-00000001'] });
+      const ctx = await openWithCard(WS_CARD, { sourceBranchMode: 'require', sourceBranchNeeds: ['proj-00000001'] });
       for (let i = 0; i < 3; i++) await ctx.tick();
       const cardEl = ctx.doc.querySelector('.ask-card');
       typeInto(ctx, cardEl.querySelector('.ask-card-member-src[data-project-key="proj-00000001"]'), 'dev');
@@ -3596,7 +3635,7 @@ test('source branch, workspace card: the members that need a branch, the default
     { name: 'the members hint always names the project\'s Settings, whatever the sources', run: async () => {
       const where = "Pick a source branch for: proj, lib. Set in this project's Settings › Chat › Chat runs: source branch.";
       for (const rec of [{ sourceBranchSources: { 'proj-00000001': 'project', 'lib-00000002': 'default' } }, { sourceBranchSource: 'default' }, { sourceBranchSource: 'project' }]) {
-        const ctx = await openWithCard(WS_CARD, { sourceBranchMode: 'ask', ...rec });
+        const ctx = await openWithCard(WS_CARD, { sourceBranchMode: 'require', ...rec });
         for (let i = 0; i < 3; i++) await ctx.tick();
         assert.equal(branchHint(ctx.doc.querySelector('.ask-card')).textContent, where, JSON.stringify(rec));
       }

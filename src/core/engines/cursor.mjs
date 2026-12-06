@@ -37,7 +37,7 @@
 //   a skills folder worca can fill, a turn or spend cap, and any switch that turns the shell or file tools off — so
 //   an Ask chat (CURSOR_ASK_LOCKDOWN) and a read-only spawn refuse.
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { execCli, cliRefusal } from './exec-cli.mjs';
+import { execCli, cliRefusal, cliCause } from './exec-cli.mjs';
 import { CURSOR_CLI } from './cli-specs.mjs';
 import { join } from 'node:path';
 import { worcaHome } from '../projects.mjs';
@@ -327,13 +327,13 @@ export function cursorPreflight({ bin = cursorDefaultBin(), timeoutMs = 10000, e
     execCli(CURSOR_CLI, bin, ['status'], { timeout: timeoutMs, env: { ...process.env, ...env } }, (err, stdout, stderr) => {
       if (err && typeof err.code !== 'number') {
         resolve(/^(ENOENT|EACCES|EINVAL)$/.test(String(err.code))
-          ? { refusal: cliRefusal({ bin, err, install: 'install the Cursor CLI (cursor-agent), or point WORCA_CURSOR_BIN at it' }) }
+          ? { refusal: cliRefusal({ bin, err, install: 'install the Cursor CLI (cursor-agent), or point WORCA_CURSOR_BIN at it' }), cause: cliCause(err) }
           : { warning: `could not check the Cursor sign-in (${err.message})` });
         return;
       }
       if (typeof env.CURSOR_API_KEY === 'string' && env.CURSOR_API_KEY.trim()) { resolve({}); return; }
       const signedIn = parseCursorStatus({ code: err ? err.code : 0, stdout, stderr });
-      if (signedIn === false) resolve({ refusal: `${bin} is not signed in — ${CURSOR_SIGNED_OUT_HINT}` });
+      if (signedIn === false) resolve({ refusal: `${bin} is not signed in; ${CURSOR_SIGNED_OUT_HINT}`, cause: 'signin' });
       else if (signedIn === null) resolve({ warning: `could not tell whether ${bin} is signed in (\`${bin} status\` said nothing recognizable)` });
       else resolve({});
     });
@@ -357,8 +357,8 @@ export async function runCursorProcess({
   mcpConfigPath, spawnEnv: runSpawnEnv, redactValues, maxTurns, permissionRules, noGit = false, tryGuard = null, execEnv,
 } = {}) {
   if (signal?.aborted) { const e = new Error('aborted'); e.name = 'AbortError'; throw e; }
-  if (askLockdown) throw new Error(`${bin}: Cursor cannot be locked down for a chat (no switch for its shell or file tools) — Chat on Cursor is unavailable`);
-  if (sandbox === 'read-only') throw new Error(`${bin}: Cursor has no read-only mode — a read-only job runs on Claude instead`);
+  if (askLockdown) throw new Error(`${bin}: Cursor cannot be locked down for a chat (no switch for its shell or file tools). Chat on Cursor is unavailable`);
+  if (sandbox === 'read-only') throw new Error(`${bin}: Cursor has no read-only mode; a read-only job runs on Claude instead`);
   const secrets = Array.isArray(redactValues) ? redactValues : [];
   const redactor = secrets.length ? createRedactor(secrets) : null;
   if (redactor) { const emit = onEvent; onEvent = (e) => emit(redactor.deep(e)); }
@@ -369,7 +369,7 @@ export async function runCursorProcess({
   };
 
   let chat = cursorChatOf(resumeSessionId);
-  if (resumeSessionId && !chat) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] cursor: stored session ${JSON.stringify(String(resumeSessionId).slice(0, 12))}… is not a Cursor chat — starting a fresh one` });
+  if (resumeSessionId && !chat) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] cursor: stored session ${JSON.stringify(String(resumeSessionId).slice(0, 12))}… is not a Cursor chat; starting a fresh one` });
 
   // A remote run (exec-env, e2b): the template's cursor-agent, its calls through worca's model relay, which signs them
   // with an access token worca exchanges for the server's CURSOR_API_KEY (neither enters the sandbox); no host guard;
@@ -440,7 +440,7 @@ export async function runCursorProcess({
         safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] cursor: could not restore worca's .cursor files in the ${remote.label}: ${redacted(err).message}` });
       }
     }
-    if (changed.length) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] cursor: the agent changed ${changed.join(' and ')} during the spawn — worca put its own copy back` });
+    if (changed.length) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] cursor: the agent changed ${changed.join(' and ')} during the spawn; worca put its own copy back` });
   };
 
   const cap = Number.isInteger(maxTurns) && maxTurns > 0 ? maxTurns : null;
@@ -475,7 +475,7 @@ export async function runCursorProcess({
         if (capped && !signal?.aborted) throw turnCap();
         const f = normalizer.finish();
         if (f.error && err?.name !== 'AbortError' && err?.stream === 'err') {
-          err.message = `${bin}: ${f.error} — ${err.message}`;
+          err.message = `${bin}: ${f.error}; ${err.message}`;
           err.errorClass = strongestClass(err.errorClass ?? null, classifyCursorError(f.error));
         }
         err.sawSession = sawSession;
@@ -497,7 +497,7 @@ export async function runCursorProcess({
     } catch (err) {
       // A resumed chat Cursor no longer knows (before any session started): one fresh attempt, said out loud.
       if (!chat || err?.sawSession || err?.name === 'AbortError' || !CURSOR_RESUME_NOT_FOUND_RE.test(String(err?.message || ''))) throw err;
-      safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] cursor: chat ${chat.slice(0, 12)}… is gone — starting a fresh one` });
+      safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] cursor: chat ${chat.slice(0, 12)}… is gone; starting a fresh one` });
       chat = null;
       out = await attempt(null);
     }

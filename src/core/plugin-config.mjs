@@ -183,7 +183,7 @@ export async function deleteProfile(name, id) {
   // enrolled "default" before the reservation existed: deleting it would strip
   // the shared bucket (chat-channel config, model secrets, migrated legacy
   // data) out of all three files.
-  if (pid === DEFAULT_PROFILE) throw new Error(`profile id "${DEFAULT_PROFILE}" is reserved — its bucket backs every profile-less read`);
+  if (pid === DEFAULT_PROFILE) throw new Error(`profile id "${DEFAULT_PROFILE}" is reserved; its bucket backs every profile-less read`);
   const vault = await storeVault();
   const f = files(name);
   // From here to the last write: one sync section (no await between read and write).

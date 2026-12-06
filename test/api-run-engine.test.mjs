@@ -4,12 +4,11 @@
 // registered — or starts cleanly once the consent is given.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 // after hooks run FIFO: every run's launch (preflight's pip3 probes write into the sandbox HOME) settles
 // before useTempHome swaps WORCA_HOME and before the file's own after() deletes HOME.
@@ -34,8 +33,8 @@ async function untilSettled(runId, ms = 90000) {
 let projectDir;
 
 before(async () => {
-  sandboxHome = await mkdtemp(join(tmpdir(), 'worca-cc-engapi-home-'));
-  projectsRoot = await mkdtemp(join(tmpdir(), 'worca-cc-engapi-proot-'));
+  sandboxHome = tmpDir('worca-cc-engapi-home-');
+  projectsRoot = tmpDir('worca-cc-engapi-proot-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_PROJECTS_ROOT', 'WORCA_MOCK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';

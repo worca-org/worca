@@ -60,9 +60,10 @@ const stateFrame = (over = {}) => ({ type: 'state', runId: 'r1', id: 'p1', statu
   sessionHosts: { s1: {} }, branch: { source: 'main', feature: 'worca-cc/dark-p1', worktreeDir: '/tmp/wt' }, ...over });
 
 /** jsdom does no layout: a width for every run-page tab and its More button, a bar as wide as the test says, and a
- *  ResizeObserver and frames the test drives. All ten tabs draw 700px. */
+ *  ResizeObserver and frames the test drives. All ten tabs draw 700px; with Memory (a run that changed memory), eleven
+ *  draw 775px. */
 function fakeLayout(window) {
-  const widths = { overview: 80, task: 50, diff: 70, artifacts: 100, qa: 55, clarify: 55, logs: 55, actions: 70, workflow: 80, sessions: 80, agents: 60 };
+  const widths = { overview: 80, task: 50, diff: 70, artifacts: 100, memory: 75, qa: 55, clarify: 55, logs: 55, actions: 70, workflow: 80, sessions: 80, agents: 60 };
   let room = 0;
   const bars = (node) => node.classList.contains('rd-tabs') || node.classList.contains('hd-tabs');
   Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return bars(this) ? room : 0; } });
@@ -245,9 +246,12 @@ test('a deep link into the last tab: lit in its place when wide, drawn just befo
   } })));
 });
 
-test('a click on the live graph opens Workflow in its table place', async () => {
-  const p = await openLive();
-  click(p.window, p.doc.querySelector('#run-detail .rd-live'));
+/** A v2 manifest: without a graph the Live workflow card is hidden (run page restyle 12). */
+const CARD_MANIFEST = { version: 2, template: { id: 'wf', name: 'WF' }, graph: { nodes: [{ id: 'n_impl', kind: 'agent', key: 'implementer',
+  label: 'Implement', color: 'blue', x: 0, y: 0, ports: { inputs: [], outputs: [], await: true } }], wires: [] } };
+test('the card\'s link opens Workflow in its table place', async () => {
+  const p = await openLive({ state: { stepper: CARD_MANIFEST } });
+  click(p.window, p.doc.querySelector('#run-detail .rwf-link-head'));
   await p.ctx.settle(6);
   assert.equal(p.active(), 'workflow');
   allOnLine(p, LIVE_ROW);
@@ -436,4 +440,176 @@ test('the run headers have no box and sit on the body\'s edges; .pd-header keeps
   assert.equal(rule('runs/running-detail-tab.css', '.tabs > .tab[data-overflow]:not(.active)').display, 'none');
   // The run pages' line never scrolls; the group and feature pages wear .rd-tabs too and never fold, so they keep theirs.
   assert.equal(rule('runs/running-detail-tab.css', '.tabs:is(.rd-tabs,.hd-tabs):not(.gpage-tabs)')['overflow-x'], 'hidden');
+});
+
+// --- run page restyle 11 (C9): the Memory tab on the line -------------------------------------------------------------
+
+const MEMORY = { changes: [{ executionId: 'x:n_impl:1', nodeId: 'n_impl', agentKey: 'implementer',
+  added: [{ scope: 'global', name: 'a' }, { scope: 'global', name: 'b' }], modified: [], deleted: [], rejected: [], failed: [] }], totals: {} };
+const withMemory = (row) => [...row.slice(0, row.indexOf('artifacts') + 1), 'memory', ...row.slice(row.indexOf('artifacts') + 1)];
+
+test('Memory: right after Artifacts on both pages when the run changed memory; it folds under More like any tab, its row with the brain and the count', async () => {
+  await checkRows([
+    { name: 'live', open: () => openLive({ state: { memory: MEMORY }, layout: true }), row: LIVE_ROW },
+    { name: 'saved', open: () => openSaved({ detail: { ...SAVED, memory: MEMORY }, layout: true }), row: SAVED_ROW },
+  ].map(({ name, open, row }) => ({ name, run: async () => {
+    const p = await open();
+    p.resize(1200);
+    allOnLine(p, withMemory(row));
+    p.resize(775);
+    allOnLine(p, withMemory(row));
+    p.resize(NARROW);
+    assert.ok(p.btn('memory').hasAttribute('data-overflow'), 'it folds');
+    assert.ok(p.menu().includes('Memory 2'), 'its row carries the count');
+    click(p.window, p.more());
+    assert.match(p.item('Memory').querySelector('svg').innerHTML, /M12 5a3 3 0 1 0-5\.997\.125/, 'the brain glyph');
+    click(p.window, p.item('Memory'));
+    for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
+    assert.equal(p.active(), 'memory');
+    assert.equal(p.doc.querySelectorAll(`${name === 'live' ? '#run-detail .rd-sec' : '#hist-detail .hd-sec'}[data-sec="memory"] .rmem-row`).length, 2);
+  } })));
+});
+
+test('Memory: a narrow bar with More focused, or an item of its open menu, or a tab the rebuild drops: the focus lands on More', async () => {
+  await checkRows([
+    { name: 'More focused', run: async () => {
+      const p = await openLive({ layout: true });
+      p.resize(NARROW);
+      p.more().focus();
+      p.ctx.dispatch(stateFrame({ memory: MEMORY }));
+      await p.ctx.settle(6);
+      assert.ok(p.btn('memory'), 'the bar was rebuilt');
+      assert.equal(p.doc.activeElement, p.more());
+    } },
+    { name: 'an item of More\'s menu focused', run: async () => {
+      const p = await openLive({ layout: true });
+      p.resize(NARROW);
+      click(p.window, p.more());
+      p.item('Agents').focus();
+      p.ctx.dispatch(stateFrame({ memory: MEMORY }));
+      await p.ctx.settle(6);
+      assert.ok(p.btn('memory'), 'the bar was rebuilt');
+      assert.equal(p.doc.activeElement, p.more());
+    } },
+    { name: 'a focused tab the rebuilt bar no longer has (Diff, on a run found to have no project): More', run: async () => {
+      const p = await openLive({ layout: true });
+      p.resize(NARROW);
+      p.btn('diff').focus();
+      p.ctx.dispatch(stateFrame({ workMode: 'none', memory: MEMORY }));
+      await p.ctx.settle(6);
+      assert.equal(p.btn('diff'), null, 'precondition: no Diff on the rebuilt bar');
+      assert.ok(p.more(), 'precondition: More is on the line');
+      assert.equal(p.doc.activeElement, p.more());
+    } },
+  ]);
+});
+
+test('Memory: a deep link to …/details/memory before the hello waits for the frame that shows Memory, unless the person picks a tab first', async () => {
+  const linked = async () => {
+    const ctx = await bootApp();
+    ctx.go('running/r1/details/memory');                    // before the hello: the run is not known yet
+    await ctx.settle(4);
+    helloRun(ctx, { runId: 'r1', pipelineId: 'p1' });
+    ctx.dispatch(stateFrame());                             // its session: a rebuild before the memory frame
+    await ctx.settle(6);
+    const p = page(ctx.window, 'rd');
+    assert.ok(p.btn('sessions'), 'the bar is built, with the session');
+    assert.equal(p.btn('memory'), null, 'no memory yet');
+    return { ctx, ...p };
+  };
+  await checkRows([
+    { name: 'the memory frame opens Memory', run: async () => {
+      const p = await linked();
+      p.ctx.dispatch(stateFrame({ memory: MEMORY }));
+      await p.ctx.settle(6);
+      assert.equal(p.active(), 'memory');
+    } },
+    { name: 'a link to a key no run page has is dropped at the first build', run: async () => {
+      const ctx = await bootApp();
+      ctx.go('running/r1/details/nope');
+      await ctx.settle(4);
+      assert.equal(ctx.window.document.querySelector('#run-detail .rd').dataset.wantTab, 'nope', 'precondition: the link waits for the bar');
+      helloRun(ctx, { runId: 'r1', pipelineId: 'p1' });
+      ctx.dispatch(stateFrame());
+      await ctx.settle(6);
+      assert.equal(ctx.window.document.querySelector('#run-detail .rd').dataset.wantTab, undefined);
+    } },
+    { name: 'a Logs click between the hello and the memory frame: Logs stays open', run: async () => {
+      const p = await linked();
+      click(p.window, p.btn('logs'));
+      await p.ctx.settle(4);
+      p.ctx.dispatch(stateFrame({ memory: MEMORY }));
+      await p.ctx.settle(6);
+      assert.ok(p.btn('memory'));
+      assert.equal(p.active(), 'logs');
+    } },
+    { name: 'a link to a tab the level refuses (Logs at Simple) is dropped at the first build: raising the level, then a rebuild, does not open it', run: async () => {
+      const ctx = await bootApp();
+      const root = ctx.window.document.documentElement;
+      root.dataset.level = 'simple';
+      ctx.go('running/r1/details/logs');
+      await ctx.settle(4);
+      helloRun(ctx, { runId: 'r1', pipelineId: 'p1' });
+      ctx.dispatch(stateFrame());
+      await ctx.settle(6);
+      const p = page(ctx.window, 'rd');
+      assert.equal(p.active(), 'overview', 'precondition: Logs was refused');
+      assert.equal(ctx.window.document.querySelector('#run-detail .rd').dataset.wantTab, undefined);
+      root.dataset.level = 'advanced';
+      ctx.window.dispatchEvent(new ctx.window.Event('worca:level'));
+      await ctx.settle(4);
+      ctx.dispatch(stateFrame({ memory: MEMORY }));       // a rebuild, with Logs now allowed
+      await ctx.settle(6);
+      assert.ok(p.btn('memory'), 'the bar was rebuilt');
+      assert.equal(p.active(), 'overview');
+    } },
+    { name: 'the kept link opens Memory while a run-card control on Overview has the focus: the focus goes to the open tab, never <body>', run: async () => {
+      const p = await linked();
+      assert.equal(p.active(), 'overview', 'precondition: Overview is open');
+      const btn = [...p.doc.querySelectorAll('#run-detail .rd-sec[data-sec="overview"] .rd-glance button')].find((b) => !b.disabled);
+      btn.focus();
+      assert.equal(p.doc.activeElement, btn, 'precondition: a run-card control has the focus');
+      p.ctx.dispatch(stateFrame({ memory: MEMORY }));
+      await p.ctx.settle(6);
+      assert.equal(p.active(), 'memory');
+      assert.equal(p.doc.activeElement, p.btn('memory'));
+    } },
+  ]);
+});
+
+test('Memory: a rebuild whose open tab the new bar lacks opens the first tab — Memory open on a finished run, then a frame says memory: null', async () => {
+  const ctx = await bootApp({ fetchHandler: (u) => {
+    if (u.startsWith('/api/runs/p1?')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ state: { id: 'p1', status: 'done', steps: [] }, memory: MEMORY }) });
+    if (u.endsWith('/api/history')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ pipelines: [], ghAvailable: false }) });
+    return undefined;
+  } });
+  ctx.window.document.documentElement.dataset.level = 'expert';
+  helloRun(ctx, { runId: 'r1', pipelineId: 'p1', status: 'done', projectDir: '/tmp/proj' });
+  await ctx.settle(4);
+  ctx.go('running/r1/details/memory');
+  await ctx.settle(10);
+  const p = page(ctx.window, 'rd');
+  assert.equal(p.active(), 'memory', 'precondition: the saved detail showed Memory, and it is open');
+  ctx.dispatch({ type: 'state', runId: 'r1', id: 'p1', status: 'done', memory: null });
+  await ctx.settle(6);
+  assert.equal(p.btn('memory'), null, 'the frame is the truth: no Memory tab');
+  assert.equal(p.active(), 'overview');
+  assert.deepEqual([...p.doc.querySelectorAll('#run-detail .rd-sec')].filter((s) => !s.hidden).map((s) => s.dataset.sec), ['overview']);
+});
+
+test('Memory: a forged note name memoryRoute cannot encode (a lone surrogate) never stops the page — its rows have no link, and a later frame still repaints the state line', async () => {
+  const lone = JSON.parse('"\\ud800"');
+  const forged = { changes: [{ executionId: 'x:n_impl:1', nodeId: 'n_impl', agentKey: 'implementer',
+    added: [{ scope: 'global', name: lone }], rejected: [{ scope: 'global', name: lone, reason: 'too big' }] }] };
+  const p = await openLive();
+  p.ctx.dispatch(stateFrame({ memory: forged }));
+  await p.ctx.settle(6);
+  assert.equal(p.btn('memory')?.querySelector('.rd-tab-badge')?.textContent, '1', 'the add counts; the refused write does not');
+  p.ctx.dispatch(stateFrame({ memory: forged, status: 'paused' }));
+  await p.ctx.settle(6);
+  assert.match(p.doc.querySelector('#run-detail .rd-header > .run-state-line').dataset.text, /^Paused/);
+  click(p.window, p.btn('memory'));
+  await p.ctx.settle(6);
+  assert.deepEqual([...p.doc.querySelectorAll('#run-detail .rd-sec[data-sec="memory"] .rmem-row')].map((r) => [r.tagName, r.getAttribute('href')]),
+    [['DIV', null], ['DIV', null]]);
 });

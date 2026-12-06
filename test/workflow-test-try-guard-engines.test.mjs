@@ -6,7 +6,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
@@ -16,11 +15,12 @@ import { runCodexProcess } from '../src/core/engines/codex.mjs';
 import { runGooseProcess } from '../src/core/engines/goose.mjs';
 import { runOpencodeProcess } from '../src/core/engines/opencode.mjs';
 import { getEngine } from '../src/core/engines/index.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 let home, prevHome, prevOpts;
 const fwd = (p) => p.replaceAll('\\', '/');
 before(() => {
-  home = mkdtempSync(join(tmpdir(), 'worca-cc-wftguard-eng-'));
+  home = tmpDir('worca-cc-wftguard-eng-');
   prevHome = process.env.WORCA_HOME;
   prevOpts = process.env.NODE_OPTIONS;
   _resetForTests();
