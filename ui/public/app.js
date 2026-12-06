@@ -121,9 +121,9 @@ import { engineSetup } from '../../src/shared/engine-setup.mjs';
 import { DEFAULT_HOME_PINS, isPinned, pinWorkflow, unpinWorkflow } from '../../src/shared/home-pins.mjs';
 import { outcomeNote } from './run-outcome.mjs';
 import { CREATE_PR_LABEL, CREATE_PR_FAILED, CREATING_PR, VIEW_PR_LABEL, VIEW_PRS_LABEL, viewPrLabel, createPrLabel, doneStatusWord } from './ship-words.mjs';
-import { worktreeNoticeModel, worktreeRowState, retainedCommands, recoveryPatchKind, uncommittedPatchName, applyConfirmMessage, applyOutcome, checkoutRowValue, memberLabel } from './worktree-notice.mjs';
+import { worktreeNoticeModel, worktreeRowState, retainedCommands, recoveryPatchKind, uncommittedPatchName, applyConfirmMessage, applyOutcome, checkoutRowValue, memberLabel, hasOwnBranch } from './worktree-notice.mjs';
 import { limitNotice, resumeTicketOf, countdownText } from './limit-notice.mjs';
-import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintStageBlocks, paintRowLine, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
+import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintRowLine, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
 import { paintStateLine, stateLineParts, stageBarOf, syncActions, pauseResumeOwn, sliceHeadModel } from './run-status-card.mjs';
 import { paintProgressBar } from './run-progress-bar.mjs';
 import { paintRunLine, lineCache } from './run-line.mjs';
@@ -136,14 +136,14 @@ import { buildGroupPage, paintGroupPage, runReceipts, groupPrList, showCard, run
 import { overviewLeadOf } from './shape/overview-card.mjs';
 import { createStopLead } from './shape/stop-lead.mjs';
 import { planningStepNext } from './shape/planning-step.mjs';
-import { createFeatureRefreshBurst, SHAPE_FEATURE_BURST_MS } from './shape/feature-refresh-burst.mjs';
+import { createFeatureRefreshBurst, FRAME_REFRESH_QUIET_MS, FRAME_REFRESH_MAX_MS } from './shape/feature-refresh-burst.mjs';
 import { paintGroupShip, resetGroupShip, shipNotice } from './ship-group-dialog.mjs';
 import { setShipDialogOpener, shipReason, firstOpenControl, addFixRunsOf } from './shape/ship-card.mjs';
 import { focusOncePainted, runNextMain } from './shape/next-step-main.mjs';
 import { pageModel, runCrumbs, paintCrumbs, syncFacts, groupHrefOf } from './run-page-head.mjs';
 import { rerunGate, rerunPrefill, rerunNotes, rerunLinkModel } from './run-rerun.mjs';
 import { headModel, headSplit, routeModel, routeGroupOf, renderHeadButtons, renderRoute, routeLabelId, prMenuItems, canResolvePr, showsFixConflicts, HD_PR_WATCH_ACTIVE,
-  hdPrWatchLabel, WATCH_HELP, pushLabel, pushTip, tryServiceOf, withTip, landingOf, prRef } from './run-head.mjs';
+  hdPrWatchLabel, WATCH_HELP, pushLabel, pushTip, tryServiceOf, withTip, landingOf, prRef, mergeBackWhy } from './run-head.mjs';
 import { delegateQuestion } from './question-delegate.mjs';
 import { loadRunsView, saveRunsView, viewChip, viewMenuItems } from './runs-view-menu.mjs';
 import { createRunsSelection, rowTarget, barModel, bulkBody, rangeKeys, labelTargets, pipelineTargets } from './runs-selection.mjs';
@@ -374,6 +374,7 @@ import { registerDesignChatCards } from './design/chat-cards.mjs';
 import { createDesignStudio, createDesignStartPage } from './design/studio.mjs';
 import { createDesignKind } from './tool-design.mjs';
 import { createDesignTabs } from './design/design-tabs.mjs';
+import { createDesignMemory } from './design/design-memory.mjs';
 import { createRunKind } from './tool-run.mjs';
 import { createDesignActivity } from './design/activity.mjs';
 import { createLevelController, levelAtLeast, currentLevel, tagLevel, keepVisible, minLevelFor, LEVEL_INFO, UI_LEVELS } from './ui-level.mjs';
@@ -387,7 +388,10 @@ import { renderPresetsList } from './run-presets-view.mjs';
 import { renderAutomations, renderAutomationsOverview } from './automations-view.mjs';
 import { presetSetupSummary, presetSavedNote, workflowNamesFrom } from './run-presets-names.mjs';
 import { setupFromBody } from '../../src/shared/run-presets.mjs';
-import { createTagInput, tagChip, fetchTagVocabulary, createDimensionSlots, createDimensionEditor, missingSlot } from './tag-input.mjs';
+import { createTagInput, fetchTagVocabulary, createDimensionSlots, createDimensionEditor } from './tag-input.mjs';
+import { renderTagLine, keyCapChip } from './tag-line.mjs';
+import { openTagPicker, openTagFilter } from './tag-picker.mjs';
+import { tagGroups, tagLineModel, filterGroups } from '../../src/shared/tag-groups.mjs';
 import { normaliseTags, formatTag, parseTag } from '../../src/shared/run-tags.mjs';
 import { prefillTags, splitByDimensions, tagsProblemText } from '../../src/shared/tag-dimensions.mjs';
 import { createFlagsView, bindFlagSwitch } from './flags-view.mjs';
@@ -458,6 +462,7 @@ import { ownFinishedRun } from './worca-level/notices.mjs';
 import { fetchWorcaLevel } from './worca-level/model.mjs';
 import { paintModeSuggestion, ackModeSuggestion } from './worca-level/mode-suggestion.mjs';
 import { installFetchDedup } from './fetch-dedup.mjs';
+import { createSingleFlight } from './single-flight.mjs';
 
 // With site data blocked, Chrome throws SecurityError on merely reading `localStorage`. Every bare `localStorage` in
 // this module resolves here: the browser's storage, else an in-memory stand-in, so the page boots and forgets on reload.
@@ -747,20 +752,39 @@ function refreshShapeFeatures(id = null) {
     if (!id || fid === id || host.__shapeShown === id) paintShapeFeature(host);
   }
 }
-// A burst of `shape-feature` frames (an action, a slice's run, the scheduler tick) refreshes once. Test seam:
-// jsdom specs set window.__shapeFeatureBurstMs = 0 so the pass fires on the next tick.
+// Every frame-driven refresh of the run groups and the Shaper cards (a run finish sends pipelines-changed,
+// schedules-changed, run-groups-changed, round-changed and shape-feature close together) is gathered here: one trailing
+// timer (quiet period, capped), then one pass. Calls a person waits on stay immediate. Test seam: jsdom specs set
+// window.__shapeFeatureBurstMs = 0 so the pass fires on the next tick.
 function shapeFeatureBurstMs() {
   const o = Number(window.__shapeFeatureBurstMs);
-  return Number.isFinite(o) && o >= 0 ? o : SHAPE_FEATURE_BURST_MS;
+  return Number.isFinite(o) && o >= 0 ? o : FRAME_REFRESH_QUIET_MS;
+}
+function shapeFeatureBurstMaxMs() {
+  const o = Number(window.__shapeFeatureBurstMs);
+  return Number.isFinite(o) && o >= 0 ? o : FRAME_REFRESH_MAX_MS;
+}
+const FRAME_WANT = { groups: false, allCards: false, cardsOf: new Set() };
+function gatherRunGroups() { FRAME_WANT.groups = true; shapeFeatureBurst.poke(); }
+function gatherShaperCards(pid = null) {
+  if (pid) FRAME_WANT.cardsOf.add(pid); else FRAME_WANT.allCards = true;
+  shapeFeatureBurst.poke();
 }
 function shapeFeaturePass(ids) {
+  const want = { groups: FRAME_WANT.groups, allCards: FRAME_WANT.allCards, cardsOf: [...FRAME_WANT.cardsOf] };
+  FRAME_WANT.groups = false; FRAME_WANT.allCards = false; FRAME_WANT.cardsOf = new Set();
   if (ids === null) { refreshShapeFeatures(); void refreshGroupFeatureLock(); }
   else for (const id of ids) { refreshShapeFeatures(id); void refreshGroupFeatureLock(id); }
-  // Small runs: a member's short word (a stop opened, held or answered) comes with its group.
-  if (flagOn('shaperSmallRuns') && (state.runGroups || []).some((g) => g.smallRuns && (!ids || ids.has(g.id)))) void loadRunGroups();
-  refreshShaperCards();
+  if (ids === null || ids.size) {
+    // Small runs: a member's short word (a stop opened, held or answered) comes with its group.
+    if (flagOn('shaperSmallRuns') && (state.runGroups || []).some((g) => g.smallRuns && (!ids || ids.has(g.id)))) want.groups = true;
+    want.allCards = true;
+  }
+  if (want.groups) void loadRunGroups();
+  if (want.allCards) refreshShaperCards();
+  else for (const pid of want.cardsOf) refreshShaperCardsOf(pid);
 }
-const shapeFeatureBurst = createFeatureRefreshBurst({ run: shapeFeaturePass, delayMs: shapeFeatureBurstMs });
+const shapeFeatureBurst = createFeatureRefreshBurst({ run: shapeFeaturePass, delayMs: shapeFeatureBurstMs, maxMs: shapeFeatureBurstMaxMs });
 /** The group page's open step: one ask element per host, moved into each rebuild's slot (P12). chatPaintQuestion
  *  rebuilds only when the question changes and registers the panel in CHAT_QPANELS (postAnswer's busy sweep, 422 marks,
  *  clearQpanel). */
@@ -778,30 +802,33 @@ let chatRunCards = null;
 /** Shaper s2 (D12, D13): the Chat feature card's data per planning pipeline (GET /api/shape/pipelines/:pid/card). A card
  *  asks on every repaint (once a second), so this fetches once per pipeline until a refresh; each listener hears every
  *  answer (a disposed card's listener is a no-op: the controller checks its entry). */
-const SHAPER_CARDS = new Map();   // pipelineId -> { card, miss, loading, again, listeners: Set }
+const SHAPER_CARDS = new Map();   // pipelineId -> { card, miss, flight, listeners: Set }
 function shaperCardFor(pid, onChange) {
   if (!pid) return null;
   let e = SHAPER_CARDS.get(pid);
-  if (!e) { e = { card: null, miss: false, loading: false, again: false, listeners: new Set() }; SHAPER_CARDS.set(pid, e); loadShaperCard(pid, e); }
+  if (!e) {
+    e = { card: null, miss: false, listeners: new Set() };
+    e.flight = createSingleFlight({ run: () => fetchCardOnce(pid, e) });   // one request in flight, one follow-up at most
+    SHAPER_CARDS.set(pid, e);
+    loadShaperCard(pid, e);
+  }
   if (typeof onChange === 'function') e.listeners.add(onChange);
   return e.card;
 }
-function loadShaperCard(pid, e) {
-  if (e.loading) { e.again = true; return; }
-  e.loading = true;
-  fetch(`/api/shape/pipelines/${encodeURIComponent(pid)}/card`)
-    .then((r) => {
+function loadShaperCard(pid, e) { return e.flight.call(); }
+async function fetchCardOnce(pid, e) {
+  if (e.miss) return;   // a follow-up queued before a miss answer sends nothing
+  const card = await fetch(`/api/shape/pipelines/${encodeURIComponent(pid)}/card`)
+    .then(async (r) => {
       if (r && r.status === 404) { e.miss = true; return null; }   // a plain run: never re-read
-      return r && r.ok ? r.json() : null;
-    }).catch(() => null)
-    .then((card) => {
-      e.loading = false;
-      if (card && card.pipelineId === pid) { e.card = card; e.miss = false; }   // the envelope, not any 200
-      for (const fn of [...e.listeners]) { try { fn(); } catch { /* a repaint hint only */ } }
-      if (e.again) { e.again = false; loadShaperCard(pid, e); }
-    });
+      const body = r && r.ok ? await r.json() : null;
+      if (body && 'card' in body && body.card === null) { e.miss = true; return null; }   // 200 with no card: the same miss
+      return body;
+    }).catch(() => null);
+  if (card && card.pipelineId === pid) { e.card = card; e.miss = false; }   // the envelope, not any 200
+  for (const fn of [...e.listeners]) { try { fn(); } catch { /* a repaint hint only */ } }
 }
-/** Re-read every cached card, or one pipeline's; a miss (404) is skipped. A gate flip clears the cache. */
+/** Re-read every cached card, or one pipeline's; a miss (404 or an empty 200) is skipped. */
 function refreshShaperCards(pid = null) {
   for (const [k, e] of SHAPER_CARDS) if ((!pid || k === pid) && !e.miss) loadShaperCard(k, e);
 }
@@ -1638,7 +1665,7 @@ if (topnavSearchRoot) createTopnavSearch({
   navigate: (href) => { location.hash = href; },
   openWorkflow: (id) => { void openWorkflowFromAsk(id); },
   openSetting: (row) => { if (row.locks && row.locks.length) searchUnlock.arm(row); else gotoHash(row.href); },
-  // D17: "Runs labelled hotfix" adds the word to the Runs list label filter and opens the Runs LIST: a bare #runs
+  // D17: "Runs tagged hotfix" adds the word to the Runs list label filter and opens the Runs LIST: a bare #runs
   // reopens the remembered run (D6), which may sit outside the filter, so go through goRunsList.
   onLabel: (label) => {
     if (!runsUi.view.labels.includes(label)) setRunsView({ labels: [...runsUi.view.labels, label] });
@@ -2213,16 +2240,18 @@ function handleServerMessage(msg) {
   // rounds. `threadIds` is for the Runs redesign's unread mark.
   if (msg.type === 'round-changed') {
     chatRunCards?.refreshPipeline(msg.origin);
-    refreshShaperCards();
+    gatherShaperCards();
     return;
   }
-  if (msg.type === 'run-groups-changed') { void loadRunGroups(); return; }
+  if (msg.type === 'run-groups-changed') { gatherRunGroups(); return; }
 
   // Sidebar-count mutations (pipeline delete, project/workspace create+delete) are
   // broadcast globally with NO runId. Re-read the authoritative counts; if the affected
   // view is open, also reload it so its rows reflect the change. Handle BEFORE the
   // !msg.runId early-return below.
   if (msg.type === 'pipelines-changed') {
+    // The server finished a run (its base check is now allowed): the History repaint below asks for it.
+    if (msg.settledRunId && runs.has(msg.settledRunId)) runs.get(msg.settledRunId).settled = true;
     scheduleOnboardingRefresh();
     refreshAllCounts();
     refreshBudget();
@@ -2237,7 +2266,7 @@ function handleServerMessage(msg) {
     // fetches afresh.
     if (inRunsView() || crpShowsRun()) reloadRunsHistory();
     else if (state.historyArchived !== null) state.historyArchived = null;
-    void loadRunGroups();
+    gatherRunGroups();
     if (currentView() === 'stats') loadStatsView();
     return;
   }
@@ -2268,18 +2297,18 @@ function handleServerMessage(msg) {
   if (msg.type === 'schedules-changed') {
     refreshAllCounts();
     // Chat P4: a paused run in the panel offers "Resume at" off the same tickets.
-    void loadRunGroups();   // a feature's tickets and members move with its schedules
+    gatherRunGroups();   // a feature's tickets and members move with its schedules
     if (currentView() === 'schedules' || inRunsView() || crpShowsRun() || currentShownView === 'group') void schedulesView.load().then(() => { if (inRunsView()) { paintRunsList(); rdRepaintOpenGlance(); } repaintLimitNotices(); paintGroupPageNow(); });
     // Last, so even a throw could not cost the Schedules page its refresh. chatHome is null until mountChatHome (F40).
     SLICE_INFO.clear();
     refreshShapeFeatures();
-    refreshShaperCards();
+    gatherShaperCards();
     return;
   }
   // Shape it first: a feature's slices changed (an action, a slice's run, the scheduler tick). L11.
   // Shaper small runs C1: the Prototype step moved; its planning run's card re-reads its saved state.
-  if (msg.type === 'shape-prototype') { refreshShaperCardsOf(msg.pipelineId); return; }
-  if (msg.type === 'shape-care-saved') { refreshShaperCardsOf(msg.pipelineId); return; }
+  if (msg.type === 'shape-prototype') { gatherShaperCards(msg.pipelineId); return; }
+  if (msg.type === 'shape-care-saved') { gatherShaperCards(msg.pipelineId); return; }
   if (msg.type === 'shape-feature') {
     // Small runs C3 (D13): an open stop of this feature re-reads its slice, so an answer held in any tab draws its
     // answered line. Read the held state before the cache clears: only a stop whose held state changed repaints.
@@ -2509,6 +2538,7 @@ function handleServerMessage(msg) {
       workspaceId: msg.workspaceId || undefined,
       projectNames: Array.isArray(msg.projectNames) && msg.projectNames.length ? msg.projectNames : undefined,
       tags: Array.isArray(msg.tags) ? msg.tags : undefined,
+      settled: false,
       workMode: msg.workMode || undefined,
       labels: Array.isArray(msg.labels) ? msg.labels : undefined,
     });
@@ -2676,6 +2706,7 @@ function onHello(msg) {
       night: r0.night || undefined,
       networkWait: r0.networkWait || null,
       tags: Array.isArray(r0.tags) ? r0.tags : undefined,
+      settled: typeof r0.settled === 'boolean' ? r0.settled : undefined,
       labels: Array.isArray(r0.labels) ? r0.labels : undefined,
       shaping: r0.shaping || null,
       workMode: r0.workMode || undefined,
@@ -2835,12 +2866,13 @@ function makeRun({
   pauseDetail = null, limitEngine = null, limitResetAt = null, modelConfirm = null, limitScope = null, limitModel = null, runEngine = undefined, runEngines = undefined,
   execEnv = undefined, execEnvWaiting = false, execEnvPreparing = undefined, execEnvWaitUntil = undefined, execEnvReview = undefined, startedBy = null, lastAction = null,
   workspaceId = undefined, workspaceName = undefined, projectNames = null, night = undefined, tags = [], labels = [],
-  shaping = null, networkWait = null, workMode = undefined,
+  shaping = null, networkWait = null, workMode = undefined, settled = undefined,
 }) {
   return {
     runId,
     title: title || '(untitled)',
     projectDir: projectDir || '',
+    settled,              // false while the server still finishes the run (no base check yet); undefined = unknown, reads settled
     projectNames,         // string[] for workspace runs (all member names); null otherwise
     status,
     startedAt: startedAt || runStartedAts.get(runId) || nowHMS(),
@@ -3427,6 +3459,8 @@ function applyServerStatus(r, status) {
 function onState(r, msg) {
   applyServerStatus(r, msg.status);
   if (msg.shaping && typeof msg.shaping === 'object') r.shaping = msg.shaping;
+  // A row first made by a frame other than run-created has no project yet: the run's own state names it (never rewritten).
+  if (!r.projectDir && typeof msg.projectDir === 'string' && msg.projectDir) r.projectDir = msg.projectDir;
   if (msg.startedAt) { r.startedAt = msg.startedAt; runStartedAts.set(r.runId, msg.startedAt); }
   // The harness mirrors startedBy onto its state (creation-immutable), so a live card
   // learns who started the run from the first state snapshot.
@@ -5534,6 +5568,7 @@ function paintEngineHints() {
 // project's default tags; once the person edits it, later project changes leave it alone.
 // s2: suggestions follow the project and the target's policy dimensions.
 const runTagInput = createTagInput(document, {
+  label: 'Tags',
   suggest: () => fetchTagVocabulary(state.runTarget === 'workspace' ? null : state.projectDir),
   dims: () => state.tagDims?.dims || [],
 });
@@ -5575,7 +5610,7 @@ function paintRunTagDims(info, tags) {
   // The policy (Settings › Tags "Require mandatory tags", or team policy) decides: on with a tag ticked Mandatory, the
   // field says so and Start waits for it; off, tags are optional.
   const opt = document.querySelector('.run-tags-field .opt');
-  if (opt) opt.textContent = state.tagDims.enforce && dims.some((d) => d.required) ? '· mandatory cost tags required' : '(optional)';
+  if (opt) opt.textContent = state.tagDims.enforce && dims.some((d) => d.required) ? '· a value for each required key' : '(optional)';
   paintRunTagDimsWarn();
 }
 runTagInput.onChange(() => paintRunTagDimsWarn());
@@ -10983,7 +11018,7 @@ function renderWsRescan(r) {
     stopped: 'Use Re-scan to refresh the map and the description.',
     paused: 'Resume it under Running, or use Re-scan.',
     skipped: `${String(r.reason || 'The scan could not start').replace(/\.?$/, '.')} Use Re-scan once that is fixed.`,
-    pruned: (r.note ? `${r.note} ` : '') + 'Its edges and reviews left the map. The overview and notes are as the last scan wrote them — use Re-scan any time.',
+    pruned: (r.note ? `${r.note} ` : '') + 'Its edges and reviews left the map. The overview and notes are as the last scan wrote them. Use Re-scan any time.',
   };
   const label = document.createElement('div');
   label.className = 'status-label';
@@ -11050,7 +11085,7 @@ async function postWsMembers(id, body) {
     // A dismiss skips the re-scan with the reason on its card.
     const pick = await scanModelPrompt({
       title: 'Choose a scan model', okLabel: 'Re-scan',
-      message: 'Members changed, but no scan model is saved for this workspace (or the saved one is no longer available). Pick the model to re-scan with — it is saved and reused.',
+      message: 'Members changed, but no scan model is saved for this workspace (or the saved one is no longer available). Pick the model to re-scan with; it is saved and reused.',
       pick: (workspaceById(id) || {}).scanModels || null,
     });
     if (pick) {
@@ -11131,7 +11166,7 @@ function openWsAddMembers(id) {
 // recommended re-scan preselected among none / partial / full (naming a home it clears), then post the
 // choice; an error lands on the page header. A failed lookup still offers the three, full preselected.
 const WS_RESCAN_OPTIONS = [
-  { value: 'none', title: 'No re-scan', hint: 'Keep the pruned map. Instant — no agent runs; the overview and notes stay as the last scan wrote them.' },
+  { value: 'none', title: 'No re-scan', hint: 'Keep the pruned map. Instant, no agent runs; the overview and notes stay as the last scan wrote them.' },
   { value: 'partial', title: 'Partial re-scan', hint: 'One agent rewrites the overview and coordination notes from the pruned map. A few minutes; no member is scanned again.' },
   { value: 'full', title: 'Full re-scan', hint: 'Scan every member left again: graphs, edges, map and description. The slowest; runs in the background.' },
 ];
@@ -11161,7 +11196,7 @@ async function removeWsMember(id, path) {
       name: 'ws-rescan', label: 'Re-scan after the removal', value: recommended,
       options: WS_RESCAN_OPTIONS.map((o) => ({
         ...o,
-        title: o.value === recommended && rec ? `${o.title} — recommended` : o.title,
+        title: o.value === recommended && rec ? `${o.title} (recommended)` : o.title,
         disabled: o.value === 'partial' && rec ? !rec.partialAvailable : false,
       })),
     },
@@ -11265,10 +11300,10 @@ async function rescanWorkspace(w) {
     if (data && data.code === 'SCAN_MODEL_REQUIRED') {
       const pick = await scanModelPrompt({
         title: 'Choose a scan model', okLabel: 'Scan',
-        message: 'No scan model is saved for this workspace (or the saved one is no longer available). Pick the model to scan with — it is saved and reused for later re-scans.',
+        message: 'No scan model is saved for this workspace (or the saved one is no longer available). Pick the model to scan with; it is saved and reused for later re-scans.',
         pick: w.scanModels || null, engine: data.engine,
       });
-      if (!pick) { setWdError(screen, 'Scan cancelled — choose a scan model to run the scan.'); return; }
+      if (!pick) { setWdError(screen, 'Scan cancelled. Choose a scan model to run the scan.'); return; }
       const saved = await putWorkspaceScanModels(w.id, pick);
       if (saved.error) { setWdError(screen, saved.error); return; }
       return start(pick);
@@ -12536,7 +12571,7 @@ function buildPortRow(side, port) {
     // The blank option is "the store's default" (file on a non-void input,
     // nothing on a void one) — NOT the empty string. Without it a void input is
     // unauthorable: the form would always emit as:'file', which the store 400s.
-    top.append(fmField('As', fmSelect('pf-as', [{ value: '', text: '— default' }, ...PORT_AS], p.as || ''), 'pf-f-as'));
+    top.append(fmField('As', fmSelect('pf-as', [{ value: '', text: '(default)' }, ...PORT_AS], p.as || ''), 'pf-f-as'));
   } else {
     top.append(
       fmField('When', fmSelect('pf-when', OUTPUT_WHENS, p.when || 'always'), 'pf-f-when'),
@@ -12846,7 +12881,7 @@ function refreshAgentForm(host) {
       const msgs = [];   // rules the store would 400 on
       const notes = [];  // explanations
       if (id === 'await') {
-        msgs.push(`${label}: port id "await" is reserved — the engine synthesizes the await gate port on every agent node`);
+        msgs.push(`${label}: port id "await" is reserved; the engine synthesizes the await gate port on every agent node`);
       } else if (id && !PORT_ID_RE.test(id)) {
         msgs.push(`${label}: bad port id "${id}"`);
       }
@@ -18166,7 +18201,7 @@ function paintTagDimsSettings(data) {
   tagsLocal = { tagDimensions: Array.isArray(data?.tagDimensions) ? data.tagDimensions : [], enforceTags: data?.enforceTags === true };
   paintTagsTab();
 }
-// s2 (D2, D21): Settings › Labels & cost tags › Labels. Re-read on every visit to the tab.
+// s2 (D2, D21): Settings › Tags › Free tags. Re-read on every visit to the tab.
 async function loadLabelsSection() {
   const host = document.getElementById('labelsSettingsList');
   if (!host || !flagOn('runLabels')) return;
@@ -18183,23 +18218,23 @@ function labelSettingsError(msg) {
 async function labelSettingsAct(act) {
   labelSettingsError('');
   const r = await act();
-  if (r && !r.ok) labelSettingsError((await r.json().catch(() => ({}))).error || `Could not change the label (${r.status}).`);
+  if (r && !r.ok) labelSettingsError((await r.json().catch(() => ({}))).error || `Could not change the tag (${r.status}).`);
   if (r) await loadLabelsSection();
   // The closing modal releases focus only at the next frame (as presetMenuAct): then move it onto the first row's ⋯.
   await new Promise((res) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => res()) : setTimeout(res, 0)));
   document.querySelector('#labelsSettingsList .lbl-set-more')?.focus();
 }
 async function renameLabelFlow(row, labels) {
-  const v = await promptModal({ title: 'Rename label', fields: [{ id: 'label', label: 'Label', value: row.label, required: true }] });
+  const v = await promptModal({ title: 'Rename tag', fields: [{ id: 'label', label: 'Tag', value: row.label, required: true }] });
   if (!v) return null;
   const to = normaliseLabel(v.label).label;   // undefined for a bad name: the server answers 400 with the reason
   if (to === row.label) return null;
   if (to && labels.some((l) => l.label === to)
-    && !(await confirmModal({ title: 'Merge labels', message: `Merge “${row.label}” into “${to}” on ${runCount(row.count)}?`, confirmLabel: 'Merge' }))) return null;
+    && !(await confirmModal({ title: 'Merge tags', message: `Merge “${row.label}” into “${to}” on ${runCount(row.count)}?`, confirmLabel: 'Merge' }))) return null;
   return fetch('/api/labels/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from: row.label, to: v.label }) });
 }
 async function deleteLabelFlow(row) {
-  const ok = await confirmModal({ title: 'Delete label', message: `Remove “${row.label}” from ${runCount(row.count)}?`, confirmLabel: 'Delete label', danger: true });
+  const ok = await confirmModal({ title: 'Delete tag', message: `Remove “${row.label}” from ${runCount(row.count)}?`, confirmLabel: 'Delete tag', danger: true });
   if (!ok) return null;
   return fetch(`/api/labels/${encodeURIComponent(row.label)}`, { method: 'DELETE' });
 }
@@ -19736,7 +19771,7 @@ function createTeamMemoryController({ host, msgEl, projectKey, current = null })
     const r = await post('/sync');
     if (!r.ok) { notify({ tone: 'err', title: 'Sync failed', detail: fail(r) }); return; }
     const f = r.data.flush;
-    if (f && f.ok === false) notify({ tone: 'warn', title: 'The push failed', detail: `${firstLine(f.stderr) || f.code}${f.hint ? ` — to fix: ${f.hint}` : ''}` });
+    if (f && f.ok === false) notify({ tone: 'warn', title: 'The push failed', detail: `${firstLine(f.stderr) || f.code}${f.hint ? `. To fix: ${f.hint}` : ''}` });
     else say('Synced with the team.', 'ok');
   }
   async function dismiss() { const r = await post('/seed/dismiss'); if (!r.ok) say(fail(r), 'err'); }
@@ -19751,7 +19786,7 @@ function createTeamMemoryController({ host, msgEl, projectKey, current = null })
     if (!r.ok) { notify({ tone: 'err', title: 'Not undone', detail: fail(r) }); return; }
     const d = r.data;
     const parts = [d.restored.length ? `${d.restored.length} put back` : '', d.released.length ? `${d.released.length} released` : '', d.cancelled.length ? `${d.cancelled.length} not pushed after all` : ''].filter(Boolean);
-    notify({ tone: d.failed.length ? 'warn' : 'ok', title: parts.length ? `Seeding undone: ${parts.join(' · ')}` : 'Seeding undone — nothing needed putting back',
+    notify({ tone: d.failed.length ? 'warn' : 'ok', title: parts.length ? `Seeding undone: ${parts.join(' · ')}` : 'Seeding undone. Nothing needed putting back',
       detail: d.failed.map((x) => `${x.name}.md: ${x.error}`).join('; ') });
   }
   async function removeFromTeam(name) {
@@ -19817,13 +19852,13 @@ function createTeamMemoryController({ host, msgEl, projectKey, current = null })
     const r = await dialogRequest(body, el.pluginModalActions.querySelector('.mem-seed-submit'), '/seed', { decisions: collectSeedDecisions(body) }, 'Sharing…');
     // A refused commit writes nothing (E3).
     if (!r || !(await settleDialog(body, r, { refused: 'Nothing was applied',
-      reopen: async () => { say('Some notes changed since you opened this — review them again.', 'warn'); await openSeeding(); } }))) return;
+      reopen: async () => { say('Some notes changed since you opened this. Review them again.', 'warn'); await openSeeding(); } }))) return;
     const f = r.data.flush;
     // A share the remote refused is blocked, never pending (seedSummary's rule): only one still waiting stays pending.
     const rows = new Map(((r.data.status && r.data.status.notes) || []).map((n) => [n.name, n.state]));
     const pending = (r.data.shared || []).some((n) => rows.get(n) !== 'shared' && rows.get(n) !== 'blocked');
     notify({ tone: f && f.ok === false ? 'warn' : 'ok', title: seedSummary(r.data),
-      detail: f && f.ok === false ? `The push failed (${f.code})${pending ? ' — the notes stay pending' : ''}; the Team view says why.` : '' });
+      detail: f && f.ok === false ? `The push failed (${f.code})${pending ? ', and the notes stay pending' : ''}; the Team view says why.` : '' });
   }
   function paintCompare(body, preview, name, title, cancel) {
     const note = (preview.notes || []).find((n) => n.name === name);
@@ -19855,7 +19890,7 @@ function createTeamMemoryController({ host, msgEl, projectKey, current = null })
     const onTeam = action !== 'share' || mine === 'shared';
     notify({ tone: onTeam ? 'ok' : 'warn', title: action !== 'share' ? `${note.name}.md: the team's version is here now`
       : onTeam ? `${note.name}.md: your version is shared`
-        : `${note.name}.md: your version ${mine === 'blocked' ? 'is blocked' : 'waits to be pushed'} — the Team view says why` });
+        : `${note.name}.md: your version ${mine === 'blocked' ? 'is blocked' : 'waits to be pushed'}; the Team view says why` });
   }
   const onClick = (e) => {
     if (st.busy || gone()) return;   // one request at a time (its controls are disabled meanwhile); never a page that left
@@ -22995,7 +23030,7 @@ function costReportFor() {
   });
   return costReport;
 }
-const statsTagInput = createTagInput(document, { suggest: fetchTagVocabulary, placeholder: 'Filter: client:acme…', strict: false });
+const statsTagInput = createTagInput(document, { suggest: fetchTagVocabulary, placeholder: 'Filter by tags: client:acme…', strict: false, label: 'Filter by tags (key:value)' });
 document.getElementById('stats-tags')?.appendChild(statsTagInput.el);
 statsTagInput.onChange((tags) => { statsState.tags = tags; loadStatsView(); });
 
@@ -25301,7 +25336,7 @@ function renderTeamMetrics() {
   if (tmState.tag) {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'chip tm-filter-chip'; b.dataset.dim = 'tag';
-    b.textContent = `cost tag: ${tmState.tag} ×`;
+    b.textContent = `tag: ${tmState.tag} ×`;
     chips.append(b);
   }
 }
@@ -25730,6 +25765,17 @@ function shellSingleQuote(value) {
   return `'${String(value == null ? '' : value).replaceAll("'", "'\"'\"'")}'`;
 }
 
+/** A refused merge back's holder (checkout.mjs fastForwardSource): the run whose local copy (Worca's checkout) has the
+ *  source branch checked out, by its stored `holder`, else by the folder git named. Its title, '' when no listed run
+ *  still has that checkout (then the folder is someone else's, or the copy is gone). */
+function mergeBackHolderName(m) {
+  const at = Array.isArray(m && m.paths) ? m.paths[0] : '';
+  const holds = (p) => !!(p && p.checkout && (p.checkout.members || []).some((x) => x && !x.external && (!at || x.worktreeDir === at)));
+  const runs = state.historyAll || [];
+  const h = (m && m.holder ? runs.find((p) => p && p.id === m.holder) : null) || (at ? runs.find((p) => p && p.id !== m.holder && holds(p)) : null);
+  return h && holds(h) ? String(h.title || h.id) : '';
+}
+
 // Run on the source branch (branch.sameAsSource): which members' hidden branch could NOT be fast-forwarded into their
 // source, why, and the commands to merge by hand. Slice 3 (D12): the head's How to merge shows it in the viewer as plain
 // text (git stderr and branch names are data).
@@ -25763,14 +25809,20 @@ function mergeBackRecipe(m, p) {
       return { lead: 'The run’s last changes were never committed, so nothing could be merged. Recover them first with Apply to branch.', cmd: '' };
     case 'in-use': {
       const wt = Array.isArray(m.paths) && m.paths[0];
+      const holder = wt ? mergeBackHolderName(m) : '';
       return wt
-        ? { lead: `${m.source} is checked out in another worktree. Merge it there:`, cmd: `cd ${q(wt)} && ${ff} && ${del}` }
+        ? { lead: `${m.source} is checked out in ${holder ? `the local copy of “${holder}”` : 'another worktree'}. Merge it there:`, cmd: `cd ${q(wt)} && ${ff} && ${del}` }
         : { lead: `Finish or abort what is using ${m.source} (a rebase, a bisect or another worktree), then:`, cmd: inSource };
     }
     case 'missing':
       return { lead: `${m.source} no longer exists. Create it from the run’s work:`, cmd: `${cd}git branch ${src} ${br} && ${del}` };
-    case 'dirty':
-      return { lead: `Commit or stash your changes in ${m.source} first (or move the file in the way), then:`, cmd: inSource };
+    case 'dirty': {
+      // The changes are in the local copy that has the source checked out (fastForwardSource names it), else in the project.
+      const wt = Array.isArray(m.paths) && m.paths[0];
+      return wt
+        ? { lead: `Commit or stash the changes in ${wt} first (or move the file in the way), then:`, cmd: `cd ${q(wt)} && ${ff} && ${del}` }
+        : { lead: `Commit or stash your changes in ${m.source} first (or move the file in the way), then:`, cmd: inSource };
+    }
     case 'diverged':
       return { lead: `${m.source} has new commits, so it needs a real merge (or create a PR instead):`, cmd: `${cd}git switch ${src} && git merge ${br} && ${del}` };
     case 'not-done':
@@ -27498,10 +27550,10 @@ function prHostAvailable() { return gitOn() && !!(state.ghAvailable || state.ado
  *  dialog redoes it quietly as the History detail does, stores it into the loaded detail and repaints its lines
  *  (and the open detail's block, which reads the same record). entries: [{ rec, published }]. */
 function shipItBaseRecheck(modal, record, data, entries, repaint) {
-  if (!record || !record.id || !entries.some((e) => baseCheckStale(e.rec, e.published))) return;
+  if (!record || !record.id || !entries.some((e) => baseCheckStale(e.rec, e.published)) || !baseCheckReady(record)) return;
   const pid = modal.dataset.pipelineId;
   baseAutoCheck(record, data).then((stored) => {
-    if (!stored) return;
+    if (stored !== true) return;
     if (modal.dataset.pipelineId === pid && !modal.classList.contains('hidden')) repaint();
     if (hdShowsRun(record) && histDetailState.data === data) paintHdBase(histDetailState.screen, histDetailState.record, data);
   });
@@ -28320,7 +28372,6 @@ function paintHdGlance(screen, record, data) {
   const home = groupHomeOf(record.id || '');
   paintGroupLine(glance.querySelector('.rd-kv .rd-group-line'), record.id || '', record.title || '', home);
   paintRunPlace(screen, home);
-  paintRunLabels(glance.querySelector('.rd-kv [data-fact="labels"] > .rd-kv-v'), { pipelineId: data.state.id, labels: data.state.labels, onSaved: (l) => { data.state.labels = l; } });
   // C8: the route's PR stop reads the run's PR policy; a new answer repaints the head while this run is still the one shown.
   const hdPrAuto = JSON.stringify(knownPrAuto(data.state.id));
   void loadRunPrAuto(data.state.id, st.status).then((a) => {
@@ -28478,6 +28529,13 @@ function runAfterTitle(status) {
 // old process: its run is neither live nor the end of the pipeline (the saved state rules).
 function hdPipelineRun(record) {
   return record && record.id ? latestPipelineRun(record.id, { currentBoot: true }) : null;
+}
+
+/** An auto base check may be asked: no run of this pipeline in this boot, or its latest is over and the server has settled it
+ *  (`settled === false` is the finishing window, where the server answers 409). */
+function baseCheckReady(record) {
+  const r = hdPipelineRun(record);
+  return !r || (RD_TERMINAL.includes(r.status) && r.settled !== false);
 }
 
 // That run while it is not over. POST /api/pause and /api/stop take a live runId, which the
@@ -28998,27 +29056,15 @@ function hdDot() {
   return d;
 }
 
-// Run tags on the finished run page (#718): chips plus "Edit tags" (or "Add tags"), or the open editor,
-// in the facts block's Cost tags row and in Details › Overview. The editor stays in the head it was
-// opened from; the element itself survives a header repaint, so its uncommitted chips are kept.
-let hdTagEditor = null;   // { pipelineId, el, input, host }
-// The finished page's Progress numerals and Cost tags cell (also repainted after a cost tag Save, and when the run's
-// dimensions answer: D18).
+// The finished page's Progress numerals (the tag line paints beside the state line: paintRunTagLine).
 function paintHdFacts(screen, record, data) {
   const glance = screen && screen.querySelector('.hd-glance');
   if (!glance || !data || !data.state) return;
   const st = data.state;
-  const tags = costTagsFact(st.tags, record && record.projectDir, () => { if (screen.isConnected) paintHdGlance(screen, record, data); }, record && record.target);
   paintHdCards(screen, record, data);
   // Where its agents ran: the Details strip's Sandbox cell (C9), from the saved state's execution environment.
   paintSandboxCell(glance.querySelector('.rd-kv [data-fact="sandbox"]'),
     runExecEnvSeg({ execEnv: st.execEnv }, { label: execEnvLabel, titleWithArticle: execEnvTitleWithArticle }));
-  // D16: a finished run always has the row, so "Add cost tags" stays reachable.
-  paintCostTagsCell(screen, tags || { tags: [], missing: [] });
-  // Only when the row was rebuilt (its control is gone): re-appending on every glance repaint would move an open
-  // editor's input out of the DOM and back, dropping focus and the caret while someone types.
-  const row = screen.querySelector('.rd-kv [data-fact="tags"] .rd-cost-row');
-  if (row && !row.querySelector(':scope > .hd-tags')) paintHdTags(screen, record, data);
 }
 /** Run page restyle run 06 (C2): the saved page's Progress numerals, from the saved state (the page never re-reads its
  *  detail). Time is the saved elapsed clock (an old run: its summed time). Changes only once the
@@ -29067,77 +29113,6 @@ function paintHdCards(screen, record, data) {
     artifactsLevel: isNoProjectRun({ ...(record || {}), state: st }) ? '' : 'advanced',
   });
 }
-function paintHdTags(screen, record, data) {
-  // D16: the glance's control is the last item of the Cost tags row, on every screen with a glance (run page restyle 09,
-  // S17: the row itself is the host, now that the Project cell is gone).
-  const hosts = { glance: screen.querySelector('.hd-glance .rd-kv [data-fact="tags"] .rd-cost-row'), row2: screen.querySelector('.hd-row2') };
-  const st = data.state;
-  // The open editor already in its host is left in place: moving it out and back drops focus and the caret.
-  const held = (where, host) => hdTagEditor && hdTagEditor.pipelineId === st.id && hdTagEditor.host === where
-    && hdTagEditor.el.parentElement?.parentElement === host;
-  for (const [where, host] of Object.entries(hosts)) if (host && !held(where, host)) host.querySelector('.hd-tags')?.remove();
-  const repaint = () => { paintHdTags(screen, record, data); paintHdFacts(screen, record, data); };
-  for (const [where, host] of Object.entries(hosts)) {
-    if (!host || held(where, host)) continue;
-    const box = document.createElement('span');
-    box.className = 'hd-tags';
-    if (hdTagEditor && hdTagEditor.pipelineId === st.id && hdTagEditor.host === where) {
-      box.appendChild(hdTagEditor.el);
-      host.appendChild(box);
-      continue;
-    }
-    const tags = st.tags || [];
-    // The Cost tags row already shows the chips; Details (row2) shows its own beside the button.
-    if (where !== 'glance') box.append(...tags.map((t) => tagChip(document, t)));
-    const edit = document.createElement('button');
-    edit.type = 'button';
-    edit.className = 'btn btn-sm btn-quiet hd-tags-edit';
-    // Run 3 (D8): the facts row's dt says "Cost tags", so its control is one word; Details keeps the long one.
-    const words = tags.length ? 'Edit cost tags' : 'Add cost tags';
-    if (where === 'glance' && !tags.length) {
-      // Slice 3 (D18): as the Labels row, the empty row says None and its Add leads with the plus.
-      box.append(Object.assign(document.createElement('span'), { className: 'rd-kv-none', textContent: 'None' }));
-      edit.append(icon(document, 'plus', 12), 'Add');
-    } else edit.textContent = where === 'glance' ? 'Edit' : words;
-    if (where === 'glance') edit.setAttribute('aria-label', words);
-    edit.addEventListener('click', () => { hdTagEditor = { ...hdTagEditorFor(st, repaint, record), host: where }; repaint(); });
-    box.appendChild(edit);
-    host.appendChild(box);
-  }
-}
-function hdTagEditorFor(st, repaint, record) {
-  const el = document.createElement('span');
-  el.className = 'hd-tags-editor';
-  // s2: `st` (data.state) has no projectDir; the record has. A cache entry is a pending object until its fetch answers.
-  const input = createTagInput(document, { value: st.tags || [], suggest: () => fetchTagVocabulary(record?.projectDir || null),
-    dims: () => { const g = runTagDimsCache.get(record?.projectDir); return Array.isArray(g) ? g : []; } });
-  const save = document.createElement('button');
-  save.type = 'button';
-  save.className = 'btn btn-primary btn-sm hd-tags-save';
-  save.textContent = 'Save';
-  const cancel = document.createElement('button');
-  cancel.type = 'button';
-  cancel.className = 'link-btn hd-tags-cancel';
-  cancel.textContent = 'Cancel';
-  const hint = input.el.querySelector('.tag-input-hint');
-  save.addEventListener('click', async () => {
-    save.disabled = true;
-    try {
-      const res = await fetch(`/api/runs/${encodeURIComponent(st.id)}/tags`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tags: input.get() }),
-      });
-      const json = await safeJson(res);
-      if (res.ok) { st.tags = (json && json.tags) || []; hdTagEditor = null; repaint(); return; }
-      hint.textContent = res.status === 404 ? 'This run no longer exists.' : ((json && json.error) || `Could not save (HTTP ${res.status})`);
-    } catch (err) {
-      hint.textContent = err && err.message ? err.message : 'Could not save';
-    } finally { save.disabled = false; }
-  });
-  cancel.addEventListener('click', () => { hdTagEditor = null; repaint(); });
-  el.append(input.el, save, cancel);
-  return { pipelineId: st.id, el, input };
-}
-
 function paintHdHeaderMeta(screen, record, data) {
   const st = data.state;
   paintAutoBadge(screen.querySelector('.hd-row1 .auto-badge'), st && st.stepper);
@@ -29218,7 +29193,6 @@ function paintHdHeaderMeta(screen, record, data) {
   chips?.querySelector(':scope > .person-chip')?.remove();
   const by = personShown(st.startedBy) || personShown(record && record.startedBy);
   if (by && chips) chips.prepend(personChip(by, st.scheduledFor ? 'Scheduled by' : 'Started by'));
-  paintHdTags(screen, record, data);
   // spec §8: the End card's result chip, repeated in the header meta (History D5
   // untouched — no model/effort). A path links through the keyed artifact route.
   if (st.endReached === true && st.result) {
@@ -29745,9 +29719,9 @@ async function archiveRunFlow({ btn, rec: r, run, screen, onGone }) {
 // Base conflicts (#620): one line per branch from the loaded detail (data.state), Re-check / Update branch /
 // Resolve in a pipeline / Resolve in a terminal. Idempotent (re-run by refreshHdFromRow); handlers are properties.
 const BASE_FINISHED = new Set(['done', 'stopped', 'error']);
-// The Actions row offers "Try it on this machine" only when Check out would be accepted: finished, a branch, no kept work.
+// The Actions row offers "Try it on this machine" only when Check out would be accepted: finished, a branch of its own, no kept work.
 function hdCanTry(record, st, retained, provisional) {
-  return !!(record && record.branch) && BASE_FINISHED.has(st && st.status) && !retained && !provisional;
+  return hasOwnBranch(record) && BASE_FINISHED.has(st && st.status) && !retained && !provisional;
 }
 
 /** [{ key, name, rec, published, resolving, prOpen }] from the detail state; a row-level summary newer than the
@@ -29811,6 +29785,10 @@ function baseAutoCheck(record, data) {
   return fetch(`/api/runs/${encodeURIComponent(record.id)}/base-check?${runActionQuery(record.projectDir || null, record).toString()}`,
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ auto: true }) })
     .then(async (res) => {
+      if (res.status === 409) {                    // NOT_FINISHED: the caller stays armed; any other 409 is a final refusal
+        const b = await safeJson(res);
+        return b && b.code === 'NOT_FINISHED' ? 'refused' : false;
+      }
       const d = res.ok ? await safeJson(res) : null;
       if (!d || !Array.isArray(d.members)) return false;
       for (const x of d.members) hdBaseStore(data, ws ? x.projectKey : null, x.baseCheck);
@@ -29821,10 +29799,11 @@ function baseAutoCheck(record, data) {
 
 function hdBaseAuto(screen, record, data, members) {
   if (hdBaseAutoFor !== record.id) return;
-  if (!members.some((m) => baseCheckStale(m.rec, m.published))) return;
+  if (!members.some((m) => baseCheckStale(m.rec, m.published)) || !baseCheckReady(record)) return;
   hdBaseAutoFor = null;
   baseAutoCheck(record, data).then((stored) => {
-    if (stored && hdBaseMsgsFor === record.id) paintHdBase(screen, record, data);   // still this run's detail
+    if (stored === 'refused') { hdBaseAutoFor = record.id; return; }   // a 409: the next repaint (the settle frame's) retries
+    if (stored === true && hdBaseMsgsFor === record.id) paintHdBase(screen, record, data);   // still this run's detail
   });
 }
 
@@ -37105,7 +37084,9 @@ let designKind = null;   // the tool panel's Design tab (tool-design.mjs), regis
 // The proof hook (tools/verify-design-stage-cdp.mjs): a frame as the socket would push it; the open design chat's stage.
 window.__design = { view: designView, pushFrame: (f) => { designStudio?.studio.pushFrame(f); }, stage: () => designStudio?.studio.stage() || null };
 /** One Design tab per design (design/design-tabs.mjs): which tab a design shows in, and the tabs of designs that left. */
-const designTabs = createDesignTabs({ panel: () => toolPanel, model: () => toolModel });
+/** What a design chat remembers of its Design tab: seen markers and the stage view (design/design-memory.mjs). */
+const designMemory = createDesignMemory({ storage: localStorage });
+const designTabs = createDesignTabs({ panel: () => toolPanel, model: () => toolModel, memory: designMemory });
 /** A design's title from the chat's designs on screen, else null. */
 const designTitleOf = (designId) => (designStudio?.designs || []).find((d) => d && d.id === designId)?.title || null;
 /** The tool panel's Design tab of design `designId` of this design chat: open, beside the chat. */
@@ -37120,7 +37101,7 @@ const designChatHost = {
     const studio = createDesignStudio({ doc: document, win: window, host: slot, headSlot, designId, designs, onSwitch, fetch: (...a) => fetch(...a), sendWs: designSendWs,
       renderMarkdown: designRenderMarkdown, confirm: (o) => confirmModal(o), prompt: (o) => promptModal(o), navigate: designNavigate,
       createChat: createDesignChat, showStage: () => showDesignStage(threadId, designId), setTitle, setComposer,
-      onCards: () => designChatCards.repaint(), onDeleted: () => askPanel?.refreshDesign(threadId) });
+      onCards: () => designChatCards.repaint(), onDeleted: () => askPanel?.refreshDesign(threadId), memory: designMemory });
     studio.title = (designs.find((d) => d && d.id === designId)?.title) || '';   // a Design tab with no design yet takes it
     // In this order: the tabs of designs that left close while no studio is up (the tab shown next asks for nothing),
     // the Design tab of this design takes its stage, and it comes forward (the chat's active design is the tab in front).
@@ -37129,7 +37110,9 @@ const designChatHost = {
     repaintChatNav();                 // a design chat: the how-it-works area follows it
     designKind?.ready(threadId);      // a Design tab the panel mounted before the studio existed, or this design's own
     toolPanel?.onContextChange();     // a design chat's tools open in its design's folder (toolPageContext chatDesign)
-    void showDesignStage(threadId, designId);   // the design shows beside its chat, in its own tab
+    // The Design tab opens itself only for a design this chat has not shown yet (or a head switch's hand-over); a chat the
+    // person left comes back as they left it, open or closed, and the panel's own follow restores that (design-tabs.remember).
+    void designTabs.remember(threadId, designId, designTitleOf(designId));
   },
   /** A new design chat: the Chat page's start (kind, project, models, files), which creates the design and opens it,
    *  with the designs under it (`all`: every one shown, as `#design` asks). */
@@ -37336,9 +37319,25 @@ function memberRun(m) {
 /** A live chain member has no /api/run-groups entry: once it has ended with no History PR, its chain's prUrl fills in. */
 const withChainPr = (x, m) => (x && !x.pr && m.prUrl && isTerminalStatus(x.status) ? { ...x, pr: runPrFor(null, { url: m.prUrl }) } : x);
 
+/** The first candidate (the planning run, then each member in order) whose project the client already knows: its History
+ *  row, its live run's `projectDir`, or its ticket's. The arguments for runsGroupFor, or null. Reads loaded state only. */
+function groupProjectAnchor({ planning = null, members = [] } = {}) {
+  const rows = Array.isArray(state.historyAll) ? state.historyAll : [];
+  const tickets = schedulesView.isLoaded() ? schedulesView.tickets() : [];
+  for (const c of [planning, ...members]) {
+    if (!c) continue;
+    const pid = c.pipelineId || '';
+    if (pid && rows.some((p) => p && p.id === pid && p.projectKey)) return { pipelineId: pid, projectDir: '', workspaceId: '' };
+    const r = pid ? latestPipelineRun(pid) : null;
+    if (r && r.projectDir) return { projectDir: r.projectDir, workspaceId: r.workspaceId || '' };
+    const t = c.ticketId ? tickets.find((x) => x && x.id === c.ticketId) : null;
+    if (t && (t.projectDir || t.workspaceId)) return { projectDir: t.projectDir || '', workspaceId: t.workspaceId || '' };
+  }
+  return null;
+}
 /** A group (a Run-after chain from schedulesView, or a feature / user group from /api/run-groups) as the list's group
  *  item: members carry their raw run from this tab's live map, else memberRun, else their ticket. */
-function runsGroupItem({ id, groupKind, title, members, cost = null, planning = null, smallRuns = false, hold = null, checks = null, next = null }) {
+function runsGroupItem({ id, groupKind, title, members, cost = null, planning = null, smallRuns = false, hold = null, checks = null, next = null, noCriteria = false }) {
   // /api/run-groups members carry no projectKey / historyKey (src/core/run-groups.mjs member()), so a finished member's
   // href would fall back to the group page itself: the History row knows the project.
   const histPk = (pid) => (pid ? (((state.historyAll || []).find((p) => p && p.id === pid)) || {}).projectKey || '' : '');
@@ -37404,7 +37403,9 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
       cost: cost && cost.byPipeline && typeof cost.byPipeline[c.pipelineId] === 'number' ? cost.byPipeline[c.pipelineId] : null };
   }) : null;
   const first = members[0] || {};
-  const g = runsGroupFor({ pipelineId: first.pipelineId || '', projectDir: first.projectDir || '', workspaceId: first.workspaceId || '', projectKey: first.projectKey || '' });
+  let g = runsGroupFor({ pipelineId: first.pipelineId || '', projectDir: first.projectDir || ((first.pipelineId && latestPipelineRun(first.pipelineId)) || {}).projectDir || '', workspaceId: first.workspaceId || '', projectKey: first.projectKey || '' });
+  // The first member names nothing (a ticket not started, a run this tab never saw): the earliest known run or ticket does.
+  if (g.key === '') { const a = groupProjectAnchor({ planning, members }); if (a) g = runsGroupFor(a); }
   // groupProgress keeps the fill monotonic through `memo` (max of every fraction seen). Adding a member lowers the true
   // fraction ((1+f)/2 → (1+f+f')/3), so a memo keyed by the group id alone would pin the old width and the bar would
   // not change (§3.3). The memo is keyed by the member list: monotonic while the membership holds, fresh after a change.
@@ -37413,7 +37414,7 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
   const liveCost = Object.fromEntries(items.filter((x) => x.kind === 'live' && x.run && typeof x.run.totalCostUsd === 'number')
     .map((x) => [x.pipelineId, x.run.totalCostUsd]));
   return { id, groupKind, title, members: items, planning: planningItem, groupKey: g.key, groupName: g.name, memo: memoFor(`group:${id}:${sig}`),
-    cost, liveCost, costMemo: memoFor(`cost:${id}:${sig}`), ...(smallRuns ? { smallRuns: true } : {}), ...(hold ? { hold } : {}),   // D2 (D1)
+    cost, liveCost, costMemo: memoFor(`cost:${id}:${sig}`), ...(smallRuns ? { smallRuns: true } : {}), ...(noCriteria ? { noCriteria: true } : {}), ...(hold ? { hold } : {}),   // D2 (D1)
     working: words, plain: words && stopLead.plain(),   // slice 7 (D11): the working words, in the reader's wording
     ...(checkItems && checkItems.length ? { checks: checkItems } : {}),
     // One next step (R-po-5, D2): the server's step in the reader's wording; a marked feature with the flag on only.
@@ -37422,7 +37423,7 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, planning = 
 function runsGroupItems() {
   const owned = new Set((state.runGroups || []).flatMap((g) => g.members.flatMap((m) => [m.pipelineId && `p:${m.pipelineId}`, m.ticketId && `t:${m.ticketId}`])).filter(Boolean));
   const own = (state.runGroups || []).map((g) => runsGroupItem({ id: g.id, groupKind: g.kind, title: g.title, members: g.members, cost: g.cost || null, planning: g.planning || null,
-    smallRuns: g.smallRuns === true, hold: (flagOn('shaperSmallRuns') && g.hold) || null, checks: g.checks || null, next: g.next || null }));
+    smallRuns: g.smallRuns === true, hold: (flagOn('shaperSmallRuns') && g.hold) || null, checks: g.checks || null, next: g.next || null, noCriteria: g.noCriteria === true }));
   // A run group stands for any chain that shares a member with it (a feature's Run-after chain).
   const chains = schedulesView.chains()
     .filter((c) => !c.members.some((m) => owned.has(`p:${m.pipelineId}`) || owned.has(`t:${m.ticketId}`)))
@@ -37431,7 +37432,9 @@ function runsGroupItems() {
 }
 /** Shaper features and user groups (D10): reloaded at boot and on run-groups-changed, schedules-changed and
  *  pipelines-changed. A failed load keeps the last list. */
-async function loadRunGroups() {
+const runGroupsFlight = createSingleFlight({ run: () => loadRunGroupsOnce() });
+function loadRunGroups() { return runGroupsFlight.call(); }
+async function loadRunGroupsOnce() {
   try {
     const r = await fetch('/api/run-groups');
     // §5a.2: a failed load is not an answer; the group page says "could not load", never "no longer exists".
@@ -38003,10 +38006,14 @@ async function paintGroupDecisions(host, row) {
  *  status yet, so the loaded detail's state fills in. */
 /** The work mode the run model reads: a run without a project (its reserved key too), a Folder run, else git. */
 const modelWorkMode = (...xs) => (xs.some((x) => x && isNoProjectRun(x)) ? 'none' : xs.map(workModeOf).find((m) => m !== 'git') || 'git');
+/** A History record's merge-back facts for the run model (run-model notMergedBackOf): a run on its source branch whose
+ *  merge back was refused reads Needs you on the Runs list, the run page and the badge alike. {} for any other run. */
+const mergeBackFactsOf = (h) => (h && h.sameAsSource === true && h.mergeBack
+  ? { sameAsSource: true, sourceBranch: h.sourceBranch || null, mergeBack: h.mergeBack } : {});
 const histRun = (p, st = null) => ({ status: String((p && p.status) || (st && st.status) || '').toLowerCase(),
   pauseReason: (p && p.pauseReason) || '', pr: runPrFor(p, storedPrOf(p && p.id)), ...(p && p.inBase ? { inBase: p.inBase } : {}),
   ...(p && p.prUnknown ? { prUnknown: true } : {}),
-  ...(memberPrsOf(p).length ? { memberPrs: memberPrsOf(p) } : {}),
+  ...(memberPrsOf(p).length ? { memberPrs: memberPrsOf(p) } : {}), ...mergeBackFactsOf(p),
   // D24: passed through for the model; the saved state's branch carries a round marker on a frozen row.
   // A round's History row carries its marker as `roundOf` (run-model roundOf reads `.round`).
   round: (p && (p.round || p.roundOf)) || null, branch: (st && st.branch) || null, watch: (p && p.watch) || null,
@@ -38076,9 +38083,7 @@ const runsRowSig = (r) => {
       st ? shared(m) : 0, m.cause || '',   // slice 11 of the small runs (D9): the fix run's cause
       m.model.pr ? [m.model.pr.id, m.model.pr.word, m.model.pr.title, m.model.pr.icon, m.model.pr.pending ? 1 : 0] : 0]),
     // Slice 11 of the small runs (D10): each check row's words, so an outcome change repaints it.
-    // Slice 9 of the small runs (D9): a checking round's stage block appears once its run has stages (paintStageBlocks fills it).
-    (r.checks || []).map((c) => [c.key, c.state, c.gaps ?? '', c.outcome ? JSON.stringify(c.outcome) : '', c.record === false ? 0 : 1,
-      c.model && c.model.progress && c.model.progress.mode === 'stages' ? [c.model.progress.stage, c.model.progress.label] : 0])] : 0, (r.labels || []).join('\n')];
+    (r.checks || []).map((c) => [c.key, c.state, c.gaps ?? '', c.outcome ? JSON.stringify(c.outcome) : '', c.record === false ? 0 : 1])] : 0, (r.labels || []).join('\n')];
 };
 // Where focus goes back to after the list is rebuilt under it. A row can change key in the
 // rebuild: opening a finished run acknowledges it, and the same paint turns live:<runId> into
@@ -38111,6 +38116,7 @@ function paintRunsList() {
     groups: runsGroupItems(),
     person: viewer.shared ? runsUi.view.person : '',
     labels: flagOn('runLabels') ? runsUi.view.labels : [],
+    tags: runsUi.view.tags || [],
     show: runsUi.view.show, groupBy: runsUi.view.groupBy, collapsed: runsUi.collapsed, toggled: runsUi.groupsToggled,
     recentShown: runsUi.recentShown, archivedCount: state.historyArchived ? state.historyArchived.length : null, now: Date.now(),
     archivedIds: new Set((state.historyArchived || []).map((p) => p && p.id).filter(Boolean)),   // D4: an archived run's rounds stay out
@@ -38183,13 +38189,11 @@ function paintRunsList() {
   }
   paintLanded(host, runsUi);   // Add to group: the moved row keeps its brief fill across repaints (list-dom.mjs)
 }
-/** P2/P7: move every group line to its fraction IN PLACE — a rebuild would restart the glide. A staged row's four-section block
- *  is repainted in place too (paintStageBlocks): its fill is not in the row signature, so no rebuild would carry it (#1067). */
+/** P2/P7: move every group line to its fraction IN PLACE — a rebuild would restart the glide. */
 function paintRunsProgress(host, model) {
-  paintStageBlocks(host, model);
   // #955: an open group's live members draw the same 3px line as their group row.
   const rows = model.sections.flatMap((s) => (s.collapsed ? [] : s.rows))
-    .flatMap((r) => (r.kind === 'chain' ? [r, ...(r.open ? r.members || [] : [])] : []))
+    .flatMap((r) => (r.kind === 'chain' ? [r, ...(r.open ? r.members || [] : [])] : [r]))
     .filter((r) => r.model && r.model.progress);
   for (const r of rows) {
     // Slice 9 of the small runs (D8): a flag-started feature's line is its feature bar (paintRowLine).
@@ -38319,7 +38323,7 @@ document.getElementById('runs-view-btn')?.addEventListener('click', (e) => {
   const archived = runsUi.lastModel?.counts.archived ?? runsUi.archivedTotal;
   openMenu({ doc: document, anchor: btn, align: 'end', label: 'View', className: 'wfv-view-menu',
     items: viewMenuItems(runsUi.view, { ...(runsUi.listCounts || {}), archived },
-      { people: viewer.shared ? runsPeople() : [], onPick: setRunsView, mac: isMac(window) }) });
+      { people: viewer.shared ? runsPeople() : [], onPick: setRunsView, mac: isMac(window), onTags: () => void openRunsTagFilter() }) });
 });
 function paintRunsChip(model) {
   const chip = document.getElementById('runs-view-chip');
@@ -38328,10 +38332,10 @@ function paintRunsChip(model) {
   const text = viewChip(flagOn('runLabels') ? runsUi.view : { ...runsUi.view, labels: [] }, { shown: model.shown, total: (runsUi.listCounts || model.counts).all, personName: person ? person.name : '' });
   chip.hidden = !text;
   chip.querySelector('.runs-view-chip-t').textContent = text;
-  paintRunsLabelFilter();
+  paintRunsTagFilter();
 }
 // The × clears what the chip names (the filter); the grouping is not on the chip, so it stays.
-document.querySelector('#runs-view-chip .runs-view-reset')?.addEventListener('click', () => setRunsView({ show: 'all', person: '', labels: [] }));
+document.querySelector('#runs-view-chip .runs-view-reset')?.addEventListener('click', () => setRunsView({ show: 'all', person: '', labels: [], tags: [] }));
 
 // ── Run labels (slice 1): the Label filter, the selection bar's Label action ──
 async function sendJson(method, url, body) {
@@ -38348,13 +38352,32 @@ function applyLabelsLocally(list) {
   scheduleRunsPaint();
 }
 
-// Runs head: the label filter chips (a word is chosen from the top search, D17).
-function paintRunsLabelFilter() {
+// Runs head: the tag filter chips (key-cap chips for a key or a key:value, label chips for free tags; a word is also chosen from the top search).
+function paintRunsTagFilter() {
   const box = document.getElementById('runs-label-filter');
   if (!box) return;
-  const chosen = flagOn('runLabels') ? runsUi.view.labels : [];
-  box.hidden = !chosen.length;
-  box.replaceChildren(...chosen.map((l) => labelChip(document, l, { onRemove: () => setRunsView({ labels: chosen.filter((x) => x !== l) }) })));
+  const tags = runsUi.view.tags || [];
+  const labels = flagOn('runLabels') ? runsUi.view.labels : [];
+  box.hidden = !tags.length && !labels.length;
+  box.replaceChildren(
+    ...tags.map((t) => {
+      const [key, ...rest] = t.split(':');
+      return keyCapChip(document, key, rest.join(':'), { onRemove: () => setRunsView({ tags: tags.filter((x) => x !== t) }) });
+    }),
+    ...labels.map((l) => labelChip(document, l, { onRemove: () => setRunsView({ labels: labels.filter((x) => x !== l) }) })),
+  );
+}
+
+// View › Tags: the grouped filter. The keys come from Settings plus those the listed runs carry; no per-run fetch.
+async function openRunsTagFilter() {
+  const dims = await loadAllTagDims();
+  const rows = [...overviewRuns(), ...(state.historyAll || []), ...(state.historyArchived || [])];
+  const labelsOn = flagOn('runLabels');
+  const known = labelsOn ? (await fetchLabels()).map((x) => x.label) : [];
+  openTagFilter({ doc: document, anchor: () => document.getElementById('runs-view-btn'),
+    groups: filterGroups({ dims, rows, chosen: runsUi.view.tags || [] }),
+    labels: labelsOn ? { known, chosen: runsUi.view.labels } : null, chosen: runsUi.view.tags || [],
+    onChange: ({ tags, labels }) => setRunsView(labelsOn ? { tags, labels } : { tags }) });
 }
 
 // Selection bar: the Label action.
@@ -38363,14 +38386,14 @@ async function openRunsLabelPicker(anchor) {
   const targets = labelTargets(selectedTargets());
   if (!targets.length) return;
   const used = await fetchLabels();
-  openLabelPicker({ doc: document, anchor, used, mode: 'up', title: 'Label selected runs',
+  openLabelPicker({ doc: document, anchor, used, mode: 'up', title: 'Tag selected runs',
     states: labelStates(targets.map((t) => t.labels)),
     onToggle: async (label, on) => {
       try {
         const out = await sendJson('POST', '/api/runs/bulk/labels', { pipelineIds: targets.map((t) => t.pipelineId), [on ? 'add' : 'remove']: [label] });
         for (const t of targets) t.labels = applyLabelChange(t.labels, on ? { add: [label] } : { remove: [label] });
         applyLabelsLocally(out.runs);
-      } catch (err) { notify(actionError('label the selected runs', err)); }
+      } catch (err) { notify(actionError('tag the selected runs', err)); }
     } });
 }
 
@@ -38547,7 +38570,7 @@ function paintRunsBar() {
   const labelBtn = bar.querySelector('[data-bulk="label"]');
   if (labelBtn) {
     labelBtn.disabled = !labelTargets(selectedTargets()).length;
-    if (labelBtn.disabled) labelBtn.title = 'None of the selected runs can be labelled yet'; else labelBtn.removeAttribute('title');
+    if (labelBtn.disabled) labelBtn.title = 'None of the selected runs can be tagged yet'; else labelBtn.removeAttribute('title');
   }
 }
 async function postBulk(body) {
@@ -39661,7 +39684,7 @@ function presentRunScreenInPanel(screen) {
   // other mover, runs on the full page alone).
   const result = end && end.querySelector(':scope > .rd-bar-result');
   const stateLine = screen.querySelector(':is(.rd-header,.hd-header) > .run-state-line');
-  if (result && stateLine) stateLine.after(result);
+  if (result && stateLine) (stateLine.nextElementSibling?.classList.contains('tag-line') ? stateLine.nextElementSibling : stateLine).after(result);
   // Below a 560px panel the bar goes icon-only (style.css): Stop, the one bar button with neither a title nor an
   // aria-label, keeps its own label as a tooltip.
   for (const stop of screen.querySelectorAll('.rd-stop, .hd-stop')) if (!stop.title) stop.title = stop.textContent.trim();
@@ -40253,9 +40276,10 @@ function rdModelRun(r) {
   const memberPrs = memberPrsOf(h);                      // #784: a workspace run's member PRs roll into the chip
   const inBase = (h && h.inBase) || null;                // D8: the work is already in its base (History, local refs)
   const prUnknown = !!(h && h.prUnknown);
-  return pr || watch || memberPrs.length || inBase || prUnknown
+  const merge = mergeBackFactsOf(h);                     // a refused merge back reads Needs you here too
+  return pr || watch || memberPrs.length || inBase || prUnknown || merge.sameAsSource
     ? { ...base, ...(pr ? { pr } : {}), ...(watch ? { watch } : {}), ...(memberPrs.length ? { memberPrs } : {}), ...(inBase ? { inBase } : {}),
-      ...(prUnknown ? { prUnknown } : {}) } : base;
+      ...(prUnknown ? { prUnknown } : {}), ...merge } : base;
 }
 const rdModel = (r) => runModel(rdModelRun(r), { memo: memoFor(r.pipelineId || r.runId), smallRunsOn: flagOn('shaperSmallRuns') });
 /** Run page restyle run 07 (C13): the run PAGE's model. History rows never carry `watch`, so the page reads Needs you
@@ -40443,8 +40467,7 @@ function paintRdGlance(screen, r) {
     if (asking) link.setAttribute('aria-label', [link.dataset.text, 'Go to the questions'].filter(Boolean).join('. '));
   }
 
-  // The Details strip's Cost tags cell, then the Progress card's numerals and the Now card (run page restyle runs 06, 08).
-  paintCostTagsCell(screen, costTagsFact(r.tags, r.projectDir, () => rdRepaintOpenGlance(r.pipelineId), r.workspaceId ? 'workspace' : 'project'));
+  // The Progress card's numerals and the Now card (run page restyle runs 06, 08).
   paintRdCards(screen, live, m);
   const rdFm = rdFolderMembers(live);   // P5: a workspace run applies per member (its Changes tab)
   paintFolderBars(screen, { pipelineId: live.pipelineId, status: live.status, changes: live.kind === 'workspace-run' ? null : fchanges });
@@ -40596,35 +40619,67 @@ function runRequiredKeys(projectDir, onLoad) {
     });
   return [];
 }
-// D8: a workspace run has no single project, so it gets chips but never a missing slot (pass target 'workspace').
-const costTagsFact = (tags, projectDir, onLoad, target = 'project') => {
-  const have = new Set((tags || []).map((t) => parseTag(t).tag?.key));
-  const missing = (target === 'workspace' ? [] : runRequiredKeys(projectDir, onLoad)).filter((k) => !have.has(k));
-  return (tags || []).length || missing.length ? { tags: tags || [], missing } : null;
-};
-
-// The run's cost tags in the facts block's Cost tags row (D15, run 3 D8; its dt is the label). The chips, then a dashed
-// slot per missing required key; on a finished run paintHdTags appends its Add / Edit control last (D16).
-function costTagsRow(doc, { tags, missing }) {
-  const row = doc.createElement('div');
-  row.className = 'rd-cost-row';
-  row.append(...tags.map((t) => tagChip(doc, t)), ...missing.map((k) => missingSlot(doc, k)));
-  return row;
+/** The run's tags a change confirmed by the server, patched into this tab at once (the History rows and the live entries). */
+function applyTagsLocally(id, tags) {
+  for (const p of [...(state.historyAll || []), ...(state.historyArchived || [])]) if (p && p.id === id) p.tags = tags;
+  for (const r of runs.values()) if (r.pipelineId === id) r.tags = tags;
+  scheduleRunsPaint();
 }
 
-// The facts block's Cost tags cell (run 3 D8: the facts block's last row), on both run screens. Replaced only when its
-// text changes, so an open editor (paintHdTags) and its control survive a repaint; the rows are synced on every call
-// (I17). `screen`: the run screen (in the Chat run panel the card is the Overview section's, still inside it).
-function paintCostTagsCell(screen, costTags) {
-  if (!screen) return;
-  const cell = screen.querySelector('.rd-kv [data-fact="tags"] > .rd-kv-v');
-  const row = costTags ? costTagsRow(document, costTags) : null;
-  const sig = row ? `+${row.textContent}` : '';   // an empty row (a finished run's "Add") is still a row
-  if (cell && cell.dataset.sig !== sig) {
-    cell.dataset.sig = sig;
-    cell.replaceChildren(...[row].filter(Boolean));
-  }
-  syncFacts(screen.querySelector('.rd-kv'));
+/** The run's dimensions: the cache entry when answered, else one fetch (a workspace run has no project: the machine-wide list). */
+async function runDimsFor(projectDir, workspace) {
+  if (workspace || !projectDir) return loadAllTagDims();
+  const got = runTagDimsCache.get(projectDir);
+  if (Array.isArray(got)) return got;
+  const info = await fetch(`/api/tag-dimensions?projectDir=${encodeURIComponent(projectDir)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const dims = Array.isArray(info?.dims) ? info.dims : [];
+  runTagDimsCache.set(projectDir, dims);
+  return dims;
+}
+
+/**
+ * The tag line under a run page's state line (both pages, and the Chat run panel: same templates). `screen` holds the
+ * line; get() answers the run's current { tags, labels }; patch(p) stores a confirmed change on that source.
+ */
+function paintRunTagLine(screen, { pipelineId, projectDir, workspace, get, patch }) {
+  const host = screen && screen.querySelector('.tag-line');
+  if (!host) return;
+  const repaint = () => { if (screen.isConnected) paintRunTagLine(screen, { pipelineId, projectDir, workspace, get, patch }); };
+  const cur = get() || {};
+  const dimsKnown = !workspace && Array.isArray(runTagDimsCache.get(projectDir)) ? runTagDimsCache.get(projectDir) : [];
+  const required = workspace ? [] : runRequiredKeys(projectDir, repaint);
+  const model = tagLineModel({ tags: cur.tags || [], labels: cur.labels || [], required, labelsOn: flagOn('runLabels'), keyOrder: dimsKnown.map((d) => d.key) });
+  const open = async ({ focusKey = null } = {}) => {
+    if (host._opening) return;
+    host._opening = true;
+    try {
+      const dims = await runDimsFor(projectDir, workspace);
+      const vocab = await fetchTagVocabulary(workspace ? null : projectDir || null).catch(() => null);
+      const labelsOn = flagOn('runLabels');
+      const known = labelsOn ? (await fetchLabels()).map((x) => x.label) : null;
+      const now = get() || {};
+      const sendKey = async (change) => {
+        try {
+          const out = await sendJson('PUT', `/api/runs/${encodeURIComponent(pipelineId)}/tags`, change);
+          patch({ tags: out.tags }); applyTagsLocally(pipelineId, out.tags); repaint();
+        } catch (err) {
+          notify(err && err.status === 404 ? { tone: 'err', title: 'Could not change the tags', detail: 'This run no longer exists.' } : actionError('change the tags', err));
+          throw err;
+        }
+      };
+      const sendLabel = async (label, on) => {
+        try {
+          const out = await sendJson('POST', '/api/runs/bulk/labels', { pipelineIds: [pipelineId], [on ? 'add' : 'remove']: [label] });
+          const next = out.runs[0]?.labels || [];
+          patch({ labels: next }); applyLabelsLocally([{ id: pipelineId, labels: next }]); repaint();
+        } catch (err) { notify(actionError('change the tags', err)); throw err; }
+      };
+      openTagPicker({ doc: document, anchor: () => host._tagBtn, groups: tagGroups({ dims, vocab, runTags: now.tags || [] }),
+        labels: labelsOn ? { known, chosen: now.labels || [] } : null, focusKey, onSetKey: sendKey, onToggleLabel: sendLabel });
+    } finally { host._opening = false; }
+  };
+  renderTagLine(document, host, model, { onOpen: (o) => { void open(o); },
+    disabled: pipelineId ? null : { title: 'Tags can be set once the run has started.' } });
 }
 
 /** Run page restyle run 06 (C2): the live screen's Progress numerals. `r` is the live run; an ended one reads its saved
@@ -40853,6 +40908,11 @@ function paintPrCta(slot, { state = 'none', href = '', onClick = null, cls = '',
  *  a live run has none), `m` the page model, `kept` screen._headKept, `repaint` the page's head painter.
  *  Side effect: it starts the PR status reads it needs (the feed's, and each open workspace member's through
  *  ensurePrStatus); a landed member read calls `repaint`, which then finds it cached, so it cannot loop. */
+/** The route's "Not merged back: …" words for a run whose merge back was refused (its first refused member), else ''. */
+function notMergedWhyOf(rec) {
+  const m = rec && rec.sameAsSource && Array.isArray(rec.mergeBack?.members) ? rec.mergeBack.members.find((x) => x && x.merged === false) : null;
+  return m ? mergeBackWhy(m, { holder: mergeBackHolderName(m) }) : '';
+}
 function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = null, kept, repaint, liveSource = '', liveBranch = '', pipelineId = '', published = null, baseLine = null, run = null, lineFacts = [] }) {
   // recHasNoRemote reads the status the Projects page loads: a run opened first asks for it, once, and repaints when it lands.
   if (!syncChipsLoaded && rec && rec.target !== 'workspace' && typeof repaint === 'function') { syncChipsWaiters.add(repaint); refreshSyncChips(); }
@@ -40906,6 +40966,7 @@ function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = 
     noRemote: !!rec && recHasNoRemote(rec),
     push: !!rec && !!rec.sameAsSource && rec.target !== 'workspace' && rec.mergeBack?.merged === true && !!rec.sourceBranch,
     notMergedBack: !!rec && !!rec.sameAsSource && rec.mergeBack?.merged === false,
+    notMergedWhy: notMergedWhyOf(rec),
     pushState: (rec && rec.push) || null,
     // Issue 1692: the saved page's branch facts (paintHdPublish's answer, the stored base check); null elsewhere.
     published: ws ? null : published, baseLine: ws ? null : baseLine,
@@ -41080,6 +41141,8 @@ function paintHdHead(screen, record, data) {
   h.needFacts = (ff) => rovNeedFacts(screen, ff, { record, data });
   h.needHandlers = (ff) => rovNeedHandlers(screen, ff, h);
   paintRunHead(glance, f, h);
+  paintRunTagLine(screen, { pipelineId: record.id, projectDir: record.projectDir, workspace: record.target === 'workspace' || st.target === 'workspace',
+    get: () => data.state, patch: (p) => Object.assign(data.state, p) });
 }
 
 /** Issue 1692: the run's stored base check as the route shows it (run-head.mjs baseLines), or null: a workspace keeps
@@ -42057,7 +42120,7 @@ function paintRdHead(screen, r, m = rdPageModel(r)) {
     // Run page restyle 09 (C4): the state line names the project and when the run started.
     lineFacts: [isNoProjectRun(r) ? '' : projectName(r.projectDir), r.startedAt ? `started ${whenLabel(r.startedAt)}` : ''],
     folder: bar ? { state: bar.state, total: changesCounts(changes).total, dir: r.projectDir || '' } : null,
-    canTry: !!(rec && rec.branch) && terminal && !kept && !!r.pipelineId,
+    canTry: hasOwnBranch(rec) && terminal && !kept && !!r.pipelineId,
     tryIt: terminal && r.pipelineId ? tryFactsOf(rec) : null,
   });
   const h = headHandlers(screen, () => rdNoticeCarrier(r), { kept, ctaCls: 'rd-create-pr', folderTotal: f.folder ? f.folder.total : 0, onActions: () => rdGoDetails('actions'), onCreate: () => {
@@ -42069,6 +42132,8 @@ function paintRdHead(screen, r, m = rdPageModel(r)) {
   h.needFacts = (ff) => rovNeedFacts(screen, ff, { run: runs.get(r.runId) || r });
   h.needHandlers = (ff) => rovNeedHandlers(screen, ff, h);
   paintRunHead(screen, f, h);
+  paintRunTagLine(screen, { pipelineId: r.pipelineId || '', projectDir: r.projectDir, workspace: !!r.workspaceId,
+    get: () => runs.get(r.runId) || r, patch: (p) => Object.assign(runs.get(r.runId) || r, p) });
 }
 
 // Every tab (Activity) always (the card head carries the pull request, paintRdHead; the Progress card carries Time and
@@ -42254,7 +42319,7 @@ function paintRdWorktreeNotice(screen, r) {
     onApply: (btn) => applyRetainedFlow(btn, rdNoticeCarrier(r), model, () => { r._retainedApplied = true; repaint(); }),
     onDiscard: (btn) => discardRetainedWorktree(btn, r.projectDir || null, rdNoticeCarrier(r), () => { r._retainedDiscarded = true; repaint(); }) } : null;
   paintRdHead(screen, r);
-  const canTry = !!(rec && rec.branch) && RD_TERMINAL.includes(r.status) && !retained && !!r.pipelineId;
+  const canTry = hasOwnBranch(rec) && RD_TERMINAL.includes(r.status) && !retained && !!r.pipelineId;
   paintActionsRowValue(screen, checkout, canTry, () => rdNoticeCarrier(r));
 }
 
@@ -42288,55 +42353,6 @@ function rdDot() {
   return s;
 }
 
-// Run labels in the facts block's Labels row (slice 1, run 3 D8). `host` is that row's dd; one .rd-labels in it,
-// rebuilt on every header paint. A saved change stores the new set (onSaved: data only) and repaints just this row (D18).
-function paintRunLabels(host, { pipelineId, labels, onSaved = () => {} }) {
-  if (!host) return;
-  host.querySelector(':scope > .rd-labels')?.remove();
-  if (!flagOn('runLabels')) { syncFacts(host.closest('.rd-kv')); return; }
-  const row = document.createElement('div');
-  row.className = 'rd-labels';
-  row.setAttribute('aria-label', 'Labels');
-  const done = (next) => {
-    applyLabelsLocally([{ id: pipelineId, labels: next }]);
-    onSaved(next);
-    if (host.isConnected) paintRunLabels(host, { pipelineId, labels: next, onSaved });
-  };
-  // The chip ×: replace the set (PUT). A picker toggle: a delta for this one run (D17), so quick toggles never race.
-  const remove = async (l) => {
-    try { done((await sendJson('PUT', `/api/runs/${encodeURIComponent(pipelineId)}/labels`, { labels: list.filter((x) => x !== l) })).labels); }
-    catch (err) { notify(actionError('change the labels', err)); }
-  };
-  const toggle = async (label, on) => {
-    try {
-      const out = await sendJson('POST', '/api/runs/bulk/labels', { pipelineIds: [pipelineId], [on ? 'add' : 'remove']: [label] });
-      done(out.runs[0]?.labels || []);
-    } catch (err) { notify(actionError('change the labels', err)); }
-  };
-  const list = labels || [];
-  row.append(...list.map((l) => labelChip(document, l, pipelineId ? { onRemove: remove } : {})));
-  // Run 4 (D12): with no labels the row states it, so "Add" is not alone on its row.
-  if (!list.length && pipelineId) row.append(Object.assign(document.createElement('span'), { className: 'rd-labels-none', textContent: 'None' }));
-  if (pipelineId) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'btn btn-sm btn-quiet rd-labels-edit';
-    b.append(icon(document, 'plus', 12), 'Add');
-    b.setAttribute('aria-label', list.length ? 'Edit labels' : 'Add a label');
-    b.setAttribute('aria-haspopup', 'dialog');
-    b.addEventListener('click', async () => {
-      if (closeLabelPickerFor(document, b)) return;
-      // A toggle repaints this row (done), so the picker follows the current button rather than this one.
-      const anchor = () => (host.isConnected && host.querySelector(':scope > .rd-labels > .rd-labels-edit')) || b;
-      openLabelPicker({ doc: document, anchor, used: await fetchLabels(), title: 'Labels',
-        states: new Map(list.map((l) => [l, 'all'])), onToggle: toggle });
-    });
-    row.append(b);
-  }
-  if (row.childElementCount) host.append(row);
-  syncFacts(host.closest('.rd-kv'));
-}
-
 function paintRdHeader(screen, r) {
   screen.querySelector('.rd-title').textContent = r.title || r.runId;
   screen.querySelector('.rd-bar-title').textContent = r.title || r.runId;
@@ -42365,7 +42381,6 @@ function paintRdHeader(screen, r) {
   chips?.querySelector(':scope > .person-chip')?.remove();
   const starter = personShown(r.startedBy);
   if (starter && chips) chips.prepend(personChip(starter));
-  paintRunLabels(screen.querySelector('.rd-glance .rd-kv [data-fact="labels"] > .rd-kv-v'), { pipelineId: r.pipelineId || '', labels: r.labels, onSaved: (l) => { r.labels = l; } });
   // Run page restyle run 08 (C8): the route's PR stop reads the run's PR policy; a new answer repaints the head while this
   // run is still the one shown.
   const rdPrAuto = JSON.stringify(knownPrAuto(r.pipelineId));
@@ -43669,7 +43684,7 @@ const SETTINGS_TAB_MIN_LEVEL = Object.freeze({ ask: 'advanced', guardrails: 'adv
 const VIEW_TITLES = Object.freeze({
   chat: 'Chat', stats: 'Statistics', workflows: 'Workflows', workspaces: 'Workspaces', 'workspace-create': 'Workspaces',
   'team-metrics': 'Team metrics', 'team-policy': 'Team policy',
-  guardrails: 'Guardrails', memory: 'Memory', ask: 'Chat', tags: 'Labels & cost tags',
+  guardrails: 'Guardrails', memory: 'Memory', ask: 'Chat', tags: 'Tags',
   marketplace: 'Marketplace', connectors: 'Connectors', models: 'Models',
   schedules: 'Schedules', presets: 'Presets',
   requirements: 'Requirements', design: 'Chat',
@@ -45714,6 +45729,8 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
         { id: 'labelGroups', label: 'Label groups, one label each', placeholder: 'status:; size:', hint: 'Prefixes separated by ;. Setting a label of a group removes the others of that group.' },
         { id: 'triggerLabel', label: 'Trigger label', value: 'worca', hint: 'A maintainer adds it to let an outsider\'s issue start. Empty: outsiders never start one.' },
         { id: 'allowLogins', label: 'Also trust these logins', placeholder: 'octocat' },
+        { id: 'untrustedLabels', label: 'Only with the trigger label when labelled', placeholder: 'source: end users',
+          hint: 'Comma separated. An issue with one of them starts only once a maintainer adds the trigger label, whoever opened it.' },
         { id: 'dailyRuns', label: 'Runs per day', value: String(lim.dailyRuns ?? 10) },
         { id: 'maxCostUsd', label: 'Cost cap per run (USD)', value: String(lim.maxCostUsd ?? 5) },
         { id: 'maxConcurrent', label: `Runs at a time in ${where}`, value: String(lim.maxConcurrent ?? 1) }] });
@@ -45730,7 +45747,8 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
       const res = await mcpApi('POST', '/api/automations/rules', { ...target, event, action,
         ...(action === 'run' || (action === 'triage' && v.workflowId !== 'wf_default') ? { workflowId: v.workflowId } : {}),
         options,
-        filter: { labels: v.labels, excludeLabels: v.excludeLabels, triggerLabel: v.triggerLabel, allowLogins: v.allowLogins },
+        filter: { labels: v.labels, excludeLabels: v.excludeLabels, triggerLabel: v.triggerLabel, allowLogins: v.allowLogins,
+          untrustedLabels: v.untrustedLabels },
         limits: { dailyRuns: v.dailyRuns, maxCostUsd: v.maxCostUsd, maxConcurrent: v.maxConcurrent } });
       fail(res, 'Could not add the rule');
       await reload();

@@ -509,7 +509,7 @@ test('unmarked feature: flag on lists the same PRs as flag off', async () => {
       bases: [7, 8, 9, 10].map((run) => stackedPrBase(fx.pipelineOf(run), chainBaseBranchesOf(fx.pipelineOf(run)))) };
   };
   const on = await withEnvVars(ON, read);
-  const off = await withEnvVars({ WORCA_FLAGS: undefined }, read);
+  const off = await withEnvVars({ WORCA_FLAGS: '-shaperSmallRuns' }, read);
   assert.deepEqual(on, off);
   assert.equal(on.opened.length, 4, 'every run keeps its pull request');
   assert.equal(on.ship.smallRuns, undefined);

@@ -1388,7 +1388,7 @@ test('T-R2 in the real app: HEAD 501 on a run\'s .xlsx renders the simplified pr
   await ctx.window.__np.openRunArtifactPopup({ pipelineId: 'p1' }, { kind: null, relPath: 'reports/q3.xlsx' });
   const doc = ctx.window.document;
   assert.ok(await untilIn(ctx.window, () => doc.querySelector('.apv .olp[data-office-path="sheet"]')), doc.querySelector('.apv')?.textContent.slice(0, 300));
-  assert.equal(doc.querySelector('.apv .olp-note').textContent, 'Simplified preview \u2014 install LibreOffice for full fidelity');
+  assert.equal(doc.querySelector('.apv .olp-note').textContent, 'Simplified preview: install LibreOffice for full fidelity');
   assert.ok([...doc.querySelectorAll('.apv table.olp-table td')].some((td) => td.textContent === '1,234'));
   assert.deepEqual(vendor.calls, ['/vendor/jszip/jszip.min.js']);
   assert.ok(!ctx.calls.some((c) => c.url.includes('/vendor/')), 'vendor code never goes through fetch');

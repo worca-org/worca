@@ -579,7 +579,7 @@ test('a failing request to Worca leaves merged at 0, says so without naming a gi
   const { window } = await openPerson({ fetchHandler: lbHandler(lbData(), { prs: () => respond({ error: 'gh down' }, 502) }) });
   const doc = window.document;
   const note = doc.querySelector('#tm-body .tm-lb-merged-note').textContent;
-  assert.equal(note, 'Worca could not look up pull requests — pull requests it could not check count as not merged.');
+  assert.equal(note, 'Worca could not look up pull requests; pull requests it could not check count as not merged.');
   assert.doesNotMatch(note, /GitHub|Azure|Bitbucket/);
   assert.deepEqual(merged(doc, 'Ana'), ['0', '0.0 / 35']);
   assert.equal(doc.querySelector('.toast, [data-toast]'), null);

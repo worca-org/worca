@@ -4,6 +4,13 @@
 // decisions file asks with an error and Try again; resume across the change in both directions.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+
+// Shaper small runs are on by default; the tests that do not switch them on test the earlier path, so the file locks the flag off.
+{
+  const was = process.env.WORCA_FLAGS;
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
+  after(() => { if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was; });
+}
 import { rm, readFile, writeFile, mkdir, readdir, stat, chmod } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { execSync } from 'node:child_process';
@@ -538,7 +545,7 @@ test('a requirements-first follow-up keeps shape.requirementsFirst across a paus
 /** Runs `fn` with WORCA_FLAGS set to `shaperSmallRuns` (on) or unset (off), restoring it afterwards. */
 async function withSmallRuns(on, fn) {
   const prev = process.env.WORCA_FLAGS;
-  if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+  if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns';
   try { return await fn(); } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
 }
 /** Runs `fn` with the mock knobs `env` set, restoring them afterwards. */
@@ -715,7 +722,7 @@ test('small runs: Compliance picked spawns a role-compliance reviewer whose brie
 
 test('small runs: the snapshot wins over a live flag flip: the flag deleted after round 1 keeps Thorough\'s 3 rounds', () => withEnv({ WORCA_MOCK_ROLE_REVIEW: MAJOR_EVERY_ROUND }, () => withSmallRuns(true, async () => {
   const h = startSR({ position: 'thorough' });
-  h.orch.on('exec', (e) => { if (e.nodeId === 'n_reqrefine' && e.status === 'start') delete process.env.WORCA_FLAGS; });
+  h.orch.on('exec', (e) => { if (e.nodeId === 'n_reqrefine' && e.status === 'start') process.env.WORCA_FLAGS = '-shaperSmallRuns'; });
   assert.equal((await h.done).status, 'done');
   assert.equal(reqRounds(h.orch).length, 3);
   assert.equal(reqAskOf(h).plan.smallRuns, true);
@@ -747,7 +754,7 @@ function startSplit({ position = 'balanced', outline = 'pass', challenge = null,
   const keys = Object.keys(env);
   for (const [k, v] of Object.entries(env)) process.env[k] = v;
   const prevFlags = process.env.WORCA_FLAGS;
-  if (smallRuns) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+  if (smallRuns) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns';
   const h = startSR({ position, smallRuns, prompt: SLICED, ...opts }, onAsk);
   h.orch._planCheck = async () => PASSING_PLAN;
   h.order = splitSpawns(h.orch);
@@ -1236,7 +1243,7 @@ test('slice 12: a marked run with the flag on writes "Story criteria approval" a
   assert.ok(a.includes('Effort Lean: criteria reviewed in at most 1 round.'), a.join('\n'));
 
   const off = startSR({ position: 'lean', projectDir: gitDir('shapereq-s12-off') });
-  off.orch.on('question', (q) => { if (q.kind === 'care') delete process.env.WORCA_FLAGS; });   // before startSR's setImmediate answer
+  off.orch.on('question', (q) => { if (q.kind === 'care') process.env.WORCA_FLAGS = '-shaperSmallRuns'; });   // before startSR's setImmediate answer
   assert.equal((await off.done).status, 'done');
   assert.equal(off.orch._shapeRec?.smallRuns, true, 'the fixture: still a marked run');
   const b = auditOf(off.orch);

@@ -440,7 +440,7 @@ export function codexMcpOverrides(servers, { passEnv = [], disabledTools = {} } 
     const names = [];
     for (const [k, v] of Object.entries(srv.env && typeof srv.env === 'object' ? srv.env : {})) {
       if (!ENV_NAME_RE.test(k) || typeof v !== 'string') continue;
-      if (Object.hasOwn(env, k) && env[k] !== v) throw new Error(`MCP servers declare ${k} with different values — codex hands its servers one shared environment`);
+      if (Object.hasOwn(env, k) && env[k] !== v) throw new Error(`MCP servers declare ${k} with different values; codex hands its servers one shared environment`);
       env[k] = v; names.push(k);
     }
     for (const k of passEnv) if (ENV_NAME_RE.test(k) && !names.includes(k) && !declared.has(k)) names.push(k);
@@ -755,7 +755,7 @@ export function codexPreflight({ bin = CODEX_DEFAULT_BIN, timeoutMs = 10000, sig
       }
       const signedIn = parseLoginStatus({ code: err ? err.code : 0, stdout, stderr });
       if (!signIn) resolve({});
-      else if (signedIn === false) resolve({ refusal: `${bin} is not signed in — run \`codex login\``, cause: 'signin' });
+      else if (signedIn === false) resolve({ refusal: `${bin} is not signed in; run \`codex login\``, cause: 'signin' });
       else if (signedIn === null) resolve({ warning: `could not tell whether ${bin} is signed in (\`codex login status\` said nothing recognizable)` });
       else resolve({});
     });
@@ -783,7 +783,7 @@ export function codexAskSupport({ bin = CODEX_DEFAULT_BIN, timeoutMs = 10000 } =
       const have = err ? new Set() : parseCodexFeatures(stdout);
       const missing = CODEX_ASK_FEATURES.filter((f) => !have.has(f));
       resolve(missing.length
-        ? { refusal: `this codex cannot switch off ${missing.join(', ')} for a chat — update codex to ${CODEX_ASK_MIN_VERSION} or newer` }
+        ? { refusal: `this codex cannot switch off ${missing.join(', ')} for a chat; update codex to ${CODEX_ASK_MIN_VERSION} or newer` }
         : {});
     });
   });
@@ -837,7 +837,7 @@ export async function runCodexProcess({
   };
   let thread = codexThreadOf(resumeSessionId);
   if (resumeSessionId && !thread) {
-    safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] codex: stored session ${JSON.stringify(String(resumeSessionId).slice(0, 12))}… is not a codex thread — starting a fresh one` });
+    safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] codex: stored session ${JSON.stringify(String(resumeSessionId).slice(0, 12))}… is not a codex thread; starting a fresh one` });
   }
   if (remote && bin !== 'codex') safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] codex: ${bin} (this machine's binary) is ignored; the ${remote.label} runs its own pinned codex` });
   const exe = remote ? 'codex' : bin;
@@ -854,13 +854,13 @@ export async function runCodexProcess({
   // CODEX_ASK_LOCKDOWN) or an explicit, verified flag list.
   const lockdown = Array.isArray(askLockdown) ? askLockdown : CODEX_ASK_LOCKDOWN;
   // An empty list is no lockdown at all: refused exactly like none.
-  if (askLockdown && (!Array.isArray(lockdown) || !lockdown.length)) throw new Error(`${bin}: this codex cannot be locked down for a chat (its image viewer and sub-agents stay on) — Chat on Codex is unavailable`);
+  if (askLockdown && (!Array.isArray(lockdown) || !lockdown.length)) throw new Error(`${bin}: this codex cannot be locked down for a chat (its image viewer and sub-agents stay on). Chat on Codex is unavailable`);
   // The sandbox writes only the cwd: the memory mount and the node's output dirs
   // become writable roots (--add-dir fresh, writable_roots on resume).
   const dirs = [...new Set([...(addDirs || []), ...(writableDirs || [])])];
   if (sandbox !== 'read-only') {
     const inHome = writableRootsInWorcaHome({ cwd, roots: dirs });
-    if (inHome.length) throw new Error(`${bin}: refusing to start codex — it would be able to write ${inHome.join(', ')}, inside Worca's home (${worcaHome()}), where Worca keeps its database, settings and plugins; codex cannot hold the rules that protect them`);
+    if (inHome.length) throw new Error(`${bin}: refusing to start codex; it would be able to write ${inHome.join(', ')}, inside Worca's home (${worcaHome()}), where Worca keeps its database, settings and plugins; codex cannot hold the rules that protect them`);
   }
   // Any spawn's --mcp-config (a pipeline node's servers, a helper job's file tools, Ask's worca server) becomes
   // per-call `-c mcp_servers.*` overrides. The run-start gate refuses a run whose servers codex cannot attach.
@@ -885,7 +885,7 @@ export async function runCodexProcess({
     const all = doc && typeof doc.mcpServers === 'object' ? doc.mcpServers : {};
     const problems = codexMcpProblems(all);
     const unattachable = new Set(problems.map((p) => p.name));
-    if (unattachable.size) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] MCP servers not attached on codex — ${describeUnattachableMcp('codex', problems)}` });
+    if (unattachable.size) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] MCP servers not attached on codex; ${describeUnattachableMcp('codex', problems)}` });
     // `${VAR}` references expand from what Claude Code would expand them from: this spawn's env plus the run's spawn env
     // (the registry copies' MCPSECRET_* values), which reaches the servers only through those references.
     const from = composeSpawnEnv({ ...envOpts, runEnv: cleanRunEnv(runSpawnEnv) }).env;
@@ -1029,7 +1029,7 @@ export async function runCodexProcess({
     // turn reported on stdout (a usage limit, a 429): that one leads, and its class
     // counts too.
     if (f.error && err?.name !== 'AbortError' && err?.stream === 'err') {
-      err.message = `${bin}: ${f.error} — ${err.message}`;
+      err.message = `${bin}: ${f.error}: ${err.message}`;
       err.errorClass = strongestClass(err.errorClass ?? null, classifyCodexError(f.error));
     }
     throw redacted(err);
@@ -1058,7 +1058,7 @@ export const codexChat = makeChatDescriptor({
   // OpenAI's list price, unless the model runs on an endpoint of its own (its Models page price then, or none).
   listRates: (model) => { const m = model || CODEX_DEFAULT_MODEL; return findCodexEndpointEntry(m) ? null : openaiListRates(m); },
   resumeNotFound: codexResumeNotFound,
-  shellTrippedMessage: 'OpenAI Codex tried to run a shell command although its shell was switched off — worca stopped the turn.',
+  shellTrippedMessage: 'OpenAI Codex tried to run a shell command although its shell was switched off; worca stopped the turn.',
   titles: true,
   suggestionModel: 'gpt-5.6-luna',
   turnImages: true,

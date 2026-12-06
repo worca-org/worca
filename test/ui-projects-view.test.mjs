@@ -1028,7 +1028,7 @@ test('Memory › Team: Compare sends the reviewed hashes and opens again on STAL
   await compare('docs');
   click(window, modal.querySelector('.mem-cmp-keep'));
   for (let i = 0; i < 10; i++) await tick();
-  assert.deepEqual([lastToast(doc).tone, lastToast(doc).title], ['warn', 'docs.md: your version is blocked — the Team view says why']);
+  assert.deepEqual([lastToast(doc).tone, lastToast(doc).title], ['warn', 'docs.md: your version is blocked; the Team view says why']);
 });
 
 test('Memory › Team: Undo asks first and says what it put back; Remove from team of a team-only note promises no local copy; a STALE Share warns and opens the review again; a Share that cannot fetch first says why in the dialog', async () => {
@@ -1069,7 +1069,7 @@ test('Memory › Team: Undo asks first and says what it put back; Remove from te
   click(window, modal.querySelector('.mem-seed-submit'));
   for (let i = 0; i < 10; i++) await tick();
   assert.ok(calls.includes('POST /seed'));
-  assert.deepEqual([lastToast(doc).tone, lastToast(doc).title], ['warn', 'Some notes changed since you opened this — review them again.']);
+  assert.deepEqual([lastToast(doc).tone, lastToast(doc).title], ['warn', 'Some notes changed since you opened this. Review them again.']);
   assert.deepEqual([previews, modal.classList.contains('hidden')], [2, false]);
   assert.equal(modal.querySelector('.mem-seed-check[data-name="conv"]').checked, false, 'the review starts again');
   seedReply = { status: 502, body: { error: 'Could not reach the team branch to check it before sharing (fatal: unable to access) — try again.', code: 'FETCH_FAILED' } };
@@ -1128,7 +1128,7 @@ test('Memory › Team: one request at a time — while a Compare side, an Undo o
   replies.shift()();
   await settle();
   assert.equal(modal.classList.contains('hidden'), true);
-  assert.deepEqual([lastToast(doc).tone, lastToast(doc).title], ['warn', 'build.md: your version waits to be pushed — the Team view says why'], 'its push failed: not shared yet');
+  assert.deepEqual([lastToast(doc).tone, lastToast(doc).title], ['warn', 'build.md: your version waits to be pushed; the Team view says why'], 'its push failed: not shared yet');
   // Undo: while it runs, a second Undo — or any other control — waits.
   click(window, sec.querySelector('.mem-team-undo'));
   click(window, doc.getElementById('confirm-ok'));

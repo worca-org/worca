@@ -109,9 +109,9 @@ test('addPluginRepo: reserved model-env key -> plugin still discovered, warning 
   assert.deepEqual(r.discovered.map((d) => d.name), ['ds-models'], 'not bricked by the reserved key');
   assert.equal(r.discovered[0].manifest.models[0].env.CLAUDE_CODE_SUBAGENT_MODEL, undefined, 'key stripped');
   assert.equal(r.discovered[0].manifest.models[0].env.ANTHROPIC_MODEL, 'ds-stable', 'legal key kept');
-  assert.match(r.warnings.join('\n'), /env key "CLAUDE_CODE_SUBAGENT_MODEL" is reserved — ignored/);
+  assert.match(r.warnings.join('\n'), /env key "CLAUDE_CODE_SUBAGENT_MODEL" is reserved; ignored/);
   assert.deepEqual(r.discovered[0].warnings,
-    ['ds/worca-cc-plugin.json: models[0] ("ds-stable"): env key "CLAUDE_CODE_SUBAGENT_MODEL" is reserved — ignored'],
+    ['ds/worca-cc-plugin.json: models[0] ("ds-stable"): env key "CLAUDE_CODE_SUBAGENT_MODEL" is reserved; ignored'],
     'G14: the plugin carries its own notes');
 });
 

@@ -1,5 +1,5 @@
-// src/core/shape/small-runs.mjs — Shaper small runs (flag shaperSmallRuns, docs/feature-flags.md): the one place the
-// server reads the flag. Server callers pass its value into browser-safe code, which never reads it itself.
+// src/core/shape/small-runs.mjs — Shaper small runs (flag shaperSmallRuns, beta and on by default, docs/feature-flags.md): the one
+// place the server reads the flag. Server callers pass its value into browser-safe code, which never reads it itself.
 import { flagEnabled } from '../flags.mjs';
 import { getDb } from '../db.mjs';
 import { CARE_DEFAULT, careOfRow, normalizeStartCare } from '../../shared/shape/feature-record.mjs';

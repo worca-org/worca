@@ -367,7 +367,7 @@ test('Satisfies line per slice, Left out line, the requirements check row; Merge
   assert.deepEqual(sat(), [['s1', 'Satisfies: R-po-1, R-ux-1', 'outline-goal'], ['s2', 'Satisfies: R-qa-1', 'outline-goal']]);
   const left = $('[data-kind="left-out"]');
   assert.equal(left.className, 'outline-goal');
-  assert.equal(left.textContent, 'Left out: R-sec-1 — Moved to a later feature', 'an id not placed is the check row\'s');
+  assert.equal(left.textContent, 'Left out: R-sec-1: Moved to a later feature', 'an id not placed is the check row\'s');
   const row = $$('.plan-check-row').at(-1);
   assert.equal(row.classList.contains('ok'), false);
   assert.equal(row.querySelector('.plan-check-detail').textContent, 'R-ops-1 is in no run');
@@ -377,7 +377,7 @@ test('Satisfies line per slice, Left out line, the requirements check row; Merge
   rowMenu($$, 0).pick('Remove');
   assert.deepEqual(sat(), []);
   assert.equal($('[data-kind="left-out"]').textContent,
-    'Left out: R-sec-1 — Moved to a later feature; R-po-1 — Removed from the outline; R-ux-1 — Removed from the outline; R-qa-1 — Removed from the outline');
+    'Left out: R-sec-1: Moved to a later feature; R-po-1: Removed from the outline; R-ux-1: Removed from the outline; R-qa-1: Removed from the outline');
   const plain = setup();
   assert.equal(plain.$$('[data-kind="satisfies"]').length, 0);
   assert.equal(plain.$('[data-kind="left-out"]').hidden, true);

@@ -241,7 +241,7 @@ t('s15 R-arch-8: an unknown feature, the flag off, a feature started without it,
   const body = { checkAt: CHECK_AT, note: 'note-1', answer: 'later' };
   await refused('feat_nope', body, 404, { error: 'unknown feature' }, 'unknown feature');
   const w = notedFeature(SLOW);
-  await withEnv({ WORCA_FLAGS: undefined }, () => refused(w.f.id, body, 409,
+  await withEnv({ WORCA_FLAGS: '-shaperSmallRuns' }, () => refused(w.f.id, body, 409,
     { code: 'FLAG_OFF', error: 'answers need the shaperSmallRuns flag' }, 'the flag off'));
   const plain = plainWorld({ slices: 2, prs: false });
   await refused(plain.f.id, body, 409, { code: 'NOT_SMALL_RUNS', error: 'this feature has no confirmed requirements' }, 'started without the flag');

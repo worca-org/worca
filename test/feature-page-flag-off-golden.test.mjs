@@ -11,6 +11,8 @@
 //   (cd "$D" && UPDATE_FEATURE_PAGE_GOLDEN=1 node tools/test.mjs test/feature-page-flag-off-golden.test.mjs)
 //   cp "$D/test/fixtures/shaper/feature-page-flag-off-golden.json" test/fixtures/shaper/
 // Do NOT regenerate it on a later tree: it is the proof that flag-off output never moved.
+// One exception (2026-12-05): run tags became "Tags", so the group page's Details row reads "Tags" where it read
+// "Labels". Recaptured once on the changed tree; the only difference in every case is that dt word.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -41,7 +43,7 @@ after(() => { if (UPDATE) writeFileSync(FIXTURE, `${JSON.stringify(golden, null,
 
 const withFlag = async (on, fn) => {
   const prev = process.env.WORCA_FLAGS;
-  try { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS; return await fn(); }
+  try { if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns'; return await fn(); }
   finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
 };
 

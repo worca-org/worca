@@ -93,7 +93,7 @@ test('MIN-51: a near-miss subcommand is refused with a suggestion, and starts no
   assert.equal(r.status, 2, `expected the fail() exit code\n${r.stdout}\n${r.stderr}`);
   assert.equal(
     r.stderr.trim(),
-    'worca: unknown subcommand "reusme" — did you mean "resume"? (to run a prompt, use --prompt "…")',
+    'worca: unknown subcommand "reusme"; did you mean "resume"? (to run a prompt, use --prompt "…")',
   );
   assert.equal(pipelineCount(), before, 'no pipeline row');
   // No worktree, no feature branch: the whole point of refusing before the run.
@@ -116,7 +116,7 @@ test('MIN-51: near-miss tokens (plug, metrcs, versoin, hlep) are refused with th
     assert.equal(r.status, 2, `expected the fail() exit code\n${r.stdout}\n${r.stderr}`);
     assert.equal(
       r.stderr.trim(),
-      `worca: unknown subcommand "${argv[0]}" — did you mean "${meant}"? (to run a prompt, use --prompt "…")`,
+      `worca: unknown subcommand "${argv[0]}"; did you mean "${meant}"? (to run a prompt, use --prompt "…")`,
     );
     assert.equal(pipelineCount(), before, 'no pipeline row');
     assert.equal(branchesOf(repo).trim(), 'main', 'no feature branch');
@@ -140,7 +140,7 @@ test('MIN-51: a group word before a top-level verb (projects list) is refused wi
     assert.equal(r.status, 2, `expected the fail() exit code\n${r.stdout}\n${r.stderr}`);
     assert.equal(
       r.stderr.trim(),
-      `worca: unknown subcommand "${argv.join(' ')}" — did you mean "${meant}"? `
+      `worca: unknown subcommand "${argv.join(' ')}"; did you mean "${meant}"? `
         + 'The project commands are top-level: worca add | list | remove (to run a prompt, use --prompt "…")',
     );
     assert.equal(pipelineCount(), before, 'no pipeline row');
@@ -154,7 +154,7 @@ test('MIN-51: a plural of a subcommand (workflows list) is already refused as a 
   assert.equal(r.status, 2, `${r.stdout}\n${r.stderr}`);
   assert.equal(
     r.stderr.trim(),
-    'worca: unknown subcommand "workflows" — did you mean "workflow"? (to run a prompt, use --prompt "…")',
+    'worca: unknown subcommand "workflows"; did you mean "workflow"? (to run a prompt, use --prompt "…")',
   );
 });
 
@@ -193,7 +193,7 @@ test('HELP (--help and bare `worca help`) documents the bare-positional prompt f
       const before = pipelineCount();
       const r = runCli(['help'], repo);
       assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
-      assert.match(r.stdout, /^worca — node-graph multi-agent pipelines/);
+      assert.match(r.stdout, /^worca: node-graph multi-agent pipelines/);
       assert.match(r.stdout, /Usage:/);
       assert.equal(pipelineCount(), before, 'no pipeline row');
       assert.equal(branchesOf(repo).trim(), 'main', 'no feature branch');
@@ -256,7 +256,7 @@ test('--memory-scope global with --workflow wf_memory_defrag runs a mock defragm
   const repo = freshRepo();
   const r = runCli(['--project', repo, '--workflow', 'wf_memory_defrag', '--memory-scope', 'global', '--mock', '--yes'], repo);
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
-  assert.match(r.stdout, /Memory mounted: \d+ file\(s\) across 1 scope\(s\) — loaded from .*[\\/]\.claude[\\/]rules[\\/]worca, written to .*[\\/]memory/, 'one scope mounted: the rules copy in the cwd, the writable copy under the pipeline dir');
+  assert.match(r.stdout, /Memory mounted: \d+ file\(s\) across 1 scope\(s\); loaded from .*[\\/]\.claude[\\/]rules[\\/]worca, written to .*[\\/]memory/, 'one scope mounted: the rules copy in the cwd, the writable copy under the pipeline dir');
   const row = getDb().prepare('SELECT prompt, status FROM pipelines ORDER BY started_at DESC LIMIT 1').get();
   assert.equal(row.prompt, 'Defragment global memory.');
   assert.equal(row.status, 'done');

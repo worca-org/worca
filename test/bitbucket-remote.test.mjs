@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isBitbucketHost, parseBitbucketPrUrl, parseBitbucketIssueUrl, bitbucketPrUrl } from '../src/shared/bitbucket-remote.mjs';
-import { parseRemoteUrl, forgeOf, forgeOfPrUrl, prNumberFromUrl, watchablePrUrl, remoteRepoSlug, sameRepo, FORGE_LABEL } from '../src/core/forge.mjs';
+import { parseRemoteUrl, forgeOf, forgeOfPrUrl, prNumberFromUrl, remoteRepoSlug, sameRepo, FORGE_LABEL } from '../src/core/forge.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const ID = { host: 'bitbucket.org', owner: 'acme', repo: 'api' };
@@ -34,11 +34,10 @@ test('bitbucket-remote: hosts, PR URLs, forge detection', async () => {
         'http://bitbucket.org/acme/api/pull-requests/1', 'https://bitbucket.example.com/acme/api/pull-requests/1',
         'https://github.com/acme/api/pull/1']) assert.equal(parseBitbucketPrUrl(bad), null, bad);
     } },
-    { name: 'forgeOfPrUrl / prNumberFromUrl / watchablePrUrl', run: () => {
+    { name: 'forgeOfPrUrl / prNumberFromUrl', run: () => {
       const url = 'https://bitbucket.org/acme/api/pull-requests/12';
       assert.equal(forgeOfPrUrl(url), 'bitbucket');
       assert.equal(prNumberFromUrl(url), 12);
-      assert.equal(watchablePrUrl(url), true);
       assert.equal(forgeOfPrUrl('https://github.com/o/r/pull/3'), 'github');
       assert.equal(forgeOfPrUrl('https://dev.azure.com/acme/Shop/_git/api/pullrequest/9'), 'azure');
     } },

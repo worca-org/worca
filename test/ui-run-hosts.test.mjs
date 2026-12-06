@@ -179,7 +179,7 @@ test('a run that finished at quiescence renders End as skipped with no result ro
   applyDecor(view, decor);
   assert.equal(host.querySelector('[data-node-id="n_end"]').classList.contains('is-skipped'), true);
   assert.equal(host.querySelector('.xresult'), null);
-  assert.equal(decor.warnings[0], 'finished at quiescence — End not reached');
+  assert.equal(decor.warnings[0], 'finished at quiescence: End not reached');
 });
 
 test('applyDecor band order is fan → strip → exec → result with one pip/result card each, and wires the layout through (capped strip leds, wrapped fan, stacked rows)', async () => {
@@ -948,8 +948,8 @@ test('a v2 run page: progress reads numerically, .rd-step names what runs (no st
       assert.deepEqual(needWords(row), ['warnings', DROP, ''], 'one warning, said once: no "+1 more"');
       assert.equal(row.querySelector('[data-act="details"]'), null, 'nothing more to open');
       // The scheduler's own list, as it writes it at quiescence (scheduler.mjs): the line, then the dead ends.
-      const QUIET = 'finished at quiescence — End not reached';
-      const DEAD = 'dead-ended output: n_a.extra — fired with no wire';
+      const QUIET = 'finished at quiescence: End not reached';
+      const DEAD = 'dead-ended output: n_a.extra: fired with no wire';
       const q = np.upsertRun({ runId: 'r2', title: 't', projectDir: '/p', status: 'done', kind: 'run', startedAt: '10:00:00', pendingQuestion: null });
       np.onState(q, { status: 'done', stepper: MANIFEST, active: [], endReached: false, warnings: [QUIET, DEAD], steps: [] });
       const qrow = await needRowOf(window, 'r2');
@@ -1002,7 +1002,7 @@ test('a v2 run page: progress reads numerically, .rd-step names what runs (no st
       await new Promise((res) => setTimeout(res, 0));
       const screen = window.document.querySelector('#run-detail').firstElementChild;
       const row = screen.querySelector('.rd-sheet.rov > .rov-lead > .rov-need');
-      assert.deepEqual(needWords(row), ['warnings', 'finished at quiescence — End not reached', ''], 'the row says it');
+      assert.deepEqual(needWords(row), ['warnings', 'finished at quiescence: End not reached', ''], 'the row says it');
       assert.equal(row.hidden, false);
       assert.equal(screen.querySelector('.rd-banners, .run-warn'), null, 'no banner');
       window.location.hash = '';

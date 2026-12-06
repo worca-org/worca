@@ -2475,7 +2475,7 @@ test('D2: flag off, a saved Care run keeps dev\'s Agents tab and no .rd-run-agen
 
 // Run page restyle 09 (C4, S17, I16): the saved line names the project and the start (whenLabel's text, its clock, no
 // "started", spec I12); the strip has no Project cell, and the Cost tags cell still gets its control.
-test('run page restyle 09, C4: the saved state line\'s facts say the project and the start; the Cost tags cell keeps its Add', async () => {
+test('run page restyle 09, C4: the saved state line\'s facts say the project and the start; the tag line keeps its Add', async () => {
   const { whenLabel } = await import('../ui/public/runs-list.mjs');
   const ctx = await bootDetail();
   await openDetail(ctx, '');
@@ -2487,8 +2487,7 @@ test('run page restyle 09, C4: the saved state line\'s facts say the project and
   assert.equal(line.title, line.dataset.text + line.querySelector('.run-state-facts').textContent);
   assert.equal(doc.querySelector('#hist-detail .rd-page-meta'), null);
   assert.equal(doc.querySelector('#hist-detail [data-fact="project"]'), null, 'no Project cell');
-  const tags = doc.querySelector('#hist-detail .hd-glance .rd-kv [data-fact="tags"] .rd-cost-row');
-  assert.ok(tags.querySelector('.hd-tags-edit'), 'the Cost tags cell keeps its control');
+  assert.equal(doc.querySelector('#hist-detail .tag-line .tag-line-btn').textContent, 'Add tags', 'the tag line keeps its Add');
 });
 
 test('saved run: the state line says the state on every tab; the card repeats neither word nor step', async () => {

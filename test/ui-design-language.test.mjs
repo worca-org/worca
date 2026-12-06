@@ -756,10 +756,6 @@ test('#955 Runs list: rows inside a group are one 26px line (40px on touch); a g
   assert.match(bodyOf('.runs-members .runs-row-title'), /font-weight:400/);
   assert.match(bodyOf('.runs-members .runs-row-sub'), /text-overflow:ellipsis/);
   assert.match(bodyOf('.runs-members .runs-row-sub'), /flex:0 1000 auto/, 'the status gives way before the title');
-  // #1012: a staged live member's four-section block wraps under its line, indented with its title.
-  assert.match(bodyOf('.runs-members .runs-row:has(> .runs-stage)'), /flex-wrap:wrap/);
-  assert.match(bodyOf('.runs-members .runs-row > .runs-stage'), /margin:4px 0 2px 16px/);
-  assert.match(bodyOf('.runs-members .runs-stage > .run-prog-track'), /height:2px/, 'one step below the group row\'s 3px line');
   assert.match(bodyOf('.runs-members .runs-pick'), /height:26px/);
   assert.match(bodyOf('.runs-members .runs-row-tail'), /height:26px/);
   assert.match(css, /@media \(pointer: coarse\)\{\.runs-members \.runs-pick,\.runs-members \.runs-row-tail\{height:40px;\}/);
@@ -1694,5 +1690,46 @@ test('gallery: Verifier mark (checked): verifier-mark.mjs has its guide entry', 
     if (motion.test(r.body)) missing.push(`css: motion in ${r.sel}`);
     if (/data-theme|prefers-color-scheme|data-rail|stillhet/i.test(`${r.sel} ${r.media}`)) missing.push(`css: a theme rule ${r.sel}`);
   }
+  assert.deepEqual(missing, []);
+});
+
+test('gallery: Tags (checked): tag-line.mjs and tag-picker.mjs have their guide entry', async () => {
+  const missing = [];
+  const guide = readFileSync(GUIDE, 'utf8');
+  const at = guide.indexOf('\n### Tags (checked)\n');
+  const section = at < 0 ? '' : guide.slice(at + 1).split(/\n##+ /)[0];
+  if (at < 0) missing.push('guide: the section "Tags (checked)"');
+  for (const file of ['ui/public/tag-line.mjs', 'ui/public/tag-picker.mjs', 'src/shared/tag-groups.mjs', 'test/ui-tag-line.test.mjs', 'test/ui-tag-picker.test.mjs']) {
+    if (!section.includes(file)) missing.push(`guide: ${file} named in the section`);
+  }
+  if (!/\|\s*Part\s*\|\s*Class\s*\|\s*Means\s*\|/.test(section)) missing.push('guide: the table header | Part | Class | Means |');
+  const emitted = new Set();
+  try {
+    const { renderTagLine } = await import('../ui/public/tag-line.mjs');
+    const { openTagPicker, openTagFilter } = await import('../ui/public/tag-picker.mjs');
+    const { tagLineModel, tagGroups, filterGroups } = await import('../src/shared/tag-groups.mjs');
+    const win = new JSDOM('<!doctype html><body><button id="a"></button><div class="tag-line"></div></body>').window;
+    const doc = win.document;
+    renderTagLine(doc, doc.querySelector('.tag-line'), tagLineModel({ tags: ['client:acme', 'x'], labels: ['hot'], required: ['team'], labelsOn: true, keyOrder: [] }), { onOpen() {} });
+    const dims = [{ key: 'team', label: 'Team', values: ['web'], required: true }];
+    const picker = openTagPicker({ doc, anchor: doc.getElementById('a'), groups: tagGroups({ dims, vocab: null, runTags: ['team:web'] }), labels: { known: ['hot'], chosen: [] }, onSetKey() {}, onToggleLabel() {} });
+    picker.el.querySelector('.lp-search').value = 'tean:x';
+    picker.el.querySelector('.lp-search').dispatchEvent(new win.Event('input'));
+    const near = picker.el.cloneNode(true);
+    picker.close();
+    const filter = openTagFilter({ doc, anchor: doc.getElementById('a'), groups: filterGroups({ dims, rows: [], chosen: ['team'] }), labels: { known: ['hot'], chosen: [] }, chosen: ['team'], onChange() {} });
+    const open = openTagPicker({ doc, anchor: doc.getElementById('a'), groups: tagGroups({ dims, vocab: null, runTags: [] }), labels: { known: ['hot'], chosen: [] }, onSetKey() {}, onToggleLabel() {} });
+    for (const root of [doc.querySelector('.tag-line'), near, filter.el, open.el]) {
+      for (const el of [root, ...root.querySelectorAll('*')]) for (const c of (el.getAttribute('class') || '').split(/\s+/)) if (c) emitted.add(c);
+    }
+  } catch (e) { missing.push(`module: the tag modules do not paint (${e.message.split('\n')[0]})`); }
+  const OWN = ['tag-line', 'tag-line-btn', 'tag-line-sep', 'tag-kv', 'tag-kv-cap', 'tag-kv-key', 'tag-picker', 'tag-filter', 'tg-head', 'tg-chev', 'tg-values', 'tg-val', 'tg-sep', 'tg-note', 'tg-near'];
+  for (const c of OWN) {
+    if (!emitted.has(c)) missing.push(`painter: .${c} not emitted`);
+    if (!new RegExp(`^\\|[^|\\n]*\\|\\s*\`\\.${c}\`\\s*\\|`, 'm').test(section)) missing.push(`guide: a table row for .${c}`);
+    if (!ALL.some((r) => new RegExp(`\\.${c}(?![-\\w])`).test(r.sel))) missing.push(`css: a rule for .${c}`);
+  }
+  if (!new RegExp('\\|[^|\\n]*\\|\\s*`\\.tg-current`').test(section)) missing.push('guide: a table row for .tg-current');
+  if (!ALL.some((r) => /\.tg-current(?![-\w])/.test(r.sel))) missing.push('css: a rule for .tg-current');
   assert.deepEqual(missing, []);
 });

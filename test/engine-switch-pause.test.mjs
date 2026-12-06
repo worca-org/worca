@@ -185,7 +185,7 @@ test('a usage limit on a provider model names the provider and offers no other e
   assert.equal(res.status, 'paused');
   assert.equal(res.reason, 'usage_limit');
   assert.equal(res.limitEngine, null, 'another harness on the same provider would hit it too');
-  assert.match(res.detail, /^OpenAI-compatible limit — /);
+  assert.match(res.detail, /^OpenAI-compatible limit: /);
   const audit = getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ?').all(orch.state.id).map((e) => e.text).join('\n');
   assert.match(audit, /Resume after the reset, or resume with another model\./);
   assert.doesNotMatch(audit, /continue now on/);

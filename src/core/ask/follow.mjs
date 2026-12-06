@@ -44,7 +44,7 @@ export function attachRunFollower(orch, {
     // (chat/renderers.mjs:53-74 reads them from meta the same way).
     const state = snapshot();
     const name = runName();
-    const parts = [`Run finished — "${name}" · ${status}`];
+    const parts = [`Run finished: "${name}" · ${status}`];
     const dur = fmtMs(runHeadlineMs(state));
     if (dur) parts.push(dur);
     const cost = fmtRunCost(state.runEngine, state.totalCostUsd, state.runEngines);
@@ -106,8 +106,8 @@ export function attachRunFollower(orch, {
         // pause (errors-pause policy: no `error` event precedes it) names the cause
         // here, since this is the only line the thread will ever see for it.
         const text = p.reason === 'error'
-          ? `Run paused after an error — "${runName()}": ${String(p.detail || 'unknown error')} · resume it from Running`
-          : `Run paused — "${runName()}" · resume it from Running`;
+          ? `Run paused after an error ("${runName()}"): ${String(p.detail || 'unknown error')} · resume it from Running`
+          : `Run paused: "${runName()}" · resume it from Running`;
         post({ kind: 'paused', text, href: `#running/${runId}` });
       } else if (status !== 'error') {
         post({ kind: 'done', text: finishLine(status), href: `#running/${runId}` });

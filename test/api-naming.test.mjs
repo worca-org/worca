@@ -104,7 +104,7 @@ test('GET /api/naming/config: a stale namingModel warns once per id, not on ever
   try {
     for (let i = 0; i < 3; i++) assert.equal((await call('GET', '/api/naming/config')).body.picked.stale, 'gone-naming-model');
   } finally { console.warn = warn; }
-  const hits = warnings.filter((w) => /^\[worca\] namingModel "gone-naming-model" is no longer in the catalog — run naming uses \S+ until the setting is fixed$/.test(w));
+  const hits = warnings.filter((w) => /^\[worca\] namingModel "gone-naming-model" is no longer in the catalog; run naming uses \S+ until the setting is fixed$/.test(w));
   assert.equal(hits.length, 1, warnings.join('\n'));
   await call('POST', '/api/settings', { namingModel: null });
 });

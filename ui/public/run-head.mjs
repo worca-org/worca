@@ -7,6 +7,7 @@ import { copyButton } from './copy-button.mjs';
 import { CREATE_PR_LABEL, createPrLabel, VIEW_PRS_LABEL, viewPrLabel } from './ship-words.mjs';
 import { isSafeHref } from './actions-view.mjs';
 import { prExemptText, prSourceText } from '../../src/shared/pr-auto.mjs';
+import { prWatchWaiting } from './chat/pr-watch-words.mjs';
 
 // Watch PR (#619), moved from app.js: the route and the Overview's PR rows read one wording.
 export const HD_PR_WATCH_ACTIVE = new Set(['starting', 'fixing', 'publishing']);
@@ -195,9 +196,9 @@ function withBranchActs(head, f) {
       // the terminal stays here. Fix conflicts in a fix run is then offered nowhere (S16 + D1).
       after.push(terminal);
     } else {
-      // No pull request yet: the row's Fix conflicts is the one way on, so Try it and Create PR step aside until it is done.
-      const keep = before.filter((b) => b.group !== 'try');
-      return { ...head, before: keep, cta: head.cta && head.cta.state === 'create' ? null : head.cta, after };
+      // No pull request yet: the row's Fix conflicts is the way to a PR, so Create PR steps aside until it is done. Try it
+      // stays: the branch holds all the work, and trying it never needs the base merged in.
+      return { ...head, before, cta: head.cta && head.cta.state === 'create' ? null : head.cta, after };
     }
   }
   return { ...head, before, after };
@@ -303,6 +304,7 @@ export function groupHead({ state, prs, unmarked = 0, ship = null }) {
 export function trackerWatchWords(w, { idle = true } = {}) {
   if (!w) return null;
   if (w.status === 'needs-person') return { text: 'Watch stopped', tone: 'bad' };
+  if (prWatchWaiting(w)) return { text: 'Watch waiting', tone: 'bad' };
   const doing = hdPrWatchLabel(w);
   if (doing) return { text: doing, tone: 'run' };
   return w.watching && idle ? { text: 'Watching', tone: '' } : null;   // idle words only where the switch lives (D16)
@@ -546,13 +548,30 @@ function prRoute(f) {
   return finish(rows, fold);
 }
 
+/** Why a merge back was refused, in words, for the route's "Not merged back: …" (`m`: a History mergeBack member,
+ *  `holder`: the name of the run whose local copy holds the source branch, '' when no Worca checkout does). */
+export function mergeBackWhy(m, { holder = '' } = {}) {
+  if (!m) return '';
+  const copy = holder ? `the local copy of “${holder}”` : '';   // quoted: a title may hold a colon
+  switch (m.kind) {
+    case 'in-use': return copy ? `${copy} has it checked out` : 'it is checked out in another folder';
+    case 'dirty': return copy ? `${copy} has uncommitted changes` : 'it has uncommitted changes';
+    case 'diverged': return 'it has new commits since the run started';
+    case 'missing': return 'it no longer exists';
+    case 'commit-failed': return "the run's last changes were not committed";
+    case 'not-done': return 'the run did not finish';
+    default: return 'the fast-forward failed';
+  }
+}
+
 function pushRoute(f) {
   const src = f.source || '';
   const ps = (f.pushState && f.pushState.state) || '';
   const remote = (f.pushState && f.pushState.remote) || 'origin';
   const here = src ? mono(src) : txt('The source branch');
   const rows = f.notMergedBack
-    ? [branchRow(f), row('branch', 'problem', here, txt('Not merged back yet · How to merge from the button above'))]
+    ? [branchRow(f), row('branch', 'problem', here,
+      txt(`${f.notMergedWhy ? `Not merged back: ${f.notMergedWhy}` : 'Not merged back yet'} · How to merge from the button above`))]
     : [row('branch', 'done', here, txt('Committed here on this machine'), { copy: src || null })];
   const there = src ? mono(`${remote}/${src}`) : txt(`On ${remote}`);
   rows.push(row('remote', ps === 'pushed' ? 'done' : ps === 'diverged' ? 'problem' : 'future', there,

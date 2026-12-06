@@ -192,7 +192,7 @@ test('case 14 network: Waiting for the network, until the time the page formatte
 test('case 15 away: Away mode\'s answers, with See the answers', async () => {
   const { runNeed } = await load();
   const n = runNeed({ status: 'done', away: { answers: 5, checks: 0 } });
-  assert.deepEqual([n.id, n.icon, n.text], ['away', 'info', 'Away mode: 5 answers while you were away — nothing to check.']);
+  assert.deepEqual([n.id, n.icon, n.text], ['away', 'info', 'Away mode: 5 answers while you were away, nothing to check.']);
   assert.deepEqual(acts(n), [['away-answers', 'chev', 'See the answers', '', '', false, '']]);
 });
 
@@ -441,6 +441,8 @@ test('checks failing: watch on, off, not read; fixing: resolving, mergingBase, n
   const on = runNeed({ status: 'done', pr, watch: WATCH({ watching: true, status: 'watching' }) });
   assert.equal(on.text, 'Checks are failing on worca#1712. Watch is on.');
   assert.equal(on.actions[0].checked, true);
+  const waiting = runNeed({ status: 'done', pr, watch: WATCH({ watching: true, status: 'watching', reason: 'waiting-checkout' }) });
+  assert.equal(waiting.text, "Checks are failing on worca#1712. Watch is waiting: the run's local copy is in use (an open terminal or a running action).");
   const unread = runNeed({ status: 'done', pr, watch: null });
   assert.equal(unread.text, 'Checks are failing on worca#1712.');
   assert.deepEqual(unread.actions, []);
@@ -548,7 +550,7 @@ test('notices: sandbox review, network, warnings, scope and away', async () => {
   assert.equal(runNeeds({ status: 'running', scope: { ...SCOPE, groups: [] } }).length, 0, 'no groups: no scope');
   assert.equal(runNeed({ status: 'done', away: { answers: 3, checks: 0 } }).icon, 'info');
   const checks = runNeed({ status: 'done', away: { answers: 3, checks: 2 } });
-  assert.deepEqual([checks.icon, checks.text], ['warn', 'Away mode: 3 answers while you were away — 2 to check.']);
+  assert.deepEqual([checks.icon, checks.text], ['warn', 'Away mode: 3 answers while you were away, 2 to check.']);
   assert.equal(runNeeds({ status: 'done', away: { answers: 0, checks: 0 } }).length, 0);
 });
 

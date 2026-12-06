@@ -106,7 +106,7 @@ const pipe = (status, extra = {}) => {
 function withSmallRuns(on, fn) {
   const prev = process.env.WORCA_FLAGS;
   try {
-    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else delete process.env.WORCA_FLAGS;
+    if (on) process.env.WORCA_FLAGS = 'shaperSmallRuns'; else process.env.WORCA_FLAGS = '-shaperSmallRuns';
     assert.equal(shaperSmallRunsOn(), on);
     return fn();
   } finally {

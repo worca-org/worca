@@ -191,7 +191,7 @@ test('POST /api/agents/generate runs on the setting read at click time; unset an
     await writeStored({ model: 'gone-model', effort: 'high' });
     entry = await generate();
     assert.deepEqual([entry.orch.claude.model, entry.orch.claude.effort], ['claude-sonnet-5-5', undefined], 'stale: the role (Worca\'s Everyday default), not the stale pair\'s effort');
-    assert.ok(warnings.some((w) => /^\[worca\] agentGenModel "gone-model" is no longer in the catalog — agent generation uses claude-sonnet-5-5$/.test(w)), warnings.join('\n'));
+    assert.ok(warnings.some((w) => /^\[worca\] agentGenModel "gone-model" is no longer in the catalog; agent generation uses claude-sonnet-5-5$/.test(w)), warnings.join('\n'));
   } finally {
     console.warn = warn;
     await post({ agentGenModel: null });

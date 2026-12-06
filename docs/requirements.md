@@ -497,7 +497,7 @@ Each requirement is owned by one run, which builds it and has it checked, or con
 or Dropped; Not met and Dropped need a one-line reason. Ship is one PR or stacked, one PR per run (stacked only with the
 flag off), and is refused with
 `ACCEPTANCE_INCOMPLETE` until each confirmed requirement is marked. With the flag on, it waits for a clean
-Verifier check on record for the exact head it would ship ([Ship](shape-it-first.md#ship)). The feature shows in four places: the Runs list
+Verifier check on record for the exact head it would ship (a feature with no criterion to verify gets a skipped, clean check without a Verifier run) ([Ship](shape-it-first.md#ship)). The feature shows in four places: the Runs list
 group row, the run panel, the Expert run page and the feature page. Its requirements are listed in the run panel, the run
 page and the feature page. With the flag off, a feature that started with it on keeps the marks and their Ship block, but
 those lists go away and no Verifier check starts; see [Off](shape-it-first.md#off). The

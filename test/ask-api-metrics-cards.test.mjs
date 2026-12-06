@@ -166,7 +166,7 @@ test('metrics card apply flips the switch (applied + notice + event turn); decli
       const s = await snapshot(thread.id);
       const notice = s.messages.find((m) => m.role === 'user' && (m.blocks || []).some((b) => b.kind === 'notice' && b.synthetic));
       assert.ok(notice, 'the synthetic notice row exists');
-      assert.equal(notice.blocks[0].text, 'Applied — Turn "Include my runs" off for demo · "Include my runs" is now off');
+      assert.equal(notice.blocks[0].text, 'Applied: Turn "Include my runs" off for demo · "Include my runs" is now off');
       assert.match(notice.text, /^\[worca event\] metrics card card_[0-9a-f]{8} applied; "Turn 'Include my runs' off for demo"; 'Include my runs' is now off$/);
       assert.ok(frames(w.msgs, thread.id, 'ask-message').length >= 1, 'other tabs get the flipped message');
       w.ws.close();
@@ -188,7 +188,7 @@ test('metrics card apply flips the switch (applied + notice + event turn); decli
       assert.match(reply.text, /Declined — nothing changed\./);
       const s = await snapshot(thread.id);
       const notice = s.messages.find((m) => m.role === 'user' && (m.blocks || []).some((b) => b.kind === 'notice' && b.synthetic));
-      assert.equal(notice.blocks[0].text, 'Declined — Turn "Include my runs" off for demo');
+      assert.equal(notice.blocks[0].text, 'Declined: Turn "Include my runs" off for demo');
       assert.equal((await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state: 'declined' })).status, 409);
     } },
   ]);
@@ -213,7 +213,7 @@ test('a failing apply fails the card with the error, still runs the event turn, 
         assert.match(reply.text, /The change failed/);
         const s = await snapshot(thread.id);
         const notice = s.messages.find((m) => m.role === 'user' && (m.blocks || []).some((b) => b.kind === 'notice' && b.synthetic));
-        assert.match(notice.blocks[0].text, /^Could not apply — Turn "Include my runs" off for demo: unknown projectKey/);
+        assert.match(notice.blocks[0].text, /^Could not apply \(Turn "Include my runs" off for demo\): unknown projectKey/);
       } finally {
         await addProject({ name: 'demo', path: projectDir });
       }

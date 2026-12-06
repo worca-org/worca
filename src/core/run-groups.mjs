@@ -113,7 +113,8 @@ export function listRunGroups({ live = () => null, finishing = () => false } = {
     const doneRun = (index) => words?.get(index)?.state === 'done';
     // Small runs slice 9 (D5): with the view's Verifier fact, a round awaited but not priced yet is a pending row too.
     const checks = marked ? checkRowsOf(g.id, cost.checks ?? {}, { live, doneRun, verify }) : [];
-    return marked && (cost.checks || checks.length) ? { ...g, cost, checks } : { ...g, cost };
+    const noCriteria = marked && verify?.skipped === true ? { noCriteria: true } : {};
+    return marked && (cost.checks || checks.length) ? { ...g, ...noCriteria, cost, checks } : { ...g, ...noCriteria, cost };
   });
 }
 

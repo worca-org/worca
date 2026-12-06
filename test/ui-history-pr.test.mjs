@@ -372,5 +372,28 @@ test('How to merge: each refusal gets its own recipe (in-use runs in that worktr
       assert.equal(r.code, null);
       assert.match(r.text, /Recover them first with Apply to branch\./);
     } },
+    { name: 'dirty in the local copy that holds the source: commit there, merge there', run: async () => {
+      const r = await recipe({ kind: 'dirty', paths: ['/x/copy'] });
+      assert.equal(r.code, "cd '/x/copy' && git merge --ff-only --no-overwrite-ignore 'worca-cc/feat-ps' && git branch -d 'worca-cc/feat-ps'");
+      assert.match(r.text, /Commit or stash the changes in \/x\/copy first/);
+    } },
   ]);
+});
+
+test("not merged back because an earlier run's local copy holds the source: the route and How to merge name that run", async () => {
+  const copy = '/home/me/.worca-cc/runs/r1/repos/proj';
+  const holder = { ...DONE, id: 'r1', title: 'Workspace scan: any engine', pr: null,
+    checkout: { members: [{ projectKey: DONE.projectKey, worktreeDir: copy, branch: 'main', at: '2026-11-27T20:46:21Z', policy: 'on-demand', setup: { status: 'ok' } }] } };
+  const row = { ...SAME_NOT, id: 'pn3', mergeBack: { merged: false, members: [{ ...SAME_MEMBER, merged: false, sha: null,
+    kind: 'in-use', reason: `main is checked out in ${copy}`, paths: [copy] }] } };
+  const ctx = await boot({ fetchHandler: sameArms([row, holder], []) });
+  ctx.showDetails(row);
+  await ctx.settle();
+  const doc = ctx.window.document;
+  const glance = doc.querySelector('#hist-detail .hd-glance');
+  assert.match(glance.textContent, /Not merged back: the local copy of “Workspace scan: any engine” has it checked out · How to merge from the button above/);
+  glance.querySelector('.rd-head-acts [data-head="how-to-merge"]').click();
+  const text = doc.getElementById('viewer').textContent;
+  assert.match(text, /main is checked out in the local copy of “Workspace scan: any engine”\. Merge it there:/);
+  assert.ok(text.split('\n').includes(`cd '${copy}' && git merge --ff-only --no-overwrite-ignore 'worca-cc/feat-ps' && git branch -d 'worca-cc/feat-ps'`), text);
 });

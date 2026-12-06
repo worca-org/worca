@@ -224,7 +224,7 @@ export async function planSetupApply(body, deps = {}) {
     const patch = {};
     if (own(a, 'baseUrl')) patch.baseUrl = a.baseUrl;
     if (own(a, 'accountType')) patch.accountType = a.accountType;
-    if (own(a, 'enterpriseHost')) patch.enterpriseHost = a.enterpriseHost;
+    if (own(a, 'enterpriseHost')) patch.enterpriseHost = a.enterpriseHost;   // raw: nextProviders normalizes, validates and reconciles it like PATCH
     if (own(a, 'apiKey') && !isMaskedEcho(a.apiKey)) {
       const err = typeof a.apiKey === 'string' && a.apiKey.trim() ? d.brokerRefusal('store a provider key') : null;
       if (err) refused.push({ id: `provider-key.${name}`, label: `${PROVIDER_LABELS[name]} · API key`, state: 'refused', line: err.message });

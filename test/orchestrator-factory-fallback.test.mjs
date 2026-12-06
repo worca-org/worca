@@ -4,6 +4,13 @@
 // It needs the orchestrator and a git dir (no browser, no server).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+
+// Shaper small runs are on by default; this file tests the earlier path, so it locks the flag off.
+{
+  const was = process.env.WORCA_FLAGS;
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
+  after(() => { if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was; });
+}
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -125,7 +132,7 @@ test('user-set Opus 5.5 Plan Review step while signed out: the start is refused 
   const h = start({ claudeAuth: authOf('signed-out') });
   const res = await h.done;
   assert.equal(res.status, 'error');
-  assert.match(res.error, /^engine claude: Claude Code isn't signed in, and Models › Jobs › Steps › Plan Review names Opus 5\.5, which needs it — pick a model routed through a provider on the Models page, or sign in/);
+  assert.match(res.error, /^engine claude: Claude Code isn't signed in, and Models › Jobs › Steps › Plan Review names Opus 5\.5, which needs it; pick a model routed through a provider on the Models page, or sign in/);
   assert.deepEqual(h.execs.filter((e) => e.agentKey), [], 'no agent ran');
 });
 

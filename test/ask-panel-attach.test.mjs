@@ -103,9 +103,18 @@ test('Enter via onComposerKeydown does not send: with the popover open it attach
   assert.equal(ctx.doc.querySelector('[data-ui="attach-hash-popup"]'), null, 'the popover closed');
 });
 
-test('the attach button sits right after the scope pill and says how many are attached', async () => {
+test('the scope pill comes first, then "+", then the Requirements button', () => {
+  const { ctx } = rig();
+  const row = ctx.doc.querySelector('.ask-composer-row');
+  const kids = [...row.children];
+  assert.ok(kids.indexOf(row.querySelector('[data-ask-scope-btn]')) < kids.indexOf(row.querySelector('[data-ask-attach-btn]')), 'scope precedes +');
+  assert.equal(row.querySelector('[data-ask-scope-btn]').nextElementSibling, row.querySelector('[data-ask-attach-btn]'), '+ right after the scope pill');
+  assert.equal(row.querySelector('[data-ask-attach-btn]').nextElementSibling, row.querySelector('.ask-pull-btn'), 'Requirements right after +');
+});
+
+test('the Requirements button sits right after "+" and says how many are attached', async () => {
   const { ctx, input } = rig();
-  const btn = ctx.doc.querySelector('.ask-composer-row .ask-scope-btn').nextElementSibling;
+  const btn = ctx.doc.querySelector('.ask-composer-row [data-ask-attach-btn]').nextElementSibling;
   assert.equal(btn.hidden, false);
   assert.equal(btn.getAttribute('aria-label'), 'Pull from Requirements');
   await attachViaHash(ctx, input);
@@ -116,7 +125,7 @@ test('the attach button sits right after the scope pill and says how many are at
 test('flag off: the button is hidden and # opens nothing', async () => {
   const { ctx, input } = rig();
   applyFlags({ requirements: false }, ctx.doc);
-  assert.equal(ctx.doc.querySelector('.ask-composer-row .ask-scope-btn').nextElementSibling.hidden, true);
+  assert.equal(ctx.doc.querySelector('.ask-composer-row [data-ask-attach-btn]').nextElementSibling.hidden, true);
   typeText(ctx, input, '#');
   await settle(ctx);
   assert.equal(ctx.doc.querySelector('[data-ui="attach-hash-popup"]'), null);

@@ -82,3 +82,56 @@ test('T7: a throwing run leaves the helper ready', (t) => {
   t.mock.timers.tick(200);
   assert.deepEqual(seen.filter((s) => s.size), [new Set(['A']), new Set(['C'])]);
 });
+
+function setupTrailing(t, opts = {}) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const calls = [];
+  const burst = createFeatureRefreshBurst({ run: (ids) => calls.push(ids), delayMs: 250, maxMs: 1000, ...opts });
+  return { calls, burst };
+}
+
+test('T8: maxMs makes the window trailing', (t) => {
+  const { calls, burst } = setupTrailing(t);
+  burst.add('A'); t.mock.timers.tick(120);
+  burst.poke(); t.mock.timers.tick(120);
+  burst.add('B'); t.mock.timers.tick(120);
+  burst.poke(); t.mock.timers.tick(120);
+  burst.add('C');
+  t.mock.timers.tick(249);
+  assert.equal(calls.length, 0);
+  t.mock.timers.tick(1);
+  assert.deepEqual(calls, [new Set(['A', 'B', 'C'])]);
+});
+
+test('T9: the cap bounds a steady stream', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const at = [];
+  const burst = createFeatureRefreshBurst({ run: () => at.push(Date.now() - t0), delayMs: 250, maxMs: 1000 });
+  const t0 = Date.now();
+  for (let i = 0; i < 25; i++) { burst.poke(); t.mock.timers.tick(100); }
+  assert.deepEqual(at.slice(0, 2), [1000, 2000]);
+  t.mock.timers.tick(250);
+  assert.equal(at.length, 3);
+});
+
+test('T10: poke alone runs with an empty set; an id-less add makes it null', (t) => {
+  const { calls, burst } = setupTrailing(t);
+  burst.poke(); t.mock.timers.tick(250);
+  burst.poke(); burst.add(undefined); t.mock.timers.tick(250);
+  assert.deepEqual(calls, [new Set(), null]);
+});
+
+test('T11: maxMs as a function is read at open; a cap below the quiet period is raised', (t) => {
+  let m = 600;
+  const { calls, burst } = setupTrailing(t, { maxMs: () => m });
+  burst.poke(); m = 5000;
+  for (let i = 0; i < 5; i++) { t.mock.timers.tick(100); burst.poke(); }
+  t.mock.timers.tick(100);
+  assert.equal(calls.length, 1);
+  const low = [];
+  const b = createFeatureRefreshBurst({ run: () => low.push(1), delayMs: 250, maxMs: 10 });
+  b.poke(); t.mock.timers.tick(249);
+  assert.equal(low.length, 0);
+  t.mock.timers.tick(1);
+  assert.equal(low.length, 1);
+});

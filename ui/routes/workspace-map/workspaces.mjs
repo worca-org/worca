@@ -377,7 +377,7 @@ function scanEngineOf(body, workspace = null) {
   const asked = consent && body.models && typeof body.models === 'object' ? { ...body, models: { ...body.models, allowUnguardedEngine: true } } : body;
   return { engine: picked.engine, consent, body: asked };
 }
-const needsModelText = (engine) => `No scan model is set for ${engineLabel(engine)} — choose one to scan.`;
+const needsModelText = (engine) => `No scan model is set for ${engineLabel(engine)}; choose one to scan.`;
 
 // POST /api/workspaces/scan (first scan): validated exactly as the save will be (D4).
 app.post('/api/workspaces/scan', async (req, res) => {
@@ -431,7 +431,7 @@ app.post('/api/workspaces/:id/scan', async (req, res) => {
     if (models && models.needsModel) {
       return res.status(428).json({
         code: 'SCAN_MODEL_REQUIRED', engine, workspace: ws,
-        error: engine === 'claude' ? 'This workspace has no scan model saved (or the saved model is no longer available) — choose one to scan.' : needsModelText(engine),
+        error: engine === 'claude' ? 'This workspace has no scan model saved (or the saved model is no longer available); choose one to scan.' : needsModelText(engine),
       });
     }
     // Consent: this request's, else the stored one for the same engine (D8).

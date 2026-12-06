@@ -1,4 +1,4 @@
-# Screenshots — how they are made
+# Screenshots: how they are made
 
 The UI shots in `docs/screenshots/` come from one script, `tools/readme-screenshots.mjs`. It
 boots a sandboxed Worca with believable demo data and captures every view in headless Chrome,

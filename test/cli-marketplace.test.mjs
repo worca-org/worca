@@ -126,7 +126,7 @@ test('bare `worca marketplace` prints help and exits 0 (never starts a pipeline)
   created.push(home);
   const r = await run(['marketplace'], { home });
   assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /worca marketplace — manage plugin marketplaces/);
+  assert.match(r.stdout, /worca marketplace: manage plugin marketplaces/);
   assert.doesNotMatch(r.stdout + r.stderr, /orchestrator|preflight|pipeline/);
 });
 

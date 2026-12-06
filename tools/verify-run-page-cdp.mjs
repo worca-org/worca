@@ -145,7 +145,7 @@ try {
     const m = JSON.parse(e.data);
     if (m.id != null) { const p = pending.get(m.id); pending.delete(m.id); if (p) (m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result)); return; }
     if (m.method === 'Page.loadEventFired') loads += 1;
-    // As run-monitor listens: Log.entryAdded would count the known /slice 404s.
+    // As run-monitor listens: Log.entryAdded would count the 404s of an unknown id.
     if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
     if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push((m.params.args || []).map((a) => a.value || a.description).join(' '));
   };
@@ -252,7 +252,7 @@ try {
         return {
           rd: rr.w,
           bar, tools: { shown: shown(tools), icons },
-          panelEnds: panel ? { lastIsPanel: bar.length > 0 && /crp-bar-btns/.test(bar[bar.length - 1].cls), resultAfterLine: !!stateLine && !!result && stateLine.nextElementSibling === result } : null,
+          panelEnds: panel ? { lastIsPanel: bar.length > 0 && /crp-bar-btns/.test(bar[bar.length - 1].cls), resultAfterLine: !!stateLine && !!result && (stateLine.nextElementSibling?.classList.contains('tag-line') ? stateLine.nextElementSibling.nextElementSibling : stateLine.nextElementSibling) === result } : null,
           stop: !!root.querySelector('.rd-stop, .hd-stop') && shown(root.querySelector('.rd-stop, .hd-stop')),
           pause: [...root.querySelectorAll('.rd-pause, .hd-pause')].some(shown),
           answer: inBar.filter((b) => /^Answer\b/i.test(words(b)) || /^Answer\b/i.test(b.getAttribute('aria-label') || '')).length,

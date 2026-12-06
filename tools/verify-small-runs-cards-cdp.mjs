@@ -600,8 +600,8 @@ getDb().prepare('UPDATE pipelines SET branch = ? WHERE id = ?').run(JSON.stringi
 const D2_RUN = liveRun(D2_LIVE, `Run 10 · ${D2_TITLES[9]}`, { at: 'n_impl', runShape: { slice: { feature: D2.f.id, index: 10 } } });
 const D2_SAVED_URL = `#history/${key}/${D2_SAVED}/details/overview`;
 
-/** The Runs-list members of the D2 group: each one-line row (an anchor without a stage block) at 32px, its dot in one
- *  mark column; the staged live member's stage block whole inside its anchor. */
+/** The Runs-list members of the D2 group: each one-line row at 32px, its dot in one mark column
+ *  (a live member's 3px line sits inside the floor). */
 const D2_MEMBERS = `(() => {
   const g = document.querySelector('.runs-item[data-row-key="chain:${D2.f.id}"]');
   if (!g) return { found: false };
@@ -713,7 +713,7 @@ async function d2Phase() {
         const off = m.rows.filter((r) => !r.staged && (Math.abs(r.height - 32) > 1 || r.textLines > 1));
         check(!off.length, `runs-list, ${theme}, ${width}px: every one-line member is 32px (±1px) (${JSON.stringify(off.map((r) => [r.text, r.height]))})`);
         check(m.spreadX <= 1 && m.maxDy <= 1, `runs-list, ${theme}, ${width}px: one mark column (spread ${m.spreadX.toFixed(2)}px, max dy ${m.maxDy.toFixed(2)}px)`);
-        check(m.rows.some((r) => r.staged) && m.rows.filter((r) => r.staged).every((r) => r.stageInside), `runs-list, ${theme}, ${width}px: the staged live member's .runs-stage bottom is inside its anchor`);
+        check(m.rows.every((r) => !r.staged), `runs-list, ${theme}, ${width}px: no live member draws a .runs-stage block`);
         check(m.rows.some((r) => r.rounds), `runs-list, ${theme}, ${width}px: the member with a fix round keeps its rounds line`);
         // Owner direction db0a5c6c7: a member says the card's short word; runs 1–9 finished, so each reads 'done' (run 3's
         // line is its fix round's, the rounds line below it: D6). Slice 8 (R-po-5): a marked done row shows no word; its

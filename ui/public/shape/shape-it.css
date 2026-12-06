@@ -676,12 +676,12 @@ li.note-row{display:flex;gap:8px;border-top:1px solid var(--line);padding:6px 0;
   .ask-shipcard.is-small-runs .ask-shipcard-grid > .plan-check-row.is-note > .ask-shipcard-ctl{flex-wrap:wrap;}
 }
 /* Shaper small runs D2 (D4): a marked feature's expanded Runs-list members are .srows rows: one line, at least 32px on a
-   fine pointer (a floor, never a cap). A staged live member keeps dev's whole in-anchor stage block, and coarse pointers
+   fine pointer (a floor, never a cap). Coarse pointers
    keep dev's 40px member rows (runs/running-redesign.css). */
 @media (pointer: fine){
-  .srows.runs-members > .runs-item > a.runs-row:not(:has(> .runs-stage)){min-height:calc(var(--row-line) + 12px);}
+  .srows.runs-members > .runs-item > a.runs-row{min-height:calc(var(--row-line) + 12px);}
   /* The dot and the ⋯ columns take the same floor, so the dot stays centred on the title's line. */
-  .srows.runs-members > .runs-item:not(:has(> a.runs-row > .runs-stage)) > :is(.runs-pick, .runs-row-tail){height:calc(var(--row-line) + 12px);}
+  .srows.runs-members > .runs-item > :is(.runs-pick, .runs-row-tail){height:calc(var(--row-line) + 12px);}
 }
 /* D4's truncation order: the title ellipsizes first (dev's member status gives way first, running-redesign.css), the line's
    short word and the right column (the PR chip) keep their width, so the title's min-width:0 takes the whole overflow. */

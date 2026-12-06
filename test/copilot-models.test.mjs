@@ -62,7 +62,7 @@ test('a built-in is a Copilot sign-in row that runs on Copilot only', async () =
 test('a Copilot model takes no env and no upstream; copilot/ ids are for Copilot rows', async () => {
   await assert.rejects(() => addGlobalModel({ id: 'cp-x', engine: 'copilot', env: { ANTHROPIC_MODEL: 'x' } }), /a copilot model takes no env/);
   await assert.rejects(() => addGlobalModel({ id: 'cp-y', engine: 'copilot', upstream: { provider: 'openai', api: 'openai-responses', model: 'x', baseUrl: 'http://127.0.0.1:1/v1' } }), /takes no upstream/);
-  await assert.rejects(() => addGlobalModel({ id: 'gpt-5.5', engine: 'copilot' }), /built-in model id — Copilot's own models are copilot\/<id>/);
+  await assert.rejects(() => addGlobalModel({ id: 'gpt-5.5', engine: 'copilot' }), /built-in model id\. Copilot's own models are copilot\/<id>/);
   await assert.rejects(() => addGlobalModel({ id: 'copilot/mine', engine: 'claude', env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:1' } }), /a copilot\/ id is for the Copilot engine/);
   await addGlobalModel({ id: 'copilot/kimi-k3-preview', label: 'Kimi K3 Preview', engine: 'copilot', efforts: ['low', 'high'] });
   assert.deepEqual(enginesOfModel('copilot/kimi-k3-preview'), ['copilot']);

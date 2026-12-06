@@ -101,7 +101,7 @@ test('Chat with no harness installed: each engine\'s row opens Connect <engine>,
 test('Connect OpenAI Codex: its install and sign-in, asked on open, Check again past the cache, a line every time', async () => {
   let installed = false;
   answers.setup = (e) => (e === 'codex'
-    ? (installed ? { name: 'codex', bin: 'codex', installed: true, missing: null, ready: false, reason: 'Codex is not signed in — run codex login' }
+    ? (installed ? { name: 'codex', bin: 'codex', installed: true, missing: null, ready: false, reason: 'Codex is not signed in; run codex login' }
       : { name: 'codex', bin: 'codex', installed: false, missing: NOT_READY.codex, ready: false, reason: null })
     : null);
   const { doc, calls } = app;
@@ -125,7 +125,7 @@ test('Connect OpenAI Codex: its install and sign-in, asked on open, Check again 
   doc.getElementById('engine-setup-check').click();
   await settle();
   assert.equal(calls.at(-1), '/api/engines/codex/setup?recheck=1', 'Check again asks anew');
-  assert.match(box.textContent, /^Found codex, but it is not ready yet: Codex is not signed in — run codex login\. Sign it in, then check again\./);
+  assert.match(box.textContent, /^Found codex, but it is not ready yet: Codex is not signed in; run codex login\. Sign it in, then check again\./);
   assert.equal(box.querySelector('.ob-setup-checked').textContent, 'Checked just now: still not ready.');
   assert.equal(doc.getElementById('engine-setup-check').disabled, false);
 });

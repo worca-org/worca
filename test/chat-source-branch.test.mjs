@@ -108,3 +108,12 @@ test('Fixed branch: name rule parity with isSafeBranchName, and the sentences na
   const evil = 'a\nb';
   assert.doesNotMatch(proposalFixedMissing(evil, evil), /[\r\n]/);
 });
+
+test('soleBranchPick: only a required, unchosen, single branch is preselected', async () => {
+  const { soleBranchPick } = await import('../src/shared/chat-source-branch.mjs');
+  assert.equal(soleBranchPick({ need: true, branches: ['main'], want: '' }), 'main');
+  assert.equal(soleBranchPick({ need: false, branches: ['main'], want: '' }), '');
+  assert.equal(soleBranchPick({ need: true, branches: ['main', 'dev'], want: '' }), '');
+  assert.equal(soleBranchPick({ need: true, branches: [], want: '' }), '');
+  assert.equal(soleBranchPick({ need: true, branches: ['main'], want: 'dev' }), 'dev');
+});

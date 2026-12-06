@@ -23,7 +23,7 @@ import { buildNodeConfigRows, buildRoleRows, pruneNodeSelection, modifiedFieldsO
 import { ENGINE_NAMES, engineLabel, isBetaEngine } from '../../src/shared/engine-switch.mjs';
 import { shaperPickHome } from '../../src/shared/shape/pick-home.mjs';
 import { PR_OPEN, PR_OPEN_LABELS, prSourceText } from '../../src/shared/pr-auto.mjs';
-import { SOURCE_BRANCH_TEXT, currentBranchLabel, fixedBranchLabel } from '../../src/shared/chat-source-branch.mjs';
+import { SOURCE_BRANCH_TEXT, currentBranchLabel, fixedBranchLabel, soleBranchPick } from '../../src/shared/chat-source-branch.mjs';
 import { lockEngineOptions } from './engine-locks.mjs';
 import { execEnvList, execEnvLabel, execEnvKnown } from './exec-envs.mjs';
 import { remoteRefusesDefault } from '../../src/shared/exec-env.mjs';
@@ -2226,14 +2226,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.fileInput.hidden = true;
     el.fileInput.addEventListener('change', () => { addFiles(el.fileInput.files); el.fileInput.value = ''; });
     row.appendChild(el.fileInput);
-    const attach = iconButton('btn btn-quiet btn-icon', 'Attach files', ICONS.plus, () => el.fileInput.click());
-    attach.setAttribute('data-ask-attach-btn', '');
-    setTip(attach, 'Attach files');
-    row.appendChild(attach);
 
     // #397: the scope selector — which project/workspace this chat is about,
-    // independent of the page behind the sheet. It sits right after "+"
-    // (attach → scope → spacer → meter …): the pill keeps its width (style.css
+    // independent of the page behind the sheet. It leads the row, and "+" sits right after it
+    // (scope → attach → Requirements → spacer → meter …): the pill keeps its width (style.css
     // .ask-scope-btn flex:none), the spacer absorbs the slack. Its popover
     // (.ask-pop-scope) opens above the composer box, flush with its left edge.
     // The compact bar draws it as an icon button: the dashed folder alone while no project is picked (`is-bare`), the
@@ -2254,7 +2250,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     scopeBtn.addEventListener('click', () => openScopePopover(scopeBtn));
     el.scopeBtn = scopeBtn;
     row.appendChild(scopeBtn);
-    mountAttach(row);        // the Requirements button sits right after the scope pill
+    const attach = iconButton('btn btn-quiet btn-icon', 'Attach files', ICONS.plus, () => el.fileInput.click());
+    attach.setAttribute('data-ask-attach-btn', '');
+    setTip(attach, 'Attach files');
+    row.appendChild(attach);
+    mountAttach(row);        // the Requirements button sits right after "+"
     // Never a two-letter stub (run 1): when the label would be cut below 56px, show the icon alone; the label stays in
     // the tooltip and the accessible name. The row's width changes with the level, the engine and the window.
     const fitScope = () => {
@@ -4655,7 +4655,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         const opts = [{ value: '', label }, ...branches.map((b) => ({ value: b, label: b }))];
         if (want && !opts.some((o) => o.value === want)) opts.push({ value: want, label: want });
         fillSelect(select, opts, want || '');
-        return { status, current };
+        return { status, current, branches };
       });
   }
 
@@ -5943,7 +5943,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const card = block.card || {};
     const add = card.kind === 'add';
     const summary = card.summary || (add ? 'add a project' : 'create a project');
-    if (block.state === 'declined') return { el: make('div', 'ask-card-stub', `Declined — ${summary}`) };
+    if (block.state === 'declined') return { el: make('div', 'ask-card-stub', `Declined: ${summary}`) };
     const rootEl = make('div', `ask-card ask-mcard ask-projectcard is-${block.state}`);
     rootEl.setAttribute('data-ask-projectcard', block.state);
     const head = make('div', 'ask-mcard-head');
@@ -6007,7 +6007,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   const WS_RESCAN_LABEL = { none: 'no re-scan', partial: 'partial re-scan', full: 'full re-scan' };
   const WS_RESCAN_TITLE = { none: 'No re-scan', partial: 'Partial re-scan', full: 'Full re-scan' };
   const WS_RESCAN_HINT = {
-    none: 'Keep the pruned map. Instant — no agent runs.',
+    none: 'Keep the pruned map. Instant, no agent runs.',
     partial: 'One agent rewrites the overview and notes from the pruned map. A few minutes.',
     full: 'Scan every member left again. The slowest; runs in the background.',
   };
@@ -6071,7 +6071,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
           input.type = 'radio'; input.name = `ask-ws-rescan-${block.id}`; input.value = value;
           input.checked = value === chosen && !off; input.disabled = off;
           const text = make('span', 'radio-card-text');
-          text.append(make('b', null, `${WS_RESCAN_TITLE[value]}${value === rec.level ? ' — recommended' : ''}`), make('small', 'hint', WS_RESCAN_HINT[value]));
+          text.append(make('b', null, `${WS_RESCAN_TITLE[value]}${value === rec.level ? ' (recommended)' : ''}`), make('small', 'hint', WS_RESCAN_HINT[value]));
           lab.append(input, text);
           box.appendChild(lab);
         }
@@ -6409,7 +6409,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (presetLine) head.appendChild(presetLine);
     // Run tags (#718): prefilled from the proposal, sent on Start.
     // s2: suggestions follow the card's project and its target's policy dimensions (getters: both exist only later).
-    const tagInput = createTagInput(doc, { value: card.tags || [],
+    const tagInput = createTagInput(doc, { label: 'Tags', value: card.tags || [],
       suggest: () => fetchTagVocabulary(local.projectDir() || null), dims: () => rootEl.__rp?.tagRules?.dims() || [] });
     const tagRow = make('div', 'ask-rp-tags');
     tagRow.appendChild(tagInput.el);
@@ -6983,6 +6983,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
             if (!list || seq !== gateSeq || st.destroyed) return;
             local.branchGate = g;
             local.branchList = list;
+            srcSel.value = soleBranchPick({ need: gateNeeds(g), branches: list.branches, want: srcSel.value });
             syncBranchGate();
           });
         };
@@ -8306,7 +8307,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (own.length) parts.push(`${own.length} file${own.length === 1 ? '' : 's'} not saved`);
     const where = platformName(b.platform) || 'chat';
     box.appendChild(make('summary', 'ask-user-context-h', `Context from ${where}${parts.length ? `: ${parts.join(', ')}` : ''}`));
-    const fileLine = (f) => make('div', 'ask-user-context-f', f.note ? `${f.name} — ${String(f.note)}` : f.name);
+    const fileLine = (f) => make('div', 'ask-user-context-f', f.note ? `${f.name}: ${String(f.note)}` : f.name);
     const quote = (q) => {
       if (!q || typeof q !== 'object') return;
       const row = make('div', 'ask-user-context-q');

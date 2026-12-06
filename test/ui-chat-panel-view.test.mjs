@@ -163,8 +163,11 @@ test('panel: .crp-head holds only .rd-questions; the saved panel has none', asyn
 // and Close) and the finished run's group moves, once, to right under the header's state line, on both screens.
 function panelGroup(screen, header, next) {
   const line = screen.querySelector(`${header} > .run-state-line`);
-  const group = line.nextElementSibling;
-  assert.ok(group && group.matches('.rd-bar-result'), 'the group is the state line\'s next sibling');
+  // The tag line sits right under the state line; the group follows it.
+  const tagLine = line.nextElementSibling;
+  assert.ok(tagLine && tagLine.matches('.tag-line'), 'the tag line is the state line\'s next sibling');
+  const group = tagLine.nextElementSibling;
+  assert.ok(group && group.matches('.rd-bar-result'), 'the group follows the tag line');
   assert.equal(group.nextElementSibling, screen.querySelector(`${header} > ${next}`), `then ${next}`);
   assert.equal(group.closest('.rd-bar-end'), null, 'out of the bar\'s row');
   const slots = screen.querySelectorAll('.rd-pr-slot');
@@ -185,7 +188,7 @@ test('panel, run page restyle 10: the finished-run group sits under the state li
   hello(ctx, [liveRun({ status: 'done' })]);
   await ctx.settle(6);
   assert.equal(live.querySelector('.rd-pr-slot'), slot, 'repaints keep the same slot node');
-  assert.equal(live.querySelector('.run-state-line').nextElementSibling.matches('.rd-bar-result'), true, 'and nothing moves the group back');
+  assert.equal(live.querySelector('.tag-line').nextElementSibling.matches('.rd-bar-result'), true, 'and nothing moves the group back');
   const saved = await openPanel(ctx, ROW.id, 8);
   panelGroup(saved, '.hd-header', '.hd-pr-repos');
 });

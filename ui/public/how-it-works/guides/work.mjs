@@ -73,7 +73,7 @@ export const WORK_GUIDES = {
       ], art: {
         kind: 'sample',
         caption: 'Made-up examples, not yours.',
-        items: ['Add a dark mode — Needs you', 'Fix the checkout total — Running', 'Rename the Web shop footer — Recent'],
+        items: ['Add a dark mode: Needs you', 'Fix the checkout total: Running', 'Rename the Web shop footer: Recent'],
       } },
       { id: 'page', title: 'A run’s page', paras: [
         'Open a run for its status line, what it has cost, the changes it made and the workflow graph with each agent’s step.',
@@ -149,7 +149,7 @@ export const WORK_GUIDES = {
         'Pick a date range, then switch between Overview, By person and Cost.',
       ] },
       { id: 'filters', title: 'Filters', paras: [
-        'Filter by cost tag or by person to narrow the numbers.',
+        'Filter by a tag or by person to narrow the numbers.',
         'Runs without that tag, or from someone else, are left out of the totals you see.',
       ] },
       { id: 'export', title: 'Take it with you', paras: [

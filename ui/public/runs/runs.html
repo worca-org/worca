@@ -22,12 +22,12 @@
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"></path></svg>
                 </button>
               </div>
-              <div class="runs-label-filter" id="runs-label-filter" data-flag="runLabels" aria-label="Label filter" hidden></div>
+              <div class="runs-label-filter" id="runs-label-filter" aria-label="Tag filter" hidden></div>
               <div class="runs-list" id="runs-list" aria-label="Runs" aria-live="polite"></div>
               <!-- The selection's actions (runs-selection.mjs): each shows how many runs it applies to. -->
               <div class="runs-bulk" id="runs-bulk" role="toolbar" aria-label="Selected runs" hidden>
                 <span class="runs-bulk-n" id="runs-bulk-n">0 selected</span>
-                <button type="button" class="btn btn-sm" data-bulk="label" data-flag="runLabels" aria-haspopup="dialog">Label</button>
+                <button type="button" class="btn btn-sm" data-bulk="label" data-flag="runLabels" aria-haspopup="dialog">Tag</button>
                 <button type="button" class="btn btn-sm" data-bulk="group" data-min-level="advanced" aria-haspopup="dialog">Group <span class="runs-bulk-c">0</span></button>
                 <button type="button" class="btn btn-sm" data-bulk="stop">Stop <span class="runs-bulk-c">0</span></button>
                 <button type="button" class="btn btn-sm" data-bulk="archive">Archive <span class="runs-bulk-c">0</span></button>
@@ -195,8 +195,6 @@
                   <!-- The Details strip (C9): one cell per fact and one place to edit it. No Project cell (run page restyle 09,
                        S17): the header's state line names the project and the start time. -->
                   <dl class="rd-kv rov-strip" aria-label="Details">
-                    <div class="rd-kv-row" data-fact="labels" hidden><dt class="rd-kv-k">Labels</dt><dd class="rd-kv-v"></dd></div>
-                    <div class="rd-kv-row" data-fact="tags" hidden><dt class="rd-kv-k">Cost tags</dt><dd class="rd-kv-v"></dd></div>
                     <div class="rd-kv-row" data-fact="group" hidden><dt class="rd-kv-k">Group</dt><dd class="rd-kv-v rd-group-line"></dd></div>
                     <div class="rd-kv-row" data-fact="sandbox" hidden><dt class="rd-kv-k">Sandbox</dt><dd class="rd-kv-v"></dd></div>
                     <div class="rd-kv-row" data-fact="rerun" hidden><dt class="rd-kv-k">Rerun</dt><dd class="rd-kv-v"></dd></div>
@@ -229,6 +227,7 @@
                   <!-- The run's state on every tab (paintStateLine): the mark, the word, the step and the reason (hidden on the
                        Overview), the project and the start time, the person and kind chips (run page restyle 09, C4). -->
                   <div class="run-state-line" aria-live="off"></div>
+                  <div class="tag-line" hidden></div>
                   <div class="rd-meta mono"></div>
                   <div class="rd-row3">
                     <span class="rd-base mono" hidden data-min-level="advanced" data-needs-git></span>
@@ -385,8 +384,6 @@
                   <!-- The Details strip (C9): one cell per fact and one place to edit it. No Project cell (run page restyle 09,
                        S17): the header's state line names the project and the start time. -->
                   <dl class="rd-kv rov-strip" aria-label="Details">
-                    <div class="rd-kv-row" data-fact="labels" hidden><dt class="rd-kv-k">Labels</dt><dd class="rd-kv-v"></dd></div>
-                    <div class="rd-kv-row" data-fact="tags" hidden><dt class="rd-kv-k">Cost tags</dt><dd class="rd-kv-v"></dd></div>
                     <div class="rd-kv-row" data-fact="group" hidden><dt class="rd-kv-k">Group</dt><dd class="rd-kv-v rd-group-line"></dd></div>
                     <div class="rd-kv-row" data-fact="sandbox" hidden><dt class="rd-kv-k">Sandbox</dt><dd class="rd-kv-v"></dd></div>
                     <div class="rd-kv-row" data-fact="rerun" hidden><dt class="rd-kv-k">Rerun</dt><dd class="rd-kv-v"></dd></div>
@@ -421,6 +418,7 @@
                   <button type="button" class="btn btn-primary hd-push" hidden data-min-level="advanced" data-needs-git></button>
                 </div>
                 <div class="run-state-line" aria-live="off"></div>
+                <div class="tag-line" hidden></div>
                 <!-- Workspace runs: one line per member repo (View PR, open or merged / No changes).
                      Painted by paintHdPr; never shown for a single-project run. -->
                 <ul class="hd-pr-repos" hidden data-min-level="advanced" data-needs-git aria-label="Pull requests per repository"></ul>

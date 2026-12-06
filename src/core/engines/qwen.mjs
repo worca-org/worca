@@ -171,10 +171,10 @@ function machineSystemSettings(bin) {
   let text;
   try { text = readFileSync(path, 'utf8'); } catch (err) {
     if (err?.code === 'ENOENT') return null;
-    throw new Error(`${bin}: cannot read Qwen Code's system settings ${path} (${err.code || err.message}) — worca will not run Qwen Code without them`);
+    throw new Error(`${bin}: cannot read Qwen Code's system settings ${path} (${err.code || err.message}); worca will not run Qwen Code without them`);
   }
   try { return JSON.parse(text); } catch {
-    throw new Error(`${bin}: Qwen Code's system settings ${path} are not plain JSON — worca cannot add its guardrail rules and MCP servers without dropping them`);
+    throw new Error(`${bin}: Qwen Code's system settings ${path} are not plain JSON; worca cannot add its guardrail rules and MCP servers without dropping them`);
   }
 }
 

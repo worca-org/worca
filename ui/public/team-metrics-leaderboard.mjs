@@ -74,8 +74,8 @@ export function leaderboardPeriodLabel(lb) {
 
 /** What the card says about the top of the ranking. Pure text; `score` is null when nobody is ranked. */
 export function leaderboardBanner(lb, { now = Date.now() } = {}) {
-  if (lb.status === 'no-runs') return { kind: 'none', kicker: null, headline: 'No winner yet — no finished runs in this period', detail: '', score: null };
-  if (lb.status === 'none-eligible') return { kind: 'none', kicker: null, headline: 'No winner for this period — nobody has 3 runs yet', detail: '', score: null };
+  if (lb.status === 'no-runs') return { kind: 'none', kicker: null, headline: 'No winner yet: no finished runs in this period', detail: '', score: null };
+  if (lb.status === 'none-eligible') return { kind: 'none', kicker: null, headline: 'No winner for this period: nobody has 3 runs yet', detail: '', score: null };
   const names = lb.rows.filter((r) => lb.winners.includes(r.key)).map((r) => r.label).join(', ');
   const joint = lb.winners.length > 1;
   const score = lb.rows[0].score.toFixed(1);
@@ -252,13 +252,13 @@ function mergedNote(mergedState, gaps) {
   const providers = gaps?.providers || [];
   const truncated = gaps?.truncated || [];
   const parts = [];
-  if (gaps?.worcaError) parts.push('Worca could not look up pull requests — pull requests it could not check count as not merged.');
+  if (gaps?.worcaError) parts.push('Worca could not look up pull requests; pull requests it could not check count as not merged.');
   const clauses = REASONS.map(([reason, text, one, many]) => {
     const names = providers.filter((name) => (gaps.reasons?.[name] || 'error') === reason);
     return names.length ? `${listOf(names)} ${[names.length === 1 ? one : many, text].filter(Boolean).join(' ')}` : null;
   }).filter(Boolean);
-  if (clauses.length) parts.push(`${clauses.join('; ')} — runs whose pull request could not be checked count as not merged.`);
-  if (truncated.length) parts.push(`${truncated.join(', ')} ${truncated.length === 1 ? 'has' : 'have'} more pull requests than one listing covers — older runs there may count as not merged.`);
+  if (clauses.length) parts.push(`${clauses.join('; ')}. Runs whose pull request could not be checked count as not merged.`);
+  if (truncated.length) parts.push(`${truncated.join(', ')} ${truncated.length === 1 ? 'has' : 'have'} more pull requests than one listing covers; older runs there may count as not merged.`);
   return parts.join(' ') || null;
 }
 

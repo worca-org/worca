@@ -127,7 +127,7 @@ const SPECIAL = [
   [/^actions: the low port must not be above the high port$/, 'actions.portRange', 'The low port can’t be higher than the high port.'],
   [/^The (editor|terminal) command must be text of at most 2000 characters$/, (m) => `actions.${m[1]}`,
     (m) => `The ${m[1]} command must be at most 2000 characters.`],
-  [/^unknown model "(.+)" — (?:pick one from the catalog|add it to the catalog first)$/, null,
+  [/^unknown model "(.+)"(?:;| —) (?:pick one from the catalog|add it to the catalog first)$/, null,
     (m) => `The model “${m[1]}” is not in the catalog. Pick another one.`],
   [/^utilityModels\.claude: Claude's helper models are /, 'utilityModels.claude',
     'Claude’s helper models are set in Title generation model, Auto workflow model, PR description model and Defragment model.'],

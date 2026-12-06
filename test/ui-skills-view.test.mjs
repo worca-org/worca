@@ -160,7 +160,7 @@ test('the Skills catalog: source and origin, badges, the counts line, In sets li
       const row = rowOf(host, 'skill:plugin:acme/deploy-checklist');
       assert.deepEqual(badges(row), ['bad:Declares hooks', 'n:acme']);
       assert.equal(row.querySelector('.cx-warn').textContent,
-        "declares hooks — they run shell commands outside Worca's guardrails when the skill is used");
+        "declares hooks; they run shell commands outside Worca's guardrails when the skill is used");
       assert.match(row.querySelector('.mk-meta').textContent, /^@ 3f9a1c2/);
       assert.equal(row.querySelector('[data-skill-add-to]').disabled, false);
     } },

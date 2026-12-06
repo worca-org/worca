@@ -38,7 +38,7 @@ test('a Claude-default run with a step on Codex meets Codex\'s gate, named with 
   const ok = withNodes(orch({ allowUnguardedEngine: true }), NODES());
   ok.guardrailPermissionRules = RULES; ok.guardrailsId = 'strict';
   const lines = ok._engineGate();
-  assert.ok(lines.some((l) => l.startsWith('engine codex (Plan): no allowedTools — ')), lines.join('\n'));
+  assert.ok(lines.some((l) => l.startsWith('engine codex (Plan): no allowedTools: ')), lines.join('\n'));
   assert.ok(lines.every((l) => l.startsWith('engine codex (Plan): ')), 'no line for Claude Code');
 });
 test('a one-harness run keeps today\'s lines, with no step names', () => {

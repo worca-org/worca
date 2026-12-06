@@ -106,7 +106,7 @@ test('done{done|stopped}: one finish message with status, and duration/cost only
       orch.emit('done', { status: 'done', pipelineDir: '/x' });
       const fin = posts.find((p) => p.kind === 'done');
       assert.ok(fin);
-      assert.equal(fin.text, 'Run finished — "Fix login" · done · 3m12s · $0.42');
+      assert.equal(fin.text, 'Run finished: "Fix login" · done · 3m12s · $0.42');
       assert.equal(fin.href, '#running/run-uuid-1');
       assert.equal(patches.at(-1).status, 'done');
     } },
@@ -115,12 +115,12 @@ test('done{done|stopped}: one finish message with status, and duration/cost only
       orch.state = { title: 'Fix login', elapsedMs: 75000, elapsedSince: null, totalActiveMs: 192000, totalCostUsd: 0.42 };
       orch.emit('state', { id: 'a1b2c3d4', status: 'running', title: 'Fix login' });
       orch.emit('done', { status: 'done', pipelineDir: '/x' });
-      assert.equal(posts.find((p) => p.kind === 'done').text, 'Run finished — "Fix login" · done · 1m15s · $0.42');
+      assert.equal(posts.find((p) => p.kind === 'done').text, 'Run finished: "Fix login" · done · 1m15s · $0.42');
     } },
     { name: 'done{stopped} wording omits absent duration/cost', run: () => {
       const { orch, posts } = harness();
       orch.emit('done', { status: 'stopped', pipelineDir: '/x' });
-      assert.equal(posts[0].text, 'Run finished — "run" · stopped');
+      assert.equal(posts[0].text, 'Run finished: "run" · stopped');
     } },
   ]);
 });
@@ -184,7 +184,7 @@ test('done{paused} (with and without reason:error): one paused notice, never "fi
       orch.emit('done', { status: 'paused' });
       assert.equal(posts.length, 1);
       assert.equal(posts[0].kind, 'paused');
-      assert.match(posts[0].text, /Run paused — "T"/);
+      assert.match(posts[0].text, /Run paused: "T"/);
       assert.doesNotMatch(posts[0].text, /finished/i);
       assert.equal(posts[0].href, '#running/run-uuid-1');
       assert.deepEqual(patches, [{ status: 'paused' }]);
@@ -197,7 +197,7 @@ test('done{paused} (with and without reason:error): one paused notice, never "fi
       orch.emit('done', { status: 'paused', reason: 'error', detail: 'claude exited with code 1: disk full' });
       assert.equal(posts.length, 1);
       assert.equal(posts[0].kind, 'paused');
-      assert.match(posts[0].text, /^Run paused after an error — "T": claude exited with code 1: disk full · resume it from Running$/);
+      assert.match(posts[0].text, /^Run paused after an error \("T"\): claude exited with code 1: disk full · resume it from Running$/);
       assert.equal(posts[0].href, '#running/run-uuid-1');
       assert.deepEqual(patches, [{ status: 'paused' }], 'no cardFailed: the run is parked, not dead');
       assert.equal(follower.detached, true);

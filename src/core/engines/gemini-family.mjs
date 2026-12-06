@@ -187,7 +187,7 @@ export function familyPreflight({ bin, cli, env = process.env, timeoutMs = 10000
         return;
       }
       if (err) { resolve({ warning: `${bin} --version exited with code ${err.code}` }); return; }
-      resolve(signedIn(env) ? {} : { refusal: `${bin} is not signed in — ${signInHint}`, cause: 'signin' });
+      resolve(signedIn(env) ? {} : { refusal: `${bin} is not signed in; ${signInHint}`, cause: 'signin' });
     });
   });
 }
@@ -216,10 +216,10 @@ export function familyAskSupport({ bin, cli, timeoutMs = 15000, flags, minVersio
       return { refusal: /^(ENOENT|EACCES|EINVAL)$/.test(String(v.err.code)) ? cliRefusal({ bin, err: v.err, install: `install ${label} (${install}), or point ${binEnv} at it` }) : `could not ask ${bin} its version (${v.err.message})` };
     }
     const version = v.out.trim().split('\n')[0];
-    if (!versionAtLeast(version, minVersion)) return { refusal: `this ${bin} is ${version || 'of an unknown version'}; a chat needs ${label} ${minVersion} or newer — update it (${install})` };
+    if (!versionAtLeast(version, minVersion)) return { refusal: `this ${bin} is ${version || 'of an unknown version'}; a chat needs ${label} ${minVersion} or newer; update it (${install})` };
     const h = await run(['--help']);
     const missing = flags.filter((f) => !new RegExp(`(^|\\s)${f.replace(/-/g, '\\-')}(\\s|=|$)`, 'm').test(h.out));
-    if (missing.length) return { refusal: `this ${bin} has no ${missing.join(', ')} to lock a chat down — update ${label} to ${minVersion} or newer` };
+    if (missing.length) return { refusal: `this ${bin} has no ${missing.join(', ')} to lock a chat down; update ${label} to ${minVersion} or newer` };
     const more = extra ? extra() : null;
     return more ? { refusal: more } : {};
   })();
@@ -313,8 +313,8 @@ export async function runFamilyProcess(spec, {
   const { name, label, prefix } = spec;
   if (signal?.aborted) { const e = new Error('aborted'); e.name = 'AbortError'; throw e; }
   const ask = !!askLockdown;
-  if (ask && !spec.askLockdown) throw new Error(`${bin}: worca does not lock ${label} down for a chat — Chat on ${label} is unavailable`);
-  if (sandbox === 'read-only' && !ask) throw new Error(`${bin}: worca has no read-only mode for ${label} — a read-only job runs on Claude instead`);
+  if (ask && !spec.askLockdown) throw new Error(`${bin}: worca does not lock ${label} down for a chat; Chat on ${label} is unavailable`);
+  if (sandbox === 'read-only' && !ask) throw new Error(`${bin}: worca has no read-only mode for ${label}; a read-only job runs on Claude instead`);
   const secrets = Array.isArray(redactValues) ? redactValues : [];
   const redactor = secrets.length ? createRedactor(secrets) : null;
   if (redactor) { const emit = onEvent; onEvent = (e) => emit(redactor.deep(e)); }
@@ -325,12 +325,12 @@ export async function runFamilyProcess(spec, {
   };
 
   let session = familySessionOf(prefix, resumeSessionId);
-  if (resumeSessionId && !session) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] ${name}: stored session ${JSON.stringify(String(resumeSessionId).slice(0, 12))}… is not a ${label} session — starting a fresh one` });
+  if (resumeSessionId && !session) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] ${name}: stored session ${JSON.stringify(String(resumeSessionId).slice(0, 12))}… is not a ${label} session; starting a fresh one` });
 
   // A chat adds no folder: it reads only through worca's MCP tools.
   const includeDirs = ask ? [] : [...new Set([...(addDirs || []), ...(writableDirs || [])].filter((d) => typeof d === 'string' && d))];
   const inHome = ask ? [] : writableRootsInWorcaHome({ cwd, roots: includeDirs });
-  if (inHome.length) throw new Error(`${bin}: refusing to start ${label} — it would be able to write ${inHome.join(', ')}, inside Worca's home (${worcaHome()}), where Worca keeps its database, settings and plugins; ${label} cannot hold the rules that protect them`);
+  if (inHome.length) throw new Error(`${bin}: refusing to start ${label}; it would be able to write ${inHome.join(', ')}, inside Worca's home (${worcaHome()}), where Worca keeps its database, settings and plugins; ${label} cannot hold the rules that protect them`);
 
   // The agent's prompt names files in its project's store folder (plans, earlier steps' outputs) that Claude reads
   // wherever they are; these CLIs' file tools read only the workspace, so a folder in the store brings its project's.
@@ -400,7 +400,7 @@ export async function runFamilyProcess(spec, {
         if (capped && !signal?.aborted) throw turnCap();
         const f = normalizer.finish();
         if (f.error && err?.name !== 'AbortError' && !String(err.message).includes(f.error)) {
-          err.message = `${bin}: ${f.error} — ${err.message}`;
+          err.message = `${bin}: ${f.error}: ${err.message}`;
           err.errorClass = strongestClass(err.errorClass ?? null, spec.classify(f.error));
         }
         err.sawOutput = sawOutput;
@@ -418,7 +418,7 @@ export async function runFamilyProcess(spec, {
     } catch (err) {
       // A resumed session the CLI no longer knows (it answered before any stream line): one fresh attempt, said out loud.
       if (ask || !session || err?.sawOutput || err?.name === 'AbortError' || !spec.resumeNotFoundRe.test(String(err?.message || ''))) throw err;
-      safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] ${name}: session ${session.slice(0, 12)}… is gone — starting a fresh one` });
+      safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] ${name}: session ${session.slice(0, 12)}… is gone; starting a fresh one` });
       session = null;
       out = await attempt(randomUUID(), false);
     }

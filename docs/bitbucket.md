@@ -25,14 +25,12 @@ credential for its own host, one call at a time; agents never get it, in any gua
 ## What does not work (yet)
 
 - **Forks.** A pull request between two repositories is refused before anything is pushed:
-  *Bitbucket pull requests between repositories (forks) are not supported yet — push to origin.*
+  *Bitbucket pull requests between repositories (forks) are not supported yet. Push to origin.*
   (the message names your base remote). Push to the base repository instead. **Publish branch** to a
   fork of a Bitbucket base is refused the same way, as for Azure DevOps.
 - **Bitbucket Data Center / Server** (self-hosted, `/scm/` remotes). Only `bitbucket.org`.
 - **App passwords.** Use an access token or an Atlassian API token (below).
 - **"Push as me."** It is GitHub-only; a Bitbucket push uses the deployment's Bitbucket token.
-- **Re-running a failed pipeline** from Worca. Watch PR reads the failed step's log, but never asks
-  Bitbucket for a re-run.
 - **"Ready to merge" and "Review required"** on the pull request row. Bitbucket's merge checks are
   not readable without admin rights, so the row shows checks, conflicts and *Changes requested* only.
 - **Chat chips** for Bitbucket pull request links.
@@ -133,25 +131,32 @@ cloning and pushing without `WORCA_BB_SERVER_TOKEN`; pull requests need the REST
 
 What works on Bitbucket Server:
 
-- **Clone** — **Add project → Clone from URL** accepts `https://<host>/scm/<project>/<repo>.git`
+- **Clone:** **Add project → Clone from URL** accepts `https://<host>/scm/<project>/<repo>.git`
   (the leading `scm` is dropped from owner/repo but kept in the clone URL) and the Server "Clone"
   button's `https://<user>@<host>/scm/…` form. The URL validator's two-segment rule is scoped: only an
   allow-listed server host gets the `/scm/` treatment.
-- **Open a PR / reuse** — a finished run's **Create PR** pushes the branch and opens the pull request
+- **Open a PR / reuse:** a finished run's **Create PR** pushes the branch and opens the pull request
   via the Bitbucket Server REST API (`/rest/api/1.0/projects/{key}/repos/{slug}/pull-requests`); an
   already-open PR for the same source+destination branch pair is reused, never duplicated. Draft PRs
   work.
 - **Mark ready / Close** from the run page (draft → ready; decline).
+- **Checks and Watch PR**: the PR card's checks are the commit's build statuses
+  (`/rest/build-status/latest/commits/{sha}`, what Jenkins and other CI tools post), and mergeability is
+  the PR's merge check (`…/pull-requests/{id}/merge`). Watch PR follows a Server PR as it does a Cloud
+  one: a failed build status or a merge conflict starts a fix run, and **Resolve** works. A PR-level
+  comment counts as a change request only when its author is on the project's trusted reviewers. Each
+  poll reads the newest 500 rows of the PR's activity feed, which covers every comment posted since
+  Watch was turned on unless a PR gets more than 500 activities between two polls.
 
-What does not work on Bitbucket Server (yet): **Watch PR**, the PR card's **checks**, **comments** and
-**threads**, and **forks** (a PR between two repositories is refused). The Runs list's **mergeable**
-chip reads *unknown* (Bitbucket Server exposes no synchronous mergeability). A Server PR URL is
-recognized by host allowlist only — a URL for a non-listed host is not treated as a pull request.
+What does not work on Bitbucket Server (yet): replying to **comments** and **threads**, reading a
+failed build's **log** or **re-running** it (build statuses link out to the CI tool instead), and
+**forks** (a PR between two repositories is refused). A Server PR URL is recognized by host allowlist
+only; a URL for a non-listed host is not treated as a pull request.
 
 **Supported setup.** The server must be reachable over plain **HTTPS on port 443 at the host root** (no port, no
 context path): `https://<host>/scm/...` and `https://<host>/rest/api/1.0/...`. A host serving the `scm` or REST
 paths on another port or under a context path (`https://host:8443/scm/…`, `https://host/bitbucket/scm/…`) is not
-supported — the git `http.<url>.extraHeader` match and the REST origin are both built from the bare host, so the
+supported: the git `http.<url>.extraHeader` match and the REST origin are both built from the bare host, so the
 token and the REST calls would miss, and the clone URL validator refuses the URL.
 
 Pull requests work on **project repositories** only (`/projects/<KEY>/repos/<slug>`). A personal repository
@@ -167,7 +172,6 @@ These are the Bitbucket sources it reads:
 | --- | --- |
 | A check run or commit status on the PR head | A **commit status** on the PR head. A Bitbucket Pipelines build is one check named `Bitbucket Pipelines`, with a readable log; only the newest build of a commit counts, so a passing re-run clears a failure. Other statuses are checks by their own name. |
 | Required (branch protection) | Nothing is required, so every status counts |
-| Re-run the failed jobs once (`gh run rerun --failed`) | Not offered |
 | The failed job's log | The failed steps of the pipeline: each step's name and the last 200 lines of its log, then the last 12 KB |
 | The base head's checks | The commit statuses of the base branch's tip |
 | Behind the base (`compare`) | The commits on the base the PR head lacks (up to 100) |

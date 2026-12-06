@@ -1,6 +1,6 @@
 // src/core/shape/rounds.mjs — Shaper s5 (D4): rounds of a run. The marker is branch.roundOf on the round's own row
 // ({pipelineId: round 1's id, round: n, request}); idx_pipelines_round_of (v67) finds them. A Watch PR fix round
-// (D20, D21) also carries `by: 'watch'`, its trigger `kinds` and, once the watch lets go, its `outcome`.
+// (D20, D21) also carries `by: 'watch'` and a conflict-fix run `by: 'resolve'`, its trigger `kinds` and, once the watch lets go, its `outcome`.
 import { getDb, ROUND_OF_EXPR } from '../db.mjs';
 
 const j = (t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
@@ -17,7 +17,7 @@ export function roundsOf(pipelineIds) {
     if (!m || !Number.isInteger(m.round)) continue;
     const list = out.get(m.pipelineId) || [];
     list.push({ round: m.round, pipelineId: r.id, status: String(r.status || ''), request: String(m.request || ''),
-      ...(m.by === 'watch' ? { by: 'watch', kinds: Array.isArray(m.kinds) ? m.kinds : [] } : {}),
+      ...(m.by === 'watch' ? { by: 'watch', kinds: Array.isArray(m.kinds) ? m.kinds : [] } : m.by === 'resolve' ? { by: 'resolve' } : {}),
       ...(m.outcome ? { outcome: m.outcome } : {}) });
     out.set(m.pipelineId, list);
   }
@@ -31,11 +31,32 @@ export function roundOrigin(pipelineId) {
   return j(row && row.branch)?.roundOf?.pipelineId || String(pipelineId);
 }
 
-/** The next round number of `origin`: one past its highest round, 2 when it has none. */
-export function nextRound(origin) {
-  const list = roundsOf([origin]).get(String(origin)) || [];
-  return list.reduce((n, r) => Math.max(n, r.round), 1) + 1;
+// Numbers handed out but not yet on a row: a round's marker reaches the DB only once its worktree is set up, seconds
+// after the number was taken, so two starts in that window would both read the same highest round.
+const RESERVED_MS = 5 * 60 * 1000;
+const reserved = new Map();   // origin → Map<round, expiresAt>
+
+/** The next round number of `origin`: one past its highest round (stored or just handed out), 2 when it has none.
+ *  The number is held for a few minutes, so a second caller before the row exists gets the one after it. */
+export function nextRound(origin, now = Date.now()) {
+  const key = String(origin);
+  const list = roundsOf([key]).get(key) || [];
+  const held = reserved.get(key) || new Map();
+  for (const [n, until] of held) if (until <= now) held.delete(n);
+  const n = Math.max(list.reduce((m, r) => Math.max(m, r.round), 1), ...held.keys()) + 1;
+  held.set(n, now + RESERVED_MS);
+  reserved.set(key, held);
+  return n;
 }
+
+/** Give back a number whose start failed, so it is not skipped. */
+export function releaseRound(origin, round) {
+  const held = reserved.get(String(origin));
+  if (held) held.delete(round);
+}
+
+/** Test hook: forget every held number. */
+export function _resetRounds() { reserved.clear(); }
 
 const OUTCOME_KINDS = new Set(['pushed', 'ended', 'failed']);
 /** D21: the stored shape of a fix round's outcome (src/core/pr-watch.mjs fixOutcome), or null. */

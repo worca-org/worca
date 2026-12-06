@@ -4,6 +4,13 @@
 // It needs the orchestrator and a git dir (no browser, no server).
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+
+// Shaper small runs are on by default; this file tests the earlier path, so it locks the flag off.
+{
+  const was = process.env.WORCA_FLAGS;
+  process.env.WORCA_FLAGS = '-shaperSmallRuns';
+  after(() => { if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was; });
+}
 import { rm, readFile } from 'node:fs/promises';
 import { mkdirSync, readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';

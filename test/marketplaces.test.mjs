@@ -558,7 +558,7 @@ test('a hand-edited snapshot whose plugins is not a list reads as no plugins (G1
 });
 
 test('each snapshot plugin carries its own manifest notes; warnings stay as today; an older snapshot reads notes: [] (G14)', async () => {
-  const NOTE = 'plugins/ds/worca-cc-plugin.json: models[0] ("ds-stable"): env key "CLAUDE_CODE_SUBAGENT_MODEL" is reserved — ignored';
+  const NOTE = 'plugins/ds/worca-cc-plugin.json: models[0] ("ds-stable"): env key "CLAUDE_CODE_SUBAGENT_MODEL" is reserved; ignored';
   const root = join(scratch, 'noted');
   writeTree(root, {
     'worca-cc-marketplace.json': JSON.stringify({ name: 'noted market', plugins: ['plugins/clean', 'plugins/ds'] }),

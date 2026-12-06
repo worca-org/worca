@@ -80,11 +80,11 @@ export function pickEngine(pick) {
 export function scanSignInMessage(models) {
   const tail = 'or sign in (run `claude`, then /login)';
   if (!models || !models.source || models.source === 'default') {
-    return `Workspace scan: ${models?.scanModel || WORKSPACE_SCAN_DEFAULT_MODELS.scanModel} needs Claude Code sign-in and no other scan model is set — pick one in Settings › Runs › Workspaces, ${tail}`;
+    return `Workspace scan: ${models?.scanModel || WORKSPACE_SCAN_DEFAULT_MODELS.scanModel} needs Claude Code sign-in and no other scan model is set; pick one in Settings › Runs › Workspaces, ${tail}`;
   }
   const where = models.source === 'explicit' ? "this scan's pick" : models.source === 'workspace' ? "the workspace's scan pick"
     : models.source === 'role' ? 'your Everyday tasks role' : 'Settings › Runs › Workspaces';
-  return `Claude Code isn't signed in, and ${where} names ${models.scanModel}, which needs it — pick a routed model in Settings › Runs › Workspaces, ${tail}`;
+  return `Claude Code isn't signed in, and ${where} names ${models.scanModel}, which needs it; pick a routed model in Settings › Runs › Workspaces, ${tail}`;
 }
 
 /** The scan models EVERY scan with no usable stored pick falls to: WORKSPACE_SCAN_DEFAULT_MODELS,
@@ -98,7 +98,7 @@ function defaultScanModelsOrThrow(models, warning) {
   if (!models.some((m) => m && typeof m.id === 'string' && m.id.toLowerCase() === d.scanModel.toLowerCase())) {
     const available = models.map((m) => m.id).join(', ');
     throw new Error(
-      `no workspace scan model is available: the default "${d.scanModel}" is not in this deployment's model catalog (available: ${available}) — configure a scan model in Settings › Runs › Workspaces before scanning`
+      `no workspace scan model is available: the default "${d.scanModel}" is not in this deployment's model catalog (available: ${available}); configure a scan model in Settings › Runs › Workspaces before scanning`
     );
   }
   return { ...d, source: 'default', warning: warning ?? null };
@@ -135,7 +135,7 @@ export function resolveScanModels({ engine = 'claude', explicit, stored = null, 
       return { ...assertWorkspaceScanInput(engine !== 'claude' ? { ...pick, engine } : pick, models, { allowNullScan: source === 'role' }), source, warning: null };
     } catch (err) {
       // A stored pick that no longer fits this catalog degrades (never refuses)…
-      degraded = `${source === 'workspace' ? 'The workspace\'s scan pick' : 'Workspace scan models'} (${label}) no longer fit: ${err.message} — ${engine === 'claude' ? `this scan uses ${describeScanModels(WORKSPACE_SCAN_DEFAULT_MODELS)}` : 'this scan uses the next available model, or asks for one'}`;
+      degraded = `${source === 'workspace' ? 'The workspace\'s scan pick' : 'Workspace scan models'} (${label}) no longer fit: ${err.message}. ${engine === 'claude' ? `This scan uses ${describeScanModels(WORKSPACE_SCAN_DEFAULT_MODELS)}` : 'This scan uses the next available model, or asks for one'}.`;
       return null;   // …and falls through to the next source; the last resort blocks when the default is absent.
     }
   };

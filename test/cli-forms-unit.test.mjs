@@ -66,7 +66,7 @@ test('the projection prints first; Enter accepts the default and `when` DROPS th
   ]);
   assert.deepEqual(r.answer, { values: { verdict: 'approve', picked: 'a' } });
   assert.equal(r.prompts.length, 2, 'a `when`-hidden field is never prompted');
-  assert.deepEqual(r.lines.slice(0, 2), ['', '? Review mockups — Form Asker']);
+  assert.deepEqual(r.lines.slice(0, 2), ['', '? Review mockups (Form Asker)']);
   assert.match(r.text, /Two directions\./);
   assert.doesNotMatch(r.text, /What should change/, 'a field its `when` keeps closed is never projected');
   assert.match(r.text, /^Verdict \*$/m);
@@ -142,9 +142,9 @@ test('a `when`-gated review-list: "yes" never prints its rows or a raw value; "c
     { cue: /^ {2}Choose \[number or value, Enter = Keep\]/, send: 'Drop it' },     // t2 -> remove, by label
   ]);
   assert.deepEqual(fix.answer, { values: { looksRight: 'correct', tasks: [{ id: 't1', verdict: 'confirm' }, { id: 't2', verdict: 'remove' }] } });
-  assert.match(fix.text, /^- t1: Release — Every Friday$/m);
+  assert.match(fix.text, /^- t1: Release: Every Friday$/m);
   assert.match(fix.text, /^ {3}per item Keep\/Drop it for: t1, t2$/m);
-  assert.ok(fix.lines.indexOf('- t1: Release — Every Friday') > fix.lines.findIndex((l) => /^ {2}2\) Some of it is wrong$/.test(l)),
+  assert.ok(fix.lines.indexOf('- t1: Release: Every Friday') > fix.lines.findIndex((l) => /^ {2}2\) Some of it is wrong$/.test(l)),
     'the rows print after the gate question is answered');
   assert.doesNotMatch(fix.text, /\b(confirm|remove)\b|only when/, 'labels, never raw verdicts');
 });

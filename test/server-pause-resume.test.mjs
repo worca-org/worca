@@ -204,7 +204,7 @@ test('POST /api/resume: a v1 resume point is refused with 409 ENGINE_RETIRED', a
   assert.equal(res.status, 409);
   const body = await res.json();
   assert.equal(body.code, 'ENGINE_RETIRED');
-  assert.equal(body.error, 'paused on the v1 engine before the graph rework — not resumable');
+  assert.equal(body.error, 'paused on the v1 engine before the graph rework, so it is not resumable');
   assert.equal(getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(id).status, 'paused',
     'refusing does not mutate the run');
 });

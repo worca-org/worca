@@ -160,7 +160,7 @@ test('revert: writes raw.before only while the value still equals raw.after (R6)
       const { reg, s, bodies } = setup();
       const { card } = await reg.apply({ id: 'theme', scope: 'user', value: 'dark' });
       s.theme = 'light';
-      assert.deepEqual(await reg.revert(card), { ok: false, code: 'CHANGED_SINCE', error: 'Changed since — not reverted' });
+      assert.deepEqual(await reg.revert(card), { ok: false, code: 'CHANGED_SINCE', error: 'Changed since: not reverted' });
       assert.equal(bodies.length, 1);
     } },
     { name: 'project: back to inherited', run: async () => {
@@ -309,7 +309,7 @@ test('revert: a project no longer registered is CHANGED_SINCE, nothing written (
   const { reg, patches } = setup();
   const card = receiptCard({ kind: 'setting', label: 'Turn limit', target: { settingId: 'askMaxTurns', scope: 'project', projectKey: 'gone-00000000', title: 'gone' },
     before: '400 (inherited)', after: '20', raw: { before: null, after: 20 } });
-  assert.deepEqual(await reg.revert(card), { ok: false, code: 'CHANGED_SINCE', error: 'Changed since — the project is no longer registered' });
+  assert.deepEqual(await reg.revert(card), { ok: false, code: 'CHANGED_SINCE', error: 'Changed since: the project is no longer registered' });
   assert.deepEqual(patches, []);
 });
 

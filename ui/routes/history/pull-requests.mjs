@@ -8,7 +8,7 @@ import { ASK_ID_RE, findCard as askFindCard, getThread as askGetThread } from '.
 import { failedBecauseSignedOut } from '../../../src/core/claude-auth.mjs';
 import { readPrRemotePrefs, setPrRemotePrefs } from '../../../src/core/config.mjs';
 import { recordRunRelease, releaseVersionHint } from '../../../src/core/draft-release.mjs';
-import { FORGE_LABEL, forgeOfPrUrl, watchablePrUrl } from '../../../src/core/forge.mjs';
+import { FORGE_LABEL, forgeOfPrUrl } from '../../../src/core/forge.mjs';
 import { anyPrHost, hasGh, listRemoteBranches, listRemotes, prBaseBranch, prChecks, prMergeable, prProviderFor } from '../../../src/core/git-info.mjs';
 import { INTERACTIVE_TTL_MS, commitsBetween, fetchRemote, isSafeBranchName, isSafeRemoteName } from '../../../src/core/git-sync.mjs';
 import { actorOf, byActor } from '../../../src/core/identity.mjs';
@@ -228,7 +228,7 @@ async function createPrRoute(req, res, body, done) {
   let watching;
   if (body.watch === true) {
     watching = false;
-    if (watchablePrUrl(pr.url)) {
+    if (forgeOfPrUrl(pr.url)) {
       try {
         const w = setWatch({ prUrl: pr.url, pipelineId: pipelineIdForPr, memberKey: memberKey || '', pushRemote, enabled: true, enabledBy: actorOf(req) });
         watching = !!w.enabled;
@@ -258,9 +258,8 @@ async function prWatchTarget(src, res) {
   const pr = target.memberKey
     ? readMemberPrStates(state.id || id)[target.memberKey]
     : readPrState(state.id || id);
-  // The gate is a recognized forge (not just a watchable one): PR Watch can't follow a Bitbucket Server PR, but the
-  // checks read must still answer it gracefully (checks:null + watch:null) instead of a 400 the UI paints as "could
-  // not read this pull request's status".
+  // The gate is a recognized forge: every forge Worca automates (GitHub, Azure DevOps, Bitbucket Cloud and
+  // Bitbucket Server, #1792) has a real checks read and can be followed by PR Watch.
   const forge = forgeOfPrUrl(pr?.url);
   if (!pr?.url || pr.state !== 'OPEN' || !forge) { badRequest(res, 'an open GitHub, Azure DevOps or Bitbucket pull request is required'); return null; }
   return { state, id: state.id || id, target, pr, forge };
@@ -279,18 +278,13 @@ app.get('/api/pr/checks', async (req, res) => {
     const read = await prChecks({ projectDir: t.target.repoDir, prUrl: t.pr.url });
     const held = read ? null : limitBlocked(readLimitKeyOfPrUrl(t.pr.url) || {});
     res.json({ ...(read || { checks: null, mergeable: 'UNKNOWN' }), ...(held ? { rateLimitedUntil: new Date(held.until).toISOString() } : {}),
-      // A forge Worca can't Watch (Bitbucket Server) answers watch:null so the card's View PR ▾ menu offers nothing,
-      // instead of a Watch switch whose POST would be refused.
-      watch: watchablePrUrl(t.pr.url) ? watchView(getWatch(t.pr.url)) : null });
+      watch: watchView(getWatch(t.pr.url)) });
   } catch (err) { res.status(500).json({ error: err?.message || String(err) }); }
 });
 app.post('/api/pr/watch', async (req, res) => {
   try {
     const body = req.body || {}; if (typeof body.watch !== 'boolean') return badRequest(res, 'watch must be a boolean');
     const t = await prWatchTarget(body, res); if (!t) return;
-    // Bitbucket Server can't be watched (the client's prWatchSnapshot answers exactly this): refuse up front rather
-    // than create a watch that would silently retry reads forever.
-    if (t.forge === 'bitbucket-server') return badRequest(res, 'PR Watch is not supported on Bitbucket Server');
     // Re-homing keeps the remote the PR was pushed to: the existing watch's, else the published one.
     const published = t.target.memberKey ? t.state.branches?.[t.target.memberKey]?.published : t.state.branch?.published;
     const pushRemote = getWatch(t.pr.url)?.pushRemote || published?.remote || 'origin';
@@ -318,7 +312,6 @@ app.post('/api/pr/resolve', async (req, res) => {
   try {
     const body = req.body || {};
     const t = await prWatchTarget(body, res); if (!t) return;
-    if (t.forge === 'bitbucket-server') return badRequest(res, 'Resolving merge conflicts is not supported on Bitbucket Server');
     const published = t.target.memberKey ? t.state.branches?.[t.target.memberKey]?.published : t.state.branch?.published;
     const cur = getWatch(t.pr.url);
     // No watch row yet: a switched-off one to own the run (setWatch leaves an existing row's switch alone).

@@ -112,8 +112,8 @@ test('resume runs only the task the pause cut off, not the finished ones', { tim
   const tasks = listTasks(first.state.id);
   assert.deepEqual(tasks.map((t) => [t.id, t.status]).sort(), [['p1t1', 'done'], ['p1t2', 'done'], ['p2t1', 'done']]);
   const audit = getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ?').all(first.state.id).map((e) => e.text).join('\n');
-  assert.match(audit, /n_impl: task "Slice one" already finished in the earlier attempt — not run again\./);
-  assert.match(audit, /n_impl: task "Slice two" already finished in the earlier attempt — not run again\./);
+  assert.match(audit, /n_impl: task "Slice one" already finished in the earlier attempt; not run again\./);
+  assert.match(audit, /n_impl: task "Slice two" already finished in the earlier attempt; not run again\./);
   const slices = second.getState().steps.filter((s) => s.kind === 'task');
   assert.ok(slices.every((s) => s.status === 'done'), JSON.stringify(slices.map((s) => [s.taskId, s.status])));
 });

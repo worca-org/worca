@@ -407,7 +407,7 @@ export function decompositionProblems(raw, pipelineDir) {
       if (!rel || rel.startsWith('..') || isAbsolute(rel)) problems.push(`task "${id}" file ${JSON.stringify(String(t.file))} is outside the pipeline directory`);
     }
   }
-  if (count > MAX_DECOMPOSITION_TASKS) problems.push(`${count} tasks — at most ${MAX_DECOMPOSITION_TASKS} per decomposition`);
+  if (count > MAX_DECOMPOSITION_TASKS) problems.push(`${count} tasks; at most ${MAX_DECOMPOSITION_TASKS} per decomposition`);
   return problems;
 }
 
@@ -738,7 +738,7 @@ async function prepare(ctx) {
   const role = node?.key || node?.kind || 'agent';
   const body = resolveAgentBody(ctx, node?.key);
   if (!String(body || '').trim()) {
-    console.warn(`[executor] node "${node?.id}": no agent .md body resolved — running with an empty system prompt`);
+    console.warn(`[executor] node "${node?.id}": no agent .md body resolved, running with an empty system prompt`);
   }
   const systemPrompt = buildSystemPrompt(ctx.toolInstruction, body, role, ctx.workspace, ctx.memoryBlock);
   const full = { ...ctx, ports, meta, outputs, verdict, expandsPort, mockRole, priorAnswers };
@@ -751,7 +751,7 @@ async function prepare(ctx) {
   const storedPin = ctxSubagentModel(ctx);
   const pinIgnoredWarning = ctxFanOut(ctx) && ctxEndpointRouted(ctx) && SUBAGENT_MODELS.includes(storedPin)
     ? `sub-agent model pin "${storedPin}" ignored: ${node?.key || node?.id || 'agent'} runs on an ` +
-      `endpoint-routed model (${JSON.stringify(ctx.claudeOpts?.model ?? '')}) — children run without an explicit model`
+      `endpoint-routed model (${JSON.stringify(ctx.claudeOpts?.model ?? '')}), children run without an explicit model`
     : null;
   return { full, ports, meta, outputs, verdict, role, systemPrompt, prompt, allowedTools, pinIgnoredWarning };
 }
@@ -1031,7 +1031,7 @@ async function prepareClarifierForm({ full, meta, node, ordinal, answersPath, pa
     });
     if (prepared.ok) return { ask: prepared.ask, autoValues: prepared.autoValues, secrets: prepared.secrets || {}, questions: [], sessionId };
     const why = prepared.errors.map((e) => `${e.path ? `${e.path}: ` : ''}${e.message}`).join('; ');
-    warnings.push(`${meta.displayName || node.key}: form "${current.form}" was refused — ${why}`);
+    warnings.push(`${meta.displayName || node.key}: form "${current.form}" was refused: ${why}`);
     if (attempt === 2) break;
     const repairCtx = {
       ...full,
@@ -1083,7 +1083,7 @@ export async function runClarifierExecution(ctx) {
   const warnings = pinIgnoredWarning ? [pinIgnoredWarning] : [];
   // A file that exists but yields neither questions nor a form must not pass as "no questions".
   if (payload.malformed || (payload.kind === 'none' && existsSync(answersPath))) {
-    warnings.push(`${node.id}: the clarifier wrote ${basename(answersPath)}, but no questions could be read from it — continuing without asking`);
+    warnings.push(`${node.id}: the clarifier wrote ${basename(answersPath)}, but no questions could be read from it, continuing without asking`);
   }
   let questions = payload.kind === 'questions' ? payload.questions : [];
 
@@ -1252,7 +1252,7 @@ export function runTaskExecution({ node, taskArtifact, runCtx = {} }) {
     try { text = readFileSync(given, 'utf8'); } catch { text = null; }
   }
   const missing = () => new Error(
-    `task node "${node?.id}": no task artifact — the adapter must supply ctx.taskArtifact { path } or { text }`,
+    `task node "${node?.id}": no task artifact: the adapter must supply ctx.taskArtifact { path } or { text }`,
   );
 
   if (node?.config?.planStoreSeed !== true) {

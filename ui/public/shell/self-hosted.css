@@ -65,6 +65,19 @@
   /* The run status line (runs/run-line.css): the stretch that runs again, and a dot to go. Fills, not text (Q9). */
   --rl-soft:light-dark(#9C9C9D,#8A8A8A);
   --rl-todo:light-dark(#A9A9A5,#6E6E6E);
+  /* The terminal's own tones (terminal/terminal-pane.css), the values no other token holds. The --term-* block picks
+     them per theme; a pair with equal arms is a tone that block uses in one theme only. */
+  --term-tone-dim:light-dark(#6B6B72,#6B6B72);
+  --term-tone-selection:light-dark(#D3E5EE,#1E3039);
+  --term-tone-scroll:light-dark(#D4D4D2,#D4D4D2);
+  --term-tone-scroll-hover:light-dark(#A9A9A5,#4A4A4A);
+  --term-tone-grey:light-dark(#8A8A8A,#8A8A8A);
+  --term-tone-red:light-dark(#BF4638,#BF4638);
+  --term-tone-yellow:light-dark(#9F610F,#9F610F);
+  --term-tone-blue:light-dark(#32769D,#32769D);
+  --term-tone-magenta:light-dark(#B4497A,#B4497A);
+  --term-tone-cyan:light-dark(#26786F,#26786F);
+  --term-tone-white:light-dark(#3A3A3F,#3A3A3F);
   /* Hover grammar. Outlined things (buttons, pills, tabs, cards) strengthen their
      outline to --hover-outline and keep their fill; borderless things (sidebar items,
      rows, menu items) take the --hover fill, one grey that reads on white and on grey

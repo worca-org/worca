@@ -117,7 +117,7 @@ test('the mock proposes an edit: the parent re-validates it over the real policy
   assert.ok(card, 'a proposed card');
   const c = card.card;
   assert.deepEqual([c.type, c.kind, c.projectKey, c.projectName, c.home], ['policy', 'edit', gwKey, 'gateway', 'gateway']);
-  assert.equal(c.summary, "Edit gateway's team policy — Per-pipeline cap (USD): $25.00 → $40.00");
+  assert.equal(c.summary, "Edit gateway's team policy (Per-pipeline cap (USD): $25.00 → $40.00)");
   assert.deepEqual(c.changes.map((x) => [x.before, x.after]), [['soft $25.00 · reason required', 'soft $40.00 · reason required']], 'the reason rule is kept');
   assert.ok(frames(msgs, thread.id, 'ask-label').some((f) => f.label === 'Proposing a policy change'), 'the tool row is labelled');
   const s = await snapshot(thread.id);
@@ -135,14 +135,14 @@ test('policy card apply publishes one commit (applied + notice + event turn); de
       const j = await r.json();
       assert.equal(j.block.state, 'applied');
       assert.match(j.block.card.result.detail, /^published [0-9a-f]{7} to gateway$/);
-      assert.equal(j.block.card.summary, "Edit gateway's team policy — Per-pipeline cap (USD): $25.00 → $40.00", 'the sub-patch keeps the card');
+      assert.equal(j.block.card.summary, "Edit gateway's team policy (Per-pipeline cap (USD): $25.00 → $40.00)", 'the sub-patch keeps the card');
       assert.equal(commits(gwBare), n + 1);
       assert.deepEqual(POLICY(gwBare).fields['cost.pipelineLimitUsd'], { kind: 'soft', value: 40, requireReason: true });
       const reply = await eventReply(thread.id, before);
       assert.match(reply.text, /Applied\./);
       const notice = noticeOf(await snapshot(thread.id));
-      assert.match(notice.blocks[0].text, /^Applied — Edit gateway's team policy — Per-pipeline cap \(USD\): \$25\.00 → \$40\.00 · published [0-9a-f]{7} to gateway$/);
-      assert.match(notice.text, /^\[worca event\] policy card card_[0-9a-f]{8} applied; "Edit gateway's team policy — Per-pipeline cap \(USD\): \$25\.00 → \$40\.00"; published [0-9a-f]{7} to gateway$/);
+      assert.match(notice.blocks[0].text, /^Applied: Edit gateway's team policy \(Per-pipeline cap \(USD\): \$25\.00 → \$40\.00\) · published [0-9a-f]{7} to gateway$/);
+      assert.match(notice.text, /^\[worca event\] policy card card_[0-9a-f]{8} applied; "Edit gateway's team policy \(Per-pipeline cap \(USD\): \$25\.00 → \$40\.00\)"; published [0-9a-f]{7} to gateway$/);
       assert.equal((await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state: 'applied' })).status, 409);
       assert.equal((await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state: 'dismissed' })).status, 400);
     } },
@@ -156,7 +156,7 @@ test('policy card apply publishes one commit (applied + notice + event turn); de
       assert.equal(commits(gwBare), n, 'no commit');
       const reply = await eventReply(thread.id, before);
       assert.match(reply.text, /Declined — nothing changed\./);
-      assert.equal(noticeOf(await snapshot(thread.id)).blocks[0].text, "Declined — Edit gateway's team policy — Per-pipeline cap (USD): $40.00 → $55.00");
+      assert.equal(noticeOf(await snapshot(thread.id)).blocks[0].text, "Declined: Edit gateway's team policy (Per-pipeline cap (USD): $40.00 → $55.00)");
     } },
   ]);
 });
@@ -173,6 +173,6 @@ test('a proposal the real validator refuses leaves a notice, never a card', { sk
 test('the next turn\'s context names the policy card by type, and the Team policy page scope with its home', { skip }, async () => {
   const { card, thread } = await proposePolicy('lower the policy cap to $20');
   const ctx = await mod._testing.resolveAskContext(thread.id, { view: 'team-policy', tpScope: `project:${gwKey}` });
-  assert.deepEqual(ctx.cards.find((c) => c.id === card.id), { id: card.id, type: 'policy', state: 'proposed', summary: "Edit gateway's team policy — Per-pipeline cap (USD): $40.00 → $20.00" });
+  assert.deepEqual(ctx.cards.find((c) => c.id === card.id), { id: card.id, type: 'policy', state: 'proposed', summary: "Edit gateway's team policy (Per-pipeline cap (USD): $40.00 → $20.00)" });
   assert.deepEqual(ctx.teamPolicy, { kind: 'project', id: gwKey, name: 'gateway', home: 'gateway' });
 });

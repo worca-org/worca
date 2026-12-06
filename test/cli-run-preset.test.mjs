@@ -52,7 +52,7 @@ test("worca run --preset 'Quick fix' --prompt x posts the same body as New run a
   assert.deepEqual(srv.posts[0], { ...QUICK.setup, projectDir: DIR, prompt: 'x', presetId: QUICK.id });
   assert.deepEqual(srv.posts[0], presetRunBody(QUICK, { projectDir: DIR, prompt: 'x' }));
   // `worca logs` resolves pipeline ids (what `worca runs list` shows), not the runs-map id /api/run answers.
-  assert.match(lines.out.join('\n'), /Started run 44599ed6 from preset "Quick fix" — follow it with: worca logs 44599ed6/);
+  assert.match(lines.out.join('\n'), /Started run 44599ed6 from preset "Quick fix"; follow it with: worca logs 44599ed6/);
   assert.equal(srv.runLists[0].get('projectDir'), DIR);
 });
 
@@ -61,7 +61,7 @@ test('a run whose pipeline id does not show in time points at worca runs list, n
   const { lines, opts } = io(srv.base);
   assert.equal(await cmdRun(['--preset', 'Quick fix', '--prompt', 'x'], opts), 0);
   assert.ok(srv.runLists.length > 1, 'it polls while the id is not known yet');
-  assert.match(lines.out.join('\n'), /Started a run from preset "Quick fix" — find it with: worca runs list/);
+  assert.match(lines.out.join('\n'), /Started a run from preset "Quick fix"; find it with: worca runs list/);
   assert.doesNotMatch(lines.out.join('\n'), /worca logs run_1/);
 });
 
@@ -101,7 +101,7 @@ test('a broken preset exits 1 with one line per broken item', async () => {
 test('no server, a lost server, and usage errors', async () => {
   const none = io(null);
   assert.equal(await cmdRun(['--preset', 'Quick fix', '--prompt', 'x'], none.opts), 1);
-  assert.match(none.lines.err.join('\n'), /none is running — start it with: worca ui/);
+  assert.match(none.lines.err.join('\n'), /none is running; start it with: worca ui/);
   const o = io((await fakeServer()).base);
   const dead = io('http://127.0.0.1:9');   // nothing listens on the discard port: the request is refused
   assert.equal(await cmdRun(['--preset', 'Quick fix', '--prompt', 'x'], dead.opts), 1);

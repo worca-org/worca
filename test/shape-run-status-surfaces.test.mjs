@@ -229,7 +229,7 @@ test('D9 done runs (slice 8): card, page and sidebar show mark and title, named 
 
 test('acceptance: with the flag off, a marked feature\'s Runs list member rows read as today, with no data-mark', () => withEnvVars(ON, async () => {
   const w = walkWorld(root, walked('stop-open'));
-  await withEnvVars({ WORCA_FLAGS: undefined }, () => {
+  await withEnvVars({ WORCA_FLAGS: '-shaperSmallRuns' }, () => {
     const raw = listRunGroups({ live: w.fx.live }).find((g) => g.id === w.fx.featureId);
     assert.equal(raw.smallRuns, undefined, 'the server marks no group with the flag off');
     const group = groupItem(raw, { flag: false });
@@ -339,7 +339,7 @@ test("R-ux-1 held resume: with run 4 done and no hold, run 6 reads as a plain pa
 
 test("R-ux-1 flag off: run 6's member row has no data-mark and dev's text", () => withEnvVars(ON, async () => {
   const w = walkWorld(root, HELD_RESUME);
-  await withEnvVars({ WORCA_FLAGS: undefined }, () => {
+  await withEnvVars({ WORCA_FLAGS: '-shaperSmallRuns' }, () => {
     const six = w.fx.pipelineOf(6);
     const row6 = (live) => {
       const raw = listRunGroups({ live }).find((g) => g.id === w.fx.featureId);
@@ -431,13 +431,12 @@ test('s7 a live fix round still names itself on the feature row', () => {
   assert.equal(sub.querySelector(WORK_CLASS), null);
 });
 
-test('s7 beside its bar the member row says the detail alone and its title keeps the stage', () => {
+test('s7 the member row draws no stage block and its line keeps the stage word', () => {
   const { member } = runsRows(workingGroup(reviewFix()));
-  assert.ok(member.querySelector(':scope > a.runs-row > .runs-stage'), 'the stage bar');
+  assert.equal(member.querySelector('.runs-stage'), null, 'no stage block');
+  assert.ok(member.querySelector(':scope > a.runs-row > .runs-row-prog'), 'the 3px line');
   const sub = member.querySelector(':scope > a.runs-row > .runs-row-sub');
-  assert.equal(sub.textContent, 'fixing 1 finding');
-  const titles = [...member.querySelectorAll('[title]')].filter((e) => !e.closest('.runs-stage')).map((e) => e.getAttribute('title'));
-  assert.ok(titles.some((t) => t.includes(LINE)), JSON.stringify(titles));
+  assert.equal(sub.textContent, 'Review · fixing 1 finding');
 });
 
 test('s7 the bar-less Chat card row and Runs tab row read "Review · fixing 1 finding" as one split line', () => {
@@ -474,7 +473,7 @@ test('s7 flag off and unmarked: the feature row, member row and Chat card row re
     const group = { ...g, members: g.members.map(({ slice, ...m }) => m) };
     const { host, sub, member } = runsRows(group);
     assert.equal(sub.textContent, 'Run 9 · Review', `smallRuns ${smallRuns}`);
-    assert.equal(member.querySelector(':scope > a.runs-row > .runs-row-sub').textContent, smallRuns ? 'building' : '', `smallRuns ${smallRuns}`);
+    assert.equal(member.querySelector(':scope > a.runs-row > .runs-row-sub').textContent, smallRuns ? 'building' : 'Review · 2nd pass, fixing 1 issue', `smallRuns ${smallRuns}`);
     assert.equal(host.querySelector(WORK_CLASS), null);
   }
   const g = workingGroup(reviewFix());

@@ -120,7 +120,7 @@ test('servers that cannot be imported are skipped with a reason; the rest still 
   }
   const mixed = await validate({ kind: 'import', servers: [idOf('leaky'), idOf('files')] });
   assert.equal(mixed.ok, true);
-  assert.ok(mixed.card.warnings.some((w) => w.startsWith(`Not imported: leaky (${FROM}) — argument 2 looks like a secret`)));
+  assert.ok(mixed.card.warnings.some((w) => w.startsWith(`Not imported: leaky (${FROM}): argument 2 looks like a secret`)));
   assert.equal(JSON.stringify(mixed).includes('abc123'), false);
   assert.equal(JSON.stringify(await validate({ kind: 'import', servers: [idOf('pg')] })).includes('hunter2'), false);
   assert.equal(/plain9|pw8/.test(JSON.stringify(await validate({ kind: 'import', servers: [idOf('dock'), idOf('files')] }))), false);
@@ -176,10 +176,10 @@ test('UI error table: no chat tool names', async () => {
   assert.equal(Object.isFrozen(MCP_IMPORT_UI_ERRORS), true);
   const cases = [
     [{ servers: [] }, ['pick 1–10 servers to import']],
-    [{ servers: ['cursor:user:nope'] }, ["a picked server is no longer in the other tools' files (cursor:user:nope) — list them again"]],
-    [{ servers: [idOf('文書')] }, ['"文書" is not a worca name (1–20 lowercase letters, digits or -, starting with a letter) — change it']],
-    [{ servers: [idOf('files'), { id: idOf('openai'), as: 'files' }] }, ['two picked servers would both be named "files" — give one another name']],
-    [{ servers: [idOf('docs')] }, ['the name "docs" is taken — choose another']],
+    [{ servers: ['cursor:user:nope'] }, ["a picked server is no longer in the other tools' files (cursor:user:nope); list them again"]],
+    [{ servers: [idOf('文書')] }, ['"文書" is not a worca name (1–20 lowercase letters, digits or -, starting with a letter); change it']],
+    [{ servers: [idOf('files'), { id: idOf('openai'), as: 'files' }] }, ['two picked servers would both be named "files"; give one another name']],
+    [{ servers: [idOf('docs')] }, ['the name "docs" is taken; choose another']],
     [{ servers: [idOf('github')] }, ['nothing to import: every picked server is already in worca or cannot be imported']],
   ];
   for (const [inp, errors] of cases) {

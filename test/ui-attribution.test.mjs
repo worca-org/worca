@@ -290,7 +290,7 @@ test('History run page Away-mode answers: no "Answered for you" section; the row
       ];
       const note = await detailNote(decisions);
       assert.equal(note.hidden, false);
-      assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 3 answers while you were away — 1 to check.');
+      assert.equal(note.querySelector('.rov-need-text').textContent, 'Away mode: 3 answers while you were away, 1 to check.');
       assert.equal(note.querySelector('[data-act="away-answers"]').textContent, 'See the answers');
       assert.equal(note.querySelector('.rov-need-ic').dataset.icon, 'warn', 'an answer to check makes it a warning');
       assert.notEqual((await detailNote([])).dataset.need, 'away');

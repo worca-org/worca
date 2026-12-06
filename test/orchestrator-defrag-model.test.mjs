@@ -85,8 +85,8 @@ test('a model gone from the catalog degrades to the default with a run-log AND a
   const log = (await readFile(join(orch.getState().pipelineDir, RUN_LOG_FILE), 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
   assert.ok(log.some((e) => e.level === 'warn' && /Memory defragment model "gone-model-9" \(Settings › Memory\) is not in this project's model catalog/.test(e.text)), 'persisted in the run log');
   const detail = await readPipelineByKey(projectKey(dir), orch.pipeline.id);
-  assert.match(detail.auditMarkdown, /Memory defragment model "gone-model-9" \(Settings › Memory\) is not in this project's model catalog — the run uses claude-haiku-5-5 at its default effort\./);
-  assert.ok(log.some((e) => e.level === 'warn' && / — the run uses claude-haiku-5-5 at its default effort$/.test(e.text)), 'the warning names the model the run really used');
+  assert.match(detail.auditMarkdown, /Memory defragment model "gone-model-9" \(Settings › Memory\) is not in this project's model catalog; the run uses claude-haiku-5-5 at its default effort\./);
+  assert.ok(log.some((e) => e.level === 'warn' && /; the run uses claude-haiku-5-5 at its default effort$/.test(e.text)), 'the warning names the model the run really used');
 });
 
 test('a stale setting over a project\'s own node pick: the warning names the pick the run falls back to', { timeout: 120000 }, async () => {
@@ -97,7 +97,7 @@ test('a stale setting over a project\'s own node pick: the warning names the pic
   assert.equal(res.status, 'done', JSON.stringify(res));
   assert.deepEqual(seen, [{ model: 'claude-fable-5-1', effort: 'max' }], 'the node layers decide, exactly as without a setting');
   const detail = await readPipelineByKey(projectKey(dir), orch.pipeline.id);
-  assert.match(detail.auditMarkdown, /is not in this project's model catalog — the run uses claude-fable-5-1 · max\./, 'never "the workflow default" when a pick applies');
+  assert.match(detail.auditMarkdown, /is not in this project's model catalog; the run uses claude-fable-5-1 · max\./, 'never "the workflow default" when a pick applies');
 });
 
 test('GLOBAL: the setting beats the project\'s own node pick; unset, the pick applies exactly as before', { timeout: 120000 }, async () => {

@@ -71,7 +71,7 @@ export function scanLabels(engine) {
 /** The note under the pickers. */
 export function scanNoteText({ engine, listEmpty, untouched, hasPickForEngine }) {
   const name = engineLabel(engine);
-  if (listEmpty) return `No model in your catalog runs on ${name} — add one on the Models page.`;
+  if (listEmpty) return `No model in your catalog runs on ${name}; add one on the Models page.`;
   if (pinsSubagentModel(engine)) return '';
   const order = untouched && !hasPickForEngine
     ? ` Until you change a field, the scan uses ${name}'s Workspace scan setting, else your Everyday tasks role, else ${name}'s default.`
