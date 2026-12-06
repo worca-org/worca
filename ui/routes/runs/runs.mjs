@@ -2,7 +2,7 @@
 // the body of register() was moved verbatim from ui/server.mjs. Edit it here from now on.
 import { appendAuditById, findPipelineRowById, folderFacts, listPipelines, listWorkspacePipelines, readPipeline, runDirForRow } from '../../../src/core/artifacts.mjs';
 import { runLinkTarget } from '../../../src/core/ask/store.mjs';
-import { withRunLock } from '../../../src/core/checkout.mjs';
+import { releaseCheckoutForArchive, withRunLock } from '../../../src/core/checkout.mjs';
 import { getDb } from '../../../src/core/db.mjs';
 import { hasGh, prHostsAvailable } from '../../../src/core/git-info.mjs';
 import { actorOf, byActor } from '../../../src/core/identity.mjs';
@@ -20,7 +20,7 @@ import { SESSION_ID_RE } from '../../../src/shared/graph/constants.mjs';
 import { BULK_ACTIONS } from '../../../src/shared/run-bulk.mjs';
 import { runModel } from '../../../src/shared/run-model.mjs';
 import { pipeline } from 'node:stream';
-import { SETTLED_RUN, STOPS_IN_FLIGHT, badRequest, broadcast, broadcastFeature, emitChanged, isFinishingRun, liveRunEntry, resolveProjectDir, resolveRunScope, runs, stopMemberServices, stopPausedPipeline, stopRun, terminals } from '../../server.mjs';
+import { SETTLED_RUN, STOPS_IN_FLIGHT, badRequest, broadcast, broadcastFeature, emitChanged, isFinishingRun, liveRunEntry, resolveProjectDir, resolveRunScope, runs, stopCheckoutServices, stopMemberServices, stopPausedPipeline, stopRun, terminals } from '../../server.mjs';
 
 /**
  * Wait, at most `ms`, for the work still finishing a run: its launch promise (orch.run()/resume(), whose .finally
@@ -209,6 +209,8 @@ app.post('/api/runs/bulk', async (req, res) => {
       if (action !== 'restore' && t.pipelineId && !(await untilRunSettled(t.pipelineId, Math.max(0, waitUntil - Date.now())))) {
         throw new Error(liveInProcess(t.pipelineId) ? 'it is running' : 'it is still finishing. Try again in a moment');
       }
+      // A clean checkout goes with the run (one click); one with uncommitted edits refuses with its folder named.
+      if (action === 'archive' && t.pipelineId) await releaseCheckoutForArchive({ id: t.pipelineId, stopServices: stopCheckoutServices, by });
       const r = await fn(rowScope(t));
       if (!r) throw new Error('run not found');
       if (action !== 'restore') removedRunIds.push(...dropParkedEntries(t.pipelineId));
@@ -277,6 +279,8 @@ app.delete('/api/runs/:id', async (req, res) => {
 
   try {
     const archBy = actorOf(req);
+    // Outside the run lock (discardCheckout takes it): a clean checkout is released here rather than refused.
+    await releaseCheckoutForArchive({ id, stopServices: stopCheckoutServices, by: archBy });
     let closedFirst = false;   // a pending Folder run's terminals were closed before its copy went
     // P1: under the run lock, so an Archive never removes a copy an Apply holding the same lock is reading.
     const report = await withRunLock(id, async () => {

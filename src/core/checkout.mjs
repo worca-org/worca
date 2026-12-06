@@ -381,6 +381,34 @@ export async function freeBranchCheckout({ projectDir, branch, busy = new Set(),
   return { released: true, runId: row.id, projectKey: rec.projectKey };
 }
 
+/**
+ * Archive's one-click path: a checkout with nothing uncommitted is released first (services stopped, folder
+ * removed, a linked folder only unlinked), so Archive never asks the person to Discard by hand. A checkout with
+ * uncommitted edits is left as it was and refused (RETAINED_WORKTREE): archive deletes the run folder, so a
+ * discard patch saved there would go with it. No checkout: a no-op. Call it OUTSIDE withRunLock (not re-entrant).
+ */
+export async function releaseCheckoutForArchive({ id, stopServices = async () => {}, by = null }) {
+  const row = findPipelineRowById(id);
+  // A live or test row is left to archivePipeline's own refusal; nothing is touched first.
+  if (!row || isTestRow(row) || retainedWorkFor(row) || !FINISHED.has(String(row.status || '').toLowerCase())) return { released: [] };
+  const recs = checkoutRecordsFor(row)?.members || [];
+  if (!recs.length) return { released: [] };
+  for (const rec of recs) {
+    if (rec.external || !existsSync(rec.worktreeDir)) continue;
+    const st = await execFileP('git', ['status', '--porcelain'], { cwd: rec.worktreeDir, windowsHide: true })
+      .then((r) => r.stdout, () => null);
+    if (st === null || st.trim()) {
+      throw cerr(`cannot archive: the checkout at ${rec.worktreeDir} has uncommitted changes; commit or discard them first`, 'RETAINED_WORKTREE');
+    }
+  }
+  const out = await discardCheckout({ id, force: false, stopServices, by });
+  // An edit landed between the check and the discard: its patch sits in the run folder archive would delete.
+  if (out.patches.length) {
+    throw cerr(`cannot archive: uncommitted changes were found and saved as ${out.patches.join(', ')}; copy them elsewhere before you archive again`, 'RETAINED_WORKTREE');
+  }
+  return { released: [...out.removed, ...out.unlinked] };
+}
+
 /** All live checkouts, oldest first: [{ runId, at, policy }]. */
 export function listCheckouts() {
   // A linked folder (useExisting) is the person's own: the cap and the keep policy never unlink it.
