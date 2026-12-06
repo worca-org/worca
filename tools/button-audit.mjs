@@ -96,7 +96,7 @@ export const SURFACE_SPEC = Object.freeze({
   cards: ['.ask-card', '.chat-rc', '.rd-sheet', '.card', '.rov-card'],
   fields: '.file, .ta-hl-back',   // input-like boxes (the file drop zone, a textarea's highlight backdrop) keep their borders
   floating: '[role="menu"], [role="dialog"], [role="listbox"], [role="tooltip"], .confirm-modal, .info-bubble, .tsearch-list',
-  bars: ['.runs-row-prog > i', '.run-prog-fill', '.run-prog > i'],
+  bars: ['.run-prog-fill', '.run-prog > i'],
   blue: ['rgb(91, 166, 204)'],
 });
 

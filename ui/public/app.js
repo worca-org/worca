@@ -125,8 +125,7 @@ import { outcomeNote } from './run-outcome.mjs';
 import { CREATE_PR_LABEL, CREATE_PR_FAILED, CREATING_PR, VIEW_PR_LABEL, VIEW_PRS_LABEL, viewPrLabel, createPrLabel, doneStatusWord } from './ship-words.mjs';
 import { worktreeNoticeModel, worktreeRowState, retainedCommands, recoveryPatchKind, uncommittedPatchName, applyConfirmMessage, applyOutcome, checkoutRowValue, memberLabel } from './worktree-notice.mjs';
 import { limitNotice, resumeTicketOf, countdownText } from './limit-notice.mjs';
-import { rowRunsLine } from '../../src/shared/run-group-row-words.mjs';
-import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintStageBlocks, paintRowLine, listLine, rowTime, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
+import { buildRunsModel, countNeedsYou, isRowSelected, isMemberOpen, renderRunsList, paintRings, listLine, rowTime, RECENT_PAGE, groupRow, memberPrsOf, rowMenuPrs, prChip, memberCostUsd, whenLabel, isFolded, setFolded, runItemRow } from './runs-list.mjs';
 import { paintStateLine, stateLineParts, stageBarOf, syncActions, pauseResumeOwn } from './run-status-card.mjs';
 import { paintProgressBar } from './run-progress-bar.mjs';
 import { paintRunLine, lineCache } from './run-line.mjs';
@@ -36811,17 +36810,18 @@ function runsSchedItem(t) {
 
 // pipelineId: a live row painted before its id arrived must repaint once it does (selection
 // and the focus fallbacks below match on it).
-// A group line's fraction is patched in place (paintRunsProgress); its presence is structural (the model's state).
+// A ring's fill is patched in place (paintRunsProgress); its form is structural (the model's state).
 // A stack (its line, rounds and open state) repaints when a round arrives, changes or finishes.
 const roundsSig = (r) => (r.rounds && r.rounds.length ? [r.roundsLine || '', r.roundsOwnLine ? 1 : 0, r.rounds.length,
   runsUi.groupsToggled.get(`rounds:${r.roundsId}`) ? 1 : 0, runsUi.roundsAll.has(`rounds:${r.roundsId}`) ? 1 : 0,
   r.rounds.map((rd) => [rd.n, rd.status, rd.words || '', rd.time, rd.href])] : 0);
-// A group row paints its words and its line of runs (total, current, tone): a new word or tone rebuilds the row.
-const groupLineSig = (r) => { const l = rowRunsLine(r); return [listLine(r, { time: Number.isFinite(r.activityMs) ? rowTime(r.activityMs, Date.now()) : '' }), l ? [l.total, l.current, l.tone] : 0]; };
+// A group row paints its words: a new word rebuilds the row. Every row's signature also holds its ring's form and the
+// real step its line names; the ring's fill is not in it (paintRings moves it in place).
+const groupLineSig = (r) => listLine(r, { time: Number.isFinite(r.activityMs) ? rowTime(r.activityMs, Date.now()) : '' });
 const runsRowSig = (r) => [r.key, r.pipelineId, r.href, r.title, r.model.state, roundsSig(r), r.model.symbol || '', r.model.line, r.model.pulse ? 1 : 0, r.kind === 'chain' ? groupLineSig(r) : r.count || '',
-  r.model.pr ? [r.model.pr.id, r.model.pr.word, r.model.pr.title, r.model.pr.icon, r.model.pr.pending ? 1 : 0] : 0, r.model.progress && r.model.progress.mode === 'stages' ? [r.model.progress.stage, r.model.progress.label] : 0,
+  r.model.pr ? [r.model.pr.id, r.model.pr.word, r.model.pr.title, r.model.pr.icon, r.model.pr.pending ? 1 : 0] : 0, r.ring ? r.ring.form : '', r.stepAt ? [r.stepAt.label, r.stepAt.detail] : 0,
   r.activityMs || 0, r.groupName, r.cost ?? null, r.costUsd ?? null, r.needs ? 1 : 0,
-  r.kind === 'chain' ? [r.open ? 1 : 0, r.members.map((m) => [m.key, m.model.state, m.model.line, m.title, m.href, m.cost ?? null, m.model.symbol || '', roundsSig(m),
+  r.kind === 'chain' ? [r.open ? 1 : 0, r.members.map((m) => [m.key, m.model.state, m.model.line, m.title, m.href, m.cost ?? null, m.model.symbol || '', roundsSig(m), m.ring ? m.ring.form : '',
     m.model.pr ? [m.model.pr.id, m.model.pr.word, m.model.pr.title, m.model.pr.icon, m.model.pr.pending ? 1 : 0] : 0])] : 0, (r.labels || []).join('\n')];
 // Where focus goes back to after the list is rebuilt under it. A row can change key in the
 // rebuild: opening a finished run acknowledges it, and the same paint turns live:<runId> into
@@ -36897,17 +36897,10 @@ function paintRunsList() {
       // A focused row the repaint drops (E, ⌫, an archive from elsewhere) hands the focus to its next, else previous, neighbour.
       refocus.nearKeys = a.matches('a.runs-row') ? runsRove.around(a) : [];
     }
-    // P2: each group line's current width, by row key, so its rebuilt twin starts where this one is.
-    const lineFrom = new Map();
-    for (const i of host.querySelectorAll('.runs-row-prog > i')) {
-      const k = i.closest('.runs-row')?.dataset.rowKey;
-      if (k && !lineFrom.has(k) && i.style.width) lineFrom.set(k, i.style.width);
-    }
-    host.replaceChildren(...renderRunsList(document, model, { checked, selecting: runsUi.selecting, emptyText: 'No runs yet. Start one from New run.', note, lineFrom,
+    host.replaceChildren(...renderRunsList(document, model, { checked, selecting: runsUi.selecting, emptyText: 'No runs yet. Start one from New run.', note,
       loading, offline, retry: !!note, roundsOpen, roundsAll: runsUi.roundsAll }));
-    if (lineFrom.size) void host.offsetWidth;   // commit the start widths, so the patch below transitions
   }
-  paintRunsProgress(host, model);   // P2/P7: the group lines' fraction, in place
+  paintRunsProgress(host, model);   // the rings' fill, in place
   paintRunsChip(model);
   paintRunsBar();
   paintRunsSelection();   // before the focus restore: its last fallback is the selected row
@@ -36926,15 +36919,10 @@ function paintRunsList() {
   }
   paintLanded(host, runsUi);   // Add to group: the moved row keeps its brief fill across repaints (list-dom.mjs)
 }
-/** P2/P7: move every group line to its fraction IN PLACE — a rebuild would restart the glide. A staged row's four-section block
- *  is repainted in place too (paintStageBlocks): its fill is not in the row signature, so no rebuild would carry it (#1067). */
+/** Move every ring to its fill IN PLACE: the fill is not in the row signature, so no rebuild would carry it, and a
+ *  rebuild would restart the arc's glide (#1067). */
 function paintRunsProgress(host, model) {
-  paintStageBlocks(host, model);
-  // A group row's line of runs repaints in place (paintRowLine keeps its nodes on an equal line).
-  const rows = model.sections.flatMap((s) => (s.collapsed ? [] : s.rows)).filter((r) => r.kind === 'chain');
-  for (const r of rows) {
-    for (const line of host.querySelectorAll(`.runs-item[data-row-key="${cssEscape(r.key)}"] > a.runs-row > .runs-row-runs`)) paintRowLine(line, r);
-  }
+  paintRings(host, model);
 }
 // Frames arrive in bursts (one message fans out to several repaint hooks): paint once.
 let runsPaintQueued = false;

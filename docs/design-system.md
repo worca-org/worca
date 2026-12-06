@@ -16,7 +16,7 @@ a `color-mix()` recipe used twice is a named token (`--btn-hover`, `--red-tint`,
 | amber | `--amber*` | needs you, attention, waiting; a PR problem | a brand mark, "not installed", "built-in" |
 | red | `--red*` | failed, destructive | a warning that needs no action |
 | blue | `--blue*` | information (the Beta chip), in-progress text, links | a status dot (except the route's with-reviewers circle `.rd-route-dot.is-review`), a bar, team policy |
-| violet | `--violet*` | Labs only (the merged status dot, the merged run orb and the run page route's merged circle `.rd-route-dot.is-merged` and merged words `.rd-fact-tx.is-merged` are the named exceptions, as is workflow tests' "Can be checked exactly" line under a criterion `.wft-crit-meta.is-exact` and the "Worca suggests" box `.wft-sugg` with its tag `.wft-sugg-tag`, and the "Can be checked exactly" pill `.wft-exact` in Compare by criterion (an exact check, without AI), the run status line's merged fill `.rl[data-tone="merged"] .rl-ink` and the group card's merged line of runs `.rl-runs[data-tone="merged"]` (its fill and its current dot); the Marketplace chat kind tile and dot follow its kind colours, › Marketplace exceptions) | sources, "Official", policy, a badge, a chart series |
+| violet | `--violet*` | Labs only (the merged status dot, a list row's merged glyph `.status-ring.is-merged` with the word beside it `.runs-pr.is-word.is-merged`, the merged run orb and the run page route's merged circle `.rd-route-dot.is-merged` and merged words `.rd-fact-tx.is-merged` are the named exceptions, as is workflow tests' "Can be checked exactly" line under a criterion `.wft-crit-meta.is-exact` and the "Worca suggests" box `.wft-sugg` with its tag `.wft-sugg-tag`, and the "Can be checked exactly" pill `.wft-exact` in Compare by criterion (an exact check, without AI), the run status line's merged fill `.rl[data-tone="merged"] .rl-ink` and the group card's merged line of runs `.rl-runs[data-tone="merged"]` (its fill and its current dot); the Marketplace chat kind tile and dot follow its kind colours, › Marketplace exceptions) | sources, "Official", policy, a badge, a chart series |
 | ask blue | `--ask`, `--ask-bg`, `--ask-ink`, `--ask-disc` | asks: the line of runs' dot, pill and badge, and the `?` disc of a group card and the Runs-tab rail (blue, design 2026-12) | any other surface (blue information is `--blue*`) |
 | slate | `--slate*` | neutral metadata: a source, "Official", policy (`.badge.slate`) | a state |
 Status-dot exceptions: peach = working (it pulses), violet = merged. They are the dots only, never a badge.
@@ -265,6 +265,31 @@ An idle chat shows the chat bubble line icon in the dot's place (`ui/public/stat
 | grey ring | `.status-dot.is-grey-ring` | waiting; a session that has not started (Sessions tab) |
 | dashed ring | `.status-dot.is-todo` | a plan not yet planned: a planning run's Plans card (chat widgets' `todo` mark) |
 
+### Status ring (checked)
+On a list row (the Runs list, and the runs under a chat in the Chats list) a run's state is a ring in the dot's place:
+it fills clockwise from the top as the workflow's real steps finish. `src/shared/run-ring.mjs` is the model
+(`runRing`, `groupRing`), `ui/public/status-ring.mjs` the painter; `test/ui-status-ring.test.mjs` checks one drawing
+per form. 16px on a top row, 14px on a nested run. The fill is the finished steps, plus the share of each step that
+began (its finished tasks out of all its tasks, else half a step), out of all steps; a step that sent work back is not
+finished until it ran again. A group's ring is the average of its runs'. Nothing is drawn under a row.
+
+| Form | Class | Looks |
+|---|---|---|
+| starting | `.status-ring.is-starting` | an empty ring with a peach centre dot; pulses |
+| working | `.status-ring.is-working` | a peach arc on a faint track; pulses (opacity only, none under reduced motion) |
+| paused | `.status-ring.is-paused` | a grey-blue (`--slate`) arc with pause bars |
+| stopped | `.status-ring.is-stopped` | a dark (`--ink-2`) arc with a small square |
+| waiting | `.status-ring.is-waiting` | a thin dashed `--ink-3` ring |
+| finished | `.status-ring.is-finished` | a thin (1.5px) full `--green` ring with a check (ready to ship, or a run with nothing to ship) |
+| in review | `.status-ring.is-in-review` | the pull request glyph in `--green-ink`, no ring |
+| merged | `.status-ring.is-merged` | the merge glyph in `--violet-ink`, no ring |
+
+Needs you and Failed are not ring forms: the row keeps the status dot's "?" and "!", at the ring's size. A finished run
+its PR raises (conflicts, failing checks) keeps the plain amber dot, and a PR nobody read its muted icon. A chat row
+and a topic group keep their own icon. The ring names itself for a screen reader ("Working, 56% of its steps done").
+A row whose ring is the pull request's glyph shows its PR chip as the word alone (`.runs-pr.is-word`; Merged in
+`--violet-ink`).
+
 ### Stat tiles (checked)
 A row of number tiles, each the value above its label. The module is `ui/public/stat-tiles.mjs`: `statTiles(doc, tiles)`
 builds the row from `{ value, label, cls?, title?, href? }` specs. No page hosts the tiles right now: the run pages
@@ -396,8 +421,8 @@ two hosts with one painter: the live and the saved run page. It shows at every l
 A run whose line has no steps (a v1 manifest, an Auto run still choosing its workflow) shows the old stage bar under
 it instead (`.rov-lead > .rov-oldbar`, `paintProgressBar`), with its "Run progress" focus stop on the live page, and
 the header's state line keeps the step it said (with the reason off the Overview, as for every run); the Progress card's
-headline is then the page model's word. A line with steps hides that bar, and nothing in it takes the focus. The Runs list,
-and the home tile keep the four-stage bar. The group page has no stage bar: its card draws the line of runs (see Line of runs).
+headline is then the page model's word. A line with steps hides that bar, and nothing in it takes the focus. The home
+tile keeps the four-stage bar; a list row draws no bar at all (see Status ring). The group page has no stage bar: its card draws the line of runs (see Line of runs).
 The line is not a control: nothing in it takes focus, and a step's name and state show on hover (`title`). A screen
 reader reads the steps as an ordered list, each with its state, and one sentence spoken when the step, the state, the
 round or the send-back changes (a finished task is not).
@@ -989,12 +1014,17 @@ a coloured word for a state.
   moved row takes the focus and the same `--row-open` fill for 1.5 s (`.is-landed`, static, so nothing to reduce): the
   one moment two rows are lit.
 - Two row levels in the Runs list and the Chats column. A top-level row (a single run, Needs you, a group row) has a
-  13px / 500 title over a 12px status line. A group row is set the same; a 13px chain mark (`link`, `--ink-2`,
-  tooltip "Chained runs", or "Group of runs" for a group with no order) before its title tells it apart. Its status
-  line leads with where the group is ("Run 3 of 5"), then the rest, all in `--ink-2`; under it the line of runs (one
-  dot per run, no numbers, no bubble), gone when every run is done, in review or merged and for a one-run group. A
-  group row has no count and no PR chip. Its members open as a rail list, 30px rows (40px on touch): rail mark, number,
-  title, and the state or stage word at the right; each keeps its link and its ⋯ (28px), with no PR chip. A row inside
+  13px / 500 title over a 12px status line, and a run's line names the real step it is at ("Implementation · task 3 of
+  8", "Paused at Decompose", "Failed at Implementation"), never a stage word. A group row is set the same; a 13px chain
+  mark (`link`, `--ink-2`, tooltip "Chained runs", or "Group of runs" for a group with no order) between its ring and
+  its title tells it apart. While its runs show under it and simply work it is its ring and its title alone; folded,
+  ended or needing a person, its status line leads with where the group is ("Run 3 of 5"), then the rest, all in
+  `--ink-2`. A group row has no count, no PR chip and no bar. Nested runs (a group's runs in the Runs list, the runs a
+  chat started in the Chats list, `.runs-members-tree`) hang on one connector: a 1px `--ink-3` trunk down the left with
+  a rounded branch to each run, the last run ending it. Each is one 28px line (40px on touch): a 14px ring 8px before
+  its name (a group's runs lead with their number, "2 · Payment methods"), its link and its ⋯ (28px); no second line
+  and no word on the right. A run under a chat ends with its PR icon only when its ring is not the PR's glyph already.
+  A chat that follows runs shown under it is its title alone. A row inside
   a chat group is one line, 26px (40px on touch screens): a 12px / 400 title, then its status at the right (it drops
   the Working / Starting word its dot says and ellipsises first), then its PR chip; no label chips and no Independent
   tag. Short of room, the status gives way first, then the PR word, then the title; the 14px PR icon never shrinks. A

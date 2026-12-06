@@ -172,10 +172,11 @@ test('a finished run still listed live ends its row with its History row’s PR 
   const chip = (id) => doc.querySelector(`#runs-list a.runs-row[data-run-id="${id}"] .runs-pr`);
   assert.ok(doc.querySelector('#runs-list .runs-row[data-run-id="r1"]'), 'the finished run is listed live');
   assert.ok(chip('r1'), 'the live row stands for its History row (MERGED), so it shows the PR');
-  assert.equal(chip('r1').className, 'runs-pr is-merged');
+  assert.equal(chip('r1').className, 'runs-pr is-merged is-word', 'the word alone: the row\'s ring is the merge glyph');
   assert.equal(chip('r1').querySelector('.runs-pr-word').textContent, 'Merged');
+  assert.equal(itemOf(doc, '[data-run-id="r1"]').querySelector(':scope > .runs-pick > .status-ring').dataset.form, 'merged');
   assert.equal(chip('r2'), null, 'a running run has no PR yet');
-  click(window, chip('r1').querySelector('svg'));
+  click(window, chip('r1').querySelector('.runs-pr-word'));
   // Read before the route settles: a finished run then moves on to its saved page.
   assert.equal(window.location.hash, '#running/r1', 'the chip is not a control: a click on it is the row’s');
 });
@@ -506,7 +507,7 @@ const CHAIN2 = () => [{ id: 'p:pchain01', title: 'Chain root', members: [
 ] }];
 const groupItem = (doc, key) => doc.querySelector(`#runs-list .runs-item[data-row-key="${key}"]`);
 
-test('a "Run after" chain is one group row with its bar; ⌄ closes and opens its members and keeps focus', async () => {
+test('a "Run after" chain is one group row with its ring; ⌄ closes and opens its members and keeps focus', async () => {
   const { window, doc, recv } = await boot({ chains: CHAIN2(), history: [] });
   recv({ type: 'hello', runs: [live('r1', { pipelineId: 'pchain01' })] });
   go(window, 'runs'); await settle(window);
@@ -514,9 +515,10 @@ test('a "Run after" chain is one group row with its bar; ⌄ closes and opens it
   assert.equal(host.querySelectorAll('.runs-item[data-level="top"][data-row-key^="chain:"]').length, 1, 'the live member is folded into ONE group row');
   assert.equal(host.querySelectorAll('.runs-item[data-level="top"] > a.runs-row[data-run-id="r1"]').length, 1, 'the group row links its current run');
   const g = () => groupItem(doc, 'chain:p:pchain01');
-  assert.ok(g().querySelector(':scope > a.runs-row > .runs-row-runs .rl-runs[data-size="row"]'), 'the line of runs');
-  assert.equal(g().querySelector(':scope > a.runs-row .runs-count'), null, 'the line says where the group is: no count');
-  assert.equal(g().querySelector(':scope > a.runs-row .runs-row-lead').textContent, 'Run 1 of 2');
+  assert.ok(g().querySelector(':scope > .runs-pick > .status-ring'), 'the group\'s ring');
+  assert.equal(g().querySelector(':scope > a.runs-row .runs-row-runs'), null, 'no line of runs');
+  assert.equal(g().querySelector(':scope > a.runs-row .runs-count'), null, 'no count');
+  assert.equal(g().querySelector(':scope > a.runs-row .runs-row-sub'), null, 'its runs show under it: the title alone');
   const tog = () => g().querySelector(':scope > .runs-row-tail .runs-expand');
   assert.equal(tog().getAttribute('aria-expanded'), 'true', 'open while the group is not finished (D29)');
   tog().focus();
@@ -524,6 +526,7 @@ test('a "Run after" chain is one group row with its bar; ⌄ closes and opens it
   await settle(window);
   assert.equal(tog().getAttribute('aria-expanded'), 'false');
   assert.equal(g().querySelectorAll('.runs-members .runs-item').length, 0);
+  assert.equal(g().querySelector(':scope > a.runs-row .runs-row-lead').textContent, 'Run 1 of 2', 'folded, the line says where the group is');
   assert.equal(doc.activeElement, tog(), 'focus returns to the rebuilt toggle');
   click(window, tog());
   await settle(window);
@@ -545,8 +548,9 @@ test('a plain Run-after chain lists all 3 members, open (D29)', async () => {
   assert.equal(g.querySelector(':scope > .runs-row-tail .runs-expand').getAttribute('aria-expanded'), 'true');
   const members = g.querySelectorAll(':scope > .runs-members > .runs-item');
   assert.equal(members.length, 3, '3 member rows');
-  assert.deepEqual([...members].map((m) => m.querySelector('.runs-row-title').textContent), ['Step one', 'Step two', 'Step three']);
-  assert.deepEqual([...members].map((m) => m.dataset.mark), ['working', 'waiting', 'waiting']);
+  assert.deepEqual([...members].map((m) => m.querySelector('.runs-row-title').textContent), ['1 · Step one', '2 · Step two', '3 · Step three']);
+  assert.deepEqual([...members].map((m) => m.querySelector(':scope > .runs-pick > .status-ring').dataset.form).slice(1), ['waiting', 'waiting']);
+  assert.ok(g.querySelector(':scope > .runs-members.runs-members-tree'), 'on one connector');
   window.close();
 });
 
@@ -566,8 +570,7 @@ test('#1096: a chain rooted at a timing-only Run after is named by its own runs;
   assert.ok(g, 'one group row');
   assert.equal(g.querySelector(':scope > a.runs-row .runs-row-title').textContent, 'Slice 1', 'named by the runs that build on each other');
   const members = g.querySelectorAll(':scope > .runs-members > .runs-item');
-  assert.deepEqual([...members].map((m) => m.querySelector('.runs-row-title').textContent), ['Slice 1', 'Slice 2']);
-  assert.deepEqual([...members].map((m) => m.querySelector('.runs-rail-num').textContent), ['1', '2']);
+  assert.deepEqual([...members].map((m) => m.querySelector('.runs-row-title').textContent), ['1 · Slice 1', '2 · Slice 2']);
   const own = [...doc.querySelectorAll('#runs-list .runs-item')].filter((r) => !r.closest('.runs-members')
     && /Freeform chat/.test((r.querySelector(':scope > a.runs-row .runs-row-title') || {}).textContent || ''));
   assert.equal(own.length, 1, 'the waited-for run is its own top-level row, outside the group');
@@ -612,19 +615,20 @@ test('a run group (from /api/run-groups) is one group row that opens the group p
   assert.equal(sec.textContent, '1');
 });
 
-test('a state frame and a schedules-changed frame keep the group toggle focused, and a repaint without a text change keeps the bar element', async () => {
+test('a state frame and a schedules-changed frame keep the group toggle focused, and a repaint without a text change keeps the ring element', async () => {
   const { window, doc, recv } = await boot({ chains: CHAIN2(), history: [] });
   recv({ type: 'hello', runs: [live('r1', { pipelineId: 'pchain01' })] });
   go(window, 'runs'); await settle(window);
   const g = () => groupItem(doc, 'chain:p:pchain01');
   const tog = () => g().querySelector(':scope > .runs-row-tail .runs-expand');
-  const fill = () => g().querySelector(':scope > a.runs-row > .runs-row-prog > i');
+  const fill = () => g().querySelector(':scope > .runs-pick > .status-ring');
   const before = fill();
+  assert.ok(before, 'the group row wears a ring');
   tog().focus();
   recv({ type: 'state', runId: 'r1', id: 'pchain01', status: 'running', steps: [], subAgents: [] });
   await settle(window);
   assert.equal(doc.activeElement, tog(), 'focus survives a state frame');
-  assert.strictEqual(fill(), before, 'the bar element is reused when the row text did not change');
+  assert.strictEqual(fill(), before, 'the ring element is reused when the row text did not change');
   recv({ type: 'schedules-changed' });
   await settle(window);
   assert.equal(doc.activeElement, tog(), 'focus survives schedules-changed');
@@ -639,15 +643,16 @@ const STAGED_STEPS = () => [
   { key: 'x:n_impl:1', executionId: 'x:n_impl:1', nodeId: 'n_impl', ordinal: 1, kind: 'cycle', cycle: 1, status: 'start' },
 ];
 
-test('a plain live run with a staged manifest draws its four-section stage block and its stage in the Running section', async () => {
+test('a plain live run draws its ring and names its real step; no four-section stage block', async () => {
   const { window, doc, recv } = await boot({ history: [] });
   recv({ type: 'hello', runs: [live('r1', { pipelineId: 'p1' })] });
   recv({ type: 'state', runId: 'r1', id: 'p1', status: 'running', stepper: STAGED(), steps: STAGED_STEPS(),
     active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:1' }], subAgents: [], totalCostUsd: 0 });
   go(window, 'runs'); await settle(window);
   const row = rowEl(doc, '[data-run-id="r1"]');
-  assert.ok(row.querySelector('.runs-stage .run-prog-track'), 'the four-section stage block');
-  assert.equal(row.querySelector('.runs-row-sub').textContent, 'Build', 'the Running section already says the state');
+  assert.equal(row.querySelector('.runs-stage, .run-prog-track'), null, 'no four-section stage block');
+  assert.equal(itemOf(doc, '[data-run-id="r1"]').querySelector(':scope > .runs-pick > .status-ring').dataset.form, 'working');
+  assert.equal(row.querySelector('.runs-row-sub').textContent, STAGED().graph.nodes.find((n) => n.id === 'n_impl').label, 'the real step, not the stage word');
 });
 
 test('chain freshness: no chains at first, then a schedules-changed frame folds the member into a group row', async () => {
@@ -927,11 +932,11 @@ test('a plain Run-after chain lists its failed member with "!" and its merged me
   const member = (pid) => doc.querySelector(`#runs-list .runs-members .runs-row[data-pipeline-id="${pid}"]`).closest('.runs-item');
   assert.equal(member('bbbb0002').querySelector('.status-dot').dataset.state, 'failed');
   assert.ok(member('bbbb0002').querySelector('.status-dot svg.status-sym'));
-  assert.equal(member('aaaa0001').dataset.mark, 'done', 'a merged run is a check on the rail');
-  assert.equal(member('aaaa0001').querySelector('.runs-pr'), null, 'the rail row carries no PR chip');
+  assert.equal(member('aaaa0001').querySelector(':scope > .runs-pick > .status-ring').dataset.form, 'merged', 'a merged run wears the merge glyph');
+  assert.equal(member('aaaa0001').querySelector('.runs-pr'), null, 'a run inside a group carries no PR chip');
 });
 
-test('Add to group / Remove from group repaint the group with its new count and bar; the picker draws the symbol', async () => {
+test('Add to group / Remove from group repaint the group with its runs; the picker draws the symbol', async () => {
   // A user group of 2: aaaa0001 (HIST, done) and the live run r1 (working) reads "1/2".
   const mb = (position, pipelineId, status) => ({ position, title: pipelineId, pipelineId, ticketId: null, status, pr: null, ticket: null, adhoc: true });
   const runGroups = [{ id: 'grp_000000000001', kind: 'user', title: 'Billing', projectKey: null,
@@ -945,9 +950,8 @@ test('Add to group / Remove from group repaint the group with its new count and 
     live('r3', { pipelineId: 'pw000003', pendingQuestion: { id: 'q', kind: 'plan' } })] });
   go(window, 'runs'); await settle(window);
   const groupRowEl = () => groupItem(doc, 'chain:grp_000000000001');
-  const dotsOf = () => groupRowEl().querySelectorAll(':scope > a.runs-row > .runs-row-runs .rl-runs-dot').length;
-  assert.equal(groupRowEl().querySelector('.runs-row-lead').textContent, 'Run 2 of 2');
-  assert.equal(dotsOf(), 2);
+  const runsOf = () => groupRowEl().querySelectorAll(':scope > .runs-members > .runs-item').length;
+  assert.equal(runsOf(), 2);
   // ⋯ on r2 → Add to group… → the picker lists Billing with its dot; pick it.
   click(window, itemOf(doc, '[data-run-id="r2"]').querySelector(':scope > .runs-row-tail .runs-more'));
   click(window, [...doc.querySelectorAll('.wfv-menu [role^="menuitem"]')].find((n) => n.textContent.includes('Add to group')));
@@ -957,20 +961,18 @@ test('Add to group / Remove from group repaint the group with its new count and 
   click(window, picker.querySelector('.gp-row[data-group-id="grp_000000000001"]'));
   await settle(window, 8);
   assert.deepEqual(groupPosts.at(-1), { method: 'POST', url: '/api/run-groups/grp_000000000001/members', body: { pipelineIds: ['pw000002'] } });
-  assert.equal(groupRowEl().querySelector('.runs-row-lead').textContent, 'Run 2 of 3');
-  assert.equal(dotsOf(), 3, 'the line of runs gained a run');
+  assert.equal(runsOf(), 3, 'the group gained a run');
   // ⋯ on the expanded ad-hoc member → Remove from group (an unfinished group is open by default, D29).
   const exp = groupRowEl().querySelector(':scope > .runs-row-tail .runs-expand');
   if (exp.getAttribute('aria-expanded') !== 'true') { click(window, exp); await settle(window); }
   const member = groupRowEl().querySelector('.runs-members .runs-row[data-pipeline-id="pw000002"]').closest('.runs-item');
   assert.equal(member.querySelector('.runs-indep'), null, '#955: a one-line member drops Independent');
-  assert.equal(member.querySelector('.runs-rail-num').textContent, '', 'an ad hoc member has no number');
+  assert.equal(member.querySelector('.runs-row-title').textContent, 'pw000002', 'an ad hoc member has no number');
   click(window, member.querySelector(':scope > .runs-row-tail .runs-more'));
   click(window, [...doc.querySelectorAll('.wfv-menu [role^="menuitem"]')].find((n) => n.textContent.includes('Remove from group')));
   await settle(window, 8);
   assert.equal(groupPosts.at(-1).method, 'DELETE');
-  assert.equal(groupRowEl().querySelector('.runs-row-lead').textContent, 'Run 2 of 2');
-  assert.equal(dotsOf(), 2);
+  assert.equal(runsOf(), 2);
 });
 
 test('a waiting row\'s ⋯ offers Start now and Cancel, and each calls the schedule route', async () => {
@@ -1895,11 +1897,12 @@ test('G with a selection opens the picker for the whole selection, not only the 
 // ── Slice 11 (R-ux-4): the Verifier's check row in the booted list: its links, and that it is never selected ─────────
 
 
-test('app.js wiring: a group row rebuilds on its words and repaints its line of runs in place', async () => {
+test('app.js wiring: a group row rebuilds on its words, and every ring is repainted in place', async () => {
   // Source pins (a jsdom state that changes only the group word is not reachable without also changing another signature
-  // field): the signature carries the group line, and the in-place repaint targets the line of runs, not the old bar.
+  // field): the signature carries the group line and the ring's form, and the in-place repaint moves the rings.
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
   assert.match(src, /r\.kind === 'chain' \? groupLineSig\(r\)/);
-  assert.match(src, /> a\.runs-row > \.runs-row-runs`\)\) paintRowLine\(line, r\)/);
+  assert.match(src, /r\.ring \? r\.ring\.form : ''/);
+  assert.match(src, /function paintRunsProgress\(host, model\) \{\n  paintRings\(host, model\);\n\}/);
 });

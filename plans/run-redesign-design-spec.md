@@ -185,10 +185,14 @@ words ("Run 3 of 5", "Run 2 asks you", "5 runs done"); it has no "2/3" count. Ad
      number 1, 2, 3 (no "0").
   2. **Stage line** — the current run's stage, as one line of its own dots (the four-section bar is not drawn on the
      group page).
-- **Runs list row:** every **live run row** (working, needs you, paused, failed) — standalone or the current run of a
-  group — has the **same block**: status line ("Plan · needs you"), the four-section bar, and the Plan · Build ·
-  Review · Ready labels under it with the current stage bold (decided 2026-10-18). No status repeated on the right.
-  A group row draws the line of runs (one dot per run, no numbers, no bubble) under its second line while a run is current; it is gone when every run is done, in review or merged, and for a one-run group. Finished and waiting single runs have no bar. Same math on every surface.
+- **Runs list row** (decided 2026-12-06, the status ring; it replaces the four-section bar and its Plan · Build ·
+  Review · Ready labels of 2026-10-18): nothing is drawn under a row. The status dot on the left is a **ring**, 16px
+  on a top row and 14px on a nested run, that fills clockwise from the top by the workflow's real steps: the finished
+  steps, plus the share of the step that runs (its finished tasks out of all its tasks, else half a step), out of all
+  steps. Working is a peach arc with a soft pulse, Starting an empty ring with a peach centre dot, Paused a grey-blue
+  arc with pause bars, Stopped a dark arc with a small square, Waiting a thin dashed ring, Finished a thin full green
+  ring with a check, In review and Merged the pull request's own glyphs (green, violet). Needs you and Failed keep the
+  "?" and "!". A group row's ring is the average of its runs' rings; it draws no bar and no line of runs.
 
 ### 2.4 Cost and time (decided 2026-10-18)
 
@@ -217,20 +221,23 @@ words ("Run 3 of 5", "Run 2 asks you", "5 runs done"); it has no "2/3" count. Ad
     remembered per browser.
 - **Sections** under All: Needs you, Running, Recent (Show older). Each run appears once.
 - **Say each thing once** (decided 2026-10-18):
-  - Group row: no count. It is set as any top-level row, with a chain mark before its title. Its second line leads
-    with where the group is ("Run 3 of 5", "Run 2 asks you",
+  - Group row: no count. It is set as any top-level row, with a chain mark between its ring and its title. While its
+    runs show under it and simply work, it is its ring and its title alone; folded, ended or needing a person, its
+    second line leads with where the group is ("Run 3 of 5", "Run 2 asks you",
     "Run 3 failed", "Run 3 was stopped", "Paused at run 3", "5 runs done"), then the rest, all in `--ink-2` ("Heading and first
     lines", "2 runs wait · 16:41", "usage limit, goes on at 18:00", "Ready to ship · 17:20", "PR #1812 in review",
     "Merged · Tue"). The lead always says the state, in every section.
-  - Single row status line = **where it is** only: "Plan" / "Build". The state is not repeated
-    where the section (Needs you, Running), the dot and the tint already say it; in mixed sections (Recent) the state
-    word leads: "Merged · Fri", "Failed at Review · Fri", "Waiting · starts 03:00".
+  - Single row status line = **where it is**, by the real step's name, never a stage word: "Refine Plan",
+    "Implementation · task 3 of 8", "Implementation · 2nd pass", "Paused at Decompose", "Stopped at Implementation",
+    "Failed at Implementation · Fri". Under the Needs you head a row says only what is asked ("2 questions"); elsewhere
+    "Needs you · 2 questions". Finished rows as before: "Ready to ship · Fri", "Waiting · starts 03:00"; a row whose
+    ring is the PR's glyph shows the PR word alone at the right ("Checks running", "Merged").
   - Project: shown only when the listed runs span more than one project; never when grouped by project.
-- **Row (single):** dot · title · status line · stage block if live · ⋯.
-- **Row (group):** dot · chain mark · title · second line (lead words, rest) · the thin line of runs · ⌄ · ⋯. Set as a single row (13px / 500 over 12px).
-  Opened, its runs are a rail list, 30px rows (40px on touch): a mark (check, state dot or hollow dot), the number,
-  the name, and at the right the stage word of the current run or "Stopped" / "Failed" / "Asks you" / "Paused" of a
-  member in that state. A connector line runs behind the marks. Members carry no PR chip; each keeps its ⋯.
+- **Row (single):** ring · title · status line · ⋯.
+- **Row (group):** ring · chain mark · title · second line (lead words, rest; none while its runs show and work) · ⌄ · ⋯. Set as a single row (13px / 500 over 12px).
+  Opened, its runs hang on one connector line (a trunk down the left, a rounded branch to each run, the last run ends
+  it), 28px rows (40px on touch): a 14px ring, 8px, then the number and the name ("2 · Payment methods"). No word at
+  the right and no PR chip; each keeps its ⋯. The runs a chat started hang the same way under it in the Chats list.
   Words by state: first / later run works "Run k of N · {run name}"; asks "Run k asks you · {question}"; failed
   "Run k failed · n runs wait · {time}"; stopped "Run k was stopped · n runs wait · {time}"; paused "Paused at run k ·
   usage limit, goes on at {time}"; all done "N runs done · Ready to ship · {time}" / "PR #n in review" / "Merged ·

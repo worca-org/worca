@@ -1,17 +1,15 @@
 // src/shared/run-group-row-words.mjs — the words of a group row in the Runs list (group row plan, Task 1): the second
-// line ({ lead, rest }), whether the row draws a line of runs, the PR number the line names, and a member's rail mark,
-// number and word. Pure, no DOM, no node: imports. Built on run-group-words.mjs (plan 1), which it does not edit.
-// `row` is runs-list.mjs groupRow's output.
-import { groupHeadline, memberLine, runsLineOf } from './run-group-words.mjs';
+// line ({ lead, rest }) and the PR number the line names. The row's ring (run-ring.mjs) says how far the group is, and
+// its runs are plain rows under it. Pure, no DOM, no node: imports. Built on run-group-words.mjs (plan 1), which it
+// does not edit. `row` is runs-list.mjs groupRow's output.
+import { groupHeadline } from './run-group-words.mjs';
 import { buildMembersOf, isGrowStop, memberRunNumber, sequenceStopHead } from './run-sequence-words.mjs';
 
 const SETTLED = new Set(['ready', 'in-review', 'merged']);
-const DONE_TONES = new Set(['done', 'review', 'merged']);
 // The pause reasons runs-list.mjs PAUSE_WORDS names.
 const PAUSE_WORDS = Object.freeze({ cost_pipeline: 'Cost limit', cost_total: 'Total budget', cost_pipeline_policy: 'Team cap',
   cost_total_policy: 'Team total', usage_limit: 'Usage limit', drain: 'Restart', model_confirm: 'Confirm model' });
 const pauseRest = (reason) => (PAUSE_WORDS[reason] || '').toLowerCase();
-const WAIT_WORD = Object.freeze({ asks: 'Asks you', failed: 'Failed', stopped: 'Stopped', paused: 'Paused' });
 
 const compact = (xs) => xs.filter((x) => typeof x === 'string' && x !== '');
 const waitsWord = (n) => `${n} run${n === 1 ? '' : 's'} wait${n === 1 ? 's' : ''}`;
@@ -52,13 +50,6 @@ function prCounts(row) {
     if (p.id === 'merged') merged += n; else open += n;
   }
   return { open, merged };
-}
-
-/** The line of runs a group row draws: plan 1's line, but none for one run or once every run is done, in review or merged. */
-export function rowRunsLine(row) {
-  const line = runsLineOf(row);
-  if (!line || line.total < 2 || DONE_TONES.has(line.tone)) return null;
-  return line;
 }
 
 /** The member the line is about: a sequence stop's, else the model's current one. */
@@ -148,17 +139,4 @@ export function groupRowLine(row, { time = '', at = () => '' } = {}) {
       return { lead: `Run ${k} of ${total}`, rest: compact([cur.title ? String(cur.title) : '']) };
     }
   }
-}
-
-/** A member's mark on the rail, its number and the word on the right of its row. */
-export function memberRailOf(row, mb, ctx = {}) {
-  const line = memberLine(row, mb, ctx);
-  // A member that needs you only through its PR is not asking a question: no "?", the PR's own word.
-  if (mb.model && mb.model.prNeeds && mb.model.pr) return { mark: 'done', number: line.number, word: String(mb.model.pr.word || '') };
-  const p = (mb.model && mb.model.progress) || {};
-  let word = '';
-  if (mb.plans) word = 'Planning';
-  else if (line.mark === 'working') word = String((p.mode === 'stages' && p.label) || p.step || '');
-  else word = WAIT_WORD[line.mark] || '';
-  return { mark: line.mark, number: line.number, word };
 }

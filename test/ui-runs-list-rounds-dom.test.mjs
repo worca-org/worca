@@ -98,8 +98,8 @@ test('inside a group the member carries the stack, within .runs-members; a live 
   const lmem = lh.querySelector('.runs-item[data-row-key="member:grp_flag/ba22d7fd"]');
   assert.equal(lmem.querySelector(':scope > .runs-rounds-line .runs-rounds-text').textContent, 'Running · Round 9 · merge dev in');
   assert.equal(lmem.querySelector(':scope > .runs-rounds-line .runs-rounds-toggle').textContent, '8 rounds');
-  assert.equal(lmem.querySelector(':scope > a.runs-row .runs-pr'), null, 'a rail row carries no PR chip (the group row plan)');
-  assert.equal(lmem.dataset.mark, 'working', 'the live round is the working run on the rail');
+  assert.equal(lmem.querySelector(':scope > a.runs-row .runs-pr'), null, 'a run inside a group carries no PR chip');
+  assert.equal(lmem.querySelector(':scope > .runs-pick > .status-ring').dataset.form, 'working', 'the live round is the working run: its ring says so');
   const first = lmem.querySelector('.runs-rounds a.runs-round');
   assert.deepEqual([first.getAttribute('href'), first.classList.contains('is-live')], ['#running/run9', true], 'a live round opens its run page');
 });

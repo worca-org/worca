@@ -12,11 +12,10 @@ export function auditRunsLayout(root, env, doc = root.ownerDocument) {
   for (const item of root.querySelectorAll('.runs-item')) {
     const list = item.parentElement;
     const ends = list && list.classList.contains('runs-members') && !folds(list) ? buckets.narrow : buckets.tail;
-    for (const n of item.querySelectorAll(':scope > a.runs-row > .runs-row-right, :scope > a.runs-row > .runs-stage .run-prog-track, :scope > a.runs-row > .runs-row-prog')) {
+    for (const n of item.querySelectorAll(':scope > a.runs-row > .runs-row-right')) {
       const r = rect(n);
       if (r.width > 0) ends.push({ n, x: r.right });
     }
-    // The bar marks ("Plan Build Review Ready") are labels, not statements: only the line and the right column count.
     const text = (sel) => [...item.querySelectorAll(`:scope > a.runs-row > ${sel}`)].map((n) => n.textContent).join(' ');
     const said = `${text('.runs-row-sub')} ${text('.runs-row-right')}`;
     const facts = [item.dataset.stateWord, ...[...item.querySelectorAll(':scope > a.runs-row .runs-count')].map((n) => n.textContent)].filter(Boolean);
@@ -38,11 +37,11 @@ export function auditRunsLayout(root, env, doc = root.ownerDocument) {
       const rt = rightEl ? rect(rightEl) : null;
       if (rt && rt.width > 0 && rt.top < t.bottom - 1 && t.width < rr.width / 2 - 1) out.push({ rule: 'title-share', got: `${t.width} of ${rr.width}`, text: titleEl.textContent });
     }
-    // #955: a row inside a group is one line, 26px (40px on a coarse pointer), unless it draws its live 3px line
-    // or (#1012) its stage block.
-    if (item.dataset.level === 'member' && rowEl && !rowEl.querySelector(':scope > .runs-row-prog, :scope > .runs-stage')) {
+    // #955: a row inside a group is one line: 26px for a chat in a topic group, 28px for a nested run on the connector
+    // (.runs-members-tree), 40px on a coarse pointer.
+    if (item.dataset.level === 'member' && rowEl) {
       const coarse = env && 'coarse' in env ? !!env.coarse : !!(win.matchMedia && win.matchMedia('(pointer: coarse)').matches);
-      const want = coarse ? 40 : item.classList.contains('is-rail') ? 30 : 26;   // a group's rail row is 30px (group row plan)
+      const want = coarse ? 40 : list && list.classList.contains('runs-members-tree') ? 28 : 26;
       const h = rect(item).height;
       if (h > 0 && Math.abs(h - want) > 0.5) out.push({ rule: 'member-height', got: `${h} not ${want}`, text: titleEl ? titleEl.textContent : '' });
     }

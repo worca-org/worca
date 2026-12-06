@@ -767,10 +767,8 @@ test('#955 Runs list: rows inside a group are one 26px line (40px on touch); a g
   assert.match(bodyOf('.runs-members .runs-row-title'), /font-weight:400/);
   assert.match(bodyOf('.runs-members .runs-row-sub'), /text-overflow:ellipsis/);
   assert.match(bodyOf('.runs-members .runs-row-sub'), /flex:0 1000 auto/, 'the status gives way before the title');
-  // #1012: a staged live member's four-section block wraps under its line, indented with its title.
-  assert.match(bodyOf('.runs-members .runs-row:has(> .runs-stage)'), /flex-wrap:wrap/);
-  assert.match(bodyOf('.runs-members .runs-row > .runs-stage'), /margin:4px 0 2px 16px/);
-  assert.match(bodyOf('.runs-members .runs-stage > .run-prog-track'), /height:2px/, 'one step below the group row\'s 3px line');
+  // No bar under a row, in a group or out of it: the status ring says how far a run is.
+  assert.equal(ALL.some((r) => /\.runs-stage|\.runs-row-prog|\.runs-row-runs/.test(r.sel)), false);
   assert.match(bodyOf('.runs-members .runs-pick'), /height:26px/);
   assert.match(bodyOf('.runs-members .runs-row-tail'), /height:26px/);
   assert.match(css, /@media \(pointer: coarse\)\{\.runs-members \.runs-pick,\.runs-members \.runs-row-tail\{height:40px;\}/);
@@ -785,17 +783,17 @@ test('#955 Runs list: rows inside a group are one 26px line (40px on touch); a g
   assert.equal(bodyOf('.runs-item.is-group > .runs-row-tail'), '');
   assert.doesNotMatch(bodyOf('.runs-item.is-group > a.runs-row'), /padding/);
   assert.match(bodyOf('.runs-chain-mark'), /display:inline-block;line-height:0;vertical-align:-2px;margin-right:5px;color:var\(--ink-2\)/);
-  // The opened group's rail list: 30px rows (40px on touch), a connector behind the marks, 16x18 slots on the panel.
-  assert.match(bodyOf('.runs-rail-list .runs-pick'), /height:30px/);
-  assert.match(css, /@media \(pointer: coarse\)\{\.runs-rail-list \.runs-pick,\.runs-rail-list \.runs-row-tail\{height:40px;\}/);
-  assert.match(bodyOf('.runs-item.is-group > .runs-rail-list::before'), /width:1\.5px;background:var\(--line-2\)/);
-  assert.match(bodyOf('.runs-rail'), /width:16px;height:18px;background:var\(--rail-bg,var\(--panel\)\)/);
-  // The slot is opaque on every fill it sits on (it hides the connector): a Needs-you group, a selected member, a selected group.
-  assert.match(bodyOf('.runs-item.is-needs .runs-rail'), /--rail-bg:color-mix\(in srgb,var\(--amber\) 8%,var\(--panel\)\)/);
-  assert.match(bodyOf('.runs-item:has(> a.runs-row.selected) .runs-rail'), /--rail-bg:light-dark\(/);
-  assert.match(bodyOf('.runs-item.is-group:has(> a.runs-row.selected) .runs-rail'), /--rail-bg:color-mix\(in srgb,var\(--ink\) 8%,var\(--panel\)\)/);
-  assert.match(bodyOf('.runs-rail'), /z-index:1/);
-  assert.match(bodyOf('.runs-rail-num'), /font-variant-numeric:tabular-nums/);
+  // Nested runs (a group's in the Runs list, a chat's in the Chats list): 28px rows (40px on touch) on one connector
+  // (a 1px --ink-3 trunk with a rounded branch to each run), a 14px mark 8px before the name; the rail is gone.
+  assert.match(bodyOf('.runs-members-tree .runs-pick'), /height:28px/);
+  assert.match(bodyOf('.runs-members-tree .runs-row'), /padding:5px 0/);
+  assert.match(css, /@media \(pointer: coarse\)\{\s*\.runs-members-tree \.runs-pick,\.runs-members-tree \.runs-row-tail\{height:40px;\}/);
+  assert.match(bodyOf('.runs-members-tree > .runs-item::before'), /left:13px;top:0;width:10px;height:13px;border-left:1px solid var\(--ink-3\);border-bottom:1px solid var\(--ink-3\);border-bottom-left-radius:var\(--r-sm\)/);
+  assert.match(bodyOf('.runs-members-tree > .runs-item:not(:last-child)::after'), /left:13px;top:0;bottom:0;border-left:1px solid var\(--ink-3\)/);
+  assert.match(bodyOf('.runs-members-tree > .runs-item > .runs-pick'), /padding-left:22px/, 'the 14px mark sits 30px in: 8px before the name at 52px');
+  assert.match(bodyOf('.runs-members-tree > .runs-item > .runs-row .runs-row-title'), /padding-left:0/);
+  assert.match(bodyOf('.runs-members-tree .status-ring'), /width:14px;height:14px/);
+  assert.equal(ALL.some((r) => /\.runs-rail/.test(r.sel)), false);
   // Top-level rows unchanged.
   assert.match(bodyOf('.runs-row-title'), /font-weight:500/);
   assert.match(bodyOf('.runs-pick'), /height:36px/);
@@ -817,10 +815,10 @@ test('Runs list: a member\'s PR icon never shrinks and its right column gives wa
 test('Runs list: a member list with no ⌄ keeps one action column (40px on touch), its rows end 8px before it', () => {
   const nf = ':not(:has(> .runs-item > .runs-row-tail > .runs-expand))';
   const group = `.runs-members${nf} > .runs-item`;
-  const chat = `.runs-members-chat${nf} > .runs-item`;
+  const chat = `.runs-members-tree${nf} > .runs-item`;
   const rules = (sel) => ALL.filter((r) => splitTop(r.sel).includes(sel));
   const bodyOf = (sel) => rules(sel).map((r) => r.body).join(';');
-  for (const [sel, mark] of [[group, 28], [chat, 44]]) {
+  for (const [sel, mark] of [[group, 28], [chat, 52]]) {
     const widths = rules(sel).map((r) => r.body.match(/grid-template-columns:(\d+)px minmax\(0,1fr\) (\d+)px/).slice(1).join('/'));
     assert.deepEqual(widths, [`${mark}/28`, `${mark}/40`], `${sel}: fine pointer, then touch`);
   }
@@ -830,7 +828,6 @@ test('Runs list: a member list with no ⌄ keeps one action column (40px on touc
   const css = readFileSync(join(ROOT, 'ui/public/runs/running-redesign.css'), 'utf8');
   assert.match(css, /@media \(pointer: coarse\)\{\s*\.runs-members:not[^{]+\{grid-template-columns:28px minmax\(0,1fr\) 40px;\}/);
   assert.match(bodyOf(`${group} > a.runs-row`), /padding-right:8px/);
-  assert.match(bodyOf(`${group} > a.runs-row > .runs-row-prog`), /right:8px/, 'the live line ends where the row does');
   // The chat twin has the same specificity as the group rule, so it must come after it.
   const at = (sel) => ALL.findIndex((r) => splitTop(r.sel).includes(sel));
   assert.ok(at(chat) > at(group), 'the chat column wins over the group one');
@@ -1003,7 +1000,8 @@ test('no glyph at the edge of a visible string; use icon(doc, …) (F-12)', () =
 const VIOLET_OK = new Set(['.badge.flag-stage-experimental', '.status-dot.is-violet', '.rg-orb-merged .rg-orb-bg', '.rg-orb-merged .rg-orb-line',
   '.sn-chip', '.sn-adorn.sn-loading .input', '.mk-t-chat', '.mk-dot-chat', '.rd-route-dot.is-merged',
   '.rd-fact-tx.is-merged', '.wft-crit-meta.is-exact', '.wft-sugg', '.wft-sugg-tag', '.wft-exact',   // workflow tests Part 4 (board 2): violet = an exact check, without AI
-  '.rl[data-tone="merged"] .rl-ink', '.rl-runs[data-tone="merged"] .rl-runs-fill', '.rl-runs[data-tone="merged"] .rl-runs-dot.is-cur']);   // the run status line's merged fill (its only violet)
+  '.rl[data-tone="merged"] .rl-ink', '.rl-runs[data-tone="merged"] .rl-runs-fill', '.rl-runs[data-tone="merged"] .rl-runs-dot.is-cur',   // the run status line's merged fill (its only violet)
+  '.status-ring.is-merged .ring-glyph', '.runs-pr.is-word.is-merged']);   // a list row's merged glyph (the ring's form of the merged dot) and the word beside it
 test('violet only inside Labs selectors and the merged dot and orb (F-13)', () => {
   const bad = ALL.filter((r) => r.sel !== ':root' && /var\(--violet/.test(r.body) && !splitTop(r.sel).every((s) => VIOLET_OK.has(s.trim())))
     .map((r) => where(r, 'violet'));

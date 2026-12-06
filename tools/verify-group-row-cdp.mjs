@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// tools/verify-group-row-cdp.mjs — headless-Chrome proof of the Runs list's group row (group row plan, Task 5): the two
-// lines, the thin line of runs and the opened rail list, as the app serves them (/style.css), on the mock engine. Every
-// state of test/fixtures/group-row-states.mjs (built through the real groupRow) is handed to the page as JSON and drawn
-// with renderRunsList in a list column at 1440, 1136 and 390px, light and dark, and shot. Asserts: title and second line
-// are one line each; the row is set as any top-level row (title 13px / 500, second line 12px, its lead words the line's
-// own weight and colour) with a 13px chain mark before the title; the dot and the title line share a centre (±0.5px),
-// the ⌄ and ⋯ sit on it (±1); the line of runs is 12px high, 7px under the second line, its
-// dots at (k-0.5)/N, 20 dots with no numbers, absent in done / review / merged / one-run rows; the opened row's members
-// are 30px high and the connector's centre is the rail mark's (±0.5); nothing sticks out of the column.
+// tools/verify-group-row-cdp.mjs — headless-Chrome proof of the Runs list's group row: its status ring, the chain mark,
+// its line and its runs on one connector, as the app serves them (/style.css), on the mock engine. Every state of
+// test/fixtures/group-row-states.mjs (built through the real groupRow) is handed to the page as JSON and drawn with
+// renderRunsList in a list column at 1440, 1136 and 390px, light and dark, and shot. Asserts: title and second line are
+// one line each; the row is set as any top-level row (title 13px / 500, second line 12px, its lead words the line's own
+// weight and colour); the status mark is 16px (the ring, or the "?" / "!") on the title line's centre (±0.5px), a 13px
+// chain mark right after it (6px) leads the title, the ⌄ and ⋯ sit on the centre (±1); no line of runs and no bar in any
+// state; the opened working row has no second line, its five runs are 28px high, each a 14px mark 30px in and 8px
+// before its name, on a 1px connector 13px in whose branch ends on the mark's centre; nothing sticks out of the column.
 // NOT part of `npm test`: it needs Chrome. Run: npm run verify:group-row [-- --out DIR]
 // The last stdout line is `ok` (exit 0) or `FAIL <n>: <first failing check>` (exit 1).
 import { spawn } from 'node:child_process';
@@ -67,7 +67,7 @@ await fetch(`${base}/api/onboarding`, { method: 'POST', headers: { 'content-type
 // The page finds the current member by identity (`mb.model === row.model.current`, as the app's rows have it), which JSON
 // drops: `cur` is the member's index, and the page links it again.
 const INPUTS = Object.fromEntries(GROUP_ROW_STATES.map((s) => [s.key, { row: s.row, now: s.now,
-  cur: (s.row.members || []).findIndex((mb) => mb.model === s.row.model.current), expect: s.expect }]));
+  cur: (s.row.members || []).findIndex((mb) => mb.model === s.row.model.current) }]));
 
 // ---- chrome + cdp
 profile = await mkdtemp(path.join(tmpdir(), 'worca-grow-profile-'));
@@ -179,22 +179,22 @@ const MEASURE = `(() => {
   const a = q(':scope > a.runs-row', item);
   const over = [];
   for (const e of host.querySelectorAll('*')) { const b = e.getBoundingClientRect(); if (b.width > 0 && !e.closest('[hidden]') && (b.right > hb.right + 1 || b.left < hb.left - 1)) over.push(e.className || e.tagName); }
-  const sub = q('.runs-row-sub', a); const title = q('.runs-row-title', a); const lead = q('.runs-row-lead', a); const runs = q('.runs-row-runs', a);
-  const line = q('.rl-runs', a);
-  const oneLine = (e) => !!e && e.getBoundingClientRect().height <= parseFloat(getComputedStyle(e).lineHeight) + 1;
-  const mem = [...host.querySelectorAll('.runs-rail-list > .runs-item.is-rail')];
-  const members = mem.map((m) => ({ h: m.querySelector(':scope > a.runs-row').getBoundingClientRect().height, mark: box(m.querySelector('.runs-rail .status-dot')), slot: box(m.querySelector('.runs-rail')) }));
-  const conn = mem.length ? (() => { const l = q('.runs-rail-list'); const cb = getComputedStyle(l, '::before'); const lb = l.getBoundingClientRect(); return { cx: lb.left + parseFloat(cb.left) + parseFloat(cb.width) / 2 }; })() : null;
-  return { host: hb, over, title: box(title), sub: box(sub), runs: box(runs), line: box(line), dot: box(q('.runs-pick .status-dot', item)), expand: box(q('.runs-expand', item)), more: box(q(':scope > .runs-row-tail .runs-more', item)),
+  const sub = q('.runs-row-sub', a); const title = q('.runs-row-title', a); const lead = q('.runs-row-lead', a);
+  const oneLine = (e) => !e || e.getBoundingClientRect().height <= parseFloat(getComputedStyle(e).lineHeight) + 1;
+  const markOf = (it) => it.querySelector(':scope > .runs-pick > .status-ring, :scope > .runs-pick > .status-dot');
+  const mem = [...host.querySelectorAll('.runs-members-tree > .runs-item')];
+  const members = mem.map((m, i) => { const before = getComputedStyle(m, '::before'); const after = getComputedStyle(m, '::after');
+    return { h: m.querySelector(':scope > a.runs-row').getBoundingClientRect().height, item: box(m), mark: box(markOf(m)), title: box(m.querySelector('.runs-row-title')),
+      branch: [before.left, before.width, before.height, before.borderLeftWidth, before.borderBottomWidth], trunk: after.content !== 'none', last: i === mem.length - 1 }; });
+  return { host: hb, over, title: box(title), sub: box(sub), ring: box(markOf(item)), isRing: !!q(':scope > .runs-pick > .status-ring', item), expand: box(q('.runs-expand', item)), more: box(q(':scope > .runs-row-tail .runs-more', item)),
     mark: box(q('.runs-chain-mark', title)), markFirst: !!title && title.firstElementChild === q('.runs-chain-mark', title), markColor: cs(q('.runs-chain-mark', title), 'color'), rowPad: [cs(a, 'paddingTop'), cs(a, 'paddingBottom')],
+    ink2: (() => { const d = document.createElement('div'); d.style.color = 'var(--ink-2)'; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; })(),
     titleFont: [cs(title, 'fontSize'), cs(title, 'fontWeight')], subFont: cs(sub, 'fontSize'), subInk: [cs(sub, 'fontWeight'), cs(sub, 'color')], leadFont: [cs(lead, 'fontWeight'), cs(lead, 'color')], inkColor: (() => { const d = document.createElement('div'); d.style.color = 'var(--ink)'; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; })(),
-    titleOne: oneLine(title), subOne: oneLine(sub), subEllipsis: cs(sub, 'textOverflow'), dots: [...(line ? line.querySelectorAll('.rl-runs-dot') : [])].map((d) => ({ left: d.style.left, cur: d.classList.contains('is-cur') })),
-    nums: line ? line.querySelectorAll('.rl-runs-num').length : 0, bubble: line ? line.querySelectorAll('.rl-runs-bubble').length : 0, tone: line && line.dataset.tone, hasLine: !!line && runs && !runs.hidden,
-    members, conn, memCount: mem.length };
+    titleOne: oneLine(title), subOne: oneLine(sub), hasSub: !!sub, bars: host.querySelectorAll('.runs-row-runs, .rl-runs, .runs-row-prog, .runs-stage, .run-prog').length,
+    members, memCount: mem.length };
 })()`;
 
 const near = (x, y, tol) => x != null && y != null && Math.abs(x - y) <= tol;
-const BIG = new Set(['ready', 'in-review', 'merged', 'one-stopped']);
 const m = {};
 for (const theme of THEMES) {
   await setTheme(theme);
@@ -206,36 +206,34 @@ for (const theme of THEMES) {
       const r = await ev(MEASURE);
       m[`${theme}/${w}/${key}`] = r;
       const tag = `${theme} ${w} ${key}`;
-      const exp = INPUTS[key].expect;
       check(r.over.length === 0, `${tag}: nothing sticks out of the column${r.over.length ? ` (${r.over[0]})` : ''}`);
       check(r.titleOne && r.subOne, `${tag}: the title and the second line are one line each`);
       check(r.titleFont[0] === '13px' && r.titleFont[1] === '500', `${tag}: title 13px / 500, as a single row (${r.titleFont})`);
-      check(r.subFont === '12px', `${tag}: second line 12px (${r.subFont})`);
-      check(r.leadFont[0] === r.subInk[0] && r.leadFont[1] === r.subInk[1] && r.leadFont[1] !== r.inkColor, `${tag}: lead words are plain second line text (${r.leadFont})`);
       check(r.rowPad[0] === '8px' && r.rowPad[1] === '8px', `${tag}: the row's own 8px padding (${r.rowPad})`);
-      check(!!r.mark && r.markFirst && r.mark.w === 13 && r.mark.h === 13 && r.markColor === r.subInk[1], `${tag}: a 13px chain mark in --ink-2 leads the title (${r.mark && r.mark.w})`);
+      check(!!r.mark && r.markFirst && r.mark.w === 13 && r.mark.h === 13 && r.markColor === r.ink2, `${tag}: a 13px chain mark in --ink-2 leads the title (${r.mark && r.mark.w})`);
       check(!!r.mark && near(r.mark.cy, r.title.cy, 1.5), `${tag}: the chain mark sits on the title line (${r.mark && r.mark.cy} vs ${r.title && r.title.cy})`);
-      check(near(r.dot && r.dot.cy, r.title && r.title.cy, 0.5), `${tag}: the dot sits on the title line's centre (${r.dot && r.dot.cy} vs ${r.title && r.title.cy})`);
+      check(!!r.ring && r.ring.w === 16 && r.ring.h === 16, `${tag}: the status mark is 16px (${r.ring && r.ring.w})`);
+      check(near(r.ring && r.ring.cy, r.title && r.title.cy, 0.5), `${tag}: the status mark sits on the title line's centre (${r.ring && r.ring.cy} vs ${r.title && r.title.cy})`);
+      check(!!r.mark && !!r.ring && near(r.mark.l - r.ring.r, 6, 0.5), `${tag}: the chain mark comes right after the status mark (${r.mark && r.ring && r.mark.l - r.ring.r})`);
       check(near(r.expand && r.expand.cy, r.title && r.title.cy, 1) && near(r.more && r.more.cy, r.title && r.title.cy, 1), `${tag}: ⌄ and ⋯ sit on the title centre`);
-      if (exp.line) {
-        check(r.hasLine && r.line.h === 12, `${tag}: the line of runs is 12px high (${r.line && r.line.h})`);
-        check(near(r.runs.t - r.sub.b, 7, 0.5), `${tag}: it sits 7px under the second line (${r.runs.t - r.sub.b})`);
-        check(r.dots.length === exp.line.total && r.dots.filter((d) => d.cur).length === 1 && r.tone === exp.line.tone, `${tag}: ${exp.line.total} dots, tone ${exp.line.tone}`);
-        check(r.dots.every((d, i) => d.left === `${Math.round(((i + 0.5) / exp.line.total) * 10000) / 100}%`), `${tag}: dots at (k-0.5)/N`);
-        check(r.nums === 0 && r.bubble === 0, `${tag}: no numbers and no bubble`);
-      } else check(!r.hasLine, `${tag}: no line of runs`);
+      check(r.bars === 0, `${tag}: no line of runs and no bar`);
       if (open) {
-        check(r.memCount === 5 && r.members.every((x) => x.h === 30), `${tag}: five member rows, 30px each (${r.members.map((x) => x.h)})`);
-        check(r.members.every((x) => near(x.slot.cx, r.conn.cx, 0.5)), `${tag}: the connector runs through the rail marks (${r.conn.cx} vs ${r.members[0].slot.cx})`);
+        check(!r.hasSub && r.isRing, `${tag}: open and working, the row is its ring and its title alone`);
+        check(r.memCount === 5 && r.members.every((x) => x.h === 28), `${tag}: five runs, 28px each (${r.members.map((x) => x.h)})`);
+        check(r.members.every((x) => x.mark && x.mark.w === 14 && x.mark.h === 14 && near(x.mark.l - x.item.l, 30, 0.5)), `${tag}: a 14px mark 30px in (${r.members[0].mark && r.members[0].mark.l - r.members[0].item.l})`);
+        check(r.members.every((x) => near(x.title.l - x.mark.r, 8, 0.5)), `${tag}: 8px between the mark and the name (${r.members[0].title.l - r.members[0].mark.r})`);
+        check(r.members.every((x) => near(x.mark.cy, x.title.cy, 0.5)), `${tag}: each mark on its name's centre`);
+        check(r.members.every((x) => x.branch.join(' ') === '13px 10px 13px 1px 1px'), `${tag}: a 1px branch 13px in, 10px wide, to each run (${r.members[0].branch})`);
+        check(r.members.every((x) => near(x.mark.cy - (x.item.t + 13.5), 0, 1)), `${tag}: the branch ends on the mark's centre (${r.members[0].mark.cy - r.members[0].item.t})`);
+        check(r.members.every((x) => x.trunk === !x.last), `${tag}: the trunk goes on past every run but the last`);
+      } else {
+        check(r.hasSub && r.subFont === '12px', `${tag}: second line 12px (${r.subFont})`);
+        check(r.leadFont[0] === r.subInk[0] && r.leadFont[1] === r.subInk[1] && r.leadFont[1] !== r.inkColor, `${tag}: lead words are plain second line text (${r.leadFont})`);
       }
     }
-    if (theme === 'light' || w === 1440) { for (const key of ['later-works', 'asks', 'failed', 'ready', 'twenty-runs', 'open']) { await ev(mountExpr(key, COL[w], key === 'open')); await shoot(`group-row-${theme}-${w}-${key}`, '#gr-host'); } }
+    if (theme === 'light' || w === 1440) { for (const key of ['later-works', 'asks', 'failed', 'ready', 'in-review', 'merged', 'open']) { await ev(mountExpr(key, COL[w], key === 'open')); await shoot(`group-row-${theme}-${w}-${key}`, '#gr-host'); } }
   }
 }
-// The rail slot hides the connector: sample the slot's own background.
-await setTheme('light');
-await ev(mountExpr('open', COL[1440], true));
-check(await ev(`(() => { const s = document.querySelector('#gr-host .runs-rail'); const d = document.createElement('div'); d.style.backgroundColor = 'var(--panel)'; document.body.append(d); const want = getComputedStyle(d).backgroundColor; d.remove(); return getComputedStyle(s).backgroundColor === want; })()`), 'a rail slot is --panel, so the connector passes behind it');
 check(errors.length === 0, `no page exceptions${errors.length ? `: ${errors[0]}` : ''}`);
 
 await writeFile(path.join(SHOTS, 'group-row-measure.json'), JSON.stringify({ ...results, measures: m }, null, 2));

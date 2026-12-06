@@ -536,9 +536,9 @@ export function mountChatsColumn({ host, fetch: fetchImpl, storage, win, now = (
       if (!Array.isArray(t.startedRunRefs) || !t.startedRunRefs.length) continue;
       for (const m of runRows(t.startedRunRefs) || []) {
         if (!m) continue;
-        const pr = m.model.progress;
+        // The ring a run wears under its chat: its form, and its fill to the percent.
         out.push([m.runId || m.pipelineId, m.title, m.model.state, m.model.line, m.model.symbol || '', m.model.pulse ? 1 : 0,
-          pr ? [pr.stage || '', pr.label || '', Math.round((pr.fraction || 0) * 20)] : 0]);
+          m.ring ? [m.ring.form, Math.round(m.ring.fraction * 100)] : 0, m.model.pr ? m.model.pr.id : '']);
       }
     }
     return JSON.stringify(out);

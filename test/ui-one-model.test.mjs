@@ -7,6 +7,7 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { runModel, groupModel, MENU_ACTIONS, HEAD_ACTIONS } from '../src/shared/run-model.mjs';
+import { runRing } from '../src/shared/run-ring.mjs';
 import { buildRunsModel, renderRunsList, memberPrsOf } from '../ui/public/runs-list.mjs';
 import { createRunLineRow } from '../ui/public/chat/run-line-row.mjs';
 import { paintRunStatus, paintStateLine, syncActions, statusText, statusSplit, stageBarOf } from '../ui/public/run-status-card.mjs';
@@ -32,7 +33,8 @@ function listFacts(doc, run, state) {
   host.append(...renderRunsList(doc, buildRunsModel({ live: [], history: [], scheduled: [], groups: [], now: NOW, ...src })));
   const item = host.querySelector('.runs-item[data-level="top"]');
   const a = item.querySelector('.runs-row');
-  return { state: a.dataset.state, word: item.dataset.stateWord, line: a.dataset.line, dot: item.querySelector('.runs-pick > .status-dot') };
+  return { state: a.dataset.state, word: item.dataset.stateWord, line: a.dataset.line, dot: item.querySelector('.runs-pick > .status-dot'),
+    ring: item.querySelector('.runs-pick > .status-ring') };
 }
 
 /** The chat's run line (C18) over the same recorded run, as a run this tab has live. */
@@ -75,10 +77,18 @@ test('§5.3 one model: list row, chat line and run page agree for every §2.1 st
     const list = listFacts(doc, row.run, row.state);
     const line = lineFacts(doc, row.run);
     const page = pageFacts(doc, row.run);
+    // A list row wears the status ring in the dot's place (run-ring.mjs); Needs you and Failed keep the dot's symbol.
+    const ring = runRing(m, row.run);
     for (const [where, f] of [['list', list], ['page', page]]) {
       assert.equal(f.state, row.state, `${where}: state`);
       assert.equal(f.word, m.word, `${where}: word`);
-      assertDot(f.dot, row, m.word, where);
+      if (where === 'list' && ring) {
+        assert.equal(f.ring.dataset.form, ring.form, 'list: the ring\'s form is the state\'s');
+        assert.equal(f.dot, null, 'list: the ring stands in the dot\'s place');
+      } else {
+        if (where === 'list') assert.equal(f.ring, null, 'list: no ring for a state the dot\'s symbol says');
+        assertDot(f.dot, row, m.word, where);
+      }
     }
     // The chat's line says what the run page's head says (runLine's headline), so its state and dot are the model's.
     assert.equal(line.state, row.state, 'line: state');

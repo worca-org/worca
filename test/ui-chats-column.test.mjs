@@ -798,7 +798,7 @@ test('under View › Show › Designs the list\'s New is New design: it asks for
 });
 
 // ── Runs under chats (View › Runs › Under chats): the Runs list's rows under the chat that started them ──
-test('runs a chat started sit under it with the Runs dots; a double click folds them; a run opens its page; Separate drops them', async () => {
+test('runs a chat started sit under it with the Runs rings; a double click folds them; a run opens its page; Separate drops them', async () => {
   const { runItemRow } = await import('../ui/public/runs-list.mjs');
   const refs = [{ runId: 'run-1', pipelineId: 'pa' }, { runId: 'run-2', pipelineId: 'pb' }];
   const rowsFor = {
@@ -813,15 +813,17 @@ test('runs a chat started sit under it with the Runs dots; a double click folds 
   } } });
   const members = () => [...col.querySelectorAll('.runs-item[data-row-key="chat:ask_000000d1"] > .runs-members-chat > .runs-item')];
   assert.deepEqual(members().map((n) => n.querySelector('.runs-row-title').textContent), ['Pager between runs', 'Trail in the top bar']);
-  assert.deepEqual(members().map((n) => n.querySelector('.runs-pick .status-dot').dataset.state || n.querySelector('a.runs-row').dataset.state),
+  assert.deepEqual(members().map((n) => n.querySelector('a.runs-row').dataset.state),
     [rowsFor['run-1'].model.state, rowsFor['run-2'].model.state], 'each run wears its Runs list state');
+  assert.deepEqual(members().map((n) => n.querySelector('.runs-pick > .status-ring').dataset.form), [rowsFor['run-1'].ring.form, rowsFor['run-2'].ring.form],
+    'and its Runs list ring');
   assert.equal(col.querySelector('.runs-item[data-row-key="chat:ask_000000d2"] .runs-members'), null, 'a chat with no runs has none');
   assert.deepEqual(members().map((n) => n.querySelector('a.runs-row > .runs-row-sub')), [null, null], 'a run under its chat has no status text');
   const { prChip } = await import('../ui/public/runs-list.mjs');
   const chip = prChip(doc, { id: 'closed', icon: 'git-pull-request-closed', word: 'Closed', title: 'PR #7 closed' }, { word: false });
   assert.equal(chip.querySelector('.runs-pr-word'), null, 'its PR chip is the icon alone');
   assert.equal(chip.getAttribute('aria-label'), 'Closed');
-  // Select mode picks chats only: the chat gets a box, its runs keep their dot with none.
+  // Select mode picks chats only: the chat gets a box, its runs keep their ring with none.
   col.querySelector('.runs-item[data-row-key="chat:ask_000000d1"] > .runs-pick .runs-check').click();
   await ticks(ctx);
   assert.ok(col.querySelector('.runs-list').classList.contains('is-selecting'));

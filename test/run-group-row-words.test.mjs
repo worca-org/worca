@@ -1,19 +1,17 @@
 // test/run-group-row-words.test.mjs — the group row's words (group row plan, Task 1 and Task 4).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { groupRowLine, rowRunsLine, groupPrNumber, memberRailOf } from '../src/shared/run-group-row-words.mjs';
+import { groupRowLine, groupPrNumber } from '../src/shared/run-group-row-words.mjs';
 import { groupRow } from '../ui/public/runs-list.mjs';
 import { GROUP_ROW_STATES, ROW_TIME, rowAt, NOW } from './fixtures/group-row-states.mjs';
 import { GROUP_CARD_STATES } from './fixtures/group-card-states.mjs';
 
 const opts = { time: ROW_TIME, at: rowAt };
-const tup = (l) => (l ? { total: l.total, current: l.current, tone: l.tone } : null);
 
 for (const s of GROUP_ROW_STATES) {
-  test(`board ${s.board} ${s.key} (${s.kind}): the line and the line of runs`, () => {
+  test(`board ${s.board} ${s.key} (${s.kind}): the line`, () => {
     const got = groupRowLine(s.item, opts);
     assert.deepEqual({ lead: got.lead, rest: got.rest }, { lead: s.expect.lead, rest: s.expect.rest });
-    assert.deepEqual(tup(rowRunsLine(s.item)), s.expect.line);
   });
 }
 
@@ -80,23 +78,6 @@ test('groupPrNumber: group PR, one member PR, two', () => {
   assert.equal(groupPrNumber(w), null);
 });
 
-test('memberRailOf: marks, numbers, words', () => {
-  const w = state('later-works');
-  const got = w.members.map((m) => memberRailOf(w, m));
-  assert.deepEqual(got.map((x) => x.mark), ['done', 'done', 'working', 'waiting', 'waiting']);
-  assert.deepEqual(got.map((x) => x.number), [1, 2, 3, 4, 5]);
-  assert.ok(got[2].word.length > 0 && got[0].word === '' && got[3].word === '');
-  assert.deepEqual(memberRailOf(state('asks'), state('asks').members[1]), { mark: 'asks', number: 2, word: 'Asks you' });
-  const f = state('failed');
-  assert.equal(memberRailOf(f, f.members[2]).word, 'Failed');
-  const st = state('stopped');
-  assert.equal(memberRailOf(st, st.members[2]).word, 'Stopped');
-  const u = state('asks-user');
-  assert.deepEqual(u.members.map((m) => memberRailOf(u, m).number), [null, null, null]);
-  const pl = clone(w, { members: [{ ...w.members[0], plans: true }, ...w.members.slice(1)] });
-  assert.deepEqual([memberRailOf(pl, pl.members[0]).number, memberRailOf(pl, pl.members[0]).word], [null, 'Planning']);
-});
-
 test('a planning run that needs you, is paused or failed says so, not "Planning"', () => {
   const w = state('later-works');
   const plan = (model, run = {}) => clone(w, { stop: null, members: [{ ...w.members[0], plans: true, model: { ...w.members[0].model, ...model }, run }], model: { ...w.model, current: null, state: 'working' } });
@@ -107,13 +88,6 @@ test('a planning run that needs you, is paused or failed says so, not "Planning"
   assert.equal(need.lead, 'The planning run needs you');
   assert.deepEqual(paused, { lead: 'The planning run paused', rest: ['Total budget'] });
   assert.deepEqual(failed, { lead: 'The planning run failed', rest: [ROW_TIME] });
-});
-
-test('memberRailOf: a member that needs you only through its PR is no question', () => {
-  const w = state('later-works');
-  const mb = { ...w.members[0], model: { ...w.members[0].model, state: 'needs-you', prNeeds: true, pr: { id: 'conflicts', word: 'Conflicts', needsYou: true } } };
-  const got = memberRailOf(clone(w, { members: [mb, ...w.members.slice(1)] }), mb);
-  assert.deepEqual([got.mark, got.word], ['done', 'Conflicts']);
 });
 
 test('unshown states: the last run, the same-position stop, runs done with skips, waiting', () => {
