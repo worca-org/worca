@@ -434,7 +434,7 @@ test('cardRunDefaults carries the Fixed branch: the card names it (#1820)', asyn
   seq = 3;
   const { ctx } = await openWith({ ...CARD, sourceBranch: null }, { rec: { gate: { mode: 'fixed', source: 'project', branch: 'release/x', needs: [] } } });
   assert.equal(q(ctx, '.rpc-branch-from').textContent, 'Fixed branch: release/x');
-  assert.equal(q(ctx, '.rpc-pick-branch'), null);
+  assert.equal(q(ctx, '.rpc-pick-branch').textContent, 'Fixed branch: release/x', 'the source is a button: it can still be changed');
   ctx.panel.destroy();
 });
 
