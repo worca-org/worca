@@ -1,7 +1,8 @@
 // ui/public/chat/run-card-facts.mjs — the data of the run cards beside a chat (chat flow plan C11): one RunCard
 // (src/shared/run-card.mjs) per run the chat follows; a run sequence's runs are followed one by one, each as a run. A
 // run the tab holds is the run store's snapshot and moves with its frames; once it ended, the server's read adds what the
-// tab never holds (its pull request, its results). A run the tab does not hold is `GET /api/ask/runs/:id`, read again
+// tab never holds (its pull request, its results), and is the run itself when the tab's copy has no step rows (a page
+// loaded since: the hello lists an ended run with its graph only). A run the tab does not hold is `GET /api/ask/runs/:id`, read again
 // every 30 s while it works: its `live` (C7) fills the question, what each agent does now, the error and the wait. A 404
 // for a run that has not ended is a run with no row yet: its card shows the Worca row and the read repeats after 2 s; so
 // does a follow that names no run yet (a sequence's first run before it has a row). A planning run (`follow.plans`) also
@@ -227,6 +228,16 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
 
   // ---- the cards ----
 
+  /** The server's read of an ended run, standing in for the tab's copy of it. The reason a run failed is the one fact
+   *  only the tab may hold (the server's entry is gone after a restart): it is kept. */
+  function serverRun(held, r) {
+    const why = str(held.run.error);
+    if (!why || str(r.run.error)) return r;
+    const s = { ...r, run: { ...r.run, error: why } };
+    readNo.set(s, readNo.get(r) || 0);                  // the line cache's sequence is the read's
+    return s;
+  }
+
   /** A run's snapshot: the tab's own (with the server's read once it ended), else the REST one; undefined while it
    *  is read, null when the server has no row. */
   function snapOf(pid, liveId, missing) {
@@ -236,7 +247,13 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
       if (held.terminal && id) {
         const e = restRun(id, { forStatus: held.status });
         const r = e.snap;
+        // A tab that got the run from a hello after it ended (a page loaded since) holds its graph and none of what
+        // it did: no step rows, no clock. The server's read of this ending is the run then; while the first read is
+        // out there is nothing to draw, as for a run the tab does not hold (a failed read leaves the tab's copy).
+        const empty = isObj(held.run) && Array.isArray(held.run.steps) && !held.run.steps.length;
+        if (empty && r === undefined && e.inflight) return undefined;
         if (isObj(r)) {
+          if (empty && r.terminal && r.status === held.status && isObj(r.run)) return serverRun(held, r);
           return { ...held, pr: held.pr || r.pr, results: held.results || r.results, watch: held.watch || r.watch,
             ...(r.prUnknown ? { prUnknown: true } : {}) };
         }

@@ -279,6 +279,75 @@ test('a held run that ended takes its pull request from the server\'s read', asy
   r.facts.destroy();
 });
 
+/** The tab's copy of a run it got from a hello after the run ended (app.js makeRun + onHello): its graph and its
+ *  status, none of what it did. */
+const helloCopy = (status, over = {}) => ({ stepper: moment(3).stepper, status, steps: [], active: [], tokens: {},
+  wireDeliveries: {}, gate: null, pendingQuestion: null, endReached: undefined, elapsedMs: null, elapsedSince: null, ...over });
+/** The run as the server saved it: stopped while it built, after 3 min 9 s. */
+const stoppedState = (over = {}) => restState({ ...moment(3), status: 'stopped', active: [], elapsedMs: 189000, ...over });
+
+test('an ended run the tab holds without its step rows (a page loaded since) shows the server\'s steps and time', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const r = rig({ snaps: [held(helloCopy('stopped'))], answers: {
+    [RUN_URL]: json(200, { state: stoppedState(), live: null, extras: null }) } });
+  const f = follow({ liveId: 'r1', ended: true });
+  r.facts.want([f]);
+  assert.equal(r.facts.cardOf(f), null, 'nothing to draw while the read is out: never a run that did nothing');
+  await flush();
+  assert.equal(r.asked(RUN_URL), 1);
+  const c = r.facts.cardOf(f);
+  const at = c.line.steps.findIndex((s) => s.id === 'n_implementer');
+  assert.equal(c.line.steps[at].state, 'stopped', 'the step it stopped in, not a step never reached');
+  assert.equal(c.line.cur, at);
+  assert.equal(c.word, `Stopped at ${c.line.steps[at].label}`);
+  assert.equal(c.clock.ms, 189000, 'the time it ran');
+  assert.equal(r.facts.refOf(f).runId, 'r1', 'its actions still go to the run the tab holds');
+  r.facts.destroy();
+});
+
+test('a tab\'s empty copy stays until the server\'s read is of this ending; a copy with its own rows is kept', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  // The saved row still reads running (the read came before the ending was saved): the tab knows the run stopped.
+  const lag = rig({ snaps: [held(helloCopy('stopped'))], answers: {
+    [RUN_URL]: json(200, { state: stoppedState({ status: 'running' }), live: null, extras: null }) } });
+  const f = follow({ liveId: 'r1', ended: true });
+  lag.facts.want([f]);
+  lag.facts.cardOf(f);
+  await flush();
+  assert.equal(lag.facts.cardOf(f).state, 'stopped', 'never a working card for a run the tab knows has ended');
+  lag.facts.destroy();
+  // The read failed (offline, refused): the tab's copy still says how the run ended.
+  const off = rig({ snaps: [held(helloCopy('stopped'))], answers: { [RUN_URL]: json(500, { error: 'no' }) } });
+  off.facts.want([f]);
+  await flush();
+  assert.equal(off.facts.cardOf(f).state, 'stopped');
+  off.facts.destroy();
+  // A tab that watched the run keeps its own rows: the server's read adds only what the tab never holds.
+  const own = { ...moment(3), status: 'stopped', active: [], elapsedMs: 61000 };
+  const seen = rig({ snaps: [held(own)], answers: {
+    [RUN_URL]: json(200, { state: stoppedState(), live: null, extras: null }) } });
+  seen.facts.want([f]);
+  seen.facts.cardOf(f);
+  await flush();
+  assert.equal(seen.facts.cardOf(f).clock.ms, 61000, 'the tab\'s own run');
+  seen.facts.destroy();
+});
+
+test('a failed run the tab holds without its step rows keeps the reason only the tab knows', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const r = rig({ snaps: [held(helloCopy('error', { error: 'git push failed: no remote' }))], answers: {
+    [RUN_URL]: json(200, { state: stoppedState({ status: 'error' }), live: null, extras: null }) } });
+  const f = follow({ liveId: 'r1', ended: true });
+  r.facts.want([f]);
+  r.facts.cardOf(f);
+  await flush();
+  const c = r.facts.cardOf(f);
+  assert.equal(c.state, 'failed');
+  assert.equal(c.wait.title, 'git push failed: no remote');
+  assert.equal(c.clock.ms, 189000, 'with the server\'s steps and time');
+  r.facts.destroy();
+});
+
 /** A sequence's run as the server lists it (followsOf): one run, keyed by its sequence and position. */
 const member = (position, over = {}) => follow({ key: `seq:${SEQ}:${position}`, sequence: SEQ, origin: 'sequence', ...over });
 
