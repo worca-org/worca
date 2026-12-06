@@ -26637,8 +26637,9 @@ async function loadShipItRemotes(modal, record, gen, isClosed) {
     paintBaseWarn();
     // Property assignment, not addEventListener: re-runs per open without stacking.
     pushSel.onchange = paintHint;
-    baseSel.onchange = () => { if (chain.length) paintBranches(); paintHint(); paintBaseWarn(); paintBaseCheck(); };
-    branchSel.onchange = () => { paintHint(); paintBaseWarn(); paintBaseCheck(); };
+    const targetChanged = () => modal._shipTargetChanged?.();   // a draft written for the old target (openShipItModal)
+    baseSel.onchange = () => { if (chain.length) paintBranches(); paintHint(); paintBaseWarn(); paintBaseCheck(); targetChanged(); };
+    branchSel.onchange = () => { paintHint(); paintBaseWarn(); paintBaseCheck(); targetChanged(); };
   } catch {
     /* remotes unavailable: block stays hidden, POST omits the fields */
   }
@@ -26804,6 +26805,10 @@ function openShipItModal(record, data, { link = null, onClose = null } = {}) {
   // The in-flight Generate request (null when idle). Stop and done() abort
   // it; its handler acts only while it is still THIS open's current request.
   let genCtl = null;
+  // The draft describes the diff against one target (base remote + base branch): the target of the request in
+  // flight, and the last draft that landed with the target it was written for (null until one does).
+  let genTarget = null;
+  let draft = null;
   let shipped = null;                                // worca Chat P2: {opened:true, url?} once a PR opened
   const done = () => {
     if (closed) return;                              // idempotent: only the first call acts
@@ -26811,6 +26816,7 @@ function openShipItModal(record, data, { link = null, onClose = null } = {}) {
     if (genCtl) { genCtl.abort(); genCtl = null; }
     modal.classList.add('hidden');
     if (shipItClose === done) shipItClose = null;    // never clobber a newer generation's handle
+    if (modal._shipTargetChanged === onTargetChange) modal._shipTargetChanged = null;
     okBtn.removeEventListener('click', onOk);
     cancelBtn.removeEventListener('click', onCancel);
     descBox.removeEventListener('click', onDescClick);
@@ -26833,9 +26839,26 @@ function openShipItModal(record, data, { link = null, onClose = null } = {}) {
     setShipItGenerating(modal, false);
     ctl.abort();
   };
-  // auto: the autoGeneratePrDescription setting's draft on open. It never asks to replace (the caller only starts it
-  // over an empty description) and, while the user has done nothing, its text becomes the guard's baseline: a draft
-  // nobody touched is not a change for Escape to ask about.
+  const shipTarget = () => `${q('.shipit-remotes').hidden ? '' : q('.shipit-base-remote').value}\n${q('.shipit-base-wrap').hidden ? '' : q('.shipit-base-branch').value}`;
+  // Another base remote or base branch (loadShipItRemotes calls this after its repaint): the draft was written for
+  // the old target's diff. One in flight starts again; one that landed and nobody edited is drafted again, without
+  // asking. The user's own words, an edited draft or no draft at all stay as they are.
+  const onTargetChange = () => {
+    if (closed) return;
+    const target = shipTarget();
+    if (genCtl) {
+      if (target === genTarget) return;
+      stopGenerate();
+      void generate({ auto: true });
+    } else if (draft && target !== draft.target && descInput.value === draft.text) {
+      void generate({ auto: true });
+    }
+  };
+  modal._shipTargetChanged = onTargetChange;
+  // auto: the autoGeneratePrDescription setting's draft on open, and the re-draft for another target (onTargetChange).
+  // It never asks to replace (the callers only start it over an empty description or the dialog's own unedited draft)
+  // and, while the user has done nothing, its text becomes the guard's baseline: a draft nobody touched is not a change
+  // for Escape to ask about.
   const generate = async ({ auto = false } = {}) => {
     if (genCtl) return;
     if (!auto && descInput.value.trim()) {
@@ -26853,9 +26876,12 @@ function openShipItModal(record, data, { link = null, onClose = null } = {}) {
     const payload = { projectDir: record.projectDir || null, projectKey: record.projectKey, id: record.id };
     if (!q('.shipit-base-wrap').hidden) payload.baseBranch = q('.shipit-base-branch').value;
     if (!q('.shipit-remotes').hidden) {
-      const baseRemote = (modal._remotes || []).find((r) => r.name === q('.shipit-base-remote').value);
+      payload.baseRemote = q('.shipit-base-remote').value;   // with the branch: the target whose diff is described
+      const baseRemote = (modal._remotes || []).find((r) => r.name === payload.baseRemote);
       if (baseRemote && (baseRemote.forge === 'azure' || baseRemote.forge === 'bitbucket' || baseRemote.forge === 'bitbucket-server')) payload.forge = baseRemote.forge;
     }
+    const target = shipTarget();
+    genTarget = target;
     try {
       const res = await fetch('/api/pr/describe', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -26866,6 +26892,7 @@ function openShipItModal(record, data, { link = null, onClose = null } = {}) {
       if (!res.ok) throw new Error((dd && dd.error) || `HTTP ${res.status}`);
       if (typeof dd.body !== 'string' || !dd.body.trim()) throw new Error('the model returned no description');
       descInput.value = dd.body;
+      draft = { text: descInput.value, target };       // read back: the textarea's own line endings
       if (!q('.shipit-desc-preview').hidden) setMdEditMode(descBox, true);   // repaint an open Preview
       if (auto && !guard.touched) guard.markClean();
     } catch (e2) {

@@ -13,7 +13,7 @@ import { anyPrHost, hasGh, listRemoteBranches, listRemotes, prBaseBranch, prChec
 import { INTERACTIVE_TTL_MS, commitsBetween, fetchRemote, isSafeBranchName, isSafeRemoteName } from '../../../src/core/git-sync.mjs';
 import { actorOf, byActor } from '../../../src/core/identity.mjs';
 import { helperEngineFor } from '../../../src/core/model-env.mjs';
-import { PR_BODY_MAX, generatePrDescription } from '../../../src/core/pr-description.mjs';
+import { PR_BODY_MAX, generatePrDescription, readPrTargetDiff } from '../../../src/core/pr-description.mjs';
 import { getWatch, setWatch } from '../../../src/core/pr-watch.mjs';
 import { limitBlocked, readLimitKeyOfPrUrl } from '../../../src/core/host-rate-limit.mjs';
 import { CLAUDE_SIGNED_OUT_CODE, CLAUDE_SIGNED_OUT_MESSAGE } from '../../../src/core/preflight.mjs';
@@ -325,12 +325,32 @@ app.post('/api/pr/resolve', async (req, res) => {
 // ---------------------------------------------------------------------------
 // POST /api/pr/describe -> the "Ship it?" modal's Generate with AI: one model call
 // drafts a PR description from the run's persisted artifacts (pr-description.mjs).
+// With a `baseBranch` the diff it describes is the one the PR will show: the run's branch against that
+// branch on `baseRemote` (prTargetDiffOf), so work the branch carries from before the run is described too.
+// Without one, or when that diff cannot be read, it is the run's stored patch.
 // Never cached and never submitted — the text only fills the modal's textarea.
 // No gh needed. A request the client abandons (Cancel, the modal closing) aborts
 // the call. `forge` ('azure' | 'bitbucket', else GitHub) picks the host's system prompt.
-// body: { id, projectKey | projectDir, baseBranch?, forge? } -> 200 { ok, body }
+// body: { id, projectKey | projectDir, baseBranch?, baseRemote?, forge? } -> 200 { ok, body }
 // | 400 | 404 | 500, or 409 code 'claude-signed-out' (mapped like the overview route).
 // ---------------------------------------------------------------------------
+// The diff a PR of this run into `baseBranch` shows (readPrTargetDiff), against the base remote's copy of the branch
+// after a fetch within the dialog's TTL (the one GET /api/pr/remotes just did is reused). The remote is the dialog's
+// pick when the repo has it, else the default base remote. null, so the stored patch stands, for a workspace run (its
+// dialog drafts nothing), a run with no branch left and any git failure: a draft never fails on this.
+async function prTargetDiffOf(state, baseBranch, namedRemote) {
+  try {
+    const target = prTargetFor(state);
+    if (target.error || !target.repoDir || !target.feature) return null;
+    const rl = await listRemotes(target.repoDir);
+    const remotes = rl.ok ? rl.remotes : [];
+    const named = typeof namedRemote === 'string' ? namedRemote.trim() : '';
+    const baseRemote = remotes.some((r) => r.name === named) ? named
+      : defaultPrRemotes(remotes, readPrRemotePrefs(target.repoDir)).baseRemote;
+    if (isSafeRemoteName(baseRemote)) await fetchRemote(target.repoDir, { remote: baseRemote, maxAgeMs: INTERACTIVE_TTL_MS });
+    return await readPrTargetDiff({ repoDir: target.repoDir, feature: target.feature, baseBranch, baseRemote });
+  } catch { return null; }
+}
 app.post('/api/pr/describe', async (req, res) => {
   const body = req.body || {};
   let baseBranch;
@@ -338,6 +358,7 @@ app.post('/api/pr/describe', async (req, res) => {
     baseBranch = typeof body.baseBranch === 'string' ? body.baseBranch.trim() : '';
     if (!isSyntacticRef(baseBranch)) return badRequest(res, `invalid base branch: ${String(body.baseBranch).slice(0, 80)}`);
   }
+  if (!(body.baseRemote === undefined || body.baseRemote === null || typeof body.baseRemote === 'string')) return badRequest(res, 'baseRemote must be a string');
   const resolved = await resolvePrPipeline(body, res);
   if (!resolved) return;
   const { id, state } = resolved;
@@ -347,7 +368,8 @@ app.post('/api/pr/describe', async (req, res) => {
   res.on('close', () => { if (!res.writableEnded) life.abort(); });
   try {
     const forge = body.forge === 'azure' || body.forge === 'bitbucket' || body.forge === 'bitbucket-server' ? body.forge : 'github';
-    const text = await generatePrDescription(key, state.id || id, { baseBranch, signal: life.signal, forge });
+    const diff = baseBranch ? await prTargetDiffOf(state, baseBranch, body.baseRemote) : null;
+    const text = await generatePrDescription(key, state.id || id, { baseBranch, signal: life.signal, forge, diff });
     res.json({ ok: true, body: text });
   } catch (err) {
     if (life.signal.aborted) return;                 // the client is gone; nobody to answer

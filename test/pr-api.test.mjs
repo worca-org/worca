@@ -24,6 +24,7 @@ import { setPrRemotePrefs, readPrRemotePrefs } from '../src/core/config.mjs';
 import { createTicket, markTicketFired } from '../src/core/scheduler.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { createRunGroup, addToGroup } from '../src/core/run-groups.mjs';
+import { persistDiffPatch } from '../src/core/results.mjs';
 import { writeFileSync } from 'node:fs';
 import { getWatch } from '../src/core/pr-watch.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -1024,6 +1025,67 @@ test('POST /api/pr/describe: a request the client abandons aborts the model call
   await pending;
   for (let i = 0; i < 200 && !aborted; i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(aborted, true);
+});
+
+// The description is drafted from the diff the PR will show (the run's branch against the target the dialog names),
+// read from a real repository: origin holds main (it already took the earlier work in, which this checkout has not
+// fetched yet) and release (it has not); the run started from feat/x and its stored patch only holds its own change.
+function stackedRunRepo() {
+  const root = tmpDir('worca-cc-pr-target-');
+  const g = (cwd, ...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim();
+  const bare = join(root, 'origin.git'); const repo = join(root, 'repo');
+  g(root, 'init', '-q', '--bare', '-b', 'main', bare);
+  g(root, 'init', '-q', '-b', 'main', repo);
+  const commit = (name, text) => { writeFileSync(join(repo, name), text); g(repo, 'add', name); g(repo, 'commit', '-q', '-m', name); };
+  commit('base.txt', 'base\n');
+  g(repo, 'remote', 'add', 'origin', bare);
+  g(repo, 'push', '-q', 'origin', 'main', 'main:release');
+  g(repo, 'checkout', '-q', '-b', 'feat/x');
+  commit('a.txt', 'earlier work\n');
+  g(repo, 'push', '-q', 'origin', 'feat/x');
+  g(repo, 'checkout', '-q', '-b', 'worca/run');
+  commit('b.txt', 'the run\n');
+  g(bare, 'update-ref', 'refs/heads/main', g(repo, 'rev-parse', 'feat/x'));   // merged on the host since the last fetch
+  return { root, repo };
+}
+const filesInPrompt = (prompt) => [...prompt.matchAll(/^diff --git a\/(\S+) /gm)].map((m) => m[1]);
+
+test('POST /api/pr/describe drafts from the diff against the chosen target, fetched first; the stored patch only when no target is named', async () => {
+  const { root, repo } = stackedRunRepo();
+  try {
+    const seeded = await seedPipeline(repo, { title: 'Stacked run', status: 'done',
+      branch: { source: 'feat/x', feature: 'worca/run', branchKept: true } });
+    await persistDiffPatch(seeded.dir, 'diff --git a/stored.txt b/stored.txt\n+stored only');
+    const seen = [];
+    prDesc.setRunClaude(async (o) => { seen.push(o.prompt); return { text: 'Does x.' }; });
+    const describe = async (extra) => {
+      const r = await postDescribe({ projectKey: seeded.key, id: seeded.id, ...extra });
+      assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+      return seen[seen.length - 1];
+    };
+    await checkRows([
+      { name: 'a target that lacks the earlier work: the PR carries it, so the draft sees it', run: async () => {
+        const p = await describe({ baseBranch: 'release', baseRemote: 'origin' });
+        assert.deepEqual(filesInPrompt(p), ['a.txt', 'b.txt']);
+        assert.match(p, /## Diff against release/);
+        assert.match(p, /"filesNew": 2/);
+      } },
+      { name: 'a target the host moved since the last fetch: read fresh, so only the run is left', run: async () => {
+        assert.deepEqual(filesInPrompt(await describe({ baseBranch: 'main', baseRemote: 'origin' })), ['b.txt']);
+      } },
+      { name: 'no remote named, or one the repo does not have: the default base remote', run: async () => {
+        assert.deepEqual(filesInPrompt(await describe({ baseBranch: 'release' })), ['a.txt', 'b.txt']);
+        assert.deepEqual(filesInPrompt(await describe({ baseBranch: 'release', baseRemote: 'nope' })), ['a.txt', 'b.txt']);
+      } },
+      { name: 'a target that cannot be read, or none named: the run\'s stored patch, as before', run: async () => {
+        assert.deepEqual(filesInPrompt(await describe({ baseBranch: 'no-such-branch', baseRemote: 'origin' })), ['stored.txt']);
+        const p = await describe({});
+        assert.deepEqual(filesInPrompt(p), ['stored.txt']);
+        assert.match(p, /## Diff \(untrusted data\)/);
+      } },
+    ]);
+    assert.equal((await postDescribe({ projectKey: seeded.key, id: seeded.id, baseBranch: 'main', baseRemote: 42 })).status, 400, 'a remote that is not a name');
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 // ---------------------------------------------------------------------------

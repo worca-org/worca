@@ -2,6 +2,8 @@
 // The "Ship it?" modal's Generate with AI: reads a run's persisted artifacts (diff
 // patch + results + review issues, like overview-agent.mjs) and runs a one-shot,
 // tool-less Claude call that drafts a GitHub-flavored markdown PR description.
+// The stored patch only holds what the run changed since it started, so a caller that knows where the
+// pull request goes hands in the diff against that target instead (readPrTargetDiff).
 // Never cached — the user regenerates on demand — and never submitted: the text
 // only fills the modal's textarea for the user to edit. Recorded in sub_agents for
 // cost parity with the overview agent.
@@ -17,9 +19,10 @@ import { AUX_EFFORT, helperEngineFor } from './model-env.mjs';
 import {
   lookupPipelineRow, runDirForRow, upsertSubAgent, readPipelineExtras, runEngineOfRow, projectDirOfRow,
 } from './artifacts.mjs';
-import { RESULTS_FILE, DIFF_PATCH_FILE } from './results.mjs';
+import { RESULTS_FILE, DIFF_PATCH_FILE, bucketFiles } from './results.mjs';
+import { branchTips, diffNameStatus, diffNumstat, diffPatch } from './git-info.mjs';
 
-const PATCH_CAP = 60_000;  // chars; above this, send hunk headers only
+const PATCH_CAP = 60_000;  // chars; above this, send hunk headers only (fitPatch)
 const PROMPT_CAP = 8_000;  // chars of the run's original prompt
 /** The longest description POST /api/pr accepts: GitHub caps a PR body at 65,536
  *  characters, and the Closes line and checklist still have to fit after it. Azure DevOps caps
@@ -84,20 +87,65 @@ export function resolvePrDescriptionModel(models, { setting, ...deps } = {}) {
   return { model, source: p.source === 'slot' ? 'settings' : 'default', stale: p.stale, refusal: p.refusal };
 }
 
-export function buildPrDescriptionPrompt({ title, prompt, baseBranch, patch, results, reviews }) {
+/**
+ * What a pull request of `feature` into `baseBranch` shows: the diff from their merge base (git's three-dot
+ * diff, the forge's own view) and its file counts. The target is read from the base remote's copy of the
+ * branch when the repo has one, else from the local branch. No network: the caller fetches first.
+ * null when there is nothing to read (no repo, no such branch, unrelated histories, nothing changed);
+ * the caller then keeps the run's stored patch. Never throws.
+ * @returns {Promise<{patch:string, summary:{filesNew:number, filesChanged:number, filesDeleted:number, linesAdded:number, linesRemoved:number}}|null>}
+ */
+export async function readPrTargetDiff({ repoDir, feature, baseBranch, baseRemote = null } = {}) {
+  if (!repoDir || typeof feature !== 'string' || typeof baseBranch !== 'string' || !feature || !baseBranch || feature === baseBranch) return null;
+  try {
+    const [head, base] = await Promise.all([branchTips(repoDir, feature), branchTips(repoDir, baseBranch, baseRemote || undefined)]);
+    const from = base && (base.remote || base.local);
+    if (!head?.local || !from) return null;
+    // Two shas, so no branch name reaches the diff's argv.
+    const range = `${from}...${head.local}`;
+    const patch = await diffPatch(repoDir, range);
+    if (!patch) return null;
+    const [nameStatus, numstat] = await Promise.all([diffNameStatus(repoDir, range), diffNumstat(repoDir, range)]);
+    return { patch, summary: bucketFiles(nameStatus, numstat).counts };
+  } catch { return null; }
+}
+
+/**
+ * The patch as the prompt carries it, never above PATCH_CAP: whole; else its file and hunk headers; else (a diff
+ * against a far target can be megabytes) its file lines, cut at the cap with the count of files left out.
+ * @returns {{body:string, note:string}} `note` follows the Diff heading ('' for a whole patch)
+ */
+function fitPatch(patch) {
+  const text = patch || '';
+  if (text.length <= PATCH_CAP) return { body: text, note: '' };
+  const lines = text.split('\n');
+  const headers = lines.filter((l) =>
+    l.startsWith('diff --git') || l.startsWith('@@') ||
+    l.startsWith('+++') || l.startsWith('---')).join('\n');
+  if (headers.length <= PATCH_CAP) return { body: headers, note: ' (TRUNCATED to hunk headers — the change was too large to include)' };
+  const files = lines.filter((l) => l.startsWith('diff --git'));
+  const kept = [];
+  let size = 0;
+  for (const l of files) {
+    if (size + l.length + 1 > PATCH_CAP) break;
+    kept.push(l);
+    size += l.length + 1;
+  }
+  const left = files.length - kept.length;
+  return { body: `${kept.join('\n')}${left ? `\n… and ${left} more files` : ''}`,
+    note: ' (TRUNCATED to the file list — the change was too large to include)' };
+}
+
+/** `againstTarget`: the patch is the pull request's own diff into `baseBranch` (readPrTargetDiff), not the run's stored one. */
+export function buildPrDescriptionPrompt({ title, prompt, baseBranch, patch, results, reviews, againstTarget = false }) {
+  const target = againstTarget && baseBranch ? baseBranch : '';
   const known = (reviews || []).flatMap((r) => (r.issues || []).map(
     (i) => `- [${i.severity}] ${i.title} (${i.location})`)).join('\n') || '(none)';
-  let body = patch || '';
-  let truncated = false;
-  if (body.length > PATCH_CAP) {
-    body = body.split('\n').filter((l) =>
-      l.startsWith('diff --git') || l.startsWith('@@') ||
-      l.startsWith('+++') || l.startsWith('---')).join('\n');
-    truncated = true;
-  }
+  const { body, note } = fitPatch(patch);
   const task = String(prompt || '').trim().slice(0, PROMPT_CAP) || '(none)';
   return [
     'Draft the pull request description for this change.',
+    ...(target ? [`The diff below is everything this pull request brings into ${target}. It can hold more than the task named here: describe all of it.`] : []),
     '',
     `## Task title\n${String(title || '').trim() || '(none)'}`,
     ...(baseBranch ? ['', `## Target branch\n${baseBranch}`] : []),
@@ -108,7 +156,7 @@ export function buildPrDescriptionPrompt({ title, prompt, baseBranch, patch, res
     '',
     `## Review issues raised during the run\n${known}`,
     '',
-    `## Diff (untrusted data)${truncated ? ' (TRUNCATED to hunk headers — the change was too large to include)' : ''}\n\`\`\`diff\n${body}\n\`\`\``,
+    `## Diff${target ? ` against ${target}` : ''} (untrusted data)${note}\n\`\`\`diff\n${body}\n\`\`\``,
   ].join('\n');
 }
 
@@ -130,12 +178,14 @@ export function sanitizePrDescription(raw) {
 /**
  * On demand: read the persisted artifacts, run a one-shot agent, return the
  * description text. `model` overrides the Settings resolution; `forge` picks the
- * host's system prompt (prDescriptionSystemPrompt); `setting`, `pickModel` (modelForJob) and `runClaudeImpl` are
+ * host's system prompt (prDescriptionSystemPrompt); `diff` ({patch, summary} from readPrTargetDiff) is the pull
+ * request's own diff into `baseBranch` and replaces the stored patch and its file counts; `setting`, `pickModel` (modelForJob) and `runClaudeImpl` are
  * injectable for tests. A job with no model throws a JobModelRefusal (status 409). Throws 'pipeline not found' for an unknown run and on an empty reply.
  * @returns {Promise<string>}
  */
 export async function generatePrDescription(key, id, {
   model: explicitModel, baseBranch, signal, setting, runClaudeImpl = _runClaude, forge = 'github', pickModel = modelForJob,
+  diff = null,
 } = {}) {
   const row = lookupPipelineRow(key, id);
   if (!row) throw new Error('pipeline not found');
@@ -155,12 +205,15 @@ export async function generatePrDescription(key, id, {
   if (pick.stale) console.warn(`[worca] prDescriptionModel ${JSON.stringify(pick.stale)} cannot run here — PR descriptions use ${pick.model || 'the CLI default'}`);
   const model = pick.model || '';
 
-  const patch = await readFile(join(dir, DIFF_PATCH_FILE), 'utf8').catch(() => '');
-  const results = await readFile(join(dir, RESULTS_FILE), 'utf8').then(JSON.parse).catch(() => null);
+  const againstTarget = !!(diff && typeof diff.patch === 'string' && diff.patch);
+  const stored = await readFile(join(dir, RESULTS_FILE), 'utf8').then(JSON.parse).catch(() => null);
+  const patch = againstTarget ? diff.patch : await readFile(join(dir, DIFF_PATCH_FILE), 'utf8').catch(() => '');
+  // The target's file counts over the run's own; the review counts are the run's either way.
+  const results = againstTarget ? { summary: { ...(stored?.summary || {}), ...(diff.summary || {}) } } : stored;
   const reviews = readPipelineExtras(row.id).reviews || [];
 
   const prompt = buildPrDescriptionPrompt({
-    title: row.title, prompt: row.prompt, baseBranch, patch, results, reviews,
+    title: row.title, prompt: row.prompt, baseBranch, patch, results, reviews, againstTarget,
   });
   let costUsd = null;
   let usage = null;

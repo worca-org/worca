@@ -1041,7 +1041,7 @@ test('Generate with AI posts the run + base branch, reads "Generating…" while 
   await settle(ctx.window);
   assert.equal(describeCalls(ctx).length, 1);
   assert.deepEqual(JSON.parse(describeCalls(ctx)[0].opts.body),
-    { projectDir: '/tmp/proj', projectKey: KEY, id: ROW.id, baseBranch: 'feat/log-ux' });
+    { projectDir: '/tmp/proj', projectKey: KEY, id: ROW.id, baseBranch: 'feat/log-ux', baseRemote: 'origin' });
   assert.equal(genBtnOf(modal).disabled, true);
   assert.equal(genBtnOf(modal).textContent, 'Generating…');
   assert.equal(stopBtnOf(modal).hidden, false, 'a generation in flight can be stopped');
@@ -1149,6 +1149,97 @@ test('Stop or closing the modal aborts an in-flight generation; a late response 
   ]);
 });
 
+// The draft describes the diff against the target, so another target makes it stale: a draft nobody edited is
+// drafted again for the new one. Words the user wrote, or no draft at all, are left alone.
+const pickBase = (window, modal, v) => { const sel = baseSelOf(modal); sel.value = v; sel.dispatchEvent(new window.Event('change')); };
+const lastDescribe = (ctx) => JSON.parse(describeCalls(ctx).at(-1).opts.body);
+
+test('another target re-drafts a draft nobody edited: the new base and remote, no confirm, the text replaced', async () => {
+  const g = gatedDescribe();
+  const ctx = await bootShip({ remotes: CHAIN_REMOTES, arms: g.arm });
+  const { window } = ctx;
+  const modal = await openModal(ctx);
+  click(window, genBtnOf(modal)); await settle(window);
+  assert.deepEqual([lastDescribe(ctx).baseBranch, lastDescribe(ctx).baseRemote], ['dev', 'upstream']);
+  g.release({ ok: true, body: 'Into dev.' }); await settle(window, 6);
+
+  pickBase(window, modal, 'release'); await settle(window);
+  assert.equal(describeCalls(ctx).length, 2, 'the draft was for dev');
+  assert.equal(lastDescribe(ctx).baseBranch, 'release');
+  assert.equal(confirmOpen(window), false, 'its own draft is replaced without asking');
+  assert.equal(genBtnOf(modal).textContent, 'Generating…');
+  g.release({ ok: true, body: 'Into release.' }); await settle(window, 6);
+  assert.equal(descOf(modal).value, 'Into release.');
+
+  const remoteSel = modal.querySelector('.shipit-base-remote');
+  remoteSel.value = 'origin'; remoteSel.dispatchEvent(new window.Event('change')); await settle(window);
+  assert.equal(describeCalls(ctx).length, 3, 'another remote is another target');
+  assert.deepEqual([lastDescribe(ctx).baseBranch, lastDescribe(ctx).baseRemote], ['dev', 'origin'], 'the branch the pick landed on');
+  g.release({ ok: true, body: 'Into origin dev.' }); await settle(window, 6);
+  assert.equal(descOf(modal).value, 'Into origin dev.');
+});
+
+test('another target leaves the description alone when the user wrote it, edited the draft, or there is none', async () => {
+  await checkRows([
+    { name: 'no draft: nothing is generated', run: async () => {
+      const g = gatedDescribe();
+      const ctx = await bootShip({ remotes: CHAIN_REMOTES, arms: g.arm });
+      const modal = await openModal(ctx);
+      pickBase(ctx.window, modal, 'release'); await settle(ctx.window);
+      assert.equal(describeCalls(ctx).length, 0);
+      assert.equal(descOf(modal).value, '');
+    } },
+    { name: 'the user\'s own words: kept', run: async () => {
+      const g = gatedDescribe();
+      const ctx = await bootShip({ remotes: CHAIN_REMOTES, arms: g.arm });
+      const modal = await openModal(ctx);
+      typeInto(ctx.window, descOf(modal), 'my own words');
+      pickBase(ctx.window, modal, 'release'); await settle(ctx.window);
+      assert.equal(describeCalls(ctx).length, 0);
+      assert.equal(descOf(modal).value, 'my own words');
+    } },
+    { name: 'a draft the user edited: kept', run: async () => {
+      const g = gatedDescribe();
+      const ctx = await bootShip({ remotes: CHAIN_REMOTES, arms: g.arm });
+      const modal = await openModal(ctx);
+      click(ctx.window, genBtnOf(modal)); await settle(ctx.window);
+      g.release({ ok: true, body: 'Into dev.' }); await settle(ctx.window, 6);
+      typeInto(ctx.window, descOf(modal), 'Into dev. Plus my note.');
+      pickBase(ctx.window, modal, 'release'); await settle(ctx.window);
+      assert.equal(describeCalls(ctx).length, 1);
+      assert.equal(descOf(modal).value, 'Into dev. Plus my note.');
+      assert.equal(confirmOpen(ctx.window), false);
+    } },
+    { name: 'the same target picked again: nothing is generated', run: async () => {
+      const g = gatedDescribe();
+      const ctx = await bootShip({ remotes: CHAIN_REMOTES, arms: g.arm });
+      const modal = await openModal(ctx);
+      click(ctx.window, genBtnOf(modal)); await settle(ctx.window);
+      g.release({ ok: true, body: 'Into dev.' }); await settle(ctx.window, 6);
+      pickBase(ctx.window, modal, 'dev'); await settle(ctx.window);
+      assert.equal(describeCalls(ctx).length, 1);
+    } },
+  ]);
+});
+
+test('another target while a draft is in flight: that request is dropped and the draft starts again for the new one', async () => {
+  const g = gatedDescribe({ honorAbort: false });
+  const ctx = await bootShip({ remotes: CHAIN_REMOTES, arms: g.arm });
+  const { window } = ctx;
+  const modal = await openModal(ctx);
+  click(window, genBtnOf(modal)); await settle(window);
+  pickBase(window, modal, 'release'); await settle(window);
+  assert.equal(g.signals[0].aborted, true, 'the dev draft is abandoned');
+  assert.equal(describeCalls(ctx).length, 2);
+  assert.equal(lastDescribe(ctx).baseBranch, 'release');
+  assert.equal(genBtnOf(modal).textContent, 'Generating…');
+  g.releases[0]({ ok: true, body: 'Into dev, late.' }); await settle(window, 6);
+  assert.equal(descOf(modal).value, '', 'the answer for the old target writes nothing');
+  g.release({ ok: true, body: 'Into release.' }); await settle(window, 6);
+  assert.equal(descOf(modal).value, 'Into release.');
+  assert.equal(genBtnOf(modal).textContent, 'Generate');
+});
+
 // The autoGeneratePrDescription setting: the dialog runs Generate with AI itself once the remotes load.
 const appSettingsArm = (settings) => (url) => (url.endsWith('/api/settings') ? ok(settings) : null);
 const withArms = (...arms) => (url, opts, box) => arms.reduce((r, a) => r || a(url, opts, box), null);
@@ -1161,7 +1252,7 @@ test('autoGeneratePrDescription on: opening drafts once with the chosen base, no
   await settle(window, 6);
   assert.equal(describeCalls(ctx).length, 1, 'one draft per open');
   assert.deepEqual(JSON.parse(describeCalls(ctx)[0].opts.body),
-    { projectDir: '/tmp/proj', projectKey: KEY, id: ROW.id, baseBranch: 'feat/log-ux' });
+    { projectDir: '/tmp/proj', projectKey: KEY, id: ROW.id, baseBranch: 'feat/log-ux', baseRemote: 'origin' });
   assert.equal(confirmOpen(window), false, 'an empty description is never asked about');
   assert.equal(genBtnOf(modal).textContent, 'Generating…');
   assert.equal(stopBtnOf(modal).hidden, false, 'the automatic draft can be stopped');

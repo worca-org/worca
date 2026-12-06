@@ -294,6 +294,11 @@ A finished run's page offers **Create PR**. In the dialog you can edit the title
 **Generate** it, open the PR as a draft and turn on watching. Settings › Runs › **Pull requests** can draft the
 description as soon as the dialog opens.
 
+The generated description covers what the PR will show: the run's branch against the branch picked in **Into**, read
+fresh from that remote. So a run started from a feature branch and shipped into `main` describes the earlier work on
+that branch too. If you pick another target, a draft you have not edited is written again for it; your own words and
+an edited draft stay. When the target cannot be read, the draft covers the run's own changes.
+
 Worca then pushes the branch and opens the PR. On GitHub it uses the GitHub CLI (`gh`). On
 [Azure DevOps](azure-devops.md) it uses a personal access token, and on [Bitbucket Cloud](bitbucket.md) an access
 or API token. A run started from a GitHub issue closes the issue on merge, and a workspace run opens one linked PR
