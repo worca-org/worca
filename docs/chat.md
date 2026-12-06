@@ -182,31 +182,37 @@ Chat to build them then. More on the planning workflow in [Workflows](workflows.
 
 An answered proposal card folds into one line, in place:
 
-- **Started:** a status dot, what the run is doing (the step's name, or *Working*, *Paused*, *Done*, *Failed*…), the
-  run's title, where it is ("task 2 of 4", "1 of 4 plans") and its time, which ticks once a second while it works.
-  Then **Stop** (when it shows is below) and **View run**, which opens the run on the **Runs** page; a run sequence's
-  line says **View runs** and opens its group there. The line follows the run live, and re-reads it every 30 seconds
-  while the chat shows. Before the first read it shows the run's last known word (*Starting* without one); a run that
-  is gone reads *Run not found*, with no button; a start that failed after the run existed reads "Run failed:
-  {reason}". The chat posts no separate "Run started" row.
+- **Started:** the run's anchor, left at the place where you asked. A status dot, the words **Started run**, the
+  run's whole name (a long one takes a second line; it is never cut), then how the run ended or what it waits for:
+  *Needs you*, *Paused*, *Finished*, *Failed* or *Stopped* (nothing while it works). Then **Stop** (when it shows is
+  below) and **View run**, which opens the run on the **Runs** page; a run sequence's anchor reads **Started runs**,
+  says **View runs** and opens its group there. Only the dot is live: it breathes while the run works, stands still
+  when the run needs you, and is a check once the run is finished. The anchor says no step, no task count and no
+  time: the run's card beside the chat has them. It follows the run live, and re-reads it every 30 seconds while the
+  chat shows. A run that is gone reads *Not found*, with no button; a start that failed after the run existed reads
+  "Run failed: {reason}". The chat posts no separate "Run started" row.
 - **Declined** with the title and **Undo**, which puts the card back as it was proposed.
 - **Superseded** with the title and **See newer**, which scrolls to the newer proposal.
 - **Scheduled** · when, with **Edit**, which opens the Schedules page (Repeating for a series, Once otherwise).
 - **Not started** with the title, when the start failed before a run existed; the reason is the line's tooltip.
 
-A run the chat follows with track_run, and a pull request's fix run, get the same line in the conversation. There is
-no large run card any more: each run the chat follows also has its card beside the chat, which says where the run is,
-who works and on what, and what it waits for ([Widgets on screen](#widgets-on-screen)).
+A run the chat follows with track_run gets the same anchor, with the words **Tracking run**; a pull request's fix
+run reads **Started run**. There is no large run card any more: each run the chat follows also has its card beside
+the chat, which says where the run is, who works and on what, and what it waits for
+([Widgets on screen](#widgets-on-screen)).
 
-**Who works now, under the line.** While agents work in a run, they are listed right under that run's own line, so
-with several runs it is always clear whose they are. Each is two small lines: the step's name and its task ("Plan
-Invites"), then what the agent does at this moment ("Reading src/billing.mjs"), which changes as it moves on. An agent
-that waits for your answer stands still and reads "Waits for your answer". More than three in one run end with "+2
-more agents". When an agent stops, its entry goes; when nobody works (the run starts, is paused or has ended) there is
-only the line. The list says nothing about the steps: that is on the card beside the chat. For a run this tab does
-not follow live, the words are as new as the line's last read (every 30 seconds).
+**Who works now: the agents line.** While agents work in the runs this chat follows, one small line sits at the end
+of the chat, on top of the message box: "2 agents working · 2 runs". It is one line for all the runs, it stays in view
+while you scroll, and new messages go above it. When nobody works (the runs start, are paused or have ended) the line
+is gone. Press it and it opens like a console: each run is a heading, under it its agents ("Plan  Invites"), then the
+helpers each agent started, and under every one an arrow with what it does at this moment ("Read src/billing.mjs"),
+which changes as it moves on. Press a run's name there and the chat goes to that run's anchor, which lights up for a
+moment. While an agent waits for your answer the line stands still and says so first ("1 agent waits for you · 1
+working"). The line says nothing about the steps: that is on the card beside the chat. For a run this tab does not
+follow live, the words are as new as its last read (every 30 seconds).
 
-**Stop on the line.** It never shows for a run that was interrupted. For a run this browser tab follows live (it gets
+**Stop on the anchor.** It shows only while the pointer or the keyboard focus is on the anchor (always on a touch
+screen). It never shows for a run that was interrupted. For a run this browser tab follows live (it gets
 the run's frames), it shows while the run works, asks or is paused; for any other run, only while it is paused. It
 opens the run page's own *Stop this run?* warning, and stops that one run, also when the run is one of a group.
 A run sequence's line stops the member that works, under the same rule; the sequence then stops there.

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { runModel, groupModel, MENU_ACTIONS, HEAD_ACTIONS } from '../src/shared/run-model.mjs';
+import { runModel, groupModel, isFinishedState, MENU_ACTIONS, HEAD_ACTIONS } from '../src/shared/run-model.mjs';
 import { runRing } from '../src/shared/run-ring.mjs';
 import { buildRunsModel, renderRunsList, memberPrsOf } from '../ui/public/runs-list.mjs';
 import { createRunLineRow } from '../ui/public/chat/run-line-row.mjs';
@@ -90,9 +90,12 @@ test('§5.3 one model: list row, chat line and run page agree for every §2.1 st
         assertDot(f.dot, row, m.word, where);
       }
     }
-    // The chat's line says what the run page's head says (runLine's headline), so its state and dot are the model's.
+    // The chat's line is the run's anchor: its state is the model's and so is its dot's colour, but the dot is plain
+    // (the word after the name says Needs you or Failed, so no "?" or "!") and a bare check once the run is finished.
     assert.equal(line.state, row.state, 'line: state');
-    assertDot(line.dot, row, m.word, 'line');
+    if (isFinishedState(row.state)) {
+      assert.ok(line.dot.classList.contains('is-check') && line.dot.querySelector('svg.status-ic'), 'line: a finished run is a check');
+    } else assertDot(line.dot, { dot: row.dot, symbol: null }, m.word, 'line');
     assert.equal(page.text, statusText(m, { stageBar: row.bar }).text, 'page: the visible status text');
     for (const [where, t] of [['page', page.text], ['line', line.text]]) assert.doesNotMatch(t, /· step ·|^Step ·/, `${where}: no bare "step"`);
     if (row.state === 'working') assert.equal(page.text, m.barLine ? `Working · ${m.barLine}` : 'Working', 'the bar names the stage');

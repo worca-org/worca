@@ -73,10 +73,6 @@
 .chat-run-result-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .chat-run-result-link,.chat-run-result-act,.chat-run-result-open{flex:none;}
 .chat-run-sum{font-size:11px;line-height:16px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-/* C18: the run's line in the conversation (chat/run-line-row.mjs) adds its step and its time to the proposal card's line
-   (run-proposal-card.css): both muted, the time in tabular figures; the step gives way first. */
-.rpc-line-step{flex:0 1 auto;min-width:0;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.rpc-line-time{flex:none;font-size:var(--fs-meta);color:var(--ink-2);font-variant-numeric:tabular-nums;white-space:nowrap;}
 /* C19, D22: the live strip where the column has no room (chat/live-strip.mjs): one card like the widget cards (--panel,
    1px --line-2, the 12px corner, no shadow) above the chip, one 40px row button per run at work, three at most, then
    "+N more". A row is the run's agent (28px here), its title over its words, its cells or round, its time. */

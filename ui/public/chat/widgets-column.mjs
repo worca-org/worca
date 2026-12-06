@@ -22,12 +22,17 @@
 // A planning run's group docks a Plans card first (D23, C9's planRowsOf through the facts' `plansOf`): one row per plan
 // that run writes, a docked widget card Worca draws itself, so its fold stays in this tab and it has no ×; it shows once
 // a plan is known, and folded, its title and sub-line lead the card's sum line.
+// The agents that work now in the followed runs are one line on top of the message box (agents-line.mjs), the last
+// thing in the chat on every width, with the column shown, folded to a chip or closed: the panel hands its slot
+// (`agents`). A press on a run's name in it takes the conversation to that run's anchor (run-line-row.mjs) and lights
+// it for a moment.
 import { widgetView, bindTargets, widgetMark, aboutOf } from '../../../src/shared/chat-widgets/view.mjs';
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { createWidgetFacts } from './widget-facts.mjs';
 import { createRunCardFacts } from './run-card-facts.mjs';
 import { paintRunCard } from './run-card-view.mjs';
 import { paintLiveStrip, clearLiveStrip, isLive, headLiveOf, paintHeadLive, clearHeadLive } from './live-strip.mjs';
+import { agentsLineOf, createAgentsLine } from './agents-line.mjs';
 import { paintWidget, buttonLabel, buttonPressable } from './widget-card.mjs';
 import { widgetsMode, readClosed, setClosed } from './widgets-layout.mjs';
 import { keepFocus } from './keep-focus.mjs';
@@ -45,6 +50,8 @@ const followsUrl = (threadId) => `/api/ask/threads/${encodeURIComponent(threadId
 const groupUrl = (threadId, key) => `${widgetsUrl(threadId)}/groups/${encodeURIComponent(key).replace(/%3A/gi, ':')}`;
 /** How long after a frame that may change what the chat follows the follows are read again (C10). */
 const FOLLOWS_AFTER_MS = 400;
+/** How long a run's anchor stays lit after a press on its name in the agents line. */
+const ANCHOR_LIT_MS = 1600;
 /** What a run card's status line loses to the column's width: the group's outline and padding (2 + 8, each side) and
  *  the card's border and padding (1 + 16, each side). */
 const LINE_INSET = 2 * (2 + 8) + 2 * (1 + 16);
@@ -96,10 +103,11 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
 
   /**
    * @param {{ page: HTMLElement, column: HTMLElement, scrim: HTMLElement|null, chip: HTMLElement|null, head: HTMLElement|null,
-   *   strip?: HTMLElement|null, live?: HTMLElement|null }} slots  `strip`: the live strip's host, beside the chip (C19);
-   *   `live`: the head's label (`span.chat-head-live`)
+   *   strip?: HTMLElement|null, live?: HTMLElement|null, agents?: HTMLElement|null }} slots  `strip`: the live strip's
+   *   host, beside the chip (C19); `live`: the head's label (`span.chat-head-live`); `agents`: the agents line's host, on
+   *   top of the message box
    * @param {object} ctx  the panel's: doc, win, threadId(), view(), host(), chatsPushWidth(), watch(fn),
-   *   announce(text), attachment(id), revealCard(cardId), revealQuestion(ref), closeChats()
+   *   announce(text), attachment(id), revealCard(cardId), revealQuestion(ref), revealNode(el), closeChats()
    */
   function mount(slots, ctx) {
     const { page, column } = slots;
@@ -108,6 +116,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
     const head = slots.head || null;
     const strip = slots.strip || null;
     const liveLabel = slots.live || null;
+    const agentsHost = slots.agents || null;
     const doc = ctx.doc;
     let destroyed = false;
     let gen = 0;                 // the newest load; an older answer is dropped
@@ -135,6 +144,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
     let stripKeys = new Set();   // the follow keys the strip shows a row of now
     let lineW = 0;               // the width last given to the run cards' status lines
     let refollow = null;         // the timer of a follows read that is due
+    let lit = null;              // { el, timer }: the anchor's card lit by a press in the agents line
     const keeper = keepFocus(column, doc);
 
     // The bound rows' facts; a change repaints the cards whose view changed (paint compares each view's JSON).
@@ -144,7 +154,10 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
     const runFacts = createRunCardFacts({ runStore, fetch, now, doc,
       onChange: () => { if (!destroyed && thread) paint(); },
       canCreatePr: () => { try { return !!controls && typeof controls.prHost === 'function' && controls.prHost() !== false; } catch { return false; } },
-      shown: (f) => groupShown(f.key) || stripShown(f.key) });
+      shown: (f) => groupShown(f.key) || stripShown(f.key) || agentsShown() });
+    // The agents that work now (agents-line.mjs): one line in the panel's slot, painted with every paint of the column.
+    const agentsLine = agentsHost ? createAgentsLine(doc, { onJump: (key) => jumpToAnchor(key) }) : null;
+    if (agentsLine) agentsHost.replaceChildren(agentsLine.el);
     const visible = () => (data ? data.widgets.filter((w) => w && !hiding.has(w.id)) : []);
     const shownFollows = () => follows || [];
     const say = (o) => notify({ ...o, subject: chatSubject(thread) });
@@ -386,6 +399,8 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       groups.clear();
       for (const c of planCards.values()) c.el.remove();
       planCards.clear();
+      if (agentsLine) agentsLine.paint(null);
+      unlight();
       live.want([]);
       runFacts.want([]);
     }
@@ -627,7 +642,62 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
         if (at !== el) column.insertBefore(el, at);
         prev = el;
       }
+      paintAgents(fl);
       setMode();
+    }
+
+    // ---- the agents line: who works now in the followed runs, the last thing in the chat
+    function paintAgents(fl) {
+      if (!agentsLine) return;
+      const runs = thread && ctx.view() === 'thread'
+        ? fl.filter((f) => !f.ended).map((f) => ({ key: f.key, title: String(f.title ?? ''), agents: runFacts.agentsOf(f) })) : [];
+      agentsLine.paint(agentsLineOf(runs));
+    }
+
+    /** Whether the agents line is on screen now (the facts' tick asks, so what an agent does keeps moving). */
+    function agentsShown() {
+      return !!agentsLine && agentsLine.shown() && agentsHost.isConnected && !agentsHost.closest('.hidden, [hidden]');
+    }
+
+    /** The anchor of a followed run in the conversation: the one in the card the follow names (the place where the
+     *  person asked), else the line its row stamps with the run (`data-run`, the live id in `data-live-run`; a
+     *  sequence's with the sequence). */
+    function anchorOf(f) {
+      if (f.cardId) {
+        const card = [...page.querySelectorAll('[data-card-id]')].find((n) => n.dataset.cardId === f.cardId) || null;
+        const own = card ? card.querySelector('.rpc-anchor') : null;
+        if (own) return own;
+      }
+      const ids = runFacts.runsOf(f);
+      for (const a of page.querySelectorAll('.rpc-anchor')) {
+        const d = a.dataset;
+        if ((d.run && ids.has(d.run)) || (d.liveRun && ids.has(d.liveRun)) || (f.sequence && d.sequence === f.sequence)) return a;
+      }
+      return null;
+    }
+
+    function unlight() {
+      if (!lit) return;
+      clearTimeout(lit.timer);
+      lit.el.removeAttribute('data-lit');
+      lit = null;
+    }
+
+    /** A press on a run's name in the agents line: the conversation goes to that run's anchor, lit for a moment. With
+     *  no anchor on screen (an older part of the chat that is not loaded) nothing moves. */
+    function jumpToAnchor(key) {
+      const f = shownFollows().find((x) => x.key === key);
+      if (destroyed || !f) return;
+      const a = anchorOf(f);
+      if (!a || a.closest('[hidden]')) return;
+      // The panel scrolls there as the reader's own scroll (the pin to the end would undo a plain one).
+      let moved = false;
+      try { moved = typeof ctx.revealNode === 'function' && ctx.revealNode(a) === true; } catch { /* the panel's own trouble */ }
+      if (!moved && typeof a.scrollIntoView === 'function') a.scrollIntoView({ block: 'center' });
+      unlight();
+      const el = a.closest('.rpc-card') || a;
+      el.setAttribute('data-lit', 'true');
+      lit = { el, timer: setTimeout(() => { if (lit && lit.el === el) unlight(); }, ANCHOR_LIT_MS) };
     }
 
     /** Whether a group's card is on screen now: in the column, or in the open sheet (the facts' tick asks). */
@@ -953,6 +1023,8 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
         if (chip) { chip.replaceChildren(); chip.hidden = true; chipParts = null; }
         if (strip) { clearLiveStrip(strip); strip.hidden = true; }
         clearHeadLive(liveLabel);
+        unlight();
+        if (agentsLine) agentsLine.el.remove();
         if (ro) { ro.disconnect(); ro = null; }
         try { unwatch(); } catch { /* the panel's own trouble */ }
         keeper.destroy();

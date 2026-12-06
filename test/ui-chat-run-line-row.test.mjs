@@ -1,7 +1,9 @@
-// test/ui-chat-run-line-row.test.mjs — chat flow plan C18: a run's one line in the conversation. The word and the step
-// the card beside the chat says, the time, Stop by the old card's rule (a run this tab has live while it works, asks or
-// is paused; any other run only while paused; never an interrupted one), View run, a sequence's View runs, a run that
-// is gone, and the three data attributes the moment track reads. Also the run source the line reads (run-source.mjs).
+// test/ui-chat-run-line-row.test.mjs — chat flow plan C18: a run's anchor in the conversation. The word that never
+// changes (Started run, Tracking run, Started runs), the whole name, how the run ended or what it waits for, the dot
+// (a check once finished), Stop by the old card's rule (a run this tab has live while it works, asks or is paused; any
+// other run only while paused; never an interrupted one), View run, a sequence's View runs, a run that is gone, the
+// run it stamps for the agents line's jump, and the three data attributes the moment track reads. Also the run source
+// the line reads (run-source.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -64,64 +66,111 @@ function makeCtx({ runs = new Map(), fetch = null, readSequence = null } = {}) {
   return { dom, doc, ctx, rec, runs, controls, poke: (id, type) => { for (const fn of [...listeners]) fn(id, type); } };
 }
 
-async function line(t, { ident = { runId: RUN_ID, pipelineId: PID, projectKey: 'acme-0001' }, link = null, controls = t.controls, now } = {}) {
-  const r = createRunLineRow({ doc: t.doc, win: t.dom.window, ctx: t.ctx, controls, ident, link, title: 'Fix the login bug', ...(now ? { now } : {}) });
+async function line(t, { ident = { runId: RUN_ID, pipelineId: PID, projectKey: 'acme-0001' }, link = null, controls = t.controls, now, asked, title = 'Fix the login bug' } = {}) {
+  const r = createRunLineRow({ doc: t.doc, win: t.dom.window, ctx: t.ctx, controls, ident, link, title, ...(asked ? { asked } : {}), ...(now ? { now } : {}) });
   t.doc.getElementById('m').appendChild(r.el);
   await settle();
   const q = (s) => r.el.querySelector(s);
-  return { row: r, el: r.el, q, words: () => [q('.rpc-line-word').textContent, q('.rpc-line-step').textContent, q('.rpc-line-time').textContent] };
+  /** The anchor's words: the fixed word, then how the run ended ('' while it works). */
+  return { row: r, el: r.el, q, words: () => [q('.rpc-line-word').textContent, q('.rpc-line-end').hidden ? '' : q('.rpc-line-end').textContent],
+    dot: () => q('.status-dot').className };
 }
 const shown = (b) => !!b && !b.hidden;
 
-test('the markup: p.rpc-line[data-line=started] with the dot, the word, the title, the step, the time, Stop and View run', async () => {
+test('the markup: p.rpc-line.rpc-anchor[data-line=started] with the dot, the word, the name, the end, Stop and View run', async () => {
   const t = makeCtx({ runs: new Map([[RUN_ID, snap('running')]]) });
   const l = await line(t);
   assert.equal(l.el.tagName, 'P');
+  assert.equal(l.el.className, 'rpc-line rpc-anchor');
   assert.equal(l.el.dataset.line, 'started');
   assert.deepEqual([...l.el.children].map((c) => c.className.split(' ').find((k) => k.startsWith('rpc-line') || k === 'status-dot')),
-    ['status-dot', 'rpc-line-word', 'rpc-line-title', 'rpc-line-step', 'rpc-line-time', 'rpc-line-stop', 'rpc-line-act']);
+    ['status-dot', 'rpc-line-word', 'rpc-line-title', 'rpc-line-end', 'rpc-line-stop', 'rpc-line-act']);
   assert.equal(l.q('.rpc-line-title').textContent, 'Fix the login bug');
   assert.equal(l.q('.rpc-line-stop').textContent, 'Stop');
   assert.equal(l.q('.rpc-line-act').textContent, 'View run');
   assert.ok(l.q('.rpc-line-stop').classList.contains('link-btn') && l.q('.rpc-line-act').classList.contains('link-btn'));
   assert.equal(l.q('.rpc-line-stop').type, 'button');
+  assert.equal(l.el.querySelector('.rpc-line-step, .rpc-line-time, .rpc-agents'), null, 'no step, no time, no agents: the card and the agents line say them');
 });
 
-test('it says the step and the time: Planning · 1 of 4 plans · 3:20', async () => {
-  const view = { id: SEQ_ID, title: 'Team accounts', state: 'working', grow: { state: 'pending', workflowId: 'wf_build' },
-    members: [{ position: 1, title: 'Plan: Team accounts', state: 'working', run: 'p_plan01', plans: true, dependsOn: [] }] };
-  const planning = { source: 'live', runId: 'r-plan', pipelineId: 'p_plan01', status: 'running', terminal: false,
-    run: { stepper: PLANNER, status: 'running', steps: [row('n_read', 1), slice(1, 'done'), slice(2, 'start')],
-      active: [{ nodeId: 'n_write', executionId: 'x:n_write:1' }], elapsedMs: 200_000 } };
-  const t = makeCtx({ runs: new Map([['r-plan', planning]]), readSequence: () => view });
-  const l = await line(t, { ident: { sequenceId: SEQ_ID } });
-  assert.deepEqual(t.rec.reads, [SEQ_ID]);
-  assert.deepEqual(l.words(), ['Planning', '1 of 4 plans', '3:20']);
-  assert.equal(l.el.dataset.text, 'Planning · 1 of 4 plans');
-  assert.equal(l.el.dataset.state, 'working');
-  // A run (not a sequence) with a manifest says its status line's headline: the step's label and where it is.
-  const r = makeCtx({ runs: new Map([[RUN_ID, snap('running', { run: planning.run })]]) });
-  const one = await line(r);
-  assert.deepEqual(one.words(), ['Write the plans', 'task 2 of 4', '3:20']);
-  // Without a manifest: runModel's word and no step.
-  const plain = makeCtx({ runs: new Map([[RUN_ID, snap('running', { run: { elapsedMs: 65_000 } })]]) });
-  const p = await line(plain);
-  assert.deepEqual(p.words(), ['Working', '', '1:05']);
-  assert.equal(p.q('.rpc-line-step').hidden, true);
+test('the word is what was asked here and never changes: Started run, Tracking run, Started runs', async () => {
+  const t = makeCtx({ runs: new Map([[RUN_ID, snap('running')]]) });
+  const l = await line(t);
+  assert.deepEqual(l.words(), ['Started run', '']);
+  assert.equal(l.el.dataset.text, 'Started run');
+  for (const status of ['paused', 'done', 'error', 'stopped']) {
+    t.runs.set(RUN_ID, snap(status));
+    t.poke(RUN_ID, 'state');
+    assert.equal(l.words()[0], 'Started run', status);
+  }
+  const tracked = await line(makeCtx({ runs: new Map([[RUN_ID, snap('running')]]) }), { asked: 'tracking' });
+  assert.deepEqual(tracked.words(), ['Tracking run', '']);
+  assert.equal(tracked.el.dataset.text, 'Tracking run');
+  // A step with a manifest, tasks and a clock: the anchor says none of it.
+  const planning = { stepper: PLANNER, status: 'running', steps: [row('n_read', 1), slice(1, 'done'), slice(2, 'start')],
+    active: [{ nodeId: 'n_write', executionId: 'x:n_write:1' }], elapsedMs: 200_000 };
+  const busy = await line(makeCtx({ runs: new Map([[RUN_ID, snap('running', { run: planning })]]) }));
+  assert.equal(busy.el.textContent, 'Started runFix the login bugStopView run');
+  const view = { id: SEQ_ID, title: 'Team accounts', state: 'working', members: [{ position: 1, title: 'Roles', state: 'working', run: 'p_m1' }] };
+  const seq = await line(makeCtx({ readSequence: () => view }), { ident: { sequenceId: SEQ_ID } });
+  assert.deepEqual(seq.words(), ['Started runs', '']);
 });
 
-test('the time ticks once a second through update(), and an hour reads 1h 12m', async () => {
-  let at = 1_000_000;
-  const s = snap('running', { run: { elapsedMs: 10_000, elapsedSince: 1_000_000 } });
-  const t = makeCtx({ runs: new Map([[RUN_ID, s]]) });
-  const l = await line(t, { now: () => at });
-  assert.equal(l.words()[2], '0:10');
-  at += 1000;
-  l.row.update();
-  assert.equal(l.words()[2], '0:11');
-  at += 72 * 60_000;
-  l.row.update();
-  assert.equal(l.words()[2], '1h 12m');
+test('only the dot is live: it breathes while the run works, stands still when it needs you, and is a check once finished', async () => {
+  const of = async (status, extra = {}) => line(makeCtx({ runs: new Map([[RUN_ID, snap(status, extra)]]) }));
+  const working = await of('running');
+  assert.match(working.dot(), /\bis-pulse\b/);
+  assert.equal(working.q('.status-dot').childElementCount, 0, 'a plain dot');
+  const asks = await of('running', { pendingQuestion: { id: 'q1' } });
+  assert.doesNotMatch(asks.dot(), /is-pulse|has-sym/, 'still, and plain: the end word says Needs you');
+  assert.match(asks.dot(), /\bis-amber\b/);
+  const failed = await of('error');
+  assert.doesNotMatch(failed.dot(), /is-pulse|has-sym/);
+  assert.match(failed.dot(), /\bis-red\b/);
+  const done = await of('done');
+  assert.match(done.dot(), /\bis-check\b.*\bhas-ic\b/);
+  assert.ok(done.q('.status-dot > svg'), 'the check');
+  // A finished run whose pull request was never read keeps the muted look: never a check.
+  const unknown = await of('done', { prUnknown: true });
+  assert.doesNotMatch(unknown.dot(), /\bis-check\b/);
+});
+
+test('the end word: Needs you, Paused, Finished, Failed, Stopped; nothing while the run starts or works', async () => {
+  const of = async (status, extra = {}) => {
+    const l = await line(makeCtx({ runs: new Map([[RUN_ID, snap(status, extra)]]) }));
+    return [l.words()[1], l.q('.rpc-line-end').dataset.tone, l.el.dataset.text];
+  };
+  assert.deepEqual(await of('starting'), ['', '', 'Started run']);
+  assert.deepEqual(await of('running'), ['', '', 'Started run']);
+  assert.deepEqual(await of('running', { pendingQuestion: { id: 'q1' } }), ['Needs you', 'ask', 'Started run · Needs you']);
+  assert.deepEqual(await of('paused'), ['Paused', 'quiet', 'Started run · Paused']);
+  assert.deepEqual(await of('done'), ['Finished', 'done', 'Started run · Finished']);
+  assert.deepEqual(await of('error'), ['Failed', 'failed', 'Started run · Failed']);
+  assert.deepEqual(await of('stopped'), ['Stopped', 'quiet', 'Started run · Stopped']);
+  assert.deepEqual(await of('done', { prUnknown: true }), ['Finished', 'quiet', 'Started run · Finished'], 'never read as ready');
+});
+
+test('the name is whole: the row writes it as it is, and update() can rename it', async () => {
+  const long = 'Combined run cards redesign: the group page card, the line of runs and the group row in the Runs list';
+  const t = makeCtx({ runs: new Map([[RUN_ID, snap('running')]]) });
+  const l = await line(t, { title: long });
+  assert.equal(l.q('.rpc-line-title').textContent, long);
+  l.row.update({ title: 'Renamed' });
+  assert.equal(l.q('.rpc-line-title').textContent, 'Renamed');
+});
+
+test('it stamps its run for the jump from the agents line: the pipeline, the live run, a sequence', async () => {
+  const t = makeCtx({ runs: new Map([[RUN_ID, snap('running')]]) });
+  const l = await line(t);
+  assert.deepEqual([l.el.dataset.run, l.el.dataset.liveRun], [PID, RUN_ID]);
+  // Before its pipeline is known: the live run alone; the link brings the pipeline.
+  const u = makeCtx();
+  const n = await line(u, { ident: { runId: RUN_ID, pipelineId: null } });
+  assert.deepEqual([n.el.dataset.run, n.el.dataset.liveRun], [undefined, RUN_ID]);
+  n.row.update({ link: { runId: RUN_ID, pipelineId: PID } });
+  assert.equal(n.el.dataset.run, PID);
+  const seq = await line(makeCtx({ readSequence: () => null }), { ident: { sequenceId: SEQ_ID } });
+  assert.deepEqual([seq.el.dataset.sequence, seq.el.dataset.run], [SEQ_ID, undefined]);
 });
 
 test("Stop shows while a run this tab has live works, asks or is paused, and calls the stop control with the run's ref (its project and branch)", async () => {
@@ -185,15 +234,11 @@ test('View run calls openRun with the run, its pipeline, its project and its wor
   assert.deepEqual(u.rec.opened[0].ref, { runId: RUN_ID, pipelineId: null, projectKey: NO_PROJECT_KEY, workspaceId: null });
 });
 
-test('a finished run has no Stop and a fixed time `31m 02s`', async () => {
-  let at = 5_000_000;
+test('a finished run has no Stop and reads Finished; its owner stops its re-reads', async () => {
   const t = makeCtx({ runs: new Map([[RUN_ID, snap('done', { run: { elapsedMs: 31 * 60_000 + 2000 } })]]) });
-  const l = await line(t, { now: () => at });
-  assert.equal(l.words()[2], '31m 02s');
+  const l = await line(t);
+  assert.deepEqual(l.words(), ['Started run', 'Finished']);
   assert.equal(shown(l.q('.rpc-line-stop')), false);
-  at += 60_000;
-  l.row.update();
-  assert.equal(l.words()[2], '31m 02s', 'it stands still');
   assert.equal(l.row.finished(), true);
 });
 
@@ -206,7 +251,10 @@ test("a sequence's row says View runs and opens `#group/<id>`; its Stop stops th
   assert.equal(act.tagName, 'A');
   assert.equal(act.textContent, 'View runs');
   assert.equal(act.getAttribute('href'), `#group/${SEQ_ID}`);
-  assert.deepEqual(l.words().slice(0, 2), ['Working', 'run 1 of 2']);
+  assert.deepEqual(t.rec.reads, [SEQ_ID]);
+  assert.deepEqual(l.words(), ['Started runs', '']);
+  assert.equal(l.el.dataset.state, 'working');
+  assert.match(l.dot(), /\bis-pulse\b/);
   assert.equal(shown(l.q('.rpc-line-stop')), true);
   click(l.q('.rpc-line-stop'));
   assert.equal(t.rec.stops[0].ref.pipelineId, 'p_m1');
@@ -222,38 +270,54 @@ test("a sequence's row says View runs and opens `#group/<id>`; its Stop stops th
   const paused = { ...view, state: 'needs-you', members: [{ position: 1, title: 'Roles', state: 'paused', run: 'p_m9' }] };
   const p = makeCtx({ readSequence: () => paused });
   const pl = await line(p, { ident: { sequenceId: SEQ_ID } });
-  assert.equal(pl.q('.rpc-line-word').textContent, 'Needs you');
+  assert.deepEqual(pl.words(), ['Started runs', 'Needs you']);
+  assert.doesNotMatch(pl.dot(), /is-pulse/, 'it stands still');
   assert.equal(shown(pl.q('.rpc-line-stop')), true);
   click(pl.q('.rpc-line-stop'));
   assert.equal(p.rec.stops[0].ref.status, 'paused');
   assert.equal(p.rec.stops[0].ref.pipelineId, 'p_m9');
 });
 
-test('a run that is gone reads `Run not found`', async () => {
+test("a sequence's end: Stopped when it stopped or was canceled, Finished with a check once every run is built", async () => {
+  const of = async (state) => {
+    const view = { id: SEQ_ID, title: 'Team', state, members: [{ position: 1, title: 'Roles', state: state === 'done' ? 'done' : 'stopped', run: 'p_m1' }] };
+    const l = await line(makeCtx({ readSequence: () => view }), { ident: { sequenceId: SEQ_ID } });
+    return [l.words()[1], l.el.dataset.state, /\bis-check\b/.test(l.dot()), l.row.finished()];
+  };
+  assert.deepEqual(await of('stopped'), ['Stopped', 'stopped', false, false]);
+  assert.deepEqual(await of('canceled'), ['Stopped', 'canceled', false, true]);
+  assert.deepEqual(await of('done'), ['Finished', 'done', true, true]);
+  assert.deepEqual(await of('waiting'), ['', 'waiting', false, false]);
+});
+
+test('a run that is gone reads Not found, with nothing to open', async () => {
   const t = makeCtx();
   const l = await line(t, { link: { runId: RUN_ID, pipelineId: PID, status: 'done' } });
   assert.deepEqual(t.rec.fetches, [`/api/ask/runs/${PID}`]);
-  assert.equal(l.q('.rpc-line-word').textContent, 'Run not found');
+  assert.deepEqual(l.words(), ['Started run', 'Not found']);
   assert.equal(shown(l.q('.rpc-line-act')), false);
   assert.equal(shown(l.q('.rpc-line-stop')), false);
-  // A link that has not ended: a run with no row yet, its link's own word.
+  // A link that has not ended: a run with no row yet, its link's own state.
   const w = await line(makeCtx(), { link: { runId: RUN_ID, pipelineId: PID, status: 'paused' } });
-  assert.equal(w.q('.rpc-line-word').textContent, 'Paused');
+  assert.deepEqual(w.words(), ['Started run', 'Paused']);
   assert.equal(shown(w.q('.rpc-line-act')), true);
   const s = await line(makeCtx(), { link: { runId: RUN_ID, pipelineId: PID } });
-  assert.equal(s.q('.rpc-line-word').textContent, 'Starting');
+  assert.deepEqual(s.words(), ['Started run', '']);
+  assert.equal(s.el.dataset.state, 'starting');
 });
 
-test('a read that fails keeps the last words; a failed block says Run failed: {error}', async () => {
+test('a read that fails keeps the last words; a start that failed says why: Run failed: {error}', async () => {
   const t = makeCtx({ fetch: () => ({ status: 200, body: { state: { id: PID, status: 'paused' } } }) });
   const l = await line(t);
-  assert.equal(l.q('.rpc-line-word').textContent, 'Paused');
+  assert.equal(l.words()[1], 'Paused');
   t.ctx.fetch = async () => { throw new Error('offline'); };
   l.row.update({ reread: true });
   await settle();
-  assert.equal(l.q('.rpc-line-word').textContent, 'Paused');
+  assert.equal(l.words()[1], 'Paused');
   l.row.update({ block: { state: 'failed', runId: RUN_ID, error: 'the worktree is gone' } });
-  assert.equal(l.q('.rpc-line-step').textContent, 'Run failed: the worktree is gone');
+  assert.equal(l.words()[1], 'Run failed: the worktree is gone');
+  assert.equal(l.q('.rpc-line-end').dataset.tone, 'failed');
+  assert.equal(l.el.dataset.text, 'Started run · Run failed: the worktree is gone');
 });
 
 test('the moment track reads its state, its text and its unknown pull request from the row', async () => {
@@ -279,14 +343,14 @@ test('frames of its run repaint it at once; a log frame does not; destroy ends t
   const t = makeCtx();
   const l = await line(t);
   assert.equal(t.rec.subs, 1);
-  assert.equal(l.q('.rpc-line-word').textContent, 'Starting');
+  assert.equal(l.el.dataset.state, 'starting');
   t.runs.set(RUN_ID, snap('running'));
   t.poke(RUN_ID, 'log');
-  assert.equal(l.q('.rpc-line-word').textContent, 'Starting');
+  assert.equal(l.el.dataset.state, 'starting');
   t.poke('another-run', 'state');
-  assert.equal(l.q('.rpc-line-word').textContent, 'Starting');
+  assert.equal(l.el.dataset.state, 'starting');
   t.poke(RUN_ID, 'state');
-  assert.equal(l.q('.rpc-line-word').textContent, 'Working');
+  assert.equal(l.el.dataset.state, 'working');
   l.row.destroy();
   assert.equal(t.rec.unsubs, 1);
 });
@@ -305,15 +369,25 @@ test('focusables() hands out the shown buttons; a repaint keeps them, so the foc
   assert.deepEqual(l.row.focusables(), [l.q('.rpc-line-act')]);
 });
 
-test('buildRunLineCard: a track_run card is the line in an .rpc-card; its tick and its link', async () => {
+test('a run this tab no longer holds keeps its words', async () => {
+  const t = makeCtx({ runs: new Map([[RUN_ID, snap('paused')]]) });
+  const l = await line(t);
+  assert.equal(l.words()[1], 'Paused');
+  t.runs.delete(RUN_ID);
+  l.row.update();
+  assert.equal(l.words()[1], 'Paused', 'the line keeps what it said');
+});
+
+test('buildRunLineCard: a track_run card is the anchor alone in an .rpc-card, and reads Tracking run; its tick and its link', async () => {
   const t = makeCtx({ runs: new Map([[RUN_ID, snap('running')]]) });
   let link = null;
   t.ctx.runLinkFor = () => link;
   const block = { kind: 'card', id: 'card_00000002', state: 'started', card: { type: 'progress', pipelineId: PID, runId: null, projectKey: 'acme-0001', title: 'Tracked' } };
   const made = buildRunLineCard(block, t.ctx, { controls: t.controls });
   assert.ok(made.el.classList.contains('rpc-card'));
+  assert.deepEqual([...made.el.children].map((c) => `${c.tagName.toLowerCase()}.${c.className}`), ['p.rpc-line rpc-anchor']);
   assert.equal(made.el.querySelector('.rpc-line[data-line="started"] .rpc-line-title').textContent, 'Tracked');
-  assert.equal(made.el.querySelector('.rpc-line-word').textContent, 'Working');
+  assert.equal(made.el.querySelector('.rpc-line-word').textContent, 'Tracking run');
   assert.equal(typeof made.handle.tick, 'function');
   link = { runId: 'another-live-id', pipelineId: PID };
   made.handle.linkChanged();
@@ -321,163 +395,21 @@ test('buildRunLineCard: a track_run card is the line in an .rpc-card; its tick a
   assert.equal(t.rec.unsubs, 1);
 });
 
-// ---- who works now: the agents under the run's line ----
-
-/** A task agent of the fan-out step, at work. */
-const agent = (t, title) => row('n_write', 1, { executionId: `x:n_write:1:p1t${t}`, kind: 'task', taskId: `t${t}`, title,
-  phaseOrdinal: 1, taskIndex: t, taskTotal: 5, parentExecutionId: 'x:n_write:1', status: 'start' });
-/** A run this tab has live, with `n` task agents at work (or the rows given) and what each does. */
-function atWork(agents, { activity = {}, status = 'running', ...extra } = {}) {
-  const rows = typeof agents === 'number' ? Array.from({ length: agents }, (_, i) => agent(i + 1, `Plan ${i + 1}`)) : agents;
-  return snap(status, { ...extra, run: { stepper: PLANNER, status, steps: [row('n_read', 1), ...rows],
-    active: [{ nodeId: 'n_write', executionId: 'x:n_write:1' }], elapsedMs: 200_000, activity } });
-}
-const entries = (list) => [...list.querySelectorAll('li.rpc-agent')];
-const said = (list) => entries(list).map((li) => [li.querySelector('.rpc-agent-name').textContent,
-  li.querySelector('.rpc-agent-item').textContent, li.querySelector('.rpc-agent-doing').textContent]);
-
-test('the agents list is a ul.rpc-agents the row hands out, named, and hidden while nobody works', async () => {
-  const t = makeCtx({ runs: new Map([[RUN_ID, snap('running')]]) });
-  const l = await line(t);
-  const list = l.row.agents;
-  assert.equal(list.tagName, 'UL');
-  assert.equal(list.className, 'rpc-agents');
-  assert.equal(list.getAttribute('aria-label'), 'Agents working now');
-  assert.equal(list.hidden, true);
-  assert.equal(list.children.length, 0);
-  assert.equal(list.hasAttribute('aria-live'), false, 'never read out as it moves');
+test('buildRunLineCard: a run the app started from here (a fix, a feature, a proposal) reads Started run', async () => {
+  const word = (card, extra = {}) => {
+    const t = makeCtx({ runs: new Map([[RUN_ID, snap('running')]]) });
+    const made = buildRunLineCard({ kind: 'card', id: 'card_00000004', state: 'started', card, ...extra }, t.ctx, { controls: t.controls });
+    const w = made.el.querySelector('.rpc-line-word').textContent;
+    made.dispose();
+    return w;
+  };
+  const tracked = { type: 'progress', pipelineId: PID, runId: null, projectKey: 'acme-0001', title: 'T' };
+  assert.equal(word({ ...tracked, fix: { pr: 3 } }), 'Started run');
+  assert.equal(word({ ...tracked, feature: { seq: 1, id: 'f', title: 'Seats' } }), 'Started run');
+  assert.equal(word({ title: 'Fix', projectKey: 'acme-0001' }, { runId: RUN_ID }), 'Started run', 'a proposal that started');
 });
 
-test('an agent at work: its step, its task and what it does now', async () => {
-  const t = makeCtx({ runs: new Map([[RUN_ID, atWork([agent(2, 'Invites')],
-    { activity: { 'x:n_write:1:p1t2': { text: 'Read src/billing.mjs', desc: '', at: 1 } } })]]) });
-  const l = await line(t);
-  const list = l.row.agents;
-  assert.equal(list.hidden, false);
-  assert.deepEqual(said(list), [['Write the plans', 'Invites', 'Reading src/billing.mjs']]);
-  const li = entries(list)[0];
-  assert.equal(li.dataset.key, 'x:n_write:1:p1t2');
-  assert.equal(li.classList.contains('is-still'), false);
-  assert.equal(li.querySelector('.rpc-agent-dot').getAttribute('aria-hidden'), 'true');
-  assert.equal(li.querySelector('.rpc-agent-elbow').getAttribute('aria-hidden'), 'true');
-  assert.equal(li.querySelector('.rpc-agent-who').textContent, 'Write the plans Invites', 'read as two words');
-  assert.equal(list.querySelector('button, a'), null, 'nothing to press');
-});
-
-test("a step's own agent has no task; with no tool line yet it reads Working", async () => {
-  const s = snap('running', { run: { stepper: PLANNER, status: 'running', steps: [row('n_read', 1, { status: 'start' })],
-    active: [{ nodeId: 'n_read', executionId: 'x:n_read:1' }] } });
-  const t = makeCtx({ runs: new Map([[RUN_ID, s]]) });
-  const l = await line(t);
-  assert.deepEqual(said(l.row.agents), [['Read the task', '', 'Working']]);
-  assert.equal(l.row.agents.querySelector('.rpc-agent-item').hidden, true);
-});
-
-test('the words follow the agent: a new tool line swaps the text and keeps the entry', async () => {
-  const s = atWork([agent(1, 'Roles')], { activity: { 'x:n_write:1:p1t1': { text: 'Read a.mjs', desc: '', at: 1 } } });
-  const t = makeCtx({ runs: new Map([[RUN_ID, s]]) });
-  const l = await line(t);
-  const before = entries(l.row.agents)[0];
-  s.run.activity['x:n_write:1:p1t1'] = { text: 'Bash npm test', desc: 'Run the invite tests', at: 2 };
-  l.row.update();                                    // the panel's one-second tick
-  assert.deepEqual(said(l.row.agents), [['Write the plans', 'Roles', 'Running the invite tests']]);
-  assert.equal(entries(l.row.agents)[0], before, 'the same entry: its motion does not start again');
-});
-
-test('more than three agents: the three newest, then how many more', async () => {
-  const t = makeCtx({ runs: new Map([[RUN_ID, atWork(5)]]) });
-  const l = await line(t);
-  const list = l.row.agents;
-  assert.deepEqual(said(list).map((x) => x[1]), ['Plan 5', 'Plan 4', 'Plan 3']);
-  const more = list.querySelector('li.rpc-agents-more');
-  assert.equal(more.textContent, '+2 more agents');
-  assert.equal(list.lastElementChild, more);
-  t.runs.set(RUN_ID, atWork(4));
-  t.poke(RUN_ID, 'state');
-  assert.equal(list.querySelector('li.rpc-agents-more').textContent, '+1 more agent');
-  t.runs.set(RUN_ID, atWork(3));
-  t.poke(RUN_ID, 'state');
-  assert.equal(entries(list).length, 3);
-  assert.equal(list.querySelector('li.rpc-agents-more'), null, 'three fit');
-});
-
-test('an agent that asks stands still and waits for the answer', async () => {
-  const pq = { id: 'q1', kind: 'clarify', nodeId: 'n_write', executionId: 'x:n_write:1:p1t1', questions: [{ id: 'a', question: 'Which plan?' }] };
-  const t = makeCtx({ runs: new Map([[RUN_ID, atWork([agent(1, 'Roles'), agent(2, 'Invites')],
-    { pendingQuestion: pq, activity: { 'x:n_write:1:p1t1': { text: 'Read a.mjs', desc: '', at: 1 } } })]]) });
-  const l = await line(t);
-  assert.deepEqual(said(l.row.agents), [['Write the plans', 'Invites', 'Working'], ['Write the plans', 'Roles', 'Waits for your answer']]);
-  assert.deepEqual(entries(l.row.agents).map((li) => li.classList.contains('is-still')), [false, true]);
-});
-
-test('an agent that stops leaves, the others keep their entries; a run that ended shows none', async () => {
-  const t = makeCtx({ runs: new Map([[RUN_ID, atWork([agent(1, 'Roles'), agent(2, 'Invites')])]]) });
-  const l = await line(t);
-  const list = l.row.agents;
-  const [invites] = entries(list);
-  t.runs.set(RUN_ID, atWork([{ ...agent(1, 'Roles'), status: 'done' }, agent(2, 'Invites')]));
-  t.poke(RUN_ID, 'state');
-  assert.deepEqual(said(list).map((x) => x[1]), ['Invites']);
-  assert.equal(entries(list)[0], invites);
-  t.runs.set(RUN_ID, atWork([{ ...agent(1, 'Roles'), status: 'done' }, { ...agent(2, 'Invites'), status: 'done' }]));
-  t.poke(RUN_ID, 'state');
-  assert.equal(list.hidden, true);
-  assert.equal(list.children.length, 0);
-  for (const status of ['paused', 'done', 'stopped', 'error']) {
-    const e = makeCtx({ runs: new Map([[RUN_ID, atWork(2, { status })]]) });
-    const ended = await line(e);
-    assert.equal(ended.row.agents.hidden, true, status);
-    assert.equal(ended.row.agents.children.length, 0, status);
-  }
-});
-
-test('a run this tab no longer holds keeps its words and shows no agents', async () => {
-  const t = makeCtx({ runs: new Map([[RUN_ID, atWork(2)]]) });
-  const l = await line(t);
-  assert.equal(entries(l.row.agents).length, 2);
-  t.runs.delete(RUN_ID);
-  l.row.update();
-  assert.equal(l.words()[0], 'Write the plans', 'the line keeps what it said');
-  assert.equal(l.row.agents.hidden, true, 'agents are only ever the ones seen at work now');
-});
-
-test("a sequence's line shows the agents of its run at work", async () => {
-  const view = { id: SEQ_ID, title: 'Team accounts', state: 'working', grow: { state: 'pending', workflowId: 'wf_build' },
-    members: [{ position: 1, title: 'Plan: Team accounts', state: 'working', run: 'p_plan01', plans: true, dependsOn: [] }] };
-  const planning = { source: 'live', runId: 'r-plan', pipelineId: 'p_plan01', status: 'running', terminal: false,
-    run: { stepper: PLANNER, status: 'running', steps: [row('n_read', 1), slice(1, 'done'), slice(2, 'start')],
-      active: [{ nodeId: 'n_write', executionId: 'x:n_write:1' }], elapsedMs: 200_000,
-      activity: { 'x:n_write:1:p1t2': { text: 'Grep invite', desc: '', at: 1 } } } };
-  const t = makeCtx({ runs: new Map([['r-plan', planning]]), readSequence: () => view });
-  const l = await line(t, { ident: { sequenceId: SEQ_ID } });
-  assert.deepEqual(said(l.row.agents), [['Write the plans', 'Invites', 'Searching invite']]);
-  view.state = 'done';
-  view.members[0].state = 'done';
-  l.row.update({ reread: true });
-  await settle();
-  assert.equal(l.row.agents.hidden, true, 'a finished sequence shows none');
-});
-
-test('destroy takes the agents list out of the page', async () => {
-  const t = makeCtx({ runs: new Map([[RUN_ID, atWork(1)]]) });
-  const l = await line(t);
-  l.el.after(l.row.agents);
-  assert.equal(l.row.agents.isConnected, true);
-  l.row.destroy();
-  assert.equal(l.row.agents.isConnected, false);
-});
-
-test('buildRunLineCard: the agents list sits in the card, right under the line', async () => {
-  const t = makeCtx({ runs: new Map([[RUN_ID, atWork(2)]]) });
-  const block = { kind: 'card', id: 'card_00000003', state: 'started', card: { type: 'progress', pipelineId: PID, runId: null, projectKey: 'acme-0001', title: 'Tracked' } };
-  const made = buildRunLineCard(block, t.ctx, { controls: t.controls });
-  assert.deepEqual([...made.el.children].map((c) => `${c.tagName.toLowerCase()}.${c.className}`), ['p.rpc-line', 'ul.rpc-agents']);
-  assert.equal(entries(made.el).length, 2);
-  made.dispose();
-  assert.equal(made.el.querySelector('.rpc-agents'), null);
-});
-
-// ---- who works now: the look (run-proposal-card.css, beside the line's own rules) ----
+// ---- the anchor's look (run-proposal-card.css, beside the line's own rules) ----
 
 const CARD_CSS = readFileSync(new URL('../ui/public/chat/run-proposal-card.css', import.meta.url), 'utf8');
 const CSS_RULES = cssRules(CARD_CSS);
@@ -487,53 +419,41 @@ const cssBody = (sel, media = '') => {
   return r.body;
 };
 const hasDecl = (b, decl) => assert.match(b, new RegExp(`(?:^|;)${decl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')};`), decl);
-const REDUCED = '@media (prefers-reduced-motion: reduce)';
 
-test('css: the agents are small text under the line: 13px on 18px, 16px in, 8px apart, tokens only', () => {
-  const list = cssBody('.rpc-agents');
-  for (const d of ['list-style:none', 'margin:8px 0 0', 'padding:0 0 0 16px', 'gap:8px', 'font-size:var(--fs-body)', 'line-height:18px']) hasDecl(list, d);
-  hasDecl(cssBody('.rpc-agent-name'), 'font-weight:600');
-  hasDecl(cssBody('.rpc-agent-item'), 'color:var(--ink-2)');
-  for (const d of ['overflow:hidden', 'text-overflow:ellipsis', 'white-space:nowrap']) {
-    hasDecl(cssBody('.rpc-agent-who'), d);
-    hasDecl(cssBody('.rpc-agent-doing'), d);
-  }
-  const more = cssBody('.rpc-agents-more');
-  for (const d of ['font-size:var(--fs-meta)', 'color:var(--ink-2)']) hasDecl(more, d);
-  for (const r of CSS_RULES.filter((x) => x.sel.includes('.rpc-agent'))) {
+test("css: the anchor's card is flat: the hairline and the 12px corner, no shadow; lit, the strong line and a ring", () => {
+  hasDecl(cssBody('.rpc-card:has(> .rpc-anchor)'), 'box-shadow:none');
+  hasDecl(cssBody('.rpc-card'), 'border:1px solid var(--line)');
+  hasDecl(cssBody('.rpc-card'), 'border-radius:var(--r-lg)');
+  const lit = cssBody('.rpc-card[data-lit]:has(> .rpc-anchor)');
+  hasDecl(lit, 'border-color:var(--ink)');
+  assert.match(lit, /box-shadow:0 0 0 3px color-mix\(in srgb,var\(--ink\) 10%,transparent\);/);
+  hasDecl(cssBody('.rpc-card:has(> .rpc-anchor)', '@media (prefers-reduced-motion: reduce)'), 'transition:none');
+  assert.ok(readStyleCss().includes('.rpc-anchor{'), 'assembled into style.css');
+});
+
+test('css: the name wraps and is never cut; the end word is 12px in its state\'s ink; a finished dot is green', () => {
+  hasDecl(cssBody('.rpc-line'), 'min-height:40px');
+  for (const d of ['padding:6px 14px', 'line-height:20px']) hasDecl(cssBody('.rpc-anchor'), d);
+  const name = cssBody('.rpc-anchor > .rpc-line-title');
+  for (const d of ['overflow:visible', 'text-overflow:clip', 'white-space:normal', 'overflow-wrap:anywhere']) hasDecl(name, d);
+  const end = cssBody('.rpc-line-end');
+  for (const d of ['font-size:var(--fs-meta)', 'font-weight:500', 'color:var(--ink-2)']) hasDecl(end, d);
+  hasDecl(cssBody('.rpc-line-end[data-tone="ask"]'), 'color:var(--amber-ink-strong)');
+  hasDecl(cssBody('.rpc-line-end[data-tone="done"]'), 'color:var(--green-ink)');
+  hasDecl(cssBody('.rpc-line-end[data-tone="failed"]'), 'color:var(--red-ink)');
+  for (const d of ['color:var(--green-ink)', 'width:8px', 'height:8px']) hasDecl(cssBody('.rpc-anchor > .status-dot.is-check'), d);
+  for (const d of ['width:12px', 'height:12px', 'margin:-2px']) hasDecl(cssBody('.rpc-anchor > .status-dot.is-check > svg'), d);
+  for (const r of CSS_RULES.filter((x) => /\.rpc-anchor|\.rpc-line-end/.test(x.sel))) {
     assert.doesNotMatch(r.body, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|!important/i, r.sel);
   }
-  assert.ok(readStyleCss().includes('.rpc-agents{'), 'assembled into style.css');
+  assert.equal(CSS_RULES.some((x) => /\.rpc-agent|\.rpc-line-step|\.rpc-line-time/.test(x.sel)), false, 'the agents and the step left the line');
 });
 
-test('css: the 6px amber dot breathes and the words shimmer; an agent that waits, and reduced motion, stand still', () => {
-  const dot = cssBody('.rpc-agent-dot');
-  for (const d of ['width:6px', 'height:6px', 'border-radius:50%', 'background:var(--amber)']) hasDecl(dot, d);
-  assert.match(dot, /animation:rpc-agent-breathe 2s ease-in-out infinite/);
-  assert.match(CARD_CSS, /@keyframes rpc-agent-breathe\{0%,100%\{opacity:1;\}50%\{opacity:\.4;\}\}/, 'its opacity only');
-  const doing = cssBody('.rpc-agent-doing');
-  for (const d of ['background-clip:text', 'color:transparent']) hasDecl(doing, d);
-  assert.match(doing, /animation:rpc-agent-shimmer 2\.4s linear infinite/);
-  hasDecl(cssBody('.rpc-agent-elbow'), 'border-bottom-left-radius:var(--r-xs)');
-  // Standing still, the words get a real colour back: the sweep painted them through a transparent fill.
-  const stillWords = ['animation:none', 'background:none', 'color:var(--ink-2)'];
-  hasDecl(cssBody('.rpc-agent.is-still .rpc-agent-dot'), 'animation:none');
-  for (const d of stillWords) hasDecl(cssBody('.rpc-agent.is-still .rpc-agent-doing'), d);
-  hasDecl(cssBody('.rpc-agent-dot', REDUCED), 'animation:none');
-  for (const d of stillWords) hasDecl(cssBody('.rpc-agent-doing', REDUCED), d);
-});
-
-test("css: while agents show, the card's look moves to the line, so they read as text under it, not as a bigger card", () => {
-  const card = cssBody('.rpc-card:has(> .rpc-agents:not([hidden]))');
-  for (const d of ['background:none', 'border-color:transparent', 'box-shadow:none']) hasDecl(card, d);
-  const line = cssBody('.rpc-card:has(> .rpc-agents:not([hidden])) > .rpc-line');
-  // Its card's own corner (the card keeps it) and its card's one resting shadow.
-  for (const d of ['margin:-1px', 'border:1px solid var(--line)', 'border-radius:inherit', 'background:var(--panel)',
-    'box-shadow:var(--shadow-raised)']) hasDecl(line, d);
-  hasDecl(cssBody('.rpc-card'), 'border-radius:var(--r-lg)');
-  // The pill keeps its 42px (the card's two hairlines around the line's 40): boxes are sized by their border here.
-  hasDecl(line, 'min-height:42px');
-  assert.ok(readStyleCss().includes('\n*{box-sizing:border-box;}'), 'every box is a border box');
+test('css: Stop shows only while the pointer or the focus is on the anchor, where there is a pointer to hover with', () => {
+  const hidden = cssBody('.rpc-anchor:not(:hover):not(:focus-within) > .rpc-line-stop', '@media (hover: hover)');
+  for (const d of ['position:absolute', 'opacity:0', 'pointer-events:none']) hasDecl(hidden, d);
+  assert.doesNotMatch(hidden, /display:none|visibility:hidden/, 'the keyboard still reaches it: the focus shows it');
+  assert.equal(CSS_RULES.some((x) => x.sel.includes('.rpc-line-stop') && x.media !== '@media (hover: hover)'), false);
 });
 
 // ---- the run source (moved from the large card: its identity, its ref, its resolver) ----

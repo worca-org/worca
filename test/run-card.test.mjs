@@ -251,9 +251,30 @@ test('workingAgentsOf: a step at work is its name and what it does, in the words
   const run = PLAN_LIVE();
   const activity = { 'x:n_plan:1': { text: 'Read src/core/seats.mjs', desc: '', at: NOW - 1000 } };
   assert.deepEqual(working(run, activity),
-    [{ key: 'x:n_plan:1', name: 'Plan', item: '', doing: 'Reading src/core/seats.mjs', idle: false }]);
+    [{ key: 'x:n_plan:1', name: 'Plan', item: '', doing: 'Reading src/core/seats.mjs', line: 'Read src/core/seats.mjs', idle: false, subs: [] }]);
   assert.equal(working(run, activity)[0].doing, card(run, { activity }).agents[0].doing, 'the card beside the chat says the same');
   assert.equal(working(run)[0].doing, 'Working', 'no activity yet');
+  assert.equal(working(run)[0].line, '', 'and no tool line');
+});
+
+test('workingAgentsOf: an agent lists its helpers at work, each its kind, its task and its newest tool line', () => {
+  const sub = (id, over = {}) => ({ id, label: `task of ${id}`, nodeId: 'n_plan', stepKey: 'x:n_plan:1', status: 'running', subagentType: 'Explore', ...over });
+  const run = { ...PLAN_LIVE(), subAgents: [
+    sub('toolu_1'), sub('toolu_2', { status: 'finished' }), sub('toolu_3', { subagentType: null, label: null }),
+    sub('toolu_4', { stepKey: 'x:n_review:1' }), sub('toolu_5', { stepKey: null, executionId: 'x:n_plan:1', label: 'by its execution' }),
+    sub('toolu_6', { stepKey: 'plan#1' }), null] };
+  const activity = { 'x:n_plan:1': { text: 'Read a.mjs', desc: '', at: NOW, subs: {
+    'task of toolu_1': { text: '  Grep  "seats"   src ', desc: '', at: NOW }, 'task of toolu_2': { text: 'Read gone.mjs', desc: '', at: NOW } } } };
+  assert.deepEqual(working(run, activity)[0].subs, [
+    { key: 'toolu_1', name: 'Explore', item: 'task of toolu_1', line: 'Grep "seats" src' },
+    { key: 'toolu_3', name: 'Helper', item: '', line: '' },
+    { key: 'toolu_5', name: 'Explore', item: 'by its execution', line: '' },
+  ]);
+  // A helper that spoke before its agent's first call: the agent has no line of its own yet.
+  const early = working(run, { 'x:n_plan:1': { text: '', desc: '', at: null, subs: { 'task of toolu_1': { text: 'Read b.mjs', desc: '', at: NOW } } } })[0];
+  assert.deepEqual([early.doing, early.line, early.subs[0].line], ['Working', '', 'Read b.mjs']);
+  assert.equal(working({ ...PLAN_LIVE(), subAgents: 'none' })[0].subs.length, 0);
+  assert.equal(working(run, { 'x:n_plan:1': { text: `Bash ${'x'.repeat(200)}`, desc: '', at: NOW } })[0].line.length, 120, 'a tool line is cut to 120 characters');
 });
 
 test('workingAgentsOf: a task agent is its step, then its task; every agent is listed, newest first', () => {

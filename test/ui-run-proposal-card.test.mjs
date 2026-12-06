@@ -897,7 +897,7 @@ test('the started state is the row: dot, word, title, step, time, Stop and View 
   const line = made.el.querySelector('.rpc-line[data-line="started"]');
   assert.ok(line, 'one started line');
   assert.deepEqual([...line.children].map((c) => c.classList[0] === 'status-dot' ? 'status-dot' : c.className),
-    ['status-dot', 'rpc-line-word', 'rpc-line-title', 'rpc-line-step', 'rpc-line-time', 'link-btn rpc-line-stop', 'link-btn rpc-line-act']);
+    ['status-dot', 'rpc-line-word', 'rpc-line-title', 'rpc-line-end', 'link-btn rpc-line-stop', 'link-btn rpc-line-act']);
   assert.equal(line.querySelector('.rpc-line-title').textContent, PROJECT_CARD.title);
   assert.equal(line.querySelector('.rpc-line-stop').hidden, false, 'a live run this tab holds shows its Stop');
   click(line.querySelector('.rpc-line-stop'));
@@ -949,7 +949,7 @@ test('the focus stays on the row\'s button when the line repaints', async () => 
   await settle();
   assert.equal(made.el.querySelector('.rpc-line-act'), act, 'the same button');
   assert.equal(t.doc.activeElement, act, 'the focus stays on it');
-  assert.equal(made.el.querySelector('.rpc-line-word').textContent, 'Paused', 'the line repainted');
+  assert.equal(made.el.querySelector('.rpc-line-end').textContent, 'Paused', 'the line repainted');
   made.dispose();
 });
 

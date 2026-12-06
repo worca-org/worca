@@ -14,7 +14,7 @@ import { modelInput } from './run-model-input.mjs';
 import { lineCache } from '../run-line.mjs';
 import { runModel } from '../../../src/shared/run-model.mjs';
 import { runLine } from '../../../src/shared/run-line.mjs';
-import { lineEndFor, planRowsOf, runCardOf } from '../../../src/shared/run-card.mjs';
+import { lineEndFor, planRowsOf, runCardOf, workingAgentsOf } from '../../../src/shared/run-card.mjs';
 
 const runUrl = (id) => `/api/ask/runs/${encodeURIComponent(id)}`;
 const tasksUrl = (id) => `/api/runs/${encodeURIComponent(id)}/tasks`;
@@ -57,7 +57,7 @@ function refFrom(ident, snap) {
  * @param {{runStore?:object|null, fetch:Function, now?:()=>number, onChange:()=>void, canCreatePr?:()=>boolean,
  *   shown?:(follow:object)=>boolean, doc?:Document|null, rereadMs?:number, missingMs?:number, tickMs?:number,
  *   debounceMs?:number}} deps `shown(follow)` says whether that follow's card is on screen now (the tick asks it).
- * @returns {{want:(follows:object[])=>void, cardOf:(follow:object)=>object|null,
+ * @returns {{want:(follows:object[])=>void, cardOf:(follow:object)=>object|null, agentsOf:(follow:object)=>object[],
  *   plansOf:(follow:object)=>({sub:string, rows:Array<{mark:string, text:string, end:string}>}|null),
  *   refOf:(follow:object)=>object, runsOf:(follow:object)=>Set<string>, destroy:()=>void}}
  */
@@ -248,19 +248,25 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
     return restRun(id, { missing }).snap;
   }
 
-  function cardFrom(s, key) {
+  /** What a snapshot's words are built from: runModel's input and model, and the run's status line. */
+  function partsFrom(s, key) {
     const input = modelInput(s, s.status, null, doc);
     const t = now();
     const model = runModel(input, { now: t });
     const end = lineEndFor({ run: input, model });
     const r = isObj(s.run) ? s.run : {};
-    const pid = str(s.pipelineId);
     // The line is built again on a new read or a run frame (`_decorSeq`), and when what the model adds moves.
     const seq = s.source === 'rest' ? `rest:${readNo.get(s) || 0}` : `live:${r._decorSeq || 0}`;
     const steps = Array.isArray(input.steps) ? input.steps : [];
     const sig = [input.status, steps.length, steps.length ? steps[steps.length - 1].status : '', model.state,
       model.pr ? model.pr.id : '', end ? end.key : ''].join('|');
     const line = lines.get(key, seq, sig, () => runLine({ run: input, model, end }));
+    return { input, model, line, t };
+  }
+
+  function cardFrom(s, key) {
+    const { input, model, line, t } = partsFrom(s, key);
+    const pid = str(s.pipelineId);
     const fileKey = s.source === 'rest' ? `${input.status}|${readNo.get(s) || 0}` : input.status;
     const card = runCardOf({ run: input, model, line, activity: isObj(input.activity) ? input.activity : {},
       extras: s.results ? { results: s.results } : null, files: pid ? filesOf(pid, fileKey) : null,
@@ -307,6 +313,20 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
       return runCard(follow.run, follow.liveId, { ended: !!follow.ended, key: follow.key });
     } catch {
       return null;
+    }
+  }
+
+  /** Who works now in a followed run that has not ended (workingAgentsOf: each agent, its newest tool line and its
+   *  helpers at work), for the chat's agents line; none while the run is read, has no row or nobody works. */
+  function agentsOf(follow) {
+    if (destroyed || !isObj(follow) || follow.ended || (!str(follow.run) && !str(follow.liveId))) return [];
+    try {
+      const s = snapOf(follow.run, follow.liveId, true);
+      if (!isObj(s)) return [];
+      const { input, line } = partsFrom(s, follow.key);
+      return workingAgentsOf({ run: input, line, activity: isObj(input.activity) ? input.activity : {} });
+    } catch {
+      return [];
     }
   }
 
@@ -381,5 +401,5 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
     if (typeof unsubscribe === 'function') unsubscribe();
   }
 
-  return { want, cardOf, plansOf, refOf, runsOf, destroy };
+  return { want, cardOf, plansOf, agentsOf, refOf, runsOf, destroy };
 }

@@ -25,6 +25,8 @@ const TICKING = new Set(['starting', 'running', 'pausing']);
 const ACTIVITY_WORDS_MAX = 60;
 const ERROR_TITLE_MAX = 80;
 const QUESTION_TEXT_MAX = 200;
+/** A tool line in the chat's agents line (its console view cuts the rest by width). */
+const TOOL_LINE_MAX = 120;
 /** At most this many agent rows; the rest are counted in `more`. */
 const AGENT_ROWS = 2;
 /** More checks than this draw no strip. */
@@ -69,6 +71,21 @@ const VERBS = Object.freeze({
 function bashWords(desc) {
   const d = desc.replace(/^runs?\s+/i, '');
   return /^[A-Z][a-z]/.test(d) ? d[0].toLowerCase() + d.slice(1) : d;
+}
+
+/** What the harness puts between an agent's role and its helper's name in a log line's `source` (run-harness
+ *  _sourceFor): `implementer ▸ Explore the tests`. */
+const HELPER_MARK = ' \u25b8 ';
+
+/**
+ * A helper's name, from its log line's source; '' for a line with none (an agent's own line).
+ * @param {*} source
+ * @returns {string}
+ */
+export function helperLabelOf(source) {
+  const s = str(source);
+  const at = s.indexOf(HELPER_MARK);
+  return at < 0 ? '' : s.slice(at + HELPER_MARK.length).trim();
 }
 
 /**
@@ -337,21 +354,51 @@ export function runCardOf({ run, model, line = null, activity = {}, extras = nul
   };
 }
 
+/** The execution a helper's record belongs to: its own `executionId`, else its step key when that is one (`x:…`). */
+function subExecOf(rec) {
+  if (str(rec.executionId)) return rec.executionId;
+  return /^x:/.test(str(rec.stepKey)) ? rec.stepKey : '';
+}
+
+/** The helpers at work under one execution, oldest first: each its kind (`Explore`; `Helper` for one that names none),
+ *  its task (the words it was started with) and its newest tool line, as written ('' for none yet). */
+function helpersOf(r, executionId, act) {
+  const said = act && isObj(act.subs) ? act.subs : {};
+  return (Array.isArray(r.subAgents) ? r.subAgents : [])
+    .filter((h) => isObj(h) && h.id && h.status === 'running' && subExecOf(h) === executionId)
+    .map((h) => {
+      const label = str(h.label);
+      const a = label && Object.hasOwn(said, label) && isObj(said[label]) ? said[label] : null;
+      return { key: String(h.id), name: str(h.subagentType) || 'Helper', item: label, line: a ? toolLine(a.text) : '' };
+    });
+}
+
+/** A tool line as the console says it: one line, cut to 120 characters. */
+function toolLine(text) {
+  return clip(str(text).replace(/\s+/g, ' ').trim(), TOOL_LINE_MAX);
+}
+
 /**
- * Who works now, for the run's line in the conversation: every agent at work, newest first, each its step's name, its
- * task (a task agent's title, else '') and what it does, in the words its row on the run's card says. An agent the
- * run's open question holds is `idle` and waits for the answer. Empty when nobody works: a run that only starts has
- * no Worca row here (the line says Starting).
+ * Who works now, for the chat's agents line: every agent at work, newest first, each its step's name, its task (a task
+ * agent's title, else '') and what it does: in the words its row on the run's card says (`doing`) and as its newest
+ * tool line, as written (`line`, '' for none yet). An agent the run's open question holds is `idle` and waits for the
+ * answer. `subs` are its helpers at work (the run's `subAgents`), oldest first. Empty when nobody works: a run that
+ * only starts has no Worca row here.
  * @param {{run:object, line?:object|null, activity?:object}} input `line` is runLine's (the steps' names); `activity`
- *   is `{ [executionId]: { text, desc, at } }`
- * @returns {Array<{key:string, name:string, item:string, doing:string, idle:boolean}>}
+ *   is `{ [executionId]: { text, desc, at, subs?: { [helper's name]: { text, desc, at } } } }`
+ * @returns {Array<{key:string, name:string, item:string, doing:string, line:string, idle:boolean,
+ *   subs:Array<{key:string, name:string, item:string, line:string}>}>}
  */
 export function workingAgentsOf({ run, line = null, activity = {} } = {}) {
   const r = isObj(run) ? run : {};
   const pq = isObj(r.pendingQuestion) && !ENDED_STATUS.has(str(r.status)) ? r.pendingQuestion : null;
-  return workersOf(r, isObj(line) ? line : null, activity, pq).map((w) => ({
-    key: String(w.x.executionId), name: w.label, item: w.item, doing: w.idle ? 'Waits for your answer' : w.words, idle: w.idle,
-  }));
+  const acts = isObj(activity) ? activity : {};
+  return workersOf(r, isObj(line) ? line : null, activity, pq).map((w) => {
+    const id = String(w.x.executionId);
+    const a = Object.hasOwn(acts, id) && isObj(acts[id]) ? acts[id] : null;
+    return { key: id, name: w.label, item: w.item, doing: w.idle ? 'Waits for your answer' : w.words,
+      line: a ? toolLine(a.text) : '', idle: w.idle, subs: helpersOf(r, id, a) };
+  });
 }
 
 // ---- a run sequence (C9)

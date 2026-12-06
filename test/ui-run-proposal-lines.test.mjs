@@ -83,6 +83,8 @@ async function paint(card, blockOpts = {}, over = {}) {
   return { ...t, block, made, el: made.el, line, q: (s) => made.el.querySelector(s) };
 }
 const lineWords = (c) => [c.line().dataset.line, c.q('.rpc-line-word').textContent, c.q('.rpc-line-title').textContent];
+/** How a started line's run ended or what it waits for ('' while it works): the anchor's end word. */
+const endWord = (c) => { const e = c.q('.rpc-line-end'); return e && !e.hidden ? e.textContent : ''; };
 
 test('the handle takes a state change in place (statesInPlace)', async () => {
   const c = await paint(PROJECT_CARD);
@@ -91,16 +93,18 @@ test('the handle takes a state change in place (statesInPlace)', async () => {
   assert.equal(c.line(), null, 'a proposed card has no line');
 });
 
-test('started: the dot and word of runModel (Working), the title, View run calls openRun with runId and pipelineId', async () => {
+test('started: the anchor (Started run, the dot of runModel, the title), View run calls openRun with runId and pipelineId', async () => {
   const runs = new Map([[RUN_ID, liveSnap('running')]]);
   const c = await paint(PROJECT_CARD, { state: 'started', runId: RUN_ID }, { runs });
   assert.equal(c.el.dataset.state, 'started');
   const line = c.line();
   assert.ok(line);
   assert.equal(line.tagName, 'P');
-  assert.deepEqual(lineWords(c), ['started', 'Working', 'Fix duplicate invites on the share sheet']);
+  assert.deepEqual(lineWords(c), ['started', 'Started run', 'Fix duplicate invites on the share sheet']);
+  assert.ok(line.classList.contains('rpc-anchor'));
   assert.equal(line.dataset.state, 'working');
-  assert.equal(line.dataset.text, 'Working');
+  assert.equal(line.dataset.text, 'Started run');
+  assert.equal(endWord(c), '', 'nothing while it works');
   const dot = line.querySelector('.status-dot');
   assert.ok(dot && dot.classList.contains('is-peach'), dot && dot.className);
   assert.equal(c.q('.rpc-full').hidden, true, 'the four lines are gone');
@@ -111,25 +115,21 @@ test('started: the dot and word of runModel (Working), the title, View run calls
   assert.deepEqual(c.rec.opened, [{ ref: { runId: RUN_ID, pipelineId: PID, projectKey: PROJECT_CARD.projectKey, workspaceId: null }, opts: {} }]);
 });
 
-test('started: who works now sits in the card right under the line, and leaves with the line', async () => {
+test('started: the line is the anchor alone: who works now is the chat\'s agents line, never the card', async () => {
   const run = { status: 'running', active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:1' }],
     steps: [{ executionId: 'x:n_impl:1', nodeId: 'n_impl', kind: 'cycle', ordinal: 1, cycle: 1, status: 'start' }],
     activity: { 'x:n_impl:1': { text: 'Edit src/share.mjs', desc: '', at: 1 } } };
   const c = await paint(PROJECT_CARD, { state: 'started', runId: RUN_ID }, { runs: new Map([[RUN_ID, liveSnap('running', { run })]]) });
-  const list = c.q('ul.rpc-agents');
-  assert.ok(list, 'the list is in the card');
-  assert.equal(list.parentNode, c.el);
-  assert.equal(c.line().nextElementSibling, list);
-  assert.equal(list.hidden, false);
-  assert.equal(list.querySelector('.rpc-agent-doing').textContent, 'Editing src/share.mjs');
-  c.made.dispose();
-  assert.equal(c.q('.rpc-agents'), null);
+  assert.equal(c.q('.rpc-agents, .rpc-agent'), null);
+  assert.equal(c.line().nextElementSibling, null, 'nothing under the line');
+  assert.equal(c.line().dataset.liveRun, RUN_ID, 'it names its run for the agents line\'s jump');
 });
 
 test('a failed run reads Failed; a failed start with no run reads Not started with the error as its title', async () => {
   const runs = new Map([[RUN_ID, liveSnap('error')]]);
   const c = await paint(PROJECT_CARD, { state: 'failed', runId: RUN_ID }, { runs });
-  assert.deepEqual(lineWords(c), ['started', 'Failed', 'Fix duplicate invites on the share sheet']);
+  assert.deepEqual(lineWords(c), ['started', 'Started run', 'Fix duplicate invites on the share sheet']);
+  assert.equal(endWord(c), 'Failed');
   assert.ok(c.q('.rpc-line .status-dot').classList.contains('is-red'));
   const n = await paint(PROJECT_CARD, { state: 'failed', error: 'sourceBranch "main" exists neither locally nor on origin' });
   assert.deepEqual(lineWords(n), ['failed', 'Not started', 'Fix duplicate invites on the share sheet']);
@@ -138,21 +138,21 @@ test('a failed run reads Failed; a failed start with no run reads Not started wi
   assert.equal(n.q('.rpc-line .status-dot'), null, 'no mark');
 });
 
-test('until a run is known the word is Starting; one GET /api/ask/runs/<id> with the envelope checked; pokes repaint', async () => {
+test('until a run is known the line is starting; one GET /api/ask/runs/<id> with the envelope checked; pokes repaint', async () => {
   let answer = { status: 200, body: { state: { id: 'p_other', status: 'done' } } };
   const c = await paint(PROJECT_CARD, { state: 'started', runId: RUN_ID }, { fetch: () => answer });
   assert.deepEqual(c.rec.fetches, [`/api/ask/runs/${PID}`]);
-  assert.equal(c.q('.rpc-line-word').textContent, 'Starting', 'another run\'s state is not this run');
+  assert.equal(c.line().dataset.state, 'starting', 'another run\'s state is not this run');
   // The store learns the run: a poke of it repaints the line from the store.
   c.runs.set(RUN_ID, liveSnap('running'));
   c.poke(RUN_ID, 'log');
-  assert.equal(c.q('.rpc-line-word').textContent, 'Starting', 'a log poke is not a state change');
+  assert.equal(c.line().dataset.state, 'starting', 'a log poke is not a state change');
   c.poke(RUN_ID, 'state');
-  assert.equal(c.q('.rpc-line-word').textContent, 'Working');
+  assert.equal(c.line().dataset.state, 'working');
   // A REST answer for this run.
   answer = { status: 200, body: { state: { id: PID, status: 'error' } } };
   const r = await paint(PROJECT_CARD, { state: 'started', runId: RUN_ID }, { fetch: () => answer });
-  assert.equal(r.q('.rpc-line-word').textContent, 'Failed');
+  assert.equal(endWord(r), 'Failed');
 });
 
 test('a live line re-reads every 30s; dispose clears the timer and the subscription', async () => {
@@ -163,7 +163,7 @@ test('a live line re-reads every 30s; dispose clears the timer and the subscript
   runs.set(RUN_ID, liveSnap('error'));
   c.rec.intervals[0].fn();
   await settle();
-  assert.equal(c.q('.rpc-line-word').textContent, 'Failed');
+  assert.equal(endWord(c), 'Failed');
   assert.deepEqual(c.rec.cleared, [], 'a failed run may be resumed: the re-read goes on');
   runs.set(RUN_ID, liveSnap('done'));
   c.rec.intervals[0].fn();
@@ -183,12 +183,12 @@ test('the 30s re-read skips while the page is hidden by the .hidden class or the
     runs.set(RUN_ID, liveSnap('error'));
     c.rec.intervals[0].fn();
     await settle();
-    assert.equal(c.q('.rpc-line-word').textContent, 'Working', 'no repaint off screen');
+    assert.equal(endWord(c), '', 'no repaint off screen');
     m.classList.remove('hidden');
     m.hidden = false;
     c.rec.intervals[0].fn();
     await settle();
-    assert.equal(c.q('.rpc-line-word').textContent, 'Failed');
+    assert.equal(endWord(c), 'Failed');
     c.made.dispose();
   }
 });
@@ -290,7 +290,7 @@ test('statesInPlace: the card goes back and forth without a new element', async 
   start.focus();
   c.made.handle.blockChanged({ ...c.block, state: 'started', runId: RUN_ID });
   assert.equal(c.el.dataset.state, 'started');
-  assert.equal(c.q('.rpc-line-word').textContent, 'Working');
+  assert.equal(c.q('.rpc-line-word').textContent, 'Started run');
   assert.ok(c.el.contains(c.doc.activeElement), 'the focus stays in the card');
   assert.equal(c.doc.activeElement, c.q('.rpc-line-act'));
   // Leaving the started state ends the subscription.

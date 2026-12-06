@@ -1,34 +1,48 @@
-// ui/public/chat/run-line-row.mjs — a run's one line in the conversation (chat flow plan C18). The dot, the word, the
-// title, the step and the time, then Stop and View run: what the run page's head says, in one row. The card beside the
-// chat (run-card-view.mjs) says the same words (runCardOf); a sequence says sequenceLineOf's. Lifted out of the run
-// proposal card's started line, which uses it, as do the sequence card and the two drawers of a `progress` block
-// (buildRunLineCard: the registered builder and the panel's built-in one). The row owns no timer: its owner calls
-// update() (the panel's one-second run tick, a card's 30 s re-read) and the run store's frames repaint it at once.
-// Under the line: who works now (run-line-agents.mjs), one small entry per agent at work; the row hands the list out
-// (`agents`) and its host puts it right after the line.
+// ui/public/chat/run-line-row.mjs — a run's anchor in the conversation (chat flow plan C18): one line left at the place
+// where the person asked to start a run, or to track one. A dot, a word that never changes (`Started run`, `Tracking
+// run`; `Started runs` for a run sequence), the run's whole name, then how it ended or what it waits for (Needs you,
+// Paused, Finished, Failed, Stopped; nothing while it works), Stop and View run. Only the dot is live: it breathes while
+// the run works, stands still when it needs the person and is a check once the run is finished. The step, the task
+// count and the time are the card's beside the chat (run-card-view.mjs); who works now is the chat's agents line
+// (agents-line.mjs). Used by the run proposal card's started line, the sequence card and the two drawers of a
+// `progress` block (buildRunLineCard: the registered builder and the panel's built-in one). The row owns no timer: its
+// owner calls update() (the panel's one-second run tick, a card's 30 s re-read) and the run store's frames repaint it
+// at once.
 import { registerChatCard } from './extensions.mjs';
 import { paintStatusDot } from '../status-dot.mjs';
 import { PROGRESS_CARD_TYPE, TERMINAL_RUN_STATUS } from '../ask-run-card.mjs';
 import { modelInput } from './run-model-input.mjs';
-import { clockWords } from './run-card-view.mjs';
-import { lineCache } from '../run-line.mjs';
 import { createRunSource, progressIdent, runRefOf, adoptLink } from './run-source.mjs';
-import { createRunLineAgents } from './run-line-agents.mjs';
 import { runModel, isFinishedState, RUN_STATES } from '../../../src/shared/run-model.mjs';
-import { runLine } from '../../../src/shared/run-line.mjs';
-import { lineEndFor, runCardOf, sequenceLineOf, workingAgentsOf } from '../../../src/shared/run-card.mjs';
-import { stateMark } from '../../../src/shared/chat-widgets/view.mjs';
 
 /** A sequence state's dot: the run state whose look it takes (as the sequence card's line always had). */
-const SEQ_DOT = Object.freeze({ working: 'working', 'needs-you': 'working', waiting: 'working', stopped: 'stopped', canceled: 'stopped', done: 'ready' });
+const SEQ_DOT = Object.freeze({ working: 'working', 'needs-you': 'needs-you', waiting: 'working', stopped: 'stopped', canceled: 'stopped', done: 'ready' });
 /** A sequence in one of these is never read again. */
 const SEQ_FINAL = new Set(['done', 'canceled']);
-/** The member a sequence's time and Stop belong to, first match. */
+/** The member a sequence's Stop belongs to, first match. */
 const AT_WORK = ['working', 'needs-you', 'paused'];
-/** The RunCard states whose clock stands still (clockWords' `ended`). */
-const ENDED = new Set(['ready', 'done', 'in-review', 'merged', 'failed', 'stopped']);
 /** A run this tab has live can be stopped while it is in one of these (or asks). */
 const LIVE_STOP = new Set(['starting', 'running', 'pausing', 'paused']);
+/** The anchor's word: what the person asked for at this place. It never changes. */
+const ASKED_WORD = Object.freeze({ started: 'Started run', tracking: 'Tracking run' });
+const SEQ_WORD = 'Started runs';
+/** How a run ended or what it waits for, by its state: the words after the name, and their tone. A run that starts,
+ *  works or waits for its turn says nothing: its dot breathes. */
+const END = Object.freeze({
+  'needs-you': Object.freeze({ word: 'Needs you', tone: 'ask' }),
+  paused: Object.freeze({ word: 'Paused', tone: 'quiet' }),
+  failed: Object.freeze({ word: 'Failed', tone: 'failed' }),
+  stopped: Object.freeze({ word: 'Stopped', tone: 'quiet' }),
+  ready: Object.freeze({ word: 'Finished', tone: 'done' }),
+  'in-review': Object.freeze({ word: 'Finished', tone: 'done' }),
+  merged: Object.freeze({ word: 'Finished', tone: 'done' }),
+});
+const NO_END = Object.freeze({ word: '', tone: '' });
+const NOT_FOUND = Object.freeze({ word: 'Not found', tone: 'quiet' });
+/** A finished run whose pull request was never read: finished, in the quiet ink (never read as ready to ship). */
+const UNKNOWN_END = Object.freeze({ word: 'Finished', tone: 'quiet' });
+/** A finished run's dot: the bare check of the group page's rail (status-dot.mjs `icon`), green on the anchor. */
+const DONE_DOT = Object.freeze({ dot: 'check', pulse: false, symbol: null, icon: 'check' });
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v) => (typeof v === 'string' ? v : '');
@@ -48,21 +62,21 @@ export function stopShows(s, status = '') {
 }
 
 /**
- * One run's line (C18).
+ * One run's anchor (C18).
  * @param {{doc:Document, win?:Window|null, ctx?:object, controls?:object|null, store?:object|null,
  *   ident:{runId?:string|null, pipelineId?:string|null, sequenceId?:string|null, projectKey?:string|null,
- *   workspaceId?:string|null, title?:string}, link?:object|null, title?:string, poll?:boolean, now?:() => number,
- *   onPaint?:() => void}} opts `ctx` is the cards' ctx (fetch, runStore, openRun, readSequence); `link` the chat's run
- *   link (its pipeline id and status), folded in before the first read; `poll` makes update() keep a run this tab gets
+ *   workspaceId?:string|null, title?:string}, link?:object|null, title?:string, asked?:'started'|'tracking',
+ *   poll?:boolean, now?:() => number, onPaint?:() => void}} opts `ctx` is the cards' ctx (fetch, runStore, openRun,
+ *   readSequence); `link` the chat's run link (its pipeline id and status), folded in before the first read; `asked`
+ *   what the person asked for here (a run started, or a run tracked); `poll` makes update() keep a run this tab gets
  *   no frames for current (the panel's tick); `onPaint` runs after every paint
- * @returns {{el:HTMLElement, agents:HTMLElement, update:(o?:{link?:object|null, block?:object, title?:string,
- *   reread?:boolean, tick?:boolean}) => void, focusables:() => HTMLElement[], answered:() => boolean,
- *   finished:() => boolean, ref:() => object, ident:object, destroy:() => void}} `agents` is the list of who works now
- *   (`ul.rpc-agents`, hidden while nobody does): the host puts it right after `el`, and destroy() takes it out
+ * @returns {{el:HTMLElement, update:(o?:{link?:object|null, block?:object, title?:string, reread?:boolean,
+ *   tick?:boolean}) => void, focusables:() => HTMLElement[], answered:() => boolean, finished:() => boolean,
+ *   ref:() => object, ident:object, destroy:() => void}}
  */
 // `win` is part of the row's contract (C18) for a host that hands its window; the row owns no timer, so it reads none.
 export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, store = undefined, ident, link: firstLink = null,
-  title = '', poll = false, now = () => Date.now(), onPaint = null }) {
+  title = '', asked = 'started', poll = false, now = () => Date.now(), onPaint = null }) {
   void win;
   const c = ctx || {};
   const runStore = store !== undefined ? store : (c.runStore || null);
@@ -79,7 +93,7 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
   let seqAgain = false;
   let seqAnswered = false;    // a read of the sequence came back (with a view or not)
   let member = null;          // { run, src } — a sequence's member at work, as a run source
-  const lines = lineCache(4);
+  const said = seq ? SEQ_WORD : ASKED_WORD[asked] || ASKED_WORD.started;
 
   const make = (tag, cls, text) => {
     const e = doc.createElement(tag);
@@ -87,14 +101,14 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
     if (text != null) e.textContent = text;
     return e;
   };
-  const el = make('p', 'rpc-line');
+  const el = make('p', 'rpc-line rpc-anchor');
   el.dataset.line = 'started';
   const mark = make('span', 'status-dot');
   mark.setAttribute('aria-hidden', 'true');
-  const word = make('span', 'rpc-line-word');
+  const word = make('span', 'rpc-line-word', said);
   const titleEl = make('span', 'rpc-line-title');
-  const step = make('span', 'rpc-line-step');
-  const time = make('span', 'rpc-line-time');
+  const end = make('span', 'rpc-line-end');
+  end.hidden = true;
   const stop = make('button', 'link-btn rpc-line-stop', 'Stop');
   stop.type = 'button';
   stop.hidden = true;
@@ -108,8 +122,7 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
     act.addEventListener('click', pressView);
   }
   stop.addEventListener('click', pressStop);
-  el.replaceChildren(mark, word, titleEl, step, time, stop, act);
-  const working = createRunLineAgents(doc);
+  el.replaceChildren(mark, word, titleEl, end, stop, act);
 
   if (!seq) adoptLink(id, link);
   const source = seq ? null : createRunSource({ store: runStore, fetch: c.fetch, ident: id, now, onChange: () => paint() });
@@ -124,42 +137,31 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
     const fresh = id.pipelineId && runStore && typeof runStore.get === 'function' ? runStore.get(runId) : null;
     return !!(fresh && fresh.pipelineId === id.pipelineId);
   }
-  /** A snapshot's card words: runCardOf over runModel, with the run's status line when its facts hold a manifest; and
-   *  who works in it now, in the words the card beside the chat says (its `activity`). */
-  function cardOf(s, key) {
-    const input = modelInput(s, String(s.status || ''), null, doc);
-    const t = now();
-    const model = runModel(input, { now: t });
-    let line = null;
-    if (isObj(input.stepper)) {
-      const end = lineEndFor({ run: input, model });
-      const r = isObj(s.run) ? s.run : {};
-      const steps = Array.isArray(input.steps) ? input.steps : [];
-      const at = s.source === 'rest' ? `rest:${s.pipelineId || ''}:${s.status || ''}:${steps.length}` : `live:${r._decorSeq || 0}`;
-      const sig = [input.status, steps.length, steps.length ? steps[steps.length - 1].status : '', model.state,
-        model.pr ? model.pr.id : '', end ? end.key : ''].join('|');
-      line = lines.get(key, at, sig, () => runLine({ run: input, model, end }));
-      if (!isObj(line) || !Array.isArray(line.steps) || !line.steps.length) line = null;
-    }
-    return { model, card: runCardOf({ run: input, model, line, now: t }),
-      agents: workingAgentsOf({ run: input, line, activity: isObj(input.activity) ? input.activity : {} }) };
+  /** A snapshot's model: runModel over the run as every card words it. */
+  function modelOf(s) {
+    return runModel(modelInput(s, String(s.status || ''), null, doc), { now: now() });
   }
   function linkEnded() {
     return !!(link && link.status && TERMINAL_RUN_STATUS.has(String(link.status)));
   }
+  /** How the run ended or what it waits for; a run whose pull request was never read is finished, never more. */
+  function endOf(model) {
+    if (model.prUnknown) return UNKNOWN_END;
+    return Object.hasOwn(END, model.state) ? END[model.state] : NO_END;
+  }
   function paintRun() {
     const fresh = source.snap();
     const s = fresh || last;
+    // A start that failed has no run to open and no card beside the chat: the anchor says why.
     const failed = block && block.state === 'failed' && block.error ? `Run failed: ${block.error}` : '';
     if (!s && source.gone && linkEnded()) {
       paintDot(runModel({ status: 'stopped' }));
       el.dataset.state = 'stopped';
       delete el.dataset.prUnknown;
-      setWords('Run not found', failed, '');
+      setWords(NOT_FOUND, failed);
       stop.hidden = true;
       act.hidden = true;
       lastModel = null;
-      working.paint([]);
       return;
     }
     act.hidden = false;
@@ -168,29 +170,21 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
       paintDot(shown);
       el.dataset.state = shown.state;
       delete el.dataset.prUnknown;
-      setWords(shown.word, failed, '');
+      setWords(endOf(shown), failed);
       stop.hidden = true;
       lastModel = null;
-      working.paint([]);
       return;
     }
     if (fresh) last = fresh;
-    const { model, card, agents } = cardOf(s, 'run');
-    // Only the agents seen at work now: a lineage this tab dropped keeps its words, never its agents.
-    working.paint(fresh ? agents : []);
+    const model = modelOf(s);
     lastModel = model;
     paintDot(model);
     el.dataset.state = model.state;
     if (model.prUnknown) el.dataset.prUnknown = 'true'; else delete el.dataset.prUnknown;
-    setWords(card.word, failed || card.sub, timeOf(card));
+    setWords(endOf(model), failed);
     stop.hidden = !(controls && typeof controls.stop === 'function') || !stopShows(s);
     // A finished run's result facts (results.json, its pull request) are the server's: one read per ending.
     if (s.terminal) source.settle();
-  }
-  function timeOf(card) {
-    const k = card && card.clock;
-    if (!k || !(Number(k.ms) > 0 || Number.isFinite(k.since))) return '';
-    return clockWords(k, { now: now(), ended: ENDED.has(card.state) });
   }
 
   // ---- a sequence ----
@@ -199,8 +193,7 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
       .sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0));
     let cur = null;
     for (const w of AT_WORK) { cur = members.find((m) => m.state === w && str(m.run)) || null; if (cur) break; }
-    const first = isObj(v.grow) ? members.find((m) => m.plans) || members[0] || null : null;
-    return { members, cur, first };
+    return { members, cur };
   }
   function memberRun(runId) {
     const runs = view && Array.isArray(view.members) ? view.members.map((m) => m && m.run).filter(Boolean) : [];
@@ -235,10 +228,6 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
     if (!src.snap()) src.read();
     return src;
   }
-  function snapOfRun(run) {
-    if (!runStore || !run) return null;
-    return (typeof runStore.byPipeline === 'function' && runStore.byPipeline(run)) || (typeof runStore.get === 'function' && runStore.get(run)) || null;
-  }
   function paintSequence() {
     const v = view;
     const state = v ? str(v.state) : '';
@@ -248,46 +237,51 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
     delete el.dataset.prUnknown;
     act.hidden = false;
     if (!v) {
-      setWords(RUN_STATES.starting.word, '', '');
+      setWords(NO_END, '');
       stop.hidden = true;
-      working.paint([]);
       return;
     }
-    const { cur, first } = partsOf(v);
+    const { cur } = partsOf(v);
     const src = SEQ_FINAL.has(state) ? memberSource(null) : memberSource(cur);
     const ms = src ? src.snap() : null;
-    const atWork = ms ? cardOf(ms, `m:${cur.run}`) : null;
-    const current = atWork ? atWork.card : null;
-    working.paint(atWork ? atWork.agents : []);     // the member at work's
-    let head = null;
-    if (first && str(first.run)) {
-      const fs = first === cur ? ms : snapOfRun(first.run);
-      const fc = fs ? (first === cur ? current : cardOf(fs, `m:${first.run}`).card) : null;
-      if (fc && fc.line) head = { line: fc.line };
-    }
-    const l = sequenceLineOf({ view: v, head });
-    // A finished sequence keeps the words its line always had (no word for done, Canceled): the dot says the rest.
-    const w = SEQ_FINAL.has(state) ? stateMark(state).word : l.headline.title;
-    setWords(w, l.headline.sub, SEQ_FINAL.has(state) ? '' : timeOf(current));
+    // The sequence's own end: it needs the person, it stopped (the rest canceled too), or every run is built.
+    setWords(Object.hasOwn(END, key) ? END[key] : NO_END, '');
     const memberStatus = cur && cur.state === 'paused' ? 'paused' : '';
     stop.hidden = !(controls && typeof controls.stop === 'function') || !cur || !stopShows(ms, ms ? '' : memberStatus);
   }
 
   // ---- painting ----
-  function paintDot(m) { paintStatusDot(mark, m); }
-  function setWords(w, sub, clock) {
-    const text = sub ? `${w} · ${sub}` : w;
-    el.dataset.text = text;
-    if (word.textContent !== w) word.textContent = w;
+  /** The dot is the anchor's one live part: plain (the end word names the state), a check once the run is finished. */
+  function paintDot(m) {
+    const done = isFinishedState(m.state) && !m.prUnknown;
+    paintStatusDot(mark, done ? { ...m, ...DONE_DOT } : { ...m, symbol: null });
+  }
+  /** `e`: the end word and its tone; `why`: a failed start's error, said in the end's place. */
+  function setWords(e, why) {
+    const tail = why || e.word;
+    const text = tail ? `${said} · ${tail}` : said;
+    if (el.dataset.text !== text) el.dataset.text = text;
+    if (word.textContent !== said) word.textContent = said;
     if (titleEl.textContent !== name) titleEl.textContent = name;
-    if (step.textContent !== sub) step.textContent = sub;
-    step.hidden = !sub;
-    if (time.textContent !== clock) time.textContent = clock;
-    time.hidden = !clock;
+    if (end.textContent !== tail) end.textContent = tail;
+    const tone = why ? 'failed' : e.tone;
+    if (end.dataset.tone !== tone) end.dataset.tone = tone;
+    end.hidden = !tail;
+  }
+  /** The run this anchor stands for, for the agents line's jump (widgets-column.mjs): the ids move with a first
+   *  `state` and a resume. */
+  function stamp() {
+    const d = el.dataset;
+    if (seq) { if (d.sequence !== id.sequenceId) d.sequence = id.sequenceId; return; }
+    const pid = id.pipelineId || '';
+    const live = id.runId || '';
+    if (pid) { if (d.run !== pid) d.run = pid; } else delete d.run;
+    if (live) { if (d.liveRun !== live) d.liveRun = live; } else delete d.liveRun;
   }
   function paint() {
     if (dead) return;
     if (seq) paintSequence(); else paintRun();
+    stamp();
     if (typeof onPaint === 'function') onPaint();
   }
 
@@ -338,7 +332,6 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
 
   return {
     el,
-    agents: working.el,
     ident: id,
     /** Repaint: a new link (the first `state` reveals the pipeline id; a resume moves the live id), a new block (a
      *  failed start's error), the clock. `reread` reads the run (or the sequence) again unless the tab has it live;
@@ -374,14 +367,14 @@ export function createRunLineRow({ doc, win = null, ctx = {}, controls = null, s
       if (source) source.destroy();
       if (member) member.src.destroy();
       member = null;
-      working.el.remove();
     },
   };
 }
 
 /**
  * A `progress` block's card (a track_run card, a run proposal that started where the proposal card is not registered):
- * the run's line in an `.rpc-card`, as the started proposal card draws it, and who works now under it.
+ * the run's anchor in an `.rpc-card`, as the started proposal card draws it. A card that only names a run is one the
+ * person asked to track; a run the app started from here (a fix, a feature, a proposal) reads Started.
  * @param {object} block
  * @param {object} ctx the cards' ctx
  * @param {{controls?:object|null, runStore?:object|null, now?:() => number}} [opts] `now` the host's clock (the panel's)
@@ -396,14 +389,16 @@ export function buildRunLineCard(block, ctx, { controls = null, runStore = null,
   };
   const linkOf = () => (typeof ctx.runLinkFor === 'function'
     ? ctx.runLinkFor({ cardId: ident.cardId, pipelineId: ident.pipelineId, runId: ident.runId }) : null);
+  const kind = (block && block.card) || {};
+  const asked = kind.type === PROGRESS_CARD_TYPE && !isObj(kind.fix) && !isObj(kind.feature) ? 'tracking' : 'started';
   const root = doc.createElement('div');
   root.className = 'rpc-card rpc-run-line';
   root.dataset.state = String((block && block.state) || 'started');
   // The chat's run link is folded in before the first read: after a reload it names the pipeline the read goes by (a
   // live run id that is gone answers 404).
   const row = createRunLineRow({ doc, win: ctx.win || null, ctx, controls, store: runStore || ctx.runStore || null, ident,
-    link: linkOf(), title: titleOf(block), poll: true, now });
-  root.append(row.el, row.agents);
+    link: linkOf(), title: titleOf(block), asked, poll: true, now });
+  root.append(row.el);
   row.update({ block });
   let dead = false;
   const handle = {

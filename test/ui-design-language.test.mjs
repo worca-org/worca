@@ -181,20 +181,19 @@ test('no text character used as an icon: a string or element text that is only a
 });
 
 const RING = /^(?:none|inset .+|0 0 0 [\d.]+px .+|var\(--(?:shadow-pop|shadow-menu|shadow-sheet|shadow-dock|knob-shadow)\))$/;
-/** A raised chat card's run line while the agents at work are listed under it (run-proposal-card.css). */
-const RAISED_LINE = '.rpc-card:has(> .rpc-agents:not([hidden])) > .rpc-line';
+/** A raised chat card that holds only a run's anchor (run-proposal-card.css): flat, no resting shadow. */
+const ANCHOR_CARD = '.rpc-card:has(> .rpc-anchor)';
 test('no resting drop shadows: rings, insets and the floating tokens only (spec §1.3, D14)', () => {
   // Definitions and uses, @keyframes included.
   assert.deepEqual(css.match(/--shadow(?:-soft|-hover|-card|-glass)?(?![\w-])/g) || [], []);
-  // The one resting shadow: --shadow-raised, on the raised chat card's shell only (exactly `.rpc-card`), and on its
-  // run line while the agents at work are listed under it: the card's look moves to the line then (RAISED_LINE).
-  const raised = (r, v) => v === 'var(--shadow-raised)' && splitTop(r.sel).every((s) => s === '.rpc-card' || s === RAISED_LINE);
+  // The one resting shadow: --shadow-raised, on the raised chat card's shell only (exactly `.rpc-card`).
+  const raised = (r, v) => v === 'var(--shadow-raised)' && splitTop(r.sel).every((s) => s === '.rpc-card');
   const bad = ALL.flatMap((r) => decls(r.body, 'box-shadow').filter(([, v]) => !raised(r, v) && !splitTop(v).every((p) => RING.test(p))).map(([, v]) => where(r, v)));
   assert.deepEqual(bad, []);
-  assert.deepEqual(ALL.filter((r) => /var\(--shadow-raised\)/.test(r.body)).map((r) => r.sel), ['.rpc-card', RAISED_LINE], '--shadow-raised on the raised card only');
-  // On the line the shadow comes with the card's own look and nothing else: the card gives its own up in the same state.
-  const flat = ALL.find((r) => r.sel === '.rpc-card:has(> .rpc-agents:not([hidden]))');
-  assert.match(flat ? flat.body : '', /(?:^|;)box-shadow:none;/, 'the card under RAISED_LINE has no shadow of its own');
+  assert.deepEqual(ALL.filter((r) => /var\(--shadow-raised\)/.test(r.body)).map((r) => r.sel), ['.rpc-card'], '--shadow-raised on the raised card only');
+  // A card that is a run's anchor gives the shadow up: one flat line in the conversation.
+  const flat = ALL.find((r) => r.sel === ANCHOR_CARD);
+  assert.match(flat ? flat.body : '', /(?:^|;)box-shadow:none;/, 'the card of a run\'s anchor has no shadow');
   const lift = ALL.filter((r) => /:hover/.test(r.sel) && /transform:\s*translateY\(-/.test(r.body)).map((r) => where(r, 'translateY'));
   assert.deepEqual(lift, []);
 });
@@ -203,7 +202,7 @@ test('no resting drop shadows: rings, insets and the floating tokens only (spec 
 const GRADIENT_OK = new Set(['.wf-pop-canvas', '.run-flow-wrap', '.ask-wfcard-graph', '.ask-rc-graph', '.gv-canvas',
   '.skel', '.ws-sum-pending', '.shipit-desc-field.is-generating .shipit-desc-busy::before',
   '.shipit-desc-busy-label', '.ask-thinking-label', '.ask-wfcard-step.is-live .st-label', '.wfc-act-l', '.pp-shimmer',
-  '.rpc-agent-doing',   // what an agent does now, under a run's line in the conversation: the same sweep
+  '.chat-agents-main', '.chat-agents-does',   // the chat's agents line: its count and what an agent does now, the same sweep
   '.ask-ctx-bar-buffer', '.ask-ctx-stat[data-stat="buffer"] .ask-ctx-swatch', '.chat-dock::before',
   '.plan-md.collapsed::after', '.sn-adorn.sn-loading .input', '.rs-hand', '.dz-trail',
   // The Live workflow card's step view: the dotted ground under its host, faded as drawn (run page restyle 12).

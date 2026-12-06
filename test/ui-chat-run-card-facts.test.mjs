@@ -364,7 +364,8 @@ test('app: the run store hands on a step\'s last tool line and the error', async
   await ctx.settle(4);
   const log = (o) => ctx.dispatch({ type: 'log', runId: 'r7', source: 'implementer', level: 'debug', ts: 5, ...o });
   log({ text: '→ Read src/a.mjs', executionId: 'x:n_impl:1' });
-  log({ text: '→ Grep login', executionId: 'x:n_impl:1', sub: true });                 // a helper's line: the agent's own stays
+  log({ text: '→ Grep login', executionId: 'x:n_impl:1', sub: true, source: 'implementer ▸ Explore the login', ts: 6 });   // a helper's line: the agent's own stays
+  log({ text: '→ Grep nobody', executionId: 'x:n_impl:1', sub: true });               // a helper's line that names no helper
   log({ text: 'Thinking about it', executionId: 'x:n_impl:1' });                     // no arrow: not a tool line
   log({ text: '→ Edit src/b.mjs', executionId: 'x:n_impl:1', level: 'info' });       // not the debug line
   log({ text: '→ Bash npm test', desc: 'Run the tests', executionId: 'x:n_rev:1', ts: 9 });
@@ -372,7 +373,7 @@ test('app: the run store hands on a step\'s last tool line and the error', async
   await ctx.settle(2);
   const snap = () => ctx.window.__np.askRunStore.get('r7');
   assert.deepEqual(snap().run.activity, {
-    'x:n_impl:1': { text: 'Read src/a.mjs', desc: '', at: 5 },
+    'x:n_impl:1': { text: 'Read src/a.mjs', desc: '', at: 5, subs: { 'Explore the login': { text: 'Grep login', desc: '', at: 6 } } },
     'x:n_rev:1': { text: 'Bash npm test', desc: 'Run the tests', at: 9 },
   });
   // Written again, an execution is the newest: the cap drops the quietest one, here the reviewer.
@@ -383,7 +384,8 @@ test('app: the run store hands on a step\'s last tool line and the error', async
   assert.equal(ids.length, 64, 'the newest 64 executions');
   assert.equal(ids.at(-1), 'x:n_s62:1');
   assert.equal(ids.includes('x:n_rev:1'), false, 'the quietest went first');
-  assert.deepEqual(snap().run.activity['x:n_impl:1'], { text: 'Edit src/a.mjs', desc: '', at: 11 }, 'the one written again stays');
+  assert.deepEqual(snap().run.activity['x:n_impl:1'], { text: 'Edit src/a.mjs', desc: '', at: 11,
+    subs: { 'Explore the login': { text: 'Grep login', desc: '', at: 6 } } }, 'the one written again stays, with its helpers');
   ctx.dispatch({ type: 'error', runId: 'r7', message: 'push refused: the remote has new work\n    at stack' });
   await ctx.settle(2);
   assert.equal(snap().run.error, 'push refused: the remote has new work', 'its first line');

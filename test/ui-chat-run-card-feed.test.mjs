@@ -145,19 +145,20 @@ test('a run this tab gets no frames for: read at build, then every 30 s on the p
       assert.equal(l.state(), 'working');
       l.built.dispose();
     } },
-    { name: 'the tick never reads a run that is live in this tab, and repaints its clock from the store', run: async () => {
+    { name: 'the tick never reads a run that is live in this tab, and repaints its state from the store', run: async () => {
       let t = Date.parse('2026-09-07T10:00:05Z');
       const store = fakeStore();
       const snap = liveSnap();
       store.snaps.set('run-uuid-1', { ...snap, run: { ...snap.run, elapsedMs: 5000, elapsedSince: t } });
       const e = env();
       const l = line(e, BLOCK, { store, now: () => t });
-      const before = l.q('.rpc-line-time').textContent;
+      assert.equal(l.state(), 'working');
+      store.snaps.set('run-uuid-1', { ...snap, status: 'paused', run: { ...snap.run, status: 'paused' } });
       t += 60_000 + RUN_REREAD_MS;
       l.built.handle.tick();
       await settle();
       assert.deepEqual(e.fetches, [], 'never read');
-      assert.notEqual(l.q('.rpc-line-time').textContent, before, 'the clock moved on the tick');
+      assert.equal(l.state(), 'paused', 'the line moved on the tick');
       l.built.dispose();
     } },
   ]);

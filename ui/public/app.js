@@ -117,6 +117,7 @@ import { changesCounts, filesWord, renderCountsNode, applyBarModel, paintApplyBa
 import { runProgress } from '../../src/shared/run-progress.mjs';
 import { runElapsedMs, runHeadlineMs } from '../../src/shared/run-elapsed.mjs';
 import { runLine, lineSteps } from '../../src/shared/run-line.mjs';
+import { helperLabelOf } from '../../src/shared/run-card.mjs';
 import { claudeCheckedWhere } from '../../src/shared/claude-sign-in.mjs';
 import { renderEngineSetup, paintSetupDocsLink, setupTitle, setupStatusLine, setupCheckedLine } from './engine-setup.mjs';
 import { engineSetup } from '../../src/shared/engine-setup.mjs';
@@ -5906,15 +5907,33 @@ function onLog(r, msg) {
 
 /** Chat flow C7: the most executions a run keeps a tool line for (src/core/run-activity.mjs ACTIVITY_MAX). */
 const RUN_ACTIVITY_MAX = 64;
+/** The most helpers one execution keeps a line for (src/core/run-activity.mjs SUB_ACTIVITY_MAX). */
+const RUN_SUB_ACTIVITY_MAX = 16;
 /** Chat flow C7: what each step does now, kept as the server keeps it (src/core/run-activity.mjs noteActivity): the
- *  newest tool line (`→ Read src/a.mjs`, a debug line) per execution, the arrow cut off; a helper's line (`sub`) is
- *  skipped, as noteLiveLine skips it; the newest 64 executions. The run cards beside a chat read `r.activity`. */
+ *  newest tool line (`→ Read src/a.mjs`, a debug line) per execution, the arrow cut off; the newest 64 executions. A
+ *  helper's line (`sub`) never replaces its agent's own, as noteLiveLine skips it: it is kept beside it, under the
+ *  helper's name (`subs`, helperLabelOf of the line's source), 16 helpers at most. The run cards beside a chat
+ *  and the chat's agents line read `r.activity`. */
 function noteRunActivity(r, rec) {
-  if (rec.level !== 'debug' || rec.sub || typeof rec.executionId !== 'string' || !rec.executionId) return;
+  if (rec.level !== 'debug' || typeof rec.executionId !== 'string' || !rec.executionId) return;
   if (typeof rec.text !== 'string' || !rec.text.startsWith('→ ')) return;
   const map = r.activity && typeof r.activity === 'object' ? r.activity : (r.activity = {});
-  delete map[rec.executionId];                         // written again, an execution is the newest
-  map[rec.executionId] = { text: rec.text.slice(2), desc: rec.desc || '', at: rec.ts ?? null };
+  const had = map[rec.executionId] || null;
+  const said = { text: rec.text.slice(2), desc: rec.desc || '', at: rec.ts ?? null };
+  if (rec.sub) {
+    const label = helperLabelOf(rec.source);
+    if (!label) return;
+    const subs = had && had.subs && typeof had.subs === 'object' ? had.subs : {};
+    delete subs[label];
+    subs[label] = said;
+    const names = Object.keys(subs);
+    for (let i = 0; i < names.length - RUN_SUB_ACTIVITY_MAX; i += 1) delete subs[names[i]];
+    delete map[rec.executionId];
+    map[rec.executionId] = { ...(had || { text: '', desc: '', at: null }), subs };
+  } else {
+    delete map[rec.executionId];                         // written again, an execution is the newest
+    map[rec.executionId] = had && had.subs ? { ...said, subs: had.subs } : said;
+  }
   const keys = Object.keys(map);
   for (let i = 0; i < keys.length - RUN_ACTIVITY_MAX; i += 1) delete map[keys[i]];
 }

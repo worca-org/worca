@@ -167,6 +167,7 @@
     "chat/composer-bar.css",
     "chat/chat-widgets.css",
     "chat/chat-run-cards.css",
+    "chat/chat-agents-line.css",
     "chat/card-nesting.css"
   ],
   "html": [

@@ -580,24 +580,34 @@ whose head gives way first and whose tail stays; one extra line (a refusal, what
 before it); then the actions row: Advanced, the chips of what differs from the defaults, and Decline and Start (or
 Schedule) on the right. Starting, Start keeps its width and fills left to right in `--on-ink-wash` (1.4s, held full under
 reduced motion) while every other control greys. Used by the run proposal card (`ui/public/chat/run-proposal-card.mjs`).
-A run in the conversation is the started line of that card (`ui/public/chat/run-line-row.mjs`), drawn the same way
-for a started proposal, a run the chat tracks and a run sequence: `p.rpc-line[data-line="started"]` in the proposal
-card, or alone in `.rpc-card.rpc-run-line` for a run with no proposal. One row: the shared status dot, the word (600),
-the title (one line, an ellipsis), the step (`.rpc-line-step`, `--ink-2`; it gives way first) and the time
-(`.rpc-line-time`, `--fs-meta`, `--ink-2`, tabular figures, `m:ss` under an hour, then `1h 12m`), then two link
-buttons: Stop (`.rpc-line-stop`, only when the run can be stopped from here) and View run (`.rpc-line-act`; a
-sequence's View runs is a link to its group). The row owns no timer: the panel's one run tick repaints it once a
-second while it shows. It sets `data-state`, `data-text` and `data-pr-unknown` for the moment track.
-Right under the line, in the same card, is who works now (`ul.rpc-agents`, `ui/public/chat/run-line-agents.mjs`;
-hidden while nobody works): one entry per agent at work, newest first, three at most, then "+N more agents"
-(`--fs-meta`, `--ink-2`). An entry is two lines of `--fs-body` text on 18px, 16px in and 8px apart: a 6px `--amber`
-dot that breathes (opacity 1 to .4, 2s), the step's name (600) and its task (`--ink-2`); then a 7px elbow
-(`--group-line`, its corner `--r-xs`) and what the agent does now in `--ink-2`, swept by a `--group-line` band (2.4s).
-An agent that waits for an answer stands still (`.is-still`), as every entry does under reduced motion. No icon, no
-time, nothing to press, and never a live region. While the list shows, the card's fill, hairline and shadow move to
-the line (`.rpc-card:has(> .rpc-agents:not([hidden])) > .rpc-line`, the one other rule that may use
-`--shadow-raised`; its corner is the card's, by `inherit`), so the entries read as text under the run's pill and the
-pill keeps its 42px.
+A run in the conversation is its anchor (`ui/public/chat/run-line-row.mjs`): one line left at the place where the
+person asked to start a run, or to track one, drawn the same way for a started proposal, a run the chat tracks and a
+run sequence: `p.rpc-line.rpc-anchor[data-line="started"]` in the proposal card, or alone in `.rpc-card.rpc-run-line`
+for a run with no proposal. Its card is flat (`.rpc-card:has(> .rpc-anchor)`: the hairline, the 12px corner, no
+shadow). One row, at least 40px: the shared status dot, a word that never changes (`--ink-2`: Started run, Tracking
+run; Started runs for a sequence), the run's whole name (500; it wraps and is never cut), then how the run ended or
+what it waits for (`.rpc-line-end`, `--fs-meta`, 500: Needs you in `--amber-ink-strong`, Finished in `--green-ink`,
+Failed in `--red-ink`, Paused and Stopped in `--ink-2`; nothing while the run works), then two link buttons: Stop
+(`.rpc-line-stop`, only when the run can be stopped from here, and only while the pointer or the focus is on the
+anchor) and View run (`.rpc-line-act`; a sequence's View runs is a link to its group). Only the dot is live: it
+breathes while the run works, stands still when it needs the person and is a green check once the run is finished;
+it is a plain dot (the end word names the state, so no "?" or "!"). The anchor says no step, no task count and no
+time: the run's card beside the chat has them. It sets `data-state`, `data-text` and `data-pr-unknown` for the moment
+track, and `data-run` / `data-live-run` / `data-sequence` for the agents line's jump; lit by that jump
+(`.rpc-card[data-lit]`), its line is `--ink` with a 3px ring for a moment.
+### The agents line
+The agents that work now are the last thing in the chat (`ui/public/chat/agents-line.mjs`, painted by the widget
+column into `div.chat-agents-host` on top of the message box): one line for every run the chat follows, as wide as the
+conversation, in view while the conversation scrolls, on every width and with the widgets closed. It is gone while
+nobody works. Resting, a 28px button under a hairline (`--line`): a 6px `--amber` dot that breathes (opacity 1 to .4,
+1.8s), the count in `--fs-meta` `--ink-2` swept by a `--group-line` band (2.4s; "2 agents working"), the runs when
+there are several ("· 2 runs") and a 12px arrow that turns when it is open. Opened, a console (`--mono`, 12px on
+16px, at most 260px tall, then it scrolls): per run its name (600, a button: the conversation goes to that run's
+anchor), then its agents, then the helpers of each agent, the tree drawn with box characters in `--group-line`; an
+agent's name is 600, its task `--ink-2`, and under each one an arrow and what it does now, its newest tool line as
+written, swept like the count. While an agent waits for the person the line stands still and says so first ("1
+agent waits for you · 1 working", `--amber-ink-strong`, 600), as that agent's console line does. No icon, no time,
+no box, and never a live region. Under reduced motion nothing moves.
 ### Chat moments
 The Chat page's conversation has a moment track (`ui/public/chat/moments.mjs`, `ui/public/chat/chat-moments.css`): a
 stack of ticks at the left edge of the conversation, one tick per message the person sent, that shows where each

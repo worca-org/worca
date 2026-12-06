@@ -1651,7 +1651,7 @@ function wireRun(entry) {
       if (name === 'exec') {
         entry.status = 'running';
       }
-      // C7: what each agent does now, its newest tool line (a helper's line is skipped inside noteActivity).
+      // C7: what each agent does now, its newest tool line (noteActivity keeps a helper's line beside its agent's own).
       if (name === 'log' && payload && payload.level === 'debug' && payload.executionId && String(payload.text || '').startsWith('→ ')) noteActivity(entry, payload);
       if (name === 'state' && payload && typeof payload === 'object') {
         // Mirror status from the snapshot when present. (Pending questions are

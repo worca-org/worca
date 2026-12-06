@@ -370,13 +370,19 @@ test('Decline posts dismissed; the line reads Declined with Undo', async () => {
   assert.equal(c.rec.starts.length, 1, 'Undo brings back a live card');
 });
 
-test('answered: Working · title · View runs opens #group/seq_…; pokes of a member run read it again', async () => {
+/** How a started line's sequence ended or what it waits for ('' while it works): the anchor's end word. */
+const endWord = (c) => { const e = c.q('.rpc-line-end'); return e && !e.hidden ? e.textContent : ''; };
+
+test('answered: Started runs · title · View runs opens #group/seq_…; pokes of a member run read it again', async () => {
   const view = { id: SEQ_ID, title: 'Team invites and billing', state: 'working', members: [{ position: 1, run: 'p_m1' }, { position: 2, run: null }] };
   const c = await paint(SEQ, { readSequence: () => view }, { state: 'started', sequenceId: SEQ_ID });
   assert.deepEqual(c.rec.reads, [SEQ_ID]);
   const line = c.q('.rpc-line');
   assert.equal(line.dataset.line, 'started');
-  assert.equal(c.q('.rpc-line-word').textContent, 'Working');
+  assert.ok(line.classList.contains('rpc-anchor'));
+  assert.equal(c.q('.rpc-line-word').textContent, 'Started runs');
+  assert.equal(endWord(c), '', 'nothing while it works');
+  assert.equal(line.dataset.sequence, SEQ_ID);
   assert.equal(c.q('.rpc-line-title').textContent, 'Team invites and billing');
   const dot = c.q('.rpc-line .status-dot');
   assert.ok(dot.classList.contains('is-peach'));
@@ -392,7 +398,8 @@ test('answered: Working · title · View runs opens #group/seq_…; pokes of a m
   c.poke('p_m1', 'state');
   await settle();
   assert.equal(c.rec.reads.length, 2);
-  assert.equal(c.q('.rpc-line-word').textContent, 'Needs you');
+  assert.equal(c.q('.rpc-line-word').textContent, 'Started runs', 'the word never changes');
+  assert.equal(endWord(c), 'Needs you');
   view.state = 'done';
   c.rec.intervals[0].fn();
   await settle();
@@ -400,33 +407,31 @@ test('answered: Working · title · View runs opens #group/seq_…; pokes of a m
   assert.deepEqual(c.rec.cleared, [1], 'done: no more reads');
 });
 
-test('answered: the list of who works now sits in the card right under the line, hidden while nobody works', async () => {
+test('answered: the line is the anchor alone: who works now is the chat\'s agents line, never the card', async () => {
   const view = { id: SEQ_ID, title: 'Team invites and billing', state: 'working', members: [{ position: 1, run: 'p_m1' }, { position: 2, run: null }] };
   const c = await paint(SEQ, { readSequence: () => view }, { state: 'started', sequenceId: SEQ_ID });
-  const list = c.q('ul.rpc-agents');
-  assert.ok(list, 'the list is in the card');
-  assert.equal(list.parentNode, c.el);
-  assert.equal(c.q('.rpc-line').nextElementSibling, list);
-  assert.equal(list.hidden, true);
+  assert.equal(c.q('.rpc-agents, .rpc-agent'), null);
+  assert.equal(c.q('.rpc-line').nextElementSibling, null, 'nothing under the line');
   c.made.dispose();
-  assert.equal(c.q('.rpc-agents'), null);
 });
 
-test('answered done: the green dot, no word, the title; canceled: the dark grey dot and its word', async () => {
+test('answered done: the green check and Finished, the title; canceled: the dark grey dot and Stopped', async () => {
   const c = await paint(SEQ, { readSequence: () => ({ id: SEQ_ID, state: 'done', members: [] }) }, { state: 'started', sequenceId: SEQ_ID });
   const dot = c.q('.rpc-line .status-dot');
-  assert.ok(dot.classList.contains('is-green'));
-  assert.equal(c.q('.rpc-line-word').textContent, '');
+  assert.ok(dot.classList.contains('is-check') && dot.querySelector('svg'), dot.className);
+  assert.equal(c.q('.rpc-line-word').textContent, 'Started runs');
+  assert.equal(endWord(c), 'Finished');
   assert.equal(c.q('.rpc-line-title').textContent, 'Team invites and billing');
   assert.equal(c.rec.intervals.length, 0, 'a finished sequence is never read again');
   const x = await paint(SEQ, { readSequence: () => ({ id: SEQ_ID, state: 'canceled', members: [] }) }, { state: 'started', sequenceId: SEQ_ID });
   assert.ok(x.q('.rpc-line .status-dot').classList.contains('is-dark-grey'));
-  assert.equal(x.q('.rpc-line-word').textContent, 'Canceled');
+  assert.equal(endWord(x), 'Stopped');
   const unread = await paint(SEQ, {}, { state: 'started', sequenceId: SEQ_ID });
-  assert.equal(unread.q('.rpc-line-word').textContent, 'Starting', 'before the first read');
+  assert.equal(unread.q('.rpc-line').dataset.state, 'starting', 'before the first read');
+  assert.equal(endWord(unread), '');
   // An answer naming another sequence is not this card's: the line keeps what it had.
   const other = await paint(SEQ, { readSequence: () => ({ id: 'seq_0000beef', state: 'canceled', members: [] }) }, { state: 'started', sequenceId: SEQ_ID });
-  assert.equal(other.q('.rpc-line-word').textContent, 'Starting', 'another sequence\'s view is dropped');
+  assert.equal(other.q('.rpc-line').dataset.state, 'starting', 'another sequence\'s view is dropped');
 });
 
 // ---- the real panel ctx: startSequence and readSequence ----
@@ -505,7 +510,7 @@ test('the panel: the picker reads the branches twice (the remote with fresh=1), 
 test('the panel: a started card reads GET /api/run-sequences/<id>', async () => {
   const { ctx, rec } = await openWith(SEQ, { state: 'started', sequenceId: SEQ_ID });
   assert.deepEqual(rec.gets, [`/api/run-sequences/${SEQ_ID}`]);
-  assert.equal(ctx.doc.querySelector('.rpc-seq .rpc-line-word').textContent, 'Waiting');
+  assert.equal(ctx.doc.querySelector('.rpc-seq .rpc-line-word').textContent, 'Started runs');
   ctx.panel.destroy();   // the card's 30s re-read goes with it
 });
 
@@ -539,7 +544,7 @@ test('starting draws the line with the word Starting and no button; the door\'s 
   const row = c.q('.rpc-line[data-line="started"]');
   assert.notEqual(row, line, 'the line is built again once starting clears');
   assert.deepEqual(c.rec.reads, [SEQ_ID]);
-  assert.equal(c.q('.rpc-line-word').textContent, 'Working');
+  assert.equal(c.q('.rpc-line-word').textContent, 'Started runs');
   const act = c.q('.rpc-line-act');
   assert.equal(act.textContent, 'View runs');
   assert.equal(act.getAttribute('href'), `#group/${SEQ_ID}`);
@@ -653,11 +658,11 @@ test('plans first: the title, the brief with More, "worca · plans first, then B
   assert.equal(short.el.getAttribute('aria-label'), 'Proposal, plans first: Plan: Team invites');
 });
 
-test('plans first answered: the sequence line (Planning, the title, View runs); Declined and Undo; no "1 run"', async () => {
+test('plans first answered: the sequence line (Started runs, the title, View runs); Declined and Undo; no "1 run"', async () => {
   const view = { id: SEQ_ID, title: 'Team invites', state: 'working', pr: null, grow: { state: 'planning', workflowId: 'wf_plan_it' },
     members: [{ position: 1, title: 'Plan: Team invites', state: 'working', run: 'p_m1', plans: true }] };
   const c = await paint(PF, { readSequence: () => view }, { state: 'started', sequenceId: SEQ_ID });
-  assert.equal(c.q('.rpc-line-word').textContent, 'Planning');
+  assert.equal(c.q('.rpc-line-word').textContent, 'Started runs');
   assert.equal(c.q('.rpc-line-title').textContent, 'Team invites');
   assert.equal(c.q('.rpc-line-act').textContent, 'View runs');
   assert.doesNotMatch(spoken(c.el), RUN_COUNT);

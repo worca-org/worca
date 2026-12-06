@@ -233,9 +233,10 @@ test('ui-ask-progress-card: a started proposal and a track_run card are each one
   await settle(ctx.window);
   for (const l of lines()) {
     assert.equal(l.dataset.state, 'working', 'both lines follow the run store');
-    // The run page head's words (runLine): the step at work, then where the run is.
-    assert.equal(l.querySelector('.rpc-line-word').textContent, 'Planner');
-    assert.equal(l.querySelector('.rpc-line-step').textContent, 'step 1 of 2');
+    assert.equal(l.querySelector('.rpc-line-word').textContent, l === tracked ? 'Tracking run' : 'Started run');
+    // The anchor says no step: the run's card beside the chat has it.
+    assert.equal(l.querySelector('.rpc-line-step, .rpc-line-time'), null);
+    assert.equal(l.querySelector('.rpc-line-end').hidden, true, 'nothing after the name while it works');
   }
   ctx.recv({ runId: 'run-uuid-1', type: 'done', status: 'done' });
   await settle(ctx.window);

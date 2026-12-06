@@ -2167,6 +2167,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.queueList = make('ol', 'ask-queue-list');
     el.queueList.setAttribute('aria-label', 'Queued messages');
     el.queue.append(qbar, el.queueList);
+    // The agents that work now in the runs this chat follows: one line, the last thing in the chat, on top of the message
+    // box on every width; empty until chat/widgets-column.mjs fills it (chat/agents-line.mjs).
+    el.agentsLine = make('div', 'chat-agents-host');
+    el.agentsLine.setAttribute('data-chat-agents', '');
+    wrap.appendChild(el.agentsLine);
     // The runs of this chat at work where the widgets have no room (chat flow C19): one row each, above the chip; hidden
     // until chat/widgets-column.mjs fills it (chat/live-strip.mjs).
     el.liveStrip = make('div', 'chat-live-strip');
@@ -5868,6 +5873,23 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (now() - w.at > REVEAL_WAIT_MS) { st.revealCard = null; return; }
     if (cardOnScreen(w.id)) revealCard(w.id);
   }
+  /** The agents line's jump (chat/widgets-column.mjs): an element of the conversation (a run's anchor) scrolled to the
+   *  middle of the view as the reader's own scroll, so the pin to the end cannot pull them back (revealMoment's rule:
+   *  where it lands decides whether they stay at the latest). False for an element that is not in the conversation. */
+  function revealNode(node) {
+    const t = el.transcript;
+    if (!node || !t || !t.contains(node) || node.closest('[hidden]')) return false;
+    const max = Math.max(0, t.scrollHeight - t.clientHeight);
+    const box = node.getBoundingClientRect();
+    const to = Math.min(max, Math.max(0, box.top - t.getBoundingClientRect().top + t.scrollTop - (t.clientHeight - box.height) / 2));
+    st.pinned = max - to < 24;                       // updatePinFromScroll's "at the bottom"
+    st.pinWrite = null;
+    st.restoreTop = null;
+    noteScrollIntent();                              // the scroll is the reader's own
+    if (el.jump) el.jump.hidden = st.pinned;
+    if (typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'center', behavior: motionOk() ? 'smooth' : 'auto' });
+    return true;
+  }
   /** `?projectDir=…` or `?workspaceId=…` of a card's target; '' for No project (the user's defaults). */
   function cardTargetQuery(target) {
     const t = target || {};
@@ -7659,10 +7681,12 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     },
     revealCard: (cardId) => revealCard(cardId),
     revealQuestion: (ref) => revealQuestion(ref),   // chat flow C12: a run card's Answer
+    revealNode: (node) => revealNode(node),         // the agents line's jump to a run's anchor
     closeChats: () => { if (historyOverlayOpen()) setHistoryOpen(false, { persist: false }); },   // the sheet opens alone
   };
   st.widgets = chatWidgets ? chatWidgets.mount({ page: el.page, column: el.widgets, scrim: el.widgetsScrim || null,
-    chip: el.widgetsChip || null, head: el.widgetsHead || null, strip: el.liveStrip || null, live: el.headLive || null }, widgetsCtx) : null;
+    chip: el.widgetsChip || null, head: el.widgetsHead || null, strip: el.liveStrip || null, live: el.headLive || null,
+    agents: el.agentsLine || null }, widgetsCtx) : null;
 
   function destroy() {
     if (st.destroyed) return;

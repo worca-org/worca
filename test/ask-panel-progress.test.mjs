@@ -174,7 +174,8 @@ test('View run only hands the run to app.js (its route hides the page); a starte
   ctx.flush();
   const line = lineOf(ctx);
   assert.ok(line, 'failed + runId is a run that errored, not a rejected proposal');
-  assert.equal(line.querySelector('.rpc-line-step').textContent, 'Run failed: Preflight failed');
+  assert.equal(line.querySelector('.rpc-line-end').textContent, 'Run failed: Preflight failed');
+  assert.equal(line.querySelector('.rpc-line-end').hidden, false);
   assert.equal(ctx.doc.querySelector('.ask-card-stub'), null);
   ctx.panel.destroy();
 });
