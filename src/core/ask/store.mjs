@@ -213,19 +213,27 @@ function excerptAround(text, q) {
   return `${from > 0 ? '…' : ''}${flat.slice(from, to)}${to < flat.length ? '…' : ''}`;
 }
 
+/** Whether the chat itself started a link's run: a run card's Start (the link carries its card id) or a member of a
+ *  sequence the chat started (run-sequences.mjs linkMemberRun writes those with no card id). A track_run link is neither. */
+export const linkStartedByChat = (l) => !!l && (!!l.cardId || l.origin === 'sequence');
+/** linkStartedByChat over an ask_run_links row `l`, for SQL. `IS`, never `=`: an older row's origin is NULL, and
+ *  NOT (… OR NULL) would be NULL, so that row would count as neither started nor tracked. */
+const STARTED_LINK_SQL = "(l.card_id IS NOT NULL OR l.origin IS 'sequence')";
+
 /** The runs a list row names as started by its chat (the Chats column draws them under it), oldest first. */
 const STARTED_REFS_MAX = 50;
 
-/** A list row's link counts and what the chat did (the Chats column's kind icon), over `t`. A run card's launch links its
- *  run WITH the card id and a track_run without one; a later track of a run the chat started only patches the row, so
- *  its card id stays. A workflow card is a propose_workflow (`workflow`) or build_workflow (`workflow-build`) card in
+/** A list row's link counts and what the chat did (the Chats column's kind icon), over `t`. A run the chat started
+ *  (STARTED_LINK_SQL) is a run card's launch, linked WITH the card id, or a member of a sequence it started, linked
+ *  without one; a track_run link has neither. A later track of a run the chat started only patches the row, so it stays
+ *  started. A workflow card is a propose_workflow (`workflow`) or build_workflow (`workflow-build`) card in
  *  any state. The LIKE skips messages that cannot hold one before json_each parses any. `design_id` is the chat's active
  *  design, by the rule of design/chat-thread.mjs designIdForThread (the stored pick while it is the chat's, else its newest). */
 const LIST_FACTS_SQL = `(SELECT count(*) FROM ask_run_links l WHERE l.thread_id = t.id) AS run_links,
-           (SELECT count(*) FROM ask_run_links l WHERE l.thread_id = t.id AND l.card_id IS NOT NULL) AS started_runs,
-           (SELECT count(*) FROM ask_run_links l WHERE l.thread_id = t.id AND l.card_id IS NULL) AS tracked_runs,
+           (SELECT count(*) FROM ask_run_links l WHERE l.thread_id = t.id AND ${STARTED_LINK_SQL}) AS started_runs,
+           (SELECT count(*) FROM ask_run_links l WHERE l.thread_id = t.id AND NOT ${STARTED_LINK_SQL}) AS tracked_runs,
            (SELECT json_group_array(json_array(s.run_id, s.pipeline_id)) FROM (SELECT l.run_id, l.pipeline_id FROM ask_run_links l
-              WHERE l.thread_id = t.id AND l.card_id IS NOT NULL ORDER BY l.created_at, l.run_id LIMIT ${STARTED_REFS_MAX}) s) AS started_refs,
+              WHERE l.thread_id = t.id AND ${STARTED_LINK_SQL} ORDER BY l.created_at, l.run_id LIMIT ${STARTED_REFS_MAX}) s) AS started_refs,
            EXISTS (SELECT 1 FROM ask_messages m, json_each(CASE WHEN json_valid(m.blocks) THEN m.blocks END) b
                    WHERE m.thread_id = t.id AND m.blocks LIKE '%"type":"workflow%' AND json_extract(b.value, '$.kind') = 'card'
                      AND json_extract(b.value, '$.card.type') IN ('workflow', 'workflow-build')) AS workflow_card,
@@ -249,7 +257,7 @@ function toListRow(r, q) {
     : r.hit_text != null ? { match: { snippet: excerptAround(r.hit_text, q) } } : {};
   const refs = parse(r.started_refs, []);
   return { ...t, runLinks: r.run_links, startedRuns: r.started_runs, trackedRuns: r.tracked_runs, hasWorkflowCard: !!r.workflow_card,
-    // Each run this chat's run cards launched: { runId, pipelineId } (pipelineId null until the run's first state).
+    // Each run this chat started (a run card's, a sequence member's): { runId, pipelineId } (pipelineId null until the run's first state).
     startedRunRefs: Array.isArray(refs) ? refs.map(([runId, pipelineId]) => ({ runId, pipelineId: pipelineId ?? null })) : [],
     worktrees: r.worktrees, ...(r.design_id ? { designId: r.design_id } : {}), ...match };
 }

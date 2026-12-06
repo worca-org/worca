@@ -17,7 +17,7 @@ import {
   findPullRequestCards, findFixRunCards, sweepStartingCards, markReadOutside,
   addAttachment, listAttachments, getAttachment, readAttachmentText, readAttachmentRaw,
   attachmentPath, attachmentSourcePath, attachmentSourceOrigin,
-  linkRun, updateRunLink, listRunLinks, getRunLink, RUN_LINK_ORIGINS,
+  linkRun, updateRunLink, listRunLinks, getRunLink, RUN_LINK_ORIGINS, linkStartedByChat,
   listThreadsPage, setArchived, setPinned, THREAD_SORTS, switchThreadEngine,
   supersedeRefusal, appendSupersedingMessage, firstUserText, SUPERSEDE_MAX_AGE_MS, setActiveDesign,
 } from '../src/core/ask/store.mjs';
@@ -602,6 +602,30 @@ test('a list row names the runs its chat started (run cards), oldest first; a tr
   assert.equal(row.startedRunRefs.find((r) => r.runId === 'run-s2').pipelineId, null, 'no pipeline id before the first state');
   const bare = createThread({ title: 'started-refs none' });
   assert.deepEqual(listThreadsPage({ query: 'started-refs none' }).threads.find((x) => x.id === bare.id).startedRunRefs, []);
+});
+
+test('a list row counts a sequence member\'s run as started by its chat: it has no card id, and it is named under the chat', () => {
+  const t = createThread({ title: 'member-refs one' });
+  // run-sequences.mjs linkMemberRun: a member's link carries no card id (one failed member must not fail the sequence card).
+  linkRun(t.id, { runId: 'run-m1', cardId: null, pipelineId: 'bb11', origin: 'sequence' });
+  linkRun(t.id, { runId: 'run-m2' });                       // track_run: not started here
+  linkRun(t.id, { runId: 'run-m3' });                       // a tracked link from before the origin column: NULL
+  getDb().prepare("UPDATE ask_run_links SET origin = NULL WHERE thread_id = ? AND run_id = 'run-m3'").run(t.id);
+  for (const row of [listThreadsPage({ query: 'member-refs' }).threads.find((x) => x.id === t.id), listThreads({ query: 'member-refs' }).find((x) => x.id === t.id)]) {
+    assert.deepEqual(row.startedRunRefs, [{ runId: 'run-m1', pipelineId: 'bb11' }]);
+    assert.deepEqual({ startedRuns: row.startedRuns, trackedRuns: row.trackedRuns, runLinks: row.runLinks }, { startedRuns: 1, trackedRuns: 2, runLinks: 3 },
+      'every link is started or tracked, an old NULL-origin row included');
+  }
+});
+
+test('linkStartedByChat: a run card\'s link and a sequence member\'s link, never a tracked one', () => {
+  const t = createThread();
+  linkRun(t.id, { runId: 'run-k1', cardId: 'card_00000001', origin: 'card' });
+  linkRun(t.id, { runId: 'run-k2', cardId: 'card_00000002' });                    // a card link written with the default origin
+  linkRun(t.id, { runId: 'run-k3', cardId: null, origin: 'sequence' });
+  linkRun(t.id, { runId: 'run-k4' });
+  assert.deepEqual(['run-k1', 'run-k2', 'run-k3', 'run-k4'].map((id) => linkStartedByChat(getRunLink(t.id, id))), [true, true, true, false]);
+  assert.equal(linkStartedByChat(null), false);
 });
 
 test('deleteThread cascades rows and removes the attachment directory', () => {
