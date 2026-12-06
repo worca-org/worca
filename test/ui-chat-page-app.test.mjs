@@ -201,12 +201,6 @@ test('the Chat row with the unread dot opens the chat whose reply is unread, not
   assert.equal(dot.hidden, true, 'Chat on screen: read');
 });
 
-test('a first send under an open run panel keeps the panel\'s tail: #chat/new/run/<id>/<tab> → #chat/<thread>/run/<id>/<tab>', async () => {
-  const { window, doc } = await boot({ hash: '#chat/new/run/aaaa1111/logs' });
-  await send(doc, 'hello');
-  assert.equal(window.location.hash, `#chat/${TID}/run/aaaa1111/logs`);
-});
-
 test('leaving Chat hides the page (an open popover closes); a reply that lands meanwhile lights the Chat row dot; coming back clears it', async () => {
   const { window, doc, recv } = await boot();
   await send(doc, 'hello');
@@ -292,15 +286,6 @@ test('Workflows Back returns to the chat the address was swapped to, even when a
     await settle();
     assert.equal(window.location.hash, `#chat/${B}`, 'Back: the restored chat (B), not the unread one');
   }
-});
-
-test('a PUSHED move (New chat) under an open run panel drops the panel tail; only a swap keeps it', async () => {
-  const { window, doc } = await boot({ hash: '#chat/new/run/aaaa1111/logs' });
-  await send(doc, 'hello');
-  assert.equal(window.location.hash, `#chat/${TID}/run/aaaa1111/logs`, 'the swap kept the tail');
-  doc.querySelector('.chat-head [data-ask-new-btn]').click();
-  await settle();
-  assert.equal(window.location.hash, '#chat', 'New chat is home: no run panel route');
 });
 
 test('a first send that lands after Chat was left never rewrites the address of the page now shown', async () => {

@@ -1006,9 +1006,12 @@
               <!-- Ask next-prompt suggestions (ghost text after each reply): rendered by chat-settings-view.mjs; saved with
                    this card's Save button. -->
               <div class="field drow drow-stack" id="ask-suggestions-host"></div>
-              <!-- Reply when a run asks or ends (plan 06 C16, flag chatRunReplies): rendered by chat-settings-view.mjs; saved with
+              <!-- Start runs without asking (chat flow C1): rendered by chat-settings-view.mjs; saved with this card's
+                   Save button. No flag: it shows wherever the card does. -->
+              <div class="field drow drow-stack" id="ask-run-start-host"></div>
+              <!-- Reply when a run asks or ends (plan 06 C16): rendered by chat-settings-view.mjs; saved with
                    this card's Save button. -->
-              <div class="field drow drow-stack" id="ask-run-replies-host" data-flag="chatRunReplies"></div>
+              <div class="field drow drow-stack" id="ask-run-replies-host"></div>
               <!-- Ask web access (off by default): rendered by chat-settings-view.mjs; saved with this
                    card's Save button, and only when one of its fields was touched. -->
               <div class="field drow drow-stack" id="ask-web-host"></div>

@@ -1,5 +1,5 @@
 // test/ask-api-run-wake.test.mjs — the chat replies by itself when a run it started asks or ends (plan 06 C12, S22;
-// the plan of record's 06-3 Δ2-Δ5, Δ11, Δ12) over WORCA_MOCK with WORCA_FLAGS=chatRunReplies. A fake EventEmitter
+// the plan of record's 06-3 Δ2-Δ5, Δ11, Δ12) over WORCA_MOCK with no flag set. A fake EventEmitter
 // orchestrator drives the follower; a runs-Map entry holds the run's open question. HOME and USERPROFILE are temp dirs
 // set BEFORE the server import: chat.replyToRuns and Away mode are written to settings.json under HOME.
 import { test, before, after } from 'node:test';
@@ -27,7 +27,8 @@ let homeDir, srv, wsBase, mod, wake, settings;
 before(async () => {
   homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-runwake-'));
   Object.assign(process.env, { HOME: homeDir, USERPROFILE: homeDir, WORCA_HOME: join(homeDir, 'wh'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1',
-    WORCA_MOCK: '1', WORCA_FLAGS: 'chatRunReplies' });
+    WORCA_MOCK: '1' });
+  delete process.env.WORCA_FLAGS;
   delete process.env.WORCA_BROKER_URL;
   closeDbForTests();
   mod = await import('../ui/server.mjs');
@@ -129,6 +130,23 @@ test('a run asks: one turn, its row quiet with event run, turnOrigin run-event, 
   assert.deepEqual(couldNot(s.thread.id), []);
 });
 
+test('a run started from a card wakes its chat with no flag set; the gate never answers flag', async () => {
+  await idle();
+  assert.equal(process.env.WORCA_FLAGS, undefined);
+  const s = setup();
+  s.ask(PQ());
+  await waitFor(() => wakes(s.thread.id).length === 1);
+  await idle();
+  assert.deepEqual(couldNot(s.thread.id), []);
+  // With the switch off the gate's first answer is the setting: no flag is read before it.
+  await settings.setChatPrefs({ replyToRuns: false });
+  try {
+    const t = setup();
+    const ended = { kind: 'ended', runId: t.runId, pipelineId: t.pid, status: 'done' };
+    assert.deepEqual(await wake.startRunEventTurn(t.thread.id, ended, { origin: 'card' }), { skipped: 'setting' });
+  } finally { await settings.setChatPrefs({ replyToRuns: true }); }
+});
+
 test('a woken turn in a chat with an MCP server gets no grant for it, and the chat\'s own setting is unchanged', async () => {
   await idle();
   const s = setup();
@@ -145,16 +163,13 @@ test('a woken turn in a chat with an MCP server gets no grant for it, and the ch
   assert.deepEqual(couldNot(s.thread.id), []);
 });
 
-test('nothing starts with the flag off, with the switch off, for a tracked run, in an archived chat, in a chat bound to a channel, past the cost limit, for a recovery question, when Away mode will answer', async () => {
+test('nothing starts with the switch off, for a tracked run, in an archived chat, in a chat bound to a channel, past the cost limit, for a recovery question, when Away mode will answer', async () => {
   await idle();
   const none = async (s, why) => { await tick(); await tick(); await idle(); assert.deepEqual(wakes(s.thread.id), [], why); assert.deepEqual(couldNot(s.thread.id), [], why); };
-  // The flag off.
-  delete process.env.WORCA_FLAGS;
-  try { const s = setup(); s.ask(PQ()); await none(s, 'flag off'); } finally { process.env.WORCA_FLAGS = 'chatRunReplies'; }
   // The switch off.
   await settings.setChatPrefs({ replyToRuns: false });
   try { const s = setup(); s.ask(PQ()); await none(s, 'switch off'); } finally { await settings.setChatPrefs({ replyToRuns: true }); }
-  // A tracked run (and a feature's run): the follower's notices only.
+  // A tracked run (and a feature's run): its question card only (chat flow D16), no wake.
   for (const origin of ['track', 'feature']) { const s = setup({ origin }); s.ask(PQ()); s.orch.emit('done', { status: 'done' }); await none(s, origin); }
   // An archived chat.
   { const s = setup(); setArchived(s.thread.id, true); s.ask(PQ()); await none(s, 'archived'); }
@@ -550,18 +565,48 @@ test('M2: an ended run that wrote a plan index: the woken text names it, the ope
       '1 of its plans have open points: Invites. Tell the person before you offer to build.',
       'Files: plans.json (index), p2t1-plan.md (plan), p1t1-plan.md (plan)',
     ];
-    for (const flags of ['chatRunReplies,chatWidgets', 'chatRunReplies']) {
-      process.env.WORCA_FLAGS = flags;
-      try {
-        await idle();
-        const s = setup({ pid: p.id });
-        s.orch.emit('done', { status: 'done' });
-        const [w] = await waitFor(() => { const x = wakes(s.thread.id); return x.length ? x : null; });
-        const lines = w.text.split('\n');
-        assert.deepEqual(lines.slice(0, -1), [...head, ...(flags.includes('chatWidgets') ? [widget] : []), ...tail], flags);
-        await idle();
-      } finally { process.env.WORCA_FLAGS = 'chatRunReplies'; }
-    }
+    await idle();
+    const s = setup({ pid: p.id });
+    s.orch.emit('done', { status: 'done' });
+    const [w] = await waitFor(() => { const x = wakes(s.thread.id); return x.length ? x : null; });
+    const lines = w.text.split('\n');
+    assert.deepEqual(lines.slice(0, -1), [...head, widget, ...tail], 'the widget line with no flag set');
+    await idle();
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('chat flow C17: an ended run\'s woken text names its pull request and its change (endFacts reads them)', async () => {
+  await idle();
+  const dir = gitDir('runwake-pr');
+  try {
+    const p = await createPipeline(dir, { prompt: 'Team accounts', title: 'Team accounts' });
+    getDb().prepare('UPDATE pipelines SET status = ?, pr_url = ?, pr_number = ?, pr_state = ? WHERE id = ?')
+      .run('done', 'https://github.com/acme/web/pull/42', 42, 'OPEN', p.id);
+    await writeFile(join(p.dir, 'results.json'), JSON.stringify({ summary: { linesAdded: 822, linesRemoved: 120, filesNew: 4, filesChanged: 10 } }));
+    await writeFile(join(p.dir, 'report.md'), '# Report\n');
+    recordArtifact(p.id, 'result', 'report.md');
+    await writeFile(join(p.dir, 'notes.md'), '# Notes\n');
+    recordArtifact(p.id, 'md', 'notes.md');
+    await idle();
+    const s = setup({ pid: p.id });
+    s.orch.emit('done', { status: 'done' });
+    const [w] = await waitFor(() => { const x = wakes(s.thread.id); return x.length ? x : null; });
+    assert.deepEqual(w.text.split('\n').slice(0, -1), [
+      `[worca event] run ${p.id} "Plan team accounts" ended: done.`,   // the title of setup()'s run
+      'Result file: report.md.',
+      'Pull request: https://github.com/acme/web/pull/42 (open).',
+      'Changed: +822 −120 in 14 files.',
+      'Files: notes.md (md)',
+    ]);
+    await idle();
+    // A run with neither a stored pull request nor a results.json: neither line.
+    const q = await createPipeline(dir, { prompt: 'Team accounts 2', title: 'Team accounts 2' });
+    getDb().prepare('UPDATE pipelines SET status = ? WHERE id = ?').run('done', q.id);
+    const t = setup({ pid: q.id });
+    t.orch.emit('done', { status: 'done' });
+    const [v] = await waitFor(() => { const x = wakes(t.thread.id); return x.length ? x : null; });
+    assert.ok(!/Pull request:|Changed:/.test(v.text), v.text);
+    await idle();
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

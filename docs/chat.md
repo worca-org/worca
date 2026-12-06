@@ -57,14 +57,42 @@ When a No-project message is clearly about one of your projects, Ask asks with a
 A project you create or add from a chat card, the chat home's **More actions › Add project** or the scope menu's **Add
 project…** becomes that chat's scope.
 
-## Changes are cards you confirm
+## Work starts when you ask for it
 
-Nothing changes until you apply a card.
+Ask for work in your own message and Chat proposes a run, then Worca starts it right away. It is the same card you
+would have started yourself: the same checks, the same run, and the run is started as you. The card reads
+**Starting** while the run is set up, then folds into the run's line (see
+[Following a run from the chat](#following-a-run-from-the-chat)). Chat says "Starting" or "On it", never that the run
+is already going.
+
+The card waits for your **Start** instead when the first of these holds:
+
+- **Start runs without asking** is off (Settings › Chat; it is on by default).
+- The chat lives in a chat app (Telegram, Slack, Discord, Teams). It keeps its **Start run** button.
+- You did not start this turn: Chat is answering a run that asked or ended, or another event, a click on another card
+  included.
+- Chat asks you to confirm, and the card shows its reason: work you did not ask for, work that deletes data or history,
+  removes something other code or teams rely on, touches credentials, billing or production, or a target it is not
+  sure of.
+- The chat has read something from outside, in this reply or an earlier one, by itself or through a helper: a web page
+  or a web search, a browser tab, a tracker's issue, a command's output, another MCP server's tool, or an answer from
+  a model provider's or the team's server. A message sent from the [browser extension](browser-extension.md) counts
+  too (it carries the page's text), and so does a message that quotes another message's file. Text from outside could
+  have written the proposal. The card says "This chat read a web page or another outside source, so it asks first.",
+  and every later card of that chat asks too. A new chat starts fresh.
+- The card needs you: it has a warning line, it runs on a schedule, or its project's folder is not known.
+- Worca already tried to start 3 runs in this reply, or 10 in this chat in the last hour. The card says "Several runs
+  were started from this chat already, so this one asks first."
+- The start is refused: a branch to pick, the cost limit, a base that moved, an engine that cannot hold the
+  guardrails, a team cap. The card stays, with "Not started by itself:" and the reason.
+
+Every other change still waits for you: nothing changes until you apply its card.
 
 Work becomes a **run proposal card**: the title, the brief (with **More** when it runs past two lines), the project
 and workflow (a dot per step), the branches it starts from and creates, and one line for what needs you (a refusal,
-a branch to pick, a warning or the note). It starts nothing until you click **Start**, or **Schedule · <when>** for a
-proposal that names a time (see [Scheduled runs](scheduled-runs.md#chat)); **Decline** sets it aside. Chips next to
+a branch to pick, a warning or the note). A card that waits for you starts nothing until you click **Start**, or
+**Schedule · <when>** for a proposal that names a time (see [Scheduled runs](scheduled-runs.md#chat)); **Decline** sets
+it aside. A card started twice at once, by your click and by Worca, starts one run, never two. Chips next to
 **Advanced** name what the proposal changes from your defaults (engine, guardrails, models, pull request, files, tags,
 preset). When **Chat runs: source branch** asks you to choose and the proposal names no branch, **Pick a branch** sits
 on the branch line and Start waits for your pick. **Advanced** opens New run with everything the card holds, to change
@@ -74,8 +102,9 @@ anything before you start. A proposal saved before this card that suggested shap
 Several plans to build one after another become one **card for several runs**: the title, the plans (**More** lists
 each run with what it builds on and its files), the project, the number of runs and the workflow, and the branch line
 (the first run starts from the source branch, each later run on the branch of the run before). Chips name a pull
-request per run or none, and what else the proposal changes from your defaults. **Start N runs** starts the
-[run sequence](run-sequences.md#from-a-chat), and **Decline** sets it aside. After Start the card keeps one line: the
+request per run or none, and what else the proposal changes from your defaults. It starts by itself under the same
+rules as a run card; when it waits, **Start N runs** starts the [run sequence](run-sequences.md#from-a-chat), and
+**Decline** sets it aside. After Start the card keeps one line: the
 sequence's state and **View runs**, which opens its group on the Runs list. A sequence card has no **Advanced** and
 cannot be scheduled. In a chat app it shows the runs and says it is started in worca.
 
@@ -106,56 +135,97 @@ the Copy link button"`), and **Start run** starts it with the plan there too.
 
 ### Planning a large task
 
-A large task is worth planning before it is built. For one, Chat proposes a run of the built-in **Shaper** workflow
-on the ordinary run card, and says why in one line. **Split** reads the task and decides how many plans it takes;
-when it makes several, it asks once, with the plans in the question, and the question card shows in the chat.
-**Plan** writes each plan, and **Sweep** reads them together and asks in one batch what the planners left open.
+**Chat counts the work first.** Before it proposes anything, Chat counts the task from the code it read:
 
-The run changes no code: it commits nothing, opens no pull request and leaves no branch. Its plans and their index,
-`plans.json`, are files of the run. When it ends, ask Chat to build them: one plan with **Build a plan**, or all of
-them in a row. With the Labs switch **Chat replies to runs** on, Chat can reply by itself when the run asks or
-ends (see below). More in [Shaper](workflows.md#shaper).
+- the parts it holds that could each ship and be used on their own;
+- the areas of the code it touches;
+- the decisions only you can make: none, some or many;
+- the risk: high when it touches stored data, money, sign-in or security, or something other code or teams rely on.
+
+Worca reads the counts, not Chat. A task is large with 3 or more parts, 2 parts in 3 or more areas, many open
+decisions, or a high risk with 2 parts or some open decisions. A small or medium task is one run on the ordinary run
+card. Chat says in one sentence what it counted and what happens next, for example "I counted 4 parts in 3 areas, so
+this is planned first." Say "plan it first" or "just run it" in your message to decide yourself.
+
+**A large task is planned first.** Chat proposes one card: under its title it reads "{project} · plans first, then
+{workflow}", the workflow that builds each plan (a chat app's card reads **plans first, then build**). It starts by
+itself under the same rules as any run card. It starts one [run sequence](run-sequences.md#plans-first) that grows:
+
+1. Its first run plans the work, with a workflow whose line in the chat says "writes plans". It changes no code.
+2. Each plan it wrote is then built by a workflow that "takes a plan", one run after another, each on the branch of
+   the run before.
+3. The sequence opens one pull request at the end.
+
+Beside the chat, the sequence's group starts with a **Plans** card once a plan is known: one row per plan with its
+state, "2 of 4 planned" while the planning run works and "1 of 4 built" after. Worca draws it, so it has no ×; it
+leaves with its group.
+
+**Only real questions.** The planning run decides by itself how many plans the task takes and what each plan owns:
+it never asks you to confirm the split. It asks only what only you can know, such as a goal that can be read two ways
+or a limit it cannot find in the code, all in one question card. When a plan still has open points, the sequence
+stops before it builds, and its card says so: "… has 4 plans. 1 still have open points: Invites. Build anyway, or
+plan again." Only you decide.
+
+A planning run you start on its own still leaves its plans and their index, `plans.json`, as files of the run; ask
+Chat to build them then. More on the planning workflow in [Workflows](workflows.md#shaper).
 
 ### Following a run from the chat
 
 An answered proposal card folds into one line, in place:
 
-- **Started:** a status dot and word (*Starting*, *Working*, *Paused*, *Done*, *Failed*…), the run's title and
-  **View run**, which opens the run beside the chat. The line follows the run live, and re-reads it every 30 seconds
-  while the chat shows. The chat posts no separate "Run started" row.
+- **Started:** a status dot, what the run is doing (the step's name, or *Working*, *Paused*, *Done*, *Failed*…), the
+  run's title, where it is ("task 2 of 4", "1 of 4 plans") and its time, which ticks once a second while it works.
+  Then **Stop** (when it shows is below) and **View run**, which opens the run on the **Runs** page; a run sequence's
+  line says **View runs** and opens its group there. The line follows the run live, and re-reads it every 30 seconds
+  while the chat shows. Before the first read it shows the run's last known word (*Starting* without one); a run that
+  is gone reads *Run not found*, with no button; a start that failed after the run existed reads "Run failed:
+  {reason}". The chat posts no separate "Run started" row.
 - **Declined** with the title and **Undo**, which puts the card back as it was proposed.
 - **Superseded** with the title and **See newer**, which scrolls to the newer proposal.
 - **Scheduled** · when, with **Edit**, which opens the Schedules page (Repeating for a series, Once otherwise).
 - **Not started** with the title, when the start failed before a run existed; the reason is the line's tooltip.
 
-A run the chat follows with track_run is still a live card: the status, elapsed time, cost, the agents and the
-workflow graph, with **Open run**, **Pause**, **Resume** and **Stop**, and once it ends the result, the top changed
-files, the artifacts and **Create PR**. Ask the chat to track a started run to get that card.
+A run the chat follows with track_run, and a pull request's fix run, get the same line in the conversation. There is
+no large run card any more: each run the chat follows also has its card beside the chat, which says where the run is,
+who works and on what, and what it waits for ([Widgets on screen](#widgets-on-screen)).
+
+**Stop on the line.** It never shows for a run that was interrupted. For a run this browser tab follows live (it gets
+the run's frames), it shows while the run works, asks or is paused; for any other run, only while it is paused. It
+opens the run page's own *Stop this run?* warning, and stops that one run, also when the run is one of a group.
+A run sequence's line stops the member that works, under the same rule; the sequence then stops there.
+
+**What moved to the Runs page.** Pause, Resume, the workflow graph, cost and the changed files are on the run's page
+(**View run**). What the run waits on, **Resume** for a paused run, the result, **View PR**, and at Advanced **Create
+PR** and **Fix conflicts**, are on its card beside the chat.
 
 While the chat follows a live run, the composer's **→** chip, named after the run, sends a direction to the run
 instead of a message to the chat. The chat still posts when the run waits for an answer, pauses, fails or finishes.
 
-**A run's question as its own card.** A run started from a proposal card in this chat asks its questions on a card of
-their own in the conversation, at every interface level and with no flag. The card holds the run page's own form for
-that question, with **View run**; the proposal's one line above it draws no question, and the chat posts no
-"waiting for your answer" line for it. Answer it there, on the run page or from a chat channel's `/answer`:
+**A run's question as its own card.** Every run the chat follows asks its questions on a card of their own in the
+conversation, at every interface level and with no flag: a run started from a proposal card, a run the chat tracks
+(track_run), a Requirements feature's run and a run of a sequence. The card holds the run page's own form for that
+question, with **View run**; the run's line draws no question, and the chat posts no "waiting for your answer" line.
+A question that was already open when the chat began to follow the run gets its card then, once. A pull request's
+fix run stays quiet: it posts no question card. The chat follows a run while Worca runs, so after a restart a tracked
+run gets its card again only once it is resumed. Answer it there, on the run page or from a chat channel's `/answer`:
 
 - Answered by you (the chat's owner, or anyone on an install with one person), the card goes and one line stays:
-  **You answered** with your answer, for example "You answered: Write these four plans? Yes, all four".
+  **You answered** with your answer, for example "You answered: Who may invite people? Admins only".
 - Answered by another person, by Away mode, or by a recovery that settled itself, the card reads **Answered
   elsewhere**.
 - When the question goes away unanswered, the card says why: "Not answered: the run was paused.", "… was stopped.",
   "… failed." or "Not answered: Worca restarted while the run waited." A restart closes every card still open.
 
-A run the chat only follows (track_run), a Requirements feature's run and a pull request's fix run keep the run
-card's own question and the waiting line. A chat channel shows such a
-card as its heading in bold and "Answer it in worca.", with **Open run**. The chat itself sees the card
-on its `cards:` line as `run-question <id> <state> "<heading>"`; only the person answers it.
+A chat channel shows such a card as its heading in bold and "Answer it in worca.", with **Open run**. The chat itself
+sees the card on its `cards:` line as `run-question <id> <state> "<heading>"`; only the person answers it.
 
-**The chat replies when a run asks or ends** (Labs: the `chatRunReplies` flag, off by default). With the flag on, a
-run started from a proposal card in this chat wakes the chat by itself: when the run asks a question, and when it
-finishes, fails or is stopped by Worca. The chat answers in a sentence or two (or says nothing, and then nothing is
-drawn; the reply's cost still counts in the chat's totals), and its reply carries the unread mark like any other.
+**The chat replies when a run asks or ends.** This is on unless Settings › Chat › **Reply when a run asks or ends**
+turns it off. A run started from a proposal card in this chat wakes the chat by itself: when the run asks a question,
+and when it finishes, fails or is stopped by Worca. The chat answers in a sentence or two (or says nothing, and then
+nothing is drawn; the reply's cost still counts in the chat's totals): what the run produced or why it stopped, then
+the one next step that fits, as a widget button or a card. It knows the run's pull request and its change ("Changed:
++822 −120 in 14 files.") when Worca has them. Its reply carries the unread mark like any other, and nothing it offers
+starts by itself.
 It is not woken:
 
 - for a run you stopped or paused, or a run the chat only follows with track_run;
@@ -176,10 +246,11 @@ MCP server is loaded. Each reply takes at most 12 steps and $0.50; a run wakes i
 a chat wakes at most 20 times an hour. Events that come while the chat is replying wait for it, and a newer event of
 the same run takes the place of an older one still waiting. When every chat slot is busy the reply waits up to 10
 minutes for one, then the chat says it could not reply. Turn the replies off with Settings › Chat › **Reply when a run
-asks or ends** (on by default; shown only while the flag is on).
+asks or ends** (on by default).
 
 A pull request opened from a chat card keeps reporting there. The card shows its Watch PR status. Each fix run that
-Watch PR or Resolve starts on it appears in the chat as a live run card, with what started it and how it ended.
+Watch PR or Resolve starts on it appears in the chat as its line, and its card beside the chat, as any run does; the
+run page says what started it and how it ended.
 
 ## Security and sandboxes
 
@@ -296,24 +367,41 @@ File paths and web links in answers, and the assistant's own tab tools, open in 
 
 ## Widgets beside the chat
 
-With **Chat widgets** on in Settings › **Labs** (off by default), the chat can keep a few small cards, called widgets,
-beside the conversation: a checklist for the work in hand, the plans of a run, a run's progress. The chat writes them
-with its `set_widgets` tool and reads them back with `get_widgets`, so it knows what you see. Turn the switch off and
-the chat has no widget tools and its prompt is as before. Widgets it already wrote stay stored, and show again when you
-turn it back on.
+The chat can keep a few small cards, called widgets, beside the conversation: a checklist for the work in hand, the
+plans of a run, a run's progress. The chat writes them with its `set_widgets` tool and reads them back with
+`get_widgets`, so it knows what you see. Every chat has them, at every interface level, except the workflow editor's
+chat.
 
 - A chat keeps at most 6 widgets. Each has a title and up to 12 rows.
 - **Written rows** hold what the chat says: a label, a mark (done, waiting, a question for you, failed) and a short
   value at the right. They change only when the chat writes again. A written row can open a run's file or a file of
   this chat.
+- **A written row can draw one piece** instead of its value, one per row:
+  - **cells**: 1 to 24 small cells, each done, working, waiting or failed, one per item; the label and a short value
+    sit under them. This is the only piece that keeps the value.
+  - **ring**: a ring with "{done}/{total}" inside (done out of a total of 1 to 9999), then the label.
+  - **changes**: lines added in green and removed in red, the number of files at the right if given, and a bar in the
+    same proportion.
+  - **clock**: the time since a moment, or the time left until one (an ISO time with its zone), as `m:ss` under an
+    hour, then `1h 12m`, ticking once a second; a countdown stops at 0:00.
+
+  A piece that does not hold is refused, and the chat is told what each one takes; nothing is stored.
 - **Bound rows** follow a run by themselves: its state, its steps or its files. Worca fills them in from the run and
   keeps them current while the run goes on, with no turn of the chat. A row can only name a run the chat can see and a
   file that is there; the chat is told what to fix otherwise, and nothing is stored.
-- **A button offers a run: pressing it posts its card; you start it there.** A widget has up to 2 buttons, each
-  carrying a run proposal (one run, or several in a row) that is checked when the chat writes it and again when you
-  press. A press posts "You pressed" and the proposal card, and starts no turn of the chat. While the card is open the
-  button reads "Waiting for your answer"; once you start it, the button becomes a live row of the run (or of the run
-  sequence). Decline the card and the button is ready again; a new press then replaces the declined card.
+- **A button offers a run: pressing it starts the run.** A widget has up to 2 buttons, each carrying a run proposal
+  (one run, or several in a row) that is checked when the chat writes it and again when you press. A press posts
+  "You pressed" and the proposal card, and starts no turn of the chat. A press counts as asking in a message: Worca
+  starts the card, under the rules in [Work starts when you ask for it](#work-starts-when-you-ask-for-it). The card
+  waits for your **Start** instead when the chat wrote the button while answering a run or another event (even into a
+  widget you hid, which stays hidden; also after a later reply to you kept that widget, showed it again, or sent that
+  same proposal again in any widget), when the
+  proposal asks you to confirm, when the chat read something from
+  outside, when **Start runs without asking** is off, and in the other cases listed there. While the card waits the
+  button reads "Waiting for your answer"; once the run starts, the button becomes a live row of the run (or of the
+  run sequence). Decline the card and the button is ready again; a new press then replaces the declined card. A button
+  starts its proposal once: when the chat later writes that button back with the same proposal, a press opens the
+  card that started, is scheduled or is being started, and starts nothing. A new proposal on the button is a new offer.
 - **Fold and hide are yours.** Click a widget's title to fold it, and again to unfold it. The × hides it. A widget you
   hid stays hidden when the chat writes its widgets again: only you bring it back, by asking for it in a message.
 - An event (a run that ended, a scheduled run) can change the widgets too, but never brings back one you hid.
@@ -323,12 +411,36 @@ Where they show and how they look: [Widgets on screen](#widgets-on-screen).
 
 ## Widgets on screen
 
-With **Chat widgets** on in Settings › **Labs** (off by default), a chat can keep small cards beside the conversation:
-a checklist, a list of plans, the files of a run. The chat writes them; they show to the right of the conversation
-whenever the conversation keeps at least 480px beside them. On a narrow window, a phone or in the side column they
-fold to one strip above the message box instead: the first card's mark and title, and "+N" for the others. Click it
-to open the cards in a sheet over the right side of the chat; Escape, a click beside the sheet or the head's
-**Widgets** button closes it, and the focus goes back to the strip.
+A chat can keep small cards beside the conversation: a checklist, a list of plans, the files of a run. The chat writes
+them; they show to the right of the conversation whenever the conversation keeps at least 480px beside them. On a
+narrow window, a phone or in the side column they fold to one strip above the message box instead: the first group's
+or card's mark and title, and "+N" for the others. Click it to open the cards in a sheet over the right side of the
+chat; Escape, a click beside the sheet or the head's **Widgets** button closes it, and the focus goes back to the strip.
+
+**Runs the chat follows** come first, each in its own group: a dotted outline that names the run's project and title,
+with the run's card inside. A chat follows a run it started from a proposal card, a run it tracks (track_run) and a run
+sequence it started. It shows every run still going and the three that ended last.
+
+- The run's card shows the state and the clock, the run page's status line, the checks as small cells, what the run
+  waits on, who works (two agents at most, then "+N more agents"), the newest file and, once it is done, the result.
+  What it waits on has one button: **Answer** scrolls to the run's question in the chat, **Resume** resumes a paused
+  run, **Open** opens the run. In the result, **View PR** opens the pull request in a new tab, **Create PR** and
+  **Fix conflicts** (Advanced) start as on the run page, and **Open** opens the run (a run sequence's page for a
+  sequence).
+- A widget about that run, or one whose rows all follow it, sits in the group under the run's card, with its own fold
+  and ×.
+- A group is open while its run goes and folds once the run ended, unless you folded or opened it yourself (the choice
+  is kept for the chat). Folded, the run's card keeps its head, its line, what it waits on and its result, and ends
+  with one line naming the widgets under it; those widgets are hidden.
+- A group has no ×: it leaves when the chat stops following the run. A run the chat starts shows within a moment, and
+  the card follows the run live, with no reload.
+- **Runs of this chat, on the strip.** Where the cards fold to the strip, every run still going gets a row of its own
+  on top of it, up to 3, then "+N more": the run's agent, its title, what it does and who works on it, its cells (or
+  its round) and its time. A row opens the sheet at that run's group. Loose cards keep the strip's usual row under
+  the runs; with no run going the strip shows only that row.
+- **The head's label** says how the chat's runs are doing, in the chat's head before its figures: "2 runs need you"
+  (amber), "1 run starting", or "2 runs · 3 agents working" (peach, pulsing). It is hidden when no run goes, and it is
+  not a button.
 
 - A card has a title and a short count ("4 files"), then its rows. A row that names a file opens it in Worca's file
   viewer: a run's file, or a file of this chat. A file that is no longer in the chat says so.
@@ -338,8 +450,8 @@ to open the cards in a sheet over the right side of the chat; Escape, a click be
 - The cards follow the chat as it writes them, with no reload.
 - The **Widgets** button in the chat's head (a panel icon) folds the column to the strip for this chat, and opens it
   again. A chat you folded this way stays folded until you open it; the browser keeps the last 200 such chats. Where
-  the column has no room, the button opens the sheet. The button is not there while the chat has no widget, or in the
-  side column.
+  the column has no room, the button opens the sheet. The button is not there while the chat has no widget and
+  follows no run, or in the side column.
 - A run sequence the chat bound to a card shows one row per run, in order, each with its state; a row opens that
   run's page. A step that runs once per item (a step that splits its work into tasks) shows one line per item under
   it, with the item's state, once the step has split; the lines follow the run as it goes.
@@ -350,10 +462,12 @@ to open the cards in a sheet over the right side of the chat; Escape, a click be
   first is out does nothing. When the chat is replying, a press says "The chat is replying. Try again in a moment."; a
   proposal that no longer holds says why it can't be started any more. A button the chat removed meanwhile just
   reloads the cards. A press answered after you moved to another chat shows nothing there.
-- On the strip, the first card's first button sits beside the titles (shared with the card: one press, one post).
-- **A screen reader hears** "Shown beside the chat: {title}" the first time a card shows in a chat, and
-  "{label}: waiting for your answer" (or starting, scheduled, ready) when a button changes state. Rows that only
-  move say nothing. Tab goes through a card's fold button, its ×, the rows that open, then its buttons.
+- On the strip, the first card's first button sits beside the titles (shared with the card: one press, one post). A
+  strip that starts with a run group has no button.
+- **A screen reader hears** "Shown beside the chat: {title}" the first time a card or a run group shows in a chat,
+  and "{label}: waiting for your answer" (or starting, scheduled, ready) when a button changes state. Rows that only
+  move say nothing. Tab goes through a group's fold button, its run card's buttons and links, then the cards under
+  it; in a card through its fold button, its ×, the rows that open, then its buttons.
 
 ## Memory
 

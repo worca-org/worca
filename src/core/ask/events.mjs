@@ -64,7 +64,7 @@ const MEMORY_WRITE_TOOLS = new Set(['mcp__worca__remember', 'mcp__worca__forget'
 // open Scripts tab. There is no delete tool, and test_script writes nothing outside the bench.
 const SCRIPT_WRITE_TOOLS = new Set(['mcp__worca__save_script']);
 // …and the widget writer (plan 01 C9): set_widgets writes the chat's widget column in the CHILD (or in the server under
-// the relay), so the parent turns a change into the `ask-widgets` frame (ui/server.mjs, only while the flag is on).
+// the relay), so the parent turns a change into the `ask-widgets` frame (ui/server.mjs, for every chat that has widgets).
 export const WIDGET_WRITE_TOOLS = new Set(['mcp__worca__set_widgets']);
 // G6: the two calls that wait on the user's card — main stream only (a sub-agent's call mints nothing and ran nothing).
 const SCRIPT_APPROVAL_TOOLS = new Set(['mcp__worca__save_script', 'mcp__worca__test_script']);
@@ -361,6 +361,8 @@ export function scriptResultNote(name, text, isError = false) {
  * @param {Function} [o.setTimeout]  (fn, ms) => id
  * @param {Function} [o.clearTimeout]
  * @param {(p:{toolUseId:string, input:object, childOk:boolean|null, tool:string})=>void} [o.onProposal]  `tool`: the proposal tool's short name
+ * @param {(p:{name:string, input:object})=>void} [o.onToolSeen]  chat flow C5: every tool call of the reply and of its
+ *   helpers (a helper's helper too), with its full name and input, as it arrives
  * @param {(p:{runId:string})=>void} [o.onCommentMutation]  a successful MCP-side comment write
  * @param {(p:{tool:string})=>void} [o.onWorktreeMutation]  a successful MCP-side worktree open/remove/navigate
  * @param {(usage:object)=>number|null} [o.estimateLiveCost]  DISPLAY-ONLY $ estimate of the running usage (null = no estimate)
@@ -383,6 +385,7 @@ export function createTurnReducer({
   setTimeout: setT = globalThis.setTimeout,
   clearTimeout: clearT = globalThis.clearTimeout,
   onProposal = null,
+  onToolSeen = null,             // chat flow C5: every tool call, main stream and helpers (the turn's outside-text mark)
   onWorkflowStart = null,
   onWorkflowResult = null,
   onMetricsProposal = null,      // propose_metrics_change RESULT (team metrics card; the parent re-validates the input)
@@ -694,8 +697,12 @@ export function createTurnReducer({
   function onToolCalls(evt, isMain) {
     if (isMain) sawAssistant = true;
     for (const c of evt.calls) {
-      if (typeof c.toolUseId !== 'string') continue;
       const input = c.input && typeof c.input === 'object' ? c.input : {};
+      // C5: before any branch skips the call (no id, an Agent spawn, a helper's helper with no block of its own).
+      if (typeof onToolSeen === 'function') {
+        try { onToolSeen({ name: c.name, input }); } catch { reducerErrors += 1; }
+      }
+      if (typeof c.toolUseId !== 'string') continue;
       if (isMain) {
         if (isAgentTool(c.name)) continue;                                // arrives as a `subagent` spawn
         flushDeltas();                                                    // the text before a tool reaches the client before its block (voice speaks it then)

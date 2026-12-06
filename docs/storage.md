@@ -39,7 +39,7 @@ project's working tree, so nothing is ever committed to your repo.
                                         connection, the ticket key and the attachment id; NULL for an upload).
                                         The tool panel's tab mirror (v97): tool_tabs (one row per chat or
                                         project tab the page mirrors, and the tabs the assistant opened with
-                                        open_tab, undelivered until a page takes them in; never run tabs);
+                                        open_tab, undelivered until a page takes them in);
                                         tool_tabs.target holds a Files tab's file or folder and line (JSON).
                                         v98: designs.origin_thread_id (the chat that asked for the design).
                                         v99: a design chat from before (ask_threads.mode 'design') becomes a
@@ -70,6 +70,13 @@ project's working tree, so nothing is ever committed to your repo.
                                         A database a dev build stamped 112 (#1829's old-Shaper run-group
                                         indexes and Shaper pick home, never released) runs 113–116; v116
                                         drops the two indexes.
+                                        v117: ask_threads.read_outside (when the chat first read outside
+                                        content: a web page, a tracker's issue, a command's output; NULL =
+                                        never; never cleared: its proposals then ask first) and
+                                        run_sequences.grow (a sequence that grows from its planning run's
+                                        plans; NULL = a plain sequence). The bump also refreshes an
+                                        unedited Build a plan seed to its new shape, with a Decompose step
+                                        before Implementation; an edited copy is left as it is.
   backup-<ts>/                          legacy JSON archived on first upgrade (see below)
   store/no-project-00000000/            runs without a project: one store, the History group "No project";
                                         a run's work/ moves into its pipeline folder as work/ when it ends

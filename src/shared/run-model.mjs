@@ -356,20 +356,26 @@ const asPart = (m) => ({ state: doneLike(m) ? 'done' : m.state === 'failed' ? 'f
 
 /**
  * A group's model (a Run-after chain, a user group or a run sequence, spec §2.1 "Status line (group)", §2.2, §2.3).
- * @param {{kind:'chain'|'user'|'sequence', title?:string, members:object[], pr?:object, memo?:object}} group
- *   `pr`: the group's own PR when it shipped as one.
+ * @param {{kind:'chain'|'user'|'sequence', title?:string, members:object[], pr?:object, memo?:object, grow?:object|null}} group
+ *   `pr`: the group's own PR when it shipped as one. `grow` (chat flow C15): a growing run sequence's growth; its
+ *   planning run (a member with `plans: true`) is no run a person counts: "Run k of n" and the count read its build runs
+ *   only, the planning run reads "Planning", and the count says Planning until the plans became runs.
  */
 export function groupModel(group, opts = {}) {
   const g = group || {};
   const members = (g.members || []).map((m) => runModel(m, { ...opts, memo: m.memo || null }));
-  const total = members.length;
-  const done = members.filter(doneLike).length;
+  const builds = members.filter((_, i) => !(g.members[i] && g.members[i].plans));
+  const planning = !!(g.grow && typeof g.grow === 'object' && g.grow.state !== 'done');
+  const total = builds.length;
+  const done = builds.filter(doneLike).length;
   const pr = prState(g.pr);
   const failed = members.find((m) => m.state === 'failed');
   const current = failed || members.find((m) => LIVE.has(m.state)) || members.find((m) => m.state === 'waiting')
     || (members.every(doneLike) ? null : members.find((m) => m.state === 'stopped')) || null;
   let state;
   if (current) state = current.state;
+  // Every member settled while the plans are not runs yet: still growing, or a growth stop (held or failed).
+  else if (planning) state = g.grow.state === 'pending' ? 'working' : 'stopped';
   else if (pr) state = pr.id === 'merged' ? 'merged' : pr.id === 'closed' ? 'ready' : 'in-review';
   else if (members.length && members.every((m) => m.state === 'merged')) state = 'merged';
   else {
@@ -378,9 +384,12 @@ export function groupModel(group, opts = {}) {
     const open = (m) => !!(m.pr && OPEN_PR.includes(m.pr.id));
     state = members.some(open) && members.every((m) => open(m) || m.state === 'merged') ? 'in-review' : 'ready';
   }
-  const idx = current ? members.indexOf(current) : -1;
-  const where = `Run ${idx + 1} of ${total}`;
+  const idx = current ? builds.indexOf(current) : -1;
+  const atPlanning = current ? idx < 0 : planning;
+  const where = atPlanning ? 'Planning' : `Run ${idx + 1} of ${total}`;
   const tail = () => {
+    // Still growing after the planning run finished: no run moves yet (a growth stop reads below, at its planning run).
+    if (!current && state === 'working') return where;
     switch (state) {
       case 'starting': return `${where} · starting`;
       case 'working': {
@@ -393,7 +402,7 @@ export function groupModel(group, opts = {}) {
       case 'failed': return `${where} · failed`;
       // A held run waits on its stopped run sequence, so "waiting for run N" would be stale; the stop line says why.
       case 'waiting': return current.held ? `${where} · waiting` : idx > 0 ?`${where} · waiting for run ${idx}` : join(where, current.line.replace(/^Waiting · /, '').replace(/^Waiting$/, 'waiting'));
-      case 'stopped': return `Stopped at run ${idx + 1} of ${total}`;
+      case 'stopped': return atPlanning ? 'Stopped at its planning run' : `Stopped at run ${idx + 1} of ${total}`;
       case 'ready': return `Ready to ship · ${done} of ${total} done`;
       case 'in-review': {
         // Distinct PRs: a chain shipped as One records the same PR on every run.
@@ -430,6 +439,6 @@ export function groupModel(group, opts = {}) {
       // Plan 04: a run sequence opens its own PR (C11) and moves its tickets only from its own page (D17).
       : g.kind === 'sequence' ? ACTIONS[state].filter((a) => !SEQUENCE_OWNS.has(a))
       : current && current.held ? ACTIONS[state].filter((a) => a !== 'start-now') : [...ACTIONS[state]],
-    prNeeds: prNeedsCurrent && members.every(doneLike), pr, prCount, prUrl, count: { done, total, text: `${done}/${total}` }, progress, current, members,
+    prNeeds: prNeedsCurrent && members.every(doneLike), pr, prCount, prUrl, count: { done, total, text: planning ? 'Planning' : `${done}/${total}` }, progress, current, members, builds,
     ...(prUnknown ? { prUnknown: true, ...PR_UNKNOWN_LOOK } : {}) };
 }

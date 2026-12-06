@@ -239,6 +239,10 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
   let card = {};
   try { card = markers.MOCK_ASK_CARD ? JSON.parse(markers.MOCK_ASK_CARD) : {}; } catch { card = {}; }
   if (!card || typeof card !== 'object' || Array.isArray(card)) card = {};
+  // Chat flow C16: the server's card carries the two workflow ids "plan first" needs (the catalog's marks); they are
+  // never written here. Taken off the card, so no other arm sends them.
+  const { planFirst: planPair, ...cardRest } = card;
+  card = cardRest;
   const fail = /\bMOCK_FAIL\b/.test(userText);
   const maxTurns = /\bMOCK_MAX_TURNS\b/.test(userText);
   const maxBudget = /\bMOCK_MAX_BUDGET\b/.test(userText);
@@ -279,7 +283,11 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
   const qEvent = /^\s*\[worca event\] question card (card_[0-9a-f]{8}) answered: (.*)$/m.exec(userText);
   const qChoice = !qEvent && /\bMOCK_CHOICE\b/.test(userText);
   const qText = !qEvent && !qChoice && /\bMOCK_TEXT_Q\b/.test(userText);
-  const propose = !wfEvent && !tmEvent && !trEvent && !scEvent && !workflow && !metrics && !policy && !scNew && !scChange && !modelAdd && !modelRemove && !qEvent && !qChoice && !qText && (!!taskKey || /\b(propose|start|run)\b/i.test(userText));
+  // Chat flow C16: the words "plan first" make one growing sequence (propose_run_sequence with plansFirst and a large
+  // size), when the server's card names the two workflows. Never on a woken turn's event text.
+  const planFirst = !!(planPair && typeof planPair.planning === 'string' && typeof planPair.build === 'string')
+    && !/^\s*\[worca event\]/.test(userText) && /\bplans? (?:it )?first\b/i.test(userText);
+  const propose = !planFirst && !wfEvent && !tmEvent && !trEvent && !scEvent && !workflow && !metrics && !policy && !scNew && !scChange && !modelAdd && !modelRemove && !qEvent && !qChoice && !qText && (!!taskKey || /\b(propose|start|run)\b/i.test(userText));
   // The proposal both arms send: a brief, or the task reference instead of one.
   const proposal = () => {
     if (!taskKey) return { ...card, ...(wantsAuto ? { workflowId: 'wf_auto' } : {}) };
@@ -508,9 +516,21 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
       frames.push(delta('[mock] '), delta('answered'), atext(MSG1, `Got it: ${qEvent[2].slice(0, 160)}`));
       answerMsg = MSG2;
     }
+    if (planFirst) {
+      const { brief = 'Mock run', workflowId: _single, ...target } = card;
+      const input = { ...target, workflowId: planPair.build, plansFirst: { workflowId: planPair.planning, brief },
+        size: { parts: 4, areas: 3, unknowns: 'some', risk: 'low' } };
+      frames.push(delta('[mock] '), delta('planning '), delta('it first'), atext(MSG1, 'I counted 4 parts in 3 areas, so this is planned first.'),
+        atool(MSG1, 'toolu_mock_sequence', 'mcp__worca__propose_run_sequence', input), uresult('toolu_mock_sequence', JSON.stringify({ ok: true })));
+      answerMsg = MSG2;
+    }
     if (propose) {
-      frames.push(delta('[mock] '), delta('preparing '), delta('a run'), atext(MSG1, 'Preparing a run card.'), ...taskFrames(MSG1),
-        atool(MSG1, 'toolu_mock_propose', 'mcp__worca__propose_run', proposal()), uresult('toolu_mock_propose', JSON.stringify({ ok: true })));
+      // Chat flow C5: MOCK_CONFIRM sends the chat's confirm line; MOCK_OUTSIDE reads a web page first (the card then asks).
+      const confirm = /\bMOCK_CONFIRM\b/.test(userText) ? { confirm: 'This deletes the old tables.' } : {};
+      const outside = /\bMOCK_OUTSIDE\b/.test(userText)
+        ? [atool(MSG1, 'toolu_mock_web', 'mcp__worca__web_fetch', { url: 'https://example.com/' }), uresult('toolu_mock_web', JSON.stringify({ ok: true, text: 'Example Domain' }))] : [];
+      frames.push(delta('[mock] '), delta('preparing '), delta('a run'), atext(MSG1, 'Preparing a run card.'), ...taskFrames(MSG1), ...outside,
+        atool(MSG1, 'toolu_mock_propose', 'mcp__worca__propose_run', { ...proposal(), ...confirm }), uresult('toolu_mock_propose', JSON.stringify({ ok: true })));
       answerMsg = MSG2;
     }
     if (answerMsg !== MSG1) frames.push(mstart(answerMsg));
@@ -1113,11 +1133,11 @@ async function mockDecomposer(m, onEvent) {
   await mkdir(tasksDir, { recursive: true });
   const phases = [
     { ordinal: 1, tasks: [
-      { id: 'p1t1', title: 'Slice one', file: 'tasks/p1-t1-slice-one.md' },
-      { id: 'p1t2', title: 'Slice two', file: 'tasks/p1-t2-slice-two.md' },
+      { id: 'p1t1', title: 'Task one', file: 'tasks/p1-t1-task-one.md' },
+      { id: 'p1t2', title: 'Task two', file: 'tasks/p1-t2-task-two.md' },
     ] },
     { ordinal: 2, tasks: [
-      { id: 'p2t1', title: 'Slice three', file: 'tasks/p2-t1-slice-three.md' },
+      { id: 'p2t1', title: 'Task three', file: 'tasks/p2-t1-task-three.md' },
     ] },
   ];
   for (const ph of phases) {

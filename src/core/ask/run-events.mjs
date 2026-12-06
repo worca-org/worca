@@ -6,10 +6,9 @@
 // refuses RUN_EVENT_PARENT_REFUSED's four on top (turn.mjs _onChatAction). Its limits are capped by capTurnLimits.
 import { PLAN_INDEX_FILE } from '../plan-index.mjs';
 
-export const RUN_REPLIES_FLAG = 'chatRunReplies';
 export const RUN_EVENT_LIMITS = Object.freeze({ toolCalls: 12, budgetUsd: 0.5, perRunPerHour: 6, perChatPerHour: 20 });
 export const RUN_EVENT_SLOT_WAIT_MS = 600_000;
-export const RUN_EVENT_RULE = 'Reply in at most three sentences, or not at all. Do not start, resume, pause or change anything; offer it on a card or a widget button.';
+export const RUN_EVENT_RULE = 'Reply in at most three sentences, or not at all: what the run produced or why it stopped, then the one next step that fits, as a widget button or a card. Do not repeat what the run\'s card shows. Do not start, resume, pause or change anything yourself: nothing you propose here starts by itself, and a button you write here posts its card.';
 export const PLAN_INDEX_SENTENCE = 'It is a plan index: one plan is built with propose_run and plan, several with propose_run_sequence and fromRun.';
 export const PLAN_WIDGET_SENTENCE = 'A widget can list the plans, each row opening its file, with one button that carries that proposal.';
 export const RUN_EVENT_NOT_APPLIED = 'Not applied: a reply to a run event does not act. Ask again in this chat.';
@@ -100,6 +99,24 @@ function clip(s, n) {
 }
 
 const count = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
+const known = (v) => Number.isInteger(v) && v >= 0;
+
+/** Chat flow C17: what an ended run left, when known: its pull request (`facts.pr`: url and the stored upper-case state)
+ *  and its change (`facts.change`: lines added and removed, files). A fact that could not be read adds no line. */
+function outcomeLines(facts) {
+  const out = [];
+  const pr = facts.pr && typeof facts.pr === 'object' ? facts.pr : null;
+  const url = pr && typeof pr.url === 'string' ? flat(pr.url) : '';
+  if (url) {
+    const state = typeof pr.state === 'string' ? flat(pr.state).toLowerCase() : '';
+    out.push(`Pull request: ${url}${state ? ` (${state})` : ''}.`);
+  }
+  const c = facts.change && typeof facts.change === 'object' ? facts.change : null;
+  if (c && known(c.added) && known(c.removed) && known(c.files)) {
+    out.push(`Changed: +${c.added} −${c.removed} in ${c.files} ${c.files === 1 ? 'file' : 'files'}.`);
+  }
+  return out;
+}
 
 function askedLines(event) {
   const q = event.question && typeof event.question === 'object' ? event.question : {};
@@ -131,6 +148,7 @@ function endedLines(event, facts) {
       out.push(`${open.length} of its plans have open points: ${titles}. Tell the person before you offer to build.`);
     }
   }
+  out.push(...outcomeLines(facts));
   const files = (Array.isArray(facts.files) ? facts.files : [])
     .filter((f) => f && typeof f.relPath === 'string' && f.relPath && !UNLISTED_KINDS.has(f.kind));
   const listed = files.slice(0, FILES_MAX);
@@ -141,11 +159,17 @@ function endedLines(event, facts) {
   return out;
 }
 
+/** A growing sequence (chat flow C15): a growth stop (`grow`, its sentence in `text`) says that sentence and no count; a
+ *  stop of its planning run (`planning`) names no position (`position` and `total` count build runs) and offers no Skip. */
 function sequenceStoppedLines(event) {
+  const head = `[worca event] run sequence ${flat(event.sequenceId)} "${clip(flat(event.title), TITLE_MAX)}" stopped`;
+  if (event.grow) return [`${head}: ${flat(event.text)}`, 'Its card offers the answers; only the person decides.'];
   const how = event.reason === 'stopped' ? 'it was stopped.' : event.reason === 'not-started' ? 'it could not start.' : 'it failed.';
+  const member = `"${clip(flat(event.memberTitle), TITLE_MAX)}": ${how}`;
+  if (event.planning) return [`${head} at its planning run, ${member}`, 'Its card offers Retry and Cancel the rest; only the person decides.'];
   const waiting = count(event.waiting);
   return [
-    `[worca event] run sequence ${flat(event.sequenceId)} "${clip(flat(event.title), TITLE_MAX)}" stopped at run ${count(event.position)} of ${count(event.total)}, "${clip(flat(event.memberTitle), TITLE_MAX)}": ${how}`,
+    `${head} at run ${count(event.position)} of ${count(event.total)}, ${member}`,
     waiting === 0 ? 'It was the last run.' : waiting === 1 ? '1 run after it waits.' : `${waiting} runs after it wait.`,
     'Its card offers Retry, Skip and Cancel the rest; only the person decides.',
   ];
@@ -173,7 +197,10 @@ export function runEventNotice(event) {
   if (event.kind === 'ended') {
     return `Run "${title}" ${event.status === 'failed' ? 'failed' : event.status === 'stopped' ? 'was stopped' : 'finished'}`;
   }
-  if (event.kind === 'sequence-stopped') return `Run sequence "${title}" stopped at run ${count(event.position)} of ${count(event.total)}`;
+  if (event.kind === 'sequence-stopped') {
+    return event.grow || event.planning ? `Run sequence "${title}" stopped at its planning run`
+      : `Run sequence "${title}" stopped at run ${count(event.position)} of ${count(event.total)}`;
+  }
   return `Run sequence "${title}" is done`;
 }
 

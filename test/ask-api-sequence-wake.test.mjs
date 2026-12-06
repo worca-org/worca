@@ -1,5 +1,5 @@
 // test/ask-api-sequence-wake.test.mjs — a run sequence's stop and end wake the chat that started it once (plan 06 C18,
-// 06-4; the plan of record's Δ1-Δ4) over WORCA_MOCK with WORCA_FLAGS=chatRunReplies. Sequences are made with plan 04's
+// 06-4; the plan of record's Δ1-Δ4) over WORCA_MOCK with no flag set. Sequences are made with plan 04's
 // createRunSequence, members are linked with origin `sequence` (linkRun plus the server's attachAskFollower, as
 // linkMemberRun does) and driven by fake EventEmitter orchestrators; the sequence's events come from the core's
 // noteSequenceStates, or are emitted by hand (Δ2). The test calls startRunEventListeners itself (Δ3). HOME and
@@ -24,7 +24,8 @@ let homeDir, srv, base, mod, wake, seqs, dispose;
 before(async () => {
   homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-seqwake-'));
   Object.assign(process.env, { HOME: homeDir, USERPROFILE: homeDir, WORCA_HOME: join(homeDir, 'wh'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1',
-    WORCA_MOCK: '1', WORCA_FLAGS: 'chatRunReplies' });
+    WORCA_MOCK: '1' });
+  delete process.env.WORCA_FLAGS;
   delete process.env.WORCA_BROKER_URL;
   closeDbForTests();
   mod = await import('../ui/server.mjs');
@@ -278,4 +279,75 @@ test('bootMaintenance starts the listeners: after it, one stopped event wakes on
     wake._testing.start = null;
     dispose = wake.startRunEventListeners();   // the boot's own subscription (idempotent): after() disposes it
   }
+});
+
+// ── A sequence that grows (chat flow C15): member 1 plans, the build runs come after ─────────────────────────────────
+
+/** A growing sequence started from a chat: its planning run is member 1; `grow` is stored as given. */
+function growing(grow) {
+  const thread = createThread({});
+  const made = seqs.createRunSequence({ id: seqs.newSequenceId(), title: 'Team accounts', projectKey: KEY, projectDir: DIR, sourceBranch: 'main', pr: {},
+    grow, askThreadId: thread.id, now: LATER,
+    members: [{ title: 'Plan: Team accounts', request: { projectDir: DIR, title: 'Plan', prompt: 'Plan it', mock: true }, dependsOn: [] }] });
+  return { thread, made, id: made.id };
+}
+const GROW = { v: 1, workflowId: 'wf_build_plan', shared: {}, state: 'pending' };
+
+test('a growth stop wakes once with its sentence and the answers line; never a count, never "It was the last run."', async () => {
+  await idle();
+  const s = growing({ ...GROW, state: 'held', reason: 'open-plans', plans: 3, open: [{ id: 'invites', title: 'Invites' }] });
+  ran(s, 1, 'done');
+  await note();
+  const [lines] = await waitFor(() => { const w = firstLines(s.thread.id); return w.length ? w : null; });
+  assert.equal(lines[0], `[worca event] run sequence ${s.id} "Team accounts" stopped: “Plan: Team accounts” has 3 plans. 1 still have open points: Invites. Build anyway, or plan again.`);
+  assert.equal(lines[1], 'Its card offers the answers; only the person decides.');
+  assert.ok(!lines.includes('It was the last run.'));
+  assert.equal(wakes(s.thread.id)[0].blocks[0].text, 'Run sequence "Team accounts" stopped at its planning run');
+  await note();   // told once
+  await settle();
+  assert.equal(wakes(s.thread.id).length, 1);
+});
+
+test('a growing sequence\'s planning run that failed wakes as its planning run, no Skip; the ended wake counts build runs only', async () => {
+  await idle();
+  const s = growing(GROW);
+  ran(s, 1, 'error');
+  await note();
+  const [lines] = await waitFor(() => { const w = firstLines(s.thread.id); return w.length ? w : null; });
+  assert.equal(lines[0], `[worca event] run sequence ${s.id} "Team accounts" stopped at its planning run, "Plan: Team accounts": it failed.`);
+  assert.equal(lines[1], 'Its card offers Retry and Cancel the rest; only the person decides.');
+  // Grown, its two build runs done: "2 of 2 runs built", the planning run not counted.
+  const g = growing({ ...GROW, state: 'done', plans: 2 });
+  const { createTicket } = await import('../src/core/scheduler.mjs');
+  const ins = getDb().prepare('INSERT INTO run_sequence_members (sequence_id, position, title, depends_on, request, ticket_id) VALUES (?, ?, ?, ?, ?, ?)');
+  const tickets = [];
+  for (const [k, title] of [[2, 'Roles'], [3, 'Invites']]) {
+    const t = createTicket({ title, projectDir: DIR, request: { prompt: title }, runAtMs: LATER, now: LATER });
+    ins.run(g.id, k, title, '[]', '{}', t.id);
+    tickets.push(t.id);
+  }
+  g.made.members.push({ position: 2, ticketId: tickets[0] }, { position: 3, ticketId: tickets[1] });
+  for (const k of [1, 2, 3]) ran(g, k, 'done');
+  await note();
+  const [end] = await waitFor(() => { const w = firstLines(g.thread.id); return w.length ? w : null; });
+  assert.equal(end[0], `[worca event] run sequence ${g.id} "Team accounts" is done: 2 of 2 runs built.`);
+});
+
+test('a build run of a growing sequence stops: its position and the total count build runs', async () => {
+  await idle();
+  const g = growing({ ...GROW, state: 'done', plans: 2 });
+  const { createTicket } = await import('../src/core/scheduler.mjs');
+  const t2 = createTicket({ title: 'Roles', projectDir: DIR, request: { prompt: 'Roles' }, runAtMs: LATER, now: LATER });
+  const t3 = createTicket({ title: 'Invites', projectDir: DIR, request: { prompt: 'Invites' }, after: { kind: 'ticket', id: t2.id }, afterPolicy: 'hold', now: LATER });
+  const ins = getDb().prepare('INSERT INTO run_sequence_members (sequence_id, position, title, depends_on, request, ticket_id) VALUES (?, ?, ?, ?, ?, ?)');
+  ins.run(g.id, 2, 'Roles', '[]', '{}', t2.id);
+  ins.run(g.id, 3, 'Invites', '[2]', '{}', t3.id);
+  g.made.members.push({ position: 2, ticketId: t2.id }, { position: 3, ticketId: t3.id });
+  ran(g, 1, 'done');
+  ran(g, 2, 'error');
+  await note();
+  const [lines] = await waitFor(() => { const w = firstLines(g.thread.id); return w.length ? w : null; });
+  assert.equal(lines[0], `[worca event] run sequence ${g.id} "Team accounts" stopped at run 1 of 2, "Roles": it failed.`);
+  assert.equal(lines[1], '1 run after it waits.');
+  assert.equal(wakes(g.thread.id)[0].blocks[0].text, 'Run sequence "Team accounts" stopped at run 1 of 2');
 });

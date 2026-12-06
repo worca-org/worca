@@ -18,8 +18,10 @@ import { getDb } from '../src/core/db.mjs';
 import { getTicket, scheduleStageDir } from '../src/core/scheduler.mjs';
 import { RUN_PLAN_ERRORS as E, planCopyName } from '../src/shared/plan-input.mjs';
 import { PLAN_FOLDER_TAKEN } from '../src/core/run-plan-start.mjs';
+import { useSandboxHome } from './helpers/source-branch-current.mjs';
 
 useTempHome(after, 'worca-api-run-plan-');
+useSandboxHome(after);   // settings.json (the chat's reply to runs) resolves under HOME
 const prevMock = process.env.WORCA_MOCK;
 const prevFlags = process.env.WORCA_FLAGS;
 process.env.WORCA_MOCK = '1';
@@ -34,6 +36,7 @@ const started = [];
 
 before(async () => {
   mod = await import('../ui/server.mjs');
+  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });   // no flag gates the chat's reply to a card's run: off in this HOME
   ({ runs } = mod);
   dir = gitDir('api-run-plan');
   dirs.push(dir);

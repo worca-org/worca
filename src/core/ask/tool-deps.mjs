@@ -32,6 +32,8 @@ import { defaultGuardrailSetId } from '../guardrail-store.mjs';
 import { REMOTE_ENGINES } from '../../shared/exec-env.mjs';
 import { execEnvNames } from '../exec-env/registry.mjs';
 import { isSecretPath } from '../secret-paths.mjs';
+import { chatPrefs } from '../settings.mjs';
+import { runStartVerdict, threadReadOutside } from '../../shared/chat-run-start.mjs';
 
 /** Who started runs (pipelines.started_by), one row per person, most active first. Scope: a
  *  projectKey or a workspaceKey, else everything. Archived and pre-attribution (NULL) runs are
@@ -98,6 +100,9 @@ export async function readRunMemory(row) {
  * @param {{threadId:string}} opts  attachments are readable only for this thread (spec §6.4 read_attachment)
  */
 export function defaultToolDeps({ threadId, viewer = null }) {
+  // Chat flow C3: a chat bound to a chat channel never starts a run by itself. Read once; a failed read counts as bound.
+  let channelBound = false;
+  if (threadId) { try { channelBound = !!conversationForThread(threadId); } catch { channelBound = true; } }
   return {
     // The person signed in to this chat on a shared sign-in (WORCA_ASK_READER), else null: list_runs "me".
     viewer: typeof viewer === 'string' && viewer ? viewer : null,
@@ -194,6 +199,15 @@ export function defaultToolDeps({ threadId, viewer = null }) {
         try { projects = (await listProjects()).map((p) => ({ ...p, displayPath: displayPath(p.path) })); } catch { projects = []; }
         return validateScopeSwitch(input, { scope: chatScopeOf(thread?.context ?? null), projects, asked: scopeCardKeys(messages) });
       },
+    },
+    // Chat flow C3: the verdict the child can take for propose_run / propose_run_sequence's answer (start). It knows
+    // the setting, the channel, the turn's origin (passed at the call) and the chat's mark or stored replies, read per
+    // call; this reply's own reads and the counts are the parent's (turn.mjs, C5). An unreadable chat counts as outside.
+    channelBound,
+    startVerdict: ({ card, input, origin } = {}) => {
+      let readOutside = false;
+      if (threadId) { try { readOutside = threadReadOutside(getThread(threadId), listMessages(threadId)); } catch { readOutside = true; } }
+      return runStartVerdict({ mode: chatPrefs().runStart, origin, channel: channelBound, confirm: input?.confirm, card, readOutside, tries: 0, triesThisHour: 0 });
     },
     // ask_question (freeform chat D5): only on a thread bound to a chat conversation (read per tool list, like
     // pinnedScope). Absent everywhere else, so browser chats keep their exact tool list.

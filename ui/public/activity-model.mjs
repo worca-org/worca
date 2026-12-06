@@ -14,7 +14,7 @@
 // A `group` row is a stopped run sequence (`groups`: GET /api/run-groups' groups; plan 04 Δ1: one stop, one item, the
 // Runs badge's needsYouStops).
 import { needsYouItems, needsYouStops, liveRow, histRow, cmpNeeds } from './runs-list.mjs';
-import { sequenceStopHead } from '../../src/shared/run-sequence-words.mjs';
+import { growStopText, isGrowStop, sequenceStopHead } from '../../src/shared/run-sequence-words.mjs';
 import { fmtUsd } from './graph/run-decor.mjs';
 import { zonedParts, formatInstant } from '../../src/shared/schedule/recurrence.mjs';
 
@@ -93,11 +93,12 @@ export function schedDayGroup(ms, now = Date.now(), tz = undefined) {
   return diff <= 6 - ((n.dow + 6) % 7) ? 'week' : 'later';
 }
 
-/** Plan 04 Δ1: a stopped run sequence's row opens its group page; its meta is the stop's head. */
+/** Plan 04 Δ1: a stopped run sequence's row opens its group page; its meta is the stop's head, or a growing sequence's
+ *  growth stop's one sentence (chat flow C15). */
 function stopRow(g, place) {
   return {
     kind: 'group', key: `group:${g.id}`, href: `#group/${encodeURIComponent(g.id)}`, title: String(g.title || 'Run sequence'),
-    project: place, pill: { text: 'Stopped', tone: 'need' }, meta: sequenceStopHead(g.stop),
+    project: place, pill: { text: 'Stopped', tone: 'need' }, meta: isGrowStop(g.stop) ? growStopText(g) : sequenceStopHead(g.stop),
   };
 }
 

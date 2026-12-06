@@ -64,7 +64,7 @@ test('the Shaper runs offline to its End on the mock', { timeout: 120000 }, asyn
   assert.equal(st.endReached, true);
   assert.match(String(st.result?.path), /\/plans\.json$/);
   const dir = orch.pipeline.dir;
-  for (const f of ['plan-split.json', 'tasks/p1-t1-slice-one.md', 'tasks/p1-t2-slice-two.md', 'tasks/p2-t1-slice-three.md',
+  for (const f of ['plan-split.json', 'tasks/p1-t1-task-one.md', 'tasks/p1-t2-task-two.md', 'tasks/p2-t1-task-three.md',
     'p1t1-plan.md', 'p1t2-plan.md', 'p2t1-plan.md', 'plans.json']) {
     await access(join(dir, f));
   }
@@ -91,7 +91,7 @@ test('its files are run files', { timeout: 120000 }, async () => {
   assert.equal(plan.stepKey, 'x:n_plan:1:p1t1');
   assert.deepEqual(kindsOf('plans.json'), ['index', 'result']);
   assert.deepEqual(kindsOf('plan-split.json'), ['split']);
-  for (const b of ['tasks/p1-t1-slice-one.md', 'tasks/p1-t2-slice-two.md', 'tasks/p2-t1-slice-three.md']) {
+  for (const b of ['tasks/p1-t1-task-one.md', 'tasks/p1-t2-task-two.md', 'tasks/p2-t1-task-three.md']) {
     assert.deepEqual(kindsOf(b), ['brief'], b);
   }
 });

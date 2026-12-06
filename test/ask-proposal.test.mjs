@@ -633,3 +633,91 @@ test('fixed: a missing stored branch refuses the proposal; named branches, sourc
     { name: 'decide: a branchless proposal is accepted (no dep refuses it)', run: async () => { ok(await v(async () => [])(P)); } },
   ]);
 });
+
+test('chat flow C3: confirm is one line of at most 120 characters, read and refused here; it never reaches the card', async () => {
+  const BAD = 'confirm is one line of at most 120 characters.';
+  assert.equal(PROPOSAL_ERRORS.confirm, BAD);
+  const base = { projectKey: 'demo-00000001', brief: 'Drop the old tables' };
+  const good = ok(await validateProposal({ ...base, confirm: 'x'.repeat(120) }, { cardId: 'card_3f2a9c01' }));
+  const plain = ok(await validateProposal(base, { cardId: 'card_3f2a9c01' }));
+  assert.deepEqual(good, plain, 'confirm is input only: the card is the same');
+  assert.ok(!Object.hasOwn(good, 'confirm'));
+  assert.deepEqual(errs(await validateProposal({ ...base, confirm: 'x'.repeat(121) })), [BAD]);
+  assert.deepEqual(errs(await validateProposal({ ...base, confirm: 'two\nlines' })), [BAD]);
+  assert.deepEqual(errs(await validateProposal({ ...base, confirm: 'cr\rhere' })), [BAD]);
+  assert.deepEqual(errs(await validateProposal({ ...base, confirm: 42 })), [BAD]);
+  assert.deepEqual(errs(await validateProposal({ ...base, confirm: '   ' })), [BAD], 'blank is no reason');
+  for (const absent of [undefined, null, '']) ok(await validateProposal({ ...base, confirm: absent }));
+  // It accumulates with the other refusals, as every check here does.
+  assert.deepEqual(errs(await validateProposal({ ...base, confirm: 'x'.repeat(121), guardrailsId: 'ghost' })), [BAD, 'unknown guardrailsId "ghost"']);
+});
+
+// Chat flow C13: the size the chat counts, and the gate that sends a large task to plans first. The `planning` dep says
+// which workflows write plans and whether plans first is possible here; without it (a validator built by a test) the
+// gate is off.
+test('chat flow C13: a proposal\'s size, checked; the large-task gate and every way past it', async () => {
+  const LARGE = { parts: 4, areas: 5, unknowns: 'some', risk: 'high' };
+  const SENTENCE = 'This counts as a large task (4 parts, 5 areas, some open decisions, high risk). Plan it first: call propose_run_sequence with plansFirst. Pass size.person "run" only if the person said to just run it.';
+  const PLANNING_WF = { id: 'wf_planning', name: 'Plans only', nodes: [] };
+  const asked = [];
+  const planning = (possible = true) => ({
+    leaves: (tpl) => { asked.push(tpl && tpl.id); return !!tpl && tpl.id === PLANNING_WF.id; },
+    possible: async () => possible,
+  });
+  const gated = (possible = true, over = {}) => planValidator({
+    planning: planning(possible),
+    listProjects: async () => [...await deps.listProjects(), { key: 'notes-00000004', name: 'Notes', path: '/p/notes', exists: true, vcs: 'none' }],
+    assertRunnableWorkflow: async (id) => (id === PLANNING_WF.id ? PLANNING_WF : id === 'wf_build_plan' ? { id, name: 'Build a plan', nodes: [{ id: 'n_task', kind: 'task', config: { planStoreSeed: true } }] } : deps.assertRunnableWorkflow(id)),
+    ...over }).v;
+  const P = { projectKey: 'demo-00000001', brief: 'Team accounts: roles, invites, billing' };
+  await checkRows([
+    { name: 'a large count is refused with its sentence', run: async () => {
+      assert.deepEqual(errs(await gated()({ ...P, size: LARGE })), [SENTENCE]);
+      assert.deepEqual(errs(await gated()({ ...P, size: { parts: 3, areas: 1, unknowns: 'none', risk: 'low' } })),
+        ['This counts as a large task (3 parts, 1 area, no open decisions, low risk). Plan it first: call propose_run_sequence with plansFirst. Pass size.person "run" only if the person said to just run it.']);
+    } },
+    { name: 'size.person run passes, and so does size.person plan on a small count', run: async () => {
+      ok(await gated()({ ...P, size: { ...LARGE, person: 'run' } }));
+      ok(await gated()({ ...P, size: { parts: 1, areas: 1, unknowns: 'none', risk: 'low', person: 'plan' } }));
+    } },
+    { name: 'a small or medium count, and no size, pass', run: async () => {
+      ok(await gated()({ ...P, size: { parts: 1, areas: 1, unknowns: 'none', risk: 'low' } }));
+      ok(await gated()({ ...P, size: { parts: 2, areas: 2, unknowns: 'some', risk: 'low' } }));
+      ok(await gated()(P));
+    } },
+    { name: 'a workflow that leaves plans passes', run: async () => {
+      asked.length = 0;
+      ok(await gated()({ ...P, workflowId: PLANNING_WF.id, size: LARGE }));
+      assert.deepEqual(asked, [PLANNING_WF.id], 'the dep is asked about the proposal\'s own workflow');
+    } },
+    { name: 'a proposal with a plan passes', run: async () => {
+      ok(await gated()({ ...P, brief: '', workflowId: 'wf_build_plan', plan: { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } }, size: LARGE }));
+    } },
+    { name: 'a scheduled proposal passes', run: async () => {
+      ok(await gated()({ ...P, when: '+90m', size: LARGE }, { timeZone: 'UTC' }));
+    } },
+    { name: 'a workspace and a Folder project pass', run: async () => {
+      ok(await gated()({ brief: 'x', workspaceId: 'wks-team-0000abcd', size: LARGE }));
+      ok(await gated()({ brief: 'x', projectKey: 'notes-00000004', size: LARGE }));
+    } },
+    { name: 'with no workflow that writes plans in the catalog it passes', run: async () => {
+      ok(await gated(false)({ ...P, size: LARGE }));
+    } },
+    { name: 'without the planning dep the gate is off', run: async () => {
+      ok(await planValidator().v({ ...P, size: LARGE }));
+    } },
+    { name: 'a size that cannot be read is refused with its words, whatever the dep', run: async () => {
+      const SHAPE = 'size needs parts (1 to 20), areas (1 to 12), unknowns (none, some, many) and risk (low, high).';
+      assert.deepEqual(errs(await planValidator().v({ ...P, size: { parts: 0, areas: 1, unknowns: 'none', risk: 'low' } })), [SHAPE]);
+      assert.deepEqual(errs(await planValidator().v({ ...P, size: 'large' })), [SHAPE]);
+      assert.deepEqual(errs(await gated()({ ...P, size: { ...LARGE, person: 'later' } })), ['size.person is "plan" or "run", and only when the person said so.']);
+      ok(await planValidator().v({ ...P, size: null }));
+    } },
+    { name: 'the card\'s key set is unchanged: size is input only', run: async () => {
+      const plain = ok(await gated()(P, { cardId: 'card_3f2a9c01' }));
+      const sized = ok(await gated()({ ...P, size: { ...LARGE, person: 'run' } }, { cardId: 'card_3f2a9c01' }));
+      assert.deepEqual(sized, plain);
+      assert.ok(!Object.hasOwn(sized, 'size'));
+    } },
+  ]);
+});

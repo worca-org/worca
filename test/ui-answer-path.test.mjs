@@ -1,10 +1,10 @@
-// test/ui-answer-path.test.mjs — Known bug 7: a cycle gate can be approved from the chat card, the run page and the
-// group page; each click sends exactly one answer POST. (The Shaper's plan gate left in plan 08, slice 08-6: a plan ask
+// test/ui-answer-path.test.mjs — Known bug 7: a cycle gate can be approved from the chat's run question card (chat flow
+// plan C18: a run's question is its own card), the run page and the group page; each click sends exactly one answer POST. (The Shaper's plan gate left in plan 08, slice 08-6: a plan ask
 // is now only the attached-requirements agreement, test/ui-ask-renderers.test.mjs.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootApp, helloRun } from './helpers/run-page-boot.mjs';
-import { createChatRunCard } from '../ui/public/chat/run-card.mjs';
+import { buildRunQuestionCard } from '../ui/public/chat/run-question-card.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const GATE_Q = { id: 'gate-n_review-2', kind: 'gate', nodeId: 'n_review', wireId: 'w1', deliveryNo: 2, issues: [{ severity: 'major', title: 'Missing test', detail: 'x' }] };
@@ -36,10 +36,11 @@ async function host(kind, question) {
   if (kind === 'group page') { ctx.go('group/g_1'); await ctx.settle(6); root = ctx.window.document.querySelector('#group-detail .gpage'); }
   if (kind === 'chat card') {
     const doc = ctx.window.document;
-    const card = createChatRunCard({ doc, win: ctx.window, ident: { cardId: 'c1', runId: 'r1', pipelineId: 'p1', title: 'Demo' }, snapshot: null,
-      ctx: { announce: () => {} }, controls: ctx.window.__np.chatRunControls });
+    const block = { kind: 'card', id: 'card_0000000e', state: 'proposed', card: { type: 'run-question', run: 'p1', runId: 'r1', questionId: question.id,
+      step: '', questionKind: question.kind, summary: 'Gate' } };
+    const card = buildRunQuestionCard(block, { doc, win: ctx.window, runStore: ctx.window.__np.askRunStore, announce: () => {} },
+      ctx.window.__np.chatRunControls);
     doc.body.appendChild(card.el);
-    card.update({ source: 'live', runId: 'r1', pipelineId: 'p1', status: 'running', pendingQuestion: question, run: { status: 'running', pendingQuestion: question } });
     await ctx.settle();
     root = card.el;
   }

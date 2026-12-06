@@ -28,7 +28,10 @@ const FIRST = 'test/ui-running-detail.test.mjs';
 // ui-chat-home-app) to their new counts, and dropped ui-shape-app-wiring with the Shaper's app wiring; 08-7a lowered
 // ui-group-page-route's with the feature page; 08-7b lowered ui-running-detail, ui-history-detail-tabs, ui-history-shipit
 // and ui-plan-panel with the run page's Shaper cases, and dropped run-page-flag-off-golden. M5's integration lowered
-// ui-plan-panel (a later slice's cut) and ui-question-panel (the plain plan approval) to their new counts.
+// ui-plan-panel (a later slice's cut) and ui-question-panel (the plain plan approval) to their new counts. The chat flow
+// plan's C18 removed the chat's large run card: ui-chat-run-controls keeps its 20 tests (rewritten for the run's line and
+// the run question card), and its two siblings, which pinned only the large card's group chip and Create PR offer, left
+// with it. Its D17 removed the chat's own run panel: ui-limit-reset lost its two chat-panel siblings with it.
 const BASELINE = {
   [FIRST]: 94,
   'test/ui-history-detail-tabs.test.mjs': 52,
@@ -44,7 +47,7 @@ const BASELINE = {
   // so tests made in a loop, and subtests, count one each.
   'test/ui-ask-form-panel.test.mjs': 5,
   'test/ui-chat-home-app.test.mjs': 11,
-  'test/ui-chat-run-controls.test.mjs': 22,
+  'test/ui-chat-run-controls.test.mjs': 20,
   'test/ui-cost-breakdown.test.mjs': 10,
   'test/ui-folder-run-history.test.mjs': 18,
   'test/ui-folder-run-running.test.mjs': 19,
@@ -52,7 +55,7 @@ const BASELINE = {
   'test/ui-history-base-check.test.mjs': 25,
   'test/ui-history-detail-diff.test.mjs': 26,
   'test/ui-history-detail.test.mjs': 48,
-  'test/ui-limit-reset.test.mjs': 20,
+  'test/ui-limit-reset.test.mjs': 19,
   'test/ui-log-filter-session.test.mjs': 11,
   'test/ui-no-project-run-page.test.mjs': 11,
   'test/ui-plan-panel.test.mjs': 5,
@@ -136,9 +139,11 @@ const offenders = () => JSON.parse(readFileSync(join(ROOT, 'test', 'suite-guard-
 let siblingInputs = null;
 // Files of the committed record that were deleted with the feature they tested (the record's list is sha256-pinned, so
 // it keeps them): plan 08, 08-4 removed the New run Shape link; 08-6 the Shaper's app wiring; 08-7b the run page's
-// flag-off golden.
+// flag-off golden; the chat flow plan (D17) the chat's own run panel and its seven test files.
 const RETIRED = new Set(['test/ui-newpipeline-shape-link.test.mjs', 'test/ui-shape-app-wiring.test.mjs',
-  'test/run-page-flag-off-golden.test.mjs']);
+  'test/run-page-flag-off-golden.test.mjs', 'test/ui-chat-panel.test.mjs', 'test/ui-chat-panel-context.test.mjs',
+  'test/ui-chat-panel-handoff.test.mjs', 'test/ui-chat-panel-hops.test.mjs', 'test/ui-chat-panel-keys.test.mjs',
+  'test/ui-chat-panel-saved.test.mjs', 'test/ui-chat-panel-view.test.mjs']);
 function siblings(file) {
   if (!siblingInputs) {
     assert.ok(!speedup.error, `tools/ui-boot-speedup.mjs loads: ${speedup.error?.message}`);

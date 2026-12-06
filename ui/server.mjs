@@ -143,7 +143,7 @@ import { effectiveHumanRateUsd } from '../src/core/human-rate.mjs';
 import {
   ASK_ID_RE, createThread as askCreateThread, getThread as askGetThread,
   listThreads as askListThreads, updateThread as askUpdateThread, addThreadContexts as askAddThreadContexts,
-  deleteThread as askDeleteThread, sweepEmptyThreads, sweepStreamingMessages, sweepCloningCards, sweepDesignRoundCards, sweepRunQuestionCards,
+  deleteThread as askDeleteThread, sweepEmptyThreads, sweepStreamingMessages, sweepCloningCards, sweepDesignRoundCards, sweepRunQuestionCards, sweepStartingCards, markReadOutside as askMarkReadOutside,
   countThreads as askCountThreads, listThreadIds as askListThreadIds,
   countWorktrees as askCountWorktrees, countAttachments as askCountAttachments,
   appendMessage as askAppendMessage, getMessage as askGetMessage,
@@ -172,7 +172,7 @@ import { ASK_LIMITS, askLimits as askLimitsFor } from '../src/core/ask/limits.mj
 import { contextEntries as askContextEntries } from '../src/core/ask/contexts.mjs';
 import { askWebAccess, WEB_OFF } from '../src/core/ask/web-access.mjs';
 import { askCatalog, validateModelEffort, chatEngine as askChatEngineOf, askEventPick as askEventPickOf, eventFallbackNotice } from '../src/core/ask/models.mjs';
-import { buildCatalog as askBuildCatalog } from '../src/core/ask/catalog.mjs';
+import { buildCatalog as askBuildCatalog, planningPair } from '../src/core/ask/catalog.mjs';
 import {
   buildSystemPrompt as askBuildSystemPrompt, buildComposerSystemPrompt as askBuildComposerSystemPrompt, buildContextHeader as askBuildContextHeader,
   buildTurnPrompt as askBuildTurnPrompt, buildRestoredPrompt as askBuildRestoredPrompt, renderChatContextPrompt as askRenderChatContextPrompt, renderAttachedRequirementsPrompt as askRenderAttachedRequirementsPrompt,
@@ -364,7 +364,6 @@ import { webEventPrompt, webNoticeText, chatWebHosts } from '../src/core/ask/web
 import { createConversationBridge } from '../src/core/chat/conversation-bridge.mjs';
 import { widgetHeaderFacts } from '../src/core/chat-widgets/store.mjs';
 import { widgetCardFlipped, widgetRunKnown } from '../src/core/chat-widgets/holds.mjs';
-import { chatWidgetsOn } from '../src/core/chat-widgets/flag.mjs';
 import { fetchChatFiles, fitChatContext, chatContextBlock } from '../src/core/chat/inbound-context.mjs';
 import { createReceipts, commandOutcome } from '../src/core/chat/receipts.mjs';
 import { conversationForThread, listActiveConversations } from '../src/core/chat/conversations.mjs';
@@ -458,6 +457,7 @@ import { listRunGroups, createRunGroup, addRunsToGroup, removeFromGroup, groupMe
 import { rememberUndo, takeUndo } from '../src/core/undo-tokens.mjs';
 import { runModel } from '../src/shared/run-model.mjs';
 import { runModelFor } from '../src/core/run-status.mjs';
+import { noteActivity } from '../src/core/run-activity.mjs';
 import {
   listWorkspaces, readWorkspace, checkNewWorkspace, scanMemberProblems,
   updateWorkspace, deleteWorkspace, isGitRepo, WORKSPACE_KEY_RE, countWorkspaces,
@@ -494,7 +494,9 @@ import { generatePrDescription, resolvePrDescriptionModel } from '../src/core/pr
 import { triagePrComment } from '../src/core/pr-comment-triage.mjs';
 import { projectKey, PROJECT_KEY_RE } from '../src/core/store.mjs';
 import { planAtStart, stagePlanForTicket } from '../src/core/run-plan-start.mjs';   // plan 03 C7: `plan` at the run's doors
-import { noteSequenceStatesNow, noteSequenceTick, openSequencePr, sequenceNoticeSkip, sequenceRunKnown, sequenceTicketRefused, SEQUENCE_TICKET_REFUSAL } from './routes/runs/run-sequences.mjs';   // plan 04 C5
+import { noteSequenceStatesNow, noteSequenceTick, openSequencePr, sequenceNoticeSkip, sequenceRunKnown, sequenceTicketRefused, SEQUENCE_TICKET_REFUSAL, startSequenceFromCard } from './routes/runs/run-sequences.mjs';   // plan 04 C5
+import { createAutoStarter, cardRequirements, turnStartDeps } from '../src/core/ask/auto-start.mjs';   // chat flow C5
+import { threadReadOutside } from '../src/shared/chat-run-start.mjs';
 import { runProjectDir, noProjectWorkDir, isNoProjectWorkDir, isNoProjectKey, NO_PROJECT_KEY } from '../src/core/store.mjs';   // P3 — its own line: test/api-memory.test.mjs pins the one above
 import { WORK_ARTIFACT_KIND } from '../src/core/no-project-work.mjs';
 import { NO_PROJECT_NAME, NO_PROJECT_ERRORS } from '../src/shared/no-project.mjs';
@@ -1643,12 +1645,15 @@ function wireRun(entry) {
         // one demote a parked run.
         if (entry.status !== 'paused' && entry.status !== 'pausing') {
           entry.status = 'error';
+          entry.error = String((payload && payload.message) || '').split('\n')[0].slice(0, 200) || null;   // C7: why it failed
           resolvePending(entry, { reason: 'error' });
         }
       }
       if (name === 'exec') {
         entry.status = 'running';
       }
+      // C7: what each agent does now, its newest tool line (a helper's line is skipped inside noteActivity).
+      if (name === 'log' && payload && payload.level === 'debug' && payload.executionId && String(payload.text || '').startsWith('→ ')) noteActivity(entry, payload);
       if (name === 'state' && payload && typeof payload === 'object') {
         // Mirror status from the snapshot when present. (Pending questions are
         // cleared explicitly on answer/done/error, not from state snapshots.)
@@ -2539,16 +2544,17 @@ function fallbackRunTitle(effectivePrompt, source) {
 // (a resumed pipeline is a NEW orchestrator; the paused lineage's follower
 // detached on done{paused}, so the link must be re-followed — review of PR #376).
 function attachAskFollower(orch, { threadId, runId, cardId, quiet = false }) {
-  const origin = askGetRunLink(threadId, runId)?.origin || 'track';   // read once (S20): card and sequence links get more
+  const origin = askGetRunLink(threadId, runId)?.origin || 'track';   // read once (S20): card and sequence links also wake the chat
+  const link = { threadId, runId, cardId, origin, ...(quiet ? { quiet } : {}) };   // quiet: no question card either (D16)
   const follower = attachRunFollower(orch, {
     threadId,
     runId,
     cardId,
-    onEvent: (ev) => runFollowerEvent({ threadId, runId, cardId, origin }, ev, orch),
+    onEvent: (ev) => runFollowerEvent(link, ev, orch),
     // Quiet (a PR fix-run card): the link and the ask-run-status frames, never a notice — the card
     // shows the run, and the watcher's outcome lands on it.
     post: quiet ? () => {} : ({ kind, text, href }) => {
-      if (kind === 'question' && carded({ threadId, runId, cardId, origin })) return;   // plan 06 (C4): its own card says it
+      if (kind === 'question' && carded(link)) return;   // plan 06 (C4), chat flow D16: its own card says it, for every origin
       try {
         const m = askAppendMessage(threadId, {
           role: 'system', text, blocks: [{ kind: 'notice', text, href }],
@@ -2571,7 +2577,7 @@ function attachAskFollower(orch, { threadId, runId, cardId, quiet = false }) {
         if (linkPatch.pipelineId && row && row.commentIds.length) {
           try { stampSentRunId(row.commentIds, linkPatch.pipelineId); } catch { /* best effort */ }
         }
-        if (linkPatch.pipelineId && row && row.cardId) { const w = widgetRunKnown(threadId, row.cardId, linkPatch.pipelineId); if (w.changed && chatWidgetsOn()) broadcast({ type: 'ask-widgets', threadId, rev: w.rev }); }
+        if (linkPatch.pipelineId && row && row.cardId) { const w = widgetRunKnown(threadId, row.cardId, linkPatch.pipelineId); if (w.changed) broadcast({ type: 'ask-widgets', threadId, rev: w.rev }); }
         if (patch.cardFailed && cardId) {
           flipCard(threadId, cardId, { state: 'failed', error: patch.cardFailed });
         }
@@ -2598,6 +2604,7 @@ function attachAskFollower(orch, { threadId, runId, cardId, quiet = false }) {
     askFollowers.set(threadId, set);
   }
   set.add(follower);
+  postOpenQuestion(link, orch);   // chat flow D16: a question already open gets its card now
 }
 
 /** An undetached follower for this (thread, runId) already exists — the proposal launch attached it, or an earlier track_run. */
@@ -3608,7 +3615,7 @@ const startRunHandler = async (req, res) => {
       }
       try {
         askLinkRun(askLink.threadId, { runId, cardId: askLink.cardId, status: entry.status, origin: 'card' });
-        flipCard(askLink.threadId, askLink.cardId, { state: 'started', runId });
+        flipCard(askLink.threadId, askLink.cardId, { state: 'started', runId, starting: null, held: null });   // C4: Worca's start or a click, either clears both
         // The card's pending comment ids move onto the link row, keyed by the minted
         // UUID exactly as pipeline_id is before it exists. Consumed one-shot: a card
         // launches at most once. Own try/catch — comment bookkeeping must never
@@ -3675,7 +3682,7 @@ import { ROUTE_SEGMENTS } from './routes/index.mjs';
 import { noteStoreCheck, startSecretsProbe } from './routes/settings/secrets.mjs';
 import { migrateSecretsIfEnabled, vaultInUse } from '../src/core/secrets/flag.mjs';
 import { askCardRoute, askDesignHandoff } from './routes/chat/thread-cards.mjs';
-import { carded, runEventsSlotFreed, runFollowerEvent, runQuestionResolved, startRunEventListeners } from './routes/chat/run-events.mjs';
+import { carded, postOpenQuestion, runEventsSlotFreed, runFollowerEvent, runQuestionResolved, startRunEventListeners } from './routes/chat/run-events.mjs';
 import { isPublicPart, publicRelPath } from '../src/core/public-assets.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCssEntry } from '../src/core/read-style-css.mjs';
@@ -3996,7 +4003,7 @@ async function invokeAskCard({ threadId, cardId, body, actor }) {
   return out;
 }
 
-async function invokeStartRun(body, internal, { startedBy = null, runId = null, prWatchRunId = null, roundOf = null, extrasFiles = null, reportTo = null, automation = false, mergeIn = null, workflowTest = null } = {}) {
+async function invokeStartRun(body, internal, { startedBy = null, runId = null, prWatchRunId = null, roundOf = null, extrasFiles = null, reportTo = null, automation = false, mergeIn = null, workflowTest = null, viewer = null } = {}) {
   const files = Array.isArray(extrasFiles) && extrasFiles.length ? extrasFiles : null;
   const id = files ? (runId || randomUUID()) : runId;   // the extras folder is named by the run id
   const run = async (extrasPaths, staged = null) => {
@@ -4006,7 +4013,7 @@ async function invokeStartRun(body, internal, { startedBy = null, runId = null, 
       status(code) { this.statusCode = code; return this; },
       json(payload) { out = { status: this.statusCode, body: payload }; return this; },
     };
-    await startRunHandler({ body, headers: {}, _internal: internal, _startedBy: startedBy, _runId: id,
+    await startRunHandler({ body, ...(viewer ? chatActorReq(viewer) : { headers: {} }), _internal: internal, _startedBy: startedBy, _runId: id,   // C5: viewer = the person Worca starts for
       _prWatchRunId: prWatchRunId, ...(roundOf ? { _roundOf: roundOf } : {}), ...(extrasPaths ? { _extrasPaths: extrasPaths } : {}),
       ...(reportTo ? { _reportTo: reportTo } : {}), ...(automation ? { _automation: true } : {}), ...(mergeIn ? { _mergeIn: mergeIn } : {}), ...(workflowTest ? { _workflowTest: workflowTest } : {}) }, res);
     if (staged && out.status >= 200 && out.status <= 299) dropStagedOnceCopied(id, staged.drop);
@@ -9101,7 +9108,7 @@ async function resolveAskContext(threadId, ctx = {}, listedAttachments = [], cur
           cards.push({ id: b.id, type: b.card.type, state: b.state, summary: b.card.summary || '' });
           continue;
         }
-        if (b.card && b.card.type === 'run-sequence') { cards.push({ id: b.id, type: 'run-sequence', state: b.state, count: Array.isArray(b.card.members) ? b.card.members.length : 0, targetName: b.card.projectName || '' }); continue; }   // 05-5 (C15)
+        if (b.card && b.card.type === 'run-sequence') { cards.push({ id: b.id, type: 'run-sequence', state: b.state === 'proposed' && b.starting ? 'starting' : b.state, count: Array.isArray(b.card.members) ? b.card.members.length : 0, targetName: b.card.projectName || '', ...(b.card.plansFirst ? { plansFirst: true } : {}) }); continue; }   // 05-5 (C15); chat flow C16
         if (b.card && b.card.type === 'schedule') {
           cards.push({ id: b.id, type: 'schedule', state: b.state, summary: b.card.summary || '' });
           continue;
@@ -9118,7 +9125,7 @@ async function resolveAskContext(threadId, ctx = {}, listedAttachments = [], cur
             workflowId: b.workflowId || null, targetName: (b.card && (b.card.projectName || b.card.workspaceName)) || '',
           }
           : {
-            id: b.id, state: b.state, workflowId: b.card && b.card.workflowId,
+            id: b.id, state: b.state === 'proposed' && b.starting ? 'starting' : b.state, workflowId: b.card && b.card.workflowId,
             targetName: (b.card && (b.card.projectName || b.card.workspaceName)) || '',
             // A scheduled (or schedule-proposing) run card says when, so the model never re-proposes it.
             ...(askCardScheduleLine(b, ctx.timeZone) ? { schedule: askCardScheduleLine(b, ctx.timeZone) } : {}),
@@ -9143,13 +9150,15 @@ async function resolveAskContext(threadId, ctx = {}, listedAttachments = [], cur
 
 /** R-F: whenever mock mode is on, EVERY ask spawn carries markers. The card is
  *  the mock propose_run INPUT, derived from page context so a seeded project/
- *  workspace validates and an empty context exercises the rejection notice. */
-function mockAskCard(ctx = {}, text = '') {
+ *  workspace validates and an empty context exercises the rejection notice. Chat flow C16: `planFirst` carries the
+ *  two workflow ids "plan first" needs, picked by the catalog's marks (planningPair); the mock strips it from the card. */
+function mockAskCard(ctx = {}, text = '', catalog = null) {
   const target = ctx.workspaceId
     ? { workspaceId: ctx.workspaceId }
     : { projectKey: ctx.projectKey || 'mock-project-00000000' };
+  const pair = planningPair(catalog);
   return { ...target, workflowId: 'wf_default', brief: text.slice(0, 200) || 'Mock run',
-    note: 'Mock proposal: a fixed shape so the offline card can be exercised.' };
+    note: 'Mock proposal: a fixed shape so the offline card can be exercised.', ...(pair ? { planFirst: { planning: pair.planning.id, build: pair.build.id } } : {}) };
 }
 
 /** The engine an existing Ask chat runs on now (D12; #943 moves it), or null before its first turn (any engine may start it). */
@@ -9353,6 +9362,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
     // A quoted message's text file is never inlined like the person's own upload: it is listed (read_attachment), and the
     // chat-context block names it as untrusted.
     const quotedIds = new Set(attRows.filter((a, i) => files[i].quoted === true).map((a) => a.id));
+    if (client === 'browser-extension' || quotedIds.size) askMarkReadOutside(id);   // C5: a web page's or another person's text asks first
     const ownSel = askSelectInlineAttachments(withText.filter((a) => !quotedIds.has(a.id)));
     const inline = ownSel.inline;
     const listed = [...ownSel.listed, ...withText.filter((a) => quotedIds.has(a.id))];
@@ -9392,7 +9402,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
     // Issue 1064 slice 3: the tab tools. Like agent mode, never in a chat bound to a platform conversation: no page or
     // tool panel takes its tabs.
     const tabsOn = !surfaceMode && !chatBound && askTabsEnabled();
-    const widgetsOn = !surfaceMode && flagEnabled('chatWidgets');   // plan 01 C9: decided once per turn (the tools, the section, the line)
+    const widgetsOn = !surfaceMode;   // plan 01 C9: decided once per turn (the tools, the section, the line); the workflow editor's chat has none
     const systemPrompt = composerMode ? await askComposerSystemPromptFor(catalog, { web, engine })
       : await askSystemPromptFor(catalog, { web, mcp: noMcp ? null : await askMcpPromptInput(mcp), commands: agentOn, engine, tabs: tabsOn && toolPanelOn(), design: tabsOn && askDesignHandoff(id) && !dChat,
         designChat: !!dChat, designPictures: designPicturesReady(), chat: chatConv ? { platform: chatConv.platform } : null, widgets: widgetsOn });
@@ -9422,6 +9432,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
     // A shared sign-in's name: the MCP child reads/marks notifications per person (step 3); Away mode
     // switches are attributed to it.
     const turnReader = reader || (thread.createdBy && askSharedOwner(thread) ? thread.createdBy : null);
+    const origin = turnOrigin || (synthetic ? 'event' : 'person');
     // An event turn makes no title call and no suggestion call; a title the person or a design gave is never replaced.
     const helpers = turnHelperFlags({ synthetic: !!synthetic, userSeq: userMsg.seq, titleWasAuto });
     turn = createAskTurn({
@@ -9441,7 +9452,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
       composer: composerMode ? ((askGetThread(id) || {}).composer || null) : null,
       design: !!dChat,
       ...(designRoots ? { designRoots } : {}),
-      widgets: widgetsOn, turnOrigin: turnOrigin || (synthetic ? 'event' : 'person'), limitsCap,   // D4: a person's message, else an event
+      widgets: widgetsOn, turnOrigin: origin, limitsCap,   // D4: a person's message, else an event
       suggest: helpers.suggest,                     // ask-suggestion: a user's message only — an event turn suggests nothing
       ...(lockedDown ? {
         engine,
@@ -9451,7 +9462,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
       } : {}),
       timeZone: ctx.timeZone || (thread.context && thread.context.timeZone) || null,   // scheduled runs: the user's clock
       memoryProject: headerCtx.project ? { key: headerCtx.project.key, name: headerCtx.project.name || '' } : null,   // native-rules revision: the turn mounts global + this project through --add-dir
-      mock: mockEnabled({}) ? { card: mockAskCard(ctx, text) } : null, // R-F
+      mock: mockEnabled({}) ? { card: mockAskCard(ctx, text, catalog) } : null, // R-F
       attachmentNames,
       deps: {
         // Agents under their own users (agent-pool.mjs): the chat runs as the person's agent
@@ -9475,7 +9486,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
         // the open Scripts tabs drop their list and the composer marks its script list dirty.
         onScriptMutation: () => { emitChanged('scripts-changed', 'updated'); },
         // A set_widgets that changed the column (the tool child's or the relay's): the open column re-reads it.
-        onWidgetMutation: ({ rev }) => { if (flagEnabled('chatWidgets')) broadcast({ type: 'ask-widgets', threadId: id, rev }); },
+        onWidgetMutation: ({ rev }) => { broadcast({ type: 'ask-widgets', threadId: id, rev }); },
         trackRun: (input, { pin } = {}) => askTrackRun(id, input, pin ?? null),
         // #911 slice 2: the Command summaries helper job for a command card the chat left without a summary.
         summariseCommand: (c) => { void summariseCommandCard({ threadId: id, ...c },
@@ -9485,6 +9496,9 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
         // Design P5: a start_design_build / change_design result hands over to the engine, billed to the chat's person.
         ...(dChat ? { designAction: (req, o = {}) => designChatActions.apply(req, { ...o, by: turnReader || thread.createdBy || 'local' }) } : {}),
         resolveMentions: resolveAskMentions,
+        // Chat flow C5: the proposals of this reply start by themselves when C2 says so, as the turn's person.
+        ...turnStartDeps(autoStarter, { threadId: id, origin, mode: () => chatPrefs().runStart, channel: chatBound,
+          outsideBefore: threadReadOutside(askGetThread(id), prior), viewer: turnReader, actor: actorOf(turnReader ? chatActorReq(turnReader) : { headers: {} }) }),
         // pause / resume / skip / mark-read in the MCP child: the Schedules page and the badges repaint.
         onScheduleMutation: () => { emitChanged('schedules-changed', 'ask'); emitChanged('notifications-changed'); },
       },
@@ -9635,7 +9649,7 @@ function askChangesAction(req, threadId) {
 function flipCard(threadId, cardId, patch) {
   const block = askUpdateCardBlock(threadId, cardId, patch);
   if (!block) return null;
-  if (block.from) { const w = widgetCardFlipped(threadId, block); if (w.changed && chatWidgetsOn()) broadcast({ type: 'ask-widgets', threadId, rev: w.rev }); }
+  if (block.from) { const w = widgetCardFlipped(threadId, block); if (w.changed) broadcast({ type: 'ask-widgets', threadId, rev: w.rev }); }
   const job = askInFlight(threadId);
   // The store SHALLOW-merges `patch.card` on a workflow card; the reducer's
   // updateBlock replaces `card` wholesale — hand it the MERGED one (PD23),
@@ -9648,6 +9662,11 @@ function flipCard(threadId, cardId, patch) {
   }
   return block;
 }
+/** Chat flow C5: Worca presses Start on a stored card, through the doors a click uses (the attachments and requirements a click adds). */
+const autoStarter = createAutoStarter({ startRun: ({ body, viewer, extrasFiles }) => invokeStartRun(body, null, { extrasFiles, viewer }),
+  startSequence: (a) => startSequenceFromCard(a), patchCard: (t, c, p) => flipCard(t, c, p), findCard: askFindCard,
+  attachmentFiles: (t, ids) => { const out = []; for (const aid of ids) { const a = askGetAttachment(t, aid); const path = a && askAttachmentPath(t, aid); if (!path) return null; out.push({ id: aid, name: a.name, path }); } return out; },
+  requirementsOf: (t, c) => (flagEnabled('requirements') ? cardRequirements(askListMessages(t), c) : []) });
 
 /**
  * The IMMEDIATE twin of drainAskDeferred's failure arm (PD29). The route answers the
@@ -10156,7 +10175,9 @@ export async function bootMaintenance({ log, onReconciled } = {}) {
   // Ask (§6.2), before the first await: no turn, clone or run question of this process is open yet, so the old ones are
   // orphans. A turn, a clone or a run started meanwhile (a person, the scheduler's first tick) keeps its row and cards.
   let askEarly = null;
-  try { askEarly = { interrupted: sweepStreamingMessages(), clones: sweepCloningCards() }; sweepRunQuestionCards(); }
+  try { askEarly = { interrupted: sweepStreamingMessages(), clones: sweepCloningCards() }; sweepRunQuestionCards(); const starting = [];
+    sweepStartingCards({ swept: starting });   // chat flow C4: a widget button held for a swept card waits with it
+    for (const { threadId, block } of starting) if (block.from) { const w = widgetCardFlipped(threadId, block); if (w.changed) broadcast({ type: 'ask-widgets', threadId, rev: w.rev }); } }
   catch (err) { console.error(`[worca-ui] ask sweep failed: ${err?.message || err}`); }
 
   // A DB stamped past 24 by a divergent ladder can still hold v1 resume points
@@ -10669,7 +10690,7 @@ if (isMain) {
 }
 
 export { app, server, runs };
-export { AGENTS_DIR, APP_INFO, APP_REPO_URL, ASK_DEFERRED_REPLIES_MAX, ASK_SCOPE_BUSY, ASK_TEXT_PREVIEW_MAX, BRANCH_SETTLED, BUGS_SLUG, CLONE_JOBS, DEPLOYMENT, DRAIN, DRAIN_REFUSAL, HOST, MARKETPLACE_ID_RE, MARKET_JOBS, NO_PR_HOST, PKG_VERSION, PLUGIN_NAME_RE, PORT, PREVIEW_REFUSED, PROJECT_ROOT, PR_TITLE_MAX, REMOTE_MODE, RUNNING_VERSION, ResumeError, SETTLED_RUN, SETUP_AGENT_TEXT, SETUP_JOBS, SKILLS_DIR, SKILL_FOLDER_IMPORTS, SKILL_MD_UNREACHABLE, STOPS_IN_FLIGHT, STORE_ERROR_CODES, TOOL_RUN_ENDED, actions, actionsEnabledHere, activeActionSnaps, adoWebhookSecret, afterMembersChanged, afterProjectRegistered, agentErrorStatus, agentMayBeCaller, answerRun, appendDesignCardRow, applyProjectSettingsPatch, applySettingsPatch, askBusyReason, askChatActions, askChatEngine, askChatEngineGate, askCommandBridges, askCommands, askCommandsEnabled, askContextTokens, askCredentialGate, askDeferred, askDeferredReplies, askDeleting, askEngineSwitchText, askEventPick, askFilesRunDir, askFilesStoreDir, askFollowers, askGroupFor, askGroupThreads, askIdParam, askInFlight, askLinkIsPrFix, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askSharedOwner, askSignedIn, askSupersedePrecheck, askSwitchTranscript, askTabBridges, askTabsEnabled, askThreadVisible, askTrackingCount, askTurnEngine, askValidateScope, askViewer, askWebAccessFor, askWorktreesEnvelope, attachAskFollower, autoDetectedBuiltins, automationWorkspaceMembers, automations, awayPersonOf, badRequest, bareWorkspaceKey, bearerMatches, broadcast, broadcastDesignAttached, brokerStartRefusal, builtins, busyActionRunIds, channelHost, chatActorReq, chatGroupError, chatLinkRoots, chatLinks, chatNotifier, chatRefusals, chatToolFolder, checkoutRecOf, closeChatTerminals, commentIdParam, commentsCreate, commentsDelete, commentsFail, commentsList, commentsPatch, commentsReply, createRunPr, crosslinkMemberPrs, currentUpdateEligibility, defaultPrRemotes, deleteAskThreadFully, designApi, designBuilds, designChatActions, detectSystemProxyImpl, detectTeamMemorySoon, drainServer, effectiveUiLevel, egressNow, emitAskWorktrees, emitChanged, emitMemoryChanged, emitPluginsChanged, ensureSetup, extensionPairing, factDeps, failedEventTurn, findScheduleItem, flipCard, followCloneCard, followedRunOf, forkPrRefusal, frameCheck, fsAllowedRoots, fsLimitedHere, gitMissing, invokeStartRun, isFinishingRun, isFreshInstall, isLiveRun, isPlainObject, isPrStoreKey, isTruthy, kickAutomations, kickPrWatch, labelsOn, lastUpdateResult, liveActionsOf, liveAutoRescan, liveDefragRun, liveDiffOf, livePr, liveProbe, liveRunEntry, liveRunIds, liveAskOf, marketJobFailure, mcpRunPreview, mcpTargetOf, memberFor, memoryError, modelTestsInFlight, namingBucket, namingCatalog, namingOn, namingPick, noRawCommand, notifReader, openMemberPr, ownsWorkspaceTarget, parseMcpOptOut, pauseRun, pickPrRemotes, pinUiLevel, postAskSystemNotice, postDirection, prTargetFor, prWatchFrame, prWatcher, prWatcherDeps, presetCheckCtx, presetScopeOf, previewPortMode, previewProxy, previewRefusal, previewTokens, primaryMemberOf, projectAutomationRepo, projectDirForKey, projectSettingsState, proxyHost, pruneMarketJobs, prunedNote, publicCloneJob, rawOpts, readInstalledManifest, refuseAgentCaller, refuseSignedOutClaude, registeredProjectForDir, rejectRawTerminalFields, removeRecommendation, requireActions, requireFsAllowed, requireTerminal, resolvePending, resolvePrPipeline, resolveProjectDir, resolveRunScope, resumeEngineOpts, resumeRun, resumeTargetDirs, runGroupIds, runRowForScope, runEngineOpts, runSourceIssue, runSyncOpts, scanModelsFor, scanRequest, scheduleVerb, scheduledStartRefusal, sendArtifactRaw, sendCheckoutError, sendMetricsError, sendOfficePdf, sendPolicyError, sendPresetError, sendRawFile, serveAskFile, serverMockMode, settleShipped, setupJobs, setupLate, setupProbesOverride, shipChainNow, skillRunPreview, snapshotFor, sockets, soundCards, stackStates, stackTokens, startAgentGen, startAskTurn, startCloneJob, startMetricsEventTurn, startOrQueue, startRunAs, startRunHandler, startScopeEventTurn, startScriptBench, stopCheckoutServices, stopMemberServices, stopPausedPipeline, stopRun, storedDefaultTags, switchThreadScope, syncMode, syncPrecheck, syncProjectAction, syncRoute, tabFailure, tabOwnerOf, tabTools, teamOriginOk, teamWarn, terminalCallerOk, terminalEnabledHere, terminalError, terminalSameOrigin, terminals, tmProject, toolPanelOn, toolTabs, uiControl, unsyncableBlock, updateChecker, updatePort, updatePreview, validateResumeTarget, versionLister, versionPayload, webhookSecret, withAfter, workspaceMembersBusy };
+export { AGENTS_DIR, APP_INFO, APP_REPO_URL, ASK_DEFERRED_REPLIES_MAX, ASK_SCOPE_BUSY, ASK_TEXT_PREVIEW_MAX, BRANCH_SETTLED, BUGS_SLUG, CLONE_JOBS, DEPLOYMENT, DRAIN, DRAIN_REFUSAL, HOST, MARKETPLACE_ID_RE, MARKET_JOBS, NO_PR_HOST, PKG_VERSION, PLUGIN_NAME_RE, PORT, PREVIEW_REFUSED, PROJECT_ROOT, PR_TITLE_MAX, REMOTE_MODE, RUNNING_VERSION, ResumeError, SETTLED_RUN, SETUP_AGENT_TEXT, SETUP_JOBS, SKILLS_DIR, SKILL_FOLDER_IMPORTS, SKILL_MD_UNREACHABLE, STOPS_IN_FLIGHT, STORE_ERROR_CODES, TOOL_RUN_ENDED, actions, actionsEnabledHere, activeActionSnaps, adoWebhookSecret, afterMembersChanged, afterProjectRegistered, agentErrorStatus, agentMayBeCaller, answerRun, appendDesignCardRow, applyProjectSettingsPatch, applySettingsPatch, askBusyReason, askChatActions, askChatEngine, askChatEngineGate, askCommandBridges, askCommands, askCommandsEnabled, askContextTokens, askCredentialGate, askDeferred, askDeferredReplies, askDeleting, askEngineSwitchText, askEventPick, askFilesRunDir, askFilesStoreDir, askFollowers, askGroupFor, askGroupThreads, askIdParam, askInFlight, askLinkIsPrFix, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askSharedOwner, askSignedIn, askSupersedePrecheck, askSwitchTranscript, askTabBridges, askTabsEnabled, askThreadVisible, askTrackingCount, askTurnEngine, askValidateScope, askViewer, askWebAccessFor, askWorktreesEnvelope, attachAskFollower, autoDetectedBuiltins, autoStarter, automationWorkspaceMembers, automations, awayPersonOf, badRequest, bareWorkspaceKey, bearerMatches, broadcast, broadcastDesignAttached, brokerStartRefusal, builtins, busyActionRunIds, channelHost, chatActorReq, chatGroupError, chatLinkRoots, chatLinks, chatNotifier, chatRefusals, chatToolFolder, checkoutRecOf, closeChatTerminals, commentIdParam, commentsCreate, commentsDelete, commentsFail, commentsList, commentsPatch, commentsReply, createRunPr, crosslinkMemberPrs, currentUpdateEligibility, defaultPrRemotes, deleteAskThreadFully, designApi, designBuilds, designChatActions, detectSystemProxyImpl, detectTeamMemorySoon, drainServer, effectiveUiLevel, egressNow, emitAskWorktrees, emitChanged, emitMemoryChanged, emitPluginsChanged, ensureSetup, extensionPairing, factDeps, failedEventTurn, findScheduleItem, flipCard, followCloneCard, followedRunOf, forkPrRefusal, frameCheck, fsAllowedRoots, fsLimitedHere, gitMissing, invokeStartRun, isFinishingRun, isFreshInstall, isLiveRun, isPlainObject, isPrStoreKey, isTruthy, kickAutomations, kickPrWatch, labelsOn, lastUpdateResult, liveActionsOf, liveAutoRescan, liveDefragRun, liveDiffOf, livePr, liveProbe, liveRunEntry, liveRunIds, liveAskOf, marketJobFailure, mcpRunPreview, mcpTargetOf, memberFor, memoryError, modelTestsInFlight, namingBucket, namingCatalog, namingOn, namingPick, noRawCommand, notifReader, openMemberPr, ownsWorkspaceTarget, parseMcpOptOut, pauseRun, pickPrRemotes, pinUiLevel, postAskSystemNotice, postDirection, prTargetFor, prWatchFrame, prWatcher, prWatcherDeps, presetCheckCtx, presetScopeOf, previewPortMode, previewProxy, previewRefusal, previewTokens, primaryMemberOf, projectAutomationRepo, projectDirForKey, projectSettingsState, proxyHost, pruneMarketJobs, prunedNote, publicCloneJob, rawOpts, readInstalledManifest, refuseAgentCaller, refuseSignedOutClaude, registeredProjectForDir, rejectRawTerminalFields, removeRecommendation, requireActions, requireFsAllowed, requireTerminal, resolvePending, resolvePrPipeline, resolveProjectDir, resolveRunScope, resumeEngineOpts, resumeRun, resumeTargetDirs, runGroupIds, runRowForScope, runEngineOpts, runSourceIssue, runSyncOpts, scanModelsFor, scanRequest, scheduleVerb, scheduledStartRefusal, sendArtifactRaw, sendCheckoutError, sendMetricsError, sendOfficePdf, sendPolicyError, sendPresetError, sendRawFile, serveAskFile, serverMockMode, settleShipped, setupJobs, setupLate, setupProbesOverride, shipChainNow, skillRunPreview, snapshotFor, sockets, soundCards, stackStates, stackTokens, startAgentGen, startAskTurn, startCloneJob, startMetricsEventTurn, startOrQueue, startRunAs, startRunHandler, startScopeEventTurn, startScriptBench, stopCheckoutServices, stopMemberServices, stopPausedPipeline, stopRun, storedDefaultTags, switchThreadScope, syncMode, syncPrecheck, syncProjectAction, syncRoute, tabFailure, tabOwnerOf, tabTools, teamOriginOk, teamWarn, terminalCallerOk, terminalEnabledHere, terminalError, terminalSameOrigin, terminals, tmProject, toolPanelOn, toolTabs, uiControl, unsyncableBlock, updateChecker, updatePort, updatePreview, validateResumeTarget, versionLister, versionPayload, webhookSecret, withAfter, workspaceMembersBusy };
 export const _testing = {
   toolTabs, tabTools, askTabBridge, previewTokens, setPageCapture: (c) => { pageCapture = c || createPageCapture(); },
   chatBridge, invokeAskCard, askBus, chatAgentModeFor, chatTurnIdentity, settleStaleParkedEntries,

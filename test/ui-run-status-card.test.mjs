@@ -253,6 +253,23 @@ test('pauseResumeOwn: the button stands for what it reads, never Pause for a par
   assert.deepEqual(pauseResumeOwn(null, 'running'), {});
 });
 
+test('a growing sequence (chat flow C15): the planning run has no number, the build runs count from 1; the kind chip says Planning before it grew', () => {
+  const doc = dom();
+  const grow = { state: 'done' };
+  const model = groupModel({ kind: 'sequence', title: 'A', grow, members: [{ status: 'done', plans: true }, { status: 'done', endReached: true }, { status: 'running' }] }, { now: NOW });
+  const row = { kind: 'chain', groupKind: 'sequence', title: 'A', grow, model,
+    members: model.members.map((m, i) => ({ position: i + 1, title: `M${i + 1}`, href: '#runs', pipelineId: `p${i + 1}`, model: m, ...(i ? {} : { plans: true }) })) };
+  assert.deepEqual([...renderMemberRows(doc, row).querySelectorAll('.run-member-num')].map((n) => n.textContent), ['', '1', '2']);
+  assert.equal(kindLabel(row), 'Run sequence · 2 runs');
+  const pending = { state: 'pending' };
+  const before = groupModel({ kind: 'sequence', title: 'A', grow: pending, members: [{ status: 'running', plans: true }] }, { now: NOW });
+  assert.equal(kindLabel({ ...row, grow: pending, model: before, members: [{ ...row.members[0], model: before.members[0] }] }), 'Run sequence · Planning');
+  // A plain sequence keeps its positions.
+  const { grow: _g, ...plain } = row;
+  assert.deepEqual([...renderMemberRows(doc, { ...plain, members: plain.members.map(({ plans: _p, ...mb }) => mb) }).querySelectorAll('.run-member-num')]
+    .map((n) => n.textContent), ['1', '2', '3']);
+});
+
 test('kindLabel, member rows and ship lines for a chain', () => {
   const doc = dom();
   const done = { status: 'done', endReached: true };

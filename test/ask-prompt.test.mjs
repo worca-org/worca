@@ -8,7 +8,7 @@ import {
   ASK_SYSTEM_RULES, ASK_HOSTING_RULE, buildSystemPrompt, validateClientContext, buildContextHeader,
   selectInlineAttachments, buildTurnPrompt, buildRestoredPrompt, SPOKEN_TURN_RULE, SUPERSEDE_TURN_RULE,
   renderScriptsSection, SCRIPTS_SECTION_MAX_BYTES, renderWebSection, renderCommandsSection, renderChatChannelSection, renderTabsSection,
-  renderWidgetsSection, VAULT_CHAT_RULE,
+  renderWidgetsSection, renderRunsSection, VAULT_CHAT_RULE, buildHandoffPrompt,
 } from '../src/core/ask/prompt.mjs';
 import { SANDBOX_NOTE } from '../src/core/ask/spawn.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
@@ -142,6 +142,17 @@ test('a workflow that takes a plan ends its catalog line with takes a plan', () 
   assert.ok(!loose.includes(' takes a plan'));
   // Without any plan-taking workflow the catalog is byte-identical to before.
   assert.equal(buildSystemPrompt(CATALOG).includes(' takes a plan'), false);
+});
+
+test('chat flow C16: a workflow that writes plans ends its catalog line with writes plans', () => {
+  const planning = { id: 'wf_planning', name: 'Plans only', domain: 'coding', origin: null, leavesPlans: true,
+    steps: [[{ nodeId: 'n_split', key: 'splitter', displayName: 'Splitter', description: 'Splits the task' }]], feedbacks: [] };
+  const lines = buildSystemPrompt({ ...CATALOG, workflows: [...CATALOG.workflows, planning] }).split('\n');
+  assert.ok(lines.includes('- wf_planning "Plans only" domain=coding writes plans'), 'the marked line');
+  assert.ok(lines.includes('- wf_default "Default" domain=coding'), 'Default\'s line is unchanged');
+  assert.equal(lines.filter((l) => l.endsWith(' writes plans')).length, 1);
+  assert.ok(!buildSystemPrompt({ ...CATALOG, workflows: [{ ...planning, leavesPlans: 'yes' }] }).includes(' writes plans'), 'only true is a mark');
+  assert.equal(buildSystemPrompt(CATALOG).includes(' writes plans'), false, 'no such workflow: no mark');
 });
 
 test('validateClientContext: schema, unknown keys dropped, invalid keys rejected', () => {
@@ -358,6 +369,12 @@ test('context header: the spec layout, exactly — plus the [pinned by the user]
     { name: '05-5 (C15): a run-sequence card names its count and project on the cards: line, never a workflow id', run: async () => {
       const cards = [{ id: 'card_0000ab5e', type: 'run-sequence', state: 'started', count: 4, targetName: 'acme-web' }];
       assert.ok(buildContextHeader({ view: 'chat', noProject: true, cards, now: CTX.now }).includes('\ncards: card_0000ab5e started (sequence of 4 on acme-web)\n'));
+    } },
+    { name: 'chat flow C16: the cards line of a plans-first card reads (plans first on worca), never "sequence of 1"', run: async () => {
+      const cards = [{ id: 'card_0000ab5f', type: 'run-sequence', state: 'proposed', count: 1, plansFirst: true, targetName: 'worca' }];
+      const h = buildContextHeader({ view: 'chat', noProject: true, cards, now: CTX.now });
+      assert.ok(h.includes('\ncards: card_0000ab5f proposed (plans first on worca)\n'), h);
+      assert.ok(!h.includes('sequence of 1'));
     } },
     { name: 'P2: a project card names its summary on the cards: line', run: async () => { assert.ok(buildContextHeader({ view: 'chat', noProject: true, cards: [{ id: 'card_0000ab09', type: 'project', state: 'applied', summary: 'Create site' }], now: CTX.now }).includes('\ncards: project card_0000ab09 applied "Create site"\n')); } },
     { name: 'P5: a design card names its type, state and summary on the cards: line, never the run-card shape', run: async () => {
@@ -1186,30 +1203,94 @@ test('the tool tabs line names a Files tab\'s path and line (issue 1064)', () =>
 
 test('05-1 (C5): rule 3 leaves guardrails to the install default and asks for a note only when it adds something', () => {
   const rule3 = ASK_SYSTEM_RULES.split('\n').find((r) => r.startsWith('3. '));
-  assert.ok(rule3.includes('Never claim that a run has started, and leave guardrailsId out unless the user names a set; it is then the install\'s default, and never propose "permissive".'));
+  assert.ok(rule3.includes('Leave guardrailsId out unless the user names a set; it is then the install\'s default, and never propose "permissive".'));
   assert.ok(rule3.includes('Give a note (one line, shown on the card) only when it tells the user something the card already shows does not: the card shows the title, the brief, the project and workflow, and the branches. When you revise a proposal that is still open, pass its card id as replaces; the old card then steps back.'));
   assert.doesNotMatch(rule3, /use "normal" unless|Give a one-line note saying why/);
 });
 
-// Chat widgets (plan 01 C9, 01-3): the section only for widgets: true, the context line, and its drop.
-const WIDGETS_SECTION = "## Widgets\nYou have set_widgets and get_widgets (worca tools): small cards beside this chat, in the Worca app, that you keep current.\n- Write a row only if it changes when you speak. For what moves by itself (a run, its steps, its files, a run sequence), bind the row: the app keeps it current.\n- A widget never holds the only copy of something the person must know: say it in your message too.\n- Raise a widget only for something worth keeping in view while the work goes on, never for what your message says in one line.\n- Never a widget for cost or spend.\n- A widget the person hid stays hidden. Bring it back only when the person asks for it in their message.\n- A button carries a proposal and starts nothing: a press posts the proposal's card, and the person starts it there.\n- Widgets show in the Worca app only, never in a chat app.";
+// Chat widgets (plan 01 C9, 01-3): the section only for widgets: true, the context line, and its drop. No flag: the server
+// sets widgets: true for every chat but the workflow editor's (test/ask-api-chat-widgets-turn.test.mjs).
+const WIDGETS_SECTION = "## Widgets\nYou have set_widgets and get_widgets (worca tools): small cards beside this chat, in the Worca app, that you keep current.\n- Write a row only if it changes when you speak. For what moves by itself (a run, its steps, its files, a run sequence), bind the row: the app keeps it current.\n- A widget never holds the only copy of something the person must know: say it in your message too.\n- Raise a widget only for something worth keeping in view while the work goes on, never for what your message says in one line.\n- Never a widget for cost or spend.\n- A widget the person hid stays hidden. Bring it back only when the person asks for it in their message.\n- A button carries a proposal: a press starts it when you wrote the button in a reply to the person's own message. Otherwise, or with confirm, a press posts the card.\n- Widgets show in the Worca app only, never in a chat app.\nRows can be pictures: cells (one per item), ring (done of total), changes (lines added and removed), clock (time since, or until).";
 
-test('buildSystemPrompt: widgets off is byte-identical', () => {
+test('chat flow C17: rule 3 says Worca starts what the person asked for, when it asks first, and confirm; three later phrases assume no click', () => {
+  const rules = ASK_SYSTEM_RULES.split('\n');
+  const rule3 = rules.find((r) => r.startsWith('3. '));
+  assert.ok(rule3.startsWith('3. To start work, call propose_run (for a large task propose_run_sequence, rule 4) exactly once per piece of work, yourself (a helper\'s call makes no card). Worca starts it by itself when the person asked for the work in their message: the answer then says start "now". It says start "card", with why, when the person must press Start instead; Worca may still hold a card it said it would start, and the card then says why. Say "Starting" or "On it", never that a run has started or finished: its line in the chat and its card beside the chat show that. Pass confirm (one line, shown on the card) when the person should see the card before anything runs: work they did not ask for, work that deletes data or history, removes something other code or other teams rely on, touches credentials, billing or production, or a target you are not sure about. A run that has started cannot be replaced: send_direction changes its course, or stop it first. Leave guardrailsId out unless the user names a set; it is then the install\'s default, and never propose "permissive". If the target'), rule3.slice(0, 400));
+  assert.doesNotMatch(rule3, /It only prepares a card|the user decides whether to start it|Never claim that a run has started/);
+  assert.ok(rule3.endsWith('they are copied into the run as extra files when it starts, and you may only cite attachments of this conversation.'));
+  assert.ok(rules.find((r) => r.startsWith('9. ')).endsWith('they are stamped with the run id once it starts, and nothing is resolved for them.'));
+  assert.ok(ASK_SYSTEM_RULES.includes('the card shows each beside the project\'s own setting, on a card that shows, the user may change or reset any of them before Start, and nothing is saved'));
+  assert.ok(!/when the user starts it|once the user starts it/.test(ASK_SYSTEM_RULES));
+});
+
+test('chat flow C4: a card Worca is starting reads starting in the cards line and in an engine hand-off', () => {
+  const h = buildContextHeader({ cards: [{ id: 'card_00000001', state: 'starting', workflowId: 'wf_default', targetName: 'demo' },
+    { id: 'card_00000002', type: 'run-sequence', state: 'starting', count: 3, targetName: 'demo' }], now: CTX.now });
+  assert.deepEqual(h.split('\n').filter((l) => l.startsWith('cards:')),
+    ['cards: card_00000001 starting (wf_default on demo), card_00000002 starting (sequence of 3 on demo)']);
+  const row = (blocks) => [{ id: 'askm_00000001', seq: 1, role: 'assistant', text: 'On it.', engine: 'claude', model: 'claude-opus-5-5', blocks }];
+  const { prompt } = buildHandoffPrompt(row([
+    { kind: 'card', id: 'card_00000001', state: 'proposed', starting: true, card: { workflowId: 'wf_default', title: 'Fix it' } },
+    { kind: 'card', id: 'card_00000002', state: 'proposed', starting: true, card: { type: 'run-sequence', title: 'Team accounts', members: [] } },
+    { kind: 'card', id: 'card_00000003', state: 'proposed', starting: null, card: { workflowId: 'wf_default', title: 'Plain' } },
+    { kind: 'card', id: 'card_00000004', state: 'started', starting: null, card: { workflowId: 'wf_default', title: 'Done' } },
+  ]), 'NEXT', { to: 'codex' });
+  assert.match(prompt, /\[proposed run "Fix it" — starting\]/);
+  assert.match(prompt, /\[run-sequence card "Team accounts" — starting\]/);
+  assert.match(prompt, /\[proposed run "Plain" — proposed\]/);
+  assert.match(prompt, /\[proposed run "Done" — started\]/);
+});
+
+test('buildSystemPrompt: the Widgets and Runs sections with widgets: true, byte-identical without; never in the workflow editor\'s prompt', () => {
+  assert.doesNotMatch(buildComposerSystemPrompt({ agents: [], workflows: [], models: [] }, {}), /## Widgets/);
+  assert.doesNotMatch(buildComposerSystemPrompt({ agents: [], workflows: [], models: [] }, {}), /## Runs you started/);
   assert.equal(buildSystemPrompt(CATALOG, { widgets: false }), buildSystemPrompt(CATALOG));
-  assert.equal(buildSystemPrompt(CATALOG, { widgets: true }), `${buildSystemPrompt(CATALOG)}\n\n${renderWidgetsSection()}`);
+  const both = `${renderWidgetsSection()}\n\n${renderRunsSection()}`;
+  assert.equal(buildSystemPrompt(CATALOG, { widgets: true }), `${buildSystemPrompt(CATALOG)}\n\n${both}`);
   const vaulted = buildSystemPrompt(CATALOG, { widgets: true, vault: true, design: true });
-  assert.ok(vaulted.indexOf('## Widgets') < vaulted.indexOf(VAULT_CHAT_RULE), 'before the vault rule');
-  assert.ok(vaulted.endsWith(`${renderWidgetsSection()}\n\n${VAULT_CHAT_RULE}`));
-  assert.equal(buildSystemPrompt(CATALOG, { widgets: true, design: true }), `${buildSystemPrompt(CATALOG, { design: true })}\n\n${renderWidgetsSection()}`, 'after the Designs hand-off');
+  assert.ok(vaulted.indexOf('## Widgets') < vaulted.indexOf('## Runs you started'), 'the Runs section after the Widgets section');
+  assert.ok(vaulted.indexOf('## Runs you started') < vaulted.indexOf(VAULT_CHAT_RULE), 'before the vault rule');
+  assert.ok(vaulted.endsWith(`${both}\n\n${VAULT_CHAT_RULE}`));
+  assert.equal(buildSystemPrompt(CATALOG, { widgets: true, design: true }), `${buildSystemPrompt(CATALOG, { design: true })}\n\n${both}`, 'after the Designs hand-off');
   const section = renderWidgetsSection();
   assert.match(section, /\bset_widgets\b/); assert.match(section, /\bget_widgets\b/);
   const rule1 = (p) => p.split('\n').find((l) => l.startsWith('1. '));
   assert.equal(rule1(buildSystemPrompt(CATALOG, { widgets: true })), rule1(buildSystemPrompt(CATALOG)), 'rule 1 is unchanged');
 });
 
-test('renderWidgetsSection says the eight things in order (01-4: the button line before the last)', () => {
+test('renderWidgetsSection says the nine things in order (01-4: the button line; chat flow C17: the pictures line last)', () => {
   assert.equal(renderWidgetsSection(), WIDGETS_SECTION);
-  assert.equal(renderWidgetsSection().split('\n').length, 9);
+  assert.equal(renderWidgetsSection().split('\n').length, 10);
+  assert.equal(renderWidgetsSection().split('\n').at(-1),
+    'Rows can be pictures: cells (one per item), ring (done of total), changes (lines added and removed), clock (time since, or until).');
+});
+
+// Chat flow C17: what the chat says about the runs it follows, after the Widgets section and under the same switch.
+const RUNS_SECTION = [
+  '## Runs you started',
+  'Every run this chat follows has a card beside the chat that Worca keeps current: where it is, who works and on what, what it waits for, and at the end the result with its next step. Do not repeat that card in words, and do not write a widget that shows the same.',
+  '- While a run works, answer what the person asks about it from get_run and get_run_progress.',
+  '- A run\'s question is on its own card in the chat. Only the person answers it.',
+  '- When a run ends, say in one or two sentences what it produced or why it stopped, then offer the one next step that fits and is not on its card already: building the plans it wrote, a fix for what failed, the follow-up the person asked for. Offer it as a widget button, or as a card with confirm.',
+  '- A widget about one run names it with about, so it sits with that run\'s card.',
+].join('\n');
+
+test('chat flow C17: the Runs section, exact, right after the Widgets section', () => {
+  assert.equal(renderRunsSection(), RUNS_SECTION);
+  const p = buildSystemPrompt(CATALOG, { widgets: true });
+  assert.ok(p.includes(`${renderWidgetsSection()}\n\n${RUNS_SECTION}`));
+  assert.equal(p.split('## Runs you started').length - 1, 1, 'once');
+  assert.ok(!buildSystemPrompt(CATALOG).includes('## Runs you started'), 'only with the widgets switch');
+  for (const tool of ['get_run', 'get_run_progress']) assert.match(ASK_SYSTEM_RULES, new RegExp(`\\b${tool}\\b`), `${tool} is a tool rule 1 names`);
+});
+
+test('chat flow C18: the chat\'s words about a followed run name its line in the reply and its card beside the chat', () => {
+  const rule5 = ASK_SYSTEM_RULES.split('\n').find((r) => r.startsWith('5. '));
+  assert.ok(rule5.includes('When the user asks to follow, watch or check on a run, call track_run once with its id: the run then has its line in your reply and its card beside the chat (where it is, who works and on what, what it waits for), so do not restate those — say what to watch for and answer everything else from get_run.'));
+  const resume = ASK_SYSTEM_RULES.split('\n').find((r) => r.startsWith('   - Act, then undo (runs): '));
+  assert.ok(resume.includes('ask the user to press Resume on the run\'s card beside the chat; while the total cost limit is reached'));
+  assert.doesNotMatch(ASK_SYSTEM_RULES, /progress cards?\b|press Resume on the run card\b|status, elapsed time, cost, active agents/,
+    'no word of the large run card is left');
 });
 
 test('context header: the widgets line', () => {
@@ -1243,12 +1324,18 @@ test('context header: the widgets line', () => {
   assert.ok(shed.endsWith('[/worca context]'));
 });
 
-test('rule 4 carries the planning sentence once, word for word C17, and no workflow id', () => {
-  const C17 = 'A workflow whose agents only write plans suits work that is worth planning before it is built; its plans are built by later runs.';
+test('rule 4 counts the work and plans a large task first, word for word C17, and names no workflow id', () => {
+  const C17 = 'Count the work before you propose it, from the code you read, and pass the counts as size: parts (results the task holds that could each ship and be used on their own), areas (subsystems the change touches), unknowns (none, some or many decisions that only the person can make) and risk (high when it touches stored data, money, sign-in or security, or an interface other code or teams rely on). Worca reads the counts. A large task is planned first: call propose_run_sequence with plansFirst (a workflow whose catalog line says "writes plans") and a workflow that "takes a plan" to build each plan, one run after another, with one pull request at the end. A small or medium task is one propose_run. Set size.person to "plan" or "run" only when the person said to plan first or to just run it. Tell the person in one sentence what you counted and what happens next, in plain words: say "planning it first", never a workflow\'s name.';
   const rule4 = ASK_SYSTEM_RULES.split('\n').find((l) => l.startsWith('4. '));
   assert.ok(rule4, 'rule 4 is there');
   assert.equal(ASK_SYSTEM_RULES.split(C17).length - 1, 1, 'the sentence is in the rules once');
-  assert.ok(rule4.includes('only a complete plan from the user that already lists every reader may skip it. ' + C17),
-    'it follows the readers sentence, one space after it');
+  assert.ok(rule4.endsWith('only a complete plan from the user that already lists every reader may skip it. ' + C17),
+    'it is the rule\'s last sentence, one space after the readers sentence');
+  assert.ok(!ASK_SYSTEM_RULES.includes('A workflow whose agents only write plans suits work'), 'the old last sentence goes');
+  assert.ok(!rule4.includes('Say in one sentence how you judged the work and why that workflow fits it.'), 'the sentence it would contradict goes');
+  assert.ok(rule4.includes('never earns it. If no saved workflow has the right kind AND weight'), 'the text closes over it');
+  assert.ok(rule4.includes('and the user can change the workflow on a card that shows.'));
+  assert.ok(!rule4.includes('on the card before starting'));
   assert.doesNotMatch(rule4, /\bwf_[a-z0-9_]+/, 'rule 4 names no workflow id');
+  assert.doesNotMatch(rule4, /\bShaper\b/i, 'and no workflow name');
 });

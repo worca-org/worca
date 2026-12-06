@@ -113,12 +113,12 @@ Q6 (minor, not edited): in role-review mode (`agents/…:76`, "Report only probl
 - `agents/worca-cc-decomposer.md:54`: "…WITHOUT reading the full plan and WITHOUT touching any file outside its listed set."
 - `agents/implementer.meta.json:14` and `src/core/phases.mjs:1265`: "…do exactly what it says and nothing outside its scope."
 
-The edge is needed, because parallel implementers share one tree. Without a way back, though, a reader that the goal reaches and no slice owns is never covered. #1562's implementer rule ("cover the reader the plan missed") cannot apply inside a slice.
+The edge is needed, because parallel implementers share one tree. Without a way back, though, a reader that the goal reaches and no task owns is never covered. #1562's implementer rule ("cover the reader the plan missed") cannot apply inside a task.
 
 Edits:
 
 - Each task file carries the plan's goal in one or two sentences. The implementer names a file the goal reaches outside its set in its final note instead of editing it.
-- The final integration-verify task, which runs alone, gets a reach check: "from the plan's goal, search for every reader of the state or value the change governs … and cover each one the goal clearly covers that no slice touched, recorded as a deviation. Covering such a reader is not a new feature." (Superseded by the follow-up F3 and F4: a reach cover is a Reach entry, not a deviation, and slices hand their reach files to this task in `.reach.md` files.)
+- The final integration-verify task, which runs alone, gets a reach check: "from the plan's goal, search for every reader of the state or value the change governs … and cover each one the goal clearly covers that no task touched, recorded as a deviation. Covering such a reader is not a new feature." (Superseded by the follow-up F3 and F4: a reach cover is a Reach entry, not a deviation, and tasks hand their reach files to this task in `.reach.md` files.)
 - Added to the task directive in both the meta file and `implementerBody()`: "When the task's goal reaches a file outside its list, do not edit that file: name it in your final note with the reason, so the integration step covers it."
 
 ### F5. Fix-mode directive: only the flagged sites, and review claims taken as true (major, Q2 + Q6)
@@ -209,7 +209,7 @@ The first audit skipped three agents: the test writer, the feature verifier (rem
 - **F1.** Implementer `plan` directive, in the meta file and in `implementerBody()`: follow the contracts, deviate only if one cannot work, and cover every place the goal governs that the plan missed, listed under Reach.
 - **F2.** Implementer Quality bar (both copies): the file set is the plan's goal and its contracts (implement), or the review and its same-shape sites (fix).
 - **F3.** One meaning for "deviation". A reach cover goes under a separate Reach entry in DEVIATIONS.md and is not a deviation from the goal. The implementer reach paragraph, its Recording section and `renderPromptArtifact` say so.
-- **F4.** Task mode. Parallel siblings rule 1 now names a reach file in the final note and finishes the step. The reach paragraph and the `task` directive (meta file and `implementerBody()`) match. The decomposer's integration task reads every file the slices name and covers each one the goal covers, test-first, under Reach.
+- **F4.** Task mode. Parallel siblings rule 1 now names a reach file in the final note and finishes the step. The reach paragraph and the `task` directive (meta file and `implementerBody()`) match. The decomposer's integration task reads every file the tasks name and covers each one the goal covers, test-first, under Reach.
 - **F5.** The workspace reviewer fans out to every member the goal reaches (changed members plus their consumers; consumers count toward the cap of 8, touched members first). A clean verdict needs no changed project and no consuming member. Its meta description and the workspace implementer's "named, not edited" rule match.
 - **F6.** Test writer: a test for each place the plan's reach list marks covered. A test that cannot load counts as failing for the right reason only when the plan creates the missing module.
 - **F8.** Architect fix mode: fix the findings and every element with the same defect; re-read only the code a finding points at.
@@ -224,7 +224,7 @@ A review of the follow-up found rules that pointed at inputs the agents never ge
 
 - **Workspace review directive.** `workspaceFanOutDirective('review')` (fan-out and serial) in `src/core/phases.mjs` still said to skip every member with an empty diff, and the task prompt beat the agent body. Both now dispatch consumers of a changed member with the Reach question only, and judge against the request's goal.
 - **Workspace reviewer request.** `workspaceReviewer.meta.json` had no `wantsRequest`, so its prompt had no `## Original request`. It now has one.
-- **Slices to the integration task.** A slice's final note never reaches the integration task (the scheduler hands a slice only its task file and its siblings). A slice now writes a `<task>.reach.md` file beside its task file, and the integration task reads every one.
+- **Tasks to the integration task.** A task's final note never reaches the integration task (the scheduler hands a task's implementer only its task file and its siblings). A task now writes a `<task>.reach.md` file beside its task file, and the integration task reads every one.
 - **Integration task edits.** Only a task file that asks for the reach check (the integration task) covers what its goal reaches; every other task, siblings or not, names an out-of-list file in its `.reach.md` file (see the second review below). Rule 1 keeps "a file the step needs: record a deviation and stop that step".
 - **Later review cycles.** The reviewer never gets the implementer's note. From cycle 2 it searches for the same-shape sites of each earlier blocking issue itself.
 - **Clean workspace verdict.** With no changed project, the reviewer still asks consumers of what the plan names, and may then emit a clean verdict.

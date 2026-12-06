@@ -5,6 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel, openChat } from './helpers/ask-panel-harness.mjs';
+import { registerRunQuestionCard } from '../ui/public/chat/run-question-card.mjs';
+import { _resetChatExtensions } from '../ui/public/chat/extensions.mjs';
 
 const CHAT_A = 'ask_0000000a';
 const CHAT_B = 'ask_0000000b';
@@ -54,13 +56,12 @@ function rig({ widgets = stubWidgets(), innerWidth = 1440, resizeObserver = fals
   return Object.assign(ctx, { widgets });
 }
 const pageOf = (ctx) => ctx.doc.querySelector('[data-chat-page]');
-const microtask = () => new Promise((r) => queueMicrotask(r));
 
-test('panel: the aside sits after the conversation and before the run panel slot', () => {
+test('panel: the aside sits after the conversation, last on the page (no run panel slot)', () => {
   const ctx = rig();
   const page = pageOf(ctx);
-  assert.deepEqual([...page.children].map((c) => `${c.tagName.toLowerCase()}.${c.classList[0]}`).slice(-4),
-    ['div.chat-convo', 'aside.chat-widgets', 'div.chat-widgets-scrim', 'aside.chat-panel']);
+  assert.deepEqual([...page.children].map((c) => `${c.tagName.toLowerCase()}.${c.classList[0]}`).slice(-3),
+    ['div.chat-convo', 'aside.chat-widgets', 'div.chat-widgets-scrim']);
   const aside = page.querySelector(':scope > aside.chat-widgets');
   assert.equal(aside.id, 'chat-widgets');
   assert.ok(aside.hasAttribute('data-chat-widgets'));
@@ -86,7 +87,7 @@ test('panel: the aside sits after the conversation and before the run panel slot
   assert.ok(slots.head.nextElementSibling.matches('[data-tool-icons]'), 'before the tool icons');
   assert.equal(wctx.doc, ctx.doc);
   assert.equal(wctx.win, ctx.window);
-  for (const k of ['threadId', 'view', 'host', 'chatsPushWidth', 'panelWidth', 'watch', 'announce', 'attachment', 'revealCard', 'closeChats']) {
+  for (const k of ['threadId', 'view', 'host', 'chatsPushWidth', 'watch', 'announce', 'attachment', 'revealCard', 'revealQuestion', 'closeChats']) {
     assert.equal(typeof wctx[k], 'function', k);
   }
   assert.equal(wctx.view(), 'home');
@@ -113,15 +114,8 @@ test('panel: the ctx reads the open chat, its attachments, and the widths', asyn
   assert.equal(wctx.view(), 'thread');
   assert.deepEqual(wctx.attachment(ATT.id), ATT);
   assert.equal(wctx.attachment('att_99999999'), null);
-  // jsdom lays nothing out: the widths read 0, and the run panel's only while it is open and shown.
+  // jsdom lays nothing out: the widths read 0 until a box is faked.
   const page = pageOf(ctx);
-  const slot = page.querySelector(':scope > [data-chat-panel]');
-  slot.getBoundingClientRect = () => ({ width: 440, height: 0, top: 0, left: 0, right: 440, bottom: 0 });
-  assert.equal(wctx.panelWidth(), 0, 'closed');
-  page.dataset.panel = 'open';
-  assert.equal(wctx.panelWidth(), 0, 'open but hidden (a tab)');
-  slot.hidden = false;
-  assert.equal(wctx.panelWidth(), 440);
   const hist = page.querySelector(':scope > [data-chat-history]');
   hist.getBoundingClientRect = () => ({ width: 340, height: 0, top: 0, left: 0, right: 340, bottom: 0 });
   ctx.panel.setHistoryOpen(true);
@@ -159,11 +153,6 @@ test('panel: a resize, the Chats list and a host change call relayout', async ()
   before = n();
   ctx.panel.setHistoryOpen(false);
   assert.ok(n() > before, 'the Chats list closes');
-  before = n();
-  ctx.panel.runPanelChanged();
-  assert.equal(n(), before, 'after the run panel changes, in a microtask: the caller hides its aside first');
-  await microtask();
-  assert.equal(n(), before + 1);
   before = n();
   ctx.panel.setHost('dock');
   assert.ok(n() > before, 'the side column');
@@ -337,5 +326,39 @@ test('panel: a waiting reveal ends on a switch to another chat and survives a re
   await ctx.tick(); await ctx.tick(); ctx.flush();
   await ctx.tick(); ctx.flush();
   assert.deepEqual(seen, ['card_2b3c4d5e'], 'revealed after the reload painted it');
+  ctx.panel.destroy();
+});
+
+// ---- chat flow C12: a run card's Answer reveals that run's open question ----
+
+/** An assistant row holding one run question card. */
+const asks = (threadId, cardId, n, { run = '3f9a1c2e', runId = 'r7', state = 'proposed' } = {}) => ({
+  id: `askm_a${String(n).padStart(7, '0')}`, threadId, seq: 1 + n, role: 'assistant', text: '', status: 'done', createdAt: 't',
+  blocks: [{ kind: 'card', id: cardId, state, card: { type: 'run-question', run, runId, questionId: `q${n}`, summary: `Question ${n}` } }],
+});
+
+test('panel: revealQuestion reveals the newest open question card of the run, by pipeline or run id; none → false', async (t) => {
+  registerRunQuestionCard();
+  t.after(() => _resetChatExtensions());
+  const more = { [CHAT_A]: [
+    asks(CHAT_A, 'card_0a0a0a01', 1),
+    asks(CHAT_A, 'card_0a0a0a02', 2),
+    asks(CHAT_A, 'card_0a0a0a03', 3, { run: 'c3d4e5f6', runId: 'r9' }),
+    asks(CHAT_A, 'card_0a0a0a04', 4, { run: 'abcd1234', runId: 'r5', state: 'answered' }),
+  ] };
+  const ctx = rig({ more });
+  await openChat(ctx, CHAT_A);
+  ctx.flush();
+  const seen = scrolls(ctx);
+  const revealQuestion = ctx.widgets.log.mounts[0].ctx.revealQuestion;
+  assert.equal(revealQuestion({ pipelineId: '3f9a1c2e', runId: null }), true);
+  assert.deepEqual(seen, ['card_0a0a0a02'], 'the newest of the two');
+  assert.equal(cardEl(ctx, 'card_0a0a0a02').getAttribute('aria-label'), 'Question 2', 'the question card itself, named by its id');
+  assert.equal(revealQuestion({ pipelineId: null, runId: 'r9' }), true, 'by the live id');
+  assert.deepEqual(seen, ['card_0a0a0a02', 'card_0a0a0a03']);
+  assert.equal(revealQuestion({ pipelineId: 'abcd1234', runId: 'r5' }), false, 'answered: no open question');
+  assert.equal(revealQuestion({ pipelineId: 'ffffffff', runId: null }), false, 'another run');
+  assert.equal(revealQuestion({}), false);
+  assert.equal(seen.length, 2);
   ctx.panel.destroy();
 });

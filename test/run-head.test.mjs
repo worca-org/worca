@@ -479,6 +479,23 @@ test('groupHead with stop draws Cancel the rest, Skip with its title, Retry; wit
   assert.equal(host.querySelector('[data-head="seq-skip"]').title, 'Skip also leaves out: Billing page, Emails.');
 });
 
+test('groupHead for a growing sequence (chat flow C15): a growth stop has Cancel the rest, Plan again, Build anyway for open plans; never Skip', () => {
+  const three = (h) => h.after.map((b) => [b.id, b.label, !!b.primary, !!b.quiet]);
+  const stop = (reason) => ({ position: 1, title: 'Plan accounts', reason, waiting: 0, alsoSkips: [] });
+  assert.deepEqual(three(groupHead({ state: 'stopped', prs: [], stop: stop('open-plans'), owned: true, planning: true })), [
+    ['seq-cancel', 'Cancel the rest', false, true], ['seq-retry', 'Plan again', false, false], ['seq-build', 'Build anyway', true, false]]);
+  for (const reason of ['no-plans', 'too-many', 'refused']) {
+    assert.deepEqual(three(groupHead({ state: 'stopped', prs: [], stop: stop(reason), owned: true, planning: true })), [
+      ['seq-cancel', 'Cancel the rest', false, true], ['seq-retry', 'Plan again', true, false]], reason);
+  }
+  // The planning run failed: Retry it, or Cancel the rest. No Skip: nothing waits after it yet.
+  assert.deepEqual(three(groupHead({ state: 'failed', prs: [], stop: stop('failed'), owned: true, planning: true })), [
+    ['seq-cancel', 'Cancel the rest', false, true], ['seq-retry', 'Retry', true, false]]);
+  // A build run's stop reads as any sequence's.
+  assert.deepEqual(three(groupHead({ state: 'failed', prs: [], stop: { ...stop('failed'), position: 2 }, owned: true })).map((b) => b[0]),
+    ['seq-cancel', 'seq-skip', 'seq-retry']);
+});
+
 
 
 test('prMenuItems with onWatchAll / onCopyAll: each PR as today, then Watch PRs (Advanced) and Copy PR links', () => {
@@ -696,6 +713,14 @@ test('routeGroupOf: previous run, builds-on, the chain\'s base and ship mode fro
   assert.equal(routeGroupOf(home('chain', 1, { stacks: false }), { sourceBranch: src, histOf: only2 }).buildsOn, false, 'the chain flag decides');
   assert.equal(routeGroupOf(home('user'), { sourceBranch: src, histOf: H() }), null);
   assert.equal(routeGroupOf(home('feature'), { sourceBranch: src, histOf: H() }), null, '08-7b: a Shaper feature is no route group');
+  // Chat flow C15: a growing sequence's planning run is no run its build runs start from. Its first build run (member 2)
+  // has no previous run and its root is its own source; the second's previous run is "Run 1" (member 2).
+  const grown = (i) => ({ row: { groupKind: 'sequence', grow: { state: 'done' }, members: [{ ...members[0], plans: true }, members[1], members[2]] },
+    get member() { return this.row.members[i]; }, position: i, total: 2 });
+  assert.deepEqual(routeGroupOf(grown(1), { sourceBranch: 'dev', histOf: H() }), { kind: 'sequence', position: 1, total: 2,
+    prev: null, buildsOn: false, root: 'dev', shipMode: null, prevPrMerged: false });
+  assert.deepEqual(routeGroupOf(grown(2), { sourceBranch: 'feat/run-2', histOf: H() }).prev, { label: 'Run 1', href: '#history/w/p2' });
+  assert.equal(routeGroupOf(grown(2), { sourceBranch: 'feat/run-2', histOf: H() }).root, 'feat/command-summaries-in-chat-911', 'the first build run\'s source');
   // A run sequence's member 2+ starts from the run before it (plan 04): it lands in the sequence's source, never in that branch.
   assert.deepEqual(routeGroupOf(home('sequence'), { sourceBranch: src, histOf: H() }), { kind: 'sequence', position: 2, total: 3,
     prev: { label: 'Run 1', href: '#history/w/p1' }, buildsOn: true, root: 'dev', shipMode: null, prevPrMerged: false });

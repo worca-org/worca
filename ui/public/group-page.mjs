@@ -8,7 +8,7 @@ import { fmtUsd } from './graph/run-decor.mjs';
 import { groupKindWord, pageModel, paintCrumbs, buildFacts, setFactText, factRow, syncFacts, GROUP_FACTS } from './run-page-head.mjs';
 import { icon } from './icons.mjs';
 import { groupHead } from './run-head.mjs';
-import { sequenceStopHead, sequenceStopLine } from '../../src/shared/run-sequence-words.mjs';
+import { growStopText, isGrowStop, memberRunNumber, sequenceStopHead, sequenceStopLine } from '../../src/shared/run-sequence-words.mjs';
 import { answerFieldOpen } from './ask/card-chrome.mjs';
 
 export const GROUP_TABS = Object.freeze([['runs', 'Runs'], ['decisions', 'Decisions'], ['logs', 'Logs']]);
@@ -130,7 +130,7 @@ export function groupPrList(row) {
   const out = [];
   const add = (pr, mb) => {
     if (!pr || !pr.url || pr.id === 'closed' || pr.inBase) return;
-    const owner = { key: (mb && mb.pipelineId) || '', name: mb ? `Run ${mb.position}` : '', position: mb ? mb.position : null,
+    const owner = { key: (mb && mb.pipelineId) || '', name: mb ? `Run ${memberRunNumber(row, mb) ?? mb.position}` : '', position: mb ? mb.position : null,
       pipelineId: (mb && mb.pipelineId) || null };
     if (seen.has(pr.url)) { if (mb) Object.assign(seen.get(pr.url), owner); return; }
     const item = { ...owner, number: pr.number, url: pr.url, open: pr.id !== 'merged', merged: pr.id === 'merged',
@@ -166,8 +166,11 @@ export function paintGroupPage(root, view, deps) {
   title.title = row.title;   // D13: the heading is one line cut with "…"; the full title is the tooltip
   root.querySelector('.gpage-head .kind-chip').textContent = groupKindWord(row);   // run 3 (D7): the group's kind
   paintCrumbs(root.querySelector('.gpage-bar .rd-crumbs'), [{ label: 'Runs', href: '#runs' }, { label: row.title }]);
-  // Plan 04 C10: a stopped run sequence says its stop as the notice does: "{head}. {line}".
-  const stopLine = row.stop ? `${sequenceStopHead(row.stop)}. ${sequenceStopLine(row.stop.waiting)}` : '';
+  // Plan 04 C10: a stopped run sequence says its stop as the notice does: "{head}. {line}". Chat flow C15: a growing
+  // sequence's growth stop says its one sentence; a stop of its planning run says no line, as nothing waits after it yet.
+  const planningStop = !!row.stop && (row.members || []).some((mb) => mb.plans && mb.position === row.stop.position);
+  const stopLine = !row.stop ? '' : isGrowStop(row.stop) ? growStopText(row)
+    : planningStop ? `${sequenceStopHead(row.stop)}.` : `${sequenceStopHead(row.stop)}. ${sequenceStopLine(row.stop.waiting)}`;
   const pm = stopLine ? { ...pageModel(m), line: stopLine, lineSaysState: false } : pageModel(m);
   paintRunStatus(root.querySelector('.gpage-card .run-status'), pm, { hold: true });   // run 3 (D10); slice 3: keep the last bar
   // Run 3 (D15): the facts block — Project, Runs, Total cost, Labels (the read-only union of the members' labels).
@@ -176,7 +179,8 @@ export function paintGroupPage(root, view, deps) {
   setFactText(kv, 'project', view.project || '');
   // Said once: while the group bar shows, its label carries "{done} done"; the Runs fact then gives the total alone.
   const runs = `${total} run${total === 1 ? '' : 's'}`;
-  setFactText(kv, 'runs', groupBarShows(pm) ? runs : `${runs} · ${done} done`);
+  // Chat flow C15: a growing sequence has no build run before its plans became runs (groupModel counts build runs only).
+  setFactText(kv, 'runs', m.count.text === 'Planning' ? 'Planning' : groupBarShows(pm) ? runs : `${runs} · ${done} done`);
   // groupRow's costUsd is always a number: a group with no cost yet says nothing, never "$0.00".
   setFactText(kv, 'cost', row.costUsd > 0 ? fmtUsd(row.costUsd) : '');
   const labelsHost = factRow(kv, 'labels').querySelector('.rd-kv-v');
@@ -189,7 +193,8 @@ export function paintGroupPage(root, view, deps) {
   const current = row.members.find((mb) => mb.model === m.current) || null;
   // Stop acts on the member the status block names (the row ⋯ Stop's call); its title says which.
   const stop = root.querySelector('.gpage-stop');
-  stop.title = current ? `Stop Run ${current.position}` : 'Stop';
+  // A growing sequence (chat flow C15) numbers its build runs from 1; its planning run has no number.
+  stop.title = !current ? 'Stop' : current.plans ? 'Stop the planning run' : `Stop Run ${memberRunNumber(row, current) ?? current.position}`;
   // Run 4 (D2): the question is mounted first, so the bar's Answer can name the card's own primary.
   const question = root.querySelector('.gpage-question');
   deps.mountQuestion(question, current);
@@ -203,7 +208,7 @@ export function paintGroupPage(root, view, deps) {
     ...(stopOpen || plainForm ? { skip: ['answer'] } : {}) });
   if (deps.paintHead) {
     deps.paintHead(root.querySelector('.gpage-card .rd-head-acts'), root.querySelector('.gpage-card .rd-pr-slot'),
-      groupHead({ state: m.state, prs: groupPrList(row), stop: row.stop || null, owned: row.groupKind === 'sequence' }));
+      groupHead({ state: m.state, prs: groupPrList(row), stop: row.stop || null, owned: row.groupKind === 'sequence', planning: planningStop }));
   }
   for (const t of root.querySelectorAll('.gpage-tabs .rd-tab')) {
     t.hidden = !offered(t.dataset.tab);
@@ -224,12 +229,12 @@ export function paintGroupPage(root, view, deps) {
   }));
 }
 
-/** Slice 5 (E3): the group's run-log links, one per member: its title (`{position} · {title}` for a numbered member,
- *  `(untitled)` without one), its logs page and whether it has a run. */
+/** Slice 5 (E3): the group's run-log links, one per member: its title (`{number} · {title}` for a numbered member,
+ *  `(untitled)` without one), its logs page and whether it has a run. A growing sequence's planning run has no number. */
 export function runLogItems(row, logsHref) {
-  const numbered = (mb) => !mb.adhoc && row.groupKind !== 'user';
+  const numbered = (mb) => !mb.adhoc && !mb.plans && row.groupKind !== 'user';
   return (row.members || []).map((mb, i) => ({ key: `member-${i}`,
-    title: `${numbered(mb) ? `${mb.position} · ` : ''}${mb.title || '(untitled)'}`,
+    title: `${numbered(mb) ? `${memberRunNumber(row, mb) ?? mb.position} · ` : ''}${mb.title || '(untitled)'}`,
     href: logsHref(mb), hasRun: !!mb.pipelineId }));
 }
 

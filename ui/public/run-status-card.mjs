@@ -1,12 +1,13 @@
-// ui/public/run-status-card.mjs — the one status block (runs redesign spec §3.4, §5.3): the chat run card, the run
-// page (live and finished) and the group page draw the dot or symbol, the status line, the group bar, the current
+// ui/public/run-status-card.mjs — the one status block (runs redesign spec §3.4, §5.3): the run page (live and
+// finished) and the group page draw the dot or symbol, the status line, the group bar, the current
 // run's bar, the kind chip, the actions and the member rows from runModel / groupModel through this module. Pure DOM
-// over the host's ownerDocument; app.js and chat/run-card.mjs bind the handlers.
+// over the host's ownerDocument; app.js and group-page.mjs bind the handlers.
 import { paintStatusDot } from './status-dot.mjs';
 import { paintProgressBar, paintChainBar } from './run-progress-bar.mjs';
 import { prChip } from './runs-list.mjs';
 import { fmtUsd } from './graph/run-decor.mjs';
 import { ACTION_LABEL } from '../../src/shared/run-model.mjs';
+import { memberRunNumber } from '../../src/shared/run-sequence-words.mjs';
 import { icon } from './icons.mjs';
 import { CREATE_PR_LABEL } from './ship-words.mjs';
 
@@ -134,11 +135,13 @@ export function paintStateLine(host, m, { stageBar = false, rest = false, where,
   host.title = parts.head + said + told;              // the line ellipsizes: the whole text on hover
 }
 
-/** D10: the kind chip. `row` is runs-list.mjs groupRow's output, or null for a single run. */
+/** D10: the kind chip. `row` is runs-list.mjs groupRow's output, or null for a single run. A growing run sequence (chat
+ *  flow C15) counts its build runs only, and says Planning while it has none yet. */
 export function kindLabel(row) {
   if (!row || row.kind !== 'chain' || !row.model) return 'Run';
   const n = row.model.count.total;
   const kind = row.groupKind === 'user' ? 'Group' : row.groupKind === 'sequence' ? 'Run sequence' : 'Chain';
+  if (row.model.count.text === 'Planning') return `${kind} · Planning`;
   return `${kind} · ${n} run${n === 1 ? '' : 's'}`;
 }
 
@@ -331,7 +334,7 @@ export function renderMemberRows(doc, row, { oneLine = false, shortState = null,
     li.className = 'run-member';
     li.dataset.state = m.state;
     li.dataset.key = mb.isPlanning ? 'planning' : String(mb.pipelineId || mb.ticketId || mb.position || '');
-    const unnumbered = mb.isPlanning || mb.adhoc || row.groupKind === 'user';
+    const unnumbered = mb.isPlanning || mb.plans || mb.adhoc || row.groupKind === 'user';
     const dot = doc.createElement('span');
     const name = mb.isPlanning ? 'Planning' : (mb.title || '(untitled)');
     const title = textEl(doc, 'a', 'run-member-title', name);
@@ -345,7 +348,7 @@ export function renderMemberRows(doc, row, { oneLine = false, shortState = null,
     const pr = textEl(doc, 'span', 'run-member-pr', '');
     if (mb.adhoc) pr.append(textEl(doc, 'span', 'runs-indep', 'Independent'));
     if (m.pr && !m.pr.pending) pr.append(prChip(doc, m.pr, { link: true }));
-    const num = textEl(doc, 'span', 'run-member-num', unnumbered ? '' : String(mb.position));
+    const num = textEl(doc, 'span', 'run-member-num', unnumbered ? '' : String(memberRunNumber(row, mb) ?? mb.position));
     const main = textEl(doc, 'span', 'run-member-main', '');
     main.append(title);
     // Slice 11 of the small runs (D8): `suffix(mb)` may add one element right after the title (a fix run's cause).

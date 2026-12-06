@@ -273,7 +273,7 @@ test('buildMcpConfig adds the switch and the origin only when given', () => {
   assert.equal(at({ widgets: true }).WORCA_ASK_WIDGETS, '1');
   assert.ok(!('WORCA_ASK_TURN' in at({ widgets: true })));
   assert.equal(at({ turnOrigin: 'event' }).WORCA_ASK_TURN, 'event');
-  assert.ok(!('WORCA_ASK_WIDGETS' in at({ turnOrigin: 'event' })), 'the origin rides every turn, the switch only with the flag');
+  assert.ok(!('WORCA_ASK_WIDGETS' in at({ turnOrigin: 'event' })), 'the origin rides every turn, the switch only when the server gives the turn widgets');
   const relay = buildMcpConfig({ homeBase: '/h', threadId: 'ask_00000001', serverPath: '/s.mjs', env: {}, widgets: true, turnOrigin: 'person',
     relay: { url: 'http://127.0.0.1:1/api/ask/relay', token: 'tok' } }).mcpServers.worca.env;
   assert.deepEqual(relay, { WORCA_ASK_RELAY_TOKEN: 'tok', WORCA_ASK_THREAD_ID: 'ask_00000001' }, 'the relay child forwards lines only');

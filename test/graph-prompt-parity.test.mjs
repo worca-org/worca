@@ -72,7 +72,7 @@ const V1_FIX_DIRECTIVE =
   'Follow the plan; deviate only if something does not work at all.';
 const V1_SLICE_DIRECTIVE =
   'Implement the task below using TDD (red-green-refactor). The TASK file is a ' +
-  'self-contained vertical slice and is AUTHORITATIVE — do exactly what it says and ' +
+  'self-contained task and is AUTHORITATIVE — do exactly what it says and ' +
   'nothing outside its scope. The plan is reference/context only; you do NOT need to ' +
   'read the whole plan. When the task\'s goal reaches a file outside its list, do not edit that file, siblings ' +
   'or not: name it, with the reason, in your final note and in a file beside the TASK file named like it with ' +

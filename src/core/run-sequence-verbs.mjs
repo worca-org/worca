@@ -2,11 +2,15 @@
 // A stop is a state that is found, not an event that is caught: noteSequenceStates reads every open sequence, and a stop
 // whose key ("<position>:<ticketId>") differs from the sequence's stop_key is told once (stop_key is written first, D6).
 // Retry, Skip and Cancel the rest do their database writes in one tx, then their side effects. Re-exported by
-// run-sequences.mjs. Nothing here knows which workflow wrote a plan.
+// run-sequences.mjs. Nothing here knows which workflow wrote a plan. A growing sequence (chat flow C15) stops at its
+// planning run when its plans did not become runs: the key is "grow:<reason>:<member 1's ticketId>", Retry plans again,
+// Build anyway grows it anyway (run-sequence-grow.mjs), and Skip has nothing to build.
 import { getDb, tx } from './db.mjs';
 import { cancelTicket, createTicket, updateTicket } from './scheduler.mjs';
 import { emitSequenceEvent, removeSequenceFiles, sequenceFacts, sequenceViewOf } from './run-sequences.mjs';
-import { skipClosure, stopOf } from './run-sequence-state.mjs';
+import { sequenceSettled, skipClosure, stopOf } from './run-sequence-state.mjs';
+import { isGrowStop, memberRunNumber } from '../shared/run-sequence-words.mjs';
+import { growSequence, growWorkflowRefusal, planningWorkflowRefusal } from './run-sequence-grow.mjs';
 
 const iso = (ms) => new Date(ms).toISOString();
 const OPEN_TICKET = new Set(['scheduled', 'missed']);
@@ -19,6 +23,10 @@ export const SEQUENCE_REFUSALS = Object.freeze({
   /** M7: the run a new ticket would wait for (and build on) was archived, so its branch is gone: a retry would stop
    *  again at once, and a skip would skip the whole line. */
   archivedBefore: (k) => `Run ${k} was archived, and its branch with it. Retry and Skip build on that branch, so cancel the rest instead.`,
+  /** C15: Skip on a growing sequence's planning run, or on its growth stop. */
+  nothingToBuild: 'Nothing to build without its plans. Plan again or cancel the rest.',
+  /** C15: Build anyway answers only a stop for open plans. */
+  notOpenPlans: 'This run sequence is not waiting on open plans.',
 });
 const unknown = (id) => `No run sequence ${id}.`;
 
@@ -31,7 +39,7 @@ export function stoppedSequences({ now = Date.now(), isLive = () => false } = {}
   const out = [];
   for (const id of openSequenceIds()) {
     const f = sequenceFacts(id, { isLive, now });
-    const stop = f && stopOf(f.members);
+    const stop = f && stopOf(f.members, { grow: f.grow });
     if (stop) out.push({ id, position: stop.position, reason: stop.reason });
   }
   return out;
@@ -51,9 +59,10 @@ export async function noteSequenceStates({ now = Date.now(), isLive = () => fals
     const f = sequenceFacts(id, { isLive, now });
     if (!f) continue;
     const view = sequenceViewOf(f);
-    const stop = stopOf(f.members);
+    const stop = stopOf(f.members, { grow: f.grow });
     if (stop) {
-      const key = `${stop.position}:${stop.ticketId}`;
+      // A growth stop has its own key: Plan again makes a new ticket, so a second stop for the same reason is told again.
+      const key = isGrowStop(stop) ? `grow:${stop.reason}:${stop.ticketId}` : `${stop.position}:${stop.ticketId}`;
       const claimed = db.prepare('UPDATE run_sequences SET stop_key = ?, updated_at = ? WHERE id = ? AND (stop_key IS NULL OR stop_key <> ?)')
         .run(key, iso(now), id, key).changes;
       if (!claimed) continue;
@@ -86,7 +95,7 @@ function verbFacts(id, { now = Date.now(), isLive = () => false } = {}) {
   const f = sequenceFacts(id, { now, isLive });
   if (!f) return { error: unknown(id) };
   if (f.seq.canceled_at) return { error: SEQUENCE_REFUSALS.canceled };
-  if (f.seq.ended_at || (f.members.length && f.members.every((m) => SETTLED.has(m.state)))) return { error: SEQUENCE_REFUSALS.done };
+  if (f.seq.ended_at || sequenceSettled(f.members, f.grow)) return { error: SEQUENCE_REFUSALS.done };
   return { f };
 }
 
@@ -95,8 +104,10 @@ const requestOf = (id, position) => {
   const r = getDb().prepare('SELECT request FROM run_sequence_members WHERE sequence_id = ? AND position = ?').get(id, position);
   try { return JSON.parse((r && r.request) || '{}'); } catch { return {}; }
 };
-/** The run before member k: the highest position below k whose state is done. */
-const runBefore = (members, k) => [...members].filter((m) => m.position < k && m.state === 'done').sort((a, b) => b.position - a.position)[0] || null;
+/** The run before member k: the highest position below k whose state is done. A growing sequence's planning run never
+ *  counts (C15): the first build run starts from the sequence's source branch, also after a retry. */
+const runBefore = (members, k) => [...members].filter((m) => m.position < k && m.state === 'done' && !m.plans)
+  .sort((a, b) => b.position - a.position)[0] || null;
 const cancelOpen = (m, { now, actor }) => { if (m.ticket && OPEN_TICKET.has(m.ticket.status)) cancelTicket(m.ticket.id, { now, by: actor }); };
 
 /**
@@ -117,6 +128,24 @@ function reticket(f, m, { now, actor }) {
   return t.id;
 }
 
+/** Whether Retry on `stop` starts a new planning run of a growing sequence: a stop of its planning run. A growth stop is
+ *  one too: stopOf puts it at the first member, the planning run. */
+const plansAgain = (f, stop) => Boolean(f.grow) && f.members.some((m) => m.position === stop.position && m.plans);
+
+/**
+ * Why Plan again on growing sequence `id` would start a paid planning run that stops the same way, or null (chat flow
+ * C15): its build workflow cannot take the plans (growWorkflowRefusal), or the planning workflow of member 1's stored
+ * request is gone, cannot run, or leaves no plan index (planningWorkflowRefusal). Read live each time. Its callers:
+ * retryMember (409, no ticket) and the route's stop notice (the chat card's noRetry).
+ * @param {string} id
+ * @param {object} grow  the sequence's Grow
+ * @param {object} [deps]  growSequences' deps plus leavesPlans(template)
+ * @returns {Promise<string|null>}
+ */
+export async function planAgainRefusal(id, grow, deps) {
+  return (await growWorkflowRefusal(grow && grow.workflowId, deps)) || planningWorkflowRefusal(requestOf(id, 1).workflowId, deps);
+}
+
 /** Every waiting member after `from` waits for the ticket of the nearest member left before it (strict order). */
 function relink(members, from, ticketOf, { now, actor }) {
   let prev = ticketOf.get(from);
@@ -133,26 +162,44 @@ function relink(members, from, ticketOf, { now, actor }) {
 /**
  * Retry. The first open member paused, or interrupted with a resume point: `await resume(pipelineId)` (a ResumeError
  * reaches the caller). The stopped member failed, stopped or never started: a new ticket from its stored request (C8).
+ * A new planning run of a growing sequence (Plan again, or Retry of its failed planning run) is refused with the growth's
+ * own sentence while the build workflow cannot take the plans, or the door's while the planning workflow can no longer
+ * leave them (planAgainRefusal; `deps`: growSequences' deps plus leavesPlans), so no paid planning run ends in the same
+ * stop again; the facts are read again after that check.
  * @returns {Promise<{ ok: true, view } | { ok: false, error }>}
  */
-export async function retryMember(id, { actor = null, now = Date.now(), resume, isLive = () => false } = {}) {
-  const { f, error } = verbFacts(id, { now, isLive });
+export async function retryMember(id, { actor = null, now = Date.now(), resume, isLive = () => false, deps = null } = {}) {
+  let { f, error } = verbFacts(id, { now, isLive });
   if (error) return { ok: false, error };
   const first = [...f.members].sort((a, b) => a.position - b.position).find((m) => !SETTLED.has(m.state));
   if (first && first.state === 'paused' && first.run) {
     await resume(first.run);
     return answer(id);
   }
-  const stop = stopOf(f.members);
+  let stop = stopOf(f.members, { grow: f.grow });
   if (!stop) return { ok: false, error: SEQUENCE_REFUSALS.notStopped };
+  if (plansAgain(f, stop)) {
+    const why = await planAgainRefusal(id, f.grow, deps);
+    if (why) return { ok: false, error: why };
+    ({ f, error } = verbFacts(id, { now, isLive }));
+    if (error) return { ok: false, error };
+    stop = stopOf(f.members, { grow: f.grow });
+    if (!stop) return { ok: false, error: SEQUENCE_REFUSALS.notStopped };
+  }
   const gone = runBefore(f.members, stop.position);
-  if (gone && gone.archived) return { ok: false, error: SEQUENCE_REFUSALS.archivedBefore(gone.position) };
+  if (gone && gone.archived) return { ok: false, error: SEQUENCE_REFUSALS.archivedBefore(memberRunNumber(f, gone) ?? gone.position) };
   tx(() => {
     const m = f.members.find((x) => x.position === stop.position);
     const ticketOf = new Map(f.members.filter((x) => x.position > m.position && !['skipped', 'canceled'].includes(x.state))
       .map((x) => [x.position, x.ticketId]));
     ticketOf.set(m.position, reticket(f, m, { now, actor }));
     relink(f.members, m.position, ticketOf, { now, actor });
+    // C15: Plan again — a new planning run, and its plans are read again when it is done.
+    if (isGrowStop(stop)) {
+      const pending = { ...f.grow, state: 'pending' };
+      for (const key of ['reason', 'text', 'plans', 'open', 'at']) delete pending[key];
+      getDb().prepare('UPDATE run_sequences SET grow = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(pending), iso(now), id);
+    }
   });
   return answer(id);
 }
@@ -166,13 +213,14 @@ export async function retryMember(id, { actor = null, now = Date.now(), resume, 
 export function skipMember(id, { actor = null, now = Date.now(), isLive = () => false } = {}) {
   const { f, error } = verbFacts(id, { now, isLive });
   if (error) return { ok: false, error };
-  const stop = stopOf(f.members);
+  const stop = stopOf(f.members, { grow: f.grow });
   if (!stop) return { ok: false, error: SEQUENCE_REFUSALS.notStopped };
+  if (f.grow && stop.position === 1) return { ok: false, error: SEQUENCE_REFUSALS.nothingToBuild };
   const skipped = new Set([stop.position, ...skipClosure(f.members, stop.position)]);
   const nextLeft = [...f.members].sort((a, b) => a.position - b.position)
     .find((m) => m.position > stop.position && !skipped.has(m.position) && !SETTLED.has(m.state) && m.state !== 'canceled');
   const gone = nextLeft ? runBefore(f.members, nextLeft.position) : null;
-  if (gone && gone.archived) return { ok: false, error: SEQUENCE_REFUSALS.archivedBefore(gone.position) };
+  if (gone && gone.archived) return { ok: false, error: SEQUENCE_REFUSALS.archivedBefore(memberRunNumber(f, gone) ?? gone.position) };
   tx(() => {
     const mark = getDb().prepare('UPDATE run_sequence_members SET skipped_at = ? WHERE sequence_id = ? AND position = ?');
     for (const m of f.members) {
@@ -216,6 +264,19 @@ export function cancelRest(id, { actor = null, now = Date.now() } = {}) {
   });
   if (canceled.length) removeSequenceFiles(id, canceled);
   return answer(id);
+}
+
+/**
+ * Build anyway (C15): a growing sequence held for plans with open points grows with them all (growSequence with force).
+ * Only while its stop is `open-plans`. `deps` are growSequence's.
+ * @returns {Promise<{ ok: true, view } | { ok: false, error }>}
+ */
+export async function buildAnyway(id, { now = Date.now(), isLive = () => false, deps } = {}) {
+  const { f, error } = verbFacts(id, { now, isLive });
+  if (error) return { ok: false, error };
+  const stop = stopOf(f.members, { grow: f.grow });
+  if (!stop || stop.reason !== 'open-plans') return { ok: false, error: SEQUENCE_REFUSALS.notOpenPlans };
+  return growSequence(id, { force: true, now, isLive, deps });
 }
 
 /** D16's sweep, once after a start: the folder of every canceled sequence that has no starting member goes. */

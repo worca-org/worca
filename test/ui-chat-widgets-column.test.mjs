@@ -1,6 +1,6 @@
 // test/ui-chat-widgets-column.test.mjs — the column of a chat's widgets (plan 02 C8, 02-2a2): it loads the stored
 // column for the chat on screen, paints it in the stored order, folds and hides with Undo, opens a row's file, and
-// follows the flag, the signal and a chat switch. jsdom, a fake `fetch`, `storage`, `notify` and a fake panel ctx.
+// follows the signal and a chat switch. jsdom, a fake `fetch`, `storage`, `notify` and a fake panel ctx.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -24,14 +24,14 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 4) => { for (let i = 0; i < n; i++) await tick(); };
 
 /**
- * A page with the panel's four children, a fake panel ctx and the column mounted on it.
+ * A page with the panel's children, a fake panel ctx and the column mounted on it.
  * `docs[threadId]` is what GET answers (a function of the call count may hold it); `posts` answers each POST.
  */
-function rig({ flag = true, docs = {}, post = () => json(200, { rev: 2 }), pageW = 1216, chatsW = 340, thread = A,
+function rig({ docs = {}, post = () => json(200, { rev: 2 }), pageW = 1216, chatsW = 340, thread = A,
   view = 'thread', resizeObserver = null, runStore = null, other = () => null } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div class="chat-page" data-chat-page data-widgets="none">'
     + '<aside class="chat-history"></aside><div class="chat-convo"><textarea class="ask-input"></textarea></div>'
-    + '<aside class="chat-widgets" id="chat-widgets"></aside><aside class="chat-panel" hidden></aside></div></body></html>',
+    + '<aside class="chat-widgets" id="chat-widgets"></aside></div></body></html>',
   { url: 'http://localhost:4317/' });
   const win = dom.window;
   const doc = win.document;
@@ -49,13 +49,13 @@ function rig({ flag = true, docs = {}, post = () => json(200, { rev: 2 }), pageW
     const call = { url: String(url), method, body: opts.body ? JSON.parse(opts.body) : null };
     calls.push(call);
     if (method === 'POST') return post(call);
+    if (/^\/api\/ask\/threads\/ask_[0-9a-f]{8}\/follows$/.test(String(url))) return json(200, { follows: [] });   // no runs followed
     const id = String(url).match(/^\/api\/ask\/threads\/(ask_[0-9a-f]{8})\/widgets$/)?.[1];
     if (!id && other(call.url)) return other(call.url);
     const d = docs[id];
     const ans = typeof d === 'function' ? await d(gets(id)) : d;
     return ans && typeof ans.status === 'number' ? ans : json(200, ans || doc0([]));
   };
-  const flags = { on: flag, fns: new Set() };
   const toasts = [];
   const opened = [];
   const state = { thread, view };
@@ -66,7 +66,6 @@ function rig({ flag = true, docs = {}, post = () => json(200, { rev: 2 }), pageW
     view: () => state.view,
     host: () => 'page',
     chatsPushWidth: () => chatsW,
-    panelWidth: () => 0,
     watch: (fn) => { watchers.add(fn); return () => watchers.delete(fn); },
     announce: () => {},
     attachment: (id) => (id === ATT.id ? { ...ATT } : null),
@@ -77,8 +76,6 @@ function rig({ flag = true, docs = {}, post = () => json(200, { rev: 2 }), pageW
     storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
     now: () => 1_000_000,
     runStore,
-    flagOn: () => flags.on,
-    onFlag: (fn) => { flags.fns.add(fn); return () => flags.fns.delete(fn); },
     openFile: (run, path) => opened.push(['file', run, path]),
     openRun: (ref) => opened.push(['run', ref]),
     openGroup: (id) => opened.push(['group', id]),
@@ -92,23 +89,9 @@ function rig({ flag = true, docs = {}, post = () => json(200, { rev: 2 }), pageW
     ids: () => [...column.querySelectorAll(':scope > section.chat-widget')].map((s) => s.dataset.widget),
     go: (id) => { state.thread = id; state.view = id ? 'thread' : 'home'; },
     emitThread: () => { for (const fn of [...watchers]) fn('thread'); },
-    setFlag: (on) => { flags.on = on; for (const fn of [...flags.fns]) fn(on); },
     watchers,
   };
 }
-
-test('column: flag off, nothing drawn and nothing fetched', async () => {
-  const r = rig({ flag: false, docs: { [A]: doc0([PLANS]) } });
-  r.handle.relayout();
-  r.emitThread();
-  r.handle.reload();
-  r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev: 9 });
-  await settle();
-  assert.equal(r.calls.length, 0, 'no request');
-  assert.equal(r.cards().length, 0);
-  assert.equal(r.page.dataset.widgets, 'none');
-  r.handle.destroy();
-});
 
 test('column: paints the stored order', async () => {
   const r = rig({ docs: { [A]: doc0([PLANS, NOTES]) } });
@@ -399,27 +382,6 @@ test('column: 404 means no widgets; another failure keeps what is shown', async 
   r.handle.destroy();
 });
 
-test('column: the flag off and on again', async () => {
-  const r = rig({ docs: { [A]: doc0([PLANS, NOTES], { folded: ['notes'] }) } });
-  r.handle.relayout();
-  await settle();
-  assert.equal(r.page.dataset.widgets, 'column');
-  r.setFlag(false);
-  assert.deepEqual(r.ids(), [], 'emptied');
-  assert.equal(r.page.dataset.widgets, 'none');
-  const before = r.calls.length;
-  r.handle.relayout();
-  r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev: 9 });
-  await settle();
-  assert.equal(r.calls.length, before, 'no request while off');
-  r.setFlag(true);
-  await settle();
-  assert.equal(r.calls.length, before + 1, 'one GET');
-  assert.deepEqual(r.ids(), ['plans', 'notes']);
-  assert.deepEqual(r.cards().map((c) => c.hasAttribute('data-folded')), [false, true], 'folded as they were');
-  r.handle.destroy();
-});
-
 test('column: every button of a card is a .btn or a control the button audit knows', async () => {
   const many = { id: 'many', title: 'Many', rows: [...Array.from({ length: 12 }, (_, i) => fileRow(`p${i}.md`)), { bind: { run: 'c3d4e5f6' } }] };
   const r = rig({ docs: { [A]: doc0([PLANS, NOTES, many]) } });
@@ -440,7 +402,6 @@ test('column: destroy stops listening', async () => {
   r.handle.destroy();
   assert.equal(r.watchers.size, 0);
   r.handle.relayout();
-  r.setFlag(true);
   await settle();
   assert.equal(r.calls.length, 0);
 });
@@ -469,7 +430,8 @@ test('column: a bound run moves on a store poke with no widget request', async (
   for (const fn of [...subs]) fn('r7', 'state');
   await settle();
   assert.equal(end(), 'Stopped', 'moved with the run');
-  assert.deepEqual(r.calls.map((c) => c.url), [`/api/ask/threads/${A}/widgets`], 'no widget request, no run request');
+  assert.deepEqual(r.calls.map((c) => c.url), [`/api/ask/threads/${A}/widgets`, `/api/ask/threads/${A}/follows`],
+    'the chat\'s two reads (its widgets, the runs it follows); no widget request, no run request');
   // The row opens the fullest reference the facts know.
   r.cards()[0].querySelector('button.chat-widget-row').click();
   assert.deepEqual(r.opened, [['run', { pipelineId: 'c3d4e5f6', runId: 'r7' }]]);
@@ -477,7 +439,7 @@ test('column: a bound run moves on a store poke with no widget request', async (
   assert.equal(subs.size, 0, 'destroy lets the store go');
 });
 
-test('column: the flag off forgets the bound runs: no re-read while off', async (t) => {
+test('column: leaving the chat forgets the bound runs: no re-read once no chat shows', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const flush = async (n = 20) => { for (let i = 0; i < n; i++) await Promise.resolve(); };
   const RUN_URL = '/api/ask/runs/c3d4e5f6';
@@ -490,10 +452,11 @@ test('column: the flag off forgets the bound runs: no re-read while off', async 
   t.mock.timers.tick(30_000);
   await flush();
   assert.equal(reads(), 2, 'a running run is read again while a card binds it');
-  r.setFlag(false);
+  r.go(null);
+  r.handle.relayout();
   t.mock.timers.tick(120_000);
   await flush();
-  assert.equal(reads(), 2, 'off: nothing binds it any more');
+  assert.equal(reads(), 2, 'no chat on screen: nothing binds it any more');
   r.handle.destroy();
 });
 

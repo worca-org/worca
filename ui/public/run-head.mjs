@@ -7,7 +7,7 @@ import { copyButton } from './copy-button.mjs';
 import { CREATE_PR_LABEL, VIEW_PRS_LABEL, viewPrLabel } from './ship-words.mjs';
 import { isSafeHref } from './actions-view.mjs';
 import { PR_SEQUENCE_WAITING, prExemptText, prSourceText } from '../../src/shared/pr-auto.mjs';
-import { sequenceStopAlso } from '../../src/shared/run-sequence-words.mjs';
+import { isGrowStop, sequenceStopAlso } from '../../src/shared/run-sequence-words.mjs';
 
 // Watch PR (#619), moved from app.js: the route and the Overview's PR rows read one wording.
 export const HD_PR_WATCH_ACTIVE = new Set(['starting', 'fixing', 'publishing']);
@@ -289,17 +289,30 @@ function workspaceHead(f) {
  *  group is still ready (a partly shipped chain) Create PR stays as a head button beside them.
  *  Plan 04 C10: `owned` (a run sequence, whose pull request the sequence opens) draws no Create PR; View PR still shows
  *  when a member has one. `stop` (the sequence's stop: { alsoSkips }) adds its three answers after the PR control:
- *  Cancel the rest (quiet), Skip (titled with what it also leaves out), Retry (the primary). */
-export function groupHead({ state, prs, stop = null, owned = false }) {
+ *  Cancel the rest (quiet), Skip (titled with what it also leaves out), Retry (the primary).
+ *  Chat flow C15: `planning` (the stop is a growing sequence's planning run) draws no Skip: nothing waits after it yet. A
+ *  growth stop (its four reasons) answers Cancel the rest, Plan again (a Retry of the planning run) and, for open plans,
+ *  Build anyway (the primary there). */
+export function groupHead({ state, prs, stop = null, owned = false, planning = false }) {
   const ready = state === 'ready' && !owned;
-  const also = stop ? sequenceStopAlso(stop.alsoSkips) : '';
-  const answers = stop ? [btn('seq-cancel', 'Cancel the rest', { quiet: true }), btn('seq-skip', 'Skip', also ? { title: also } : {}),
-    btn('seq-retry', 'Retry', { primary: true })] : [];
+  const answers = !stop ? [] : stopAnswers(stop, planning);
   if (!prs.length) return { ...NONE, key: 'group', cta: ready ? { state: 'create' } : null, ...(answers.length ? { after: answers } : {}) };
   const cta = prs.length === 1
     ? { state: prs[0].merged ? 'merged' : 'view', href: prs[0].url, menu: true }
     : { state: 'view', label: VIEW_PRS_LABEL, menu: true, ws: true };
   return { ...NONE, key: 'group', cta, after: [...answers, ...(ready ? [btn('ship', CREATE_PR_LABEL, { primary: true, icon: 'pr-create' })] : [])] };
+}
+
+/** A stopped run sequence's answers in the head: see groupHead. */
+function stopAnswers(stop, planning) {
+  const cancel = btn('seq-cancel', 'Cancel the rest', { quiet: true });
+  if (isGrowStop(stop)) {
+    const open = stop.reason === 'open-plans';
+    return [cancel, btn('seq-retry', 'Plan again', open ? {} : { primary: true }), ...(open ? [btn('seq-build', 'Build anyway', { primary: true })] : [])];
+  }
+  if (planning) return [cancel, btn('seq-retry', 'Retry', { primary: true })];
+  const also = sequenceStopAlso(stop.alsoSkips);
+  return [cancel, btn('seq-skip', 'Skip', also ? { title: also } : {}), btn('seq-retry', 'Retry', { primary: true })];
 }
 
 /** The route's Watch words (D16): status only; the ▾ menu edits Watch. */
@@ -372,7 +385,8 @@ export function routeGroupOf(home, { sourceBranch = '', histOf = () => null } = 
   const grp = home && home.row;
   // A run sequence's member 2+ starts from the run before it, as a chain's stacked run does (plan 04).
   if (!grp || !home.member || !['chain', 'sequence'].includes(grp.groupKind)) return null;
-  const members = grp.members;
+  // Chat flow C15: a growing sequence's planning run is no run its build runs start from; they number among themselves.
+  const members = grp.grow ? grp.members.filter((x) => !x.plans) : grp.members;
   const i = members.indexOf(home.member);
   const prev = i > 0 ? members[i - 1] : null;
   const ph = prev ? histOf(prev.pipelineId) : null;
@@ -388,7 +402,7 @@ export function routeGroupOf(home, { sourceBranch = '', histOf = () => null } = 
   // D4: the one PR is stored on every member; a stacked PR is the member's own.
   const shipMode = !own ? null : members.filter((x) => urlOf(x) === own).length > 1 ? 'one' : 'stacked';
   return { kind: grp.groupKind, position: home.position, total: home.total,
-    prev: prev ? { label: `Run ${prev.position}`, href: prev.href || '' } : null,
+    prev: prev ? { label: `Run ${grp.grow ? i : prev.position}`, href: prev.href || '' } : null,
     buildsOn, root, shipMode, prevPrMerged: !!(ph && ph.pr && upper(ph.pr) === 'MERGED') };
 }
 

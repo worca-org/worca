@@ -281,6 +281,26 @@ test('renderCardPost (05-5, C16): a run-sequence card lists its runs and needs w
   for (const x of [p, noLink, started]) assert.equal(isValidMessage({ title: null, severity: 'info', body: [{ kind: 'markdown', value: x.text }], controls: x.controls }), true);
 });
 
+test('renderCardPost (chat flow C16): a plans-first card reads "Proposed: plans first, then build", never "1 runs"', () => {
+  const card = { type: 'run-sequence', title: 'Team accounts', projectName: 'acme-web', workflowId: 'wf_build', workflowName: 'Build',
+    plansFirst: { workflowId: 'wf_planning', workflowName: 'Plan the work', steps: ['Plan writer'] },
+    members: [{ position: 1, title: 'Plan: Team accounts', brief: 'Team accounts.', dependsOn: [], workflowId: 'wf_planning' }] };
+  const block = { id: 'card_0000005c', kind: 'card', state: 'proposed', card };
+  const before = issued.length;
+  const p = renderCardPost(block, { issue, links });
+  assert.equal(p.text, '**Proposed: plans first, then build** — Team accounts\n_This needs worca to start._');
+  assert.deepEqual(p.controls, [{ kind: 'link', label: 'Open in worca', url: links.thread }]);
+  assert.equal(issued.length, before, 'no Start, no action issued');
+  assert.equal(renderCardPost(block, { issue, links: { thread: null } }).text, `${p.text}\n${NO_LINK_HINT}`);
+  const started = renderCardPost({ ...block, state: 'started', sequenceId: 'seq_0123456789ab' }, { issue, links });
+  assert.equal(started.text, '**Plans first, then build** — Team accounts\nStarted.');
+  assert.equal(renderCardPost({ ...block, state: 'dismissed' }, { issue, links }).text, '**Plans first, then build** — Team accounts\n_Declined._');
+  for (const x of [p, started]) {
+    assert.doesNotMatch(x.text, /\b1 runs?\b|runs in a row/);
+    assert.equal(isValidMessage({ title: null, severity: 'info', body: [{ kind: 'markdown', value: x.text }], controls: x.controls }), true);
+  }
+});
+
 test('renderCardPost: a sequence-stop card is its text with Open in worca and no button', () => {
   const block = { id: 'card_0000005e', kind: 'card', state: 'proposed', card: { type: 'sequence-stop', sequenceId: 'seq_0123456789ab', position: 3,
     title: 'Billing data', reason: 'failed', waiting: 1, alsoSkips: ['Billing page'] } };
@@ -297,4 +317,29 @@ test('renderCardPost: a sequence-stop card is its text with Open in worca and no
   const applied = renderCardPost({ ...block, state: 'applied', card: { ...block.card, result: { verb: 'skip', at: 'x' } } }, { issue, links });
   assert.equal(applied.text, 'Skipped: Billing data');
   assert.deepEqual(applied.controls, [{ kind: 'link', label: 'Open in worca', url: links.thread }]);
+});
+
+test('renderCardPost: a growth stop (C15) says its sentence and Plan again, Build anyway only for open plans; a planning run\'s stop offers no Skip', () => {
+  const sentence = '“Plan: Team accounts” has 4 plans. 1 still have open points: Invites. Build anyway, or plan again.';
+  const block = { id: 'card_0000005f', kind: 'card', state: 'proposed', card: { type: 'sequence-stop', sequenceId: 'seq_0123456789ab', position: 1,
+    title: 'Plan: Team accounts', reason: 'open-plans', waiting: 0, alsoSkips: [], text: sentence, grow: true } };
+  const p = renderCardPost(block, { issue, links });
+  assert.equal(p.text, `**${sentence}**\nChoose in worca: Build anyway, Plan again or Cancel the rest.`);
+  assert.ok(!p.text.includes('It was the last run.'));
+  const none = renderCardPost({ ...block, card: { ...block.card, reason: 'no-plans', text: '“Plan: Team accounts” wrote no plans: Run c0000001 left no plan index (plans.json).' } }, { issue, links });
+  assert.equal(none.text, '**“Plan: Team accounts” wrote no plans: Run c0000001 left no plan index (plans.json).**\nChoose in worca: Plan again or Cancel the rest.');
+  assert.equal(renderCardPost({ ...block, state: 'applied', card: { ...block.card, result: { verb: 'retry', at: 'x' } } }, { issue, links }).text,
+    'Planning again: Plan: Team accounts');
+  assert.equal(renderCardPost({ ...block, state: 'applied', card: { ...block.card, result: { verb: 'build', at: 'x' } } }, { issue, links }).text,
+    'Building anyway: Plan: Team accounts');
+  const planning = renderCardPost({ ...block, card: { type: 'sequence-stop', sequenceId: 'seq_0123456789ab', position: 1, title: 'Plan: Team accounts',
+    reason: 'failed', waiting: 0, alsoSkips: [], planning: true } }, { issue, links });
+  assert.equal(planning.text, '**“Plan: Team accounts” failed**\nChoose in worca: Retry or Cancel the rest.');
+  // Told while the build workflow could not take the plans (noRetry): Cancel the rest only.
+  const refused = renderCardPost({ ...block, card: { ...block.card, reason: 'refused', text: 'The workflow "wf_build" no longer exists. Pick another one.', noRetry: true } }, { issue, links });
+  assert.equal(refused.text, '**The workflow "wf_build" no longer exists. Pick another one.**\nChoose in worca: Cancel the rest.');
+  const plannedNo = renderCardPost({ ...block, card: { type: 'sequence-stop', sequenceId: 'seq_0123456789ab', position: 1, title: 'Plan: Team accounts',
+    reason: 'failed', waiting: 0, alsoSkips: [], planning: true, noRetry: true } }, { issue, links });
+  assert.equal(plannedNo.text, '**“Plan: Team accounts” failed**\nChoose in worca: Cancel the rest.');
+  for (const x of [p, none, planning]) assert.equal(isValidMessage({ title: null, severity: 'info', body: [{ kind: 'markdown', value: x.text }], controls: x.controls }), true);
 });

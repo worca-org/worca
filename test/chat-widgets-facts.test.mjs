@@ -249,3 +249,20 @@ test('facts: groupFactsOf prefers the live run', () => {
   assert.equal(groupFactsOf(view, { runState: () => 'ready' }).done, 2, 'a live finished run counts as done');
   assert.equal(groupFactsOf({ ...view, state: 'needs-you' }).state, 'needs-you', 'the sequence\'s state is taken as it is');
 });
+
+test('facts: a growing sequence counts its build runs only, and reads planning until its plans became runs (chat flow C15)', () => {
+  const planner = { position: 1, title: 'Plan team accounts', state: 'done', run: 'a1b2c3d4', dependsOn: [], attempts: 1, plans: true };
+  const before = { id: 'seq_5b7c9d1e0f12', title: 'Build team accounts', state: 'working', stop: null, canceledAt: null, endedAt: null,
+    grow: { state: 'pending', workflowId: 'wf_build_plan' }, members: [{ ...planner, state: 'working' }] };
+  assert.deepEqual(groupFactsOf(before), { id: 'seq_5b7c9d1e0f12', title: 'Build team accounts', state: 'working', done: 0, total: 0,
+    planning: true, members: [{ title: 'Plan team accounts', state: 'working', run: 'a1b2c3d4', plans: true }] });
+  assert.equal(groupFactsOf({ ...before, state: 'stopped', grow: { state: 'held', reason: 'open-plans' } }).planning, true,
+    'a growth stop is still before its growth');
+  const grown = { ...before, grow: { state: 'done', workflowId: 'wf_build_plan', plans: 2 }, members: [planner,
+    { position: 2, title: 'Roles', state: 'done', run: 'b2c3d4e5', dependsOn: [], attempts: 1 },
+    { position: 3, title: 'Invites', state: 'waiting', run: null, dependsOn: [2], attempts: 0 }] };
+  const f = groupFactsOf(grown);
+  assert.deepEqual([f.done, f.total, 'planning' in f], [1, 2, false], 'the planning run is done but not counted');
+  assert.deepEqual(f.members.map((m) => [m.title, m.plans === true]), [['Plan team accounts', true], ['Roles', false], ['Invites', false]]);
+  assert.equal('plans' in f.members[1], false, 'a build run carries no plans key');
+});

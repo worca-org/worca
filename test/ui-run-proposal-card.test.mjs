@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom';
 import { runBodyFromCard, scheduleFieldsOf } from '../src/shared/run-card-body.mjs';
 import { SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
 import { NEEDS_REPO_NOTE } from '../src/shared/no-project.mjs';
-import { RUN_PROPOSAL_BUILDER, buildRunProposalCard, prefillFromProposal, registerRunProposalCard } from '../ui/public/chat/run-proposal-card.mjs';
+import { RUN_PROPOSAL_BUILDER, buildRunProposalCard, buildRunSequenceCard, prefillFromProposal, registerRunProposalCard } from '../ui/public/chat/run-proposal-card.mjs';
 import { chatCardBuilder, _resetChatExtensions } from '../ui/public/chat/extensions.mjs';
 import {
   IMPLEMENT_REVIEW, PROJECT_CARD, SCHEDULED_CARD, ISSUE_CARD, MODELS_CARD, WARNING_CARD, LARGE_CARD, WORKSPACE_CARD,
@@ -693,4 +693,213 @@ test('a refusal shown before the card was Declined and Undone is gone after', as
   c.made.handle.blockChanged({ ...c.block, state: 'proposed' });
   await settle();
   assert.equal(c.q('.rpc-extra'), null);
+});
+
+// Chat flow plan C18 (p4-t2): the started card is the run's one line, the row of chat/run-line-row.mjs.
+function liveStore(snap) {
+  const subs = new Set();
+  let cur = snap;
+  return {
+    get: (id) => (cur && cur.runId === id ? cur : null),
+    byPipeline: (pid) => (cur && cur.pipelineId === pid ? cur : null),
+    subscribe: (fn) => { subs.add(fn); return () => subs.delete(fn); },
+    set(next) { cur = next; for (const fn of subs) fn(next.runId, 'state'); },
+    subs,
+  };
+}
+const LIVE = Object.freeze({ source: 'live', runId: 'run-1', pipelineId: 'a1b2c3d4', status: 'running', title: 'Fix duplicate invites',
+  projectKey: 'shareloom-app-0001', projectDir: '/repos/shareloom-app', branch: 'worca-cc/fix-dup', terminal: false,
+  run: { status: 'running', elapsedMs: 65_000, elapsedSince: null } });
+
+test('the started state is the row: dot, word, title, step, time, Stop and View run', async () => {
+  const store = liveStore({ ...LIVE });
+  const stops = [];
+  const opened = [];
+  const t = makeCtx();
+  Object.assign(t.ctx, { runStore: store, runLinkFor: () => ({ runId: 'run-1', pipelineId: 'a1b2c3d4', status: 'running' }),
+    openRun: (ref) => opened.push(ref) });
+  const block = proposalBlock(PROJECT_CARD, { state: 'started', runId: 'run-1' });
+  const made = buildRunProposalCard(block, t.ctx, { stop: (ref) => stops.push(ref) });
+  t.doc.getElementById('m').appendChild(made.el);
+  await settle();
+  const line = made.el.querySelector('.rpc-line[data-line="started"]');
+  assert.ok(line, 'one started line');
+  assert.deepEqual([...line.children].map((c) => c.classList[0] === 'status-dot' ? 'status-dot' : c.className),
+    ['status-dot', 'rpc-line-word', 'rpc-line-title', 'rpc-line-step', 'rpc-line-time', 'link-btn rpc-line-stop', 'link-btn rpc-line-act']);
+  assert.equal(line.querySelector('.rpc-line-title').textContent, PROJECT_CARD.title);
+  assert.equal(line.querySelector('.rpc-line-stop').hidden, false, 'a live run this tab holds shows its Stop');
+  click(line.querySelector('.rpc-line-stop'));
+  assert.equal(stops.length, 1);
+  assert.equal(stops[0].pipelineId, 'a1b2c3d4');
+  click(line.querySelector('.rpc-line-act'));
+  assert.equal(opened[0].runId, 'run-1');
+  made.dispose();
+  assert.equal(store.subs.size, 0, 'dispose ends the row');
+});
+
+test('registerRunProposalCard({ controls }) hands the controls to every card it builds', async () => {
+  const stops = [];
+  _resetChatExtensions();
+  registerRunProposalCard({ controls: { stop: (ref) => stops.push(ref) } });
+  try {
+    const t = makeCtx();
+    Object.assign(t.ctx, { runStore: liveStore({ ...LIVE }), runLinkFor: () => null });
+    const made = chatCardBuilder(RUN_PROPOSAL_BUILDER)(proposalBlock(PROJECT_CARD, { state: 'started', runId: 'run-1' }), t.ctx);
+    t.doc.getElementById('m').appendChild(made.el);
+    await settle();
+    const stop = made.el.querySelector('.rpc-line-stop');
+    assert.equal(stop.hidden, false);
+    click(stop);
+    assert.equal(stops.length, 1);
+    made.dispose();
+  } finally {
+    _resetChatExtensions();
+    registerRunProposalCard();
+    _resetChatExtensions();
+  }
+});
+
+test('the focus stays on the row\'s button when the line repaints', async () => {
+  const store = liveStore({ ...LIVE });
+  const t = makeCtx();
+  Object.assign(t.ctx, { runStore: store, runLinkFor: () => ({ runId: 'run-1', pipelineId: 'a1b2c3d4', status: 'running' }),
+    openRun: () => {} });
+  const block = proposalBlock(PROJECT_CARD, { state: 'started', runId: 'run-1' });
+  const made = buildRunProposalCard(block, t.ctx, { stop: () => {} });
+  t.doc.getElementById('m').appendChild(made.el);
+  await settle();
+  const act = made.el.querySelector('.rpc-line-act');
+  act.focus();
+  assert.equal(t.doc.activeElement, act);
+  store.set({ ...LIVE, status: 'paused', run: { ...LIVE.run, status: 'paused' } });
+  made.handle.tick();
+  made.handle.blockChanged({ ...block });
+  await settle();
+  assert.equal(made.el.querySelector('.rpc-line-act'), act, 'the same button');
+  assert.equal(t.doc.activeElement, act, 'the focus stays on it');
+  assert.equal(made.el.querySelector('.rpc-line-word').textContent, 'Paused', 'the line repainted');
+  made.dispose();
+});
+
+// Chat flow C4 (p5-t2): a card Worca is starting by itself (`starting`) and one it held for the person (`held`). A cleared
+// key stays stored as null, so the card reads both keys for truth.
+const HELD = Object.freeze({ code: 'outside', why: 'This chat read a web page or another outside source, so it asks first.' });
+
+test('starting draws the line with the word Starting and no button; the door\'s flip adds View run to the same card', async () => {
+  const store = liveStore({ ...LIVE });
+  const opened = [];
+  const t = makeCtx();
+  Object.assign(t.ctx, { runStore: store, runLinkFor: () => null, openRun: (ref) => opened.push(ref) });
+  const block = proposalBlock(PROJECT_CARD, { state: 'proposed', starting: true });
+  const made = buildRunProposalCard(block, t.ctx, { stop: () => {} });
+  t.doc.getElementById('m').appendChild(made.el);
+  await settle();
+  const line = made.el.querySelector('.rpc-line[data-line="started"]');
+  assert.ok(line, 'the one line, as a started card draws it');
+  assert.equal(line.querySelector('.rpc-line-word').textContent, 'Starting');
+  assert.equal(line.querySelector('.rpc-line-title').textContent, PROJECT_CARD.title);
+  assert.equal(line.dataset.text, 'Starting');
+  assert.equal(line.dataset.state, 'starting', 'the moments track reads the line\'s state');
+  const dot = line.querySelector('.status-dot');
+  assert.ok(dot && dot.classList.contains('is-peach') && dot.classList.contains('is-pulse'), 'the starting dot');
+  assert.equal(line.querySelector('button, a'), null, 'no View run and no Stop while Worca starts it');
+  assert.equal(made.el.querySelector('.rpc-full').hidden, true, 'no Start, Decline or Advanced');
+  assert.equal(made.el.dataset.state, 'starting');
+  assert.equal(made.el.querySelector('.rpc-extra'), null);
+  // The door answered: its flip clears `starting`, and the line becomes the run's row with View run.
+  made.handle.blockChanged({ ...block, state: 'started', runId: 'run-1', starting: null, held: null });
+  await settle();
+  const row = made.el.querySelector('.rpc-line[data-line="started"]');
+  assert.notEqual(row, line, 'the line is built again once starting clears');
+  const act = row.querySelector('.rpc-line-act');
+  assert.ok(act && !act.hidden);
+  assert.equal(act.textContent, 'View run');
+  click(act);
+  assert.equal(opened[0].runId, 'run-1');
+  assert.equal(made.el.dataset.state, 'started');
+  made.dispose();
+});
+
+test('starting that clears into held draws the four lines again, with held.why on the extra line', async () => {
+  const t = makeCtx();
+  const block = proposalBlock(PROJECT_CARD, { state: 'proposed', starting: true });
+  const made = buildRunProposalCard(block, t.ctx);
+  t.doc.getElementById('m').appendChild(made.el);
+  await settle();
+  assert.ok(made.el.querySelector('.rpc-line'));
+  made.handle.blockChanged({ ...block, starting: null, held: { code: 'refused', why: 'Not started by itself: total cost limit reached' } });
+  await settle();
+  assert.equal(made.el.querySelector('.rpc-line'), null);
+  assert.equal(made.el.querySelector('.rpc-full').hidden, false);
+  assert.equal(made.el.dataset.state, 'proposed');
+  assert.equal(made.el.querySelector('.rpc-extra').textContent, 'Not started by itself: total cost limit reached');
+  assert.equal(made.el.querySelector('.rpc-start').getAttribute('aria-disabled'), null, 'Start works as today');
+  made.dispose();
+});
+
+test('held.why is on the extra line: amber, with its icon, after a refusal and before the blockers', async () => {
+  const c = await paint(PROJECT_CARD, { startRun: () => ({ ok: false, error: 'total cost limit reached' }) }, { held: { ...HELD } });
+  const x = c.q('.rpc-extra');
+  assert.equal(x.textContent, HELD.why);
+  assert.ok(x.classList.contains('is-warn'));
+  assert.ok(x.querySelector('svg'), 'the amber line keeps its icon');
+  assert.equal(x.getAttribute('role'), null);
+  assert.equal(x.nextElementSibling, c.q('.rpc-actions'));
+  assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), null, 'a held card can be started');
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.q('.rpc-extra').textContent, 'total cost limit reached', 'a refusal comes first');
+  // Before the blockers: a branch to pick says it only after the held line.
+  const ask = { ...DEFAULTS, chatSourceBranch: { mode: 'require', source: 'project', needs: [{ key: 'shareloom-app-0a1b2c3d', name: 'shareloom-app' }] } };
+  const b = await paint({ ...PROJECT_CARD, sourceBranch: null }, { runDefaults: () => ask }, { held: { ...HELD } });
+  assert.equal(b.q('.rpc-extra').textContent, HELD.why);
+  assert.equal(b.q('.rpc-start').getAttribute('aria-disabled'), 'true', 'the blocker still holds Start');
+  // A cleared or empty held draws nothing of its own.
+  assert.equal((await paint(PROJECT_CARD, {}, { held: null })).q('.rpc-extra'), null);
+  assert.equal((await paint(PROJECT_CARD, {}, { held: { code: 'setting', why: '' } })).q('.rpc-extra'), null);
+  assert.equal((await paint(WARNING_CARD, {}, { held: { code: 'warning', why: '' } })).q('.rpc-extra').textContent,
+    "Implementer uses Claude Opus 5.5: premium, and outside your team's model policy.");
+});
+
+test('a click that starts a held card clears its line', async () => {
+  let answer;
+  const store = liveStore({ ...LIVE });
+  const c = await paint(PROJECT_CARD, { startRun: () => new Promise((r) => { answer = r; }) }, { held: { ...HELD } });
+  Object.assign(c.ctx, { runStore: store, runLinkFor: () => null, openRun: () => {} });
+  assert.equal(c.q('.rpc-extra').textContent, HELD.why);
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.q('.rpc-extra'), null, 'the press clears the held line');
+  assert.equal(label(c), 'Starting…');
+  answer({ ok: true, data: { runId: 'run-1' } });
+  await settle();
+  assert.equal(c.q('.rpc-extra'), null);
+  // The door's flip clears `held` too; a card handed back to proposed later shows no old reason.
+  c.made.handle.blockChanged({ ...c.block, state: 'started', runId: 'run-1', starting: null, held: null });
+  await settle();
+  assert.ok(c.q('.rpc-line[data-line="started"] .rpc-line-act'));
+  c.made.handle.blockChanged({ ...c.block, state: 'proposed', runId: null, starting: null, held: null });
+  await settle();
+  assert.equal(c.q('.rpc-extra'), null);
+  c.made.dispose();
+});
+
+// Chat flow C16 (p6-t2): a plans-first card is a run-sequence card whose one member is the planning run; its top-level
+// workflow is the build workflow's, and that is the name its meta line shows.
+test("plans first: the meta line reads 'worca · plans first, then Build a plan'", async () => {
+  const t = makeCtx();
+  const card = { type: 'run-sequence', title: 'Team invites', projectKey: 'worca-00000001', projectName: 'worca', projectDir: '/repos/worca',
+    workflowId: 'wf_build_it', workflowName: 'Build a plan', steps: ['Implementer', 'Reviewer'], sourceBranch: 'dev',
+    pr: { open: null, mode: 'one' }, named: [],
+    plansFirst: { workflowId: 'wf_plan_it', workflowName: 'Plan it', steps: ['Split', 'Plan', 'Sweep'] },
+    members: [{ position: 1, title: 'Plan: Team invites', brief: 'Add team invites.', workflowId: 'wf_plan_it', dependsOn: [] }] };
+  const made = buildRunSequenceCard(proposalBlock(card), t.ctx);
+  t.doc.getElementById('m').appendChild(made.el);
+  await settle();
+  const meta = made.el.querySelector('.rpc-meta');
+  assert.equal([...meta.children].map((s) => s.textContent).join(' '), 'worca · plans first, then Build a plan');
+  assert.equal(meta.querySelector('.rpc-target').textContent, 'worca');
+  assert.equal(meta.querySelector('.rpc-wf').textContent, 'Build a plan');
+  assert.doesNotMatch(made.el.textContent, /\b1 run\b/);
+  made.dispose();
 });

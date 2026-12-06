@@ -351,6 +351,39 @@ test('plan 04 Δ7: a stopped sequence\'s group page head posts seq-retry to /api
   assert.equal(gp.querySelector('.gpage-card .rd-head-acts [data-head="seq-skip"]').disabled, false, 'the refusal frees the button');
 });
 
+test('chat flow C15: a growing sequence held at open plans: its sentence, Plan again and Build anyway posting /build; Runs counts build runs', async () => {
+  const STOP = { position: 1, title: 'Plan accounts', reason: 'open-plans', waiting: 0, alsoSkips: [], ticketId: 't1' };
+  const planner = { position: 1, title: 'Plan accounts', pipelineId: 'p1', ticketId: 't1', status: 'done', pr: null, ticket: null, after: null, adhoc: false, plans: true };
+  const HELD = { id: 'seq_0c0c0c0c', kind: 'sequence', title: 'Accounts', projectKey: 'acme', planning: null, state: 'stopped', stop: STOP,
+    grow: { state: 'held', workflowId: 'wf_build_plan', reason: 'open-plans', plans: 3, open: [{ id: 'billing', title: 'Billing' }] },
+    members: [planner], cost: { usd: 0, byPipeline: {} } };
+  const GROWN = { ...HELD, id: 'seq_0d0d0d0d', title: 'Grown', state: 'done', stop: null, grow: { state: 'done', workflowId: 'wf_build_plan', plans: 2 },
+    members: [planner, { ...planner, position: 2, title: 'Roles', pipelineId: 'p2', ticketId: 't2', plans: undefined },
+      { ...planner, position: 3, title: 'Invites', pipelineId: 'p3', ticketId: 't3', plans: undefined }] };
+  const posts = [];
+  const saved = ['p1', 'p2', 'p3'].map((id) => ({ id, projectKey: 'acme', title: id, status: 'done', mtime: Date.now() }));
+  const ctx = await boot((url, o) => {
+    if (url.startsWith('/api/run-sequences/') && o && o.method === 'POST') { posts.push(url); return json({ ok: true }); }
+    return url.startsWith('/api/run-groups') ? json({ groups: [HELD, GROWN] }) : url.startsWith('/api/history') ? json({ pipelines: saved }) : handler(url, o);
+  });
+  ctx.go('group/seq_0c0c0c0c');
+  await ctx.settle(8);
+  const gp = pageOf(ctx).querySelector('.gpage');
+  const acts = gp.querySelector('.gpage-card .rd-head-acts');
+  assert.deepEqual([...acts.querySelectorAll('[data-head]')].map((b) => [b.dataset.head, b.textContent]),
+    [['seq-cancel', 'Cancel the rest'], ['seq-retry', 'Plan again'], ['seq-build', 'Build anyway']]);
+  assert.equal(gp.querySelector('.gpage-card .run-status').dataset.text,
+    'Stopped · “Plan accounts” has 3 plans. 1 still have open points: Billing. Build anyway, or plan again.', 'the growth sentence, from the group\'s grow');
+  assert.equal(gp.querySelector('.rd-kv [data-fact="runs"] .rd-kv-v').textContent, 'Planning');
+  acts.querySelector('[data-head="seq-build"]').click();
+  await ctx.settle(4);
+  assert.deepEqual(posts, ['/api/run-sequences/seq_0c0c0c0c/build']);
+  // Grown: the planning member is listed but the Runs fact counts the two build runs.
+  ctx.go('group/seq_0d0d0d0d');
+  await ctx.settle(8);
+  assert.match(pageOf(ctx).querySelector('.gpage .rd-kv [data-fact="runs"] .rd-kv-v').textContent, /^2 runs/);
+});
+
 test('plan 04 C10: the Schedules feed\'s sequence_stopped item opens its group page, found from the run groups by its member\'s run', async () => {
   const STOP = { position: 1, title: 'Invites', reason: 'failed', waiting: 1, alsoSkips: [] };
   const SEQ = { id: 'seq_0a1b2c3d', kind: 'sequence', title: 'Onboarding', projectKey: 'acme', planning: null, state: 'stopped', stop: STOP,

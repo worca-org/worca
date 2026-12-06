@@ -112,10 +112,6 @@ test('a run waiting on its plan: today\'s top bar and layout, the card never fol
   click(ctx, barMore);
   assert.ok(!menuLabels(ctx).includes('Terminal'), 'a narrow full page lists no tool either: its bar shows them');
   click(ctx, barMore);
-  rd.dataset.presentation = 'panel';                      // as presentRunScreenInPanel sets it
-  click(ctx, barMore);
-  assert.ok(!menuLabels(ctx).includes('Terminal'), 'the Chat panel lists no tool, narrow or not');
-  click(ctx, barMore);
 });
 
 test('every width: the card is one column of stretched cards (run 06: no 70:30 split); the Live workflow card is no fog', () => {
@@ -130,13 +126,13 @@ test('every width: the card is one column of stretched cards (run 06: no 70:30 s
   // Now or Result beside Where the work is: the pair wraps to one column when there is no room.
   assert.ok(cssRules(css).some((r) => r.sel === '.rov-pair' && r.media === '' && /(^|;)\s*flex-wrap:wrap\s*(;|$)/.test(r.body)), '.rov-pair wraps');
   // Run page restyle 12: the fogged graphic is gone. The Live workflow card is the glance's last card, and no rule hides
-  // it: the old Shaper's shaped wait left with the old Shaper, and the Chat run panel shows it at every width.
+  // it: the old Shaper's shaped wait left with the old Shaper.
   assert.doesNotMatch(css, /data-live=/);
   assert.doesNotMatch(css, /rd-live/, 'no .rd-live rule left');
   const rules = cssRules(css);
-  // Any rule whose subject is the card itself, under any host (`.crp`, `[data-presentation]`, a container query), counts.
+  // Any rule whose subject is the card itself, under any host (a container query too), counts.
   const hidesCard = (r) => r.sel.split(',').some((s) => /\.rwf(?![\w-])[^\s>+~]*$/.test(s.trim())) && /(^|;)\s*display:\s*none/.test(r.body);
-  assert.deepEqual(rules.filter(hidesCard).map((r) => `${r.media} ${r.sel}`.trim()), [], 'no rule hides the card, in the panel or on the page');
+  assert.deepEqual(rules.filter(hidesCard).map((r) => `${r.media} ${r.sel}`.trim()), [], 'no rule hides the card');
   assert.doesNotMatch(css, /data-shaper-wait/);
   // The step view's camera glides only over a mount already placed (its first fit jumps), and no mask sits on the cards'
   // stage: a masked element is the backdrop root of the cards' glass, which would stop blurring the dots.

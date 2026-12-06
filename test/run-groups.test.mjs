@@ -124,6 +124,8 @@ test('a run sequence lists as kind sequence: four members, the first with its ru
   assert.equal(g.planning, null);
   assert.equal(g.state, 'working');
   assert.equal(g.stop, null);
+  assert.equal(g.grow, null, 'a plain sequence carries grow: null');
+  assert.ok(g.members.every((m) => !('plans' in m)));
   assert.deepEqual(g.members.map((m) => [m.position, m.title, m.pipelineId, m.status, m.ticket ? m.ticket.status : null, m.after, m.adhoc]), [
     [1, 'Roles and permissions', s.run1, 'running', null, null, false],
     [2, 'Invites', null, null, 'scheduled', 1, false],
@@ -177,4 +179,32 @@ test("a run sequence's cost includes its members' earlier attempts", async () =>
   const g = seqGroup(s.id);
   assert.ok(`seq-old-${seqN}` in g.cost.byPipeline, JSON.stringify(g.cost));
   assert.ok(s.run1 in g.cost.byPipeline);
+});
+
+test('a growing sequence\'s group carries grow, and plans: true on member 1; its first build run waits after nothing', async () => {
+  const { createRunSequence, newSequenceId } = await import('../src/core/run-sequences.mjs');
+  const { createTicket } = await import('../src/core/scheduler.mjs');
+  seqN += 1;
+  const grow = { v: 1, workflowId: 'wf_build_plan', shared: {}, state: 'pending' };
+  const made = createRunSequence({ id: newSequenceId(), title: 'Team accounts', projectKey: 'rg-seq-proj-00000001', projectDir: SEQ_DIR,
+    sourceBranch: 'main', pr: { open: 'draft', mode: 'one' }, actor: 'ana', now: NOW, grow,
+    members: [{ title: 'Plan: Team accounts', dependsOn: [], request: { projectDir: SEQ_DIR, title: 'Plan', prompt: 'Plan it' } }] });
+  const run1 = `seq-plan-${seqN}`;
+  seedPipelineRow({ id: run1, title: 'Plan: Team accounts', status: 'running' });
+  getDb().prepare("UPDATE scheduled_runs SET status = 'fired', pipeline_id = ? WHERE id = ?").run(run1, made.members[0].ticketId);
+  let g = seqGroup(made.id);
+  assert.deepEqual(g.grow, { state: 'pending', workflowId: 'wf_build_plan' });
+  assert.deepEqual(g.members.map((m) => [m.position, m.plans === true]), [[1, true]]);
+  // Grown: two build runs, the first due now from the source branch, the second after it.
+  getDb().prepare("UPDATE pipelines SET status = 'done' WHERE id = ?").run(run1);
+  const t2 = createTicket({ title: 'Roles', projectDir: SEQ_DIR, request: { prompt: 'Roles' }, runAtMs: NOW, now: NOW });
+  const t3 = createTicket({ title: 'Invites', projectDir: SEQ_DIR, request: { prompt: 'Invites' }, after: { kind: 'ticket', id: t2.id }, afterPolicy: 'hold', sourceFromPrevious: true, now: NOW });
+  const ins = getDb().prepare('INSERT INTO run_sequence_members (sequence_id, position, title, depends_on, request, ticket_id) VALUES (?, ?, ?, ?, ?, ?)');
+  ins.run(made.id, 2, 'Roles', '[]', '{}', t2.id);
+  ins.run(made.id, 3, 'Invites', '[2]', '{}', t3.id);
+  getDb().prepare('UPDATE run_sequences SET grow = ? WHERE id = ?').run(JSON.stringify({ ...grow, state: 'done', plans: 2 }), made.id);
+  g = seqGroup(made.id);
+  assert.deepEqual(g.grow, { state: 'done', workflowId: 'wf_build_plan', plans: 2 });
+  // Build run 2 starts after build run 1 (C15: the build runs count from 1), not after "run 2".
+  assert.deepEqual(g.members.map((m) => [m.position, m.plans === true, m.after]), [[1, true, null], [2, false, null], [3, false, 1]]);
 });

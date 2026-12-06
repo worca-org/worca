@@ -72,6 +72,11 @@ POST /api/run-sequences
   card's Start: run 1 makes the local branch.
 - The answer is 201 `{ "id" }`, and the card turns `started` and names the sequence (`sequenceId`). Run 1 starts by
   Worca's next scheduler pass, usually at once.
+- **Worca can press it for you.** When you asked for the work in your own message, Worca posts this same door itself,
+  as you, under the same rules as a run card ([Chat](chat.md#work-starts-when-you-ask-for-it)); the card reads
+  **Starting** meanwhile. Otherwise the card waits for your Start.
+- A **plans first** card (Chat's answer to a large task, [Planning a large task](chat.md#planning-a-large-task)) holds a
+  `plansFirst` in place of `members`; the same door starts it as a sequence that grows ([Plans first](#plans-first)).
 
 **Each run is linked to the chat.** When a run of the sequence starts, it is linked to the chat the card is in, and
 followed there: the chat shows its progress, its questions and its usual end notice (for a failure, "Run failed: …").
@@ -145,6 +150,70 @@ Refusals:
 - 409 "This run sequence was canceled.", "This run sequence is done." or "This run sequence is not stopped." A card
   pressed after the sequence moved on reads "No longer stopped".
 - 409 "This run sequence is busy. Try again in a moment." while another answer for the same sequence is running.
+
+## Plans first
+
+A sequence can start from one planning run and grow from the plans it writes. Send `plansFirst` in place of `members`:
+
+```
+POST /api/run-sequences
+{ "title": "Team accounts", "projectKey": "<key>", "workflowId": "wf_build_plan",
+  "plansFirst": { "workflowId": "wf_plans", "prompt": "Plan team accounts", "title": "Plan team accounts" } }
+```
+
+- `plansFirst.workflowId` is the workflow that plans; it must leave a plan index (`plans.json`), or the door answers
+  400 "The workflow "<name>" leaves no plan index (plans.json), so nothing can be built from it." `plansFirst.prompt`
+  is its brief (at most 32,000 characters); `plansFirst.title` is optional and defaults to "Plan: <title>".
+- The top-level `workflowId` is the **build workflow**: every plan becomes one run of it, so it must take a plan.
+  "Default" and any other workflow that writes its own plan are refused ("… cannot take one. Pick a workflow that takes
+  a plan, or Auto.").
+- `members` and `plansFirst` together answer 400 "Give members or plansFirst, not both." An unknown field inside
+  `plansFirst` answers 400 `plansFirst: unknown field "<name>"`.
+- `pr.mode` `stacked` is refused ("Plans first opens one pull request at the end."); the sequence opens one pull
+  request for its build runs when they are done.
+- The run settings go to the planning run and to every build run alike.
+
+**How it grows.** The sequence starts with one member, the planning run (`plans: true` on it in `GET`, and the
+sequence's `grow` names how far it got). When that run is done, Worca reads its plan index on its next scheduler pass
+and writes one member per plan, in the index's order: the first build run is due at once and starts from the
+sequence's source branch, each later one waits for the one before it and starts on its branch, and each plan's
+`dependsOn` becomes the member's. Every reader counts the build runs only: the Runs list and the group page read
+"Planning" until the plans became runs, then "1/3", "Run 1 of 3"; the planning run opens no pull request and is not in
+the sequence's one. Every "Run k" you read is the k-th build run (the group page's Stop, its run logs and pull
+requests, a refusal, the one pull request's sections), and the planning run has no number: its Stop reads "Stop the
+planning run". A planning run that failed is told with its head alone: "“<title>” failed."
+
+**When it cannot grow,** the sequence stops at its planning run and tells it once, as any stop is told, with one
+sentence:
+
+- **Open points:** "“<title>” has 4 plans. 1 still have open points: Billing. Build anyway, or plan again." Some plans
+  still list open points, so nothing is queued until you choose.
+- **No plans:** "“<title>” wrote no plans: <why>" (no index, an index that cannot be read, or one that lists no plan).
+- **Too many:** "“<title>”: It wrote 22 plans; a run sequence builds at most 19 after its planning run."
+- **Refused:** "The plans of “<title>” could not be queued: <why>" (the build workflow is gone or takes no plan, or a
+  plan's run was refused, for example "Run 3: …").
+
+The answers to a growth stop, on its card, on the group page or over the API:
+
+```
+POST /api/run-sequences/<id>/build    (only while it waits on open points)
+POST /api/run-sequences/<id>/retry
+POST /api/run-sequences/<id>/cancel
+```
+
+- **Build anyway** queues every plan as it is, open points and all. On any other stop it answers 409 "This run
+  sequence is not waiting on open plans."
+- **Plan again** (Retry) starts the planning run again; the sequence grows from the new run's plans. While the build
+  workflow cannot take the plans (it is gone, takes no plan, or cannot run: its plugin is disabled, its graph is
+  invalid), or while the planning run's own workflow can no longer leave plans (it is gone, cannot run, or no step of it
+  writes `plans.json` any more), Plan again answers 409 with that reason and starts no paid run, since a new planning run
+  would stop the same way. The chat's stop card then offers only Cancel the rest. The same check refuses a Retry of a
+  planning run that failed. Both workflows are read as the runs will use them: with workflow tests on, that is the
+  version in use, not a draft you are still editing (the door checks them the same way).
+- **Cancel the rest** ends the sequence.
+
+Skip leaves nothing to build: on a stop of the planning run it answers 409 "Nothing to build without its plans. Plan
+again or cancel the rest." The answered card reads "Building anyway", "Planning again" or "Canceled the rest".
 
 ## The pull request
 

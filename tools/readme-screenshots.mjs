@@ -995,9 +995,9 @@ const SHOTS = [
       await until2("!document.getElementById('engine-hint').hidden", 'engine hint');
       await sleep(600);
     } },
-  // worca Chat: the chat is a page; its address opens the seeded chat.
+  // worca Chat: the chat is a page; its address opens the seeded chat, its started run one line (chat flow C18).
   { name: 'ask-worca', level: 'simple', hash: () => `chat/${askThread.id}`,
-    prep: async () => { await until2('document.querySelector(\'[data-chat-page] .ask-card.ask-rc\')', 'ask run card'); await sleep(800); } },
+    prep: async () => { await until2('document.querySelector(\'[data-chat-page] .rpc-line[data-line="started"]\')', 'the run\'s line'); await sleep(800); } },
   // Agent mode: the chat's command card with its output open, beside the terminal pane showing that shell.
   { name: 'ask-terminal', level: 'simple', hash: () => `chat/${termThread.id}`,
     before: "localStorage.setItem('worca-cc.terminal.width','640')",

@@ -64,6 +64,26 @@ test('a group is read through sequence', async () => {
   assert.deepEqual(f.calls, [['sequence', 'grp_5b7c9d1e'], ['sequence', 'seq_000000000000']]);
 });
 
+test('about (chat flow C11): read through run or sequence, after the rows; a target out of reach is about_missing', async () => {
+  const f = fakes({ run: (id) => id !== 'x', sequence: async () => false });
+  const errors = await checkWidgetTargets(TID, [
+    { ...x([{ bind: { run: 'aaaaaaaa' } }]), about: { run: 'x' } },
+    { id: 'y', title: 'Y', rows: [{ label: 'a' }, { label: 'b' }], buttons: [], about: { group: 'seq_0123456789ab' } },
+    { id: 'z', title: 'Z', rows: [{ label: 'a' }, { label: 'b' }], buttons: [], about: { run: '3f9a1c2e' } },
+  ], f.readers);
+  assert.deepEqual(errors.map((e) => e.code), ['about_missing', 'about_missing']);
+  assert.deepEqual(errors.map((e) => e.message), [
+    'The widget "x" is about a run or a run sequence this chat cannot reach.',
+    'The widget "y" is about a run or a run sequence this chat cannot reach.',
+  ]);
+  assert.deepEqual(errors.map((e) => e.widget), ['x', 'y']);
+  assert.deepEqual(f.calls, [['run', 'aaaaaaaa'], ['run', 'x'], ['sequence', 'seq_0123456789ab'], ['run', '3f9a1c2e']]);
+  const stored = [{ ...x([{ label: 'a' }, { label: 'b' }]), about: { run: 'x' } }];
+  const same = fakes({ run: false });
+  assert.deepEqual(await checkWidgetTargets(TID, stored, same.readers, { stored }), [], 'an unchanged widget is not read again');
+  assert.deepEqual(same.calls, []);
+});
+
 test('every reader is awaited: a reader may answer a Promise (Δ1)', async () => {
   const f = fakes({ run: () => Promise.resolve(false), artifact: () => Promise.resolve(false), sequence: async () => false,
     attachment: async () => false });

@@ -419,7 +419,25 @@ test('catalogue: the chat card\'s Source branch shows at Simple under Chat asks 
   assert.match(row, /\|\s*S\b[^|]*\|\s*$/);
 });
 
-test('catalogue: the chat widgets row names the column, the strip above the message box and the head\'s Widgets button, Simple behind the flag', () => {
+test('catalogue: the run groups and the run\'s card beside a chat are Simple; its Create PR and Fix conflicts are Advanced, its Open shows at every level', () => {
+  const doc = readFileSync(join(__dir, '..', 'docs', 'ui-levels.md'), 'utf8');
+  const lines = doc.split('\n');
+  const groups = lines.find((l) => l.startsWith('| Chat: run groups beside the conversation'));
+  assert.ok(groups, 'the catalogue names the run groups');
+  for (const part of ['the dotted outline', 'the project and the title', 'fold', 'the run\'s card', 'Answer', 'Resume', 'View PR', 'Open']) {
+    assert.ok(groups.includes(part), `the groups row names ${part}`);
+  }
+  assert.match(groups, /\|\s*S\b[^|]*\|\s*$/, 'Simple');
+  const acts = lines.find((l) => l.startsWith('| Chat: the run card\'s Create PR and Fix conflicts'));
+  assert.ok(acts, 'the catalogue names the two Advanced actions');
+  assert.match(acts, /\|\s*A\b[^|]*\|\s*$/, 'Advanced');
+  const at = (l) => lines.indexOf(l);
+  const widgets = lines.find((l) => l.startsWith('| Chat: widgets'));
+  assert.equal(at(groups), at(widgets) + 1, 'right under the widgets row');
+  assert.equal(at(acts), at(groups) + 1);
+});
+
+test('catalogue: the chat widgets row names the column, the strip above the message box and the head\'s Widgets button, Simple with no flag', () => {
   const doc = readFileSync(join(__dir, '..', 'docs', 'ui-levels.md'), 'utf8');
   const rows = doc.split('\n').filter((l) => l.startsWith('| Chat: widgets'));
   assert.equal(rows.length, 1, 'the catalogue has one widgets row');
@@ -427,5 +445,16 @@ test('catalogue: the chat widgets row names the column, the strip above the mess
   assert.match(row, /widgets beside the conversation \(cards, their rows, fold, hide, their buttons\)/);
   assert.match(row, /the strip above the message box/, 'the chip (02-3) is in the row');
   assert.match(row, /the chat head's Widgets button/, 'the head\'s button (02-3) is in the row');
-  assert.match(row, /\|\s*S — behind the `chatWidgets` flag\s*\|\s*$/);
+  assert.match(row, /\|\s*S\s*\|\s*$/, 'Simple, and no flag');
+  assert.doesNotMatch(row, /flag/);
+});
+
+test('catalogue: Start runs without asking is one Chat tab row, Simple (every level), with no flag (chat flow C1)', () => {
+  const doc = readFileSync(join(__dir, '..', 'docs', 'ui-levels.md'), 'utf8');
+  const rows = doc.split('\n').filter((l) => l.startsWith('| Chat tab: Start runs without asking'));
+  assert.equal(rows.length, 1, 'the catalogue has one row for the setting');
+  const [row] = rows;
+  assert.match(row, /on by default/);
+  assert.match(row, /\|\s*S\s*\|\s*$/, 'Simple, and no flag');
+  assert.doesNotMatch(row, /flag/);
 });

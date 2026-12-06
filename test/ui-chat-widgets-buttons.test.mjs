@@ -36,7 +36,7 @@ function rig({ docs = {}, press = () => json(200, { cardId: CARD }), pageW = 121
     + '<div class="ask-composer"><div class="chat-widgets-chip" data-chat-widgets-chip role="group" aria-label="Widgets" hidden></div>'
     + '<div class="ask-queue" hidden></div><div class="ask-composer-box"><textarea class="ask-input"></textarea></div></div></div>'
     + '<aside class="chat-widgets" id="chat-widgets" aria-label="Widgets"></aside><div class="chat-widgets-scrim" hidden></div>'
-    + '<aside class="chat-panel" hidden></aside></div></body></html>', { url: 'http://localhost:4317/' });
+    + '</div></body></html>', { url: 'http://localhost:4317/' });
   const win = dom.window;
   const doc = win.document;
   Object.defineProperty(win, 'innerWidth', { value: 1440, configurable: true });
@@ -69,7 +69,6 @@ function rig({ docs = {}, press = () => json(200, { cardId: CARD }), pageW = 121
     view: () => (state.thread ? 'thread' : 'home'),
     host: () => 'page',
     chatsPushWidth: () => chatsW,
-    panelWidth: () => 0,
     watch: () => () => {},
     announce: (text) => said.push(text),
     attachment: () => null,
@@ -77,7 +76,7 @@ function rig({ docs = {}, press = () => json(200, { cardId: CARD }), pageW = 121
     closeChats: () => {},
   };
   const host = createChatWidgets({
-    fetch, storage: null, now: () => 1_000_000, flagOn: () => true, onFlag: () => () => {},
+    fetch, storage: null, now: () => 1_000_000,
     openFile() {}, openRun() {}, openGroup() {}, openAttachment() {},
     notify: (o) => { toasts.push(o); return { el: null, close() {} }; },
     pressTimeoutMs,

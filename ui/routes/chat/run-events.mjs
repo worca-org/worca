@@ -1,10 +1,11 @@
 // ui/routes/chat/run-events.mjs — what a chat does with the events of a run it follows (plan 06, S20, S21, S22, S27).
 // No route: attachAskFollower (ui/server.mjs) hands every follower event here with the link it came from
-// ({ threadId, runId, cardId, origin }). Only `card` and `sequence` links get question cards (06-2) and wakes
-// (06-3); every other origin keeps today's notices, which the follower posts on its own.
+// ({ threadId, runId, cardId, origin, quiet }). Every followed run's question is its own card (06-2; chat flow D16),
+// also one that was already open when the follower attached (postOpenQuestion); a quiet follower (a pull request's fix
+// run) posts none. Only `card` and `sequence` links wake the chat (06-3).
 //
 // The wake (06-3, C12): startRunEventTurn starts a short, quiet chat turn (turnOrigin 'run-event', capped limits, no
-// MCP servers) when a run the chat started asks or ends, behind the Labs flag and the Settings › Chat switch. It never
+// MCP servers) when a run the chat started asks or ends, unless the Settings › Chat switch is off. It never
 // rejects: it is called from synchronous sinks (the follower, a sequence listener) and the server has no
 // unhandledRejection handler. The server's own consts (askDeferred, …) are read inside functions only: this module and
 // ui/server.mjs import each other.
@@ -17,18 +18,19 @@ import {
   RUN_QUESTION_TYPE, questionOutcome, runQuestionHeading, runQuestionsAsCards, runStepLabel, youAnsweredText,
 } from '../../../src/shared/run-question.mjs';
 import {
-  RUN_EVENT_LIMITS, RUN_EVENT_SLOT_WAIT_MS, RUN_REPLIES_FLAG, runEventNotice, runEventText, wakeKey,
+  RUN_EVENT_LIMITS, RUN_EVENT_SLOT_WAIT_MS, runEventNotice, runEventText, wakeKey,
 } from '../../../src/core/ask/run-events.mjs';
 import { awayAnswersQuestion } from '../../../src/core/ask/away-deps.mjs';
 import { chatScopeOf, withChatScope } from '../../../src/core/ask/scope.mjs';
 import { ASK_LIMITS } from '../../../src/core/ask/limits.mjs';
 import { conversationForThread } from '../../../src/core/chat/conversations.mjs';
 import { budgetStatus } from '../../../src/core/cost-budget.mjs';
-import { flagEnabled } from '../../../src/core/flags.mjs';
 import { chatPrefs } from '../../../src/core/settings.mjs';
-import { listRunArtifacts, readPipelineStateById } from '../../../src/core/artifacts.mjs';
+import { listRunArtifacts, readPipelineStateById, readPrState, readRunResultsById } from '../../../src/core/artifacts.mjs';
+import { changedFileCount } from '../../../src/core/workspace-prs.mjs';
 import { PLAN_INDEX_FILE, openPlansOf, readPlanIndex } from '../../../src/core/plan-index.mjs';
 import { onSequenceEvent, readRunSequence } from '../../../src/core/run-sequences.mjs';
+import { buildMembersOf, growStopText, isGrowStop } from '../../../src/shared/run-sequence-words.mjs';
 import { stopperOf } from '../../../src/core/ask/follow.mjs';
 import {
   askChatEngineGate, askCredentialGate, askDeferred, askEventPick, askInFlight, askSharedOwner, broadcast, chatActorReq,
@@ -39,17 +41,19 @@ import {
  *  and the slot wait; `start`, when set, replaces startAskTurn (06-3 Δ11: a start that throws). */
 export const _testing = { seen: null, now: () => Date.now(), start: null };
 
-/** Whether a link's run questions are cards (C4): the follower's waiting notice is then not posted. */
+/** Whether a link's run questions are cards (C4; D16: every origin): the follower's waiting notice is then not posted.
+ *  A quiet follower's are not: it posts neither card nor notice. */
 export function carded(link) {
-  return !!link && runQuestionsAsCards({ origin: link.origin });
+  return !!link && !link.quiet && runQuestionsAsCards({ origin: link.origin });
 }
 
-/** The follower's sink. 06-2: a run that asks posts its question card (C4). 06-3: it wakes the chat (C12). */
+/** The follower's sink. 06-2: a run that asks posts its question card (C4). 06-3: it wakes the chat (C12; gateOf
+ *  refuses every origin but `card` and `sequence`). */
 export function runFollowerEvent(link, event, orch) {
   _testing.seen?.(link, event);
   if (!event) return;
   if (event.kind === 'asked' && carded(link)) {
-    postQuestionCard(link, event.question || {}, orch);
+    postQuestionCard(link.threadId, questionCardOf(link, event.question || {}, orch));
     // Δ3: one macrotask later. The harness emits `question` before it sets the pending question and arms Away mode,
     // all synchronously, so the away gate must read the run after that. Δ4: only a carded link.
     const ev = askedEvent(link, event.question || {}, orch);
@@ -109,7 +113,6 @@ function noteStart(threadId, event) {
 
 /** C12 step 1: the first gate that fails names why; null = wake. Synchronous, posts nothing. */
 function gateOf(threadId, event, origin) {
-  if (!flagEnabled(RUN_REPLIES_FLAG)) return 'flag';
   if (chatPrefs().replyToRuns === false) return 'setting';
   if (origin !== 'card' && origin !== 'sequence') return 'origin';
   if (budgetStatus().blocked) return 'budget';
@@ -222,7 +225,7 @@ async function runStarter(key, w) {
     const credential = askSharedOwner(thread) ? await askCredentialGate(chatActorReq(thread.createdBy), model) : null;
     if (credential) return failed(threadId, credential.error);
     const facts = event.kind === 'ended' ? await endFacts(event.pipelineId) : {};
-    // M1: after the last await, with none before start(): the switch, the flag or the archive may have changed, the
+    // M1: after the last await, with none before start(): the switch or the archive may have changed, the
     // question may have been answered, and another turn may have started in this chat meanwhile.
     if (gateOf(threadId, event, origin)) return { skipped: true };
     if (event.kind === 'asked' && !questionOpen(event)) return { skipped: true };
@@ -260,7 +263,9 @@ function onReplyEnd(threadId, r) {
   });
 }
 
-/** C10's facts of an ended run, read when its turn starts: the result file, the plan index's open plans, the files. */
+/** C10's facts of an ended run, read when its turn starts: the result file, the plan index's open plans, the files; chat
+ *  flow C17: its pull request (only once stored) and its change (results.json's summary). A read that fails gives null,
+ *  and runEventText leaves that line out. */
 async function endFacts(pipelineId) {
   let rows = [];
   try { rows = await listRunArtifacts(pipelineId, { browsableOnly: true }); } catch { rows = []; }
@@ -274,8 +279,19 @@ async function endFacts(pipelineId) {
       if (index.ok) openPlans = openPlansOf(index).map((p) => p.title);
     } catch { openPlans = []; }
   }
-  return { resultFile, planIndex: resultFile === PLAN_INDEX_FILE, openPlans, widgets: flagEnabled('chatWidgets'),
-    files: newest.map((a) => ({ relPath: a.relPath, kind: a.kind })), more: 0 };
+  let pr = null;
+  try {
+    const stored = readPrState(pipelineId);
+    if (stored && stored.url) pr = { url: stored.url, state: stored.state };
+  } catch { pr = null; }
+  let change = null;
+  try {
+    const results = await readRunResultsById(pipelineId);
+    const summary = results && results.summary && typeof results.summary === 'object' ? results.summary : null;
+    if (summary) change = { added: summary.linesAdded, removed: summary.linesRemoved, files: changedFileCount(summary) };
+  } catch { change = null; }
+  return { resultFile, planIndex: resultFile === PLAN_INDEX_FILE, openPlans, widgets: true,
+    files: newest.map((a) => ({ relPath: a.relPath, kind: a.kind })), more: 0, pr, change };
 }
 
 /**
@@ -340,7 +356,9 @@ function memberStopper(run) {
 /**
  * `{ type: 'stopped', id, position, reason, threadId, cardId }` → one `sequence-stopped` wake (C18). Nothing (null)
  * when the sequence has no chat or is gone. `memberTitle` and `waiting` come from the view's stop when it is the
- * event's member (Δ1), else from the member at `position` and the later members still waiting. Never rejects.
+ * event's member (Δ1), else from the member at `position` and the later members still waiting. A growing sequence (chat
+ * flow C15) counts build runs: `position` is the member's among them; a stop of its planning run says `planning`, and a
+ * growth stop `grow` with its sentence as `text`. Never rejects.
  */
 export async function wakeSequenceStop(evt) {
   try {
@@ -352,34 +370,60 @@ export async function wakeSequenceStop(evt) {
     const memberTitle = own ? own.title : (member ? member.title : '');
     const waiting = own ? own.waiting : view.members.filter((m) => m.position > evt.position && m.state === 'waiting').length;
     const by = evt.reason === 'stopped' ? memberStopper(member && member.run) : 'worca';
-    return await startRunEventTurn(evt.threadId, { kind: 'sequence-stopped', sequenceId: view.id, title: view.title, position: evt.position,
-      total: view.total, memberTitle, reason: evt.reason, waiting, by }, { origin: 'sequence' });
+    const grown = isGrowStop({ reason: evt.reason });
+    const planning = !!(member && member.plans);
+    const position = view.grow ? Math.max(evt.position - 1, 0) : evt.position;
+    return await startRunEventTurn(evt.threadId, { kind: 'sequence-stopped', sequenceId: view.id, title: view.title, position,
+      total: view.total, memberTitle, reason: evt.reason, waiting, by,
+      ...(planning ? { planning: true } : {}), ...(grown ? { grow: true, text: growStopText(view) } : {}) }, { origin: 'sequence' });
   } catch { return { skipped: true }; }
 }
 
 /**
- * `{ type: 'ended', id, threadId }` → one `sequence-ended` wake (C18), its counts from the members. Nothing (null) when
- * the sequence has no chat or is gone; a sequence that is not done (canceled) is refused by C12's gate. Never rejects.
+ * `{ type: 'ended', id, threadId }` → one `sequence-ended` wake (C18), its counts from the members (a growing sequence's
+ * build runs, C15). Nothing (null) when the sequence has no chat or is gone; a sequence that is not done (canceled) is
+ * refused by C12's gate. Never rejects.
  */
 export async function wakeSequenceEnd(evt) {
   try {
     if (!evt || !evt.threadId) return null;
     const view = readRunSequence(evt.id);
     if (!view) return null;
-    const count = (state) => view.members.filter((m) => m.state === state).length;
-    return await startRunEventTurn(evt.threadId, { kind: 'sequence-ended', sequenceId: view.id, title: view.title, total: view.members.length,
+    const builds = buildMembersOf(view);
+    const count = (state) => builds.filter((m) => m.state === state).length;
+    return await startRunEventTurn(evt.threadId, { kind: 'sequence-ended', sequenceId: view.id, title: view.title, total: builds.length,
       done: count('done'), skipped: count('skipped') }, { origin: 'sequence' });
   } catch { return { skipped: true }; }
 }
 
-/** One assistant row holding the question's card, broadcast as unread (C4). */
-function postQuestionCard({ threadId, runId }, q, orch) {
-  let snap = {};
-  try { snap = (orch && typeof orch.getState === 'function' && orch.getState()) || {}; } catch { snap = {}; }
+/** The `run-question` card of question `q` (C4), for the link `{ threadId, runId }`. */
+function questionCardOf({ threadId, runId }, q, orch) {
+  const snap = snapshotOf(orch);
   const step = runStepLabel(snap.stepper, q.nodeId, typeof q.agent === 'string' ? q.agent : '');
   const run = (typeof snap.id === 'string' && snap.id) || askGetRunLink(threadId, runId)?.pipelineId || null;
-  const card = { type: RUN_QUESTION_TYPE, run, runId, questionId: String(q.id ?? ''), step,
+  return { type: RUN_QUESTION_TYPE, run, runId, questionId: String(q.id ?? ''), step,
     questionKind: typeof q.kind === 'string' ? q.kind : 'question', summary: runQuestionHeading(q, step) };
+}
+
+/**
+ * Chat flow D16: a follower attached to a run that already asks (track_run, a feature's run, a stop, a resume) never
+ * sees that question's event, which went out before. So the open question gets its card now, once: only when the link
+ * gets cards (not a quiet follower) and the chat holds no open card for it. Never throws: the attach goes on.
+ */
+export function postOpenQuestion(link, orch) {
+  try {
+    if (!carded(link)) return;
+    const q = liveRunEntry(link.runId)?.pendingQuestion;
+    if (!q) return;
+    const card = questionCardOf(link, q, orch);
+    if (!card.run) return;   // no pipeline to find its card by: neither the check below nor C7's flip could
+    if (askFindRunQuestionCards(card.run, card.questionId).some((c) => c.threadId === link.threadId && c.block.state === 'proposed')) return;
+    postQuestionCard(link.threadId, card);
+  } catch { /* a chat write never breaks the attach */ }
+}
+
+/** One assistant row holding the question's card, broadcast as unread (C4). */
+function postQuestionCard(threadId, card) {
   try {
     const message = askAppendMessage(threadId, { role: 'assistant', text: '', status: 'done',
       blocks: [{ kind: 'card', id: newAskId('card'), state: 'proposed', card }] });

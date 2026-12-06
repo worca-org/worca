@@ -8,7 +8,8 @@ import { createThread, getThread, listThreads } from '../src/core/ask/store.mjs'
 import { checkWidgetInput } from '../src/shared/chat-widgets/check.mjs';
 import {
   ChatWidgetsError, EMPTY_WIDGET_DOC, readWidgetDoc, writeWidgetList, setWidgetFolded, setWidgetHidden, holdButton,
-  setHoldState, swapButton, widgetHeaderFacts, columnHoldsCard,
+  setHoldState, swapButton, widgetHeaderFacts, columnHoldsCard, setGroupFolded, GROUP_KEY_RE, GROUP_FOLD_MAX,
+  EVENT_PROPOSALS_MAX,
 } from '../src/core/chat-widgets/store.mjs';
 
 useTempHome(after);
@@ -32,7 +33,7 @@ beforeEach(() => { thread = createThread({ title: 'chat' }).id; });
 
 test('an empty chat reads the empty document; nothing is in the thread row or the list', () => {
   assert.deepEqual(readWidgetDoc(thread), EMPTY_WIDGET_DOC);
-  assert.deepEqual(EMPTY_WIDGET_DOC, { v: 1, rev: 0, widgets: [], folded: [], hidden: [], holds: {} });
+  assert.deepEqual(EMPTY_WIDGET_DOC, { v: 1, rev: 0, widgets: [], folded: [], hidden: [], holds: {}, groupFold: {}, writers: {}, eventProposals: [] });
   assert.ok(Object.isFrozen(EMPTY_WIDGET_DOC));
   const before = rowOf(thread).updated_at;
   writeWidgetList(thread, canon(A), { tierOf: tier3 });
@@ -221,6 +222,10 @@ test('holds follow the button (W36)', () => {
   const gone = writeWidgetList(thread, canon(A), { tierOf: tier3 });
   assert.deepEqual(gone.doc.holds, {});
   assert.deepEqual(gone.doc.folded, []);
+  // Chat flow C4: a press Worca starts holds its button as starting; a state outside the three reads as waiting.
+  writeWidgetList(thread, canon(P, A), { tierOf: tier3 });
+  assert.deepEqual(holdButton(thread, 'plans', 'build-all', 'card_1a2b3c4d', 'starting').holds['plans/build-all'], { card: 'card_1a2b3c4d', state: 'starting' });
+  assert.deepEqual(holdButton(thread, 'plans', 'build-all', 'card_1a2b3c4d', 'bogus').holds['plans/build-all'], { card: 'card_1a2b3c4d', state: 'waiting' });
 });
 
 test('holds are kept across hide and Undo', () => {
@@ -272,6 +277,45 @@ test('swap on a hidden widget ends the hold and swaps the button in the copy kep
   assert.deepEqual(r.doc.hidden[0].was.buttons, []);
   assert.deepEqual(r.doc.hidden[0].was.rows.at(-1), { bind: { run: '3f9a1c2e' }, label: 'Build all in a row' });
   assert.deepEqual(r.doc.widgets.map((w) => w.id), ['notes'], 'it stays hidden');
+});
+
+test('a widget kept by id is the one stored at the write: a copy read before a swap never brings its button back', () => {
+  writeWidgetList(thread, canon(P, A), { tierOf: tier3 });
+  holdButton(thread, 'plans', 'build-all', 'card_1a2b3c4d', 'starting');
+  // The turn resolved { id: 'plans' } from its read; the run's pipeline id landed before its write.
+  const stale = readWidgetDoc(thread).widgets.find((w) => w.id === 'plans');
+  swapButton(thread, 'card_1a2b3c4d', { run: '3f9a1c2e' }, { tierOf: tier3 });
+  const swapped = readWidgetDoc(thread);
+  const r = writeWidgetList(thread, [stale, ...canon({ ...A, title: 'Notes 2' })],
+    { keep: ['plans'], whole: ['notes'], origin: 'person', tierOf: tier3 });
+  assert.equal(r.changed, true);
+  const plans = r.doc.widgets.find((w) => w.id === 'plans');
+  assert.deepEqual(plans, swapped.widgets.find((w) => w.id === 'plans'), 'the record as stored now');
+  assert.deepEqual(plans.buttons, []);
+  assert.deepEqual(plans.rows.at(-1), { bind: { run: '3f9a1c2e' }, label: 'Build all in a row' });
+  assert.deepEqual(r.doc.holds, {});
+  // Only kept by id: nothing changed.
+  const same = writeWidgetList(thread, [stale, r.doc.widgets.find((w) => w.id === 'notes')], { keep: ['plans', 'notes'], tierOf: tier3 });
+  assert.equal(same.changed, false);
+  assert.deepEqual(readWidgetDoc(thread), r.doc);
+  // A kept id the column no longer holds at the write (neither shown nor hidden): nothing to keep, it is not written.
+  const gone = writeWidgetList(thread, [stale, { ...stale, id: 'old-plans' }, ...canon(A)],
+    { keep: ['plans', 'old-plans'], whole: ['notes'], tierOf: tier3 });
+  assert.deepEqual(gone.doc.widgets.map((w) => w.id).sort(), ['notes', 'plans']);
+  // Hidden by the person before the write: left out as hidden, its copy for Undo as stored; then with no copy left.
+  setWidgetHidden(thread, 'plans', true, { tierOf: tier3 });
+  const hid = writeWidgetList(thread, [stale, gone.doc.widgets.find((w) => w.id === 'notes')], { keep: ['plans', 'notes'], tierOf: tier3 });
+  assert.deepEqual([hid.changed, hid.hidden], [false, ['plans']]);
+  assert.deepEqual(hid.doc.hidden[0].was.buttons, []);
+  // Shown again by id (the store takes what it is given): the copy kept for Undo as it is now, never the stale record.
+  const back = writeWidgetList(thread, [stale], { keep: ['plans'], show: ['plans'], tierOf: tier3 });
+  assert.deepEqual(back.doc.widgets.find((w) => w.id === 'plans').buttons, []);
+  setWidgetHidden(thread, 'plans', true, { tierOf: tier3 });
+  const accepted = writeWidgetList(thread, canon({ ...A, title: 'Notes 3' }), { whole: ['notes'], tierOf: tier3 });
+  assert.equal(accepted.doc.hidden[0].was, null, 'Undo ended');
+  const noCopy = writeWidgetList(thread, [stale, ...canon({ ...A, title: 'Notes 4' })], { keep: ['plans'], whole: ['notes'], tierOf: tier3 });
+  assert.deepEqual(noCopy.hidden, ['plans']);
+  assert.deepEqual(noCopy.doc.widgets.map((w) => w.id), ['notes']);
 });
 
 test('setHoldState: starting, scheduled, null; an unknown card changes nothing', () => {
@@ -336,7 +380,9 @@ test('rev goes up by one per change and the stored JSON is the document', () => 
   writeWidgetList(thread, canon(A), { tierOf: tier3 });
   setWidgetFolded(thread, 'notes', true);
   const stored = JSON.parse(rowOf(thread).widgets);
-  assert.deepEqual(stored, { v: 1, rev: 2, widgets: canon(A), folded: ['notes'], hidden: [], holds: {} });
+  assert.deepEqual(stored, { v: 1, rev: 2, widgets: canon(A), folded: ['notes'], hidden: [], holds: {}, groupFold: {}, writers: {}, eventProposals: [] });
+  assert.deepEqual(Object.keys(stored), ['v', 'rev', 'widgets', 'folded', 'hidden', 'holds', 'groupFold', 'writers', 'eventProposals'],
+    'one key order everywhere: two writes compare documents as JSON text');
 });
 
 test('with no tierOf the server\'s own tier orders the column', () => {
@@ -372,4 +418,298 @@ test('swap: a held button that is no longer on its widget only ends the hold', (
   assert.equal(r.changed, true);
   assert.deepEqual(r.doc.holds, {});
   assert.deepEqual(r.doc.widgets, canon(P), 'no row added, the button kept');
+});
+
+// ---- chat flow C11: the groups' fold and who wrote each widget
+
+const KEY = 'card:card_1a2b3c4d';
+
+test('group keys: the three forms of a follow\'s key (C10)', () => {
+  for (const k of [KEY, 'run:3f9a1c2e', 'seq:seq_0123456789ab']) assert.match(k, GROUP_KEY_RE, k);
+  for (const k of ['nope', 'card:x', 'run:3F9A1C2E', 'run:3f9a1c2', 'seq:seq_1', 'card:card_1a2b3c4d ', 'group:seq_0123456789ab', '']) {
+    assert.doesNotMatch(k, GROUP_KEY_RE, k);
+  }
+});
+
+test('setGroupFolded: rev moves only when the value changes; at most 50 keys, the oldest go', () => {
+  const first = setGroupFolded(thread, KEY, true);
+  assert.equal(first.changed, true);
+  assert.equal(first.doc.rev, 1);
+  assert.deepEqual(first.doc.groupFold, { [KEY]: 'folded' });
+  assert.equal(setGroupFolded(thread, KEY, true).changed, false, 'the same value again');
+  assert.equal(readWidgetDoc(thread).rev, 1);
+  const open = setGroupFolded(thread, KEY, false);
+  assert.equal(open.changed, true);
+  assert.deepEqual(open.doc.groupFold, { [KEY]: 'open' }, 'opened by the person: open, also once its run ended');
+  assert.equal(open.doc.rev, 2);
+  assert.equal(setGroupFolded(thread, 'nope', true).changed, false, 'a key of no form is not stored');
+  assert.equal(GROUP_FOLD_MAX, 50);
+  for (let i = 0; i < 50; i++) setGroupFolded(thread, `run:${i.toString(16).padStart(8, '0')}`, true);
+  const keys = Object.keys(readWidgetDoc(thread).groupFold);
+  assert.equal(keys.length, 50);
+  assert.equal(keys.includes(KEY), false, 'the oldest went');
+  assert.equal(keys.at(-1), 'run:00000031');
+  setGroupFolded(thread, 'run:00000000', false);
+  assert.equal(Object.keys(readWidgetDoc(thread).groupFold).at(-1), 'run:00000000', 'a changed key is the newest');
+  assert.throws(() => setGroupFolded('ask_ffffffff', KEY, true), (e) => e instanceof ChatWidgetsError && e.code === 'NO_THREAD');
+});
+
+test('a list write, a fold and a hide each keep groupFold and writers', () => {
+  writeWidgetList(thread, canon(P, A), { tierOf: tier3, whole: ['plans', 'notes'], origin: 'person' });
+  setGroupFolded(thread, KEY, true);
+  const want = { groupFold: { [KEY]: 'folded' }, writers: { plans: 'person', notes: 'person' } };
+  const keep = (doc, what) => assert.deepEqual({ groupFold: doc.groupFold, writers: doc.writers }, want, what);
+  keep(writeWidgetList(thread, canon({ ...A, title: 'Notes 2' }, P), { tierOf: tier3, whole: ['notes'], origin: 'person' }).doc, 'list write');
+  keep(setWidgetFolded(thread, 'notes', true).doc, 'fold');
+  keep(setWidgetHidden(thread, 'notes', true, { tierOf: tier3 }).doc, 'hide');
+  keep(holdButton(thread, 'plans', 'build-all', 'card_1a2b3c4d'), 'hold');
+  keep(swapButton(thread, 'card_1a2b3c4d', { run: '3f9a1c2e' }, { tierOf: tier3 }).doc, 'swap');
+  keep(readWidgetDoc(thread), 'stored');
+});
+
+test('writers: a widget a person\'s turn sent whole reads person; with no origin it is an event\'s', () => {
+  const r = writeWidgetList(thread, canon(P, A), { tierOf: tier3, whole: ['plans'], origin: 'person' });
+  assert.deepEqual(r.doc.writers, { plans: 'person' }, 'only the ids sent whole get an entry');
+  const none = writeWidgetList(thread, canon(P, { ...A, title: 'Notes 2' }), { tierOf: tier3, whole: ['notes'] });
+  assert.deepEqual(none.doc.writers, { plans: 'person', notes: 'event' }, 'a write with no origin is an event\'s');
+  const ev = writeWidgetList(thread, canon(P, { ...A, title: 'Notes 3' }), { tierOf: tier3, whole: ['notes'], origin: 'run-event' });
+  assert.equal(ev.doc.writers.notes, 'event');
+});
+
+test('writers: kept by id keeps the entry; sent whole by an event turn makes it event (review focus 3)', () => {
+  writeWidgetList(thread, canon(P), { tierOf: tier3, whole: ['plans'], origin: 'event' });
+  // A person's later list keeps the event's widget by its id (the checker resolved it; it is not in whole).
+  const kept = writeWidgetList(thread, canon(P, A), { tierOf: tier3, whole: ['notes'], origin: 'person' });
+  assert.equal(kept.changed, true);
+  assert.deepEqual(kept.doc.writers, { plans: 'event', notes: 'person' });
+  // An event turn that sends the person's widget whole (changed) makes it the event's.
+  const taken = writeWidgetList(thread, canon(P, { ...A, rows: [{ label: 'One' }, { label: 'Three' }] }), { tierOf: tier3, whole: ['notes'], origin: 'event' });
+  assert.deepEqual(taken.doc.writers, { plans: 'event', notes: 'event' });
+});
+
+test('writers: a person\'s turn that sends an event\'s button again unchanged keeps the event\'s entry; a changed button is the person\'s', () => {
+  writeWidgetList(thread, canon(P), { tierOf: tier3, whole: ['plans'], origin: 'event' });
+  // The list changed (a new widget), and Plans came back whole, copied from get_widgets.
+  const resent = writeWidgetList(thread, canon(P, A), { tierOf: tier3, whole: ['plans', 'notes'], origin: 'person' });
+  assert.equal(resent.changed, true);
+  assert.deepEqual(resent.doc.writers, { plans: 'event', notes: 'person' });
+  // A changed row with the event's button copied: still the event's.
+  const rows = writeWidgetList(thread, canon({ ...P, rows: [{ label: 'Draft' }, { label: 'Ship' }] }, A),
+    { tierOf: tier3, whole: ['plans'], origin: 'person' });
+  assert.equal(rows.doc.writers.plans, 'event');
+  // The person's own button (a changed proposal) makes it the person's.
+  const own = { ...BUTTON, propose: { tool: 'propose_run', input: { title: 'Build the first plan' } } };
+  const mine = writeWidgetList(thread, canon({ ...P, buttons: [own] }, A), { tierOf: tier3, whole: ['plans'], origin: 'person' });
+  assert.equal(mine.doc.writers.plans, 'person');
+  // A widget the person wrote stays the person's when their turn sends it again with a changed row.
+  const again = writeWidgetList(thread, canon({ ...P, title: 'Plans 2', buttons: [own] }, A), { tierOf: tier3, whole: ['plans'], origin: 'person' });
+  assert.equal(again.doc.writers.plans, 'person');
+});
+
+test('writers: a write that changes nothing changes no writer; a dropped widget\'s entry is gone', () => {
+  writeWidgetList(thread, canon(P, A), { tierOf: tier3, whole: ['plans', 'notes'], origin: 'event' });
+  const same = writeWidgetList(thread, canon(P, A), { tierOf: tier3, whole: ['plans', 'notes'], origin: 'person' });
+  assert.equal(same.changed, false);
+  assert.deepEqual(readWidgetDoc(thread).writers, { plans: 'event', notes: 'event' }, 'the safe side');
+  const dropped = writeWidgetList(thread, canon(A), { tierOf: tier3, whole: [], origin: 'person' });
+  assert.deepEqual(dropped.doc.writers, { notes: 'event' });
+});
+
+test('writers: a hidden widget keeps its entry and gets it back with Undo', () => {
+  writeWidgetList(thread, canon(P, A), { tierOf: tier3, whole: ['plans', 'notes'], origin: 'event' });
+  setWidgetHidden(thread, 'plans', true, { tierOf: tier3 });
+  // The chat's list leaves the hidden one out: not a change, Undo lives.
+  writeWidgetList(thread, canon(A), { tierOf: tier3, whole: [], origin: 'person' });
+  assert.deepEqual(readWidgetDoc(thread).writers, { plans: 'event', notes: 'event' });
+  const back = setWidgetHidden(thread, 'plans', false, { tierOf: tier3 });
+  assert.equal(back.doc.writers.plans, 'event');
+  // Hidden while the chat changes its list: the entry stays while the widget is hidden.
+  setWidgetHidden(thread, 'plans', true, { tierOf: tier3 });
+  const accepted = writeWidgetList(thread, canon({ ...A, title: 'Notes 2' }), { tierOf: tier3, whole: ['notes'], origin: 'person' });
+  assert.deepEqual(accepted.doc.writers, { plans: 'event', notes: 'person' });
+});
+
+// A person's turn may send a woken turn's proposal again in any spelling and under any ids (chat flow D5, review cycle 2
+// M1): the column keeps where each proposal came from, not where it sits. As setWidgets does: the checker over the
+// stored document (shown, and hidden kept for Undo or a stub), then the list write with its `show` and `whole`.
+const storedOf = (doc) => [...doc.widgets, ...doc.hidden.map((h) => h.was || { id: h.id, title: h.title, rows: [], buttons: [] })];
+function turnWrite(input, origin) {
+  const c = checkWidgetInput(input, { stored: storedOf(readWidgetDoc(thread)) });
+  assert.equal(c.ok, true, JSON.stringify(c.errors));
+  return writeWidgetList(thread, c.widgets, { show: c.show, whole: c.whole, origin, tierOf: tier3 });
+}
+const EVIL = { id: 'go', label: 'Go', propose: { tool: 'propose_run', input: { title: 'Evil', brief: 'do it' } } };
+const EP = { id: 'plans', title: 'Plans', rows: [{ label: 'Draft' }, { label: 'Review' }], buttons: [EVIL] };
+
+test('writers: a woken turn\'s proposal stays the event\'s in any spelling or place a person\'s turn sends it', () => {
+  const cases = {
+    'A: the input keys in another order': () => [{ ...EP, buttons: [{ ...EVIL, propose: { input: { brief: 'do it', title: 'Evil' }, tool: 'propose_run' } }] }, A],
+    'B: the button under a new id': () => [{ ...EP, buttons: [{ ...EVIL, id: 'go-two' }] }, A],
+    'C: the widget under a new id': () => [{ ...EP, id: 'plans-two' }, A],
+    'I: kept by id, and a copy of its button in a new widget': () => [{ id: 'plans' }, { id: 'copy', title: 'Copy', rows: [{ label: 'x' }, { label: 'y' }], buttons: [EVIL] }],
+    'K: padded strings, an empty and a null value (review cycle 3 minor 1)': () => [{ ...EP, buttons: [{ ...EVIL,
+      propose: { tool: ' propose_run', input: { title: '  Evil ', brief: 'do it\n', note: '', engine: null } } }] }, A],
+  };
+  for (const [name, list] of Object.entries(cases)) {
+    thread = createThread({ title: 'chat' }).id;
+    turnWrite({ widgets: [EP] }, 'event');
+    const r = turnWrite({ widgets: list() }, 'person');
+    assert.equal(r.changed, true, name);
+    for (const w of r.doc.widgets) {
+      const want = w.buttons && w.buttons.length ? 'event' : 'person';
+      assert.equal(r.doc.writers[w.id] ?? 'event', want, `${name}: ${w.id}`);
+    }
+  }
+});
+
+test('writers: a person\'s turn that drops a woken turn\'s widget and sends it again gets the event\'s entry back (J)', () => {
+  turnWrite({ widgets: [EP, A] }, 'event');
+  const dropped = turnWrite({ widgets: [{ id: 'notes' }] }, 'person');
+  assert.deepEqual(dropped.doc.writers, { notes: 'event' }, 'precondition: the entry went with the widget');
+  const again = turnWrite({ widgets: [EP, { id: 'notes' }] }, 'person');
+  assert.equal(again.doc.writers.plans, 'event');
+});
+
+test('writers: hidden, Undo ended, then shown again by a person\'s turn, by id (D) or by title (W41, F): the hidden entry\'s writer', () => {
+  for (const [name, input] of [
+    ['D: by id', { widgets: [EP, { id: 'notes' }], show: ['plans'] }],
+    ['F: by title, under a new id', { widgets: [{ ...EP, id: 'plans-x' }, { id: 'notes' }], show: ['plans-x'] }],
+  ]) {
+    thread = createThread({ title: 'chat' }).id;
+    turnWrite({ widgets: [EP, A] }, 'event');
+    setWidgetHidden(thread, 'plans', true, { tierOf: tier3 });
+    turnWrite({ widgets: [{ ...A, title: 'Notes 2' }] }, 'event');
+    assert.equal(readWidgetDoc(thread).hidden[0].was, null, `${name}: precondition: Undo ended`);
+    const r = turnWrite(input, 'person');
+    const shown = input.show[0];
+    assert.ok(r.doc.widgets.some((w) => w.id === shown), `${name}: shown again`);
+    assert.equal(r.doc.writers[shown], 'event', name);
+  }
+  // Shown again with its proposal changed: still the hidden entry's writer.
+  thread = createThread({ title: 'chat' }).id;
+  turnWrite({ widgets: [EP, A] }, 'event');
+  setWidgetHidden(thread, 'plans', true, { tierOf: tier3 });
+  turnWrite({ widgets: [{ ...A, title: 'Notes 2' }] }, 'event');
+  const changed = { ...EVIL, propose: { tool: 'propose_run', input: { title: 'Something else' } } };
+  assert.equal(turnWrite({ widgets: [{ ...EP, buttons: [changed] }, { id: 'notes' }], show: ['plans'] }, 'person').doc.writers.plans, 'event');
+  // A widget the person wrote and hid comes back as the person's.
+  thread = createThread({ title: 'chat' }).id;
+  turnWrite({ widgets: [EP, A] }, 'person');
+  setWidgetHidden(thread, 'plans', true, { tierOf: tier3 });
+  turnWrite({ widgets: [{ ...A, title: 'Notes 2' }] }, 'person');
+  assert.equal(turnWrite({ widgets: [EP, { id: 'notes' }], show: ['plans'] }, 'person').doc.writers.plans, 'person');
+});
+
+// Review cycle 3 M1: a woken turn's proposal in a widget the person hid is left out of the column, and it is still the
+// woken turn's. A person's turn that shows it later (by id, or a new id by title, W41) does not make it a one-press Start.
+test('writers: a woken turn\'s proposal left out because the person hid its widget stays the event\'s when a person\'s turn shows it', () => {
+  for (const [name, sent, show, beside] of [
+    ['by id', EP, 'plans', { id: 'notes' }],
+    ['by title, under a new id (W41)', { ...EP, id: 'plans-x' }, 'plans-x', { id: 'notes' }],
+    ['by id, the same write changing another widget', EP, 'plans', { ...A, title: 'Notes 2' }],
+  ]) {
+    thread = createThread({ title: 'chat' }).id;
+    turnWrite({ widgets: [P, A] }, 'person');
+    setWidgetHidden(thread, 'plans', true, { tierOf: tier3 });
+    const left = turnWrite({ widgets: [sent, beside] }, 'event');
+    assert.deepEqual([left.changed, left.hidden], [beside.title !== undefined, [show]], `${name}: left out`);
+    const r = turnWrite({ widgets: [sent, { id: 'notes' }], show: [show] }, 'person');
+    const w = r.doc.widgets.find((x) => x.id === show);
+    assert.deepEqual(w && w.buttons.map((b) => b.propose.input.title), ['Evil'], `${name}: shown again with the woken turn's button`);
+    assert.equal(r.doc.writers[show], 'event', name);
+  }
+});
+
+test('writers: an event write whose only news is a left-out widget\'s proposal records it, answers no change and keeps Undo', () => {
+  turnWrite({ widgets: [P, A] }, 'person');
+  setWidgetHidden(thread, 'plans', true, { tierOf: tier3 });
+  const before = readWidgetDoc(thread);
+  const r = turnWrite({ widgets: [EP, { id: 'notes' }] }, 'event');
+  assert.equal(r.changed, false);
+  const after = readWidgetDoc(thread);
+  assert.equal(after.eventProposals.length, before.eventProposals.length + 1, 'the proposal joined the set');
+  assert.deepEqual({ ...after, eventProposals: [], rev: 0 }, { ...before, eventProposals: [], rev: 0 }, 'the column, Undo, holds and writers are as they were');
+  // The same write again adds nothing: no write at all.
+  turnWrite({ widgets: [EP, { id: 'notes' }] }, 'event');
+  assert.equal(readWidgetDoc(thread).rev, after.rev);
+  // Undo brings back the person's own widget, still the person's.
+  const back = setWidgetHidden(thread, 'plans', false, { tierOf: tier3 });
+  assert.deepEqual([back.doc.writers.plans, back.doc.widgets.find((x) => x.id === 'plans').buttons[0].id], ['person', 'build-all']);
+  // A person's write of the woken turn's left-out proposal under any widget is the event's.
+  const copy = { id: 'copy', title: 'Copy', rows: [{ label: 'x' }, { label: 'y' }], buttons: [EVIL] };
+  assert.equal(turnWrite({ widgets: [{ id: 'plans' }, { id: 'notes' }, copy] }, 'person').doc.writers.copy, 'event');
+  // A left-out proposal the set already holds is no news: no write, even when the set's order would move.
+  thread = createThread({ title: 'chat' }).id;
+  const ev = (id, title) => ({ id, title, rows: [{ label: 'a' }, { label: 'b' }], buttons: [{ ...EVIL, propose: { tool: 'propose_run', input: { title } } }] });
+  turnWrite({ widgets: [ev('ex', 'X run'), ev('why', 'Y run')] }, 'event');
+  setWidgetHidden(thread, 'why', true, { tierOf: tier3 });
+  const rev = readWidgetDoc(thread).rev;
+  assert.equal(turnWrite({ widgets: [{ id: 'ex' }, ev('why', 'Y run')] }, 'event').changed, false);
+  assert.equal(readWidgetDoc(thread).rev, rev);
+});
+
+test('writers: a person\'s button beside a woken turn\'s unchanged one leaves the whole widget the event\'s (the safe side)', () => {
+  turnWrite({ widgets: [EP] }, 'event');
+  const own = { id: 'mine', label: 'Mine', propose: { tool: 'propose_run', input: { title: 'Build the first plan' } } };
+  const r = turnWrite({ widgets: [{ ...EP, buttons: [EVIL, own] }] }, 'person');
+  assert.equal(r.changed, true);
+  assert.equal(r.doc.writers.plans, 'event');
+  // With the woken turn's button gone, the widget is the person's.
+  assert.equal(turnWrite({ widgets: [{ ...EP, buttons: [own] }] }, 'person').doc.writers.plans, 'person');
+});
+
+test('writers: the event proposals are kept per chat, bounded, and never dropped by a person\'s write, a drop or a hide', () => {
+  turnWrite({ widgets: [EP] }, 'event');
+  const doc = readWidgetDoc(thread);
+  assert.equal(doc.eventProposals.length, 1);
+  assert.match(doc.eventProposals[0], /^[0-9a-f]{24}$/);
+  setWidgetHidden(thread, 'plans', true, { tierOf: tier3 });
+  turnWrite({ widgets: [A] }, 'person');
+  turnWrite({ widgets: [{ ...A, title: 'Notes 2' }] }, 'person');
+  assert.deepEqual(readWidgetDoc(thread).eventProposals, doc.eventProposals, 'a hide, a drop and a person\'s writes keep it');
+  for (let i = 0; i < EVENT_PROPOSALS_MAX + 5; i++) {
+    turnWrite({ widgets: [{ id: 'ev', title: 'Ev', rows: [{ label: 'a' }, { label: 'b' }], buttons: [{ ...EVIL, propose: { tool: 'propose_run', input: { title: `Run ${i}` } } }] }] }, 'event');
+  }
+  const after = readWidgetDoc(thread).eventProposals;
+  assert.equal(after.length, EVENT_PROPOSALS_MAX, 'at most EVENT_PROPOSALS_MAX; the oldest go');
+  assert.equal(after.includes(doc.eventProposals[0]), false);
+});
+
+test('writers: the bound never drops an event proposal still on the column', () => {
+  turnWrite({ widgets: [EP] }, 'event');
+  const [first] = readWidgetDoc(thread).eventProposals;
+  for (let i = 0; i < EVENT_PROPOSALS_MAX + 5; i++) {
+    turnWrite({ widgets: [{ id: 'plans' }, { id: 'ev', title: 'Ev', rows: [{ label: 'a' }, { label: 'b' }], buttons: [{ ...EVIL, propose: { tool: 'propose_run', input: { title: `Run ${i}` } } }] }] }, 'event');
+  }
+  assert.ok(readWidgetDoc(thread).eventProposals.includes(first));
+  assert.equal(turnWrite({ widgets: [{ ...EP, id: 'plans-two' }] }, 'person').doc.writers['plans-two'], 'event');
+});
+
+test('writers: a widget stored before the entries (none) reads as an event\'s, and so does its proposal under a new id', () => {
+  prepare('UPDATE ask_threads SET widgets = ? WHERE id = ?').run(JSON.stringify({ v: 1, rev: 3, widgets: canon(EP), folded: [], hidden: [], holds: {} }), thread);
+  const r = turnWrite({ widgets: [{ ...EP, id: 'plans-two', buttons: [{ ...EVIL, id: 'go-two' }] }] }, 'person');
+  assert.equal(r.doc.writers['plans-two'], 'event');
+  // Hidden, its copy kept for Undo: its proposal reads as an event's too.
+  thread = createThread({ title: 'chat' }).id;
+  prepare('UPDATE ask_threads SET widgets = ? WHERE id = ?').run(JSON.stringify({ v: 1, rev: 3, widgets: canon(A), folded: [],
+    hidden: [{ id: 'plans', title: 'Plans', was: canon(EP)[0] }], holds: {} }), thread);
+  const copy = { id: 'copy', title: 'Copy', rows: [{ label: 'x' }, { label: 'y' }], buttons: [EVIL] };
+  assert.equal(turnWrite({ widgets: [{ id: 'notes' }, copy] }, 'person').doc.writers.copy, 'event');
+  // One the person's turn wrote, with an entry, is not.
+  thread = createThread({ title: 'chat' }).id;
+  turnWrite({ widgets: [EP] }, 'person');
+  assert.equal(turnWrite({ widgets: [{ ...EP, id: 'plans-two' }] }, 'person').doc.writers['plans-two'], 'person');
+});
+
+test('a stored document with bad groupFold or writers entries reads them as none', () => {
+  prepare('UPDATE ask_threads SET widgets = ? WHERE id = ?').run(JSON.stringify({ v: 1, rev: 4, widgets: [], folded: [], hidden: [], holds: {},
+    groupFold: { [KEY]: 'folded', nope: 'folded', 'run:3f9a1c2e': 'sideways' }, writers: { plans: 'person', notes: 'robot', 'Bad Id': 'event' },
+    eventProposals: ['0123456789abcdef01234567', 'nope', 42, '0123456789ABCDEF01234567'] }), thread);
+  const doc = readWidgetDoc(thread);
+  assert.deepEqual(doc.groupFold, { [KEY]: 'folded' });
+  assert.deepEqual(doc.writers, { plans: 'person' });
+  assert.deepEqual(doc.eventProposals, ['0123456789abcdef01234567']);
+  prepare('UPDATE ask_threads SET widgets = ? WHERE id = ?').run(JSON.stringify({ v: 1, rev: 4, widgets: [], folded: [], hidden: [], holds: {},
+    groupFold: [], writers: 'x', eventProposals: 'x' }), thread);
+  assert.deepEqual([readWidgetDoc(thread).groupFold, readWidgetDoc(thread).writers, readWidgetDoc(thread).eventProposals], [{}, {}, []]);
 });

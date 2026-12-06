@@ -2,8 +2,8 @@
 // one host with createChatWidgets; the panel mounts it on `aside.chat-widgets` and tells it the chat on screen, the view
 // and every change of the page's width (ask-panel.mjs, C7). It loads the stored column of the chat on screen
 // (`GET /api/ask/threads/:id/widgets`), paints it in the stored order (the browser never sorts, D2), folds and hides with
-// Undo, and opens a row's file, attachment, run or sequence. Behind the Labs flag `chatWidgets`: off, the column is
-// empty and nothing is asked. Where the column has no room the cards fold to one chip above the message box (C11); a
+// Undo, and opens a row's file, attachment, run or sequence. Where the column has no room the cards fold to one chip
+// above the message box (C11); a
 // press opens the same aside over the page as a sheet, with a scrim. The chat head's Widgets button closes the column
 // for this chat, and is the only way to open it again (the closed list is the browser's, widgets-layout.mjs). Bound
 // rows read the browser's facts (widget-facts.mjs): a run the tab holds moves with its frames, with no chat turn and no
@@ -11,9 +11,22 @@
 // card's button and the chip's are one button, with one in-flight guard; its hold comes back with the next signal. What
 // changes is said through the panel's polite region (C13): a widget shown for the first time in a chat, a button's new
 // state; never a row. No state in module scope.
-import { widgetView, bindTargets, widgetMark } from '../../../src/shared/chat-widgets/view.mjs';
+// The runs the chat follows come first (chat flow C10, C11): each is a group (`div.chat-run-group`, a dotted outline
+// named "{project}, {title}") holding the run's card (run-card-view.mjs, its facts from run-card-facts.mjs) and the
+// widgets about that run, in the follows' order; the loose widgets follow in their stored order. A group folds (the
+// choice is stored with the widgets, `POST …/widgets/groups/:key`) and has no ×: it leaves with the follow.
+// Where there is no room and a followed run has not ended, the live strip (live-strip.mjs, C19) stands where the chip is:
+// one row per such run, a press opens the sheet at that run's group; the chip then follows it only for the loose widgets.
+// The chat head's label says how many of the followed runs need the person, start or work (C19), on every width.
+// A growing sequence's group docks a Plans card first (D23, C9's planRowsOf through the facts' `plansOf`): one row per
+// plan, a docked widget card Worca draws itself, so its fold stays in this tab and it has no ×; it shows once a plan is
+// known, and folded, its title and sub-line lead the card's sum line.
+import { widgetView, bindTargets, widgetMark, aboutOf } from '../../../src/shared/chat-widgets/view.mjs';
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { createWidgetFacts } from './widget-facts.mjs';
+import { createRunCardFacts } from './run-card-facts.mjs';
+import { paintRunCard } from './run-card-view.mjs';
+import { paintLiveStrip, clearLiveStrip, isLive, headLiveOf, paintHeadLive, clearHeadLive } from './live-strip.mjs';
 import { paintWidget, buttonLabel, buttonPressable } from './widget-card.mjs';
 import { widgetsMode, readClosed, setClosed } from './widgets-layout.mjs';
 import { keepFocus } from './keep-focus.mjs';
@@ -26,6 +39,17 @@ const widgetsUrl = (threadId) => `/api/ask/threads/${encodeURIComponent(threadId
 const widgetUrl = (threadId, id) => `${widgetsUrl(threadId)}/${encodeURIComponent(id)}`;
 const pressUrl = (threadId, widgetId, buttonId) =>
   `${widgetUrl(threadId, widgetId)}/buttons/${encodeURIComponent(buttonId)}/press`;
+const followsUrl = (threadId) => `/api/ask/threads/${encodeURIComponent(threadId)}/follows`;
+/** A group's key keeps its `:` (C10's forms are `card:…`, `run:…`, `seq:…`); anything else is encoded. */
+const groupUrl = (threadId, key) => `${widgetsUrl(threadId)}/groups/${encodeURIComponent(key).replace(/%3A/gi, ':')}`;
+/** How long after a frame that may change what the chat follows the follows are read again (C10). */
+const FOLLOWS_AFTER_MS = 400;
+/** What a run card's status line loses to the column's width: the column's right inset (12), the group's outline and
+ *  padding (2 + 8, each side) and the card's border and padding (1 + 16, each side). */
+const LINE_INSET = 12 + 2 * (2 + 8) + 2 * (1 + 16);
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+/** A follow the column can paint (C10's shape; a key, a kind and a title). */
+const goodFollow = (f) => isObj(f) && typeof f.key === 'string' && !!f.key && (f.kind === 'run' || f.kind === 'sequence');
 /** What a button's new state is said as (C13). */
 const STATE_WORDS = Object.freeze({ ready: 'ready', waiting: 'waiting for your answer', starting: 'starting', scheduled: 'scheduled' });
 
@@ -57,26 +81,32 @@ async function reasonOf(res) {
 }
 
 /**
- * @param {{ fetch: Function, storage?: Storage|null, now?: () => number, runStore?: object|null,
- *   flagOn?: () => boolean, onFlag?: (fn: (on: boolean) => void) => () => void,
+ * @param {{ fetch: Function, storage?: Storage|null, now?: () => number, runStore?: object|null, controls?: object|null,
  *   openFile: (run: string, path: string) => void, openRun: (ref: object) => void, openGroup: (id: string) => void,
  *   openAttachment: (threadId: string, att: object) => void, notify: (o: object) => void, pressTimeoutMs?: number }} deps
- *   `pressTimeoutMs`: a press with no answer by then is said as failed (C12)
- * @returns {{ mount(slots: object, ctx: object): { onSignal(frame), relayout(), reload(), sheetOpen(), closeSheet(), destroy() } }}
+ *   `pressTimeoutMs`: a press with no answer by then is said as failed (C12); `controls`: app.js's chatRunControls
+ *   (resume, openShipIt, prHost), which a run card's actions call
+ * @returns {{ mount(slots: object, ctx: object): { onSignal(frame), onFrame(frame), relayout(), reload(), sheetOpen(),
+ *   closeSheet(), destroy() }, onFrame(frame) }}  the host's `onFrame` hands a frame to every mounted column
  */
-export function createChatWidgets({ fetch, storage = null, now = () => Date.now(), runStore = null, flagOn = () => false,
-  onFlag = () => () => {}, openFile, openRun, openGroup, openAttachment, notify, pressTimeoutMs = 15000 }) {
+export function createChatWidgets({ fetch, storage = null, now = () => Date.now(), runStore = null, controls = null,
+  openFile, openRun, openGroup, openAttachment, notify, pressTimeoutMs = 15000 }) {
+  const mounts = new Set();
 
   /**
-   * @param {{ page: HTMLElement, column: HTMLElement, scrim: HTMLElement|null, chip: HTMLElement|null, head: HTMLElement|null }} slots
-   * @param {object} ctx  the panel's: doc, win, threadId(), view(), host(), chatsPushWidth(), panelWidth(), watch(fn),
-   *   announce(text), attachment(id), revealCard(cardId), closeChats()
+   * @param {{ page: HTMLElement, column: HTMLElement, scrim: HTMLElement|null, chip: HTMLElement|null, head: HTMLElement|null,
+   *   strip?: HTMLElement|null, live?: HTMLElement|null }} slots  `strip`: the live strip's host, beside the chip (C19);
+   *   `live`: the head's label (`span.chat-head-live`)
+   * @param {object} ctx  the panel's: doc, win, threadId(), view(), host(), chatsPushWidth(), watch(fn),
+   *   announce(text), attachment(id), revealCard(cardId), revealQuestion(ref), closeChats()
    */
   function mount(slots, ctx) {
     const { page, column } = slots;
     const chip = slots.chip || null;
     const scrim = slots.scrim || null;
     const head = slots.head || null;
+    const strip = slots.strip || null;
+    const liveLabel = slots.live || null;
     const doc = ctx.doc;
     let destroyed = false;
     let gen = 0;                 // the newest load; an older answer is dropped
@@ -90,25 +120,44 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
     let chipParts = null;        // the chip's button and its parts, built on the first chip
     const pressing = new Set();  // "<chat>\n<widget>/<button>" of every press whose answer has not come: one guard per button
     const btnStates = new Map(); // chat id → Map "<widget>/<button>" → the state last painted (C13: a change is said)
+    let follows = null;          // the runs the chat follows (C10), in their order; null while no read came
+    let fgen = 0;                // the newest follows read; an older answer is dropped
+    let groupFold = {};          // follow key → 'open' | 'folded': the stored choices, and this tab's own
+    const groups = new Map();    // follow key → the group's nodes and its follow
+    const seenGroups = new Map();   // chat id → Set of follow keys shown in this page (a group is announced once)
+    let firstGroup = null;       // the first group's { title, state }: the chip's title and mark
+    let firstLoose = null;       // the first loose widget's view, and how many loose widgets: the chip beside the strip
+    let looseCount = 0;
+    const groupCards = new Map(); // follow key → its RunCard as last painted (null: no facts yet): the strip and the label
+    const planCards = new Map();  // follow key → { el, key }: a growing sequence's Plans card (D23)
+    const plansFolded = new Set(); // follow keys whose Plans card is folded in this tab
+    let stripKeys = new Set();   // the follow keys the strip shows a row of now
+    let lineW = 0;               // the width last given to the run cards' status lines
+    let refollow = null;         // the timer of a follows read that is due
     const keeper = keepFocus(column, doc);
 
     // The bound rows' facts; a change repaints the cards whose view changed (paint compares each view's JSON).
     const live = createWidgetFacts({ runStore, fetch, now, onChange: () => { if (!destroyed && data) paint(); } });
     const facts = (kind, id) => live.facts(kind, id);
+    // The followed runs' facts (C11): a change, and the tick of a group on screen, repaint (the card writes only changes).
+    const runFacts = createRunCardFacts({ runStore, fetch, now, doc,
+      onChange: () => { if (!destroyed && thread) paint(); },
+      canCreatePr: () => { try { return !!controls && typeof controls.prHost === 'function' && controls.prHost() !== false; } catch { return false; } },
+      shown: (f) => groupShown(f.key) || stripShown(f.key) });
     const visible = () => (data ? data.widgets.filter((w) => w && !hiding.has(w.id)) : []);
+    const shownFollows = () => follows || [];
     const say = (o) => notify({ ...o, subject: chatSubject(thread) });
-    /** The chat the column should show now, or null (no flag, not a thread, nothing on screen). */
-    const wanted = () => (flagOn() && ctx.view() === 'thread' && ctx.threadId()) || null;
+    /** The chat the column should show now, or null (not a thread, nothing on screen). */
+    const wanted = () => (ctx.view() === 'thread' && ctx.threadId()) || null;
 
     const closedHere = () => !!thread && readClosed(storage).includes(thread);
 
     function setMode() {
       const mode = widgetsMode({
-        count: visible().length,
+        count: shownFollows().length + visible().length,   // a group counts as a card (C11)
         thread: thread && ctx.view() === 'thread' ? thread : null,
         pageW: page.clientWidth,
         chatsW: ctx.chatsPushWidth(),
-        panelW: ctx.panelWidth(),
         winW: ctx.win.innerWidth || 0,
         dock: ctx.host() === 'dock',
         closed: closedHere(),
@@ -121,8 +170,37 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
         closeSheet({ focus: false });
         if (inside && shown === 'none') { try { page.querySelector('textarea.ask-input')?.focus(); } catch { /* detached */ } }
       }
+      paintStrip(shown);
       paintChip(shown);
       paintToggle(shown);
+      paintLabel();
+    }
+
+    // ---- the live strip (C19): the followed runs that have not ended, where the chip is
+    const liveFollows = () => shownFollows().filter((f) => isLive(f, groupCards.get(f.key) ?? null));
+    /** Whether the strip shows now: the chip's mode, a strip slot and a run at work. */
+    const stripOn = (shown) => !!strip && shown === 'chip' && liveFollows().length > 0;
+
+    function paintStrip(shown) {
+      if (!strip) return;
+      const on = stripOn(shown);
+      if (strip.hidden !== !on) strip.hidden = !on;
+      if (!on) { stripKeys = new Set(); return; }
+      const rows = liveFollows().map((f) => ({ key: f.key, kind: f.kind, title: String(f.title ?? ''), card: groupCards.get(f.key) ?? null }));
+      paintLiveStrip(doc, strip, rows, { now: now(), onPress: (key, btn) => openSheet(btn, key) });
+      stripKeys = new Set(rows.slice(0, strip.querySelectorAll(':scope > .chat-live-row').length).map((r) => r.key));
+    }
+
+    /** Whether a follow's row is on screen in the strip now (the facts' tick asks, so its time moves). */
+    function stripShown(key) {
+      return !!strip && !strip.hidden && stripKeys.has(key) && !strip.closest('.hidden, [hidden]');
+    }
+
+    /** The head's label (C19): what the followed runs that have not ended do, on every width. */
+    function paintLabel() {
+      if (!liveLabel) return;
+      const head = thread ? headLiveOf(shownFollows().map((f) => ({ follow: f, card: groupCards.get(f.key) ?? null }))) : null;
+      paintHeadLive(doc, liveLabel, head);
     }
 
     // ---- the chip (C11): the first widget's mark, its title and "+N" for the others, then the first widget's first
@@ -143,8 +221,8 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       return { open, mark, title, more };
     }
 
-    function paintChipMark(box, mark) {
-      const m = mark && Object.hasOwn(CHIP_DOTS, mark) ? CHIP_DOTS[mark] : null;
+    /** `m`: the shared status dot's model, or null. */
+    function paintChipMark(box, m) {
       if (!m) { if (box.firstChild) box.replaceChildren(); return; }
       let dot = box.firstElementChild;
       if (!dot) { dot = doc.createElement('span'); box.append(dot); }
@@ -153,23 +231,32 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
 
     function paintChip(shown) {
       if (!chip) return;
-      const on = shown === 'chip';
+      // Beside the strip the chip row is there only for loose widgets (C19).
+      const on = shown === 'chip' && !(stripOn(shown) && looseCount === 0);
       if (chip.hidden !== !on) chip.hidden = !on;
       if (!on) return;
       const parts = chipParts || (chipParts = buildChip());
-      const n = visible().length - 1;
-      const title = String((firstView && firstView.title) ?? '');
+      // Beside the strip (C19) the chip says the loose widgets only: the runs are the strip's.
+      const besideStrip = stripOn(shown);
+      const group = besideStrip ? null : firstGroup;
+      const view = besideStrip ? firstLoose : firstView;
+      const n = besideStrip ? looseCount - 1 : shownFollows().length + visible().length - 1;
+      // The first group's title and mark, else the first widget's (C11).
+      const title = String((group ? group.title : view && view.title) ?? '');
       setText(parts.title, title);
       setText(parts.more, n > 0 ? `+${n}` : '');
       if (parts.more.hidden !== !(n > 0)) parts.more.hidden = !(n > 0);
       setAttr(parts.open, 'aria-label', n > 0 ? `Show widgets: ${title} and ${n} more` : `Show widgets: ${title}`);
       setAttr(parts.open, 'aria-expanded', String(!!sheet));
-      paintChipMark(parts.mark, firstView ? widgetMark(firstView) : null);
-      paintChipButton(parts);
+      const mark = group ? null : view ? widgetMark(view) : null;
+      paintChipMark(parts.mark, group ? (Object.hasOwn(RUN_STATES, group.state) ? { ...RUN_STATES[group.state], state: group.state } : null)
+        : mark && Object.hasOwn(CHIP_DOTS, mark) ? CHIP_DOTS[mark] : null);
+      paintChipButton(parts, group, view);
     }
 
-    function paintChipButton(parts) {
-      const button = firstView && Array.isArray(firstView.buttons) ? firstView.buttons[0] : null;
+    function paintChipButton(parts, group, view) {
+      // A group first: the chip has no button (a run card's actions stay on the card).
+      const button = !group && view && Array.isArray(view.buttons) ? view.buttons[0] : null;
       if (!button) {
         if (parts.btn) { parts.btn.remove(); parts.btn = null; }
         return;
@@ -178,10 +265,12 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
         parts.btn = make(doc, 'button', 'btn btn-sm');
         parts.btn.type = 'button';
         parts.btn.addEventListener('click', () => {
-          const b = firstView && Array.isArray(firstView.buttons) ? firstView.buttons[0] : null;
-          if (b) press(firstView, b);
+          const v = parts.view;
+          const b = v && Array.isArray(v.buttons) ? v.buttons[0] : null;
+          if (b) press(v, b);
         });
       }
+      parts.view = view;
       if (parts.btn.parentNode !== chip || chip.lastElementChild !== parts.btn) chip.append(parts.btn);
       const cls = (button.state || 'ready') === 'ready' ? 'btn btn-sm btn-primary' : 'btn btn-sm';
       if (parts.btn.className !== cls) parts.btn.className = cls;
@@ -231,7 +320,8 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
     }
 
     // ---- the sheet (C11, D14): the same aside over the page, a scrim behind it
-    function openSheet(opener) {
+    /** `key`: a strip row's follow — the sheet opens at that run's group (C19), else at the first. */
+    function openSheet(opener, key = null) {
       if (destroyed || sheet || page.dataset.widgets !== 'chip') return;
       sheet = { opener: opener || null };
       page.dataset.widgetsSheet = 'open';
@@ -240,8 +330,15 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       try { if (typeof ctx.closeChats === 'function') ctx.closeChats(); } catch { /* the panel's own trouble */ }
       paintChip(page.dataset.widgets);
       paintToggle(page.dataset.widgets);
-      const first = column.querySelector(':scope > section.chat-widget .chat-widget-fold');
+      // That run's group (a strip row's press), else the first group's fold button, else the first card's (C11).
+      const at = key ? groups.get(key) : null;
+      const first = (at && at.el.isConnected ? at.fold : null)
+        || column.querySelector(':scope > .chat-run-group .chat-run-group-fold')
+        || column.querySelector(':scope > section.chat-widget .chat-widget-fold');
       try { first?.focus(); } catch { /* detached */ }
+      if (at && at.el.isConnected && typeof at.el.scrollIntoView === 'function') {
+        try { at.el.scrollIntoView({ block: 'start' }); } catch { /* detached */ }
+      }
     }
 
     function closeSheet({ focus = true } = {}) {
@@ -269,13 +366,26 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
 
     function clear() {
       gen += 1;
+      fgen += 1;
       thread = null;
       data = null;
       firstView = null;
+      firstGroup = null;
+      firstLoose = null;
+      looseCount = 0;
+      groupCards.clear();
+      follows = null;
+      groupFold = {};
+      if (refollow) { clearTimeout(refollow); refollow = null; }
       hiding.clear();
       for (const c of cards.values()) c.el.remove();
       cards.clear();
+      for (const g of groups.values()) g.el.remove();
+      groups.clear();
+      for (const c of planCards.values()) c.el.remove();
+      planCards.clear();
       live.want([]);
+      runFacts.want([]);
     }
 
     const handlers = {
@@ -306,41 +416,236 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       }
     }
 
+    /** C11: a group's fold. The person's choice wins; else open while the run goes and folded once it ended. */
+    const foldedOf = (f) => (groupFold[f.key] === 'folded' ? true : groupFold[f.key] === 'open' ? false : !!f.ended);
+
+    /** run or sequence → the key of the group a widget about it docks in: a run's own group, else (a member run) its
+     *  sequence's. */
+    function dockIndex(fl) {
+      const by = new Map();
+      for (const f of fl) {
+        if (f.kind === 'sequence') continue;
+        for (const id of runFacts.runsOf(f)) if (!by.has(`run:${id}`)) by.set(`run:${id}`, f.key);
+      }
+      for (const f of fl) {
+        if (f.kind !== 'sequence') continue;
+        if (f.sequence && !by.has(`group:${f.sequence}`)) by.set(`group:${f.sequence}`, f.key);
+        for (const id of runFacts.runsOf(f)) if (!by.has(`run:${id}`)) by.set(`run:${id}`, f.key);
+      }
+      return by;
+    }
+
+    /** The group's nodes (C11's DOM); its run card is painted by paintGroup. */
+    function buildGroup() {
+      const el = make(doc, 'div', 'chat-run-group');
+      el.setAttribute('role', 'group');
+      const head = make(doc, 'div', 'chat-run-group-head');
+      const names = make(doc, 'div', 'chat-run-group-names');
+      const project = make(doc, 'span', 'chat-run-group-project');
+      const projectName = make(doc, 'span', 'chat-run-group-project-name');
+      project.append(icon(doc, 'folder', 13), projectName);
+      const title = make(doc, 'h3', 'chat-run-group-title');
+      names.append(title);
+      const fold = make(doc, 'button', 'btn btn-sm btn-icon chat-run-group-fold');
+      fold.type = 'button';
+      head.append(names, fold);
+      el.append(head);
+      const g = { el, head, names, project, projectName, title, fold, card: null, glyph: null, follow: null };
+      g.handlers = cardHandlers(g);
+      fold.addEventListener('click', () => { if (g.follow) foldGroup(g.follow); });
+      return g;
+    }
+
+    /** What a run card's actions do (C12): every control is called with the run's fullest reference. */
+    function cardHandlers(g) {
+      const ref = () => runFacts.refOf(g.follow);
+      const openIt = () => {
+        const f = g.follow;
+        if (f && f.kind === 'sequence' && f.sequence) openGroup(f.sequence);   // the sequence's own page
+        else openRun(ref());
+      };
+      return {
+        answer: () => {
+          const r = ref();
+          let revealed = false;
+          try { revealed = typeof ctx.revealQuestion === 'function' && ctx.revealQuestion(r) === true; } catch { /* the panel's own trouble */ }
+          if (!revealed) openRun(r);   // the chat holds no open question of this run
+        },
+        resume: () => { if (controls && typeof controls.resume === 'function') controls.resume(ref()); else openRun(ref()); },
+        open: openIt,
+        createPr: () => { if (controls && typeof controls.openShipIt === 'function') controls.openShipIt(ref()); else openIt(); },
+        openFile: (path) => { const pid = ref().pipelineId; if (pid) openFile(pid, path); },
+        viewPr: (href) => { if (href) { try { ctx.win.open(href, '_blank', 'noopener'); } catch { /* blocked */ } } },
+      };
+    }
+
+    function paintGroup(g, f, folded, sum) {
+      const title = String(f.title ?? '');
+      const project = typeof f.project === 'string' ? f.project : '';
+      setAttr(g.el, 'aria-label', project ? `${project}, ${title}` : title);
+      setAttr(g.el, 'data-key', f.key);
+      setAttr(g.el, 'data-folded', String(folded));
+      if (project) {
+        setText(g.projectName, project);
+        if (g.project.parentNode !== g.names) g.names.insertBefore(g.project, g.title);
+      } else if (g.project.parentNode) g.project.remove();   // no project: no project line
+      setText(g.title, title);
+      setAttr(g.fold, 'aria-expanded', String(!folded));
+      setAttr(g.fold, 'aria-label', `${folded ? 'Unfold' : 'Fold'} ${title}`);
+      const glyph = folded ? 'chevron' : 'chevron-down';
+      if (g.glyph !== glyph) { g.glyph = glyph; g.fold.replaceChildren(icon(doc, glyph, 16)); }
+      const card = runFacts.cardOf(f);
+      g.card = paintRunCard(doc, g.card, card || {}, g.handlers, { now: now(), width: lineW, title, folded, sum });
+      if (g.card.hidden !== !card) g.card.hidden = !card;   // no facts yet: the outline and the head only
+      if (g.head.nextSibling !== g.card) g.el.insertBefore(g.card, g.head.nextSibling);
+      return card;
+    }
+
+    /** A growing sequence's Plans card's view (D23): its plans as rows, once one is known; else null. */
+    function plansView(f) {
+      if (f.kind !== 'sequence' || !f.sequence) return null;
+      const p = runFacts.plansOf(f);
+      if (!p || !Array.isArray(p.rows) || !p.rows.length) return null;
+      return { id: `plans:${f.sequence}`, title: 'Plans', sub: p.sub, folded: plansFolded.has(f.key), rows: p.rows, hideable: false };
+    }
+
+    /** The Plans card of the group of `f`, built or repainted; said the first time it shows, as a widget is. Its fold is
+     *  this tab's: there is no stored widget to post it to. */
+    function placePlans(f, view, hide, seenHere) {
+      const key = JSON.stringify(view);
+      let c = planCards.get(f.key);
+      const handlers = { fold: () => { if (plansFolded.has(f.key)) plansFolded.delete(f.key); else plansFolded.add(f.key); paint(); } };
+      if (!c) {
+        c = { el: paintWidget(doc, null, view, handlers), key };
+        planCards.set(f.key, c);
+      } else if (c.key !== key) {
+        paintWidget(doc, c.el, view, handlers);
+        c.key = key;
+      }
+      if (c.el.hidden !== hide) c.el.hidden = hide;
+      if (!hide && !seenHere.has(view.id)) {
+        ctx.announce(`Shown beside the chat: ${view.title}`);
+        const el = c.el;
+        el.setAttribute('data-enter', '');
+        el.addEventListener('animationend', () => el.removeAttribute('data-enter'), { once: true });
+        seenHere.add(view.id);
+      }
+      return c;
+    }
+
+    /** A widget's card, built or repainted; `hide`: it sits in a folded group. Said the first time it shows (C13). */
+    function placeCard(w, view, hide, seenHere) {
+      const key = JSON.stringify(view);
+      let c = cards.get(w.id);
+      if (!c) {
+        c = { el: paintWidget(doc, null, view, handlers), key };
+        cards.set(w.id, c);
+      } else if (c.key !== key) {
+        paintWidget(doc, c.el, view, handlers);
+        c.key = key;
+      }
+      if (c.el.hidden !== hide) c.el.hidden = hide;
+      if (!hide && !seenHere.has(w.id)) {
+        ctx.announce(`Shown beside the chat: ${String(view.title ?? '')}`);
+        const el = c.el;
+        el.setAttribute('data-enter', '');
+        // Dropped once the rise ran: an ancestor hidden and shown again would replay it.
+        el.addEventListener('animationend', () => el.removeAttribute('data-enter'), { once: true });
+        seenHere.add(w.id);
+      }
+      return c;
+    }
+
     function paint() {
       const list = visible();
+      const fl = shownFollows();
       const keep = new Set(list.map((w) => w.id));
       for (const [id, c] of cards) if (!keep.has(id)) { c.el.remove(); cards.delete(id); }
+      const fkeep = new Set(fl.map((f) => f.key));
+      for (const [key, g] of groups) if (!fkeep.has(key)) { g.el.remove(); groups.delete(key); }
+      for (const [key, c] of planCards) if (!fkeep.has(key)) { c.el.remove(); planCards.delete(key); }
+      for (const key of groupCards.keys()) if (!fkeep.has(key)) groupCards.delete(key);
       let seenHere = seen.get(thread);
       if (!seenHere) { seenHere = new Set(); seen.set(thread, seenHere); }
+      let seenG = seenGroups.get(thread);
+      if (!seenG) { seenG = new Set(); seenGroups.set(thread, seenG); }
       live.want(list.flatMap((w) => bindTargets(w)));
-      let prev = null;
+      // Each widget's view, then where it goes: a group's (its about), else loose. The stored order is kept in both.
+      const views = new Map();
       firstView = null;
       for (const w of list) {
         const view = withBusy(widgetView(w, facts, { holds: data.holds, folded: data.folded.has(w.id) }));
         sayStates(view);
-        if (!firstView) firstView = view;
-        const key = JSON.stringify(view);
-        let c = cards.get(w.id);
-        if (!c) {
-          const el = paintWidget(doc, null, view, handlers);
-          if (!seenHere.has(w.id)) {
-            ctx.announce(`Shown beside the chat: ${String(view.title ?? '')}`);
-            el.setAttribute('data-enter', '');
-            // Dropped once the rise ran: an ancestor hidden and shown again would replay it.
-            el.addEventListener('animationend', () => el.removeAttribute('data-enter'), { once: true });
-          }
-          seenHere.add(w.id);
-          c = { el, key };
-          cards.set(w.id, c);
-        } else if (c.key !== key) {
-          paintWidget(doc, c.el, view, handlers);
-          c.key = key;
+        views.set(w.id, view);
+      }
+      const dock = dockIndex(fl);
+      const docked = new Map();
+      const loose = [];
+      for (const w of list) {
+        const a = aboutOf(w);
+        const key = a ? dock.get(a.run ? `run:${a.run}` : `group:${a.group}`) : null;
+        if (key) { if (!docked.has(key)) docked.set(key, []); docked.get(key).push(w); }
+        else loose.push(w);
+      }
+      const cw = column.clientWidth;
+      lineW = cw > LINE_INSET ? cw - LINE_INSET : 0;
+      firstGroup = null;
+      const order = [];
+      for (const f of fl) {
+        let g = groups.get(f.key);
+        if (!g) { g = buildGroup(); groups.set(f.key, g); }
+        g.follow = f;
+        const folded = foldedOf(f);
+        const mine = docked.get(f.key) || [];
+        const plans = plansView(f);
+        // Folded, the card ends with each docked widget's title and sub-line (C11), the Plans card's first.
+        const sum = folded ? [...(plans ? [plans] : []), ...mine.map((w) => views.get(w.id))]
+          .map((v) => [v.title, v.sub].filter(Boolean).join(' ')).filter(Boolean).join(' · ') : '';
+        const card = paintGroup(g, f, folded, sum);
+        groupCards.set(f.key, card || null);
+        if (!firstGroup) firstGroup = { title: String(f.title ?? ''), state: card ? card.state : null };
+        if (!seenG.has(f.key)) { seenG.add(f.key); ctx.announce(`Shown beside the chat: ${String(f.title ?? '')}`); }
+        let prev = g.card;
+        if (plans) {
+          if (!firstView) firstView = plans;
+          const c = placePlans(f, plans, folded, seenHere);
+          if (prev.nextSibling !== c.el) g.el.insertBefore(c.el, prev.nextSibling);
+          prev = c.el;
+        } else if (planCards.has(f.key)) {
+          planCards.get(f.key).el.remove();
+          planCards.delete(f.key);
         }
+        for (const w of mine) {
+          const view = views.get(w.id);
+          if (!firstView) firstView = view;
+          const c = placeCard(w, view, folded, seenHere);
+          if (prev.nextSibling !== c.el) g.el.insertBefore(c.el, prev.nextSibling);
+          prev = c.el;
+        }
+        order.push(g.el);
+      }
+      firstLoose = loose.length ? views.get(loose[0].id) : null;
+      looseCount = loose.length;
+      for (const w of loose) {
+        const view = views.get(w.id);
+        if (!firstView) firstView = view;
+        order.push(placeCard(w, view, false, seenHere).el);
+      }
+      let prev = null;
+      for (const el of order) {
         const at = prev ? prev.nextSibling : column.firstChild;
-        if (at !== c.el) column.insertBefore(c.el, at);
-        prev = c.el;
+        if (at !== el) column.insertBefore(el, at);
+        prev = el;
       }
       setMode();
+    }
+
+    /** Whether a group's card is on screen now: in the column, or in the open sheet (the facts' tick asks). */
+    function groupShown(key) {
+      const g = groups.get(key);
+      if (!g || !g.el.isConnected || g.el.closest('.hidden, [hidden]')) return false;
+      const m = page.dataset.widgets;
+      return m === 'column' || (m === 'chip' && !!sheet);
     }
 
     async function load(id) {
@@ -355,29 +660,87 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
         return;                  // offline, or no body: keep what is shown
       }
       if (destroyed || my !== gen) return;   // a switch or a newer load bumped gen: an older answer paints nothing
-      if (res.status === 404) data = { rev: 0, widgets: [], folded: new Set(), holds: {} };   // the flag is off on the server
-      else if (!res.ok) return;  // another failure keeps what is shown
+      if (res.status === 404) {          // the chat is gone on the server
+        data = { rev: 0, widgets: [], folded: new Set(), holds: {}, writers: {} };
+        groupFold = {};
+      } else if (!res.ok) return;  // another failure keeps what is shown
       else {
         data = {
           rev: Number(body && body.rev) || 0,
           widgets: Array.isArray(body && body.widgets) ? body.widgets.filter((w) => w && typeof w.id === 'string') : [],
           folded: new Set(Array.isArray(body && body.folded) ? body.folded : []),
           holds: body && body.holds && typeof body.holds === 'object' ? body.holds : {},
+          writers: isObj(body && body.writers) ? body.writers : {},
         };
+        groupFold = isObj(body && body.groupFold) ? { ...body.groupFold } : {};
       }
       hiding.clear();
       paint();
     }
 
-    /** The chat on screen changed, or the flag, or the view: clear at once and load; else only lay out. */
+    /** C10: the runs the chat follows. A failure keeps what is shown; a 404 (the chat is gone) shows none. */
+    async function loadFollows(id) {
+      const my = ++fgen;
+      let res;
+      let body = null;
+      try {
+        res = await fetch(followsUrl(id));
+        if (res.ok) body = await res.json();
+      } catch {
+        return;
+      }
+      if (destroyed || my !== fgen || thread !== id) return;
+      if (res.status === 404) follows = [];
+      else if (!res.ok) return;
+      else follows = Array.isArray(body && body.follows) ? body.follows.filter(goodFollow) : [];
+      // A sequence's members move with no run frame here: the ones already read are read again with the follows, before
+      // `want` starts the first read of a new one (so a new sequence is read once).
+      runFacts.again();
+      runFacts.want(follows);
+      paint();
+    }
+
+    /** C10: the follows are read again a moment after a frame that may change them; frames close together read once. */
+    function refollowSoon() {
+      if (destroyed || !thread) return;
+      if (refollow) clearTimeout(refollow);
+      const at = thread;
+      refollow = setTimeout(() => {
+        refollow = null;
+        if (!destroyed && thread === at && wanted() === at) loadFollows(at);
+      }, FOLLOWS_AFTER_MS);
+    }
+
+    /** A card of this chat that turned `started` and is no follow yet. */
+    const startedNew = (blocks) => Array.isArray(blocks) && blocks.some((b) => isObj(b) && b.kind === 'card' && b.state === 'started'
+      && !shownFollows().some((f) => f.cardId === b.id));
+
+    /** A server frame (the host hands every one on): a run of this chat moved, a card of it started a run, or a run
+     *  sequence changed while the chat follows one (that frame names no chat). */
+    function onFrame(frame) {
+      if (destroyed || !isObj(frame) || !thread || !wanted()) return;
+      if (frame.type === 'run-groups-changed') {
+        if (shownFollows().some((f) => f.kind === 'sequence')) refollowSoon();
+        return;
+      }
+      if (frame.threadId !== thread) return;
+      if (frame.type === 'ask-run-status') refollowSoon();
+      else if (frame.type === 'ask-card' && startedNew([frame.block])) refollowSoon();
+      else if (frame.type === 'ask-message' && isObj(frame.message) && startedNew(frame.message.blocks)) refollowSoon();
+    }
+
+    /** The chat on screen changed, or the view: clear at once and load; else only lay out. */
     function relayout() {
       if (destroyed) return;
       const want = wanted();
       if (want !== thread) {
         clear();
-        if (want) load(want);
+        if (want) { load(want); loadFollows(want); }
       }
       setMode();
+      // A new width: the run cards' status lines are laid out again (C12).
+      const cw = column.clientWidth;
+      if (groups.size && (cw > LINE_INSET ? cw - LINE_INSET : 0) !== lineW) paint();
     }
 
     function reload() {
@@ -387,6 +750,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       if (want !== thread) clear();
       live.again();              // a failed fact read is asked again now: the server may be back
       load(want);
+      loadFollows(want);         // a reconnect: what the chat follows may have moved while offline
     }
 
     function onSignal(frame) {
@@ -454,7 +818,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
         return;
       }
       if (out.status === 409 && err === 'pressing') return;   // pressed in another window: its hold comes with the signal
-      if ((out.status === 409 && err === 'changed') || out.status === 404) { load(at); return; }   // the column moved, or the flag went off
+      if ((out.status === 409 && err === 'changed') || out.status === 404) { load(at); return; }   // the column moved, or the button is gone
       say({ tone: 'err', title: `Could not press "${label}".`, detail: err || `HTTP ${out.status}` });
     }
 
@@ -480,15 +844,49 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       say({ tone: 'err', title: 'Could not fold the widget.', detail: out.detail });
     }
 
+    /** Where the focus goes after a hide (C11): the next card beside it (in its group, or loose); in a group with no
+     *  other card, the group's fold button; else the composer. */
     function focusAfterHide(id) {
       const el = cards.get(id)?.el;
+      const card = (n) => !!n && n.matches('section.chat-widget') && !n.hidden;
       let next = el ? el.nextElementSibling : null;
-      while (next && !next.matches('section.chat-widget')) next = next.nextElementSibling;
+      while (next && !card(next)) next = next.nextElementSibling;
+      const group = el && el.parentElement && el.parentElement.matches('.chat-run-group') ? el.parentElement : null;
+      if (!next && group) {
+        next = el.previousElementSibling;
+        while (next && !card(next)) next = next.previousElementSibling;
+      }
+      const fold = group ? group.querySelector('.chat-run-group-fold') : null;
       return () => {
         const target = (next && next.isConnected && next.querySelector('.chat-widget-fold'))
+          || (fold && fold.isConnected ? fold : null)
           || page.querySelector('textarea.ask-input');
         try { target?.focus(); } catch { /* detached */ }
       };
+    }
+
+    /** C11: a group folds or opens; the choice is stored, and put back when the server refuses it. */
+    async function foldGroup(f) {
+      if (destroyed || !thread) return;
+      const at = thread;
+      const key = f.key;
+      const had = Object.hasOwn(groupFold, key) ? groupFold[key] : undefined;
+      const next = !foldedOf(f);
+      groupFold = { ...groupFold, [key]: next ? 'folded' : 'open' };
+      paint();
+      let out;
+      try {
+        const res = await fetch(groupUrl(at, key), { method: 'POST', headers: POST_HEADERS, body: JSON.stringify({ folded: next }) });
+        out = res.ok ? { ok: true } : { ok: false, detail: await reasonOf(res) };
+      } catch (e) {
+        out = { ok: false, detail: (e && e.message) || 'No answer' };
+      }
+      if (out.ok || destroyed || thread !== at) return;
+      const back = { ...groupFold };
+      if (had === undefined) delete back[key]; else back[key] = had;
+      groupFold = back;
+      paint();
+      say({ tone: 'err', title: next ? 'Could not fold the run.' : 'Could not open the run.', detail: out.detail });
     }
 
     async function hide(view) {
@@ -546,14 +944,10 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       const want = wanted();
       if (want && want !== thread) relayout();   // else relayout already loads it, or it loads now
     });
-    const unflag = onFlag((on) => {
-      if (destroyed) return;
-      if (!on) { clear(); setMode(); return; }
-      relayout();
-    });
 
-    return Object.freeze({
+    const handle = Object.freeze({
       onSignal,
+      onFrame,
       relayout,
       reload,
       sheetOpen: () => !!sheet,
@@ -562,19 +956,31 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
         if (destroyed) return;
         closeSheet({ focus: false });
         destroyed = true;
+        mounts.delete(handle);
         gen += 1;
+        fgen += 1;
+        if (refollow) { clearTimeout(refollow); refollow = null; }
         column.removeEventListener('keydown', onColumnKey);
         if (scrim) scrim.removeEventListener('click', onScrim);
         if (toggle) { toggle.remove(); toggle = null; }
         if (chip) { chip.replaceChildren(); chip.hidden = true; chipParts = null; }
+        if (strip) { clearLiveStrip(strip); strip.hidden = true; }
+        clearHeadLive(liveLabel);
         if (ro) { ro.disconnect(); ro = null; }
         try { unwatch(); } catch { /* the panel's own trouble */ }
-        try { unflag(); } catch { /* the flags module's own trouble */ }
         keeper.destroy();
         live.destroy();
+        runFacts.destroy();
       },
     });
+    mounts.add(handle);
+    return handle;
   }
 
-  return Object.freeze({ mount });
+  /** Every server frame app.js sees: each mounted column takes what concerns its chat. */
+  function onFrame(frame) {
+    for (const m of [...mounts]) { try { m.onFrame(frame); } catch { /* one column's trouble stays its own */ } }
+  }
+
+  return Object.freeze({ mount, onFrame });
 }

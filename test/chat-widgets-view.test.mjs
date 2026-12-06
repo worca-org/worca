@@ -2,7 +2,7 @@
 // card shows out. Pure: the facts are given directly. Row text is the design's (FL tables); no workflow is read.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bindTargets, widgetView, widgetTier, widgetMark, stateMark } from '../src/shared/chat-widgets/view.mjs';
+import { aboutOf, bindTargets, widgetView, widgetTier, widgetMark, stateMark } from '../src/shared/chat-widgets/view.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const RUN = '3f9a1c2e';
@@ -12,8 +12,8 @@ const BUILD = 'c3d4e5f6';
 
 /** facts(kind, id) from a plain table: `{ 'run:3f9a1c2e': {...} }`; a missing key is "not loaded yet". */
 const factsOf = (table) => (kind, id) => table[`${kind}:${id}`];
-const row = (mark, text, end = '', extra = {}) => ({ mark, text, end, child: false, opens: null, ...extra });
-const kid = (mark, text, end) => ({ mark, text, end, child: true, opens: null });
+const row = (mark, text, end = '', extra = {}) => ({ mark, text, end, child: false, opens: null, piece: null, ...extra });
+const kid = (mark, text, end) => ({ mark, text, end, child: true, opens: null, piece: null });
 const step = (name, state, extra = {}) => ({ name, state, count: null, items: null, ...extra });
 const PLANNING = { id: 'planning', title: 'Planning', rows: [{ bind: { steps: RUN } }], buttons: [] };
 const planFile = (label, path) => ({ label, state: 'done', open: { artifact: { run: RUN, path } } });
@@ -98,6 +98,34 @@ test('view: a written row: no state, no mark; value is the end; an attachment op
   assert.equal(v.sub, '');
 });
 
+test('view: a written row passes its piece on (chat flow C20)', () => {
+  const at = '2026-12-05T10:00:00.000Z';
+  const w = { id: 'pics', title: 'Pictures', rows: [
+    { label: 'Tasks', value: '3 of 8', cells: ['done', 'done', 'done', 'work', 'work', 'failed', 'wait', 'wait'] },
+    { label: 'Tasks built', state: 'done', ring: { done: 6, total: 8 } },
+    { label: 'Changes', changes: { added: 822, removed: 120, files: 14 }, open: { attachment: 'att_1' } },
+    { label: 'No files', changes: { added: 1, removed: 0 } },
+    { label: 'Running', clock: { since: at } },
+    { label: 'Until it starts', clock: { until: at } },
+    { label: 'Plain' },
+  ] };
+  const v = widgetView(w, factsOf({}));
+  assert.deepEqual(v.rows, [
+    row(null, 'Tasks', '3 of 8', { piece: { kind: 'cells', cells: ['done', 'done', 'done', 'work', 'work', 'failed', 'wait', 'wait'] } }),
+    row('done', 'Tasks built', '', { piece: { kind: 'ring', done: 6, total: 8 } }),
+    row(null, 'Changes', '', { opens: { attachment: 'att_1' }, piece: { kind: 'changes', added: 822, removed: 120, files: 14 } }),
+    row(null, 'No files', '', { piece: { kind: 'changes', added: 1, removed: 0, files: null } }),
+    row(null, 'Running', '', { piece: { kind: 'clock', since: at } }),
+    row(null, 'Until it starts', '', { piece: { kind: 'clock', until: at } }),
+    row(null, 'Plain'),
+  ]);
+  assert.notEqual(v.rows[0].piece.cells, w.rows[0].cells, 'a copy: the painter never holds the record');
+  // A stored record the checker would refuse draws no piece (the view never throws on one).
+  const odd = widgetView({ id: 'o', title: 'O', rows: [{ label: 'a', ring: 'x' }, { label: 'b', cells: 'done' }, { label: 'c', clock: {} }] },
+    factsOf({}));
+  assert.deepEqual(odd.rows.map((r) => r.piece), [null, null, null]);
+});
+
 test('view: a held button (FL step 6)', async () => {
   await checkRows([['waiting', 'waiting'], ['starting', 'starting'], ['scheduled', 'scheduled'], ['started', 'ready'], ['bogus', 'ready']]
     .map(([held, want]) => ({ name: held, run: () => {
@@ -140,6 +168,21 @@ test('view: the app\'s row in the button\'s place (FL10)', () => {
   assert.equal(v.sub, '4 files');
 });
 
+test('view: a growing sequence says Planning until its plans became runs, then counts its build runs (chat flow C15)', () => {
+  const w = { ...PLANS, rows: [...PLANS.rows, { label: 'Build all in a row', bind: { group: SEQ } }], buttons: [] };
+  const planner = { title: 'Plan team accounts', state: 'working', run: MEMBER, plans: true };
+  const before = { id: SEQ, title: 'Build team accounts', state: 'working', done: 0, total: 0, planning: true, members: [planner] };
+  assert.deepEqual(widgetView(w, factsOf({ [`group:${SEQ}`]: before })).rows.at(-1),
+    row('work', 'Build all in a row', 'Planning', { opens: { group: SEQ } }));
+  const each = { id: 'build', title: 'Build', rows: [{ bind: { group: SEQ, each: true } }] };
+  assert.equal(widgetView(each, factsOf({ [`group:${SEQ}`]: before })).sub, 'Planning');
+  const { planning: _, ...after } = before;
+  const grown = { ...after, total: 2, members: [{ ...planner, state: 'done' },
+    { title: 'Roles', state: 'working', run: null }, { title: 'Invites', state: 'waiting', run: null }] };
+  assert.equal(widgetView(w, factsOf({ [`group:${SEQ}`]: grown })).rows.at(-1).end, '0 of 2');
+  assert.equal(widgetView(each, factsOf({ [`group:${SEQ}`]: grown })).sub, '2 runs, one after another');
+});
+
 test('view: one plan built (FL step 5 of the small task, FL14)', () => {
   const w = { id: 'plan', title: 'Plan', rows: [planFile('Copy link button', 'p1t1-plan.md'), { label: 'Build it', bind: { run: BUILD } }] };
   const v = widgetView(w, factsOf({ [`run:${BUILD}`]: { id: BUILD, title: 'Build the Copy link button', state: 'working', step: 'Implement' } }));
@@ -159,6 +202,7 @@ test('view: the word table (W24)', async () => {
     starting: ['work', 'Working'], working: ['work', 'Working'], 'needs-you': ['ask', 'Needs you'], waiting: ['wait', 'Waiting'],
     paused: ['wait', 'Paused'], stopped: ['wait', 'Stopped'], skipped: ['wait', 'Skipped'], canceled: ['wait', 'Canceled'],
     failed: ['failed', 'Failed'], ready: ['done', ''], 'in-review': ['done', ''], merged: ['done', ''], done: ['done', ''],
+    todo: ['todo', ''],
     pending: [null, ''], error: [null, ''], '': [null, ''], undefined: [null, ''], toString: [null, ''],
   };
   await checkRows(Object.entries(want).map(([state, [mark, word]]) => ({ name: state, run: () => {
@@ -278,6 +322,8 @@ test('view: tier and mark', () => {
   assert.equal(widgetMark(v('done', 'wait', 'work', 'failed')), 'failed');
   assert.equal(widgetMark(v('done', 'wait', 'work')), 'work');
   assert.equal(widgetMark(v('done', 'wait')), 'wait');
+  assert.equal(widgetMark(v('done', 'todo', 'wait')), 'wait', 'chat flow C9: todo comes after wait');
+  assert.equal(widgetMark(v('done', 'todo')), 'todo', 'and before done');
   assert.equal(widgetMark(v('done', null)), 'done');
   assert.equal(widgetMark(v(null)), null);
   assert.equal(widgetMark(v()), null);
@@ -290,6 +336,21 @@ test('view: bindTargets', () => {
   assert.deepEqual(bindTargets({ rows: [{ label: 'x', bind: { run: BUILD } }, { bind: { steps: BUILD } }, { bind: { group: SEQ, each: true } },
     { bind: { group: SEQ } }, { label: 'w' }] }), [{ kind: 'run', id: BUILD }, { kind: 'steps', id: BUILD }, { kind: 'group', id: SEQ }]);
   assert.deepEqual(bindTargets({}), []);
+});
+
+test('aboutOf (chat flow C11): about, else the one run or sequence its bound rows share', () => {
+  assert.deepEqual(aboutOf({ ...PLANS, about: { run: BUILD } }), { run: BUILD }, 'about wins over the rows');
+  assert.deepEqual(aboutOf({ id: 'x', rows: [{ label: 'a' }], about: { group: SEQ } }), { group: SEQ });
+  assert.deepEqual(aboutOf(PLANNING), { run: RUN }, 'steps of one run: that run');
+  assert.deepEqual(aboutOf({ rows: [{ bind: { run: BUILD } }, { bind: { steps: BUILD } }, { bind: { files: BUILD } }, { label: 'w' }] }),
+    { run: BUILD }, 'run, steps and files of one run are that run; a written row does not count');
+  assert.deepEqual(aboutOf({ rows: [{ bind: { group: SEQ, each: true } }, { bind: { group: SEQ } }] }), { group: SEQ });
+  assert.equal(aboutOf({ rows: [{ bind: { run: BUILD } }, { bind: { run: RUN } }] }), null, 'two runs');
+  assert.equal(aboutOf({ rows: [{ bind: { run: MEMBER } }, { bind: { group: SEQ } }] }), null, 'a run and a sequence');
+  assert.equal(aboutOf(PLANS), null, 'written rows only');
+  assert.equal(aboutOf({ ...PLANS, about: {} }), null, 'a bad about reads as none');
+  assert.equal(aboutOf(null), null);
+  assert.equal(aboutOf({}), null);
 });
 
 test('view: text stays text', () => {

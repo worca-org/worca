@@ -99,10 +99,15 @@ export function setRunPrOutcome(pipelineId, outcome) {
 export function prAutoView(pipelineId) {
   const pa = readRunPrAuto(pipelineId);
   if (!pa) return null;
-  // Plan 04 C11: a run sequence's member shows the sequence's value; its own is never read.
+  // Plan 04 C11: a run sequence's member shows the sequence's value; its own is never read. A growing sequence (chat flow
+  // C15) counts build runs: its first build run is 1 of n, and its planning run says `plans: true` (position 0).
   const seq = sequenceOfPipeline(pipelineId);
   const v = seq ? readRunSequence(seq.id) : null;
-  if (v) return { ...pa, open: v.pr.open, source: { open: 'sequence' }, readOnly: true, sequence: { id: seq.id, title: seq.title, position: seq.position, total: seq.total } };
+  if (v) {
+    const position = v.grow ? seq.position - 1 : seq.position;
+    return { ...pa, open: v.pr.open, source: { open: 'sequence' }, readOnly: true,
+      sequence: { id: seq.id, title: seq.title, position, total: seq.total, ...(v.grow && position === 0 ? { plans: true } : {}) } };
+  }
   return { ...pa, readOnly: true };
 }
 

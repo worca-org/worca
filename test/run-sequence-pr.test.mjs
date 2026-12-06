@@ -60,6 +60,15 @@ test('sequencePrBody for the page\'s four with Invites skipped', () => {
   assert.equal(sequencePrBody(view, {}), sequencePrBody(view), 'no summaries reads as none');
 });
 
+test('sequencePrBody of a growing sequence: its planning run has no section and is not counted', () => {
+  const view = { title: 'Team accounts', members: [{ position: 1, title: 'Plan: Team accounts', state: 'done', run: 'p1', plans: true },
+    { position: 2, title: 'Roles', state: 'done', run: 'b2' }, { position: 3, title: 'Invites', state: 'done', run: 'b3' }] };
+  assert.equal(sequencePrBody(view, { 1: 'The plans.', 2: 'Roles done.', 3: 'Invites done.' }), [
+    'This pull request holds the 2 runs of “Team accounts”, each built on the one before.',
+    '## 1. Roles', 'Roles done.', '## 2. Invites', 'Invites done.',
+  ].join('\n\n'));
+});
+
 /** A sequence of the four with member k's run `pid(k)` known (`known` positions). */
 function made({ known = [1, 2, 3, 4], pr = { open: 'draft', mode: 'one' } } = {}) {
   const id = seqs.newSequenceId();
@@ -101,6 +110,27 @@ test('prAutoView for a member: the sequence\'s value, From the run sequence, rea
   assert.deepEqual(prAuto.prAutoView('c0000001'), { open: 'draft', source: { open: 'run' }, readOnly: true });
 });
 
+test('prAutoView in a growing sequence counts build runs: the first build run is 1 of 2, the planning run says plans', () => {
+  const id = seqs.newSequenceId();
+  const out = seqs.createRunSequence({ id, title: 'Team accounts', projectKey: 'k', projectDir: DIR, sourceBranch: 'main', pr: { open: 'draft', mode: 'one' },
+    actor: 'ana', now: T0, grow: { v: 1, workflowId: 'wf_build_plan', shared: {}, state: 'done', plans: 2 },
+    members: [{ title: 'Plan: Team accounts', request: { projectDir: DIR, title: 'Plan', prompt: 'Plan' } }] });
+  const t2 = scheduler.createTicket({ title: 'Roles', projectDir: DIR, request: {}, runAtMs: T0, now: T0 });
+  const t3 = scheduler.createTicket({ title: 'Invites', projectDir: DIR, request: {}, after: { kind: 'ticket', id: t2.id }, afterPolicy: 'hold', now: T0 });
+  const ins = getDb().prepare('INSERT INTO run_sequence_members (sequence_id, position, title, depends_on, request, ticket_id) VALUES (?, ?, ?, ?, ?, ?)');
+  ins.run(id, 2, 'Roles', '[]', '{}', t2.id);
+  ins.run(id, 3, 'Invites', '[2]', '{}', t3.id);
+  const pid = (k) => `${id.slice(4, 11)}${k}`;
+  for (const [k, ticket] of [[1, out.members[0].ticketId], [2, t2.id]]) {
+    seedPipelineRow({ id: pid(k), projectKey: 'k', status: 'done', startedAt: new Date(T0).toISOString() });
+    scheduler.markTicketFired(ticket, { pipelineId: pid(k), now: T0 });
+    getDb().prepare('UPDATE pipelines SET pr_auto = ? WHERE id = ?').run(JSON.stringify({ open: 'none', source: { open: 'project' } }), pid(k));
+  }
+  seqs.reconcileMemberPipelines();
+  assert.deepEqual(prAuto.prAutoView(pid(2)).sequence, { id, title: 'Team accounts', position: 1, total: 2 });
+  assert.deepEqual(prAuto.prAutoView(pid(1)).sequence, { id, title: 'Team accounts', position: 0, total: 2, plans: true });
+});
+
 /** openSequencePr's server paths, faked and recorded. */
 function fakes({ states, prs = {}, reviews = {}, result = null } = {}) {
   const w = { created: [], persisted: [], audits: [], watched: [], retryArgs: null };
@@ -140,6 +170,21 @@ test('openSequencePr: one PR from the last finished member whose branch is kept,
   assert.deepEqual(w.persisted.map(([id, pr]) => [id, pr.url]), [['b4', 'https://github.com/o/r/pull/9']]);
   assert.deepEqual(w.audits, [['b4', 'Shipped with its run sequence as one PR by ana: https://github.com/o/r/pull/9']]);
   assert.deepEqual(w.watched.map((o) => [o.prUrl, o.pipelineId, o.enabled, o.enabledBy]), [['https://github.com/o/r/pull/9', 'b3', true, 'ana']]);
+});
+
+test('openSequencePr of a growing sequence: the planning run is never the head and gets no record', async () => {
+  const view = { id: 'seq_0123456789ab', title: 'Team accounts', sourceBranch: 'main', members: [
+    { position: 1, title: 'Plan: Team accounts', state: 'done', run: 'p1', plans: true },
+    { position: 2, title: 'Roles', state: 'done', run: 'b2' }, { position: 3, title: 'Invites', state: 'done', run: 'b3' }] };
+  // Only the planning run's branch is kept: there is nothing to ship.
+  const none = fakes({ states: { p1: kept('p1'), b2: kept('b2', { branchKept: false }), b3: kept('b3', { branchKept: false }) } });
+  assert.deepEqual(await seqPr.openSequencePr(view, { actor: 'ana' }, none.deps), { ok: false, error: 'the runs committed no work' });
+  const w = fakes({ states: { p1: kept('p1'), b2: kept('b2'), b3: kept('b3') }, reviews: { p1: [{ kind: 'impl', cycle: 1, summary: 'plans' }] } });
+  const r = await seqPr.openSequencePr(view, { actor: 'ana' }, w.deps);
+  assert.equal(r.head, 3);
+  assert.deepEqual(w.persisted.map(([id]) => id), ['b2']);
+  assert.deepEqual(w.audits.map(([id]) => id), ['b2']);
+  assert.ok(!w.created[0].description.includes('Plan: Team accounts'));
 });
 
 test('openSequencePr: no kept branch is "the runs committed no work"; a refused PR is its error', async () => {

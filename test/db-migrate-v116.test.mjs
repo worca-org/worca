@@ -29,14 +29,14 @@ function v115File({ seed }) {
 }
 const notices = (db) => db.prepare("SELECT message FROM notifications WHERE title = 'Old Shaper work closed'").all();
 
-test('SCHEMA_VERSION is 116', () => {
-  assert.equal(SCHEMA_VERSION, 116);
+test('SCHEMA_VERSION is past 116 (117: chat flow, run_sequences.grow)', () => {
+  assert.ok(SCHEMA_VERSION >= 117);
 });
 
 test('a v115 database with no old work reaches 116 with no backup and no notice', () => {
   const file = v115File({ seed: false });
   const db = getDb();
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 116);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
   assert.ok(!existsSync(`${file}.pre-v116.bak`));
   assert.deepEqual(notices(db), []);
   assert.equal(db.prepare("SELECT 1 FROM store_meta WHERE key = 'old-shaper-closed'").get(), undefined);
@@ -45,7 +45,7 @@ test('a v115 database with no old work reaches 116 with no backup and no notice'
 test('with old work: the backup exists before the first change', () => {
   const file = v115File({ seed: true });
   const db = getDb();
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 116);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
   assert.equal(db.prepare("SELECT status FROM pipelines WHERE id = 'r_paused'").get().status, 'stopped');
   const bak = new DatabaseSync(`${file}.pre-v116.bak`, { readOnly: true });
   try {
@@ -85,7 +85,7 @@ test('a second start changes nothing', () => {
   migrate(db);
   _resetForTests();
   const again = getDb();
-  assert.equal(again.prepare('PRAGMA user_version').get().user_version, 116);
+  assert.equal(again.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
   assert.equal(JSON.stringify(['pipelines', 'scheduled_runs', 'schedules', 'shape_features', 'notifications', 'store_meta', 'pipeline_events']
     .map((t) => again.prepare(`SELECT * FROM ${t} ORDER BY 1`).all())), before);
 });

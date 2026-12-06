@@ -562,6 +562,8 @@ test('track_run: resolves an 8-hex id like get_run (pinned scope first), passes 
   const uuid = await tools.call('track_run', { id: '0f6e5d4c-1b2a-4c3d-8e9f-0a1b2c3d4e5f' });
   assert.deepEqual(uuid, { ok: true, tracked: { id: '0f6e5d4c-1b2a-4c3d-8e9f-0a1b2c3d4e5f', resolved: false } });
   assert.deepEqual(tools.list().find((d) => d.name === 'track_run').inputSchema.required, ['id']);
+  // Chat flow C18: the run's line and its card beside the chat, not the large live card.
+  assert.equal(tools.list().find((d) => d.name === 'track_run').description, 'Follow a run in this chat: puts the run\'s line into your reply and its card beside the chat (where it is, who works and on what, what it waits for), kept current while the user watches. Works for running, paused and finished runs. id is the run\'s 8-hex id; the app\'s live run id also works. Call it once per run per reply, only from your own turn.');
 });
 
 test('get_run_diff: protected basenames dropped, redaction, path filter, paging, archived/missing', async () => {
@@ -875,6 +877,26 @@ test('defaultToolDeps.listAttachments: thread-scoped, empty without a thread, []
       }
     } },
   ]);
+});
+
+test('chat flow C3: defaultToolDeps fails closed: an unreadable chat-app binding counts as bound, an unreadable chat as outside', async () => {
+  const card = { target: 'project', projectKey: 'demo-00000001', projectDir: '/p/demo', workflowId: 'wf_default' };
+  const t = createThread();
+  const prev = process.env.WORCA_HOME;
+  const blocked = join(tmpDir('worca-ask-verdict-'), 'not-a-dir');
+  writeFileSync(blocked, 'x');   // getDb() mkdirSync's the home first: a FILE there throws
+  const broken = (fn) => {
+    closeDb();
+    process.env.WORCA_HOME = blocked;
+    try { return fn(); } finally { process.env.WORCA_HOME = prev; closeDb(); }
+  };
+  const bound = broken(() => defaultToolDeps({ threadId: t.id }));
+  assert.equal(bound.channelBound, true);
+  assert.deepEqual(bound.startVerdict({ card, input: {}, origin: 'person' }), { start: 'card', code: 'channel', why: '' });
+  const deps = defaultToolDeps({ threadId: t.id });
+  assert.equal(deps.channelBound, false, 'precondition: read while the store opens');
+  assert.deepEqual(broken(() => deps.startVerdict({ card, input: {}, origin: 'person' })),
+    { start: 'card', code: 'outside', why: 'This chat read a web page or another outside source, so it asks first.' });
 });
 
 test('propose_run refuses commentIds from another project and says so', async () => {
@@ -1412,9 +1434,17 @@ test('propose_run has no shape and no assess, and pr describes no slices', async
   const today = schemaOf({});
   assert.deepEqual(Object.keys(today.properties), ['projectKey', 'workspaceId', 'noProject', 'workflowId', 'presetId', 'brief', 'source', 'plan', 'title', 'guardrailsId', 'tags', 'memoryScope',
     'engine', 'execEnv', 'sourceBranch', 'featureBranch', 'sameAsSource', 'note', 'nodes', 'attachmentIds', 'sourceBranchByKey', 'commentIds', 'pr',
-    'when', 'every', 'until', 'count', 'overlap', 'maxFailures', 'after', 'afterPolicy', 'sourceFromPrevious', 'replaces'], 'the schema');
+    'when', 'every', 'until', 'count', 'overlap', 'maxFailures', 'after', 'afterPolicy', 'sourceFromPrevious', 'replaces', 'size', 'confirm'], 'the schema');
   assert.deepEqual(today.required, ['brief']);
   assert.equal(today.additionalProperties, false);
+  // Chat flow C13: the counts, refused past their limits (the tool child imports nothing: the numbers are pinned here).
+  const { TASK_SIZE_LIMITS } = await import('../src/shared/task-size.mjs');
+  const size = today.properties.size;
+  assert.deepEqual([size.type, size.additionalProperties, size.required], ['object', false, ['parts', 'areas', 'unknowns', 'risk']]);
+  assert.deepEqual(Object.keys(size.properties), ['parts', 'areas', 'unknowns', 'risk', 'person']);
+  assert.deepEqual([size.properties.parts.minimum, size.properties.parts.maximum, size.properties.areas.minimum, size.properties.areas.maximum],
+    [1, TASK_SIZE_LIMITS.parts, 1, TASK_SIZE_LIMITS.areas]);
+  assert.deepEqual([size.properties.unknowns.enum, size.properties.risk.enum, size.properties.person.enum], [['none', 'some', 'many'], ['low', 'high'], ['plan', 'run']]);
   for (const deps of [{}, { perspectiveKeys: PERSPECTIVE_KEYS }, { perspectiveKeys: [] }]) {
     const s = schemaOf(deps);
     assert.equal('shape' in s.properties, false);
@@ -1599,4 +1629,67 @@ test('get_schedule: a run sequence member shows after.policy hold, and the tool 
   assert.equal(got.when, 'after another run');
   const def = t.list().find((d) => d.name === 'get_schedule');
   assert.match(def.description, /hold \(a run of a run sequence: it waits while the run before it failed or stopped, and only its sequence changes it\)/);
+});
+
+test('chat flow C3: propose_run says Worca starts it by itself or makes a card, takes confirm, and its answer carries start', async () => {
+  const asked = [];
+  let verdict = { start: 'now' };
+  const deps = { ...fake, turnOrigin: 'person', startVerdict: (a) => { asked.push(a); return verdict; },
+    validateProposal: async (input) => (input.brief === 'bad' ? { ok: false, errors: ['nope'] } : { ok: true, card: { brief: input.brief } }) };
+  const t = createAskTools(deps);
+  const def = t.list().find((d) => d.name === 'propose_run');
+  assert.ok(def.description.startsWith('Propose a pipeline run. Worca starts it by itself when the person asked for the work in their message (the answer says start "now"); otherwise it becomes a card the person starts (start "card", with why). Exactly one of projectKey'), def.description);
+  assert.ok(!def.description.includes('for the user to confirm'), 'no click is assumed');
+  assert.ok(def.description.includes('Returns {ok:true, card, start} or {ok:false, errors}'));
+  assert.equal(def.inputSchema.properties.confirm.type, 'string');
+  // C3's sentence, then the form and where the cases live: no narrower list of its own (rule 3 holds the whole list).
+  assert.equal(def.inputSchema.properties.confirm.description,
+    'Say why the person must see the card before anything runs. One line, at most 120 characters, shown on the card; rule 3 says when to pass it');
+  assert.ok(def.inputSchema.properties.commentIds.description.includes('once the run actually starts'));
+  assert.ok(!def.inputSchema.properties.commentIds.description.includes('confirms the card'));
+  assert.ok(def.inputSchema.properties.attachmentIds.description.includes('when it starts'));
+  assert.ok(!def.inputSchema.properties.attachmentIds.description.includes('when the user starts it'));
+  assert.deepEqual(await t.call('propose_run', { projectKey: 'demo-00000001', brief: 'b' }), { ok: true, card: { brief: 'b' }, start: 'now' });
+  assert.deepEqual(asked[0], { card: { brief: 'b' }, input: { projectKey: 'demo-00000001', brief: 'b' }, origin: 'person' });
+  verdict = { start: 'card', code: 'outside', why: 'This chat read a web page or another outside source, so it asks first.' };
+  deps.turnOrigin = 'event';   // read at the call: mcp-stdio.mjs sets it after the tools are built
+  assert.deepEqual(await t.call('propose_run', { projectKey: 'demo-00000001', brief: 'b' }),
+    { ok: true, card: { brief: 'b' }, start: 'card', why: 'This chat read a web page or another outside source, so it asks first.' });
+  assert.equal(asked[1].origin, 'event');
+  verdict = { start: 'card', code: 'setting', why: '' };
+  assert.deepEqual(await t.call('propose_run', { projectKey: 'demo-00000001', brief: 'b' }), { ok: true, card: { brief: 'b' }, start: 'card', why: '' });
+  assert.deepEqual(await t.call('propose_run', { projectKey: 'demo-00000001', brief: 'bad' }), { ok: false, errors: ['nope'] });
+  assert.equal(asked.length, 3, 'a refusal asks no verdict');
+  // A verdict that throws keeps the plain answer: the parent decides anyway.
+  const t2 = createAskTools({ ...deps, startVerdict: () => { throw new Error('db gone'); } });
+  assert.deepEqual(await t2.call('propose_run', { projectKey: 'demo-00000001', brief: 'b' }), { ok: true, card: { brief: 'b' } });
+});
+
+test('chat flow C3: defaultToolDeps builds startVerdict from the setting, the channel and the chat\'s mark', async () => {
+  const settings = await import('../src/core/settings.mjs');
+  const store = await import('../src/core/ask/store.mjs');
+  const card = { target: 'project', projectKey: 'demo-00000001', projectDir: '/p/demo', workflowId: 'wf_default' };
+  const t = createThread();
+  const deps = defaultToolDeps({ threadId: t.id });
+  assert.equal(typeof deps.startVerdict, 'function');
+  assert.equal(deps.channelBound, false);
+  assert.deepEqual(deps.startVerdict({ card, input: {}, origin: 'person' }), { start: 'now' });
+  assert.deepEqual(deps.startVerdict({ card, input: {}, origin: 'run-event' }), { start: 'card', code: 'event', why: '' });
+  assert.deepEqual(deps.startVerdict({ card, input: { confirm: 'drops a table' }, origin: 'person' }), { start: 'card', code: 'confirm', why: 'drops a table' });
+  store.markReadOutside(t.id);
+  assert.equal(deps.startVerdict({ card, input: {}, origin: 'person' }).code, 'outside', 'the mark is read at the call');
+  const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const home = mkdtempSync(join(tmpdir(), 'worca-cc-tooldeps-home-'));
+  try {
+    process.env.HOME = home; process.env.USERPROFILE = home;
+    settings.setChatPrefs({ runStart: 'ask' });
+    const t2 = createThread();
+    assert.deepEqual(defaultToolDeps({ threadId: t2.id }).startVerdict({ card, input: {}, origin: 'person' }), { start: 'card', code: 'setting', why: '' });
+  } finally {
+    for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    const { rmSync } = await import('node:fs');
+    rmSync(home, { recursive: true, force: true });
+  }
 });

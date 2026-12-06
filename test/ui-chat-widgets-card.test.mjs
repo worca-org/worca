@@ -107,7 +107,7 @@ test('card: a row without opens is a div; no mark keeps an empty box', () => {
 });
 
 test('card: marks are the shared dot', () => {
-  const marks = ['done', 'work', 'ask', 'wait', 'failed'];
+  const marks = ['done', 'work', 'ask', 'wait', 'failed', 'todo'];
   const withWord = plans({ rows: marks.map((m) => ({ mark: m, text: m, end: '2 of 3', child: false, opens: null })) });
   const noWord = plans({ rows: marks.map((m) => ({ mark: m, text: m, end: '', child: false, opens: null })) });
   const dots = (view) => rowsOf(paintWidget(doc, null, view, calls().handlers))
@@ -120,19 +120,20 @@ test('card: marks are the shared dot', () => {
   assert.ok(a[2].classList.contains('is-amber') && a[2].classList.contains('has-sym'));
   assert.ok(a[3].classList.contains('is-grey-ring'));
   assert.ok(a[4].classList.contains('is-red') && a[4].classList.contains('has-sym'));
-  assert.deepEqual(a.map((d) => d.dataset.state), ['ready', 'working', 'needs-you', 'waiting', 'failed'], 'Δ1: a mark carries its state');
+  assert.ok(a[5].classList.contains('is-todo') && !a[5].classList.contains('has-sym'), 'chat flow C9: todo is the dashed ring');
+  assert.deepEqual(a.map((d) => d.dataset.state), ['ready', 'working', 'needs-you', 'waiting', 'failed', 'todo'], 'Δ1: a mark carries its state');
   // Followed by an end word: hidden, done included (Δ4a); ask and failed stay named.
-  assert.deepEqual(a.map((d) => d.getAttribute('aria-hidden')), ['true', 'true', null, 'true', null]);
+  assert.deepEqual(a.map((d) => d.getAttribute('aria-hidden')), ['true', 'true', null, 'true', null, 'true']);
   assert.equal(a[2].getAttribute('role'), 'img');
   assert.equal(a[2].getAttribute('aria-label'), 'Needs you');
   assert.equal(a[4].getAttribute('role'), 'img');
   assert.equal(a[4].getAttribute('aria-label'), 'Failed');
 
   const b = dots(noWord);
-  assert.deepEqual(b.map((d) => d.getAttribute('aria-label')), ['Done', 'Working', 'Needs you', 'Waiting', 'Failed'],
+  assert.deepEqual(b.map((d) => d.getAttribute('aria-label')), ['Done', 'Working', 'Needs you', 'Waiting', 'Failed', 'Not started'],
     'a mark with end "" has a spoken name');
   assert.ok(b.every((d) => d.getAttribute('role') === 'img' && !d.hasAttribute('aria-hidden')));
-  assert.deepEqual(b.map((d) => d.dataset.state), ['ready', 'working', 'needs-you', 'waiting', 'failed']);
+  assert.deepEqual(b.map((d) => d.dataset.state), ['ready', 'working', 'needs-you', 'waiting', 'failed', 'todo']);
 
   const unknown = plans({ rows: [{ mark: 'odd', text: 'x', end: '', child: false, opens: null }] });
   assert.equal(rowsOf(paintWidget(doc, null, unknown, calls().handlers))[0].querySelector('.chat-widget-mark').children.length, 0,
@@ -327,4 +328,36 @@ test('card: a held button still reports its click; the column decides (Δ2)', ()
   const el = paintWidget(doc, null, plans({ buttons: [btn('build-all', 'Build all in a row', 'waiting')] }), handlers);
   buttonsOf(el)[0].click();
   assert.deepEqual(log, [['press', 'plans', btn('build-all', 'Build all in a row', 'waiting')]]);
+});
+
+// ---- a row's piece (chat flow C20): painted by chat/widget-pieces.mjs, the box the row's first part ----
+
+const pieceRow = (piece, extra = {}) => ({ mark: null, text: 'Tasks', end: '', child: false, opens: null, piece, ...extra });
+
+test('card: a row\'s piece (chat flow C20) is its first part; a repaint keeps it in place, swaps its kind, and drops it', () => {
+  const ring = (done) => plans({ sub: '', rows: [pieceRow({ kind: 'ring', done, total: 8 }, { opens: { run: 'p_1' }, text: 'Built' })] });
+  const opened = [];
+  const el = paintWidget(doc, null, ring(5), { open: (target) => opened.push(target) });
+  const [row] = rowsOf(el);
+  assert.equal(row.tagName, 'BUTTON');
+  assert.equal(row.dataset.piece, 'ring');
+  assert.equal(row.getAttribute('aria-label'), 'Open Built');
+  const svg = row.querySelector('.chat-widget-piece > svg');
+  assert.equal(svg.getAttribute('aria-label'), '5 of 8');
+  paintWidget(doc, el, ring(6), { open: (target) => opened.push(target) });
+  assert.equal(rowsOf(el)[0], row, 'the same row');
+  assert.equal(row.querySelector('svg'), svg, 'the same svg');
+  assert.equal(svg.getAttribute('aria-label'), '6 of 8');
+  svg.dispatchEvent(new doc.defaultView.MouseEvent('click', { bubbles: true }));
+  assert.deepEqual(opened, [{ run: 'p_1' }], 'a press on the picture opens what the row opens');
+  paintWidget(doc, el, plans({ sub: '', rows: [pieceRow({ kind: 'clock', since: new Date().toISOString() }, { opens: { run: 'p_1' }, text: 'Built' })] }), {});
+  assert.equal(row.dataset.piece, 'clock');
+  assert.equal(row.querySelector('.chat-piece-ring'), null, 'the ring went');
+  assert.ok(row.querySelector('.chat-widget-end .ic svg'), 'the chevron stays');
+  assert.equal(row.querySelector('.chat-piece-clock').textContent, '0:00');
+  paintWidget(doc, el, plans({ sub: '', rows: [pieceRow(null, { opens: { run: 'p_1' }, text: 'Built' })] }), {});
+  assert.equal(rowsOf(el)[0], row);
+  assert.equal(row.hasAttribute('data-piece'), false);
+  assert.equal(row.querySelector('.chat-widget-piece'), null);
+  assert.deepEqual([...row.children].map((n) => n.className), ['chat-widget-mark', 'chat-widget-text', 'chat-widget-end']);
 });

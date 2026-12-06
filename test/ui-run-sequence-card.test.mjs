@@ -380,3 +380,170 @@ test('the panel: a started run-sequence card is never a run progress card, regis
   assert.equal(ctx.doc.querySelector('.ask-rc'), null, 'no progress card for a sequence block');
   ctx.panel.destroy();
 });
+
+// Chat flow C4 (p5-t2): a sequence card Worca is starting by itself (`starting`) and one it held (`held`): the same two
+// looks as the run proposal card. A cleared key stays stored as null, so the card reads both keys for truth.
+const HELD = Object.freeze({ code: 'outside', why: 'This chat read a web page or another outside source, so it asks first.' });
+
+test('starting draws the line with the word Starting and no button; the door\'s flip with its id becomes the row', async () => {
+  const view = { id: SEQ_ID, title: 'Team invites and billing', state: 'working', members: [{ position: 1, run: 'p_m1' }] };
+  const c = await paint(SEQ, { readSequence: () => view }, { starting: true });
+  const line = c.q('.rpc-line[data-line="started"]');
+  assert.ok(line, 'the one line, as a started card draws it');
+  assert.equal(line.querySelector('.rpc-line-word').textContent, 'Starting');
+  assert.equal(line.querySelector('.rpc-line-title').textContent, 'Team invites and billing');
+  assert.equal(line.dataset.text, 'Starting');
+  assert.equal(line.dataset.state, 'starting');
+  const dot = line.querySelector('.status-dot');
+  assert.ok(dot && dot.classList.contains('is-peach') && dot.classList.contains('is-pulse'), 'the starting dot');
+  assert.equal(line.querySelector('button, a'), null, 'no View runs while Worca starts it');
+  assert.equal(c.q('.rpc-full').hidden, true, 'no Start, Decline or More');
+  assert.equal(c.el.dataset.state, 'starting');
+  assert.deepEqual(c.rec.reads, [], 'nothing to read yet');
+  c.made.handle.blockChanged(block(SEQ, { state: 'started', sequenceId: SEQ_ID, starting: null, held: null }));
+  await settle();
+  const row = c.q('.rpc-line[data-line="started"]');
+  assert.notEqual(row, line, 'the line is built again once starting clears');
+  assert.deepEqual(c.rec.reads, [SEQ_ID]);
+  assert.equal(c.q('.rpc-line-word').textContent, 'Working');
+  const act = c.q('.rpc-line-act');
+  assert.equal(act.textContent, 'View runs');
+  assert.equal(act.getAttribute('href'), `#group/${SEQ_ID}`);
+  c.made.dispose();
+});
+
+test('held.why is on the extra line: amber, with its icon, after a refusal and before Pick a branch', async () => {
+  const c = await paint(SEQ, { startSequence: () => ({ ok: false, status: 400, error: 'This card already names its branch.' }) }, { held: { ...HELD } });
+  const x = c.q('.rpc-extra');
+  assert.equal(x.textContent, HELD.why);
+  assert.ok(x.classList.contains('is-warn'));
+  assert.ok(x.querySelector('svg'), 'the amber line keeps its icon');
+  assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), null, 'a held card can be started');
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.q('.rpc-extra').textContent, 'This card already names its branch.', 'a refusal comes first');
+  const gate = { ...DEFAULTS, chatSourceBranch: { mode: 'require', source: 'project', needs: ['acme-web'] } };
+  const p = await paint({ ...SEQ, sourceBranch: null }, { runDefaults: () => gate }, { held: { ...HELD } });
+  assert.equal(p.q('.rpc-extra').textContent, HELD.why);
+  assert.equal(p.q('.rpc-start').getAttribute('aria-disabled'), 'true', 'the pick still holds Start');
+  // Starting that clears into held: the four lines again, with the reason.
+  const s = await paint(SEQ, {}, { starting: true });
+  s.made.handle.blockChanged(block(SEQ, { starting: null, held: { code: 'refused', why: 'Not started by itself: This card is being started.' } }));
+  await settle();
+  assert.equal(s.q('.rpc-line'), null);
+  assert.equal(s.q('.rpc-full').hidden, false);
+  assert.equal(s.q('.rpc-extra').textContent, 'Not started by itself: This card is being started.');
+  assert.equal((await paint(SEQ, {}, { held: null })).q('.rpc-extra'), null);
+  assert.equal((await paint(SEQ, {}, { held: { code: 'setting', why: '' } })).q('.rpc-extra'), null);
+});
+
+test('a click that starts a held card clears its line', async () => {
+  let release;
+  const c = await paint(SEQ, { startSequence: () => new Promise((r) => { release = r; }) }, { held: { ...HELD } });
+  assert.equal(c.q('.rpc-extra').textContent, HELD.why);
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.q('.rpc-extra'), null, 'the press clears the held line');
+  assert.equal(startLabel(c), 'Starting…');
+  release({ ok: true, id: SEQ_ID });
+  await settle();
+  assert.equal(c.q('.rpc-extra'), null);
+  c.made.handle.blockChanged(block(SEQ, { state: 'started', sequenceId: SEQ_ID, starting: null, held: null }));
+  await settle();
+  assert.ok(c.q('.rpc-line[data-line="started"] .rpc-line-act'));
+  c.made.handle.blockChanged(block(SEQ, { starting: null, held: null }));
+  await settle();
+  assert.equal(c.q('.rpc-extra'), null);
+  c.made.dispose();
+});
+
+// Chat flow C16 (p6-t2): a plans-first card. Its one member is the planning run and its top-level workflow is the build
+// workflow's. Every reader of the member count says "plans first", never "1 run".
+const PF_BRIEF = 'Add team invites: invite by email, an accept page, roles and seat limits. An invite expires after seven days, '
+  + 'a resend makes a new link, and pending invites count as seats.';
+const PF = Object.freeze({
+  type: 'run-sequence', title: 'Team invites', projectKey: 'worca-00000001', projectName: 'worca', projectDir: '/repos/worca',
+  workflowId: 'wf_build_it', workflowName: 'Build a plan', steps: ['Implementer', 'Reviewer'], sourceBranch: 'dev',
+  pr: { open: null, mode: 'one' }, named: [],
+  plansFirst: { workflowId: 'wf_plan_it', workflowName: 'Plan it', steps: ['Split', 'Plan', 'Sweep'] },
+  members: [{ position: 1, title: 'Plan: Team invites', brief: PF_BRIEF, workflowId: 'wf_plan_it', dependsOn: [] }],
+});
+const RUN_COUNT = /\b\d+ runs?\b/;
+/** Everything a person reads or hears on the card: its text, every label and every title. */
+const spoken = (el) => [el.textContent, ...[el, ...el.querySelectorAll('*')]
+  .flatMap((n) => ['aria-label', 'title'].map((a) => n.getAttribute(a) || ''))].join('\n');
+
+test('plans first: the title, the brief with More, "worca · plans first, then Build a plan", the branch line, Start; no "1 run"', async () => {
+  const c = await paint(PF);
+  assert.equal(c.el.getAttribute('aria-label'), 'Proposal, plans first: Team invites');
+  assert.equal(c.q('.rpc-title').textContent, 'Team invites');
+  const brief = c.q('.rpc-brief');
+  assert.equal(brief.textContent, PF_BRIEF, "the planning run's brief");
+  assert.equal(c.q('.rpc-seq-plans'), null, 'no list of plans: none is written yet');
+  assert.equal(c.q('.rpc-members'), null);
+  const more = c.q('.rpc-more');
+  assert.equal(more.getAttribute('aria-controls'), brief.id);
+  assert.equal(more.getAttribute('aria-expanded'), 'false');
+  click(more);
+  assert.ok(c.el.hasAttribute('data-expanded'), 'More opens the whole brief');
+  assert.equal(more.textContent, 'Less');
+  assert.equal(more.getAttribute('aria-expanded'), 'true');
+  click(more);
+  assert.equal(c.el.hasAttribute('data-expanded'), false);
+  assert.equal(more.textContent, 'More');
+  assert.equal(metaText(c), 'worca · plans first, then Build a plan');
+  assert.equal(c.qa('.rpc-steps i').length, 2, "the build workflow's step dots");
+  assert.equal(c.q('.rpc-branch-from').textContent, 'dev');
+  assert.equal(c.q('.rpc-seq-branches').textContent, 'a branch per plan, each on the one before');
+  assert.equal(c.q('.rpc-branch').title, 'dev → a branch per plan, each on the one before');
+  assert.deepEqual(c.qa('.rpc-actions button').map((b) => b.textContent), ['Decline', 'Start']);
+  assert.doesNotMatch(spoken(c.el), RUN_COUNT);
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.deepEqual(c.rec.starts, [{ id: 'card_00a0c501', opts: {} }]);
+  assert.deepEqual(c.rec.announced, ['Starting: plans first']);
+  assert.equal(startLabel(c), 'Starting…');
+  // A short brief has no More; a card with no title is the planning run's.
+  const short = await paint({ ...PF, title: '', members: [{ ...PF.members[0], brief: 'Add team invites.' }] });
+  assert.equal(short.q('.rpc-more'), null);
+  const box = short.q('.rpc-brief');
+  const size = { client: 32, scroll: 48 };
+  Object.defineProperty(box, 'clientHeight', { get: () => size.client });
+  Object.defineProperty(box, 'scrollHeight', { get: () => size.scroll });
+  short.made.handle.relayout();
+  assert.equal(short.q('.rpc-more').getAttribute('aria-controls'), box.id, 'a narrow card: the clamped brief overflows, More shows');
+  size.scroll = 32;
+  short.made.handle.relayout();
+  assert.equal(short.q('.rpc-more'), null, 'wide again: it fits, More goes');
+  assert.equal(short.q('.rpc-title').textContent, 'Plan: Team invites');
+  assert.equal(short.el.getAttribute('aria-label'), 'Proposal, plans first: Plan: Team invites');
+});
+
+test('plans first answered: the sequence line (Planning, the title, View runs); Declined and Undo; no "1 run"', async () => {
+  const view = { id: SEQ_ID, title: 'Team invites', state: 'working', pr: null, grow: { state: 'planning', workflowId: 'wf_plan_it' },
+    members: [{ position: 1, title: 'Plan: Team invites', state: 'working', run: 'p_m1', plans: true }] };
+  const c = await paint(PF, { readSequence: () => view }, { state: 'started', sequenceId: SEQ_ID });
+  assert.equal(c.q('.rpc-line-word').textContent, 'Planning');
+  assert.equal(c.q('.rpc-line-title').textContent, 'Team invites');
+  assert.equal(c.q('.rpc-line-act').textContent, 'View runs');
+  assert.doesNotMatch(spoken(c.el), RUN_COUNT);
+  c.made.dispose();
+  // Declined with the brief open: the line, then Undo brings back the card with the brief closed.
+  const d = await paint(PF);
+  click(d.q('.rpc-more'));
+  click(d.q('.rpc-decline'));
+  await settle();
+  d.made.handle.blockChanged(block(PF, { state: 'dismissed' }));
+  assert.equal(d.q('.rpc-line-word').textContent, 'Declined');
+  assert.equal(d.q('.rpc-line-title').textContent, 'Team invites');
+  assert.equal(d.el.hasAttribute('data-expanded'), false);
+  assert.equal(d.q('.rpc-more').textContent, 'More');
+  assert.doesNotMatch(spoken(d.el), RUN_COUNT);
+  d.made.handle.blockChanged(block(PF));
+  assert.equal(d.q('.rpc-line'), null);
+  assert.equal(d.q('.rpc-full').hidden, false);
+  assert.equal(startLabel(d), 'Start');
+  // A card with no title: its line names the planning run.
+  const untitled = await paint({ ...PF, title: '' }, {}, { state: 'dismissed' });
+  assert.equal(untitled.q('.rpc-line-title').textContent, 'Plan: Team invites');
+});

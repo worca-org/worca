@@ -64,7 +64,7 @@ function makeCtx(over = {}) {
     confirm: async () => true,
     runStore,
     runLinkFor: () => (over.link === undefined ? { runId: RUN_ID, pipelineId: PID } : over.link),
-    openRunPanel: (ref, opts) => rec.opened.push({ ref, opts }),
+    openRun: (ref, opts) => rec.opened.push({ ref, opts }),
     revealCard: (id) => { rec.revealed.push(id); return true; },
     openSchedules: (tab) => rec.schedules.push(tab),
     fetch: async (url) => { rec.fetches.push(url); const r = over.fetch ? over.fetch(url) : { status: 404, body: {} };
@@ -91,7 +91,7 @@ test('the handle takes a state change in place (statesInPlace)', async () => {
   assert.equal(c.line(), null, 'a proposed card has no line');
 });
 
-test('started: the dot and word of runModel (Working), the title, View run calls openRunPanel with runId and pipelineId', async () => {
+test('started: the dot and word of runModel (Working), the title, View run calls openRun with runId and pipelineId', async () => {
   const runs = new Map([[RUN_ID, liveSnap('running')]]);
   const c = await paint(PROJECT_CARD, { state: 'started', runId: RUN_ID }, { runs });
   assert.equal(c.el.dataset.state, 'started');

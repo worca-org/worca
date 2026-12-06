@@ -88,6 +88,14 @@ test('the docked composer keeps its room: the jump pill rides the dock, toasts c
   assert.match(css, /@media \(max-width:360px\)\{\n {2}\.chat-page \.ask-composer-row\{gap:4px;\}\n {2}\.chat-page \.ask-composer-row > \.ask-meter\{display:none;\}\n\}/, '320px: the row fits');
 });
 
+// Moved from the removed run panel's view test (C14): the conversation's own container and its width trims live in
+// chat/chat-shell.css now, whatever squeezes the conversation (the tool panel with the chats list, the widget column).
+test('the conversation is a container: its composer drops what a phone drops at 520px, and the meter at 420px', () => {
+  assert.match(css, /\.chat-page \.chat-convo\{container:chat-convo \/ inline-size;\}/, 'the conversation is a container whatever squeezes it');
+  assert.match(css, /@container chat-convo \(max-width:520px\)\{\s*\.chat-page \.ask-meter-cost,\.chat-page \.ask-voice-caret,\.chat-page \.ask-model-btn-effort\{display:none;\}/, 'its composer drops what a phone drops');
+  assert.match(css, /@container chat-convo \(max-width:420px\)\{[^}]*\}\s*\.chat-page \.ask-composer-row > \.ask-meter\{display:none;\}/);
+});
+
 test('reduced motion: the Chat page blanket replaced the dock blanket, right before the run-shell one', () => {
   assert.match(css, /\n {2}\.chat-page \*\{animation:none !important;\}\n {2}\.run-shell \*\{animation:none !important;\}/);
 });
@@ -105,9 +113,8 @@ test('the Chat row dot rides the rail corner; the logo links show a focus ring',
   assert.match(ruleBody('.brand a.logo-mark:focus-visible'), /outline:2px solid var\(--ink\)/);
 });
 
-test('the composer buttons keep their size, the run panel slot hides, cards measure the transcript, the empty lead row takes no room, the rail dot', () => {
+test('the composer buttons keep their size, cards measure the transcript, the empty lead row takes no room, the rail dot', () => {
   assert.equal(ruleBody('.chat-page .ask-composer-row > :is(.btn,.ask-meter,.ask-model-btn,.ask-voice,.ask-composer-ext):not(.ask-scope-btn)'), 'flex:none;', 'Send never shrinks out of the box (v2), nor a design\'s Point and gear (they lay over the model name); the scope button is a .btn too and must stay shrinkable');
-  assert.equal(ruleBody('.chat-panel[hidden]'), 'display:none;', '.chat-panel{display:flex} would beat [hidden]: an empty bordered slot');
   assert.equal(ruleBody('.chat-convo .ask-transcript'), 'container-type:inline-size;isolation:isolate;scrollbar-gutter:stable both-edges;', '100cqi = the transcript width; the dock clearance lives on the direct-child rule only');
   assert.equal(ruleBody('.chat-convo > .ask-transcript'), 'padding-bottom:var(--chat-dock-fade);margin-bottom:var(--chat-dock-h,120px);scrollbar-width:auto;scrollbar-color:auto;', 'the scrollport ends at the dock\'s top; the fade band overlays its last 32px');
   assert.equal(ruleBody('.chat-convo .ask-msg > :is(.ask-card,.ask-card-stub)'), null, 'no card width rule (#959)');
@@ -124,7 +131,8 @@ test('the mockup look (2026-10-10, corners and shadows per the runs redesign): t
   assert.equal(ruleBody('.chat-dock > .ask-jump,.chat-dock > .ask-composer > *'), 'pointer-events:auto;', 'only the composer\'s own parts take the pointer');
   assert.match(ruleBody('.chat-dock::before'), /^content:"";position:absolute;left:var\(--chat-scrollbar-w\);right:var\(--chat-scrollbar-w\);bottom:0;top:calc\(-1 \* var\(--chat-dock-fade\)\);background:linear-gradient\(/);
   assert.equal(ruleBody('.chat-convo .ask-msg .ask-card'), 'animation:none;', 'the row rises, never the card in it (#959)');
-  assert.equal(ruleBody('.ask-card.chat-rc'), 'gap:0;border-radius:var(--r-card);');
+  // The large run card left in chat flow plan C18 (a run in the chat is one line): no rule is left for its root.
+  assert.equal(ruleBody('.ask-card.chat-rc'), null);
   assert.doesNotMatch(css, /--shadow-card\b/, 'the resting card shadow token is gone');
   assert.doesNotMatch(css, /--shadow-glass\b/, 'and so is the composer\'s');
   assert.equal(ruleBody('.chat-head-btn.chat-history-toggle'), 'width:32px;height:32px;border-radius:var(--r-sm);', 'the menu toggle\'s square (.side-toggle)');
@@ -136,6 +144,9 @@ test('History: the Chats column\'s host, a push column that turns into an overla
   assert.match(css, /\n\.chat-history\{flex:0 0 264px;width:264px;/, 'the base rule (ruleBody would find the earlier closed-state rule first)');
   assert.equal(ruleBody('.chat-page[data-history="closed"] .chat-history'), 'display:none;');
   assert.match(css, /@media \(max-width:1099px\)\{\n {2}\.chat-history\{position:absolute;top:0;bottom:0;left:0;z-index:6;width:min\(300px,86vw\);/);
+  // ask-panel.mjs mirrors the breakpoint in JS (overlayMode) and does not export it: keep the two equal.
+  const ask = readFileSync(new URL('../ui/public/ask-panel.mjs', import.meta.url), 'utf8');
+  assert.match(ask, /\nconst HISTORY_OVERLAY_BELOW = 1100;\n/, 'the overlay starts below 1100px in JS as in the CSS (max-width:1099px)');
   assert.match(css, /\.chat-scrim:not\(\[hidden\]\)\{display:block;position:absolute;inset:0;z-index:5;background:var\(--scrim-soft\);\}/);
   assert.doesNotMatch(bare, /\.ask-pop-threads\b/);
   // #952: the old History rows, search and labelled New chat went with the chatsColumn flag.

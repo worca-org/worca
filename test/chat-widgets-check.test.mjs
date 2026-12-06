@@ -32,6 +32,10 @@ const C2 = [
   ["proposal_too_long", {"bid":"build-all","n":4001}, "The proposal on the button \"build-all\" is too long (4,001 characters; the limit is 4,000). Point at a file with plan instead of pasting text."],
   ["proposal_refused", {"bid":"build-all","id":"plans","reason":["no such run: 3f9a1c2e"]}, "The button \"build-all\" of \"plans\" carries a proposal that does not hold: no such run: 3f9a1c2e."],
   ["show_not_asked", {}, "Only the person can bring back a widget they hid. Do it when they ask for it in a message."],
+  ["bad_about", {"id":"plans"}, "The widget \"plans\" can be about one run ({ \"run\": id }) or one run sequence ({ \"group\": id })."],
+  ["about_missing", {"id":"plans"}, "The widget \"plans\" is about a run or a run sequence this chat cannot reach."],
+  // Chat flow C20: a written row's piece.
+  ["bad_piece", {"n":2,"id":"plans"}, "Row 2 of \"plans\" has a piece that does not hold: cells is 1 to 24 of done, work, wait, failed; ring is { done, total }; changes is { added, removed, files }; clock is { since } or { until } with a time."],
 ];
 
 test('every refusal text is the table\'s, filled in', () => {
@@ -40,7 +44,7 @@ test('every refusal text is the table\'s, filled in', () => {
     assert.equal(e.code, code);
     assert.equal(e.message, message, code);
   }
-  assert.equal(new Set(C2.map(([c]) => c)).size, 23, 'every code of C2 is in the table');
+  assert.equal(new Set(C2.map(([c]) => c)).size, 26, 'every code of C2 is in the table, C11\'s two and C20\'s one');
 });
 
 test('a refused proposal\'s reason: the errors joined with "; ", one full stop at the end', () => {
@@ -57,6 +61,7 @@ test('a refusal names where it is: widget, row from 1, button', () => {
   assert.equal(b.button, 'go');
   assert.equal(b.row, undefined);
   assert.equal(widgetError('too_many_rows', { id: 'x', n: 13 }).row, undefined, 'a count is not a row');
+  assert.equal(widgetError('bad_piece', { n: 2, id: 'x' }).row, 2, 'chat flow C20: bad_piece is a row code');
   assert.equal(widgetError('too_many_widgets', { n: 7 }).widget, undefined);
 });
 
@@ -219,6 +224,89 @@ test('rows', () => {
   assert.equal(second.errors[0].message.startsWith('Row 2 of "x"'), true, 'rows are numbered from 1');
 });
 
+// Chat flow C20: a written row may carry one picture beside its label.
+const PIECE_TEXT = 'Row 1 of "x" has a piece that does not hold: cells is 1 to 24 of done, work, wait, failed; ring is { done, total }; changes is { added, removed, files }; clock is { since } or { until } with a time.';
+
+test('pieces (chat flow C20): each is accepted and comes back canonical, after label, state, value and open', () => {
+  const r = (row) => one(x({ rows: [row, { label: 'b' }] }));
+  const back = (row) => { const res = r(row); assert.equal(res.ok, true, JSON.stringify(res.errors)); return res.widgets[0].rows[0]; };
+  const cells = back({ cells: ['done', ' work ', 'wait', 'failed'], value: '1 of 4', label: 'Tasks' });
+  assert.deepEqual(cells, { label: 'Tasks', value: '1 of 4', cells: ['done', 'work', 'wait', 'failed'] });
+  assert.deepEqual(Object.keys(cells), ['label', 'value', 'cells'], 'the piece comes last; a cell is trimmed');
+  assert.deepEqual(back({ label: 'One', cells: ['done'] }).cells, ['done'], 'one cell is enough');
+  assert.equal(back({ label: 'Many', cells: Array(24).fill('wait') }).cells.length, 24, '24 cells');
+  const ring = back({ ring: { total: 8, done: 6 }, label: 'Tasks built', state: 'done', open: art('a.md') });
+  assert.deepEqual(ring, { label: 'Tasks built', state: 'done', open: art('a.md'), ring: { done: 6, total: 8 } });
+  assert.deepEqual(Object.keys(ring), ['label', 'state', 'open', 'ring']);
+  assert.deepEqual(Object.keys(ring.ring), ['done', 'total']);
+  assert.deepEqual(back({ label: 'None yet', ring: { done: 0, total: 1 } }).ring, { done: 0, total: 1 });
+  assert.deepEqual(back({ label: 'All', ring: { done: 9999, total: 9999 } }).ring, { done: 9999, total: 9999 });
+  assert.deepEqual(back({ label: 'Changes', changes: { files: 14, removed: 120, added: 822 } }).changes, { added: 822, removed: 120, files: 14 });
+  assert.deepEqual(back({ label: 'Changes', changes: { added: 0, removed: 0 } }).changes, { added: 0, removed: 0 }, 'files is optional');
+  assert.deepEqual(back({ label: 'Running', clock: { since: '2026-12-05T10:00:00Z' } }).clock, { since: '2026-12-05T10:00:00.000Z' });
+  assert.deepEqual(back({ label: 'Starts', clock: { until: ' 2026-12-05T12:30:00+02:00 ' } }).clock, { until: '2026-12-05T10:30:00.000Z' },
+    'a time is kept as one ISO form');
+  assert.deepEqual(back({ label: 'Running', clock: { since: '2026-12-05T10:00Z' } }).clock, { since: '2026-12-05T10:00:00.000Z' });
+});
+
+test('pieces (chat flow C20): a piece that does not hold, or two on one row, is bad_piece with its text', () => {
+  const r = (row) => one(x({ rows: [row, { label: 'b' }] }));
+  const bad = (piece) => {
+    const res = r({ label: 'a', ...piece });
+    assert.deepEqual(codes(res), ['bad_piece'], JSON.stringify(piece));
+    assert.equal(res.errors[0].message, PIECE_TEXT);
+    assert.equal(res.errors[0].row, 1);
+    assert.equal(res.errors[0].widget, 'x');
+  };
+  bad({ cells: Array(25).fill('done') });
+  bad({ cells: [] });
+  bad({ cells: 'done' });
+  bad({ cells: ['done', 'ask'] });
+  bad({ cells: ['done', 7] });
+  bad({ ring: { done: 9, total: 8 } });
+  bad({ ring: { done: 0, total: 0 } });
+  bad({ ring: { done: 1, total: 10000 } });
+  bad({ ring: { done: -1, total: 8 } });
+  bad({ ring: { done: 1.5, total: 8 } });
+  bad({ ring: { done: '6', total: 8 } });
+  bad({ ring: { done: 6 } });
+  bad({ ring: { done: 6, total: 8, of: 'tasks' } });
+  bad({ ring: [6, 8] });
+  bad({ changes: { added: -1, removed: 0 } });
+  bad({ changes: { added: 1 } });
+  bad({ changes: { added: 1, removed: 2, files: 1.5 } });
+  bad({ changes: { added: 1, removed: 2, lines: 3 } });
+  bad({ changes: '+1 -2' });
+  bad({ clock: {} });
+  bad({ clock: { since: '' } });
+  bad({ clock: { since: 'yesterday' } });
+  bad({ clock: { since: '2026-12-05' } });
+  bad({ clock: { until: 1764928800000 } });
+  bad({ clock: { since: '2026-12-05T10:00:00Z', until: '2026-12-05T11:00:00Z' } });
+  bad({ clock: { at: '2026-12-05T10:00:00Z' } });
+  bad({ cells: ['done'], ring: { done: 1, total: 2 } });
+  bad({ ring: { done: 1, total: 2 }, clock: { since: '2026-12-05T10:00:00Z' } });
+});
+
+test('pieces (chat flow C20): a value goes only with cells; a bound row has none', () => {
+  const r = (row) => one(x({ rows: [row, { label: 'b' }] }));
+  for (const piece of [{ ring: { done: 6, total: 8 } }, { changes: { added: 1, removed: 2 } }, { clock: { since: '2026-12-05T10:00:00Z' } }]) {
+    const res = r({ label: 'a', value: '6 of 8', ...piece });
+    assert.deepEqual(codes(res), ['bad_value'], JSON.stringify(piece));
+    assert.equal(res.errors[0].message, 'The value of row 1 of "x" must be 1 to 24 characters, on a written row.');
+  }
+  assert.equal(r({ label: 'a', value: '3 of 8', cells: ['done'] }).ok, true);
+  const bound = r({ bind: { run: '3f9a1c2e' }, ring: { done: 1, total: 2 } });
+  assert.deepEqual(codes(bound), ['unknown_key']);
+  assert.equal(bound.errors[0].message, 'Row 1 of "x" has a key the widget does not know: "ring".');
+});
+
+test('pieces (chat flow C20): one written row with a picture is no decoration', () => {
+  assert.equal(one(x({ rows: [{ label: 'Tasks built', ring: { done: 6, total: 8 } }] })).ok, true);
+  assert.equal(one(x({ rows: [{ label: 'Running', clock: { since: '2026-12-05T10:00:00Z' } }] })).ok, true);
+  assert.deepEqual(codes(one(x({ rows: [{ label: 'Only', value: '3' }] }))), ['decoration'], 'a plain line still is');
+});
+
 test('open', () => {
   const r = (open) => one(x({ rows: [{ label: 'a', open }, { label: 'b' }] }));
   for (const open of [art('../x.md'), art('a/../../x.md'), art('/etc/passwd'), art(''), art('p'.repeat(513)),
@@ -252,6 +340,25 @@ test('bind', () => {
   assert.deepEqual(codes(r({ bind: { run: '3f9a1c2e' }, label: 'L'.repeat(81) })), ['bad_label']);
   assert.deepEqual(one(x({ rows: [{ bind: { each: true, group: ' seq_1 ' } }, { label: 'b' }] })).widgets[0].rows[0],
     { bind: { group: 'seq_1', each: true } });
+});
+
+test('about (chat flow C11): one run or one run sequence, kept by checkWhole after the buttons', () => {
+  const r = (about) => one(x({ rows: two, about }));
+  const run = r({ run: ' 3f9a1c2e ' });
+  assert.equal(run.ok, true);
+  assert.deepEqual(run.widgets[0], { id: 'x', title: 'X', rows: two, buttons: [], about: { run: '3f9a1c2e' } });
+  assert.deepEqual(Object.keys(run.widgets[0]), ['id', 'title', 'rows', 'buttons', 'about']);
+  assert.deepEqual(r({ group: 'seq_0123456789ab' }).widgets[0].about, { group: 'seq_0123456789ab' });
+  assert.deepEqual(Object.keys(one(x({ rows: two })).widgets[0]), ['id', 'title', 'rows', 'buttons'], 'no about: no key');
+  for (const about of [{}, { run: 5 }, { run: 'a', group: 'b' }, { run: '' }, { run: '   ' }, { group: null }, { sequence: 'seq_1' },
+    'x', null, [], { run: 'r'.repeat(65) }]) {
+    const out = r(about);
+    assert.deepEqual(codes(out), ['bad_about'], JSON.stringify(about));
+    assert.equal(out.errors[0].message, 'The widget "x" can be about one run ({ "run": id }) or one run sequence ({ "group": id }).');
+    assert.equal(out.errors[0].widget, 'x');
+  }
+  assert.equal(r({ run: 'r'.repeat(64) }).ok, true);
+  assert.deepEqual(codes(one(x({ about: { run: '3f9a1c2e' } }))), ['empty'], 'about alone is no content');
 });
 
 test('buttons', () => {

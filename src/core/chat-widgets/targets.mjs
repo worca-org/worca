@@ -1,6 +1,6 @@
 // src/core/chat-widgets/targets.mjs
 // The server's layer of the widget checker (plan 01 C3; README S5): whether
-// what a row binds or opens, and what a button proposes, is there and in this
+// what a row binds or opens, what a widget is about, and what a button proposes, is there and in this
 // chat's reach. The readers are injected; each may answer a value or a Promise,
 // and every one is awaited (a pending Promise must never read as "there").
 import { widgetError } from '../../shared/chat-widgets/check.mjs';
@@ -13,7 +13,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
  * @param {{ run(id): unknown, artifact(run, path): unknown, attachment(threadId, id): unknown,
  *   sequence(id): unknown, proposal(threadId, tool, input): Promise<{ ok: boolean, errors?: string[] }> }} readers
  * @param {{ stored?: object[] }} [opts]  the stored records: an equal widget, and an equal button, are not read again
- * @returns {Promise<ReturnType<typeof widgetError>[]>}  every fault: rows first, then the proposals in list order
+ * @returns {Promise<ReturnType<typeof widgetError>[]>}  every fault: each widget's rows and its about, then the proposals in
+ *   list order
  */
 export async function checkWidgetTargets(threadId, widgets, readers, { stored = [] } = {}) {
   const errors = [];
@@ -37,6 +38,11 @@ export async function checkWidgetTargets(threadId, widgets, readers, { stored = 
         const { attachment } = row.open;
         if (!(await readers.attachment(threadId, attachment))) errors.push(widgetError('open_missing', { n, id, attachment }));
       }
+    }
+    // Chat flow C11: what the widget is about is asked where a bound row's target is.
+    if (widget.about) {
+      const there = widget.about.group ? await readers.sequence(widget.about.group) : await readers.run(widget.about.run);
+      if (!there) errors.push(widgetError('about_missing', { id }));
     }
     const kept = Array.isArray(before?.buttons) ? before.buttons : [];
     for (const button of widget.buttons) {

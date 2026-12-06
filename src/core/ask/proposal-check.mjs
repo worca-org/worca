@@ -38,7 +38,7 @@ export function replacesRefused(r) {
  * C3 rows 2 to 4, pure: the error for the input's `replaces`, or null (none given, or a proposed / dismissed run
  * proposal of this chat). `found` is the store's findCard answer for that id on this chat ({ message, block } | null).
  * A typed card other than a run sequence (05-5), a Shaper card (`shape`, `nudge`) and a card a widget button posted
- * (block `from`) are not the chat's.
+ * (block `from`) are not the chat's. A card Worca is starting (C4 `starting`) reads as starting.
  */
 export function replacesError(input, found) {
   const id = input && typeof input === 'object' ? input.replaces : undefined;
@@ -47,6 +47,8 @@ export function replacesError(input, found) {
   const block = found && found.block;
   const card = block && block.card && typeof block.card === 'object' ? block.card : null;
   if (!card || (card.type && card.type !== SEQUENCE_CARD_TYPE) || card.shape || card.nudge || block.from) return REPLACES_ERRORS.notYours(id);
+  // Chat flow C4: a card Worca is starting is not replaced (a cleared starting stays as null).
+  if (block.starting) return REPLACES_ERRORS.state(id, 'starting');
   if (!REPLACEABLE_STATES.has(block.state)) return REPLACES_ERRORS.state(id, block.state);
   return null;
 }

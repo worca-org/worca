@@ -184,7 +184,9 @@ export function fileFactsOf(rows) {
 
 /**
  * A run sequence's facts. Its `pr`, `stop`, `canceledAt`, `endedAt`, `dependsOn` and `attempts` are not read; its
- * `state` is taken as it is. A member reads the live run's state when `runState` answers for it.
+ * `state` is taken as it is. A member reads the live run's state when `runState` answers for it. A growing sequence (chat
+ * flow C15) counts its build runs only: its planning run (`plans: true`, kept so) is listed but not counted, and the facts
+ * say `planning: true` until its plans became runs (`grow.state` not `done`).
  * @param {object} view  a SequenceView (README S16)
  * @param {{ runState?: (runId: string) => string|undefined }} [opts]
  */
@@ -193,11 +195,13 @@ export function groupFactsOf(view, { runState = () => undefined } = {}) {
   const members = (Array.isArray(v.members) ? v.members : []).map((m) => {
     const run = m.run || null;
     const live = run ? toStepState(runState(run)) : null;
-    return { title: m.title, state: live || toStepState(m.state), run };
+    return { title: m.title, state: live || toStepState(m.state), run, ...(m.plans ? { plans: true } : {}) };
   });
+  const builds = members.filter((m) => !m.plans);
+  const planning = !!(v.grow && typeof v.grow === 'object' && v.grow.state !== 'done');
   return {
     id: v.id, title: v.title, state: v.state,
-    done: members.filter((m) => m.state === 'done').length, total: members.length, members,
+    done: builds.filter((m) => m.state === 'done').length, total: builds.length, ...(planning ? { planning: true } : {}), members,
   };
 }
 

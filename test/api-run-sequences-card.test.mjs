@@ -48,6 +48,7 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   mod = await import('../ui/server.mjs'); // imported => no port bind, no scheduler timer
+  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });   // no flag gates the chat's reply to a card's run: off in this HOME
   ({ runs } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   store = await import('../src/core/ask/store.mjs');
@@ -130,6 +131,29 @@ test('sequenceInputFromCard: members in position order, a plan through planInput
     { threadId: 't', cardId: 'c' });
   assert.deepEqual(fromRun.members[0].plan, { artifact: { run: 'ab12cd34', path: 'p.md' }, files: ['x.md'] });
   assert.deepEqual(fromRun.shared, {});
+});
+
+test('chat flow C16: a plans-first card hands the door plansFirst from its one planning member, never members', () => {
+  const card = {
+    type: 'run-sequence', title: 'Team accounts', projectKey: 'k', projectDir: '/p', workflowId: 'wf_build', workflowName: 'Build',
+    sourceBranch: null, pr: { open: 'draft', mode: 'one' }, named: ['engine'], engine: 'claude',
+    plansFirst: { workflowId: 'wf_planning', workflowName: 'Plan the work', steps: ['Plan writer'] },
+    members: [{ position: 1, title: 'Plan: Team accounts', brief: 'Team accounts: roles, invites, billing.', dependsOn: [], workflowId: 'wf_planning' }],
+  };
+  const out = sequenceInputFromCard(card, { threadId: 'ask_00000001', cardId: 'card_00000001', actor: 'pat', sourceBranch: 'dev' });
+  assert.deepEqual(out, {
+    title: 'Team accounts', projectKey: 'k', sourceBranch: 'dev', pr: { open: 'draft', mode: 'one' }, workflowId: 'wf_build',
+    shared: { engine: 'claude' },
+    plansFirst: { workflowId: 'wf_planning', prompt: 'Team accounts: roles, invites, billing.', title: 'Plan: Team accounts' },
+    askThreadId: 'ask_00000001', askCardId: 'card_00000001', actor: 'pat',
+  });
+  assert.ok(!('members' in out), 'the door refuses members beside plansFirst');
+  // The planning workflow is the card's plansFirst one, whatever the member names.
+  const odd = sequenceInputFromCard({ ...card, members: [{ ...card.members[0], workflowId: 'wf_other' }] }, { threadId: 't', cardId: 'c' });
+  assert.equal(odd.plansFirst.workflowId, 'wf_planning');
+  // A card with no member keeps the door's own refusal (no prompt), never a made-up one.
+  const bare = sequenceInputFromCard({ ...card, members: [] }, { threadId: 't', cardId: 'c' });
+  assert.deepEqual(bare.plansFirst, { workflowId: 'wf_planning' });
 });
 
 let started = null; // the first test's sequence and chat, followed by the link test

@@ -10,6 +10,7 @@
 // access is try/catch'd. `Notification`, `doc`, `nav`, `storage` and `win` are injected.
 
 import { oldShaperCard } from '../../src/shared/old-shaper-card.mjs';
+import { cardAwaitsPerson } from '../../src/shared/chat-run-start.mjs';
 
 export const ALERT_KEYS = Object.freeze({ notify: 'worca-cc.alerts.notify', badge: 'worca-cc.alerts.badge' });
 export const TITLE_PREFIX = 'Worca: ';
@@ -257,12 +258,13 @@ export function createAlerts({ Notification: N = null, doc, nav = {}, storage = 
       const { title, body } = runCopy(run, kind);
       notifyOnce(pauseTag(run.runId), title, body, runTarget(run), backfill && looking());
     },
-    /** Any Ask Worca frame: a card that is `proposed` waits for an OK; any other state settles it. */
+    /** Any Ask Worca frame: a card that is `proposed` waits for an OK, unless Worca is starting it (chat flow C4); any
+     *  other state settles it. */
     onAskFrame(frame) {
       for (const { threadId, block } of askCardsIn(frame)) {
         const tag = `worca:ask:${threadId}:${block.id}`;
-        if (block.state === 'proposed') { notifyOnce(tag, askCardTitle(block.card), ASK_BODY, { askThread: threadId }, false); continue; }
-        if (block.state === 'building') continue;   // not waiting yet
+        if (cardAwaitsPerson(block)) { notifyOnce(tag, askCardTitle(block.card), ASK_BODY, { askThread: threadId }, false); continue; }
+        if (block.state === 'building' || block.state === 'proposed') continue;   // not waiting yet: built, or Worca starts it
         close(tag);
         notified.delete(tag);                       // a canceled start flips the card back to proposed
       }

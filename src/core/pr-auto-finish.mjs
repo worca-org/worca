@@ -2,7 +2,9 @@
 // "Create a PR when a run finishes": the server-side step that runs once a run has settled (after teardown committed its
 // work). It reads the decision the run saved at its start (pipelines.pr_auto, src/core/pr-auto.mjs) and opens the PR through
 // the server's own PR paths, attributed to the person who started the run. A run sequence's member follows its sequence
-// (plan 04 C11): `stacked` opens a PR per member, `one` opens one PR when the sequence ends.
+// (plan 04 C11): `stacked` opens a PR per member, `one` opens one PR when the sequence ends. A growing sequence's planning
+// run (chat flow C15, its member with `plans: true`) holds no work of the sequence's: it waits like every member until the
+// sequence ends, then records a quiet `skipped`, and it is never in the one PR.
 // Nothing here changes a run's status or throws into the caller: every problem becomes a recorded, logged outcome.
 
 import { PR_OPEN_LABELS, PR_SEQUENCE_WAITING, prExemptText } from '../shared/pr-auto.mjs';
@@ -17,10 +19,13 @@ import { forgeOf, parseRemoteUrl } from './forge.mjs';
 import { workspaceMembers, liveFeature } from './workspace-prs.mjs';
 import { readRunSequence, sequenceOfPipeline, sequenceOwner, setSequencePrUrl } from './run-sequences.mjs';
 import { RETAIN_REASONS } from './run-manifest.mjs';
+import { memberRunNumber } from '../shared/run-sequence-words.mjs';
 
 const SETTLED = new Set(['done', 'error', 'stopped']);
 const NOT_OPENED = 'Pull request not opened';
 const SEQUENCE_CANCELED = 'the run sequence was canceled';
+/** C15: the outcome a growing sequence's planning run records when its sequence ends. */
+export const SEQUENCE_PLANNING_NO_PR = 'the planning run of a run sequence opens no pull request';
 /** openSequencePr's answer when no finished member kept a branch (recorded as skipped, not failed). */
 export const NO_WORK = 'the runs committed no work';
 
@@ -170,6 +175,9 @@ export function createPrAutoFinisher(deps = {}) {
     if (st.status !== 'done') return record(st.id, outcome('skipped', false, { reason: `the run ended with status ${st.status}` }));
     if (!v) return null;
     if (v.pr.open === 'none') return record(st.id, outcome('skipped', true, { reason: `the run sequence's setting is ${PR_OPEN_LABELS.none}` }), { quiet: true });
+    // C15: the planning run never opens its own (the door refuses plans first with stacked; an older row may still hold it).
+    const planning = v.members.some((m) => m.plans && m.run === st.id);
+    if (planning && v.pr.mode === 'stacked') return record(st.id, outcome('skipped', true, { reason: SEQUENCE_PLANNING_NO_PR }), { quiet: true });
     if (v.pr.mode === 'stacked') return openOwnMemberPr(st, v.pr.open === 'draft', true);   // canceled or not (D10)
     if (v.canceledAt) return record(st.id, outcome('skipped', true, { reason: SEQUENCE_CANCELED }), { quiet: true });
     const o = outcome('waiting', false, { reason: PR_SEQUENCE_WAITING });
@@ -211,15 +219,24 @@ export function createPrAutoFinisher(deps = {}) {
     if (!id || sequencesBusy.has(id)) return null;
     sequencesBusy.add(id);
     let done = [];
+    let planning = null;
     try {
       const v = d.readRunSequence(id);
       if (!v || v.pr.mode !== 'one' || v.pr.open === 'none' || v.pr.url) return null;
-      done = v.members.filter((m) => m.state === 'done' && m.run);
+      // C15: the planning run is never in the one PR; once the sequence ended (done or canceled) its wait ends too.
+      if (v.canceledAt || v.state === 'done') planning = v.members.find((m) => m.plans && m.state === 'done' && m.run) || null;
+      done = v.members.filter((m) => m.state === 'done' && m.run && !m.plans);
       return await endSequence(v, done);
     } catch (err) {
       console.error(`[worca] run sequence ${id}: the pull request step failed: ${err?.message || err}`);
       try { return settleMembers(done, outcome('failed', true, { reason: `the pull request step failed: ${err?.message || err}` })); } catch { return null; }
-    } finally { sequencesBusy.delete(id); await logChain; }
+    } finally {
+      if (planning) {
+        try { record(planning.run, outcome('skipped', true, { reason: SEQUENCE_PLANNING_NO_PR }), { quiet: true }); } catch { /* a record is a hint */ }
+      }
+      sequencesBusy.delete(id);
+      await logChain;
+    }
   }
 
   function settleMembers(members, o, opts) {
@@ -234,7 +251,7 @@ export function createPrAutoFinisher(deps = {}) {
     const logTo = done[done.length - 1].run;
     const kept = done.find((m) => keptBranch(d.readState(m.run)));
     if (kept) {
-      const why = `run ${kept.position} kept uncommitted work, so the last branch does not hold every run's work. Create each run's PR from its page.`;
+      const why = `run ${memberRunNumber(v, kept) ?? kept.position} kept uncommitted work, so the last branch does not hold every run's work. Create each run's PR from its page.`;
       const text = `One pull request for “${v.title}” was not opened: ${why}`;
       notifyProblem({ pipelineId: kept.run, projectDir: owner.projectDir || null, message: text });
       say(kept.run, 'warn', text);

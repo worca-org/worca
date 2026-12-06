@@ -31,16 +31,16 @@ const ALL = rules(css);
 const decls = (body, prop) => [...body.matchAll(new RegExp(`(?:^|;)\\s*(${prop})\\s*:\\s*([^;]+)`, 'g'))].map((m) => [m[1], m[2].replace(/!important/, '').trim()]);
 const where = (r, v) => `style.css:${r.line} ${r.sel.slice(0, 80)} → ${v}`;
 
-const TOKEN = /^(?:var\(--r-(?:xs|sm|md|lg|pill|card|ctrl)\)|0|inherit)$/;
+const TOKEN = /^(?:var\(--r-(?:xs|sm|md|lg|xl|pill|card|ctrl)\)|0|inherit)$/;
 // D2: the five round kinds. Extend only with a selector of one of these kinds.
 // Dots: nav-rollup, tl-mark.is-open, tl-pr-start, hd-base-pill::before, rg-td, ask-rp-kicker::before, npip/nwarn,
 // mdl-st::before (the Models page's state word).
 // Knobs: .wz .tog::after. Spinners: the busy::after rings. Radios: .qopt::before (the pick-one option mark).
 const ROUND = /dot|\bava\b|-ava\b|avatar|person-ini|knob|switch::after|tog::after|spin|busy::after|\bled\b|radio|status-word::before|nav-rollup|tl-mark\.is-open|tl-pr-start|hd-base-pill::before|rg-td|kicker::before|npip|nwarn|mdl-st::before|qopt::before|rom-run\.is-lit::before/;
 
-test('radius tokens (decided 2026-10-19): xs 4, sm 6, md 8, lg 12, pill; card = md, ctrl = sm', () => {
+test('radius tokens (decided 2026-10-19): xs 4, sm 6, md 8, lg 12, xl 20 (chat flow C11), pill; card = md, ctrl = sm', () => {
   const root = ALL.find((r) => r.sel === ':root').body;   // the first :root (line 14) is the token block
-  for (const re of [/--r-xs:4px;/, /--r-sm:6px;/, /--r-md:8px;/, /--r-lg:12px;/, /--r-pill:999px;/,
+  for (const re of [/--r-xs:4px;/, /--r-sm:6px;/, /--r-md:8px;/, /--r-lg:12px;/, /--r-xl:20px;/, /--r-pill:999px;/,
     /--r-card:var\(--r-md\);/, /--r-ctrl:var\(--r-sm\);/]) assert.match(root, re);
 });
 
@@ -51,8 +51,9 @@ const rlPart = (s) => /\.rl-[\w-]/.test(s.replace(/:(?:not|has|is|where)\((?:[^(
   .split(/\s*[>+~]\s*|\s+/).at(-1));
 // --r-lg (run page restyle C14, S13): the chat composer shell and the run page's cards, by exact name: every top-level part
 // ENDS in `.ask-composer-box`, `.rov-card` or `.rov-strip` (`.rov .rov-card` passes; `.rov-card.rov-extra`, `.rov-card:hover`
-// and `:is(.rov-card, .rov-strip)` do not).
-const lgPart = (s) => /(?:\.ask-composer-box|\.rov-card|\.rov-strip)$/.test(s);
+// and `:is(.rov-card, .rov-strip)` do not). Chat flow C11: every card in the chat's widget column (`.chat-run-card`,
+// `.chat-widget`) and the conversation's live strip (`.chat-live-strip`) too.
+const lgPart = (s) => /(?:\.ask-composer-box|\.rov-card|\.rov-strip|\.chat-run-card|\.chat-widget|\.chat-live-strip)$/.test(s);
 test('--r-pill only on the switch track and the run status line (.rl-), --r-lg only on the chat composer shell, the raised chat card and the run page\'s cards', () => {
   const uses = (tok) => ALL.filter((r) => decls(r.body, 'border-radius').some(([, v]) => v.includes(`var(--r-${tok})`)));
   assert.deepEqual(uses('pill').filter((r) => !splitTop(r.sel).every((s) => /^\.switch$/.test(s) || rlPart(s))).map((r) => where(r, 'pill')), []);
@@ -63,9 +64,12 @@ test('--r-pill only on the switch track and the run status line (.rl-), --r-lg o
   assert.deepEqual(uses('lg').filter((r) => !splitTop(r.sel).every((s) => s === '.rpc-card' || lgPart(s))).map((r) => where(r, 'lg')), []);
   assert.deepEqual(['.rov .rov-card', '.rov-card.rov-extra', '.rov-card:hover', ':is(.rov-card, .rov-strip)'].map((s) => splitTop(s).every(lgPart)),
     [true, false, false, false]);
-  for (const end of ['.rov-card', '.rov-strip']) {
+  for (const end of ['.rov-card', '.rov-strip', '.chat-run-card', '.chat-widget']) {
     assert.ok(uses('lg').some((r) => splitTop(r.sel).some((s) => s.endsWith(end))), `a rule ending in ${end} has border-radius:var(--r-lg)`);
   }
+  // --r-xl (chat flow C11): the run group's dotted outline, on its own bare rule, and nowhere else.
+  assert.deepEqual(uses('xl').map((r) => r.sel), ['.chat-run-group']);
+  assert.match(ALL.find((r) => r.sel === '.chat-run-group').body, /(?:^|;)border:2px dotted var\(--group-line\);/);
 });
 
 test('every border-radius in style.css is a token, 0, inherit, or 50% on a dot/avatar/knob/spinner/radio', () => {
@@ -408,13 +412,17 @@ test('no bordered box inside a bordered card (B2)', () => {
   assert.match(ov.body, /border:0;/);
 });
 
-test('chat widgets: no resting shadow, the 8px corner, 13px titles', () => {
+test('chat widgets: no resting shadow, the 12px corner (chat flow C11), 13px titles', () => {
   // README S26, plan 02 D6: a widget card follows the system as it is (docs/design-system.md › Chat widgets).
-  const widget = ALL.filter((r) => splitTop(r.sel).some((s) => /\.chat-widgets?(?![\w-])|\.chat-widget-/.test(s)));
+  const widget = ALL.filter((r) => splitTop(r.sel).some((s) => /\.chat-widgets?(?![\w-])|\.chat-widget-|\.chat-run-|\.chat-cells?(?![\w-])/.test(s)));
   assert.ok(widget.length > 5, 'the part is in style.css');
   assert.deepEqual(widget.filter((r) => /box-shadow/.test(r.body)).map((r) => where(r, 'box-shadow')), []);
   const card = ALL.find((r) => r.sel === '.chat-widget' && !r.media);
-  assert.match(card.body, /border-radius:var\(--r-md\);/);
+  assert.match(card.body, /border-radius:var\(--r-lg\);/);
+  const run = ALL.find((r) => r.sel === '.chat-run-card' && !r.media);
+  assert.match(run.body, /border-radius:var\(--r-lg\);/);
+  assert.match(run.body, /border:1px solid var\(--line-2\);/);
+  assert.match(run.body, /background:var\(--panel\);/);
   assert.match(card.body, /border:1px solid var\(--line-2\);/);
   const title = ALL.find((r) => r.sel === '.chat-widget-title' && !r.media);
   assert.match(title.body, /font-size:var\(--fs-body\);/);
@@ -485,7 +493,8 @@ test('status lines: no state word in a colon form in run-model or run-progress (
 });
 
 // Fix 1: a member-row title is never link-styled — the one table rule sets ink and no underline, and no other rule
-// colours or underlines it; the chat card's member host is a container that drops the cost under 480px.
+// colours or underlines it. (The chat's large run card, whose member host dropped the cost under 480px, left in chat flow
+// plan C18: no rule is left for that host.)
 test('member rows: the title is ink with no underline at rest, on every surface (fix 1, spec §3.4)', () => {
   const own = ALL.filter((r) => splitTop(r.sel).some((s) => /\.run-member-title(?![\w-])/.test(s.split(/\s+/).at(-1))));
   const base = own.find((r) => r.sel === '.run-members.is-table .run-member-title');
@@ -495,12 +504,7 @@ test('member rows: the title is ink with no underline at rest, on every surface 
   const other = own.filter((r) => r !== base && !/:hover/.test(r.sel))
     .flatMap((r) => decls(r.body, '(?:color|text-decoration(?:-line)?)').map(([p, v]) => where(r, `${p}:${v}`)));
   assert.deepEqual(other, []);
-  assert.ok(ALL.some((r) => r.sel === '.chat-rc-members' && /container:chat-rc-members \/ inline-size/.test(r.body)), 'the chat member host is a container');
-  const narrow = css.slice(css.indexOf('@container chat-rc-members (max-width:480px)'));
-  assert.ok(css.includes('@container chat-rc-members (max-width:480px)'), 'the card drops the cost under 480px');
-  assert.match(narrow.slice(0, 400), /\.run-members\.is-table \.run-member-cost\{display:none;?\}/);
-  assert.ok(css.indexOf('@container chat-rc-members') < css.indexOf('@media (max-width:600px){\n  .run-members.is-table'),
-    'the phone layout comes later, so it wins on a narrow viewport');
+  assert.equal(css.includes('chat-rc-members'), false, 'no rule for the large card\'s member host');
 });
 
 // QA 1: a badge is one word that is never cut. .auto-badge is a free-text workflow-name label (out of scope, plan §Open questions).
@@ -536,13 +540,6 @@ test('narrow layouts: the Progress numerals take the stat size, the facts block 
   // The chip's cell is capped at its column, so the chip's max-width:100% bites and a long word ends in an ellipsis
   // (with justify-self:start alone the cell grows to the nowrap chip and the word runs over the cost).
   assert.match(block, /\.run-members\.is-table \.run-member-pr\{min-width:0;max-width:100%;justify-self:start;\}/);
-  // Bundle QA 2: a chat card in a ~290px side pane stacks the same way (after its 480px block, which drops the cost).
-  const chatAt = css.indexOf('@container chat-rc-members (max-width:360px)');
-  assert.ok(chatAt > css.indexOf('@container chat-rc-members (max-width:480px)'), 'the 360px block follows the 480px one');
-  const chat = css.slice(chatAt, css.indexOf('\n}', chatAt));
-  assert.match(chat, /\.run-members\.is-table > \.run-member\{[^}]*grid-template-areas:"dot num main main" "\. \. pr cost";/);
-  assert.match(chat, /\.run-members\.is-table \.run-member-cost\{display:block;?\}/, 'the cost is back, on line 2');
-  assert.match(chat, /\.run-members\.is-table \.run-member-pr\{min-width:0;max-width:100%;justify-self:start;\}/);
   // The chip keeps icon and word on one line at every width; a too-narrow cell cuts the word with an ellipsis.
   const chip = ALL.find((r) => r.sel === '.run-members.is-table .runs-pr');
   assert.ok(chip, 'the member-row chip rule exists');
@@ -575,15 +572,15 @@ test('the guide exists with Foundations, Components, Patterns and Do and don\'t'
   for (const h of ['## Foundations', '## Components', '## Patterns', '## Do and don\'t']) assert.ok(g.includes(`\n${h}\n`), h);
 });
 
-test('the guide\'s corner table is the :root radius set, 4/6/8/12 and nothing else', () => {
+test('the guide\'s corner table is the :root radius set, 4/6/8/12/20 and nothing else', () => {
   const g = readFileSync(GUIDE, 'utf8');
   const root = ALL.find((r) => r.sel === ':root').body;
-  const rows = guideRows(g, /^\| `(--r-(?:xs|sm|md|lg))` \| (\d+px) \|/gm);
-  assert.deepEqual(rows.map(([, v]) => v), ['4px', '6px', '8px', '12px']);
+  const rows = guideRows(g, /^\| `(--r-(?:xs|sm|md|lg|xl))` \| (\d+px) \|/gm);
+  assert.deepEqual(rows.map(([, v]) => v), ['4px', '6px', '8px', '12px', '20px']);
   for (const [tok, v] of rows) assert.match(root, new RegExp(`${tok}:${v};`), `${tok} is ${v} in style.css`);
   // No other radius token anywhere in style.css (--r-pill is the switch track; --r-card / --r-ctrl are aliases).
   const own = ALL.flatMap((r) => decls(r.body, '--r-[\\w-]+').map(([p, v]) => [p, v, r]))
-    .filter(([p]) => !['--r-xs', '--r-sm', '--r-md', '--r-lg', '--r-pill', '--r-card', '--r-ctrl'].includes(p));
+    .filter(([p]) => !['--r-xs', '--r-sm', '--r-md', '--r-lg', '--r-xl', '--r-pill', '--r-card', '--r-ctrl'].includes(p));
   assert.deepEqual(own.map(([p, v, r]) => where(r, `${p}:${v}`)), []);
 });
 
@@ -1045,7 +1042,8 @@ test('card head: the state word is a 15px/600 headline that never truncates; the
   // The old 13px one-line status head must not come back under any name.
   assert.ok(!ALL.some((r) => /\.run-status-(?:head|word|text)\b/.test(r.sel) && /white-space:nowrap/.test(r.body) && /text-overflow:ellipsis/.test(r.body)),
     'no status head is a nowrap ellipsis line');
-  assert.match(body('.chat-rc-status .run-status-word'), /font-size:var\(--fs-body\)/, 'beside a card title the state is 13px');
+  // The chat's large run card (its title beside a 13px state) left in chat flow plan C18: no rule is left for it.
+  assert.equal(ALL.some((r) => /\.chat-rc-status\b/.test(r.sel)), false, 'no rule for the large card\'s status');
 });
 
 // #959: chat cards follow one width rule. The column caps every card; no card kind sets a width in the conversation,
@@ -1074,8 +1072,8 @@ test('chat cards: one width rule — no card kind sets a width in the conversati
 });
 
 // #959: a chat graph well that clips its graph (overflow:hidden) is fitted by its host, so no node is cut at an edge.
+// (The large run card's well, .chat-rc-well, left with the card in chat flow plan C18.)
 const WELL_HOSTS = {
-  'chat-rc-well': ['ui/public/chat/run-card.mjs', /mountRunGraph\(graphHost, \{ mode: 'card'/],
   'ask-wfcard-graph': ['ui/public/auto-proposal.mjs', /mountProposalGraph\(graphHost,/],
 };
 test('chat graph wells: every well that clips its graph is fitted by its host (#959)', () => {
@@ -1083,7 +1081,7 @@ test('chat graph wells: every well that clips its graph is fitted by its host (#
     .flatMap((r) => [...r.sel.matchAll(/\.((?:chat|ask)-[\w-]*-well|ask-wfcard-graph)(?![\w-])/g)].map((m) => m[1])));
   assert.deepEqual([...clipped].filter((c) => !WELL_HOSTS[c]), [], 'a new clipped well names its host here');
   for (const [cls, [file, re]] of Object.entries(WELL_HOSTS)) assert.match(readFileSync(join(ROOT, file), 'utf8'), re, `${cls}: ${file}`);
-  assert.match(readFileSync(join(ROOT, 'ui/public/chat/run-card.mjs'), 'utf8'), /'run-flow-wrap chat-rc-well gv-well'/, 'the run card well is the shared .gv-well');
+  assert.equal(ALL.some((r) => /\.chat-rc-well\b/.test(r.sel)), false, 'no rule for the large card\'s well');
 });
 
 // #959: tight radii in chat cards (design-system › Corners): no pill, no corner past the card's own 8px anywhere in a

@@ -31,7 +31,7 @@ import { engineLabel } from '../../src/shared/engine-switch.mjs';
 import { runModel, groupModel, finishedNeedsYou, WATCH_WHY } from '../../src/shared/run-model.mjs';
 import { kindChip } from './run-kind.mjs';
 import { progressWidth } from '../../src/shared/run-progress.mjs';
-import { sequenceStopHead } from '../../src/shared/run-sequence-words.mjs';
+import { memberRunNumber, sequenceStopHead } from '../../src/shared/run-sequence-words.mjs';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -472,7 +472,12 @@ export function rowShow(row, show) {
   return true;
 }
 
-const posOf = (g) => (g.current ? `Run ${g.members.indexOf(g.current) + 1}` : '');
+// A growing run sequence (chat flow C15) numbers its build runs only (groupModel's `builds`); its planning run reads Planning.
+const posOf = (g) => {
+  if (!g.current) return '';
+  const k = (g.builds || g.members).indexOf(g.current);
+  return k < 0 ? 'Planning' : `Run ${k + 1}`;
+};
 const NEEDS_ICON = ['ask', 'paused', 'fail'];                                     // NEEDS_RANK order (cmpNeeds)
 const NEEDS_ICON_OF = { 'needs-you': 'ask', paused: 'paused', failed: 'fail' };
 
@@ -484,7 +489,8 @@ function needsWhy(row) {
   if (!mb) return '';
   const m = mb.model;
   if (m === row.model.current && !m.prNeeds) return '';
-  const who = `Run ${mb.position || members.indexOf(mb) + 1}`;
+  // A growing sequence (chat flow C15) numbers its build runs from 1; its planning run has no number.
+  const who = mb.plans ? 'The planning run' : `Run ${memberRunNumber(row, mb) || members.indexOf(mb) + 1}`;
   // The round count says the base keeps moving (mock: "Run 3 needs you · Conflicts · 7 rounds").
   const rounds = mb.rounds && mb.rounds.length ? `${mb.rounds.length} ${mb.rounds.length === 1 ? 'round' : 'rounds'}` : '';
   if (m.prNeeds) return and(`${who} needs you`, m.pr && m.pr.needsYou ? m.pr.word : 'Watch stopped', rounds);
@@ -580,8 +586,9 @@ const modelKind = (k) => (k === 'sequence' ? k : 'chain');
 function groupModelOf(g, { now = Date.now() } = {}) {
   // The badge reads GET /api/run-groups' groups as sent: their members carry a top-level status, no `run`.
   const runOf = (mb) => mb.run || (mb.status ? { status: mb.status } : {});
-  const raw = (g.members || []).map((mb) => ({ ...runOf(mb), memo: mb.memo || null }));
-  return groupModel({ kind: modelKind(g.groupKind), title: g.title, members: raw, pr: g.pr || null, memo: g.memo || null }, { now });
+  // Chat flow C15: a growing sequence's planning member (`plans`) and its `grow` reach groupModel, which counts build runs only.
+  const raw = (g.members || []).map((mb) => ({ ...runOf(mb), memo: mb.memo || null, ...(mb.plans ? { plans: true } : {}) }));
+  return groupModel({ kind: modelKind(g.groupKind), title: g.title, members: raw, pr: g.pr || null, memo: g.memo || null, grow: g.grow || null }, { now });
 }
 
 /** One group (chain, user group or run sequence) as a list row. Members keep their order; `count` is "2/3". */
@@ -609,6 +616,8 @@ export function groupRow(g, { now = Date.now() } = {}) {
     memberKeys: new Set(members.flatMap((mb) => [mb.pipelineId && `p:${mb.pipelineId}`, mb.ticketId && `t:${mb.ticketId}`, mb.runId && `r:${mb.runId}`]).filter(Boolean)),
     // Plan 04 C10: a stopped run sequence's stop ({ position, title, reason, waiting, alsoSkips }): Needs you and its line.
     ...(g.stop ? { stop: g.stop } : {}),
+    // Chat flow C15: a growing run sequence's growth (its stop's sentence, growStopText, reads it).
+    ...(g.grow ? { grow: g.grow } : {}),
   };
 }
 
@@ -1115,7 +1124,7 @@ function renderItem(doc, r, { section = '', level = 'top', checked, selecting, s
     for (const mb of r.members) {
       list.append(renderItem(doc, { ...mb, href: mb.href || '#runs', title: mb.title || '(untitled)' },
         { level: 'member', checked, selecting, lineFrom, now, roundsOpen, roundsAll, parentWhere: r.kind === 'chat-group' ? r.groupName || '' : '',
-          position: r.kind !== 'chain' || r.groupKind === 'user' || mb.adhoc ? '' : String(mb.position) }));
+          position: r.kind !== 'chain' || r.groupKind === 'user' || mb.adhoc || mb.plans ? '' : String(memberRunNumber(r, mb) ?? mb.position) }));
     }
     item.append(list);
   }

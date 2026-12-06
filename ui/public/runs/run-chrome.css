@@ -4,7 +4,7 @@
 
 /* C3: the tool panel's strip as one joined group of three icons (Terminal, Browser, Files; Design when it shows). The
    icons draw the edge themselves: a 32px bordered box is 30px inside, so neighbours overlap by 1px and one divider
-   shows. No `display` on the group here: the panel's own hide (.crp .tool-icons) must keep winning (I17). */
+   shows. No `display` on the group here: .tool-icons sets it (terminal-pane.css). */
 :is(.rd,.hd) .rd-bar-end > .tool-icons{gap:0;}
 :is(.rd,.hd) .rd-bar-end > .tool-icons > .tool-icon-overview{display:none;}
 :is(.rd,.hd) .rd-bar-end > .tool-icons > .tool-icon[data-tool-kind]{background:var(--panel);border-color:var(--line-2);color:var(--ink);
@@ -31,13 +31,6 @@
 .rd-bar-result .rd-pr-split{max-width:100%;}
 .rd-bar-result > .rd-head-btn > span:not(.ic),.rd-bar-result .rd-pr-split > [data-rd-cta] > span:not(.ic){min-width:0;overflow:hidden;text-overflow:ellipsis;}
 .rd-bar-result .rd-pr-more{flex:none;}
-/* The chat panel (presentRunScreenInPanel): out of .rd-bar-end, its own row right under the state line, wrapping. The View
-   PR ▾ menu (260px at least, right-aligned by default) opens under the whole group at its left edge, inside the panel's
-   overflow-x:hidden: neither edge of the split fits at 360px with a Try it step before it. Only while it is open: the slot
-   stays positioned for its morph. */
-.crp .rd-bar-result{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;position:relative;}
-.crp .rd-bar-result :is(.rd-pr-slot,.rd-pr-split):has(.rd-pr-menu:not([hidden])){position:static;}
-.crp .rd-bar-result .rd-pr-menu.btn-split-menu{right:auto;left:0;max-width:100%;}
 
 /* C4: the state line under the title. After the mark, the word and the step: the facts (" · project · started …") and
    the chips (the person, the run's kind). One line cut with "…": the facts give way first, then the step, then the word

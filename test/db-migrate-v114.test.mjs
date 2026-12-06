@@ -6,7 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
 
 const SEQ_COLS = ['id', 'title', 'project_key', 'project_dir', 'source_branch', 'pr_open', 'pr_mode', 'pr_url', 'stop_key',
-  'ended_at', 'canceled_at', 'ask_thread_id', 'ask_card_id', 'created_by', 'created_at', 'updated_at'];
+  'ended_at', 'canceled_at', 'ask_thread_id', 'ask_card_id', 'created_by', 'created_at', 'updated_at',
+  'grow'];   // v117 (chat flow C15): last, as the incremental column lands on an older table
 const MEMBER_COLS = ['sequence_id', 'position', 'title', 'depends_on', 'request', 'ticket_id', 'pipeline_id', 'skipped_at', 'attempts'];
 const INDEXES = ['idx_run_sequence_members_ticket', 'idx_run_sequence_members_pipeline'];
 const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);

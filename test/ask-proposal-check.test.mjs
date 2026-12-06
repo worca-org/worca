@@ -194,3 +194,15 @@ test('a card with from cannot be replaced', async () => {
   assert.equal(replacesError({ replaces: OLD }, null), `replaces: ${OLD} is not one of your proposals in this chat`);
   assert.equal(replacesError({ replaces: OLD }, { message: {}, block: cardBlock() }), null);
 });
+
+test('chat flow C4: a card Worca is starting is not replaced (a cleared starting is null and replaces as before)', async () => {
+  const starting = cardBlock({ starting: true });
+  assert.equal(replacesError({ replaces: OLD }, { message: {}, block: starting }), `replaces: ${OLD} is starting; propose without replaces`);
+  const seqStarting = cardBlock({ starting: true }, { type: 'run-sequence' });
+  assert.equal(replacesError({ replaces: OLD }, { message: {}, block: seqStarting }), `replaces: ${OLD} is starting; propose without replaces`);
+  assert.equal(replacesError({ replaces: OLD }, { message: {}, block: cardBlock({ starting: null }) }), null);
+  assert.equal(replacesError({ replaces: OLD }, { message: {}, block: cardBlock({ state: 'dismissed', starting: null }) }), null);
+  const { check } = rig({ cards: { [OLD]: starting } });
+  assert.deepEqual((await check({ threadId: TID, tool: 'propose_run', input: { brief: 'x', replaces: OLD }, turn: TURN })).errors,
+    [`replaces: ${OLD} is starting; propose without replaces`]);
+});

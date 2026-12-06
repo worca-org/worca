@@ -15,9 +15,11 @@ import { SECURITY_BRIDGE_OPS, securityBridgeOp } from '../../../src/core/ask/sec
 import { isInContainer } from '../../../src/core/remote-access.mjs';
 import { chatHomePinsFor, setChatHomePinsFor } from '../../../src/core/settings.mjs';
 import { roundsOf } from '../../../src/core/run-rounds.mjs';
+import { activityOf } from '../../../src/core/run-activity.mjs';
 import { runPrUnknown } from '../../../src/core/run-status.mjs';
 import { isNoProjectKey } from '../../../src/core/store.mjs';
 import { REFS_MAX } from '../../../src/shared/chip-refs.mjs';
+import { askWordsOf } from '../../../src/shared/run-card.mjs';
 import { REMOTE_MODE, agentMayBeCaller, askCommandBridges, askCommands, askCommandsEnabled, askIdParam, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askThreadVisible, askTurnEngine, askViewer, badRequest, builtins, liveRunEntry, proxyHost, terminalSameOrigin } from '../../server.mjs';
 
 export function register(app) {
@@ -153,6 +155,23 @@ async function askRunCardExtras(row) {
     ...(!pr && runPrUnknown(row.id) ? { prUnknown: true } : {}), rounds, watch, ...(source ? { source } : {}), ...(changes ? { changes } : {}) };
 }
 
+/** Chat flow C7: what the server holds of a run beyond its saved row, so a card beside the chat can show it for a run
+ *  this tab does not hold: what each agent does now, the open question's words (askWordsOf, as for a run the tab
+ *  holds), why a start failed, and the setup stage, wait, last action, pause and clock of the harness's live state
+ *  (null without one: a test's entry has none). null only when the server holds no entry; a settled entry still
+ *  answers its status. `state` is the saved row's, whose manifest names the asking step when the entry's has none. */
+function askRunLive(entry, state) {
+  if (!entry) return null;
+  const st = entry.orch && entry.orch.state && typeof entry.orch.state === 'object' ? entry.orch.state : null;
+  const of = (k) => (st && st[k] != null ? st[k] : null);
+  const pq = entry.pendingQuestion && typeof entry.pendingQuestion === 'object' ? entry.pendingQuestion : null;
+  const asking = pq ? { id: pq.id ?? null, kind: pq.kind ?? null, ...askWordsOf(pq, of('stepper') || (state && state.stepper) || null),
+    nodeId: pq.nodeId ?? null, executionId: pq.executionId ?? null } : null;
+  return { runId: entry.id, status: entry.status, activity: activityOf(entry), asking, error: entry.error || null,
+    setupStage: of('setupStage'), execEnvWaiting: of('execEnvWaiting'), lastAction: of('lastAction'), pauseReason: of('pauseReason'),
+    limitResetAt: entry.limitResetAt || null, elapsedMs: of('elapsedMs'), elapsedSince: of('elapsedSince') };
+}
+
 // Ask Worca progress card hydration (plan D9): the run's detail state by pipeline id OR live run id, no store key.
 // Chat P3: plus `extras` (askRunCardExtras) for the chat run card's result region.
 const ASK_RUN_REF_RE = /^(?:[0-9a-f]{8}|[0-9a-zA-Z-]{9,64})$/;
@@ -166,7 +185,7 @@ app.get('/api/ask/runs/:id', async (req, res) => {
     if (!row || row.deleted_at) return res.status(404).json({ error: 'run not found' });
     const state = readPipelineStateById(row.id);
     const extras = await askRunCardExtras(row);
-    res.json({ state, live: entry ? { runId: entry.id, status: entry.status } : null, extras });
+    res.json({ state, live: askRunLive(entry, state), extras });
   } catch (err) {
     res.status(500).json({ error: err && err.message ? err.message : String(err) });
   }

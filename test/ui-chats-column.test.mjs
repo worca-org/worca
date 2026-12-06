@@ -798,7 +798,7 @@ test('under View › Show › Designs the list\'s New is New design: it asks for
 });
 
 // ── Runs under chats (View › Runs › Under chats): the Runs list's rows under the chat that started them ──
-test('runs a chat started sit under it with the Runs dots; a double click folds them; a run opens beside its chat; Separate drops them', async () => {
+test('runs a chat started sit under it with the Runs dots; a double click folds them; a run opens its page; Separate drops them', async () => {
   const { runItemRow } = await import('../ui/public/runs-list.mjs');
   const refs = [{ runId: 'run-1', pipelineId: 'pa' }, { runId: 'run-2', pipelineId: 'pb' }];
   const rowsFor = {
@@ -809,7 +809,7 @@ test('runs a chat started sit under it with the Runs dots; a double click folds 
   const list = [T('ask_000000d1', { title: 'Plan the API rewrite', startedRuns: 2, startedRunRefs: refs }), T('ask_000000d2')];
   const { col, doc, ctx } = await bootOn({ list, deps: { chatDeps: {
     chatRunRows: (rs) => rs.map((r) => rowsFor[r.runId] || null),
-    openRunPanel: (ref) => { opened.push(ref); },
+    openRun: (ref) => { opened.push(ref); },
   } } });
   const members = () => [...col.querySelectorAll('.runs-item[data-row-key="chat:ask_000000d1"] > .runs-members-chat > .runs-item')];
   assert.deepEqual(members().map((n) => n.querySelector('.runs-row-title').textContent), ['Pager between runs', 'Trail in the top bar']);
@@ -848,17 +848,14 @@ test('runs a chat started sit under it with the Runs dots; a double click folds 
   assert.equal(col.querySelectorAll('.runs-members-chat').length, 0, 'Separate keeps the column to chats');
 });
 
-test('a run open beside its chat is the selected row over its chat\'s block; closing the panel drops it', async () => {
+test('a run under its chat repaints on runsChanged; the chat alone is the selected row (no run opens beside it, C14)', async () => {
   const { runItemRow } = await import('../ui/public/runs-list.mjs');
   const hist = (id, title) => runItemRow({ hist: { id, projectKey: 'worka-1', title, status: 'done', startedAt: iso(3600e3) } }, NOW);
   const live = (title) => runItemRow({ live: { runId: 'run-1', pipelineId: 'pa', title, status: 'running', startedAt: iso(60e3) } }, NOW);
-  const rowsFor = { 'run-1': live('Pager between runs'), 'run-2': hist('pb', 'Trail in the top bar'), 'run-3': hist('pc', 'Another chat\'s run') };
-  let open = null;
-  const list = [T('ask_000000d1', { startedRuns: 2, startedRunRefs: [{ runId: 'run-1', pipelineId: 'pa' }, { runId: 'run-2', pipelineId: 'pb' }] }),
-    T('ask_000000d2', { startedRuns: 1, startedRunRefs: [{ runId: 'run-3', pipelineId: 'pc' }] })];
+  const rowsFor = { 'run-1': live('Pager between runs'), 'run-2': hist('pb', 'Trail in the top bar') };
+  const list = [T('ask_000000d1', { startedRuns: 2, startedRunRefs: [{ runId: 'run-1', pipelineId: 'pa' }, { runId: 'run-2', pipelineId: 'pb' }] })];
   const { col, doc, ctx } = await bootOn({ list, deps: { chatDeps: {
     chatRunRows: (rs) => rs.map((r) => rowsFor[r.runId] || null),
-    openRunRef: () => open,
   } } });
   mclick(doc, rowLink(col, 'ask_000000d1'));
   await ticks(ctx);
@@ -868,34 +865,11 @@ test('a run open beside its chat is the selected row over its chat\'s block; clo
     assert.equal(col.querySelectorAll('a.runs-row[aria-current]').length, rows.length);
     return rows.map((a) => [a.dataset.rowKey, a.getAttribute('aria-current')]);
   };
-  const show = async (ref) => { open = ref; ctx.panel.runPanelChanged(); await ticks(ctx); };
-  const closed = [['chat:ask_000000d1', 'true']];
-  const over = (pid) => [['chat:ask_000000d1', 'location'], [`chatrun:ask_000000d1/${pid}`, 'true']];
-  assert.deepEqual(lit(), closed, 'no run open: the chat alone');
-  await show({ kind: 'live', id: 'run-1' });
-  assert.deepEqual(lit(), over('pa'), 'a live run matches by its run id');
-  await show({ kind: 'saved', id: 'pb' });
-  assert.deepEqual(lit(), over('pb'), 'a saved run matches by its pipeline id');
-  await show({ kind: 'saved', id: 'pc' });
-  assert.deepEqual(lit(), closed, 'a run of another chat lights nothing under this one or that one');
-  await show({ kind: 'live', id: 'run-1' });
-  await show(null);
-  assert.deepEqual(lit(), closed, 'closing the panel drops the run row');
-  await show({ kind: 'live', id: 'run-1' });
+  const chatOnly = [['chat:ask_000000d1', 'true']];
+  assert.deepEqual(lit(), chatOnly, 'the chat alone');
   rowsFor['run-1'] = live('Pager, renamed');
   ctx.panel.runsChanged();
   await ticks(ctx);
   assert.equal(col.querySelector('a.runs-row[data-pipeline-id="pa"] .runs-row-title').textContent, 'Pager, renamed', 'repainted');
-  assert.deepEqual(lit(), over('pa'), 'a repaint keeps the run row lit');
-});
-
-test('app.js tells the column which run the panel shows, and when that changes', async () => {
-  const { readFileSync } = await import('node:fs');
-  const app = readFileSync('ui/public/app.js', 'utf8');
-  assert.match(app, /chatDeps\.openRunRef = \(\) => [^\n]*crp\.waiting/, 'nothing is open while the panel waits');
-  for (const name of ['crpShow', 'crpWait', 'closeChatRunPanel']) {
-    const from = app.indexOf(`\nfunction ${name}(`);
-    assert.notEqual(from, -1, name);
-    assert.match(app.slice(from, app.indexOf('\n}\n', from)), /askPanel\?\.runPanelChanged\?\.\(\)/, name);
-  }
+  assert.deepEqual(lit(), chatOnly, 'a repaint keeps the chat row lit, and lights no run');
 });

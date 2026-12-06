@@ -103,6 +103,37 @@ test('plan 04 C10: a stopped run sequence\'s head carries Cancel the rest, Skip,
   assert.notEqual(settled.root.querySelector('.gpage-card .run-status').dataset.text, '“Invites” failed. 1 run after it is waiting.');
 });
 
+test('a growing sequence\'s page (chat flow C15): a growth stop says its sentence and answers Plan again; the Runs fact counts build runs', () => {
+  const doc = trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
+  const planner = { position: 1, title: 'Plan accounts', pipelineId: 'p1', status: 'done', plans: true };
+  const stop = { position: 1, title: 'Plan accounts', reason: 'open-plans', waiting: 0, alsoSkips: [] };
+  const grow = { state: 'held', reason: 'open-plans', plans: 3, open: [{ id: 'b', title: 'Billing' }] };
+  const seq = (over = {}) => groupRow({ id: 'seq_0a1b2c3d', groupKind: 'sequence', title: 'Accounts', stop, grow, members: [planner], ...over }, { now: NOW });
+  const paint = (r) => { const heads = []; const root = buildGroupPage(doc);
+    paintGroupPage(root, { row: r, project: 'p', tab: 'runs' }, { ...NOOP, paintHead: (acts, slot, head) => heads.push(head) });
+    return { root, head: heads.at(-1) }; };
+  const held = paint(seq());
+  assert.equal(held.root.querySelector('.gpage-card .run-status').dataset.text,
+    'Stopped · “Plan accounts” has 3 plans. 1 still have open points: Billing. Build anyway, or plan again.');
+  assert.deepEqual(held.head.after.map((b) => [b.id, b.label]), [['seq-cancel', 'Cancel the rest'], ['seq-retry', 'Plan again'], ['seq-build', 'Build anyway']]);
+  assert.equal(held.root.querySelector('[data-fact="runs"] .rd-kv-v').textContent, 'Planning', 'no build run yet');
+  // The planning run itself failed: its head, no "It was the last run.", and no Skip.
+  const failed = paint(seq({ stop: { ...stop, reason: 'failed' }, grow: { state: 'pending' }, members: [{ ...planner, status: 'error' }] }));
+  assert.equal(failed.root.querySelector('.gpage-card .run-status').dataset.text, '“Plan accounts” failed.');
+  assert.deepEqual(failed.head.after.map((b) => b.id), ['seq-cancel', 'seq-retry']);
+  // Grown: two build runs, one done.
+  const grown = paint(seq({ stop: null, grow: { state: 'done', plans: 2 }, members: [planner,
+    { position: 2, title: 'Roles', pipelineId: 'p2', status: 'done' }, { position: 3, title: 'Invites', pipelineId: 'p3', status: 'done' }] }));
+  assert.match(grown.root.querySelector('[data-fact="runs"] .rd-kv-v').textContent, /^2 runs/);
+  // Every "Run k" counts build runs (the planning run is no run k): Stop, the run logs and the PR list.
+  const PR = (n) => ({ url: `https://github.com/o/r/pull/${n}`, number: n, state: 'OPEN' });
+  const working = seq({ stop: null, grow: { state: 'done', plans: 2 }, members: [planner,
+    { position: 2, title: 'Roles', pipelineId: 'p2', run: { status: 'done', pr: PR(5) } }, { position: 3, title: 'Invites', pipelineId: 'p3', run: { status: 'running', pr: PR(6) } }] });
+  assert.equal(paint(working).root.querySelector('.gpage-stop').title, 'Stop Run 2');
+  assert.deepEqual(GroupPage.runLogItems(working, () => '#').map((it) => it.title), ['Plan accounts', '1 · Roles', '2 · Invites']);
+  assert.deepEqual(groupPrList(working).map((p) => p.name), ['Run 1', 'Run 2']);
+});
+
 test('one ship flow: PR controls sit on the status line, never in the bar; Create PR, View PR ▾ or View PRs ▾', () => {
   const doc = trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
   const gh = (n) => ({ url: `https://github.com/o/r/pull/${n}`, number: n, state: 'OPEN' });

@@ -103,6 +103,8 @@ function rowToThread(r) {
     // v110: the chat's active design as stored (designs.id). The RAW pick, possibly stale (a deleted design, another
     // chat's): readers use design/chat-thread.mjs designIdForThread, which falls back to the chat's newest design.
     activeDesignId: r.active_design_id ?? null,
+    // v117 (chat flow C4): when the chat first read outside content; null = never. Its proposals then ask first.
+    readOutside: r.read_outside ?? null,
     // Workflows view (v54): a composer chat's mode and the canvas its last message carried. Absent on Ask chats.
     ...(r.mode ? { mode: r.mode } : {}),
     ...(r.composer ? { composer: parse(r.composer, null) } : {}),
@@ -231,9 +233,16 @@ const LIST_FACTS_SQL = `(SELECT count(*) FROM ask_run_links l WHERE l.thread_id 
            COALESCE((SELECT d.id FROM designs d WHERE d.id = t.active_design_id AND d.thread_id = t.id),
                     (SELECT d.id FROM designs d WHERE d.thread_id = t.id ORDER BY d.created_at DESC, d.id DESC LIMIT 1)) AS design_id`;
 
-/** A list row: the thread without its composer canvas, its link counts and, for a message hit, the excerpt. */
+/** A thread as the browser gets it (chat flow C4): `readOutside` stays on the server, where the start verdict reads it. */
+export function browserThread(t) {
+  if (!t || typeof t !== 'object') return t;
+  const { readOutside: _outside, ...rest } = t;
+  return rest;
+}
+
+/** A list row: the thread without its composer canvas (nor `readOutside`, C4), its link counts and, for a message hit, the excerpt. */
 function toListRow(r, q) {
-  const { composer: _canvas, ...t } = rowToThread(r);
+  const { composer: _canvas, readOutside: _outside, ...t } = rowToThread(r);
   // #948 s3: a group-name hit says so (the top-bar search prints "Group · NAME"); a title hit says nothing.
   const match = !q || r.title_hit ? {}
     : r.group_hit != null ? { match: { group: r.group_hit } }
@@ -325,6 +334,15 @@ export function setArchived(id, on) {
     ? prepare('UPDATE ask_threads SET archived_at = COALESCE(archived_at, ?) WHERE id = ?').run(now(), id)
     : prepare('UPDATE ask_threads SET archived_at = NULL WHERE id = ?').run(id);
   return info.changes ? getThread(id) : null;
+}
+
+/** Chat flow C4: the chat read outside content (a web page, a tracker's issue, a command's output, a page the browser
+ *  extension sent, a quoted file). Keeps the first time, as setArchived does; never bumps updated_at and is never
+ *  cleared. The thread, or null when it does not exist. */
+export function markReadOutside(threadId) {
+  getDb();
+  const info = prepare('UPDATE ask_threads SET read_outside = COALESCE(read_outside, ?) WHERE id = ?').run(now(), threadId);
+  return info.changes ? getThread(threadId) : null;
 }
 
 /** #948 s2: pin (on) or unpin, the same rules as setArchived. */
@@ -850,7 +868,10 @@ export function findRunQuestionCards(pipelineId, questionId) {
 // scheduledFor: a run card the user scheduled (state 'scheduled'); scheduleId + sentence: one that became a
 // repeating schedule (docs/scheduled-runs.md "Chat").
 // supersededBy: the newer card a revised (superseded) proposal names; sequenceId: a card for several runs' sequence (05-1).
-const CARD_PATCH_KEYS = ['state', 'runId', 'error', 'workflowId', 'scheduledFor', 'scheduleId', 'sentence', 'after', 'supersededBy', 'sequenceId'];
+// starting: Worca is starting the card by itself; held: { code, why }, why the person must start it (chat flow C4). A
+// patch only overwrites, so each is cleared with null and stays in the block as null: readers test them for truth.
+const CARD_PATCH_KEYS = ['state', 'runId', 'error', 'workflowId', 'scheduledFor', 'scheduleId', 'sentence', 'after', 'supersededBy', 'sequenceId',
+  'starting', 'held'];
 
 /** Patch ⊆ {state, runId, error, workflowId} on one card block. A WORKFLOW card (card.type === 'workflow') and a
  *  METRICS, POLICY, SCHEDULE, MODEL or MCP card (card.type 'metrics' | 'policy' | 'schedule' | 'model' | 'mcp', whose `result` lands at Apply),
@@ -899,6 +920,34 @@ export function sweepCloningCards({ text = 'interrupted by a restart; the clone 
         if (!(b && b.kind === 'card' && b.state === 'cloning' && b.card && b.card.type === 'clone')) return b;
         changed = true; n += 1;
         return { ...b, state: 'failed', error: text, card: { ...b.card, result: { ok: false, code: 'failed', error: text } } };
+      });
+      if (changed) prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), r.id);
+    }
+    return n;
+  });
+}
+
+/** Chat flow C4: the line a card Worca was starting gets when the server restarted in the middle of the start. */
+const RESTARTED_HELD = Object.freeze({ code: 'refused', why: 'Not started by itself: Worca restarted. Look at Runs before you press Start.' });
+
+/** Boot sweep for cards Worca was starting (chat flow C4): the starter lives in the server process, so a stored
+ *  `starting` after a restart is never cleared by it. A card still `proposed` is held with RESTARTED_HELD (the door may
+ *  have started its run before the restart); any other card only loses the key. Returns the number of cards swept;
+ *  `swept`, when given, gets `{ threadId, block }` for each swept card (the boot hands a widget button's hold back). */
+export function sweepStartingCards({ swept = null } = {}) {
+  return tx(() => {
+    let n = 0;
+    const rows = prepare("SELECT id, thread_id, blocks FROM ask_messages WHERE blocks LIKE '%\"starting\":true%'").all();
+    for (const r of rows) {
+      const prev = parse(r.blocks, []);
+      if (!Array.isArray(prev)) continue;
+      let changed = false;
+      const blocks = prev.map((b) => {
+        if (!(b && b.kind === 'card' && b.starting)) return b;
+        changed = true; n += 1;
+        const block = b.state === 'proposed' ? { ...b, starting: null, held: { ...RESTARTED_HELD } } : { ...b, starting: null };
+        if (Array.isArray(swept)) swept.push({ threadId: r.thread_id, block });
+        return block;
       });
       if (changed) prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), r.id);
     }
@@ -1088,7 +1137,7 @@ export function readAttachmentRaw(threadId, id) {
 // ── run links ───────────────────────────────────────────────────────────────
 
 /** Where a run link came from (S20): a run proposal card's Start, a sequence's member, track_run (the default), and two
- *  with no writer yet. Only card and sequence links get question cards and wakes. */
+ *  with no writer yet. Every link gets question cards (chat flow D16); only card and sequence links wake the chat. */
 export const RUN_LINK_ORIGINS = Object.freeze(['card', 'sequence', 'track', 'feature', 'fix']);
 
 export function linkRun(threadId, { runId, cardId = null, pipelineId = null, status = null, phase = null, origin = 'track' } = {}) {

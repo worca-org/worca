@@ -8,7 +8,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { getDb, OLD_SHAPER_IDS, oldShaperWork, closeOldShaperWork, removeClosedFeatureFiles, migrate, _resetForTests } from '../src/core/db.mjs';
+import { getDb, OLD_SHAPER_IDS, oldShaperWork, closeOldShaperWork, removeClosedFeatureFiles, migrate, SCHEMA_VERSION, _resetForTests } from '../src/core/db.mjs';
 import { reconcileStaleRunning } from '../src/core/artifacts.mjs';
 import { seedOldShaperWork, addOldShaperSchema, SEED_NOW, SEEDED, dumpTables, stagedDir } from './helpers/old-shaper-seed.mjs';
 
@@ -234,7 +234,7 @@ test('the notice is exact, and the backup it names was taken before the step (th
   seedOldShaperWork(db);
   db.exec('PRAGMA user_version = 115');
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 116);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
   const file = `${mainFile(db)}.pre-v116.bak`;
   assert.ok(existsSync(file));
   const n = SEEDED.features.length + SEEDED.runs.length + SEEDED.tickets.length + SEEDED.schedules.length;

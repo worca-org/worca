@@ -10,7 +10,7 @@
 .rd-bar-end :is(.btn-danger,.btn-icon,.rd-stop,.hd-stop){flex:none;}
 /* One control size on both bars: the model's made .btn-sm actions (syncActions; the chat run card keeps them small)
    the Resume split, the tool panel's icons and the finished run's buttons (.rd-bar-result) come up to .btn's 32px and body size; the primary keeps its 600 weight, as everywhere (the
-   button audit's rule). Child selectors only: the chat panel's Open full page / Close (.crp-bar-btns) keep their square. */
+   button audit's rule). Child selectors only: a square icon button nested deeper keeps its square. */
 :is(.rd,.hd) .rd-bar-end > .btn,
 :is(.rd,.hd) .rd-bar-end > :is(.rd-actions,.btn-split,.tool-icons,.rd-bar-result) > .btn{height:32px;padding:0 12px;gap:6px;font-size:var(--fs-body);}
 :is(.rd,.hd) .rd-bar-end > .btn.btn-icon,

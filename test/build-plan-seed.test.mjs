@@ -32,6 +32,72 @@ test('a fresh DB has wf_build_plan named Build a plan', () => {
   } finally { db.close(); }
 });
 
+// The first shape worca shipped (plan 03 C8): task → implementer ⇄ reviewer → End, with no decompose step. Written out
+// here, not imported: the refresh must recognise the stored graph by what an older install really holds.
+const FIRST_SHAPE = {
+  nodes: [
+    { id: 'n_task', kind: 'task', x: 40, y: 200, config: { planStoreSeed: true } },
+    { id: 'n_impl', kind: 'agent', key: 'implementer', x: 320, y: 200, config: {} },
+    { id: 'n_review', kind: 'agent', key: 'reviewer', x: 600, y: 200, config: {} },
+    { id: 'n_end', kind: 'end', x: 880, y: 200, config: {} },
+  ],
+  wires: [
+    { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_impl', port: 'plan' } },
+    { id: 'w2', from: { node: 'n_task', port: 'task' }, to: { node: 'n_review', port: 'plan' } },
+    { id: 'w3', from: { node: 'n_impl', port: 'done' }, to: { node: 'n_review', port: 'done' } },
+    { id: 'w4', from: { node: 'n_review', port: 'review' }, to: { node: 'n_impl', port: 'fix' }, config: { maxCycles: 3 } },
+    { id: 'w5', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
+  ],
+};
+const plain = (g) => JSON.parse(JSON.stringify(g));
+
+test('an unedited first-shape seed is refreshed to the shape with a decompose step on the bump', async () => {
+  assert.equal(buildPlanGraphFingerprint(FIRST_SHAPE), 'n_end,n_impl,n_review,n_task|w1,w2,w3,w4,w5', 'fixture: the first shape');
+  await checkRows(LATER_STAMPS.flatMap((stamped) => [
+    { name: `stamped ${stamped}: the seed takes the new shape, and a loop budget a project saved for w4 still applies`, run: () => {
+      const db = freshMigrated();
+      try {
+        db.prepare('UPDATE workflows SET graph = ? WHERE id = ?').run(JSON.stringify(FIRST_SHAPE), ID);
+        db.prepare('INSERT INTO config_workflow_wires (project_key, workflow_id, wire_id, max_cycles) VALUES (?, ?, ?, ?)').run('acme-12345678', ID, 'w4', 5);
+        db.exec(`PRAGMA user_version = ${stamped}`);
+        migrate(db);
+        const g = graphOf(db);
+        assert.deepEqual({ nodes: g.nodes, wires: g.wires }, plain({ nodes: CUR.nodes, wires: CUR.wires }));
+        assert.ok(g.nodes.some((n) => n.id === 'n_decompose' && n.key === 'decomposer'));
+        // The project's budget is stored by wire id, and w4 is still the review loop back into the implementer.
+        assert.deepEqual(db.prepare('SELECT wire_id, max_cycles FROM config_workflow_wires WHERE workflow_id = ?').all(ID).map((r) => ({ ...r })),
+          [{ wire_id: 'w4', max_cycles: 5 }]);
+        const w4 = g.wires.find((w) => w.id === 'w4');
+        assert.deepEqual([w4.from, w4.to], [{ node: 'n_review', port: 'review' }, { node: 'n_impl', port: 'fix' }]);
+        assert.equal(rowFor(db).name, 'Build a plan');
+      } finally { db.close(); }
+    } },
+    { name: `stamped ${stamped}: a model pin on the first shape's implementer rides into the new shape`, run: () => {
+      const db = freshMigrated();
+      try {
+        const pinned = plain(FIRST_SHAPE);
+        pinned.nodes.find((n) => n.id === 'n_impl').config = { model: 'opus-pinned' };
+        db.prepare('UPDATE workflows SET graph = ? WHERE id = ?').run(JSON.stringify(pinned), ID);
+        db.exec(`PRAGMA user_version = ${stamped}`);
+        migrate(db);
+        const g = graphOf(db);
+        assert.equal(buildPlanGraphFingerprint(g), buildPlanGraphFingerprint(CUR));
+        assert.deepEqual(g.nodes.find((n) => n.id === 'n_impl').config, { model: 'opus-pinned' });
+      } finally { db.close(); }
+    } },
+    { name: `stamped ${stamped}: a re-wired first shape (a shape worca never shipped) is left as it is`, run: () => {
+      const db = freshMigrated();
+      try {
+        const edited = { nodes: FIRST_SHAPE.nodes, wires: FIRST_SHAPE.wires.filter((w) => w.id !== 'w2') };
+        db.prepare('UPDATE workflows SET graph = ? WHERE id = ?').run(JSON.stringify(edited), ID);
+        db.exec(`PRAGMA user_version = ${stamped}`);
+        migrate(db);
+        assert.deepEqual(graphOf(db), edited);
+      } finally { db.close(); }
+    } },
+  ]));
+});
+
 test('a person\'s edit is kept on the next bump', async () => {
   await checkRows(LATER_STAMPS.flatMap((stamped) => [
     { name: `stamped ${stamped}: a re-wired seed (a shape worca never shipped) is left as it is`, run: () => {

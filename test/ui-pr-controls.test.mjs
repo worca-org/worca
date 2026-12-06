@@ -82,7 +82,7 @@ test('the head lays the buttons out after the live row, and under the status in 
 });
 
 test('no PR control is full width, and the CTA glyphs come from icons.mjs', () => {
-  for (const f of ['app.js', 'chat/run-card.mjs', 'run-status-card.mjs']) assert.doesNotMatch(read(f), /btn-block/, f);
+  for (const f of ['app.js', 'chat/run-line-row.mjs', 'run-status-card.mjs']) assert.doesNotMatch(read(f), /btn-block/, f);
   assert.doesNotMatch(read('app.js'), /CTA_ICONS|rd-cta-ico/);
   assert.ok(Object.hasOwn(ICONS, 'pr-create'));
   assert.doesNotMatch(read('app.js'), /Push the source branch/, 'Push says the header\'s "Push" (its tooltip names the branch)');
@@ -131,13 +131,17 @@ test('slice 3: the run page bar skips the head actions, so it makes no Create PR
 });
 
 test('PR text links are --blue-ink-strong at weight 600', () => {
-  for (const sel of ['.rd-prs-link', '.chat-rc-watch-pr', '.ask-prcard-link', '.hd-pr-repo-link']) {
+  for (const sel of ['.rd-prs-link', '.ask-prcard-link', '.hd-pr-repo-link']) {
     const d = decls(sel);
     assert.match(d, /color:var\(--blue-ink-strong\)/, sel);
     assert.match(d, /font-weight:600/, sel);
     assert.doesNotMatch(d, /font-weight:400|--green-ink/, sel);
   }
   assert.equal(decls('.hd-pr-repo-link.merged'), '', 'a merged repo link is not greyed');
+  // Chat flow C18: the large chat run card is gone (a run in the chat is one line), and its watch and fix lines with it.
+  for (const sel of ['.chat-rc-watch-pr', '.chat-rc-watch', '.chat-rc-fix', '.chat-rc-fix-pr', '.chat-rc-changes[hidden]', '.chat-rc-labels']) {
+    assert.equal(decls(sel), '', `${sel} has no rule: nothing draws it`);
+  }
 });
 
 test('Create PR dialog, Try it first: a secondary 32px .btn on the footer left', () => {

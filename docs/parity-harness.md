@@ -259,7 +259,7 @@ flags (`CRAWL_CHROME_ARGS`), never the masks; review any record the report lists
 page holds still: a fixed clock, a seeded `Math.random`, repeating timers of 1 s or more frozen, reduced motion, every
 font face loaded, one fixed port per worker, and the deterministic raster. Settle waits for network and WebSocket quiet
 from the action, no chat turn in flight, DOM quiet, and two equal screenshots. Held-run ids, client random ids and
-entrance-animation markers are normalised, and the seeded feature never fires its next slice.
+entrance-animation markers are normalised, and the seeded feature never fires its next run.
 
 ## Against the split tree
 

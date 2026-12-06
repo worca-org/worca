@@ -247,7 +247,7 @@ import { buildJobs, jobsSaved, jobsSaveBody, jobsDirty } from './models/jobs-mod
 import { renderJobs, openOverrideMenu } from './models/jobs-view.mjs';
 import { openModelPicker } from './models/model-picker.mjs';
 import { modelTrigger, columnsValue } from './models/model-columns.mjs';
-import { renderChatSettings, collectChatSettings, renderScriptToolsToggle, collectScriptToolsToggle, renderSuggestionsToggle, collectSuggestionsToggle, renderSummariesToggle, collectSummariesToggle, renderReplyToRunsToggle, collectReplyToRunsToggle, renderAskWebFields, collectAskWebFields } from './chat-settings-view.mjs';
+import { renderChatSettings, collectChatSettings, renderScriptToolsToggle, collectScriptToolsToggle, renderSuggestionsToggle, collectSuggestionsToggle, renderSummariesToggle, collectSummariesToggle, renderReplyToRunsToggle, collectReplyToRunsToggle, renderRunStartToggle, collectRunStartToggle, renderAskWebFields, collectAskWebFields } from './chat-settings-view.mjs';
 import { renderCredentials } from './credentials-view.mjs';
 import { renderExtensionPairings, browserLabel, formatPairCode, renderExtensionInstall, selectInstallBrowser, detectBrowser } from './extension-settings-view.mjs';
 import { mountNetworkProxyCard } from './settings-network-proxy.mjs';
@@ -372,7 +372,6 @@ import { registerDesignChatCards } from './design/chat-cards.mjs';
 import { createDesignStudio, createDesignStartPage } from './design/studio.mjs';
 import { createDesignKind } from './tool-design.mjs';
 import { createDesignTabs } from './design/design-tabs.mjs';
-import { createRunKind } from './tool-run.mjs';
 import { createDesignActivity } from './design/activity.mjs';
 import { createLevelController, levelAtLeast, currentLevel, tagLevel, keepVisible, minLevelFor, LEVEL_INFO, UI_LEVELS } from './ui-level.mjs';
 import { applyFlags, currentFlags, decorateFlagChips, flagOn, onFlagChange } from './flags.mjs';
@@ -393,7 +392,6 @@ import { createSmartNaming } from './smart-naming.mjs';
 import { renderPattern, patternProblem, PRESET_TYPES, TYPE_RE } from '../../src/shared/naming/pattern.mjs';
 import { createFlyout } from './side-flyout.mjs';
 import { renderReadinessChip, readinessAddedToast, readinessMenuModel, renderLevelLabel, LEVEL_WORDS } from './readiness-chip.mjs';
-import * as runPanel from './chat/run-panel.mjs';
 import { createTopnavSearch } from './topnav-search.mjs';
 import { createSearchUnlock } from './search-unlock.mjs';
 import { chatRows, CHAT_LIMIT } from './global-search.mjs';
@@ -407,7 +405,7 @@ import { createActivityMenu } from './activity-menu.mjs';
 import { createAwayScreensaver } from './away-screensaver.mjs';
 import { registerAskRenderer, askRendererFor, askKindOf } from './ask/registry.mjs';
 import { activeAgents } from './ask-run-card.mjs';
-import { registerChatRunCard } from './chat/run-card.mjs';
+import { registerChatRunLine } from './chat/run-line-row.mjs';
 import { registerRunProposalCard } from './chat/run-proposal-card.mjs';
 import { createChatWidgets } from './chat/widgets-column.mjs';
 import { registerDirectionAddon } from './chat/direction.mjs';
@@ -532,15 +530,13 @@ function setChatSummariesPref(chat) {
 const pinpoint = createPinpoint({ doc: document, win: window, fetch: (u, o) => fetch(u, o) });
 /** Pinpoint's "to the chat" from outside it: the quote chip and the text in the composer, not sent (R3). */
 const pinpointDraft = (quote, text) => openChat({ text, quote });
-// worca Chat (CONTRACT §3): the run panel's hooks P4 assigns, and the ONE mutable deps object the Chat page's cards read
-// at call time (P4 swaps openRunPanel, P5 openArtifact, P2 adds openShipIt). Up here, above every caller (TDZ).
-let chatPanelRouter = null;    // (segments: ['<runId>', '<tab>'?]) => void — [] closes the panel
-let chatPanelContext = null;   // () => ({ runId?, pipelineId?, projectDir?, projectKey?, workspaceId?, runPage?, diffPath? })
+// worca Chat (CONTRACT §3): the ONE mutable deps object the Chat page's cards read at call time (P5 swaps
+// openArtifact, P2 adds openShipIt). Up here, above every caller (TDZ).
 let chatEntryPending = false;  // openChat() is routing to a bare #chat: enterChatView reopens the LAST chat, not an unread one
 let chatComposerAdd = null;    // openChat()'s {quote, text} while it routes: enterChatView adds it to the chat that opens
 const chatDeps = {
-  openRunPanel: (ref, opts) => chatOpenRunPage(ref, opts),
-  openArtifact: (ref, artifact) => chatDeps.openRunPanel(ref, { tab: 'artifacts' }),
+  openRun: (ref, opts) => openRun(ref, opts),   // C14: a run from a chat opens on the Runs page
+  openArtifact: (ref, artifact) => chatDeps.openRun(ref, { tab: 'artifacts' }),
   // #948 s2: Rename… in the Chats column, and the project or workspace name on a chat row.
   prompt: (o) => promptModal(o),
   scopeName: (s) => {
@@ -550,7 +546,7 @@ const chatDeps = {
   },
 };
 
-/** Shaper s5: the Chat run-card controller (registerChatRunCard), so a round-changed frame re-reads a finished card. */
+/** Shaper s5, chat flow C18: the run lines of the chat (registerChatRunLine), so a round-changed frame re-reads a finished run. */
 let chatRunCards = null;
 let activityMenu = null;       // the top bar's Activity (activity-menu.mjs) — assigned beside New run; updateNavCounts uses activityMenu?.
 // The open Design builds Activity lists (design/activity.mjs), from hello's list and the design-build frames. A build
@@ -1023,8 +1019,8 @@ const conn = createConnection({
   onChange: (down) => {
     paintConnectionBanner(document.getElementById('conn-banner'), down, { onRetry: retryConnection });
     // D6: back online — the hello already re-sent the live runs; catch up History and the groups once. On the Runs
-    // view (and the Chat run panel) onHello reloads both itself, so only the other views reload here.
-    if (!down && !(inRunsView() || crpShowsRun())) { loadHistoryView({ force: true }); void loadRunGroups(); }
+    // view onHello reloads both itself, so only the other views reload here.
+    if (!down && !inRunsView()) { loadHistoryView({ force: true }); void loadRunGroups(); }
     scheduleRunsPaint();
     paintGroupPageNow();
   },
@@ -1862,6 +1858,7 @@ function handleServerMessage(msg) {
     alerts.onAskFrame(msg);   // a card waiting for an OK, in any chat (the panel only applies the open one)
     awayScreensaver?.onAskFrame(msg);   // chat turns and proposals it counts
     askPanel?.pushServerFrame(msg);
+    if (askPanel) chatWidgetsHost.onFrame(msg);   // chat flow C10: a run or a card of the chat beside it moved: its follows
     wfvChat?.pushFrame(msg);          // the Workflows chat keeps only its own composer thread's frames
     designStudio?.studio.pushAskFrame(msg);   // the open design chat's dock keeps only its own thread's frames
     // D12: a settled chat turn moves the combined spend — repaint the sidebar
@@ -1915,7 +1912,11 @@ function handleServerMessage(msg) {
     chatRunCards?.refreshPipeline(msg.origin);
     return;
   }
-  if (msg.type === 'run-groups-changed') { void loadRunGroups(); return; }
+  if (msg.type === 'run-groups-changed') {
+    void loadRunGroups();
+    if (askPanel) chatWidgetsHost.onFrame(msg);   // chat flow C10: a chat that follows a run sequence reads its follows again
+    return;
+  }
 
   // Sidebar-count mutations (pipeline delete, project/workspace create+delete) are
   // broadcast globally with NO runId. Re-read the authoritative counts; if the affected
@@ -1931,10 +1932,9 @@ function handleServerMessage(msg) {
       const gone = new Set(msg.removedRunIds);
       dropParkedRuns((e) => gone.has(e.runId));
     }
-    // Chat P4: the run panel reads these rows too. The Archived feed, once loaded, goes stale on the same change:
-    // reloadRunsHistory refetches it while the Runs page is open; elsewhere it is dropped so the next Archived paint
-    // fetches afresh.
-    if (inRunsView() || crpShowsRun()) reloadRunsHistory();
+    // The Archived feed, once loaded, goes stale on the same change: reloadRunsHistory refetches it while the Runs
+    // page is open; elsewhere it is dropped so the next Archived paint fetches afresh.
+    if (inRunsView()) reloadRunsHistory();
     else if (state.historyArchived !== null) state.historyArchived = null;
     void loadRunGroups();
     if (currentView() === 'stats') loadStatsView();
@@ -1966,9 +1966,8 @@ function handleServerMessage(msg) {
   // CLI, or because the scheduler tick started/missed/skipped something).
   if (msg.type === 'schedules-changed') {
     refreshAllCounts();
-    // Chat P4: a paused run in the panel offers "Resume at" off the same tickets.
     void loadRunGroups();   // a feature's tickets and members move with its schedules
-    if (currentView() === 'schedules' || inRunsView() || crpShowsRun() || currentShownView === 'group') void schedulesView.load().then(() => { if (inRunsView()) { paintRunsList(); rdRepaintOpenGlance(); } repaintLimitNotices(); paintGroupPageNow(); });
+    if (currentView() === 'schedules' || inRunsView() || currentShownView === 'group') void schedulesView.load().then(() => { if (inRunsView()) { paintRunsList(); rdRepaintOpenGlance(); } repaintLimitNotices(); paintGroupPageNow(); });
     return;
   }
   if (msg.type === 'extension-pair-request') { void promptExtensionPair(msg.request); return; }
@@ -2276,13 +2275,9 @@ function handleServerMessage(msg) {
   // `skipDetail` a single log line would rebuild `.rd-meta`, both banners, the
   // graph adapter and the question guard, which is exactly the jank the
   // incremental append exists to avoid.
-  // Chat P4: the Chat run panel shows a run screen too.
-  if (inRunsView() || crpShowsRun()) renderRunningView({ skipDetail: msg.type === 'log' });
+  if (inRunsView()) renderRunningView({ skipDetail: msg.type === 'log' });
   // The group page follows its members' frames (not log lines: each paint rebuilds the Runs table, dropping focus).
   if (msg.type !== 'log' && currentShownView === 'group') scheduleGroupPagePaint();
-  // A panel route still waiting for (or not finding) this run resolves on the run's first frame: a run start sends
-  // no pipelines-changed, so no History paint would retry it.
-  if (crp.waiting && crp.want && msg.runId && (msg.runId === crp.want.id || (runs.get(msg.runId) || {}).pipelineId === crp.want.id)) crpRetryPending();
 }
 
 // hello greeting carries the server's authoritative run list. We upsert each
@@ -2419,13 +2414,11 @@ function onHello(msg) {
   refreshAllCounts();
   refreshBudget();
   const cur = currentView();
-  // Chat P4: the Chat run panel repaints, reloads and resolves a waiting route like the Runs page.
-  if (inRunsView(cur) || crpShowsRun()) renderRunningView();
-  crpRetryPending();
+  if (inRunsView(cur)) renderRunningView();
   // Background-load history on the first connect so the PR states populate even
   // when boot lands on another view (e.g. New pipeline). Reconnects
   // skip this; an open Runs view still re-loads to refresh its data.
-  if (inRunsView(cur) || crpShowsRun() || !historyBooted) { loadHistoryView(); void loadRunGroups(); }
+  if (inRunsView(cur) || !historyBooted) { loadHistoryView(); void loadRunGroups(); }
   historyBooted = true;
 }
 
@@ -2646,10 +2639,6 @@ function dropParkedRuns(drop) {
 
 function followSupersedingRun(fromId, r) {
   if (!runDetailState.screen || runDetailState.runId !== fromId) return;
-  if (runDetailState.host === 'panel') {
-    queueMicrotask(() => landOnResumedRun(r.runId, { fromRunId: fromId, pipelineId: r.pipelineId, navigate: false }));
-    return;
-  }
   const [view, param] = parseHash();
   const { runId, mode, tab } = runDetailParts(param);
   if (view !== 'running' || runId !== fromId) return;
@@ -5937,6 +5926,7 @@ function onLog(r, msg) {
   r.logLines.push(rec);
   if (r.logLines.length > MAX_LOG_LINES) r.logLines.shift();
   noteLiveLine(r, rec);
+  noteRunActivity(r, rec);
 
   // §5.9: mirror the same record into the OPEN detail's pane. Hooked on the
   // writer, not on the `log` frame type, so the six producers that call onLog
@@ -5944,6 +5934,21 @@ function onLog(r, msg) {
   // reach the detail too. rdAppendLogFrame re-reads r.logLines' tail, which the
   // push above just wrote, and no-ops unless this run's detail is open.
   if (rdOpenRun() === r) rdAppendLogFrame(r);
+}
+
+/** Chat flow C7: the most executions a run keeps a tool line for (src/core/run-activity.mjs ACTIVITY_MAX). */
+const RUN_ACTIVITY_MAX = 64;
+/** Chat flow C7: what each step does now, kept as the server keeps it (src/core/run-activity.mjs noteActivity): the
+ *  newest tool line (`→ Read src/a.mjs`, a debug line) per execution, the arrow cut off; a helper's line (`sub`) is
+ *  skipped, as noteLiveLine skips it; the newest 64 executions. The run cards beside a chat read `r.activity`. */
+function noteRunActivity(r, rec) {
+  if (rec.level !== 'debug' || rec.sub || typeof rec.executionId !== 'string' || !rec.executionId) return;
+  if (typeof rec.text !== 'string' || !rec.text.startsWith('→ ')) return;
+  const map = r.activity && typeof r.activity === 'object' ? r.activity : (r.activity = {});
+  delete map[rec.executionId];                         // written again, an execution is the newest
+  map[rec.executionId] = { text: rec.text.slice(2), desc: rec.desc || '', at: rec.ts ?? null };
+  const keys = Object.keys(map);
+  for (let i = 0; i < keys.length - RUN_ACTIVITY_MAX; i += 1) delete map[keys[i]];
 }
 
 // ── Log filtering (source / level / step) ───────────────────────────────────
@@ -7201,7 +7206,7 @@ function finishRun(r, status, frame) {
   // is looking at it, force-refetch so the just-finished pipeline surfaces with no
   // stale-cache flash (and re-triggers Phase-2 PR enrichment). A paused run's History
   // row is deduped behind its live row, so refreshing is still correct.
-  if (inRunsView() || crpShowsRun()) loadHistoryView({ force: true });   // Chat P4: the run panel hands off to this row
+  if (inRunsView()) loadHistoryView({ force: true });
 
   // Evict heavy fields ONLY for non-lingerers AND non-paused; lingerers + paused
   // keep their logLines so the open page and Resume have the log context.
@@ -7239,7 +7244,10 @@ function onDone(r, msg) {
   refreshBudget();
 }
 
-function onError(r) {
+function onError(r, msg) {
+  // Chat flow C7: why it failed, as the server keeps it (the first line, at most 200 characters).
+  const why = msg && msg.message != null ? String(msg.message).split('\n')[0].slice(0, 200) : '';
+  if (why) r.error = why;
   finishRun(r, 'error');
 }
 
@@ -18019,6 +18027,8 @@ function paintAskSettings(data) {
   if (scriptHost) scriptHost.replaceChildren(renderScriptToolsToggle({ prefs: data.chat || {} }, { doc: document }));
   const suggestHost = document.getElementById('ask-suggestions-host');
   if (suggestHost) suggestHost.replaceChildren(renderSuggestionsToggle({ prefs: data.chat || {} }, { doc: document }));
+  const runStartHost = document.getElementById('ask-run-start-host');
+  if (runStartHost) runStartHost.replaceChildren(renderRunStartToggle({ prefs: data.chat || {} }, { doc: document }));
   const runRepliesHost = document.getElementById('ask-run-replies-host');
   if (runRepliesHost) runRepliesHost.replaceChildren(renderReplyToRunsToggle({ prefs: data.chat || {} }, { doc: document }));
   const summariesHost = document.getElementById('ask-summaries-host');
@@ -18075,11 +18085,13 @@ function saveAskLimits(e) {
   const askWebBody = webHost ? collectAskWebFields(webHost) : null;   // null = the web fields were not touched
   const suggestHost = document.getElementById('ask-suggestions-host');
   const summariesHost = document.getElementById('ask-summaries-host');
+  const runStartHost = document.getElementById('ask-run-start-host');
   const runRepliesHost = document.getElementById('ask-run-replies-host');
   const chat = {
     ...(scriptHost ? collectScriptToolsToggle(scriptHost) : {}),
     ...(suggestHost ? collectSuggestionsToggle(suggestHost) : {}),
     ...(summariesHost ? collectSummariesToggle(summariesHost) : {}),
+    ...(runStartHost ? collectRunStartToggle(runStartHost) : {}),
     ...(runRepliesHost ? collectReplyToRunsToggle(runRepliesHost) : {}),
   };
   postAskLimits({ askMaxTurns, askMaxBudgetUsd,
@@ -19598,7 +19610,7 @@ function stripHandlers(el) {
       await after();
     },
     onOpenTab: () => {
-      // The screen's own host: the Runs page routes, the Chat run panel swaps in place (Chat P4).
+      // The screen's own Actions tab, routed on the Runs page.
       if (el.closest('.hd') && histDetailState) hdGoDetails('actions');
       else if (el.closest('.rd') && runDetailState.runId) rdGoDetails('actions');
     },
@@ -19724,7 +19736,7 @@ function paintRunningActions() {
 }
 /** The header pill and the Actions tab dot on whichever detail screens are open. */
 function paintActionsHeaders() {
-  // The pill opens the screen's Actions tab where the screen lives: the Runs page or the Chat run panel.
+  // The pill opens the screen's Actions tab on the Runs page.
   const hdScreen = histDetailState && histDetailState.screen;
   if (hdScreen) {
     paintActionsHeader(hdScreen, '.hd-row1 .act-pill-slot', '.hd-tab[data-sec="actions"]', histDetailState.id,
@@ -23059,8 +23071,8 @@ async function resumeRunFromCard(runId, btn, opts = {}) {
     showResumePending(pipelineId, false);   // any other parked copy of it
     if (state.selectedRunId === runId) state.selectedRunId = '';
     updateNavCounts();
-    // The continuous live card: the Runs page when `navigate` (P3), and in Chat the run panel follows (P4).
-    landOnResumedRun(data.runId, { fromRunId: runId, pipelineId, navigate });
+    // The continuous live card: the Runs page when `navigate` (P3); Chat never leaves for a resume.
+    landOnResumedRun(data.runId, { navigate });
     renderRunningView();
   } catch (err) {
     showResumePending(pipelineId, false);
@@ -25051,20 +25063,20 @@ async function loadHistoryView({ force = false } = {}) {
     if (token !== historyLoadToken) return;
     if (!state.historyAll.length) renderHistoryError(e.message);  // else keep the stale paint
     setHistoryLoading(false);
-    crpHistoryAnswered();                                // Chat P4: History answered (with an error)
+    historySeen = true;                                  // History answered (with an error): the list says so
     return;
   }
   if (token !== historyLoadToken) return;                // a newer load won the race -> drop
   if (!res.ok) {
     if (!state.historyAll.length) renderHistoryError((data && data.error) || `HTTP ${res.status}`);
     setHistoryLoading(false);
-    crpHistoryAnswered();                                // Chat P4: History answered (with an error)
+    historySeen = true;                                  // History answered (with an error): the list says so
     return;
   }
   const pipelines = carryHistoryPr(Array.isArray(data.pipelines) ? data.pipelines : []);
   state.historyAll = pipelines;
   state.historyError = '';
-  crp.historySeen = true;   // Chat P4: a run panel id still unknown after this is missing, not pending
+  historySeen = true;       // History answered: an empty list now reads as no runs, never as loading
   state.ghAvailable = !!data.ghAvailable;
   state.adoAvailable = !!(data.prHosts && (data.prHosts.azure || data.prHosts.bitbucket || data.prHosts['bitbucket-server']));
   paintHistory();                                        // fresh skeleton repaint
@@ -25208,7 +25220,6 @@ function paintHistory() {
   refreshHdFromRow();      // an open saved run re-reads its row
   refreshProjOverview();   // the Projects page reads state.historyAll too
   rdHandOffOpen();         // a finished run on the Running page moves to its saved row
-  crpRetryPending();       // Chat P4: a run panel route that waited for these rows resolves now
   scheduleGroupPagePaint(); // a feature / group page opened by a deep link reads its members' rows from here (QA)
   for (const h of memoryHosts) patchRunRefs(h, memoryRunInfo);   // Settings › Memory names its runs in place (D5)
 }
@@ -25633,8 +25644,8 @@ function applyHistResumeGate(btn, pauseReason, budget, pauseDetail = '') {
 // unblocks it without a refetch. Detail-screen roots ONLY: Resume left the list card
 // with the accordion.
 function refreshHistResumeGating() {
-  // The Runs page's saved screen, or the Chat run panel's (Chat P4).
-  const roots = [el.histDetail, crpBuiltHost()].filter(Boolean).flatMap((h) => [...h.querySelectorAll('.hd')]);
+  // The Runs page's saved screen.
+  const roots = [el.histDetail].filter(Boolean).flatMap((h) => [...h.querySelectorAll('.hd')]);
   for (const root of roots) {
     const btn = root.querySelector('.hd-resume');
     if (!btn || btn.hidden) continue;
@@ -26053,20 +26064,13 @@ function hdHash(parsedOrState, mode = 'glance', tab = '') {
   return tab ? `${base}/details/${tab}` : `${base}/details`;
 }
 
-// The OPEN saved screen's address: its Runs page route, or the Chat run panel's (Chat P4).
+// The OPEN saved screen's address: its Runs page route.
 function hdScreenHash(mode = 'glance', tab = '') {
-  if (histDetailState && histDetailState.host === 'panel') return runPanel.chatPanelHash(crpThreadParam(), histDetailState.id, tab);
   return hdHash(histDetailState, mode, tab);
 }
 // A Details-tab hop on the open saved screen (rdGoDetails' twin).
 function hdGoDetails(tab = '') {
   if (!histDetailState) return;
-  const screen = histDetailState.screen;
-  if (histDetailState.host === 'panel') {
-    if (screen) setHdMode(screen, 'details', tab, { focus: false });
-    try { window.history.replaceState(null, '', `#${hdScreenHash('details', tab)}`); } catch { /* sandboxed */ }
-    return;
-  }
   location.hash = hdHash(histDetailState, 'details', tab);
 }
 
@@ -26143,21 +26147,18 @@ function histRecordFor(parsed) {
     : { id: parsed.id, projectKey: parsed.projectKey };
 }
 
-// `host: 'panel'` mounts the screen in the Chat run panel instead of the Runs page (Chat P4).
-function openHistDetail(parsed, { instant = false, host: where = 'page' } = {}) {
+function openHistDetail(parsed, { instant = false } = {}) {
   forgetNoRunChats();                                   // run 07 (D4): ask again whether a chat follows a run
-  const panel = where === 'panel';
-  const host = panel ? crpMountHost() : el.histDetail;
+  const host = el.histDetail;
   const shell = el.histShell;
   if (!host || !shell) return;
   // A detail->detail hop never passes through closeHistDetail, so without this the
   // screen is swapped underneath an open ship-it modal whose confirm handler still
   // closes over the PREVIOUS record — one click would open a PR for the run the
-  // user just navigated away from. No-op when nothing is open. Chat P4: in the run panel crpUnmount already closed
-  // the panel screen's own dialog; one a chat card opened for another run (openShipItFor) is not this screen's.
-  if (!panel) closeShipItModal();
+  // user just navigated away from. No-op when nothing is open.
+  closeShipItModal();
   const record = histRecordFor(parsed);
-  histDetailState = { key: parsed.projectKey, id: parsed.id, record, data: null, screen: null, host: panel ? 'panel' : 'page' };
+  histDetailState = { key: parsed.projectKey, id: parsed.id, record, data: null, screen: null };
 
   destroyActionsIn(host);                   // the old screen's Actions controller stops following frames
   destroyGraphMounts(host);                 // a detail->detail hop never passes closeHistDetail
@@ -26166,8 +26167,8 @@ function openHistDetail(parsed, { instant = false, host: where = 'page' } = {}) 
   const screen = $('#hist-detail-tpl').content.firstElementChild.cloneNode(true);
   host.appendChild(screen);
   histDetailState.screen = screen;
-  // The panel has no glance, so there is no page title to watch.
-  if (panel) presentRunScreenInPanel(screen); else { barIntoHeader(screen); watchPageTitle(screen, 'hd'); }
+  barIntoHeader(screen);
+  watchPageTitle(screen, 'hd');
   toolPanel?.syncIcons();                   // the bar's tool icons (issue 1064)
 
   screen.querySelector('.hd-back').addEventListener('click', () => backToRunsList());   // slice 2: the list itself, never the D6 restore
@@ -26196,19 +26197,16 @@ function openHistDetail(parsed, { instant = false, host: where = 'page' } = {}) 
   hdPageTitle.title = hdPageTitle.textContent;
   paintHistStatusIcon(screen.querySelector('.hd-sic'), record);
 
-  // Chat P4: the run panel is not the Runs page — no pane to open, no focus hand-off, no remembered run.
-  if (!panel) {
-    if (instant) holdRunsAnim();
-    shell.classList.add('detail-open');                  // #hist-shell: "the saved run is open"
-    host.setAttribute('aria-hidden', 'false');
-    host.removeAttribute('inert');
-    syncRunsPane();
-    if (runsLayout() === 'slide') screen.querySelector('.hd-back').focus({ preventScroll: true });
-    else keepPaneFocus(screen);
-    // The row to hand focus back to on a slide close (the list row, by its data stamps).
-    histReturnFocus = { id: parsed.id, projectKey: parsed.projectKey };
-    rememberRun({ runId: '', pipelineId: parsed.id, projectKey: parsed.projectKey });
-  }
+  if (instant) holdRunsAnim();
+  shell.classList.add('detail-open');                  // #hist-shell: "the saved run is open"
+  host.setAttribute('aria-hidden', 'false');
+  host.removeAttribute('inert');
+  syncRunsPane();
+  if (runsLayout() === 'slide') screen.querySelector('.hd-back').focus({ preventScroll: true });
+  else keepPaneFocus(screen);
+  // The row to hand focus back to on a slide close (the list row, by its data stamps).
+  histReturnFocus = { id: parsed.id, projectKey: parsed.projectKey };
+  rememberRun({ runId: '', pipelineId: parsed.id, projectKey: parsed.projectKey });
 
   // Consume the one-shot ship-it intent HERE, not inside the async loader, so a
   // failed detail fetch cannot strand it for a later, unrelated visit.
@@ -26227,7 +26225,6 @@ function rafSafe(fn) {
 }
 
 function closeHistDetail({ instant = false } = {}) {
-  if (histDetailState && histDetailState.host === 'panel') return;   // Chat P4: the panel owns the screen (closeChatRunPanel)
   closeShipItModal();   // no-op when nothing is open; the modal is a TOP-LEVEL
                         // overlay, so emptying #hist-detail would not dismiss it
   // Same class, same reason — and the detail->list hop inside History never reaches
@@ -26261,8 +26258,8 @@ function closeHistDetail({ instant = false } = {}) {
   // The slide: empty the screen once the pane has slid out (or after the fallback; jsdom and
   // reduced motion never fire transitionend). transitionend bubbles: guard target + property.
   const pane = el.runsPane;
-  // Chat P4: a screen the run panel mounted meanwhile is not this host's, so the page host still empties.
-  const clear = () => { if (!histDetailState || histDetailState.host === 'panel') { destroyGraphMounts(host); host.innerHTML = ''; } };
+  // A run re-opened during the slide keeps its screen: only an empty page host is cleared.
+  const clear = () => { if (!histDetailState) { destroyGraphMounts(host); host.innerHTML = ''; } };
   if (!pane) { clear(); return; }
   const onEnd = (e) => {
     if (e.target !== pane || e.propertyName !== 'transform') return;
@@ -26678,8 +26675,8 @@ function setShipItGenerating(modal, on) {
 
 /**
  * worca Chat P2 (CONTRACT §4, R9, lead ruling): the Ship it dialog for a run the chat names by ids alone — the
- * pull-request card (with its ask link, so POST /api/pr flips the card to applied) or a run card / the run panel (no
- * link). Finds the History row (loading the list once when this tab has not), reads the saved detail and opens the
+ * pull-request card (with its ask link, so POST /api/pr flips the card to applied) or a run card (no link). Finds the
+ * History row (loading the list once when this tab has not), reads the saved detail and opens the
  * SAME dialog the History page opens, over the current page — once History knows the run's pull requests (it looks them
  * up after the list loads; until then "no PR" is a guess, and a merged run would get a second one). Settles when the
  * dialog closes.
@@ -26739,7 +26736,7 @@ function openShipItModal(record, data, { link = null, onClose = null } = {}) {
   if (!modal.classList.contains('hidden')) return false;  // double-open guard: a second open
                                                           // would stack a second onOk -> two POSTs
   resetGroupShip(modal);                                  // one ship flow: a feature's or a chain's zone from the last open
-  modal.dataset.pipelineId = String((record && record.id) || '');   // Chat P4: whose dialog this is (crpCloseShipItFor)
+  modal.dataset.pipelineId = String((record && record.id) || '');   // whose dialog this is (its repaint checks it)
   if (record.target === 'workspace') return openShipItWsModal(record, data, { link, onClose });
   modal.querySelector('#shipit-repos').hidden = true;   // a previous workspace open may have shown it
   const q = (sel) => modal.querySelector(sel);
@@ -27244,7 +27241,7 @@ function openShipItGroupModal(view, { opener = null, refocus = null } = {}) {
   const modal = document.getElementById('shipit-modal');
   if (!modal || !modal.classList.contains('hidden')) return false;
   const q = (sel) => modal.querySelector(sel);
-  delete modal.dataset.pipelineId;                       // Chat P4's single-run owner check never matches a group
+  delete modal.dataset.pipelineId;                       // a single run's owner check never matches a group
   q('.shipit-into').hidden = false;
   q('#shipit-into-label').textContent = 'Into';
   q('.shipit-remotes').hidden = true;
@@ -28874,8 +28871,8 @@ async function resumePipeline(p, projectDir, btn, opts = {}) {
     showResumePending(p.id, false);   // any other parked copy of it
     hideViewer();
     updateNavCounts();
-    // The continuous live card: the Runs page when `navigate` (P3), and in Chat the run panel follows (P4).
-    landOnResumedRun(data.runId, { fromRunId: prior ? prior.runId : '', pipelineId: p.id, navigate });
+    // The continuous live card: the Runs page when `navigate` (P3); Chat never leaves for a resume.
+    landOnResumedRun(data.runId, { navigate });
     renderRunningView();
   } catch (err) {
     showResumePending(p.id, false);
@@ -29145,7 +29142,7 @@ async function archiveRunFlow({ btn, rec: r, run, screen, onGone }) {
     const m = readLastRun();
     if (m && m.pipelineId === r.id && (!m.projectKey || m.projectKey === r.projectKey)) forgetLastRun();
     paintHistory();
-    onGone();                                     // the archived run is gone: the list, or the Chat panel closes
+    onGone();                                     // the archived run is gone: back to the list
     notify({ tone: 'ok', title: 'Run archived' });
   } catch (err) {
     // Cleared only on failure: the success path leaves the page and the screen
@@ -29460,7 +29457,7 @@ function setupHdActions(screen, record, data) {
     archiveBtn.hidden = false;
     hdSetArchiveGate(archiveBtn, held.retained, held.checkout);
     archiveBtn.addEventListener('click', () => {
-      void archiveRunFlow({ btn: archiveBtn, rec: hdCurrentRecord(record), run: st, screen, onGone: () => leaveSavedRun(screen) });
+      void archiveRunFlow({ btn: archiveBtn, rec: hdCurrentRecord(record), run: st, screen, onGone: () => leaveSavedRun() });
     });
   }
 
@@ -29494,14 +29491,8 @@ function setupHdActions(screen, record, data) {
         state.historyArchived = (state.historyArchived || []).filter((x) => !(x && x.id === r.id && x.projectKey === r.projectKey));
         loadHistoryView({ force: true });
         // Back to the list under the SAME chip: from Archived, that is the rest of the
-        // archive (restoring several in a row), so the toast carries the way to the run. In Chat the run panel keeps
-        // the restored run open and re-reads it there, so its toast needs no way to it (Chat P4).
-        if (histDetailState && histDetailState.host === 'panel' && histDetailState.screen === screen) {
-          reloadHistDetail();
-          notify({ tone: 'ok', title: 'Run restored', key: `restore-${r.id}` });
-          return;
-        }
-        leaveSavedRun(screen);
+        // archive (restoring several in a row), so the toast carries the way to the run.
+        leaveSavedRun();
         notify({ tone: 'ok', title: 'Run restored', key: `restore-${r.id}`,
           action: { label: 'Open', run: () => { location.hash = `history/${r.projectKey}/${r.id}`; } } });
       } catch (err) {
@@ -29736,29 +29727,16 @@ function refreshHdFromRow() {
 // Stop — and the bar, banners and tabs all read the loaded detail, which refreshHdFromRow keeps.
 function reloadHistDetail() {
   if (!histDetailState || !histDetailState.screen) return false;
-  // Chat P4: in the run panel the address is #chat/…/run/<id>[/<tab>]; the open state is the parse.
-  const where = histDetailState.host === 'panel' ? 'panel' : 'page';
-  const parsed = where === 'panel'
-    ? { projectKey: histDetailState.key, id: histDetailState.id, workspace: String(histDetailState.key).startsWith('workspaces/'),
-      mode: 'details', tab: runPagePart(histDetailState.screen, 'details') }
-    : parseHistDetailParam(location.hash.replace(/^#history\//, ''));
+  const parsed = parseHistDetailParam(location.hash.replace(/^#history\//, ''));
   if (!parsed || parsed.id !== histDetailState.id || parsed.projectKey !== histDetailState.key) return false;
   // A Stop dialog opened on this page asks about the run it was (another tab, the CLI or chat may have
-  // stopped it): it closes with the page, as leaving the page closes it (closeHistDetail). In the Chat run panel only
-  // a dialog about THIS run closes: one opened from another run's chat card stays up (crpCloseStopFor, Chat P4).
-  if (where === 'panel') crpCloseStopFor(histDetailState.id); else closeStopModal();
+  // stopped it): it closes with the page, as leaving the page closes it (closeHistDetail).
+  closeStopModal();
   // An open diff-comment draft lives only in this page: keep the page, whose bar still repaints from
   // the row (refreshHdFromRow). The next row refresh with no draft open re-reads it.
   if (histDetailState.screen.querySelector('.hd-cmt-thread[data-draft="1"], .hd-cmt-block[data-composer="1"]')) return false;
-  // Chat P4: the re-read replaces the screen. Focus that sat in it, or that its own dialog (Stop, Restore's confirm)
-  // dropped on closing, stays in the panel — never <body> (crpShow's rule). Focus elsewhere (the composer) stays put.
-  const lost = (a) => !a || a === document.body || !a.isConnected || !!(a.closest && a.closest('.viewer-modal.hidden'));
-  const had = document.activeElement;
-  const host = where === 'panel' ? crpBuiltHost() : null;
-  const keep = !!host && (lost(had) || host.contains(had));
-  openHistDetail(parsed, { instant: true, host: where });
+  openHistDetail(parsed, { instant: true });
   if (histDetailState && histDetailState.screen) setHdMode(histDetailState.screen, parsed.mode, parsed.tab, { focus: false });
-  if (keep && lost(document.activeElement)) document.querySelector('[data-chat-panel]')?.focus({ preventScroll: true });
   return true;
 }
 
@@ -31832,8 +31810,8 @@ function runTaskCard(prompt, chips, { plan = false } = {}) {
   card.appendChild(body);
   return card;
 }
-/** Run page restyle 12 (C10-C12): the Live workflow card, the Overview's last card on both run screens and in the Chat
- *  run panel at every width. `screen` is the run screen (.rd or .hd); `args` this paint's run: `stepper`, `steps`,
+/** Run page restyle 12 (C10-C12): the Live workflow card, the Overview's last card on both run screens at every
+ *  width. `screen` is the run screen (.rd or .hd); `args` this paint's run: `stepper`, `steps`,
  *  `decorFor(mode)` (the graph's bag for one host mode; null without one) and `status` (read only without a line). The
  *  words come from the line paintRunHead kept on the screen (`_runLine`, S3) and the switch's one stored choice (D15).
  *  One host: the whole graph (`static`) or, on a narrow screen while the run goes, the running step (`focus`). A host's
@@ -31870,7 +31848,7 @@ function paintWorkflowCard(screen, args) {
   text(statusEl, m.statusText);
   statusEl.hidden = !m.statusText;
   text(card.querySelector('.rwf-caption'), m.caption);
-  // The Workflow tab's address on this screen: the panel's own in the Chat run panel.
+  // The Workflow tab's address on this screen.
   const hash = saved ? (histDetailState ? hdScreenHash('details', 'workflow') : '') : (runDetailState && runDetailState.runId ? rdScreenHash('details', 'workflow') : '');
   for (const a of card.querySelectorAll('.rwf-link-head, .rwf-link')) if (a.getAttribute('href') !== `#${hash}`) a.setAttribute('href', `#${hash}`);
   card.querySelector('.rwf-link-head').hidden = !(m.open && m.view === 'whole');   // one link per view (spec I10)
@@ -33254,7 +33232,7 @@ function ensureLimitTick() {
  *  open run screen when it holds the notice, and the Resume menu's Resume at item, which shows whether or not a row
  *  does; the open History detail through paintHdLive (its menu item, then its row). */
 function repaintLimitNotices() {
-  // The open run screen, on the Runs page or in the Chat run panel.
+  // The open run screen on the Runs page.
   const screen = runDetailState.screen?.isConnected ? runDetailState.screen : document.querySelector('#run-detail');
   const r = screen && runs.get(runDetailState.runId);
   if (r) {
@@ -33608,9 +33586,7 @@ function buildRdAgents(sec, ctx) {
 // the live-repaint contract off exactly on the terminal frame D8 needs it for, and
 // mid-resume.
 function rdOpenRun() {
-  // Chat P4: a screen mounted in the Chat run panel is open for as long as it is mounted.
-  const inPanel = !!(runDetailState && runDetailState.host === 'panel' && runDetailState.screen);
-  if (!inPanel && (!el.runShell || !el.runShell.classList.contains('detail-open'))) return null;
+  if (!el.runShell || !el.runShell.classList.contains('detail-open')) return null;
   const id = runDetailState && runDetailState.runId;
   if (!id) return null;
   return runs.get(id) || null;
@@ -33750,7 +33726,7 @@ function paintRdTerminal(screen, r) {
 // hands over on the same glance or Details tab (the tab keys match). replaceRoute, so
 // Back skips the live page. '' while the run is live or paused, or before its row lands —
 // a row that is still `live` may not have the final state on disk yet.
-// The finished History row a finished live run hands over to, or null (the Chat run panel shares it).
+// The finished History row a finished live run hands over to, or null.
 function rdSavedRow(r) {
   if (!r || !RD_TERMINAL.includes(r.status) || !r.pipelineId) return null;
   const row = (state.historyAll || []).find((p) => p && p.id === r.pipelineId && p.projectKey);
@@ -33769,13 +33745,7 @@ function rdHandOffToSaved(r, mode, tab) {
   return true;
 }
 // The open Running page: called when its run finishes and whenever History's rows change.
-// Chat P4: in the run panel the hand-off stays in the panel (crpHandOff), on a microtask — this runs
-// inside paintRdTerminal, which openRunDetail calls while it is still mounting the screen.
 function rdHandOffOpen() {
-  if (runDetailState && runDetailState.host === 'panel') {
-    if (!crp.handOff) { crp.handOff = true; queueMicrotask(() => { crp.handOff = false; crpHandOff(); }); }
-    return;
-  }
   const [view, param] = parseHash();
   if (view !== 'running' || !runDetailState || !runDetailState.screen) return;
   const { runId, mode, tab } = runDetailParts(param);
@@ -34358,7 +34328,9 @@ function askRunSnapshot(r) {
     auto: (r.stepper && r.stepper.auto) || null,
     branch: r.branchFeature || (r.branch && typeof r.branch === 'object' && typeof r.branch.feature === 'string' ? r.branch.feature : ''),
     results: null, artifacts: null, moreArtifacts: false, pr: null,
-    run: r,                                        // runs redesign slice 4 (D9): the raw run the one model reads
+    // Runs redesign slice 4 (D9): the raw run the one model reads; chat flow C7: with what each step does now
+    // (`r.activity`, noteRunActivity) and why it failed (`r.error`, onError), which the run cards beside a chat read.
+    run: r,
   };
 }
 // A pipeline's current run in this tab's runs Map. D23: a resumed pipeline can leave its superseded lineage in
@@ -34392,7 +34364,7 @@ function pokeAskRuns(runId, type) {
   for (const fn of askRunListeners) { try { fn(runId, type); } catch { /* a chat listener never breaks a frame */ } }
 }
 
-// ---- Chat P3: the chat run card's controls (ui/public/chat/run-card.mjs, CONTRACT §5). The card is a view; every run
+// ---- Chat P3: the chat's run controls (the run line's Stop and the run question card, CONTRACT §5). A card is a view; every run
 // action goes through the SAME flows the run page uses — pauseRun, resumeRunFromCard / resumePipeline (with their
 // confirms, minus the hop to #running), openStopModal (the #stop-modal warning, R7), postAnswer and the run page's
 // question renderers (R11), and Ship-it (P2's chatDeps.openShipIt, R9 without a card link). ----
@@ -34456,9 +34428,12 @@ function groupHomeOf(pipelineId) {
   if (!it) return null;
   const row = groupRow(it, { now: Date.now() });
   const member = row.members.find((m) => m.pipelineId === pipelineId) || null;
-  // A member first: only a separate planning run (D8) reads "planning".
-  const planning = !member && !!(row.planning && row.planning.pipelineId === pipelineId);
-  return { row, planning, member, position: member ? member.position : null, total: row.model.count.total };
+  // A member first: only a separate planning run (D8) reads "planning". Chat flow C15: so does a growing sequence's
+  // planning member, and its build runs are numbered among themselves ("Run 1 of 2"), as the group's count is.
+  const planning = member ? !!member.plans : !!(row.planning && row.planning.pipelineId === pipelineId);
+  const k = member && row.grow ? row.model.builds.indexOf(member.model) : -1;
+  const position = !member || planning ? null : row.grow ? k + 1 : member.position;
+  return { row, planning, member, position, total: row.model.count.total };
 }
 /** D5: a thin ref (a group member, a card) completed from the run's History row. chatRunControls.stop stops a paused
  *  run it holds no live copy of only when ref.status is 'paused'; resume's fallback needs the project dir and key. */
@@ -34503,7 +34478,7 @@ function runAction(ref0, id, btn = null, m = null) {
 /** Run 4 (D3): a bar Answer that names the card's primary ("Approve 2 runs") is that primary: its click is the card's
  *  click (stepSender's busy guard stops a second post). Any other Answer takes the person to the question. */
 function answerOrApprove(btn, ref = {}) {
-  const root = (btn && btn.closest('.chat-rc, .gpage, .rd')) || document;
+  const root = (btn && btn.closest('.gpage, .rd')) || document;
   if (root !== document && root.matches('.gpage')) showCard(root);   // R-po-1 (D12): the question sits in Overview
   const own = root.querySelector('.qpanel:not(.hidden) .plan-actions:not([hidden]) .btn-primary:not([disabled])');
   if (own && btn && btn.textContent === own.textContent) { own.click(); return undefined; }
@@ -34512,8 +34487,8 @@ function answerOrApprove(btn, ref = {}) {
 /** Answer: focus the first control of the nearest drawn question (card, run page or group page); with none drawn
  *  there (a group card that is not the current member's), open the run's page. */
 function focusQuestionOf(btn, ref = {}) {
-  // `.rd` is the run template's root, so the Chat run panel's copy of the run page (not inside #run-detail) is found too.
-  const root = (btn && btn.closest('.chat-rc, .gpage, .rd')) || document;
+  // `.rd` is the run template's root, so the run page's question is found from any of its controls.
+  const root = (btn && btn.closest('.gpage, .rd')) || document;
   if (root !== document && root.matches('.gpage')) showCard(root);   // R-po-1 (D12)
   const q = questionFocusTarget(root);
   if (q) { if (typeof q.scrollIntoView === 'function') q.scrollIntoView({ block: 'nearest' }); q.focus(); return; }
@@ -34605,8 +34580,10 @@ const chatRunControls = {
 };
 if (typeof window !== 'undefined' && window.__np) window.__np.chatRunControls = chatRunControls;
 // CONTRACT §3: registered before createAskPanel runs (this line evaluates long before the mount at the end of the file).
-chatRunCards = registerChatRunCard({ controls: chatRunControls, runStore: askRunStore });
-registerRunProposalCard();                     // plan 05 (05-2b): a plain run proposal is the four-line card
+// Chat flow C18: a run in the chat is one line (chat/run-line-row.mjs); its Stop and View run reach these controls.
+chatRunCards = registerChatRunLine({ controls: chatRunControls, runStore: askRunStore });
+registerRunProposalCard({ controls: chatRunControls });   // plan 05 (05-2b): a plain run proposal is the four-line card
+chatDeps.runControls = chatRunControls;        // the panel's own run line (a progress block no builder took)
 registerDirectionAddon();                      // R10: the composer's "→ <run title>" chip
 // Attach Requirements features to a New run: the button, the `#` search in both prompt boxes, and the title hint.
 const pullBtn = document.getElementById('pull-from-requirements');
@@ -35442,7 +35419,7 @@ function focusLogFilter(ctx, patch) {
   const tabs = screen ? detailTabsOf(screen) : null;
   if (!tabs || !tabs.cells.has('logs')) return;
   // A row clicked on the glance (or the Workflow tab) opens Details › Live log.
-  const logsHash = `#${rdScreenHash('details', 'logs')}`;   // the Runs page's address, or the Chat run panel's
+  const logsHash = `#${rdScreenHash('details', 'logs')}`;   // the Runs page's address
   if (screen.dataset.mode !== 'details' || location.hash !== logsHash) {
     setRdMode(screen, 'details', 'logs', { focus: false });
     try { window.history.replaceState(null, '', logsHash); } catch { /* ignore */ }
@@ -35459,8 +35436,7 @@ function focusQuestionPanel(ctx) {
   const panel = screen && screen.querySelector('.rd-questions');
   if (!panel) return;
   // The question lives on the glance: a gate pip clicked in Details › Workflow goes back to it.
-  // Not in the Chat run panel: it has no glance; the question sits under its Details header (Chat P4).
-  if (screen && screen.dataset.mode === 'details' && screen.dataset.presentation !== 'panel' && screen.contains(panel)) {
+  if (screen && screen.dataset.mode === 'details' && screen.contains(panel)) {
     setRdMode(screen, 'glance', '', { focus: false });
     try { window.history.replaceState(null, '', `#${rdHash(runDetailState.runId)}`); } catch { /* ignore */ }
   }
@@ -36154,7 +36130,7 @@ function repaintCostBanners() {
       if (screen && runDetailState.runId === r.runId) { paintRdBanners(screen, r); paintRdHeader(screen, r); }
     }
   }
-  if (inRunsView() || crpShowsRun()) refreshHistResumeGating();
+  if (inRunsView()) refreshHistResumeGating();
 }
 
 function questionCount(pq) {
@@ -36562,7 +36538,7 @@ const withChainPr = (x, m) => (x && !x.pr && m.prUrl && isTerminalStatus(x.statu
 
 /** A group (a Run-after chain from schedulesView, or a user group / run sequence from /api/run-groups) as the list's group
  *  item: members carry their raw run from this tab's live map, else memberRun, else their ticket. */
-function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null }) {
+function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null, grow = null }) {
   // /api/run-groups members carry no projectKey / historyKey (src/core/run-groups.mjs member()), so a finished member's
   // href would fall back to the group page itself: the History row knows the project.
   const histPk = (pid) => (pid ? (((state.historyAll || []).find((p) => p && p.id === pid)) || {}).projectKey || '' : '');
@@ -36586,6 +36562,7 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null
       // Plan 04 C10: a run sequence's waiting member opens the sequence's page, where its tickets are handled.
       : groupKind === 'sequence' ? `#group/${encodeURIComponent(id)}` : m.ticketId ? '#schedules/once' : '#runs';
     return { position: m.position || i + 1, title: m.title, adhoc: !!m.adhoc, href, pipelineId: m.pipelineId || (r && r.pipelineId) || null,
+      ...(m.plans ? { plans: true } : {}),       // chat flow C15: a growing sequence's planning run, counted by no reader
       projectKey: m.projectKey || pk || null,   // one ship flow: the chain dialog's GET /api/pr/remotes
       stacks: m.stacks,                         // one ship flow: a chain run started from the previous run's branch
       ticketId: m.ticketId || null, runId: r ? r.runId : '', kind: r ? 'live' : m.pipelineId ? 'hist' : 'sched', run,
@@ -36607,12 +36584,13 @@ function runsGroupItem({ id, groupKind, title, members, cost = null, stop = null
     .map((x) => [x.pipelineId, x.run.totalCostUsd]));
   return { id, groupKind, title, members: items, groupKey: g.key, groupName: g.name, memo: memoFor(`group:${id}:${sig}`),
     cost, liveCost, costMemo: memoFor(`cost:${id}:${sig}`),
-    ...(stop ? { stop } : {}) };   // plan 04 C10: a stopped run sequence's stop, as the server sends it
+    ...(stop ? { stop } : {}),     // plan 04 C10: a stopped run sequence's stop, as the server sends it
+    ...(grow ? { grow } : {}) };   // chat flow C15: a growing run sequence's growth (its stop's sentence, its count)
 }
 function runsGroupItems() {
   const owned = new Set((state.runGroups || []).flatMap((g) => g.members.flatMap((m) => [m.pipelineId && `p:${m.pipelineId}`, m.ticketId && `t:${m.ticketId}`])).filter(Boolean));
   const own = (state.runGroups || []).map((g) => runsGroupItem({ id: g.id, groupKind: g.kind, title: g.title, members: g.members, cost: g.cost || null,
-    stop: g.stop || null }));
+    stop: g.stop || null, grow: g.grow || null }));
   // A run group stands for any chain that shares a member with it (a feature's Run-after chain).
   const chains = schedulesView.chains()
     .filter((c) => !c.members.some((m) => owned.has(`p:${m.pipelineId}`) || owned.has(`t:${m.ticketId}`)))
@@ -36778,8 +36756,9 @@ function paintGroupQuestion(slot, mb) {
 }
 /** D6: one handler for a group's actions, from the group page and from a group's chat card (chatRunControls.act). */
 /** Plan 04 C10: the group page head's answers to a stopped run sequence → the verb routes of C4. */
-const SEQUENCE_HEAD_VERBS = Object.freeze({ 'seq-cancel': 'cancel', 'seq-skip': 'skip', 'seq-retry': 'retry' });
-const SEQUENCE_VERB_FAIL = Object.freeze({ cancel: 'Could not cancel the rest', skip: 'Could not skip', retry: 'Could not retry' });
+// Chat flow C15: a growing sequence's growth stop adds Build anyway (its Plan again is seq-retry).
+const SEQUENCE_HEAD_VERBS = Object.freeze({ 'seq-cancel': 'cancel', 'seq-skip': 'skip', 'seq-retry': 'retry', 'seq-build': 'build' });
+const SEQUENCE_VERB_FAIL = Object.freeze({ cancel: 'Could not cancel the rest', skip: 'Could not skip', retry: 'Could not retry', build: 'Could not build anyway' });
 /** Posts one answer with no card named (the route flips the sequence's open stop cards itself); a refusal is a toast.
  *  The button is held while the request is out; the sequence's run-groups-changed frame repaints the head. */
 async function answerSequenceStop(row, verb, btn) {
@@ -36953,11 +36932,11 @@ function paintRunsList() {
   const note = archivedView
     ? (state.historyArchivedError && !histSource.length ? `Could not load archived runs: ${state.historyArchivedError}` : '')
     : (state.historyError && !(state.historyAll || []).length ? `Could not load finished runs: ${state.historyError}` : '');
-  // §5a.2: History has answered once loadHistoryView succeeded (crp.historySeen) or failed (crpHistoryAnswered also
-  // sets crp.historySeen; renderHistoryError paints before that, so historyError is checked too). No helloSeeded:
+  // §5a.2: History has answered once loadHistoryView succeeded (historySeen) or failed (its error exits set
+  // historySeen too; renderHistoryError paints before that, so historyError is checked too). No helloSeeded:
   // an empty History with no hello yet is "No runs yet", and a later hello's live run replaces that note.
   const answered = archivedView ? state.historyArchived !== null || !!state.historyArchivedError
-    : crp.historySeen || !!state.historyError;
+    : historySeen || !!state.historyError;
   const offline = conn.isDown();
   const loading = !answered && !offline;
   // The view survives a reload: a first paint under Show = Archived fetches its feed without a click.
@@ -37756,11 +37735,9 @@ function keepPaneFocus(screen) {
 // State lives HERE rather than in per-painter module globals: the screen element
 // is the identity every painter keys on.
 let runDetailState = { runId: '', screen: null };
-// Chat P4: the run panel's own state (see "Chat P4: the run panel" below). Declared here, beside the
-// screen state it shares, so it is initialised before anything that could paint a run screen runs.
-const crp = { open: false, kind: '', id: '', want: null, waiting: '', historySeen: false, closedHistory: false, opener: null, handOff: false, lastWidth: 0,
-  aside: null, tabId: '', inTab: false, leaving: false };   // aside: the frame, kept when the Run tab moves it; tabId: the chat's Run tab
-const crpHints = new Map();   // pipelineId -> projectKey, from openRunPanel refs: a saved run opens before History lists it
+// History has answered once (its list or an error): the list's empty note then says so, never "Loading". Declared
+// here, so it is initialised before anything that could paint the list runs.
+let historySeen = false;
 
 // ── The remembered run (D6): a bare #runs reopens the run the pane showed last ──
 const RUNS_LAST_KEY = 'worca-cc.runs.last';   // {runId, pipelineId, projectKey} or {group: 'group/ID'}: what the pane showed last
@@ -37829,22 +37806,8 @@ function backToRunsList() {
   forgetLastRun();
   goRunsList();
 }
-// After Archive (and a Restore on the Runs page) the saved screen is gone: the Runs list on the page; in Chat the
-// run panel closes instead (Chat P4). `screen` is the screen the action was pressed on: a panel screen the user
-// closed or swapped while the request was in flight leaves Chat where it is — never the Runs list, never another
-// run's panel.
-function leaveSavedRun(screen = null) {
-  const fromPanel = screen ? screen.dataset.presentation === 'panel' : !!(histDetailState && histDetailState.host === 'panel');
-  if (fromPanel) {
-    if (histDetailState && histDetailState.host === 'panel' && (!screen || histDetailState.screen === screen)) {
-      // Focus sits on the closed confirm (<body> in a browser) or in the panel: back to the opener, as Close does.
-      // Focus the user moved on while the request was in flight (the composer) stays put.
-      const a = document.activeElement;
-      const aside = document.querySelector('[data-chat-panel]');
-      closeChatRunPanelRoute({ restoreFocus: !a || a === document.body || (!!aside && aside.contains(a)) || !!(a.closest && a.closest('.viewer-modal.hidden')) });
-    }
-    return;
-  }
+// After Archive (and a Restore) the saved screen is gone: the Runs list itself.
+function leaveSavedRun() {
   goRunsList();
 }
 // An open #running/<id> the server does not know (after hello): its saved page when the
@@ -37890,21 +37853,12 @@ function rdHash(runId, mode = 'glance', tab = '') {
   return tab ? `running/${runId}/details/${tab}` : `running/${runId}/details`;
 }
 
-// The OPEN live screen's address in `mode`/`tab`: its Runs page route, or — mounted in the Chat run
-// panel — the panel's, which is always Details (Chat P4).
+// The OPEN live screen's address in `mode`/`tab`: its Runs page route.
 function rdScreenHash(mode = 'glance', tab = '') {
-  if (runDetailState.host === 'panel') return runPanel.chatPanelHash(crpThreadParam(), runDetailState.runId, tab);
   return rdHash(runDetailState.runId, mode, tab);
 }
-// A Details-tab hop on the open live screen. The page routes it (Back walks glance <-> Details); the
-// panel has no glance, so it opens the tab and swaps its address in place.
+// A Details-tab hop on the open live screen. The page routes it (Back walks glance <-> Details).
 function rdGoDetails(tab = '') {
-  const screen = runDetailState.screen;
-  if (runDetailState.host === 'panel') {
-    if (screen) setRdMode(screen, 'details', tab, { focus: false });
-    try { window.history.replaceState(null, '', `#${rdScreenHash('details', tab)}`); } catch { /* sandboxed */ }
-    return;
-  }
   location.hash = rdHash(runDetailState.runId, 'details', tab);
 }
 
@@ -37960,11 +37914,9 @@ function setRdMode(screen, mode, tab = '', { focus = true } = {}) {
   }
 }
 
-// `host: 'panel'` mounts the screen in the Chat run panel instead of the Runs page (Chat P4).
-function openRunDetail(runId, { instant = false, host: where = 'page' } = {}) {
+function openRunDetail(runId, { instant = false } = {}) {
   forgetNoRunChats();                                   // run 07 (D4): ask again whether a chat follows a run
-  const panel = where === 'panel';
-  const host = panel ? crpMountHost() : el.runDetail;
+  const host = el.runDetail;
   const shell = el.runShell;
   if (!host || !shell) return;
 
@@ -37974,9 +37926,9 @@ function openRunDetail(runId, { instant = false, host: where = 'page' } = {}) {
   host.scrollTop = 0;                       // a prior visit's scroll must not carry over
   const screen = $('#run-detail-tpl').content.firstElementChild.cloneNode(true);
   host.appendChild(screen);
-  runDetailState = { runId, screen, host: panel ? 'panel' : 'page' };
-  // The panel has no glance, so there is no page title to watch (the bar never repeats the name there).
-  if (panel) presentRunScreenInPanel(screen); else { barIntoHeader(screen); watchPageTitle(screen, 'rd'); }
+  runDetailState = { runId, screen };
+  barIntoHeader(screen);
+  watchPageTitle(screen, 'rd');
   toolPanel?.syncIcons();                   // the bar's tool icons (issue 1064)
 
   screen.querySelector('.rd-back').addEventListener('click', () => backToRunsList());
@@ -38082,8 +38034,7 @@ function openRunDetail(runId, { instant = false, host: where = 'page' } = {}) {
   // module state at CLICK time, so a detail->detail hop can never stop the run
   // that was open when the listener was bound.
   screen.querySelector('.rd-stop').addEventListener('click', () => {
-    // Chat P4: a Stop confirmed from the run panel hands focus back to the panel (crpAfterStop).
-    openStopModal({ runId: runDetailState.runId, ...(runDetailState.host === 'panel' ? { onStopped: crpAfterStop } : {}) });
+    openStopModal({ runId: runDetailState.runId });
   });
   // Away mode on this run (POST /api/run/night). Reads the run at CHANGE time, like Stop; the run id is
   // captured before the POST, since the user may open another run while it is in flight.
@@ -38143,7 +38094,7 @@ function openRunDetail(runId, { instant = false, host: where = 'page' } = {}) {
   const rdArchive = screen.querySelector('.rd-archive');
   rdArchive.addEventListener('click', () => {
     const cur = runs.get(runId);
-    void archiveRunFlow({ btn: rdArchive, rec: cur && rdArchiveRecord(cur), run: cur, screen, onGone: () => leaveLiveRun(screen) });
+    void archiveRunFlow({ btn: rdArchive, rec: cur && rdArchiveRecord(cur), run: cur, screen, onGone: () => leaveLiveRun() });
   });
 
   const r = runs.get(runId);
@@ -38155,8 +38106,6 @@ function openRunDetail(runId, { instant = false, host: where = 'page' } = {}) {
   }
   if (r) loadNightDecisions(r);
 
-  // Chat P4: the run panel is not the Runs page — no pane to open, no focus hand-off, no remembered run.
-  if (panel) return;
   if (instant) holdRunsAnim();
   shell.classList.add('detail-open');                  // #run-shell: "the live detail is open"
   host.setAttribute('aria-hidden', 'false');
@@ -38170,7 +38119,6 @@ function openRunDetail(runId, { instant = false, host: where = 'page' } = {}) {
 }
 
 function closeRunDetail({ instant = false } = {}) {
-  if (runDetailState.host === 'panel') return;   // Chat P4: the panel owns the screen (closeChatRunPanel)
   const shell = el.runShell;
   const host = el.runDetail;
   if (!shell || !host) return;
@@ -38202,8 +38150,8 @@ function closeRunDetail({ instant = false } = {}) {
   // The slide: empty the screen once the pane has slid out (or after the fallback; jsdom and
   // reduced motion never fire transitionend). transitionend bubbles: guard target + property.
   const pane = el.runsPane;
-  // Chat P4: a screen the run panel mounted meanwhile is not this host's, so the page host still empties.
-  const clear = () => { if (!runDetailState.screen || runDetailState.host === 'panel') { destroyGraphMounts(host); host.innerHTML = ''; } };
+  // A run re-opened during the slide keeps its screen: only an empty page host is cleared.
+  const clear = () => { if (!runDetailState.screen) { destroyGraphMounts(host); host.innerHTML = ''; } };
   if (!pane) { clear(); return; }
   const onEnd = (e) => {
     if (e.target !== pane || e.propertyName !== 'transform') return;
@@ -38373,591 +38321,16 @@ function paintAwayAnswers(sec, decisions, steps = [], { criteria = false } = {})
   }
 }
 
-// ── Chat P4: the run panel ──────────────────────────────────────────────────
-// The Chat page's right panel ([data-chat-panel], worca Chat P1) re-hosts the two run-detail screens
-// above — the live run (.rd, runDetailState) and the saved run (.hd, histDetailState) — in a `panel`
-// presentation: Details only, the bar on top. They stay singletons: the state object names its host
-// ('page' | 'panel'), every tab hop, hand-off and reload keeps to that host, and showView takes the
-// screen back from whichever side a route leaves. Address: #chat/<thread|new>/run/<runId|pipelineId>
-// [/<tab>]; tab hops replace it in place; Close and Escape step back to #chat/<thread>.
-
-// The thread half of the current #chat address ('new' for a chat with no thread yet).
-function crpThreadParam() {
-  const [view, param] = parseHash();
-  return view === 'chat' ? runPanel.panelThread(param) : 'new';
-}
-// The Chat view with its run panel open: live frames, History reloads and a waiting route reach the
-// panel the way they reach the Runs page.
-function crpShowsRun() { return currentShownView === 'chat' && crp.open; }
-// The run the panel shows, for its row in the Chats column (a pure read; null while the panel waits on a route).
-chatDeps.openRunRef = () => (crpShowsRun() && !crp.waiting && crp.id ? { kind: crp.kind, id: crp.id } : null);
-
-/** The panel's elements, its shell built on first use (null before the Chat page exists). */
-function crpEls() {
-  // The frame is moved into the tool panel's Run tab while it shows there (tool-run.mjs), so it is kept, not looked up.
-  if (!crp.aside || (!crp.aside.isConnected && !crp.inTab)) crp.aside = document.querySelector('[data-chat-panel]') || crp.aside;
-  const aside = crp.aside;
-  if (!aside) return null;
-  let root = aside.querySelector(':scope > .crp');
-  if (!root) {
-    root = runPanel.buildPanelShell(document);
-    aside.appendChild(root);
-    // The live screen's delegated controls (answers, cost buttons), as on #run-detail.
-    root.querySelector('.crp-host').addEventListener('click', onRdDelegatedClick);
-    root.addEventListener('click', (e) => {
-      const b = e.target.closest && e.target.closest('.crp-close, .crp-full');
-      if (!b || !root.contains(b)) return;
-      if (b.classList.contains('crp-close')) closeChatRunPanelRoute({ restoreFocus: true });
-      else crpOpenFullPage();
-    });
-    // A browser blurs a focused control the moment it is disabled (Submit's busy state, Resume's, Pause's) — long
-    // before the hand-off or resume swap — and focus falls to <body>. Keep it in the panel (keepPaneFocus's rule on
-    // the Runs page); focus that moved on to another element is left alone.
-    root.addEventListener('focusout', (e) => {
-      if (!e.target || !e.target.disabled) return;
-      queueMicrotask(() => {
-        if (crp.open && (!document.activeElement || document.activeElement === document.body)) aside.focus({ preventScroll: true });
-      });
-    });
-  }
-  return { aside, page: aside.closest('[data-chat-page]') || document.querySelector('[data-chat-page]'), root, host: root.querySelector('.crp-host') };
-}
-/** Where openRunDetail / openHistDetail mount a `host: 'panel'` screen (builds the shell). */
-function crpMountHost() { const els = crpEls(); return els ? els.host : null; }
-/** The panel's screen host when its shell exists — never builds it. */
-function crpBuiltHost() { return (crp.aside && crp.aside.querySelector('.crp-host')) || document.querySelector('[data-chat-panel] .crp-host'); }
-
-// The panel presentation of a run screen: Details only (no glance), with the panel's own Open full page
-// and Close at the end of its bar. Panel and page are one layout (run page restyle run 07, D7): only the live screen's
-// waiting question moves under the Details header, answerable from every tab (paintRdQuestions finds it through the
-// screen); the saved screen gets no panel head. On both screens the finished run's buttons (run 10) leave the bar's row
-// for their own row under the state line. The cost, error and network notices are the Overview's row that needs
-// you and Time and Cost its Progress numerals, as on the page. CSS dresses the rest (style.css "Chat P4: run panel").
-function presentRunScreenInPanel(screen) {
-  screen.dataset.presentation = 'panel';
-  const live = screen.classList.contains('rd');
-  const header = live ? screen.querySelector('.rd-header') : null;
-  const ask = live ? screen.querySelector('.rd-questions') : null;
-  if (header && ask) {
-    const head = document.createElement('div');
-    head.className = 'crp-head';
-    head.appendChild(ask);
-    header.after(head);
-  }
-  const end = screen.querySelector('.rd-bar-end');
-  if (end) end.appendChild(runPanel.buildPanelBarButtons(document));
-  // Run page restyle 10 (C1): the finished run's buttons leave the bar's one row for their own wrapping row right under
-  // the header's state line, on both screens, once (the same node: the PR slot keeps its state; barIntoHeader, the only
-  // other mover, runs on the full page alone).
-  const result = end && end.querySelector(':scope > .rd-bar-result');
-  const stateLine = screen.querySelector(':is(.rd-header,.hd-header) > .run-state-line');
-  if (result && stateLine) stateLine.after(result);
-  // Below a 560px panel the bar goes icon-only (style.css): Stop, the one bar button with neither a title nor an
-  // aria-label, keeps its own label as a tooltip.
-  for (const stop of screen.querySelectorAll('.rd-stop, .hd-stop')) if (!stop.title) stop.title = stop.textContent.trim();
-}
-
-// P1 owns the history column: askPanel.setHistoryOpen sets chat-page[data-history] (the source of truth), the
-// toggle and the scrim. persist:false — the panel's fold is not the user's choice.
-function crpSetHistory(open) {
-  if (askPanel) askPanel.setHistoryOpen(open, { persist: false });
-}
-
-// Show the panel frame (once per opening): the slot un-hides, the page says so, the history column folds
-// below PANEL_HISTORY_MIN (back on close; also when the window narrows past it while open), and focus moves in
-// (back to the opener on close).
-function crpOpenFrame(els) {
-  crp.waiting = '';
-  runPanel.setPanelNotice(els.root, '');
-  if (crp.open) return;
-  crp.open = true;
-  const a = document.activeElement;
-  crp.opener = a && a !== document.body ? a : null;
-  els.aside.setAttribute('aria-label', runPanel.PANEL_STRINGS.region);
-  els.aside.tabIndex = -1;
-  // A chat with a thread shows its run in the tool panel's Run tab (tool-run.mjs, which un-hides the frame in the tab);
-  // a new chat (no thread yet) keeps the panel beside the conversation until its first send gives it one.
-  if (crpShowTab()) return;
-  els.aside.hidden = false;
-  const page = els.page;
-  crp.lastWidth = window.innerWidth || 0;
-  if (page) {
-    page.dataset.panel = 'open';
-    if (crp.lastWidth < runPanel.PANEL_HISTORY_MIN) crpFoldHistory(page);
-  }
-  crpSyncSheet();   // a full-screen sheet: the page behind it goes inert
-  if (typeof els.aside.focus === 'function') els.aside.focus({ preventScroll: true });
-}
-
-// The tool panel's Run tab (tool-run.mjs): a run opened in a chat with a thread shows there, beside the chat, as one of
-// the panel's tabs. One Run tab per chat (the address names one run): it is opened, or picked again, with the run's title.
-function crpThreadId() { const t = crpThreadParam(); return t && t !== 'new' ? t : ''; }
-function crpTitle(id) {
-  const r = id ? (runs.get(id) || latestPipelineRun(id, { currentBoot: true })) : null;
-  if (r && r.title) return r.title;
-  const row = id ? ((state.historyAll || []).find((p) => p && p.id === id) || (state.historyArchived || []).find((p) => p && p.id === id)) : null;
-  return (row && row.title) || '';
-}
-function crpShowTab() {
-  const thread = crpThreadId();
-  if (!thread || !toolPanel || !toolPanel.registry.get('run')) return false;
-  crp.inTab = true;
-  const want = crp.want || {};
-  void toolPanel.openIn('run', { type: 'chat', id: thread }, { runId: want.id || '', tab: want.tab || '', title: crpTitle(want.id || '') }, { match: () => true })
-    .then((t) => { if (t && t.id) crp.tabId = t.id; });
-  return true;
-}
-/** The Run tab came on screen: focus moves into the run; picked again in the strip (the address had stepped back to the
- *  chat), it routes to its run. */
-function crpTabShown(tab) {
-  crp.tabId = tab.id;
-  crp.inTab = true;
-  const id = tab.state && typeof tab.state.runId === 'string' ? tab.state.runId : '';
-  if (crp.open) { const els = crpEls(); if (els && typeof els.aside.focus === 'function') els.aside.focus({ preventScroll: true }); return; }
-  if (!id) return;
-  const hash = runPanel.chatPanelHash(crpThreadParam(), id, String(tab.state.tab || ''));
-  if (location.hash.slice(1) !== hash) location.hash = hash;
-}
-/** The Run tab left the screen (another tab, its ×, the panel hidden, another chat): the run screen closes and the
- *  address steps back to the chat; the tab itself stays unless it was closed. */
-function crpTabLeft() {
-  if (crp.leaving || !crp.open) return;
-  crp.leaving = true;
-  try { closeChatRunPanelRoute({ restoreFocus: false }); } finally { crp.leaving = false; }
-}
-
-// Fold an open history column beside the panel and remember to bring it back on close (closeChatRunPanel: never
-// below P1's overlay breakpoint).
-function crpFoldHistory(page) {
-  if (!page || page.dataset.history !== 'open') return;
-  crp.closedHistory = true;
-  crpSetHistory(false);
-  // The user re-opening the column beside the panel ends the fold: Close then leaves it as the user last set it.
-  const MO = window.MutationObserver;
-  if (!crp.historyMo && typeof MO === 'function') {
-    crp.historyMo = new MO(() => { if (crp.open && page.dataset.history === 'open') crp.closedHistory = false; });
-    crp.historyMo.observe(page, { attributes: true, attributeFilter: ['data-history'] });
-  }
-}
-// The window narrowing past PANEL_HISTORY_MIN with the panel open folds the column too — on the crossing only, so a
-// column the user re-opens beside the panel stays open.
-window.addEventListener('resize', () => {
-  if (!crp.open) return;
-  const was = crp.lastWidth;
-  crp.lastWidth = window.innerWidth || 0;
-  if (was >= runPanel.PANEL_HISTORY_MIN && crp.lastWidth < runPanel.PANEL_HISTORY_MIN) crpFoldHistory(crpEls()?.page);
-});
-
-// The Stop dialog asks about ONE run (openStopModal stamps dataset.runId or dataset.pipelineId). It closes with
-// the panel's screen only when it is about that screen's run: a dialog opened from another run's chat card
-// stays up, and its POST may be in flight.
-function crpCloseStopFor(pipelineId, runId = '') {
-  const m = document.getElementById('stop-modal');
-  if (!m || m.classList.contains('hidden')) return;
-  const rid = m.dataset.runId || '';
-  const pid = m.dataset.pipelineId || '';
-  const about = (!!runId && rid === runId)
-    || (!!pipelineId && (pid === pipelineId || (!!rid && ((runs.get(rid) || {}).pipelineId || '') === pipelineId)));
-  if (about) closeStopModal();
-}
-
-// Tear down whatever screen the panel holds: its own modals, its Actions controllers and graph mounts, and
-// the singleton state that pointed into it.
-function crpUnmount(els = crpEls()) {
-  if (runDetailState.host === 'panel') {
-    const r = runs.get(runDetailState.runId);
-    crpCloseStopFor((r && r.pipelineId) || '', runDetailState.runId);
-    runDetailState = { runId: '', screen: null };
-  }
-  if (histDetailState && histDetailState.host === 'panel') {
-    crpCloseShipItFor(histDetailState.id);
-    closeReportModal();
-    crpCloseStopFor(histDetailState.id);
-    histDetailState = null;
-    hdCommentState = null;
-  }
-  closeMenus();                                    // a ⋯ menu left open does not outlive the Chat panel
-  closeCostPop();
-  const host = els && els.host;
-  if (host && host.firstChild) {
-    destroyActionsIn(host);
-    destroyGraphMounts(host);
-    host.replaceChildren();
-  }
-  crp.kind = '';
-  crp.id = '';
-}
-
-// Show `target` ({kind:'live', runId} | {kind:'saved', projectKey, id}) on `tab`. The same screen only
-// switches tab; another one replaces whatever the panel held. `replace` rewrites the address in place
-// (a finished run's saved id, a hand-off, a resume).
-function crpShow(target, tab = '', { replace = false } = {}) {
-  const els = crpEls();
-  if (!els) return;
-  // A swap removes the screen focus sat in (a hand-off, a resume follow): focus stays in the panel, never <body> —
-  // keepPaneFocus's rule on the Runs page.
-  const had = document.activeElement;
-  const focusIn = !!had && had !== document.body && els.host.contains(had);
-  const id = target.kind === 'saved' ? target.id : target.runId;
-  const key = runPanel.panelTabFor(target.kind, tab);
-  if (replace) { try { window.history.replaceState(null, '', `#${runPanel.chatPanelHash(crpThreadParam(), id, key)}`); } catch { /* sandboxed */ } }
-  crpOpenFrame(els);
-  if (target.kind === 'live') {
-    const same = runDetailState.host === 'panel' && !!runDetailState.screen && runDetailState.runId === id;
-    if (!same) { crpUnmount(els); openRunDetail(id, { host: 'panel' }); }
-    const screen = runDetailState.host === 'panel' ? runDetailState.screen : null;
-    if (screen) {
-      setRdMode(screen, 'details', key, { focus: false });
-      if (key === 'qa') scrollToQuestions(screen);   // "Answer": the waiting question, when there is one
-      else if (key) crpRevealTabs(screen);           // a routed tab (Expand → Workflow) under a waiting question
-    }
-  } else {
-    const same = !!histDetailState && histDetailState.host === 'panel' && histDetailState.key === target.projectKey && histDetailState.id === id;
-    if (!same) {
-      crpUnmount(els);
-      openHistDetail({ projectKey: target.projectKey, id, workspace: String(target.projectKey).startsWith('workspaces/'), mode: 'details', tab: key }, { host: 'panel' });
-    }
-    if (histDetailState && histDetailState.host === 'panel' && histDetailState.screen) setHdMode(histDetailState.screen, 'details', key, { focus: false });
-  }
-  if (focusIn && !had.isConnected && typeof els.aside.focus === 'function') els.aside.focus({ preventScroll: true });
-  crp.kind = target.kind;
-  crp.id = id;
-  if (crp.inTab) crpShowTab();   // the Run tab follows the run it shows: its title and its address
-  // A usage-limit pause's "Resume at" reads the resume tickets, which only the Runs views and Schedules load: Chat
-  // boots without them, and a second resume for a run that already has one booked is refused. s2 (D2): the load also
-  // ends the route's pending state, so the open run's head and route repaint with the landing branch.
-  if (!schedulesView.isLoaded()) void withWorkspaces().then(() => schedulesView.load()).then(() => { routeChainsSettled = true; repaintOpenRunGroupLine(); repaintLimitNotices(); });
-  // P1: the page context moved — a boot deep link resolving, a hand-off or a resume follow write no hash, so the
-  // composer's own hashchange refresh (its MCP preview) never runs for them.
-  if (askPanel && typeof askPanel.contextChanged === 'function') askPanel.contextChanged();
-  askPanel?.runPanelChanged?.();   // the Chats column lights the run's row
-}
-
-// A route the panel cannot show yet ('pending': before hello / History) or at all ('missing'): the frame
-// opens with a one-line notice and its own Close; crpRetryPending tries again as rows arrive.
-function crpWait(kind) {
-  const els = crpEls();
-  if (!els) return;
-  crpUnmount(els);
-  crpOpenFrame(els);
-  crp.waiting = kind;
-  runPanel.setPanelNotice(els.root, kind === 'pending' ? runPanel.PANEL_STRINGS.loading : runPanel.PANEL_STRINGS.missing);
-  askPanel?.runPanelChanged?.();
-}
-
-// What a panel id names (routeRunDetail's rules, plus pipeline ids): a run this tab knows — its saved
-// run once finished and listed —, a live run of that pipeline, a History row (active or archived), a
-// row an openRunPanel ref vouched for, or nothing yet ('pending' until hello and History have answered).
-function crpResolve(id) {
-  const r = runs.get(id);
-  if (r) {
-    const row = rdSavedRow(r);
-    return row ? { kind: 'saved', projectKey: row.projectKey, id: r.pipelineId } : { kind: 'live', runId: id };
-  }
-  // The pipeline's current lineage (latestPipelineRun, D23): never a superseded paused copy the Map lists first, nor
-  // a run a restarted server no longer knows (its saved row offers the working Resume).
-  const best = latestPipelineRun(id, { currentBoot: true });
-  if (best && !RD_TERMINAL.includes(best.status)) return { kind: 'live', runId: best.runId };
-  const match = (p) => p && p.id === id && p.projectKey;
-  const row = (state.historyAll || []).find(match) || (state.historyArchived || []).find(match);
-  if (row) return { kind: 'saved', projectKey: row.projectKey, id };
-  if (crpHints.has(id)) return { kind: 'saved', projectKey: crpHints.get(id), id };
-  if (best) return { kind: 'live', runId: best.runId };   // finished here, its row not listed yet
-  return { kind: helloSeeded && crp.historySeen ? 'missing' : 'pending' };
-}
-
-// chatPanelRouter (P1 calls it from enterChatView): ['<id>', '<tab>'?] opens or re-tabs the panel; []
-// closes it. The id is a run id or a pipeline id; a route that resolves to another id (a finished run's
-// saved row) has its address replaced in place.
-function routeChatRunPanel(segments) {
-  const [id = '', tab = ''] = (Array.isArray(segments) ? segments : []).map((s) => String(s || ''));
-  if (!id) {
-    // Back or a bare #chat: a focus inside the panel (or lost with it) goes back to the opener, as Close does.
-    const a = document.activeElement;
-    const aside = document.querySelector('[data-chat-panel]');
-    closeChatRunPanel({ restoreFocus: !a || a === document.body || (!!aside && aside.contains(a)) });
-    return;
-  }
-  crp.want = { id, tab };
-  const target = crpResolve(id);
-  if (target.kind === 'live' || target.kind === 'saved') {
-    // A finished run opened here is acknowledged, as opening it on the Runs page is (showView 'running'): its result
-    // is on screen, so its live row gives way to its saved one and a failure leaves Needs you.
-    const seen = runs.get(target.kind === 'live' ? target.runId : id) || (target.kind === 'saved' ? latestPipelineRun(target.id, { currentBoot: true }) : null);
-    if (seen && !isPaused(seen) && (seen._finished || isTerminalStatus(seen.status))) acknowledgeRun(seen.runId);
-    const shown = target.kind === 'saved' ? target.id : target.runId;
-    crpShow(target, tab, { replace: shown !== id });
-    return;
-  }
-  crpWait(target.kind);
-}
-
-// Close the panel without touching the address: the router does this for #chat/<thread>, showView when a
-// route leaves Chat. closeChatRunPanelRoute (Close, Escape) also steps the address back to the thread.
-function closeChatRunPanel({ restoreFocus = false } = {}) {
-  crp.want = null;
-  crp.waiting = '';
-  const holds = runDetailState.host === 'panel' || (!!histDetailState && histDetailState.host === 'panel');
-  if (!crp.open && !holds) return;
-  const els = crpEls();
-  crpUnmount(els);
-  crp.open = false;
-  askPanel?.runPanelChanged?.();
-  // Shown in the tool panel's Run tab: a close from the address (Back, Escape, leaving Chat) closes that tab too; a tab
-  // that left the screen itself (crpTabLeft) stays in the strip.
-  if (crp.inTab) {
-    const tabId = crp.tabId;
-    crp.inTab = false;
-    if (!crp.leaving && tabId && toolPanel) { crp.leaving = true; void Promise.resolve(toolPanel.closeTab(tabId)).finally(() => { crp.leaving = false; }); crp.tabId = ''; }
-  }
-  crpSyncSheet();   // the page behind a sheet takes focus again, before the hand-back below
-  if (els) {
-    runPanel.setPanelNotice(els.root, '');
-    els.aside.hidden = true;
-    const page = els.page;
-    if (page) {
-      page.dataset.panel = 'closed';
-      // Never below P1's overlay breakpoint: there the column is an overlay (with a scrim), which only the user opens.
-      if (crp.closedHistory && page.dataset.history === 'closed' && (window.innerWidth || 0) >= runPanel.PANEL_HISTORY_OVERLAY_BELOW) crpSetHistory(true);
-    }
-  }
-  crp.closedHistory = false;
-  const back = crp.opener;
-  crp.opener = null;
-  if (restoreFocus) {
-    // No opener to go back to (a route opened the panel, or it is gone): the chat's composer, never the hidden panel.
-    const to = back && back.isConnected ? back : document.querySelector('[data-chat-page] textarea.ask-input');
-    if (to && typeof to.focus === 'function') to.focus({ preventScroll: true });
-  }
-}
-function closeChatRunPanelRoute(opts = {}) {
-  const to = runPanel.chatThreadHash(crpThreadParam());
-  closeChatRunPanel(opts);
-  if (location.hash.slice(1) !== to) location.hash = to;
-}
-
-// "Open full page": the run's own page on the same tab — the live run's, else the saved run's. Leaving
-// Chat closes the panel first (showView), so the page takes the screen over.
-function crpOpenFullPage() {
-  if (runDetailState.host === 'panel' && runDetailState.screen) {
-    location.hash = rdHash(runDetailState.runId, 'details', runPagePart(runDetailState.screen, 'details'));
-    return;
-  }
-  if (histDetailState && histDetailState.host === 'panel' && histDetailState.screen) {
-    location.hash = hdHash(histDetailState, 'details', runPagePart(histDetailState.screen, 'details'));
-  }
-}
-
-// A panel route that waited for hello or History rows (crpWait) — or named a run not found then —
-// resolves again whenever they change.
-function crpRetryPending() {
-  if (!crp.waiting || !crp.want || !crpShowsRun()) return;
-  routeChatRunPanel([crp.want.id, crp.want.tab]);
-}
-// History answered with an error. paintHistory never runs on those exits, so a waiting route settles here:
-// an id still unknown is "Could not find this run", never a spinner forever.
-function crpHistoryAnswered() {
-  crp.historySeen = true;
-  crpRetryPending();
-}
-
-// The open live screen's Pause/Resume toggle — the busy-state carrier — wherever the screen lives.
+// The open live screen's Pause/Resume toggle — the busy-state carrier.
 function rdOpenPauseBtn() {
   return (runDetailState && runDetailState.screen && runDetailState.screen.querySelector('.rd-pause')) || null;
 }
 
-// A finished live run in the panel becomes its saved run there, on the same tab, its address replaced in
-// place — rdHandOffToSaved's rule, kept inside the panel.
-function crpHandOff() {
-  if (runDetailState.host !== 'panel' || !runDetailState.screen) return;
-  const r = runs.get(runDetailState.runId);
-  const row = rdSavedRow(r);
-  if (!row) return;
-  acknowledgeRun(r.runId);   // its result is on screen: the live row gives way to the saved one
-  crpShow({ kind: 'saved', projectKey: row.projectKey, id: r.pipelineId }, runPagePart(runDetailState.screen, 'details'), { replace: true });
-}
-
-// The Ship it dialog asks about ONE run (openShipItModal stamps dataset.pipelineId). It closes with the panel's saved
-// screen only when it is about that run: one a chat card opened for another run (openShipItFor) stays up.
-function crpCloseShipItFor(pipelineId) {
-  const m = document.getElementById('shipit-modal');
-  if (m && !m.classList.contains('hidden') && !!pipelineId && m.dataset.pipelineId === pipelineId) closeShipItModal();
-}
-
-// Where a resume lands. A run panel that held the resumed run follows it to the new run id — whoever pressed
-// Resume: its own buttons, or a chat run card (P3, navigate:false). Otherwise `navigate` (P3, default true)
-// hops to the Runs page, except on the Chat view, which never leaves for a resume.
-function landOnResumedRun(runId, { fromRunId = '', pipelineId = '', navigate = true } = {}) {
-  const live = !!fromRunId && runDetailState.host === 'panel' && runDetailState.runId === fromRunId;
-  const saved = !!pipelineId && !!histDetailState && histDetailState.host === 'panel' && histDetailState.id === pipelineId;
-  if (live || saved) {
-    const screen = live ? runDetailState.screen : histDetailState.screen;
-    crpShow({ kind: 'live', runId }, runPagePart(screen, 'details'), { replace: true });
-    return;
-  }
+// Where a resume lands: `navigate` (P3, default true) hops to the Runs page, except on the Chat view, which never
+// leaves for a resume (a chat run card resumes with navigate:false).
+function landOnResumedRun(runId, { navigate = true } = {}) {
   if (navigate && currentShownView !== 'chat') location.hash = `running/${runId}`;
 }
-
-// A Stop confirmed from the panel's own bar: its busy confirm lost the focus and its dialog hid, so focus sits on
-// <body> (a browser) or on the hidden button (jsdom). Bring it back to the panel the user was in.
-function crpAfterStop() {
-  if (!crpShowsRun()) return;
-  const a = document.activeElement;
-  const m = document.getElementById('stop-modal');
-  const aside = document.querySelector('[data-chat-panel]');
-  if (aside && (!a || a === document.body || (!!m && m.contains(a)))) aside.focus({ preventScroll: true });
-}
-
-// Escape closes the run panel — pressed inside it, or with focus nowhere — unless something on top owns
-// the key: a composer popover (askPanel.ownsKey first — P1 never claims a target inside the panel), a modal
-// or a running guide (the top-bar search's own test; P5's artifact popup is a .viewer-modal), an open split
-// or ⋯ menu, the cost breakdown, or a comment draft. DOCUMENT capture, like the run pages' own Escape arms —
-// never window capture: P5's popup listens in window capture, closes itself and stops the event, so it
-// always runs first.
-document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || !crpShowsRun()) return;
-  if (mobileNavOpen) return;                         // the phone nav drawer's own Escape listener closes it
-  if (askPanel && askPanel.ownsKey(e)) return;
-  const els = crpEls();
-  const t = e.target;
-  if (!els || (t && t !== document.body && t !== document.documentElement && !els.aside.contains(t))) return;
-  if (document.querySelector('.viewer-modal:not(.hidden), dialog[open], .guide-layer')) return;
-  // A field keeps its draft. Escape typed in an answer, a comment, a log search or a select — or on any control of a
-  // waiting question, a comment composer or the row's Ask for changes field, whose draft lives beside it — never closes
-  // the panel (closing empties the screen and loses the text). The Workflow tab's step log drawer owns its Escape too
-  // (it closes itself).
-  if (t && typeof t.closest === 'function' && (t.closest('.hd-cmt-composer, .qpanel, .wf-log-drawer, .ask-changes')
-    || t.matches('input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable="true"]'))) return;
-  // An open Resume split menu: its own Escape closes it when focus is inside it; from anywhere else in the panel,
-  // close it here (and only it).
-  const menu = els.aside.querySelector('.btn-split-menu:not([hidden])');
-  if (menu) {
-    if (t && menu.contains(t)) return;
-    menu.hidden = true;
-    const more = menu.parentElement && menu.parentElement.querySelector('.btn-split-more');
-    if (more) { more.setAttribute('aria-expanded', 'false'); more.focus({ preventScroll: true }); }
-    e.preventDefault();
-    return;
-  }
-  if (closeCostPop({ focusTrigger: true })) return;
-  e.preventDefault();
-  closeChatRunPanelRoute({ restoreFocus: true });
-}, true);
-
-// R4: the Chat page's context follows the run in the panel — P1's getPageContext spreads this into
-// {view:'chat'}; with no panel there is no run context.
-function chatRunPanelContext() {
-  if (!crpShowsRun()) return {};
-  if (runDetailState.host === 'panel' && runDetailState.screen) {
-    const r = runs.get(runDetailState.runId);
-    return r ? liveRunContext({}, r, runDetailState.screen, 'details') : {};
-  }
-  if (histDetailState && histDetailState.host === 'panel' && histDetailState.screen) {
-    const p = { projectKey: histDetailState.key, id: histDetailState.id, workspace: String(histDetailState.key).startsWith('workspaces/') };
-    return savedRunContext({}, p, histDetailState.screen, 'details');
-  }
-  return {};
-}
-
-// chatDeps.openRunPanel (CONTRACT §3/§6): ref = {runId?, pipelineId?, projectKey?, workspaceId?},
-// opts = {tab?, threadId?}. A live run opens by its run id (a pipeline id finds its live run); anything else by its
-// pipeline id, whose project key is remembered so the saved run opens before History lists it. `threadId` opens the
-// panel beside that chat (the Chat home's run tile: the chat that follows the run); else beside the chat on screen.
-function openChatRunPanel(ref = {}, { tab = '', threadId = null } = {}) {
-  // D23 first: a chat card's ref carries BOTH ids (run-card.mjs runRefOf), and its run id may be a superseded paused
-  // copy or a run a restarted server no longer knows. The pipeline id names the current lineage.
-  let id = '';
-  const best = ref && ref.pipelineId ? latestPipelineRun(ref.pipelineId, { currentBoot: true }) : null;
-  if (best && !RD_TERMINAL.includes(best.status)) id = best.runId;   // D23: the pipeline's going lineage
-  const r0 = !id && ref && ref.runId ? runs.get(ref.runId) : null;
-  if (r0 && !r0.staleBoot) id = r0.runId;                            // a run this server knows (a finished one hands off)
-  if (!id && ref && ref.pipelineId) id = ref.pipelineId;             // the saved run
-  if (!id && ref && ref.runId) id = ref.runId;   // not in this tab yet: the route waits for hello
-  if (!id) return;
-  // A card pressed while the panel already shows a run: Close and Escape hand focus back to THIS card, and focus
-  // moves into the panel again (crpOpenFrame does both only when the panel first opens).
-  const from = document.activeElement;
-  const open = crp.open ? crpEls() : null;
-  if (open && from && from !== document.body && !open.aside.contains(from)) {
-    crp.opener = from;
-    if (typeof open.aside.focus === 'function') open.aside.focus({ preventScroll: true });
-  }
-  const key = (ref && ref.projectKey) || (ref && ref.workspaceId ? `workspaces/${ref.workspaceId}` : '');
-  if (ref && ref.pipelineId && key) crpHints.set(ref.pipelineId, key);
-  // "Open run" (no tab) on the run the panel already shows: it stays on its tab, and the address gains no entry
-  // (a tab-less push would keep the screen as it is, so Back would step to it and change nothing).
-  if (!tab && crp.open && crp.id) {
-    const t = crpResolve(id);
-    if ((t.kind === 'saved' ? t.id : t.runId) === crp.id) return;
-  }
-  const hash = runPanel.chatPanelHash(threadId && CHAT_THREAD_RE.test(threadId) ? threadId : crpThreadParam(), id, String(tab || ''));
-  if (location.hash.slice(1) === hash) { routeChatRunPanel(runPanel.panelSegments(hash.slice('chat/'.length))); return; }
-  location.hash = hash;
-}
-
-// In the panel the waiting question sits ABOVE the tabs (presentRunScreenInPanel), so a long one pushes a routed
-// tab's content out of view: Expand → Workflow showed the question, never the graph. Scroll the Details pane until
-// the tab row is at its top — only while a question shows (the row is sticky, so once stuck this is a no-op).
-function crpRevealTabs(screen) {
-  const ask = screen.querySelector('.crp-head > .rd-questions');
-  const pane = screen.querySelector('.rd-details');
-  const tabs = screen.querySelector('.rd-tabs');
-  if (!ask || ask.hidden || !pane || !tabs) return;
-  const by = tabs.getBoundingClientRect().top - pane.getBoundingClientRect().top;
-  if (by > 0) pane.scrollTop += by;
-}
-
-// Below 900px the panel is a full-screen sheet (style.css). While it is open the page behind it is inert, so Tab
-// never walks the controls it covers — the phone drawer's rule (setMobileNavOpen). Only what this set made inert is
-// released. jsdom has no matchMedia: there the sheet never applies.
-const CRP_SHEET_QUERY = '(max-width:900px)';
-const CRP_BEHIND_SHEET = '#side-rail, #topnav, body > .term-pane, [data-chat-page] > :not([data-chat-panel])';
-function crpSheetOn() {
-  if (crp.sheetMq === undefined) {
-    let mq = null;
-    try { mq = typeof window.matchMedia === 'function' ? window.matchMedia(CRP_SHEET_QUERY) : null; } catch { mq = null; }
-    crp.sheetMq = mq;
-    if (mq && typeof mq.addEventListener === 'function') mq.addEventListener('change', crpSyncSheet);
-  }
-  return !!(crp.sheetMq && crp.sheetMq.matches);
-}
-function crpSyncSheet() {
-  const held = (crp.inerted ||= []);
-  if (crp.open && !crp.inTab && crpSheetOn()) {   // the Run tab is the tool panel's: its own narrow sheet applies
-    const had = document.activeElement;
-    for (const n of document.querySelectorAll(CRP_BEHIND_SHEET)) {
-      if (n.hasAttribute('inert')) continue;
-      n.setAttribute('inert', '');
-      held.push(n);
-    }
-    // The window narrowed into the sheet while focus sat behind it (the composer): inert drops it to <body> in a
-    // browser, and typing goes nowhere. Keep it in the sheet.
-    const aside = document.querySelector('[data-chat-panel]');
-    if (had && had !== document.body && aside && !aside.contains(had) && held.some((n) => n.contains(had))) aside.focus({ preventScroll: true });
-    return;
-  }
-  for (const n of held.splice(0)) n.removeAttribute('inert');
-}
-
-// P1 declares the seams this panel fills (chatPanelRouter, chatPanelContext, chatDeps): wire them once
-// this module has finished evaluating — whatever order P1 put its declarations in — then route a boot
-// deep link (#chat/<thread>/run/<id>) the Chat view opened before the router existed.
-function installChatRunPanel() {
-  chatPanelRouter = routeChatRunPanel;
-  chatPanelContext = chatRunPanelContext;
-  // Ask worca beside the page (L9): a run card in the side column opens the run's own page (no run panel in 440px);
-  // where the column covers the page it steps aside so that page shows (uncover).
-  chatDeps.openRunPanel = (ref, opts) => {
-    if (askPanel?.host?.() !== 'dock') return openChatRunPanel(ref, opts);
-    askSide?.uncover();
-    return chatOpenRunPage(ref, opts);
-  };
-  if (typeof window !== 'undefined') window.__np = Object.assign(window.__np || {}, { routeChatRunPanel, closeChatRunPanel, chatRunPanelContext, openChatRunPanel });
-  const [view, param] = parseHash();
-  const segs = view === 'chat' && currentShownView === 'chat' ? runPanel.panelSegments(param) : [];
-  if (segs.length && !crp.open) routeChatRunPanel(segs);
-}
-queueMicrotask(installChatRunPanel);
 
 // ── The glance: status line, trail, sheet ───────────────────────────────────
 // Everything on it is derived from the run model on each frame (run-glance.mjs), so
@@ -39113,10 +38486,9 @@ function rdArchiveRecord(r) {
     ? { id: r.pipelineId, title: r.title, projectKey: `workspaces/${r.workspaceId}`, target: 'workspace' }
     : { id: r.pipelineId, title: r.title, projectKey: historyKeyForRun(r), projectDir: r.projectDir };
 }
-// After Archive on the live page: the Chat panel closes (as Close does); the Runs page shows the list itself.
-function leaveLiveRun(screen) {
-  if (screen.dataset.presentation === 'panel') closeChatRunPanelRoute({ restoreFocus: true });
-  else goRunsList();
+// After Archive on the live page: the Runs page shows the list itself.
+function leaveLiveRun() {
+  goRunsList();
 }
 function paintRdActions(screen, r, m = rdPageModel(r)) {
   const bar = screen.querySelector('.rd-bar-end');
@@ -39133,7 +38505,7 @@ function paintRdActions(screen, r, m = rdPageModel(r)) {
     pool: [pause, stop],                                  // a "Pause" left from a run that has ended is hidden
     // Slice 2: Archive and Report live in the ⋯ (runMoreItems); slice 3: the head actions in the card head (run-head.mjs).
     // Run page restyle 09 (D23): the waiting question's card, above the tabs on every tab, holds the view's one primary,
-    // on the full page and in the Chat panel alike: the bar has no Answer in either host.
+    // so the bar has no Answer.
     skip: [...MENU_ACTIONS, ...HEAD_ACTIONS, 'answer'],
     // The model reads pausing as paused, but chatRunControls.resume does nothing while the run is still live.
     disable: { 'ask-changes': "Ask for changes from the run's chat", ...(st === 'pausing' ? { resume: 'Pausing…' } : {}) },
@@ -39161,10 +38533,9 @@ function paintGroupLine(el, pipelineId, title, home) {
   b.addEventListener('click', () => openAddToGroup(b, [{ pipelineId, title }]));
   el.replaceChildren(none, b);
 }
-/** Run 3 (D6): the breadcrumb, from the run's group, and the facts rows' hidden state. The breadcrumb is the split
- *  layout's alone: the Chat run panel keeps none (its "Runs" crumb would leave Chat). The run head has no kind chip. */
+/** Run 3 (D6): the breadcrumb, from the run's group, and the facts rows' hidden state. The run head has no kind chip. */
 function paintRunPlace(screen, home) {
-  paintCrumbs(screen.querySelector(':is(.rd-bar,.hd-bar) .rd-crumbs'), screen.dataset.presentation === 'panel' ? [] : runCrumbs(home));
+  paintCrumbs(screen.querySelector(':is(.rd-bar,.hd-bar) .rd-crumbs'), runCrumbs(home));
   syncFacts(screen.querySelector('.rd-glance .rd-kv'));
 }
 /** The open run page's Group row (and status), repainted after the groups reload or the level changes. */
@@ -39344,7 +38715,7 @@ function paintRunKindChip(meta, mode) {
 }
 
 // The full page puts no controls above the run's title: the bar's controls (Run after, Pause/Resume, Stop, ⋯) end the
-// header's title row. The bar keeps Back (slide layout) and the breadcrumb. The Chat run panel keeps them in its bar.
+// header's title row. The bar keeps Back (slide layout) and the breadcrumb.
 function barIntoHeader(screen) {
   const end = screen.querySelector(':scope > :is(.rd-bar,.hd-bar) > .rd-bar-end');
   const row = screen.querySelector('.rd-row1, .hd-row1');
@@ -39403,7 +38774,7 @@ function costTagsRow(doc, { tags, missing }) {
 
 // The facts block's Cost tags cell (run 3 D8: the facts block's last row), on both run screens. Replaced only when its
 // text changes, so an open editor (paintHdTags) and its control survive a repaint; the rows are synced on every call
-// (I17). `screen`: the run screen (in the Chat run panel the card is the Overview section's, still inside it).
+// (I17). `screen`: the run screen.
 function paintCostTagsCell(screen, costTags) {
   if (!screen) return;
   const cell = screen.querySelector('.rd-kv [data-fact="tags"] > .rd-kv-v');
@@ -39697,7 +39068,7 @@ function headFactsOf(screen, rec, { m, mode, gitChrome, folder, canTry, tryIt = 
 }
 
 // D2/D7: the chains come from the Runs-section entry load (showView, RUNS_VIEWS holds `running` and `history`) or, in
-// Chat, the run panel's and chatRunControls.groupOf's loads; each sets this when it settles, success or not
+// Chat, chatRunControls.groupOf's load; each sets this when it settles, success or not
 // (schedulesView.load() catches its own errors and resolves) and repaints the open run's head.
 let routeChainsSettled = false;
 /** D2: true until both group sources have answered once (loadRunGroups sets runGroupsLoaded on every outcome). */
@@ -39779,7 +39150,7 @@ function paintRunHead(screen, f, h) {
     else if (oldBar.hidden && oldBar.hasAttribute('tabindex')) { oldBar.removeAttribute('tabindex'); oldBar.removeAttribute('aria-label'); }
   }
   // Run page restyle 10 (C6): the finished run's buttons and the PR control are the header's group (.rd-bar-result: the
-  // bar's row on the full page, under the state line in the chat panel), so they are found from the root, never the glance.
+  // bar's row), so they are found from the root, never the glance.
   const group = root ? root.querySelector('.rd-bar-result') : null;
   const slot = group ? group.querySelector(':scope > .rd-pr-slot') : null;
   const c = head.cta;
@@ -40246,14 +39617,13 @@ function askChangesFlow(pid, threadId, row) {
 }
 
 /** The row's Answer: live, the question card above the tabs (its own primary takes the focus); saved, the run's live
- *  page, or the Chat panel's live run. Never runAction: from a .hd its answerOrApprove can reach the hidden live screen. */
+ *  page. Never runAction: from a .hd its answerOrApprove can reach the hidden live screen. */
 function needAnswer(screen) {
   if (screen.classList.contains('rd')) { scrollToQuestions(screen); return; }
   const rec = hdCurrentRecord(null);
   const t = rec ? hdLiveRun(rec) : null;
   if (!t) return;
-  if (screen.dataset.presentation === 'panel') openChatRunPanel({ runId: t.runId, pipelineId: t.pipelineId, projectKey: rec.projectKey || '' });
-  else location.hash = rdHash(t.runId);
+  location.hash = rdHash(t.runId);
 }
 
 /** C4: what the row's controls run, for the run on `screen` (`h`: headHandlers' object). No new endpoint. */
@@ -41018,8 +40388,7 @@ function paintRdWorktreeNotice(screen, r) {
 // Delegated controls on the rebuilt parts of the detail screen. #run-detail is a
 // static node, so one listener survives every repaint. The direct bindings in
 // openRunDetail cover only the template's OWN, never-replaced controls. C8b: ONE
-// delegated listener per host — #run-detail binds it below; the Chat run panel's
-// host binds the same function (crpEls, Chat P4).
+// delegated listener — #run-detail binds it below.
 function onRdDelegatedClick(e) {
   const r = runs.get(runDetailState.runId);
   if (!r) return;
@@ -42673,9 +42042,6 @@ function showView(name, param = '') {
     closeStopModal();
     closeRunDetail({ instant: name !== 'runs' });
   }
-  // Chat P4: the run panel may hold one of the two run-detail singletons. Any other view takes it back
-  // first, so a page route (#running/…, #history/…, "Open full page") never finds the panel's screen.
-  if (currentShownView === 'chat' && name !== 'chat') closeChatRunPanel();
   // Canonicalise the Settings param before the hash sync below: General is always
   // plain '#settings', and an unknown tab (#settings/bogus) falls back to it
   // rather than sticking a dead segment in the URL.
@@ -43362,9 +42728,9 @@ if (_timerTick && typeof _timerTick.unref === 'function') _timerTick.unref();
 
 // ---- worca Chat (CONTRACT §3): the Chat page's route and the seams other plans plug into ----------------------
 const CHAT_THREAD_RE = /^ask_[0-9a-f]{8}$/;
-/** #chat → home (a new chat) · #chat/<threadId> → that chat · #chat/<threadId|new>/run/<runId>[/<tab>] → P4's panel
- *  over it ('new' = no chat yet). A first segment that is no chat id (a typo, a stale link) is home, and the
- *  address says so. Any route without run segments closes the panel route. */
+/** #chat → home (a new chat) · #chat/<threadId> → that chat. The old run panel address, the chat's id (or 'new')
+ *  followed by `run`, the run's id and a tab, is replaced by the run's own page (C14, redirectOldRunAddress). A first
+ *  segment that is no chat id (a typo, a stale link) is home, and the address says so. */
 function enterChatView(param = '', prevView = null) {
   const parts = String(param || '').split('/').filter(Boolean);
   const head = parts[0] || '';
@@ -43408,16 +42774,56 @@ function enterChatView(param = '', prevView = null) {
     chatComposerAdd = null;
     chatAddToComposer(add);
   }
-  if (typeof chatPanelRouter === 'function') {
-    try { chatPanelRouter(parts[1] === 'run' ? parts.slice(2) : []); } catch (e) { console.warn('[worca] the chat panel route failed', e); }
+  if (parts[1] === 'run' && parts[2]) redirectOldRunAddress(parts[2], parts[3] || '');
+}
+// C14: the old run panel address becomes the run's own page, swapped in place (no new history entry) once
+// GET /api/ask/runs/<id> answers: a live run its Running page, a saved run its History page. A run that is gone, or a
+// read that fails, lands on the chat (#chat with no chat yet). An address that left the old run address while the
+// read was out is left alone; a second route of the same address (a hashchange echo) shares the first read.
+let oldRunRead = '';
+function oldRunAddress() {
+  const [view, param] = parseHash();
+  const parts = String(param || '').split('/').filter(Boolean);
+  return view === 'chat' && parts[1] === 'run' && parts[2] ? { thread: CHAT_THREAD_RE.test(parts[0]) ? parts[0] : '', id: parts[2] } : null;
+}
+function redirectOldRunAddress(id, tab) {
+  const from = location.hash;
+  if (oldRunRead === from) return;
+  oldRunRead = from;
+  void fetch(`/api/ask/runs/${encodeURIComponent(id)}`)
+    .then((res) => (res.ok ? safeJson(res) : null))
+    .catch(() => null)
+    .then((data) => {
+      if (oldRunRead === from) oldRunRead = '';
+      const at = oldRunAddress();
+      if (!at || at.id !== id) return;
+      const to = runPageHashOf(data, tab, id) || (at.thread ? `chat/${at.thread}` : 'chat');
+      location.replace(`#${to}`);
+    });
+}
+/** The run page a GET /api/ask/runs/<id> answer names: the live run's Running page, else the saved run's History page
+ *  (a workspace run's key is `workspaces/<key>`); '' when it names neither. `tab` is the Details tab asked for
+ *  (Running calls Q&A `qa`, History `clarify`). */
+function runPageHashOf(data, tab = '', id = '') {
+  const live = data && data.live && typeof data.live.runId === 'string' ? data.live.runId : '';
+  if (live) {
+    const t = tab === 'clarify' ? 'qa' : tab;
+    return rdHash(live, t ? 'details' : 'glance', t);
   }
+  const s = data && data.state && typeof data.state === 'object' ? data.state : null;
+  if (!s) return '';
+  const key = s.target === 'workspace' && s.workspaceKey ? `workspaces/${s.workspaceKey}` : (s.projectKey || '');
+  const pid = typeof s.id === 'string' && s.id ? s.id : id;
+  if (!key || !pid) return '';
+  const t = tab === 'qa' ? 'clarify' : tab;
+  return hdHash({ projectKey: key, id: pid }, t ? 'details' : 'glance', t);
 }
 /** The panel moved to another chat (a History row, New chat, a first send, a deleted chat): the address follows —
  *  pushed, so Back returns to the previous chat, or swapped (`replace`: a first send, a chat that is gone). Only
  *  while Chat shows; the echo (hashchange → enterChatView → open) is a no-op for the chat already shown. */
 function chatRoute(threadId, { replace = false, design = false } = {}) {
   if (currentShownView !== 'chat') return;
-  // A swapped address keeps an open run panel's tail (P4): #chat/new/run/<id>/logs → #chat/<id>/run/<id>/logs.
+  // A swapped address keeps an old run address's tail while its redirect reads the run (C14): the chat part moves.
   const [, cur] = parseHash();
   const parts = String(cur || '').split('/');
   const tail = replace && parts[1] === 'run' ? `/${parts.slice(1).join('/')}` : '';
@@ -43500,7 +42906,7 @@ function openChat({ text = '', threadId = null, quote = null } = {}) {
     else document.querySelector('#ask-side [data-chat-page] textarea.ask-input')?.focus();
     return;
   }
-  // Already on Chat and no chat named: stay put, the address too — a run panel open over the chat must not close.
+  // Already on Chat and no chat named: stay put, the address too — the chat on screen stays.
   if (!(currentShownView === 'chat' && !id)) {
     const target = id ? `chat/${id}` : 'chat';
     chatEntryPending = !id;                    // a bare #chat from an entry point reopens the LAST chat (enterChatView)
@@ -43511,21 +42917,40 @@ function openChat({ text = '', threadId = null, quote = null } = {}) {
   }
   chatAddToComposer({ quote, text });
 }
-/** chatDeps.openRunPanel's P1 default (P4 swaps in the panel): the run's own page — Running while this tab has the
- *  run, else its History page. `opts.tab` opens that Details tab (Running calls Q&A `qa`, History `clarify`). */
-function chatOpenRunPage(ref = {}, opts = {}) {
+/** chatDeps.openRun (C14): a run from a chat opens on the Runs page. The run: the pipeline's going run of this boot
+ *  (D23: never a superseded paused copy, never a run a restarted server lost), else the run id while this server still
+ *  knows it, else the saved run. A saved run's key is the ref's, else its History row's, else the one
+ *  GET /api/ask/runs/<pipelineId> names (a widget row's ref carries none); a run nobody knows opens nothing. `opts.tab`
+ *  opens that Details tab (Running calls Q&A `qa`, History `clarify`). Where the side column covers the page, it steps
+ *  aside after, so the page shows. */
+function openRun(ref = {}, opts = {}) {
   const r = ref && typeof ref === 'object' ? ref : {};
   const tab = opts && typeof opts.tab === 'string' ? opts.tab : '';
-  const live = (r.pipelineId && latestPipelineRun(r.pipelineId)) || (r.runId && runs.get(r.runId)) || null;
-  if (live && live.runId) {
-    const t = tab === 'clarify' ? 'qa' : tab;
-    location.hash = rdHash(live.runId, t ? 'details' : 'glance', t);
+  const land = (hash) => {
+    if (!hash) return;
+    location.hash = hash;
+    askSide?.uncover?.();
+  };
+  const best = r.pipelineId ? latestPipelineRun(r.pipelineId, { currentBoot: true }) : null;
+  const known = r.runId ? runs.get(r.runId) : null;
+  const id = best && !RD_TERMINAL.includes(best.status) ? best.runId : (known && !known.staleBoot ? known.runId : '');
+  const liveTab = tab === 'clarify' ? 'qa' : tab;
+  if (id) { land(rdHash(id, liveTab ? 'details' : 'glance', liveTab)); return; }
+  if (!r.pipelineId) {
+    if (r.runId) land(rdHash(r.runId, liveTab ? 'details' : 'glance', liveTab));
     return;
   }
-  const key = r.workspaceId ? `workspaces/${r.workspaceId}` : (r.projectKey || '');
-  const t = tab === 'qa' ? 'clarify' : tab;
-  if (r.pipelineId && key) { location.hash = hdHash({ projectKey: key, id: r.pipelineId }, t ? 'details' : 'glance', t); return; }
-  if (r.runId) location.hash = rdHash(r.runId, tab ? 'details' : 'glance', tab === 'clarify' ? 'qa' : tab);
+  const match = (p) => p && p.id === r.pipelineId && p.projectKey;
+  const row = (state.historyAll || []).find(match) || (state.historyArchived || []).find(match);
+  const key = r.workspaceId ? `workspaces/${r.workspaceId}` : (r.projectKey || (row && row.projectKey) || '');
+  const savedTab = tab === 'qa' ? 'clarify' : tab;
+  if (key) { land(hdHash({ projectKey: key, id: r.pipelineId }, savedTab ? 'details' : 'glance', savedTab)); return; }
+  // A page moved to while the run is read keeps the screen: the answer opens nothing then.
+  const from = location.hash;
+  void fetch(`/api/ask/runs/${encodeURIComponent(r.pipelineId)}`)
+    .then((res) => (res.ok ? safeJson(res) : null))
+    .catch(() => null)
+    .then((data) => { if (location.hash === from) land(runPageHashOf(data, tab, r.pipelineId)); });
 }
 // Test hook (worca Chat): the seams as an in-app caller sees them; P4 assigns the two hooks directly in app.js.
 if (typeof window !== 'undefined') {
@@ -43533,8 +42958,6 @@ if (typeof window !== 'undefined') {
     chat: {
       deps: chatDeps, enterChatView, openChat, getPageContext, getPageChips, getPageScope, paintChatUnread,
       get askSide() { return askSide; },
-      setPanelRouter(fn) { chatPanelRouter = typeof fn === 'function' ? fn : null; },
-      setPanelContext(fn) { chatPanelContext = typeof fn === 'function' ? fn : null; },
     },
   });
 }
@@ -43568,7 +42991,7 @@ function runPagePart(screen, mode) {
 }
 
 // The run-page half of the page context for an open live screen: its ids, the part on screen and the
-// Diff file (#running/… and the Chat run panel share it, Chat P4).
+// Diff file (#running/…).
 function liveRunContext(ctx, r, screen, mode) {
   ctx.runId = r.runId;
   if (r.pipelineId) ctx.pipelineId = r.pipelineId;
@@ -43615,13 +43038,9 @@ function savedRunContext(ctx, p, screen, mode) {
 function getPageContext() {
   const [view, param] = parseHash();
   const ctx = { view: VIEW_NAMES.includes(view) ? view : 'chat' };
-  // worca Chat R4: on the Chat page "Auto" follows the run open in its panel (P4's chatPanelContext); with no panel
-  // there is no page context at all — never the dropdown fallback below.
-  if (ctx.view === 'chat') {
-    let panel = null;
-    try { panel = typeof chatPanelContext === 'function' ? chatPanelContext() : null; } catch { panel = null; }
-    return { view: 'chat', ...(panel && typeof panel === 'object' ? panel : {}) };
-  }
+  // worca Chat R4: the Chat page has no page context (a run opens on the Runs page, C14) — never the dropdown
+  // fallback below.
+  if (ctx.view === 'chat') return { view: 'chat' };
   if (ctx.view === 'running' && param) {
     const parts = runDetailParts(param);   // `<id>` or `<id>/details/<tab>`
     const runId = parts.runId;
@@ -44779,8 +44198,8 @@ const bootTarget = storedTarget === 'workspace' || storedTarget === 'none' ? sto
 if (bootTarget !== 'project') setRunTarget(bootTarget);
 else if (!storedTarget) bootProjects.then(() => { if (state.projectsLoaded && !state.projects.length && !localStorage.getItem(LAST_TARGET_KEY)) setRunTarget('none', { persist: false }); });
 // worca Chat P2 (CONTRACT §2/§4): the chat's action cards, registered before the chat mounts, and the ONE Ship it opener
-// — the pull-request card's button (P1's card ctx calls chatDeps.openShipIt with the card's ask link), run cards and the
-// run panel (no link). chatDeps is P1's top-level const; openShipItFor is a hoisted function declaration.
+// — the pull-request card's button (P1's card ctx calls chatDeps.openShipIt with the card's ask link) and run cards (no
+// link). chatDeps is P1's top-level const; openShipItFor is a hoisted function declaration.
 registerChatActionCards();
 chatDeps.openShipIt = openShipItFor;
 // Projects, any way P4: the scope menu's "Add project…" — P2: the dialog opens on New, and the project it adds becomes
@@ -44959,8 +44378,8 @@ function chatHomeHistory() {
   };
   return chatHomeHistMemo;
 }
-/** Runs that finished in THIS tab and History does not list as done yet: History reloads only on the Runs page or
- *  the run panel (finishRun, pipelines-changed), so the run the user just watched finish on the home would be missing
+/** Runs that finished in THIS tab and History does not list as done yet: History reloads only on the Runs page
+ *  (finishRun, pipelines-changed), so the run the user just watched finish on the home would be missing
  *  from the Explain-a-diff picker until then. Newest first. */
 function chatHomeFinishedHere(hist) {
   const out = [];
@@ -45011,12 +44430,12 @@ function chatPrefill(text) {
 // Mounted HERE, above the boot route, so a boot on Chat (the default) opens it at once. Extension registrations
 // (registerChatCard / registerComposerAddon, worca Chat CONTRACT §2) must run above this line. The panel fetches
 // only when Chat first shows (or on a hello for an open chat).
-// A chat's widgets beside the conversation (docs/chat.md, "Widgets on screen"; behind the Labs flag chatWidgets).
+// A chat's widgets beside the conversation (docs/chat.md, "Widgets on screen").
 const chatWidgetsHost = createChatWidgets({
   fetch: (...a) => fetch(...a), storage: localStorage, now: () => Date.now(), runStore: askRunStore,
-  flagOn: () => flagOn('chatWidgets'), onFlag: (fn) => onFlagChange('chatWidgets', fn),
+  controls: chatRunControls,     // a followed run's card (chat flow C12): Resume, Create PR, and whether a PR host exists
   openFile: (run, path) => chatDeps.openArtifact({ pipelineId: run }, { relPath: path }),
-  openRun: (ref) => chatDeps.openRunPanel(ref),
+  openRun: (ref) => chatDeps.openRun(ref),
   openGroup: (id) => { askSide?.uncover?.(); location.hash = `#group/${encodeURIComponent(id)}`; },
   openAttachment: (threadId, att) => chatDeps.openFiles({ threadId, index: 0,
     items: [{ attId: att.id, name: att.name, bytes: att.bytes, kind: att.kind }] }),
@@ -45225,7 +44644,8 @@ designKind = createDesignKind({ doc: document, studioFor: (tid) => (designStudio
   // A Design tab of another design brought forward makes it the chat's active design (the ask panel's focus chain).
   onFocus: (tid, id) => (askPanel ? askPanel.focusDesign(tid, id) : Promise.resolve({ ok: false, code: 'NOT_HERE' })) });
 toolKinds.register(designKind);
-toolKinds.register(createRunKind({ frame: () => crpEls()?.aside || null, onShown: crpTabShown, onLeft: crpTabLeft }));   // a run opened in a chat
+// Test hook: the kinds the tool panel offers (C14: no run kind).
+if (typeof window !== 'undefined') window.__np = Object.assign(window.__np || {}, { toolKinds: () => toolKinds.list().map((k) => k.kind) });
 toolKinds.register(createFilesKind({ doc: document, fetch: (...args) => fetch(...args),
   previewDeps: () => ({ ...artifactViewerDeps(), hljsLoader: diffHljsLoader }) }));
 // Changes is turned off (see the import above): not registered, so no icon, + row, shortcut or tab.
@@ -45254,7 +44674,7 @@ const overviewDeps = {
   openService: (s) => openServiceInBrowser(s),
   showSession: (id) => toolPanel?.showSession(id),
   go: (hash) => { window.location.hash = hash; },
-  openRun: (ref, opts) => chatDeps.openRunPanel(ref, opts),   // a chat's run row: the run cards' opener (the chat's Run tab)
+  openRun: (ref, opts) => chatDeps.openRun(ref, opts),   // a chat's run row: the run cards' opener (the Runs page, C14)
   openInPanel: (o) => chatDeps.openInPanel(o),
   openFiles: (o) => chatDeps.openFiles(o),
   openOutFile: (threadId, path) => openChatFile({ threadId, path, root: 'out' }),

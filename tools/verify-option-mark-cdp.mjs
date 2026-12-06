@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // tools/verify-option-mark-cdp.mjs — headless-Chrome proof of the pick-one option mark (`.qopt::before`), seeded data
 // only on the mock engine. In light and dark at 1280px it opens one card of every tile user: the chat question card (a
-// mock run waiting at Clarify, on the run card of the chat that tracks it), the Runs page's Clarify questions (another
+// mock run waiting at Clarify, its question as its own card in the chat that tracks it), the Runs page's Clarify questions (another
 // mock run waiting at Clarify), a Requirements question round and the Design sound card. Each card is
 // captured as it opens and after a pick: every mark is a 16×16 circle, a picked one is an ink ring with an ink fill
 // inside its padding, an unpicked one has no fill, no row changes height and exactly the clicked tile of its group is
@@ -89,15 +89,21 @@ async function clarifyRun(prompt) {
   return r;
 }
 
-// 1. The chat question card: a mock run waiting at Clarify, on the run card of the thread that tracks it.
+// 1. The chat question card: a mock run waiting at Clarify, tracked by a chat, and its question as its own card there
+// (the row the server posts when a followed run asks, ui/routes/chat/run-events.mjs postQuestionCard).
 const tracked = await clarifyRun('Add a saved charts list');
 const trackedPipeline = runs.get(tracked.runId).pipelineId;
+const trackedQuestion = runs.get(tracked.runId).pendingQuestion;
 const thread = askStore.createThread({ title: 'Charts' });
 const cardId = askStore.newAskId('card');
 askStore.appendMessage(thread.id, { role: 'user', text: 'Add a saved charts list' });
 askStore.appendMessage(thread.id, { role: 'assistant', status: 'done', text: 'Here is the run:',
   blocks: [{ kind: 'card', id: cardId, state: 'tracked', card: { type: 'progress', pipelineId: trackedPipeline, runId: tracked.runId, projectKey: key, title: 'Charts', status: 'running' } }] });
 askStore.linkRun(thread.id, { runId: tracked.runId, cardId, pipelineId: trackedPipeline, status: 'running' });
+askStore.appendMessage(thread.id, { role: 'assistant', status: 'done', text: '',
+  blocks: [{ kind: 'card', id: askStore.newAskId('card'), state: 'proposed',
+    card: { type: 'run-question', run: trackedPipeline, runId: tracked.runId, questionId: String(trackedQuestion.id ?? ''), step: 'Clarify',
+      questionKind: 'question', summary: 'Clarify asks' } }] });
 
 // 2. The Runs page's Clarify questions: a real mock run, which waits at Clarify.
 const started = await clarifyRun('Add a saved charts page');
@@ -115,7 +121,7 @@ const design = await posted(post('/api/design', { kind: 'video', title: 'Kiln' }
 const sound = await posted(post(`/api/design/${design.design.id}/sound/ask`, {}), 'open the sound card');
 
 const CARDS = [
-  { user: 'chat-question', hash: `#chat/${thread.id}`, tiles: '.chat-rc .qpanel .qopt' },
+  { user: 'chat-question', hash: `#chat/${thread.id}`, tiles: '.chat-run-q .qpanel .qopt' },
   { user: 'runs-clarify', hash: `#running/${started.runId}`, tiles: '#run-detail .qpanel .qopt' },
   { user: 'requirements-round', hash: `#requirements/feature/${req.feature.seq}`, tiles: '#requirements-host .qpanel .qopt' },
   { user: 'design-sound', hash: `#chat/${design.threadId}`, tiles: `.dsc-card-host[data-design-card="${sound.cardId}"] section.chat-q:not(.is-answered) .qopt` },

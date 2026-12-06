@@ -197,6 +197,29 @@ test('cardStatus: a waiting card always reads "Waiting for you" with the needs-y
   assert.deepEqual([q.tone, q.name, q.line, q.mark.state], ['wait', 'Which database?', 'Waiting for you', 'needs-you']);
 });
 
+test('cardStatus (chat flow C4): a starting card is not "Waiting for you": it reads as a started line does', () => {
+  const lineEl = (seq) => node(`<article class="rpc-card${seq ? ' rpc-seq' : ''}" data-state="starting"><p class="rpc-line" data-line="started" data-state="starting" data-text="Starting"></p></article>`);
+  const run = status({ ...block('c1', null, 'proposed', { title: 'Add search' }), starting: true }, lineEl(false));
+  assert.deepEqual([run.tone, run.name, run.line, run.mark && run.mark.state], ['other', 'Add search', 'Starting', 'starting']);
+  const bare = status({ ...block('c1', null, 'proposed', { title: 'Add search' }), starting: true }, node());
+  assert.deepEqual([bare.tone, bare.line], ['other', 'Run'], 'before its line is drawn it still waits for nobody');
+  const seq = status({ ...block('s1', 'run-sequence', 'proposed', { title: 'Team invites and billing' }), starting: true }, lineEl(true));
+  assert.deepEqual([seq.tone, seq.name, seq.line], ['other', 'Team invites and billing', 'Starting']);
+  // A typed card read with its block: starting never waits.
+  const q = status({ ...block('c1', 'question', 'proposed', { question: 'Which database?' }), starting: true });
+  assert.notEqual(q.tone, 'wait');
+  // A cleared key is stored as null: the card waits again (held, or the setting is ask).
+  for (const b of [{ ...block('c1', null, 'proposed', { title: 'x' }), starting: null, held: { code: 'refused', why: 'No' } },
+    { ...block('s1', 'run-sequence', 'proposed', { title: 'x' }), starting: null }]) {
+    assert.deepEqual([status(b).tone, status(b).line], ['wait', 'Waiting for you'], b.id);
+  }
+  // A turn whose only card Worca is starting has no waiting tick.
+  const turn = { key: 'm:u1', user: { id: 'u1', role: 'user', text: 'x' }, rows: [{ id: 'a1', role: 'assistant', text: 'ok', blocks: [
+    { ...block('c1', null, 'proposed', { title: 'Add search' }), starting: true }] }] };
+  const s = momentStatus(turn, { cardEl: () => lineEl(false) });
+  assert.deepEqual([s.tone, s.text], ['other', 'Add search · Starting']);
+});
+
 test('sequence-stop is a moment card type: it waits for you under its member\'s title, then says the answer', () => {
   assert.equal(MOMENT_CARD_TYPES.has('sequence-stop'), true);
   const card = { sequenceId: 'seq_0a1b2c3d', position: 2, title: 'Invites', reason: 'failed', waiting: 2, alsoSkips: [] };
@@ -210,6 +233,9 @@ test('sequence-stop is a moment card type: it waits for you under its member\'s 
   const none = status(block('c1', 'sequence-stop', 'applied', { ...card, result: { verb: 'none' } }));
   assert.deepEqual([none.tone, none.line, none.mark], ['other', 'No longer stopped', null]);
   assert.equal(status(block('c1', 'sequence-stop', 'applied', { ...card, title: '' })).name, 'Run sequence');
+  // Chat flow C15: a growth stop's Retry plans again; Build anyway builds the open plans.
+  assert.equal(status(block('c1', 'sequence-stop', 'applied', { ...card, grow: true, result: { verb: 'retry' } })).line, 'Planning again');
+  assert.equal(status(block('c1', 'sequence-stop', 'applied', { ...card, grow: true, result: { verb: 'build' } })).line, 'Building anyway');
 });
 
 test('cardStatus: names: the card\'s own title, else its kind word', () => {

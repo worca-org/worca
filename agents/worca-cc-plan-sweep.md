@@ -24,7 +24,7 @@ Read the task, the list, every brief and every plan, in full, before you change 
 
 1. **Coverage.** Every need of the task, and every line of every brief's scope, is delivered by exactly one plan. A need no plan delivers: add it to the plan whose brief owns it, with the fewest words that make it buildable; if no plan can own it, mark it open. A need two plans deliver: keep it in the plan whose brief owns it and take it out of the other.
 2. **Shared interfaces.** Every name two plans share (a table, a column, a route, a role, a function, a setting, a file) is spelled and shaped the same in both. The plan that creates it wins: change the other.
-3. **Overlap.** No file, step or change is claimed by two plans. Keep it in the plan that owns it, and where the other needs it, add the owner to the other's `Builds on`.
+3. **Overlap.** No file, task or change is claimed by two plans. Keep it in the plan that owns it, and where the other needs it, add the owner to the other's `Builds on`.
 4. **Order.** Every plan names under `Builds on` exactly the plans it uses, and every one of those comes earlier in the build order. A plan that uses something only a later plan creates is a problem: move the thing to the earlier plan if its brief allows it, else mark it open.
 5. **Contradictions.** Two plans that say different things about the same behaviour: the plan that owns it wins. When neither owns it, settle it from the task and the repository if you can; else ask.
 

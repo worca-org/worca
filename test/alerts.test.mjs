@@ -278,6 +278,20 @@ test('ask cards: a proposed card notifies once with a title by card type; leavin
   assert.deepEqual(a.opened, [{ askThread: 't1' }]);
 });
 
+test('ask cards (chat flow C4): a card Worca is starting raises no notice, as a building one; held, it notifies; started, it closes', () => {
+  const a = setup();
+  const frame = (state, over = {}) => ({ type: 'ask-card', threadId: 't1', block: { kind: 'card', id: 'c1', state, card: { title: 'Add search' }, ...over } });
+  a.alerts.onAskFrame(frame('proposed', { starting: true }));
+  assert.equal(a.N.shown.length, 0, 'Worca starts it: it waits on nobody');
+  a.alerts.onAskFrame(frame('started', { runId: 'r1', starting: null, held: null }));
+  assert.equal(a.N.shown.length, 0);
+  // The door refused: the card is held for the person (a cleared key is stored as null), and now it waits.
+  a.alerts.onAskFrame({ type: 'ask-card', threadId: 't1', block: { kind: 'card', id: 'c2', state: 'proposed', starting: true, card: {} } });
+  a.alerts.onAskFrame({ type: 'ask-message', threadId: 't1', message: { id: 'm1', blocks: [{ kind: 'card', id: 'c2', state: 'proposed', starting: null, held: { code: 'refused', why: 'No' }, card: {} }] } });
+  assert.equal(a.N.shown.length, 1);
+  assert.equal(a.N.shown[0].tag, 'worca:ask:t1:c2');
+});
+
 test('askCardsIn reads ask-card and ask-message frames and ignores the rest', () => {
   assert.deepEqual(askCardsIn({ type: 'ask-delta', threadId: 't1', text: 'x' }), []);
   assert.deepEqual(askCardsIn({ type: 'ask-card', threadId: 't1', block: { kind: 'card', id: 'c1', state: 'proposed', card: {} } }).map((c) => c.block.id), ['c1']);

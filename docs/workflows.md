@@ -13,8 +13,8 @@ new agent drops in without any engine change, and your own agents and plugin age
 The built-in agents, by group:
 
 - **Coding**: Clarify, Plan, Refine Plan, Plan Review, Decompose, Implementation, Review Implementation, Manual
-  Tests Checklist, and Manual web UI testing. Decompose splits a plan into vertical-slice tasks, one implementer
-  each. Manual web UI testing runs the checklist in a browser through Playwright.
+  Tests Checklist, and Manual web UI testing. Decompose splits a plan into tasks, starting from the tasks the plan
+  lists, one implementer each. Manual web UI testing runs the checklist in a browser through Playwright.
 - **Workspaces**: Workspace Review gives one review per changed project, and per project that consumes what a changed one provides, and one verdict across projects. The
   workspace scan adds Workspace Survey, Workspace Usage and Workspace Synthesis, which only the scan can place.
 - **Presentations**: Deck Clarify, Narrative Spine, Visual System, Deck Builder, Deck Audit, Deck Review, Deck
@@ -285,8 +285,9 @@ Capture and render need Chrome or Edge and ffmpeg on the host. Without them, Wor
 
 ### A plan built as written
 
-The built-in **Build a plan** workflow builds a plan that already exists, with no planning step: Implementation
-builds it, and Review Implementation checks the work against it and sends it back up to 3 times. Give it the plan
+The built-in **Build a plan** workflow builds a plan that already exists, with no planning step: Decompose turns
+the tasks the plan lists into task files, one Implementation builds each, and Review Implementation checks the work
+against the plan and sends it back up to 3 times. Give it the plan
 when you start the run ([Build from a plan](runs.md#build-from-a-plan)). It pins no model, and like every built-in
 seed it is yours to edit or delete: an edited copy stays as you left it, and a deleted one does not come back.
 
@@ -307,9 +308,10 @@ The chat sees which workflows take a plan: its list of workflows ends each such 
 The built-in **Shaper** workflow turns a large task into plans and changes no code. Run it from the chat, from
 New run, or with `worca --workflow wf_plans --prompt "…"`.
 
-**Split** reads the task, the files you attached and the code, and decides how many plans it takes: one, unless
-more buys something. When it makes several, it asks once, "Write these four plans?", with the plans in the
-question. **Plan** writes each plan with its own agent, up to four at once; a plan that builds on another waits
+**Split** reads the task, the files you attached and the code, and decides how many plans it takes: one for most
+tasks, two to five for a large one. Plans are big: each is one whole result made of several tasks, and the run that
+builds it works through them. Split never asks you to confirm how it split the task; it asks only what only you can
+know. **Plan** writes each plan with its own agent, up to four at once; a plan that builds on another waits
 for it. **Sweep** reads the plans together, fixes what does not agree, and asks you in one batch what the
 planners left open.
 

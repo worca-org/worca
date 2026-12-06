@@ -52,6 +52,8 @@ import { readPreset as readPresetRow } from '../run-presets-store.mjs';
 import { normalizeRunPlan, readRunPlan } from '../run-plan.mjs';
 import { findPipelineRowById } from '../artifacts.mjs';
 import { RUN_PLAN_CARD_TEXT_MAX, RUN_PLAN_ERRORS, planFirstSentence, planTitle, workflowPlanRefusal } from '../../shared/plan-input.mjs';
+import { parseTaskSize, taskSize, taskSizeWords } from '../../shared/task-size.mjs';
+import { catalogPlanning } from './catalog.mjs';
 
 /** The set a Chat-card start uses instead of a Permissive it did not pick (permissiveCardNote). */
 export const CARD_FALLBACK_GUARDRAILS = 'normal';
@@ -86,11 +88,25 @@ export function cardEngineRefusal(guardrailsNote, runEngine) {
     error: `this run would start on the Normal guardrail set, which ${runEngine.engine} cannot enforce — start it from New run and pick a guardrail set` };
 }
 
+/** Chat flow C3: a proposal's `confirm` (absent: undefined, null or '') must be one line of 1 to 120 characters once
+ *  trimmed. → PROPOSAL_ERRORS.confirm | null. The 120 is RUN_START_LIMITS.confirm (src/shared/chat-run-start.mjs). */
+export function confirmError(input) {
+  const c = input && typeof input === 'object' ? input.confirm : undefined;
+  if (c === undefined || c === null || c === '') return null;
+  if (typeof c !== 'string' || /[\r\n]/.test(c)) return PROPOSAL_ERRORS.confirm;
+  const t = c.trim();
+  return t && t.length <= 120 ? null : PROPOSAL_ERRORS.confirm;
+}
+
 /** A backend's picker label ("E2B sandbox"); the bare name for one no longer registered. */
 function execEnvLabelOf(name) { try { return getExecBackend(name).label; } catch { return name; } }
 
 export const PROPOSAL_ERRORS = Object.freeze({
   bothTargets: 'provide workspaceId OR projectKey, not both',
+  // Chat flow C3: the chat's reason the person must see the card (input only, never on the card).
+  confirm: 'confirm is one line of at most 120 characters.',
+  // Chat flow C13: a size that reads large, for one Git project, when plans first is possible here.
+  largeTask: (words) => `This counts as a large task (${words}). Plan it first: call propose_run_sequence with plansFirst. Pass size.person "run" only if the person said to just run it.`,
   noTarget: 'workspaceId or projectKey is required',
   // P3 (CONTRACT §3): noProject: true is a third target, never together with another one.
   tooManyTargets: NO_PROJECT_ERRORS.proposalTarget,
@@ -269,7 +285,16 @@ export function createProposalValidator({
   // resolves and fits; `runTitleOf` names the run a plan file came from on the card.
   readPlan = readRunPlan,
   runTitleOf = (id) => { try { return findPipelineRowById(id)?.title ?? null; } catch { return null; } },
+  // Chat flow C13: { leaves(template) → boolean, possible() → Promise<boolean> }: which workflows write plans, and whether
+  // the catalog holds one that writes plans and one that takes a plan. Null by default, so a validator built by a test
+  // has no size gate; the module singleton below binds the catalog's (catalogPlanning).
+  planning = null,
 } = {}) {
+  /** Chat flow C13: a large task on `wf` is planned first: the workflow does not write plans itself, and plans first is
+   *  possible here. A dep that throws turns the gate off. */
+  async function plansFirstFits(wf) {
+    try { return !planning.leaves(wf) && (await planning.possible()) === true; } catch { return false; }
+  }
   /** propose_run `nodes` → { nodes, errors, warnings, picks }: the run API's check (run-overlay.mjs) on the catalog the run's
    *  engine runs, plus Ask's own: signed out, every agent node needs a model the install can run (auto/runnable.mjs,
    *  the Auto classifier's rule); a pick outside the team policy's allowed models is a WARNING (deviationsFor), and so is a
@@ -358,6 +383,14 @@ export function createProposalValidator({
     const errors = [];
     const fail = () => ({ ok: false, errors });
     const str = (v) => (typeof v === 'string' ? v.trim() : '');
+    const badConfirm = confirmError(inp);
+    if (badConfirm) errors.push(badConfirm);
+    // Chat flow C13: the counts the chat gives with the proposal (input only, never on the card).
+    let size = null;
+    if (inp.size !== undefined && inp.size !== null) {
+      const parsed = parseTaskSize(inp.size);
+      if (parsed.ok) size = parsed.size; else errors.push(parsed.error);
+    }
 
     // ── target: exactly one ────────────────────────────────────────────────
     const projectKeyIn = str(inp.projectKey);
@@ -644,6 +677,12 @@ export function createProposalValidator({
     const tagCheck = normaliseTags(inp.tags, { strict: true });
     for (const e of tagCheck.errors) errors.push(`tags: ${e}`);
 
+    // ── Chat flow C13: a large task for one Git project is planned first, unless the person said to just run it. A plan
+    // already written, a schedule (a sequence takes none) or a workflow that writes plans itself is left alone. ──
+    if (planning && size && size.person !== 'run' && taskSize(size) === 'large' && wf
+      && target.target === 'project' && target.workMode !== 'folder' && !given(inp.plan) && !scheduleAsked && !spec.schedule
+      && await plansFirstFits(wf)) errors.push(PROPOSAL_ERRORS.largeTask(taskSizeWords(size)));
+
     if (errors.length) return fail();
     // 05-1 (C2): what the proposal itself set, read after the preset's fill, in this order; and the person's one sentence.
     const cardAttachments = pickCardAttachments(inp.attachmentIds, attachments);
@@ -726,4 +765,5 @@ export const validateProposal = createProposalValidator({
       : PROPOSAL_ERRORS.fixedMissingMembers(missing)];
   },
   execEnvReady: defaultExecEnvReady(),
+  planning: catalogPlanning(),
 }).validateProposal;

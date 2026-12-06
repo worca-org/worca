@@ -12,7 +12,7 @@ import { handoffBudgetChars as askHandoffBudgetChars, validateClientContext } fr
 import { chatScopeOf, sameScope, scopeBody, scopeCardKeys, scopeNoticeText, withChatScope } from '../../../src/core/ask/scope.mjs';
 import { autoScopeKeys, matchScopeFromLinks, messageLinkTargets } from '../../../src/core/ask/scope-links.mjs';
 import { isSurfaceMode } from '../../../src/core/ask/thread-modes.mjs';
-import { appendMessage as askAppendMessage, getThread as askGetThread, listAttachments as askListAttachments, listMessages as askListMessages, listRunLinks as askListRunLinks, newAskId, setActiveDesign as askSetActiveDesign, setArchived as askSetArchived, switchThreadEngine as askSwitchThreadEngine, updateThread as askUpdateThread } from '../../../src/core/ask/store.mjs';
+import { appendMessage as askAppendMessage, browserThread, getThread as askGetThread, listAttachments as askListAttachments, listMessages as askListMessages, listRunLinks as askListRunLinks, newAskId, setActiveDesign as askSetActiveDesign, setArchived as askSetArchived, switchThreadEngine as askSwitchThreadEngine, updateThread as askUpdateThread } from '../../../src/core/ask/store.mjs';
 import { validateAttachmentUploads } from '../../../src/core/attachment-upload.mjs';
 import { resolveAttachments, unavailableRefusal } from '../../../src/core/requirements/attach.mjs';
 import { STATUS as REQUIREMENTS_STATUS } from '../../../src/core/requirements/routes.mjs';
@@ -209,7 +209,7 @@ app.post('/api/ask/threads/:id/engine', async (req, res) => {
       return res.status(409).json({ error: `${engineLabel(to)} will not see the ${dropped} oldest turns of this chat: confirm that first`, code: 'confirm-dropped-turns', droppedTurns: dropped });
     }
     const done = commitAskEngineSwitch(id, { from, to, model: mv.model, effort: mv.effort, droppedTurns: dropped });
-    res.json({ ok: true, thread: done.thread, message: done.message, engineSwitch: { engine: to, model: mv.model, effort: mv.effort } });
+    res.json({ ok: true, thread: browserThread(done.thread), message: done.message, engineSwitch: { engine: to, model: mv.model, effort: mv.effort } });
   } catch (err) {
     res.status(500).json({ error: err && err.message ? err.message : String(err) });
   }

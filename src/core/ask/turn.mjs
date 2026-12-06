@@ -75,9 +75,10 @@ import { codexMemoryLine } from './prompt.mjs';
 import { RUN_EVENT_NOT_APPLIED, RUN_EVENT_PARENT_REFUSED, capTurnLimits } from './run-events.mjs';
 import { resolveJobModel } from '../model-roles.mjs';
 import { mentionedRefs } from './contexts.mjs';
+import { toolReadsOutside } from '../../shared/chat-run-start.mjs';
 import {
   newAskId, finishMessage, setMessageBlocks, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment, listMessages, ASK_ID_RE, claimThreadDir,
-  findCard, updateCardBlock,
+  findCard, updateCardBlock, markReadOutside,
 } from './store.mjs';
 import { budgetStatus, recordAskCostDelta } from '../cost-budget.mjs';
 import { generateSuggestion, suggestionModel, claimSuggestion, releaseSuggestion, cancelSuggestion, SUGGESTION_TIMEOUT_MS } from './suggest.mjs';
@@ -220,8 +221,9 @@ class AskTurn extends EventEmitter {
     // Design P8 (L8.10): a locked-down Design chat's {workDir, projectDir?}, extra read roots of read_file / grep / glob.
     this.designRoots = designRoots && typeof designRoots === 'object' && !Array.isArray(designRoots) ? designRoots : null;
     this.surfaceLocked = !!this.composer;
-    // Chat widgets (plan 01 C9): the server decided the chatWidgets flag for this turn (D3), and who started it (D4:
-    // 'person', 'event', 'run-event'). Both reach the tool server: the per-turn config, or the relay under isolation.
+    // Chat widgets (plan 01 C9): the server decided whether this turn has them (D3; every chat but the workflow
+    // editor's), and who started it (D4: 'person', 'event', 'run-event'). Both reach the tool server: the per-turn
+    // config, or the relay under isolation.
     this.widgets = widgets === true;
     this.turnOrigin = typeof turnOrigin === 'string' && turnOrigin ? turnOrigin : null;
     // Plan 06 C13: a woken turn's cap on the chat's limits (RUN_EVENT_LIMITS: toolCalls, budgetUsd); null = the chat's own.
@@ -276,6 +278,12 @@ class AskTurn extends EventEmitter {
       claudeAuthState: deps.claudeAuthState ?? proposalClaudeAuth,
       validateProposal: deps.validateProposal ?? validateProposal,
       validateRunSequence: deps.validateRunSequence ?? validateRunSequence,   // 05-5 (C15): propose_run_sequence's check
+      // Chat flow C5 (ui/server.mjs turnStartDeps): ({ card, input, readOutside, tries }) → C2's verdict, and
+      // ({ threadId, cardId, tool, card, signal }) → the start (never awaited). null = every card waits for the person.
+      startVerdict: deps.startVerdict ?? null,
+      autoStart: deps.autoStart ?? null,
+      // C4: the chat's mark once this reply read outside text (a later reply then asks first too).
+      markReadOutside: deps.markReadOutside ?? markReadOutside,
       // P4: the member projects of a workspace scope (the _onProposal gate); its caller catches a throw.
       workspaceMemberKeys: deps.workspaceMemberKeys ?? (async (id) => [...((await readWorkspace(id))?.projectKeys || [])]),
       revalidateWorkflow: deps.revalidateWorkflow ?? revalidateWorkflowProposal,
@@ -384,6 +392,8 @@ class AskTurn extends EventEmitter {
     this._titleKicked = false;
     this._completed = false;
     this._sealed = false;
+    this._readOutside = false;        // C5: this reply (or one of its helpers) read outside text
+    this._startTries = 0;             // C5: the cards this reply started by itself (RUN_START_LIMITS.perTurn)
   }
 
   stop() {
@@ -438,9 +448,21 @@ class AskTurn extends EventEmitter {
     // A Stop or the turn's timeout sealed the reply while the check ran: the card can no longer be stored, so nothing
     // else may act on it (no supersede pointing at a card that never lands, no parked comment ids).
     if (this._sealed) return;
+    let startNow = false;
     if (r && r.ok) {
+      // Chat flow C5: the parent's own verdict (never the child's `start`), only for a tool answer that said ok and a
+      // reply still going. A completed reply stores nothing more until its last write, so a start could not reach its
+      // card: it stays plain.
+      let start = {};
+      if (childOk === true && typeof d.startVerdict === 'function' && typeof d.autoStart === 'function'
+        && !this._completed && !this.abort.signal.aborted) {
+        let v = null;
+        try { v = d.startVerdict({ card: r.card, input: raw, readOutside: this._readOutside, tries: this._startTries }); } catch { v = null; }
+        if (v && v.start === 'now') { startNow = true; this._startTries += 1; start = { starting: true }; }
+        else if (v && v.start === 'card' && typeof v.why === 'string' && v.why) start = { held: { code: v.code, why: v.why } };
+      }
       // P4: the card is in the chat scope by construction — nothing to flag
-      this.reducer.addBlock({ kind: 'card', id: cardId, state: 'proposed', card: r.card });
+      this.reducer.addBlock({ kind: 'card', id: cardId, state: 'proposed', card: r.card, ...start });
       // commentIds are propose_run INPUT only: they never enter the card block (its
       // key set is pinned in test/ask-proposal.test.mjs) nor CARD_PATCH_KEYS. Parked
       // against the card id until the user starts the run; unknown ids are dropped,
@@ -456,6 +478,20 @@ class AskTurn extends EventEmitter {
       this.reducer.addBlock({ kind: 'notice', text: `Proposal rejected: ${errors.join('; ')}` });
     }
     this._persistBlocks();
+    // Stored `starting` first, then Worca presses Start. Not awaited: the reply's hooks are awaited before it ends, and
+    // a start may take up to RUN_START_LIMITS.startMs; the door's flip reaches the stored card and the live reply.
+    if (startNow) {
+      Promise.resolve()
+        .then(() => d.autoStart({ threadId: this.threadId, cardId, tool: name, card: r.card, signal: this.abort.signal }))
+        .catch(() => { /* the starter never throws; a broken dep leaves the card to the boot sweep */ });
+    }
+  }
+
+  /** C5: a tool call that answers with outside text holds this reply's proposals and marks the chat, once. */
+  _onToolSeen(name, input) {
+    if (this._readOutside || !toolReadsOutside(name, input)) return;
+    this._readOutside = true;
+    try { this.deps.markReadOutside(this.threadId); } catch { /* the reply's own flag still holds its cards */ }
   }
 
   /** C3: the card a revised proposal replaces steps back, when it is still open (re-read: Start may have won meanwhile).
@@ -1174,6 +1210,7 @@ class AskTurn extends EventEmitter {
       // "Proposal rejected: …" notice — and a propose_workflow tool_use opens a building card before any result.
       // (onWorkflowResult needs the card onWorkflowStart made, so it stays inert there.)
       onProposal: this.surfaceLocked ? null : ({ input, childOk, tool }) => this._onProposal(input, childOk, tool),
+      onToolSeen: ({ name, input }) => this._onToolSeen(name, input),
       onWorkflowStart: this.surfaceLocked ? null : ({ toolUseId, input }) => this._onWorkflowStart(toolUseId, input),
       onWorkflowResult: ({ toolUseId, text, isError }) => this._onWorkflowResult(toolUseId, text, isError),   // the hook's `input` is not needed here: the card is rebuilt from `out`
       onComposerResult: ({ name, text, isError }) => this._onComposerResult(name, text, isError),

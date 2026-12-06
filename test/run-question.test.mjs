@@ -18,16 +18,15 @@ test('the type and the words', () => {
   assert.equal(Object.isFrozen(CLOSED_WORDS), true);
 });
 
-test('runQuestionsAsCards: card and sequence yes, whatever the card holds; track, feature, fix and an unknown no', () => {
-  assert.equal(runQuestionsAsCards({ origin: 'card' }), true);
-  assert.equal(runQuestionsAsCards({ origin: 'sequence' }), true);
+test('runQuestionsAsCards: every followed run asks on cards (chat flow D16): card, sequence, track and any other origin', () => {
+  for (const origin of ['card', 'sequence', 'track', 'feature', 'fix', 'x', undefined, null]) assert.equal(runQuestionsAsCards({ origin }), true, String(origin));
   assert.equal(runQuestionsAsCards({ origin: 'card', card: { title: 'Plan', brief: 'x' } }), true);
-  for (const origin of ['track', 'feature', 'fix', 'x', undefined, null]) assert.equal(runQuestionsAsCards({ origin }), false, String(origin));
   // 08-6: the old Shaper's card.shape / card.nudge arm is gone; such a card's run asks through cards like any other.
   assert.equal(runQuestionsAsCards({ origin: 'card', card: { shape: { lead: 'you' } } }), true);
   assert.equal(runQuestionsAsCards({ origin: 'card', card: { nudge: { size: 'large' } } }), true);
   assert.equal(runQuestionsAsCards({ origin: 'sequence', card: { shape: true } }), true);
-  assert.equal(runQuestionsAsCards({}), false);
+  assert.equal(runQuestionsAsCards({}), true);
+  assert.equal(runQuestionsAsCards(), true);
 });
 
 test('runStepLabel: the graph node\'s label, then a step cell\'s, then the agent, then nothing', () => {

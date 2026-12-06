@@ -321,6 +321,17 @@ const SCHEMA = {
   s: (description) => ({ type: 'string', description }),
   i: (description, minimum, maximum) => ({ type: 'integer', description, minimum, maximum }),
   b: (description) => ({ type: 'boolean', description }),
+  // Chat flow C13: the counts of a task (src/shared/task-size.mjs reads them; its limits are pinned in the tests, as this
+  // file imports nothing). propose_run and propose_run_sequence share it.
+  size: (description) => ({ type: 'object', additionalProperties: false, description,
+    properties: {
+      parts: { type: 'integer', minimum: 1, maximum: 20, description: 'results the task holds that could each ship and be used on their own' },
+      areas: { type: 'integer', minimum: 1, maximum: 12, description: 'subsystems the change touches' },
+      unknowns: { type: 'string', enum: ['none', 'some', 'many'], description: 'decisions that only the person can make' },
+      risk: { type: 'string', enum: ['low', 'high'], description: 'high when it touches stored data, money, sign-in or security, or an interface other code or teams rely on' },
+      person: { type: 'string', enum: ['plan', 'run'], description: 'only when the person said to plan first (plan) or to just run it (run)' },
+    },
+    required: ['parts', 'areas', 'unknowns', 'risk'] }),
 };
 // The schedule fields propose_run, preview_schedule and propose_schedule_change share: the user's own
 // words in the CLI's forms, read in the user's timezone by schedule-spec.mjs — never a computed instant.
@@ -460,10 +471,23 @@ export function createAskTools(deps) {
   const runChanges = deps.runChanges && typeof deps.runChanges.check === 'function' ? deps.runChanges : null;
   const changesOn = !!deps.chatActions && !!runChanges && typeof runChanges.follows === 'function' && runChanges.follows() === true;
 
+  // Chat flow C3: an ok proposal answer says whether Worca starts it by itself (start "now") or posts its card (start
+  // "card", with why). The origin is read at the call: mcp-stdio.mjs puts it on deps after the bundles are built. A
+  // verdict that throws keeps the plain answer; the parent decides anyway (turn.mjs, C5).
+  const withStart = (r, input) => {
+    if (!r || r.ok !== true || typeof deps.startVerdict !== 'function') return r;
+    try {
+      const v = deps.startVerdict({ card: r.card, input, origin: deps.turnOrigin });
+      if (v && v.start === 'now') return { ...r, start: 'now' };
+      if (v && v.start === 'card') return { ...r, start: 'card', why: typeof v.why === 'string' ? v.why : '' };
+    } catch { /* the plain answer */ }
+    return r;
+  };
+
   // Tool families in their own modules (security-tools.mjs): each gets this closure's helpers and adds its defs and
   // handlers, listed and called like the rest (no import: deps.toolFamilies carries them).
   const families = (Array.isArray(deps.toolFamilies) ? deps.toolFamilies : []).filter((f) => typeof f === 'function')
-    .map((make) => make({ deps, SCHEMA, str, AskToolError, scopeError, pinnedScope }));
+    .map((make) => make({ deps, SCHEMA, str, AskToolError, scopeError, pinnedScope, withStart }));
   const defs = [
     { name: 'list_projects',
       description: 'List the registered projects (key, name, path) and workspaces (id, name, member project keys). Use the key / id in the other tools. Each project with a remote carries sync: {base, ahead, behind, dirty, fetchedAt} from the last fetch (no network).',
@@ -498,10 +522,10 @@ export function createAskTools(deps) {
         path: SCHEMA.s('only this file path'), offset: SCHEMA.i('byte offset to start at', 0, Number.MAX_SAFE_INTEGER),
         maxBytes: SCHEMA.i('bytes per page (default 60000, max 200000)', 1, L.diffMaxBytes) }, ['id']) },
     { name: 'track_run',
-      description: 'Follow a run in this chat: puts a live progress card (status, elapsed time, cost, active agents, the workflow) into your reply, kept current while the user watches. Works for running, paused and finished runs. id is the run\'s 8-hex id; the app\'s live run id also works. Call it once per run per reply, only from your own turn.',
+      description: 'Follow a run in this chat: puts the run\'s line into your reply and its card beside the chat (where it is, who works and on what, what it waits for), kept current while the user watches. Works for running, paused and finished runs. id is the run\'s 8-hex id; the app\'s live run id also works. Call it once per run per reply, only from your own turn.',
       inputSchema: SCHEMA.obj({ id: SCHEMA.s('run id (8 hex), or the app\'s live run id'), projectKey: SCHEMA.s('scope to a project'), workspaceId: SCHEMA.s('scope to a workspace') }, ['id']) },
     { name: 'propose_run',
-      description: 'Propose a pipeline run for the user to confirm — it never starts anything. Exactly one of projectKey / workspaceId / noProject: true (a run with no project works in its own empty folder: its files are the result; no git, branch or pull request; it cannot be scheduled or chained yet); omitting all three targets the chat\'s scope — in a No-project chat, a run with no project; use that only for work that belongs to no project. A project or workspace outside the chat\'s scope is refused (rule 2). Leave guardrailsId out unless the user names a set; "permissive" is not allowed. To run it LATER give `when` (once) or `every` (repeat) in the user\'s own words — the card then offers Schedule instead of Start; check the phrase with preview_schedule first when unsure. To run it when ANOTHER run ends give `after` (a run id) — `sourceFromPrevious: true` starts it on that run\'s branch. When the user named no branch, use the one they named; choose a branch yourself only when the source branch line of the context says Chat decides, and when a refusal says to ask the user which branch to start from, ask (the "Chat runs: source branch" setting, see sourceBranch). When the work IS a tracker task (an issue in an installed task source), give `source` INSTEAD of brief: the run fetches the task itself when it starts (find_tasks / get_task find it). workflowId "wf_auto" = Auto: the run picks its own workflow from the task when it starts. engine: who runs the agents — claude (Claude Code), or codex, copilot, cursor, gemini, goose, opencode, qwen (all in beta); omit it and the run starts on the default engine (the project\'s, else the user\'s, else the team\'s), which is what you want unless the user names an engine. nodes: per-agent model picks for this run only (rule 18) — a saved workflow\'s agent node ids (list_workflows steps[].nodeId) to { model, effort?, subagentModel?, reason }; the card shows each beside the project default and saves nothing. presetId starts from one of the user\'s run presets (list_presets). Returns {ok:true, card} or {ok:false, errors}; a card may carry warnings (the team policy\'s allowed models, a premium-tier pick) — relay them.',
+      description: 'Propose a pipeline run. Worca starts it by itself when the person asked for the work in their message (the answer says start "now"); otherwise it becomes a card the person starts (start "card", with why). Exactly one of projectKey / workspaceId / noProject: true (a run with no project works in its own empty folder: its files are the result; no git, branch or pull request; it cannot be scheduled or chained yet); omitting all three targets the chat\'s scope — in a No-project chat, a run with no project; use that only for work that belongs to no project. A project or workspace outside the chat\'s scope is refused (rule 2). Leave guardrailsId out unless the user names a set; "permissive" is not allowed. To run it LATER give `when` (once) or `every` (repeat) in the user\'s own words — the card then offers Schedule instead of Start; check the phrase with preview_schedule first when unsure. To run it when ANOTHER run ends give `after` (a run id) — `sourceFromPrevious: true` starts it on that run\'s branch. When the user named no branch, use the one they named; choose a branch yourself only when the source branch line of the context says Chat decides, and when a refusal says to ask the user which branch to start from, ask (the "Chat runs: source branch" setting, see sourceBranch). When the work IS a tracker task (an issue in an installed task source), give `source` INSTEAD of brief: the run fetches the task itself when it starts (find_tasks / get_task find it). workflowId "wf_auto" = Auto: the run picks its own workflow from the task when it starts. engine: who runs the agents — claude (Claude Code), or codex, copilot, cursor, gemini, goose, opencode, qwen (all in beta); omit it and the run starts on the default engine (the project\'s, else the user\'s, else the team\'s), which is what you want unless the user names an engine. nodes: per-agent model picks for this run only (rule 18) — a saved workflow\'s agent node ids (list_workflows steps[].nodeId) to { model, effort?, subagentModel?, reason }; the card shows each beside the project default and saves nothing. presetId starts from one of the user\'s run presets (list_presets). Returns {ok:true, card, start} or {ok:false, errors}; a card may carry warnings (the team policy\'s allowed models, a premium-tier pick) — relay them.',
       inputSchema: SCHEMA.obj({ projectKey: SCHEMA.s('target project key'), workspaceId: SCHEMA.s('target workspace id'),
         noProject: SCHEMA.b('true = a run with no project, in its own empty folder (never with projectKey / workspaceId)'),
         workflowId: SCHEMA.s('workflow id (default wf_default; "wf_auto" = Auto)'),
@@ -534,15 +558,17 @@ export function createAskTools(deps) {
             reason: SCHEMA.s(`why this model fits this step (≤ ${L.proposalReasonMaxChars} chars), shown on the card`),
           }, ['model']) },
         attachmentIds: { type: 'array', items: { type: 'string' },
-          description: 'attachment ids of this conversation the run should receive as extra files — copied into the run\'s extras/ folder when the user starts it' },
+          description: 'attachment ids of this conversation the run should receive as extra files — copied into the run\'s extras/ folder when it starts' },
         sourceBranchByKey: { type: 'object', description: 'workspace only: per-member source branch overrides keyed by project key', additionalProperties: { type: 'string' } },
         commentIds: { type: 'array', items: { type: 'string' },
-          description: 'diff comment ids (dc_…) this run is meant to address. They are stamped with the run id once the user confirms the card AND the run actually starts; nothing is resolved.' },
+          description: 'diff comment ids (dc_…) this run is meant to address. They are stamped with the run id once the run actually starts; nothing is resolved.' },
         pr: { type: 'object', additionalProperties: false,
           description: 'open a pull request when the run finishes — only when the user asks. open: none | draft | ready. Omit it to follow the project\'s or workspace\'s setting (the card shows it).',
           properties: { open: { type: 'string', enum: ['none', 'draft', 'ready'] } } },
         ...SCHEDULE_FIELDS,
-        replaces: SCHEMA.s('the card id (card_…) of your own open proposal in this chat that this one revises: that card steps back') }, ['brief']) },
+        replaces: SCHEMA.s('the card id (card_…) of your own open proposal in this chat that this one revises: that card steps back'),
+        size: SCHEMA.size('the work counted from the code you read (rule 4): a large task is refused here and planned first with propose_run_sequence and plansFirst'),
+        confirm: SCHEMA.s('Say why the person must see the card before anything runs. One line, at most 120 characters, shown on the card; rule 3 says when to pass it') }, ['brief']) },
     { name: 'propose_workflow',
       description: 'Propose a NEW workflow for the user to save — it never writes anything; the user sees a card and decides. Exactly one of task / shape: task = the full task text (worca\'s Auto classifier picks the agents, loops and models exactly as an Auto run would — use this when the user says "auto" or simply gives a task); shape = a hand-authored ladder of catalog agents (see "Workflows you can create" in your instructions — only when the user describes the steps; a script, a gate or a new agent needs build_workflow). Target: projectKey OR workspaceId (not both); with neither, the chat\'s scope is used, whichever kind it is (a target outside it is refused; in a No-project chat, use propose_run with noProject: true instead). A workspace proposal runs its plan, refine and implement stages across every member. thenRun = the user also asked to run it. Returns {ok:true, name, match, warnings, summary, shape}: match names the saved workflow with the same shape (Save reuses it), summary lists the stages and loops. Returns {ok:false, error} when worca\'s classifier failed (timeout, unusable replies): tell the user, retry at most once. Do not search list_workflows for a match yourself — the tool does.',
       inputSchema: SCHEMA.obj({
@@ -1085,7 +1111,7 @@ export function createAskTools(deps) {
         description: 'Pause a RUNNING run now, when the user asks: its agents stop at once and its work and worktree are kept; Resume continues it. worca pauses it right after this call and posts a receipt with Revert (= resume). Only from your own turn, never from a sub-agent.',
         inputSchema: CHAT_RUN_REF },
       { name: 'resume_run',
-        description: 'Resume a paused or interrupted run now, when the user asks, with its own settings. worca resumes it right after this call and posts a receipt with Revert (= pause). When the run needs the user\'s say-so first — past its cost limit, the team policy, a moved base branch, another engine — this returns ok:false and why, or the chat shows it: ask the user to press Resume on the run card. While the total cost limit is reached no resume starts. Only from your own turn.',
+        description: 'Resume a paused or interrupted run now, when the user asks, with its own settings. worca resumes it right after this call and posts a receipt with Revert (= pause). When the run needs the user\'s say-so first — past its cost limit, the team policy, a moved base branch, another engine — this returns ok:false and why, or the chat shows it: ask the user to press Resume on the run\'s card beside the chat. While the total cost limit is reached no resume starts. Only from your own turn.',
         inputSchema: CHAT_RUN_REF },
       { name: 'propose_stop_run',
         description: 'Ask to stop a run: puts a warning card in the chat, and the run stops only when the user presses Stop run on it. A stopped run cannot be resumed; its work so far stays on its branch. An interrupted run cannot be stopped (it stays resumable). Never claim a run stopped — the card says so. Only from your own turn.',
@@ -2300,7 +2326,7 @@ export function createAskTools(deps) {
             : `these diff comments are not from ${want}: ${bad.join(', ')} — cite comments from a run of the project this proposal targets`] };
         }
       }
-      return r;
+      return withStart(r, input);
     },
     async propose_workflow(input) {
       const task = str(input.task);

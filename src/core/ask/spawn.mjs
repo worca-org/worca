@@ -361,8 +361,9 @@ export function buildMcpConfig({ homeBase, threadId, execPath = process.execPath
       ...(commands && commands.url ? { WORCA_ASK_COMMANDS: JSON.stringify({ url: commands.url }) } : {}),
       ...(proxy && proxy.url ? { WORCA_ASK_PROXY: JSON.stringify({ url: proxy.url }) } : {}),
       ...(tabs && tabs.url ? { WORCA_ASK_TABS: JSON.stringify({ url: tabs.url, ...(tabs.tabs ? { tabs: true } : {}), ...(tabs.design ? { design: true } : {}) }) } : {}),
-      // Chat widgets (plan 01 D3, D4): the server decided the chatWidgets flag for this turn; the turn's origin rides
-      // every classic turn (set_widgets refuses `show` outside a person's turn). The relay env carries neither.
+      // Chat widgets (plan 01 D3, D4): the server decided once for this turn (every chat but the workflow editor's); the
+      // turn's origin rides every classic turn (set_widgets refuses `show` outside a person's turn). The relay env
+      // carries neither.
       ...(widgets ? { WORCA_ASK_WIDGETS: '1' } : {}), ...(turnOrigin ? { WORCA_ASK_TURN: turnOrigin } : {}) },
   });
 }

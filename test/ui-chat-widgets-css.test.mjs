@@ -45,7 +45,7 @@ test('css: tokens only, no left edge, no !important', () => {
   }
 });
 
-test('css: the column is 280px, the same as WIDGETS_COLUMN_W; it starts 64px down, the head\'s 52px plus 12', () => {
+test('css: the column is 336px, the same as WIDGETS_COLUMN_W; its insets are the canvas\'s: the head\'s 52px plus 4, 12px, 10px between groups', () => {
   const col = body('.chat-widgets');
   assert.match(col, new RegExp(`(?:^|;)flex:0 0 ${WIDGETS_COLUMN_W}px;`));
   assert.match(col, new RegExp(`(?:^|;)width:${WIDGETS_COLUMN_W}px;`));
@@ -54,7 +54,8 @@ test('css: the column is 280px, the same as WIDGETS_COLUMN_W; it starts 64px dow
   const head = style.match(/\.chat-head\{[^}]*\}/)[0];
   const h = Number(head.match(/height:(\d+)px/)[1]);
   assert.equal(h, 52);
-  assert.match(col, new RegExp(`(?:^|;)padding:${h + 12}px 16px 16px 0;`));
+  assert.match(col, new RegExp(`(?:^|;)padding:${h + 4}px 12px 12px 0;`));
+  assert.match(col, /(?:^|;)gap:10px;/);
   assert.match(col, /(?:^|;)overflow-y:auto;/);
   assert.match(col, /(?:^|;)background:var\(--panel\);/);
 });
@@ -63,7 +64,8 @@ test('css: the card', () => {
   const card = body('.chat-widget');
   assert.match(card, /(?:^|;)background:var\(--panel\);/);
   assert.match(card, /(?:^|;)border:1px solid var\(--line-2\);/);
-  assert.match(card, /(?:^|;)border-radius:var\(--r-md\);/);
+  assert.match(card, /(?:^|;)border-radius:var\(--r-lg\);/, 'chat flow C11: every card in the column takes the 12px corner');
+  assert.match(card, /(?:^|;)margin:0 10px;/, 'a loose card is as wide as one inside a run group\'s outline');
   assert.match(card, /(?:^|;)padding:12px 16px 8px;/);
   assert.equal(RULES.some((r) => /box-shadow/.test(r.body) && !r.sel.includes('[data-widgets-sheet="open"]')), false,
     'no shadow (the sheet\'s own float is its only one)');

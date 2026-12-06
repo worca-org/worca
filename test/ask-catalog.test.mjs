@@ -4,7 +4,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { createCatalog, shapeWorkflow, buildCatalog, shapeAgents } from '../src/core/ask/catalog.mjs';
+import { createCatalog, shapeWorkflow, buildCatalog, shapeAgents, planningPair, catalogPlanning } from '../src/core/ask/catalog.mjs';
 import { GRAPH_DEFAULT_WORKFLOW } from '../src/core/workflows.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
@@ -167,4 +167,63 @@ test('takesPlan rides only a workflow whose Task step seeds the plan store', asy
   for (const id of ['wf_default', 'wf_lean_build', 'wf_memory_defrag', 'wf_plain']) {
     assert.equal('takesPlan' in by[id], false, id);
   }
+});
+
+// Chat flow C16: the chat finds a workflow that writes plans by its mark (a node whose port writes the plan index), never
+// by its id or name; and "plans first" needs one that writes plans and one that takes a plan.
+const SWEEPER = { key: 'sweeper', displayName: 'Sweeper', description: '', inputs: [{ id: 'task', type: 'md' }],
+  outputs: [{ id: 'index', type: 'json', filename: 'plans.json' }] };
+const WRITER = { key: 'writer', displayName: 'Writer', description: '', inputs: [{ id: 'task', type: 'md' }],
+  outputs: [{ id: 'plan', type: 'md', filename: 'plan.md' }] };
+const planGraph = (id, key, { seed = false } = {}) => ({
+  id, name: id, version: 2, domain: 'coding',
+  nodes: [
+    { id: 'n_task', kind: 'task', x: 0, y: 0, config: seed ? { planStoreSeed: true } : {} },
+    { id: 'n_a', kind: 'agent', key, x: 100, y: 0, config: {} },
+    { id: 'n_end', kind: 'end', x: 200, y: 0, config: {} },
+  ],
+  wires: [{ id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_a', port: 'task' } }],
+});
+
+test('leavesPlans rides only a workflow with a step that writes the plan index (absent, never false)', async () => {
+  const registry = { sweeper: SWEEPER, writer: WRITER };
+  assert.equal(shapeWorkflow(planGraph('wf_sweep', 'sweeper'), registry).leavesPlans, true);
+  assert.equal('leavesPlans' in shapeWorkflow(planGraph('wf_write', 'writer'), registry), false, 'another file name');
+  assert.equal('leavesPlans' in shapeWorkflow(planGraph('wf_sweep', 'sweeper'), {}), false, 'an agent the registry does not know');
+  assert.equal('leavesPlans' in shapeWorkflow({ id: 'wf_v1', name: 'Old', steps: [], feedbacks: [] }, registry), false, 'a v1 row');
+  // The real registry: the shipped planning workflow carries the mark, the build workflow takes a plan instead.
+  const { loadAgentRegistry } = await import('../src/core/agent-registry.mjs');
+  const { GRAPH_SHAPER_WORKFLOW } = await import('../src/core/graph/shaper-workflow.mjs');
+  const { GRAPH_BUILD_PLAN_WORKFLOW } = await import('../src/core/graph/build-plan-workflow.mjs');
+  const real = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
+  assert.equal(shapeWorkflow(GRAPH_SHAPER_WORKFLOW, real).leavesPlans, true);
+  const build = shapeWorkflow(GRAPH_BUILD_PLAN_WORKFLOW, real);
+  assert.deepEqual([build.takesPlan, 'leavesPlans' in build], [true, false]);
+});
+
+test('planningPair: the first workflow that writes plans and the first that takes a plan, or null', () => {
+  const wf = (id, mark = {}) => ({ id, name: `Name ${id}`, ...mark });
+  assert.deepEqual(planningPair({ workflows: [wf('wf_a'), wf('wf_b', { takesPlan: true }), wf('wf_c', { leavesPlans: true }),
+    wf('wf_d', { leavesPlans: true }), wf('wf_e', { takesPlan: true })] }),
+  { planning: { id: 'wf_c', name: 'Name wf_c' }, build: { id: 'wf_b', name: 'Name wf_b' } });
+  assert.equal(planningPair({ workflows: [wf('wf_c', { leavesPlans: true })] }), null, 'nothing takes a plan');
+  assert.equal(planningPair({ workflows: [wf('wf_b', { takesPlan: true })] }), null, 'nothing writes plans');
+  assert.equal(planningPair({ workflows: [wf('wf_c', { leavesPlans: 'yes' }), wf('wf_b', { takesPlan: true })] }), null, 'only a true mark');
+  for (const bad of [null, {}, { workflows: 'x' }]) assert.equal(planningPair(bad), null);
+});
+
+test('catalogPlanning: leaves reads the registry\'s ports; possible asks the catalog for both marks', async () => {
+  const p = catalogPlanning({ loadAgentRegistry: () => ({ sweeper: SWEEPER, writer: WRITER }),
+    buildCatalog: async () => ({ workflows: [{ id: 'wf_x', name: 'X', leavesPlans: true }, { id: 'wf_y', name: 'Y', takesPlan: true }] }) });
+  assert.equal(p.leaves(planGraph('wf_sweep', 'sweeper')), true);
+  assert.equal(p.leaves(planGraph('wf_write', 'writer')), false);
+  assert.equal(p.leaves(null), false);
+  assert.equal(await p.possible(), true);
+  const none = catalogPlanning({ loadAgentRegistry: () => { throw new Error('no registry'); },
+    buildCatalog: async () => ({ workflows: [{ id: 'wf_y', name: 'Y', takesPlan: true }] }) });
+  assert.equal(none.leaves(planGraph('wf_sweep', 'sweeper')), false, 'a registry that cannot be read leaves nothing');
+  assert.equal(await none.possible(), false);
+  assert.equal(await catalogPlanning({ buildCatalog: async () => { throw new Error('db gone'); } }).possible(), false, 'never throws');
+  // On a temp home the seeded workflows hold both: plans first is possible.
+  assert.equal(await catalogPlanning().possible(), true);
 });

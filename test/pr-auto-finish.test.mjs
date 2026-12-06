@@ -509,3 +509,70 @@ test('Δ7: a draft the host refuses falls back to ready: the fallback is logged 
   assert.equal(w.runs.m1.pa.outcome.draft, false);
   assert.equal(logTexts(w).at(-1), 'Opened a pull request ready for review: https://github.com/o/r/pull/79');
 });
+
+// ── A sequence that grows (chat flow C15): m1 is its planning run (`plans: true`), m2..m4 its build runs ──────────────
+
+/** seqWorld with m1 as the planning run: while `grow` is pending and every member is settled the view reads working. */
+function growWorld(opts = {}) {
+  const w = seqWorld(opts);
+  w.grow = opts.grow || 'done';
+  w.deps.readRunSequence = (id) => {
+    if (id !== SEQ) return null;
+    const v = seqView(w);
+    v.members[0].plans = true;
+    if (!v.canceledAt && v.state === 'done' && w.grow === 'pending') v.state = 'working';
+    v.grow = { state: w.grow, workflowId: 'wf_build_plan' };
+    return v;
+  };
+  w.fin = createPrAutoFinisher(w.deps);
+  return w;
+}
+
+test('a growing sequence: its planning run waits like a member; ended, the one PR holds the build runs only and the planning run records a quiet skipped', async () => {
+  const w = growWorld();
+  w.states.m1 = member(1, { branch: { feature: 'feat/m1', source: 'main', commitFailed: { step: 'commit' } } });
+  for (const k of [1, 2, 3, 4]) await w.fin.afterSettled(member(k));
+  assert.deepEqual(seqOutcomes(w), [['waiting', false], ['waiting', false], ['waiting', false], ['waiting', false]]);
+  await w.fin.onSequenceEnded(SEQ);
+  assert.equal(w.seqOpened.length, 1, 'the planning run\'s kept work is not the build runs\' business');
+  assert.deepEqual(seqOutcomes(w), [['skipped', true], ['opened', true], ['opened', true], ['opened', true]]);
+  assert.equal(w.runs.m1.pa.outcome.reason, 'the planning run of a run sequence opens no pull request');
+  assert.ok(!logTexts(w).some((t) => t.includes('planning run')), 'quiet');
+  assert.equal(w.logs.at(-1).id, 'm4');
+  // Canceled: the planning run's wait ends with its own reason; the build runs' with the canceled one.
+  const c = growWorld({ states: ['done', 'done', 'waiting', 'waiting'] });
+  for (const k of [1, 2]) await c.fin.afterSettled(member(k));
+  c.seq.canceledAt = '2026-01-01T00:00:00.000Z';
+  c.seq.states = ['done', 'done', 'canceled', 'canceled'];
+  await c.fin.onSequenceEnded(SEQ);
+  assert.deepEqual(seqOutcomes(c), [['skipped', true], ['skipped', true], null, null]);
+  assert.deepEqual([c.runs.m1.pa.outcome.reason, c.runs.m2.pa.outcome.reason],
+    ['the planning run of a run sequence opens no pull request', 'the run sequence was canceled']);
+  assert.equal(c.seqOpened.length, 0);
+});
+
+test('a growing sequence: a build run that kept uncommitted work is named by its build number', async () => {
+  const w = growWorld();
+  w.states.m3 = member(3, { branch: { feature: 'feat/m3', source: 'main', commitFailed: { step: 'commit' } } });
+  for (const k of [1, 2, 3, 4]) await w.fin.afterSettled(member(k));
+  await w.fin.onSequenceEnded(SEQ);
+  assert.equal(w.seqOpened.length, 0);
+  assert.deepEqual(w.notifs.map((n) => [n.pipelineId, n.message]), [['m3', 'One pull request for “Team accounts” was not opened: run 2 kept uncommitted work, so the last branch does not hold every run\'s work. Create each run\'s PR from its page.']]);
+});
+
+test('a growing sequence: the planning run\'s end opens no pull request while its growth is pending, and its wait goes on', async () => {
+  const w = growWorld({ grow: 'pending', states: ['done', 'waiting', 'waiting', 'waiting'] });
+  w.seq.states = ['done', 'done', 'done', 'done'];   // every member settled, growth pending: the view reads working
+  await w.fin.afterSettled(member(1));
+  await w.fin.onSequenceEnded(SEQ);
+  assert.equal(w.seqOpened.length, 0);
+  assert.deepEqual(seqOutcomes(w)[0], ['waiting', false]);
+  // Stacked (an older row: the door refuses it): the planning run opens no PR of its own.
+  const s = growWorld({ mode: 'stacked' });
+  await s.fin.afterSettled(member(1));
+  assert.equal(s.members.length, 0);
+  assert.deepEqual(seqOutcomes(s)[0], ['skipped', true]);
+  assert.equal(s.runs.m1.pa.outcome.reason, 'the planning run of a run sequence opens no pull request');
+  await s.fin.afterSettled(member(2));
+  assert.deepEqual(s.members.map((m) => m.id), ['m2'], 'a build run still opens its own');
+});

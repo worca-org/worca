@@ -348,6 +348,52 @@ test('a sequence group row folds its runs and its waiting tickets, and a waiting
   assert.deepEqual(groupRow({ ...finished, groupKind: 'chain' }, { now: NOW }).model.actions, ['ship']);
 });
 
+test('a growing sequence\'s row reads Planning while its planning run works, then counts its build runs (chat flow C15)', () => {
+  // app.js runsGroupItem passes the server group's `grow` and its planning member's `plans: true` on.
+  const planner = (status) => ({ position: 1, title: 'Plan accounts', pipelineId: 'p1', kind: 'hist', plans: true, run: { status } });
+  const wait = (n) => ({ position: n, title: `Build ${n}`, pipelineId: null, ticketId: `t${n}`, kind: 'sched', href: '#group/seq_g',
+    run: { ticket: { status: 'scheduled', runAt: null, after: n > 2 ? { index: n - 2 } : null, held: false, sequence: true } } });
+  const before = { id: 'seq_g', groupKind: 'sequence', title: 'Accounts', grow: { state: 'pending', workflowId: 'wf_build_plan' },
+    members: [{ ...planner('running'), kind: 'live', runId: 'r1', href: '#running/r1' }] };
+  const b = groupRow(before, { now: NOW });
+  assert.deepEqual([b.count, b.model.count.done, b.model.count.total, b.model.line], ['Planning', 0, 0, 'Planning · starting']);
+  assert.equal(listLine(b), 'Starting · Planning');
+  assert.deepEqual(b.grow, before.grow, 'the row keeps the grow');
+  // The planning run finished; its plans are not runs yet: the row still works, at Planning.
+  const growing = groupRow({ ...before, members: [planner('done')] }, { now: NOW });
+  assert.deepEqual([growing.model.state, growing.count, growing.model.line], ['working', 'Planning', 'Planning']);
+  // A planning run that was stopped reads like a growth stop.
+  const halted = groupRow({ ...before, members: [planner('stopped')] }, { now: NOW });
+  assert.deepEqual([halted.model.state, halted.model.line], ['stopped', 'Stopped at its planning run']);
+  const grown = { ...before, grow: { state: 'done', workflowId: 'wf_build_plan', plans: 2 }, members: [planner('done'),
+    { position: 2, title: 'Build 2', pipelineId: 'p2', kind: 'live', runId: 'r2', href: '#running/r2', run: { status: 'running' } }, wait(3)] };
+  const g = groupRow(grown, { now: NOW });
+  assert.deepEqual([g.count, g.model.line, listLine(g)], ['0/2', 'Run 1 of 2 · starting', 'Starting · Run 1'],
+    'the planning run is not one of the runs counted');
+  const finished = { ...grown, members: [planner('done'), { ...grown.members[1], kind: 'hist', run: { status: 'done' } },
+    { position: 3, title: 'Build 3', pipelineId: 'p3', kind: 'hist', run: { status: 'error' } }] };
+  assert.deepEqual([groupRow(finished, { now: NOW }).model.line], ['Run 2 of 2 · failed']);
+  // A growth stop: the planning run is done, nothing became a run. The row is stopped at its planning run.
+  const stop = { position: 1, title: 'Plan accounts', reason: 'open-plans', waiting: 0, alsoSkips: [], ticketId: 't1' };
+  const held = { ...before, stop, grow: { state: 'held', reason: 'open-plans', plans: 2, open: [{ id: 'b', title: 'B' }] }, members: [planner('done')] };
+  const s = groupRow(held, { now: NOW });
+  assert.deepEqual([s.model.state, s.count, s.model.line], ['stopped', 'Planning', 'Stopped at its planning run']);
+  assert.equal(listLine(s, { time: '14:59' }), '“Plan accounts” has plans with open points · 14:59');
+  // A build run that needs you through its PR is named by its build number; the expanded rows number build runs only.
+  const failing = { url: 'https://github.com/acme/web/pull/821', number: 821, state: 'OPEN', checks: { state: 'failing', total: 12, failed: 3, pending: 0 } };
+  const asks = { ...grown, members: [planner('done'), { ...grown.members[1], kind: 'hist', run: { status: 'done', pr: failing } },
+    { position: 3, title: 'Build 3', pipelineId: 'p3', kind: 'live', runId: 'r3', href: '#running/r3', run: { status: 'running', steps: [{ nodeId: 'build', status: 'start' }] } }] };
+  assert.equal(listLine(groupRow(asks, { now: NOW }), { section: 'needs' }), 'Run 1 needs you · Checks failing');
+  const ended = { ...grown, members: grown.members.map((m, i) => ({ ...m, pipelineId: `p${i + 1}`, ticketId: null, kind: 'hist', run: { status: 'done' } })) };
+  const model = buildRunsModel({ history: [histIt('p1'), histIt('p2'), histIt('p3')], groups: [ended], toggled: new Map([['chain:seq_g', true]]), now: NOW });
+  const host = doc.createElement('div');
+  host.append(...renderRunsList(doc, model));
+  assert.deepEqual([...host.querySelectorAll('.runs-members .runs-row-title')].map((t) => t.textContent), ['Plan accounts', '1 · Build 2', '2 · Build 3']);
+  // A plain sequence reads as before.
+  const plain = { ...grown, grow: null, members: grown.members.map(({ plans: _, ...m }) => m) };
+  assert.deepEqual([groupRow(plain, { now: NOW }).count, groupRow(plain, { now: NOW }).model.line], ['1/3', 'Run 2 of 3 · starting']);
+});
+
 test('one ship flow (D8): a kept all-done chain without PRs adds 0 to Needs you', () => {
   const history = [histIt('k1', { pr: null, run: { status: 'done' } }), histIt('k2', { pr: null, run: { status: 'done' } })];
   const groups = [{ id: 'p:k1', groupKind: 'chain', title: 'Kept', members: [

@@ -2038,6 +2038,21 @@ test('a running service shows in the sidebar, the header pill and the tab dot; S
   assert.equal(stop.opts.method, 'POST');
 });
 
+// Its only pin left with the removed chat run panel's tests (review cycle 3 M2): the header pill opens the Actions tab.
+test('the saved header\'s running-service pill opens the Actions tab on the run\'s address', async () => {
+  const ctx = await bootDetail({ arms: actionArms(ACT_RUNNING) });
+  await openDetail(ctx, 'details/overview');
+  ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'actions-changed', action: 'start' }) });
+  await settle(ctx.window, 4);
+  const doc = ctx.window.document;
+  const pill = doc.querySelector('#hist-detail .hd-row1 .act-pill');
+  assert.equal(pill && pill.textContent, 'Run :4417');
+  click(ctx.window, pill);
+  await settle(ctx.window, 6);
+  assert.equal(ctx.window.location.hash, `#${detailHash}/details/actions`);
+  assert.ok(doc.querySelector('#hist-detail .hd-tab[data-sec="actions"]').classList.contains('active'));
+});
+
 test('Running actions on the rail: one tile with the count opens the same rows in a side flyout; Stop works there; the last stop puts it all away', async () => {
   const running = [...ACT_RUNNING];
   const ctx = await bootDetail({ arms: actionArms(running) });

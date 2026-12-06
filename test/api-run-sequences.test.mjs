@@ -324,3 +324,104 @@ test("plan 08 (Δ69): a member whose live run waits on its clarify question read
     if (runs.get(t1)) { await (await post('/api/stop', { runId: t1 })).arrayBuffer(); await untilSettled(t1); }
   }
 });
+
+test('chat flow C15: plansFirst answers 201 with one member, the planning run (plans: true), and GET carries grow; the door refuses the rest', async () => {
+  const bad = async (body, error) => {
+    const r = await post('/api/run-sequences', body);
+    assert.deepEqual([r.status, (await r.json()).error], [400, error], JSON.stringify(body));
+  };
+  const ok = { title: 'Team accounts', projectKey: gitKey, workflowId: 'wf_build_plan', mock: true,
+    plansFirst: { workflowId: 'wf_plans', prompt: 'Plan team accounts' } };
+  const before = getDb().prepare('SELECT COUNT(*) AS n FROM run_sequences').get().n;
+  await bad({ ...ok, members: three() }, 'Give members or plansFirst, not both.');
+  await bad({ ...ok, workflowId: 'wf_default' }, '"Default" writes its own plan, so it cannot take one. Pick a workflow that takes a plan, or Auto.');
+  await bad({ ...ok, pr: { open: 'draft', mode: 'stacked' } }, 'Plans first opens one pull request at the end.');
+  await bad({ ...ok, plansFirst: { ...ok.plansFirst, colour: 'red' } }, 'plansFirst: unknown field "colour"');
+  // The build workflow's checks are a member workflow's: an overlay it does not take is refused too.
+  const over = await post('/api/run-sequences', { ...ok, overlay: { nodes: { n_nothere: { model: 'no-such-model' } } } });
+  assert.equal(over.status, 400);
+  assert.match((await over.json()).error, /n_nothere/);
+  assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM run_sequences').get().n, before, 'a refusal stores nothing');
+  const r = await post('/api/run-sequences', ok);
+  const out = await r.json();
+  assert.equal(r.status, 201, JSON.stringify(out));
+  const t1 = memberTickets(out.id)[0];
+  try {
+    const v = await (await fetch(`${base}/api/run-sequences/${out.id}`)).json();
+    assert.deepEqual(v.members.map((m) => [m.position, m.title, m.plans === true]), [[1, 'Plan: Team accounts', true]]);
+    assert.deepEqual([v.grow.state, v.grow.workflowId, v.done, v.total], ['pending', 'wf_build_plan', 0, 0], 'no build run yet');
+    // Build anyway answers only a stop for open plans.
+    const build = await post(`/api/run-sequences/${out.id}/build`, {});
+    assert.deepEqual([build.status, (await build.json()).error], [409, 'This run sequence is not waiting on open plans.']);
+  } finally {
+    await (await post(`/api/run-sequences/${out.id}/cancel`, {})).arrayBuffer();
+    if (runs.get(t1)) { await (await post('/api/stop', { runId: t1 })).arrayBuffer(); await untilSettled(t1); }
+  }
+  // A plain sequence reads grow: null, and its members carry no plans key.
+  const plain = await (await fetch(`${base}/api/run-sequences/${made}`)).json();
+  assert.equal(plain.grow, null);
+  assert.ok(plain.members.every((m) => !('plans' in m)));
+});
+
+test('chat flow C16: a planning workflow that leaves no plan index is refused with its sentence (the door\'s real reader)', async () => {
+  const before = getDb().prepare('SELECT COUNT(*) AS n FROM run_sequences').get().n;
+  const r = await post('/api/run-sequences', { title: 'Team accounts', projectKey: gitKey, workflowId: 'wf_build_plan', mock: true,
+    plansFirst: { workflowId: 'wf_default', prompt: 'Plan team accounts' } });
+  assert.deepEqual([r.status, (await r.json()).error],
+    [400, 'The workflow "Default" leaves no plan index (plans.json), so nothing can be built from it.']);
+  assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM run_sequences').get().n, before, 'a refusal stores nothing');
+});
+
+test('chat flow C15, workflowTests on: the door checks the workflows\' live versions, the ones the runs will use, not their drafts', async () => {
+  const { withLiveVersion } = await import('./helpers/workflow-live.mjs');
+  const { GRAPH_DEFAULT_WORKFLOW } = await import('../src/core/graph/builtin-workflows.mjs');
+  const body = { title: 'Team accounts', projectKey: gitKey, workflowId: 'wf_build_plan', mock: true,
+    plansFirst: { workflowId: 'wf_plans', prompt: 'Plan team accounts' } };
+  const before = getDb().prepare('SELECT COUNT(*) AS n FROM run_sequences').get().n;
+  const refused = async (error) => {
+    const r = await post('/api/run-sequences', body);
+    const out = await r.json();
+    assert.equal(r.status, 400, JSON.stringify(out));
+    assert.match(out.error, error);
+  };
+  await withLiveVersion('wf_plans', { live: GRAPH_DEFAULT_WORKFLOW },
+    () => refused(/^The workflow ".+" leaves no plan index \(plans\.json\), so nothing can be built from it\.$/));
+  await withLiveVersion('wf_build_plan', { live: GRAPH_DEFAULT_WORKFLOW }, () => refused(/writes its own plan, so it cannot take one/));
+  assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM run_sequences').get().n, before, 'a refusal stores nothing');
+  // The reverse: both drafts mid-edit, both live versions fine. The door lets it through.
+  const r = await withLiveVersion('wf_plans', { draft: GRAPH_DEFAULT_WORKFLOW },
+    () => withLiveVersion('wf_build_plan', { draft: GRAPH_DEFAULT_WORKFLOW }, () => post('/api/run-sequences', body)));
+  const out = await r.json();
+  assert.equal(r.status, 201, JSON.stringify(out));
+  const t1 = memberTickets(out.id)[0];
+  await (await post(`/api/run-sequences/${out.id}/cancel`, {})).arrayBuffer();
+  if (runs.get(t1)) { await (await post('/api/stop', { runId: t1 })).arrayBuffer(); await untilSettled(t1); }
+});
+
+test('chat flow C15 (review focus 4): the one pull request does not open when the planning run ends; the sequence is not ended', async () => {
+  const seqs = await import('../src/core/run-sequences.mjs');
+  const routes = await import('../ui/routes/runs/run-sequences.mjs');
+  const { markTicketFired } = await import('../src/core/scheduler.mjs');
+  const { seedPipelineRow } = await import('./helpers/db-seed.mjs');
+  const made = seqs.createRunSequence({ id: seqs.newSequenceId(), title: 'One PR later', projectKey: gitKey, projectDir: dir, sourceBranch: 'main',
+    pr: { open: 'draft', mode: 'one' }, grow: { v: 1, workflowId: 'wf_build_plan', shared: {}, state: 'pending' },
+    members: [{ title: 'Plan: One PR later', request: { projectDir: dir, title: 'Plan', prompt: 'Plan it', mock: true }, dependsOn: [] }] });
+  const ended = [];
+  const off = seqs.onSequenceEvent((e) => { if (e && e.id === made.id) ended.push(e.type); });
+  try {
+    // The planning run ends: done, the only member, its sequence still to grow.
+    seedPipelineRow({ id: '7b000001', projectKey: gitKey, title: 'Plan', status: 'done', startedAt: new Date().toISOString() });
+    markTicketFired(made.members[0].ticketId, { pipelineId: '7b000001' });
+    seqs.noteMemberPipeline(made.members[0].ticketId, '7b000001');
+    assert.equal(seqs.readRunSequence(made.id).state, 'working', 'every member settled, the plans not runs yet: working, never done');
+    // The pass reads its plans (the seeded run wrote no index): a growth stop, never the end that opens the one PR.
+    await routes.noteSequenceStatesNow();
+    const v = seqs.readRunSequence(made.id);
+    assert.deepEqual([v.state, v.stop && v.stop.reason, v.endedAt], ['stopped', 'no-plans', null]);
+    assert.ok(!ended.includes('ended'), 'no ended event: the pull request step never ran');
+    assert.equal(getDb().prepare('SELECT ended_at FROM run_sequences WHERE id = ?').get(made.id).ended_at, null);
+  } finally {
+    if (typeof off === 'function') off();
+    await (await post(`/api/run-sequences/${made.id}/cancel`, {})).arrayBuffer();
+  }
+});

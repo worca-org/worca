@@ -15,7 +15,7 @@ import { createThread, appendMessage, getMessage } from '../src/core/ask/store.m
 
 useTempHome(after);
 
-const DESCRIPTION = 'Propose several runs in a row for the user to confirm: it never starts anything. Each run builds one plan and starts on the branch of the run before it; if one fails, the rest wait. Give fromRun (a run that left a plan index, plans.json) or plans (2 to 20, each with a plan or a brief). One plan is one run: use propose_run with plan. One Git project only. Returns {ok:true, card} or {ok:false, errors}.';
+const DESCRIPTION = 'Propose several runs in a row. Worca starts them by itself when the person asked for the work in their message (the answer says start \"now\"); otherwise it becomes a card the person starts (start \"card\", with why). Each run builds one plan and starts on the branch of the run before it; if one fails, the rest wait. Give plansFirst (a large task: a workflow that writes plans runs first, then each plan is built), fromRun (a run that left a plan index, plans.json) or plans (2 to 20, each with a plan or a brief). One plan is one run: use propose_run with plan. One Git project only. Returns {ok:true, card, start} or {ok:false, errors}.';
 
 test('listed through the families; its description, exact', () => {
   const bundle = defaultSequenceDeps();
@@ -28,9 +28,17 @@ test('listed through the families; its description, exact', () => {
   assert.equal(PROPOSE_RUN_SEQUENCE_DESCRIPTION, DESCRIPTION);
   assert.equal(labelForTool('mcp__worca__propose_run_sequence'), 'Preparing runs');
   const props = def.inputSchema.properties;
-  for (const k of ['title', 'fromRun', 'plans', 'projectKey', 'workflowId', 'sourceBranch', 'pr', 'guardrailsId', 'engine', 'execEnv', 'nodes', 'tags', 'note', 'replaces']) {
+  for (const k of ['title', 'fromRun', 'plans', 'plansFirst', 'projectKey', 'workflowId', 'sourceBranch', 'pr', 'guardrailsId', 'engine', 'execEnv', 'nodes', 'tags', 'note', 'replaces', 'size', 'confirm']) {
     assert.ok(props[k], k);
   }
+  // Chat flow C16: plansFirst names the workflow that writes plans and the task; size is propose_run's own.
+  assert.deepEqual([props.plansFirst.type, props.plansFirst.additionalProperties, props.plansFirst.required], ['object', false, ['workflowId', 'brief']]);
+  assert.deepEqual(Object.keys(props.plansFirst.properties), ['workflowId', 'brief']);
+  assert.equal(props.plansFirst.properties.brief.maxLength, 32000);
+  const runSize = createAskTools({ limits: ASK_LIMITS }).list().find((d) => d.name === 'propose_run').inputSchema.properties.size;
+  const shape = ({ description: _d, ...rest }) => rest;
+  assert.deepEqual(shape(props.size), shape(runSize), 'the same counts and limits; each tool says what they do there');
+  assert.equal(props.plans.minItems, 2, 'plans is still 2 to 20');
   assert.deepEqual(props.pr.properties.mode.enum, ['one', 'stacked']);
   assert.deepEqual(props.pr.properties.open.enum, ['none', 'draft', 'ready']);
   // No sequences bundle: no tool.
@@ -152,4 +160,52 @@ test('a refused sequence is a notice, and no card', async () => {
   const blocks = getMessage(s.asst.id).blocks;
   assert.equal(blocks.filter((b) => b.kind === 'card').length, 0);
   assert.ok(blocks.some((b) => b.kind === 'notice' && b.text === 'Proposal rejected: One plan is one run. Use propose_run with plan.'));
+});
+
+test('chat flow C3: the answer carries start, from the verdict the child can take, with the turn\'s origin read at the call', async () => {
+  const asked = [];
+  let verdict = { start: 'now' };
+  const deps = { limits: ASK_LIMITS, toolFamilies: [sequenceToolFamily], turnOrigin: 'person',
+    sequences: { validate: async (inp) => (inp.title === 'bad' ? { ok: false, errors: ['nope'] } : { ok: true, card: { type: 'run-sequence' } }) },
+    pinnedScope: () => ({ projectKey: 'acme' }),
+    startVerdict: (a) => { asked.push(a); return verdict; } };
+  const tools = createAskTools(deps);
+  const plans = [{ title: 'A', brief: 'a' }, { title: 'B', brief: 'b' }];
+  assert.deepEqual(await tools.call('propose_run_sequence', { plans, confirm: 'deletes the old tables' }), { ok: true, card: { type: 'run-sequence' }, start: 'now' });
+  assert.deepEqual(asked[0], { card: { type: 'run-sequence' }, input: { plans, confirm: 'deletes the old tables' }, origin: 'person' });
+  verdict = { start: 'card', code: 'confirm', why: 'deletes the old tables' };
+  deps.turnOrigin = 'event';   // set after the tools were built, as mcp-stdio.mjs does (a run-event turn never reaches it: the tool is not on its list)
+  assert.deepEqual(await tools.call('propose_run_sequence', { plans }), { ok: true, card: { type: 'run-sequence' }, start: 'card', why: 'deletes the old tables' });
+  assert.equal(asked[1].origin, 'event');
+  assert.deepEqual(await tools.call('propose_run_sequence', { plans, title: 'bad' }), { ok: false, errors: ['nope'] });
+  assert.equal(asked.length, 2, 'a refusal asks no verdict');
+});
+
+// Review cycle 3 M3: the chat's plans-first check reads the planning workflow as the run will use it (its live version
+// under workflowTests), never the draft row, with the validator's own default reader.
+test('chat flow C16, workflowTests on: plans first checks the planning workflow\'s live version, not its draft', async () => {
+  const { createRunSequenceValidator } = await import('../src/core/ask/sequence-proposal.mjs');
+  const { catalogPlanning } = await import('../src/core/ask/catalog.mjs');
+  const { withLiveVersion } = await import('./helpers/workflow-live.mjs');
+  const { GRAPH_DEFAULT_WORKFLOW } = await import('../src/core/graph/builtin-workflows.mjs');
+  const card = (inp) => ({ target: 'project', workMode: 'git', projectKey: 'acme', projectName: 'Acme', projectDir: '/tmp/acme',
+    title: inp.title || 'Plan', brief: inp.brief, workflowId: inp.workflowId, workflowName: inp.workflowId, sourceBranch: 'main', named: [] });
+  const { validateRunSequence: check } = createRunSequenceValidator({
+    validateProposal: async (inp) => ({ ok: true, card: card(inp) }),
+    planning: catalogPlanning(),
+  });
+  const input = { projectKey: 'acme', title: 'Team accounts', workflowId: 'wf_build_plan',
+    plansFirst: { workflowId: 'wf_plans', brief: 'Plan team accounts' }, size: { parts: 4, areas: 3, unknowns: 'some', risk: 'low' } };
+  const opts = { cardId: 'card_0000aaaa', attachments: [], timeZone: 'UTC', nowMs: 0 };
+  const ok = await check(input, opts);
+  assert.equal(ok.ok, true, `precondition: as shipped it plans: ${JSON.stringify(ok.errors)}`);
+  await withLiveVersion('wf_plans', { live: GRAPH_DEFAULT_WORKFLOW }, async () => {
+    const r = await check(input, opts);
+    assert.equal(r.ok, false);
+    assert.match(r.errors[0], /leaves no plan index \(plans\.json\), so nothing can be built from it\.$/);
+  });
+  await withLiveVersion('wf_plans', { draft: GRAPH_DEFAULT_WORKFLOW }, async () => {
+    const r = await check(input, opts);
+    assert.equal(r.ok, true, `a draft mid-edit does not refuse: ${JSON.stringify(r.errors)}`);
+  });
 });

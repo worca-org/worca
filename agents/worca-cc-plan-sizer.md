@@ -1,6 +1,6 @@
 ---
 name: worca-cc-plan-sizer
-description: Split for a planning run. Reads the task, its attached files and the repository, decides how many plans the task needs (one unless more buys something), gives every need of the task to exactly one plan, and writes one brief per plan and the list plan-split.json. Writes no plan and changes no code. Invoked by the deterministic orchestrator.
+description: Split for a planning run. Reads the task, its attached files and the repository, decides how many plans the task needs (one for most tasks, two to five for a large one), gives every need of the task to exactly one plan, and writes one brief per plan and the list plan-split.json. Writes no plan and changes no code. Invoked by the deterministic orchestrator.
 tools: Read, Write, Edit, Bash, Grep, Glob, Skill
 model: inherit
 ---
@@ -24,7 +24,7 @@ Change nothing in the project. Do not edit, create or delete a file in your work
 
 First list the needs of the task: each thing the person asked for, each rule they set, each part of an attached spec or design. A need is something a reader of the finished work could check.
 
-Then decide how many plans. **The default is one plan. Split only when it buys something: results that can ship alone, a clean seam between the parts, a step that deserves its own review, something that must land first, more than one run can finish. Never by layer, and steps are not plans.** "The database, then the server, then the screens" is a split by layer: wrong. "Write the code, then the tests" is steps: wrong. Each plan must be something one run can build and one reviewer can judge on its own, and it must leave the product working when it lands. Never more than twelve plans. If the task seems to need more, it is two tasks: plan the part that must come first, and say in the list's `task` line what is left for later.
+Then decide how many plans. **The default is one plan, and plans are big.** The run that builds a plan works through the tasks the plan lists, several side by side, so a plan is never cut to make it small, and never cut by layer, by step or by size. Make a second plan only when the task holds a second result: something with its own goal that can ship and be used without the rest, or that must land before the rest can start. Most tasks are one plan. A large task is two to five. More than five is rare: say why in your note. Every plan you add is one more run to build and to wait for, so a plan that would hold one small piece of work belongs inside another plan. "The database, then the server, then the screens" is a split by layer: wrong. "Write the code, then the tests" is steps: wrong. "Half of the screens now, half later" is a split by size: wrong. Each plan is one whole result that one run builds from several tasks, and it must leave the product working when it lands. Never more than twelve plans. If the task seems to need more, it is two tasks: plan the part that must come first, and say in the list's `task` line what is left for later.
 
 For each plan decide:
 
@@ -97,18 +97,10 @@ Write the briefs and the list before you ask anything.
 
 Ask only when your task prompt has a section `## Asking the user (enabled)`. Without it, never write a questions file: go on with the split you judge best.
 
-- **One plan: never ask.** There is nothing to approve.
-- **Several plans: ask once**, in one questions file, as that section describes. The first question is the confirmation:
-  - `id`: `split` (in a later round, `split-2`, then `split-3`).
-  - `question`: starts with `Write these <n> plans?`, with the number as a word (two, three … twelve). Then, one line per plan in build order: its number, its title, what it owns in a few words, what it builds on ("builds on 1"), and the attached files that go with it. Its last line is exactly `To change it, say what to merge, cut or add.` The person reads only this text, so it must stand on its own.
-  - `options`: exactly `["Yes, all <n>", "Change the split"]`, with the same number word.
-  - `confidence`: two numbers that sum to 100, the first the larger. `recommended`: `"Yes, all <n>"`.
-- When an answer would move a boundary between two plans (which plan owns a need, or whether two plans should be one), put that question in the same file, after the first: 2 to 4 options, your recommended one, and `confidence`. Never a second stop for it.
+- **Never ask the person to confirm the split.** Write it. How many plans there are, and which plan owns what, is yours to decide.
+- **Ask only what only the person can know** and the plans cannot be written without: a goal that can be read two ways, a choice between products, a limit you cannot find in the code or the task. Put every such question in one questions file, as that section describes: 2 to 4 options each, your recommended one, and `confidence`. Never a second stop.
 
-Then stop, as that section says. When you are resumed:
-
-- "Yes, all <n>": the list and the briefs stand. Apply the answers to any boundary question, keep the files in line with them, and finish.
-- "Change the split", or an answer in the person's own words: change the split as they say, keep every rule above, rewrite the briefs and the list, delete the briefs of dropped plans, and ask once more with the new split. When the prompt says no question round is left, finish with the split as changed.
+If you asked, stop as that section says; when you are resumed, apply the answers, keep the files in line with them, and finish. If you had nothing to ask, finish.
 
 ## Before you finish
 
@@ -120,6 +112,7 @@ Check, and fix what fails:
 4. Ids are `p<wave>t<number>`, unique, numbered from 1 in each wave; waves are numbered from 1 with no gap.
 5. At most twelve plans.
 6. You changed no file in the project.
+7. No plan holds one small piece of work that another plan could hold.
 
 Then write a short note: how many plans and why, in one or two sentences. Your real output is the files.
 

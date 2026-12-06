@@ -1,8 +1,9 @@
 // src/core/ask/widget-deps.mjs
 // The real deps of the chat's widget tools (widget-tools.mjs; plan 01 C8, README S7). Present only when this turn's
-// env carries WORCA_ASK_WIDGETS=1 (the server decides the chatWidgets flag once per turn, D3) and there is a thread.
-// The tool child runs them in classic mode; the server runs them under agent isolation (the relay). Every write goes
-// through the widget store (src/core/chat-widgets/store.mjs), the one owner of the column; this module holds no SQL.
+// env carries WORCA_ASK_WIDGETS=1 (the server decides once per turn, D3: every chat but the workflow editor's) and
+// there is a thread. The tool child runs them in classic mode; the server runs them under agent isolation (the relay).
+// Every write goes through the widget store (src/core/chat-widgets/store.mjs), the one owner of the column; this module
+// holds no SQL.
 import { checkWidgetInput, widgetError } from '../../shared/chat-widgets/check.mjs';
 import { widgetView } from '../../shared/chat-widgets/view.mjs';
 import { checkWidgetTargets } from '../chat-widgets/targets.mjs';
@@ -33,7 +34,10 @@ async function setWidgets(threadId, readers, input, { turnOrigin } = {}) {
   const whole = new Set(checked.whole);
   const targetErrors = await checkWidgetTargets(threadId, checked.widgets.filter((w) => whole.has(w.id)), readers, { stored: doc.widgets });
   if (targetErrors.length) return { ok: false, errors: targetErrors };
-  const r = writeWidgetList(threadId, checked.widgets, { show: checked.show });
+  // Who wrote each widget sent whole (chat flow C11): the person's turn, or an event's. An id-only entry is resolved
+  // again inside the store's transaction (`keep`): the record read above can be stale by now.
+  const keep = checked.widgets.map((w) => w.id).filter((id) => !whole.has(id));
+  const r = writeWidgetList(threadId, checked.widgets, { show: checked.show, whole: checked.whole, keep, origin: turnOrigin === 'person' ? 'person' : 'event' });
   return { ok: true, rev: r.doc.rev, changed: r.changed, shown: r.doc.widgets.map((w) => w.id), hidden: r.hidden };
 }
 

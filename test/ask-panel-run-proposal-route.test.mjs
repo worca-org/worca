@@ -1,8 +1,9 @@
 // test/ask-panel-run-proposal-route.test.mjs — plan 05 (05-2b, C9 routing, C11): which card a run proposal draws in
 // the Ask panel. A plain card goes to the registered four-line card in every state (05-3: its one line after an
 // answer); unregistered (the panel harness), a plain card that is not a progress block draws the four-line card too
-// (05-7). A card with shape or nudge is one closed line, a track_run card and a started card keep the progress card, and
-// a type with no builder draws the stub. And the card ctx's 05-2b members.
+// (05-7). A card with shape or nudge is one closed line, a track_run card and a started card draw the progress drawer (since
+// chat flow C18 the run's one line, .rpc-run-line, never the large run card), and a type with no builder draws the stub.
+// And the card ctx's 05-2b members.
 import fs from 'node:fs';
 import path from 'node:path';
 import { test, beforeEach } from 'node:test';
@@ -67,6 +68,8 @@ async function openWith(card, { state = 'proposed', rec = {}, overrides = {}, ex
   return { ctx, rec };
 }
 const q = (ctx, s) => ctx.doc.querySelector(s);
+/** The progress drawer's run line (chat/run-line-row.mjs), and no large run card. */
+const runLine = (ctx) => (q(ctx, '.ask-rc, .chat-rc') ? null : q(ctx, '.rpc-card.rpc-run-line .rpc-line[data-line="started"]'));
 
 test('unregistered: a proposal draws the four-line card', async () => {
   const { ctx } = await openWith(CARD);
@@ -79,10 +82,10 @@ test('unregistered: a proposal draws the four-line card', async () => {
   ctx.panel.destroy();
 });
 
-test('unregistered: a started plain card stays the progress card', async () => {
+test('unregistered: a started plain card is the progress drawer\'s run line', async () => {
   const { ctx } = await openWith(CARD, { state: 'started', extra: { runId: '0f0f0f0f-0000-4000-8000-000000000001' } });
-  assert.ok(q(ctx, '.ask-rc'));
-  assert.equal(q(ctx, '.rpc-card'), null);
+  assert.ok(runLine(ctx));
+  assert.equal(q(ctx, '.rpc-card:not(.rpc-run-line)'), null, 'not the four-line card');
   ctx.panel.destroy();
 });
 
@@ -143,16 +146,16 @@ test('the closed line of a card with no title names its brief, else ends at the 
   }
 });
 
-test('a started shape card stays the progress card', async () => {
+test('a started shape card is the progress drawer\'s run line', async () => {
   for (const registered of [true, false]) {
     _resetChatExtensions();
     if (registered) registerRunProposalCard();
     for (const extra of [{ nudge: NUDGE }, { shape: { lead: 'qa', perspectives: [] } }]) {
       const label = `${registered ? 'registered' : 'unregistered'} ${Object.keys(extra)[0]}`;
       const { ctx } = await openWith({ ...CARD, ...extra }, { state: 'started', extra: { runId: '0f0f0f0f-0000-4000-8000-000000000001' } });
-      assert.ok(q(ctx, '.ask-rc'), label);
+      assert.ok(runLine(ctx), label);
       assert.equal(q(ctx, '.ask-card-stub'), null, label);
-      assert.equal(q(ctx, '.rpc-card'), null, label);
+      assert.equal(q(ctx, '.rpc-card:not(.rpc-run-line)'), null, label);
       ctx.panel.destroy();
     }
   }
@@ -224,11 +227,12 @@ test('registered: every state of a plain card draws .rpc-card', async () => {
   }
 });
 
-test('a track_run card keeps the progress card', async () => {
+test('a track_run card is the progress drawer\'s run line', async () => {
   registerRunProposalCard();
   const { ctx } = await openWith({ type: 'progress', pipelineId: 'aaaa1111', title: 'A' });
-  assert.equal(q(ctx, '.rpc-card'), null);
-  assert.ok(q(ctx, '.ask-rc'));
+  assert.equal(q(ctx, '.rpc-card:not(.rpc-run-line)'), null);
+  assert.ok(runLine(ctx));
+  assert.equal(runLine(ctx).querySelector('.rpc-line-title').textContent, 'A');
   ctx.panel.destroy();
 });
 

@@ -121,7 +121,7 @@ test('the two tools are listed with the family, and the security family stays', 
   assert.deepEqual(chatWidgetsToolFamily({ deps: {}, SCHEMA: {}, str: String, AskToolError: Error }), { defs: [], handlers: {} });
 });
 
-test('flag off or no thread: no tools', async () => {
+test('no widget switch in the env (the workflow editor\'s chat) or no thread: no tools', async () => {
   const t = createThread();
   for (const srv of [toolServer({ threadId: t.id, env: { WORCA_ASK_TURN: 'person' } }), toolServer({ threadId: null }),
     toolServer({ threadId: t.id, env: { ...ON, WORCA_ASK_WIDGETS: 'true' } }), toolServer({ threadId: 'ask_x' })]) {
@@ -200,7 +200,7 @@ test('show is refused outside a person\'s turn', async () => {
 test("set_widgets' description names buttons (01-4), before the text rule", () => {
   const defs = chatWidgetsToolFamily({ deps: { chatWidgets: { set() {}, get() {} } }, SCHEMA: { obj: (p, r) => ({ type: 'object', properties: p, required: r }) }, AskToolError: Error }).defs;
   const d = defs.find((x) => x.name === 'set_widgets').description;
-  const BUTTONS = 'Up to 2 buttons: { id, label (at most 28), propose: { tool: propose_run | propose_run_sequence, input } }, input exactly what that tool takes. The proposal is checked now; a press posts its card for the person to confirm and starts nothing.';
+  const BUTTONS = "Up to 2 buttons: { id, label (at most 28), propose: { tool: propose_run | propose_run_sequence, input } }, input exactly what that tool takes. The proposal is checked now; a press starts it when you wrote the button in a reply to the person's own message, and posts its card otherwise, or when it carries confirm.";
   assert.ok(d.includes(`current. ${BUTTONS} Text is plain, on one line.`), d);
 });
 

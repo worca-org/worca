@@ -70,7 +70,7 @@ const OPEN_BACKOFF_MS = 15;
 /** Latest schema version. Bump + append a new migration step when the DDL grows.
  *  Exported so migration tests assert "reached the module's current version"
  *  instead of hardcoding the number — a schema bump then touches no test file. */
-export const SCHEMA_VERSION = 116;
+export const SCHEMA_VERSION = 117;
 
 /** store_meta row holding the install's default guardrail set id (JSON string). */
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
@@ -928,7 +928,8 @@ const INCREMENTAL_COLUMNS = {
                             pinned_at: 'TEXT',       // v75 (#948 s2): when the chat was pinned; NULL = not pinned
                             group_id: 'TEXT',        // v76 (#948 s3): the chat's topic group (ask_chat_groups.id); NULL = ungrouped
                             active_design_id: 'TEXT',  // v110: the chat's active design (designs.id); NULL = its newest design
-                            widgets: 'TEXT' },  // v112 (chat widgets): the chat's widget column (JSON, src/core/chat-widgets/store.mjs); NULL = none
+                            widgets: 'TEXT',    // v112 (chat widgets): the chat's widget column (JSON, src/core/chat-widgets/store.mjs); NULL = none
+                            read_outside: 'TEXT' },  // v117 (chat flow C4): when the chat first read outside content (a web page, a tracker's issue, a command's output); NULL = never. Never cleared
   pipeline_events:        { actor: 'TEXT' },            // v38: who did it (identity.mjs actor); NULL = the run itself / before attribution
   workspaces:             { metrics_project: 'TEXT',    // v30: team-metrics home (member absolute path); NULL = no home
                             policy_project: 'TEXT',     // v32: team-policy home (member absolute path); NULL = no home
@@ -953,6 +954,7 @@ const INCREMENTAL_COLUMNS = {
   automation_events:      { due_at: 'TEXT', activity_at: 'TEXT',   // debounce: when a quiet item starts; the newest activity it accounts for
                             follow_up: 'INTEGER NOT NULL DEFAULT 0' },   // 1 = one more round is owed after the run in progress
   tool_tabs:              { target: 'TEXT' },   // #1064 chat links: a Files tab's target — heals a tool_tabs table an earlier numbering (v84, v87) made without it
+  run_sequences:          { grow: 'TEXT' },   // v117 (chat flow C15): JSON Grow — a sequence whose planning run's plans become its runs; NULL = a plain sequence
 };
 
 /** v23: per-loop-wire cycle budgets, the graph-engine twin of
@@ -1615,7 +1617,8 @@ CREATE TABLE IF NOT EXISTS run_sequences (
   ask_card_id   TEXT,
   created_by    TEXT,
   created_at    TEXT NOT NULL,
-  updated_at    TEXT NOT NULL
+  updated_at    TEXT NOT NULL,
+  grow          TEXT            -- v117 (chat flow C15): JSON Grow, NULL for a plain sequence; also in INCREMENTAL_COLUMNS
 );
 CREATE TABLE IF NOT EXISTS run_sequence_members (
   sequence_id TEXT NOT NULL REFERENCES run_sequences(id) ON DELETE CASCADE,
@@ -3282,6 +3285,9 @@ export function migrate(db) {
     // v113 (plan 03 C8): the shipped Build a plan workflow: one-shot seed at its own rung, refresh on every bump
     // (the Presentation seed's two halves, above).
     // v115 (plan 07 C15): the shipped Shaper workflow, seeded and refreshed the same way (data only, no incremental entry).
+    // v117 (chat flow C15): run_sequences.grow — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps (a sequence
+    // whose planning run's plans become its runs). (C4): ask_threads.read_outside — INCREMENTAL_COLUMNS too (the chat's
+    // mark: it read outside content, so its proposals ask first).
     if (current < 113) applySchemaV113(db);
     if (current < 114) db.exec(RUN_SEQUENCES_DDL);   // v114 (plan 04 C1): run_sequences + run_sequence_members, in INCREMENTAL_TABLES
     if (current < 115) applySchemaV115(db);

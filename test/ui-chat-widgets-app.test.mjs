@@ -1,11 +1,12 @@
 // test/ui-chat-widgets-app.test.mjs — a chat's widgets in the real app (plan 02, 02-2a2 Δ6): app.js makes the column's
 // host and passes it to the panel as `chatWidgets`. The jsdom column tests inject their deps, so only a boot sees the
 // wiring line. ONE test() (one app.js boot per file, test/suite-guard.test.mjs); 02-2b and 02-3 add their real-app
-// checks to it (02-3: the run panel's Escape arm stands down while the widgets' sheet is open, Δ2; 02-4 Δ3: a row bound
-// to a run sequence opens its group page through openGroup).
+// checks to it (02-3: Escape closes the widgets' sheet first, Δ2; 02-4 Δ3: a row bound to a run sequence opens its
+// group page through openGroup). The column has no Labs flag (D18): it is always on. Chat flow C10-C12: the runs the
+// chat follows are groups before the widgets; app.js hands its frames to the column's host and its run controls to it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bootChat, ok, fail, pageOf, hello, liveRun, screenOf, esc, click } from './helpers/chat-panel-boot.mjs';
+import { bootChat, ok, fail, pageOf, hello, liveRun, esc, click } from './helpers/chat-panel-boot.mjs';
 
 const TID = 'ask_0000c0de';
 const chatRow = { id: TID, title: 'Widgets', createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} };
@@ -17,18 +18,20 @@ const SEQ = 'seq_5b7c9d1e0f12';
 const SEQ_VIEW = { id: SEQ, title: 'Build all in a row', state: 'working', pr: null, stop: null, canceledAt: null, endedAt: null,
   dependsOn: [], attempts: {}, members: [{ title: 'Roles and permissions', state: 'working', run: null }, { title: 'Invites', state: 'waiting', run: null }] };
 
-test('app: with chatWidgets on, a chat\'s stored widget shows in the column beside the conversation', async () => {
+test('app: a chat\'s stored widget shows in the column beside the conversation', async () => {
   let stored = { rev: 1, widgets: [PLANS], folded: [], hidden: [], holds: {} };
   let hideFails = false;
+  let followed = [];
   const arms = (href, opts = {}) => {
     const path = href.split('?')[0];
+    if (path === `/api/ask/threads/${TID}/follows`) return ok({ follows: followed });
     if (opts.method === 'POST' && path.startsWith(`/api/ask/threads/${TID}/widgets/`)) return hideFails ? fail(500, { error: 'disk full' }) : ok({ ok: true });
     if (path === `/api/ask/threads/${TID}/widgets`) return ok(stored);
     if (path === `/api/ask/threads/${TID}`) return ok({ thread: chatRow, messages: [said], attachments: [ATT_ROW], runLinks: [], inFlight: null });
     if (path === `/api/run-sequences/${SEQ}`) return ok(SEQ_VIEW);
     return null;
   };
-  const ctx = await bootChat({ flags: ['toolPanel', 'chatWidgets'], arms });
+  const ctx = await bootChat({ arms });
   const page = pageOf(ctx);
   assert.ok(page, 'the Chat page is built at boot');
   Object.defineProperty(page, 'clientWidth', { get: () => 1216, configurable: true });   // jsdom lays nothing out
@@ -64,14 +67,14 @@ test('app: with chatWidgets on, a chat\'s stored widget shows in the column besi
   assert.deepEqual(after.filter((u) => u.startsWith(`/api/ask/threads/${TID}/widgets`) || u.startsWith('/api/ask/runs/')), [],
     'no widget request, no run request');
 
-  // 02-3 Δ2: the run panel open and the sheet open, Escape (pressed with the focus nowhere, which the run panel's arm
-  // would take) closes only the sheet; the next one closes the run panel.
+  // 02-3 Δ2: no room, the chip; its sheet open, Escape (pressed with the focus nowhere) closes the sheet, and stays on
+  // the chat.
   hello(ctx, [liveRun({ runId: 'r7', pipelineId: PID, title: 'Build it' }), liveRun({ runId: 'r9', pipelineId: 'c3d4e5f9', title: 'Other' })]);
   Object.defineProperty(page, 'clientWidth', { get: () => 700, configurable: true });   // no room: the chip
-  ctx.go(`chat/${TID}/run/r9`);
+  ctx.window.dispatchEvent(new ctx.window.Event('resize'));
+  ctx.dispatch({ type: 'ask-widgets', threadId: TID, rev: 3 });
   await ctx.settle(8);
-  assert.ok(screenOf(ctx), 'the run panel shows the run');
-  assert.equal(page.dataset.widgets, 'chip', 'the run panel open, 700px: the chip');
+  assert.equal(page.dataset.widgets, 'chip', '700px: the chip');
   const chipOpen = page.querySelector('.ask-composer > .chat-widgets-chip > button.chat-widgets-chip-open');
   assert.ok(chipOpen, 'the chip above the message box');
   click(ctx, chipOpen);
@@ -80,11 +83,7 @@ test('app: with chatWidgets on, a chat\'s stored widget shows in the column besi
   const first = esc(ctx, ctx.window.document.body);
   assert.equal(first.defaultPrevented, true);
   assert.equal(page.dataset.widgetsSheet, undefined, 'Escape closes the sheet');
-  assert.ok(screenOf(ctx), '…and only the sheet: the run panel stays');
-  assert.equal(ctx.window.location.hash, `#chat/${TID}/run/r9`);
-  esc(ctx, ctx.window.document.body);
-  await ctx.settle(4);
-  assert.equal(ctx.window.location.hash, `#chat/${TID}`, 'the next Escape closes the run panel');
+  assert.equal(ctx.window.location.hash, `#chat/${TID}`, 'and stays on the chat');
   // One real-app row per wiring line of app.js's createChatWidgets({ … }).
   const doc = ctx.window.document;
   const urls = (from) => ctx.calls.slice(from).map((c) => c.url);
@@ -116,15 +115,13 @@ test('app: with chatWidgets on, a chat\'s stored widget shows in the column besi
   assert.ok(v && !v.classList.contains('is-info'), 'a preview, not the no-preview info');
   await closeViewer();
 
-  // openRun → chatDeps.openRunPanel: the run panel route beside this chat.
+  // openRun → chatDeps.openRun: the run's own page on the Runs page (C14), then back to the chat.
   click(ctx, cardOf('build').querySelector('button.chat-widget-row'));
-  assert.equal(ctx.window.location.hash, `#chat/${TID}/run/r7`, 'openRun');
+  assert.equal(ctx.window.location.hash, '#running/r7', 'openRun');
   await ctx.settle(8);
-  assert.ok(screenOf(ctx), 'the run panel shows the run');
-  esc(ctx, doc.body);
-  await ctx.settle(6);
-  assert.equal(ctx.window.location.hash, `#chat/${TID}`);
-  await ctx.settle(4);
+  assert.ok(doc.querySelector('#run-detail > .rd'), 'the run page shows the run');
+  ctx.go(`chat/${TID}`);
+  await ctx.settle(10);
 
   // storage → localStorage['worca-cc.chat.widgets']
   const toggle = page.querySelector('button.chat-widgets-toggle');
@@ -150,34 +147,67 @@ test('app: with chatWidgets on, a chat\'s stored widget shows in the column besi
   assert.ok(cardOf('att'), 'the card came back');
   hideFails = false;
 
-  // onFlag: the flags frame turns chatWidgets off → the column clears
-  ctx.dispatch({ type: 'flags', flags: { chatWidgets: false } });
-  await ctx.settle(4);
-  assert.equal(aside.querySelectorAll(':scope > section.chat-widget').length, 0, 'onFlag: the column clears');
-  assert.equal(page.dataset.widgets, 'none');
-
-  // flagOn: a reconnect re-syncs the chat (onHello → loadThread → widgets.reload()); with the flag off nothing is asked
+  // A reconnect re-syncs the chat (onHello → loadThread → widgets.reload()): the column reads its widgets again, with no
+  // flag to ask (D18), and the cards stay.
   const gets = widgetGets();
   ctx.dispatch({ type: 'hello', runs: [liveRun({ runId: 'r7', pipelineId: PID, title: 'Build it' })], ask: [] });
   await ctx.settle(10);
-  assert.equal(widgetGets(), gets, 'flagOn: no widget GET while off');
-  assert.equal(aside.querySelectorAll(':scope > section.chat-widget').length, 0);
-
-  // …and on again: the column loads it back
-  ctx.dispatch({ type: 'flags', flags: { chatWidgets: true } });
-  await ctx.settle(6);
-  assert.equal(widgetGets(), gets + 1, 'onFlag(true) reloads');
-  assert.ok(cardOf('plans'), 'back');
+  assert.ok(widgetGets() > gets, 'a reconnect reads the column again');
+  assert.ok(cardOf('plans'), 'the cards stay');
 
   // 02-4 Δ3: openGroup → the run sequence's group page. The row is bound to the sequence, read over its own route.
   stored = { ...stored, rev: 5, widgets: [...stored.widgets, { id: 'build-all', title: 'Build', rows: [{ label: 'Build all in a row', bind: { group: SEQ } }] }] };
   ctx.dispatch({ type: 'ask-widgets', threadId: TID, rev: 5 });
   await ctx.settle(8);
   assert.ok(ctx.calls.some((c) => c.url.split('?')[0] === `/api/run-sequences/${SEQ}`), 'the sequence is read');
+  // A groups load pokes the run store (app.js loadRunGroups → pokeAskRuns(null, 'run-groups')): with no follow yet, that
+  // poke alone makes the sequence-bound row read its sequence again.
+  const seqGets = () => ctx.calls.filter((c) => c.url.split('?')[0] === `/api/run-sequences/${SEQ}`).length;
+  const seqReads = seqGets();
+  ctx.dispatch({ type: 'run-groups-changed' });
+  await new Promise((r) => setTimeout(r, 450));
+  await ctx.settle(8);
+  assert.equal(seqGets(), seqReads + 1, 'the groups load: the sequence-bound row reads its sequence again');
   const seqRow = cardOf('build-all').querySelector('button.chat-widget-row');
   assert.ok(seqRow, 'the sequence row opens something');
   assert.equal(seqRow.getAttribute('aria-label'), 'Open Build all in a row');
   assert.equal(seqRow.querySelector('.chat-widget-word').textContent, '0 of 2');
   click(ctx, seqRow);
   assert.equal(ctx.window.location.hash, `#group/${SEQ}`, 'openGroup');
+
+  // Chat flow C10-C12. A run of this chat moves (app.js's ask-* fan-out → chatWidgetsHost.onFrame): 400 ms later the
+  // follows are read again, and the followed run is a group before the widgets, its card from the run store.
+  ctx.go(`chat/${TID}`);
+  await ctx.settle(10);
+  const FOLLOW = { key: `run:${PID}`, kind: 'run', run: PID, liveId: 'r7', sequence: null, title: 'Build it', project: 'worca',
+    origin: 'track', cardId: null, ended: false, at: '2026-12-05T11:00:00.000Z' };
+  const followGets = () => ctx.calls.filter((c) => c.url.split('?')[0] === `/api/ask/threads/${TID}/follows`).length;
+  const wait400 = async () => { await new Promise((r) => setTimeout(r, 450)); await ctx.settle(8); };
+  hello(ctx, [liveRun({ runId: 'r7', pipelineId: PID, title: 'Build it', status: 'paused' })]);
+  followed = [FOLLOW];
+  let reads = followGets();
+  ctx.dispatch({ type: 'ask-run-status', threadId: TID, runId: 'r7', pipelineId: PID, status: 'paused' });
+  await wait400();
+  assert.equal(followGets(), reads + 1, 'ask-run-status: the follows are read again');
+  const group = aside.querySelector(`:scope > .chat-run-group[data-key="run:${PID}"]`);
+  assert.ok(group, 'the followed run is a group in the column');
+  assert.equal(aside.firstElementChild, group, 'before the widgets');
+  assert.equal(group.getAttribute('aria-label'), 'worca, Build it');
+  // controls → chatRunControls: Resume resumes in place (POST /api/resume), it opens nothing.
+  const resume = group.querySelector('.chat-run-wait button');
+  assert.equal(resume && resume.textContent, 'Resume');
+  from = ctx.calls.length;
+  click(ctx, resume);
+  await ctx.settle(6);
+  assert.ok(urls(from).includes('/api/resume'), 'controls: ' + JSON.stringify(urls(from)));
+  assert.equal(ctx.window.location.hash, `#chat/${TID}`, 'resumed in place');
+  // run-groups-changed (handled before the ask-* fan-out) reads the follows again while the chat follows a sequence.
+  followed = [FOLLOW, { ...FOLLOW, key: `seq:${SEQ}`, kind: 'sequence', run: null, liveId: null, sequence: SEQ, title: 'Build all in a row' }];
+  ctx.dispatch({ type: 'ask-run-status', threadId: TID, runId: 'r7', pipelineId: PID, status: 'running' });
+  await wait400();
+  assert.ok(aside.querySelector(`:scope > .chat-run-group[data-key="seq:${SEQ}"]`), 'the sequence is followed');
+  reads = followGets();
+  ctx.dispatch({ type: 'run-groups-changed' });
+  await wait400();
+  assert.equal(followGets(), reads + 1, 'run-groups-changed: the follows are read again');
 });

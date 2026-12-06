@@ -92,7 +92,7 @@ test('no "Ship it" or "View pull request" label is left in ui/public (comments a
   const walk = (dir) => readdirSync(new URL(`../ui/public/${dir}`, import.meta.url), { withFileTypes: true }).flatMap((e) =>
     e.isDirectory() ? walk(`${dir}${e.name}/`) : /\.(mjs|js)$/.test(e.name) ? [`${dir}${e.name}`] : []);
   const files = walk('');
-  assert.ok(files.includes('app.js') && files.includes('chat/run-card.mjs'), 'precondition: the walk reaches app.js and chat/');
+  assert.ok(files.includes('app.js') && files.includes('chat/run-line-row.mjs'), 'precondition: the walk reaches app.js and chat/');
   for (const f of files) {
     const src = noComments(read(f)).replace(/\/\*[\s\S]*?\*\//g, '');
     assert.equal(/['"`][^'"`\n]*\bShip it\b/.test(src), false, `${f}: a "Ship it" string literal`);

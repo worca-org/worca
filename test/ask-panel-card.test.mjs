@@ -1206,3 +1206,87 @@ test('project card (ChatCreate board): Name / Folder / Kind rows; Create / Decli
   push('card_00000022', 'declined', {}, 8);
   assert.ok([...ctx.doc.querySelectorAll('.ask-card-stub')].some((x) => x.textContent === 'Declined — Create landing-page'));
 });
+
+// ── Chat flow C4 (p5-t2): a run proposal Worca is starting by itself, then held ──
+import { registerRunProposalCard } from '../ui/public/chat/run-proposal-card.mjs';
+import { _resetChatExtensions } from '../ui/public/chat/extensions.mjs';
+
+test('a card that turns from starting to held is repainted: the live turn\'s ask-card frames reach the in-place card', async () => {
+  _resetChatExtensions();
+  registerRunProposalCard();
+  try {
+    const ctx = makePanel({ fetchHandler: apiHandler({}) });
+    ctx.storage.setItem('worca-cc.ask.thread', TID);
+    ctx.panel.open();
+    await ctx.tick(); await ctx.tick(); await ctx.tick();
+    ctx.flush();
+    const base = { kind: 'card', id: CARD_ID, state: 'proposed', card: PROJECT_CARD };
+    const frames = stampFrames([
+      { type: 'ask-start', userMessageId: 'askm_u0000001', model: 'm', effort: 'high', startedAt: 't' },
+      { type: 'ask-card', block: { ...base, starting: true } },
+    ], { threadId: TID, messageId: MID });
+    for (const f of frames) ctx.panel.pushServerFrame(f);
+    ctx.flush();
+    for (let i = 0; i < 6; i += 1) await ctx.tick();
+    ctx.flush();
+    const el = ctx.doc.querySelector(`.rpc-card[data-card-id="${CARD_ID}"], .rpc-card`);
+    assert.ok(el, 'the registered four-line card');
+    assert.equal(el.querySelector('.rpc-line[data-line="started"] .rpc-line-word').textContent, 'Starting');
+    // The door refused: the same state (proposed), only `starting` and `held` move.
+    const why = 'Not started by itself: total cost limit reached';
+    for (const f of stampFrames([{ type: 'ask-card', block: { ...base, starting: null, held: { code: 'refused', why } } }],
+      { threadId: TID, messageId: MID, seqStart: 3 })) ctx.panel.pushServerFrame(f);
+    ctx.flush();
+    for (let i = 0; i < 4; i += 1) await ctx.tick();
+    ctx.flush();
+    assert.equal(ctx.doc.querySelector('.rpc-card'), el, 'the element stays');
+    assert.equal(el.querySelector('.rpc-line'), null, 'Starting is gone');
+    assert.equal(el.querySelector('.rpc-full').hidden, false, 'the four lines with Start are back');
+    assert.equal(el.querySelector('.rpc-extra').textContent, why);
+    ctx.panel.destroy();
+  } finally {
+    _resetChatExtensions();
+  }
+});
+
+test('a card whose only change is starting, then only held, is repainted each time (blockRev reads each key)', async () => {
+  _resetChatExtensions();
+  registerRunProposalCard();
+  try {
+    const ctx = makePanel({ fetchHandler: apiHandler({}) });
+    ctx.storage.setItem('worca-cc.ask.thread', TID);
+    ctx.panel.open();
+    await ctx.tick(); await ctx.tick(); await ctx.tick();
+    ctx.flush();
+    const base = { kind: 'card', id: CARD_ID, state: 'proposed', card: PROJECT_CARD };
+    const frames = stampFrames([
+      { type: 'ask-start', userMessageId: 'askm_u0000001', model: 'm', effort: 'high', startedAt: 't' },
+      { type: 'ask-card', block: { ...base, starting: true } },
+    ], { threadId: TID, messageId: MID });
+    for (const f of frames) ctx.panel.pushServerFrame(f);
+    ctx.flush();
+    for (let i = 0; i < 6; i += 1) await ctx.tick();
+    ctx.flush();
+    const el = ctx.doc.querySelector('.rpc-card');
+    assert.equal(el.querySelector('.rpc-line-word').textContent, 'Starting');
+    let seq = 3;
+    const frame = async (block) => {
+      ctx.panel.pushServerFrame({ type: 'ask-card', threadId: TID, messageId: MID, seq: seq++, block });
+      ctx.flush();
+      for (let i = 0; i < 4; i += 1) await ctx.tick();
+      ctx.flush();
+    };
+    // Only `starting` clears (the sequence door's lock answer: a lost race, the winner decides the rest).
+    await frame({ ...base, starting: null });
+    assert.equal(ctx.doc.querySelector('.rpc-card'), el);
+    assert.equal(el.querySelector('.rpc-line'), null, 'Starting is gone');
+    assert.equal(el.querySelector('.rpc-full').hidden, false);
+    assert.doesNotMatch(el.querySelector('.rpc-extra')?.textContent || '', /Not started by itself/);
+    // Only `held` moves.
+    await frame({ ...base, starting: null, held: { code: 'refused', why: 'Not started by itself: Worca restarted.' } });
+    assert.equal(el.querySelector('.rpc-extra').textContent, 'Not started by itself: Worca restarted.');
+    ctx.panel.destroy();
+  } finally {
+    _resetChatExtensions();
+  }
+});

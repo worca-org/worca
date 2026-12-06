@@ -1,8 +1,8 @@
 // test/ask-api-chat-widgets-turn.test.mjs
-// Plan 01 C9 at the server (01-3): startAskTurn hands the chatWidgets flag to the turn once — the switch for the tools,
-// the Widgets section, the context line — and the turn's origin (a person's message, an event); a set_widgets that
-// changed the column becomes one `ask-widgets` frame while the flag is on; under agent isolation askAgentRelay builds
-// the tools in the server. Boot = test/ask-api-agent-always.test.mjs (WORCA_MOCK; the turn read from _testing.askJobs).
+// Plan 01 C9 at the server (01-3): startAskTurn hands the widgets switch to the turn once — the tools, the Widgets
+// section, the context line; on in every chat but the workflow editor's, with no flag set — and the turn's origin (a
+// person's message, an event); a set_widgets that changed the column becomes one `ask-widgets` frame; under agent
+// isolation askAgentRelay builds the tools in the server. Boot = test/ask-api-agent-always.test.mjs (WORCA_MOCK; the turn read from _testing.askJobs).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -35,7 +35,7 @@ before(async () => {
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
-  process.env.WORCA_FLAGS = 'chatWidgets';   // tools/test.mjs drops WORCA_FLAGS
+  delete process.env.WORCA_FLAGS;   // no flag gates widgets
   mod = await import('../ui/server.mjs');
   widgets = await import('../src/core/chat-widgets/store.mjs');
   checker = await import('../src/shared/chat-widgets/check.mjs');
@@ -75,7 +75,8 @@ const hasAll = (turn, what) => {
   assert.match(turn.prompt, /widgets: plans "Plans"/, `${what}: the context line`);
 };
 
-test('a person\'s turn: widgets on, origin person, the section and the line', async () => {
+test('a person\'s turn, with no flag set: widgets on, origin person, the section and the line', async () => {
+  assert.equal(process.env.WORCA_FLAGS, undefined);
   const { turn } = await personTurn();
   hasAll(turn, 'a person\'s turn');
   assert.equal(turn.turnOrigin, 'person');
@@ -119,18 +120,7 @@ test('an event turn is origin event', async () => {
   assert.equal(turn.widgets, true, 'the event turn has the tools; only `show` is refused to it');
 });
 
-test('flag off: nothing of it', async () => {
-  process.env.WORCA_FLAGS = '';
-  try {
-    const { turn } = await personTurn();
-    assert.equal(turn.widgets, false);
-    assert.doesNotMatch(turn.systemPrompt, /## Widgets/);
-    assert.doesNotMatch(turn.prompt, /widgets:/);
-    assert.equal(turn.turnOrigin, 'person', 'the origin rides every turn (06-3 needs it without the flag)');
-  } finally { process.env.WORCA_FLAGS = 'chatWidgets'; }
-});
-
-test('a tool write sends ask-widgets only while the flag is on', async () => {
+test('every tool write that changed the column sends ask-widgets', async () => {
   const { thread, turn } = await personTurn({}, { stored: false });
   const got = [];
   const ws = { OPEN: 1, readyState: 1, send: (t) => got.push(JSON.parse(t)) };
@@ -138,9 +128,8 @@ test('a tool write sends ask-widgets only while the flag is on', async () => {
   try {
     turn.deps.onWidgetMutation({ rev: 4 });
     assert.deepEqual(got.filter((f) => f.type === 'ask-widgets'), [{ type: 'ask-widgets', threadId: thread.id, rev: 4 }]);
-    process.env.WORCA_FLAGS = '';
-    try { turn.deps.onWidgetMutation({ rev: 5 }); } finally { process.env.WORCA_FLAGS = 'chatWidgets'; }
-    assert.equal(got.filter((f) => f.type === 'ask-widgets').length, 1, 'flag off: no frame');
+    turn.deps.onWidgetMutation({ rev: 5 });
+    assert.deepEqual(got.filter((f) => f.type === 'ask-widgets').map((f) => f.rev), [4, 5]);
   } finally { mod._testing.sockets.delete(ws); }
 });
 

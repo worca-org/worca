@@ -115,6 +115,45 @@ test('an applied card is one line: Skipped · Billing data', () => {
   }
 });
 
+test('a growth stop (chat flow C15): its sentence, no line, no Skip; Cancel the rest, Plan again, and Build anyway for open plans', async () => {
+  const { ctx, calls } = ctxOf();
+  const text = '“Plan accounts” has 3 plans. 1 still have open points: Billing. Build anyway, or plan again.';
+  const grow = (reason, t = text) => block({}, { position: 1, title: 'Plan accounts', reason, waiting: 0, alsoSkips: [], grow: true, text: t });
+  const open = buildSequenceStopCard(grow('open-plans'), ctx).el;
+  assert.equal(open.querySelector('.ask-seqstop-head').textContent, text, 'the head is the growth sentence');
+  assert.equal(open.querySelector('.status-dot').dataset.state, 'failed');
+  assert.equal(open.querySelector('.ask-seqstop-line'), null, 'never "It was the last run."');
+  assert.equal(open.querySelector('.ask-seqstop-also'), null);
+  const btns = (el) => [...el.querySelectorAll('.ask-seqstop-actions button')].map((b) => [b.textContent, b.dataset.seqVerb, b.classList.contains('btn-primary')]);
+  assert.deepEqual(btns(open), [['Cancel the rest', 'cancel', false], ['Plan again', 'retry', false], ['Build anyway', 'build', true]]);
+  for (const reason of ['no-plans', 'too-many', 'refused']) {
+    const el = buildSequenceStopCard(grow(reason, `It is ${reason}.`), ctx).el;
+    assert.equal(el.querySelector('.ask-seqstop-head').textContent, `It is ${reason}.`, reason);
+    assert.deepEqual(btns(el), [['Cancel the rest', 'cancel', false], ['Plan again', 'retry', true]], reason);
+  }
+  // Told while the build workflow could not take the plans (noRetry): only Cancel the rest, on a growth stop and on a
+  // stop of the planning run alike.
+  for (const reason of ['refused', 'open-plans']) {
+    const el = buildSequenceStopCard(block({}, { position: 1, title: 'Plan accounts', reason, waiting: 0, alsoSkips: [], grow: true, text, noRetry: true }), ctx).el;
+    assert.deepEqual(btns(el), [['Cancel the rest', 'cancel', false]], reason);
+  }
+  const plannedNo = buildSequenceStopCard(block({}, { position: 1, title: 'Plan accounts', reason: 'failed', waiting: 0, alsoSkips: [], planning: true, noRetry: true }), ctx).el;
+  assert.deepEqual(btns(plannedNo), [['Cancel the rest', 'cancel', false]]);
+  click(open.querySelector('[data-seq-verb="build"]'));
+  await tick();
+  assert.deepEqual(calls.map((c) => c.url), [`/api/run-sequences/${SEQ}/build`]);
+  // An ordinary stop of the planning run: its head, no line, no Skip (nothing after it to skip yet).
+  const planning = buildSequenceStopCard(block({}, { position: 1, title: 'Plan accounts', reason: 'failed', waiting: 0, alsoSkips: [], planning: true }), ctx).el;
+  assert.equal(planning.querySelector('.ask-seqstop-head').textContent, '“Plan accounts” failed');
+  assert.equal(planning.querySelector('.ask-seqstop-line'), null);
+  assert.deepEqual(btns(planning), [['Cancel the rest', 'cancel', false], ['Retry', 'retry', true]]);
+  // Answered: a Retry on a growth stop reads Planning again; Build anyway reads Building anyway.
+  const answered = (verb, card = {}) => buildSequenceStopCard(block({ state: 'applied' }, { title: 'Plan accounts', result: { verb }, ...card }), ctx).el.textContent;
+  assert.equal(answered('retry', { grow: true }), 'Planning again · Plan accounts');
+  assert.equal(answered('build', { grow: true }), 'Building anyway · Plan accounts');
+  assert.equal(answered('retry'), 'Retried · Plan accounts', 'a plain Retry reads as before');
+});
+
 test('registered with the chat\'s action cards: a stored sequence-stop card draws in the chat and its press posts', async () => {
   registerChatActionCards();
   const posts = [];

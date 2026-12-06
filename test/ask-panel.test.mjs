@@ -19,15 +19,14 @@ const threadsHandler = (url) => (url.startsWith('/api/ask/threads')
 
 test('ask-panel: shell — the Chat page, open/close as show/hide, ⌘K/Ctrl+K left to the search, the ownsKey truth table', async () => {
   await checkRows([
-    { name: 'ask-panel: root structure — history column, scrim, conversation, hidden panel slot; home with the composer in the hero slot; no dock/pill/sheet/dialog', run: async () => {
+    { name: 'ask-panel: root structure — history column, scrim, conversation, widget column; no run panel slot; home with the composer in the hero slot; no dock/pill/sheet/dialog', run: async () => {
       const { panel } = makePanel();
       const page = panel.root;
       assert.ok(page.classList.contains('chat-page') && page.hasAttribute('data-chat-page'));
       assert.deepEqual([...page.children].map((c) => `${c.tagName.toLowerCase()}.${c.classList[0]}`),
-        ['aside.chat-history', 'div.chat-scrim', 'div.chat-convo', 'aside.chat-widgets', 'div.chat-widgets-scrim', 'aside.chat-panel']);
+        ['aside.chat-history', 'div.chat-scrim', 'div.chat-convo', 'aside.chat-widgets', 'div.chat-widgets-scrim']);
       assert.equal(page.dataset.view, 'home', 'a new chat has no messages');
-      assert.equal(page.dataset.panel, 'closed');
-      assert.equal(page.querySelector(':scope > [data-chat-panel]').hidden, true);
+      assert.equal(page.hasAttribute('data-panel'), false, 'no run panel beside the chat (C14)');
       const head = page.querySelector(':scope > .chat-convo > header.chat-head');
       assert.ok(head.querySelector('button[data-ask-threads-btn][aria-label="History"]'));
       assert.equal(head.querySelector('.ask-title').textContent, 'New chat');
@@ -92,9 +91,6 @@ test('ask-panel: shell — the Chat page, open/close as show/hide, ⌘K/Ctrl+K l
       pane.className = 'term-pane';
       doc.body.appendChild(pane);
       assert.equal(panel.ownsKey(esc(pane)), false, 'the terminal keeps its Escape');
-      const inPanel = doc.createElement('button');
-      panel.root.querySelector('[data-chat-panel]').appendChild(inPanel);
-      assert.equal(panel.ownsKey(esc(inPanel)), false, 'the run panel keeps its keys');
       const modal = doc.createElement('div');
       modal.className = 'viewer-modal';
       doc.body.appendChild(modal);

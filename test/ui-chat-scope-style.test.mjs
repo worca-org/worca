@@ -12,8 +12,9 @@ function ruleBody(selector) {
 }
 function block() {
   const a = css.indexOf('/* ===== Chat scope (Projects, any way) ===== */');
-  const b = css.indexOf('/* ===== Chat P4: run panel ===== */');
-  assert.ok(a > css.indexOf('/* ===== Chat P3: run card ===== */') && b > a, 'the block sits between Chat P3 and Chat P4 (outside the extension cut)');
+  // The block ends at the next section heading (the chat's run panel, Chat P4, left in chat flow plan D17).
+  const b = css.indexOf('/* ===== ', a + 1);
+  assert.ok(a > css.indexOf('/* ===== Chat P3: run card ===== */') && b > a, 'the block follows Chat P3 (outside the extension cut)');
   return css.slice(a, b).replace(/\/\*[\s\S]*?\*\//g, '');
 }
 

@@ -79,6 +79,7 @@ test('the three planning sidecars', async () => {
       const all = KEYS.map((k) => reg[k].description).join(' ');
       assert.match(all, /plan/i);
       assert.match(reg.planSizer.description, /Writes no code\./);
+      assert.match(reg.planSizer.description, /one plan for most tasks, two to five for a large one/);
       assert.match(reg.planWriter.description, /Writes no code\./);
       assert.match(reg.planSweep.description, /plans\.json/);
     } },
@@ -99,18 +100,28 @@ test('the three planning prompts', async () => {
   const planner = prompt('worca-cc-planner.md');
   await checkRows([
     { name: "Split's prompt carries the sizing rule word for word", run: () => {
-      assert.ok(sizer.includes('**The default is one plan. Split only when it buys something: results that can ship alone, a clean seam between the parts, a step that deserves its own review, something that must land first, more than one run can finish. Never by layer, and steps are not plans.**'));
-      for (const s of ['Never more than twelve plans', '**One plan: never ask.**', 'Write these <n> plans?', 'Yes, all <n>', 'Change the split', 'To change it, say what to merge, cut or add.', '`confidence`']) {
+      assert.ok(sizer.includes('**The default is one plan, and plans are big.**'));
+      for (const s of ['Most tasks are one plan. A large task is two to five.', 'Never more than twelve plans',
+        '7. No plan holds one small piece of work that another plan could hold.']) {
         assert.ok(sizer.includes(s), s);
       }
       assert.equal(/Stop here/i.test(sizer), false, 'no "Stop here" option');
+    } },
+    { name: "Split never asks the person to confirm the split: it asks only what only the person can know", run: () => {
+      for (const s of ['**Never ask the person to confirm the split.**', '**Ask only what only the person can know**', '`confidence`',
+        'Never a second stop.', 'If you had nothing to ask, finish.']) {
+        assert.ok(sizer.includes(s), s);
+      }
+      for (const s of ['**One plan: never ask.**', 'Write these <n> plans?', 'Yes, all <n>', 'Change the split', 'To change it, say what to merge, cut or add.', '`split-2`']) {
+        assert.equal(sizer.includes(s), false, `the old question is gone: ${s}`);
+      }
     } },
     { name: "Split's and Plan's prompts both carry 'Change nothing in the project'", run: () => {
       assert.ok(sizer.includes('Change nothing in the project.'));
       assert.ok(writer.includes('## Change nothing in the project'));
     } },
     { name: "Plan's prompt carries the outline, the three closing sections in order, and 'You never ask'", run: () => {
-      const order = ['# <the brief\'s title>', 'Builds on: ', '## What it owns', '## What it changes', '## Leaves alone', '## Tests', '## Interfaces', '## Open questions', '## Deviations from the brief'];
+      const order = ['# <the brief\'s title>', 'Builds on: ', '## What it owns', '## Tasks', '## Leaves alone', '## Tests', '## Interfaces', '## Open questions', '## Deviations from the brief'];
       let at = -1;
       for (const h of order) {
         const i = writer.indexOf(h, at + 1);
@@ -119,11 +130,13 @@ test('the three planning prompts', async () => {
       }
       assert.ok(writer.includes('The last three sections are always there, in that order, even when they say "None.".'));
       assert.ok(writer.includes('## You never ask'));
+      assert.ok(writer.includes('6. The plan lists its tasks under `## Tasks`, and nothing in it is cut into a milestone or a pull request of its own.'));
     } },
     { name: "Sweep's prompt carries the five checks by name, 'The smallest edit', 'git status --porcelain', and the index keys", run: () => {
       for (const s of ['**Coverage.**', '**Shared interfaces.**', '**Overlap.**', '**Order.**', '**Contradictions.**', '## The smallest edit', '`git status --porcelain`']) {
         assert.ok(sweep.includes(s), s);
       }
+      assert.ok(sweep.includes('3. **Overlap.** No file, task or change is claimed by two plans.'));
       for (const k of ['task', 'plans', 'id', 'order', 'title', 'file', 'dependsOn', 'status', 'attachments', 'sweep', 'changed', 'open']) {
         assert.ok(sweep.includes(`"${k}"`), `index key ${k}`);
       }

@@ -38,10 +38,15 @@ const TEXTS = Object.freeze({
   proposal_too_long: 'The proposal on the button "{bid}" is too long ({n} characters; the limit is 4,000). Point at a file with plan instead of pasting text.',
   proposal_refused: 'The button "{bid}" of "{id}" carries a proposal that does not hold: {reason}',
   show_not_asked: 'Only the person can bring back a widget they hid. Do it when they ask for it in a message.',
+  // Chat flow C11: what a widget is about, so the column docks it in that run's dotted group.
+  bad_about: 'The widget "{id}" can be about one run ({ "run": id }) or one run sequence ({ "group": id }).',
+  about_missing: 'The widget "{id}" is about a run or a run sequence this chat cannot reach.',
+  // Chat flow C20: a written row's picture.
+  bad_piece: 'Row {n} of "{id}" has a piece that does not hold: cells is 1 to 24 of done, work, wait, failed; ring is { done, total }; changes is { added, removed, files }; clock is { since } or { until } with a time.',
 });
 
 const ROW_CODES = new Set(['bad_row', 'bad_label', 'bad_state', 'bad_value', 'bad_open', 'open_missing', 'bad_bind',
-  'bind_missing']);
+  'bind_missing', 'bad_piece']);
 
 const thousands = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
@@ -77,13 +82,20 @@ export function widgetError(code, vars = {}) {
 // "One line": no control character, no line or paragraph separator. Written
 // with escapes on purpose (a raw U+2028 in a regex literal is a SyntaxError).
 const NOT_ONE_LINE = /[\u0000-\u001f\u007f\u2028\u2029]/;
-const WIDGET_KEYS = Object.freeze(['id', 'title', 'rows', 'buttons']);
-const WRITTEN_KEYS = Object.freeze(['label', 'state', 'value', 'open']);
+const WIDGET_KEYS = Object.freeze(['id', 'title', 'rows', 'buttons', 'about']);
+/** Chat flow C20: the pictures a written row may carry, one at most; only `cells` goes with a value. */
+export const PIECE_KEYS = Object.freeze(['cells', 'ring', 'changes', 'clock']);
+export const CELL_STATES = Object.freeze(['done', 'work', 'wait', 'failed']);
+const WRITTEN_KEYS = Object.freeze(['label', 'state', 'value', 'open', ...PIECE_KEYS]);
 const BOUND_KEYS = Object.freeze(['bind', 'label']);
 const BUTTON_KEYS = Object.freeze(['id', 'label', 'propose']);
 const PROPOSE_KEYS = Object.freeze(['tool', 'input']);
 const PATH_MAX = 512;
 const BIND_ID_MAX = 64;
+const CELLS_MAX = 24;
+const RING_MAX = 9999;
+/** An ISO 8601 date and time with its zone: a clock's time means the same on the server and in every browser. */
+const ISO_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})$/;
 
 const isPlain = (v) => {
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
@@ -117,6 +129,39 @@ function checkOpen(open) {
   const relative = path.length >= 1 && path.length <= PATH_MAX && !/^[\\/]/.test(path) && !/^[A-Za-z]:/.test(path)
     && !path.split(/[\\/]/).includes('..');
   return run && relative ? { artifact: { run, path } } : null;
+}
+
+const count = (v) => Number.isSafeInteger(v) && v >= 0;
+/** True when a plain object holds `need` and nothing outside `need` and `may`. */
+const keysOk = (o, need, may = []) => isPlain(o) && need.every((k) => has(o, k))
+  && Object.keys(o).every((k) => need.includes(k) || may.includes(k));
+
+/**
+ * One piece (chat flow C20), canonical: `cells` trimmed, `ring` and `changes` in key order, a clock's time as one ISO
+ * form. Null when it does not hold.
+ */
+function checkPiece(key, v) {
+  if (key === 'cells') {
+    if (!Array.isArray(v) || v.length < 1 || v.length > CELLS_MAX) return null;
+    const cells = v.map(trimmed);
+    return cells.every((c) => CELL_STATES.includes(c)) ? cells : null;
+  }
+  if (key === 'ring') {
+    if (!keysOk(v, ['done', 'total'])) return null;
+    const { done, total } = v;
+    return count(done) && count(total) && total >= 1 && total <= RING_MAX && done <= total ? { done, total } : null;
+  }
+  if (key === 'changes') {
+    if (!keysOk(v, ['added', 'removed'], ['files']) || !count(v.added) || !count(v.removed)) return null;
+    if (v.files === undefined) return { added: v.added, removed: v.removed };
+    return count(v.files) ? { added: v.added, removed: v.removed, files: v.files } : null;
+  }
+  if (!isPlain(v) || Object.keys(v).length !== 1) return null;
+  const [side] = Object.keys(v);
+  const time = trimmed(v[side]);
+  if ((side !== 'since' && side !== 'until') || typeof time !== 'string' || !ISO_TIME_RE.test(time)) return null;
+  const ms = Date.parse(time);
+  return Number.isFinite(ms) ? { [side]: new Date(ms).toISOString() } : null;
 }
 
 function checkBind(bind, label) {
@@ -173,6 +218,15 @@ function checkRow(row, n, id, errors) {
     out.open = checkOpen(row.open);
     if (!out.open) fail('bad_open');
   }
+  // Chat flow C20: at most one piece, last; a value goes only with cells.
+  const pieces = PIECE_KEYS.filter((k) => row[k] !== undefined);
+  if (pieces.length > 1) fail('bad_piece');
+  else if (pieces.length === 1) {
+    const [key] = pieces;
+    if (key !== 'cells' && row.value !== undefined) fail('bad_value');
+    out[key] = checkPiece(key, row[key]);
+    if (out[key] === null) fail('bad_piece');
+  }
   return ok ? out : null;
 }
 
@@ -217,6 +271,15 @@ function checkButton(button, k, id, seen, errors) {
   return ok ? { id: bid, label, propose: { tool, input } } : null;
 }
 
+/** `{ run: id }` or `{ group: id }` (chat flow C11), the id trimmed; null for any other shape. */
+function checkAbout(about) {
+  if (!isPlain(about)) return null;
+  const keys = Object.keys(about);
+  if (keys.length !== 1 || (keys[0] !== 'run' && keys[0] !== 'group')) return null;
+  const id = typeof about[keys[0]] === 'string' ? about[keys[0]].trim() : '';
+  return id && id.length <= BIND_ID_MAX ? { [keys[0]]: id } : null;
+}
+
 function checkWhole(entry, errors) {
   const id = shownId(entry.id);
   for (const key of Object.keys(entry)) {
@@ -233,7 +296,9 @@ function checkWhole(entry, errors) {
   }
   if (Array.isArray(rows) && Array.isArray(buttons)) {
     if (rows.length === 0 && buttons.length === 0) errors.push(widgetError('empty', { id }));
-    const plainLine = rows.length === 1 && isPlain(rows[0]) && has(rows[0], 'label') && !has(rows[0], 'bind');
+    // A row with a picture (chat flow C20) is more than a line.
+    const plainLine = rows.length === 1 && isPlain(rows[0]) && has(rows[0], 'label') && !has(rows[0], 'bind')
+      && !PIECE_KEYS.some((k) => has(rows[0], k));
     if (plainLine && buttons.length === 0) errors.push(widgetError('decoration', { id }));
   }
   const outRows = Array.isArray(rows) ? rows.map((row, i) => checkRow(row, i + 1, id, errors))
@@ -241,7 +306,10 @@ function checkWhole(entry, errors) {
   const seen = new Set();
   const outButtons = Array.isArray(buttons) ? buttons.map((b, i) => checkButton(b, i + 1, id, seen, errors))
     : (errors.push(widgetError('bad_button', { bid: '#1', id })), []);
-  return { id, title, rows: outRows, buttons: outButtons };
+  if (!has(entry, 'about')) return { id, title, rows: outRows, buttons: outButtons };
+  const about = checkAbout(entry.about);
+  if (!about) errors.push(widgetError('bad_about', { id }));
+  return { id, title, rows: outRows, buttons: outButtons, about };
 }
 
 /**

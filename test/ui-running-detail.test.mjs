@@ -1848,17 +1848,6 @@ test('live workflow card: nothing stored, a paused run starts closed and a faile
   }
 });
 
-test('live workflow card: the Chat run panel shows it at every width', async () => {
-  const ctx = await bootRunning();
-  const { window } = ctx;
-  const rd = await openGlance(ctx);
-  rd.dataset.presentation = 'panel';   // as presentRunScreenInPanel sets it
-  frame(ctx, glanceFrame());
-  await settle(window, 6);
-  // No stylesheet rule hides it there either: test/ui-plan-panel.test.mjs ("every width: …") pins that.
-  assert.equal(rwfOf(rd).card.hidden, false, 'a running graph run shows it in the panel too');
-});
-
 test('live workflow card: the screen dragged across 760px swaps the view, one graph and one observer at a time', async (t) => {
   const observers = recordObservers(t);
   const ctx = await bootRunning();
@@ -2523,6 +2512,26 @@ test('run page card head, Simple: a service started elsewhere shows Open here on
   assert.equal(runHead(doc, 'try-open')?.textContent, 'Open :4417');
 });
 
+// Its only pin left with the removed chat run panel's tests (review cycle 3 M2): the header pill opens the Actions tab.
+test('the live header\'s running-service pill opens the Actions tab on the run\'s address', async () => {
+  const svc = [{ instanceId: `act:${P1}:${KEY}:run`, runId: P1, member: KEY, actionId: 'run', label: 'Run', kind: 'service',
+    status: 'ready', ports: { PORT: 4417 }, url: 'http://localhost:4417', startedAt: Date.now(), histKey: KEY, workspaceId: null,
+    runTitle: 'Rate limit uploads' }];
+  const ctx = await boot({ fetchHandler: (url) => (url.endsWith('/api/actions/running') ? ok(svc) : null) });
+  frame(ctx, { type: 'hello', runs: [] });
+  await settle(ctx.window, 6);
+  const rd = await openGlance(ctx);
+  frame(ctx, { type: 'actions-changed', action: 'start' });
+  await settle(ctx.window, 6);
+  assert.ok(tabOf(ctx.window, 'overview').classList.contains('active'), 'precondition: on Overview');
+  const pill = rd.querySelector('.rd-row1 .act-pill');
+  assert.equal(pill && pill.textContent, 'Run :4417');
+  click(ctx.window, pill);
+  await settle(ctx.window, 6);
+  assert.equal(ctx.window.location.hash, `#running/${R1}/details/actions`);
+  assert.equal(rd.querySelector('.rd-tab.active').dataset.sec, 'actions');
+});
+
 // ---------------------------------------------------------------------------
 // Slice 2: the run page's one ⋯ (needle test e, live page). openGlance's run is r1 / pipeline p1.
 // ---------------------------------------------------------------------------
@@ -2582,10 +2591,6 @@ test('run page restyle 09, C5: ⋯ reads Save as preset, Rerun, Away mode, then 
   openRdMore(ctx);
   assert.deepEqual(rdMenuParts(ctx), ['Save as preset', 'Rerun', '|', ...AWAY_PARTS], 'narrow: still no tool, the bar shows them');
   openRdMore(ctx);
-  // The Chat panel: the run sits beside a chat (or in the tool panel), so ⋯ lists no tool at any width (D3).
-  rd.dataset.presentation = 'panel';
-  openRdMore(ctx);
-  assert.deepEqual(rdMenuParts(ctx), ['Save as preset', 'Rerun', '|', ...AWAY_PARTS], 'the panel lists no tool');
 });
 
 // Run page restyle 09 (D4): Run after is a header button on every run, a shaped run's too, and never a ⋯ item.
@@ -3174,18 +3179,32 @@ test('run page restyle 09, C4: the state line\'s facts say the project and the s
   assert.equal(npLine.querySelectorAll('.run-state-chips > .kind-chip').length, 1, 'one chip after a repaint');
 });
 
-// Run page restyle 09 (D23, I15): the question card above the tabs holds the view's one primary, in the Chat panel too.
-test('run page restyle 09, D23: the panel\'s bar has no Answer while a question waits; the card holds the one primary', async () => {
+// Run page restyle 09 (D23, I15) and #1747: the question card above the tabs holds the view's one primary.
+test('run page restyle 09, D23, #1747: the bar has no Answer while a question waits; Stop stays; the card holds the one primary', async () => {
   const ctx = await bootRunning();
   const rd = await openGlance(ctx);
-  rd.dataset.presentation = 'panel';                              // as presentRunScreenInPanel sets it
   frame(ctx, { type: 'question', runId: R1, ...clarify() });
   await settle(ctx.window, 6);
   assert.equal(rd.querySelector('.rd-questions').hidden, false, 'the question card shows');
   assert.equal(rd.querySelector('.rd-bar-end [data-model-action="answer"]'), null, 'no Answer in the bar');
+  assert.deepEqual([...rd.querySelectorAll('.rd-actions [data-model-action="answer"]')].filter((b) => !b.closest('[hidden], .hidden')), [], 'no Answer among the actions either');
+  assert.equal(!rd.querySelector('.rd-stop').closest('[hidden], .hidden'), true, 'Stop stays');
   const primaries = [...rd.querySelectorAll('.btn-primary')].filter((b) => !b.closest('[hidden]'));
   assert.equal(primaries.length, 1, primaries.map((b) => `${b.className}: ${b.textContent.trim()}`).join(' | '));
   assert.ok(primaries[0].closest('.rd-questions'), 'the card\'s own');
+});
+
+// U8 (moved from the removed run panel's view test): the only dotted graph wells are the Workflow tab's and the Live
+// workflow card's.
+test('U8: the only graph wells (dotted) are in the Workflow tab or the Live workflow card', async () => {
+  const ctx = await bootRunning();
+  const rd = await openGlance(ctx);
+  click(ctx.window, rd.querySelector('.rd-tab[data-sec="workflow"]'));
+  await settle(ctx.window, 6);
+  const wells = [...rd.querySelectorAll('.run-flow-wrap')];
+  assert.ok(wells.some((w) => w.closest('.rd-sec[data-sec="workflow"]')), 'the Workflow tab has its graph well');
+  assert.ok(wells.some((w) => w.closest('.rwf')), 'the Live workflow card has its well');
+  for (const w of wells) assert.ok(w.closest('.rd-sec[data-sec="workflow"], .rwf'), 'no dotted well outside the Workflow tab and the card');
 });
 
 test('the state line keeps focus across frames and jumps to the question', async () => {

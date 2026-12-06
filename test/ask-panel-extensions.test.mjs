@@ -109,7 +109,7 @@ test('the card ctx: ONE object for every card, the CONTRACT members, chatDeps re
   registerChatCard('receipt', (block, c) => { seen.push(c); return { el: c.doc.createElement('div') }; });
   const calls = [];
   const chatDeps = {
-    openRunPanel: (ref, opts) => calls.push(['first', ref, opts]),
+    openRun: (ref, opts) => calls.push(['first', ref, opts]),
     openArtifact: (ref, artifact) => calls.push(['artifact', ref, artifact]),
   };
   const ctx = await openThread({}, { chatDeps });
@@ -119,13 +119,13 @@ test('the card ctx: ONE object for every card, the CONTRACT members, chatDeps re
   assert.equal(seen.length, 2);
   assert.equal(seen[0], seen[1], 'the same ctx object');
   const c = seen[0];
-  for (const k of ['doc', 'win', 'fetch', 'threadId', 'postCard', 'confirm', 'runStore', 'openRunPanel', 'openArtifact', 'openShipIt', 'runLinkFor', 'appendToComposer', 'announce']) {
+  for (const k of ['doc', 'win', 'fetch', 'threadId', 'postCard', 'confirm', 'runStore', 'openRun', 'openArtifact', 'openShipIt', 'runLinkFor', 'appendToComposer', 'announce']) {
     assert.ok(k in c, `ctx.${k}`);
   }
   assert.equal(c.threadId(), TID);
-  c.openRunPanel({ runId: 'r1' }, { tab: 'logs' });
-  chatDeps.openRunPanel = (ref, opts) => calls.push(['swapped', ref, opts]);    // P4 replaces it after the panel exists
-  c.openRunPanel({ runId: 'r1' }, {});
+  c.openRun({ runId: 'r1' }, { tab: 'logs' });
+  chatDeps.openRun = (ref, opts) => calls.push(['swapped', ref, opts]);    // read at call time: a later swap is seen
+  c.openRun({ runId: 'r1' }, {});
   c.openArtifact({ runId: 'r1' }, { relPath: 'plan.md' });
   assert.equal(c.openShipIt({ pipelineId: 'aaaa1111' }), undefined, 'no openShipIt yet: a quiet no-op');
   assert.deepEqual(calls.map((x) => x[0]), ['first', 'swapped', 'artifact']);
@@ -136,13 +136,14 @@ test('the card ctx: ONE object for every card, the CONTRACT members, chatDeps re
   assert.equal(ctx.doc.querySelector('.sr-only[aria-live="polite"]').textContent, 'done');
 });
 
-test('ctx.runLinkFor finds the open chat\'s run link by pipeline id, card id or run id (refreshProgressIdent\'s lookup)', async () => {
+test('ctx.runLinkFor finds the open chat\'s run link by pipeline id, card id or run id, with its status (the run line\'s lookup)', async () => {
   let c = null;
   registerChatCard('receipt', (block, cc) => { c = cc; return { el: cc.doc.createElement('div') }; });
   const rec = { runLinks: [{ runId: '0f0f0f0f-0000-4000-8000-000000000001', pipelineId: 'aaaa1111', cardId: 'card_00000002', status: 'running', phase: 'plan' }] };
   const ctx = await openThread(rec);
   push(ctx, [START, { type: 'ask-card', block: card('card_00000009', 'applied', { type: 'receipt' }) }], 1);
-  const want = { runId: '0f0f0f0f-0000-4000-8000-000000000001', pipelineId: 'aaaa1111' };
+  // Chat flow C18: the status rides along, so a run's line words the run before its first read.
+  const want = { runId: '0f0f0f0f-0000-4000-8000-000000000001', pipelineId: 'aaaa1111', status: 'running' };
   assert.deepEqual(c.runLinkFor({ pipelineId: 'aaaa1111' }), want);
   assert.deepEqual(c.runLinkFor({ cardId: 'card_00000002' }), want);
   assert.deepEqual(c.runLinkFor({ runId: '0f0f0f0f-0000-4000-8000-000000000001' }), want);

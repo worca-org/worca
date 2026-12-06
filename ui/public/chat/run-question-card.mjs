@@ -41,8 +41,12 @@ export function buildRunQuestionCard(block, ctx = {}, controls = {}) {
   const wait = doc.createElement('p');
   wait.className = 'chat-run-q-wait';
   wait.textContent = '…';
+  // The chat's question body (the old run card's, chat/question.mjs's): run-detail.css keys a failed step's red disc on it.
+  const body = doc.createElement('div');
+  body.className = 'chat-rc-qbody';
   const panel = doc.createElement('div');
   panel.className = 'qpanel hidden';
+  body.append(panel);
   const err = doc.createElement('div');
   err.className = 'chat-rc-q-err';
   err.textContent = NOT_SENT;
@@ -52,7 +56,7 @@ export function buildRunQuestionCard(block, ctx = {}, controls = {}) {
   view.className = 'chat-run-q-run';
   view.href = `#running/${card.runId || ''}`;
   view.textContent = 'View run';
-  el.append(head, wait, panel, err, view);
+  el.append(head, wait, body, err, view);
 
   const store = ctx.runStore || null;
   let dead = false;
@@ -64,18 +68,20 @@ export function buildRunQuestionCard(block, ctx = {}, controls = {}) {
     return pq && String(pq.id ?? '') === qid ? pq : null;
   };
   const showWait = () => {
-    call(controls.releaseQuestion, el);
+    call(controls.releaseQuestion, body);
     panel.classList.add('hidden');
     wait.hidden = false;
     head.textContent = summary;
+    head.hidden = false;
   };
   function paint() {
     if (dead) return;
     if (!liveQuestion()) { showWait(); return; }
-    const q = call(controls.paintQuestion, ref, el);
+    const q = call(controls.paintQuestion, ref, body);
     if (!q || (q.id != null && String(q.id) !== qid)) { showWait(); return; }
     wait.hidden = true;
     head.textContent = q.heading || summary;
+    head.hidden = !!q.stepCard;   // a gate, a failed step or an agreement says its title in its own head: once
   }
   const undelegate = delegateQuestion(el, {
     question: () => (dead ? null : liveQuestion()),
@@ -98,7 +104,7 @@ export function buildRunQuestionCard(block, ctx = {}, controls = {}) {
       dead = true;
       call(unsubscribe);
       call(undelegate);
-      call(controls.releaseQuestion, el);
+      call(controls.releaseQuestion, body);
     },
   };
 }

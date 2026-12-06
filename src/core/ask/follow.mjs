@@ -19,6 +19,11 @@
 // bare EventEmitter in tests.
 import { fmtMs, fmtRunCost } from '../chat/renderers.mjs';
 import { runHeadlineMs } from '../../shared/run-elapsed.mjs';
+import { stopperOf } from '../../shared/run-card.mjs';
+
+// Who stopped a run lives with the run's card (src/shared/run-card.mjs, which the browser reads too); its older
+// importers (ui/routes/chat/run-events.mjs, the tests) still take it from here.
+export { stopperOf } from '../../shared/run-card.mjs';
 
 const MAX_QUESTION_NOTICES = 3;
 
@@ -27,12 +32,6 @@ const MAX_QUESTION_NOTICES = 3;
  *  the other. 'paused' is terminal for THIS orchestrator (a resume builds a new
  *  one and re-attaches a fresh follower), which is why it belongs here too. */
 const TERMINAL_STATUS = new Set(['done', 'stopped', 'error', 'paused']);
-
-/** Who stopped a run, from its last action's actor (D7): Worca itself (`worca`, `automation`, or an actor that
- *  starts with "worca ", such as the network watch) or a person (every other actor, and none). */
-export function stopperOf(by) {
-  return by === 'worca' || by === 'automation' || (typeof by === 'string' && by.startsWith('worca ')) ? 'worca' : 'person';
-}
 
 export function attachRunFollower(orch, {
   threadId, runId, cardId = null, post = () => {}, updateStatus = () => {}, onDetached = null, onEvent = null,

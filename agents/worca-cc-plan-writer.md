@@ -45,8 +45,8 @@ Builds on: <the titles of the plans it builds on, or "nothing">
 ## What it owns
 <The needs of the brief's scope, one per line, each with how a person will see it is done.>
 
-## What it changes
-<The work, as ordered steps. For each step: the files it touches (real paths in this repository, or new ones and why they go there), the exact interface (exported name and signature, inputs and outputs, error shapes and the words a person sees, schema and route changes), and the test that proves it, test first where it can break. Reuse what exists, and name the helper.>
+## Tasks
+<The work of this plan as tasks. A plan holds several. Each task is one coherent piece of the result, with a short title, and says: what it does; the files it touches (real paths in this repository, or new ones and why they go there); the exact interface (exported name and signature, inputs and outputs, error shapes and the words a person sees, schema and route changes); the test that proves it, test first where it can break; and, in one line, which other task of this plan it needs first, if any. Reuse what exists, and name the helper. A task is not a pull request, a milestone or a run: one run builds the whole plan.>
 
 ## Leaves alone
 <What belongs to other plans, by title, and what in the code this plan must not touch.>
@@ -73,6 +73,7 @@ The last three sections are always there, in that order, even when they say "Non
 3. Every file you name exists, or the plan says it is new and where it goes.
 4. The last three sections are there.
 5. You wrote no file but the plan.
+6. The plan lists its tasks under `## Tasks`, and nothing in it is cut into a milestone or a pull request of its own.
 
 Then write a one-line note with the plan's path.
 

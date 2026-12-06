@@ -78,7 +78,7 @@ const OLD_READERS = [
   ['ui/routes/chat/run-events.mjs', /linkCard/],
   ['ui/public/run-status-card.mjs', /'feature'|stackedOnly/],
   ['ui/public/run-page-head.mjs', /'feature'/],
-  ['ui/public/chat/run-card.mjs', /#feature\/|bindRunLinks/],
+  ['ui/public/chat/run-line-row.mjs', /#feature\/|bindRunLinks/],   // the large run card's successor (chat flow C18)
   ['ui/public/app.js', /dataset\.held|groupHomeOf\(pipelineId, featureId/],
   ['ui/public/runs/questions-panel.css', /data-held/],
   ['ui/public/design-system/buttons-component.css', /data-ask-card-shape/],

@@ -3,8 +3,8 @@
 // pure: the column measures the page and asks this. The one place of the width rule's numbers (D12; README question 4).
 // Also the person's closed chats (D15, W46), kept in the browser under WIDGETS_KEY; the head's button is the only writer.
 
-/** The column's width; the CSS's 280px is pinned equal to it. */
-export const WIDGETS_COLUMN_W = 280;
+/** The column's width (chat flow C11: a 304px card inside a run group's outline); the CSS's 336px is pinned equal to it. */
+export const WIDGETS_COLUMN_W = 336;
 /** The width the conversation keeps beside the column (README question 4). */
 export const WIDGETS_MIN_CONVO = 480;
 /** A phone is a window this wide or less (plan 02 contract change 7). */
@@ -16,16 +16,16 @@ export const WIDGETS_CLOSED_MAX = 200;
 
 /**
  * Column or chip.
- * @param {{ count: number, thread: string|null, pageW: number, chatsW?: number, panelW?: number, winW: number,
- *   dock?: boolean, closed?: boolean }} m  `count` the widgets shown; `thread` the open chat; `pageW` the Chat page's
- *   width; `chatsW` the open Chats list's; `panelW` the open run panel slot's; `winW` the window's; `dock` the side
- *   column; `closed` the person closed the cards in this chat
+ * @param {{ count: number, thread: string|null, pageW: number, chatsW?: number, winW: number, dock?: boolean,
+ *   closed?: boolean }} m  `count` the run groups (the runs the chat follows, chat flow C11) plus the widgets shown; `thread` the open chat; `pageW` the Chat page's width; `chatsW`
+ *   the open Chats list's; `winW` the window's; `dock` the side column; `closed` the person closed the cards in this
+ *   chat
  * @returns {'none'|'column'|'chip'}
  */
-export function widgetsMode({ count, thread, pageW, chatsW = 0, panelW = 0, winW, dock = false, closed = false }) {
+export function widgetsMode({ count, thread, pageW, chatsW = 0, winW, dock = false, closed = false }) {
   if (!(count > 0) || !thread) return 'none';
   if (winW <= WIDGETS_PHONE_MAX || dock || closed) return 'chip';
-  return pageW - chatsW - panelW - WIDGETS_COLUMN_W >= WIDGETS_MIN_CONVO ? 'column' : 'chip';
+  return pageW - chatsW - WIDGETS_COLUMN_W >= WIDGETS_MIN_CONVO ? 'column' : 'chip';
 }
 
 // A storage that throws (private mode) or none at all: the list lives in memory for this page, one per storage.

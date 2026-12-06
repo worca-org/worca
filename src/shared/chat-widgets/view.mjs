@@ -5,7 +5,7 @@
 // `facts(kind, id)` answers `undefined` (not loaded yet), `null` (gone) or the facts of src/shared/chat-widgets/
 // facts.mjs: RunFacts for 'run', StepFacts for 'steps', FileFacts for 'files', GroupFacts for 'group'.
 // No text of a record is parsed: `text` and `end` are copied as given, and the painter draws them as text.
-import { CHAT_WIDGET_LIMITS } from './check.mjs';
+import { CHAT_WIDGET_LIMITS, CELL_STATES } from './check.mjs';
 
 /** README S6's one word table (W24): a run, a step, an item and a sequence member. */
 const MARKS = Object.freeze({
@@ -22,11 +22,13 @@ const MARKS = Object.freeze({
   ready: Object.freeze({ mark: 'done', word: '' }),
   'in-review': Object.freeze({ mark: 'done', word: '' }),
   merged: Object.freeze({ mark: 'done', word: '' }),
+  // Chat flow C9: a plan not yet planned, the dashed ring.
+  todo: Object.freeze({ mark: 'todo', word: '' }),
 });
 /** A sequence's one row (W25): `stopped` is a stop on a failure. */
 const GROUP_MARK = Object.freeze({ working: 'work', 'needs-you': 'ask', stopped: 'failed', done: 'done' });
 /** The order `widgetMark` picks in. */
-const MARK_ORDER = Object.freeze(['ask', 'failed', 'work', 'wait', 'done']);
+const MARK_ORDER = Object.freeze(['ask', 'failed', 'work', 'wait', 'todo', 'done']);
 /** The marks that raise a card to tier 2. */
 const LIVE_MARKS = new Set(['work', 'ask', 'failed']);
 /** D10: a step's child rows show while it works, needs the person or is paused. */
@@ -76,14 +78,59 @@ export function bindTargets(widget) {
   return out;
 }
 
-const viewRow = (mark, text, end = '', opens = null, child = false) => ({ mark, text, end, child, opens });
+/**
+ * What a widget is about (chat flow C11): its `about` (`{ run }` or `{ group }`), else the one run or run sequence all its
+ * bound rows share (a row bound to `run`, `steps` or `files` of one run is about that run; written rows do not count),
+ * else null. The column docks the widget in that run's group.
+ * @returns {{ run: string } | { group: string } | null}
+ */
+export function aboutOf(widget) {
+  const a = widget && widget.about;
+  if (a && typeof a === 'object') {
+    if (typeof a.run === 'string' && a.run) return { run: a.run };
+    if (typeof a.group === 'string' && a.group) return { group: a.group };
+  }
+  const shared = new Set(bindTargets(widget).map((t) => (t.kind === 'group' ? `group:${t.id}` : `run:${t.id}`)));
+  if (shared.size !== 1) return null;
+  const [one] = shared;
+  const at = one.indexOf(':');
+  return { [one.slice(0, at)]: one.slice(at + 1) };
+}
 
-/** A written row (W20): `state` → mark, `label` → text, `value` → end, `open` → opens. */
+/** A view row; `piece` is a written row's picture (chat flow C20), else null. */
+const viewRow = (mark, text, end = '', opens = null, child = false, piece = null) => ({ mark, text, end, child, opens, piece });
+
+const count = (v) => Number.isSafeInteger(v) && v >= 0;
+const isTime = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v));
+/**
+ * A written row's piece (chat flow C20) as the painter takes it: `{ kind: 'cells', cells }`, `{ kind: 'ring', done, total }`,
+ * `{ kind: 'changes', added, removed, files }` (`files` null when the row names none), `{ kind: 'clock', since }` or
+ * `{ kind: 'clock', until }`. A copy of the known fields only; null when the row has none, or one that does not hold.
+ */
+function pieceOf(row) {
+  const { cells, ring, changes, clock } = row;
+  if (Array.isArray(cells)) return cells.length && cells.every((c) => CELL_STATES.includes(c)) ? { kind: 'cells', cells: [...cells] } : null;
+  if (ring && typeof ring === 'object') {
+    return count(ring.done) && count(ring.total) && ring.total >= 1 && ring.done <= ring.total
+      ? { kind: 'ring', done: ring.done, total: ring.total } : null;
+  }
+  if (changes && typeof changes === 'object') {
+    return count(changes.added) && count(changes.removed)
+      ? { kind: 'changes', added: changes.added, removed: changes.removed, files: count(changes.files) ? changes.files : null } : null;
+  }
+  if (clock && typeof clock === 'object') {
+    if (isTime(clock.since)) return { kind: 'clock', since: clock.since };
+    if (isTime(clock.until)) return { kind: 'clock', until: clock.until };
+  }
+  return null;
+}
+
+/** A written row (W20): `state` → mark, `label` → text, `value` → end, `open` → opens, its picture → piece (C20). */
 function writtenRows(row) {
   const open = row.open || null;
   const opens = open && open.artifact ? { file: { run: open.artifact.run, path: open.artifact.path } }
     : open && typeof open.attachment === 'string' ? { attachment: open.attachment } : null;
-  return [{ row: viewRow(row.state ?? null, row.label, row.value ?? '', opens), source: null }];
+  return [{ row: viewRow(row.state ?? null, row.label, row.value ?? '', opens, false, pieceOf(row)), source: null }];
 }
 
 /** The view rows of one bound record row, each with the target "+N more" would open (`source`). */
@@ -119,7 +166,8 @@ function boundRows(row, b, f) {
   const group = { group: b.id };
   if (!b.each) {
     const mark = Object.hasOwn(GROUP_MARK, f.state) ? GROUP_MARK[f.state] : 'wait';
-    return [{ row: viewRow(mark, row.label ?? f.title, `${f.done} of ${f.total}`, { group: b.id }), source: group }];
+    // A growing sequence (chat flow C15) says Planning until its plans became runs, then counts its build runs.
+    return [{ row: viewRow(mark, row.label ?? f.title, f.planning ? 'Planning' : `${f.done} of ${f.total}`, { group: b.id }), source: group }];
   }
   return (Array.isArray(f.members) ? f.members : []).map((m) => {
     const { mark, word } = stateMark(m.state);
@@ -148,6 +196,7 @@ function subLine(records, rows, facts) {
   if (records.length === 1 && binds[0] && binds[0].kind === 'group' && binds[0].each) {
     const g = facts('group', binds[0].id);
     if (!g) return '';
+    if (g.planning) return 'Planning';
     return g.total === 1 ? '1 run' : `${g.total} runs, one after another`;
   }
   if (records.length && binds.every((b) => b && b.kind === 'files')) {
@@ -167,7 +216,8 @@ function subLine(records, rows, facts) {
  * @param {object} widget  a stored record (README S3)
  * @param {(kind: string, id: string) => any} facts  undefined = not loaded yet, null = gone
  * @param {{ holds?: object, folded?: boolean }} [opts]  the stored column's holds; whether the card is folded
- * @returns {{ id, title, sub: string, folded: boolean, rows: object[], more: number,
+ * @returns {{ id, title, sub: string, folded: boolean,
+ *   rows: Array<{ mark, text, end, child, opens, piece: null|{ kind: 'cells'|'ring'|'changes'|'clock' } }>, more: number,
  *   moreOpens: null|{run:string}|{group:string}, buttons: Array<{id,label,state}> }}
  */
 export function widgetView(widget, facts, { holds = {}, folded = false } = {}) {
@@ -206,7 +256,7 @@ export function widgetTier(view) {
   return (view && Array.isArray(view.rows) ? view.rows : []).some((r) => LIVE_MARKS.has(r.mark)) ? 2 : 3;
 }
 
-/** The first of ask, failed, work, wait, done that a row carries; else null. */
+/** The first of ask, failed, work, wait, todo, done that a row carries; else null. */
 export function widgetMark(view) {
   const marks = new Set((view && Array.isArray(view.rows) ? view.rows : []).map((r) => r && r.mark));
   return MARK_ORDER.find((m) => marks.has(m)) ?? null;

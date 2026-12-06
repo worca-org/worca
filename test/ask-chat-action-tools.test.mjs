@@ -44,7 +44,7 @@ function tools({ pin = null, composer = false } = {}) {
       },
     },
     prState: (id) => (id === 'aaaa0005' ? { url: 'https://x/pull/9' } : null),
-    resumeBlocker: (r) => (r.id === 'aaaa0004' ? 'the run reached its cost limit ($5.00) — ask the user to press Resume on the run card to confirm' : null),
+    resumeBlocker: (r) => (r.id === 'aaaa0004' ? 'the run reached its cost limit ($5.00) — ask the user to press Resume on the run\'s card beside the chat to confirm' : null),
     directionMaxChars: 50,
   };
   const t = createAskTools({ limits: ASK_LIMITS, lookupPipelineRow: (_k, id) => ROWS[id] || null, findPipelineRowById: (id) => ROWS[id] || null,
@@ -116,7 +116,7 @@ test('run controls: refuse what the row shows, pass a live run id through, and o
       assert.deepEqual((await call('resume_run', { runId: 'aaaa0002' })).requested, { kind: 'resume', runId: 'aaaa0002' });
       assert.equal((await call('resume_run', { runId: 'aaaa0003' })).ok, true, 'an interrupted run resumes');
       assert.deepEqual(await call('resume_run', { runId: 'aaaa0001' }), { ok: false, error: 'the run is running; only a paused or interrupted run can be resumed' });
-      assert.deepEqual(await call('resume_run', { runId: 'aaaa0004' }), { ok: false, error: 'the run reached its cost limit ($5.00) — ask the user to press Resume on the run card to confirm' });
+      assert.deepEqual(await call('resume_run', { runId: 'aaaa0004' }), { ok: false, error: 'the run reached its cost limit ($5.00) — ask the user to press Resume on the run\'s card beside the chat to confirm' });
       assert.match((await call('resume_run', { runId: 'aaaa0009' })).error, /archived/);
     } },
     { name: 'propose_stop_run', run: async () => {
@@ -152,7 +152,7 @@ test('resumeBlocker: the child names what only the user can confirm (the parent 
   const r = { id: 'aaaa0002', total_cost_usd: 6 };
   assert.equal(resumeBlocker(r, { budget: () => ({ blocked: true, pipelineLimitUsd: null }), override: () => false }), 'the total cost limit is reached — no Resume gets past it until the user raises or clears it in Settings',
     'resumeRun refuses every resume past the total limit: never "press Resume"');
-  assert.equal(resumeBlocker(r, { budget: () => ({ blocked: false, pipelineLimitUsd: 5 }), override: () => false }), 'the run reached its cost limit ($5.00) — ask the user to press Resume on the run card to confirm');
+  assert.equal(resumeBlocker(r, { budget: () => ({ blocked: false, pipelineLimitUsd: 5 }), override: () => false }), 'the run reached its cost limit ($5.00) — ask the user to press Resume on the run\'s card beside the chat to confirm');
   assert.equal(resumeBlocker(r, { budget: () => ({ blocked: false, pipelineLimitUsd: 5 }), override: () => true }), null, 'an override is already set');
   assert.equal(resumeBlocker({ ...r, total_cost_usd: 1 }, { budget: () => ({ blocked: false, pipelineLimitUsd: 5 }), override: () => false }), null);
   assert.equal(resumeBlocker(r, { budget: () => { throw new Error('db'); }, override: () => false }), null, 'a failed read never blocks: the parent checks');
@@ -181,7 +181,7 @@ test('the project ids the chat offers skip the user-only ones (a project overrid
 });
 
 test('resumeBlocker: a run AT its cost limit is blocked, like resumeRun\'s own >= check (refine cycle 2 mutation killer)', () => {
-  assert.equal(resumeBlocker({ id: 'aaaa0002', total_cost_usd: 5 }, { budget: () => ({ blocked: false, pipelineLimitUsd: 5 }), override: () => false }), 'the run reached its cost limit ($5.00) — ask the user to press Resume on the run card to confirm');
+  assert.equal(resumeBlocker({ id: 'aaaa0002', total_cost_usd: 5 }, { budget: () => ({ blocked: false, pipelineLimitUsd: 5 }), override: () => false }), 'the run reached its cost limit ($5.00) — ask the user to press Resume on the run\'s card beside the chat to confirm');
 });
 
 test('resume_run\'s description never sends the user to press Resume past the total cost limit — no Resume gets past it (refine cycle 3 mutation killer)', () => {
@@ -190,4 +190,5 @@ test('resume_run\'s description never sends the user to press Resume past the to
   assert.ok(askUser.length > 0, d);
   assert.doesNotMatch(askUser, /total cost limit/);
   assert.match(d, /total cost limit is reached no resume starts/);
+  assert.ok(d.includes('ask the user to press Resume on the run\'s card beside the chat.'), 'chat flow C18: no large run card any more');
 });

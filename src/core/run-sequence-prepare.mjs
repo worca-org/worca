@@ -3,7 +3,8 @@
 // workflowPlanRefusal where a member has a plan. The shared run settings are checked here, before anything is written
 // (deps.checkShared: the static checks POST /api/run makes), because a fired member's ticket skips some of them
 // (the overlay and strict tags) and a bad one would fail every member and every Retry. Nothing here knows which
-// workflow wrote a plan.
+// workflow wrote a plan. Plans first (chat flow C15): `plansFirst` in place of `members` makes one member, the planning
+// run, and a Grow whose build workflow (the top-level `workflowId`) gets every check a member's workflow gets.
 import { basename } from 'node:path';
 import { planForTicket as stagePlan } from './run-plan-start.mjs';
 import { newSequenceId, removeSequenceFiles, sequenceFilesDir, SEQUENCE_LIMITS } from './run-sequences.mjs';
@@ -25,9 +26,27 @@ const given = (v) => v !== undefined && v !== null;
 const hasBrief = (m) => given(m.prompt) && !(typeof m.prompt === 'string' && !m.prompt.trim());
 const dependsOf = (m) => (!given(m.dependsOn) ? [] : Array.isArray(m.dependsOn) ? [...m.dependsOn] : [m.dependsOn]);
 
-/** The first structural refusal of the input, or null. */
+const PLANS_FIRST_KEYS = new Set(['workflowId', 'prompt', 'title']);
+
+/** The first refusal of a `plansFirst` input (C15), or null. */
+function plansFirstRefusal(input) {
+  if (given(input.members)) return 'Give members or plansFirst, not both.';
+  const pf = input.plansFirst;
+  if (!pf || typeof pf !== 'object' || Array.isArray(pf)) return 'plansFirst must be an object.';
+  for (const key of Object.keys(pf)) if (!PLANS_FIRST_KEYS.has(key)) return `plansFirst: unknown field "${key}"`;
+  if (typeof pf.workflowId !== 'string' || !pf.workflowId) return 'plansFirst needs the workflowId of the workflow that plans.';
+  if (typeof pf.prompt !== 'string' || !pf.prompt.trim()) return 'plansFirst needs a prompt.';
+  if (pf.prompt.length > SEQUENCE_LIMITS.brief) {
+    return `The planning run's brief is too long (${fmt(pf.prompt.length)} characters; the limit is ${fmt(SEQUENCE_LIMITS.brief)}).`;
+  }
+  if (given(pf.title) && !titleOk(pf.title)) return `plansFirst.title must be 1 to ${SEQUENCE_LIMITS.title} characters.`;
+  return null;
+}
+
+/** The first structural refusal of the input, or null. With `plansFirst` the one-member rule lets its one member through. */
 function shapeRefusal(input) {
   if (!titleOk(input.title)) return `A run sequence needs a title of 1 to ${SEQUENCE_LIMITS.title} characters.`;
+  if (given(input.plansFirst)) return plansFirstRefusal(input);
   const members = Array.isArray(input.members) ? input.members : [];
   if (members.length < SEQUENCE_LIMITS.min || members.length > SEQUENCE_LIMITS.max) {
     return `A run sequence has ${SEQUENCE_LIMITS.min} to ${SEQUENCE_LIMITS.max} runs; this one has ${members.length}.`;
@@ -57,10 +76,39 @@ export function firedWorkflowRefusal(workflowId) {
   return validateMemoryScope({ workflowId, memoryScope: null });
 }
 
+/** The sentence for a planning workflow no step of which writes the plan index (C15): the door's, and Plan again's. */
+export function leavesNoPlansRefusal(template, workflowId) {
+  const name = template && typeof template.name === 'string' && template.name ? template.name : workflowId;
+  return `The workflow "${name}" leaves no plan index (plans.json), so nothing can be built from it.`;
+}
+
+/**
+ * One member's stored request (C3), its plan staged under sequenceFilesDir(id, k) when it has one: the request literal
+ * prepareRunSequence builds, shared with run-sequence-grow.mjs (C15). `overlay` rides only a member on the sequence's
+ * own workflow (the caller decides); `sourceBranch` only member 1's (or a growth's first build run's). The caller
+ * removes what was staged when it refuses.
+ * @returns {Promise<{ ok: true, request: object } | { ok: false, error: string }>} error = `Run {k}: …`
+ */
+export async function memberRequest({ id, k, n = k, title, workflowId, member, common = {}, overlay = null, projectDir, projectKey, actor = null,
+  sourceBranch = null }, { planForTicket = stagePlan } = {}) {
+  const m = member && typeof member === 'object' ? member : {};
+  const request = { projectDir, title, workflowId, ...common,
+    ...(given(overlay) ? { overlay } : {}),
+    ...(given(m.plan) ? { plan: m.plan } : { prompt: m.prompt }),
+    internal: actor ? { startedBy: actor } : {} };
+  if (sourceBranch) request.sourceBranch = sourceBranch;
+  if (!given(m.plan)) return { ok: true, request };
+  const r = await planForTicket(request, sequenceFilesDir(id, k), { projectDir, projectKey, workspaceId: null });
+  return r.ok ? { ok: true, request: r.request } : { ok: false, error: `Run ${n}: ${r.error}` };
+}
+
 /**
  * Check a sequence, mint its id and stage its plans (CC3). `deps` = { projectDirOf(key), workModeOf(projectDir),
  * currentBranch(projectDir), branchExists(projectDir, ref), readWorkflow(id), scopePrOpen(projectDir), workflowPlanRefusal,
- * planForTicket, checkShared?, runnableRefusal? }; workflowPlanRefusal and planForTicket default to plan 03's.
+ * planForTicket, checkShared?, runnableRefusal?, leavesPlans? }; workflowPlanRefusal and planForTicket default to plan 03's.
+ * readWorkflow(id) answers the workflow as the run will use it (the live version under workflowTests, never the draft row:
+ * every check below reads it), or null when it is gone.
+ * leavesPlans(template) answers whether a plansFirst's planning workflow leaves a plan index (C15; absent: it does).
  * runnableRefusal(id) answers why the start would refuse a workflow (archived, a disabled plugin's, an invalid graph) as
  * { error, code }, or null; a workflow that is gone (code NOT_FOUND) answers its own sentence alone. checkShared({ shared, projectDir, workflow, workflows, askLink, actor }) answers { shared } (the checked settings
  * every member carries) or { error, status?, code?, fields? }; without it the settings are copied as sent. The first refusal answers (the route answers it 400, or its
@@ -82,9 +130,15 @@ export async function prepareRunSequence(input, deps) {
     return fail(`The branch ${inp.sourceBranch} does not exist in ${basename(projectDir)}.`);
   }
 
-  const members = inp.members.map((m, i) => ({ k: i + 1, m, workflowId: given(m.workflowId) ? m.workflowId : inp.workflowId }));
+  const pf = given(inp.plansFirst) ? inp.plansFirst : null;
+  const members = pf
+    ? [{ k: 1, m: { title: given(pf.title) ? pf.title : `Plan: ${trimmed(inp.title)}`.slice(0, SEQUENCE_LIMITS.title), prompt: pf.prompt },
+      workflowId: pf.workflowId }]
+    : inp.members.map((m, i) => ({ k: i + 1, m, workflowId: given(m.workflowId) ? m.workflowId : inp.workflowId }));
+  // Plans first: the build workflow names no member yet, and gets every check a member's workflow gets (C15).
+  const workflowIds = [...members.map((x) => x.workflowId), ...(pf ? [inp.workflowId] : [])];
   const templates = new Map();
-  for (const { workflowId } of members) {
+  for (const workflowId of workflowIds) {
     if (templates.has(workflowId)) continue;
     const tpl = typeof workflowId === 'string' && workflowId ? await deps.readWorkflow(workflowId) : null;
     if (!tpl) return fail(`The workflow "${workflowId ?? ''}" no longer exists. Pick another one.`);
@@ -97,9 +151,17 @@ export async function prepareRunSequence(input, deps) {
     const why = workflowPlanRefusal(templates.get(workflowId));
     if (why) return fail(`Run ${k}: ${why}`);
   }
+  if (pf) {
+    const why = workflowPlanRefusal(templates.get(inp.workflowId));
+    if (why) return fail(why);
+    const planning = templates.get(pf.workflowId);
+    if (typeof deps.leavesPlans === 'function' && !(await deps.leavesPlans(planning))) return fail(leavesNoPlansRefusal(planning, pf.workflowId));
+  }
   const pr = inp.pr && typeof inp.pr === 'object' ? inp.pr : {};
   if (given(pr.open) && !PR_OPEN.includes(pr.open)) return fail(`pr.open must be one of ${PR_OPEN.join(' | ')}`);
   if (given(pr.mode) && !PR_MODE.includes(pr.mode)) return fail(`pr.mode must be one of ${PR_MODE.join(' | ')}`);
+  // Stacked would open a pull request for the planning run alone (C15).
+  if (pf && pr.mode === 'stacked') return fail('Plans first opens one pull request at the end.');
 
   const sourceBranch = given(inp.sourceBranch) ? inp.sourceBranch : await deps.currentBranch(projectDir);
   // A detached HEAD names no branch: nothing to build on, and run_sequences.source_branch is NOT NULL.
@@ -127,21 +189,14 @@ export async function prepareRunSequence(input, deps) {
   try {
     for (const { k, m, workflowId } of members) {
       const title = trimmed(m.title);
-      const request = { projectDir, title, workflowId, ...common,
-        ...(given(shared.overlay) && workflowId === inp.workflowId ? { overlay: shared.overlay } : {}),
-        ...(given(m.plan) ? { plan: m.plan } : { prompt: m.prompt }),
-        internal: actor ? { startedBy: actor } : {} };
-      if (k === 1) request.sourceBranch = sourceBranch;
-      let staged = request;
-      if (given(m.plan)) {
-        const r = await planForTicket(request, sequenceFilesDir(id, k), { projectDir, projectKey, workspaceId: null });
-        if (!r.ok) {
-          removeSequenceFiles(id);
-          return fail(`Run ${k}: ${r.error}`);
-        }
-        staged = r.request;
+      const r = await memberRequest({ id, k, title, workflowId, member: m, common, projectDir, projectKey, actor,
+        overlay: given(shared.overlay) && workflowId === inp.workflowId ? shared.overlay : null, sourceBranch: k === 1 ? sourceBranch : null },
+      { planForTicket });
+      if (!r.ok) {
+        removeSequenceFiles(id);
+        return fail(r.error);
       }
-      prepared.push({ title, request: staged, dependsOn: dependsOf(m) });
+      prepared.push({ title, request: r.request, dependsOn: dependsOf(m) });
     }
   } catch (err) {
     removeSequenceFiles(id);
@@ -150,5 +205,6 @@ export async function prepareRunSequence(input, deps) {
   return { ok: true, prepared: {
     id, title: trimmed(inp.title), projectKey, projectDir, sourceBranch, pr: { open: prOpen, mode: given(pr.mode) ? pr.mode : 'one' },
     members: prepared, askThreadId: inp.askThreadId || null, askCardId: inp.askCardId || null, actor,
+    ...(pf ? { grow: { v: 1, workflowId: inp.workflowId, shared: common, ...(given(shared.overlay) ? { overlay: shared.overlay } : {}), state: 'pending' } } : {}),
   } };
 }

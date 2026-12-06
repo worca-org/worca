@@ -9,8 +9,9 @@
 // its placed graph needs. The transcript never scrolls sideways, its gutter is --chat-scrollbar-w with the dock fade
 // stopping at it, scrollers inside it keep the page's scrollbar-color (native bars), and its thumb (read from pixels)
 // is at least --chat-thumb-min long, proportional above that, inset at rest and wider on hover. A chat with two widgets
-// (plan 02, 02-3; the Labs flag chatWidgets on): the column is 280px, the conversation keeps 480px, and the head's Widgets
-// button folds it to the chip above the composer and back.
+// that follows two runs (plan 02, 02-3; chat flow C10-C12): the column is 336px, a chat following one working and one
+// finished run shows two run groups above the widgets, the working one first, the conversation keeps 480px, and the
+// head's Widgets button folds it to the chip above the composer and back.
 // The Chat home: the heading's top at 22% of the home's own height (22–28% of the content area), the stack top-aligned
 // and still across the feature tabs, no stacking context or containing block on the home, the same spacer on the Design
 // start, the composer's menu fitting under it at its cap, and no home stack in the 360/440 px side column. Mock mode:
@@ -64,7 +65,6 @@ try {
   await mkdir(WH, { recursive: true });
   const REAL_ENV = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };   // Chrome keeps the real HOME, as verify-ask-forms does
   Object.assign(process.env, { HOME: home, USERPROFILE: home, WORCA_HOME: WH, WORCA_TEST_ALLOW_HOME_FALLBACK: '1' });
-  process.env.WORCA_FLAGS = 'chatWidgets';   // the widgets column (plan 02, 02-3), for the child's server too
   const port = await freePort();   // never the inherited PORT (the host app's 4317)
   const childEnv = { ...process.env };
   delete childEnv.FORCE_COLOR; delete childEnv.PORT;
@@ -102,7 +102,7 @@ try {
   const { projectKey } = await import(pathToFileURL(path.join(ROOT, 'src/core/store.mjs')).href);
   const key = projectKey(proj);
   const LOREM = 'The login form posts to /api/session and the handler compares the hash. '.repeat(6);
-  // Chat A — every message card kind next to text: the live run card, a command card, a files card, an applied change
+  // Chat A — every message card kind next to text: the run's line (chat flow C18), a command card, a files card, an applied change
   // and a stub; enough text rows above them that the transcript scrolls at 1440 × 900 (Jump to latest needs a scroll).
   const a = store.createThread({ title: 'Layout: cards' });
   for (let i = 0; i < 6; i += 1) {
@@ -183,6 +183,21 @@ try {
   const wgCount = wgDoc && Array.isArray(wgDoc.widgets) ? wgDoc.widgets.length : 0;
   check('the widget chat holds two widgets', wgCount === 2, JSON.stringify(wgDoc));
   if (wgCount < 2) await shutdown(1);
+  // The widget chat also follows two runs (chat flow C10-C12), each its own run group above the widgets: the mock run
+  // above, which waits at Clarify (working), and a second one with no human in the loop, which runs to its end
+  // (finished). The follows route reads the links and the runs' stored rows.
+  const finished = await api('/api/run', { projectDir: proj, prompt: 'Tidy the login copy', workflowId: 'wf_default', mock: true, humanInLoop: false });
+  let donePid = null;
+  for (let i = 0; i < 400 && !donePid && finished && finished.runId; i += 1) {
+    const r = await api(`/api/runs?projectDir=${encodeURIComponent(proj)}`).catch(() => null);
+    const live = r && Array.isArray(r.live) ? r.live.find((x) => x.runId === finished.runId) : null;
+    const row = !live && r && Array.isArray(r.pipelines) ? r.pipelines.find((p) => p.id !== pipelineId && p.status === 'done') : null;
+    if (row) donePid = row.id; else await sleep(150);
+  }
+  check('a chat following one working and one finished run: the finished mock run ended', !!donePid, JSON.stringify(finished));
+  if (!donePid) await shutdown(1);
+  store.linkRun(wg.id, { runId, pipelineId, status: 'running' });
+  store.linkRun(wg.id, { runId: finished.runId, pipelineId: donePid, status: 'done' });
 
   // ---- chrome + cdp (verify-run-monitor-cdp.mjs). Scrollbars stay drawn: the proof measures classic ones.
   profile = await mkdtemp(path.join(tmpdir(), 'worca-chatlayout-profile-'));
@@ -309,8 +324,9 @@ try {
         pans: wf && z <= 0.3 + 1e-6 && r - l + 2 * 24 * z > R(w).w - 54 + 1,
         graphH: drawn.length ? Math.max(...drawn.map((x) => x.b)) - Math.min(...drawn.map((x) => x.t)) : 0 });
     }
-    const dot = page.querySelector('.chat-rc .ask-rc-head > .status-dot'), ttl = page.querySelector('.chat-rc .ask-rc-head > .ask-rc-title');
-    if (dot && ttl) out.head = { dot: R(dot).cy, title: R(ttl).cy, chip: !!page.querySelector('.chat-rc .ask-rc-head > .kind-chip:not([hidden])') };
+    // A run in the conversation is one line (chat flow C18): its dot on the title's line, and no large run card anywhere.
+    const dot = page.querySelector('.rpc-run-line .rpc-line > .status-dot'), ttl = page.querySelector('.rpc-run-line .rpc-line > .rpc-line-title');
+    if (dot && ttl) out.head = { dot: R(dot).cy, title: R(ttl).cy, old: !!page.querySelector('.chat-rc, .ask-rc') };
     const msgs = page.querySelectorAll('.ask-transcript-col > .ask-msg');
     if (msgs.length) out.last = R(msgs[msgs.length - 1]);
     // Corners inside a card: none past the card's own 8px, none a pill (radius ≥ half the short side on a non-square box
@@ -367,9 +383,9 @@ try {
   if (!(await patchProject({ 'chat.sourceBranch': 'require' }))) throw new Error('could not set chat.sourceBranch to require');
 
   const near = (x, y, tol) => Math.abs(x - y) <= tol;
-  const THREADS = [['cards', a.id, '.chat-rc .chat-rc-well .gv-world .node'], ['proposal', b.id, '.rpc-card .rpc-pick-branch'],
+  const THREADS = [['cards', a.id, '.rpc-run-line .rpc-line[data-line="started"] .rpc-line-title'], ['proposal', b.id, '.rpc-card .rpc-pick-branch'],
     ['workflows', c.id, '.ask-wfcard .gv-well .gv-world .node'], ['wide', wide.id, '.ask-md table'],
-    ['long', long.id, '.ask-transcript-col > .ask-msg:last-child'], ['widgets', wg.id, '[data-chat-page] > .chat-widgets > section.chat-widget']];
+    ['long', long.id, '.ask-transcript-col > .ask-msg:last-child'], ['widgets', wg.id, '[data-chat-page] > .chat-widgets > .chat-run-group + .chat-run-group']];
   const CARDLESS = ['wide', 'long', 'widgets'];
   // The widgets column and the chip (plan 02, 02-3): the column's and the conversation's widths, the chip's place.
   const TOGGLE = '.chat-widgets-toggle';
@@ -378,8 +394,11 @@ try {
     const col = R(page.querySelector(':scope > .chat-widgets')), convo = R(page.querySelector(':scope > .chat-convo'));
     const chip = page.querySelector('.chat-dock .ask-composer > .chat-widgets-chip'), box = R(page.querySelector('.chat-dock .ask-composer-box'));
     const cb = chip && !chip.hidden ? R(chip) : null;
+    const groups = [...page.querySelectorAll(':scope > .chat-widgets > .chat-run-group')];
     return { mode: page.dataset.widgets, colW: col ? col.width : 0, convoW: convo ? convo.width : 0,
       cards: page.querySelectorAll(':scope > .chat-widgets > section.chat-widget').length,
+      groups: groups.map((g) => ({ folded: g.dataset.folded === 'true', first: g === page.querySelector(':scope > .chat-widgets').firstElementChild,
+        card: !!g.querySelector(':scope > section.chat-run-card:not([hidden])') })),
       chip: cb && cb.height > 0 ? { t: cb.top, b: cb.bottom, l: cb.left, r: cb.right } : null, box: box ? { t: box.top, l: box.left, r: box.right } : null };
   })()`;
   const pressToggle = async () => {
@@ -425,9 +444,8 @@ try {
           wf.every((x) => x.well.h <= Math.min(480, Math.max(220, Math.ceil(x.graphH + (2 * 24 + 12) * x.z))) + 1), JSON.stringify(wf.map((x) => ({ h: x.well.h, graphH: x.graphH, z: x.z }))));
       }
       check(`${w}px ${t}: every well is centred on the column`, m.wells.every((x) => near(x.well.cx, m.col.cx, 0.5)), JSON.stringify(m.wells.map((x) => x.well.cx)) + ` vs ${m.col.cx}`);
-      if (t === 'cards') check(`${w}px ${t}: the run card hosts a graph`, m.wells.length >= 1 && !!m.head);
-      if (m.head) check(`${w}px ${t}: the run card dot is centred on its title line (≤1px)`, near(m.head.dot, m.head.title, 1), `${m.head.dot} vs ${m.head.title}`);
-      if (m.head) check(`${w}px ${t}: a single run's head has no kind chip`, !m.head.chip);
+      if (t === 'cards') check(`${w}px ${t}: the run is one line, and no large run card is drawn`, !!m.head && !m.head.old);
+      if (m.head) check(`${w}px ${t}: the run line's dot is centred on its title line (≤1px)`, near(m.head.dot, m.head.title, 1), `${m.head.dot} vs ${m.head.title}`);
       check(`${w}px ${t}: the composer and the column share one centre`, near(m.composer.cx, m.col.cx, 0.5), `${m.composer.cx} vs ${m.col.cx}`);
       check(`${w}px ${t}: nothing under the composer at the pinned bottom`, m.scrollGap > 1 || m.last.b <= m.dock.t - m.fade + 1, `${m.last.b} > ${m.dock.t - m.fade}`);
       check(`${w}px ${t}: no pill and no corner past the card's inside a chat card`, m.radii.length === 0, m.radii.join(', '));
@@ -467,7 +485,9 @@ try {
       if (t === 'widgets') {
         const w0 = await ev(WIDGETS);
         check(`${w}px ${t}: the widgets column shows both cards`, w0.mode === 'column' && w0.cards === 2, JSON.stringify(w0));
-        check(`${w}px ${t}: the widgets column is 280px`, near(w0.colW, 280, 0.5), JSON.stringify(w0));
+        check(`${w}px ${t}: the widgets column is 336px`, near(w0.colW, 336, 0.5), JSON.stringify(w0));
+        check(`${w}px ${t}: a chat following one working and one finished run shows two run groups first, the working one open, the finished one folded`,
+          w0.groups.length === 2 && w0.groups[0].first && w0.groups.every((g) => g.card) && !w0.groups[0].folded && w0.groups[1].folded, JSON.stringify(w0.groups));
         check(`${w}px ${t}: the conversation keeps at least 480px beside the widgets`, w0.convoW >= 480, JSON.stringify(w0));
         const pressed = await pressToggle();
         const folded = pressed && await until(`document.querySelector('[data-chat-page]').dataset.widgets === 'chip'`);
@@ -482,7 +502,7 @@ try {
         const back = await pressToggle() && await until(`document.querySelector('[data-chat-page]').dataset.widgets === 'column'`);
         await settle(`${w} ${t} column`);
         const w2 = await ev(WIDGETS);
-        check(`${w}px ${t}: a second press brings the column back`, !!back && w2.mode === 'column' && near(w2.colW, 280, 0.5) && !w2.chip, JSON.stringify(w2));
+        check(`${w}px ${t}: a second press brings the column back`, !!back && w2.mode === 'column' && near(w2.colW, 336, 0.5) && !w2.chip, JSON.stringify(w2));
       }
       if (t === 'cards') {
         // Scroll up the way a reader does (a wheel over the transcript), so the panel unpins and shows the pill.
@@ -493,8 +513,8 @@ try {
         check(`${w}px ${t}: Jump to latest sits in the band above the dock, on the column's centre`,
           !!j && j.b <= s.dock.t + 1 && j.t >= s.dock.t - s.fade - 1 && near(j.cx, s.col.cx, 0.5), JSON.stringify({ j, dock: s.dock.t, fade: s.fade, col: s.col.cx }));
         await shot(`${LABEL}-${t}-${w}-scrolled.png`);
-        // The run card itself, its graph well in view: the before/after pair for the well's width.
-        await ev(`document.querySelector('.chat-rc').scrollIntoView({ block: 'start' }); 1`);
+        // The run's line itself, in view.
+        await ev(`document.querySelector('.rpc-run-line').scrollIntoView({ block: 'start' }); 1`);
         await settle('card'); await sleep(250);
         await shot(`${LABEL}-${t}-${w}-card.png`);
       }

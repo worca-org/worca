@@ -136,6 +136,26 @@ test('POST with a title stores it trimmed (over-long 400); GET one: 400 on shape
   ]);
 });
 
+test('chat flow C4: a chat that read outside text never says so to the browser: GET one, the lists, a PATCH and a POST leave readOutside out', async () => {
+  const store = await import('../src/core/ask/store.mjs');
+  const { thread } = await (await post('/api/ask/threads', {})).json();
+  assert.equal(Object.hasOwn(thread, 'readOutside'), false, 'the POST');
+  store.markReadOutside(thread.id);
+  assert.ok(store.getThread(thread.id).readOutside, 'precondition: the server knows');
+  const one = await (await fetch(`${base}/api/ask/threads/${thread.id}`)).json();
+  assert.equal(Object.hasOwn(one.thread, 'readOutside'), false, 'GET one');
+  for (const q of ['?limit=50', '?show=all', '?q=' + encodeURIComponent('')]) {
+    const list = await (await fetch(`${base}/api/ask/threads${q}`)).json();
+    const row = list.threads.find((t) => t.id === thread.id);
+    assert.ok(row, q);
+    assert.equal(Object.hasOwn(row, 'readOutside'), false, q);
+  }
+  const renamed = await (await patch(`/api/ask/threads/${thread.id}`, { title: 'Read outside' })).json();
+  assert.equal(Object.hasOwn(renamed.thread, 'readOutside'), false, 'PATCH title');
+  const pinned = await (await patch(`/api/ask/threads/${thread.id}`, { pinned: true })).json();
+  assert.equal(Object.hasOwn(pinned.thread || {}, 'readOutside'), false, 'PATCH pinned');
+});
+
 test('PATCH title: renames within 120 chars; empty, unknown and a PATCH naming none of title/scope/model are rejected', async () => {
   await checkRows([
     { name: 'PATCH renames within 120 chars; empty and unknown rejected', run: async () => {

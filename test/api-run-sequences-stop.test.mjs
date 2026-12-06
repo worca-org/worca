@@ -48,6 +48,7 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   mod = await import('../ui/server.mjs'); // imported => no port bind, no scheduler timer
+  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });   // no flag gates the chat's reply to a card's run: off in this HOME
   ({ runs } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   store = await import('../src/core/ask/store.mjs');
@@ -302,6 +303,185 @@ test('the verbs\' routes: 404 for an unknown sequence before any write, 400 for 
     { status: 400, body: { error: 'invalid askThreadId or askCardId' } });
   assert.deepEqual(await post(`/api/run-sequences/${line.id}/skip`, { askThreadId: line.link.askThreadId }),
     { status: 400, body: { error: 'askThreadId and askCardId must be provided together' } });
+});
+
+// Chat flow C15: a growing sequence's growth stop, seeded as the grow pass leaves it (member 1 done, grow held or failed).
+// Member 1's request names the shipped planning workflow (wf_plans), as a door's request does: Plan again reads it.
+let growN = 0;
+async function grownStop(grow) {
+  const seq = await import('../src/core/run-sequences.mjs');
+  const { markTicketFired } = await import('../src/core/scheduler.mjs');
+  const { seedPipelineRow } = await import('./helpers/db-seed.mjs');
+  const thread = store.createThread();
+  const made = seq.createRunSequence({ id: seq.newSequenceId(), title: 'Grown accounts', projectKey: gitKey, projectDir: dir, sourceBranch: branch,
+    pr: {}, askThreadId: thread.id, grow: { v: 1, workflowId: 'wf_build_plan', shared: {}, ...grow },
+    members: [{ title: 'Plan accounts', request: { projectDir: dir, title: 'Plan accounts', workflowId: 'wf_plans', prompt: 'Plan it', mock: true }, dependsOn: [] }] });
+  const pid = `6a${(++growN).toString(16).padStart(6, '0')}`;
+  seedPipelineRow({ id: pid, projectKey: gitKey, title: 'Plan accounts', status: 'done', startedAt: new Date().toISOString() });
+  const ticket = made.members[0].ticketId;
+  markTicketFired(ticket, { pipelineId: pid });
+  seq.noteMemberPipeline(ticket, pid);
+  return { id: made.id, threadId: thread.id, ticket, pid };
+}
+const GROW_SENTENCES = [
+  [{ state: 'held', reason: 'open-plans', plans: 3, open: [{ id: 'billing', title: 'Billing' }] },
+    '“Plan accounts” has 3 plans. 1 still have open points: Billing. Build anyway, or plan again.'],
+  [{ state: 'failed', reason: 'no-plans', text: 'The plan index of run 6a lists no plans.' }, '“Plan accounts” wrote no plans: The plan index of run 6a lists no plans.'],
+  [{ state: 'failed', reason: 'too-many', text: 'It wrote 22 plans; a run sequence builds at most 19 after its planning run.' },
+    '“Plan accounts”: It wrote 22 plans; a run sequence builds at most 19 after its planning run.'],
+  [{ state: 'failed', reason: 'refused', text: 'Run 3: no such workflow.' }, 'The plans of “Plan accounts” could not be queued: Run 3: no such workflow.'],
+];
+
+test('chat flow C15: each growth stop is told once, its sentence in the notice and on the card (grow, text); never "It was the last run."', async () => {
+  for (const [grow, sentence] of GROW_SENTENCES) {
+    const s = await grownStop(grow);
+    await routes.noteSequenceStatesNow();
+    const notice = await until(() => stopNotices().find((n) => n.ticketId === s.ticket));
+    assert.equal(notice.message, sentence, grow.reason);
+    assert.equal(notice.title, 'Grown accounts');
+    const [card] = stopCards(s.threadId);
+    assert.deepEqual([card.card.grow, card.card.text, card.card.reason, card.card.position], [true, sentence, grow.reason, 1], grow.reason);
+    assert.equal(getDb().prepare('SELECT stop_key FROM run_sequences WHERE id = ?').get(s.id).stop_key, `grow:${grow.reason}:${s.ticket}`);
+    await routes.noteSequenceStatesNow();   // told once
+    assert.equal(stopNotices().filter((n) => n.ticketId === s.ticket).length, 1);
+    assert.equal(stopCards(s.threadId).length, 1);
+  }
+});
+
+test('chat flow C15: a planning run that failed is told with its head only, never "It was the last run." (nothing waits after it but its plans)', async () => {
+  const s = await grownStop({ state: 'pending' });
+  getDb().prepare("UPDATE pipelines SET status = 'error' WHERE id = ?").run(s.pid);
+  await routes.noteSequenceStatesNow();
+  const notice = await until(() => stopNotices().find((n) => n.ticketId === s.ticket));
+  assert.equal(notice.message, '“Plan accounts” failed.');
+  const [card] = stopCards(s.threadId);
+  assert.equal(card.card.planning, true);
+});
+
+test('chat flow C15: Build anyway from the card answers it "build" and resolves the notice; on another stop it is 409, and Skip has nothing to build', async () => {
+  const s = await grownStop(GROW_SENTENCES[0][0]);
+  await routes.noteSequenceStatesNow();
+  const [card] = stopCards(s.threadId);
+  const skip = await post(`/api/run-sequences/${s.id}/skip`, {});
+  assert.deepEqual(skip, { status: 409, body: { error: 'Nothing to build without its plans. Plan again or cancel the rest.' } });
+  // The seeded planning run wrote no index: Build anyway is applied, and the growth then stops for no plans.
+  const r = await post(`/api/run-sequences/${s.id}/build`, { askThreadId: s.threadId, askCardId: card.id });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.view.grow.state, 'failed');
+  const answered = stopCards(s.threadId).find((b) => b.id === card.id);
+  assert.deepEqual([answered.state, answered.card.result.verb], ['applied', 'build']);
+  assert.ok(stopNotices().find((n) => n.ticketId === s.ticket && n.message.includes('has 3 plans')).resolvedAt, 'the notice is resolved');
+  const again = await post(`/api/run-sequences/${s.id}/build`, {});
+  assert.deepEqual(again, { status: 409, body: { error: 'This run sequence is not waiting on open plans.' } });
+  const unknown = await post('/api/run-sequences/seq_000000000000/build', {});
+  assert.deepEqual(unknown, { status: 404, body: { error: 'No run sequence seq_000000000000.' } });
+});
+
+test('chat flow C15: Plan again (Retry) on a growth stop answers the card "retry" and plans again: a new planning ticket, grow pending', async () => {
+  const s = await grownStop(GROW_SENTENCES[1][0]);
+  await routes.noteSequenceStatesNow();
+  const [card] = stopCards(s.threadId);
+  assert.equal(card.card.noRetry, undefined, 'the build workflow takes the plans: Plan again is offered');
+  const r = await post(`/api/run-sequences/${s.id}/retry`, { askThreadId: s.threadId, askCardId: card.id });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.view.grow.state, 'pending');
+  assert.equal(stopCards(s.threadId).find((b) => b.id === card.id).card.result.verb, 'retry');
+  const m1 = memberRows(s.id)[0];
+  assert.notEqual(m1.ticket_id, s.ticket, 'a new planning run');
+  const settled = await until(() => runs.get(m1.ticket_id));
+  await stopAndSettle(runs, (e) => e === settled);
+});
+
+test('chat flow C15: while the build workflow cannot run (its plugin disabled), the stop card offers only Cancel the rest and Plan again is 409 with the sentence; put back, it plans again', async () => {
+  const { readPluginsLock, writePluginsLock } = await import('../src/core/plugins-lock.mjs');
+  const lock = readPluginsLock();
+  const origin = getDb().prepare('SELECT origin FROM workflows WHERE id = ?').get('wf_build_plan').origin;
+  const s = await grownStop({ state: 'failed', reason: 'refused', text: 'Run 2: gone.' });
+  // The store still reads the workflow; only the start's own gate (assertRunnableWorkflow) refuses it.
+  getDb().prepare('UPDATE workflows SET origin = ? WHERE id = ?').run('plugin:zz-off', 'wf_build_plan');
+  writePluginsLock({ ...lock, 'zz-off': { enabled: false } });
+  let card;
+  try {
+    await routes.noteSequenceStatesNow();
+    [card] = stopCards(s.threadId);
+    assert.equal(card.card.noRetry, true, 'the card offers no Plan again');
+    const r = await post(`/api/run-sequences/${s.id}/retry`, { askThreadId: s.threadId, askCardId: card.id });
+    assert.equal(r.status, 409);
+    assert.match(r.body.error, /^The workflow "wf_build_plan" cannot run in a run sequence: .*plugin "zz-off", which is disabled/);
+    assert.equal(memberRows(s.id)[0].ticket_id, s.ticket, 'no new planning run');
+    assert.equal(stopCards(s.threadId).find((b) => b.id === card.id).state, 'proposed');
+  } finally {
+    getDb().prepare('UPDATE workflows SET origin = ? WHERE id = ?').run(origin, 'wf_build_plan');
+    writePluginsLock(lock);
+  }
+  const r = await post(`/api/run-sequences/${s.id}/retry`, {});
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const m1 = memberRows(s.id)[0];
+  assert.notEqual(m1.ticket_id, s.ticket, 'put back: a new planning run');
+  const settled = await until(() => runs.get(m1.ticket_id));
+  await stopAndSettle(runs, (e) => e === settled);
+});
+
+test('chat flow C15: while the planning workflow leaves no plan index (edited since the start), the stop cards offer only Cancel the rest and Plan again is 409 with the door\'s sentence', async () => {
+  const { GRAPH_DEFAULT_WORKFLOW } = await import('../src/core/graph/builtin-workflows.mjs');
+  const graph = getDb().prepare('SELECT graph FROM workflows WHERE id = ?').get('wf_plans').graph;
+  const noPlans = await grownStop(GROW_SENTENCES[1][0]);
+  const failedPlanning = await grownStop({ state: 'pending' });
+  getDb().prepare("UPDATE pipelines SET status = 'error' WHERE id = ?").run(failedPlanning.pid);
+  // Its plan-writing step removed: the workflow still reads and runs, but nothing writes plans.json.
+  getDb().prepare('UPDATE workflows SET graph = ? WHERE id = ?')
+    .run(JSON.stringify({ nodes: GRAPH_DEFAULT_WORKFLOW.nodes, wires: GRAPH_DEFAULT_WORKFLOW.wires }), 'wf_plans');
+  try {
+    await routes.noteSequenceStatesNow();
+    for (const s of [noPlans, failedPlanning]) {
+      const [card] = stopCards(s.threadId);
+      assert.equal(card.card.noRetry, true, 'the card offers no Plan again');
+      const r = await post(`/api/run-sequences/${s.id}/retry`, { askThreadId: s.threadId, askCardId: card.id });
+      assert.equal(r.status, 409);
+      assert.match(r.body.error, /^The workflow ".+" leaves no plan index \(plans\.json\), so nothing can be built from it\.$/);
+      assert.equal(memberRows(s.id)[0].ticket_id, s.ticket, 'no new planning run');
+      assert.equal(stopCards(s.threadId).find((b) => b.id === card.id).state, 'proposed');
+    }
+  } finally {
+    getDb().prepare('UPDATE workflows SET graph = ? WHERE id = ?').run(graph, 'wf_plans');
+  }
+});
+
+// Review cycle 3 M3: with workflowTests on, a run uses the live version the person picked, not the draft row. Plan again
+// reads both workflows as the run will use them: a live version that cannot plan (or build) is refused, a draft mid-edit
+// is not.
+test('chat flow C15, workflowTests on: Plan again reads the planning and build workflows\' live versions, not their drafts', async () => {
+  const { withLiveVersion } = await import('./helpers/workflow-live.mjs');
+  const { GRAPH_DEFAULT_WORKFLOW } = await import('../src/core/graph/builtin-workflows.mjs');
+  const refused = async (s, error) => {
+    await routes.noteSequenceStatesNow();
+    const [card] = stopCards(s.threadId);
+    assert.equal(card.card.noRetry, true, 'the card offers no Plan again');
+    const r = await post(`/api/run-sequences/${s.id}/retry`, { askThreadId: s.threadId, askCardId: card.id });
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.match(r.body.error, error);
+    assert.equal(memberRows(s.id)[0].ticket_id, s.ticket, 'no new planning run');
+  };
+  // The live planning version has no plan-writing step; its draft still has one.
+  const noPlans = await grownStop(GROW_SENTENCES[1][0]);
+  await withLiveVersion('wf_plans', { live: GRAPH_DEFAULT_WORKFLOW },
+    () => refused(noPlans, /^The workflow ".+" leaves no plan index \(plans\.json\), so nothing can be built from it\.$/));
+  // The live build version takes no plan; its draft still does.
+  const noBuild = await grownStop(GROW_SENTENCES[1][0]);
+  await withLiveVersion('wf_build_plan', { live: GRAPH_DEFAULT_WORKFLOW }, () => refused(noBuild, /writes its own plan, so it cannot take one/));
+  // The reverse: the planning draft is mid-edit (no plan-writing step), its live version plans. Plan again goes through.
+  const midEdit = await grownStop(GROW_SENTENCES[1][0]);
+  await withLiveVersion('wf_plans', { draft: GRAPH_DEFAULT_WORKFLOW }, async () => {
+    await routes.noteSequenceStatesNow();
+    const [card] = stopCards(midEdit.threadId);
+    assert.equal(card.card.noRetry, undefined, 'Plan again is offered');
+    const r = await post(`/api/run-sequences/${midEdit.id}/retry`, { askThreadId: midEdit.threadId, askCardId: card.id });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  });
+  const m1 = memberRows(midEdit.id)[0];
+  assert.notEqual(m1.ticket_id, midEdit.ticket, 'a new planning run');
+  const settled = await until(() => runs.get(m1.ticket_id));
+  await stopAndSettle(runs, (e) => e === settled);
 });
 
 test('sequenceNoticeSkip: true for the channel the sequence\'s chat is bound to, false for any other and for a sequence with no chat', async () => {

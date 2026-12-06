@@ -268,11 +268,11 @@ test('leaving the chat a send created, by address (the logo, the Chat row, Back)
   assert.equal(s.handle.transformSend('fix it'), 'Propose a pipeline run for this task.\n\nfix it');
   s.setThread({ id: 'ask_0000000a', messages: [] });                // P1 made the chat; its message POST is still out
   leave('#chat/ask_0000000a');
-  assert.equal(s.ctl.current(), 'run', 'the page still shows that chat (its run panel, another view): kept');
+  assert.equal(s.ctl.current(), 'run', 'the page still shows that chat: kept');
   s.setThread(null);                                                // the logo: P1 opened a new chat
   leave('#chat/new');
   assert.equal(s.ctl.current(), 'run', 'an address that named no chat: kept');
-  leave('#chat/ask_0000000a/run/r1/qa');
+  leave('#chat/ask_0000000a');
   assert.equal(s.ctl.current(), null, 'the chat the send rode is gone from the page: the intent is spent');
   assert.equal(s.chip(), null);
   assert.equal(s.input.placeholder, DEFAULT_PH);

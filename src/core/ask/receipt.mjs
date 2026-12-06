@@ -3,7 +3,7 @@
 // reverted), one-line summaries for the [worca context] block, the actor a chat action is recorded as, and
 // POST /api/pr's ask-link rules for the pull-request card. Pure: settings-registry.mjs, action-deps.mjs and
 // ui/server.mjs share it. Its one import is the stopped run sequence's words (plan 04 C8, the `sequence-stop` card).
-import { SEQUENCE_VERB_DONE, sequenceStopHead } from '../../shared/run-sequence-words.mjs';
+import { sequenceStopHead, sequenceVerbWord } from '../../shared/run-sequence-words.mjs';
 
 export const RECEIPT_KINDS = Object.freeze(['setting', 'pause', 'resume', 'away-now', 'run-away', 'schedule-pause', 'schedule-resume', 'direction']);
 
@@ -39,9 +39,9 @@ export function chatActionSummary(card) {
   if (c.type === 'run-stop') return `Stop ${c.title || c.pipelineId || 'run'}`;
   if (c.type === 'pull-request') return `Pull request for ${c.title || c.pipelineId || 'run'}${c.result && c.result.url ? `: ${c.result.url}` : ''}`;
   if (c.type === 'changes') return `${(c.landing && c.landing.title) || 'Changes'}${c.result ? `: ${changesDone(c)}` : ''}`;
-  // Plan 04 C8: a stopped run sequence's one message.
+  // Plan 04 C8: a stopped run sequence's one message (a Retry on a growth stop, C15, reads "Planning again").
   if (c.type === 'sequence-stop') {
-    const verb = c.result && Object.hasOwn(SEQUENCE_VERB_DONE, c.result.verb) ? SEQUENCE_VERB_DONE[c.result.verb] : null;
+    const verb = c.result ? sequenceVerbWord(c.result.verb, { grow: !!c.grow }) : null;
     return verb ? `${verb}: ${c.title || ''}` : sequenceStopHead({ title: c.title || '', reason: c.reason });
   }
   return '';

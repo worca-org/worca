@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootApp, helloRun } from './helpers/run-page-boot.mjs';
 import { bootDetail, openDetail, settle, ok, ROW, DETAIL } from './helpers/history-detail-boot.mjs';
-import { bootChat, liveRun, hello, openPanel } from './helpers/chat-panel-boot.mjs';
+import { bootChat, hello, KEY } from './helpers/chat-panel-boot.mjs';
 import { applyLevel } from '../ui/public/ui-level.mjs';
 
 const json = (b) => Promise.resolve(new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } }));
@@ -36,25 +36,43 @@ test('a member run\'s page has no Group row and no kind chip; its breadcrumb lin
   assert.equal(doc.querySelector('#run-detail .rd-page-head .kind-chip'), null, 'still no chip after a repaint');
 });
 
-test('a member run in the Chat run panel keeps no breadcrumb, no Group row and no kind chip', async () => {
-  const ctx = await bootChat({ arms: (url) => (url.startsWith('/api/run-groups') ? ok(GROUPS) : null) });
-  applyLevel('advanced', ctx.window.document);   // in no group the row would offer "Add to group…": hidden means found
-  hello(ctx, [liveRun()]);
-  await ctx.settle();
-  const screen = await openPanel(ctx, 'r1');
-  assert.equal(screen.dataset.presentation, 'panel');
-  // One level: no glance; the run card is the Overview tab's body, inside Details, as on the page.
-  assert.equal(screen.dataset.mode, 'details');
-  assert.equal(screen.querySelector(':scope > .rd-glance'), null, 'no glance level beside Details');
-  assert.ok(screen.querySelector('.rd-details .rd-glance .rd-sheet'), 'the card sits in the Overview tab');
-  assert.equal(screen.querySelector('.rd-page-head .kind-chip'), null, 'no kind chip');
-  const g = screen.querySelector('.rd-kv [data-fact="group"]');
-  assert.equal(g.hidden, true, 'no Group row in the panel either');
-  assert.equal(g.querySelector('.rd-group-add'), null, 'the groups are loaded: no Add');
-  const nav = screen.querySelector('.rd-bar .rd-crumbs');
-  assert.equal(nav.hidden, true);
-  assert.equal(nav.querySelectorAll('.rd-crumb').length, 0);
-  applyLevel('expert', ctx.window.document);
+test('chat flow C15: a growing sequence\'s member pages: its planning run reads Planning, a build run "Run 1 of 2"', async () => {
+  const m = (i, extra = {}) => ({ position: i, title: `Run ${i}`, pipelineId: `g${i}`, ticketId: `t${i}`, status: 'running', pr: null, ticket: null, adhoc: false, after: null, ...extra });
+  const groups = { groups: [{ id: 'seq_0e0e0e0e', kind: 'sequence', title: 'Accounts', projectKey: null, planning: null, state: 'working', stop: null,
+    grow: { state: 'done', workflowId: 'wf_build_plan', plans: 2 }, members: [m(1, { status: 'done', plans: true }), m(2), m(3, { pipelineId: null, status: null, after: 2 })],
+    cost: { usd: 0, byPipeline: {} } }] };
+  const ctx = await bootApp({ fetchHandler: handler(groups) });
+  const doc = ctx.window.document;
+  const crumbs = () => [...doc.querySelectorAll('#run-detail .rd-bar .rd-crumbs .rd-crumb')].map(text);
+  helloRun(ctx, { runId: 'rg2', pipelineId: 'g2' });
+  ctx.go('running/rg2');
+  await ctx.settle(4);
+  assert.deepEqual(crumbs(), ['Runs', 'Accounts', 'Run 1 of 2'], 'build runs number among themselves');
+  helloRun(ctx, { runId: 'rg1', pipelineId: 'g1' });
+  ctx.go('running/rg1');
+  await ctx.settle(4);
+  assert.deepEqual(crumbs(), ['Runs', 'Accounts', 'Planning']);
+});
+
+// Moved from the removed Chat run panel's test (C14), on the Runs page: a cold boot on a saved run's page never
+// guesses the base branch; once the schedules answer, the route names it (showView's entry load repaints the line).
+test('s2 (M2): a cold boot on a saved run\'s page: once the schedules answer, the route names its base branch', async () => {
+  // /api/schedules answers only when the test says so: until then the chains are unknown (D2, "The base branch").
+  let answer = null;
+  const late = (url) => (url.split('?')[0].endsWith('/api/schedules')
+    ? new Promise((r) => { answer = () => r({ ok: true, status: 200, json: async () => ({ schedules: [], tickets: [], chains: [], counts: {} }) }); })
+    : null);
+  const ctx = await bootChat({ rows: [ROW], arms: late, url: `http://localhost:4317/#history/${KEY}/${ROW.id}` });
+  hello(ctx, []);
+  await ctx.settle(8);
+  const screen = ctx.window.document.querySelector('#hist-detail .hd');
+  assert.ok(screen, 'the saved run page shows');
+  const target = () => [...screen.querySelectorAll('.rd-route .rd-route-row')].at(-1).querySelector('.rd-route-place');
+  assert.ok(answer, 'the page asked for the schedules');
+  assert.equal(target().textContent, 'The base branch', 'pending: never a guessed branch');
+  answer();
+  await ctx.settle(8);
+  assert.equal(target().textContent, ROW.sourceBranch, 'repainted once the chains are known');
 });
 
 test('a run in no group shows its Group cell, "None" and Add, at Advanced; Add opens the picker; Simple hides the row', async () => {

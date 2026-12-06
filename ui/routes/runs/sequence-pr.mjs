@@ -20,14 +20,14 @@ function summaryOf(readExtras, pipelineId) {
 /**
  * One pull request for a whole sequence: its head is the last done member whose branch is kept, its base the sequence's
  * source branch, its body a section per member (sequencePrBody). Every other done member gets the PR's state and an audit
- * line (one with a live PR of its own keeps it); Watch PR is turned on for the one PR. `deps` replaces the server's paths
- * (tests).
+ * line (one with a live PR of its own keeps it); Watch PR is turned on for the one PR. A growing sequence's planning run
+ * (chat flow C15, `plans: true`) is never the head and gets no record. `deps` replaces the server's paths (tests).
  * @returns {Promise<{ ok: true, url: string, newDraft: boolean, fellBack: boolean, existed: boolean, head: number } | { ok: false, error: string }>}
  */
 export async function openSequencePr(view, { actor = null, draft = false, onDraftFallback = null } = {}, deps = {}) {
   const x = { readState: readPipelineStateById, readPipelineExtras, readPrState, prTargetFor, createRunPr, createPrWithDraftRetry,
     persistPrState, appendAuditById, setWatch, watchablePrUrl, broadcast, prWatchFrame, kickPrWatch, ...deps };
-  const done = [...(view.members || [])].filter((m) => m.state === 'done' && m.run).sort((a, b) => a.position - b.position);
+  const done = [...(view.members || [])].filter((m) => m.state === 'done' && m.run && !m.plans).sort((a, b) => a.position - b.position);
   const states = new Map(done.map((m) => [m.run, x.readState(m.run)]));
   const head = [...done].reverse().find((m) => { const b = states.get(m.run)?.branch; return !!(b && b.feature && b.branchKept !== false); });
   if (!head) return { ok: false, error: NO_WORK };

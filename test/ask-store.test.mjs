@@ -14,7 +14,7 @@ import {
   createThread, getThread, listThreads, updateThread, setThreadTitle, addThreadTotals, addThreadContexts, deleteThread, sweepEmptyThreads,
   countThreads, listThreadIds, countWorktrees, countAttachments,
   appendMessage, getMessage, listMessages, finishMessage, setMessageBlocks, findCard, updateCardBlock, sweepStreamingMessages,
-  findPullRequestCards, findFixRunCards,
+  findPullRequestCards, findFixRunCards, sweepStartingCards, markReadOutside,
   addAttachment, listAttachments, getAttachment, readAttachmentText, readAttachmentRaw,
   attachmentPath, attachmentSourcePath, attachmentSourceOrigin,
   linkRun, updateRunLink, listRunLinks, getRunLink, RUN_LINK_ORIGINS,
@@ -43,7 +43,8 @@ test('threads: create/get/update/setThreadTitle; listThreads newest-first with r
       const t = createThread({ model: 'claude-opus-5-5', effort: 'high' });
       assert.match(t.id, /^ask_[0-9a-f]{8}$/);
       assert.deepEqual(Object.keys(t).sort(),
-        ['activeDesignId', 'agentMode', 'archivedAt', 'context', 'contexts', 'createdAt', 'createdBy', 'effort', 'engine', 'groupId', 'id', 'mcpOff', 'model', 'pinnedAt', 'sessionId', 'title', 'totals', 'updatedAt']);
+        ['activeDesignId', 'agentMode', 'archivedAt', 'context', 'contexts', 'createdAt', 'createdBy', 'effort', 'engine', 'groupId', 'id', 'mcpOff', 'model', 'pinnedAt', 'readOutside', 'sessionId', 'title', 'totals', 'updatedAt']);
+      assert.equal(t.readOutside, null, 'no outside read yet (chat flow C4)');
       assert.equal(t.mcpOff, null, 'no MCP picker choices yet (v45)');
       assert.equal(t.agentMode, true, 'agent mode is on by default (v51, #574)');
       assert.equal(t.engine, null, 'no engine until the first turn stores one (v53, #635)');
@@ -319,6 +320,74 @@ test('cards: findCard / updateCardBlock patch only state, runId, error', () => {
   const replaced = updateCardBlock(t.id, 'card_00000001', { state: 'superseded', supersededBy: 'card_0000beef', sequenceId: 'seq_00000001', card: { hacked: true } });
   assert.deepEqual([replaced.state, replaced.supersededBy, replaced.sequenceId], ['superseded', 'card_0000beef', 'seq_00000001']);
   assert.deepEqual(replaced.card, card.card, 'a run card\'s card is never patched');
+});
+
+test('chat flow C4: starting and held are patchable, and a patch of null clears each (the key stays as null)', () => {
+  const t = createThread();
+  const card = { kind: 'card', id: 'card_0000a5a5', state: 'proposed', card: { target: 'project', projectKey: 'p-00000001', projectDir: '/p', brief: 'b' } };
+  const m = appendMessage(t.id, { role: 'assistant', status: 'done', blocks: [card] });
+  const starting = updateCardBlock(t.id, 'card_0000a5a5', { starting: true });
+  assert.equal(starting.starting, true);
+  const why = { code: 'refused', why: 'Not started by itself: total cost limit reached' };
+  const held = updateCardBlock(t.id, 'card_0000a5a5', { starting: null, held: why });
+  assert.equal(held.starting, null);
+  assert.deepEqual(held.held, why);
+  const cleared = updateCardBlock(t.id, 'card_0000a5a5', { state: 'started', runId: 'run-1', starting: null, held: null });
+  assert.deepEqual([cleared.state, cleared.runId, cleared.starting, cleared.held], ['started', 'run-1', null, null]);
+  const stored = getMessage(m.id).blocks[0];
+  assert.ok(Object.hasOwn(stored, 'starting') && Object.hasOwn(stored, 'held'), 'a cleared key stays in the stored block');
+  assert.equal(stored.starting, null);
+  assert.equal(stored.held, null);
+  assert.deepEqual(stored.card, card.card, 'the card itself is never patched');
+});
+
+test('sweepStartingCards: a proposed card Worca was starting is held with the restart line; any other card only loses the key', () => {
+  const t = createThread();
+  const why = 'Not started by itself: Worca restarted. Look at Runs before you press Start.';
+  const run = { target: 'project', projectKey: 'p-00000001', projectDir: '/p', brief: 'b' };
+  const m = appendMessage(t.id, { role: 'assistant', status: 'done', blocks: [
+    { kind: 'text', text: 'Starting it' },
+    { kind: 'card', id: 'card_0000b001', state: 'proposed', card: run, starting: true },
+    { kind: 'card', id: 'card_0000b002', state: 'started', runId: 'run-2', card: run, starting: true },
+    { kind: 'card', id: 'card_0000b003', state: 'proposed', card: run },
+    { kind: 'card', id: 'card_0000b004', state: 'proposed', card: run, starting: null, held: { code: 'outside', why: 'x' } },
+  ] });
+  const other = appendMessage(createThread().id, { role: 'assistant', status: 'done', blocks: [
+    { kind: 'card', id: 'card_0000b005', state: 'proposed', card: { type: 'run-sequence', projectDir: '/p', members: [] }, starting: true },
+  ] });
+  const untouched = appendMessage(t.id, { role: 'assistant', status: 'done', blocks: [{ kind: 'text', text: '"starting":true' }] });
+  const swept = [];
+  const n = sweepStartingCards({ swept });
+  assert.equal(n, 3, 'three blocks were starting');
+  assert.deepEqual(swept.map((x) => [x.threadId, x.block.id, x.block.starting, x.block.held ? x.block.held.code : null]).sort((p, q) => p[1].localeCompare(q[1])),
+    [[t.id, 'card_0000b001', null, 'refused'], [t.id, 'card_0000b002', null, null], [other.threadId, 'card_0000b005', null, 'refused']], 'each swept card, as stored, with its chat');
+  const [text, a, b, c, d] = getMessage(m.id).blocks;
+  assert.deepEqual(text, { kind: 'text', text: 'Starting it' });
+  assert.equal(a.starting, null);
+  assert.deepEqual(a.held, { code: 'refused', why });
+  assert.equal(a.state, 'proposed');
+  assert.equal(b.starting, null);
+  assert.equal(Object.hasOwn(b, 'held'), false, 'a started card is not held');
+  assert.equal(b.state, 'started');
+  assert.deepEqual(c, { kind: 'card', id: 'card_0000b003', state: 'proposed', card: run }, 'a card never starting is untouched');
+  assert.deepEqual(d.held, { code: 'outside', why: 'x' }, 'a held card keeps its line');
+  const seqBlock = getMessage(other.id).blocks[0];
+  assert.equal(seqBlock.starting, null);
+  assert.deepEqual(seqBlock.held, { code: 'refused', why });
+  assert.deepEqual(getMessage(untouched.id).blocks, [{ kind: 'text', text: '"starting":true' }]);
+  assert.equal(sweepStartingCards(), 0, 'a second sweep finds nothing');
+});
+
+test('markReadOutside: the first outside read is kept (COALESCE); updated_at is left as it was', async () => {
+  const t = createThread();
+  assert.equal(getThread(t.id).readOutside, null);
+  const marked = markReadOutside(t.id);
+  assert.match(marked.readOutside, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(marked.updatedAt, t.updatedAt, 'the mark never reorders History');
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(markReadOutside(t.id).readOutside, marked.readOutside, 'a second mark keeps the first time');
+  assert.equal(getThread(t.id).readOutside, marked.readOutside);
+  assert.equal(markReadOutside('ask_ffffffff'), null, 'no such chat');
 });
 
 test('updateCardBlock: a command card takes a card sub-patch (#911 summary), keeping its other keys', () => {

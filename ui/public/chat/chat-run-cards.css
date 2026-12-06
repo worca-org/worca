@@ -1,0 +1,94 @@
+/* Chat flow C11, C12: the runs a chat follows, in the widget column (docs/design-system.md › Chat widgets). Each followed run
+   or run sequence is a group, a 2px dotted outline (--group-line, the 20px --r-xl corner) naming its project and title, that
+   holds the run's card (chat/run-card-view.mjs) and the widgets about that run. The card is a widget card: --panel, 1px
+   --line-2, the 12px corner, no shadow. Its checks are cells of their own (.chat-cells): the status line's .rl-cell is
+   scoped to .rl. Tokens only. */
+.chat-run-group{flex:none;display:flex;flex-direction:column;gap:8px;padding:8px;border:2px dotted var(--group-line);border-radius:var(--r-xl);}
+.chat-run-group-head{display:flex;align-items:flex-start;gap:8px;padding:2px 4px 0 16px;}
+.chat-run-group-names{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;}
+.chat-run-group-project{display:flex;align-items:center;gap:4px;min-width:0;font-size:13px;line-height:18px;font-weight:600;color:var(--ink-2);}
+.chat-run-group-project-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.chat-run-group-title{min-width:0;margin:0;font-size:18px;line-height:24px;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.chat-run-group-fold{flex:none;}
+/* A docked widget is the card's width: the outline's padding is its inset, not the loose card's 10px. */
+.chat-run-group > .chat-widget{margin:0;}
+.chat-run-card{flex:none;display:flex;flex-direction:column;gap:12px;min-width:0;padding:14px 16px;border:1px solid var(--line-2);border-radius:var(--r-lg);background:var(--panel);}
+.chat-run-head{display:flex;align-items:flex-start;gap:8px;min-width:0;}
+.chat-run-head > .status-dot{flex:none;margin-top:5px;}
+.chat-run-words{flex:1 1 auto;min-width:0;font-size:13px;line-height:18px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.chat-run-word{font-weight:600;color:var(--ink);}
+.chat-run-word[data-tone="ask"]{color:var(--amber-ink);}
+.chat-run-word[data-tone="done"]{color:var(--green-ink);}
+.chat-run-word[data-tone="failed"]{color:var(--red-ink);}
+.chat-run-time{flex:none;font-size:12px;line-height:18px;color:var(--ink-2);font-variant-numeric:tabular-nums;white-space:nowrap;}
+.chat-run-line{min-width:0;}
+.chat-cells{display:flex;gap:3px;}
+.chat-cell{flex:1 1 0;height:8px;border-radius:var(--r-xs);background:var(--line-2);}
+.chat-cell[data-state="done"]{background:var(--green);}
+.chat-cell[data-state="work"]{background:var(--blue);animation:chat-cell-breathe 1.6s ease-in-out infinite;}
+.chat-cell[data-state="wait"]{background:var(--amber);}
+.chat-cell[data-state="failed"]{background:var(--red);}
+@keyframes chat-cell-breathe{0%,100%{opacity:1;}50%{opacity:.5;}}
+.chat-run-wait{display:flex;align-items:center;gap:8px;min-width:0;}
+.chat-run-wait-dot{flex:none;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--field);color:var(--ink-2);font-size:13px;line-height:1;font-weight:700;}
+.chat-run-wait-dot[data-kind="ask"]{background:var(--amber-bg);color:var(--amber-ink);}
+.chat-run-wait-dot[data-kind="failed"]{background:var(--red-bg);color:var(--red-ink);}
+.chat-run-wait-words{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;}
+.chat-run-wait-title{font-size:12px;line-height:16px;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.chat-run-wait-text{font-size:12px;line-height:16px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.chat-run-wait-act{flex:none;}
+.chat-run-agent{display:flex;align-items:flex-start;gap:8px;min-width:0;}
+.chat-run-agent.is-idle{opacity:.5;}
+.chat-run-ava{flex:none;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--blue-bg);color:var(--h-blue-ink);}
+.chat-run-ava.h-flow{background:var(--ink);color:var(--on-ink);}
+.chat-run-ava.h-violet{background:var(--slate-bg);color:var(--slate-ink);}
+.chat-run-ava.h-blue{background:var(--blue-bg);color:var(--h-blue-ink);}
+.chat-run-ava.h-green{background:var(--green-bg);color:var(--h-green-ink);}
+.chat-run-ava.h-red{background:var(--red-bg);color:var(--red-ink);}
+.chat-run-ava.h-peach{background:var(--peach-bg);color:var(--h-peach-ink);}
+.chat-run-ava.h-amber{background:var(--amber-bg);color:var(--amber-ink);}
+.chat-run-ava.h-teal{background:var(--teal-bg);color:var(--teal-ink);}
+.chat-run-ava.h-pink{background:var(--pink-bg);color:var(--pink-ink);}
+.chat-run-ava.h-indigo{background:var(--indigo-bg);color:var(--indigo-ink);}
+.chat-run-ava.h-lime{background:var(--lime-bg);color:var(--lime-ink);}
+.chat-run-ava.h-cocoa{background:var(--cocoa-bg);color:var(--cocoa-ink);}
+.chat-run-ava.h-slate{background:var(--slate-bg);color:var(--slate-ink);}
+.chat-run-agent-words{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;}
+.chat-run-agent-top{display:flex;align-items:baseline;gap:8px;min-width:0;}
+.chat-run-agent-name{flex:1 1 auto;min-width:0;font-size:12px;line-height:16px;font-weight:500;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.chat-run-agent-time{flex:none;font-size:12px;line-height:16px;color:var(--ink-2);font-variant-numeric:tabular-nums;}
+.chat-run-agent-doing{font-size:12px;line-height:16px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.chat-run-more{font-size:12px;line-height:16px;color:var(--ink-2);}
+.chat-run-file{display:flex;align-items:center;gap:6px;min-width:0;}
+.chat-run-file-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.chat-run-file-more{flex:none;color:var(--ink-3);}
+.chat-run-result{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;line-height:16px;color:var(--ink-2);}
+.chat-run-result-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.chat-run-result-link,.chat-run-result-act,.chat-run-result-open{flex:none;}
+.chat-run-sum{font-size:12px;line-height:16px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+/* C18: the run's line in the conversation (chat/run-line-row.mjs) adds its step and its time to the proposal card's line
+   (run-proposal-card.css): both muted, the time in tabular figures; the step gives way first. */
+.rpc-line-step{flex:0 1 auto;min-width:0;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.rpc-line-time{flex:none;font-size:var(--fs-meta);color:var(--ink-2);font-variant-numeric:tabular-nums;white-space:nowrap;}
+/* C19, D22: the live strip where the column has no room (chat/live-strip.mjs): one card like the widget cards (--panel,
+   1px --line-2, the 12px corner, no shadow) above the chip, one 40px row button per run at work, three at most, then
+   "+N more". A row is the run's agent (28px here), its title over its words, its cells or round, its time. */
+.chat-live-strip{width:100%;max-width:var(--ask-col-max);margin:0 auto 6px;box-sizing:border-box;display:flex;flex-direction:column;padding:4px;border:1px solid var(--line-2);border-radius:var(--r-lg);background:var(--panel);}
+.chat-live-row{display:flex;align-items:center;gap:8px;width:100%;min-width:0;min-height:40px;padding:4px 8px;box-sizing:border-box;border:0;border-radius:var(--r-md);background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer;}
+.chat-live-row:hover{background:var(--field);}
+.chat-live-row:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;}
+.chat-live-row > .chat-run-ava{width:28px;height:28px;}
+.chat-live-words{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;}
+.chat-live-title{min-width:0;font-size:var(--fs-body);line-height:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.chat-live-doing{min-width:0;font-size:var(--fs-meta);line-height:16px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.chat-live-row > .chat-cells{flex:0 1 72px;min-width:24px;}
+.chat-live-round{flex:none;display:inline-flex;align-items:center;height:18px;padding:0 6px;box-sizing:border-box;border:1px solid var(--line-2);border-radius:var(--r-xs);font-size:var(--fs-caption);line-height:16px;color:var(--ink-2);white-space:nowrap;}
+.chat-live-time{flex:none;font-size:var(--fs-meta);line-height:16px;color:var(--ink-2);font-variant-numeric:tabular-nums;white-space:nowrap;}
+.chat-live-more{padding:2px 8px 4px;font-size:var(--fs-meta);line-height:16px;color:var(--ink-2);}
+/* C19: the chat head's live label: a 28px outlined label (not a control) with the status dot, which pulses peach while
+   agents work (.status-dot.is-pulse, still under reduced motion). */
+.chat-head-live{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;box-sizing:border-box;border:1px solid var(--line-2);border-radius:var(--r-sm);font-size:var(--fs-meta);line-height:16px;color:var(--ink);white-space:nowrap;}
+.chat-head-live-text{min-width:0;overflow:hidden;text-overflow:ellipsis;}
+@media (prefers-reduced-motion:reduce){
+.chat-cell[data-state="work"]{animation:none;}
+}

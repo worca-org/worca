@@ -4,9 +4,12 @@
 // it is known (and, for a sequence a chat started, its link to that chat, C7), the scheduler tick's reconcile and its
 // read of the sequences' states, the refusal on a member's ticket, the notifier's one-place rule (D20), and (04-4) the
 // `ended` event and Cancel the rest handed to the PR finisher, which opens the one pull request (openSequencePr). The hooks
-// are function declarations: the server imports them while this module may still be loading (F5).
+// are function declarations: the server imports them while this module may still be loading (F5). Plans first (chat flow
+// C15): the API door takes `plansFirst`, every pass of the states grows what is due first (run-sequence-grow.mjs), and a
+// growth stop held for open plans has a fourth answer, POST /api/run-sequences/:id/build (Build anyway).
 import { ASK_ID_RE, appendMessage, findCard, getThread, linkRun, listMessages, newAskId } from '../../../src/core/ask/store.mjs';
 import { cardEngineRefusal, cardGuardrails } from '../../../src/core/ask/proposal.mjs';
+import { catalogPlanning } from '../../../src/core/ask/catalog.mjs';
 import { conversationForThread } from '../../../src/core/chat/conversations.mjs';
 import { listModels } from '../../../src/core/config.mjs';
 import { defaultGuardrailSetId, readGuardrailSet } from '../../../src/core/guardrail-store.mjs';
@@ -26,9 +29,12 @@ import { addNotification, resolveNotifications } from '../../../src/core/notific
 import { getProjectByPath } from '../../../src/core/projects.mjs';
 import { sequenceInputFromCard } from '../../../src/core/run-sequence-card.mjs';
 import { createRunSequence, noteMemberPipeline, prepareRunSequence, readRunSequence, reconcileMemberPipelines, removeSequenceFiles, sequenceOfTicket, SEQUENCE_ID_RE,
-  cancelRest as cancelSequenceRest, noteSequenceStates, onSequenceEvent, retryMember, sequenceFacts, skipMember, stopOf, sweepCanceledSequenceFiles, SEQUENCE_REFUSALS } from '../../../src/core/run-sequences.mjs';
-import { sequenceStopHead, sequenceStopLine } from '../../../src/shared/run-sequence-words.mjs';
-import { assertRunnableWorkflow, readWorkflow } from '../../../src/core/workflows.mjs';
+  buildAnyway, cancelRest as cancelSequenceRest, noteSequenceStates, onSequenceEvent, planAgainRefusal, retryMember, sequenceFacts, skipMember, stopOf,
+  sweepCanceledSequenceFiles, SEQUENCE_REFUSALS } from '../../../src/core/run-sequences.mjs';
+import { growSequences } from '../../../src/core/run-sequence-grow.mjs';
+import { readPlanIndex } from '../../../src/core/plan-index.mjs';
+import { growStopText, isGrowStop, sequenceStopHead, sequenceStopLine } from '../../../src/shared/run-sequence-words.mjs';
+import { assertRunnableWorkflow, readRunTemplate } from '../../../src/core/workflows.mjs';
 import { currentBranch, isValidSourceRef } from '../../../src/core/worktree.mjs';
 import { isSafeBranchName, resolveSourceRef } from '../../../src/core/git-sync.mjs';
 import { effectiveSyncSettings } from '../../../src/core/project-sync.mjs';
@@ -47,7 +53,7 @@ function sequencePrStep(id) {
 onSequenceEvent((e) => { if (e && e.type === 'ended') sequencePrStep(e.id); });
 
 /** The API door's body keys (C4); the run settings every member shares are the flat ones after `members`. */
-const DOOR_KEYS = new Set(['title', 'projectKey', 'sourceBranch', 'pr', 'workflowId', 'members',
+const DOOR_KEYS = new Set(['title', 'projectKey', 'sourceBranch', 'pr', 'workflowId', 'members', 'plansFirst',
   'guardrailsId', 'engine', 'execEnv', 'tags', 'labels', 'nightMode', 'mock', 'overlay']);
 const SHARED_KEYS = ['guardrailsId', 'engine', 'execEnv', 'tags', 'labels', 'nightMode', 'mock', 'overlay'];
 /** The card's door body (C4): everything else is read from the stored card. */
@@ -147,10 +153,26 @@ const prepareDeps = () => ({
     const r = await resolveSourceRef(projectDir, ref, { remote: effectiveSyncSettings(projectKey(projectDir)).remote });
     return !!(r && r.ok && r.remoteOnly);
   },
-  readWorkflow: (id) => readWorkflow(id),
+  // Every check reads a workflow as the run will use it (the live version under workflowTests, as the start's
+  // assertRunnableWorkflow does), never the draft row (C15).
+  readWorkflow: (id) => readRunTemplate(id),
   // The start's own workflow gate (assertRunnableWorkflow: archived, a disabled plugin's, an invalid graph) runs on every fire.
   runnableRefusal: async (id) => { try { await assertRunnableWorkflow(id); return null; } catch (err) { return { error: err && err.message ? err.message : String(err), code: err && err.code }; } },
   scopePrOpen: async (projectDir) => (await scopePrSetting({ projectDir })).open.value,
+  // C15 / C16: whether a plansFirst's planning workflow leaves a plan index: the catalog's reader (workflowLeavesPlans over
+  // the agent registry's ports), the one the chat's validators use.
+  leavesPlans: async (template) => catalogPlanning().leaves(template),
+});
+
+/** growSequences' deps (C15): the real index reader, workflow store and workflow gate; the change events and the tick a
+ *  new sequence gets (created()). */
+const growDeps = () => ({
+  readPlanIndex: (runId) => readPlanIndex(runId),
+  readWorkflow: prepareDeps().readWorkflow,
+  runnableRefusal: prepareDeps().runnableRefusal,
+  leavesPlans: prepareDeps().leavesPlans,
+  changed: (event, action) => emitChanged(event, action),
+  tick: () => schedulerTick(),
 });
 
 /** C5: a member's ticket became a run (wireRun's first state). Never throws. A resumed run has no ticketId: the resume
@@ -175,51 +197,71 @@ function linkMemberRun(threadId, entry, pipelineId) {
 }
 
 /** A prepare refusal: 400, or the status (and code, and fields) its check named. */
-const refuse = (res, r) => (r.status ? res.status(r.status).json({ error: r.error, ...(r.code ? { code: r.code } : {}), ...(r.fields ? { fields: r.fields } : {}) })
-  : badRequest(res, r.error));
+const refuse = (res, r) => { const a = refusalOf(r); return res.status(a.status).json(a.body); };
+/** A prepare refusal as an answer: { status, body }. */
+const refusalOf = (r) => (r.status ? { status: r.status, body: { error: r.error, ...(r.code ? { code: r.code } : {}), ...(r.fields ? { fields: r.fields } : {}) } }
+  : { status: 400, body: { error: r.error } });
 const isAskId = (v) => typeof v === 'string' && ASK_ID_RE.test(v);
 const cardDoor = (b) => Object.hasOwn(b, 'askThreadId') || Object.hasOwn(b, 'askCardId');
 
 /**
  * The card's door (C4, 04-2): `{ askThreadId, askCardId, sourceBranch? }` starts the sequence a stored `run-sequence`
- * card proposes, under "Chat runs: source branch" (D19), and flips the card to `started` with `sequenceId`.
+ * card proposes, under "Chat runs: source branch" (D19), and flips the card to `started` with `sequenceId`. The route
+ * checks the body's shape; startSequenceFromCard does the rest, as the person who pressed.
  */
 async function startFromCard(req, res, b) {
   for (const k of Object.keys(b)) if (!CARD_DOOR_KEYS.has(k)) return badRequest(res, `unknown field "${k}"`);
   if (!Object.hasOwn(b, 'askThreadId') || !Object.hasOwn(b, 'askCardId')) return badRequest(res, 'askThreadId and askCardId must be provided together');
   const { askThreadId: threadId, askCardId: cardId } = b;
   if (!isAskId(threadId) || !isAskId(cardId)) return badRequest(res, 'invalid askThreadId or askCardId');   // Δ1, before any read
-  if (!getThread(threadId)) return badRequest(res, 'unknown askThreadId');
+  const a = await startSequenceFromCard({ threadId, cardId, actor: actorOf(req), sourceBranch: b.sourceBranch });
+  res.status(a.status).json(a.body);
+}
+
+/**
+ * The sequence card's door without a request (chat flow C6): what the card's door does after the body's shape check —
+ * the card's type and state, the one-start lock, the branch rule, prepare, the re-check, the create, the flip (which
+ * also clears `starting` and `held`, C4) and what created() does after. Reads no viewer: `actor` is the person the
+ * start is for. Answers the draining 503 too, so a start made in-process cannot pass a drain. A throw stays a throw
+ * (createPreparedSequence rethrows): the route answers it 500, the chat's starter reads it as a refusal.
+ * → { status: 201, body: { id } } | { status: 400|409|422|503, body: { error, code?, fields?, members? } }
+ */
+export async function startSequenceFromCard({ threadId, cardId, actor = null, sourceBranch = null } = {}) {
+  const bad = (error) => ({ status: 400, body: { error } });
+  if (DRAIN.on) return { status: 503, body: DRAIN_REFUSAL };
+  if (!isAskId(threadId) || !isAskId(cardId)) return bad('invalid askThreadId or askCardId');   // Δ1, before any read
+  if (!getThread(threadId)) return bad('unknown askThreadId');
   const found = findCard(threadId, cardId);
-  if (!found) return badRequest(res, 'unknown askCardId');
+  if (!found) return bad('unknown askCardId');
   const card = found.block.card && typeof found.block.card === 'object' ? found.block.card : {};
-  if (card.type !== 'run-sequence') return badRequest(res, 'This card does not propose a run sequence.');
-  if (found.block.state !== 'proposed') return res.status(409).json({ error: `card is ${found.block.state}` });
+  if (card.type !== 'run-sequence') return bad('This card does not propose a run sequence.');
+  if (found.block.state !== 'proposed') return { status: 409, body: { error: `card is ${found.block.state}` } };
   const key = `${threadId}:${cardId}`;
-  if (cardsStarting.has(key)) return res.status(409).json({ error: 'This card is being started.' });
-  let picked = b.sourceBranch === undefined || b.sourceBranch === null ? null : b.sourceBranch;
+  if (cardsStarting.has(key)) return { status: 409, body: { error: 'This card is being started.' } };
+  let picked = sourceBranch === undefined || sourceBranch === null ? null : sourceBranch;
   const cardBranch = typeof card.sourceBranch === 'string' && card.sourceBranch.trim() ? card.sourceBranch : null;
-  if (cardBranch && picked !== null) return badRequest(res, 'This card already names its branch.');
+  if (cardBranch && picked !== null) return bad('This card already names its branch.');
   cardsStarting.add(key);   // set before the first await: a second press meets it
   try {
     if (!cardBranch && picked === null) {
       // The run card's gate (#1820): `require` refuses, a Fixed branch fills in (or refuses when it is gone).
       const asked = { projectDir: card.projectDir };
       const refused = await chatCardBranchGate(asked, { resolveRef: fixedBranchRef });
-      if (refused) return res.status(400).json(refused);
+      if (refused) return { status: 400, body: refused };
       picked = asked.sourceBranch ?? null;
     }
-    const r = await prepareRunSequence(sequenceInputFromCard(card, { threadId, cardId, actor: actorOf(req), sourceBranch: picked }), prepareDeps());
-    if (!r.ok) return refuse(res, r);
+    const r = await prepareRunSequence(sequenceInputFromCard(card, { threadId, cardId, actor, sourceBranch: picked }), prepareDeps());
+    if (!r.ok) return refusalOf(r);
     // The card may have been started elsewhere (its own Start) during the awaits: nothing starts twice.
     const now = findCard(threadId, cardId);
     if (!now || now.block.state !== 'proposed') {
       removeSequenceFiles(r.prepared.id);
-      return res.status(409).json({ error: `card is ${now ? now.block.state : 'gone'}` });
+      return { status: 409, body: { error: `card is ${now ? now.block.state : 'gone'}` } };
     }
     const made = createPreparedSequence(r.prepared);
-    flipCard(threadId, cardId, { state: 'started', sequenceId: made.id });
-    await created(res, made);
+    flipCard(threadId, cardId, { state: 'started', sequenceId: made.id, starting: null, held: null });
+    await announceCreated();
+    return { status: 201, body: { id: made.id } };
   } finally { cardsStarting.delete(key); }
 }
 
@@ -242,10 +284,15 @@ async function tickAfter(what, { tick = schedulerTick, note = null } = {}) {
  *  a tick already running answers null and the member waits for the next). A created sequence answers 201 even when
  *  that tick throws (M6). */
 export async function created(res, made, { tick = schedulerTick } = {}) {
+  await announceCreated({ tick });
+  res.status(201).json({ id: made.id });
+}
+
+/** What follows a create, either door, before its 201: the lists hear it, then the scheduler ticks. */
+async function announceCreated({ tick = schedulerTick } = {}) {
   emitChanged('run-groups-changed', 'created');
   emitChanged('schedules-changed', 'created');
   await tickAfter('a create', { tick });
-  res.status(201).json({ id: made.id });
 }
 
 let swept = false;   // D16: the first tick after a start sweeps the canceled sequences' folders once
@@ -259,8 +306,10 @@ export function noteSequenceTick(_out) {
   void noteSequenceStatesNow().catch(logFailure('reading the states'));
 }
 
-/** C8: the sequences' states with the live probe and the real `tell`. */
-export function noteSequenceStatesNow() {
+/** C8: the sequences' states with the live probe and the real `tell`. Growth has its turn first (C15), so no pass reads a
+ *  planning run's end before its plans could become runs; a growth that fails never keeps a stop from being told. */
+export async function noteSequenceStatesNow() {
+  try { await growSequences({ isLive, deps: growDeps() }); } catch (err) { logFailure('growing the sequences')(err); }
   return noteSequenceStates({ isLive, tell: tellSequenceStop });
 }
 
@@ -269,15 +318,26 @@ export function noteSequenceStatesNow() {
  * assistant row holding a `sequence-stop` card. Answers the card's id, or null.
  */
 export async function tellSequenceStop(view, stop) {
-  const head = sequenceStopHead({ title: stop.title, reason: stop.reason });
+  // A growth stop (C15) says its one sentence; the others say what stopped and how many runs wait.
+  const grown = isGrowStop(stop);
+  // An ordinary stop of a growing sequence's planning run: no Skip (nothing to build without its plans).
+  const planning = !grown && (view.members || []).some((m) => m.plans && m.position === stop.position);
+  const text = grown ? growStopText(view) : '';
+  // A new planning run is refused while the build workflow cannot take the plans or the planning workflow can no longer
+  // leave them (retryMember): the card then offers only Cancel the rest. A failed read offers Plan again; its press is
+  // checked again.
+  const noRetry = (grown || planning) && view.grow
+    ? Boolean(await planAgainRefusal(view.id, view.grow, growDeps()).catch(() => null)) : false;
+  const head = `${sequenceStopHead({ title: stop.title, reason: stop.reason })}.`;
+  const message = grown ? text : planning ? head : `${head} ${sequenceStopLine(stop.waiting)}`;
   addNotification({ kind: 'sequence_stopped', severity: 'problem', ticketId: stop.ticketId || null, pipelineId: stop.run || null,
-    projectDir: stop.projectDir || null, title: view.title, message: `${head}. ${sequenceStopLine(stop.waiting)}` });
+    projectDir: stop.projectDir || null, title: view.title, message });
   let cardId = null;
   const thread = view.askThreadId ? getThread(view.askThreadId) : null;
   if (thread && !thread.archivedAt) {
     cardId = newAskId('card');
     const card = { type: 'sequence-stop', sequenceId: view.id, position: stop.position, title: stop.title, reason: stop.reason,
-      waiting: stop.waiting, alsoSkips: stop.alsoSkips || [] };
+      waiting: stop.waiting, alsoSkips: stop.alsoSkips || [], ...(grown ? { text, grow: true } : {}), ...(planning ? { planning: true } : {}), ...(noRetry ? { noRetry: true } : {}) };
     const message = appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: cardId, state: 'proposed', card }] });
     broadcast({ type: 'ask-message', threadId: thread.id, message, unread: true });
   }
@@ -312,7 +372,8 @@ function openStopCards(threadId, id) {
 }
 const answerCard = (threadId, cardId, verb) => flipCard(threadId, cardId, { state: 'applied', card: { result: { verb, at: new Date().toISOString() } } });
 
-/** C8: Retry, Skip and Cancel the rest — the group page posts `{}`, the stop card `{ askThreadId, askCardId }`. */
+/** C8: Retry, Skip and Cancel the rest — the group page posts `{}`, the stop card `{ askThreadId, askCardId }` — and, for a
+ *  growth stop held for open plans, Build anyway (`build`, C15). */
 async function answerStop(req, res, verb) {
   const id = String(req.params.id);
   if (!SEQUENCE_ID_RE.test(id) || !readRunSequence(id)) return res.status(404).json({ error: `No run sequence ${id}.` });
@@ -325,10 +386,11 @@ async function answerStop(req, res, verb) {
   sequencesBusy.add(id);
   try {
     const f = sequenceFacts(id, { isLive });
-    const stop = f ? stopOf(f.members) : null;
+    const stop = f ? stopOf(f.members, { grow: f.grow }) : null;
     const actor = actorOf(req);
-    const r = verb === 'retry' ? await retryMember(id, { actor, isLive, resume: (pipelineId) => resumeRun(pipelineId, { by: actor }) })
-      : verb === 'skip' ? skipMember(id, { actor, isLive }) : cancelSequenceRest(id, { actor });
+    const r = verb === 'retry' ? await retryMember(id, { actor, isLive, deps: growDeps(), resume: (pipelineId) => resumeRun(pipelineId, { by: actor }) })
+      : verb === 'skip' ? skipMember(id, { actor, isLive })
+        : verb === 'build' ? await buildAnyway(id, { isLive, deps: growDeps() }) : cancelSequenceRest(id, { actor });
     const threadId = f && f.seq.ask_thread_id;
     if (!r.ok) {
       if (named && r.error === SEQUENCE_REFUSALS.notStopped && openStopCards(b.askThreadId, id).some((c) => c.id === b.askCardId)) {
@@ -366,7 +428,7 @@ app.post('/api/run-sequences', async (req, res) => {
     for (const k of Object.keys(b)) if (!DOOR_KEYS.has(k)) return badRequest(res, `unknown field "${k}"`);
     const shared = Object.fromEntries(SHARED_KEYS.filter((k) => b[k] !== undefined).map((k) => [k, b[k]]));
     const r = await prepareRunSequence({ title: b.title, projectKey: b.projectKey, sourceBranch: b.sourceBranch, pr: b.pr,
-      workflowId: b.workflowId, shared, members: b.members, actor: actorOf(req) }, prepareDeps());
+      workflowId: b.workflowId, shared, members: b.members, plansFirst: b.plansFirst, actor: actorOf(req) }, prepareDeps());
     if (!r.ok) return refuse(res, r);
     await created(res, createPreparedSequence(r.prepared));
   } catch (err) { if (!res.headersSent) res.status(500).json({ error: err?.message || String(err) }); }
@@ -382,4 +444,5 @@ app.get('/api/run-sequences/:id', (req, res) => {
 app.post('/api/run-sequences/:id/retry', (req, res) => answerStop(req, res, 'retry'));
 app.post('/api/run-sequences/:id/skip', (req, res) => answerStop(req, res, 'skip'));
 app.post('/api/run-sequences/:id/cancel', (req, res) => answerStop(req, res, 'cancel'));
+app.post('/api/run-sequences/:id/build', (req, res) => answerStop(req, res, 'build'));
 }

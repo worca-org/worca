@@ -1,7 +1,7 @@
 // test/api-chat-widgets-press.test.mjs — a widget button's press (plan 01 C10, README S11, S12): it checks the button's
 // proposal with checkThreadProposal (turn: null) on a real project and thread, posts "You pressed" and the card, holds
-// the button and starts no turn. `WORCA_FLAGS=chatWidgets` is set before the server is imported; the flag-off row empties
-// it in the same process. A widget whose button the set-time check would refuse is written straight through the store.
+// the button and starts no turn. No flag gates it: `WORCA_FLAGS` is emptied before the server is imported. A widget whose
+// button the set-time check would refuse is written straight through the store.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -30,7 +30,7 @@ before(async () => {
   process.env.HOME = home; process.env.USERPROFILE = home; delete process.env.WORCA_HOME;
   for (const k of ['WORCA_PROJECTS_ROOT', 'WORCA_IDENTITY_HEADER', 'WORCA_IDENTITY_TRUSTED_PROXIES', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME']) delete process.env[k];
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-  process.env.WORCA_FLAGS = 'chatWidgets';
+  delete process.env.WORCA_FLAGS;
   _resetForTests();
   mod = await import('../ui/server.mjs');
   store = await import('../src/core/ask/store.mjs');
@@ -193,23 +193,17 @@ test('ids, the thread and the button: 400 and 404 before any store call', async 
   widgets.setWidgetHidden(id, 'plans', true, { tierOf: () => 3 });
   assert.deepEqual(await press(id), { status: 404, body: { error: 'no such button' } }, 'a hidden widget is not shown');
   assert.deepEqual(store.listMessages(id), []);
-  process.env.WORCA_FLAGS = '';
-  try {
-    assert.deepEqual(await press(id), { status: 404, body: { error: 'not found' } });
-  } finally { process.env.WORCA_FLAGS = 'chatWidgets'; }
 });
 
-test("with the flag off a card's outcome is recorded and no frame is sent", async () => {
+test("a card's outcome is recorded and each change sends a frame, with no flag set", async () => {
   const id = chatWith();
   const { cardId } = (await press(id)).body;
   const f = frames();
-  process.env.WORCA_FLAGS = '';
   try {
     mod._testing.flipCard(id, cardId, { state: 'started' });
     assert.deepEqual(holdOf(id), { card: cardId, state: 'starting' });
-    assert.deepEqual(f.widgetFrames(), []);
-  } finally { process.env.WORCA_FLAGS = 'chatWidgets'; f.close(); }
-  // Flag on: the same hook signals.
+    assert.deepEqual(f.widgetFrames(), [{ type: 'ask-widgets', threadId: id, rev: widgets.readWidgetDoc(id).rev }]);
+  } finally { f.close(); }
   const g = frames();
   try {
     mod._testing.flipCard(id, cardId, { state: 'scheduled' });
@@ -289,27 +283,103 @@ test("the follower learns the run's pipeline id: the button becomes a live row o
   }
 });
 
-test("with the flag off the follower still swaps the button and sends no frame (M13)", async () => {
-  const { EventEmitter } = await import('node:events');
+test("a turn keeps the widget by id while its run's pipeline id lands: the run's row stays, the button does not come back, a press starts nothing", async () => {
+  const { defaultWidgetDeps } = await import('../src/core/ask/widget-deps.mjs');
   const id = chatWith();
   const { cardId } = (await press(id)).body;
-  mod._testing.flipCard(id, cardId, { state: 'started', runId: 'uuid-OFF' });
-  store.linkRun(id, { runId: 'uuid-OFF', cardId, origin: 'card' });
-  const orch = new EventEmitter(); orch.state = {}; orch.getState = () => ({ ...orch.state });
-  const f = frames();
-  process.env.WORCA_FLAGS = '';
+  mod._testing.flipCard(id, cardId, { state: 'started', runId: 'uuid-KEEP' });
+  assert.deepEqual(holdOf(id), { card: cardId, state: 'starting' });
+  const tools = defaultWidgetDeps({ threadId: id, env: { WORCA_ASK_WIDGETS: '1' } }).chatWidgets;
+  // set_widgets reads the column and resolves { id: 'plans' } before its first await; the swap lands inside that await
+  // (in classic mode the tool child is another process, so it can land at any time).
+  const pending = tools.set({ widgets: [{ id: 'plans' }, { id: 'notes', title: 'Notes', rows: [{ label: 'One' }, { label: 'Two' }] }] },
+    { turnOrigin: 'person' });
+  widgets.swapButton(id, cardId, { run: '3f9a1c2e' });
+  const r = await pending;
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const doc = widgets.readWidgetDoc(id);
+  const plans = doc.widgets.find((w) => w.id === 'plans');
+  assert.deepEqual(plans.buttons, []);
+  assert.deepEqual(plans.rows.at(-1), { bind: { run: '3f9a1c2e' }, label: 'Build it' });
+  assert.deepEqual(doc.holds, {});
+  assert.deepEqual(doc.widgets.map((w) => w.id).sort(), ['notes', 'plans']);
+  assert.deepEqual(await press(id), { status: 404, body: { error: 'no such button' } });
+  assert.equal(cardRows(id).length, 1, 'no second card, no second run');
+});
+
+/** A chat whose widget the person's own turn wrote: a press of its button starts the card (chat flow C5). */
+const personChat = () => {
+  const id = store.createThread({ title: 'chat' }).id;
+  store.updateThread(id, { context: { pinned: true, projectKey } });
+  widgets.writeWidgetList(id, canon(P()), { origin: 'person', whole: ['plans'], tierOf: () => 3 });
+  return id;
+};
+/** Worca's starts, counted and never run. */
+const countStarts = () => {
+  const start = mod.autoStarter.start;
+  const seen = [];
+  mod.autoStarter.start = async (a) => { seen.push(a.cardId); return { started: true }; };
+  return { seen, restore: () => { mod.autoStarter.start = start; } };
+};
+
+test("D20: a turn sends the widget whole with the button it read before the run's row landed: a press opens that card and starts nothing", async () => {
+  const { defaultWidgetDeps } = await import('../src/core/ask/widget-deps.mjs');
+  const id = personChat();
+  const starts = countStarts();
   try {
-    mod._testing.attachAskFollower(orch, { threadId: id, runId: 'uuid-OFF', cardId });
-    orch.emit('state', { id: '4e5f6a7b', status: 'running' });
+    const first = await press(id);
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    const { cardId } = first.body;
+    assert.deepEqual(starts.seen, [cardId], 'precondition: the person\'s own button starts at the press');
+    mod._testing.flipCard(id, cardId, { state: 'started', runId: 'uuid-WHOLE', starting: null });
+    const tools = defaultWidgetDeps({ threadId: id, env: { WORCA_ASK_WIDGETS: '1' } }).chatWidgets;
+    const read = (await tools.get()).widgets.find((w) => w.id === 'plans');
+    assert.deepEqual(read.buttons.map((b) => b.state), ['starting']);
+    // The run's first state: the button becomes the run's row and its hold ends.
+    widgets.swapButton(id, cardId, { run: '3f9a1c2e' });
+    // The turn marks the rows done and sends the widget whole, as the tool says to change one widget, with the button it read.
+    const resend = { id: 'plans', title: read.title, rows: read.rows.map((r) => ({ label: r.label, state: 'done' })),
+      buttons: read.buttons.map((b) => ({ id: b.id, label: b.label, propose: b.propose })) };
+    const set = await tools.set({ widgets: [resend] }, { turnOrigin: 'person' });
+    assert.equal(set.ok, true, JSON.stringify(set));
     const doc = widgets.readWidgetDoc(id);
-    assert.deepEqual(doc.holds, {});
-    assert.deepEqual(doc.widgets[0].rows.at(-1), { bind: { run: '4e5f6a7b' }, label: 'Build it' });
-    assert.deepEqual(f.widgetFrames(), []);
-  } finally {
-    process.env.WORCA_FLAGS = 'chatWidgets';
-    f.close();
-    orch.emit('done', { status: 'stopped' });
-  }
+    assert.deepEqual([doc.widgets[0].buttons.map((b) => b.id), holdOf(id), doc.writers.plans], [['build'], undefined, 'person'],
+      'precondition: the button is back, with no hold, as the person\'s');
+    assert.deepEqual(await press(id), { status: 200, body: { cardId, open: true } });
+    assert.deepEqual(starts.seen, [cardId], 'no second start');
+    assert.equal(cardRows(id).length, 1, 'no second card');
+    // The card is shown before the proposal is checked again: a scope that no longer holds still opens it.
+    store.updateThread(id, { context: { pinned: true, projectKey: 'gone-00000009' } });
+    assert.deepEqual(await press(id), { status: 200, body: { cardId, open: true } });
+    store.updateThread(id, { context: { pinned: true, projectKey } });
+    // A new proposal on that button is a new offer: its press posts its card and starts it; the started card stays.
+    widgets.writeWidgetList(id, canon(P(button({ title: 'Build it', brief: 'Build the plans again' }))), { origin: 'person', whole: ['plans'], tierOf: () => 3 });
+    const fresh = await press(id);
+    assert.equal(fresh.status, 200, JSON.stringify(fresh.body));
+    assert.notEqual(fresh.body.cardId, cardId);
+    assert.equal(fresh.body.open, undefined);
+    assert.deepEqual(starts.seen, [cardId, fresh.body.cardId]);
+    assert.deepEqual([store.findCard(id, cardId).block.state, store.findCard(id, cardId).block.supersededBy], ['started', undefined]);
+  } finally { starts.restore(); }
+});
+
+test('D20: a card of the button that starts while a new press is checked: the press opens it and posts nothing', async () => {
+  const id = chatWith();   // a woken turn's button: the press posts its card and starts nothing
+  const a = (await press(id)).body.cardId;
+  widgets.setHoldState(id, a, null);   // the hold is gone (a rewrite in another spelling drops it)
+  // The route reads askInFlight twice: before the check and right after it. The card starts in that window.
+  const jobs = mod._testing.askJobs;
+  let reads = 0;
+  const get = jobs.get;
+  jobs.get = function (key) {
+    if (key === id && ++reads === 2) mod._testing.flipCard(id, a, { state: 'started', runId: 'uuid-DURING' });
+    return get.call(this, key);
+  };
+  let r;
+  try { r = await press(id); } finally { delete jobs.get; }
+  assert.deepEqual(r, { status: 200, body: { cardId: a, open: true } });
+  assert.equal(cardRows(id).length, 1, 'no second card');
+  assert.equal(store.findCard(id, a).block.state, 'started');
 });
 
 test('a button that changed or went while its proposal was checked: 409 changed, 404 no such button; nothing posted', async () => {

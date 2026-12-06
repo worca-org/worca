@@ -14,7 +14,8 @@ import { createRefChips } from './ask-ref-chips.mjs';
 import { createFileLinks } from './ask-file-links.mjs';
 import { createDotOrbs, turnPhase } from './dot-orb.mjs';
 import { renderAutoProposal, AUTO_PROPOSAL_ORDER_CARD } from './auto-proposal.mjs';
-import { createRunProgressCard, snapshotFromState, PROGRESS_CARD_TYPE } from './ask-run-card.mjs';
+import { PROGRESS_CARD_TYPE } from './ask-run-card.mjs';
+import { buildRunLineCard } from './chat/run-line-row.mjs';
 import { createCommandCard, createCommandGroup, COMMAND_CARD_TYPE } from './ask-command-card.mjs';
 import { commandRuns } from './ask-command-group.mjs';
 import { buildTrace, scheduleTrace, playAssembly } from './auto-build.mjs';
@@ -46,8 +47,7 @@ import { chatPageKeyAction, keyHint, isMac, LIST_FIELD } from './list-keys.mjs';
 import { openKeysSheet } from './keys-sheet.mjs';
 import { gitOn } from './git-gate.mjs';
 import { chatMark, platformName } from './chat-origin.mjs';
-import { NO_PROJECT_KEY, NO_PROJECT_NAME } from '../../src/shared/no-project.mjs';
-import { RUN_QUESTION_TYPE, runQuestionsAsCards } from '../../src/shared/run-question.mjs';
+import { RUN_QUESTION_TYPE } from '../../src/shared/run-question.mjs';
 import { isSilentRunReply } from '../../src/shared/run-replies.mjs';
 import { postRunStart } from './chat/run-start.mjs';
 import { RUN_PROPOSAL_BUILDER, createCardHolds, buildRunProposalCard } from './chat/run-proposal-card.mjs';
@@ -301,9 +301,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     mdKicked: false,
     answerPending: null,
     rowPending: null,
-    progress: null,           // Map<cardId, {ident, handle, rest, hydrating, nextHydrateAt}> — the live run cards
-    runTick: null,
-    runUnsub: null,
+    runTick: null,            // the run lines' one-second tick (chat flow C18)
     runPoked: false,
     addons: [],               // worca Chat CONTRACT §2: the mounted composer add-ons, [{ id, handle }] in registration order
     queues: new Map(),        // threadId → {items:[{key,text,quote,files}], paused, draining}: messages sent while a reply ran
@@ -511,14 +509,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
   // ---- shell: the Chat page (worca Chat P1, CONTRACT §1) ---------------------
   // div.chat-page = the history column · its overlay scrim · the conversation column (head · home with the hero
-  // slot · transcript · dock) · the run panel slot P4 fills. The composer is ONE element that syncView() moves
+  // slot · transcript · dock) · the widgets column and its scrim. The composer is ONE element that syncView() moves
   // between the hero slot (home) and the dock (thread).
   function buildRoot() {
     const page = make('div', 'chat-page');
     page.setAttribute('data-chat-page', '');
     page.dataset.view = 'home';
     page.dataset.fresh = 'yes';   // a new chat until syncView says otherwise (the head's New chat hides on it)
-    page.dataset.panel = 'closed';
     page.dataset.host = 'page';
     page.dataset.widgets = 'none';   // column | chip | none: the chat's widgets (chat/widgets-column.mjs, plan 02 C10)
     st.historyAsPush = initialHistoryOpen();          // never below 1100px: there a load starts closed
@@ -632,7 +629,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     convo.appendChild(buildDropTarget(convo));
     page.appendChild(convo);
 
-    // The chat's widgets (plan 02 C7): a column beside the conversation, before the run panel slot. Empty, and hidden
+    // The chat's widgets (plan 02 C7): a column beside the conversation, last on the page. Empty, and hidden
     // by its part (chat/chat-widgets.css), until the column module paints it.
     el.widgets = make('aside', 'chat-widgets');
     el.widgets.id = 'chat-widgets';
@@ -644,11 +641,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.widgetsScrim = make('div', 'chat-widgets-scrim');
     el.widgetsScrim.hidden = true;
     page.appendChild(el.widgetsScrim);
-
-    el.panelSlot = make('aside', 'chat-panel');
-    el.panelSlot.setAttribute('data-chat-panel', '');
-    el.panelSlot.hidden = true;
-    page.appendChild(el.panelSlot);
 
     el.sheet = convo;         // the popover host outside the composer — the floating sheet's role, its name kept
     el.page = page;
@@ -2175,6 +2167,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.queueList = make('ol', 'ask-queue-list');
     el.queueList.setAttribute('aria-label', 'Queued messages');
     el.queue.append(qbar, el.queueList);
+    // The runs of this chat at work where the widgets have no room (chat flow C19): one row each, above the chip; hidden
+    // until chat/widgets-column.mjs fills it (chat/live-strip.mjs).
+    el.liveStrip = make('div', 'chat-live-strip');
+    el.liveStrip.hidden = true;
+    el.liveStrip.setAttribute('data-chat-live-strip', '');
+    el.liveStrip.setAttribute('role', 'group');
+    el.liveStrip.setAttribute('aria-label', 'Runs of this chat');
+    wrap.appendChild(el.liveStrip);
     // The chat's widgets folded to one strip above the queue (plan 02 C11): hidden until chat/widgets-column.mjs fills it.
     el.widgetsChip = make('div', 'chat-widgets-chip');
     el.widgetsChip.hidden = true;
@@ -2882,11 +2882,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
   /** Escape is the page's only while something of it is open: a popover. app.js's capture-phase Escape arms ask
    *  this BEFORE onDocKeydown closes anything. Never under a dialog, never from the terminal pane (vim, less), never
-   *  from inside the run panel (P4 owns its keys), never one another handler already took (P4's panel close: one
-   *  Escape closes one thing), never while the page is inert (the phone drawer is open over it). */
+   *  one another handler already took (one Escape closes one thing), never while the page is inert (the phone drawer
+   *  is open over it). */
   function ownsKey(e) {
     if (e.key !== 'Escape' || e.defaultPrevented || st.destroyed || !st.open || modalUp() || el.page.closest('[inert]')) return false;
-    if (e.target && typeof e.target.closest === 'function' && e.target.closest('.term-pane, [data-chat-panel]')) return false;
+    if (e.target && typeof e.target.closest === 'function' && e.target.closest('.term-pane')) return false;
     // A menu or group picker the Chats column opened closes itself first: one Escape closes one thing.
     if (doc.querySelector('.wfv-menu, .group-picker')) return false;
     return !!st.popover || historyOverlayOpen() || !!st.moments?.cardOpen() || !!st.widgets?.sheetOpen?.();
@@ -3051,14 +3051,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     chatsCol = mountChatsColumn({ host: el.history, newButton: el.listNew, howtoButton: el.listHowto, fetch, storage, win, now, level: () => currentLevel(doc),
       scopeName: (sc) => chatDep('scopeName', sc) || '', currentId,
       onOpen: openChat,
-      // A run under its chat (View › Runs › Under chats): its Runs list row, and a click opens the chat, then the run beside it.
+      // A run under its chat (View › Runs › Under chats): its Runs list row, and a click opens the run on the Runs page.
       runRows: (refs) => chatDep('chatRunRows', refs) || [],
       onOpenRun: (ref, chatId) => {
         if (chatId && chatId !== currentId()) openChat(chatId);
         else if (historyOverlayOpen()) setHistoryOpen(false, { persist: false });
-        chatDep('openRunPanel', ref);
+        chatDep('openRun', ref);
       },
-      openRun: () => chatDep('openRunRef') || null,   // its row is selected while the panel shows it
       onRename: (r) => { void renameThread(r); }, onDelete: (r) => { void deleteThread({ id: r.id, title: r.title }); },
       onHelp: (opener) => openChatKeys(opener),
       flagOn: (k) => flagOn(k, doc), confirm: (o) => confirm(o), requestRefresh: () => scheduleThreadsRefresh(),
@@ -3101,6 +3100,12 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     foot.appendChild(inChat);
     el.history.appendChild(foot);
     el.historyBtn.after(el.headPlus = newChatPlus());
+    // What the chat's runs do (chat flow C19): a label, not a control, chat/widgets-column.mjs paints; hidden while none
+    // is live. Before the meter: the Widgets button stays between the meter and the tools.
+    el.headLive = make('span', 'chat-head-live');
+    el.headLive.hidden = true;
+    el.headLive.setAttribute('data-chat-head-live', '');
+    el.head.appendChild(el.headLive);
     // D28: the open chat's figures, once, as the context popover's button (the composer's .ask-meter hides by CSS).
     el.headMeter = make('button', 'btn btn-sm btn-quiet chat-head-meter');
     el.headMeter.type = 'button';
@@ -3177,7 +3182,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     return stored !== 'closed';
   }
   /** Open or close the column — synchronously, on the page's data-history. persist:false keeps the stored choice
-   *  (an overlay's open/close, P4's auto-close beside the run panel). */
+   *  (an overlay's open/close). */
   function setHistoryOpen(open, { persist = true } = {}) {
     if (!el.page) return;
     el.page.dataset.history = open ? 'open' : 'closed';
@@ -5710,7 +5715,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    *  rejected proposal and stays the stub. */
   // ---- extension cards (worca Chat CONTRACT §2, ui/public/chat/extensions.mjs) --------------------------------
   /** Call a chatDeps member at CALL time: app.js passes one mutable object and later plans reassign its members
-   *  (P4 openRunPanel, P5 openArtifact, P2 openShipIt), so a card built before a swap reaches the new function. */
+   *  (P5 openArtifact, P2 openShipIt), so a card built before a swap reaches the new function. */
   function chatDep(name, ...args) {
     const fn = chatDeps && typeof chatDeps[name] === 'function' ? chatDeps[name] : null;
     return fn ? fn(...args) : undefined;
@@ -5759,24 +5764,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!res.ok) throw fail(res.status, out, (out && out.error) || `request failed (${res.status})`);
     return out;
   }
-  /** The open chat's run link for a card / pipeline / run — pipeline id first, then the card id, then the run id
-   *  (the order refreshProgressIdent always used; it calls this now) — as { runId, pipelineId }, or null. */
+  /** The open chat's run link for a card / pipeline / run — pipeline id first, then the card id, then the run id —
+   *  as { runId, pipelineId, status }, or null (chat flow C18: a run's line reads its status word from it before its
+   *  first read, and `Run not found` only for a link that ended). */
   function runLinkFor({ cardId = null, pipelineId = null, runId = null } = {}) {
     if (!st.model) return null;
     const link = (pipelineId && st.model.runLinkByPipeline(pipelineId)) || st.model.runLinkForCard(cardId)
       || (runId ? (() => { const l = st.model.runLinks().get(runId); return l ? { runId, ...l } : null; })() : null);
-    return link ? { runId: link.runId || null, pipelineId: link.pipelineId || null } : null;
-  }
-  /** Plan 06 (C9): whether the run of `ref` asks its questions on cards of their own in this chat, so its run card draws
-   *  none. The rule reads the link's origin, never "a card exists": the run's question frame reaches a tab before its
-   *  card's ask-message. A link that names a card needs that card in this chat. */
-  function questionsCarded({ cardId = null, pipelineId = null, runId = null } = {}) {
-    if (!st.model) return false;
-    const link = (runId && (() => { const l = st.model.runLinks().get(runId); return l ? { runId, ...l } : null; })())
-      || (pipelineId && st.model.runLinkByPipeline(pipelineId)) || st.model.runLinkForCard(cardId);
-    if (!link || !link.origin) return false;
-    if (link.cardId && !st.model.findCard(link.cardId)) return false;
-    return runQuestionsAsCards({ origin: link.origin });
+    return link ? { runId: link.runId || null, pipelineId: link.pipelineId || null, status: link.status || null } : null;
   }
   /** The run proposal card's press holds, per card id (issue 6): they outlive a card rebuilt by a chat switch. */
   const proposalHolds = createCardHolds();
@@ -5788,7 +5783,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     postChanges: (ref, text) => postChangesJson(ref, text),                               // Shaper s5
     confirm,
     runStore,
-    openRunPanel: (ref, opts) => chatDep('openRunPanel', ref, opts),
+    openRun: (ref, opts) => chatDep('openRun', ref, opts),
     openArtifact: (ref, artifact) => chatDep('openArtifact', ref, artifact),
     downloadArtifact: (ref, artifact) => chatDep('downloadArtifact', ref, artifact),
     openFiles: (o) => chatDep('openFiles', o),
@@ -5800,7 +5795,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     linksInPanel: () => chatDep('linksInPanel') !== false,   // issue 1064: files cards open non-images in a Files tab (on unless explicitly off)
     openShipIt: (ref, link) => chatDep('openShipIt', ref, link),
     runLinkFor: (ref) => runLinkFor(ref || {}),
-    questionsCarded: (ref) => questionsCarded(ref || {}),   // plan 06 (C9)
     appendToComposer: (text) => appendToComposer(text),
     announce: (text) => announce(text),
     setScope: (scope) => setScopeFromApi(scope),
@@ -5843,6 +5837,26 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (btn) btn.focus();
     else { if (!card.hasAttribute('tabindex')) card.tabIndex = -1; card.focus(); }
     return true;
+  }
+  /** Chat flow C12: the newest open question card of a run (`card.run` or `card.runId` is the run's) scrolled to and
+   *  focused through revealCard. False when the chat holds none, or it is not on screen. The question card names no id
+   *  of its own (chat/run-question-card.mjs), so the one the panel built it for is stamped on it first. */
+  function revealQuestion(ref) {
+    const pid = ref && typeof ref.pipelineId === 'string' ? ref.pipelineId : '';
+    const rid = ref && typeof ref.runId === 'string' ? ref.runId : '';
+    if (!pid && !rid) return false;
+    let id = null;
+    for (const row of st.model ? st.model.messages() : []) {
+      for (const b of Array.isArray(row && row.blocks) ? row.blocks : []) {
+        if (!b || b.kind !== 'card' || b.state !== 'proposed' || !b.card || b.card.type !== RUN_QUESTION_TYPE) continue;
+        if ((pid && b.card.run === pid) || (rid && b.card.runId === rid)) id = b.id;
+      }
+    }
+    if (!id) return false;
+    const built = st.cardEls ? st.cardEls.get(id) : null;
+    if (!built || !built.el || !built.el.isConnected) return false;
+    if (built.el.dataset.cardId !== id) built.el.dataset.cardId = id;
+    return revealCard(id);
   }
   /** The end of a flush: the card revealCard waits for, once a frame painted it. */
   function revealWaiting() {
@@ -5965,12 +5979,13 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
   /** Plan 05 (C10, Δ2): the revision of a card whose handle takes its states in place (`statesInPlace`): the block's
    *  state, run, schedule, newer card and error beside its `card`. A moved ticket or an edited series changes
-   *  `scheduledFor` or `sentence` in the same state; any change reaches `handle.blockChanged`. */
+   *  `scheduledFor` or `sentence` in the same state; any change reaches `handle.blockChanged`. Chat flow C4: a card
+   *  Worca is starting (`starting`) that it then held (`held`) keeps `proposed` too. */
   function blockRev(block) {
     const b = block || {};
     try {
       return JSON.stringify([b.state ?? null, b.runId ?? null, b.scheduledFor ?? null, b.scheduleId ?? null, b.sentence ?? null,
-        b.after ?? null, b.supersededBy ?? null, b.error ?? null, b.card ?? null]);
+        b.after ?? null, b.supersededBy ?? null, b.error ?? null, b.card ?? null, b.starting ?? null, b.held ?? null]);
     } catch { return ''; }
   }
   /** The revision buildCard and tailSignature compare for a registered card: the whole block for an in-place handle. */
@@ -6020,6 +6035,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       if (made && made.el) {
         if (cached) disposeCardEntry(cached);
         st.cardEls.set(block.id, { el: made.el, state: block.state, rev: registeredRev(block, made.handle), custom, handle: made.handle || null, dispose: made.dispose || null, animate: !!made.animate, cancelAnim: null, lastW: -1 });
+        if (made.handle && typeof made.handle.tick === 'function') ensureRunTick();
         return made.el;
       }
     }
@@ -6066,6 +6082,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         : closedProposal(block.card) ? { el: make('div', 'ask-card-stub', closedProposalLine(block.card)) }
         : { el: make('div', 'ask-card-stub', (block.card && (block.card.summary || block.card.title)) || 'Card unavailable') };
     st.cardEls.set(block.id, { el: built.el, state: block.state, view, rev, custom: custom || null, handle: built.handle || null, dispose: built.dispose || null, animate: !!built.animate, cancelAnim: null, lastW: -1, sum: summariesOn() });
+    if (built.handle && typeof built.handle.tick === 'function') ensureRunTick();
     return built.el;
   }
   function disposeCardEntry(c) {
@@ -6196,117 +6213,49 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   /** #911: the flag or the person's switch changed: rebuild the command cards in the other mode. */
   function refreshCommandCards() { if (st.model) { renderTranscript(); scheduleFlush(); } }
 
-  // ---- run progress cards (ui/public/ask-run-card.mjs; D1 runStore seam, D9 REST hydration, D11 cadence) ------------
-  const PROGRESS_TICK_MS = 1000, PROGRESS_REHYDRATE_MS = 30_000;
-  const PIPELINE_ID_RE = /^[0-9a-f]{8}$/;
+  // ---- run lines (chat flow C18: chat/run-line-row.mjs; the panel's one-second tick, the run links) ------------------
+  const RUN_TICK_MS = 1000;
 
-  /** The persisted identity a card starts from (§4.2). The pipeline id of a started proposal arrives later
-   *  (run store, then the thread's run links — keyed by the card, so a resume cannot orphan it). */
-  function progressIdent(block) {
-    const card = block.card || {};
-    if (card.type === PROGRESS_CARD_TYPE) {
-      return { cardId: block.id, pipelineId: card.pipelineId || null, runId: card.runId || null, projectKey: card.projectKey || null,
-        workspaceId: card.workspaceId || null, title: card.title || '', label: card.label || '',
-        ...(card.feature && typeof card.feature === 'object' ? { feature: card.feature } : {}) };
-    }
-    const none = card.target === 'none';   // P3: a No project proposal — the reserved key and its name until the first frame
-    return { cardId: block.id, pipelineId: null, runId: block.runId || null, projectKey: none ? NO_PROJECT_KEY : (card.projectKey || null), workspaceId: card.workspaceId || null,
-      title: card.title || card.brief || 'run', label: none ? NO_PROJECT_NAME : (card.workspaceName || card.projectName || '') };
-  }
-  /** Fold the thread's run links into the identity: the first `state` reveals the pipeline id; a resume moves the runId. */
-  function refreshProgressIdent(ident) {
-    const link = runLinkFor(ident);
-    if (!link) return;
-    if (link.pipelineId) ident.pipelineId = link.pipelineId;
-    if (link.runId && !PIPELINE_ID_RE.test(link.runId)) ident.runId = link.runId;   // a pipeline-id-keyed link has no live UUID (D5)
-  }
-  function progressSnapshot(entry) {
-    const ident = entry.ident;
-    let snap = null;
-    // D23: the pipeline id is the stable key; byPipeline resolves the LIVE lineage when a superseded twin shares it.
-    if (runStore) {
-      if (ident.pipelineId) snap = runStore.byPipeline(ident.pipelineId);
-      if (!snap && ident.runId) snap = runStore.get(ident.runId);
-    }
-    if (snap) {
-      if (snap.pipelineId && !ident.pipelineId) ident.pipelineId = snap.pipelineId;
-      if (snap.runId) ident.runId = snap.runId;
-      return snap;
-    }
-    return entry.rest;
-  }
+  /** A `progress` block where no builder is registered (the panel harness): the run's one line, as the app draws it.
+   *  Stop reaches the host's run controls (chatDeps.runControls, read at build time). */
   function buildProgressCard(block) {
-    if (!st.progress) st.progress = new Map();
-    const ident = progressIdent(block);
-    const handle = createRunProgressCard({ doc, ident, onOpen: (href) => {
-      // The route hides the Chat page (app.js showView); nothing to close here.
-      if (href && href.startsWith('#')) goToPage(href);
-    } });
-    const entry = { ident, handle, rest: null, hydrating: false, nextHydrateAt: 0 };
-    st.progress.set(block.id, entry);
-    if (block.state === 'failed' && block.error) handle.setReason(`Run failed: ${block.error}`);
-    repaintProgress(entry, { hydrate: true });
-    ensureRunTick();
-    return { el: handle.el, handle, dispose: () => { if (st.progress && st.progress.get(block.id) === entry) st.progress.delete(block.id); handle.destroy(); } };
+    const controls = chatDeps && chatDeps.runControls && typeof chatDeps.runControls === 'object' ? chatDeps.runControls : null;
+    return buildRunLineCard(block, cardCtx, { controls, runStore, ...(typeof now === 'function' ? { now } : {}) });
   }
-  function repaintProgress(entry, { hydrate = false } = {}) {
-    refreshProgressIdent(entry.ident);
-    const snap = progressSnapshot(entry);
-    // D24: a lineage this tab just dropped (the acting tab's resume evicts the superseded entry) must not regress the
-    // card to "Starting" — keep the last paint until the new lineage's first state or REST lands.
-    entry.handle.update(snap || entry.handle.snapshot, now());
-    if (hydrate && !(snap && snap.source === 'live') && entry.ident.pipelineId) hydrateProgress(entry);
+  /** The cached cards whose handle takes the panel's run tick (a run's line: the proposal card's, a sequence's, a
+   *  progress block's), on screen. */
+  function tickedCards() {
+    const out = [];
+    if (!st.cardEls) return out;
+    for (const c of st.cardEls.values()) if (c.handle && typeof c.handle.tick === 'function') out.push(c);
+    return out;
   }
-  /** Repaint every attached progress card; `hydrate` re-reads REST for the ones the live map does not hold. */
+  /** The chat's run links moved (a first `state` reveals the pipeline id; a resume moves the live id), or the chat was
+   *  loaded again (`reread`: a thread load, a reconnect, the page shown again): every run line takes them. */
   function repaintProgressCards({ hydrate = false } = {}) {
     st.runPoked = false;
-    if (!st.progress || !st.progress.size) return;
-    for (const entry of st.progress.values()) if (entry.handle.el.isConnected) repaintProgress(entry, { hydrate });
+    for (const c of tickedCards()) {
+      if (!c.el.isConnected || typeof c.handle.linkChanged !== 'function') continue;
+      try { c.handle.linkChanged(hydrate); } catch (err) { console.warn('[worca] a run line failed to repaint', err); }
+    }
   }
-  async function hydrateProgress(entry) {
-    if (entry.hydrating || st.destroyed) return;
-    entry.hydrating = true;
-    const id = entry.ident.pipelineId;
-    try {
-      const res = await fetch(`/api/ask/runs/${id}`);
-      if (res && res.ok) {
-        const body = await res.json();
-        // The envelope, not any 200: a stub that answers every URL must never paint a run (test/ui-ask-card.test.mjs boot stub).
-        if (body && body.state && typeof body.state.status === 'string' && body.state.id === id) {
-          entry.rest = snapshotFromState(body.state, { now: now() });
-          if (body.live && body.live.runId) entry.ident.runId = body.live.runId;
-        }
-      }
-    } catch { /* offline: the card keeps its last paint */ }
-    entry.hydrating = false;
-    entry.nextHydrateAt = now() + PROGRESS_REHYDRATE_MS;
-    if (st.destroyed || !st.progress || st.progress.get(entry.ident.cardId) !== entry) return;
-    entry.handle.update(progressSnapshot(entry) || entry.handle.snapshot, now());   // D24: a failed/junk hydrate keeps the last paint
-  }
+  /** The one-second tick of every run line (the row owns no timer): started when a card that takes it is built, ended
+   *  when none is left. */
   function ensureRunTick() {
     if (st.runTick || st.destroyed) return;
     // Bare setInterval, unref'd — the startElapsed() precedent (a jsdom window timer has no unref()).
-    st.runTick = setInterval(onRunTick, PROGRESS_TICK_MS);
+    st.runTick = setInterval(onRunTick, RUN_TICK_MS);
     if (st.runTick && typeof st.runTick.unref === 'function') st.runTick.unref();
   }
   function onRunTick() {
-    if (st.destroyed || !st.progress || !st.progress.size) { if (st.runTick) { clearInterval(st.runTick); st.runTick = null; } return; }
-    if (!st.open) return;                                       // the tick idles behind a closed sheet (a frame-driven flush may still patch the hidden DOM — harmless); openSheet() catches up
-    const t = now();
-    for (const entry of st.progress.values()) {
-      if (!entry.handle.el.isConnected) continue;
-      const snap = entry.handle.snapshot;
-      if (!snap || snap.terminal) continue;
-      if (snap.source === 'live') entry.handle.update(progressSnapshot(entry) || snap, t); // fresh elapsed + cost from the store (D24: never null)
-      else if (t >= entry.nextHydrateAt) hydrateProgress(entry);                            // a run this tab gets no frames for
+    const cards = st.destroyed ? [] : tickedCards();
+    if (!cards.length) { if (st.runTick) { clearInterval(st.runTick); st.runTick = null; } return; }
+    if (!st.open) return;                                       // the tick idles behind a closed panel; openPage() catches up
+    for (const c of cards) {
+      // A page hidden by app.js (the `.hidden` class) or a hidden host: no clock to move, no run to read.
+      if (!c.el.isConnected || c.el.closest('.hidden, [hidden]')) continue;
+      try { c.handle.tick(); } catch (err) { console.warn('[worca] a run line tick failed', err); }
     }
-  }
-  if (runStore && typeof runStore.subscribe === 'function') {
-    st.runUnsub = runStore.subscribe((runId, type) => {
-      if (st.destroyed || type === 'log' || !st.progress || !st.progress.size) return;
-      st.runPoked = true;
-      if (st.open) scheduleFlush();
-    });
   }
 
   /** A tool row's name and args. Worca's own tools drop their `mcp__worca__` prefix (list_projects), built-ins keep
@@ -7644,7 +7593,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   const onHashChange = () => { onPageChange(); if (!st.scope.pinned) scheduleMcpRefresh(); };
   win.addEventListener('hashchange', onHashChange);
   win.addEventListener('pagehide', saveDraft);      // a reload or a closed tab keeps the last keys
-  // The rail, the history column and the run panel change the conversation column's width with no window
+  // The rail, the history column and the widgets column change the conversation column's width with no window
   // resize; observe the column itself (guarded: jsdom has no ResizeObserver — P5's idiom). The transcript column
   // too: a card that grows after the flush that pinned it (a graph laying out, P3's card answering the run store)
   // must not leave a pinned transcript short of the bottom.
@@ -7691,7 +7640,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     view: () => el.page.dataset.view,
     host: () => st.host,
     chatsPushWidth: () => (historyOpen() && !overlayMode() ? el.history.getBoundingClientRect().width : 0),
-    panelWidth: () => (el.page.dataset.panel === 'open' && !el.panelSlot.hidden ? el.panelSlot.getBoundingClientRect().width : 0),
     watch: (fn) => watch(fn),
     announce: (text) => announce(text),
     attachment: (id) => {
@@ -7699,10 +7647,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       return a ? { id: a.id, name: a.name, bytes: a.bytes, kind: a.kind, mime: a.mime } : null;
     },
     revealCard: (cardId) => revealCard(cardId),
+    revealQuestion: (ref) => revealQuestion(ref),   // chat flow C12: a run card's Answer
     closeChats: () => { if (historyOverlayOpen()) setHistoryOpen(false, { persist: false }); },   // the sheet opens alone
   };
   st.widgets = chatWidgets ? chatWidgets.mount({ page: el.page, column: el.widgets, scrim: el.widgetsScrim || null,
-    chip: el.widgetsChip || null, head: el.widgetsHead || null }, widgetsCtx) : null;
+    chip: el.widgetsChip || null, head: el.widgetsHead || null, strip: el.liveStrip || null, live: el.headLive || null }, widgetsCtx) : null;
 
   function destroy() {
     if (st.destroyed) return;
@@ -7735,7 +7684,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (clearRo) { clearRo.disconnect(); clearRo = null; }
     if (el.scopeRo) { el.scopeRo.disconnect(); el.scopeRo = null; }
     if (st.runTick) { clearInterval(st.runTick); st.runTick = null; }
-    if (st.runUnsub) { try { st.runUnsub(); } catch { /* ignore */ } st.runUnsub = null; }
     refChips.destroy();
     fileLinks.destroy();
     pruneCardEls();                                  // every card graph mount and its ResizeObserver goes with the sheet
@@ -7793,7 +7741,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     scope: () => ({ pinned: !!st.scope?.pinned, projectKey: st.scope?.projectKey || null, workspaceId: st.scope?.workspaceId || null }),
     setHistoryOpen: (open, opts) => setHistoryOpen(open, opts),
     unreadThreadId: () => (st.unread ? st.unreadThread : null),
-    contextChanged: () => onHashChange(),           // P4: the run panel's run changed with no hashchange (replaceState)
+    contextChanged: () => onHashChange(),           // the page context changed with no hashchange (replaceState)
     pageChanged: () => onPageChange(),              // Ask worca beside the page: a Details tab or a Diff file changed (no hashchange)
     startDesign,                                    // #chat/new/design: a new design chat
     /** The chat `threadId`'s active design changed (start_design, a switch, a delete): with none left its design goes
@@ -7818,11 +7766,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     setHost,                                        // Ask worca beside the page: 'page' (the Chat section) or 'dock' (the side column)
     host: () => st.host,
     runsChanged: () => { if (chatsCol) chatsCol.runsChanged(); },   // a run moved: the runs under the chats repaint
-    runPanelChanged: () => {                       // the run panel showed a run or closed
-      if (chatsCol) chatsCol.paintCurrent();
-      // After the caller's own changes (closeChatRunPanel hides the aside and sets data-panel after this call).
-      queueMicrotask(() => { if (!st.destroyed) st.widgets?.relayout(); });
-    },
     appendToComposer,
     addFiles: (files) => addFiles(files),           // Pick element (issue 1064 slice 3): files the "+" checks take, as chips
     setQuote,

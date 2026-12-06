@@ -182,8 +182,9 @@ test('readRunSequence: the view, a finishing done member reads working, a paused
   assert.equal(finishing.members[0].state, 'working', 'still committing its work (Δ1)');
   assert.equal(finishing.state, 'working');
   const v = readRunSequence(made.id);
-  assert.deepEqual(Object.keys(v).sort(), ['askCardId', 'askThreadId', 'canceledAt', 'createdAt', 'done', 'endedAt', 'id', 'members', 'pr',
+  assert.deepEqual(Object.keys(v).sort(), ['askCardId', 'askThreadId', 'canceledAt', 'createdAt', 'done', 'endedAt', 'grow', 'id', 'members', 'pr',
     'projectKey', 'sourceBranch', 'state', 'stop', 'title', 'total'].sort());
+  assert.equal(v.grow, null, 'a plain sequence grows nothing (chat flow C15)');
   assert.equal(v.done, 1); assert.equal(v.total, 4);
   assert.deepEqual(v.members[0], { position: 1, title: 'Roles and permissions', state: 'done', run: 'e0000001', dependsOn: [], attempts: 0 });
   assert.deepEqual(v.members.slice(1).map((m) => m.state), ['waiting', 'waiting', 'waiting']);
@@ -223,6 +224,50 @@ test('readRunSequence: a stop names its waiting runs and what Skip also leaves o
   assert.deepEqual(w.stop, { position: 2, title: 'Invites', reason: 'not-started', waiting: 0, alsoSkips: [] });
   // The state helpers are re-exported.
   assert.equal(typeof memberStateOf, 'function'); assert.equal(typeof stopOf, 'function');
+});
+
+// Chat flow C15: a sequence that grows from its planning run's plans. Member 1 is that run; the build runs come later.
+const GROW_IN = { v: 1, workflowId: 'wf_build', shared: { mock: true }, overlay: { nodes: { n_task: { model: 'x' } } }, state: 'pending' };
+const growInput = (over = {}) => seqInput({ title: 'Team accounts', members: [{ title: 'Plan: Team accounts', request: req('Plan: Team accounts'), dependsOn: [] }],
+  grow: GROW_IN, ...over });
+
+test('a growing sequence: one member, stored grow, the view\'s grow and plans: true on member 1 only; its counts are of build runs', () => {
+  const made = createRunSequence(growInput());
+  assert.equal(made.members.length, 1);
+  assert.deepEqual(JSON.parse(getDb().prepare('SELECT grow FROM run_sequences WHERE id = ?').get(made.id).grow), GROW_IN);
+  const t1 = getTicket(made.members[0].ticketId, { withRequest: true });
+  assert.equal(t1.request.sourceBranch, 'main', 'the planning run starts from the source branch');
+  const v = readRunSequence(made.id);
+  assert.deepEqual(v.grow, { state: 'pending', workflowId: 'wf_build' }, 'the view shows the growth, never its stored settings');
+  assert.deepEqual(v.members[0], { position: 1, title: 'Plan: Team accounts', state: 'waiting', run: null, dependsOn: [], attempts: 0, plans: true });
+  assert.equal(v.total, 0, 'no build run yet');
+  assert.equal(v.done, 0);
+  assert.equal(v.state, 'waiting');
+  // The planning run done, growth pending: working, never done (C15).
+  seedPipelineRow({ id: 'e1000001', projectKey: KEY, title: 'Plan', status: 'done', startedAt: new Date(T0).toISOString() });
+  noteMemberPipeline(made.members[0].ticketId, 'e1000001');
+  const done1 = readRunSequence(made.id);
+  assert.equal(done1.state, 'working');
+  assert.equal(done1.stop, null);
+  assert.deepEqual(sequenceOfPipeline('e1000001'), { id: made.id, title: 'Team accounts', position: 1, total: 0 }, 'the planning run is not counted');
+  // Grown: two build runs at positions 2 and 3 (rows as growth writes them); the counts read them only.
+  const ins = getDb().prepare("INSERT INTO run_sequence_members (sequence_id, position, title, depends_on, request, pipeline_id) VALUES (?, ?, ?, '[]', '{}', ?)");
+  ins.run(made.id, 2, 'Invites', 'e1000002');
+  ins.run(made.id, 3, 'Billing', null);
+  seedPipelineRow({ id: 'e1000002', projectKey: KEY, title: 'Invites', status: 'done', startedAt: new Date(T0).toISOString() });
+  getDb().prepare('UPDATE run_sequences SET grow = ? WHERE id = ?').run(JSON.stringify({ ...GROW_IN, state: 'done', plans: 2 }), made.id);
+  const grown = readRunSequence(made.id);
+  assert.deepEqual(grown.grow, { state: 'done', workflowId: 'wf_build', plans: 2 });
+  assert.equal(grown.total, 2); assert.equal(grown.done, 1);
+  assert.deepEqual(grown.members.map((m) => !!m.plans), [true, false, false]);
+  assert.ok(!Object.hasOwn(grown.members[1], 'plans'), 'a key no other member has');
+  assert.deepEqual(sequenceOfPipeline('e1000002'), { id: made.id, title: 'Team accounts', position: 2, total: 2 });
+});
+
+test('createRunSequence: a growing sequence starts with exactly one member; a plain one still needs 2 to 20', () => {
+  assert.throws(() => createRunSequence(growInput({ members: seqInput().members.slice(0, 2) })), /one member/);
+  assert.throws(() => createRunSequence(growInput({ members: [] })), /one member/);
+  assert.throws(() => createRunSequence(seqInput({ members: seqInput().members.slice(0, 1) })), /2 to 20 members/);
 });
 
 // ── prepareRunSequence ───────────────────────────────────────────────────────────────────────────────────────────
@@ -440,6 +485,84 @@ test('prepare: checkShared decides the shared settings every member carries, and
   const plain = await prepareRunSequence(prepInput(), fakeDeps({ checkShared: async () => ({ error: 'tags: bad' }) }));
   assert.deepEqual(plain, { ok: false, error: 'tags: bad' });
   assert.deepEqual(listSeqDirs(), before);
+});
+
+// Chat flow C15: plans first. One member (the planning run); the build workflow is checked as a member's workflow is.
+const pfInput = (over = {}) => ({ title: 'Team accounts', projectKey: 'proj-git', workflowId: 'wf_build', shared: {},
+  plansFirst: { workflowId: 'wf_default', prompt: 'Plan team accounts: roles, invites, billing' }, actor: 'ana', ...over });
+
+test('prepare with plansFirst: one member on the planning workflow, titled Plan: {title}; grow holds the build workflow, the checked settings and the overlay', async () => {
+  const seen = [];
+  const checkShared = async (q) => { seen.push(q); return { shared: { ...q.shared, guardrailsId: 'normal' } }; };
+  const r = await prepareRunSequence(pfInput({ shared: { tags: ['kind:x'], mock: true, overlay: { nodes: { n_task: { model: 'x' } } } } }),
+    fakeDeps({ checkShared, leavesPlans: async (tpl) => tpl === DEFAULT }));
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const p = r.prepared;
+  assert.equal(p.members.length, 1);
+  const [m] = p.members;
+  assert.equal(m.title, 'Plan: Team accounts');
+  assert.deepEqual(m.dependsOn, []);
+  assert.deepEqual(m.request, { projectDir: DIR, title: 'Plan: Team accounts', workflowId: 'wf_default', guardrailsId: 'normal', tags: ['kind:x'],
+    mock: true, prompt: 'Plan team accounts: roles, invites, billing', internal: { startedBy: 'ana' }, sourceBranch: 'dev' },
+    'the overlay rides the build runs only');
+  assert.deepEqual(p.grow, { v: 1, workflowId: 'wf_build', shared: { guardrailsId: 'normal', tags: ['kind:x'], mock: true },
+    overlay: { nodes: { n_task: { model: 'x' } } }, state: 'pending' });
+  assert.deepEqual(p.pr, { open: 'draft', mode: 'one' });
+  // The build workflow gets every check a member's workflow gets: the overlay's (given the build template) and the gates.
+  assert.equal(seen[0].workflow, BUILD);
+  assert.deepEqual(seen[0].workflows.map((w) => [w.id, w.overlay]), [['wf_default', false], ['wf_build', true]]);
+  // A title of its own, kept; Plan: {title} is cut to 120.
+  const named = await prepareRunSequence(pfInput({ plansFirst: { workflowId: 'wf_default', prompt: 'p', title: 'Plan the accounts' } }), fakeDeps());
+  assert.equal(named.prepared.members[0].title, 'Plan the accounts');
+  const long = await prepareRunSequence(pfInput({ title: 'x'.repeat(120) }), fakeDeps());
+  assert.equal(long.prepared.members[0].title, `Plan: ${'x'.repeat(114)}`);
+  // createRunSequence takes it as it is: one member, and the Grow stored.
+  const made = createRunSequence(p);
+  assert.equal(made.members.length, 1);
+  assert.deepEqual(readRunSequence(made.id).grow, { state: 'pending', workflowId: 'wf_build' });
+  // A plain prepare carries no grow.
+  const plain = await prepareRunSequence(prepInput(), fakeDeps());
+  assert.equal(Object.hasOwn(plain.prepared, 'grow'), false);
+});
+
+test('prepare with plansFirst refuses, with its sentences', async () => {
+  const refuse = async (over, deps = {}) => {
+    const r = await prepareRunSequence(pfInput(over), fakeDeps(deps));
+    assert.equal(r.ok, false, JSON.stringify(r));
+    return r.error;
+  };
+  await checkRows([
+    { name: 'members and plansFirst: not both', run: async () => {
+      assert.equal(await refuse({ members: prepInput().members }), 'Give members or plansFirst, not both.');
+    } },
+    { name: 'plansFirst\'s own shape', run: async () => {
+      assert.equal(await refuse({ plansFirst: 'plan it' }), 'plansFirst must be an object.');
+      assert.equal(await refuse({ plansFirst: { prompt: 'p' } }), 'plansFirst needs the workflowId of the workflow that plans.');
+      assert.equal(await refuse({ plansFirst: { workflowId: 'wf_default', prompt: '  ' } }), 'plansFirst needs a prompt.');
+      assert.equal(await refuse({ plansFirst: { workflowId: 'wf_default', prompt: 'x'.repeat(32001) } }),
+        "The planning run's brief is too long (32,001 characters; the limit is 32,000).");
+      assert.equal(await refuse({ plansFirst: { workflowId: 'wf_default', prompt: 'p', title: '' } }), 'plansFirst.title must be 1 to 120 characters.');
+      assert.equal(await refuse({ plansFirst: { workflowId: 'wf_default', prompt: 'p', members: [] } }), 'plansFirst: unknown field "members"');
+    } },
+    { name: 'the planning workflow exists', run: async () => {
+      assert.equal(await refuse({ plansFirst: { workflowId: 'wf_none', prompt: 'p' } }), 'The workflow "wf_none" no longer exists. Pick another one.');
+    } },
+    { name: 'the build workflow exists, can run and takes a plan', run: async () => {
+      assert.equal(await refuse({ workflowId: 'wf_gone' }), 'The workflow "wf_gone" no longer exists. Pick another one.');
+      assert.equal(await refuse({ workflowId: undefined }), 'The workflow "" no longer exists. Pick another one.');
+      assert.equal(await refuse({}, { runnableRefusal: async (id) => (id === 'wf_build' ? { error: 'it was archived', code: 'ARCHIVED' } : null) }),
+        'The workflow "wf_build" cannot run in a run sequence: it was archived.');
+      assert.equal(await refuse({ workflowId: 'wf_default' }),
+        '"Default" writes its own plan, so it cannot take one. Pick a workflow that takes a plan, or Auto.');
+    } },
+    { name: 'the planning workflow leaves a plan index', run: async () => {
+      assert.equal(await refuse({}, { leavesPlans: async () => false }),
+        'The workflow "Default" leaves no plan index (plans.json), so nothing can be built from it.');
+    } },
+    { name: 'stacked pull requests', run: async () => {
+      assert.equal(await refuse({ pr: { mode: 'stacked' } }), 'Plans first opens one pull request at the end.');
+    } },
+  ]);
 });
 
 test('prepare: a named branch wins over the checked-out one, and pr given in full is kept', async () => {

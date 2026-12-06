@@ -55,6 +55,7 @@
 
 import { isAnswererLead, answererLeadKeys } from '../shared/answerer.mjs';
 import { CHAT_SOURCE_BRANCH_MODES, SOURCE_BRANCH_TEXT, isFixedBranchName } from '../shared/chat-source-branch.mjs';
+import { RUN_START_MODES } from '../shared/chat-run-start.mjs';
 import { mkdir, writeFile, rename } from 'node:fs/promises';
 import { suggestModelHandle, runsOn, effortsOn } from '../shared/connections.mjs';
 export { suggestModelHandle };
@@ -1209,9 +1210,11 @@ const CHAT_NOTIFY_EVENTS = ['done', 'error', 'question', 'paused', 'away', 'prWa
  * chat's "Create and run scripts" switch and defaults ON, so only a stored false ever
  * takes save_script / test_script away. `suggestions` is Ask Worca's next-prompt ghost text after
  * each reply (one cheap model call per reply), default ON as well. `summariseCommands` (#911, flag
- * commandSummaries) shows chat commands as one-line rows, default ON too. `replyToRuns` (plan 06 C16, flag chatRunReplies)
- * lets the chat reply by itself when a run it started asks or ends, default ON; the flag gates the whole wake.
- * @returns {{notify: Record<string, boolean>, channels: Record<string, {enabled: boolean}>, scriptTools: boolean, suggestions: boolean, summariseCommands: boolean, replyToRuns: boolean}}
+ * commandSummaries) shows chat commands as one-line rows, default ON too. `replyToRuns` (plan 06 C16) lets the chat
+ * reply by itself when a run it started asks or ends, default ON; only a stored false turns the whole wake off.
+ * `runStart` (chat flow C1, "Start runs without asking") is 'auto' unless 'ask' is stored: Worca starts a proposal the
+ * chat made in the person's own turn by itself; 'ask' always posts its card.
+ * @returns {{notify: Record<string, boolean>, channels: Record<string, {enabled: boolean}>, scriptTools: boolean, suggestions: boolean, summariseCommands: boolean, replyToRuns: boolean, runStart: 'auto'|'ask'}}
  */
 export function chatPrefs() {
   const raw = readSettings().chat;
@@ -1225,7 +1228,8 @@ export function chatPrefs() {
   // `suggestions`: Ask Worca's next-prompt ghost text after each reply — default ON, only a stored false stops it.
   // `summariseCommands` (#911, flag commandSummaries): chat commands as one-line rows — default ON.
   return { notify, channels, scriptTools: chat.scriptTools !== false, suggestions: chat.suggestions !== false,
-    summariseCommands: chat.summariseCommands !== false, replyToRuns: chat.replyToRuns !== false };
+    summariseCommands: chat.summariseCommands !== false, replyToRuns: chat.replyToRuns !== false,
+    runStart: chat.runStart === 'ask' ? 'ask' : 'auto' };
 }
 
 /** "Chat runs: source branch" input for a project: one of the modes, or null (no own value). Throws the shared sentence. */
@@ -1241,8 +1245,9 @@ export function assertChatSourceBranchInput(value, fixedName = undefined) {
 /**
  * Merge-patch the chat prefs: {notify?: {done?, error?, question?, paused?, away?},
  * channels?: {"<plugin>/<id>"?: {enabled: boolean}}, scriptTools?: boolean, suggestions?: boolean,
- * summariseCommands?: boolean, replyToRuns?: boolean}.
- * Unknown notify keys and a non-boolean scriptTools / suggestions / summariseCommands / replyToRuns are rejected (400 at the API layer);
+ * summariseCommands?: boolean, replyToRuns?: boolean, runStart?: 'auto' | 'ask'}.
+ * Unknown notify keys and a non-boolean scriptTools / suggestions / summariseCommands / replyToRuns are rejected (400 at the API layer),
+ * and so is a runStart other than "auto" or "ask" (the first string key);
  * channels merge per key. A sourceBranch key is refused whatever its value: that setting is per project.
  */
 export async function setChatPrefs(patch = {}) {
@@ -1258,6 +1263,8 @@ export async function setChatPrefs(patch = {}) {
   if (hasSummaries && typeof patch.summariseCommands !== 'boolean') throw new Error('chat summariseCommands must be true or false');
   const hasReplyToRuns = Object.prototype.hasOwnProperty.call(patch, 'replyToRuns');
   if (hasReplyToRuns && typeof patch.replyToRuns !== 'boolean') throw new Error('chat replyToRuns must be true or false');
+  const hasRunStart = Object.prototype.hasOwnProperty.call(patch, 'runStart');
+  if (hasRunStart && !RUN_START_MODES.includes(patch.runStart)) throw new Error('chat runStart must be "auto" or "ask"');
   if (Object.prototype.hasOwnProperty.call(patch, 'sourceBranch') || Object.prototype.hasOwnProperty.call(patch, 'sourceBranchFixed')) throw new Error(SOURCE_BRANCH_TEXT.perProject);
   const settings = readSettings();
   const cur = settings.chat && typeof settings.chat === 'object' ? settings.chat : {};
@@ -1274,6 +1281,7 @@ export async function setChatPrefs(patch = {}) {
     ...(hasSuggestions ? { suggestions: patch.suggestions } : {}),
     ...(hasSummaries ? { summariseCommands: patch.summariseCommands } : {}),
     ...(hasReplyToRuns ? { replyToRuns: patch.replyToRuns } : {}),
+    ...(hasRunStart ? { runStart: patch.runStart } : {}),
   };
   await persistSettings(settings);
   return chatPrefs();

@@ -9,6 +9,7 @@ import { createChatWidgets } from '../ui/public/chat/widgets-column.mjs';
 import { WIDGETS_KEY } from '../ui/public/chat/widgets-layout.mjs';
 import { BUTTON_SPEC, STRAY_SPEC } from '../tools/button-audit.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
+import { moment } from './helpers/run-line-fixtures.mjs';
 
 const A = 'ask_0000000a';
 const B = 'ask_0000000b';
@@ -26,14 +27,15 @@ function memStorage(seed = {}) {
 }
 
 /** The panel's page with every slot of the widgets (C7), a fake ctx and the column mounted on it. */
-function rig({ docs = {}, pageW = 1056, chatsW = 340, thread = A, host = 'page', storage = memStorage(), winW = 1440 } = {}) {
+function rig({ docs = {}, pageW = 1056, chatsW = 340, thread = A, host = 'page', storage = memStorage(), winW = 1440, follows = {},
+  runStore = null, now = () => 1_000_000 } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div class="chat-page" data-chat-page data-widgets="none">'
     + '<aside class="chat-history"></aside><div class="chat-convo"><header class="chat-head"><button class="opener-elsewhere">x</button>'
     + '<span class="chat-widgets-head"></span></header>'
     + '<div class="ask-composer"><div class="chat-widgets-chip" data-chat-widgets-chip role="group" aria-label="Widgets" hidden></div>'
     + '<div class="ask-queue" hidden></div><div class="ask-composer-box"><textarea class="ask-input"></textarea></div></div></div>'
     + '<aside class="chat-widgets" id="chat-widgets" aria-label="Widgets"></aside><div class="chat-widgets-scrim" hidden></div>'
-    + '<aside class="chat-panel" hidden></aside></div></body></html>', { url: 'http://localhost:4317/' });
+    + '</div></body></html>', { url: 'http://localhost:4317/' });
   const win = dom.window;
   const doc = win.document;
   Object.defineProperty(win, 'innerWidth', { value: winW, configurable: true });
@@ -49,6 +51,8 @@ function rig({ docs = {}, pageW = 1056, chatsW = 340, thread = A, host = 'page',
     const method = (opts.method || 'GET').toUpperCase();
     calls.push({ url: String(url), method, body: opts.body ? JSON.parse(opts.body) : null });
     if (method === 'POST') return json(200, { rev: 2 });
+    const fid = String(url).match(/^\/api\/ask\/threads\/(ask_[0-9a-f]{8})\/follows$/)?.[1];
+    if (fid) return json(200, { follows: follows[fid] || [] });   // the runs the chat follows (C10): none by default
     const id = String(url).match(/^\/api\/ask\/threads\/(ask_[0-9a-f]{8})\/widgets$/)?.[1];
     return json(200, docs[id] || doc0([]));
   };
@@ -59,7 +63,6 @@ function rig({ docs = {}, pageW = 1056, chatsW = 340, thread = A, host = 'page',
     view: () => (state.thread ? 'thread' : 'home'),
     host: () => state.host,
     chatsPushWidth: () => chatsW,
-    panelWidth: () => 0,
     watch: () => () => {},
     announce: () => {},
     attachment: () => null,
@@ -67,7 +70,7 @@ function rig({ docs = {}, pageW = 1056, chatsW = 340, thread = A, host = 'page',
     closeChats: () => { state.chats += 1; },
   };
   const host0 = createChatWidgets({
-    fetch, storage, now: () => 1_000_000, flagOn: () => true, onFlag: () => () => {},
+    fetch, storage, now, runStore,
     openFile() {}, openRun() {}, openGroup() {}, openAttachment() {}, notify() {},
   });
   const handle = host0.mount({ page, column, scrim, chip, head }, ctx);
@@ -122,6 +125,67 @@ test('chip: one widget reads "Show widgets: {title}"; no +N; no mark for written
   assert.equal(r.open().getAttribute('aria-label'), 'Show widgets: Notes');
   assert.equal(r.open().querySelector('.chat-widgets-chip-more').hidden, true);
   assert.equal(r.open().querySelector('.chat-widgets-chip-mark').children.length, 0, 'no mark');
+  r.handle.destroy();
+});
+
+test('chip: a followed run counts as a card and comes first: its mark, its title, no button; the sheet opens on its fold', async () => {
+  const P = '3f9a1c2e';
+  const run = moment(3);
+  const snap = { source: 'live', runId: 'r7', pipelineId: P, title: 'Team invites', projectKey: null, workspaceId: null, projectDir: '/w',
+    status: run.status, pendingQuestion: null, terminal: false, branch: 'feat/x', run };
+  const runStore = { get: (id) => (id === 'r7' ? snap : null), byPipeline: (pid) => (pid === P ? snap : null), subscribe: () => () => {} };
+  const GO = { id: 'go', title: 'Go', rows: [{ label: 'One' }], buttons: [{ id: 'start', label: 'Start' }] };
+  const follow = { key: 'card:card_1a2b3c4d', kind: 'run', run: P, liveId: 'r7', sequence: null, title: 'Team invites',
+    project: 'worca', origin: 'card', cardId: 'card_1a2b3c4d', ended: false, at: '2026-12-05T11:00:00.000Z' };
+  const r = rig({ docs: { [A]: doc0([GO, PLANS]) }, follows: { [A]: [follow] }, runStore });
+  r.handle.relayout();
+  await settle();
+  assert.equal(r.page.dataset.widgets, 'chip');
+  const open = r.open();
+  assert.equal(open.getAttribute('aria-label'), 'Show widgets: Team invites and 2 more', 'a group and two widgets');
+  assert.equal(open.querySelector('.chat-widgets-chip-title').textContent, 'Team invites');
+  assert.equal(open.querySelector('.chat-widgets-chip-more').textContent, '+2');
+  assert.equal(open.querySelector('.chat-widgets-chip-mark > .status-dot').dataset.state, 'working', 'the run card\'s state');
+  assert.equal(r.chip.querySelector('.btn'), null, 'a group first: no button in the chip');
+  r.press(open);
+  assert.equal(r.sheet(), true);
+  assert.equal(r.doc.activeElement, r.column.querySelector(':scope > .chat-run-group .chat-run-group-fold'), 'the group\'s fold button');
+  r.handle.destroy();
+  // With no follow, the chip is the first widget's again, button and all.
+  const r2 = rig({ docs: { [A]: doc0([GO, PLANS]) } });
+  r2.handle.relayout();
+  await settle();
+  assert.equal(r2.open().querySelector('.chat-widgets-chip-title').textContent, 'Go');
+  assert.equal(r2.chip.querySelector('.btn')?.textContent, 'Start');
+  r2.handle.destroy();
+});
+
+test('chip: a group\'s clock stands still while the sheet is closed, and ticks while it is open', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const P = '3f9a1c2e';
+  let clock = Date.parse('2026-12-05T12:00:00.000Z');
+  const run = { ...moment(3), elapsedMs: 60_000, elapsedSince: new Date(clock).toISOString() };
+  const snap = { source: 'live', runId: 'r7', pipelineId: P, title: 'Team invites', projectKey: null, workspaceId: null, projectDir: '/w',
+    status: run.status, pendingQuestion: null, terminal: false, branch: 'feat/x', run };
+  const runStore = { get: (id) => (id === 'r7' ? snap : null), byPipeline: (pid) => (pid === P ? snap : null), subscribe: () => () => {} };
+  const follow = { key: 'card:card_1a2b3c4d', kind: 'run', run: P, liveId: 'r7', sequence: null, title: 'Team invites',
+    project: 'worca', origin: 'card', cardId: 'card_1a2b3c4d', ended: false, at: '2026-12-05T11:00:00.000Z' };
+  const r = rig({ docs: { [A]: doc0([PLANS]) }, follows: { [A]: [follow] }, runStore, now: () => clock });
+  r.handle.relayout();
+  for (let i = 0; i < 30; i++) await Promise.resolve();
+  assert.equal(r.page.dataset.widgets, 'chip');
+  const time = () => r.column.querySelector('.chat-run-group .chat-run-time').textContent;
+  const before = time();
+  clock += 3000;
+  t.mock.timers.tick(3000);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert.equal(time(), before, 'the sheet closed: nothing to repaint');
+  r.press(r.open());
+  assert.equal(r.sheet(), true);
+  clock += 1000;
+  t.mock.timers.tick(1000);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert.notEqual(time(), before, 'the sheet open: it ticks');
   r.handle.destroy();
 });
 

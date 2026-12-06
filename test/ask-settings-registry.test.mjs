@@ -269,6 +269,11 @@ test('receipt helpers: the card shape, its context line, the actor, the same-val
   assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Invites', reason: 'failed', result: { verb: 'retry', at: 'x' } }), 'Retried: Invites');
   assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Billing data', reason: 'stopped', result: { verb: 'cancel' } }), 'Canceled the rest: Billing data');
   assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Invites', reason: 'failed', result: { verb: 'none' } }), 'No longer stopped: Invites');
+  // Chat flow C15: a growth stop's head, Plan again reads "Planning again", Build anyway "Building anyway".
+  assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Plan: X', reason: 'open-plans', grow: true }), '“Plan: X” has plans with open points');
+  assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Plan: X', reason: 'no-plans', grow: true, result: { verb: 'retry' } }), 'Planning again: Plan: X');
+  assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Plan: X', reason: 'open-plans', grow: true, result: { verb: 'build' } }), 'Building anyway: Plan: X');
+  assert.equal(chatActionSummary({ type: 'sequence-stop', title: 'Invites', reason: 'failed', result: { verb: 'bogus' } }), '“Invites” failed');
   assert.throws(() => receiptCard({ kind: 'nope' }), /unknown receipt kind/);
   assert.equal(askActorFor('ada@example.com'), 'ada@example.com via worca chat');
   assert.equal(askActorFor('local'), 'worca chat');
@@ -533,6 +538,21 @@ test('team memory (1a): the project defs leave out the memory.team opt-in and la
   assert.equal(cap.ok, true, cap.error);
   // The exclusion matches memory.team and memory.team.* only: the cap beside it is a per-project setting, not "published".
   assert.match((await reg.check({ id: 'memory.teamMaxFiles', scope: 'user', value: 7 })).error, /^unknown setting "memory\.teamMaxFiles".*\(it is set per project: scope "project"\)$/);
+});
+
+test('chat flow C1: chat.runStart is excluded from the chat — not listed, never changed, and the model is told so', async () => {
+  const row = SETTING_EXCLUSIONS.find((e) => e.match.includes('chat.runStart'));
+  assert.deepEqual(row && { match: row.match, what: row.what }, { match: ['chat.runStart'], what: 'Whether the chat starts runs without asking' });
+  assert.equal(typeof row.why, 'string');
+  const { reg } = setup({ settings: { chat: { runStart: 'ask' } } });
+  const out = await reg.list({ scope: 'user' });
+  assert.equal(out.settings.some((r) => r.id.startsWith('chat.runStart')), false, 'not listed');
+  assert.ok(out.excluded.includes('Whether the chat starts runs without asking'), 'the exclusion is told to the model');
+  for (const value of ['auto', 'ask']) {
+    const refused = await reg.check({ id: 'chat.runStart', scope: 'user', value });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.error, `chat.runStart is not changed from the chat: ${row.why}`);
+  }
 });
 
 test('extra: chatLinksInPanel is excluded from the chat', () => {

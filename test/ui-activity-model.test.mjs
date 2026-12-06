@@ -157,3 +157,12 @@ test('Needs you lists a stopped run sequence once: a row that opens its group pa
   assert.equal(activityModel({ ...counted, now: NOW, tz: 'UTC' }).needs.filter((r) => r.kind === 'group').length, 0);
   assert.equal(activityCounts(counted).needs, countNeedsYou(counted));
 });
+
+test('a growing sequence\'s growth stop (chat flow C15) says its one sentence under the row, never "… failed"', () => {
+  const stop = { position: 1, title: 'Plan accounts', reason: 'no-plans', waiting: 0, alsoSkips: [], ticketId: 't1' };
+  const seq = { id: 'seq_0b1c2d3e', kind: 'sequence', title: 'Accounts', projectKey: 'worca-2', planning: null, state: 'stopped', stop,
+    grow: { state: 'failed', reason: 'no-plans', text: 'its plan index is missing.' },
+    members: [{ position: 1, title: 'Plan accounts', pipelineId: 'pg1', ticketId: 't1', status: 'done', plans: true }] };
+  const row = activityModel({ ...RUNS, groups: [seq], now: NOW, tz: 'UTC' }).needs.find((r) => r.key === 'group:seq_0b1c2d3e');
+  assert.equal(row.meta, '“Plan accounts” wrote no plans: its plan index is missing.');
+});

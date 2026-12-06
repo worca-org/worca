@@ -10,27 +10,25 @@ const WIDE = 1440;
 const at = (pageW, chatsW, extra = {}) => widgetsMode({ count: 2, thread: 'ask_t1', pageW, chatsW, winW: WIDE, ...extra });
 
 test('layout: the constants are the one place of the numbers', () => {
-  assert.equal(WIDGETS_COLUMN_W, 280);
+  assert.equal(WIDGETS_COLUMN_W, 336, 'chat flow C11: a 304px card in a run group\'s outline, 12px from the edge');
   assert.equal(WIDGETS_MIN_CONVO, 480);
   assert.equal(WIDGETS_PHONE_MAX, 760);
 });
 
 test('layout: the width rule at 480', () => {
   const rows = [
-    [1216, 340, {}, 'column'], // 596 left
-    [1142, 340, {}, 'column'], // 522
-    [1056, 340, {}, 'chip'], // 436
+    [1216, 340, {}, 'column'], // 540 left
+    [1172, 340, {}, 'column'], // 496
+    [1056, 340, {}, 'chip'], // 380
     [756, 340, {}, 'chip'],
-    [1056, 0, {}, 'column'], // 776
-    [1100, 340, {}, 'column'], // 480, the edge
-    [1099, 340, {}, 'chip'], // 479
-    [1216, 340, { panelW: 440 }, 'chip'], // 156: the run panel slot takes its width too (plan 02 Δ2)
-    [1216, 0, { panelW: 440 }, 'column'], // 496
+    [1056, 0, {}, 'column'], // 720
+    [1156, 340, {}, 'column'], // 480, the edge
+    [1155, 340, {}, 'chip'], // 479
   ];
   for (const [pageW, chatsW, extra, want] of rows) {
     assert.equal(at(pageW, chatsW, extra), want, `pageW ${pageW}, chatsW ${chatsW}, ${JSON.stringify(extra)}`);
   }
-  assert.equal(widgetsMode({ count: 1, thread: 'ask_t1', pageW: 1056, winW: WIDE }), 'column', 'chatsW and panelW default to 0');
+  assert.equal(widgetsMode({ count: 1, thread: 'ask_t1', pageW: 1056, winW: WIDE }), 'column', 'chatsW defaults to 0');
 });
 
 test('layout: none without widgets or off a thread; chip on a phone (760), in the side column, or when closed', () => {
@@ -50,7 +48,7 @@ test('layout: the measure is taken on the page, so the column\'s own width never
   const { JSDOM } = await import('jsdom');
   const { createChatWidgets } = await import('../ui/public/chat/widgets-column.mjs');
   const dom = new JSDOM('<!doctype html><body><div class="chat-page" data-widgets="none"><aside class="chat-history"></aside>'
-    + '<div class="chat-convo"></div><aside class="chat-widgets"></aside><aside class="chat-panel" hidden></aside></div></body>');
+    + '<div class="chat-convo"></div><aside class="chat-widgets"></aside></div></body>');
   const win = dom.window;
   const observers = [];
   win.ResizeObserver = class {
@@ -67,12 +65,15 @@ test('layout: the measure is taken on the page, so the column\'s own width never
   const body = { rev: 1, widgets: [{ id: 'plans', title: 'Plans', rows: [{ label: 'One' }] }], folded: [], hidden: [], holds: {} };
   let gets = 0;
   const host = createChatWidgets({
-    fetch: async () => { gets += 1; return { ok: true, status: 200, json: async () => body }; },
-    storage: null, flagOn: () => true, onFlag: () => () => {},
+    fetch: async (url) => {
+      gets += 1;
+      return { ok: true, status: 200, json: async () => (String(url).endsWith('/follows') ? { follows: [] } : body) };
+    },
+    storage: null,
     openFile() {}, openRun() {}, openGroup() {}, openAttachment() {}, notify() {},
   });
   const ctx = { doc, win, threadId: () => 'ask_0000000a', view: () => 'thread', host: () => 'page', chatsPushWidth: () => 340,
-    panelWidth: () => 0, watch: () => () => {}, announce() {}, attachment: () => null, revealCard() {} };
+    watch: () => () => {}, announce() {}, attachment: () => null, revealCard() {} };
   const handle = host.mount({ page, column: doc.querySelector('.chat-widgets'), scrim: null, chip: null, head: null }, ctx);
   assert.equal(observers.length, 1, 'one observer');
   const [ro] = observers;
@@ -82,10 +83,11 @@ test('layout: the measure is taken on the page, so the column\'s own width never
   for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
   assert.equal(page.dataset.widgets, 'column', 'the observer lays the column out');
   assert.deepEqual(ro.targets, [page, doc.querySelector('.chat-history')], 'a mode change observes nothing new');
+  assert.equal(gets, 2, 'the chat\'s widgets and the runs it follows, read once');
   pageW = 1056;
   ro.cb([]);
   assert.equal(page.dataset.widgets, 'none', 'the page narrowed: no room, and this page has no chip slot to draw the chip in');
-  assert.equal(gets, 1, 'a width change asks nothing');
+  assert.equal(gets, 2, 'a width change asks nothing');
   handle.destroy();
   assert.equal(ro.disconnected, true);
 });

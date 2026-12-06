@@ -68,6 +68,18 @@ test('the chat tracker counts replying turns and cards waiting for an OK', () =>
   assert.deepEqual(t.counts(), { chatsReplying: 0, chatProposals: 0 });
 });
 
+test('the chat tracker never counts a card Worca is starting, as a building one; held, it counts (chat flow C4)', () => {
+  const t = createChatTracker();
+  t.onFrame({ type: 'ask-card', threadId: 'ask_1', block: { kind: 'card', id: 'b1', state: 'proposed', starting: true } });
+  assert.deepEqual(t.counts(), { chatsReplying: 0, chatProposals: 0 });
+  t.onFrame({ type: 'ask-message', threadId: 'ask_1', message: { blocks: [{ kind: 'card', id: 'b1', state: 'proposed', starting: null,
+    held: { code: 'refused', why: 'No' } }] } });
+  assert.deepEqual(t.counts(), { chatsReplying: 0, chatProposals: 1 }, 'a cleared key is stored as null: the held card waits');
+  t.onFrame({ type: 'ask-card', threadId: 'ask_1', block: { kind: 'card', id: 'b2', state: 'proposed', starting: true } });
+  t.onFrame({ type: 'ask-card', threadId: 'ask_1', block: { kind: 'card', id: 'b2', state: 'started', starting: null } });
+  assert.deepEqual(t.counts(), { chatsReplying: 0, chatProposals: 1 });
+});
+
 test('the chat tracker never counts an old Shaper card left proposed: it waits for nothing (plan 08, D14)', () => {
   const t = createChatTracker();
   t.onFrame({ type: 'ask-message', threadId: 'ask_1', message: { blocks: [
@@ -180,6 +192,16 @@ test('a pointermove without movement (Safari, when the page under a still cursor
   assert.equal(s.ss.isShown(), true, 'nor does it restart the idle clock');
   move(140, 120);
   assert.equal(s.ss.isShown(), false, 'a real move wakes the window');
+  s.done();
+});
+
+test('a card Worca is starting shows no proposal bubble (chat flow C4)', () => {
+  const s = setup({ runs: {} });
+  s.ss.onAskFrame({ type: 'ask-card', threadId: 'ask_1', block: { kind: 'card', id: 'b1', state: 'proposed', starting: true } });
+  s.wait(FIVE_MIN);
+  const root = s.doc.querySelector('.ss');
+  assert.notEqual(root.dataset.scene, 'ask');
+  assert.doesNotMatch(root.textContent, /proposal for you/);
   s.done();
 });
 

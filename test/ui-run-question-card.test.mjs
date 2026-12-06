@@ -98,6 +98,29 @@ test('proposed while the tab does not hold the question: the heading and …, no
   assert.equal(el.querySelector('.qpanel').classList.contains('hidden'), false);
 });
 
+test('the panel sits in the chat\'s question body (the red disc of a failed step keys on it); a card with its own head says its title once', () => {
+  const r = rig();
+  const hosts = [];
+  const paint = r.controls.paintQuestion;
+  let own = false;
+  r.controls.paintQuestion = (ref, host) => { hosts.push(host); const q = paint(ref, host); return own ? { ...q, stepCard: true } : q; };
+  const { el } = buildRunQuestionCard(block(), r.ctx, r.controls);
+  const body = el.querySelector(':scope > .chat-rc-qbody');
+  assert.ok(body, 'the body');
+  assert.ok(body.querySelector(':scope > .qpanel'), 'the panel inside it');
+  assert.deepEqual(hosts, [body], 'the renderer paints into the body');
+  const head = el.querySelector('h3.chat-rc-q-head');
+  assert.equal(head.hidden, false, 'a plain question: its heading');
+  own = true;
+  r.store.poke('uuid-1');
+  assert.equal(head.hidden, true, 'a gate, a failed step or an agreement says its title in its own head');
+  // The run moved on: the wait line and the card\'s heading again.
+  r.store.snaps.set('uuid-1', { runId: 'uuid-1', pipelineId: '3f9a1c2e', pendingQuestion: { ...PQ, id: 'q2' } });
+  r.store.poke('uuid-1');
+  assert.deepEqual([head.hidden, head.textContent], [false, 'A question from Split']);
+  assert.ok(r.log.released.includes(body), 'the body is released');
+});
+
 test('a renderer that paints another question than the card\'s leaves the panel hidden', () => {
   const r = rig();
   r.controls.paintQuestion = (ref, host) => { r.log.painted.push(ref); host.querySelector('.qpanel').classList.remove('hidden'); return { id: 'q9', heading: 'Other' }; };
@@ -156,7 +179,7 @@ test('dispose drops the subscription and releases the panel', async () => {
   assert.equal(r.store.subs.size, 1);
   dispose();
   assert.equal(r.store.subs.size, 0);
-  assert.ok(r.log.released.includes(el));
+  assert.ok(r.log.released.includes(el.querySelector('.chat-rc-qbody')));
   // After dispose a click sends nothing (the delegate is gone).
   el.querySelector('[data-qpanel-submit]')?.click();
   await settle();

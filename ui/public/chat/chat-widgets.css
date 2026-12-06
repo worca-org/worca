@@ -1,11 +1,12 @@
 /* ---------- Chat: widgets ---------- */
 /* A chat's widgets beside the conversation (docs/design-system.md › Chat widgets; plan 02 C6). The column is a child of
-   .chat-page after .chat-convo, shown while the page says data-widgets="column" (chat/widgets-column.mjs). Its 280px is
-   WIDGETS_COLUMN_W (chat/widgets-layout.mjs); its top clears the chat head's 52px row plus 12. A card follows the
-   system as it is: --panel, 1px --line-2, the 8px corner, no shadow, the 4px grid. Tokens only. */
-.chat-widgets{display:none;flex:0 0 280px;width:280px;min-width:0;min-height:0;box-sizing:border-box;flex-direction:column;gap:8px;padding:64px 16px 16px 0;overflow-y:auto;background:var(--panel);}
+   .chat-page after .chat-convo, shown while the page says data-widgets="column" (chat/widgets-column.mjs). Its 336px is
+   WIDGETS_COLUMN_W (chat/widgets-layout.mjs); its insets are the canvas's (chat flow C11): the chat head's 52px row plus 4
+   on top, 12px right and below, 10px between groups. A card follows the system as it is: --panel, 1px --line-2, the 12px
+   corner, no shadow; a loose one sits 10px in, so it is as wide as a card inside a run group's outline. Tokens only. */
+.chat-widgets{display:none;flex:0 0 336px;width:336px;min-width:0;min-height:0;box-sizing:border-box;flex-direction:column;gap:10px;padding:56px 12px 12px 0;overflow-y:auto;background:var(--panel);}
 .chat-page[data-widgets="column"] .chat-widgets{display:flex;}
-.chat-widget{flex:none;display:flex;flex-direction:column;padding:12px 16px 8px;border:1px solid var(--line-2);border-radius:var(--r-md);background:var(--panel);}
+.chat-widget{flex:none;display:flex;flex-direction:column;margin:0 10px;padding:12px 16px 8px;border:1px solid var(--line-2);border-radius:var(--r-lg);background:var(--panel);}
 .chat-widget[data-btns]{padding-bottom:16px;}
 .chat-widget-head{display:flex;align-items:flex-start;gap:4px;margin-bottom:4px;}
 .chat-widget-title{flex:1 1 auto;min-width:0;margin:0;font-size:var(--fs-body);line-height:20px;font-weight:600;}
@@ -25,6 +26,36 @@ button.chat-widget-row.is-child{padding-left:32px;}
 .chat-widget-end{display:inline-flex;align-items:center;gap:4px;font-size:var(--fs-meta);color:var(--ink-3);white-space:nowrap;}
 .chat-widget-end > .ic{color:var(--ink-2);}
 .chat-widget-btns{display:flex;flex-direction:column;gap:8px;margin-top:12px;}
+/* A written row's picture (chat flow C20, chat/widget-pieces.mjs): its box is the row's first part. Cells, changes and the
+   clock sit above the row's own line (mark, label, end); the ring sits beside its label. The cells are the run card's
+   .chat-cells (chat-run-cards.css). The ring is an inline svg, ink on --line, so no class needs the round rule; the canvas's
+   26px clock takes the scale's 22px. Tokens only. */
+.chat-widget-row[data-piece]{grid-template-areas:"piece piece piece" "mark text end";row-gap:8px;padding:8px 0;}
+.chat-widget-row[data-piece="ring"]{grid-template-columns:64px auto minmax(0,1fr) auto;grid-template-areas:"piece mark text end";}
+/* With no mark the ring's label sits the canvas's 16px from it (the two 8px gaps around the empty column). */
+.chat-widget-row[data-piece="ring"] > .chat-widget-mark:empty{display:none;}
+.chat-widget-row[data-piece] > .chat-widget-piece{grid-area:piece;}
+.chat-widget-row[data-piece] > .chat-widget-mark{grid-area:mark;}
+.chat-widget-row[data-piece] > .chat-widget-text{grid-area:text;}
+.chat-widget-row[data-piece] > .chat-widget-end{grid-area:end;}
+.chat-widget-piece{display:flex;flex-direction:column;gap:8px;min-width:0;}
+.chat-piece-ring{display:block;}
+.chat-piece-ring circle{fill:none;stroke-width:7;}
+.chat-piece-ring .trk{stroke:var(--line);}
+.chat-piece-ring .arc{stroke:var(--ink);stroke-linecap:round;}
+.chat-piece-ring text{fill:var(--ink);font-size:var(--fs-section);font-weight:600;font-variant-numeric:tabular-nums;}
+.chat-piece-ring text[data-fit="m"]{font-size:var(--fs-meta);}
+.chat-piece-ring text[data-fit="s"]{font-size:var(--fs-caption);}
+.chat-piece-nums{display:flex;align-items:baseline;gap:10px;font-size:var(--fs-subpage);line-height:24px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;}
+.chat-piece-add{color:var(--green-ink-strong);}
+.chat-piece-del{color:var(--red-ink-strong);}
+.chat-piece-files{margin-left:auto;font-size:var(--fs-meta);font-weight:400;color:var(--ink-2);}
+.chat-piece-bar{display:flex;gap:3px;height:8px;}
+.chat-piece-bar > span{flex:1 1 0;min-width:4px;border-radius:var(--r-xs);}
+.chat-piece-bar-add{background:var(--green);}
+.chat-piece-bar-del{background:var(--red);}
+.chat-piece-bar[data-empty]{border-radius:var(--r-xs);background:var(--line-2);}
+.chat-piece-clock{font-size:var(--fs-stat);line-height:28px;font-weight:600;letter-spacing:-0.02em;font-variant-numeric:tabular-nums;color:var(--ink);}
 .chat-widget[data-enter]{animation:wr-rise .2s cubic-bezier(.2,.7,.3,1) both;}
 /* The sheet (C11, D14): where the column has no room (a narrow window, a phone, the side column), the chip's press opens
    the same aside over the page from the right, as the Chats list is an overlay below 1100px, with a scrim behind it. */

@@ -8,6 +8,8 @@ import { readFileSync } from 'node:fs';
 import { bootApp, helloRun } from './helpers/run-page-boot.mjs';
 import { bootDetail, openDetail, ROW, KEY, RESULTS, TABS_DETAIL, ok, click } from './helpers/history-detail-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { cssRules } from './helpers/css-rules.mjs';
 import { applyLevel } from '../ui/public/ui-level.mjs';
 import { applyGit } from '../ui/public/git-gate.mjs';
 
@@ -393,12 +395,21 @@ test('the run headers have no box and sit on the body\'s edges; .pd-header keeps
   assert.doesNotMatch(css('history/detail-header.css'), /\.hd-header,\s*\.pd-header/, 'the shared box rule is split');
   const pd = rule('history/detail-header.css', '.pd-header');
   assert.deepEqual([pd.background, pd.border, pd['border-radius'], pd.padding], ['var(--panel)', '1px solid var(--line)', 'var(--r-card)', '20px 24px 18px']);
-  const panel = rule('chat/chat-run-panel.css', '.crp :is(.rd-header,.hd-header)');
-  assert.equal(panel.padding, '0');
-  assert.match(panel.margin, /^\d+px 16px 0$/);
   assert.equal(rule('runs/running-detail-tab.css', '.tabs > .tab[data-overflow]:not(.active)').display, 'none');
   // The run pages' line never scrolls; the group and feature pages wear .rd-tabs too and never fold, so they keep theirs.
   assert.equal(rule('runs/running-detail-tab.css', '.tabs:is(.rd-tabs,.hd-tabs):not(.gpage-tabs)')['overflow-x'], 'hidden');
+});
+
+// Run page restyle 11 (C13), moved from the removed run panel's view test: a tab count shows at every width.
+test('run page restyle 11 (C13): no rule of the assembled CSS hides a tab count at any width; Q&A\'s waiting count is amber', () => {
+  const rules = cssRules(readStyleCss());
+  const hides = rules.filter((r) => /:is\([^)]*\.(?:rd|hd)-tab-badge|\.(?:rd|hd)-tab-badge(?![\w-])/.test(r.sel)
+    && /(?:^|;)\s*(?:display:none|visibility:hidden)/.test(r.body));
+  assert.deepEqual(hides.map((r) => `${r.media} ${r.sel}`), [], 'a tab count shows at every width');
+  const attn = rules.filter((r) => r.media === '' && r.sel === '.rd-tab-badge.is-attn');
+  assert.equal(attn.length, 1, 'one amber count rule');
+  assert.match(attn[0].body, /background:var\(--amber-bg\);/);
+  assert.match(attn[0].body, /color:var\(--amber-ink-strong\);/, 'the checked 4.5 pair (--amber-ink is 3.90:1 in light)');
 });
 
 // --- run page restyle 11 (C9): the Memory tab on the line -------------------------------------------------------------

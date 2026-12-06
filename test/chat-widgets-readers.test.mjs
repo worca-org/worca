@@ -13,6 +13,8 @@ import { createThread, appendMessage, addAttachment, updateThread } from '../src
 import { createRunSequence, newSequenceId } from '../src/core/run-sequences.mjs';
 import { widgetTargetReaders } from '../src/core/chat-widgets/readers.mjs';
 import { createPreset } from '../src/core/run-presets-store.mjs';
+import { addProject } from '../src/core/projects.mjs';
+import { gitDir } from './helpers/git-dir.mjs';
 
 useTempHome(after);
 const projectDir = mkdtempSync(join(tmpdir(), 'worca-widget-readers-'));
@@ -94,4 +96,24 @@ test("the chat's reader reaches the proposal check: another person's preset is n
     const own = await reader.proposal(t.id, 'propose_run', input);
     assert.doesNotMatch((own.errors || []).join('; '), notFound, 'its owner, or the local install, sees it');
   }
+});
+
+test('chat flow C13: a button whose proposal counts large is refused when the list is written (the singletons\' planning dep)', async () => {
+  const dir = gitDir('widget-readers-size');
+  try {
+    const project = (await addProject({ name: 'sized', path: dir })).find((p) => p.name === 'sized');
+    const t = createThread();
+    updateThread(t.id, { context: { pinned: true, projectKey: project.key } });
+    const LARGE = { parts: 4, areas: 3, unknowns: 'some', risk: 'low' };
+    const large = await r.proposal(t.id, 'propose_run', { brief: 'Team accounts: roles, invites, billing.', size: LARGE });
+    assert.deepEqual(large, { ok: false, errors: ['This counts as a large task (4 parts, 3 areas, some open decisions, low risk). Plan it first: call propose_run_sequence with plansFirst. Pass size.person "run" only if the person said to just run it.'] });
+    const asked = await r.proposal(t.id, 'propose_run', { brief: 'Team accounts: roles, invites, billing.', size: { ...LARGE, person: 'run' } });
+    assert.deepEqual(asked, { ok: true }, 'the person said to just run it');
+    // And the sequence's own gate: plans first for a small count is one run.
+    const { buildCatalog, planningPair } = await import('../src/core/ask/catalog.mjs');
+    const pair = planningPair(await buildCatalog());
+    const small = await r.proposal(t.id, 'propose_run_sequence', { workflowId: pair.build.id,
+      plansFirst: { workflowId: pair.planning.id, brief: 'Fix the typo.' }, size: { parts: 1, areas: 1, unknowns: 'none', risk: 'low' } });
+    assert.deepEqual(small, { ok: false, errors: ['This counts as a small task (1 part, 1 area, no open decisions, low risk): one run is enough. Use propose_run. Pass size.person "plan" only if the person asked for a plan first.'] });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

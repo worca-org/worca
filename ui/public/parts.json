@@ -138,7 +138,6 @@
     "history/release-row.css",
     "chat/chat-run-card.css",
     "chat/chat-scope.css",
-    "chat/chat-run-panel.css",
     "chat/chat-artifacts.css",
     "chat/chat-pinpoint.css",
     "worca-level/worca-level.css",
@@ -146,7 +145,6 @@
     "ask/ask-cards.css",
     "runs/run-bar-controls.css",
     "runs/run-facts.css",
-    "chat/run-card-log.css",
     "runs/group-host.css",
     "runs/group-page.css",
     "chat/ref-chips.css",
@@ -160,7 +158,6 @@
     "marketplace/marketplaces-tab.css",
     "setup-assistant/setup-wizard.css",
     "marketplace/marketplace-dialogs.css",
-    "chat/run-card-sections.css",
     "runs/smart-naming.css",
     "network-proxy/proxy-settings.css",
     "settings/away-screensaver.css",
@@ -168,6 +165,7 @@
     "design/design.css",
     "chat/composer-bar.css",
     "chat/chat-widgets.css",
+    "chat/chat-run-cards.css",
     "chat/card-nesting.css"
   ],
   "html": [

@@ -3,7 +3,7 @@
 // prose. Pure: ids for refs come from the injected `issue(action, cardId, state)`.
 import { cardTarget, namedOf } from '../../shared/run-card-body.mjs';
 import { RUN_QUESTION_TYPE } from '../../shared/run-question.mjs';
-import { SEQUENCE_VERB_DONE, sequenceStopAlso, sequenceStopHead, sequenceStopLine } from '../../shared/run-sequence-words.mjs';
+import { sequenceStopAlso, sequenceStopHead, sequenceStopLine, sequenceVerbWord } from '../../shared/run-sequence-words.mjs';
 import { oldShaperCard } from '../../shared/old-shaper-card.mjs';
 
 /** Run-card fields only worca can start. A task source (`source`, an issue-backed proposal) is NOT one: chat sends its
@@ -16,6 +16,8 @@ export const NO_LINK_HINT = 'Open worca in a browser and pick this conversation 
 export const SELECT_MAX_OPTIONS = 25;
 /** A select option's value is at most 100 characters (channel-protocol CONTROL_LIMITS.optionValue). */
 const OPTION_VALUE_MAX = 100;
+/** A sequence stop told while a new planning run would stop the same way (`noRetry`): only Cancel the rest. */
+const NO_RETRY_CHOOSE = 'Choose in worca: Cancel the rest.';
 // 05-2a (C7): the Start body moved to src/shared/run-card-body.mjs, one builder for the browser and for chat channels.
 export { cardTarget, runBodyFromCard } from '../../shared/run-card-body.mjs';
 const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
@@ -157,19 +159,33 @@ export function renderCardPost(block, { issue, links }) {
   if (c.type === 'run-sequence') {
     const members = Array.isArray(c.members) ? c.members.filter((m) => m && typeof m === 'object') : [];
     const name = clip(c.title || '', 120);
+    // Chat flow C16: a plans-first card holds only its planning run; its plans (the build runs) come later: never "1 runs".
+    const plansFirst = Boolean(c.plansFirst && typeof c.plansFirst === 'object');
+    const what = plansFirst ? 'plans first, then build' : `${members.length} runs in a row`;
     if (state === 'proposed') {
-      const rows = members.slice(0, 20).map((m, i) => `${i + 1}. ${clip(m.title || '', 120)}`);
-      return { state, text: [`**Proposed: ${members.length} runs in a row** — ${name}`, ...rows, '_This needs worca to start._'].join('\n')
+      const rows = plansFirst ? [] : members.slice(0, 20).map((m, i) => `${i + 1}. ${clip(m.title || '', 120)}`);
+      return { state, text: [`**Proposed: ${what}** — ${name}`, ...rows, '_This needs worca to start._'].join('\n')
         + (open.length ? '' : `\n${NO_LINK_HINT}`), controls: open };
     }
     const tail = state === 'started' ? 'Started.' : state === 'superseded' ? '_Replaced by a newer proposal._' : state === 'dismissed' ? '_Declined._' : `_${state}_`;
-    return { state, text: `**${members.length} runs in a row** — ${name}\n${tail}`, controls: open };
+    return { state, text: `**${plansFirst ? 'Plans first, then build' : what}** — ${name}\n${tail}`, controls: open };
   }
-  // Plan 04 C8: a stopped run sequence is answered in worca only (Retry, Skip, Cancel the rest): its text and the link.
+  // Plan 04 C8: a stopped run sequence is answered in worca only (Retry, Skip, Cancel the rest): its text and the link. A
+  // growth stop (chat flow C15, `grow`) says its sentence and offers Plan again (and Build anyway for open plans); a stop of
+  // a growing sequence's planning run (`planning`) offers no Skip. Told while its build workflow could not take the plans
+  // (`noRetry`), it offers only Cancel the rest.
   if (c.type === 'sequence-stop') {
-    const verb = c.result && Object.hasOwn(SEQUENCE_VERB_DONE, c.result.verb) ? SEQUENCE_VERB_DONE[c.result.verb] : null;
+    const verb = c.result ? sequenceVerbWord(c.result.verb, { grow: !!c.grow }) : null;
     if (state !== 'proposed' && verb) return { state, text: `${verb}: ${clip(c.title || '', 120)}`, controls: open };
-    const lines = [`**${sequenceStopHead({ title: clip(c.title || '', 120), reason: c.reason })}**`, sequenceStopLine(c.waiting),
+    if (c.grow) {
+      const text = typeof c.text === 'string' && c.text ? clip(c.text, 600) : sequenceStopHead({ title: clip(c.title || '', 120), reason: c.reason });
+      const choose = c.noRetry ? NO_RETRY_CHOOSE
+        : c.reason === 'open-plans' ? 'Choose in worca: Build anyway, Plan again or Cancel the rest.' : 'Choose in worca: Plan again or Cancel the rest.';
+      return { state, text: [`**${text}**`, choose].join('\n'), controls: open };
+    }
+    const head = `**${sequenceStopHead({ title: clip(c.title || '', 120), reason: c.reason })}**`;
+    if (c.planning) return { state, text: [head, c.noRetry ? NO_RETRY_CHOOSE : 'Choose in worca: Retry or Cancel the rest.'].join('\n'), controls: open };
+    const lines = [head, sequenceStopLine(c.waiting),
       sequenceStopAlso((Array.isArray(c.alsoSkips) ? c.alsoSkips : []).map((t) => clip(t, 120))), 'Choose in worca: Retry, Skip or Cancel the rest.'];
     return { state, text: lines.filter(Boolean).join('\n'), controls: open };
   }
