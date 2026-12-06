@@ -514,8 +514,9 @@ test('a "Run after" chain is one group row with its bar; ⌄ closes and opens it
   assert.equal(host.querySelectorAll('.runs-item[data-level="top"][data-row-key^="chain:"]').length, 1, 'the live member is folded into ONE group row');
   assert.equal(host.querySelectorAll('.runs-item[data-level="top"] > a.runs-row[data-run-id="r1"]').length, 1, 'the group row links its current run');
   const g = () => groupItem(doc, 'chain:p:pchain01');
-  assert.ok(g().querySelector(':scope > a.runs-row > .runs-row-prog'), 'the continuous group bar');
-  assert.equal(g().querySelector(':scope > a.runs-row .runs-count').textContent, '0/2');
+  assert.ok(g().querySelector(':scope > a.runs-row > .runs-row-runs .rl-runs[data-size="row"]'), 'the line of runs');
+  assert.equal(g().querySelector(':scope > a.runs-row .runs-count'), null, 'the line says where the group is: no count');
+  assert.equal(g().querySelector(':scope > a.runs-row .runs-row-lead').textContent, 'Run 1 of 2');
   const tog = () => g().querySelector(':scope > .runs-row-tail .runs-expand');
   assert.equal(tog().getAttribute('aria-expanded'), 'true', 'open while the group is not finished (D29)');
   tog().focus();
@@ -544,8 +545,8 @@ test('a plain Run-after chain lists all 3 members, open (D29)', async () => {
   assert.equal(g.querySelector(':scope > .runs-row-tail .runs-expand').getAttribute('aria-expanded'), 'true');
   const members = g.querySelectorAll(':scope > .runs-members > .runs-item');
   assert.equal(members.length, 3, '3 member rows');
-  assert.equal(members[1].querySelector('.runs-row-sub').textContent, 'Waiting · starts after run 1');
-  assert.equal(members[2].querySelector('.runs-row-sub').textContent, 'Waiting · starts after run 2');
+  assert.deepEqual([...members].map((m) => m.querySelector('.runs-row-title').textContent), ['Step one', 'Step two', 'Step three']);
+  assert.deepEqual([...members].map((m) => m.dataset.mark), ['working', 'waiting', 'waiting']);
   window.close();
 });
 
@@ -565,9 +566,8 @@ test('#1096: a chain rooted at a timing-only Run after is named by its own runs;
   assert.ok(g, 'one group row');
   assert.equal(g.querySelector(':scope > a.runs-row .runs-row-title').textContent, 'Slice 1', 'named by the runs that build on each other');
   const members = g.querySelectorAll(':scope > .runs-members > .runs-item');
-  assert.deepEqual([...members].map((m) => m.querySelector('.runs-row-title').textContent), ['1 · Slice 1', '2 · Slice 2']);
-  assert.equal(members[0].querySelector('.runs-row-sub').textContent, 'Waiting · starts after Freeform chat');
-  assert.equal(members[1].querySelector('.runs-row-sub').textContent, 'Waiting · starts after run 1');
+  assert.deepEqual([...members].map((m) => m.querySelector('.runs-row-title').textContent), ['Slice 1', 'Slice 2']);
+  assert.deepEqual([...members].map((m) => m.querySelector('.runs-rail-num').textContent), ['1', '2']);
   const own = [...doc.querySelectorAll('#runs-list .runs-item')].filter((r) => !r.closest('.runs-members')
     && /Freeform chat/.test((r.querySelector(':scope > a.runs-row .runs-row-title') || {}).textContent || ''));
   assert.equal(own.length, 1, 'the waited-for run is its own top-level row, outside the group');
@@ -927,7 +927,8 @@ test('a plain Run-after chain lists its failed member with "!" and its merged me
   const member = (pid) => doc.querySelector(`#runs-list .runs-members .runs-row[data-pipeline-id="${pid}"]`).closest('.runs-item');
   assert.equal(member('bbbb0002').querySelector('.status-dot').dataset.state, 'failed');
   assert.ok(member('bbbb0002').querySelector('.status-dot svg.status-sym'));
-  assert.equal(member('aaaa0001').querySelector('.runs-pr-word').textContent, 'Merged', 'the History row\'s PR state, not "Ready"');
+  assert.equal(member('aaaa0001').dataset.mark, 'done', 'a merged run is a check on the rail');
+  assert.equal(member('aaaa0001').querySelector('.runs-pr'), null, 'the rail row carries no PR chip');
 });
 
 test('Add to group / Remove from group repaint the group with its new count and bar; the picker draws the symbol', async () => {
@@ -944,9 +945,9 @@ test('Add to group / Remove from group repaint the group with its new count and 
     live('r3', { pipelineId: 'pw000003', pendingQuestion: { id: 'q', kind: 'plan' } })] });
   go(window, 'runs'); await settle(window);
   const groupRowEl = () => groupItem(doc, 'chain:grp_000000000001');
-  const width = () => groupRowEl().querySelector(':scope > a.runs-row > .runs-row-prog > i').style.width;
-  assert.equal(groupRowEl().querySelector('.runs-count').textContent, '1/2');
-  const before = width();
+  const dotsOf = () => groupRowEl().querySelectorAll(':scope > a.runs-row > .runs-row-runs .rl-runs-dot').length;
+  assert.equal(groupRowEl().querySelector('.runs-row-lead').textContent, 'Run 2 of 2');
+  assert.equal(dotsOf(), 2);
   // ⋯ on r2 → Add to group… → the picker lists Billing with its dot; pick it.
   click(window, itemOf(doc, '[data-run-id="r2"]').querySelector(':scope > .runs-row-tail .runs-more'));
   click(window, [...doc.querySelectorAll('.wfv-menu [role^="menuitem"]')].find((n) => n.textContent.includes('Add to group')));
@@ -956,19 +957,20 @@ test('Add to group / Remove from group repaint the group with its new count and 
   click(window, picker.querySelector('.gp-row[data-group-id="grp_000000000001"]'));
   await settle(window, 8);
   assert.deepEqual(groupPosts.at(-1), { method: 'POST', url: '/api/run-groups/grp_000000000001/members', body: { pipelineIds: ['pw000002'] } });
-  assert.equal(groupRowEl().querySelector('.runs-count').textContent, '1/3');
-  assert.notEqual(width(), before, 'the group bar fraction changed');
+  assert.equal(groupRowEl().querySelector('.runs-row-lead').textContent, 'Run 2 of 3');
+  assert.equal(dotsOf(), 3, 'the line of runs gained a run');
   // ⋯ on the expanded ad-hoc member → Remove from group (an unfinished group is open by default, D29).
   const exp = groupRowEl().querySelector(':scope > .runs-row-tail .runs-expand');
   if (exp.getAttribute('aria-expanded') !== 'true') { click(window, exp); await settle(window); }
   const member = groupRowEl().querySelector('.runs-members .runs-row[data-pipeline-id="pw000002"]').closest('.runs-item');
   assert.equal(member.querySelector('.runs-indep'), null, '#955: a one-line member drops Independent');
-  assert.doesNotMatch(member.querySelector('.runs-row-title').textContent, /^\d+ · /, 'an ad hoc member has no position');
+  assert.equal(member.querySelector('.runs-rail-num').textContent, '', 'an ad hoc member has no number');
   click(window, member.querySelector(':scope > .runs-row-tail .runs-more'));
   click(window, [...doc.querySelectorAll('.wfv-menu [role^="menuitem"]')].find((n) => n.textContent.includes('Remove from group')));
   await settle(window, 8);
   assert.equal(groupPosts.at(-1).method, 'DELETE');
-  assert.equal(groupRowEl().querySelector('.runs-count').textContent, '1/2');
+  assert.equal(groupRowEl().querySelector('.runs-row-lead').textContent, 'Run 2 of 2');
+  assert.equal(dotsOf(), 2);
 });
 
 test('a waiting row\'s ⋯ offers Start now and Cancel, and each calls the schedule route', async () => {
@@ -1243,12 +1245,12 @@ test('D1/D2: a finished member still live, with no History PR yet, shows its gro
   const g = groupItem(doc, `chain:${ROLLOUT.id}`);
   assert.equal(g.closest('.runs-sec').dataset.section, 'needs');
   assert.equal(g.querySelector(':scope > a.runs-row .runs-row-sub').textContent, 'Run 1 needs you · Checks failing');
+  assert.equal(g.querySelector(':scope > a.runs-row .runs-row-lead').textContent, 'Run 1 needs you');
   assert.equal(doc.querySelector('#runs-list .runs-sec-needs .runs-count').textContent, '1');
   const m1 = g.querySelector('.runs-members a.runs-row[data-pipeline-id="p-roll1"]');
   assert.equal(m1.dataset.state, 'needs-you');
-  assert.equal(m1.querySelector('.runs-pr-word').textContent, 'Checks failing');
+  assert.equal(m1.querySelector('.runs-pr'), null, 'a rail row carries no PR chip');
   assert.equal(m1.dataset.line, 'Checks failing · PR #821', 'the run page\'s line (rdModel) is the same');
-  assert.equal(m1.querySelector('.runs-row-sub').textContent, 'In review', 'a PR-raised member: the chip says what is wrong, the line says In review (D31, listLine)');
   go(window, `group/${ROLLOUT.id}`); await settle(window, 8);
   const mm = doc.querySelector('.gruns-row[data-key="p-roll1"]');
   assert.ok(mm.dataset.mark, 'the member row has its mark');
@@ -1892,3 +1894,12 @@ test('G with a selection opens the picker for the whole selection, not only the 
 
 // ── Slice 11 (R-ux-4): the Verifier's check row in the booted list: its links, and that it is never selected ─────────
 
+
+test('app.js wiring: a group row rebuilds on its words and repaints its line of runs in place', async () => {
+  // Source pins (a jsdom state that changes only the group word is not reachable without also changing another signature
+  // field): the signature carries the group line, and the in-place repaint targets the line of runs, not the old bar.
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
+  assert.match(src, /r\.kind === 'chain' \? groupLineSig\(r\)/);
+  assert.match(src, /> a\.runs-row > \.runs-row-runs`\)\) paintRowLine\(line, r\)/);
+});

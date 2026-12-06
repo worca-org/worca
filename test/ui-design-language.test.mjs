@@ -774,8 +774,24 @@ test('#955 Runs list: rows inside a group are one 26px line (40px on touch); a g
   assert.match(bodyOf('.runs-members .runs-pick'), /height:26px/);
   assert.match(bodyOf('.runs-members .runs-row-tail'), /height:26px/);
   assert.match(css, /@media \(pointer: coarse\)\{\.runs-members \.runs-pick,\.runs-members \.runs-row-tail\{height:40px;\}/);
-  assert.match(bodyOf('.runs-row-chain > .runs-row-title'), /font-weight:600/);
   assert.match(bodyOf('.runs-row-chat-group > .runs-row-title'), /font-weight:600/);
+  // The group row (group row plan): 15px / 600 title, a 13px second line whose lead words are 500 ink.
+  assert.match(bodyOf('.runs-row-chain > .runs-row-title'), /font:600 var\(--fs-section\)\/var\(--lh-body\) var\(--sans\)/);
+  assert.match(bodyOf('.runs-row-lead'), /font-weight:500/);
+  assert.match(bodyOf('.runs-row-lead'), /color:var\(--ink\)/);
+  assert.match(bodyOf('.runs-item.is-group .runs-row-sub'), /font-size:var\(--fs-body\)/);
+  assert.match(bodyOf('.runs-item.is-group > .runs-pick'), /height:40px/);
+  // The opened group's rail list: 30px rows (40px on touch), a connector behind the marks, 16x18 slots on the panel.
+  assert.match(bodyOf('.runs-rail-list .runs-pick'), /height:30px/);
+  assert.match(css, /@media \(pointer: coarse\)\{\.runs-rail-list \.runs-pick,\.runs-rail-list \.runs-row-tail\{height:40px;\}/);
+  assert.match(bodyOf('.runs-item.is-group > .runs-rail-list::before'), /width:1\.5px;background:var\(--line-2\)/);
+  assert.match(bodyOf('.runs-rail'), /width:16px;height:18px;background:var\(--rail-bg,var\(--panel\)\)/);
+  // The slot is opaque on every fill it sits on (it hides the connector): a Needs-you group, a selected member, a selected group.
+  assert.match(bodyOf('.runs-item.is-needs .runs-rail'), /--rail-bg:color-mix\(in srgb,var\(--amber\) 8%,var\(--panel\)\)/);
+  assert.match(bodyOf('.runs-item:has(> a.runs-row.selected) .runs-rail'), /--rail-bg:light-dark\(/);
+  assert.match(bodyOf('.runs-item.is-group:has(> a.runs-row.selected) .runs-rail'), /--rail-bg:color-mix\(in srgb,var\(--ink\) 8%,var\(--panel\)\)/);
+  assert.match(bodyOf('.runs-rail'), /z-index:1/);
+  assert.match(bodyOf('.runs-rail-num'), /font-variant-numeric:tabular-nums/);
   // Top-level rows unchanged.
   assert.match(bodyOf('.runs-row-title'), /font-weight:500/);
   assert.match(bodyOf('.runs-pick'), /height:36px/);

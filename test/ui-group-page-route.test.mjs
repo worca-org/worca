@@ -281,12 +281,12 @@ test('plan 04 C10: a run sequence lists as one group row; a waiting member opens
     await ctx.settle(6);
   }
   const members = () => [...list().querySelectorAll('.runs-item[data-row-key="chain:seq_0a1b2c3d"] > .runs-members > .runs-item')];
-  const member = (n) => members().find((m) => m.querySelector('.runs-row-title').textContent === `${n} · Step ${n}`);
+  const member = (n) => members().find((m) => m.querySelector('.runs-row-title').textContent === `Step ${n}` && m.querySelector('.runs-rail-num').textContent === String(n));
   assert.equal(members().length, 3, members().map((m) => m.textContent).join(' | '));
   assert.equal(member(1).querySelector('a.runs-row').getAttribute('href'), '#history/acme/p1');
   for (const n of [2, 3]) {
     assert.equal(member(n).querySelector('a.runs-row').getAttribute('href'), '#group/seq_0a1b2c3d', `run ${n} opens the sequence, not #schedules/once`);
-    assert.match(member(n).textContent, new RegExp(`starts after run ${n - 1}`));
+    assert.equal(member(n).dataset.mark, 'waiting', 'a waiting run is a hollow mark on the rail');
   }
   const menuOf = async (item) => {
     for (const m of doc.querySelectorAll('body > .wfv-menu')) m.remove();

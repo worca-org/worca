@@ -31,6 +31,6 @@ test('a paused run of a group still needs you, with or without the group, and it
   assert.equal(activityCounts({ history: historyOf('done') }).needs, 1);
   const model = buildRunsModel({ history: historyOf('done'), groups: [flagOff], now: NOW });
   assert.ok(model.sections.find((s) => s.id === 'needs')?.rows.some((r) => r.key === 'chain:grp_four'), 'stays in Needs you');
-  assert.equal(listLine(groupRow(flagOff, { now: NOW }), { section: 'needs' }), 'Paused · Run 4');
+  assert.equal(listLine(groupRow(flagOff, { now: NOW }), { section: 'needs' }), 'Paused at run 4');
 });
 

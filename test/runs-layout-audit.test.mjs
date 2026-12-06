@@ -116,3 +116,13 @@ test('#955 member-height: a row inside a group is 26px, 40px on a coarse pointer
   assert.deepEqual(run(R(0, 340, 34, 74), true), []);
   assert.deepEqual(run(R(0, 340, 34, 60), true), ['member-height']);
 });
+
+test('a group\'s rail row (.is-rail) is 30px, 40px on a coarse pointer', () => {
+  const doc = new JSDOM(`<div id="l"><div class="runs-item" data-level="top" id="g"><a class="runs-row"><span class="runs-row-title">G</span><span class="runs-row-right"></span></a>
+    <div class="runs-members"><div class="runs-item is-rail" data-level="member" id="m1"><a class="runs-row"><span class="runs-row-title">A</span></a></div></div></div></div>`).window.document;
+  const run = (m1, coarse) => auditRunsLayout(doc.getElementById('l'), { coarse, viewport: { width: 375, height: 800 },
+    rect: (n) => ({ g: R(0, 340, 0, 120), m1 })[n.id] || R(0, 0, 0, 0) }, doc).map((p) => p.rule);
+  assert.deepEqual(run(R(0, 340, 34, 64), false), []);
+  assert.deepEqual(run(R(0, 340, 34, 60), false), ['member-height']);
+  assert.deepEqual(run(R(0, 340, 34, 74), true), []);
+});

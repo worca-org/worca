@@ -42,7 +42,7 @@ export function auditRunsLayout(root, env, doc = root.ownerDocument) {
     // or (#1012) its stage block.
     if (item.dataset.level === 'member' && rowEl && !rowEl.querySelector(':scope > .runs-row-prog, :scope > .runs-stage')) {
       const coarse = env && 'coarse' in env ? !!env.coarse : !!(win.matchMedia && win.matchMedia('(pointer: coarse)').matches);
-      const want = coarse ? 40 : 26;
+      const want = coarse ? 40 : item.classList.contains('is-rail') ? 30 : 26;   // a group's rail row is 30px (group row plan)
       const h = rect(item).height;
       if (h > 0 && Math.abs(h - want) > 0.5) out.push({ rule: 'member-height', got: `${h} not ${want}`, text: titleEl ? titleEl.textContent : '' });
     }

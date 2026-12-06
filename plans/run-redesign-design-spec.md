@@ -156,8 +156,8 @@ PR #781". No separate CI icon.
 
 ### 2.2 Count
 
-A group always shows its size and progress: **"3 runs · 2 done"** (list row and card), "Run 2 of 3" in the status
-line. Ad-hoc members count like the others.
+A group always shows its size and progress: **"3 runs · 2 done"** (card). A group's Runs-list row says its place in
+words ("Run 3 of 5", "Run 2 asks you", "5 runs done"); it has no "2/3" count. Ad-hoc members count like the others.
 
 ### 2.3 Progress
 
@@ -188,7 +188,7 @@ line. Ad-hoc members count like the others.
 - **Runs list row:** every **live run row** (working, needs you, paused, failed) — standalone or the current run of a
   group — has the **same block**: status line ("Plan · needs you"), the four-section bar, and the Plan · Build ·
   Review · Ready labels under it with the current stage bold (decided 2026-10-18). No status repeated on the right.
-  A group row's bar is the same continuous bar as before (plan 2 owns the row). Finished and waiting runs have no bar. Same math on every surface.
+  A group row draws the line of runs (one dot per run, no numbers, no bubble) under its second line while a run is current; it is gone when every run is done, in review or merged, and for a one-run group. Finished and waiting single runs have no bar. Same math on every surface.
 
 ### 2.4 Cost and time (decided 2026-10-18)
 
@@ -217,17 +217,23 @@ line. Ad-hoc members count like the others.
     remembered per browser.
 - **Sections** under All: Needs you, Running, Recent (Show older). Each run appears once.
 - **Say each thing once** (decided 2026-10-18):
-  - Count: a compact **"2/3"** (runs done of total) on the right of a group's title; no "Run 3 of 3", no "3 runs · 2
-    done".
-  - Status line = **where it is** only: "Run 3 · Plan" (group), "Plan" / "Build" (single). The state is not repeated
+  - Group row: no count. Its second line leads with where the group is, in 500 ink ("Run 3 of 5", "Run 2 asks you",
+    "Run 3 failed", "Run 3 was stopped", "Paused at run 3", "5 runs done"), then the rest in `--ink-2` ("Heading and first
+    lines", "2 runs wait · 16:41", "usage limit, goes on at 18:00", "Ready to ship · 17:20", "PR #1812 in review",
+    "Merged · Tue"). The lead always says the state, in every section.
+  - Single row status line = **where it is** only: "Plan" / "Build". The state is not repeated
     where the section (Needs you, Running), the dot and the tint already say it; in mixed sections (Recent) the state
     word leads: "Merged · Fri", "Failed at Review · Fri", "Waiting · starts 03:00".
   - Project: shown only when the listed runs span more than one project; never when grouped by project.
 - **Row (single):** dot · title · status line · stage block if live · ⋯.
-- **Row (group):** dot · title + "2/3" · status line · one continuous overall bar · ⌄ to expand; expanded members are
-  indented rows of the same pattern with their PR and merge order. The **current member** (working, needs you,
-  paused, failed) also shows its own stage line ("Plan · needs you") and its four-stage bar with Plan · Build ·
-  Review · Ready marks under its row (decided 2026-10-18), so the list carries both levels like the card and page.
+- **Row (group):** dot · title (15px / 600) · second line (13px: lead words, rest) · the thin line of runs · ⌄ · ⋯.
+  Opened, its runs are a rail list, 30px rows (40px on touch): a mark (check, state dot or hollow dot), the number,
+  the name, and at the right the stage word of the current run or "Stopped" / "Failed" / "Asks you" / "Paused" of a
+  member in that state. A connector line runs behind the marks. Members carry no PR chip; each keeps its ⋯.
+  Words by state: first / later run works "Run k of N · {run name}"; asks "Run k asks you · {question}"; failed
+  "Run k failed · n runs wait · {time}"; stopped "Run k was stopped · n runs wait · {time}"; paused "Paused at run k ·
+  usage limit, goes on at {time}"; all done "N runs done · Ready to ship · {time}" / "PR #n in review" / "Merged ·
+  {time}".
 - Dividers between rows (1.4).
 
 ### 3.2 Selection actions

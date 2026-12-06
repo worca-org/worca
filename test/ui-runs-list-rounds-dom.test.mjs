@@ -98,7 +98,8 @@ test('inside a group the member carries the stack, within .runs-members; a live 
   const lmem = lh.querySelector('.runs-item[data-row-key="member:grp_flag/ba22d7fd"]');
   assert.equal(lmem.querySelector(':scope > .runs-rounds-line .runs-rounds-text').textContent, 'Running · Round 9 · merge dev in');
   assert.equal(lmem.querySelector(':scope > .runs-rounds-line .runs-rounds-toggle').textContent, '8 rounds');
-  assert.equal(lmem.querySelector(':scope > a.runs-row .runs-pr-word').textContent, 'Fixing');
+  assert.equal(lmem.querySelector(':scope > a.runs-row .runs-pr'), null, 'a rail row carries no PR chip (the group row plan)');
+  assert.equal(lmem.dataset.mark, 'working', 'the live round is the working run on the rail');
   const first = lmem.querySelector('.runs-rounds a.runs-round');
   assert.deepEqual([first.getAttribute('href'), first.classList.contains('is-live')], ['#running/run9', true], 'a live round opens its run page');
 });
@@ -221,4 +222,17 @@ test('app (D4): rounds of an archived run stay out of the active list once the a
   go(window, 'runs'); await settle(window, 12);
   assert.ok(calls.some((u) => u.includes('/api/history?archived=1')), 'an orphan stack loads the archived feed once');
   assert.equal(doc.querySelectorAll('#runs-list .runs-item[data-level="top"]').length, 0);
+});
+
+test('a group row with a PR draws no chip; a spans-projects list names the group; a usage-limit pause names the clock', async () => {
+  const { GROUP_ROW_STATES, NOW } = await import('./fixtures/group-row-states.mjs');
+  const item = (key, over = {}) => ({ ...GROUP_ROW_STATES.find((s) => s.key === key).item, groupName: 'worca-cc', ...over });
+  const list = (rows, spansProjects) => render({ sections: [{ id: 'running', title: 'Running', count: rows.length, rows }], spansProjects, now: NOW, view: { show: 'all' } });
+  const base = item('in-review');
+  const rv = { ...base, model: { ...base.model, pr: { id: 'ready', word: 'In review', number: 5, url: 'https://x/pull/5' } } };
+  assert.equal(list([rv], false).querySelector('.runs-item.is-group .pr-chip'), null, 'no PR chip on the group row');
+  assert.equal(list([rv], false).querySelector('.runs-row-rest').textContent.includes('worca-cc'), false);
+  assert.match(list([rv], true).querySelector('.runs-row-rest').textContent, / · worca-cc$/);
+  const p = list([item('paused')], false).querySelector('.runs-row-rest').textContent;
+  assert.match(p, /usage limit, goes on at \d\d:\d\d/);
 });

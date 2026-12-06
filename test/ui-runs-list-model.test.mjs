@@ -34,7 +34,8 @@ function groupRowOf(state, index, stage) {
   const members = Array.from({ length: Math.max(index, 3) }, () => ({ state: 'waiting', progress: null }));
   const current = { state, progress: stage ? { mode: 'stages', label: stage } : null };
   members[index - 1] = current;
-  return { kind: 'chain', model: { state, word: RUN_STATES[state].word, current, members, planning: null, pr: null, line: '' } };
+  return { kind: 'chain', groupKind: 'chain', members: members.map((m, i) => ({ model: m, title: `Slice ${i + 1}`, position: i + 1 })),
+    model: { state, word: RUN_STATES[state].word, current, members, planning: null, pr: null, line: '' } };
 }
 
 test('rowTime: the clock today, the weekday this week, the date beyond', () => {
@@ -200,17 +201,17 @@ test('§3.1 sections: Needs you, Running, Recent; each run once; Recent pages at
 test('listLine: say each thing once (§3.1)', async () => {
   await checkRows([
     { name: 'needs section, single', run: () => assert.equal(listLine(row('needs-you', { mode: 'stages', label: 'Plan' }), { section: 'needs' }), 'Plan') },
-    { name: 'running section, group', run: () => assert.equal(listLine(groupRowOf('working', 2, 'Build'), { section: 'running' }), 'Run 2 · Build') },
+    { name: 'running section, group', run: () => assert.equal(listLine(groupRowOf('working', 2, 'Build'), { section: 'running' }), 'Run 2 of 3 · Slice 2') },
     { name: 'recent, failed', run: () => assert.equal(listLine(row('failed', { mode: 'stages', label: 'Review' }), { time: 'Fri' }), 'Failed at Review · Fri') },
     { name: 'recent, merged with PR', run: () => assert.equal(listLine(row('merged', null, { pr: { id: 'merged', word: 'Merged' } }), { time: 'Fri' }), 'Fri') },
-    { name: 'recent, waiting group', run: () => assert.equal(listLine(groupRowOf('waiting', 2, ''), {}), 'Waiting · Run 2') },
+    { name: 'recent, waiting group', run: () => assert.equal(listLine(groupRowOf('waiting', 2, ''), {}), 'Run 2 of 3') },
     { name: 'waiting group names its current member\'s wait (D11)', run: () => {
       const g = groupRowOf('waiting', 2, '');
       g.model.current.line = 'Waiting · starts after run 1';
-      assert.equal(listLine(g, {}), 'Waiting · Run 2 · starts after run 1');
+      assert.equal(listLine(g, {}), 'Run 2 of 3 · starts after run 1');
     } },
-    { name: 'mixed, group needs you', run: () => assert.equal(listLine(groupRowOf('needs-you', 3, 'Plan'), {}), 'Needs you · Run 3 · Plan') },
-    { name: 'needs section, paused group keeps its word', run: () => assert.equal(listLine(groupRowOf('paused', 2, 'Build'), { section: 'needs' }), 'Paused · Run 2 · Build') },
+    { name: 'mixed, group needs you', run: () => assert.equal(listLine(groupRowOf('needs-you', 3, 'Plan'), {}), 'Run 3 asks you · A question needs an answer') },
+    { name: 'needs section, paused group keeps its word', run: () => assert.equal(listLine(groupRowOf('paused', 2, 'Build'), { section: 'needs' }), 'Paused at run 2') },
     { name: 'a usage-limit pause keeps its reset note', run: () => assert.equal(listLine({ ...row('paused'), detail: 'resets 18:00', model: { ...row('paused').model, line: 'Paused · usage limit' } }, { section: 'needs' }), 'Paused · usage limit · resets 18:00') },
     { name: 'a PR that needs you (D31) reads In review', run: () => {
       assert.equal(listLine(row('needs-you', null, { prNeeds: true }), { section: 'needs' }), 'In review');
@@ -219,13 +220,13 @@ test('listLine: say each thing once (§3.1)', async () => {
   ]);
 });
 
-// Slice 16 (D16): the literals were captured by running this seed through groupRow + listLine in a
-// `git archive 217b540b4 ui/public src` copy; this tree gave the same ones before the slice's changes.
+// Slice 16 (D16), group row plan: the group line now leads with where the group is (the board words) and reads the same in
+// every section; the old short forms ("Run 2 · Build") are gone for groups.
 test('s16 (R-qa-4): a chain\'s group line equals the checkpoint 217b540b4 output in every section', () => {
   const working = { status: 'running', steps: [{ nodeId: 'n1', status: 'running' }], active: ['n1'] };
   const paused = { status: 'paused' };
   for (const [name, one, two, modelLine, line] of [
-    ['the paused run is current', { status: 'done' }, paused, 'Run 2 of 2 · paused', 'Paused · Run 2'],
+    ['the paused run is current', { status: 'done' }, paused, 'Run 2 of 2 · paused', 'Paused at run 2'],
     ['the paused run is not current', working, paused, 'Run 1 of 2 · working', 'Run 2 paused'],
     ['not current, on a cost limit', working, { status: 'paused', pauseReason: 'cost_pipeline' }, 'Run 1 of 2 · working', 'Run 2 paused · Cost limit'],
   ]) {
@@ -357,7 +358,7 @@ test('a growing sequence\'s row reads Planning while its planning run works, the
     members: [{ ...planner('running'), kind: 'live', runId: 'r1', href: '#running/r1' }] };
   const b = groupRow(before, { now: NOW });
   assert.deepEqual([b.count, b.model.count.done, b.model.count.total, b.model.line], ['Planning', 0, 0, 'Planning · starting']);
-  assert.equal(listLine(b), 'Starting · Planning');
+  assert.equal(listLine(b), 'Planning · Plan accounts');
   assert.deepEqual(b.grow, before.grow, 'the row keeps the grow');
   // The planning run finished; its plans are not runs yet: the row still works, at Planning.
   const growing = groupRow({ ...before, members: [planner('done')] }, { now: NOW });
@@ -368,7 +369,7 @@ test('a growing sequence\'s row reads Planning while its planning run works, the
   const grown = { ...before, grow: { state: 'done', workflowId: 'wf_build_plan', plans: 2 }, members: [planner('done'),
     { position: 2, title: 'Build 2', pipelineId: 'p2', kind: 'live', runId: 'r2', href: '#running/r2', run: { status: 'running' } }, wait(3)] };
   const g = groupRow(grown, { now: NOW });
-  assert.deepEqual([g.count, g.model.line, listLine(g)], ['0/2', 'Run 1 of 2 · starting', 'Starting · Run 1'],
+  assert.deepEqual([g.count, g.model.line, listLine(g)], ['0/2', 'Run 1 of 2 · starting', 'Run 1 of 2 · Starting'],
     'the planning run is not one of the runs counted');
   const finished = { ...grown, members: [planner('done'), { ...grown.members[1], kind: 'hist', run: { status: 'done' } },
     { position: 3, title: 'Build 3', pipelineId: 'p3', kind: 'hist', run: { status: 'error' } }] };
@@ -388,7 +389,9 @@ test('a growing sequence\'s row reads Planning while its planning run works, the
   const model = buildRunsModel({ history: [histIt('p1'), histIt('p2'), histIt('p3')], groups: [ended], toggled: new Map([['chain:seq_g', true]]), now: NOW });
   const host = doc.createElement('div');
   host.append(...renderRunsList(doc, model));
-  assert.deepEqual([...host.querySelectorAll('.runs-members .runs-row-title')].map((t) => t.textContent), ['Plan accounts', '1 · Build 2', '2 · Build 3']);
+  assert.deepEqual([...host.querySelectorAll('.runs-members .runs-row-title')].map((t) => t.textContent), ['Plan accounts', 'Build 2', 'Build 3']);
+  assert.deepEqual([...host.querySelectorAll('.runs-members .runs-rail-num')].map((t) => t.textContent), ['', '1', '2'], 'the planning run has no number');
+  assert.equal(host.querySelector('.runs-members .runs-rail-word').textContent, 'Planning');
   // A plain sequence reads as before.
   const plain = { ...grown, grow: null, members: grown.members.map(({ plans: _, ...m }) => m) };
   assert.deepEqual([groupRow(plain, { now: NOW }).count, groupRow(plain, { now: NOW }).model.line], ['1/3', 'Run 2 of 3 · starting']);
@@ -452,7 +455,7 @@ test('dateBucket: an ended group files under its latest member\'s time, a workin
   assert.equal(where('chain:p:w1'), 'date:today');
   const host = doc.createElement('div');
   host.append(...renderRunsList(doc, buildRunsModel({ history: [histIt('r1', { mtime: NOW - 60000 })], groups: [ready], now: NOW })));
-  assert.equal(host.querySelector('.runs-item[data-row-key="chain:grp_r"] > a.runs-row > .runs-row-sub').textContent, `Ready to ship · ${rowTime(NOW - 60000, NOW)}`);
+  assert.equal(host.querySelector('.runs-item[data-row-key="chain:grp_r"] > a.runs-row > .runs-row-sub').textContent, `1 run done · Ready to ship · ${rowTime(NOW - 60000, NOW)}`);
 });
 
 test('an unknown run lists with the finished runs, not under Ready to ship, with the muted line', () => {
@@ -483,7 +486,7 @@ test('an unknown run lists with the finished runs, not under Ready to ship, with
   const el = doc.createElement('div');
   el.append(...renderRunsList(doc, g));
   const sub = el.querySelector('.runs-item[data-row-key="chain:grp_u"] > a.runs-row > .runs-row-sub');
-  assert.equal(sub.textContent, `PR status unknown · ${rowTime(mtime, NOW)}`);
+  assert.equal(sub.textContent, `2 runs done · PR status unknown · ${rowTime(mtime, NOW)}`);
   assert.equal(sub.classList.contains('tone-muted'), true);
   assert.equal(rowsOf(g)[0].model.word, 'Finished');
 });
@@ -521,14 +524,16 @@ test('rows, members and symbols: Needs you / Failed draw the 12px symbol, never 
     assert.equal(d.getAttribute('aria-label'), d.dataset.state === 'failed' ? 'Failed' : 'Needs you');
   }
   assert.ok(host.querySelector('.runs-members .runs-item[data-level="member"] .status-dot[data-state="failed"] svg.status-sym'));
-  for (const item of host.querySelectorAll('.runs-item')) {
+  for (const item of host.querySelectorAll('.runs-item:not(.is-group):not(.is-rail)')) {
     assert.ok(item.querySelector(':scope > a.runs-row > .runs-row-right'), 'every row has the right column');
     assert.ok(item.querySelector(':scope > .runs-row-tail > .runs-more'), 'every row has the ⋯ tail');
   }
   const g = host.querySelector('.runs-item[data-row-key="chain:grp_x"]');
   assert.equal(g.querySelector(':scope > a.runs-row').getAttribute('href'), '#group/grp_x');
-  assert.equal(g.querySelector(':scope > a.runs-row .runs-count').textContent, '1/3');
-  assert.deepEqual([...g.querySelectorAll('.runs-members .runs-row-title')].map((t) => t.textContent), ['1 · One', '2 · Two', '3 · Three']);
+  assert.equal(g.querySelector(':scope > a.runs-row .runs-count'), null, 'the group row has no count: its line says where it is');
+  assert.equal(g.querySelector(':scope > a.runs-row .runs-row-lead').textContent, 'Run 2 failed', 'the failed member leads the line');
+  assert.deepEqual([...g.querySelectorAll('.runs-members .runs-row-title')].map((t) => t.textContent), ['One', 'Two', 'Three']);
+  assert.deepEqual([...g.querySelectorAll('.runs-members .runs-rail-num')].map((t) => t.textContent), ['1', '2', '3']);
   assert.equal(g.querySelector(':scope > .runs-row-tail .runs-expand').getAttribute('aria-expanded'), 'true');
   assert.equal(g.querySelector(':scope > a.runs-row').dataset.memberKeys.split(' ').sort().join(' '), 'p:bad p:good t:t3',
     'the row carries its member keys so the selection repaint can rebuild them from the DOM');
@@ -546,8 +551,11 @@ test('a group row reads its count once and its bar glides from lineFrom; a singl
   const host = doc.createElement('div');
   host.append(...renderRunsList(doc, m, { lineFrom: new Map([['chain:p:c1', '10%']]) }));
   const g = host.querySelector('.runs-item[data-row-key="chain:p:c1"]');
-  assert.equal(g.querySelector(':scope > a.runs-row').textContent.split('0/2').length - 1, 1, 'the count once');
-  assert.equal(Number.parseFloat(g.querySelector(':scope > a.runs-row > .runs-row-prog > i').style.width), 10);
+  assert.equal(g.querySelector(':scope > a.runs-row .runs-count'), null, 'no count on a group row');
+  assert.equal(g.querySelector(':scope > a.runs-row > .runs-row-sub > .runs-row-lead').textContent, 'Run 1 of 2');
+  const line = g.querySelector(':scope > a.runs-row > .runs-row-runs > .rl-runs[data-size="row"]');
+  assert.equal(line.querySelectorAll('.rl-runs-dot').length, 2);
+  assert.equal(g.querySelector(':scope > a.runs-row > .runs-row-prog'), null, 'the 3px bar is gone for groups');
   assert.ok(host.querySelector('.runs-item[data-row-key="live:r9"] > a.runs-row > .runs-stage .run-prog-track'));
 });
 
@@ -807,7 +815,7 @@ test('#955 memberLine: a member drops only the Working / Starting word its dot s
   }
 });
 
-test('#955 a one-line member: PR chip kept with no repeated word, no labels, no Independent, a 3px live line', () => {
+test('#955 a member of a group is a rail row: its PR chip and 3px line are gone, its link and ⋯ stay', () => {
   const chain = { id: 'p:c955', groupKind: 'chain', title: 'Chain', members: [
     { position: 1, pipelineId: 'm1', kind: 'hist', adhoc: true, labels: ['hotfix'], run: { status: 'done', pr: GH(7, { state: 'MERGED' }) } },
     { position: 2, pipelineId: 'p2', runId: 'r2', kind: 'live', run: { status: 'running', steps: [{ nodeId: 'n' }], active: ['n'] } }] };
@@ -815,21 +823,25 @@ test('#955 a one-line member: PR chip kept with no repeated word, no labels, no 
     groups: [chain], now: NOW });
   const host = doc.createElement('div');
   host.append(...renderRunsList(doc, m));
-  const members = [...host.querySelectorAll('.runs-item[data-row-key="chain:p:c955"] .runs-members > .runs-item[data-level="member"]')];
+  const members = [...host.querySelectorAll('.runs-item[data-row-key="chain:p:c955"] .runs-members.runs-rail-list > .runs-item.is-rail[data-level="member"]')];
   assert.equal(members.length, 2, 'an unfinished group is open (D29)');
   const [done, live] = members;
-  assert.equal(done.querySelector('.runs-pr-word').textContent, 'Merged', 'the chip stays');
-  assert.doesNotMatch(done.querySelector('.runs-row-sub').textContent, /Merged/, 'the line never repeats the chip');
-  assert.equal(done.querySelector('.runs-row-labels'), null, 'no label chips on a member');
-  assert.equal(done.querySelector('.runs-indep'), null, 'no Independent on a member');
-  assert.ok(live.querySelector(':scope > a.runs-row > .runs-row-prog > i'), 'the live member draws the 3px line');
-  assert.equal(live.querySelector('.runs-stage'), null, 'not the four-section block');
-  assert.doesNotMatch(live.querySelector('.runs-row-sub').textContent, /^(Working|Running)\b/);
+  for (const mb of members) {
+    assert.equal(mb.querySelector('.runs-pr'), null, 'no PR chip on a rail row');
+    assert.equal(mb.querySelector('.runs-row-sub'), null);
+    assert.equal(mb.querySelector('.runs-row-labels'), null, 'no label chips on a member');
+    assert.equal(mb.querySelector('.runs-row-prog'), null);
+    assert.equal(mb.querySelector('.runs-stage'), null, 'not the four-section block');
+    assert.ok(mb.querySelector(':scope > .runs-row-tail > .runs-more'), 'its own ⋯ stays');
+  }
+  assert.equal(done.querySelector('.runs-rail .status-dot.is-check') !== null, true, 'a done run is a check');
+  assert.equal(done.querySelector('.runs-rail-num').textContent, '', 'an ad-hoc member has no number');
+  assert.equal(live.querySelector('.runs-rail .status-dot.is-peach') !== null, true, 'a working run keeps its pulsing dot');
   const liveModel = m.sections.flatMap((s) => s.rows).find((r) => r.key === 'chain:p:c955').members[1].model;
   assert.equal(live.querySelector(':scope > a.runs-row').dataset.line, liveModel.line, 'data-line keeps the canonical line (D11)');
 });
 
-test('#1012 a staged live member draws the four-section block; a working one names no step, a needing one keeps why', () => {
+test('#1012 a staged live member of a group draws no four-section block: the rail word names the stage', () => {
   const run = { status: 'running', steps: [{ nodeId: 'n' }], active: ['n'], stepper: { auto: { status: 'deciding' } } };   // Plan · choosing the workflow
   const chain = { id: 'p:c1012', groupKind: 'chain', title: 'Chain', members: [
     { position: 1, pipelineId: 'p1', runId: 'r1', kind: 'live', run }] };
@@ -837,18 +849,10 @@ test('#1012 a staged live member draws the four-section block; a working one nam
   const host = doc.createElement('div');
   host.append(...renderRunsList(doc, m));
   const row = host.querySelector('.runs-members .runs-item[data-level="member"] > a.runs-row');
-  assert.ok(row.querySelector(':scope > .runs-stage .run-prog-track'), 'the four-section bar');
-  assert.equal(row.querySelector(':scope > .runs-stage .run-prog-mark[data-state="current"]').textContent, 'Plan');
+  assert.equal(row.querySelector(':scope > .runs-stage'), null, 'a staged block is no longer drawn in a group');
   assert.equal(row.querySelector(':scope > .runs-row-prog'), null, 'no 3px line beside it');
-  assert.equal(row.querySelector('.runs-row-sub').textContent, '', 'the marks say Plan, the dot says Working: no step');
+  assert.equal(row.querySelector('.runs-rail-word').textContent, 'Plan', 'the word on the right is the stage');
   assert.equal(row.dataset.line, 'Plan · choosing the workflow', 'data-line keeps the canonical line (D11)');
-  const asking = { ...run, pendingQuestion: { questions: [{ id: 'q1', question: 'Which?' }] } };
-  const m2 = buildRunsModel({ live: [liveIt('r1', { pipelineId: 'p1', run: asking })],
-    groups: [{ ...chain, members: [{ ...chain.members[0], run: asking }] }], now: NOW });
-  const host2 = doc.createElement('div');
-  host2.append(...renderRunsList(doc, m2));
-  const sub2 = host2.querySelector('.runs-members .runs-item[data-level="member"] .runs-row-sub').textContent;
-  assert.match(sub2, /^needs you/, 'a state the dot does not say stays, without the stage word');
 });
 
 test('#1012 a member dispatched but not started yet draws no progress at all', () => {
@@ -988,7 +992,7 @@ test('rounds (Task 4, D5): a live round runs the stack — Working, its line, Fi
   const mb = g.members.find((x) => x.pipelineId === 'ba22d7fd');
   assert.deepEqual([mb.model.state, mb.model.pr.word, mb.roundsLine], ['working', 'Fixing', 'Running · Round 9 · merge dev in']);
   assert.equal(g.count, '3/3', 'rounds are not members: the count holds while round 9 runs');
-  assert.equal(listLine(g, { section: 'running' }), 'Run 3 · Round 9 · merge dev in');
+  assert.equal(listLine(g, { section: 'running' }), 'Run 3 of 3 · Round 9 · merge dev in');
   assert.equal(isMemberOpen(g, { runId: 'run9' }), true);
 });
 
@@ -1138,18 +1142,26 @@ test('a group row says its total in the anchor\'s hover title and has no separat
   assert.equal('smallRuns' in groupRow(g, { now: NOW }), false);
 });
 
-test('paintRowLine repaints a group row\'s fill from its group progress; the line stays hidden from a screen reader', () => {
-  const line = doc.createElement('span');
-  line.className = 'runs-row-prog';
-  line.setAttribute('aria-hidden', 'true');
-  line.append(doc.createElement('i'));
-  const row = groupRow(twoRunGroup('gl', { status: 'running', steps: [{ nodeId: 'n' }], active: ['n'] }), { now: NOW });
-  RL.paintRowLine(line, row);
-  const fill = Number.parseFloat(line.querySelector(':scope > i').style.width);
-  assert.ok(fill > 0 && fill < 100, `${fill}%`);
-  assert.equal(line.getAttribute('aria-hidden'), 'true');
-  assert.equal(line.getAttribute('role'), null);
-  assert.doesNotThrow(() => RL.paintRowLine(null, row));
+test('paintRowLine moves a group row\'s line of runs in place; the host stays hidden from a screen reader', () => {
+  const host = doc.createElement('span');
+  host.className = 'runs-row-runs';
+  host.setAttribute('aria-hidden', 'true');
+  const at1 = groupRow(twoRunGroup('gl', { status: 'running', steps: [{ nodeId: 'n' }], active: ['n'] }), { now: NOW });
+  RL.paintRowLine(host, at1);
+  const dots = [...host.querySelectorAll('.rl-runs-dot')];
+  assert.equal(dots.length, 2);
+  assert.equal(host.querySelector('.rl-runs[data-size="row"]') !== null, true);
+  const cur = dots.findIndex((d) => d.classList.contains('is-cur'));
+  assert.ok(cur >= 0);
+  const done = groupRow(twoRunGroup('gl', { status: 'done' }), { now: NOW });
+  RL.paintRowLine(host, done);
+  assert.equal(host.hidden, true, 'a finished group draws no line');
+  RL.paintRowLine(host, at1);
+  assert.equal(host.hidden, false);
+  assert.ok(dots.every((d, i) => d.isSameNode(host.querySelectorAll('.rl-runs-dot')[i])), 'the same nodes: a repaint never rebuilds');
+  assert.equal(host.getAttribute('aria-hidden'), 'true');
+  assert.doesNotThrow(() => RL.paintRowLine(null, at1));
+  assert.doesNotThrow(() => RL.paintRowLine(host, null));
 });
 
 // ── Feature page slice 6 (R-arch-2): one source for the group total and the Cost tab ─────────────────────────────
@@ -1202,7 +1214,7 @@ test('a single done run keeps its sub line, and its link has no name of its own'
   assert.equal(row.getAttribute('aria-label'), null);
 });
 
-test('a stopped sequence\'s row is in Needs you and reads “Invites” failed', () => {
+test('a stopped sequence\'s row is in Needs you and reads Run 2 failed · 1 run waits', () => {
   // Plan 04 C10 / Δ1: a stopped run sequence (GET /api/run-groups' group, kind sequence) is ONE Needs you item, in the
   // list, the Runs badge and Activity, whatever the small-runs flag; its row's line is the stop's head.
   const stop = { position: 2, title: 'Invites', reason: 'failed', waiting: 1, alsoSkips: [], ticketId: 't2' };
@@ -1216,9 +1228,9 @@ test('a stopped sequence\'s row is in Needs you and reads “Invites” failed',
   const row = groupRow(item, { now: NOW });
   assert.equal(row.stop, stop);
   assert.deepEqual([row.needs, row.needsIcon], [true, 'fail']);
-  assert.equal(listLine(row, { time: '14:59' }), '“Invites” failed · 14:59');
-  assert.equal(listLine(row, { section: 'needs', time: '14:59' }), '“Invites” failed · 14:59', 'in Needs you too');
-  assert.equal(listLine(groupRow({ ...server, groupKind: 'sequence', stop: { ...stop, reason: 'stopped' } }, { now: NOW })), '“Invites” was stopped');
+  assert.equal(listLine(row, { time: '14:59' }), 'Run 2 failed · 1 run waits · 14:59');
+  assert.equal(listLine(row, { section: 'needs', time: '14:59' }), 'Run 2 failed · 1 run waits · 14:59', 'in Needs you too');
+  assert.equal(listLine(groupRow({ ...item, stop: { ...stop, reason: 'stopped' } }, { now: NOW })), 'Run 2 was stopped · 1 run waits');
   const m = buildRunsModel({ history: [histIt('p1', { status: 'done' }), histIt('p2', { status: 'error' })], groups: [item], now: NOW });
   assert.deepEqual(m.sections.find((s) => s.id === 'needs').rows.map((r) => r.key), ['chain:seq_0a1b2c3d']);
   assert.equal(m.counts.needs, 1);
@@ -1230,4 +1242,70 @@ test('a stopped sequence\'s row is in Needs you and reads “Invites” failed',
   assert.equal(countNeedsYou({ live: [{ runId: 'r1', pipelineId: 'p1', status: 'error', unread: true }], groups: [server] }), 2,
     'another member counted does not count for the stop');
   assert.deepEqual(RL.needsYouStops({ groups: [server, { ...server, id: 'seq_2', stop: null }] }).map((g) => g.id), ['seq_0a1b2c3d']);
+});
+
+// ── Group row plan, Task 2 / 3: the group row's two lines, its line of runs and the opened rail ──────────────────────
+const rowModelOf = (row, over = {}) => ({ sections: [{ id: 'recent', title: 'Recent', rows: [{ ...row, open: false, ...over }], count: 1 }],
+  counts: {}, view: { show: 'all', groupBy: 'none' }, total: 1, shown: 1, spansProjects: false, now: NOW, orphans: 0 });
+const paintRow = (row, over) => { const host = doc.createElement('div'); host.append(...renderRunsList(doc, rowModelOf(row, over))); return host.querySelector('.runs-item'); };
+
+test('a group row draws lead, rest and the line of runs; no count, no PR chip', async () => {
+  const { GROUP_ROW_STATES } = await import('./fixtures/group-row-states.mjs');
+  const st = (k) => GROUP_ROW_STATES.find((s) => s.key === k);
+  const later = paintRow(st('later-works').item);
+  assert.equal(later.classList.contains('is-group'), true);
+  const a = later.querySelector(':scope > a.runs-row');
+  assert.equal(a.querySelector('.runs-row-lead').textContent, 'Run 3 of 5');
+  assert.equal(a.querySelector('.runs-row-sub').textContent, 'Run 3 of 5 · Heading and first lines');
+  const line = a.querySelector('.runs-row-runs');
+  assert.equal(line.getAttribute('aria-hidden'), 'true');
+  assert.equal(line.querySelector('.rl-runs[data-size="row"]') !== null, true);
+  const dots = [...line.querySelectorAll('.rl-runs-dot')];
+  assert.equal(dots.length, 5);
+  assert.deepEqual(dots.map((d) => d.classList.contains('is-cur')), [false, false, true, false, false]);
+  assert.equal(a.querySelector('.runs-count'), null);
+  assert.equal(a.querySelector('.runs-pr'), null);
+  assert.equal(a.querySelector('.runs-row-prog'), null);
+  assert.equal(later.querySelector(':scope > .runs-row-tail .runs-expand').getAttribute('aria-label'), 'Show its runs');
+  const twenty = paintRow(st('twenty-runs').item).querySelector('.runs-row-runs');
+  assert.equal(twenty.querySelectorAll('.rl-runs-dot').length, 20);
+  assert.equal(twenty.querySelector('.rl-runs-nums'), null);
+  assert.equal(twenty.querySelector('.rl-runs-bubble'), null);
+  for (const k of ['ready', 'in-review', 'merged', 'one-stopped']) assert.equal(paintRow(st(k).item).querySelector('.runs-row-runs'), null, `${k}: no line`);
+  const ps = paintRow(st('in-review').item).querySelector('.runs-row-sub');
+  assert.equal(ps.querySelector('.runs-row-lead').textContent, '5 runs done');
+});
+
+test('a single row and a chat group row are unchanged', () => {
+  const single = paintRow({ ...groupRowOf('working', 1, ''), kind: 'hist', key: 'hist:x', title: 'Solo', href: '#h', pipelineId: 'x', projectKey: 'k', model: { ...RUN_STATES.working, state: 'working', line: 'Working', pr: null, progress: null, word: 'Working', dot: 'peach' }, members: undefined, rounds: undefined });
+  assert.equal(single.classList.contains('is-group'), false);
+  assert.ok(single.querySelector(':scope > a.runs-row > .runs-row-right'));
+});
+
+test('an opened group lists its runs on a rail: marks, numbers, names and the stage word', async () => {
+  const { GROUP_ROW_STATES } = await import('./fixtures/group-row-states.mjs');
+  const open = paintRow(GROUP_ROW_STATES.find((s) => s.key === 'open').item, { open: true });
+  const list = open.querySelector(':scope > .runs-members.runs-rail-list');
+  const rows = [...list.querySelectorAll(':scope > .runs-item.is-rail')];
+  assert.deepEqual(rows.map((r) => r.dataset.mark), ['done', 'done', 'working', 'waiting', 'waiting']);
+  assert.deepEqual(rows.map((r) => r.querySelector('.runs-rail-num').textContent), ['1', '2', '3', '4', '5']);
+  assert.deepEqual(rows.map((r) => r.querySelector('.runs-row-title').textContent), ['Rename anchors to moments', 'Left track, one per message', 'Heading and first lines', 'Keep moments after reload', 'Tests and docs']);
+  assert.equal(rows[0].querySelector('.runs-rail .status-dot.is-check') !== null, true);
+  assert.equal(rows[3].querySelector('.runs-rail .status-dot.is-grey-ring') !== null, true);
+  assert.ok(rows[2].querySelector('.runs-rail-word').textContent.length > 0);
+  assert.equal(rows[0].querySelector('.runs-rail-word'), null);
+  assert.equal(open.querySelector(':scope > .runs-row-tail .runs-expand').getAttribute('aria-label'), 'Hide its runs');
+  for (const r of rows) {
+    assert.equal(r.querySelector(':scope > a.runs-row').getAttribute('href').length > 0, true);
+    assert.ok(r.querySelector(':scope > .runs-row-tail > .runs-more'));
+    assert.ok(r.querySelector(':scope > .runs-pick > input.runs-check'));
+  }
+});
+
+test('a stopped run reads Stopped on the rail; a user group has no numbers', async () => {
+  const { GROUP_ROW_STATES } = await import('./fixtures/group-row-states.mjs');
+  const stopped = paintRow(GROUP_ROW_STATES.find((s) => s.key === 'stopped').item, { open: true });
+  assert.deepEqual([...stopped.querySelectorAll('.runs-rail-word')].map((n) => n.textContent), ['Stopped']);
+  const user = paintRow(GROUP_ROW_STATES.find((s) => s.key === 'asks-user').item, { open: true });
+  assert.deepEqual([...user.querySelectorAll('.runs-rail-num')].map((n) => n.textContent), ['', '', '']);
 });

@@ -989,15 +989,16 @@ a coloured word for a state.
   moved row takes the focus and the same `--row-open` fill for 1.5 s (`.is-landed`, static, so nothing to reduce): the
   one moment two rows are lit.
 - Two row levels in the Runs list and the Chats column. A top-level row (a single run, Needs you, a group row) has a
-  13px / 500 title over a 12px status line; a group row's title is 600. A row inside a group is one line, 26px (40px on
-  touch screens): a 12px / 400 title, then its status at the right (it drops the Working / Starting word its dot says
-  and ellipsises first), then its PR chip; no label chips and no Independent tag. A live member's 3px line sits under
-  its title; a live member with stages draws the four-section block instead (a 2px bar, one step below the group
-  row's 3px line, then the 11px Plan / Build / Review / Ready with its stage bold); its status names no step, only a
-  state its dot does not say (needs you, paused). A member dispatched but not started yet (Starting) draws no progress. Its ⋯ stays 28px, centred.
-  Short of room, the status gives way first, then the PR word, then the title; the 14px PR icon never shrinks. A member
-  list where no row has a ⌄ has one action column for the ⋯, 28px (40px on touch), not the 56px tail, and its PR chips
-  and live lines end 8px before it; a list where any row folds keeps 56px for all, so its rows end on one line.
+  13px / 500 title over a 12px status line. A group row's title is 15px / 600 over a 13px second line whose first
+  words are 500 ink (where the group is: "Run 3 of 5"), then the rest in `--ink-2`; under it the line of runs (one dot
+  per run, no numbers, no bubble), gone when every run is done, in review or merged and for a one-run group. A group
+  row has no count and no PR chip. Its members open as a rail list, 30px rows (40px on touch): rail mark, number,
+  title, and the state or stage word at the right; each keeps its link and its ⋯ (28px), with no PR chip. A row inside
+  a chat group is one line, 26px (40px on touch screens): a 12px / 400 title, then its status at the right (it drops
+  the Working / Starting word its dot says and ellipsises first), then its PR chip; no label chips and no Independent
+  tag. Short of room, the status gives way first, then the PR word, then the title; the 14px PR icon never shrinks. A
+  member list where no row has a ⌄ has one action column for the ⋯, 28px (40px on touch), not the 56px tail; a list
+  where any row folds keeps 56px for all, so its rows end on one line.
 - Search is the top bar's "Search or ask" only. A list filter is chosen there ("Runs labelled hotfix", `label:hotfix`),
   not from a filter button in the list's header. The Marketplace's Browse search is one exception
   (Marketplace exceptions); the Models Catalogue's own "Search models" field, with its All, In use and Needs setup
@@ -1014,8 +1015,8 @@ a coloured word for a state.
 - Chats list: the Runs list anatomy in the Chat page's column; the open chat's figures sit once in the conversation
   head as a readout control (`button.chat-head-meter`, 11px mono, like the cost breakdown's `.cost-bd-btn`), not a
   §1.2 button; sections Pinned, then the day sections; Archive is disabled while a chat replies, runs a command or follows a
-  live run; an archived chat reads Restore, as a run does; New chat is the one + after the list toggle; a topic group is
-  a Runs group row (count, ⌄, members indented 16px, no dividers) placed by its newest chat; its sub line names its
+  live run; an archived chat reads Restore, as a run does; New chat is the one + after the list toggle; a topic group
+  keeps the list's earlier group anatomy (count, ⌄, members indented 16px, no dividers) placed by its newest chat; its sub line names its
   project or `N projects`; Group by Project files a group spanning projects under Several projects, never No project;
   Group by Topic shows one section per group, then Ungrouped; the group dialog's name field
   uses Smart run naming's Suggested chip only while that flag is on.
