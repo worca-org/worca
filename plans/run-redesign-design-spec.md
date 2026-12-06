@@ -162,14 +162,15 @@ line. Ad-hoc members count like the others.
 ### 2.3 Progress
 
 - **Rule (decided 2026-10-18): a section always means a stage, never a run.** A run's bar — standalone or the
-  current run of a group — is drawn in **four sections** (Plan · Build · Review · Ready). A group's bar is **one
-  continuous bar** (overall progress) on every surface. So a standalone run and a run inside a group look the same;
-  a group only adds its continuous bar above.
+  current run of a group — is drawn in **four sections** (Plan · Build · Review · Ready). A group's progress is the
+  **line of runs** (decided 2026-12-06, group page card and line of runs): one dot per run, joined by a rail, with a
+  number under the dot where there is room. The group page and its card draw no continuous bar and no four-section
+  bar. The runs list and the chat keep the bars below.
 - **Colour (decided 2026-10-18): colour means state, and only on the dot and the status word.** Every bar is
   neutral. A run's four sections are **steps of one ink, darker by stage** (decided 2026-10-18): Plan 40% · Build
   60% · Review 80% · Ready 100% of `--ink` mixed into `--line-2` (dark mode: dim to bright); upcoming sections are
   `--line-2`; the current stage's label under the bar is bold. No hue per stage and no smooth gradient (a partial
-  section is a hard stop). The group's continuous bar is `--ink-2`. A needs-you run and a working run in the same stage have identical bars; the dot, the
+  section is a hard stop). A needs-you run and a working run in the same stage have identical bars; the dot, the
   word ("Plan · needs you") and the Needs you row wash tell them apart. The group bar is neutral too.
 - **Sub-steps are not drawn in the bar** (decided 2026-10-18): the step is text where there is room ("Build · step:
   Implementation" on the card and page), the full step list is the bar's hover popover on the page, and the Workflow
@@ -179,21 +180,22 @@ line. Ad-hoc members count like the others.
   The status line names the stage and, on the page and card only, the step: "Build · step: Implementation"; a step
   named like its stage reads only the stage ("Plan").
 - **Group:** two bars:
-  1. **Group bar** — continuous; overall = (finished members + the current member's own fill) ÷ members, with the
-     planning run counted as a member for a Shaper feature (decided 2026-10-18). It is listed as **Planning** with no
-     number; the runs it planned keep Shaper's slice numbers 1, 2, 3 (no "0"). The count shows the planned runs
-     ("2/3"); the bar includes planning.
-  2. **Current run bar** — directly under it: the current member's bar in four sections with its stage marks.
+  1. **Line of runs** — the group's own progress (the group page's card; a miniature of it beside the current run on the
+     Runs tab). The planning run of a growing sequence is listed as **Planning** with no number; the runs it planned
+     number 1, 2, 3 (no "0").
+  2. **Stage line** — the current run's stage, as one line of its own dots (the four-section bar is not drawn on the
+     group page).
 - **Runs list row:** every **live run row** (working, needs you, paused, failed) — standalone or the current run of a
   group — has the **same block**: status line ("Plan · needs you"), the four-section bar, and the Plan · Build ·
   Review · Ready labels under it with the current stage bold (decided 2026-10-18). No status repeated on the right.
-  A group row's bar is continuous. Finished and waiting runs have no bar. Same math on every surface.
+  A group row's bar is the same continuous bar as before (plan 2 owns the row). Finished and waiting runs have no bar. Same math on every surface.
 
 ### 2.4 Cost and time (decided 2026-10-18)
 
 - **A group's total is everything spent on the work:** planning run, every run, rounds, follow-ups, re-plan runs, and
   failed or stopped attempts. Time is active time, summed the same way.
-- **Shown once per surface:** group card and group page "3 runs · 2h 40m · $96.10"; a run's card and page its own;
+- **Shown once per surface:** the group card shows Time and Cost top right ('1h 08m', '$14.90'), and its headline says
+  where the chain is ('Run 3 of 5'); a run's card and page its own;
   the Runs list shows a run's cost on its row and a group's total in the group row's tooltip.
 - **Estimate vs actual** where Shaper estimated (existing `estimate.mjs`): the Split step card shows the estimate;
   the group page reads "$96.10 of ~$80 estimated". The Ship card's body includes the total.
@@ -262,30 +264,32 @@ total; the planning run is not counted). A run with a PR shows the PR state inst
 
 **Alignment (checked by measuring the rendered mock):** in the Runs list every bar and every right-hand item (count,
 PR state) ends at one column just before the ⋯ / ⌄ column; runs inside a group use the same columns as top-level
-rows; right-hand items are vertically centred on the title line. On the group page, title, status card, tabs and the
-Runs table share left and right edges, and the Status column and Open buttons line up on every row. The layout test
+rows; right-hand items are vertically centred on the title line. On the group page, the head, the card, the tabs and the
+Runs rail share left and right edges, and the chevrons line up on every row. The layout test
 suite checks these.
 
 ### 3.4 Run card (chat) and run page
 
 - **Card:** title · kind chip (`Run` / `Feature · 3 runs` / `Chain · 2 runs`) · status line · progress (2.3) ·
   the question inline when it needs you · footer actions from 2.1.
-- **Page:** same layout for single and group: header actions · title + kind · meta · status card (dot, state,
-  status line, progress, the question inline, time and cost) · tabs. Group tabs: **Runs** (members, as rows) ·
-  Overview · Decisions · Logs. Single tabs as today.
+- **Page (a single run):** header actions · title + kind · meta · status card (dot, state, status line, progress, the
+  question inline, time and cost) · tabs, as today.
+- **Group page (decided 2026-12-06):** bar (Back, crumbs, Stop run N or Archive, ⋯) · title with its one status line
+  (dot, state word, project, when it started) · the card (headline, help, Time and Cost, the line of runs, then the
+  action row) · tabs **Runs · Decisions · Logs** · the Runs rail · a facts footer (Project, Starts from, Pull request).
 - Today's Feature page becomes the group page (its URL keeps working) (rec.).
-- **Run table on the group page (decided 2026-10-19):** the same row order as the Runs list — what it is → state →
-  facts → go. Left: dot, title, and the status line under it ("Ready to ship", "Needs you · Plan"). Right, right-aligned
-  fixed columns: PR chip · cost (tabular numbers) · "›". Header "Run · PR · Cost". The whole row opens the run; no
-  per-row Open button; state never sits in a middle column.
+- **Runs rail on the group page (decided 2026-12-06, replaces the table of 2026-10-19):** one row per run on a rail:
+  a mark (a check, a state dot or a hollow dot), the number, the title with its status line under it ("Done", "Asks
+  you", "Waits for your call"), the current run's mini line of dots, PR chip, time, cost and "›". The whole row opens
+  the run; waiting rows are muted with no time, cost or chevron.
 
 ### 3.5 Ship a group (card, decided 2026-10-18)
 
 Built on Shaper's existing Ship as (`featureView().ship`, `featureShipSuggestion`, `recordShip`, `recordSliceDraft`).
 
-- **Before every run is done:** no buttons. The group page shows one line: "Ship card comes when all N runs are done,
-  here and in the chat." No early choice (the engine has none).
-- **Ready:** a **Ship** card in the group's thread and on the group page. Body: `N runs · files · +added −deleted`, then
+- **Before every run is done:** no ship button. The group card's action row carries the state's own answer (Answer,
+  Resume, Stop run N, Retry, Skip, Cancel the rest), never a ship line. No early choice (the engine has none).
+- **Ready:** the group card's action row (and the Ship card in the group's thread). Body: `N runs · files · +added −deleted`, then
   the existing reason ("This feature adds 1,186 lines: one PR is easier to review."). Actions: `Not now` · `Stacked
   PRs` · `Ship as one PR`; the suggested mode is the primary, one click ships (as today, no radios, no Cancel).
   Superseded by the one ship flow (`docs/design-system.md`, "PR controls"): the card's buttons are replaced by one
@@ -448,7 +452,7 @@ run states), not only on hand-made objects. The UX perspective's manual web chec
 ## 8. Oct 19 additions (board N)
 
 In the bundle:
-- Chat card member rows use the group page's table row (one renderer): title in ink over the status line, PR chip, cost, › on hover; cost drops under 480px card width.
+- Chat card member rows used the group page's table row; the chat shows a run as one line now (chat flow plan C18), and the group page's rail (2026-12-06) is the group page's alone. The chat card is unchanged by the group page card.
 - One wording per state, always "State · detail" ("Paused · interrupted", "Plan · needs you · approve the plan", "Build · Implementation" (beside the stage bar: Implementation)). No colon forms. The group page head keeps "Run 5 of 5 · paused".
 - Run page head: "Save as preset" (was "Save setup as preset"); "Add tags" is a quiet button like "Add to group…".
 - Keep awake: beta flag, on by default locally, its own section in Settings › Runs right after Away mode, Beta chip in the label.

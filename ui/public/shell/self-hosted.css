@@ -115,6 +115,8 @@
   --stage-tick-ink:color-mix(in srgb,var(--stage-handle) 60%,transparent);
   --seq:light-dark(#B7B7BC,#8E8E8E);   /* text role too (.ask-thinking-meter): 4.85:1 on panel */
   --t-md:light-dark(#5B8DEF,#7FA6F5);
+  /* The group card's asks blue (design 2026-12): the line, bubble, action row and Runs-tab rail of a run that asks. */
+  --ask:light-dark(#5B8DEF,#7FA6F5);--ask-bg:light-dark(#DEE8FB,#1E2A44);--ask-ink:light-dark(#2A4F9E,#A9C1F7);--ask-disc:light-dark(#9DBBF5,#4E6FAF);
   --t-md-bg:light-dark(#E4ECFD,#1E2A44);
   --t-json:light-dark(#9B7BEA,#B39BF2);
   --t-json-bg:light-dark(#EEE8FC,#2A2342);

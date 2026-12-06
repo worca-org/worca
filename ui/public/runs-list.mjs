@@ -945,7 +945,7 @@ function textEl(doc, tag, cls, text) {
   return n;
 }
 
-/** The PR chip (spec §2.1a): icon + word, the title in the tooltip. Shared with run-status-card.mjs (slice 4, D1).
+/** The PR chip (spec §2.1a): icon + word, the title in the tooltip. Shared with group-page.mjs and the run pages (slice 4, D1).
  *  `link`: a member row's chip is its own link to the PR (QA 7), above the row's stretched title link.
  *  `number`: the run page's PR bar names its PR inside the chip, between the git-state icon and the word (run 3, D11). */
 export function prChip(doc, pr, { link = false, number = false, word = true } = {}) {

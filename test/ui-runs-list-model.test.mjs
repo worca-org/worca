@@ -1168,7 +1168,8 @@ test('groupCostParts: max(stored, live) per pipeline, live-only ids included; it
 });
 
 test('s14 css: the check row has no background of its own, in either theme', () => {
-  const rules = cssRules(readStyleCss()).filter((r) => r.sel.includes('.is-check') || r.media.includes('.is-check'));
+  // `.status-dot.is-check` (the group page rail's bare check, Task 3 of the group card plan) is a status dot, not this row.
+  const rules = cssRules(readStyleCss()).filter((r) => (r.sel.includes('.is-check') || r.media.includes('.is-check')) && !r.sel.includes('.status-dot'));
   const said = (list) => list.map((r) => `${r.media} ${r.sel} {${r.body.trim()}}`);
   assert.deepEqual(said(rules.filter((r) => /(?:^|;)\s*background(?:-color|-image)?\s*:/.test(r.body))), [], 'no ground');
   assert.deepEqual(said(rules.filter((r) => /data-theme|prefers-color-scheme/.test(`${r.sel} ${r.media}`))), [], 'no theme rule');

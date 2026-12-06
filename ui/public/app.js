@@ -27264,7 +27264,7 @@ function focusGroupHead() {
   if (!card) return;
   const slot = card.querySelector('.rd-pr-slot');
   const ctl = slot && !slot.hidden ? slot.querySelector('button, a') : null;
-  const target = ctl || card.querySelector('.run-status');
+  const target = ctl || card.querySelector('.gcard-title');
   if (!target) return;
   if (!ctl) target.setAttribute('tabindex', '-1');
   target.focus({ preventScroll: true });
@@ -36432,7 +36432,10 @@ function memberRun(m) {
   // Runs redesign slice 4 (D24): a member's round / Watch PR facts pass through untouched; the run model words them.
   const facts = { round: m.round || (h && h.round) || null, watch: m.watch || (h && h.watch) || null };
   // A chain member carries its PR as `prUrl` (a shared One PR before History has it), a run-groups member as `pr`.
-  if (h) return { status: h.status, pauseReason: h.pauseReason, pr: runPrFor(h, m.pr || (m.prUrl ? { url: m.prUrl } : null)), ...(h.inBase ? { inBase: h.inBase } : {}), ...(h.prUnknown ? { prUnknown: true } : {}), ...(memberPrsOf(h).length ? { memberPrs: memberPrsOf(h) } : {}), ...facts };
+  if (h) return { status: h.status, pauseReason: h.pauseReason, pr: runPrFor(h, m.pr || (m.prUrl ? { url: m.prUrl } : null)), ...(h.inBase ? { inBase: h.inBase } : {}), ...(h.prUnknown ? { prUnknown: true } : {}), ...(memberPrsOf(h).length ? { memberPrs: memberPrsOf(h) } : {}),
+    // The group card's time and "Stopped at": the History row's own clock figures (never invented on the member).
+    ...(Number.isFinite(h.elapsedMs) ? { elapsedMs: h.elapsedMs } : Number.isFinite(h.totalActiveMs) && h.totalActiveMs > 0 ? { elapsedMs: h.totalActiveMs } : {}),
+    ...(h.status === 'stopped' && h.mtime ? { stoppedAt: h.mtime } : {}), ...(h.limitResetAt ? { limitResetAt: h.limitResetAt } : {}), ...facts };
   if (m.status) return { status: m.status, pr: runPrFor(null, m.pr), ...facts };
   return { status: CHAIN_MEMBER_STATUS[m.state] || 'stopped', pr: runPrFor(null, m.prUrl ? { url: m.prUrl } : null), ...facts };
 }
@@ -36523,7 +36526,7 @@ function groupMessage(host, cls, text) {
   back.append(icon(document, 'chevron-left', 16));       // slice 2: the run page's 28px Back
   back.setAttribute('aria-label', 'Back to Runs');
   back.title = 'Back to Runs';
-  const bar = Object.assign(document.createElement('div'), { className: 'gpage-bar rd-bar' });
+  const bar = Object.assign(document.createElement('div'), { className: 'gpage-bar' });
   bar.append(back);
   const p = Object.assign(document.createElement('p'), { className: cls, textContent: text });
   keepGroupBack(host, () => host.replaceChildren(bar, p));
@@ -36606,7 +36609,17 @@ function paintGroupPageNow() {
     const page = mb.runId ? `#running/${mb.runId}` : mb.href || '#runs';
     return mb.runId || page.startsWith('#history/') ? `${page}/details/logs` : page;
   };
-  paintGroupPage(host.__gp, { row, project: row.groupName || '', tab, logs: levelAtLeast('expert'), labels }, {
+  // The facts footer (group card plan): a sequence's own sourceBranch and PR policy come from its /api/run-groups entry; a
+  // chain's start branch from its first member's History row.
+  const serverGroup = (state.runGroups || []).find((g) => g && g.id === id) || null;
+  const firstHist = histOf((row.members.find((mb) => mb.pipelineId) || {}).pipelineId);
+  const facts = serverGroup && serverGroup.kind === 'sequence'
+    ? { sourceBranch: serverGroup.sourceBranch || '', pr: serverGroup.pr || null }
+    : { sourceBranch: (firstHist && (firstHist.sourceBranch || (firstHist.branch && firstHist.branch.source))) || '' };
+  const hhmm = (iso) => { const d = new Date(iso); return Number.isFinite(d.getTime()) ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : ''; };
+  const whenOf = (iso) => { const d = new Date(iso); if (!Number.isFinite(d.getTime())) return ''; return d.toDateString() === new Date().toDateString() ? hhmm(iso) : `${d.toLocaleDateString([], { weekday: 'short' })} ${hhmm(iso)}`; };
+  paintGroupPage(host.__gp, { row, project: row.groupName || '', tab, logs: levelAtLeast('expert'), labels, facts, now: Date.now() }, {
+    at: hhmm, when: whenOf,
     onAction: (aid, b) => groupAction(row, aid, b),
     onMore: (anchor) => openGroupMoreMenu(anchor, row),
     // One ship flow (D11): Create PR / View PR ▾ / View PRs ▾ on the status line, for every group kind.

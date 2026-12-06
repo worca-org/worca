@@ -1250,8 +1250,8 @@ test('D1/D2: a finished member still live, with no History PR yet, shows its gro
   assert.equal(m1.dataset.line, 'Checks failing · PR #821', 'the run page\'s line (rdModel) is the same');
   assert.equal(m1.querySelector('.runs-row-sub').textContent, 'In review', 'a PR-raised member: the chip says what is wrong, the line says In review (D31, listLine)');
   go(window, `group/${ROLLOUT.id}`); await settle(window, 8);
-  const mm = doc.querySelector('.run-member[data-key="p-roll1"]');
-  assert.equal(mm.dataset.state, 'needs-you');
+  const mm = doc.querySelector('.gruns-row[data-key="p-roll1"]');
+  assert.ok(mm.dataset.mark, 'the member row has its mark');
   assert.equal(mm.querySelector('.runs-pr-word').textContent, 'Checks failing');
   go(window, `history/${KEY}/p-roll1`); await settle(window, 8);
   // Run 3 (D10): the run page's PR bar carries "PR #821", so its status line drops the second mention.
@@ -1268,7 +1268,7 @@ test('D5: a finished member still in the live map at $0 shows its stored cost in
   assert.equal(g.querySelector('.runs-members a.runs-row[data-pipeline-id="p-roll1"]').title, 'Cost $135.95');
   assert.equal(g.querySelector(':scope > a.runs-row').title, 'Group total $313.70');
   go(window, `group/${ROLLOUT.id}`); await settle(window, 8);
-  const cost = (pid) => doc.querySelector(`.run-member[data-key="${pid}"] .run-member-cost`).textContent;
+  const cost = (pid) => doc.querySelector(`.gruns-row[data-key="${pid}"] .gruns-cost`).textContent;
   assert.deepEqual([cost('p-roll1'), cost('p-roll2')], ['$135.95', '$141.19']);
 });
 
@@ -1286,13 +1286,13 @@ test('D4: a deep-linked group page draws no PR chip until the PR state is known'
   const { window, doc, recv, prToken } = await boot({ runGroups: [grp], history: [rollHist('p-roll1')] });   // History has no `pr` yet
   recv({ type: 'hello', runs: [] });                          // the boot's History load (phase 1; phase 2 not answered)
   go(window, `group/${grp.id}`); await settle(window, 8);
-  const row = doc.querySelector('.run-member[data-key="p-roll1"]');
+  const row = doc.querySelector('.gruns-row[data-key="p-roll1"]');
   assert.equal(row.querySelector('.runs-pr'), null, 'no green "Ready" before the state arrives');
-  assert.equal(row.dataset.state, 'in-review');
+  assert.ok(row.dataset.mark, 'the member row has its mark');
   recv({ type: 'history-pr', token: prToken(), done: true, items: [{ projectKey: KEY, id: 'p-roll1',
     pr: { ...open, checks: { state: 'passing', total: 12, failed: 0, pending: 0 }, mergeable: 'MERGEABLE' } }] });
   await settle(window, 8);
-  const after = doc.querySelector('.run-member[data-key="p-roll1"]');
+  const after = doc.querySelector('.gruns-row[data-key="p-roll1"]');
   assert.equal(after.querySelectorAll('.runs-pr').length, 1, 'exactly one chip once the verdict lands');
   assert.equal(after.querySelector('.runs-pr-word').textContent, 'Ready');
 });
@@ -1326,7 +1326,7 @@ test('run 3: a group row opens the group page in the pane; the list stays; a mem
   assert.equal(row().getAttribute('aria-current'), 'true');
   assert.equal(doc.querySelectorAll('#runs-list .runs-row.selected').length, 1);
   // member 1 is live: its title in the runs table links #running/r-live; opening it turns the group row member-open
-  const member = pane.querySelector('#group-detail .run-member-title');
+  const member = pane.querySelector('#group-detail .gruns-title');
   assert.ok(member.getAttribute('href'), 'the live member row links its run');
   go(window, member.getAttribute('href').slice(1)); await settle(window);
   assert.equal(pane.dataset.kind, 'live');

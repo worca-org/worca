@@ -34,7 +34,7 @@ function pipelineRows(ids) {
   return new Map(rows.map((r) => [r.id, r]));
 }
 
-/** A run sequence as a group (C10): { id, kind: 'sequence', title, projectKey, planning: null, state, stop, grow, members }. A
+/** A run sequence as a group (C10): { id, kind: 'sequence', title, projectKey, planning: null, state, stop, grow, sourceBranch, pr: { open, mode, url }, createdAt, members }. A
  *  member is today's shape: `status` and `pr` from its run's row, `ticket` only while it has no run, `after` = the number a person
  *  reads for the run before it while it waits (null for member 1, and for a growing sequence's first build run, which starts
  *  from the source branch; a growing sequence's build runs count from 1, so it is the position less 2), and `ticket.held` while it waits on a stopped sequence. A growing sequence (chat flow C15) carries its `grow`
@@ -45,6 +45,9 @@ function sequenceGroup({ view, members }) {
   const first = view.grow ? 2 : 1;
   return { id: view.id, kind: 'sequence', title: view.title, projectKey: view.projectKey, planning: null, state: view.state, stop: view.stop,
     grow: view.grow,
+    // The group page's facts footer: where the sequence starts from, its pull request policy and when it was made.
+    sourceBranch: view.sourceBranch || null, pr: { open: view.pr.open, mode: view.pr.mode, ...(view.pr.number != null ? { number: view.pr.number } : {}), url: view.pr.url || null },
+    createdAt: view.createdAt || null,
     members: members.map((m) => {
       const p = m.run ? rows.get(m.run) || null : null;
       const ticket = m.run ? null : ticketOf(m.ticket);
