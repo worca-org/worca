@@ -244,6 +244,52 @@ test('Start pressed while Worca starts the card: one run, the other start is ref
   }
 });
 
+// ── the project card (propose_scope_switch) ─────────────────────────────────────────────────────────────────────
+const SCOPE_CARD = 'card_0000ab01';
+/** A No-project chat whose reply posted the project card for `demo`: the reply to the person's typed message, or
+ *  (`woken`) the reply to an event row that came after it. */
+function projectCardChat({ woken = false } = {}) {
+  const id = store.createThread({ title: 'chat' }).id;
+  store.updateThread(id, { context: { pinned: false } });
+  store.appendMessage(id, { role: 'user', text: 'propose a run for this project' });
+  if (woken) {
+    store.appendMessage(id, { role: 'assistant', text: 'Which project?', status: 'done', blocks: [] });
+    store.appendMessage(id, { role: 'user', text: '[worca event] something happened', blocks: [{ kind: 'notice', synthetic: true, quiet: true, text: 'Something happened.' }] });
+  }
+  store.appendMessage(id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: SCOPE_CARD, state: 'proposed',
+    card: { type: 'scope-switch', reason: 'You named demo.', summary: 'demo', candidates: [{ projectKey, name: 'demo', path: projectDir, vcs: 'git' }] } }] });
+  return id;
+}
+/** Pick the project on the card, then the run card of the reply that continues the message, once nothing is under way. */
+async function pickProject(threadId) {
+  const r = await post(`/api/ask/threads/${threadId}/cards/${SCOPE_CARD}`, { choice: projectKey });
+  assert.equal(r.status, 200, await r.clone().text());
+  return until(async () => {
+    if (mod.askInFlight(threadId)) return null;
+    const run = cardsOf(await snapshot(threadId)).find((b) => b.id !== SCOPE_CARD);
+    return run && !run.starting ? run : null;
+  });
+}
+
+test('the project card of the person\'s own message: picking the project continues the message, and its run starts by itself', async () => {
+  const id = projectCardChat();
+  const before = runIdsNow();
+  const card = await pickProject(id);
+  assert.deepEqual([card.state, Boolean(card.starting), Boolean(card.held)], ['started', false, false]);
+  assert.deepEqual(addedRuns(before), [card.runId], 'exactly one run');
+  assert.equal(store.listRunLinks(id).find((l) => l.cardId === card.id).origin, 'card');
+  assert.equal(mod.runs.get(card.runId).startedBy, 'local');
+  await stopRun(card.runId);
+});
+
+test('a project card a woken turn posted: picking the project posts the run card, nothing starts', async () => {
+  const id = projectCardChat({ woken: true });
+  const before = runIdsNow();
+  const card = await pickProject(id);
+  assert.deepEqual([card.state, Boolean(card.starting), Boolean(card.held)], ['proposed', false, false]);
+  assert.deepEqual(addedRuns(before), [], 'the card waits for the person');
+});
+
 // ── widget buttons (C11) ────────────────────────────────────────────────────────────────────────────────────────
 const button = (input = { title: 'Build it', brief: 'Build the plans' }) => ({ id: 'build', label: 'Build it', propose: { tool: 'propose_run', input } });
 const P = (b = button()) => ({ id: 'plans', title: 'Plans', rows: [{ label: 'Draft', state: 'done' }], buttons: [b] });

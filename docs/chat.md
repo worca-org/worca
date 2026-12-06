@@ -70,7 +70,8 @@ The card waits for your **Start** instead when the first of these holds:
 - **Start runs without asking** is off (Settings › Chat; it is on by default).
 - The chat lives in a chat app (Telegram, Slack, Discord, Teams). It keeps its **Start run** button.
 - You did not start this turn: Chat is answering a run that asked or ended, or another event, a click on another card
-  included.
+  included. One click is still your turn: picking a project on the card Chat showed for your own message (a chat with
+  no project yet). It continues that message, so the run it proposes starts.
 - Chat asks you to confirm, and the card shows its reason: work you did not ask for, work that deletes data or history,
   removes something other code or teams rely on, touches credentials, billing or production, or a target it is not
   sure of.

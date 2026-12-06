@@ -24,7 +24,7 @@ import { applyProxyChange } from '../../../src/core/ask/proxy-deps.mjs';
 import { applyEnvironmentChange } from '../../../src/core/ask/env-proposal.mjs';
 import { startEnvironmentBuild, publicBuildJob } from '../../../src/core/exec-env/build.mjs';
 import { mockEnabled } from '../../../src/core/claude-runner.mjs';
-import { chatScopeOf, scopeEventPrompt, scopeNoticeText } from '../../../src/core/ask/scope.mjs';
+import { chatScopeOf, scopeCardTurnOrigin, scopeEventPrompt, scopeNoticeText } from '../../../src/core/ask/scope.mjs';
 import { applyScriptCard } from '../../../src/core/ask/script-approval.mjs';
 import { defaultScriptDeps as askScriptDeps } from '../../../src/core/ask/script-deps.mjs';
 import { findCard as askFindCard, getThread as askGetThread, listMessages as askListMessages, newAskId, setActiveDesign as askSetActiveDesign } from '../../../src/core/ask/store.mjs';
@@ -481,7 +481,10 @@ async function askCardHandler(req, res) {
         if (!block) return res.status(409).json({ error: 'card vanished' });
         const state = pick ? 'switched' : 'declined';
         const text = scopeEventPrompt({ cardId, state, projectKey: pick?.key ?? null, name: pick?.name ?? '', keys, userText: askScopeCardUserText(id, found.message) });
-        const turn = await startScopeEventTurn(id, { scope: pick ? { pinned: true, projectKey: pick.key } : null, text, notice: scopeNoticeText({ state, name: pick?.name ?? '' }) });
+        // The pick continues the message that led to the card, so its turn counts as started by whoever started that
+        // one: the person's own message keeps their turn (a run it proposes starts by itself), a woken turn's card does not.
+        const turn = await startScopeEventTurn(id, { scope: pick ? { pinned: true, projectKey: pick.key } : null, text, notice: scopeNoticeText({ state, name: pick?.name ?? '' }),
+          turnOrigin: scopeCardTurnOrigin(askListMessages(id), found.message) });
         return res.json({ block, turn });
       } finally { askCardBusy.delete(cardId); }
     }
