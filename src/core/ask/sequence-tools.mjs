@@ -25,7 +25,7 @@ export function sequenceToolFamily({ deps, SCHEMA, str, scopeError, pinnedScope,
   const defs = [
     { name: 'propose_run_sequence', description: PROPOSE_RUN_SEQUENCE_DESCRIPTION,
       inputSchema: SCHEMA.obj({
-        title: SCHEMA.s('the title of the runs together (≤ 120 chars); omitted, the plan index\'s task or the first plan\'s title'),
+        title: SCHEMA.s('the title of the runs together (at most 5 words, ≤ 120 chars); omitted, the plan index\'s task or the first plan\'s title'),
         fromRun: SCHEMA.s('the 8-hex id of a run that left a plan index (plans.json): one run per plan, in its build order'),
         plansFirst: { type: 'object', additionalProperties: false, required: ['workflowId', 'brief'],
           description: 'a large task (rule 4): its planning run comes first, then Worca adds one run per plan it wrote, on workflowId, with one pull request at the end',
@@ -35,7 +35,7 @@ export function sequenceToolFamily({ deps, SCHEMA, str, scopeError, pinnedScope,
           } },
         plans: { type: 'array', minItems: 2, maxItems: 20, description: 'the runs in order, when there is no plan index',
           items: SCHEMA.obj({
-            title: SCHEMA.s('this run\'s title (≤ 120 chars)'),
+            title: SCHEMA.s('this run\'s title (at most 5 words, ≤ 120 chars)'),
             plan: PLAN,
             brief: SCHEMA.s('the task, when this run has no plan (≤ 32000 chars)'),
             dependsOn: { type: 'array', items: { type: 'integer' }, description: 'the positions (from 1) of earlier plans this one builds on' },

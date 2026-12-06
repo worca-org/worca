@@ -39,6 +39,7 @@ test('listed through the families; its description, exact', () => {
   const shape = ({ description: _d, ...rest }) => rest;
   assert.deepEqual(shape(props.size), shape(runSize), 'the same counts and limits; each tool says what they do there');
   assert.equal(props.plans.minItems, 2, 'plans is still 2 to 20');
+  for (const d of [props.title.description, props.plans.items.properties.title.description]) assert.match(d, /at most 5 words/, 'titles the chat writes are asked short');
   assert.deepEqual(props.pr.properties.mode.enum, ['one', 'stacked']);
   assert.deepEqual(props.pr.properties.open.enum, ['none', 'draft', 'ready']);
   // No sequences bundle: no tool.

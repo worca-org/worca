@@ -390,6 +390,11 @@ const fake = {
 };
 const tools = createAskTools(fake);
 
+test('propose_run asks for a run title of at most 5 words', () => {
+  const title = tools.list().find((d) => d.name === 'propose_run').inputSchema.properties.title.description;
+  assert.match(title, /at most 5 words/);
+});
+
 test('propose_run explains the "Chat runs: source branch" modes and says to ask the user for the branch', () => {
   const def = tools.list().find((d) => d.name === 'propose_run');
   const text = `${def.description} ${def.inputSchema.properties.sourceBranch.description}`;

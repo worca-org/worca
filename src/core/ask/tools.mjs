@@ -540,7 +540,7 @@ export function createAskTools(deps) {
         // written out here: this module imports nothing.
         plan: { type: 'object', additionalProperties: true,
           description: 'a plan to build as written, instead of planning again: {artifact: {run, path}, files?} is a file another run left (list_run_artifacts names its path; files are names of that run\'s attached files that go with it, at most 8), {file} is a path inside the project, {text} is the plan itself (at most 32000 characters). Give brief only as a short request beside it, or \'\'. The workflow must take a plan (its catalog line says "takes a plan") or be wf_auto.' },
-        title: SCHEMA.s('short run title'), guardrailsId: SCHEMA.s('guardrail set id, only when the user names one; omitted, the run takes the install\'s default'),
+        title: SCHEMA.s('run title, at most 5 words'), guardrailsId: SCHEMA.s('guardrail set id, only when the user names one; omitted, the run takes the install\'s default'),
         tags: { type: 'array', items: { type: 'string' },
           description: 'run tags for cost allocation, always "key:value" (client:acme, team:web). Only when the user names them.' },
         memoryScope: SCHEMA.s('Memory defragment workflow only: "global" | "project"'),

@@ -215,6 +215,32 @@ test('a "[mock]" title result never replaces the started title (D35)', async () 
   assert.equal(orch.state.title, 'Chart definitions');
 });
 
+test('no title from the model: a started title that is only the prompt\'s opening is cut to five words; a title someone gave is kept', async () => {
+  const projectDir = await makeTmpDir();
+  const prompt = 'Add a settings page with dark mode and a toggle in the header';
+  const start = async (title) => {
+    const orch = createOrchestrator({
+      projectDir, prompt, title, claude: { mock: true },
+      titleRunClaude: async () => ({ text: '[mock] planner-plan: no MOCK_OUT given' }),
+    });
+    const seen = [];
+    orch.on('title', (p) => seen.push(p));
+    orch.pipeline = { id: 'p-fallback', promptText: prompt };
+    orch.state.title = title;
+    orch.state.titleProvisional = true;
+    orch._kickoffTitleGeneration();
+    await orch._titlePromise;
+    return { orch, seen };
+  };
+  const cut = await start(prompt.slice(0, 80));   // ui/server.mjs fallbackRunTitle: the run started with no title
+  assert.equal(cut.orch.state.title, 'Add a settings page', 'five words, and the cut never ends on "with"');
+  assert.deepEqual(cut.seen, [{ title: 'Add a settings page', provisional: true, pipelineId: 'p-fallback' }]);
+  assert.equal(cut.orch.state.titleProvisional, true, 'still provisional: a resumed run asks the model again');
+  const given = await start('Dark mode settings for every page and sheet');
+  assert.equal(given.orch.state.title, 'Dark mode settings for every page and sheet');
+  assert.equal(given.seen.length, 0);
+});
+
 // ── Away mode cost visibility (T4): the run-title call is worca's own AI spend during the run ──
 const titleResult = (o) => o.onEvent({ type: 'result', costUsd: 0.0021, raw: { type: 'result', usage: { input_tokens: 90, output_tokens: 8 } } });
 

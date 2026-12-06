@@ -542,6 +542,24 @@ function planValidator(over = {}) {
   return { v, calls };
 }
 
+test('a card title the chat wrote, or cut from the brief, keeps at most five words; the branch name does not change', async () => {
+  const P = { projectKey: 'demo-00000001' };
+  const id = { cardId: 'card_3f2a9c01' };
+  const written = ok(await validateProposal({ ...P, brief: 'b', title: 'Show a Conflict Banner When Offline Sync Fails' }, id));
+  assert.equal(written.title, 'Show a Conflict Banner', 'a cut never ends on "When"');
+  assert.equal(written.featureBranch, 'worca-cc/show-a-conflict-banner-when-offline-3f2a9c01', 'the branch still reads the whole title (six words, as before)');
+  const fromBrief = ok(await validateProposal({ ...P, brief: 'Add a README badge for the test status\nsecond line' }, id));
+  assert.equal(fromBrief.title, 'Add a README badge', 'a cut never ends on "for"');
+  assert.equal(fromBrief.featureBranch, 'worca-cc/add-a-readme-badge-for-the-3f2a9c01');
+  assert.equal(ok(await validateProposal({ ...P, brief: 'b', title: 'Rename everything' }, id)).title, 'Rename everything', 'a short title passes whole');
+});
+
+test('a plan\'s own title on a card is kept whole, however long', async () => {
+  const { v } = planValidator();
+  const text = ok(await v({ projectKey: 'demo-00000001', workflowId: 'wf_build_plan', plan: { text: '# Invites by email with a weekly reminder\n\nSend invites by email.\n' } }));
+  assert.equal(text.title, 'Invites by email with a weekly reminder');
+});
+
 test('plan on a proposal: card.plan for each form, the brief may be empty, the title falls back to the plan\'s', async () => {
   const { v, calls } = planValidator();
   const run = ok(await v({ projectKey: 'demo-00000001', workflowId: 'wf_build_plan', brief: '', plan: { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } } }));

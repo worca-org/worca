@@ -14,7 +14,7 @@ import { isWorkspaceScanWorkflow } from '../graph/builtin-workflows.mjs';
 import { sanitizeBranchName, isValidSourceRef } from '../worktree.mjs';
 import { deriveBranchName } from '../naming.mjs';
 import { flagEnabled } from '../flags.mjs';
-import { sanitizeTitle } from '../title.mjs';
+import { sanitizeTitle, capTitleWords } from '../title.mjs';
 import { ASK_LIMITS } from './limits.mjs';
 import { resolveScheduleSpec } from './schedule-spec.mjs';
 import { branchNeeds, fixedSources, fixedSourceRefusal, targetsForBody } from '../chat-source-branch-gate.mjs';
@@ -608,8 +608,11 @@ export function createProposalValidator({
 
     // ── title + feature branch ─────────────────────────────────────────────
     // D9: with no request beside it, the run is named by its plan.
-    const title = sanitizeTitle(typeof inp.title === 'string' ? inp.title : '')
-      || sanitizeTitle(brief.split(/\r?\n/)[0].slice(0, 80))
+    // A title the chat wrote, or one cut from the brief, keeps at most five words (title.mjs capTitleWords); a
+    // tracker task's and a plan's own title are kept whole. The branch below still reads the whole line.
+    const written = sanitizeTitle(typeof inp.title === 'string' ? inp.title : '')
+      || sanitizeTitle(brief.split(/\r?\n/)[0].slice(0, 80));
+    const title = capTitleWords(written)
       || (runSource ? sanitizeTitle(runSource.title || `${runSource.taskId}`) : '')
       || (planRead ? sanitizeTitle(planTitle(planRead.text, planRead.name)) : '')
       || 'Proposed run';
@@ -620,7 +623,7 @@ export function createProposalValidator({
     if (!none && !featureBranch) {
       const m = typeof cardId === 'string' ? CARD_HEX_RE.exec(cardId) : null;
       featureBranch = deriveBranchName({
-        prompt: brief || title, title, pipelineId: m ? m[1] : '',
+        prompt: brief || title, title: written || title, pipelineId: m ? m[1] : '',
         ticket: runSource?.taskId || '', projectDir: target.projectDir || undefined,
       });
       featureBranchDerived = flagEnabled('smartRunNaming');

@@ -22,7 +22,7 @@ import { join, basename, dirname, resolve, sep, relative } from 'node:path';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { readFile, writeFile, copyFile, readdir, mkdir, realpath, rename, stat, rm } from 'node:fs/promises';
 
-import { generateTitle } from './title.mjs';
+import { generateTitle, capTitleWords } from './title.mjs';
 import { recordClaudeLimit } from './usage-limits.mjs';
 import {
   createPipeline, updatePipelineTitle, appendAudit, appendAuditById, writeState, artifactPaths, slugify, today,
@@ -9993,14 +9993,20 @@ export class RunHarness extends EventEmitter {
     this._titlePromise = Promise.resolve()
       .then(async () => generateTitle(prompt, await this._titleGenOpts()))
       .then((real) => {
-        if (!real || real === this.state.title) return;     // empty / unchanged → keep provisional
+        // No title from the model: a started title that is only the prompt's opening words (ui/server.mjs
+        // fallbackRunTitle) is cut to five; one someone gave is kept. It stays provisional, so a resumed run asks again.
+        const flat = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+        const started = flat(this.state.title);
+        const short = capTitleWords(started);
+        const next = real || (short !== started && flat(prompt).startsWith(started) ? short : '');
+        if (!next || next === this.state.title) return;     // empty / unchanged → keep provisional
         if (this.abort.signal.aborted) return;
-        this.state.title = real;
-        this.state.titleProvisional = false;
+        this.state.title = next;
+        if (real) this.state.titleProvisional = false;
         this.state.updatedAt = new Date().toISOString();
-        updatePipelineTitle(id, real);                      // persist (dedicated UPDATE)
+        updatePipelineTitle(id, next);                      // persist (dedicated UPDATE)
         // Carry pipelineId: the client run model has no pipeline id; History patch needs it.
-        this._emit('title', { title: real, provisional: false, pipelineId: id }); // live broadcast
+        this._emit('title', { title: next, provisional: !real, pipelineId: id }); // live broadcast
       })
       .catch(() => { /* generateTitle already swallows; this is a final backstop */ });
   }
