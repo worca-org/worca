@@ -1,7 +1,7 @@
 ---
 name: worca-run-suite-known-reds
-description: Read before attributing a red npm test inside a worca run on this Mac: 7-10 rows are red at the checkpoint too (tmp realpath, Shaper golden, egress)
-updated: 2026-12-05T01:55:23.617Z
+description: Read before attributing a red npm test inside a worca run on this Mac: 7-10 rows are red at the checkpoint too (tmp realpath, Shaper golden, egress, skills-gate
+updated: 2026-12-06T00:03:37.913Z
 author: Denislav Prinov
 ---
 
@@ -30,7 +30,12 @@ the 5 realpath rows are still red on `dev` (b811a8f65). New full-suite-only red,
 'total')`: its `state` listener reads `run.json` while the run is still writing it). Green alone; 4 copies at once
 fail 2-3 of 4 on the branch AND on a dev clone. `node tools/test.mjs` there: 30,536 tests, ~1220 s.
 
-A full run is 28,961-28,964 tests, ~1300 s. Attribute by NAMES against a `git clone` at the checkpoint: a `git archive`
+Clock red (chat flow p7t1, 2026-12-05): `worca-levels-facts.test.mjs:244` "runsOnDays and activeDays come from the real
+runs…" (`5 !== 4` at `:248`). Its rows are `ago(d, i * MIN)`: up to 11 minutes AFTER now, and the facts bucket days in
+UTC. So it is red alone or in the suite from 23:49 to 00:00 UTC (01:49-02:00 EET), whatever the diff. Proven on one
+tree: red at 23:57 UTC, green at 00:00:20 UTC. A suite started near 01:30 EET reaches the file inside that window.
+
+A full run is 28,961-28,964 tests, ~1300 s (31,188 tests, ~1470 s on the chat flow branch). Attribute by NAMES against a `git clone` at the checkpoint: a `git archive`
 copy has no `.git` and reds more (the 7 above do reproduce on one, with the worktree's `node_modules` linked). For any
 other red, run the same file alone, then on the checkpoint copy ([[test-suite-known-failures]]). Do not "fix" these in
 an unrelated change.
