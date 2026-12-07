@@ -2,7 +2,7 @@
 name: agent-folder-walk-traps
 description: Read before writing or reviewing code that lists, walks or mirrors or REMOVES a folder an agent can write (writable memory copy, rules copy, Folder copies, plug
 paths: src/core/memory-sync.mjs, src/core/memory-store.mjs, src/core/folder-copy.mjs, src/core/agent-user.mjs, src/core/run-harness.mjs, src/core/run-plan.mjs, src/core/plugin-subagents.mjs, src/core/ask/turn.mjs
-updated: 2026-12-07T20:01:15.230Z
+updated: 2026-12-07T20:25:12.959Z
 author: Denislav Prinov
 ---
 
@@ -57,12 +57,21 @@ sticky bit, and `pipelines` keeps group write under its sticky bit (`claimForAge
   over `store/` (`.agent-isolation`) and `ask/` (`.agent-pool`): every folder the server left there before isolation
   was switched on is refused on every later attempt, forever (review cycle 4, major). Re-tighten such folders in that
   same one-time block, as `.design-share` does with its `-exec chmod 0700` (pinned in `test/docker-files.test.mjs`).
+  In `find -path`, `*` matches `/` too: pin the depth with `-mindepth N -maxdepth N` and anchor the pattern on
+  `"$wh/store/..."`, or `*/pipelines/*/subagents` also closes a `subagents` folder deeper in a run's folder. Run the
+  lines in `sh` over a fixture tree in the test (BSD and GNU find both take them).
 - `onlyOurs` does NOT cover a SAME-PARENT rename: rename(2) inside one folder needs write on that folder only, not on
   the moved one (Linux asks MAY_WRITE on the moved dir only when its parent changes). Server folders kept 0750/2750 in
   an agent-writable folder pass it: `<pipeline.dir>/extras` (2750, `claimExtrasDir`: the run's attached files) and
   `<pipeline.dir>/skills` (`mkdirShared`). `mv extras subagents`, then any resume: the drop empties it (probed
   2026-12-07). The older `skills` rm by path (`_planSkills`, `_resolveSkills`, skills mount.mjs `rmSync(base)`) does
   the same with no check at all. A removal must check identity (a `dev:ino` recorded when the mount was made) or shape.
+  Shape is what landed (fix cycle 4, `MOUNT_SHAPE`): before removing ANY entry of a folder, `lstat` every listed name
+  against what the writer puts at that level, and throw on the first misfit. Accept SUBSETS (a mount the writer left
+  half-way, an empty plugin folder), or a failed write is refused on every later attempt too. The level regex must
+  match the writer's GENERATED names (`<plugin>-agents-<k>` passes `DIR_NAME_RE`'s 64 characters). An entry that was a
+  file at `lstat` and opens as a folder is a misfit too. The shape also bounds the depth, so a depth cap goes dead.
+  Pin "checked before any goes" by sorting the misfit LAST with a `readdirSync` hook: readdir order differs per disk.
 - Rows that run on macOS: `chmod 0770` a folder with contents and `renameSync` it in as the base, inside an agent-made
   base, and inside a mount. Stub `process.geteuid = () => uid + 1` for the owner term. Fix test fixtures with
   `process.umask(0o022)`, or a host umask of 002 makes them group-writable.
