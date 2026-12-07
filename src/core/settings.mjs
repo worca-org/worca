@@ -166,7 +166,7 @@ async function persistSettings(settings, { beforeRename, release = true } = {}) 
 
 /**
  * After a settings write landed: release the vault entries of the references it dropped (a cleared key, a deleted
- * model, a key replaced by `${VAR}`), while the vault is in use (flag on, or a vault file left). Never rejects: a setter's write stands, and a
+ * model, a key replaced by `${VAR}`), while the vault is in use (on, or a vault file left). Never rejects: a setter's write stands, and a
  * failed release leaves an orphan entry (store-vault.mjs logs it).
  */
 async function releaseDroppedSettingsRefs(dropped) {
@@ -235,30 +235,56 @@ export async function writeSettingsKeys(values) {
  * to default). A non-empty value is resolved to an absolute path and validated:
  * it must not be an existing non-directory, and <base>/.worca-cc must be
  * creatable (this both validates writability and pre-creates the dir). Atomic
- * temp+rename. Returns { root, default } describing the resulting state.
+ * temp+rename. Returns { root, default } describing the resulting state. A change of folder is refused (code
+ * VAULT_ROOT_KEYS) while the current folder's vault holds a key settings.json names, or cannot be opened to tell.
  * @throws {Error} when the path cannot be used as a root.
  */
 export async function setWorcaRoot(input) {
   const raw = typeof input === 'string' ? input.trim() : '';
-  const settings = readSettings();
+  const base = raw ? resolve(expandTilde(raw)) : '';   // '' resets to the default
 
-  if (!raw) {
-    delete settings.root; // reset to default
-  } else {
-    const base = resolve(expandTilde(raw));
+  if (base) {
     if (existsSync(base) && !statSync(base).isDirectory()) {
       throw new Error('path is not a directory');
     }
+  }
+  (await rootGuard(base))(readSettings());   // before the mkdir: a refusal leaves no folder behind
+
+  if (base) {
     try {
       await mkdir(join(base, '.worca-cc'), { recursive: true });
     } catch (err) {
       throw new Error(`cannot use this folder as the Worca CC root: ${err.message}`);
     }
-    settings.root = base;
   }
 
+  const assertKept = await rootGuard(base);
+  // Read after the last await: the check and the write see the same file.
+  const settings = readSettings();
+  assertKept(settings);
+  if (base) settings.root = base; else delete settings.root;
   await persistSettings(settings);
   return { root: settings.root || '', default: defaultRoot() };
+}
+
+const ROOT_REFUSALS = Object.freeze({
+  held: 'saved keys are in the secret vault of the current folder. Stop Worca, run `worca secrets export` in a terminal, '
+    + 'start Worca, change the folder, then turn the vault on again.',
+  unknown: 'Worca cannot open the secret vault of the current folder to check whether saved keys are in it. Unlock the '
+    + 'OS key store (`worca secrets status` says why), then try again.',
+});
+
+// setWorcaRoot's refusal as a sync check of a settings object (settings-vault.mjs rootChangeCheck). A file with no
+// reference never loads the vault modules.
+async function rootGuard(base) {
+  if (!settingsSecretRefs(readSettings()).length) return () => {};
+  const { rootChangeCheck } = await import('./secrets/settings-vault.mjs');
+  const check = await rootChangeCheck(getWorcaRoot(), base);
+  return (settings) => {
+    let why;
+    try { why = check.strands(settings); } finally { check.done(); }
+    if (why) throw Object.assign(new Error(`The Worca root was not changed: ${ROOT_REFUSALS[why]}`), { code: 'VAULT_ROOT_KEYS' });
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -2405,6 +2431,60 @@ export async function migrateKeepAwakeFlag() {
   try { await persistSettings(r.settings); return true; } catch { return false; }   // keepAwakeEnabled still reads the flag
 }
 
+// ── The secret vault (docs/secrets.md) ──────────────────────────────────────
+// Default ON; only `secretVault.enabled: false` is stored (`worca secrets export` sets it; the Settings card's Turn on
+// removes it). It used to be the flag secretVault: migrateSecretVaultFlag moves a stored off here. Whether the vault
+// works also depends on where Worca runs (secrets/flag.mjs).
+const plainObject = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+
+/** True unless secretVault.enabled is stored false. A leftover flags.secretVault false (a home the start migration
+ *  could not write) still counts while the setting is unset. */
+export function secretVaultSettingOn(settings = readSettings()) {
+  const s = plainObject(settings) ?? {};
+  const enabled = plainObject(s.secretVault)?.enabled;
+  if (isBool(enabled)) return enabled;
+  return !(s.flags && s.flags.secretVault === false);
+}
+
+/** `flags` without secretVault, removing an emptied `flags`. Changes `settings` in place. */
+function dropSecretVaultFlag(settings) {
+  const flags = plainObject(settings.flags);
+  if (!flags || !Object.prototype.hasOwnProperty.call(flags, 'secretVault')) return false;
+  const { secretVault: _was, ...rest } = flags;
+  if (Object.keys(rest).length) settings.flags = rest; else delete settings.flags;
+  return true;
+}
+
+/** @throws {Error} unless `input` is a boolean. */
+export async function setSecretVaultEnabled(input) {
+  if (!isBool(input)) throw new Error('secretVault.enabled must be true or false');
+  const settings = readSettings();
+  const { enabled: _enabled, ...rest } = plainObject(settings.secretVault) ?? {};
+  const next = input ? rest : { ...rest, enabled: false };
+  if (Object.keys(next).length) settings.secretVault = next; else delete settings.secretVault;
+  dropSecretVaultFlag(settings);   // an old false must not answer again after Turn on
+  await persistSettings(settings);
+  return { secretVaultEnabled: secretVaultSettingOn() };
+}
+
+/** The graduated flag secretVault becomes the secretVault.enabled setting. Pure: {changed, settings}. */
+export function migrateLegacySecretVaultFlag(settings) {
+  const s = plainObject(settings) ?? {};
+  const was = plainObject(s.flags)?.secretVault;
+  const next = { ...s };
+  if (!dropSecretVaultFlag(next)) return { changed: false, settings: s };
+  const own = plainObject(next.secretVault) ?? {};
+  if (was === false && !isBool(own.enabled)) next.secretVault = { ...own, enabled: false };
+  return { changed: true, settings: next };
+}
+
+/** Run once per process start (server boot, CLI main), before the secret migration. @returns {Promise<boolean>} wrote */
+export async function migrateSecretVaultFlag() {
+  const r = migrateLegacySecretVaultFlag(readSettings());
+  if (!r.changed) return false;
+  try { await persistSettings(r.settings); return true; } catch { return false; }   // secretVaultSettingOn still reads the flag
+}
+
 // ── Open chat links in the panel (issue 1064 §4) ──────────────────────────────
 // File paths and web links in the chat's answers open in tabs of the tool panel. Default ON; only `false` is stored.
 export const DEFAULT_CHAT_LINKS_IN_PANEL = true;
@@ -3034,10 +3114,11 @@ const NO_RECHECK = () => {};
 
 /**
  * Seal a setter's string leaves before its sync read-modify-write (src/core/secrets/settings-vault.mjs
- * sealSettingsSecrets). With the secretVault flag off (or nothing to seal) the values come back unchanged and the
- * settings vault is never imported. `before()` runs only with the flag on, before anything is vaulted (a setter's
+ * sealSettingsSecrets). With the vault off (or nothing to seal) the values come back unchanged and the
+ * settings vault is never imported. `before()` runs only with the vault on, before anything is vaulted (a setter's
  * own validation that needs a fresh read). `recheck(settings)` runs inside the setter's sync section: after a plain
- * fallback it refuses the write when a vault or a reference appeared meanwhile.
+ * fallback it refuses the write when a vault or a reference appeared meanwhile; after a seal, when the root changed so
+ * that the sealing folder no longer owns settings.json.
  * @returns {Promise<{ values: any[], recheck: (settings: object) => void }>}
  */
 export async function sealSecrets(items, { before } = {}) {
@@ -3048,18 +3129,25 @@ export async function sealSecrets(items, { before } = {}) {
   if (before) await before();
   const m = await import('./secrets/settings-vault.mjs');
   const r = await m.sealSettingsSecrets(items);
-  return { values: r.values, recheck: r.plainFallback ? (settings) => m.assertNothingVaulted(settings, r.reason) : NO_RECHECK };
+  let recheck = NO_RECHECK;
+  if (r.plainFallback) recheck = (settings) => m.assertNothingVaulted(settings, r.reason);
+  else if (r.sealed) recheck = () => m.assertSealedHomeOwnsSettings(r.home);
+  return { values: r.values, recheck };
 }
 
 /**
- * Prime the settings vault (settings-vault.mjs) while the vault is in use (flag on, or a vault file a migration left);
- * null otherwise (nothing imported).
+ * Prime the settings vault (settings-vault.mjs) while the home's vault file exists: without one no reference can
+ * resolve, and saves and the migration prime for themselves. null otherwise (no store call; the file is watched, so a
+ * key vaulted later is still read).
  * `settle: true` bounds the wait (settleSettingsVaultPrime): the store time limit plus 250 ms, then `locked`. A ready
  * prime then settles the vault's dropped entries once per home (store-vault.mjs settleDroppedOnPrime).
  */
 export async function primeSettingsVaultIfEnabled({ settle = false, ...rest } = {}) {
-  const { vaultInUse } = await import('./secrets/flag.mjs');
-  if (!vaultInUse({ home: rest.home })) return null;
+  const { vaultFilePresent, watchForVault } = await import('./secrets/flag.mjs');
+  if (!vaultFilePresent({ home: rest.home })) {
+    watchForVault(rest);
+    return null;
+  }
   const m = await import('./secrets/settings-vault.mjs');
   const r = await (settle ? m.settleSettingsVaultPrime(rest) : m.primeSettingsVault(rest));
   // Once per home: remove the dropped entries past their grace that no owner file holds (an owner deleted for good).

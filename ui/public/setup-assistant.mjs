@@ -884,7 +884,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
       body.append(box);
     }
     const vault = vaultChoiceSection({ doc, vault: S.detect?.vault, value: a.vault, onPick: (v) => { a.vault = v; paint(); }, seg, section });
-    if (vault) body.append(vault);   // the secretVault flag: one skippable choice (setup-vault-choice.mjs)
+    if (vault) body.append(vault);   // the secret vault: one skippable choice (setup-vault-choice.mjs)
   }
 
   // The Team line above a step the team filled, and the roles no source here serves (T18).

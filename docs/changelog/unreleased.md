@@ -248,11 +248,11 @@ Pull requests (add each number when it opens):
 
 **Worca can encrypt the keys it saves. The key that opens them stays in your OS key store.**
 
-This is a Labs flag: Secret vault. It is off by default.
-
-Turn it on, and provider and model keys go into one encrypted file. So do MCP secrets, plugin secrets and the proxy login.
+It is on for native installs. Provider and model keys go into one encrypted file. So do MCP secrets, plugin secrets and the proxy login.
 
 Settings › General has a Secret vault card. It shows the state and the key store. It counts what is in the vault, by kind. It never shows a key.
+
+Keys you saved before move into the vault at the first start. `worca secrets export` is the way back to files.
 
 Turn on checks the key store first. Then it moves the keys saved in files. Check now tests the key store again. Reset starts over when the vault cannot be opened.
 
@@ -264,7 +264,7 @@ The vault protects copies of your files. It is not a sandbox. An agent that runs
 
 In a container the vault does nothing. The egress sidecar keeps the proxy login. The credential broker keeps the model key.
 
-Chips: Security · Settings · Setup assistant · Labs
+Chips: Security · Settings · Setup assistant
 
 Read it: [Secrets and the vault](../secrets.md)
 

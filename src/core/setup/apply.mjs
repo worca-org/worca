@@ -96,7 +96,7 @@ function importIds(name, v) {
 const isMaskedEcho = (v) => typeof v === 'string' && v.startsWith('••');
 
 /**
- * Seal a provider patch's key in place (settings.mjs sealSecrets: with the secretVault flag on it becomes a vault
+ * Seal a provider patch's key in place (settings.mjs sealSecrets: with the secret vault on it becomes a vault
  * reference; a reference that is not the stored one, in the key or the base URL, is refused). A refusal is the key
  * field's error. Returns the seal's plain-fallback recheck, run on the fresh read in commitSetupPlan.
  */
@@ -116,7 +116,7 @@ async function sealProviderKey(name, patch, current) {
 
 /**
  * Phase 1: validate every group and compute what would be stored. Writes no settings and spawns nothing; with the
- * secretVault flag on, a provider key is sealed into the vault here (an entry stays orphaned when a later field
+ * secret vault on, a provider key is sealed into the vault here (an entry stays orphaned when a later field
  * fails or the commit conflicts). `rechecks` carries each seal's plain-fallback recheck for commitSetupPlan.
  * @throws {SetupFieldError} the first invalid field, as { field, message, code? }
  * @returns {Promise<{values:Record<string,any>, written:string[], before:Record<string,any>, steps:object[], refused:object[], fromStep:string|null, rechecks:{name:string, recheck:(settings:object)=>void}[]}>}
@@ -193,7 +193,7 @@ export async function planSetupApply(body, deps = {}) {
   let signIn = false;
   let signInRefused = false;
   let openaiKey;
-  // access.vault (the secretVault flag, docs/secrets.md): 'move' moves the keys saved in files into the vault after
+  // access.vault (the secret vault, docs/secrets.md): 'move' moves the keys saved in files into the vault after
   // the write (the vault-move step, which runs the OS key store check first); 'keep' leaves them. Not a provider.
   let vaultMove = false;
   if (own(access, 'vault')) {
@@ -342,7 +342,11 @@ const DEFAULT_RUN_DEPS = {
 /** The vault-move step: the OS key store check, then the one-time move (secrets/flag.mjs; only a native install). */
 export async function moveIntoVault({ env = process.env } = {}) {
   const { secretVaultEnabled, migrateSecretsIfEnabled } = await import('../secrets/flag.mjs');
-  if (!secretVaultEnabled()) return { ok: false, line: 'The secret vault is not available here. Nothing was moved.' };
+  if (!secretVaultEnabled()) {
+    const { vaultUnavailableHere } = await import('../secrets/place.mjs');
+    return { ok: false, line: vaultUnavailableHere(env) ? 'The secret vault is not available here. Nothing was moved.'
+      : 'The secret vault is off. Turn it on in Settings › General › Secret vault. Nothing was moved.' };
+  }
   const { checkOsStore } = await import('../secrets/status.mjs');
   const check = await checkOsStore({ env });
   if (!check.ok) return { ok: false, line: `${check.label} did not pass its write and read check. Nothing was moved.` };
@@ -350,6 +354,10 @@ export async function moveIntoVault({ env = process.env } = {}) {
   const { isRemoteMode, readRemoteAccessConfig } = await import('../remote-access.mjs');
   const deployment = detectDeployment(env, { remoteMode: isRemoteMode(readRemoteAccessConfig(env)) });
   const r = await migrateSecretsIfEnabled({ reason: 'setup', deployment, env });
+  if (r.reason === 'deployment') {
+    const { KEPT_IN_FILES_TEXT } = await import('../../shared/secret-vault-view.mjs');
+    return { ok: false, line: `Nothing was moved. ${KEPT_IN_FILES_TEXT}` };
+  }
   if (r.state !== 'done') return { ok: false, line: 'The keys were not moved. They keep working from their files. Try again from Settings › General.' };
   const n = Object.values(r.moved || {}).reduce((a, b) => a + b, 0);
   return { ok: true, line: n ? `Moved ${n} saved ${n === 1 ? 'secret' : 'secrets'} into the vault (${check.label}).` : 'Nothing was left to move.' };
