@@ -183,15 +183,35 @@ try {
   check('the widget chat holds two widgets', wgCount === 2, JSON.stringify(wgDoc));
   if (wgCount < 2) await shutdown(1);
   // The widget chat also follows two runs (chat flow C10-C12), each its own run group above the widgets: the mock run
-  // above, which waits at Clarify (working), and a second one with no human in the loop, which runs to its end
-  // (finished). The follows route reads the links and the runs' stored rows.
-  const finished = await api('/api/run', { projectDir: proj, prompt: 'Tidy the login copy', workflowId: 'wf_default', mock: true, humanInLoop: false });
+  // above, which waits at Clarify (working), and a second one, answered here, which runs to its end (finished). A
+  // saved workflow asks at Clarify whatever the human-in-the-loop switch says (only an Auto run reads it), so the proof
+  // answers, as verify-run-page-cdp.mjs does. The server is a child process here: the waiting question is read from
+  // its hello frame. A run that ended stays in `live` with its end status. The follows route reads the links and the
+  // runs' stored rows.
+  const finished = await api('/api/run', { projectDir: proj, prompt: 'Tidy the login copy', workflowId: 'wf_default', mock: true });
+  const helloRuns = () => new Promise((resolve) => {
+    const s = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const done = (v) => { clearTimeout(t); try { s.close(); } catch { /* closed */ } resolve(v); };
+    const t = setTimeout(() => done([]), 5000);
+    s.addEventListener('message', (m) => { let f = null; try { f = JSON.parse(String(m.data)); } catch { /* not a frame */ } if (f && f.type === 'hello') done(Array.isArray(f.runs) ? f.runs : []); });
+    s.addEventListener('error', () => done([]));
+  });
   let donePid = null;
+  const answered = new Set();
   for (let i = 0; i < 400 && !donePid && finished && finished.runId; i += 1) {
     const r = await api(`/api/runs?projectDir=${encodeURIComponent(proj)}`).catch(() => null);
     const live = r && Array.isArray(r.live) ? r.live.find((x) => x.runId === finished.runId) : null;
-    const row = !live && r && Array.isArray(r.pipelines) ? r.pipelines.find((p) => p.id !== pipelineId && p.status === 'done') : null;
-    if (row) donePid = row.id; else await sleep(150);
+    const over = !live || live.status === 'done';
+    const row = over && r && Array.isArray(r.pipelines) ? r.pipelines.find((p) => p.id !== pipelineId && p.status === 'done') : null;
+    if (row) { donePid = row.id; break; }
+    if (!over && i % 4 === 0) {
+      const q = ((await helloRuns()).find((x) => x.runId === finished.runId) || {}).pendingQuestion;
+      if (q && q.id && !answered.has(q.id)) {
+        answered.add(q.id);
+        await api('/api/answer', { runId: finished.runId, id: q.id, payload: { answers: (q.questions || []).map((x) => ({ id: x.id, text: 'yes' })) } });
+      }
+    }
+    await sleep(150);
   }
   check('a chat following one working and one finished run: the finished mock run ended', !!donePid, JSON.stringify(finished));
   if (!donePid) await shutdown(1);
@@ -357,9 +377,11 @@ try {
       .map((e) => e.tagName + '.' + e.getAttribute('class') + ' ' + getComputedStyle(e).scrollbarColor);
     return { ...out, ...bar, scrollGap: tr.scrollHeight - tr.clientHeight - tr.scrollTop };
   })()`;
-  // The run proposal card's branch line (plan 05, 05-2b), one entry per card. The source (a name or Pick a branch) is
-  // whole only when its content box holds its text: Chrome paints an ellipsis for any shortfall, and an integer
-  // clientWidth/scrollWidth pair rounds a sub-pixel loss away, so a Range measures the text.
+  // The run proposal card's branches (plan 05, 05-2b; chat flow C9b), one entry per card: the source on its row, the
+  // run's branch on the row under it (two 20px rows, run-proposal-card.css), beside one drawing. The source of one
+  // project is a button that opens the branch picker; it reads Pick a branch (is-needed) while the run waits for one.
+  // The source is whole only when its content box holds its text: Chrome paints an ellipsis for any shortfall, and an
+  // integer clientWidth/scrollWidth pair rounds a sub-pixel loss away, so a Range measures the text.
   const RPC = `(() => [...document.querySelectorAll('[data-chat-page] .rpc-card')].map((card) => {
     const line = card.querySelector('.rpc-branch');
     if (!line) return { id: card.dataset.cardId, line: false };
@@ -369,13 +391,14 @@ try {
     const inner = fb.width - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((n, k) => n + (parseFloat(cs[k]) || 0), 0);
     const rg = document.createRange(); rg.selectNodeContents(from);
     const tail = line.querySelector('.rpc-branch-tail');
-    const lh = parseFloat(getComputedStyle(line).lineHeight) || 16;
-    return { id: card.dataset.cardId, line: true, from: from.textContent, pick: from.matches('.rpc-pick-branch'),
-      fromWhole: inner >= rg.getBoundingClientRect().width - 0.01, oneRow: lb.height <= lh + 1,
+    const rows = [...line.querySelectorAll('.rpc-branch-row')].map((r) => r.getBoundingClientRect()).filter((r) => r.height > 0);
+    return { id: card.dataset.cardId, line: true, from: from.textContent, pick: from.matches('.rpc-pick-branch'), needed: from.matches('.is-needed'),
+      fromWhole: inner >= rg.getBoundingClientRect().width - 0.01,
+      twoRows: rows.length === 2 && rows.every((r) => r.height <= 20.5) && rows[0].bottom <= rows[1].top + 0.5,
       tailIn: !tail || tail.getBoundingClientRect().right <= lb.right + 0.5, inCard: lb.left >= cb.left - 0.5 && lb.right <= cb.right + 0.5,
       title: line.title };
   }))()`;
-  const branchOk = (b, from) => !!b && b.line && b.from === from && b.fromWhole && b.oneRow && b.tailIn && b.inCard && b.title.includes('paginate');
+  const branchOk = (b, from) => !!b && b.line && b.from === from && b.fromWhole && b.twoRows && b.tailIn && b.inCard && b.title.includes('paginate');
   const patchProject = (body) => fetch(`${base}/api/projects/${encodeURIComponent(key)}/settings`, { method: 'PATCH',
     headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body) }).then((r) => r.ok);
   // The proposal chat measures Pick a branch: "Chat runs: source branch" Chat asks me (#1820 made Auto (HEAD) the default).
@@ -459,22 +482,26 @@ try {
       check(`${w}px ${t}: no pill and no corner past the card's inside a chat card`, m.radii.length === 0, m.radii.join(', '));
       await shot(`${LABEL}-${t}-${w}.png`);
       if (t === 'proposal') {
-        // Named: the card that names main. Pick a branch: the other one, then main picked from its menu.
+        // Named: the card that names main. Pick a branch: the other one, then main picked from its branch picker.
         const lines = await ev(RPC);
         const byId = (xs, id) => xs.find((x) => x.id === id);
-        check(`${w}px ${t}: run proposal card — main named shows whole, on one row, the feature's tail inside the card`,
-          m.cards.some((c) => c.raised) && branchOk(byId(lines, 'card_rp000002'), 'main'), JSON.stringify(lines));
+        check(`${w}px ${t}: run proposal card: main named shows whole on its own row, the run's branch under it, its tail inside the card`,
+          m.cards.some((c) => c.raised) && branchOk(byId(lines, 'card_rp000002'), 'main') && !byId(lines, 'card_rp000002').needed, JSON.stringify(lines));
         const pickAt = await ev(`(() => { const b = document.querySelector('[data-card-id="card_rp000001"] .rpc-pick-branch'); if (!b) return null; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
-        check(`${w}px ${t}: run proposal card — a card naming no branch offers Pick a branch`, !!pickAt && byId(lines, 'card_rp000001')?.pick === true, JSON.stringify(lines));
+        check(`${w}px ${t}: run proposal card: a card naming no branch offers Pick a branch`, !!pickAt && byId(lines, 'card_rp000001')?.pick === true
+          && byId(lines, 'card_rp000001').needed && byId(lines, 'card_rp000001').from === 'Pick a branch', JSON.stringify(lines));
         if (pickAt) {
           await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pickAt.x, y: pickAt.y, button: 'left', clickCount: 1 });
           await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pickAt.x, y: pickAt.y, button: 'left', clickCount: 1 });
-          const menu = await until(`[...document.querySelectorAll('.wfv-menu [role="menuitemradio"]')].some((b) => b.textContent === 'main')`);
-          if (menu) await ev(`[...document.querySelectorAll('.wfv-menu [role="menuitemradio"]')].find((b) => b.textContent === 'main').click(); 1`);
+          // The picker is the branch tree (chat/branch-tree.mjs): Local is open, with the project's branches under it.
+          const LEAF = '.rpc-tree-pop .rpc-tree-leaf[data-from="local"][data-name="main"]';
+          const menu = await until(`!!document.querySelector(${JSON.stringify(LEAF)})`);
+          if (menu) await ev(`document.querySelector(${JSON.stringify(LEAF)}).click(); 1`);
           await until(`document.querySelector('[data-card-id="card_rp000001"] .rpc-pick-branch')?.textContent === 'main'`);
           await settle(`${w} ${t} picked`);
           const picked = byId(await ev(RPC), 'card_rp000001');
-          check(`${w}px ${t}: run proposal card — main picked shows whole, on one row, the feature's tail inside the card`, branchOk(picked, 'main') && picked.pick, JSON.stringify(picked));
+          check(`${w}px ${t}: run proposal card: main picked shows whole on its own row, the run's branch under it, its tail inside the card`,
+            !!menu && branchOk(picked, 'main') && picked.pick && !picked.needed, JSON.stringify(picked));
           await shot(`${LABEL}-${t}-${w}-picked.png`);
         }
         // Checked out: "Chat runs: source branch" Current, so the card shows the project's checked-out branch (main).
@@ -483,10 +510,11 @@ try {
         await send('Page.navigate', { url: `${base}/?r=${n}#chat/${id}` });
         await until(`document.readyState === 'complete' && !!document.querySelector('[data-chat-page]')`);
         await ev(`document.documentElement.setAttribute('data-theme','dark'); 1`);
-        await until(`document.querySelector('[data-card-id="card_rp000001"] .rpc-branch-from')?.textContent === 'main'`);
+        await until(`document.querySelector('[data-card-id="card_rp000001"] :is(.rpc-branch-from, .rpc-pick-branch)')?.textContent === 'main'`);
         await settle(`${w} ${t} checked out`);
         const out = byId(await ev(RPC), 'card_rp000001');
-        check(`${w}px ${t}: run proposal card — main checked out shows whole, on one row, the feature's tail inside the card`, set && branchOk(out, 'main') && !out.pick, JSON.stringify(out));
+        check(`${w}px ${t}: run proposal card: main checked out shows whole on its own row, the run's branch under it, its tail inside the card`,
+          set && branchOk(out, 'main') && !out.needed, JSON.stringify(out));
         await shot(`${LABEL}-${t}-${w}-checked-out.png`);
         await patchProject({ 'chat.sourceBranch': 'require' });   // back to Chat asks me for the next width
       }

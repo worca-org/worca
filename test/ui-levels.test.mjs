@@ -404,7 +404,7 @@ test('catalogue: the run groups and the run\'s card beside a chat are Simple; it
   const lines = doc.split('\n');
   const groups = lines.find((l) => l.startsWith('| Chat: run groups beside the conversation'));
   assert.ok(groups, 'the catalogue names the run groups');
-  for (const part of ['the dotted outline', 'the project and the title', 'fold', 'the run\'s card', 'Answer', 'Resume', 'View PR', 'Open']) {
+  for (const part of ['the dotted outline', 'the title', 'fold', 'the run\'s card', 'Answer', 'Resume', 'View PR', 'Open']) {
     assert.ok(groups.includes(part), `the groups row names ${part}`);
   }
   assert.match(groups, /\|\s*S\b[^|]*\|\s*$/, 'Simple');

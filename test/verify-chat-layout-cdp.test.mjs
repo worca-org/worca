@@ -19,7 +19,8 @@ test('verify:chat-layout keeps its #959 checks', () => {
     'writeWidgetList(', 'readWidgetDoc(', "'Layout: widgets'",
     'the widget chat holds two widgets', 'the widgets column takes 320px', 'the conversation keeps at least 480px beside the widgets',
     // Chat flow C10-C12: the widget chat follows one working and one finished run, each its own run group, first.
-    'a chat following one working and one finished run', 'humanInLoop: false', 'store.linkRun(wg.id,', '.chat-widgets > .chat-run-group + .chat-run-group',
+    // The finished one is a mock run whose Clarify question the proof answers (read from the server's hello frame).
+    'a chat following one working and one finished run', "'/api/answer'", '.pendingQuestion', 'store.linkRun(wg.id,', '.chat-widgets > .chat-run-group + .chat-run-group',
     'the working one open, the finished one folded',
     "'.chat-widgets-toggle'", 'a press on the head\'s Widgets button folds the column to the chip',
     'the chip sits above the composer', 'a second press brings the column back',
@@ -28,6 +29,8 @@ test('verify:chat-layout keeps its #959 checks', () => {
     assert.ok(src.includes(needle), needle);
   }
   assert.ok(!src.includes('--hide-scrollbars'), 'the proof needs classic scrollbars drawn');
+  // Only an Auto run reads the human-in-the-loop switch: on a saved workflow it never took the run past Clarify.
+  assert.ok(!src.includes('humanInLoop'), 'the proof answers the mock run; it does not lean on humanInLoop');
   assert.doesNotMatch(src, /\.(?:chat|ask)-rc[ .-]/, 'no proof waits for the large run card (C18)');
   assert.ok(!src.includes('the widgets column is 280px') && !src.includes('the widgets column is 336px'), 'the column takes 320px now');
   // Widgets need no flag (plan Task 1, D18): the proof sets none, and the CLI's server serves the column as it is.
