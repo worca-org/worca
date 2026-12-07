@@ -38,7 +38,7 @@ const TEXTS = Object.freeze({
   proposal_too_long: 'The proposal on the button "{bid}" is too long ({n} characters; the limit is 4,000). Point at a file with plan instead of pasting text.',
   proposal_refused: 'The button "{bid}" of "{id}" carries a proposal that does not hold: {reason}',
   show_not_asked: 'Only the person can bring back a widget they hid. Do it when they ask for it in a message.',
-  // Chat flow C11: what a widget is about, so the column docks it in that run's dotted group.
+  // Chat flow C11: what a widget is about, so the column docks it in that run's group.
   bad_about: 'The widget "{id}" can be about one run ({ "run": id }) or one run sequence ({ "group": id }).',
   about_missing: 'The widget "{id}" is about a run or a run sequence this chat cannot reach.',
   // Chat flow C20: a written row's picture.

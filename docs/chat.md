@@ -440,8 +440,8 @@ narrow window, a phone or in the side column they fold to one strip above the me
 or card's mark and title, and "+N" for the others. Click it to open the cards in a sheet over the right side of the
 chat; Escape, a click beside the sheet or the head's **Widgets** button closes it, and the focus goes back to the strip.
 
-**Runs the chat follows** come first, each in its own group: a dotted outline that names the run's title,
-with the run's card inside. A group is always one run. A chat follows a run it started from a proposal card, a run it
+**Runs the chat follows** come first, each in its own group: the run's title with the run's card
+under it, and a little more space before the next run. A group is always one run. A chat follows a run it started from a proposal card, a run it
 tracks (track_run) and every run of a run sequence it started: a sequence has no group of its own, each of its runs
 has one, from the moment the run starts. It shows every run still going and the three that ended last.
 

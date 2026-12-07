@@ -4,7 +4,7 @@
    WIDGETS_COLUMN_W (320px, chat/widgets-layout.mjs): its own 306px and, at its right, the 14px of the conversation's
    scrollbar (--chat-scrollbar-w). It starts under the chat head's 52px row; 12px above the first group and below the
    last, 10px between groups. A card follows the system as it is: --panel, 1px --line-2, the 12px corner, no shadow; a
-   loose one sits 10px in, so it is as wide as a card inside a run group's outline. Tokens only. */
+   loose one sits 10px in, so it is as wide as a card inside a run group. Tokens only. */
 .chat-widgets{display:none;flex:0 0 306px;width:306px;min-width:0;min-height:0;box-sizing:border-box;flex-direction:column;gap:10px;padding:12px 0;overflow-y:auto;background:var(--panel);}
 .chat-page[data-widgets="column"] .chat-widgets{display:flex;position:relative;margin:52px 14px 0 0;}
 /* Beside the column the chat head runs on over it, to the page's right edge, and the conversation's scrollbar sits at

@@ -1,5 +1,5 @@
 // test/ui-chat-run-cards-css.test.mjs — the part of the runs a chat follows (chat flow plan C11, C12): where it sits in
-// parts.json, tokens only, the group's dotted outline, the run's card, its cells and their breath, the wait mark and the
+// parts.json, tokens only, the group with no outline, the run's card, its cells and their breath, the wait mark and the
 // avatars' family tints (the status line's thirteen pairs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -36,18 +36,18 @@ test('css: tokens only; no shadow, no left edge, no !important', () => {
   assert.doesNotMatch(bare, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|(?<![\w-])(?:white|black|transparent|currentColor)(?![\w-])|!important|box-shadow|border-left/i);
   for (const r of RULES) {
     for (const m of r.body.matchAll(/(?:^|;)\s*(color|background|border(?:-(?!radius)[a-z]+)?|outline)\s*:\s*([^;]+)/g)) {
-      assert.match(m[2], /var\(--|^(?:none|0|inherit)\b|^\d+px (?:solid|dotted) var\(--/, `${r.sel} ${m[1]}:${m[2]}`);
+      assert.match(m[2], /var\(--|^(?:none|0|inherit)\b|^\d+px solid var\(--/, `${r.sel} ${m[1]}:${m[2]}`);
     }
   }
-  const root = style.match(/:root\{[^}]*\}/)[0];
-  assert.match(root, /--group-line:light-dark\(#B9B9B5,#[0-9A-Fa-f]{6}\);/);
-  assert.match(root, /--r-xl:20px;/);
+  // The group's dotted outline left (owner, 2026-12-07): no dotted line and no outline token in the part, no 20px corner.
+  assert.doesNotMatch(bare, /dotted|--group-line|--r-xl/);
+  assert.doesNotMatch(style.match(/:root\{[^}]*\}/)[0], /--r-xl:/);
 });
 
-test('css: the group is a 2px dotted --group-line outline, the 20px corner, 8px in and between; its head names the run', () => {
+test('css: the group has no outline, corner or fill; space sets the runs apart (10px in, 18px under, 8px between its cards); its head names the run', () => {
   const g = body('.chat-run-group');
-  for (const d of ['border:2px dotted var(--group-line)', 'border-radius:var(--r-xl)', 'padding:8px', 'gap:8px', 'flex-direction:column']) has(g, d);
-  assert.doesNotMatch(g, /background/, 'an outline, not a card');
+  for (const d of ['padding:10px 10px 18px', 'gap:8px', 'flex-direction:column']) has(g, d);
+  assert.doesNotMatch(g, /border|outline|background|box-shadow/, 'no line, no corner, no fill: space alone sets a run apart');
   has(body('.chat-run-group-head'), 'padding:2px 4px 0 16px');
   // No project line: a chat works in one project, so the head is the title and the fold.
   assert.ok(!RULES.some((r) => /\.chat-run-group-project\b/.test(r.sel)), 'no project line rule');

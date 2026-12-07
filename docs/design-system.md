@@ -64,11 +64,10 @@ list cards. Chat message cards keep their own.
 | `--r-sm` | 6px | buttons, fields, segmented controls, filter chips, menu items, highlighted list rows |
 | `--r-md` | 8px | cards, dialogs, menus, popovers |
 | `--r-lg` | 12px | the chat composer, the raised chat cards, the run page's cards, the cards beside a chat, and the group page's card `.gcard` and Runs rail `.gruns` |
-| `--r-xl` | 20px | the dotted outline of a run group beside a chat, and nothing else |
 The 12px corner is on the chat composer shell, the raised chat card (`.rpc-card`), on the run page on `.rov-card` and
 `.rov-strip`, and beside a chat on every card of the widget column (`.chat-run-card`, `.chat-widget`) and on the
-conversation's live strip (`.chat-live-strip`), by name and nowhere else (the Task tab's card stays 8px). The 20px
-corner is the run group's outline (`.chat-run-group`) alone. Dots, avatars, spinners, radios and switch
+conversation's live strip (`.chat-live-strip`), by name and nowhere else (the Task tab's card stays 8px). A run group beside a
+chat (`.chat-run-group`) has no corner: it draws no outline. Dots, avatars, spinners, radios and switch
 knobs may be round; the switch track is the one pill. The run page's status line
 (`.rl-`) also draws its track, fills, bubble, task cells and round chip as pills (an open question for the owner). A
 highlighted list row (selected, Needs you) takes the 6px corner and drops its own divider, like a sidebar nav item.
@@ -707,7 +706,7 @@ carries `data-widgets="column"`. It then takes 320px beside the conversation (`W
 `chat/widgets-layout.mjs`; a test pins the CSS to it): its own 306px and, at its right, the 14px of the conversation's
 scrollbar. It is `--panel`, scrolls on its own and starts under the chat head's 52px row: 12px above the first group
 and below the last, 10px between groups and loose cards. A loose card sits 10px in (`margin: 0 10px`), so every card is
-286px wide, inside a run group's outline or not. The run groups come first, then the loose cards in their stored order;
+286px wide, inside a run group or not. The run groups come first, then the loose cards in their stored order;
 the browser never sorts them.
 Beside the column the chat head runs on over it, to the page's right edge, and the conversation's scrollbar sits at
 that edge, right of the widgets. The conversation keeps its own box: its head and its scrollport reach 320px past it
@@ -716,8 +715,9 @@ latest stay centred on the conversation. The column is `position: relative` with
 scrollport's empty right part and takes the pointer there, and the conversation's popovers still open above it.
 Run groups (chat flow C11, `ui/public/chat/chat-run-cards.css`): every run the chat follows (a run it started, a run it
 tracks, each run of a run sequence it started; `GET /api/ask/threads/:id/follows`, going first, then the three newest
-that ended) is `div.chat-run-group[role=group]`, named by the run's title: a 2px dotted `--group-line` outline with the 20px
-corner (`--r-xl`), padding 8px, 8px between its cards, no fill and no shadow. Its head (padding 2px 4px 0 16px) is
+that ended) is `div.chat-run-group[role=group]`, named by the run's title: no outline, no fill and no shadow
+(the dotted outline left, 2026-12-07). Space alone sets the runs apart: padding 10px 10px 18px, so a group's last card is
+38px above the next group's head, and 8px between its head and its cards. Its head (padding 2px 4px 0 16px) is
 the title (15px / 20px 600, two lines at most, then an ellipsis, 4px down so its first line sits on the fold's centre;
 no project line, since a chat works in one project), with the house small icon button (`.chat-run-group-fold`, "Fold {title}" /
 "Unfold {title}", `aria-expanded`, a chevron down while open and right while folded) at the right. A group is always

@@ -1,5 +1,5 @@
 // test/ui-chat-widgets-groups.test.mjs — the runs a chat follows, beside it (chat flow plan C10, C11, C12): each RUN is a
-// dotted group named by its title (no project line: a chat works in one project) with the run's card and the widgets about that run, in the follows' order,
+// group named by its title (no project line: a chat works in one project) with the run's card and the widgets about that run, in the follows' order,
 // before the loose widgets (a run sequence's runs are groups of their own, never one group); it folds (stored, posted), is said once, and its card's actions reach the run's controls.
 // jsdom, a fake `fetch` (the widgets read, the follows read, the run reads), a fake run store and a fake panel ctx.
 import { test } from 'node:test';
@@ -365,7 +365,7 @@ test('an older follows answer paints nothing over a newer one', async () => {
   r.handle.destroy();
 });
 
-test('a run the column knows no facts of yet shows its outline and head only', async () => {
+test('a run the column knows no facts of yet shows its head only', async () => {
   const read = deferred();
   const r = rig({ docs: { [A]: doc0([]) }, follows: { [A]: [follow({ run: 'deadbeef', liveId: null })] },
     other: (url) => (url === '/api/ask/runs/deadbeef' ? read.p : null) });

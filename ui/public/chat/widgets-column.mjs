@@ -11,7 +11,7 @@
 // card's button and the chip's are one button, with one in-flight guard; its hold comes back with the next signal. What
 // changes is said through the panel's polite region (C13): a widget shown for the first time in a chat, a button's new
 // state; never a row. No state in module scope.
-// The runs the chat follows come first (chat flow C10, C11): each RUN is a group (`div.chat-run-group`, a dotted outline
+// The runs the chat follows come first (chat flow C10, C11): each RUN is a group (`div.chat-run-group`, no outline,
 // named by the run's title; no project line, a chat works in one project) holding the run's card (run-card-view.mjs, its facts from run-card-facts.mjs) and the
 // widgets about that run, in the follows' order; the loose widgets follow in their stored order. A group is always one
 // run: a run sequence's runs are groups of their own, and a widget about a whole sequence is loose. A group folds (the
@@ -52,9 +52,9 @@ const groupUrl = (threadId, key) => `${widgetsUrl(threadId)}/groups/${encodeURIC
 const FOLLOWS_AFTER_MS = 400;
 /** How long a run's anchor stays lit after a press on its name in the agents line. */
 const ANCHOR_LIT_MS = 1600;
-/** What a run card's status line loses to the column's width: the group's outline and padding (2 + 8, each side) and
+/** What a run card's status line loses to the column's width: the group's padding (10, each side) and
  *  the card's border and padding (1 + 16, each side). */
-const LINE_INSET = 2 * (2 + 8) + 2 * (1 + 16);
+const LINE_INSET = 2 * 10 + 2 * (1 + 16);
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** A follow the column can paint (C10's shape; a key and a run's kind: every follow is one run). */
 const goodFollow = (f) => isObj(f) && typeof f.key === 'string' && !!f.key && f.kind === 'run';
@@ -493,7 +493,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       if (g.glyph !== glyph) { g.glyph = glyph; g.fold.replaceChildren(icon(doc, glyph, 16)); }
       const card = runFacts.cardOf(f);
       g.card = paintRunCard(doc, g.card, card || {}, g.handlers, { now: now(), width: lineW, title, folded });
-      if (g.card.hidden !== !card) g.card.hidden = !card;   // no facts yet: the outline and the head only
+      if (g.card.hidden !== !card) g.card.hidden = !card;   // no facts yet: the head only
       if (g.head.nextSibling !== g.card) g.el.insertBefore(g.card, g.head.nextSibling);
       return card;
     }

@@ -463,7 +463,7 @@ missing (`data-needs-git`), at every level.
 | Ask: proposal cards themselves | all (rule 4) |
 | Ask: files card (show_files): image tiles, file rows, viewer | S: an answer is never hidden (rule 4) |
 | Chat: widgets beside the conversation (cards, their rows, fold, hide, their buttons), the strip above the message box, the chat head's Widgets button | S |
-| Chat: run groups beside the conversation (one per run the chat follows: the dotted outline, the title, fold; the run's card: its state, clock, status line, checks, what it waits on with Answer, Resume or Open, who works, the newest file the run wrote, the result's View PR or Open), the widgets docked under it | S; the wait row's Answer is a blocking prompt (rule 1) |
+| Chat: run groups beside the conversation (one per run the chat follows: the title, fold; the run's card: its state, clock, status line, checks, what it waits on with Answer, Resume or Open, who works, the newest file the run wrote, the result's View PR or Open), the widgets docked under it | S; the wait row's Answer is a blocking prompt (rule 1) |
 | Chat: the run card's Create PR and Fix conflicts (in its result row, beside Open) | A; as Create PR on the run page |
 | Chat: the runs of this chat on the strip above the message box (a row per run at work, three at most, then +N more; a row opens the sheet at its group) and the chat head's live label (runs that need you, starting, or working with their agents) | S |
 | Ask: the context ring and its popover's window fill and topics | S |

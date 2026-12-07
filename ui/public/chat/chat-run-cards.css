@@ -1,14 +1,15 @@
 /* Chat flow C11, C12: the runs a chat follows, in the widget column (docs/design-system.md › Chat widgets). Each followed run
-   or run sequence is a group, a 2px dotted outline (--group-line, the 20px --r-xl corner) naming its title (no project line: a chat works in one project), that
-   holds the run's card (chat/run-card-view.mjs) and the widgets about that run. The card is a widget card: --panel, 1px
+   is a group with no outline, fill or corner of its own: space sets the runs apart (10px in at the sides and above, 18px
+   under, so 38px from a group's last card to the next group's head). It names its title (no project line: a chat works in
+   one project) and holds the run's card (chat/run-card-view.mjs) and the widgets about that run. The card is a widget card: --panel, 1px
    --line-2, the 12px corner, no shadow. Its checks are cells of their own (.chat-cells): the status line's .rl-cell is
    scoped to .rl. The group's title is 15px and takes two lines at most; every other text is 12px or 11px. Tokens only. */
-.chat-run-group{flex:none;display:flex;flex-direction:column;gap:8px;padding:8px;border:2px dotted var(--group-line);border-radius:var(--r-xl);}
+.chat-run-group{flex:none;display:flex;flex-direction:column;gap:8px;padding:10px 10px 18px;}
 .chat-run-group-head{display:flex;align-items:flex-start;gap:8px;padding:2px 4px 0 16px;}
 .chat-run-group-names{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;padding-top:4px;}
 .chat-run-group-title{min-width:0;margin:0;font-size:15px;line-height:20px;font-weight:600;color:var(--ink);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere;}
 .chat-run-group-fold{flex:none;}
-/* A docked widget is the card's width: the outline's padding is its inset, not the loose card's 10px. */
+/* A docked widget is the card's width: the group's 10px padding is its inset, not the loose card's own 10px margin. */
 .chat-run-group > .chat-widget{margin:0;}
 .chat-run-card{flex:none;display:flex;flex-direction:column;gap:12px;min-width:0;padding:14px 16px;border:1px solid var(--line-2);border-radius:var(--r-lg);background:var(--panel);}
 .chat-run-head{display:flex;align-items:flex-start;gap:8px;min-width:0;}

@@ -126,7 +126,7 @@ const DARK_ONLY = [   // light fails these today (spec §7.4 baseline); dark mus
   ['--amber-ink', '--amber-wash', 4.5], ['--seq', '--panel', 3], ['--seq', '--canvas-2', 3],
   ['--ink-3', '--hover', 4.5], ['--ink-3', '--menu', 4.5], ['--menu', '--panel', 1.05],   // a hovered row's meta; the menu a step off its panel (its --line-2 edge and shadow do the rest)
   ['--line-2', '--panel', 1.5], ['--amber-wash', '--panel', 1.08], ['--surface', '--field', 1.1], ['--panel', '--bg', 1.1],
-  ['--group-line', '--panel', 3],   // chat flow C11: a run group's dotted outline beside a chat
+  ['--group-line', '--panel', 3],   // the chat's agents line: its tree characters and the band that sweeps its words
 ];
 test('theme: light and dark arms clear the spec minimums', async () => {
   await checkRows(['light', 'dark'].map((which) => ({ name: `theme: ${which} arms clear the spec minimums`, run: () => {

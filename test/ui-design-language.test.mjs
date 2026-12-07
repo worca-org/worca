@@ -31,17 +31,18 @@ const ALL = rules(css);
 const decls = (body, prop) => [...body.matchAll(new RegExp(`(?:^|;)\\s*(${prop})\\s*:\\s*([^;]+)`, 'g'))].map((m) => [m[1], m[2].replace(/!important/, '').trim()]);
 const where = (r, v) => `style.css:${r.line} ${r.sel.slice(0, 80)} → ${v}`;
 
-const TOKEN = /^(?:var\(--r-(?:xs|sm|md|lg|xl|pill|card|ctrl)\)|0|inherit)$/;
+const TOKEN = /^(?:var\(--r-(?:xs|sm|md|lg|pill|card|ctrl)\)|0|inherit)$/;
 // D2: the five round kinds. Extend only with a selector of one of these kinds.
 // Dots: nav-rollup, tl-mark.is-open, tl-pr-start, hd-base-pill::before, rg-td, ask-rp-kicker::before, npip/nwarn,
 // mdl-st::before (the Models page's state word).
 // Knobs: .wz .tog::after. Spinners: the busy::after rings. Radios: .qopt::before (the pick-one option mark).
 const ROUND = /dot|\bava\b|-ava\b|avatar|person-ini|knob|switch::after|tog::after|spin|busy::after|\bled\b|radio|status-word::before|nav-rollup|tl-mark\.is-open|tl-pr-start|hd-base-pill::before|rg-td|kicker::before|npip|nwarn|mdl-st::before|qopt::before|rom-run\.is-lit::before/;
 
-test('radius tokens (decided 2026-10-19): xs 4, sm 6, md 8, lg 12, xl 20 (chat flow C11), pill; card = md, ctrl = sm', () => {
+test('radius tokens (decided 2026-10-19): xs 4, sm 6, md 8, lg 12, pill; card = md, ctrl = sm', () => {
   const root = ALL.find((r) => r.sel === ':root').body;   // the first :root (line 14) is the token block
-  for (const re of [/--r-xs:4px;/, /--r-sm:6px;/, /--r-md:8px;/, /--r-lg:12px;/, /--r-xl:20px;/, /--r-pill:999px;/,
+  for (const re of [/--r-xs:4px;/, /--r-sm:6px;/, /--r-md:8px;/, /--r-lg:12px;/, /--r-pill:999px;/,
     /--r-card:var\(--r-md\);/, /--r-ctrl:var\(--r-sm\);/]) assert.match(root, re);
+  assert.doesNotMatch(root, /--r-xl:/, 'no 20px corner: the run group beside a chat lost its outline (2026-12-07)');
 });
 
 test('the ask tokens exist in :root with light-dark arms (group card, design 2026-12)', () => {
@@ -73,9 +74,8 @@ test('--r-pill only on the switch track and the run status line (.rl-), --r-lg o
   for (const end of ['.rov-card', '.rov-strip', '.chat-run-card', '.chat-widget']) {
     assert.ok(uses('lg').some((r) => splitTop(r.sel).some((s) => s.endsWith(end))), `a rule ending in ${end} has border-radius:var(--r-lg)`);
   }
-  // --r-xl (chat flow C11): the run group's dotted outline, on its own bare rule, and nowhere else.
-  assert.deepEqual(uses('xl').map((r) => r.sel), ['.chat-run-group']);
-  assert.match(ALL.find((r) => r.sel === '.chat-run-group').body, /(?:^|;)border:2px dotted var\(--group-line\);/);
+  // The run group beside a chat draws no line and no corner of its own (its dotted outline left, 2026-12-07).
+  assert.doesNotMatch(ALL.find((r) => r.sel === '.chat-run-group').body, /border|outline/);
 });
 
 test('every border-radius in style.css is a token, 0, inherit, or 50% on a dot/avatar/knob/spinner/radio', () => {
@@ -567,15 +567,15 @@ test('the guide exists with Foundations, Components, Patterns and Do and don\'t'
   for (const h of ['## Foundations', '## Components', '## Patterns', '## Do and don\'t']) assert.ok(g.includes(`\n${h}\n`), h);
 });
 
-test('the guide\'s corner table is the :root radius set, 4/6/8/12/20 and nothing else', () => {
+test('the guide\'s corner table is the :root radius set, 4/6/8/12 and nothing else', () => {
   const g = readFileSync(GUIDE, 'utf8');
   const root = ALL.find((r) => r.sel === ':root').body;
   const rows = guideRows(g, /^\| `(--r-(?:xs|sm|md|lg|xl))` \| (\d+px) \|/gm);
-  assert.deepEqual(rows.map(([, v]) => v), ['4px', '6px', '8px', '12px', '20px']);
+  assert.deepEqual(rows.map(([, v]) => v), ['4px', '6px', '8px', '12px']);
   for (const [tok, v] of rows) assert.match(root, new RegExp(`${tok}:${v};`), `${tok} is ${v} in style.css`);
   // No other radius token anywhere in style.css (--r-pill is the switch track; --r-card / --r-ctrl are aliases).
   const own = ALL.flatMap((r) => decls(r.body, '--r-[\\w-]+').map(([p, v]) => [p, v, r]))
-    .filter(([p]) => !['--r-xs', '--r-sm', '--r-md', '--r-lg', '--r-xl', '--r-pill', '--r-card', '--r-ctrl'].includes(p));
+    .filter(([p]) => !['--r-xs', '--r-sm', '--r-md', '--r-lg', '--r-pill', '--r-card', '--r-ctrl'].includes(p));
   assert.deepEqual(own.map(([p, v, r]) => where(r, `${p}:${v}`)), []);
 });
 
