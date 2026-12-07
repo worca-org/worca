@@ -404,7 +404,8 @@ export function renderBreakdownTable(dim, rows, { doc = globalThis.document, sor
         // An actor may be a full email now (attribution: the person who started the run on a
         // shared deployment): clipped to the column, the whole name in the tooltip.
         const lab = h(doc, 'span', dim === 'actor' ? 'tm-person' : null, r.label);
-        if (dim === 'actor' && r.label) lab.title = String(r.label);
+        // The raw key (a `HASH@shared` actor) only when the label differs from it: ids go in tooltips, once.
+        if (dim === 'actor' && r.label) lab.title = String(r.key !== r.label && r.key && r.key !== '__none__' ? r.key : r.label);
         td.append(lab);
         if (r.sub) td.append(' ', h(doc, 'small', 'hint', r.sub));
         if (dim === 'project' && homeSlug && r.key === homeSlug) td.append(' ', h(doc, 'span', 'badge slate', 'metrics home'));
@@ -478,8 +479,8 @@ export function renderRunsTable(runs, { doc = globalThis.document, total = runs.
     else pr.textContent = r.pr?.number != null ? `#${r.pr.number}` : '—';
     tr.append(pr);
     const who = h(doc, 'td', null);
-    const whoText = h(doc, 'span', r.actor ? 'tm-person' : null, r.actor ?? '—');
-    if (r.actor) whoText.title = String(r.actor);
+    const whoText = h(doc, 'span', r.actor ? 'tm-person' : null, r.actorLabel ?? r.actor ?? '—');
+    if (r.actor && r.actorLabel !== r.actor) whoText.title = String(r.actor);
     who.append(whoText);
     tr.append(who);
     tr.append(h(doc, 'td', 'mono', TM_FMT.day(r.startedAt)));
