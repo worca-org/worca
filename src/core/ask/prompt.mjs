@@ -498,11 +498,11 @@ export function buildSystemPrompt(catalog, { scripts = null, deployment = 'local
   // A locked-down chat (Codex) reads the design with worca's file tools, which reach its work/ folder and project only
   // through the absolute paths get_design returns (ask/file-deps.mjs askFileRoots).
   const designRules = designChat && chatDescriptor(engine) ? `${DESIGN_CHAT_RULES}\n${DESIGN_LOCKED_FILES}` : DESIGN_CHAT_RULES;
-  const withVault = vault ? `${withHandoff}\n\n${VAULT_CHAT_RULE}` : withHandoff;   // the secretVault flag only
+  const withVault = vault ? `${withHandoff}\n\n${VAULT_CHAT_RULE}` : withHandoff;   // the server's chat (the secret vault)
   return designChat ? `${withVault}\n\n${designRules}` : withVault;
 }
 
-/** The secret vault in one sentence (the secretVault flag; docs/secrets.md), appended to the rules while it is on. */
+/** The secret vault in one sentence (docs/secrets.md), appended to the rules with `vault: true`. */
 export const VAULT_CHAT_RULE = 'Secret vault: it is at-rest encryption of the keys Worca saves on a native install, with its key in the OS key store, not a sandbox (an agent running as the user can still reach the key store) and not available in a container; read its state with get_secrets_status or the security: line\'s vault= item, point the user to `worca secrets status` and docs/secrets.md, and never ask for, read or repeat a key.';
 
 /** Composer rule 12's image/PDF sentence; buildComposerSystemPrompt swaps it for its Codex form (D16). */
@@ -659,7 +659,7 @@ export function securityHeaderLine(f = {}) {
   const w = (v) => label(String(v)).replace(/\s+/g, '-');
   const parts = [`setup=${w(f.setup)}`];
   for (const k of ['broker', 'agentUsers', 'network', 'proxyLogin']) if (f[k]) parts.push(`${k}=${w(f[k])}`);
-  if (f.vault) parts.push(`vault=${w(f.vault)}`);   // the secretVault flag only (security-deps.mjs vaultLineFact)
+  if (f.vault) parts.push(`vault=${w(f.vault)}`);   // security-deps.mjs vaultLineFact
   if (f.execEnv) parts.push(`execEnv=${w(f.execEnv)}${f.execEnv === 'local' ? (f.sandboxed ? ' (inside the box)' : ' (not sandboxed)') : ''}`);
   return `security: ${parts.join(' ')}`;
 }

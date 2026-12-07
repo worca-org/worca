@@ -927,7 +927,7 @@ test('work.execEnv ("Where agents run"): a backend name is stored, null clears i
   await assert.rejects(planSetupApply({ work: { execEnv: 'acme-cloud' } }, deps), (e) => e.field === 'work.execEnv');
 });
 
-test('flag on: Setup stores the OpenAI key as a reference', async () => {
+test('vault on: Setup stores the OpenAI key as a reference', async () => {
   const { mkdtempSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { writeFakeState } = await import('./helpers/os-store-fake.mjs');
@@ -935,7 +935,9 @@ test('flag on: Setup stores the OpenAI key as a reference', async () => {
   const state = join(tmpDir('worca-setup-fake-'), 'state.json');
   writeFakeState(state, { state: 'available' });
   const prev = { WORCA_FLAGS: process.env.WORCA_FLAGS, WORCA_TEST_OS_STORE: process.env.WORCA_TEST_OS_STORE };
-  Object.assign(process.env, { WORCA_FLAGS: 'secretVault', WORCA_TEST_OS_STORE: state });
+  delete process.env.WORCA_FLAGS;
+  Object.assign(process.env, { WORCA_TEST_OS_STORE: state });
+  (await import('../src/core/secrets/settings-vault.mjs'))._resetSettingsVaultForTests();
   try {
     seed({});
     const { deps } = fakeDeps();
@@ -951,7 +953,7 @@ test('flag on: Setup stores the OpenAI key as a reference', async () => {
   }
 });
 
-test('flag on, store locked before vaulting: a reference that appears before the commit refuses the plain key', async () => {
+test('vault on, store locked before vaulting: a reference that appears before the commit refuses the plain key', async () => {
   const { mkdtempSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { writeFakeState } = await import('./helpers/os-store-fake.mjs');
@@ -959,9 +961,11 @@ test('flag on, store locked before vaulting: a reference that appears before the
   const state = join(dir, 'state.json');
   writeFakeState(state, { state: 'locked' });
   const prev = { WORCA_FLAGS: process.env.WORCA_FLAGS, WORCA_TEST_OS_STORE: process.env.WORCA_TEST_OS_STORE, WORCA_HOME: process.env.WORCA_HOME };
-  Object.assign(process.env, { WORCA_FLAGS: 'secretVault', WORCA_TEST_OS_STORE: state, WORCA_HOME: join(dir, 'worca') });
+  delete process.env.WORCA_FLAGS;
+  Object.assign(process.env, { WORCA_TEST_OS_STORE: state, WORCA_HOME: join(dir, 'worca') });
+  (await import('../src/core/secrets/settings-vault.mjs'))._resetSettingsVaultForTests();
   try {
-    seed({});
+    seed({ root: join(dir, 'worca') });   // a home with nothing vaulted that owns settings.json
     const { deps, writes } = fakeDeps();
     const plan = await planSetupApply({ access: { openai: { apiKey: 'sk-plain-locked-1234' } } }, deps);
     assert.equal(plan.values.providers.openai.apiKey, 'sk-plain-locked-1234', 'plain fallback before any vaulting');
@@ -973,4 +977,14 @@ test('flag on, store locked before vaulting: a reference that appears before the
   } finally {
     for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
+});
+
+test('the vault turned off: detection offers nothing and the move step says where to turn it on', async () => {
+  const { moveIntoVault } = await import('../src/core/setup/apply.mjs');
+  const { vaultFacts } = await import('../src/core/setup/detect.mjs');
+  seed({ secretVault: { enabled: false } });
+  const off = await vaultFacts({ env: {} });
+  assert.deepEqual([off.offer, off.state], [false, 'disabled']);
+  assert.deepEqual(await moveIntoVault({ env: {} }), { ok: false, line: 'The secret vault is off. Turn it on in Settings › General › Secret vault. Nothing was moved.' });
+  seed({});
 });
