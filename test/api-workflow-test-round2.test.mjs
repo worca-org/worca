@@ -6,6 +6,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -56,7 +57,8 @@ test('rowToState: a test try reads Worca\'s copy as its project folder; a normal
   const t = await seed(true);
   const n = await seed(false);
   assert.equal(artifacts.readPipelineStateById(t.id).projectDir, store.testCopyDirFor(key));
-  assert.equal(artifacts.readPipelineStateById(n.id).projectDir, project);
+  // A normal row reads the project's store meta, which records its canonical root: the realpath (macOS: /private/var).
+  assert.equal(artifacts.readPipelineStateById(n.id).projectDir, realpathSync(project));
   assert.equal(artifacts.projectDirOfRow(artifacts.findPipelineRowById(t.id)), store.testCopyDirFor(key));
 });
 
@@ -130,7 +132,7 @@ test('the other places that turn a row into a folder: Ask worktrees refuse a try
   assert.equal(facts.run.projectDir, store.testCopyDirFor(key), 'Worca\'s copy, never the person\'s folder');
   const n = await seed(false);
   const nf = runLandingFacts(n.id, { findPipelineRowById: artifacts.findPipelineRowById, readPrState: () => null, readRunTags: () => [] });
-  assert.equal(nf.run.projectDir, project, 'a normal run: its own folder');
+  assert.equal(nf.run.projectDir, realpathSync(project), 'a normal run: its own folder (its store meta realpath)');
 });
 
 test('round 4: the branch list never names a test try as the run of a branch', async () => {
