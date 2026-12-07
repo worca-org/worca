@@ -394,8 +394,9 @@ async function runOrientation(seq, d, by, { useBrief = false } = {}) {
 }
 
 /** `followUpFiles` (A8 D8): the ids of the files a follow-up asks about; one removed since is left out (none left: an
- *  ordinary round). */
-async function runRound(seq, d, by, { final = false, followUp = null, followUpFiles = null } = {}) {
+ *  ordinary round). `askMore`: an open-ended follow-up the product owner asked for; it is one only while nothing is
+ *  rejected or added to ask about, never final because of the round cap, and reads as a follow-up naming nobody. */
+async function runRound(seq, d, by, { final = false, followUp = null, followUpFiles = null, askMore = false } = {}) {
   if (isArchived(seq)) return;
   queueUnread(seq, d);   // A8 D5: files a spending limit stopped are read again once it allows
   setStatus(seq, 'thinking', by);
@@ -407,7 +408,8 @@ async function runRound(seq, d, by, { final = false, followUp = null, followUpFi
   const files = promptFiles(f);   // A8 D6: the feature's files and the scope's documents, as the prompts carry them
   const askFiles = Array.isArray(followUpFiles) ? files.rows.filter((r) => followUpFiles.includes(r.id)) : [];
   const fileNames = askFiles.length ? askFiles.map((r) => r.name) : null;   // removed since: an ordinary round
-  const isFinal = final || (!followItems && !fileNames && f.rounds + 1 >= MAX_ROUNDS);
+  const open = askMore && !followItems && !fileNames;
+  const isFinal = final || (!followItems && !fileNames && !open && f.rounds + 1 >= MAX_ROUNDS);
   const brief = briefFor(f, files.documents);   // A7 D10: every round reads the scope's usable brief and records which one
   const seqs = { criteriaSeq: f.criteriaSeq, assumptionSeq: f.assumptionSeq, final: isFinal, removedCriteria: removedCriteria(turns), sources: files.sources };
   let applied = null;
@@ -423,11 +425,11 @@ async function runRound(seq, d, by, { final = false, followUp = null, followUpFi
   const costKind = () => (acc ? acc.costKind : null);
   const addTokens = (r) => { if (r?.inputTokens != null) inTok = (inTok ?? 0) + r.inputTokens; if (r?.outputTokens != null) outTok = (outTok ?? 0) + r.outputTokens; };
   if (mockEnabled({})) {
-    applied = applyRound(f.spec, mockRoundReply(f, isFinal, { followUp: followItems, followUpFiles: fileNames, sources: files.sources }), seqs);
+    applied = applyRound(f.spec, mockRoundReply(f, isFinal, { followUp: followItems, followUpFiles: fileNames, sources: files.sources, askMore: open }), seqs);
   } else {
     const ctx = getContext(f.scopeType, f.scopeKey);
     const prompt = buildRoundPrompt({ feature: f, context: ctx.body, turns, final: isFinal, round: f.rounds + 1, followUp: followItems, brief: brief?.text,
-      attachments: files.attachments, followUpFiles: fileNames });
+      attachments: files.attachments, followUpFiles: fileNames, askMore: open });
     const fm = await featureModel(f, d);
     engine = fm.engine;
     if (fm.notice) notices.push(fm.notice);
@@ -463,7 +465,7 @@ async function runRound(seq, d, by, { final = false, followUp = null, followUpFi
     return;
   }
   const turnId = appendTurn(seq, { kind: 'round', payload: { questions: applied.questions, note: applied.note, done: applied.done, final: isFinal,
-    ...(followItems || fileNames ? { followUp: (followItems || []).map((a) => a.id) } : {}), ...(fileNames ? { followUpFiles: askFiles.map((r) => r.id) } : {}),
+    ...(followItems || fileNames || open ? { followUp: (followItems || []).map((a) => a.id) } : {}), ...(open ? { askMore: true } : {}), ...(fileNames ? { followUpFiles: askFiles.map((r) => r.id) } : {}),
     ...(brief ? { brief: { id: brief.id, madeAt: brief.madeAt } } : {}),
     ...(files.carried.length ? { files: files.carried } : {}) },   // A8 D8: the files this round asked about (absent without any)
     model: model || null, costUsd: cost || null, engine, notices }, { by });
@@ -516,7 +518,7 @@ export function startOrientation(seq, { by = null, thenRound = true } = {}, deps
 
 /** Ask about the assumptions the product owner rejected and the files added or replaced since the interview finished
  *  (A2-D4, A8 D8): one extra round, past the round cap. `filesOnly`: Worca's own follow-up after the reads (D8). */
-export function followUp(seq, { by = null, filesOnly = false } = {}, deps = {}) {
+export function followUp(seq, { by = null, filesOnly = false, askMore = false } = {}, deps = {}) {
   const d = { ...DEFAULTS, ...deps };
   const f = guard(seq);
   const turns = listTurns(seq);
@@ -529,8 +531,16 @@ export function followUp(seq, { by = null, filesOnly = false } = {}, deps = {}) 
   const carried = unasked.length ? promptFiles(f).carried : [];
   const files = unasked.filter((id) => carried.includes(id));
   if (!ids.length && !files.length) {
-    throw new RequirementsError('CONFLICT', unasked.length ? 'Worca is reading this file.' : 'nothing is waiting for a follow-up');
+    if (!askMore || filesOnly) {
+      throw new RequirementsError('CONFLICT', unasked.length ? 'Worca is reading this file.' : 'nothing is waiting for a follow-up');
+    }
+    if (unasked.length) throw new RequirementsError('CONFLICT', 'Worca is reading this file.');
+    if (f.status !== 'done') throw new RequirementsError('CONFLICT', 'the interview is still running');
+    assertBudget(d);   // before the turn: a refused ask-more writes nothing
+    appendTurn(seq, { kind: 'followup', payload: { assumptions: [], askMore: true } }, { by });
+    return startJob(seq, d, () => runRound(seq, d, by, { askMore: true }), by);
   }
+  if (askMore) assertBudget(d);
   appendTurn(seq, { kind: 'followup', payload: { assumptions: ids, ...(files.length ? { files } : {}) } }, { by });
   return startJob(seq, d, () => runRound(seq, d, by, { followUp: ids, followUpFiles: files.length ? files : null }), by);
 }
@@ -600,7 +610,8 @@ export function retry(seq, { by = null } = {}, deps = {}) {
   if (!f.orientation) return startOrientation(seq, { by }, deps);
   if (turns.at(-1).payload.job === 'look') return startOrientation(seq, { by, thenRound: false }, deps);
   if (lastReal?.kind === 'followup') {
-    return startJob(seq, d, () => runRound(seq, d, by, { followUp: lastReal.payload.assumptions, followUpFiles: lastReal.payload.files || null }), by);
+    return startJob(seq, d, () => runRound(seq, d, by, { followUp: lastReal.payload.assumptions, followUpFiles: lastReal.payload.files || null,
+      askMore: lastReal.payload.askMore === true }), by);
   }
   return startJob(seq, d, () => runRound(seq, d, by, { final: lastReal?.kind === 'finish' }), by);
 }

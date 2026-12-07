@@ -509,7 +509,7 @@ test('R-ux-1 example: the tab reads "Story criteria", a row under it reads 16 of
     const { createRequirementsView } = await import('../ui/public/requirements-view.mjs');
     const host = doc.body.appendChild(doc.createElement('div'));
     const view = createRequirementsView({ host, subEl: doc.createElement('div'), msgEl: doc.createElement('p'), deps: { route() {}, openRun() {} } });
-    await view.show('feature/4');
+    await view.show('feature/4?tab=criteria');
     assert.equal(host.querySelector('[data-section="criteria"] h4')?.textContent, 'Acceptance criteria');
     assert.doesNotMatch(host.textContent, /story criteria/i);
     // The Shaper's feature page and its row.

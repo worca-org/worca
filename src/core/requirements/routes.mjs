@@ -893,7 +893,9 @@ export function registerRequirementsRoutes(app, { broadcast, server, deps = {} }
     },
     [`POST ${P}/:seq/follow-up`]: async (req, res) => {
       const seq = seqOf(req);
-      followUp(seq, { by: by(req) }, d);
+      const { askMore } = req.body || {};
+      if (askMore !== undefined && typeof askMore !== 'boolean') throw new RequirementsError('BAD_REQUEST', 'askMore must be true or false');
+      followUp(seq, { by: by(req), askMore: askMore === true }, d);
       await changed(res, seq, 202);
     },
     [`POST ${P}/:seq/brief-addition`]: async (req, res) => {

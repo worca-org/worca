@@ -56,17 +56,19 @@ const make = () => {
   const view = createRequirementsView({ host, subEl, msgEl, deps: { route: () => {} } });
   return { host, msgEl, view };
 };
-const openFeature = async (f, extra = {}) => {
+const openFeature = async (f, extra = {}, where = 'feature/8') => {
   let current = f;
   const calls = fakeApi({ ...BASE, [`GET ${F}`]: () => ({ feature: current, turns: [] }), ...extra });
   const m = make();
-  await m.view.show('feature/8');
+  await m.view.show(where);
   await settle();
   return { ...m, calls, set: (nf) => { current = nf; } };
 };
 const text = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : null);
 const q = (ui, root = document) => root.querySelector(`[data-ui="${ui}"]`);
 const row = (host, id) => host.querySelector(`[data-file="${id}"]`);
+// the rail's Files rows are compact: the meta, the state line and the badge sit in the body the chevron opens
+const openRow = (host, id) => { q(`file-open-${id}`, host).click(); return row(host, id); };
 
 test('board 35: the working line says what is on its way, then what is read, in one role=status node', async () => {
   const m = await openFeature(feature());
@@ -83,13 +85,15 @@ test('board 35: the working line says what is on its way, then what is read, in 
 
 test('board 35: each file says where it came from and where it is: Downloading…, "Downloaded from SHOP-124", Reading…; no switch, Open or Read again before it is there', async () => {
   const m = await openFeature(feature());
+  for (const id of ['ratt_000000000001', 'ratt_000000000002', 'ratt_000000000003', 'ratt_000000000004']) openRow(m.host, id);
   const pdf = row(m.host, 'ratt_000000000003');
   assert.equal(text(pdf.querySelector('.req-file-meta')), 'PDF · 1.2 MB · from SHOP-124');
   const badge = pdf.querySelector('.badge');
   assert.deepEqual([text(badge), badge.getAttribute('role')], ['Downloading…', 'status']);
+  assert.equal(text(pdf.querySelector('.req-file-word')), 'queued', 'the closed head says where it is in a word');
   assert.equal(text(pdf.querySelector('.req-file-state')), 'Worca is getting it from SHOP-124. Then it reads it (about $0.10).');
   assert.equal(text(row(m.host, 'ratt_000000000004').querySelector('.req-file-state')), 'Worca is getting it from SHOP-124. Then it reads it.');
-  assert.equal(pdf.querySelector('.req-file-send'), null, 'no Send with the run before it is there');
+  assert.equal(pdf.querySelector('[data-ui^="file-send-"]'), null, 'no Send with the run before it is there');
   const nameEl = q('file-name-ratt_000000000003', m.host);
   assert.deepEqual([nameEl.tagName, nameEl.hasAttribute('href'), nameEl.getAttribute('tabindex'), text(nameEl)], ['SPAN', false, '-1', 'partial-cancel-flow.pdf'],
     'no link to a body that is not there yet; still a focus target');
@@ -133,7 +137,7 @@ test('board 36 (9–11): a download that failed (Try again, one post per press),
   assert.equal(text(refused.querySelector('.req-file-failed-text')), 'Worca could not use this file: it is already attached as call-notes.pdf.');
   assert.equal(refused.querySelector('[data-ui^="file-retry-"]').hidden, true, 'no Try again: the same file would be refused again');
   for (const id of ['ratt_000000000003', 'ratt_000000000004', 'ratt_000000000005']) {
-    assert.equal(row(m.host, id).querySelector('.req-file-send'), null, `${id}: no switch for a file without its body`);
+    assert.equal(row(m.host, id).querySelector('[data-ui^="file-send-"]'), null, `${id}: no switch for a file without its body`);
     assert.equal(q(`file-name-${id}`, m.host).tagName, 'SPAN', `${id}: no link to a body that never came`);
   }
   q('file-more-ratt_000000000005', m.host).click();
@@ -170,7 +174,7 @@ test('board 36: a Try again the server refused (409) does not stick: the next pr
   m.view.destroy();
 });
 
-test("board 18/36: the Build chip for a download that failed says it cannot go with the run, with the download's own reason (copy Q3), not stored file; for one on its way it waits", async () => {
+test("board 18/36: a download that failed shows the download's own reason on its closed Files row, with no switch (not stored file); one on its way waits", async () => {
   const id = 'ratt_000000000003';
   const ready = (attachments) => feature({ busy: false, status: 'done', state: 'ready', rounds: 1, attachments,
     readiness: { ok: true, passed: 6, total: 6, checks: [], overridable: false } });
@@ -179,18 +183,18 @@ test("board 18/36: the Build chip for a download that failed says it cannot go w
       'it is already attached as call-notes.pdf'),
     dlFailed('ratt_000000000006', 'restart-cut.png', 'INTERRUPTED', 'Worca restarted before it got this file from Jira.'),
     file('ratt_000000000004', 'support-macro.txt', 'text', 4096, 'downloading')]));
-  const bad = [...m.host.querySelectorAll('.req-build-files-bad')].map((l) => text(l));
-  // the reason alone, one colon (copy Q3); a file a restart cut off has no reason and keeps the server's sentence
-  assert.deepEqual(bad, ['partial-cancel-flow.pdf cannot go with the run: it did not answer within 2 minutes.',
-    'scan-notes.pdf cannot go with the run: it is already attached as call-notes.pdf.',
-    'restart-cut.png cannot go with the run: Worca restarted before it got this file from Jira.']);
-  assert.ok(bad.every((t) => !t.includes('by name only')), "the interview tail is the Files card's, not the run's");
-  assert.ok(bad.every((t) => !t.includes('stored file')));
-  assert.equal(text(row(m.host, id).querySelector('.req-file-failed-text')),
-    `${DL_MSG} The interview lists it by name only.`, "the Files card keeps the server's whole sentence");
-  const chips = [...m.host.querySelectorAll('.req-fpick')];
-  assert.deepEqual(chips.map((c) => c.disabled), [true, true, true, true], 'off and disabled');
-  assert.equal(text(chips[3]), 'support-macro.txt Downloading…');
+  // the Build chips are gone (filesForRun): the Files card's closed rows carry each file's own words, and no switch for a file without its body
+  const failedText = (fid) => text(row(m.host, fid).querySelector('.req-file-failed-text'));
+  assert.equal(failedText(id), `${DL_MSG} The interview lists it by name only.`, "the closed row keeps the server's whole sentence");
+  assert.equal(failedText('ratt_000000000005'), 'Worca could not use this file: it is already attached as call-notes.pdf.');
+  assert.equal(failedText('ratt_000000000006'), 'Worca restarted before it got this file from Jira.');
+  assert.equal(m.host.querySelectorAll('.req-file-failed[role="alert"]').length, 3, 'one alert per file that failed, with the row closed');
+  assert.equal(m.host.querySelector('.req-fpick'), null, 'no chips');
+  assert.equal(m.host.querySelector('.req-build-files-bad'), null);
+  assert.equal(m.host.querySelectorAll('[data-ui^="file-send-"]').length, 0, 'off: none of the four has a switch');
+  const waiting = row(m.host, 'ratt_000000000004');
+  assert.equal(text(waiting.querySelector('.req-file-word')), 'queued', 'one on its way waits');
+  assert.equal(waiting.querySelector('.req-file-body'), null, 'its detail is folded until the chevron');
   m.view.destroy();
 });
 
@@ -202,7 +206,7 @@ const ready = (over = {}) => feature({ busy: false, status: 'done', rounds: 3, s
   readiness: { ok: true, passed: 6, total: 6, checks: [], overridable: false }, ...over });
 
 test('D7, D19: a criterion from SHOP-124 links to the ticket; one from a file stays the file tag', async () => {
-  const m = await openFeature(ready());
+  const m = await openFeature(ready(), {}, 'feature/8?tab=criteria');
   const tags = [...m.host.querySelectorAll('.req-src-tag')];
   assert.deepEqual([tags[0].tagName, tags[0].href, tags[0].target, tags[0].rel, tags[0].getAttribute('aria-label')],
     ['A', 'https://acme.test/browse/SHOP-124', '_blank', 'noopener', 'SHOP-124, opens the ticket in Jira in a new tab']);
@@ -346,15 +350,15 @@ test('D11: nothing changed since the import / since the last export: the exact w
 });
 
 test('D7, D19: the ticket tag has its external icon, matches the key in any case, and a javascript: URL leaves the plain tag', async () => {
-  let m = await openFeature(ready());
+  let m = await openFeature(ready(), {}, 'feature/8?tab=criteria');
   assert.ok(m.host.querySelector('a.req-src-tag .ic svg'), 'the external icon');
   m.view.destroy();
   const lower = { ...SPEC, criteria: [{ ...SPEC.criteria[0], source: 'shop-124' }] };
-  m = await openFeature(ready({ spec: lower }));
+  m = await openFeature(ready({ spec: lower }), {}, 'feature/8?tab=criteria');
   const t = m.host.querySelector('.req-src-tag');
   assert.deepEqual([t.tagName, t.href], ['A', 'https://acme.test/browse/SHOP-124']);
   m.view.destroy();
-  m = await openFeature(ready({ export: XV({ link: { ...LINK, url: 'javascript:alert(1)' } }) }));
+  m = await openFeature(ready({ export: XV({ link: { ...LINK, url: 'javascript:alert(1)' } }) }), {}, 'feature/8?tab=criteria');
   const tag = m.host.querySelector('.req-src-tag');
   assert.equal(tag.tagName === 'A' || m.host.querySelector('a[href^="javascript"]') !== null, false);
   assert.equal(text(tag), 'from SHOP-124');
