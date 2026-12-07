@@ -205,6 +205,9 @@ const openTab = (key) => A.evalJs(`(() => { const t = document.querySelector('#r
 /** The Rounds panel open, by the done bar's (or the Earlier rounds bar's) toggle; false when the page has no toggle. */
 const openRounds = () => A.evalJs(`(() => { const t = document.querySelector('#requirements-host [data-ui="rounds-toggle"]'); if (!t) return false;
   if (t.getAttribute('aria-expanded') !== 'true') t.click(); return !!document.getElementById('req-roundlist'); })()`);
+/** A press on a control inside the Rounds panel. The paint that follows a finished round closes the panel (back to Overview), so
+ *  a control seen a moment ago can be gone: reopen the panel and press, until the press lands. */
+const pressInRounds = async (what, sel) => { const ok = await until(async () => (await openRounds()) && clickIf(sel), 5000); check(`${what} is on the page`, ok); return ok; };
 /** Every row of the rail's Files card open, by its chevron; how many rows there are. */
 const openFileRows = () => A.evalJs(`(() => { const b = [...document.querySelectorAll('#requirements-host .req-rail-files [data-ui^="file-open-"]')];
   for (const x of b) if (x.getAttribute('aria-expanded') !== 'true') x.click(); return b.length; })()`);
@@ -383,10 +386,10 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
   check('a feature created there shows "What Worca knows" with Look closer in its Rounds panel',
     await until(async () => { if (!await openRounds()) return false; return A.evalJs(`(() => { const c = document.querySelector('#requirements-host #req-roundlist .req-knows');
       return !!c && c.querySelector('h3')?.textContent === 'What Worca knows' && !!c.querySelector('[data-ui="look-closer"]'); })()`); }, 15000));
-  await press('Look closer', '#requirements-host .req-knows [data-ui="look-closer"]');
+  await pressInRounds('Look closer', '#requirements-host .req-knows [data-ui="look-closer"]');
   check('Look closer (mock) shows the look with Add this to the brief',
     await until(async () => { await openRounds(); return A.evalJs(`!!document.querySelector('#requirements-host .req-knows [data-ui="brief-add"]')`); }, 15000));
-  await press('Add this to the brief', '#requirements-host .req-knows [data-ui="brief-add"]');
+  await pressInRounds('Add this to the brief', '#requirements-host .req-knows [data-ui="brief-add"]');
   await until(() => A.evalJs(`!document.querySelector('#requirements-host [data-ui="brief-add"]')`));
   await A.evalJs(`location.hash = ${JSON.stringify(briefHash)}`);
   check('Add this to the brief: the brief page lists the added area and "Used by 1 feature"',
@@ -484,7 +487,8 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
   const faqRead = await until(async () => ((await featureApi(filesSeq)).attachments || []).some((a) => a.id === faqId && a.status === 'done'), AFTER_HOLD_MS);
   await A.evalJs(`fetch('/api/requirements/${filesSeq}/archive', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ restore: true }) })`);
   check('a file added after the interview, which Worca could not ask about itself: the done bar offers "Ask about faq.txt"',
-    !!faqId && faqRead && await until(() => A.evalJs(`document.querySelector('#requirements-host .req-qbar [data-ui="follow-up"]')?.textContent === 'Ask about faq.txt'`), 10000));
+    !!faqId && faqRead && await until(() => A.evalJs(`(() => { const b = document.querySelector('#requirements-host .req-qbar [data-ui="follow-up"]');
+      return !!b && b.textContent === 'Ask about faq.txt' && !b.disabled; })()`), 10000));
   await clickIf('#requirements-host .req-qbar [data-ui="follow-up"]');
   check('Ask about faq.txt runs the follow-up round: nothing is left to ask about',
     await until(async () => { const f = await featureApi(filesSeq); return (f.unaskedFiles || []).length === 0 && ['done', 'your_turn'].includes(f.status); }, 15000));

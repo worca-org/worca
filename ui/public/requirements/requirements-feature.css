@@ -74,7 +74,7 @@ button.req-wf:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .req-wf-name{font-size:var(--fs-body);font-weight:600}
 .req-wf-desc{grid-column:2 / -1;font-size:var(--fs-meta);color:var(--ink-2)}
 .req-wf-rec{font-size:11px;color:var(--ink-3)}
-@media (max-width:600px){button.req-wf{min-height:44px}}
+@media (max-width:600px){button.req-wf{padding-block:13px}}
 .req-branch{display:flex;flex-direction:column;gap:6px;font-size:var(--fs-meta);color:var(--ink-2)}
 .req-rail-go{width:100%}
 .req-rail-go[data-started]{background:var(--green-bg);border-color:var(--line);color:var(--green-ink)}

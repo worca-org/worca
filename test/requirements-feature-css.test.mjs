@@ -37,7 +37,9 @@ test('v5 CSS: a checked workflow card is an ink outline, never a green fill', ()
   for (const line of part.split('\n').filter((l) => /aria-checked="true"|\.on\b|:checked/.test(l))) assert.doesNotMatch(line, /var\(--green(-bg)?\)/, line);
 });
 test('v5 CSS: a workflow card without a description still reaches 44px on a phone', () => {
-  assert.match(part, /@media \(max-width:600px\)\{button\.req-wf\{min-height:44px\}\}/);
+  // padding, never a height: 26 px of padding + 2 px of border + the 16 px dot's row; an off-scale min-height on a button fails A5
+  assert.match(part, /@media \(max-width:600px\)\{button\.req-wf\{padding-block:13px\}\}/);
+  assert.doesNotMatch(part, /button\.req-wf\{[^}]*min-height/);
 });
 test('v5 CSS: every fileState value has a dot rule that colours it', async () => {
   const { fileState } = await import('../ui/public/requirements-layout.mjs');

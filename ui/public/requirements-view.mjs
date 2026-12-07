@@ -265,7 +265,8 @@ const isLocked = (f) => isWorking(f) || f.status === 'archived';
 const measureText = (measure) => `Measure: ${measure}`;
 
 export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
-  const storage = deps.storage || globalThis.localStorage;
+  // With site data blocked, reading localStorage itself throws: a null store sends stepperWanted to its memo.
+  const storage = deps.storage || (() => { try { return globalThis.localStorage; } catch { return null; } })();
   const route = deps.route || ((p) => { location.hash = p ? `#requirements/${p}` : '#requirements'; });
   let param = '';
   let seqShown = null;
