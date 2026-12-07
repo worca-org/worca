@@ -1,13 +1,13 @@
 ---
 name: agent-folder-walk-traps
-description: Read before writing or reviewing code that lists, walks or mirrors a folder an agent can write (writable memory copy, rules copy, Folder copies): four traps
-paths: src/core/memory-sync.mjs, src/core/memory-store.mjs, src/core/folder-copy.mjs, src/core/agent-user.mjs, src/core/run-harness.mjs, src/core/run-plan.mjs
-updated: 2026-12-04T02:43:18.920Z
+description: Read before writing or reviewing code that lists, walks or mirrors or REMOVES a folder an agent can write (writable memory copy, rules copy, Folder copies, plug
+paths: src/core/memory-sync.mjs, src/core/memory-store.mjs, src/core/folder-copy.mjs, src/core/agent-user.mjs, src/core/run-harness.mjs, src/core/run-plan.mjs, src/core/plugin-subagents.mjs, src/core/ask/turn.mjs
+updated: 2026-12-07T19:41:22.719Z
 author: Denislav Prinov
 ---
 
 The memory-writes-need-no-approval run (2026-11-29) needed three review cycles of hardening. Each of these traps was
-found only after a "fixed" cycle. All four hold for any server-side walk over agent-written folders.
+found only after a "fixed" cycle. All of them hold for any server-side walk over agent-written folders.
 
 **1. Checks have to cover the starting folder too.** A walk that checks "every folder below `base`" and calls `base`
 trusted is wrong when `base` is a run cwd. On a hosted install `runs/<id>/repos/<key>` can be renamed by the agent and
@@ -42,6 +42,21 @@ the store and were queued for removal from the team. A row that makes the PARENT
 because the scope folder itself still opens.
 - Skip a scope whose listing failed like a missing one.
 - Pin it with `chmod 000` on the scope folder itself.
+
+**5. A walk that refuses links still removes a real folder an agent MOVES into its path.** Seen in the expert agents
+run (2026-12-07, review cycle 3, major). The plugin sub-agent removal opened each level O_NOFOLLOW through its parent's
+handle and was sound against links. Hosted, though, `store/<key>` and `<pipeline.dir>` are group-writable with no
+sticky bit, and `pipelines` keeps group write under its sticky bit (`claimForAgent`). So a pool agent could
+`mv store/<keyB>/pipelines <pipeline.dir>/subagents/x`, and the next run start deleted another person's runs.
+- Moving a folder to another parent needs write on the folder itself. So check the HANDLE before listing it: fstat,
+  then refuse unless `st.uid === process.geteuid()` and `(st.mode & 0o022) === 0` (`onlyOurs`,
+  plugin-subagents.mjs). Check the same right after a `mkdir(0o750)` and before adopting it: a mode with group
+  write means the folder was swapped in.
+- This holds only if every folder the server makes there is fchmod-ed 0750. A plain mkdir under the hosted umask
+  0007 makes 2770, which the check then refuses.
+- Rows that run on macOS: `chmod 0770` a folder with contents and `renameSync` it in as the base, inside an agent-made
+  base, and inside a mount. Stub `process.geteuid = () => uid + 1` for the owner term. Fix test fixtures with
+  `process.umask(0o022)`, or a host umask of 002 makes them group-writable.
 
 Review tip: run each probe against the checkpoint code too. Two of these traps were new only because direct writes (D1)
 moved ordinary runs from `captureProposals`, which listed outside the lock and only proposed deletions, onto `syncBack`.
