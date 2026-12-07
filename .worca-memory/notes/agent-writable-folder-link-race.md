@@ -1,33 +1,53 @@
 ---
 name: agent-writable-folder-link-race
-description: Read before writing code that unlinks, writes or reads inside a folder an agent can write (a run cwd's .claude, <pipeline.dir>/memory, a run root); lstat checks
-updated: 2026-11-29T17:58:45.872Z
+description: Read before writing or reviewing server code that touches a folder an agent can write (the run cwd's .claude, <pipeline.dir>/memory): path checks do not hold
+updated: 2026-12-07T18:45:49.749Z
 author: Denislav Prinov
 ---
 
-A check-then-act on a PATH inside a folder an agent can write does not hold under agent isolation (hosted Linux:
-the agent is `worca-agent`, the server's database and settings are private to `worca`). This held even with an
-lstat of every folder right before each unlink. Memory write split, review cycles 1-2 (2026-11-29):
-- the C9 put-back of `<cwd>/.claude/rules/worca` checked from `rules` down, so a `.claude/rules` link above it was
-  never seen;
-- the harness guard (`realDirsBelow`) ran once and accepted a missing folder;
-- a background loop flipping `.claude/rules` between absent and a link deleted files under the target in 1 728 of
-  17 867 put-backs. The sync's write-back into the writable copy had the same gap.
+Under hosted isolation (docker/entrypoint.sh) the agent is `worca-agent`; the database, settings and plugin secrets
+are private to `worca`, and the hosted `WORCA_HOME` is literally `/worca`. Every component of a path the server
+touches in the writable copy `<pipeline.dir>/memory`, the rules copy `<cwd>/.claude/rules/worca` and `memory.json` is
+agent-controlled: `ln -s / <cwd>/.claude/rules` turns a walk or unlink of the rules copy into deleting the DB,
+settings and store. Each trap below was a blocking finding in the "memory writes need no approval" reviews
+(2026-11-29, cycles 1-2).
+
+Path checks that do NOT hold:
+- `lstat(path)` and `stat(dir).isDirectory()` look at the LAST component only; a link above it is followed
+  (`lstatSync` through a symlinked parent answers `isDirectory true`, `isSymbolicLink false`). With
+  `<pipeline.dir>/memory` -> `/outside`, the sync imported `/outside/project/*.md` into the run's own scopes.
+- A chain that starts at the folder you act in follows links above it: the C9 put-back's `realFolderId(rules, rel)`
+  never saw a `.claude/rules` link.
+- `realDirsBelow` (run-context) answers TRUE for a missing component (ENOENT). A loop flipping a folder between
+  absent and a link passes it about half the time; pair it with `existsSync`. A missing level is no pass.
+- Re-checking every level right before each read, unlink or write (a parallel step can swap a subfolder mid-walk)
+  only narrows the race: a background flip of `.claude/rules` still deleted files under the target in 1 728 of
+  17 867 put-backs.
+- **A recursive `rm` by path deletes through a folder swapped DURING the removal.** It does this even when the folder
+  was a real one at the call.
+  - `fs.promises.rm` (and `fs.rmSync` on Node 22) is Node's JS rimraf: `lstat`, `rmdir` (ENOTEMPTY), `readdir(path)`,
+    then `rimraf(path/child)`, each step by path.
+  - Swap the folder for a link between the `rmdir` and the `readdir`, and the server lists and deletes the link
+    target. This was seen on the expert-agents sub-agent mounts (2026-12-07, review cycle 2): a hook on `fs.rmdir`
+    emptied a victim holding `worca-cc.db`, and a real racer process won 18 of 4 596 rounds in 10 s.
+  - "Through a link it can reach only `<target>/<name>`" is wrong: that only considers a link already in place.
+  - The folder is exposed whenever its parent is group-writable with no sticky bit: `<pipeline.dir>` (2770), and
+    anything a bare `mkdir` makes under the hosted umask 0007, such as `ask/<thread>/<kind>`.
+  - Remove it through a handle: open the entry `O_NOFOLLOW` through its held parent, remove its children via
+    `/proc/self/fd/<fd>/<child>`, then `rmdir` the entry through the parent's handle.
+  - Pin it with a hook on `fs.rmdir`/`rmdirSync` that swaps on the first ENOTEMPTY.
+  - The checkpoint's set-skills removals have the same shape (`ask/turn.mjs`, `run-harness.mjs`).
 
 What holds:
-- **Start at a trusted base** (the run cwd, the pipeline dir). Reach every level below it one at a time, never through
-  a link. Make a missing level with a bare `mkdir`, never `mkdir -p`. A missing level is no pass.
+- **Walk down from a trusted base (the pipeline dir, the run cwd), one level at a time, never through a link.** Make
+  a missing level with a bare `mkdir`, never `mkdir -p`. Verify the base too: only `runs/` and `store/` entries are
+  sticky, so the run cwd `runs/<id>/repos/<key>` can be renamed and replaced by a link ([[agent-folder-walk-traps]] 1).
 - **Act through a handle on Linux:** open each level `O_DIRECTORY|O_NOFOLLOW` through the one above, then act on
   `/proc/self/fd/<fd>/<name>`. Precedents: `design/paths.mjs` `inFolder`, folder-copy's walk, memory-sync `Folder`.
   Off Linux (no agent isolation) the path walk is accepted; say so in the comment.
-- **Prefer writing nothing there.** The sync's write-back was dropped: a `stored:<mountHash>:<storeHash>` baseline
-  lets the writable copy keep the run's bytes.
+- **Prefer writing nothing there.** The sync's write-back into the writable copy was dropped: a
+  `stored:<mountHash>:<storeHash>` baseline lets the copy keep the run's bytes.
+- A re-read after a listing uses `readRegularText` (lstat + O_NOFOLLOW + O_NONBLOCK + `isFile`); a write goes to a
+  `wx` temp file, then a rename.
 
-Testing traps:
-- This Mac cannot traverse `/dev/fd/<n>/<name>` (ENOTDIR), so the handle branch never runs locally. A Linux-only row
-  returns early off Linux (`checkRows` has no `skip`). Prove it bites by deleting the early return in a scratch copy:
-  it must go red under the path walk.
-- On Linux, hooks see `/proc/self/fd/...` paths. Match with `realpathSync` (`resolvesTo` in
-  `test/memory-sync.test.mjs`), never a string compare, or the hook never fires and only the precondition goes red.
-- Inside an `fs.promises` hook, swap with the SYNC fs calls (`renameSync`, `symlinkSync`, `unlinkSync`). An
-  `fs.promises` call made inside the hook can re-enter it.
+Rigs and probes that prove these guards: [[memory-sync-link-guards]] (unit rows), [[link-swap-guard-rows]] (harness rows).
