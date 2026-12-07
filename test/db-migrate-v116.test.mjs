@@ -67,7 +67,7 @@ test('the upgrade stops with the sentence of C7 when the backup cannot be writte
   try {
     assert.throws(() => migrate(db), (err) => {
       assert.equal(err.message.split(': ')[0], `worca cannot take the pre-v116 database backup at ${file}.pre-v116.bak`);
-      assert.match(err.message, /\. This upgrade closes old Shaper work, so it refuses to run without one — free disk space or make /);
+      assert.match(err.message, /\. This upgrade closes old Shaper work, so it refuses to run without one\. Free disk space or make /);
       assert.ok(err.message.endsWith(`make ${dir} writable and start worca again.`), err.message);
       return true;
     });

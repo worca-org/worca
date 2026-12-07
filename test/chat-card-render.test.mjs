@@ -266,7 +266,7 @@ test('renderCardPost (05-5, C16): a run-sequence card lists its runs and needs w
   const block = { id: 'card_0000005f', kind: 'card', state: 'proposed', card };
   const before = issued.length;
   const p = renderCardPost(block, { issue, links });
-  assert.equal(p.text, '**Proposed: 3 runs in a row** — Team invites and billing\n1. Roles and permissions\n2. Invites\n3. Billing data\n_This needs worca to start._');
+  assert.equal(p.text, '**Proposed: 3 runs in a row**: Team invites and billing\n1. Roles and permissions\n2. Invites\n3. Billing data\n_This needs worca to start._');
   assert.deepEqual(p.controls, [{ kind: 'link', label: 'Open in worca', url: links.thread }]);
   assert.equal(issued.length, before, 'no Start, no action issued');
   assert.equal(isNativeRunCard(card), false);
@@ -274,10 +274,10 @@ test('renderCardPost (05-5, C16): a run-sequence card lists its runs and needs w
   assert.equal(noLink.text, `${p.text}\n${NO_LINK_HINT}`);
   assert.deepEqual(noLink.controls, []);
   const started = renderCardPost({ ...block, state: 'started', sequenceId: 'seq_0123456789ab' }, { issue, links });
-  assert.equal(started.text, '**3 runs in a row** — Team invites and billing\nStarted.');
+  assert.equal(started.text, '**3 runs in a row**: Team invites and billing\nStarted.');
   assert.deepEqual(started.controls, [{ kind: 'link', label: 'Open in worca', url: links.thread }]);
-  assert.equal(renderCardPost({ ...block, state: 'dismissed' }, { issue, links }).text, '**3 runs in a row** — Team invites and billing\n_Declined._');
-  assert.equal(renderCardPost({ ...block, state: 'superseded' }, { issue, links }).text, '**3 runs in a row** — Team invites and billing\n_Replaced by a newer proposal._');
+  assert.equal(renderCardPost({ ...block, state: 'dismissed' }, { issue, links }).text, '**3 runs in a row**: Team invites and billing\n_Declined._');
+  assert.equal(renderCardPost({ ...block, state: 'superseded' }, { issue, links }).text, '**3 runs in a row**: Team invites and billing\n_Replaced by a newer proposal._');
   for (const x of [p, noLink, started]) assert.equal(isValidMessage({ title: null, severity: 'info', body: [{ kind: 'markdown', value: x.text }], controls: x.controls }), true);
 });
 
@@ -288,13 +288,13 @@ test('renderCardPost (chat flow C16): a plans-first card reads "Proposed: plans 
   const block = { id: 'card_0000005c', kind: 'card', state: 'proposed', card };
   const before = issued.length;
   const p = renderCardPost(block, { issue, links });
-  assert.equal(p.text, '**Proposed: plans first, then build** — Team accounts\n_This needs worca to start._');
+  assert.equal(p.text, '**Proposed: plans first, then build**: Team accounts\n_This needs worca to start._');
   assert.deepEqual(p.controls, [{ kind: 'link', label: 'Open in worca', url: links.thread }]);
   assert.equal(issued.length, before, 'no Start, no action issued');
   assert.equal(renderCardPost(block, { issue, links: { thread: null } }).text, `${p.text}\n${NO_LINK_HINT}`);
   const started = renderCardPost({ ...block, state: 'started', sequenceId: 'seq_0123456789ab' }, { issue, links });
-  assert.equal(started.text, '**Plans first, then build** — Team accounts\nStarted.');
-  assert.equal(renderCardPost({ ...block, state: 'dismissed' }, { issue, links }).text, '**Plans first, then build** — Team accounts\n_Declined._');
+  assert.equal(started.text, '**Plans first, then build**: Team accounts\nStarted.');
+  assert.equal(renderCardPost({ ...block, state: 'dismissed' }, { issue, links }).text, '**Plans first, then build**: Team accounts\n_Declined._');
   for (const x of [p, started]) {
     assert.doesNotMatch(x.text, /\b1 runs?\b|runs in a row/);
     assert.equal(isValidMessage({ title: null, severity: 'info', body: [{ kind: 'markdown', value: x.text }], controls: x.controls }), true);

@@ -138,7 +138,7 @@ the plan is optional; with none, the run takes the plan's title.
 The workflow must take a plan: Auto, or a workflow whose list line in the chat says "takes a plan", such as **Build a
 plan**. Any other workflow refuses with one sentence naming it. A plan cannot repeat on a schedule, and a run takes a
 plan or a tracker task, not both. Chat checks that the plan is there and fits before it shows the card; the run reads
-and copies it when it starts. In a chat app the card names the plan on its own line (`Plan: p1t1-plan.md — from "Plan
+and copies it when it starts. In a chat app the card names the plan on its own line (`Plan: p1t1-plan.md, from "Plan
 the Copy link button"`), and **Start run** starts it with the plan there too.
 
 ### Planning a large task

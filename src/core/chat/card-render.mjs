@@ -164,11 +164,11 @@ export function renderCardPost(block, { issue, links }) {
     const what = plansFirst ? 'plans first, then build' : `${members.length} runs in a row`;
     if (state === 'proposed') {
       const rows = plansFirst ? [] : members.slice(0, 20).map((m, i) => `${i + 1}. ${clip(m.title || '', 120)}`);
-      return { state, text: [`**Proposed: ${what}** — ${name}`, ...rows, '_This needs worca to start._'].join('\n')
+      return { state, text: [`**Proposed: ${what}**: ${name}`, ...rows, '_This needs worca to start._'].join('\n')
         + (open.length ? '' : `\n${NO_LINK_HINT}`), controls: open };
     }
     const tail = state === 'started' ? 'Started.' : state === 'superseded' ? '_Replaced by a newer proposal._' : state === 'dismissed' ? '_Declined._' : `_${state}_`;
-    return { state, text: `**${plansFirst ? 'Plans first, then build' : what}** — ${name}\n${tail}`, controls: open };
+    return { state, text: `**${plansFirst ? 'Plans first, then build' : what}**: ${name}\n${tail}`, controls: open };
   }
   // Plan 04 C8: a stopped run sequence is answered in worca only (Retry, Skip, Cancel the rest): its text and the link. A
   // growth stop (chat flow C15, `grow`) says its sentence and offers Plan again (and Build anyway for open plans); a stop of

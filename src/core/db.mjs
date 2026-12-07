@@ -2883,8 +2883,8 @@ function backupBeforeV116(db) {
   } catch (err) {
     if (usableBackup(bak, 116)) return;   // a competing migrator took it
     throw new Error(`worca cannot take the pre-v116 database backup at ${bak}: `
-      + `${err && err.message ? err.message : err}. This upgrade closes old Shaper work, so it refuses to run without one — `
-      + `free disk space or make ${dirname(file)} writable and start worca again.`, { cause: err });
+      + `${err && err.message ? err.message : err}. This upgrade closes old Shaper work, so it refuses to run without one. `
+      + `Free disk space or make ${dirname(file)} writable and start worca again.`, { cause: err });
   }
 }
 
