@@ -70,7 +70,7 @@ const OPEN_BACKOFF_MS = 15;
 /** Latest schema version. Bump + append a new migration step when the DDL grows.
  *  Exported so migration tests assert "reached the module's current version"
  *  instead of hardcoding the number — a schema bump then touches no test file. */
-export const SCHEMA_VERSION = 117;
+export const SCHEMA_VERSION = 118;
 
 /** store_meta row holding the install's default guardrail set id (JSON string). */
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
@@ -869,6 +869,7 @@ const INCREMENTAL_COLUMNS = {
                             policy_state: 'TEXT',     // v32: team-policy run state (JSON: home, sha, overrides, exceeded, deviations, reason)
                             human_hours: 'REAL NOT NULL DEFAULT 0',     // v33: Σ pipeline_steps.human_hours (money-saved design §6)
                             started_by: 'TEXT',   // v36: who started the run (identity.mjs; NULL = before attribution)
+                            started_by_source: 'TEXT', // v118 (dev's v113): the identity source that named started_by (access|header|operator|local; NULL = unknown)
                             review_stats: 'TEXT', // #990 s6, no version of its own: JSON RunSummary of src/shared/review/quality.mjs; NULL = no role reviews
                             // The run clock, no version of their own; reconcileSchema adds them
                             elapsed_ms: 'INTEGER NOT NULL DEFAULT 0',   // folded elapsed ms; 0 with a NULL elapsed_since = no figure (an old run)
@@ -3043,6 +3044,9 @@ export function migrate(db) {
   try {
     const current = db.prepare('PRAGMA user_version').get().user_version; // re-check under lock
     if (current >= SCHEMA_VERSION) { db.exec('COMMIT'); reconcileSchema(db); return; }
+    // Dev's #1898 stamped 113 for pipelines.started_by_source (v118 here). Read before any repair adds the column:
+    // a database dev stamped 113 has it, one this ladder stamped 113 does not.
+    const devStamped113 = current === 113 && hasColumn(db, 'pipelines', 'started_by_source');
     if (current < 1) db.exec(SCHEMA_V1);
     if (current < 2) db.exec(SCHEMA_V2);
     if (current < 3) db.exec(SCHEMA_V3);
@@ -3289,16 +3293,20 @@ export function migrate(db) {
     // v117 (chat flow C15): run_sequences.grow — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps (a sequence
     // whose planning run's plans become its runs). (C4): ask_threads.read_outside — INCREMENTAL_COLUMNS too (the chat's
     // mark: it read outside content, so its proposals ask first).
-    if (current < 113) applySchemaV113(db);
+    // v113 had two meanings too: a database dev stamped 113 (devStamped113, above) has no Build a plan row and gains
+    // it here. One this ladder stamped 113 skips the seed, so a row its user deleted stays deleted.
+    if (current < 113 || devStamped113) applySchemaV113(db);
     if (current < 114) db.exec(RUN_SEQUENCES_DDL);   // v114 (plan 04 C1): run_sequences + run_sequence_members, in INCREMENTAL_TABLES
     if (current < 115) applySchemaV115(db);
     // v111/v112 had two meanings: dev's #1829 old-Shaper run-group indexes and Shaper pick home, never released, are
-    // not in this ladder. A database dev stamped 112 runs 113–116, the hoisted repairSchemaGaps adds origin, widgets
-    // and run_sequences, and v116 drops the two indexes. Its moved wf_shape node rows stay, unread.
+    // not in this ladder. A database dev stamped 112 or 113 runs 113–116, the hoisted repairSchemaGaps adds origin,
+    // widgets and run_sequences, and v116 drops the two indexes. Its moved wf_shape node rows stay, unread.
     if (current < 116) {   // v116 (plan 08, C7): the old Shaper work still open is closed, once
       closeOldShaperWork(db);
       db.exec('DROP INDEX IF EXISTS idx_scheduled_runs_slice_feature; DROP INDEX IF EXISTS idx_scheduled_runs_verify_feature');
     }
+    // v118 (team metrics name a signed-in person by a key, dev's v113): pipelines.started_by_source — INCREMENTAL_COLUMNS,
+    // added by the hoisted repairSchemaGaps (a database dev stamped 113 has it already).
     if (current < SCHEMA_VERSION) refreshBuildPlanSeed(db);
     if (current < SCHEMA_VERSION) refreshShaperSeed(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);

@@ -132,6 +132,9 @@ test('a deleted row is not seeded again', async () => {
       const db = freshMigrated();
       try {
         db.prepare('DELETE FROM workflows WHERE id = ?').run(ID);
+        // This ladder's 113 has no pipelines.started_by_source (v118). Dev's 113 has it and no row: that one is seeded
+        // (db-migrate-v113.test.mjs).
+        if (stamped === 113) db.exec('ALTER TABLE pipelines DROP COLUMN started_by_source');
         db.exec(`PRAGMA user_version = ${stamped}`);
         migrate(db);
         assert.equal(rowFor(db), undefined);

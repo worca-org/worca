@@ -335,6 +335,22 @@ seconds before the process exits, so a run's own record isn't stranded in the ou
 still queued after that is covered by a later `worca metrics push`. Exit code `0` means every
 outbox pushed (or nothing was pending); `1` means at least one could not be pushed.
 
+## `worca metrics migrate-actors`
+
+```bash
+worca metrics migrate-actors [--project <path>] [--name <value>]... [--dry-run]
+```
+
+A one-time, re-runnable rewrite of the **current files** on the `worca-metrics` branch. A
+record is changed only when its `actor` is not empty, does not end in `@shared`, has no
+`actorKey`, and matches (trimmed, lower-cased) a known sign-in name or address: every `--name`,
+the names of runs this machine started through a gate, and older address-shaped starters (not
+`local`, not `pr-watch`, not `github:` or `azure:`, not "someone via Slack", not the operator
+name). It flushes pending runs first, writes one commit and survives a concurrent push. Run it
+with `--dry-run` first to see the count. Earlier commits are not rewritten: an address already
+pushed stays in the branch's git history. Run it again after teammates upgrade. A team branch
+reached over HTTPS without a git checkout is not supported.
+
 ## `worca metrics pr-workflow`
 
 ```bash
@@ -365,9 +381,20 @@ A run record carries no hostnames or local filesystem paths: any absolute path i
 message is replaced with the literal `<path>` before the record is written (URLs are left
 intact, so a GitHub issue or PR link in an error stays readable). What it does carry: the task
 title, the source it came from (if any) and its own URL, cost and timing, git branch/diff stats,
-and (unless the team chose "No attribution" when enabling) the git user name of whoever ran
-it, with a one-way person key derived from their git email (the address itself is never
-written). Anyone with read access to the repository can read every record on `worca-metrics`, and
+and (unless the team chose "No attribution" when enabling) who ran it, in one of two ways.
+A local install or the CLI records the git user name, with a one-way person key derived from
+the git email (the address itself is never written). A person who signed in through a gate (a
+shared instance with Cloudflare Access or a trusted identity header) is recorded as
+`HASH@shared`, where the 16 hex are the same one-way key of their sign-in name or address, and
+`actorKey` holds the same hash; their sign-in address is never written. A start whose sign-in is
+unknown is keyed the same way when its name is an address. The key hides the address from a
+reader, but someone who already knows an address can compute its key. A run started with the
+single-operator name (`WORCA_IDENTITY_NAME`), a scheduler, PR-watch or a chat platform keeps
+today's actor. The name shown for a `HASH@shared` row is looked up on each instance from the
+names its own runs were started by, and falls back to the key; it is never stored on the
+branch. Records with the same key or the same git name count as one person on the page, under
+the git name when there is one. The CSV export's `person` column holds the name shown on this
+instance, which can be a sign-in address. `enabledBy` and `updatedBy` in `config.json` are unchanged. Anyone with read access to the repository can read every record on `worca-metrics`, and
 anyone with push access can write to it; there is no additional access control layer on top of
 your existing git permissions.
 

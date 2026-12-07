@@ -35,7 +35,7 @@ import { listModels } from '../../../src/core/config.mjs';
 import { clearPendingCardComments } from '../../../src/core/diff-comments.mjs';
 import { flagEnabled } from '../../../src/core/flags.mjs';
 import { FS_OUTSIDE_ALLOWED, checkInside, outsideAllowedMessage } from '../../../src/core/fs-scope.mjs';
-import { actorOf } from '../../../src/core/identity.mjs';
+import { actorOf, resolveIdentity } from '../../../src/core/identity.mjs';
 import { displayPath, listProjects, normalizeProjectPath } from '../../../src/core/projects.mjs';
 import { PROXY_AGENT_TEXT } from '../../../src/core/proxy-host.mjs';
 import { isInContainer } from '../../../src/core/remote-access.mjs';
@@ -72,11 +72,11 @@ const oldFeatureChanges = (card) => card.featureId != null || !card.landing || (
 export function register(app) {
 
 /** Apply a CONFIRMED Ask Worca schedule card (schedule-spec.mjs shape) through scheduleVerb. */
-async function applyScheduleCard(card, { by = null } = {}) {
+async function applyScheduleCard(card, { by = null, bySource = null } = {}) {
   const map = { run_now: ['run-now', {}], move: ['patch', card.patch || {}], edit: ['patch', card.patch || {}], cancel: ['delete', {}], delete: ['delete', {}] };
   const m = map[card.action];
   if (!m) return { ok: false, error: `unknown schedule action "${card.action}"` };
-  const r = await scheduleVerb(m[0], card.id, m[1], { by });
+  const r = await scheduleVerb(m[0], card.id, m[1], { by, bySource });
   if (r.status !== 200) return { ok: false, error: (r.body && r.body.error) || `failed (${r.status})` };
   const b = r.body || {};
   let detail = '';
@@ -607,7 +607,7 @@ async function askCardHandler(req, res) {
       let block;
       try {
         let result;
-        try { result = await applyScheduleCard(found.block.card, { by: actorOf(req) }); }
+        try { result = await applyScheduleCard(found.block.card, { by: actorOf(req), bySource: resolveIdentity(req).source }); }
         catch (err) { result = { ok: false, error: err && err.message ? err.message : String(err) }; }
         block = flipCard(id, cardId, result.ok ? { state: 'applied', card: { result } } : { state: 'failed', error: result.error, card: { result } });
       } finally { askCardBusy.delete(cardId); }

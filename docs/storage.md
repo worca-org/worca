@@ -69,7 +69,8 @@ project's working tree, so nothing is ever committed to your repo.
                                         store_meta "old-shaper-closed" records every row it changed.
                                         A database a dev build stamped 112 (#1829's old-Shaper run-group
                                         indexes and Shaper pick home, never released) runs 113–116; v116
-                                        drops the two indexes.
+                                        drops the two indexes. One a dev build stamped 113 (#1898 used that
+                                        number for pipelines.started_by_source, v118 here) runs them too.
                                         v117: ask_threads.read_outside (when the chat first read outside
                                         content: a web page, a tracker's issue, a command's output; NULL =
                                         never; never cleared: its proposals then ask first) and
@@ -77,6 +78,8 @@ project's working tree, so nothing is ever committed to your repo.
                                         plans; NULL = a plain sequence). The bump also refreshes an
                                         unedited Build a plan seed to its new shape, with a Decompose step
                                         before Implementation; an edited copy is left as it is.
+                                        v118: pipelines.started_by_source (the identity source that named
+                                        started_by: access, header, operator or local; NULL = unknown).
   backup-<ts>/                          legacy JSON archived on first upgrade (see below)
   store/no-project-00000000/            runs without a project: one store, the History group "No project";
                                         a run's work/ moves into its pipeline folder as work/ when it ends

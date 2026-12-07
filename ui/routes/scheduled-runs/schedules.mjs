@@ -3,7 +3,7 @@
 import { appendAuditById, readPipelineForResume } from '../../../src/core/artifacts.mjs';
 import { getDb } from '../../../src/core/db.mjs';
 import { createOrchestratorFor } from '../../../src/core/engine-select.mjs';
-import { actorOf, byActor } from '../../../src/core/identity.mjs';
+import { actorOf, byActor, resolveIdentity } from '../../../src/core/identity.mjs';
 import { listNotifications, unreadCount } from '../../../src/core/notifications.mjs';
 import { fillPrBases, prBaseWanted } from '../../../src/core/pr-base.mjs';
 import { listProjects } from '../../../src/core/projects.mjs';
@@ -260,7 +260,7 @@ app.delete('/api/schedules/:id', async (req, res) => {
 
 // POST /api/schedules/:id/run-now — start a ticket now, or one extra run of a series (not an occurrence).
 app.post('/api/schedules/:id/run-now', async (req, res) => {
-  const r = await scheduleVerb('run-now', req.params.id, {}, { by: actorOf(req) });
+  const r = await scheduleVerb('run-now', req.params.id, {}, { by: actorOf(req), bySource: resolveIdentity(req).source });
   res.status(r.status).json(r.body);
 });
 

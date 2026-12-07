@@ -62,6 +62,19 @@ test('v113: a v112 DB gains the Build a plan row and keeps its rows', () => {
   } finally { db.close(); }
 });
 
+test('a database dev stamped 113 (its v113 was pipelines.started_by_source, with no Build a plan row) gains the row', () => {
+  const db = freshMigrated();
+  try {
+    db.prepare('DELETE FROM workflows WHERE id = ?').run(ID);
+    db.exec('PRAGMA user_version = 113');
+    migrate(db);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
+    const row = rowFor(db);
+    assert.ok(row, 'seeded: it has started_by_source, so dev stamped it');
+    assert.equal(buildPlanGraphFingerprint(JSON.parse(row.graph)), buildPlanGraphFingerprint(CUR));
+  } finally { db.close(); }
+});
+
 test('INSERT OR IGNORE: an archived row or a user\'s own live row holding the id is never resurrected or rewritten', async () => {
   const holding = (archivedAt) => {
     const db = freshMigrated();
