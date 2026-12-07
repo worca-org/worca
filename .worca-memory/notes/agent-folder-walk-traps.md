@@ -2,7 +2,7 @@
 name: agent-folder-walk-traps
 description: Read before writing or reviewing code that lists, walks or mirrors or REMOVES a folder an agent can write (writable memory copy, rules copy, Folder copies, plug
 paths: src/core/memory-sync.mjs, src/core/memory-store.mjs, src/core/folder-copy.mjs, src/core/agent-user.mjs, src/core/run-harness.mjs, src/core/run-plan.mjs, src/core/plugin-subagents.mjs, src/core/ask/turn.mjs
-updated: 2026-12-07T20:25:12.959Z
+updated: 2026-12-07T20:44:20.295Z
 author: Denislav Prinov
 ---
 
@@ -68,7 +68,10 @@ sticky bit, and `pipelines` keeps group write under its sticky bit (`claimForAge
   the same with no check at all. A removal must check identity (a `dev:ino` recorded when the mount was made) or shape.
   Shape is what landed (fix cycle 4, `MOUNT_SHAPE`): before removing ANY entry of a folder, `lstat` every listed name
   against what the writer puts at that level, and throw on the first misfit. Accept SUBSETS (a mount the writer left
-  half-way, an empty plugin folder), or a failed write is refused on every later attempt too. The level regex must
+  half-way, an empty plugin folder), or a failed write is refused on every later attempt too. Accept files the OS
+  leaves behind as files at EVERY level, the base included (Finder's `.DS_Store`, AppleDouble `._*`). One `.DS_Store`
+  written when a person opens the mount in Finder made every later remount of that run throw `not a mount` (review
+  cycle 5, probed). Off Linux the shape check protects nothing, because agents run as the server's user there. The level regex must
   match the writer's GENERATED names (`<plugin>-agents-<k>` passes `DIR_NAME_RE`'s 64 characters). An entry that was a
   file at `lstat` and opens as a folder is a misfit too. The shape also bounds the depth, so a depth cap goes dead.
   Pin "checked before any goes" by sorting the misfit LAST with a `readdirSync` hook: readdir order differs per disk.
