@@ -109,6 +109,17 @@ test('missing local branch: restored from the remote-tracking ref, else BRANCH_M
   await assert.rejects(checkoutRun({ id: id2 }), (e) => e.code === 'BRANCH_MISSING');
 });
 
+test('a round on its source whose own branch is gone: no-branch, never BRANCH_MISSING (its work landed on the source)', async () => {
+  const repo = await freshRepo();
+  const { id } = await seedDoneRun(repo, 'worca-cc/round-2');
+  // The stored merge back was refused (the source was checked out elsewhere); the work landed later and the branch went.
+  getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.sameAsSource', json('true'), '$.mergeBack', json(?)) WHERE id = ?`)
+    .run(JSON.stringify({ merged: false, kind: 'in-use' }), id);
+  const r = await checkoutRun({ id, by: 'test' });
+  assert.equal(r.members[0].state, 'no-branch', JSON.stringify(r));
+  assert.equal(checkoutRecordsFor(getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(id)), null, 'nothing stamped');
+});
+
 test('refuses running, interrupted, retained, archived and branch-less runs', async () => {
   for (const [status, code] of [['running', 'NOT_FINISHED'], ['interrupted', 'NOT_FINISHED']]) {
     const { id } = await seedDoneRun(await freshRepo(), 'worca-cc/z', { status });

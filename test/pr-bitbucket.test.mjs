@@ -84,7 +84,7 @@ test('Bitbucket PR provider', async () => {
       bb._testing.setFetch(f);
       const r = await bb.createPr({ base: 'm', head: 'h', title: 'T', baseRepo: REPO, pushRepo: { ...REPO, name: 'fork', owner: 'me' }, env: ENV });
       assert.equal(r.kind, 'unsupported');
-      assert.match(r.error, /forks\) are not supported yet — push to origin/);
+      assert.match(r.error, /forks\) are not supported yet; push to origin/);
       assert.equal(f.calls.length, 0);
     } },
     { name: 'view: states map; withMergeable reads the PR\'s file conflicts (any entry → CONFLICTING), once per commit pair', run: async () => {

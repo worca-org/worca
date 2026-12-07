@@ -38,10 +38,10 @@ function parseRunArgs(argv, fail) {
     if (!VALUE_FLAGS.has(name)) { unknown.push(a); continue; }
     const v = eq > 0 && a.startsWith('--') ? a.slice(eq + 1) : argv[++i];
     // `worca run --preset --prompt x` must not take "--prompt" as the preset's name.
-    if (v === undefined || v === '' || (eq < 0 && v.startsWith('--'))) fail(`${name} needs a value — see: worca run help`);
+    if (v === undefined || v === '' || (eq < 0 && v.startsWith('--'))) fail(`${name} needs a value; see: worca run help`);
     flags[name.slice(2)] = v;
   }
-  if (unknown.length) fail(`unknown option(s): ${unknown.join(' ')} — see: worca run help`);
+  if (unknown.length) fail(`unknown option(s): ${unknown.join(' ')}; see: worca run help`);
   if (!flags.preset) fail('worca run needs --preset NAME (to start without a preset: worca --prompt "…")');
   // A plan stands in for the prompt (03-6 Δ1): a plan-only preset run is allowed.
   if (!flags.prompt && !flags.plan && !flags['plan-run']) fail('worca run needs --prompt "…", --plan PATH or --plan-run ID:PATH');
@@ -116,7 +116,7 @@ export async function cmdRun(argv, { out = console.log, err = (s) => process.std
   if (planIn.error) fail(planIn.error);
   const say = (s) => err(`worca run: ${s}`);
   const base = await ui();
-  if (!base) { say('--preset sends the run to the Worca server, and none is running — start it with: worca ui'); return 1; }
+  if (!base) { say('--preset sends the run to the Worca server, and none is running; start it with: worca ui'); return 1; }
 
   // A server that dies between the probe and these calls rejects httpJson: say so instead of main()'s fatal stack.
   const lost = (e) => { say(`lost the Worca server (${e && e.message})`); return null; };
@@ -130,10 +130,10 @@ export async function cmdRun(argv, { out = console.log, err = (s) => process.std
   const named = listed.json.presets.filter((p) => p.name.toLowerCase() === want);
   const preset = named.find(inScope);
   if (!preset) {
-    if (named[0]) { say(`preset "${named[0].name}" is pinned to ${named[0].scope.kind} ${named[0].scope.ref} — run it from that ${named[0].scope.kind} with --${named[0].scope.kind}`); return 1; }
+    if (named[0]) { say(`preset "${named[0].name}" is pinned to ${named[0].scope.kind} ${named[0].scope.ref}; run it from that ${named[0].scope.kind} with --${named[0].scope.kind}`); return 1; }
     const names = listed.json.presets.filter(inScope).map((p) => p.name);
     say(`no run preset named "${flags.preset}" for this ${target.kind}.`);
-    err(`Available: ${names.length ? names.join(', ') : 'none — save one in New run'}`);
+    err(`Available: ${names.length ? names.join(', ') : 'none; save one in New run'}`);
     return 1;
   }
 
@@ -144,8 +144,8 @@ export async function cmdRun(argv, { out = console.log, err = (s) => process.std
   if (started.status === 200 && started.json?.runId) {
     const pipelineId = await pipelineIdOf(base, flags.workspace ? { workspaceId: flags.workspace } : { projectDir: task.projectDir }, started.json.runId, pipelineWaitMs);
     out(pipelineId
-      ? `Started run ${pipelineId} from preset "${preset.name}" — follow it with: worca logs ${pipelineId}`
-      : `Started a run from preset "${preset.name}" — find it with: worca runs list`);
+      ? `Started run ${pipelineId} from preset "${preset.name}"; follow it with: worca logs ${pipelineId}`
+      : `Started a run from preset "${preset.name}"; find it with: worca runs list`);
     return 0;
   }
   if (started.status === 409 && started.json?.code === 'preset-broken' && Array.isArray(started.json.broken)) {

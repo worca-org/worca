@@ -61,8 +61,8 @@ With the Labs flag on, a session set to One conversation runs as one conversatio
   sessions. The run's audit trail gets one line: `Sessions disabled by WORCA_SESSIONS_DISABLE=1: every session runs as
   separate sessions.`
 - **The sub-agents gate** (`SESSION_SUBAGENTS_VERIFIED`, per engine). It opens for Claude only after the owner's Phase 0
-  spikes pass — in particular S3 (the run's deny rules and the host guard reach the sub-agents, on both measured CLI
-  versions) — and the S7b go/no-go passes (the reference pipeline, run with and without a session, keeps its quality).
+  spikes pass; in particular S3 (the run's deny rules and the host guard reach the sub-agents, on both measured CLI
+  versions); and the S7b go/no-go passes (the reference pipeline, run with and without a session, keeps its quality).
   Codex, Copilot and OpenCode follow after their own spike (S10).
 - The run-start notice under the Engine dropdown on New run says, per session, how it will run: `2 steps share
   one session (Refine Plan + Decompose).`, or the reason it runs as separate sessions.
@@ -228,5 +228,5 @@ Watchdog codes (the step fails with the `session_host` error class and is retrie
   `invalid`) and the gaps in `seq` (`seqGaps`). A torn last line comes from a crash mid-write; the rest of the file still
   reads.
 - **Sessions do not start.** The run log's first lines say, per session, how it runs and why (`session s_…: separate
-  sessions — <reason>`). Check the Labs flag, the engine, the Claude Code version (at least 2.1.281) and the kill
+  sessions; <reason>`). Check the Labs flag, the engine, the Claude Code version (at least 2.1.281) and the kill
   switch.

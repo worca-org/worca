@@ -350,7 +350,7 @@ test('a stored token that later gets 401 still says to sign in again', async () 
   _resetCopilotCache();
   const warn = console.warn; console.warn = () => {};
   try {
-    assert.deepEqual(await testProviderConnection('copilot', { fetch: github }), { ok: false, message: 'GitHub rejected the stored token (401) — sign in again' });
+    assert.deepEqual(await testProviderConnection('copilot', { fetch: github }), { ok: false, message: 'GitHub rejected the stored token (401); sign in again' });
   } finally { console.warn = warn; }
   assert.equal((await post('/api/providers/copilot/logout')).status, 200);
 });
@@ -622,7 +622,7 @@ test('OpenRouter row: Test with a typed key goes to openrouter.ai with that key;
   let none;
   const none0 = await withOpenRouterStub(['sk-local'], async () => { none = await post('/api/providers/openrouter/test', {}); });
   assert.equal(none.body.ok, false);
-  assert.match(none.body.message, /^no API key configured — OpenRouter/);
+  assert.match(none.body.message, /^no API key configured; OpenRouter/);
   assert.deepEqual(none0, []);
 });
 

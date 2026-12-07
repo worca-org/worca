@@ -69,7 +69,7 @@ test("error/stopped rows report 'failed' even WITHOUT results.json (design PR12:
     const out = await retryWriteback(p.id);
     assert.deepEqual(out, { ok: true }, status);
     assert.equal(calls[i].status, 'failed', `row status '${status}' maps to 'failed'`);
-    assert.match(calls[i].summary, new RegExp(`— ${status}`), 'summary carries the raw status');
+    assert.match(calls[i].summary, new RegExp(`: ${status}`), 'summary carries the raw status');
   }
 });
 
@@ -293,7 +293,7 @@ test("e2e: a forced pause (auto-mode auth) reports 'needs-human' to the task sou
   assert.equal(pauses.length, 1, 'the forced pause reported exactly once');
   assert.equal(pauses[0].id, 'T-2', 'opaque task id round-trips from source_ref');
   assert.equal(pauses[0].status, 'needs-human', "row status 'paused' maps to 'needs-human'");
-  assert.match(pauses[0].summary, /— paused/, 'thin status-only summary (no results bundle exists at a pause)');
+  assert.match(pauses[0].summary, /: paused/, 'thin status-only summary (no results bundle exists at a pause)');
 });
 
 test('e2e: a MANUAL pause never writes back — the user is driving', async () => {
@@ -552,7 +552,7 @@ test('run events: started and pr-opened carry their own status, summary and an e
     const p = await seedDonePluginPipeline(tuMeta('SHOP'));
     assert.deepEqual(await reportResultForPipeline(rowOf(p.id), { results: null, branch: null, prUrl: null }, { event: 'started' }), { ok: true });
     assert.equal(calls.at(-1).status, 'started');
-    assert.match(calls.at(-1).summary, new RegExp(`^### Worca CC run \`${p.id}\` — started\n`));
+    assert.match(calls.at(-1).summary, new RegExp(`^### Worca CC run \`${p.id}\`: started\n`));
     assert.match(calls.at(-1).summary, /\*\*Fix login\*\*/);
     assert.match(calls.at(-1).summary, /Worca CC started working on this ticket\./);
     assert.doesNotMatch(calls.at(-1).summary, /Diffstat|Branch/);
@@ -563,7 +563,7 @@ test('run events: started and pr-opened carry their own status, summary and an e
     assert.deepEqual(out, { ok: true });
     const c = calls.at(-1);
     assert.equal(c.status, 'pr-opened');
-    assert.match(c.summary, /— PR opened\n/);
+    assert.match(c.summary, /: PR opened\n/);
     assert.ok(c.summary.includes(`Pull request opened: ${PR} (draft) in \`api'‹x›\``), c.summary);
     assert.ok(c.summary.includes('- Branch: `worca/fix`'));
     assert.doesNotMatch(c.summary, /Diffstat/);
@@ -587,13 +587,13 @@ test('run events: the completion comment states the PR status', async () => {
   setMockSourceResponses({ reportResult: (args) => { calls.push(args); return { ok: true }; } });
   const p = await seedDonePluginPipeline();
   await reportResultForPipeline(rowOf(p.id), { results: RESULTS, branch: null, prUrl: null });
-  assert.match(calls[0].summary, new RegExp(`^### Worca CC run \`${p.id}\` — completed\n`));
-  assert.ok(calls[0].summary.includes('**Completed — no PR opened yet.**'));
-  assert.doesNotMatch(calls[0].summary, /— done/);
+  assert.match(calls[0].summary, new RegExp(`^### Worca CC run \`${p.id}\`: completed\n`));
+  assert.ok(calls[0].summary.includes('**Completed, no PR opened yet.**'));
+  assert.doesNotMatch(calls[0].summary, /: done/);
   assert.match(calls[0].summary, /3 changed, 2 new/, 'the diffstat stays');
 
   await reportResultForPipeline(rowOf(p.id), { results: RESULTS, branch: 'worca/fix', prUrl: PR });
-  assert.ok(calls[1].summary.includes(`**Completed — PR opened:** ${PR}`));
+  assert.ok(calls[1].summary.includes(`**Completed, PR opened:** ${PR}`));
   assert.doesNotMatch(calls[1].summary, /no PR opened yet/);
   assert.deepEqual(calls[1].links, [{ title: 'Pull request', url: PR }]);
 });
@@ -660,8 +660,8 @@ test('e2e run events: a run posts started then completed, once each; the termina
   const res = await orch.run();
   assert.equal(res.status, 'done');
   assert.deepEqual(calls.map((c) => c.status), ['started', 'completed']);
-  assert.match(calls[0].summary, /— started/);
-  assert.match(calls[1].summary, /Completed — no PR opened yet\./);
+  assert.match(calls[0].summary, /: started/);
+  assert.match(calls[1].summary, /Completed, no PR opened yet\./);
   const lines = getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(orch.getState().id).map((r) => r.text);
   assert.ok(lines.includes('Run start reported to the task source.'), lines.join(' | '));
   assert.ok(lines.includes('Result reported back to the task source.'), lines.join(' | '));

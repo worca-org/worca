@@ -58,11 +58,6 @@ export function linkTargetOf(url) {
   } catch { return null; }
 }
 
-/** A PR Watch PR can follow (#619): a canonical github.com PR, an Azure DevOps one, or a Bitbucket Cloud one. */
-export function watchablePrUrl(value) {
-  return !!(parseGithubPrUrl(value) || parseAzurePrUrl(value) || parseBitbucketPrUrl(value));
-}
-
 /**
  * Parse a git remote URL into { host, owner, repo } or null when it is not a
  * hosted owner/repo URL (local paths, file://, bare hosts). Accepts
@@ -154,7 +149,8 @@ export function forgeOf(parsed) {
 /** Forges whose PRs worca opens over REST (pr/azure.mjs, pr/bitbucket.mjs, pr/bitbucket-server.mjs): gh body edits and GitHub "Closes" lines skip them. */
 export const REST_PR_FORGES = new Set(['azure', 'bitbucket', 'bitbucket-server']);
 
-/** The forge of a persisted pr_url. */
+/** The forge of a persisted pr_url. Also the Watch PR gate (#619, #1792): every forge it names has a watch
+ *  client, so a PR URL with a forge can be watched. */
 export function forgeOfPrUrl(url) {
   if (/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/i.test(String(url || ''))) return 'github';
   if (parseAzurePrUrl(url)) return 'azure';

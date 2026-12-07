@@ -150,7 +150,7 @@ test('event and notice text: applied carries the detail, failed the error; conte
     '[worca event] actions card card_1 applied; "Set up actions for web (worca context)"; 2 actions saved');
   assert.equal(actionsEventPrompt({ cardId: 'card_1', state: 'declined', card }), '[worca event] actions card card_1 declined; "Set up actions for web (worca context)"');
   assert.match(actionsEventPrompt({ cardId: 'card_1', state: 'failed', card, result: { error: 'bad' } }), /failed: bad;/);
-  assert.equal(actionsNoticeText({ state: 'applied', card, result: { detail: '2 actions saved' } }), 'Applied — Set up actions for web [worca context] · 2 actions saved');
+  assert.equal(actionsNoticeText({ state: 'applied', card, result: { detail: '2 actions saved' } }), 'Applied: Set up actions for web [worca context] · 2 actions saved');
 });
 
 // ── the tools ────────────────────────────────────────────────────────────────
@@ -306,7 +306,7 @@ test('route: decline stores nothing; apply stores the project config through the
       assert.equal((await post(`/api/ask/threads/${d.threadId}/cards/${d.cardId}`, { state: 'started' })).status, 400);
       let r = await post(`/api/ask/threads/${d.threadId}/cards/${d.cardId}`, { state: 'declined' });
       assert.equal((await r.json()).block.state, 'declined');
-      assert.deepEqual(await waitFor(async () => { const n = await noticeOf(d.threadId); return n.length ? n : null; }), ['Declined — Set up actions for p']);
+      assert.deepEqual(await waitFor(async () => { const n = await noticeOf(d.threadId); return n.length ? n : null; }), ['Declined: Set up actions for p']);
       assert.deepEqual((await storedActions(project.key)).actions, []);
 
       const a = await seedCard({ kind: 'project', summary: 'Set up actions for p', projectKey: project.key, change: { projectKey: project.key, config } });
@@ -318,7 +318,7 @@ test('route: decline stores nothing; apply stores the project config through the
       const saved = await storedActions(project.key);
       assert.equal(saved.setup, 'npm ci');
       assert.deepEqual(saved.actions.map((x) => x.id), ['run', 'test']);
-      assert.deepEqual(await waitFor(async () => { const n = await noticeOf(a.threadId); return n.length ? n : null; }), ['Applied — Set up actions for p · 2 actions and a setup command saved']);
+      assert.deepEqual(await waitFor(async () => { const n = await noticeOf(a.threadId); return n.length ? n : null; }), ['Applied: Set up actions for p · 2 actions and a setup command saved']);
       assert.equal((await post(`/api/ask/threads/${a.threadId}/cards/${a.cardId}`, { state: 'applied' })).status, 409, 'applied once');
     } },
     { name: 'route: a stack card is applied against the members\' current actions; a stale one fails and stores nothing', run: async () => {

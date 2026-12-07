@@ -168,12 +168,12 @@ test('task-source cards start from chat with the browser\'s source body (ask-pan
   assert.deepEqual(bare.source, { type: 'plugin', plugin: 'mock-source', sourceId: 'mock', taskId: 'MOCK-1' }, 'no profile, no inputs: no keys');
   const post = renderCardPost({ id: 'card_00000009', kind: 'card', state: 'proposed', card: { ...SRC, sourceWarning: 'could not reach Jira issues just now (network)' } }, { issue, links });
   assert.deepEqual(post.controls.map((c) => c.label), ['Start run', 'Not now', 'Request changes', 'Open in worca']);
-  assert.match(post.text, /^\*\*Proposed run\*\* — Fix the login redirect\n/);
+  assert.match(post.text, /^\*\*Proposed run\*\*: Fix the login redirect\n/);
   assert.match(post.text, /\nTask: Jira issues PROJ-7 · profile cloud · <https:\/\/jira\.example\/browse\/PROJ-7>/);
   // The model may title the card itself (proposal.mjs prefers inp.title): the person still sees the task's own title.
   const retitled = renderCardPost({ id: 'card_00000009', kind: 'card', state: 'proposed', card: { ...SRC, title: 'Login fix' } }, { issue, links });
-  assert.match(retitled.text, /^\*\*Proposed run\*\* — Login fix\n/);
-  assert.match(retitled.text, /\nTask: Jira issues PROJ-7 — Fix the login redirect · profile cloud · <https:/);
+  assert.match(retitled.text, /^\*\*Proposed run\*\*: Login fix\n/);
+  assert.match(retitled.text, /\nTask: Jira issues PROJ-7: Fix the login redirect · profile cloud · <https:/);
   assert.match(post.text, /_could not reach Jira issues just now \(network\)_/);
   assert.equal(isValidMessage({ title: null, severity: 'info', body: [{ kind: 'markdown', value: post.text }], controls: post.controls }), true);
   const odd = renderCardPost({ id: 'card_00000009', kind: 'card', state: 'proposed', card: { ...SRC, source: { ...SRC.source, url: 'javascript:alert(1)' } } }, { issue, links });
@@ -201,9 +201,9 @@ test('a card chat cannot start says why; with no worca link it says how to reach
   assert.doesNotMatch(otherLinked.text, /Open worca in a browser/);
 });
 
-test('a progress card reads **Run** <title> — <status>, with a space after the label', () => {
+test('a progress card reads **Run** <title>, <status>, with a space after the label', () => {
   const p = renderCardPost({ id: 'card_0000000b', kind: 'card', state: 'proposed', card: { type: 'progress', title: 'Login fix', status: 'running', runId: 'r1' } }, { issue, links });
-  assert.equal(p.text, '**Run** Login fix — running');
+  assert.equal(p.text, '**Run** Login fix, running');
 });
 
 test('05-1 (C16): superseded reads Replaced by a newer proposal; dismissed reads Declined', () => {
@@ -242,19 +242,19 @@ test('a plan card starts from a chat platform with its plan, and its text names 
   assert.equal(isNativeRunCard(PLANNED), true);
   const post = renderCardPost({ id: 'card_00000011', kind: 'card', state: 'proposed', card: PLANNED }, { issue, links });
   assert.deepEqual(post.controls.map((c) => c.label), ['Start run', 'Not now', 'Request changes', 'Open in worca']);
-  assert.equal(post.text.split('\n')[2], 'Plan: p1t1-plan.md — from "Plan the Copy link button"', 'after the second line');
+  assert.equal(post.text.split('\n')[2], 'Plan: p1t1-plan.md, from "Plan the Copy link button"', 'after the second line');
   const body = runBodyFromCard(PLANNED, opts);
   assert.deepEqual(body.plan, { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } });
   assert.equal('prompt' in body, false);
   const file = renderCardPost({ id: 'card_00000012', kind: 'card', state: 'proposed',
     card: { ...PLANNED, brief: 'Keep the old icon', plan: { from: 'file', name: 'billing-page.md', path: 'plans/billing-page.md', files: [] } } }, { issue, links });
-  assert.deepEqual(file.text.split('\n').slice(2, 4), ['Plan: billing-page.md — in the project', '> Keep the old icon']);
+  assert.deepEqual(file.text.split('\n').slice(2, 4), ['Plan: billing-page.md, in the project', '> Keep the old icon']);
   const text = renderCardPost({ id: 'card_00000013', kind: 'card', state: 'proposed',
     card: { ...PLANNED, plan: { from: 'text', name: 'plan.md', files: [], first: 'Send invites by email.', text: '# Invites\n\nSend invites by email.' } } }, { issue, links });
   assert.equal(text.text.split('\n')[2], 'Plan: Send invites by email.');
   const untitled = renderCardPost({ id: 'card_00000014', kind: 'card', state: 'proposed',
     card: { ...PLANNED, plan: { ...PLANNED.plan, runTitle: undefined } } }, { issue, links });
-  assert.equal(untitled.text.split('\n')[2], 'Plan: p1t1-plan.md — from run 3f9a1c2e');
+  assert.equal(untitled.text.split('\n')[2], 'Plan: p1t1-plan.md, from run 3f9a1c2e');
   for (const p of [post, file, text, untitled]) {
     assert.equal(isValidMessage({ title: null, severity: 'info', body: [{ kind: 'markdown', value: p.text }], controls: p.controls }), true);
   }

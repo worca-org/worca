@@ -27,6 +27,7 @@ import { icon } from './icons.mjs';
 import { chatMark } from './chat-origin.mjs';
 import { glanceCopy } from './run-glance.mjs';
 import { splitShown, matchesLabels } from '../../src/shared/run-labels.mjs';
+import { matchesTagFilter } from '../../src/shared/tag-groups.mjs';
 import { labelChip } from './label-picker.mjs';
 import { renderStatusDot } from './status-dot.mjs';
 import { renderStatusRing, paintStatusRing } from './status-ring.mjs';
@@ -221,6 +222,8 @@ export function rowMenuPrs(row) {
 const prNeedsOf = (x) => !!(x && typeof x === 'object')
   && finishedNeedsYou({ pr: x.pr && typeof x.pr === 'object' ? x.pr : null, watch: x.watch || null, memberPrs: memberPrsOf(x),
     prDeduped: !!x.prDeduped,
+    // A refused merge back (run-model notMergedBackOf): a raw History row and histRun carry the same three keys.
+    sameAsSource: x.sameAsSource === true, sourceBranch: x.sourceBranch || null, mergeBack: x.mergeBack || null,
     // D8: a round never needs you through its PR (a raw History row names its marker `roundOf`, a model run `round`).
     round: x.round || x.roundOf || (x.branch && typeof x.branch === 'object' ? x.branch.roundOf : null) || null });
 
@@ -508,6 +511,8 @@ export function listLine(row, { section = '', time = '' } = {}) {
     const { lead, rest } = groupRowLine(row, { time, at: clockWord });
     return [lead, ...rest].join(' · ');
   }
+  // A refused merge back has no chip: its line says it.
+  if (m.notMergedBack) return section === 'needs' ? m.line : and(m.line, time);
   // A finished run raised to Needs you by its PR (D31): its chip says what is wrong, so the line never repeats it.
   if (m.prNeeds) return section === 'needs' ? 'In review' : and('In review', time);
   // The real step the run is at ("Implementation"); a run with no graph falls back to its stage word.
@@ -629,8 +634,11 @@ export function roundOutcomeWords(round) {
   if (o && o.kind === 'ended') return `PR ${o.reason || 'ended'}`;
   return ROUND_STATUS_WORD[String((round && round.status) || '').toLowerCase()] || 'running';
 }
-/** D7: a round's request and outcome, "merge dev in · pushed 3e4f5a6" (the stack's sub-list names its round apart). */
-export const roundWords = (round) => and(String((round && round.request) || ''), roundOutcomeWords(round));
+/** D7: a round's request and outcome, "merge dev in · pushed 3e4f5a6" (the stack's sub-list names its round apart). A
+ *  round whose merge back into its feature was refused (run-model notMergedBack) says that first, never "done": its
+ *  request is a person's whole prompt, which the line cuts. */
+export const roundWords = (round) => (round && round.notMergedBack ? and('not merged back', String(round.request || ''))
+  : and(String((round && round.request) || ''), roundOutcomeWords(round)));
 /** D6 / D7: a round's line, "Round 8 · merge dev in · pushed 3e4f5a6 · Thu"; a live round names no time. */
 export function roundLine(round, now) {
   const live = LIVE_ROUND.has(String((round && round.status) || '').toLowerCase()) && !(round && round.outcome);
@@ -684,7 +692,7 @@ function foldRounds({ all, rows0, groups, pass, raw, view, archivedIds, now }) {
       archivedOrigin.add(o);
     }
     const rd = { n: r.roundOf.round, pipelineId: r.pipelineId, runId: r.runId, href: r.href, status: r.status, state: r.model.state,
-      request: String(r.roundOf.request || ''), outcome: r.roundOf.outcome || null,
+      request: String(r.roundOf.request || ''), outcome: r.roundOf.outcome || null, notMergedBack: r.model.notMergedBack || null,
       activityMs: Number.isFinite(r.activityMs) ? r.activityMs : r.sortMs, needs: !!r.needs, needsIcon: r.needsIcon || (r.needs ? r.icon : '') || '',
       live: LIVE_ROUND.has(r.status) };
     rd.line = roundLine(rd, now);
@@ -782,7 +790,7 @@ function dedupeRows(rows0, groupRows, raw, stacked) {
  * run is (a firing ticket's id IS its runId). A row a group claims folds into that group's row.
  */
 export function buildRunsModel({
-  live = [], history = [], scheduled = [], groups = [], person = '', labels = [], show = 'all', groupBy = 'none',
+  live = [], history = [], scheduled = [], groups = [], person = '', labels = [], tags = [], show = 'all', groupBy = 'none',
   collapsed = new Set(), toggled = new Map(), recentShown = RECENT_PAGE, archivedCount = null, archivedIds = new Set(),
   now = Date.now(),
 } = {}) {
@@ -806,7 +814,7 @@ export function buildRunsModel({
     ...history.filter((p) => p && p.id && !listed.has(String(p.id))).map((p) => withModel(histRow(p, now), p.run || { status: p.status })),
   ];
   // The person and label filters apply to a stack's head only: a round is filtered with the run it folds into.
-  const pass = (r) => (!person || r.by === person) && matchesLabels(r.labels, labels);
+  const pass = (r) => (!person || r.by === person) && matchesLabels(r.labels, labels) && matchesTagFilter(r.tags, tags);
   const rows0 = all.filter((r) => !r.roundOf && pass(r));
   const { groups: groupsIn, stacked, orphans } = foldRounds({ all, rows0, groups, pass, raw, view, archivedIds, now });
   const buildGroup = (g, gi) => {

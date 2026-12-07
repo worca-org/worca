@@ -9,7 +9,7 @@ import {
   validateRule, normalizeFilter, normalizeLimits, decide, isTrusted, limitDecision, verifyGithubSignature, webhookEvents,
   issueEvent, prEvent, subjectFor, buildTask, buildReview, foldReview, isApproval, planComment, createRule, updateRule, listRules,
   claimEvent, getEvent, listEvents, recordDelivery, hasTriggerLabel, labelGoAhead, setAutoHandle, autoHandleState, pollTargets, createAutomationEngine, createAutomationRunner,
-  setCursor,
+  setCursor, trustOf, hasUntrustedLabel, skipWords,
   AUTOMATION_MARKER, MISSED_GRACE_MS, DEFAULT_GUARDRAILS, MAX_QUEUED_PER_RULE,
 } from '../src/core/automations.mjs';
 import { WATCH_MARKER } from '../src/core/pr-watch.mjs';
@@ -50,7 +50,8 @@ test('validateRule: events, actions per event, workflow for run, defaults', () =
 
 test('normalizeFilter / normalizeLimits keep good values and drop bad ones', () => {
   assert.deepEqual(normalizeFilter({ labels: 'bug, ui', allowLogins: ['@carol'], triggerLabel: '' }),
-    { labels: ['bug', 'ui'], excludeLabels: [], triggerLabel: '', allowLogins: ['carol'] });
+    { labels: ['bug', 'ui'], excludeLabels: [], triggerLabel: '', allowLogins: ['carol'], untrustedLabels: [] });
+  assert.deepEqual(normalizeFilter({ untrustedLabels: 'source: users, ' }).untrustedLabels, ['source: users']);
   assert.deepEqual(normalizeLimits({ dailyRuns: '3', maxCostUsd: -1, maxConcurrent: 99 }), { dailyRuns: 3, maxCostUsd: 5, maxConcurrent: 1 });
 });
 
@@ -92,6 +93,28 @@ test('decide: the trigger label added since the rule is the go-ahead for an issu
   assert.equal(labelGoAhead(r, iso(T0 + 1000)), true);
   assert.equal(labelGoAhead(r, iso(T0 - 1000)), false, 'a label already there when the rule was turned on is no decision');
   assert.equal(labelGoAhead(r, null), false);
+});
+
+test('decide: an item with an untrusted label starts only with the trigger label, whoever opened it', () => {
+  const r = { enabledAt: iso(T0), filter: normalizeFilter({ untrustedLabels: ['source: users'], excludeLabels: ['wontfix'], allowLogins: ['carol'] }), action: 'run' };
+  const synced = issueEvent(REPO, issue(1, { labels: [{ name: 'Source: Users' }] }));
+  const d = decide(r, synced, { now: T0 + 120_000 });
+  assert.equal(d.reason, 'needs-label', 'a collaborator\'s issue with the label waits');
+  assert.equal(d.retry, true);
+  assert.equal(decide(r, { ...synced, author: 'carol', authorAssociation: 'NONE' }, { now: T0 + 120_000 }).reason, 'needs-label', 'the allow-list does not lift it');
+  assert.equal(trustOf(synced, r.filter), null);
+  assert.equal(hasUntrustedLabel(synced, r.filter), true);
+  const go = { ...synced, labels: ['source: users', 'worca'] };
+  assert.deepEqual(decide(r, go, { now: T0 + 120_000 }), { act: true });
+  assert.equal(trustOf(go, r.filter), 'label');
+  // A comment round is checked the same way: once the trigger label is gone, the label holds the item again.
+  assert.equal(decide(r, synced, { now: T0 + 120_000, seen: true, round: true }).reason, 'needs-label');
+  assert.equal(decide(r, go, { now: T0 + 120_000, seen: true, round: true }).act, true);
+  // A skip label still wins over the trigger label; without the untrusted label nothing changes.
+  assert.equal(decide(r, { ...go, labels: ['source: users', 'worca', 'wontfix'] }, { now: T0 + 120_000 }).reason, 'filtered');
+  assert.equal(decide(r, issueEvent(REPO, issue(2)), { now: T0 + 120_000 }).act, true);
+  assert.equal(hasUntrustedLabel(synced, normalizeFilter()), false);
+  assert.match(skipWords('needs-label'), /trigger label/);
 });
 
 test('decide: label filters, and a review rule skips drafts and Worca\'s own PRs', () => {
@@ -840,6 +863,22 @@ test('engine: the trigger label starts an issue from before the rule, once; a la
   await h.engine.handleEvent(issueEvent(REPO, old({ labels: [{ name: 'triage' }] })));
   assert.equal(h.calls.start.length, 1);
   assert.equal(listEvents().length, 1);
+});
+
+test('engine: an issue with an untrusted label waits, then starts once the trigger label is added', async () => {
+  const h = harness();
+  rule({ filter: { triggerLabel: 'triage', untrustedLabels: ['source: users'] } });
+  const synced = (labels) => issue(3, { labels: labels.map((name) => ({ name })) });
+  await h.engine.handleEvent(issueEvent(REPO, synced(['source: users'])));
+  assert.equal(listEvents()[0].reason, 'needs-label');
+  assert.equal(h.calls.start.length, 0);
+  h.gh.issues.set(3, synced(['source: users', 'triage']));
+  await h.engine.handleEvent(issueEvent(REPO, synced(['source: users', 'triage'])));
+  await h.engine.tick({ force: true });
+  assert.equal(h.calls.start.length, 1, JSON.stringify(listEvents()));
+  await h.engine.handleEvent(issueEvent(REPO, synced(['source: users', 'triage'])));
+  await h.engine.tick({ force: true });
+  assert.equal(h.calls.start.length, 1, 'once');
 });
 
 test('engine: an issue skipped as missed starts once the trigger label is added; a debounce counts from the label', async () => {

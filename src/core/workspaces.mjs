@@ -924,7 +924,7 @@ export function memberRemoveImpact(mapDoc, overrides, key, { name = '', now = Da
 
   if (sharedNames.length) return raise('full', lead, '. A full re-scan is recommended so those uses get re-attributed.', true, signals);
   if (inCycle) return raise('full', lead, '. A full re-scan is recommended so uses that matched more than one member get matched again.', true, signals);
-  if (provider) return raise('full', `${lead}; ${andList(consumers)} used it`, '. A full re-scan is recommended so what they used from it is matched again — another member may provide it.', true, signals);
+  if (provider) return raise('full', `${lead}; ${andList(consumers)} used it`, '. A full re-scan is recommended so what they used from it is matched again; another member may provide it.', true, signals);
   if (hub) return raise('full', lead, '. A full re-scan is recommended so the map and its notes are rebuilt around the members left.', true, signals);
   if (live.length && ageDays !== null && ageDays > limits.staleDays) {
     return raise('full', `${lead}, and the map is ${ageDays} days old`, '. A full re-scan is recommended over re-writing notes from old edges.', true, signals);
@@ -1376,7 +1376,7 @@ export async function deleteWorkspace(id) {
   for (const memberRow of memberRows) {
     if (retainedWorkFor(memberRow)) {
       throw err(
-        `workspace has retained uncommitted work (pipeline ${memberRow.id}); recover or discard it first — ` +
+        `workspace has retained uncommitted work (pipeline ${memberRow.id}); recover or discard it first; ` +
         'and copy any retained-work*.patch out of the workspace store before deleting, deletion removes it',
         'RETAINED_WORKTREE',
       );

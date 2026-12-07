@@ -64,9 +64,10 @@ Every finished run keeps its full record, with one tab for each part:
   lands, every stop shown; before a pull request opens its stop says what the run's PR policy does, "Not opened by
   this run · Worca default"), **Now** says what runs, one row per task or step with its time and model, and once the
   run finished its work **Result** gives the review's verdict, the tasks done, the files changed and the artifacts,
-  each a way into its tab. The **Details** strip holds the labels, cost tags, group, where the agents ran
+  each a way into its tab. The **Details** strip holds the group, where the agents ran
   (Sandbox), what it reran and, at Expert, its worktree (the line under the run's title names its project and when it
-  started); the findings, the Perspective checklists and the skills follow, each in its own card. The **Live
+  started); the findings, the Perspective checklists and the skills follow, each in its own card.
+  Under the run's state line sits the **tag line**: the tag button ("Add tags", or just the tag icon once the run has tags), then the run's tags with a key (`client:acme`), a dashed slot for each mandatory key it still lacks, and its free tags. Click the button, or a dashed slot, to set tags: each key takes one value and every change applies at once. The **Live
   workflow** card ends it (**Workflow** once the run ended): the run's workflow graph, with a switch to show or hide it
   that is remembered for every run.
 - **Task**: the task the run was started with. A run given a plan shows it first: the plan file's name, where it came
@@ -311,6 +312,11 @@ To push the branch without a PR, use **Publish** on the branch's row in **Where 
 branch has commits the remote doesn't, the same button reads **Push changes** and sends them to the remote the branch is
 already on. A branch that already has a PR never offers **Publish**. The row also says where the branch is published.
 
+A run started from a GitHub issue ends its PR description with `Closes #N`. A run started from a prompt that names
+issues of the PR's repository (the issue's link, `owner/repo#N`, or `#N` after a word such as "issue", "fixes" or
+"refs") ends it with `Refs #N` instead, which links the issues without closing them. A description that already links
+an issue gets no `Refs` line.
+
 #### Shipping from a fork
 
 If you work in a fork, set **Push remote** in the Create PR dialog to your fork and **Into** to the repository that
@@ -347,7 +353,10 @@ API: `pr: { open? }` in the `POST /api/run` body (a bad value is a 400 and start
 ### Watch PR and conflicts
 
 With **Watch PR** on, Worca reads the open PR about once a minute. A failing check, a merge conflict or requested
-change starts a fix run on the PR's branch, which pushes the fix. Review feedback is any unresolved inline thread
+change starts a fix run on the PR's branch, which pushes the fix. A failed check goes straight to a fix run: Worca
+never re-runs CI on the same commit first. When a fix is due but the branch is busy (a run is using it, or a terminal
+or action is open in the run's local copy), the watch says **Watch waiting** with the reason and starts the fix run
+once the branch is free. Review feedback is any unresolved inline thread
 or a review that requests changes from the PR author or a collaborator. A reviewer that is not a collaborator (a
 review bot, usually) counts too once its login is listed in the project's Settings under **Pull requests ›
 Reviewers that may trigger a fix**.
@@ -366,6 +375,11 @@ unreachable), Worca tries again ten minutes later.
 The reviewer list takes GitHub login names; on Bitbucket, list the account UUID (`{…}`). Azure DevOps already
 counts every reviewer.
 
+Some checks read only the PR's description and labels, not its code: on GitHub, a check from a
+`pull_request_target` workflow (a "Linked issue" check, say). No commit can fix one, so Worca never re-runs it or
+starts a fix run for it: it notes the check in the run's activity log and leaves it to you. When the PR is merged or
+closed while a fix run is still working or paused, Worca stops that run and turns Watch PR off.
+
 After a run, Worca also checks whether the branch still merges into its base. If it does, you get **Update**. If it
 conflicts, the row that needs you offers **Fix conflicts** (Advanced), with **Fix in terminal** in its menu.
 
@@ -375,6 +389,6 @@ To try Worca without spending anything, turn on **Mock mode** on New run (`--moc
 `WORCA_MOCK=1` for a whole server). The pipeline runs against a deterministic offline mock, with no `claude` and no
 tokens. It's meant for demos, development and CI.
 
-![Runs in Simple mode: three runs waiting on clarify questions under Needs you, the rest grouped by project, and a finished run's summary open — Ready to ship, 21m 32s, $4.82, +36 −0 across 4 files](screenshots/running.png)
+![Runs in Simple mode: three runs waiting on clarify questions under Needs you, the rest grouped by project, and a finished run's summary open. Ready to ship, 21m 32s, $4.82, +36 −0 across 4 files](screenshots/running.png)
 
-![The Create PR dialog for the finished run CSV export for contacts: 4 files, +36 −0, its worca-cc/ branch into main, Push remote and Into (GitHub) pickers set to origin — nimbus/nimbus-crm, a PR description previewed as What and How to test, Open as draft unticked and Watch PR ticked, Try it first with the Run, Test and Cursor buttons, and Cancel beside Create PR](screenshots/ship-it.png)
+![The Create PR dialog for the finished run CSV export for contacts: 4 files, +36 −0, its worca-cc/ branch into main, Push remote and Into (GitHub) pickers set to origin; nimbus/nimbus-crm, a PR description previewed as What and How to test, Open as draft unticked and Watch PR ticked, Try it first with the Run, Test and Cursor buttons, and Cancel beside Create PR](screenshots/ship-it.png)

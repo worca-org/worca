@@ -209,7 +209,7 @@ test('an engine no catalog model runs shows the Models-page note and Save does n
   const { window, openSettings, posts, tick } = await boot(); await openSettings();
   const doc = window.document;
   edit(window, doc.getElementById('wsScanEngine'), 'gemini');
-  assert.equal(doc.getElementById('wsScanModelsNote').textContent, `No model in your catalog runs on ${engineLabel('gemini')} — add one on the Models page.`);
+  assert.equal(doc.getElementById('wsScanModelsNote').textContent, `No model in your catalog runs on ${engineLabel('gemini')}; add one on the Models page.`);
   const before = posts.length;
   doc.getElementById('wsScanModelsSave').click(); await tick(); await tick();
   assert.equal(posts.length, before, 'nothing posted');

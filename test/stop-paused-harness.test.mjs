@@ -294,7 +294,7 @@ test('folder: a strict resume whose copy was deleted ends with copy missing and 
   rmSync(copy, { recursive: true, force: true });
   const r = await createOrchestratorFor({ projectDir: dir, auto: true, claude: { mock: true }, resume: readPipelineForResume(id) });
   const res = await r.resume();
-  assert.equal(res.status, 'error'); assert.match(res.error, /^copy missing: .* — cannot resume$/);
+  assert.equal(res.status, 'error'); assert.match(res.error, /^copy missing: .*; cannot resume$/);
   assert.deepEqual([existsSync(join(dir, 'src')), existsSync(join(dir, 'wip.txt'))], [false, false]);
 });
 

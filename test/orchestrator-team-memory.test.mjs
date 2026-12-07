@@ -123,7 +123,7 @@ test('team notes only ("only"): the plain local notes stay out of both copies, t
   const after = seen.slice(seen.findIndex((x) => x.key === 'implementer') + 1);
   assert.ok(after.length && after.every((x) => !x.project.includes('ci-trap.md') && !x.project.includes('private.md')), `frozen: ${JSON.stringify(seen)}`);
   const log = await readFile(join(orch.getState().pipelineDir, RUN_LOG_FILE), 'utf8');
-  assert.match(log, /team memory: Project teamonly loads team notes only — 2 local note\(s\) not loaded/);
+  assert.match(log, /team memory: Project teamonly loads team notes only: 2 local note\(s\) not loaded/);
   await drainTeamMemoryFlushes();
   assert.ok(branchFiles(bare, TEAM_MEMORY_BRANCH).includes(`${TEAM_NOTES_REL}/ci-trap.md`), 'the run\'s note is shared');
   assert.equal((await readMemory(memoryRoot(), projectScope(key), 'ci-trap'))?.meta.source, `run:${orch.pipeline.id}`, 'and in the store');

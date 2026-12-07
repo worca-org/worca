@@ -850,7 +850,7 @@ const tabWalk = async (n) => {
 };
 
 // ---- A6: export to a tracker (boards 26–31), in mock mode: jira-source linked with one connection; the shim's canned export
-// answers (SHOP — Shop web, Story, tickets SHOP-123, 124, …, doneStatus Done). This server runs in this process, so a Ready
+// answers (SHOP: Shop web, Story, tickets SHOP-123, 124, …, doneStatus Done). This server runs in this process, so a Ready
 // feature is made straight in the store, and a tracker that cannot be reached is the shim's answer swapped for one op
 // (setMockSourceResponses; `{}` puts the canned answers back without restarting the ticket numbers). Runs alone with --only=a6.
 if (!ONLY_A61 && !ONLY_9C) {
@@ -890,9 +890,9 @@ if (!ONLY_A61 && !ONLY_9C) {
       const items = [...t.parentElement.querySelectorAll('[role="menuitem"], [role="separator"]')].map((x) => (x.getAttribute('role') === 'separator' ? '—' : x.textContent));
       return items.join('|') === 'Save to specs/|Copy Markdown|Download .md|—|Export to Jira…|Export setup…'; })()`), 15000));
   await openExportMenu();
-  check('A6 board 26: the first export opens Set up export for shop; the selects load SHOP — Shop web, Story and the priorities',
+  check('A6 board 26: the first export opens Set up export for shop; the selects load SHOP: Shop web, Story and the priorities',
     await until(() => A.evalJs(`(() => { const d = ${DLG}; if (!d) return false; const sel = (u) => d.querySelector('[data-ui="' + u + '"]');
-      return d.querySelector('h2')?.textContent === 'Set up export for shop' && sel('setup-project')?.selectedOptions[0]?.textContent === 'SHOP — Shop web'
+      return d.querySelector('h2')?.textContent === 'Set up export for shop' && sel('setup-project')?.selectedOptions[0]?.textContent === 'SHOP: Shop web'
         && sel('setup-type')?.selectedOptions[0]?.textContent === 'Story' && sel('setup-prio')?.options.length === 5 && !sel('setup-save').disabled; })()`), 15000));
   check('A6 D20: an export dialog on a desktop makes every other child of <body> inert', await othersInert());
   await shot('a6-board26-setup');
@@ -1183,9 +1183,9 @@ if (!ONLY_A6 && !ONLY_9C) {
       && document.activeElement === d.querySelector('h2') && d.querySelectorAll('[role="radiogroup"] input').length === 4; })()`)) && (await othersInert()), 15000));
   // D3: the pick opens on the export setup's project (SHOP after the A6 section) or on All projects (no setup: --only=a61). Pick SHOP
   // in the Jira project select as a user does, so the count line below names it either way.
-  check('A6.1 D3: the Jira project select offers SHOP — Shop web; picking it lists "Recently updated in SHOP"',
+  check('A6.1 D3: the Jira project select offers SHOP: Shop web; picking it lists "Recently updated in SHOP"',
     await until(() => A.evalJs(`(() => { const d = ${DLG}; const p = d?.querySelector('[data-ui="pick-project"]'); const o = p && p.querySelector('option[value="SHOP"]');
-      if (!o || o.textContent !== 'SHOP — Shop web') return false;
+      if (!o || o.textContent !== 'SHOP: Shop web') return false;
       if (p.value !== 'SHOP') { p.value = 'SHOP'; p.dispatchEvent(new Event('change')); }
       return d.querySelector('.req-import-status')?.textContent === 'Recently updated in SHOP' && d.querySelectorAll('[role="radiogroup"] input').length === 4; })()`),
     15000));

@@ -63,6 +63,7 @@ export function ruleSummary(rule, workflowNames = {}) {
   if (f.excludeLabels?.length) bits.push(`not ${f.excludeLabels.join(', ')}`);
   if (f.triggerLabel) bits.push(`trigger label “${f.triggerLabel}”`);
   if (f.allowLogins?.length) bits.push(`also @${f.allowLogins.join(', @')}`);
+  if (f.untrustedLabels?.length) bits.push(`${f.untrustedLabels.join(', ')} only with the trigger label`);
   const o = rule.options || {};
   if (o.comments) bits.push('re-runs on comments');
   const quiet = typeof o.debounceMinutes === 'number' ? o.debounceMinutes : o.comments ? 3 : 0;

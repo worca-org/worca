@@ -464,7 +464,7 @@ test('copilotAskSupport: every lockdown flag must be in --help', POSIX, async ()
   assert.deepEqual(await copilotAskSupport({ bin }), {});
   const old = join(dir, 'copilot-old');
   writeFileSync(old, `#!/bin/sh\ncat <<'EOF'\nUsage: copilot [options]\n      --disable-builtin-mcps\n      --available-tools-x\nEOF\n`, { mode: 0o755 });
-  assert.match((await copilotAskSupport({ bin: old })).refusal, /this copilot has no --available-tools, --disallow-temp-dir, --no-custom-instructions, --additional-mcp-config to lock a chat down — update the GitHub Copilot CLI to 1\.0\.100 or newer/);
+  assert.match((await copilotAskSupport({ bin: old })).refusal, /this copilot has no --available-tools, --disallow-temp-dir, --no-custom-instructions, --additional-mcp-config to lock a chat down; update the GitHub Copilot CLI to 1\.0\.100 or newer/);
 });
 
 test('preflight: a missing binary refuses the run; a working one passes', POSIX, async () => {

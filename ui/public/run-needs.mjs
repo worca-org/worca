@@ -7,6 +7,7 @@ import { scopeSummaryText } from './graph/run-decor.mjs';
 import { normalizeLevel } from './ui-level.mjs';
 import { WATCH_WHY } from '../../src/shared/run-model.mjs';
 import { awayAnswersSummary } from '../../src/shared/away-mode/labels.mjs';
+import { prWatchWaiting, prWatchReasonText } from './chat/pr-watch-words.mjs';
 
 /** The case ids, most urgent first. */
 export const NEED_ORDER = Object.freeze(['question', 'kept', 'cost', 'usage-limit', 'error-pause', 'paused', 'failed', 'stopped',
@@ -130,6 +131,8 @@ function conflicts(x, pr, watch, base, adv) {
     return need('conflicts', 'warn', `This branch conflicts with ${where}. The pull request cannot merge until that is fixed.`,
       { actions: canResolvePr(watch) ? [fix('fix-conflicts', 'Merge the base branch into this pull request in a fix run, then push')] : [] });
   }
+  // Issue 1741: while its fix run holds the branch, Fix conflicts is not offered again (Re-check finishes it).
+  if (base && base.fixing) return need('conflicts', 'warn', `This branch conflicts with ${where}. A fix run is merging it in.`);
   return need('conflicts', 'warn', `This branch conflicts with ${where}.`,
     { actions: [fix('base-pipeline', 'Merge the base branch into this branch in a fix run', { minLevel: 'advanced' })] });
 }
@@ -137,7 +140,8 @@ function conflicts(x, pr, watch, base, adv) {
 function checksFailing(pr, watch) {
   const ref = str(pr.ref);
   if (!watch) return need('checks-failing', 'alert', `Checks are failing on ${ref}.`);
-  return need('checks-failing', 'alert', watch.watching ? `Checks are failing on ${ref}. Watch is on.`
+  return need('checks-failing', 'alert', prWatchWaiting(watch) ? `Checks are failing on ${ref}. Watch is waiting: ${prWatchReasonText(watch.reason)}.`
+    : watch.watching ? `Checks are failing on ${ref}. Watch is on.`
     : `Checks are failing on ${ref}. With Watch on, Worca fixes them in a fix run.`,
   { actions: [action('watch', 'switch', 'Watch', { checked: !!watch.watching })] });
 }

@@ -5,7 +5,8 @@
 // Design tab holds its stage (stage.mjs: the preview, the HUD and agents, the deck rail or film bar, Export). The two
 // halves share one picture log and one plan list. The stage lives only while its tab is on screen: `attachStage` builds
 // it into the tab and opens it from a fresh GET, `detachStage` destroys it, as the Design page's studio did on a leave.
-// Nothing runs when this file loads.
+// Only the person's view settings (viewport, zoom and scroll, slide, film time, HUD) come back, from design-memory.mjs,
+// after a version check; never the design's data. Nothing runs when this file loads.
 import { LIVE_BUILD, pinLabel } from './stage-model.mjs';
 import { createStage } from './stage.mjs';
 import { createPlanList } from './plan-list.mjs';
@@ -38,7 +39,7 @@ const enc = encodeURIComponent;
  */
 export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, sendWs = () => {}, renderMarkdown = null,
   confirm = null, prompt = null, navigate = () => {}, createChat, showStage = () => Promise.resolve(), setTitle = () => {}, headSlot = null,
-  setComposer = null, onCards = () => {}, onDeleted = null, designs: designList = [], onSwitch = null }) {
+  setComposer = null, onCards = () => {}, onDeleted = null, designs: designList = [], onSwitch = null, memory = null }) {
   const send = (msg) => { try { sendWs(msg); } catch { /* the socket is down: a hello re-subscribes */ } };
   const make = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const btn = (cls, text, attrs) => { const b = make('button', cls, text); b.type = 'button'; for (const [k, v] of Object.entries(attrs)) b.setAttribute(k, v); return b; };
@@ -50,7 +51,7 @@ export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, s
   });
   const st = { destroyed: false, design: null, status: '', chat: null, more: null, stage: null, exp: null, stageHost: null,
     busy: false, opening: null, composer: null, designs: Array.isArray(designList) ? designList.slice() : [], kindEl: null, moreBtn: null,
-    switchMenu: null };
+    switchMenu: null, onPageHide: null };
   const root = make('div', 'dz-chat dz-chat-in-chat');
   host.replaceChildren(root);
 
@@ -83,6 +84,7 @@ export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, s
   }
 
   function paintMissing(status) {
+    if (status === 404) memory?.forget(designId);
     const line = make('div', 'empty-line is-err');   // docs/design-system.md: the error line
     line.setAttribute('role', 'alert');
     const acts = make('span', 'el-acts');
@@ -163,7 +165,7 @@ export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, s
     try { onCards(); } catch { /* the Chat page's own trouble */ }   // the transcript's design cards, drawn before the dock was up
     st.more = designMoreMenu({
       doc, win, button: moreBtn, getDesign: () => st.design, fetch: fetchFn, confirm, prompt, navigate, library: true,
-      buildLive: () => OPEN_BUILD.includes(st.status), onDeleted,
+      buildLive: () => OPEN_BUILD.includes(st.status), onDeleted, onForget: (id) => memory?.forget(id),
       onRenamed: (row) => {
         if (typeof row.title !== 'string' || !row.title) return;
         st.design.title = row.title;
@@ -196,6 +198,14 @@ export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, s
     if (st.stage !== stage) return;
     if (design) { st.design = { ...st.design, ...design }; st.status = typeof design.status === 'string' ? design.status : st.status; st.exp.setReady(st.status === 'done'); }
     await stage.open(detail || { design: st.design });
+    if (st.stage !== stage) return;
+    // The view the person left, put back on the freshly opened stage; one for a design that changed since is dropped.
+    const saved = memory?.viewOf(designId);
+    if (saved && stage.restoreView(saved) === 'dropped') memory.dropView(designId);
+    if (memory) {
+      st.onPageHide = () => memory.saveView(designId, stage.viewState());
+      win.addEventListener('pagehide', st.onPageHide);
+    }
   }
 
   const ready = open();
@@ -206,6 +216,9 @@ export function createDesignStudio({ doc, win, host, designId, fetch: fetchFn, s
     const { stage, exp } = st;
     st.stage = null;
     st.exp = null;
+    // A stage that never opened has no view (null): a quick switch cannot wipe a good saved one.
+    if (stage) memory?.saveView(designId, stage.viewState());
+    if (st.onPageHide) { win.removeEventListener('pagehide', st.onPageHide); st.onPageHide = null; }
     exp?.destroy();
     stage?.destroy();
   }

@@ -416,7 +416,7 @@ test('githubReasonText: message+url, message, url, SSO and empty', () => {
   assert.equal(githubReasonText(g({ message: 'No seat', url: 'https://a.example/x' })), 'GitHub says: "No seat" (https://a.example/x)');
   assert.equal(githubReasonText(g({ message: 'No seat' })), 'GitHub says: "No seat"');
   assert.equal(githubReasonText(g({ url: 'https://a.example/x' })), 'GitHub gave a link: https://a.example/x');
-  assert.equal(githubReasonText(g({ sso: { required: true, url: 'https://a.example/sso' } })), 'single sign-on authorization is required — https://a.example/sso');
+  assert.equal(githubReasonText(g({ sso: { required: true, url: 'https://a.example/sso' } })), 'single sign-on authorization is required: https://a.example/sso');
   assert.equal(githubReasonText(g({ message: 'No seat', sso: { required: true, url: null } })), 'GitHub says: "No seat"; single sign-on authorization is required');
 });
 
@@ -442,7 +442,7 @@ test('copilotToken 401/403: stored-token text (reason appended), structured fiel
     { name: 'bare 401 is byte-identical', run: async () => {
       const f = stub([[/v2\/token$/, () => refusalRes(401, '')]]);
       await assert.rejects(copilotToken('gho_a', { fetch: f, log: () => {} }), (e) => {
-        assert.equal(e.message, 'GitHub rejected the stored token (401) — sign in again');
+        assert.equal(e.message, 'GitHub rejected the stored token (401); sign in again');
         assert.equal(e.code, 'AUTH'); assert.equal(e.status, 401); assert.equal(e.host, 'github.com');
         return true;
       });
@@ -450,7 +450,7 @@ test('copilotToken 401/403: stored-token text (reason appended), structured fiel
     { name: '403 with error_details on a tenant', run: async () => {
       const f = stub([[/v2\/token$/, () => refusalRes(403, { error_details: { message: 'No seat', url: 'https://acme.ghe.com/s' } })]]);
       await assert.rejects(copilotToken('gho_b', { fetch: f, enterpriseHost: 'acme.ghe.com', log: () => {} }), (e) => {
-        assert.ok(e.message.startsWith('GitHub rejected the stored token (403) — sign in again'));
+        assert.ok(e.message.startsWith('GitHub rejected the stored token (403); sign in again'));
         assert.match(e.message, /GitHub says: "No seat"/);
         assert.equal(e.github.message, 'No seat'); assert.equal(e.host, 'acme.ghe.com');
         return true;

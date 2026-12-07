@@ -99,7 +99,7 @@ test('an invalid layer is skipped once with a warning, never thrown (Review Focu
   } finally { console.warn = orig; }
   const capWarns = warns.filter((w) => w.includes('pipelineCostLimitUsd'));
   assert.equal(capWarns.length, 1, warns.join('\n'));
-  assert.match(capWarns[0], /^\[worca\] ignoring invalid pipelineCostLimitUsd -3 in settings\.json — the next layer applies$/);
+  assert.match(capWarns[0], /^\[worca\] ignoring invalid pipelineCostLimitUsd -3 in settings\.json; the next layer applies$/);
   assert.ok(warns.some((w) => /askMaxTurns "lots" in project settings/.test(w)), warns.join('\n'));
 });
 

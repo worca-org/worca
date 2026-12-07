@@ -704,6 +704,17 @@ export function createToolPanel({ doc, win, registry, model, getPageContext, ref
     await activate(model.get(hit.id), { focus: true });
     return model.get(hit.id);
   }
+  /** Whether the panel is open for `scope` and which tab is in front there, as the page stands NOW (the page's context
+   *  is read first, as `openIn` does: a chat that just mounted runs before the follow timer). null when the page's side
+   *  is not that scope. Read-only: it opens, hides and activates nothing. */
+  function stateIn(scope) {
+    if (!scope) return null;
+    follow();
+    const side = currentView().side;
+    if (!side || scopeKey(side) !== scopeKey(scope)) return null;
+    // `follow()` opens a panel left open on its own task, so a panel about to open counts as open.
+    return { open: st.open || !!model.isOpenAt(openKeyOf(currentView())), front: model.active(currentView()) || null };
+  }
   /** open_tab brought an open tab forward (an ask-tool-tabs frame with `focus`): EVERY page holding the tab takes
    *  `patch` (so its next mirror PUT keeps the new line instead of overwriting it, review minor 5); with `show` (the
    *  page shows that chat) it also comes forward when the panel is open. The keyboard focus stays where the person
@@ -745,6 +756,6 @@ export function createToolPanel({ doc, win, registry, model, getPageContext, ref
 
   return { root, registry, open, hide, toggle: () => (st.open ? hide() : open({ focus: true })), isOpen: () => st.open,
     showKind, toggleKind, openKind, refreshNewPage, showOverview, showSession, syncSessions, syncIcons, onContextChange, closeScope,
-    pullMirror: () => pullView(currentView()), view: () => currentView(), destroy, openIn, focusTab, pullChat, closeTab,
+    pullMirror: () => pullView(currentView()), view: () => currentView(), destroy, openIn, focusTab, pullChat, closeTab, stateIn,
     setTabState: (id, patch) => kindApi.setTabState(id, patch) };
 }

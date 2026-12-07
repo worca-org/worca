@@ -76,15 +76,15 @@ function runCardText(block) {
   const t = cardTarget(c);
   const where = t === 'none' ? 'No project' : (t === 'workspace' ? c.workspaceName || c.workspaceId : c.projectName || c.projectKey) || '';
   const branch = c.sameAsSource === true ? ` · on ${c.sourceBranch || 'the source branch'}` : c.featureBranch ? ` · branch ${c.featureBranch}` : '';
-  const lines = [`**Proposed run** — ${clip(c.title || c.brief || 'run', 120)}`,
+  const lines = [`**Proposed run**: ${clip(c.title || c.brief || 'run', 120)}`,
     // 05-2a (C16): guardrails only when the card named them; otherwise the run takes the install's default.
     `${where} · workflow ${c.workflowName || c.workflowId || 'wf_default'}${namedOf(c).includes('guardrails') && c.guardrailsId ? ` · guardrails ${c.guardrailsId}` : ''}${branch}`];
   // Plan 03 C9: a card with a plan names it after the second line; a text plan is quoted by its first sentence.
   const p = c.plan && typeof c.plan === 'object' ? c.plan : null;
   if (p) {
     const from = p.from === 'run'
-      ? (typeof p.runTitle === 'string' && p.runTitle ? ` — from "${clip(p.runTitle, 120)}"` : ` — from run ${clip(p.run, 8)}`)
-      : p.from === 'file' ? ' — in the project' : null;
+      ? (typeof p.runTitle === 'string' && p.runTitle ? `, from "${clip(p.runTitle, 120)}"` : `, from run ${clip(p.run, 8)}`)
+      : p.from === 'file' ? ', in the project' : null;
     lines.push(from === null ? `Plan: ${clip(p.first || p.name || 'plan', 200)}` : `Plan: ${clip(p.name, 120)}${from}`);
   }
   if (c.brief) lines.push(`> ${clip(c.brief, 600).replace(/\n/g, '\n> ')}`);
@@ -93,7 +93,7 @@ function runCardText(block) {
   const s = c.source && typeof c.source === 'object' ? c.source : null;
   if (s) {
     const url = typeof s.url === 'string' && /^https?:\/\/\S+$/.test(s.url) && s.url.length <= 500 ? ` · <${s.url}>` : '';
-    const own = typeof s.title === 'string' && s.title.trim() && s.title.trim() !== String(c.title || '').trim() ? ` — ${clip(s.title, 120)}` : '';
+    const own = typeof s.title === 'string' && s.title.trim() && s.title.trim() !== String(c.title || '').trim() ? `: ${clip(s.title, 120)}` : '';
     const profile = typeof s.profile === 'string' && s.profile ? ` · profile ${clip(s.profile, 40)}` : '';
     lines.push(`Task: ${clip(s.displayName || s.plugin || 'task source', 60)} ${clip(s.taskId, 80)}${own}${profile}${url}`);
   }
@@ -190,12 +190,12 @@ export function renderCardPost(block, { issue, links }) {
     return { state, text: lines.filter(Boolean).join('\n'), controls: open };
   }
   if (c.type === 'progress') {
-    return { state, text: `**Run** ${clip(c.title || c.label || c.runId || '', 120)} — ${c.status || 'tracking'}`,
+    return { state, text: `**Run** ${clip(c.title || c.label || c.runId || '', 120)}, ${c.status || 'tracking'}`,
       controls: [...(links.run && c.runId ? [{ kind: 'link', label: 'Open run', url: links.run(c.runId) }] : []), ...open] };
   }
   // Every other card (D4 last rows): visible, pending in worca, nothing executable here.
   const label = c.type === 'receipt' ? 'Change applied' : `${c.type} card`;
-  const pending = state === 'proposed' ? ` — **needs worca**: open it there to review and decide.${open.length ? '' : `\n${NO_LINK_HINT}`}` : ` — _${state}_`;
+  const pending = state === 'proposed' ? `, **needs worca**: open it there to review and decide.${open.length ? '' : `\n${NO_LINK_HINT}`}` : `, _${state}_`;
   return { state, text: `**${clip(label, 60)}**${c.note ? `: ${clip(c.note, 200)}` : ''}${pending}`, controls: open };
 }
 

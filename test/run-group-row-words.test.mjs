@@ -67,6 +67,16 @@ test('a group that needs you through another member says Run k needs you', () =>
   assert.deepEqual(got.rest, ['Total budget']);
 });
 
+test('a member whose merge back was refused says Not merged back, never Watch stopped (#1720)', () => {
+  const w = state('later-works');
+  const line = (model) => groupRowLine(clone(w, { needs: true,
+    members: w.members.map((m, i) => (i === 0 ? { ...m, needs: true, model: { ...m.model, prNeeds: true, ...model } } : m)) }), opts);
+  const refused = line({ notMergedBack: { reason: 'conflict' } });
+  assert.equal(refused.lead, 'Run 1 needs you');
+  assert.deepEqual(refused.rest, ['Not merged back']);
+  assert.deepEqual(line({}).rest, ['Watch stopped']);
+});
+
 test('groupPrNumber: group PR, one member PR, two', () => {
   assert.equal(groupPrNumber(state('in-review')), 1812);
   const w = state('later-works');

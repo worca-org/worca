@@ -10,7 +10,7 @@ const card = (tabId, id, title, o = {}) => ({ tab: tabId, id, title, min: 'simpl
 
 export const TABS = Object.freeze([
   tab('general', 'General', { alts: ['preferences', 'options', 'configuration', 'config'] }),
-  tab('tags', 'Labels & cost tags', { alts: ['labels', 'tags', 'cost centres', 'tagging'] }),
+  tab('tags', 'Tags', { alts: ['labels', 'label', 'cost tags', 'cost tag', 'tags', 'keys', 'cost centres', 'tagging'] }),
   tab('presets', 'Presets', { min: 'advanced', alts: ['run presets', 'templates', 'saved setups'] }),
   tab('runs', 'Runs', { alts: ['pipeline', 'run options'] }),
   tab('automations', 'Automations', { min: 'advanced', flag: 'gitAutomations', alts: ['git events', 'auto-handle', 'triggers', 'issues', 'webhook'] }),
@@ -32,8 +32,8 @@ export const CARDS = Object.freeze([
   card('general', 'about-card', 'About', { alts: ['version', 'update', 'licence', 'license'] }),
   card('general', 'security-card', 'Security', { min: 'advanced', alts: ['security', 'sandbox', 'sandboxed', 'broker', 'agent users', 'allow-list', 'hardened box', 'box image', 'posture'] }),
   card('general', 'secret-vault-card', 'Secret vault', { flag: 'secretVault', alts: ['vault', 'secrets', 'keychain', 'credential manager', 'secret service', 'encryption', 'keys'] }),
-  card('tags', 'tag-dims-settings-card', 'Cost tags', { alts: ['cost dimensions', 'tags', 'tagging'] }),
-  card('tags', 'labels-settings-card', 'Labels', { flag: 'runLabels', alts: ['label', 'tags', 'categories'] }),
+  card('tags', 'tag-dims-settings-card', 'Keys', { alts: ['cost tags', 'cost dimensions', 'dimensions', 'keys', 'tags', 'tagging'] }),
+  card('tags', 'labels-settings-card', 'Free tags', { flag: 'runLabels', alts: ['labels', 'label', 'free tags', 'tags', 'categories'] }),
   card('runs', 'budget-settings-card', 'Budget & cost limits', { alts: ['budget', 'cost', 'spend', 'money', 'limit', 'cap', 'price'] }),
   card('runs', 'night-settings-card', 'Away mode', { min: 'advanced', alts: ['night', 'overnight', 'unattended', 'away', 'autopilot'] }),
   card('runs', 'smart-naming-settings-card', 'Smart run naming', { alts: ['title', 'branch name', 'naming', 'rename'] }),

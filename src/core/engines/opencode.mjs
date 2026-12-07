@@ -179,7 +179,7 @@ const OPENCODE_ENV_PREFIXES = ['OPENCODE_'];
 /** The opt-in that lets a spawn without a model run on OpenCode's own default (possibly a free OpenCode Zen model). */
 export const OPENCODE_DEFAULT_MODEL_OPT_IN = 'WORCA_OPENCODE_ALLOW_DEFAULT_MODEL';
 const defaultModelAllowed = () => envFlag(OPENCODE_DEFAULT_MODEL_OPT_IN);
-const DEFAULT_MODEL_RISK = `OpenCode would pick its own default model, which can be a free OpenCode Zen model that sends the code to opencode.ai — set a model, or set ${OPENCODE_DEFAULT_MODEL_OPT_IN}=1 in worca's environment to allow it`;
+const DEFAULT_MODEL_RISK = `OpenCode would pick its own default model, which can be a free OpenCode Zen model that sends the code to opencode.ai; set a model, or set ${OPENCODE_DEFAULT_MODEL_OPT_IN}=1 in worca's environment to allow it`;
 
 /** The OpenCode session in a stored session id, or null when the id is not OpenCode's. */
 export function opencodeSessionOf(sessionId) {
@@ -719,7 +719,7 @@ export const OPENCODE_SIGNED_OUT_HINT = 'run `opencode auth login`, or set a pro
  */
 export function opencodePreflight({ bin = opencodeDefaultBin(), timeoutMs = 15000, envScrub, envAllowlist, defaultModel } = {}) {
   const allowed = defaultModelAllowed();
-  const signedOut = { warning: `no provider credentials in the agent's environment — only OpenCode Zen's free models (opencode.ai) will run; ${OPENCODE_SIGNED_OUT_HINT}` };
+  const signedOut = { warning: `no provider credentials in the agent's environment; only OpenCode Zen's free models (opencode.ai) will run; ${OPENCODE_SIGNED_OUT_HINT}` };
   const { env } = composeSpawnEnv({ envScrub, envAllowlist, prefixes: OPENCODE_ENV_PREFIXES });
   const run = (args) => new Promise((resolve) => {
     execCli(OPENCODE_CLI, bin, args, { timeout: timeoutMs, env: { ...env, OPENCODE_DISABLE_AUTOUPDATE: '1' } }, (err, stdout, stderr) => resolve({ err, stdout, stderr }));
@@ -763,7 +763,7 @@ const refusedVariants = new Set();
 const LOG_CAUSE_RE = /\bmessage=failed\b.*?\berror="([^"]+)"/;
 /** Log chatter that repeats a failure already reported: streamed, never the error detail. */
 const isBenignStderr = (line) => /message="share subscriber failed"/.test(line);
-const FREE_TIER_NOTE = 'OpenCode Zen\'s free models refuse a run without the shell tool — the guardrail set denies the whole shell (a bare Bash rule); pick a model of another provider, or a set without it';
+const FREE_TIER_NOTE = 'OpenCode Zen\'s free models refuse a run without the shell tool; the guardrail set denies the whole shell (a bare Bash rule); pick a model of another provider, or a set without it';
 
 /** The checkout's own instruction files, by absolute path (OPENCODE_DISABLE_PROJECT_CONFIG turns their discovery off). */
 const instructionFiles = (cwd) => OPENCODE_INSTRUCTION_FILES.map((f) => join(cwd, f)).filter((p) => existsSync(p));
@@ -783,9 +783,9 @@ export async function runOpencodeProcess({
   if (signal?.aborted) { const e = new Error('aborted'); e.name = 'AbortError'; throw e; }
   // A chat (askLockdown): OPENCODE_ASK_LOCKDOWN, on a model it names (never OpenCode's default, never OpenCode Zen).
   const ask = !!askLockdown;
-  if (sandbox === 'read-only' && !ask) throw new Error(`${bin}: OpenCode has no verified read-only mode — a read-only job runs on Claude instead`);
+  if (sandbox === 'read-only' && !ask) throw new Error(`${bin}: OpenCode has no verified read-only mode; a read-only job runs on Claude instead`);
   if (ask && !(typeof model === 'string' && model.trim())) throw new Error(`${bin}: a chat on OpenCode needs a model`);
-  if (ask && OPENCODE_ZEN_RE.test(model)) throw new Error(`${bin}: OpenCode Zen's free models refuse a chat (it has no shell) — pick a model of another provider`);
+  if (ask && OPENCODE_ZEN_RE.test(model)) throw new Error(`${bin}: OpenCode Zen's free models refuse a chat (it has no shell); pick a model of another provider`);
   if (!(typeof model === 'string' && model.trim()) && !defaultModelAllowed()) throw new Error(`${bin}: refusing to start OpenCode without a model: ${DEFAULT_MODEL_RISK}`);
   // The major decides the argv (--standalone, no --variant/--pure), the normalizer's sub-agent lifecycle and the
   // sub-session export command; a recent reading is reused (opencodeVersion).
@@ -804,10 +804,10 @@ export async function runOpencodeProcess({
     return err;
   };
 
-  if (major >= 2 && effort && !(typeof model === 'string' && model.trim())) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] opencode: effort ${effort} is not applied — OpenCode 2 takes it on the model id, and this spawn names no model` });
+  if (major >= 2 && effort && !(typeof model === 'string' && model.trim())) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] opencode: effort ${effort} is not applied; OpenCode 2 takes it on the model id, and this spawn names no model` });
 
   let session = opencodeSessionOf(resumeSessionId);
-  if (resumeSessionId && !session) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] opencode: stored session ${JSON.stringify(String(resumeSessionId).slice(0, 12))}… is not an OpenCode session — starting a fresh one` });
+  if (resumeSessionId && !session) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] opencode: stored session ${JSON.stringify(String(resumeSessionId).slice(0, 12))}… is not an OpenCode session; starting a fresh one` });
 
   let realCwd = cwd;
   try { realCwd = realpathSync(cwd); } catch { /* not there: the spawn says so */ }
@@ -918,7 +918,7 @@ export async function runOpencodeProcess({
   if (major >= 2 && model) {
     const known = [variant, idVariantOf(spawnModel)].find((v) => v && refusedVariants.has(`${bareModel(model)}#${v}`));
     if (known) {
-      safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] opencode: ${bareModel(model)} takes no "${known}" variant — running without it` });
+      safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] opencode: ${bareModel(model)} takes no "${known}" variant; running without it` });
       variant = null;
       spawnModel = bareModel(model);
     }
@@ -957,7 +957,7 @@ export async function runOpencodeProcess({
       const f = normalizer.finish();
       if (err?.name !== 'AbortError') {
         const lead = f.error && /Unexpected server error/i.test(f.error) && sniffed.cause ? sniffed.cause : f.error;
-        if (lead && !String(err.message).includes(lead)) err.message = `${bin}: ${lead} — ${err.message}`;
+        if (lead && !String(err.message).includes(lead)) err.message = `${bin}: ${lead}: ${err.message}`;
         if (f.error) err.errorClass = strongestClass(err.errorClass ?? null, classifyOpencodeError({ name: f.errorName, type: f.errorType, statusCode: f.statusCode, message: f.error }));
         if (/free tier can only be used/i.test(String(f.error)) && rules.permission.bash === 'deny') err.message += ` (${FREE_TIER_NOTE})`;
       }
@@ -1008,7 +1008,7 @@ export async function runOpencodeProcess({
         ...(errorText ? { errorText } : {}), ...(parsed.costUsd ? { costUsd: parsed.costUsd } : {}) });
       closed.add(toolUseId);
     });
-    if (missed.length) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] opencode: could not read sub-agent session(s) ${missed.join(', ')} — their tool calls and cost are not counted` });
+    if (missed.length) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] opencode: could not read sub-agent session(s) ${missed.join(', ')}; their tool calls and cost are not counted` });
     return { costUsd, usage, closed };
   };
 
@@ -1024,7 +1024,7 @@ export async function runOpencodeProcess({
       const idVariant = idVariantOf(spawnModel);
       if ((variant || idVariant) && major >= 2 && OPENCODE_VARIANT_UNAVAILABLE_RE.test(String(err?.message || ''))) {
         if (spawnModel) refusedVariants.add(`${bareModel(spawnModel)}#${variant || idVariant}`);
-        safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] opencode: ${bareModel(spawnModel) || 'the model'} takes no "${variant || idVariant}" variant — retrying without it` });
+        safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] opencode: ${bareModel(spawnModel) || 'the model'} takes no "${variant || idVariant}" variant; retrying without it` });
         variant = null;
         if (idVariant) spawnModel = bareModel(spawnModel);
         out = await attempt(session);
@@ -1032,7 +1032,7 @@ export async function runOpencodeProcess({
         throw err;
       } else {
         // A resumed session OpenCode no longer knows (before any event): one fresh attempt, said out loud.
-        safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] opencode: session ${session.slice(0, 16)}… is gone — starting a fresh one` });
+        safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] opencode: session ${session.slice(0, 16)}… is gone; starting a fresh one` });
         session = null;
         out = await attempt(null);
       }
@@ -1072,11 +1072,11 @@ export function opencodeAskSupport({ bin = opencodeDefaultBin(), timeoutMs = 150
       noteOpencodeVersion(bin, stdout);
       const v = VERSION_RE.exec(String(stdout));
       const n = v ? v.slice(1).map(Number) : null;
-      if (!n) return resolve({ refusal: `could not tell what ${bin} is (${String(stdout).trim() || '(no version)'}) — a chat needs OpenCode ${OPENCODE_ASK_MIN_VERSION} or newer (1.x) or ${OPENCODE_ASK_MIN_V2} or newer (2.x)` });
+      if (!n) return resolve({ refusal: `could not tell what ${bin} is (${String(stdout).trim() || '(no version)'}); a chat needs OpenCode ${OPENCODE_ASK_MIN_VERSION} or newer (1.x) or ${OPENCODE_ASK_MIN_V2} or newer (2.x)` });
       const is2 = n[0] >= 2;
       const min = (is2 ? OPENCODE_ASK_MIN_V2 : OPENCODE_ASK_MIN_VERSION).split('.').map(Number);
       const older = n[0] < min[0] || (n[0] === min[0] && (n[1] < min[1] || (n[1] === min[1] && n[2] < min[2])));
-      resolve(older ? { refusal: `this ${bin} is ${v[0]}; a chat needs OpenCode ${min.join('.')} or newer (${is2 ? '2.x' : '1.x'}) — update it (npm i -g ${is2 ? '@opencode/cli@latest' : 'opencode-ai@1'})` } : {});
+      resolve(older ? { refusal: `this ${bin} is ${v[0]}; a chat needs OpenCode ${min.join('.')} or newer (${is2 ? '2.x' : '1.x'}); update it (npm i -g ${is2 ? '@opencode/cli@latest' : 'opencode-ai@1'})` } : {});
     });
   });
 }

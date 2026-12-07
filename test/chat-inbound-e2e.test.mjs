@@ -113,7 +113,7 @@ test('a live run is visible and a gate answered from chat clears pendingQuestion
     await inject('/approve *e-77');
     assert.deepEqual(answered, [['gate-7', { decision: 'continue' }]]);
     assert.equal(runs.get('run-e2e-77').pendingQuestion, null, 'resolvePending cleared the card');
-    assert.match(lastReplyText(), /approved — continuing/);
+    assert.match(lastReplyText(), /approved; continuing/);
   } finally {
     runs.delete('run-e2e-77');
   }

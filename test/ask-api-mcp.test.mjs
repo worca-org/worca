@@ -222,7 +222,7 @@ test('mcp card: Apply adds the definition only and posts the event; Decline writ
   assert.ok(JSON.parse(readFileSync(await serversFile(), 'utf8')).manual.github);
   assert.equal(await setsHold('manual:github'), false, 'applying adds the server to no set');
   assert.match((await eventOf(a.threadId)).text, /^\[worca event\] mcp card \S+ applied; "Add MCP server github \(stdio\)"/);
-  assert.ok((await noticeOf(a.threadId))[0].startsWith('Applied — '));
+  assert.ok((await noticeOf(a.threadId))[0].startsWith('Applied: '));
   assert.equal((await post(`/api/ask/threads/${a.threadId}/cards/${a.cardId}`, { state: 'applied' })).status, 409, 'applied once');
   await idle();
 

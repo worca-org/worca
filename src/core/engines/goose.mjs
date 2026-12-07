@@ -179,7 +179,7 @@ export function gooseMcpDirect(servers) {
     for (const [k, v] of Object.entries(srv.env && typeof srv.env === 'object' ? srv.env : {})) {
       if (!ENV_NAME_RE.test(k) || typeof v !== 'string') continue;
       const had = seen.get(k.toUpperCase());
-      if (had && had[1] !== v) throw new Error(`MCP servers declare ${had[0]} with different values — on Windows goose hands its servers one shared environment`);
+      if (had && had[1] !== v) throw new Error(`MCP servers declare ${had[0]} with different values; on Windows goose hands its servers one shared environment`);
       seen.set(k.toUpperCase(), [k, v]);
       env[k] = v;
     }
@@ -387,7 +387,7 @@ export async function runGooseProcess({
 } = {}) {
   if (signal?.aborted) { const e = new Error('aborted'); e.name = 'AbortError'; throw e; }
   const ask = !!askLockdown;
-  if (sandbox === 'read-only' && !ask) throw new Error(`${bin}: Goose has no verified read-only mode — a read-only job runs on Claude instead`);
+  if (sandbox === 'read-only' && !ask) throw new Error(`${bin}: Goose has no verified read-only mode; a read-only job runs on Claude instead`);
   if (ask && platform === 'win32') throw new Error(`${bin}: a chat on Goose is not verified on Windows`);
   if (ask && gooseChatModelProblem(model)) throw new Error(`${bin}: ${model} cannot run a chat on Goose: ${gooseChatModelProblem(model)}`);
   const secrets = Array.isArray(redactValues) ? redactValues : [];
@@ -400,7 +400,7 @@ export async function runGooseProcess({
   };
 
   let session = gooseSessionOf(resumeSessionId);
-  if (resumeSessionId && !session) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] goose: stored session ${JSON.stringify(String(resumeSessionId).slice(0, 12))}… is not a Goose session — starting a fresh one` });
+  if (resumeSessionId && !session) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] goose: stored session ${JSON.stringify(String(resumeSessionId).slice(0, 12))}… is not a Goose session; starting a fresh one` });
 
   // A relayed chat runs goose as the person's agent user (agent-user.mjs), which cannot write worca's home: its chat home
   // is a worca folder in that user's own home (as a relayed chat on another engine reads that user's own config), which
@@ -429,7 +429,7 @@ export async function runGooseProcess({
     const all = doc && typeof doc.mcpServers === 'object' && doc.mcpServers ? doc.mcpServers : {};
     const problems = gooseMcpProblems(all);
     const skip = new Set(problems.map((p) => p.name));
-    if (skip.size) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] MCP servers not attached on goose — ${problems.map((p) => `${p.name} (${p.reason})`).join(', ')}` });
+    if (skip.size) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] MCP servers not attached on goose; ${problems.map((p) => `${p.name} (${p.reason})`).join(', ')}` });
     // A chat: the child of each server gets the real HOME back (the chat runs goose in a home of its own) and the spawn
     // env (the command bridge token, SSH_AUTH_SOCK, the web search key) by reference.
     const refNames = ask ? [...new Set([...Object.keys(cleanRunEnv(runSpawnEnv) || {}), ...(envAllowlist || []).filter((k) => typeof process.env[k] === 'string' && process.env[k] !== '')])] : [];
@@ -512,7 +512,7 @@ export async function runGooseProcess({
       if (capped && !signal?.aborted) throw turnCap();
       const f = normalizer.finish();
       if (f.error && f.error !== NO_COMPLETE && err?.name !== 'AbortError') {
-        err.message = `${bin}: ${f.error} — ${err.message}`;
+        err.message = `${bin}: ${f.error}: ${err.message}`;
         err.errorClass = strongestClass(err.errorClass ?? null, classifyGooseError(f.error));
       }
       err.sawSession = sawSession;
@@ -522,7 +522,7 @@ export async function runGooseProcess({
     const final = normalizer.finish();
     if (capped && !signal?.aborted) throw turnCap();
     if (final.error) throw Object.assign(new Error(`${bin}: ${final.error}`), { errorClass: classifyGooseError(final.error), sawSession });
-    if (final.turnLimit) throw Object.assign(new Error(`${bin}: goose stopped at its own turn limit before finishing (GOOSE_MAX_TURNS) — raise it, or split the task`), { sawSession });
+    if (final.turnLimit) throw Object.assign(new Error(`${bin}: goose stopped at its own turn limit before finishing (GOOSE_MAX_TURNS); raise it, or split the task`), { sawSession });
     return { final, sessionName, exitCode: res.code };
   };
 
@@ -534,7 +534,7 @@ export async function runGooseProcess({
       // A resumed session goose no longer knows (before any event): one fresh attempt, said out loud.
       // A chat's is the turn's to handle (ask/turn.mjs resumeNotFound: it retries from history).
       if (ask || !session || err?.sawSession || err?.name === 'AbortError' || !GOOSE_RESUME_NOT_FOUND_RE.test(String(err?.message || ''))) throw err;
-      safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] goose: session ${session.slice(0, 24)}… is gone — starting a fresh one` });
+      safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] goose: session ${session.slice(0, 24)}… is gone; starting a fresh one` });
       session = null;
       out = await attempt(null);
     }
@@ -566,9 +566,9 @@ export function gooseAskSupport({ bin = gooseDefaultBin(), timeoutMs = 15000 } =
     const n = (/(\d+)\.(\d+)\.(\d+)/.exec(v.out) || []).slice(1).map(Number);
     const min = GOOSE_ASK_MIN_VERSION.split('.').map(Number);
     const older = n.length !== 3 || n[0] < min[0] || (n[0] === min[0] && (n[1] < min[1] || (n[1] === min[1] && n[2] < min[2])));
-    if (older) return { refusal: `this ${bin} is ${v.out.trim() || 'of an unknown version'}; a chat needs goose ${GOOSE_ASK_MIN_VERSION} or newer — update it` };
+    if (older) return { refusal: `this ${bin} is ${v.out.trim() || 'of an unknown version'}; a chat needs goose ${GOOSE_ASK_MIN_VERSION} or newer; update it` };
     const h = await run(['run', '--help']);
-    return /--no-profile/.test(h.out) ? {} : { refusal: `this ${bin} has no --no-profile to lock a chat down — update goose to ${GOOSE_ASK_MIN_VERSION} or newer` };
+    return /--no-profile/.test(h.out) ? {} : { refusal: `this ${bin} has no --no-profile to lock a chat down; update goose to ${GOOSE_ASK_MIN_VERSION} or newer` };
   })();
 }
 

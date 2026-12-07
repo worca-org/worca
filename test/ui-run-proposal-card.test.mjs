@@ -444,6 +444,29 @@ test('a branch needed: Pick a branch, the warning line, Start aria-disabled; a p
   assert.equal('syncBeforeStart' in c.rec.starts[0], false, 'a local pick leaves the sync to the project');
 });
 
+// #1854 (dev's fix on the card this one replaced): a choice of one is no choice.
+test('a branch needed in a project with one branch: it is picked and Start is on; two branches wait; Auto picks nothing', async () => {
+  const ask = { ...DEFAULTS, chatSourceBranch: { mode: 'require', source: 'project', needs: [{ key: 'shareloom-app-0a1b2c3d', name: 'shareloom-app' }] } };
+  const one = () => ({ status: 'ok', branches: ['main'], current: 'main' });
+  const c = await paint({ ...PROJECT_CARD, sourceBranch: null }, { runDefaults: () => ask, branchesOf: one });
+  await settle();
+  assert.equal(c.q('.rpc-pick-branch').textContent, 'main');
+  assert.equal(c.q('.rpc-extra'), null, 'no "Pick a branch" line');
+  assert.equal(c.q('.rpc-start').getAttribute('aria-disabled'), null);
+  click(c.q('.rpc-start'));
+  await settle();
+  assert.equal(c.rec.starts[0].sourceBranch, 'main');
+  const two = await paint({ ...PROJECT_CARD, sourceBranch: null }, { runDefaults: () => ask });
+  await settle();
+  assert.equal(two.q('.rpc-pick-branch').textContent, 'Pick a branch', 'two branches: the person picks');
+  assert.equal(two.q('.rpc-start').getAttribute('aria-disabled'), 'true');
+  const auto = await paint({ ...PROJECT_CARD, sourceBranch: null }, { branchesOf: one });
+  await settle();
+  click(auto.q('.rpc-start'));
+  await settle();
+  assert.equal(auto.rec.starts[0].sourceBranch, undefined, 'Auto follows the checked-out branch: no named pick');
+});
+
 // #1820: a failed defaults read holds nothing back; the server checks the source branch again at Start.
 test('the branch gate: Start waits while it loads; a failed defaults read asks for nothing, and Start still sends no branch', async () => {
   let answer;

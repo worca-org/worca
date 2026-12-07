@@ -3,7 +3,7 @@
 // under "one pull request at the end" ends. Re-exported by run-sequences.mjs. A function declaration: the server reads it
 // while this module may still be loading (F5).
 import { appendAuditById, persistPrState, readPipelineExtras, readPipelineStateById, readPrState } from '../../../src/core/artifacts.mjs';
-import { watchablePrUrl } from '../../../src/core/forge.mjs';
+import { forgeOfPrUrl } from '../../../src/core/forge.mjs';
 import { byActor } from '../../../src/core/identity.mjs';
 import { setWatch } from '../../../src/core/pr-watch.mjs';
 import { NO_WORK } from '../../../src/core/pr-auto-finish.mjs';
@@ -26,7 +26,7 @@ function summaryOf(readExtras, pipelineId) {
  */
 export async function openSequencePr(view, { actor = null, draft = false, onDraftFallback = null } = {}, deps = {}) {
   const x = { readState: readPipelineStateById, readPipelineExtras, readPrState, prTargetFor, createRunPr, createPrWithDraftRetry,
-    persistPrState, appendAuditById, setWatch, watchablePrUrl, broadcast, prWatchFrame, kickPrWatch, ...deps };
+    persistPrState, appendAuditById, setWatch, forgeOfPrUrl, broadcast, prWatchFrame, kickPrWatch, ...deps };
   const done = [...(view.members || [])].filter((m) => m.state === 'done' && m.run && !m.plans).sort((a, b) => a.position - b.position);
   const states = new Map(done.map((m) => [m.run, x.readState(m.run)]));
   const head = [...done].reverse().find((m) => { const b = states.get(m.run)?.branch; return !!(b && b.feature && b.branchKept !== false); });
@@ -46,7 +46,7 @@ export async function openSequencePr(view, { actor = null, draft = false, onDraf
     x.persistPrState(m.run, { url, number: out.pr.number ?? null, state: out.pr.state || 'OPEN' });
     x.appendAuditById(m.run, `Shipped with its run sequence as one PR${byActor(actor)}: ${url}`, { actor });
   }
-  if (!out.pr.existed && x.watchablePrUrl(url)) {   // a PR a person already opened keeps its own Watch state
+  if (!out.pr.existed && x.forgeOfPrUrl(url)) {   // a PR a person already opened keeps its own Watch state
     const pipelineId = out.pipelineIdForPr || head.run;
     try {
       x.setWatch({ prUrl: url, pipelineId, memberKey: '', pushRemote: out.pushRemote || 'origin', enabled: true, enabledBy: actor });

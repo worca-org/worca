@@ -32,7 +32,7 @@ test('Delete\'s confirm names what goes and what stays', () => {
   assert.equal(c.title, 'Delete 1 run permanently?');
   assert.match(c.message, /Deletes the run records, their files and local branches\./);
   assert.match(c.message, /Keeps remote branches, pull requests and their cost in Statistics/);
-  assert.match(c.message, /Skipped 1 still running — stop it first: b\./);
+  assert.match(c.message, /Skipped 1 still running; stop it first: b\./);
   assert.match(c.message, /no undo/);
 });
 
@@ -53,7 +53,7 @@ test('Archive and Delete take any interrupted run; Stop never does; a paused run
     assert.equal(bulkVerdict('delete', t), 'apply', t.id);
     assert.equal(bulkVerdict('stop', t), 'skip', `${t.id}: an interrupted run is never stopped`);
   }
-  assert.deepEqual(planBulk('stop', [parked]).skip.map((t) => t.reason), ['interrupted — resume it first']);
+  assert.deepEqual(planBulk('stop', [parked]).skip.map((t) => t.reason), ['interrupted; resume it first']);
   const paused = T('p', 'paused', { status: 'paused', pipelineId: 'p' });
   assert.equal(bulkVerdict('archive', paused), 'skip');
   assert.equal(bulkVerdict('delete', paused), 'skip');

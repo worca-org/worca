@@ -248,5 +248,5 @@ export function awayAnswersSummary(night) {
   const n = Math.max(0, Number(night && (perQuestion ? night.answers : night.decisions)) || 0);
   if (!n) return null;
   const m = Math.min(n, Math.max(0, Number(perQuestion ? night.checks : night.flagged) || 0));
-  return `${n} answer${n === 1 ? '' : 's'} while you were away — ${m ? `${m} to check` : 'nothing to check'}`;
+  return `${n} answer${n === 1 ? '' : 's'} while you were away, ${m ? `${m} to check` : 'nothing to check'}`;
 }

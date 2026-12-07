@@ -253,7 +253,7 @@ test('a resumed workspace whose Folder member copy was swapped for a link ends w
   const orch = createOrchestrator({ workspace: { ...opts.workspace, projects: JSON.parse(saved.row.workspace_meta).projects }, auto: true, claude: { mock: true }, resume: saved });
   const res = await orch.resume();
   assert.equal(res.status, 'error', JSON.stringify(res));
-  assert.equal(res.error, `copy missing: ${copy2} — cannot resume`);
+  assert.equal(res.error, `copy missing: ${copy2}; cannot resume`);
   assert.deepEqual(readdirSync(f2), ['notes.txt']);
 });
 

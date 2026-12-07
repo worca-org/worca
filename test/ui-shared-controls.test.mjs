@@ -141,7 +141,7 @@ test('on/off rule: every checkbox in index.html is a switch or an allowed picker
 // report-run `confirm-checkbox`, actions-view `act-cb`, widgets-input's multi-choice list). `ask-markdown.mjs`
 // only sanitises rendered task lists and emits no checkbox, so it has no entry.
 const JS_CHECKBOX_OK = [
-  ['runs-list.mjs', 'runs-check', 'picks runs'], ['label-picker.mjs', 'lp-check', 'picks labels'], ['mcp-run-picker.mjs', 'const box = (checked, keys, kind)', 'picks MCP sets'],
+  ['runs-list.mjs', 'runs-check', 'picks runs'], ['label-picker.mjs', 'lp-check', 'picks labels'], ['tag-picker.mjs', 'lp-check', 'ticks keys and values in the Runs tag filter'], ['mcp-run-picker.mjs', 'const box = (checked, keys, kind)', 'picks MCP sets'],
   ['models-view.mjs', 'mv-effort-cb', 'picks efforts'], ['models-view.mjs', 'mvx-model-cb', 'picks models'], ['bridge-view.mjs', 'mvi-cb', 'picks items'], ['bridge-view.mjs', 'mvi-all', 'picks: select every importable model'],
   ['bridge-view.mjs', 'mvi-chip', 'opt-in filters next to the list'], ['bridge-view.mjs', 'mv-conn-cap-cb', 'opt-out next to a field'],
   ['night-mode-form.mjs', 'offBox', 'No away hours opt-out'], ['night-mode-form.mjs', 'night-never', 'Never opt-out'],

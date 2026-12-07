@@ -864,7 +864,7 @@ test('#1012 a member dispatched but not started yet draws no progress at all', (
   const host = doc.createElement('div');
   host.append(...renderRunsList(doc, m));
   const row = host.querySelector('.runs-members .runs-item[data-level="member"] > a.runs-row');
-  assert.equal(row.querySelector(':scope > .runs-stage'), null, 'no four-section block');
+  assert.equal(row.querySelector('.runs-stage'), null, 'no four-section block');
   assert.equal(row.querySelector(':scope > .runs-row-prog'), null, 'no 3px line');
 });
 
@@ -1295,4 +1295,68 @@ test('a stopped run wears the stopped ring; a user group has no numbers', async 
   const user = paintRow(GROUP_ROW_STATES.find((s) => s.key === 'asks-user').item, { open: true });
   assert.deepEqual([...user.querySelectorAll('.runs-members .runs-row-title')].map((n) => /^\d+ · /.test(n.textContent)), [false, false, false]);
   assert.equal(user.querySelector(':scope > a.runs-row .runs-chain-mark').title, 'Group of runs', 'a group with no order is not called chained');
+});
+
+// ── a conflict-fix run is a round of the run it resolves (marker by: 'resolve') ──
+const resolveMk = (n, extra = {}) => ({ pipelineId: 'ba22d7fd', round: n, request: 'Resolve conflicts with dev', by: 'resolve', ...extra });
+test('resolve rounds: a finished and a live conflict-fix run fold under the origin; its line names the request; a plain run is unchanged', () => {
+  const done = histIt('res2', { title: 'Resolve conflicts with dev: Route swallowed step failures', roundOf: resolveMk(2), run: { status: 'done', round: resolveMk(2) } });
+  const origin = histIt('ba22d7fd', { title: 'Route swallowed step failures', run: { status: 'done' } });
+  const m = buildRunsModel({ history: [origin, done], now: NOW });
+  assert.deepEqual(rowsOf(m).map((r) => [r.pipelineId, (r.rounds || []).map((rd) => [rd.n, rd.pipelineId])]), [['ba22d7fd', [[2, 'res2']]]]);
+  const lv = liveIt('run3', { pipelineId: 'res3', roundOf: resolveMk(3), run: { status: 'running', branch: { roundOf: resolveMk(3) } } });
+  const m2 = buildRunsModel({ history: [origin, done], live: [lv], now: NOW });
+  assert.deepEqual(rowsOf(m2).map((r) => [r.pipelineId, r.rounds.map((rd) => rd.n)]), [['ba22d7fd', [3, 2]]], 'the live fix run joins the stack, not a Running row');
+  assert.equal(rowsOf(m2)[0].rounds[0].request, 'Resolve conflicts with dev');
+  const plain = buildRunsModel({ history: [origin, histIt('other')], now: NOW });
+  assert.deepEqual(rowsOf(plain).map((r) => [r.pipelineId, r.rounds]), [['ba22d7fd', undefined], ['other', undefined]]);
+});
+test('resolve rounds: an archived origin keeps a live fix run as an orphan stack and drops a finished one', () => {
+  const ids = new Set(['ba22d7fd']);
+  const done = histIt('res2', { roundOf: resolveMk(2), run: { status: 'done', round: resolveMk(2) } });
+  assert.equal(rowsOf(buildRunsModel({ history: [done], archivedIds: ids, now: NOW })).length, 0);
+  const lv = liveIt('run3', { pipelineId: 'res3', roundOf: resolveMk(3), run: { status: 'running', branch: { roundOf: resolveMk(3) } } });
+  const m = buildRunsModel({ history: [done], live: [lv], archivedIds: ids, now: NOW });
+  assert.deepEqual(rowsOf(m).map((r) => r.pipelineId), ['res3']);
+});
+
+test('resolve rounds: a working conflict-fix run names its request in the Running line, the group line and the list line', () => {
+  const mk = resolveMk(3, { pipelineId: 'ba22d7fd' });
+  const run = { status: 'running', steps: [{ nodeId: 'n_impl', status: 'start' }], active: [{ nodeId: 'n_impl' }], branch: { roundOf: mk } };
+  const live = [liveIt('run9', { pipelineId: 'res3', roundOf: mk, run })];
+  const top = buildRunsModel({ live, history: [ORIGIN], now: NOW });
+  assert.equal(rowsOf(top).find((r) => r.pipelineId === 'ba22d7fd').roundsLine, 'Running · Round 3 · Resolve conflicts with dev');
+  const grp = buildRunsModel({ live, history: HIST947, groups: [FEATURE], now: NOW });
+  const g = grp.sections[0].rows[0];
+  assert.equal(g.members.find((x) => x.pipelineId === 'ba22d7fd').roundsLine, 'Running · Round 3 · Resolve conflicts with dev');
+  assert.equal(listLine(g, { section: 'running' }), 'Run 3 of 3 · Round 3 · Resolve conflicts with dev');
+});
+
+test('tag filter: key, value, AND across keys, with labels; a group stays when a member passes', () => {
+  const history = [histIt('h1', { tags: ['client:acme', 'team:web'], labels: ['hotfix'] }), histIt('h2', { tags: ['client:globex'] }), histIt('h3')];
+  const keys = (o) => keysOf(buildRunsModel({ history, now: NOW, ...o })).sort();
+  assert.deepEqual(keys({ tags: ['client'] }), ['hist:worca-00000002/h1', 'hist:worca-00000002/h2']);
+  assert.deepEqual(keys({ tags: ['client:acme'] }), ['hist:worca-00000002/h1']);
+  assert.deepEqual(keys({ tags: ['client:acme', 'client:globex'] }), ['hist:worca-00000002/h1', 'hist:worca-00000002/h2']);
+  assert.deepEqual(keys({ tags: ['client', 'team:api'] }), []);
+  assert.deepEqual(keys({ tags: ['client'], labels: ['hotfix'] }), ['hist:worca-00000002/h1']);
+  const g = { id: 'grp_t', groupKind: 'user', title: 'Tagged', members: [
+    { position: 1, title: 'A', pipelineId: 'h1', kind: 'hist', run: { status: 'done' } },
+    { position: 2, title: 'B', pipelineId: 'h3', kind: 'hist', run: { status: 'done' } }] };
+  assert.deepEqual(keysOf(buildRunsModel({ history, groups: [g], tags: ['team:web'], now: NOW })), ['chain:grp_t']);
+});
+
+test('no live member state draws a stage block or a line under its row: working, paused and needs-you', () => {
+  const base = { steps: [{ nodeId: 'n' }], active: ['n'], stepper: { auto: { status: 'deciding' } } };
+  for (const [name, run] of [['working', { ...base, status: 'running' }], ['paused', { ...base, status: 'paused' }],
+    ['needs you', { ...base, status: 'running', pendingQuestion: { questions: [{ id: 'q1', question: 'Which?' }] } }]]) {
+    const chain = { id: `p:cns-${name}`, groupKind: 'chain', title: 'Chain', members: [{ position: 1, pipelineId: 'p1', runId: 'r1', kind: 'live', run }] };
+    const m = buildRunsModel({ live: [liveIt('r1', { pipelineId: 'p1', run })], groups: [chain], now: NOW });
+    const host = doc.createElement('div');
+    host.append(...renderRunsList(doc, m));
+    assert.equal(host.querySelector('.runs-stage'), null, name);
+    assert.equal(host.querySelector('.run-prog-marks'), null, name);
+    assert.equal(host.querySelector('.runs-row-prog'), null, `${name}: no 3px line`);
+    assert.ok(host.querySelector('.runs-members .runs-item[data-level="member"] > .runs-pick > :is(.status-ring, .status-dot)'), `${name}: its mark says the state`);
+  }
 });

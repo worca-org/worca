@@ -145,7 +145,7 @@ test('the footer: Project, Starts from, Pull request one, at the end; a chain le
   assert.deepEqual(facts(mount('failed', { facts: { sourceBranch: 'dev', pr: { open: 'none', mode: 'one' } } }).root).at(-1), 'Pull request none');
   assert.deepEqual(facts(mount('later-works', { facts: { sourceBranch: 'dev', pr: { open: 'draft', mode: 'one' } } }).root), ['Project worca', 'Starts from dev']);
   const labelled = mount('later-works', { labels: ['hotfix'] }).root;
-  assert.deepEqual(facts(labelled), ['Project worca', 'Labels hotfix']);
+  assert.deepEqual(facts(labelled), ['Project worca', 'Tags hotfix']);
   assert.equal(labelled.querySelector('[data-fact="labels"] button'), null, 'read-only');
 });
 

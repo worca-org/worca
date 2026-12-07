@@ -56,11 +56,13 @@ servers, skills, commands, its own title and suggestions, any engine). What the 
   the row, and the gear (the Lead and Builders models, Build fast, Pictures, Sound) between the model and the mic. Send stays the chat's own: the message goes
   to the chat with the pins on screen, and the chat's agent works on the design with the design tools.
 - **The Design tab of the tool panel shows the design**, beside the chat: the preview, the HUD with its agents,
-  the deck rail or the film bar, and **Export**. It opens when the chat opens or when the chat starts a design. Its
+  the deck rail or the film bar, and **Export**. It opens the first time a chat shows a design, or when the chat starts one. After that the chat keeps it as you left it, open or closed, with the same tab in front. Its
   icon shows on a chat with a design only, first after the Overview, and it needs no project (a design with No
   project has one too). With no project, Terminal, Files and Browser work in the design's own folder (its sections,
   tokens and shell). Design is a tab like the others: it shows in the tab row with its icon, and Shift-click on its
-  icon or the + opens another (each shows the same stage). Closed, the preview is gone until it opens again;
+  icon or the + opens another (each shows the same stage). Closed, the preview is gone; it is built again when the tab opens, from the design's latest state, with your view
+  (viewport, zoom and scroll, slide, film position, HUD) as you left it in this browser. If the design changed since (a new
+  round, another canvas or slide count), it shows from the start. A view is not restored over a build that is running.
   **Point at the page** opens it.
 - **A new design starts from the Chat home's Design tab.** A format card arms the composer with a chip and shows the
   same gear as the design start beside it (the models, Build fast and Pictures); the design start has "What should we
@@ -297,7 +299,7 @@ page: no script runs in a document, so nothing is drawn by code.
   its own design system), and otherwise worca's own look: Poppins and JetBrains Mono on worca's warm neutrals, with
   the fonts in the design's `assets/worca/` folder (both under the SIL Open Font License, whose text sits beside
   them). The lead writes which one it followed, and why, as the first line of the design's `brand.md`:
-  `Look source: worca — nothing in the brief or the project names a style`. worca checks that line before any part
+  `Look source: worca; nothing in the brief or the project names a style`. worca checks that line before any part
   is built. Without it, or with `project` when no project was picked, the lead gets one try to fix it, and then the
   round fails.
 - **Print.** The page size and margins, a page number in the corner and the title at the top of every page after

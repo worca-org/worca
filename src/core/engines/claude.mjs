@@ -101,7 +101,7 @@ export function buildSettingsPayload(permissionRules, { hostGuard = false, extra
   // are normal and stay quiet.
   if (!hasRules && permissionRules && typeof permissionRules === 'object'
       && Object.values(permissionRules).some((a) => a != null && !Array.isArray(a))) {
-    console.warn('[worca] guardrails: permissionRules is malformed (deny/allow/ask must be arrays of strings) — ignoring it; this spawn carries NO permission rules');
+    console.warn('[worca] guardrails: permissionRules is malformed (deny/allow/ask must be arrays of strings); ignoring it; this spawn carries NO permission rules');
   }
   // A8: a Requirements file read's guard (file-read-guard.mjs): every tool, fail-closed; the user settings cannot turn it off.
   // Any value but null/undefined goes to readGuardHookEntry, which throws unless it is an absolute path: never a silent no-guard.
@@ -612,7 +612,7 @@ export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, perm
     // to CLI flag/env precedence — so the env var alone would otherwise be dead.
     const wireModel = safeModelEnv?.ANTHROPIC_MODEL || model;
     if (wireModelDropped && wireModel === model) {
-      console.warn(`[worca] model ${JSON.stringify(model ?? '')}: configured wire model was dropped (unresolved/empty) — using the catalog id`);
+      console.warn(`[worca] model ${JSON.stringify(model ?? '')}: configured wire model was dropped (unresolved/empty); using the catalog id`);
     } else if (wireModel !== model) {
       console.warn(`[worca] model ${JSON.stringify(model ?? '')}: wire model ${JSON.stringify(wireModel)}`);
     }

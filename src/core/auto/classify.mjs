@@ -275,7 +275,7 @@ export function checkShapeModels(shape, models, { requireModel = false } = {}) {
     } else if (t.effort !== undefined) {
       issues.push({ code: 'EFFORT_WITHOUT_MODEL', message: `stage "${st.id}": an effort needs a model`, stageId: st.id });
     } else if (requireModel) {
-      issues.push({ code: 'MISSING_MODEL', message: `stage "${st.id}": needs a model — this install has no default model (Claude Code is not signed in)`, stageId: st.id });
+      issues.push({ code: 'MISSING_MODEL', message: `stage "${st.id}": needs a model; this install has no default model (Claude Code is not signed in)`, stageId: st.id });
     }
   }
   return issues;

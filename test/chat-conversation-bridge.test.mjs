@@ -674,7 +674,7 @@ test('live status restart sweep: a status left working becomes Interrupted, or t
   const B = liveBridge();
   B.msgs.push(B.reply({ status: 'error', text: '', blocks: [{ kind: 'notice', text: 'interrupted by restart' }] }));
   await B.bridge.reconcile(c);
-  assert.deepEqual(B.editsOf(id).map((p) => p.message.body[0].value), ['⏹️ Interrupted — send your message again.']);
+  assert.deepEqual(B.editsOf(id).map((p) => p.message.body[0].value), ['⏹️ Interrupted; send your message again.']);
   assert.equal(B.posts.filter((p) => !p.options).length, 0, 'no second "the reply failed" post');
   assert.deepEqual(C.listStatuses(c.id), []);
   await B.bridge.reconcile(c);

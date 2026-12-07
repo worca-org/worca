@@ -38,12 +38,12 @@ test('upstreamMessage/upstreamCode: OpenRouter\'s metadata.raw rides along; a nu
   await checkRows([
     { name: 'upstreamMessage: OpenRouter\'s metadata.raw rides along with the generic message; plain bodies are unchanged', run: async () => {
       const m = upstreamMessage(RATE_LIMITED);
-      assert.match(m, /^Provider returned error — qwen\/qwen3\.8-27b:free is temporarily rate-limited upstream/);
+      assert.match(m, /^Provider returned error: qwen\/qwen3\.8-27b:free is temporarily rate-limited upstream/);
       assert.equal(upstreamMessage(JSON.stringify({ error: { message: 'bad key' } })), 'bad key');
       assert.equal(upstreamMessage('plain text'), 'plain text');
       // metadata.raw may itself be a JSON string from the provider: its message is used.
       assert.equal(upstreamMessage(JSON.stringify({ error: { message: 'Provider returned error', metadata: { raw: '{"error":{"message":"model overloaded"}}' } } })),
-        'Provider returned error — model overloaded');
+        'Provider returned error: model overloaded');
       // Capped: a provider can put a whole HTML page in raw.
       assert.ok(upstreamMessage(JSON.stringify({ error: { message: 'x', metadata: { raw: 'y'.repeat(5000) } } })).length <= 600);
     } },
@@ -65,7 +65,7 @@ test('mapUpstreamError on a 403: a policy refusal becomes a 400 leading with the
       const e = mapUpstreamError(403, HARNESS_ONLY, { provider: 'openai' });
       assert.equal(e.status, 400, 'never a 403 to the CLI');
       assert.equal(e.body.error.type, 'invalid_request_error');
-      assert.match(e.body.error.message, /^openai: refused \(403\) — thinkingmachines\/inkling:free is only available on agentic harnesses/);
+      assert.match(e.body.error.message, /^openai: refused \(403\): thinkingmachines\/inkling:free is only available on agentic harnesses/);
       assert.doesNotMatch(e.body.error.message, /authentication/);
       assert.equal(classifyError(new Error(e.body.error.message)), null, 'permanent: never retried');
     } },

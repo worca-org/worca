@@ -21,7 +21,7 @@ Custom range. It shows:
 - Pipelines finished and PRs merged
 
 Below the tiles, the *Spend per* and *Runs per* charts break it down by hour, day or month, with runs split into
-finished, stopped and failed. You can filter or split spend by person, or by tag (see [Cost tags](#cost-tags)), and
+finished, stopped and failed. You can filter or split spend by person, or by tag (see [Tags with a key](#tags-with-a-key)), and
 export the split as CSV. More in [Statistics](statistics.md).
 
 Spend is in the account menu: click your avatar at the foot of the sidebar. Its spend card shows **Spent** and
@@ -60,10 +60,10 @@ checker then adds "the cost of some checks is not known".
 
 Team caps live in [Team policy](team-policy.md).
 
-![Statistics on a range with several days of data — Spent, Saved, Pipeline spend, Chat, Time worked, Pipelines finished and PRs merged tiles above the Spend per day and Runs per day charts, with the Everyone and grouping filters](screenshots/stats.png)
+![Statistics on a range with several days of data: Spent, Saved, Pipeline spend, Chat, Time worked, Pipelines finished and PRs merged tiles above the Spend per day and Runs per day charts, with the Everyone and grouping filters](screenshots/stats.png)
 
-## Cost tags
+## Tags with a key
 
 Tags let you see what spend went where, for example per client. A tag is a `key:value` pair such as `client:acme`.
-You add tags on the **New run** page, on run pages and on Ask run cards, or with `--tag` on the CLI. **Settings › Labels & cost
-tags** can make some tags mandatory. Statistics and Team metrics then show spend **By tag**.
+You add tags on the **New run** page, on run pages and on Ask run cards, or with `--tag` on the CLI. **Settings › Tags › Keys**
+can make some keys mandatory. Statistics and Team metrics then show spend **By tag**.

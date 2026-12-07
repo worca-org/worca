@@ -233,7 +233,7 @@ test('POST publish refuses an Azure fork with 422 before anything is pushed, lik
   assert.equal(r.status, 422);
   const j = await r.json();
   assert.equal(j.kind, 'unsupported');
-  assert.match(j.error, /forks\) are not supported yet — push to origin/);
+  assert.match(j.error, /forks\) are not supported yet; push to origin/);
   assert.equal(pushes(seen).length, 0, 'nothing was pushed');
 }));
 

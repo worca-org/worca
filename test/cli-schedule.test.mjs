@@ -89,7 +89,7 @@ test('--tag is stored normalised on the ticket, so the scheduled run carries it 
 test('--every freezes a --file prompt and creates a repeating schedule', async () => {
   const r = await run(['--project', proj, '--file', 'task.md', '--every', 'weekdays 02:00', '--overlap', 'queue', '--max-failures', '2', '--until', '2030-01-01']);
   assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /Scheduled sch_[0-9a-f]{8} — Every weekday at 02:00, until 2030-01-01 \(Europe\/Berlin\)/);
+  assert.match(r.stdout, /Scheduled sch_[0-9a-f]{8}: Every weekday at 02:00, until 2030-01-01 \(Europe\/Berlin\)/);
   const [s] = listSchedules();
   assert.equal(s.overlap, 'queue');
   assert.equal(s.maxFailures, 2);
@@ -103,7 +103,7 @@ test('--every freezes a --file prompt and creates a repeating schedule', async (
 test('--every with a step and a time range prints the sub-daily sentence', async () => {
   const r = await run(['--project', proj, '--prompt', 'Poll', '--every', '15m 09:00-18:00 weekdays']);
   assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /Scheduled sch_[0-9a-f]{8} — Every 15 minutes, 09:00–18:00, weekdays \(Europe\/Berlin\)/);
+  assert.match(r.stdout, /Scheduled sch_[0-9a-f]{8}: Every 15 minutes, 09:00–18:00, weekdays \(Europe\/Berlin\)/);
   const c = await run(['--project', proj, '--prompt', 'x', '--cron', '*/30 9-17 * * 1-5']);
   assert.match(c.stdout, /Every 30 minutes, 09:00–17:30, weekdays/);
 });
@@ -144,7 +144,7 @@ test('worca schedule: list, show, move, skip, pause, resume, run-now, cancel, lo
   assert.match((await run(['schedule', 'cancel', s.id])).stdout, /Deleted the repeating schedule/);
   assert.equal((await run(['schedule', 'show', 'zzzz'])).code, 2);
   assert.equal((await run(['schedule', 'frobnicate'])).code, 2);
-  assert.match((await run(['schedule', 'help'])).stdout, /worca schedule — manage scheduled runs/);
+  assert.match((await run(['schedule', 'help'])).stdout, /worca schedule: manage scheduled runs/);
   assert.match((await run(['--help'])).stdout, /--at <when>/);
 });
 

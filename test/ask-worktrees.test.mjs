@@ -145,7 +145,7 @@ test('global cap: opening frees the oldest clean checkout of an idle chat; chang
   await open(t3.id);
   assert.equal(getAskWorktree(newer.threadId, newer.worktreeId), null);
   const t4 = createThread(); threads.push(t4);
-  await assert.rejects(() => open(t4.id), /global worktree cap reached \(15\) — every checkout belongs to a chat active in the last hour or has changes/);
+  await assert.rejects(() => open(t4.id), /global worktree cap reached \(15\): every checkout belongs to a chat active in the last hour or has changes/);
   assert.ok(existsSync(join(dirty.path, 'notes.txt')));
 
   for (const tt of threads) await removeThreadWorktrees(tt.id);

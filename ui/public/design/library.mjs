@@ -215,7 +215,7 @@ export function keepStart(id, start) { starts.set(id, start); }
  *   navigate?: (hash: string) => void, buildLive?: () => boolean, onRenamed?: (row: object) => void}} deps
  * @returns {{destroy: () => void}}
  */
-export function designMoreMenu({ doc, win, button, getDesign, fetch: fetchFn, confirm, prompt, navigate, buildLive, onRenamed, onDeleted = null, library = false }) {
+export function designMoreMenu({ doc, win, button, getDesign, fetch: fetchFn, confirm, prompt, navigate, buildLive, onRenamed, onDeleted = null, onForget = null, library = false }) {
   const make = (tag, cls, text) => {
     const n = doc.createElement(tag);
     if (cls) n.className = cls;
@@ -334,7 +334,9 @@ export function designMoreMenu({ doc, win, button, getDesign, fetch: fetchFn, co
       const res = await send(designUrl(d), { method: 'DELETE' });
       if (destroyed) return;
       if (res.ok) {
-        // In its chat: the chat stays, without the design (onDeleted); else `#design`, every design.
+        // What the browser remembered of the design goes first (onForget), then in its chat: the chat stays, without the
+        // design (onDeleted); else `#design`, every design.
+        try { onForget?.(d.id); } catch { /* the memory is a convenience */ }
         if (typeof onDeleted === 'function') onDeleted(); else navigate?.('#design');
         return;
       }

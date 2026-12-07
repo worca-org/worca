@@ -10,7 +10,7 @@ Everyone taking part in this project is expected to follow the
 [Code of Conduct](CODE_OF_CONDUCT.md). Report unacceptable behavior to
 [conduct@worca.dev](mailto:conduct@worca.dev).
 
-> Just want to **use** Worca? You don't need this repo at all — install it from
+> Just want to **use** Worca? You don't need this repo at all; install it from
 > npm as described in the [install guide](docs/install.md).
 
 ## The two branch lines
@@ -22,17 +22,17 @@ This repository hosts two product lines that **never converge**:
 | `dev` (default) | Worca 1.x | Pure Node.js | [`@worca/app`](https://www.npmjs.com/package/@worca/app) |
 | `master` | worca-cc 0.x | Python + Node dashboard | `worca-cc` (PyPI), `@worca/ui` (npm) |
 
-**All new contributions target `dev`.** Nothing is ported between the lines —
+**All new contributions target `dev`.** Nothing is ported between the lines;
 don't cherry-pick commits, skills, or docs across them.
 
 ## Development setup
 
 Requirements:
 
-- **Node.js >= 22.19.0** — required by the built-in `node:sqlite` store and undici 8. Run
+- **Node.js >= 22.19.0**: required by the built-in `node:sqlite` store and undici 8. Run
   `nvm use` to pick up the bundled `.nvmrc` (Node 24): CI, the release and the Docker image all run
   that major, and CI's fast tests also run the exact floor and the newest LTS.
-- The **`claude` CLI** on your `PATH` — only for real (non-mock) pipeline runs.
+- The **`claude` CLI** on your `PATH`; only for real (non-mock) pipeline runs.
   Everything else, including the full test suite, works without it.
 
 ```bash
@@ -55,7 +55,7 @@ npm run cli -- --project <dir> --prompt "<task>"   # CLI pipeline run
 
 Development state stays out of your real Worca home: set `WORCA_HOME` to point
 the SQLite database and artifact store at a throwaway directory (the test and
-smoke scripts already do this — `.worca-cc-test` / `.worca-cc-smoke`).
+smoke scripts already do this: `.worca-cc-test` / `.worca-cc-smoke`).
 
 ### Trying a change a Worca run made
 
@@ -81,7 +81,7 @@ database and runs its startup sweeps against your real runs. To commit fixes on
 
 ## Mock mode
 
-The whole pipeline runs **fully offline** — no `claude` spawn, no tokens — with
+The whole pipeline runs **fully offline** (no `claude` spawn, no tokens) with
 a deterministic mock that still produces real artifact files:
 
 ```bash
@@ -259,7 +259,7 @@ pipeline agent behavior belong in `agents/`.
 
 ## UI levels
 
-The web UI has an interface mode — **Simple**, **Advanced**, **Expert** — that
+The web UI has an interface mode (**Simple**, **Advanced**, **Expert**) that
 decides how much is on screen. Anything you add to `ui/public/` that a user can
 see needs a level. [`docs/ui-levels.md`](docs/ui-levels.md) has the questions
 that decide it, the few rules the mode never breaks (a blocking prompt is never
@@ -287,7 +287,7 @@ graduate and remove one: [`docs/feature-flags.md`](docs/feature-flags.md).
   [`.github/scripts/pr-context.cjs`](.github/scripts/pr-context.cjs).
 - Branch from `dev`, open the PR with **base `dev`**.
 - PRs are integrated with **merge commits** (no squash, no rebase-merge).
-- Once a PR is under review, **never rebase or force-push it** — reviewers'
+- Once a PR is under review, **never rebase or force-push it**, reviewers'
   context must stay valid. To pick up newer `dev`, **merge `dev` into your
   branch** instead.
 - Stacked PRs are fine: base the child PR on the parent's branch

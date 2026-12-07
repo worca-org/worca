@@ -56,7 +56,7 @@ test('update preview: honoured delta, red lines naming sets, and applying it', a
   await run('git', ['init', '-q', '-b', 'main', repo]);
   await commit({ mcpServers: { jira: JIRA1, sentry: SENTRY, legacy: LEGACY } });
   const [consent, receipt] = (await cli('install', 'acme-tools', '--repo', repo, '--yes')).split('\ninstalled:\n');
-  const jiraLine = /^ {2}MCP server: jira \(stdio\) — node <plugin-dir>\/mcp\/jira\.mjs$/m;
+  const jiraLine = /^ {2}MCP server: jira \(stdio\): node <plugin-dir>\/mcp\/jira\.mjs$/m;
   assert.match(consent, jiraLine, 'the CLI install consent lists MCP servers before it asks');
   assert.match(receipt, jiraLine, 'the CLI receipt lists them too');
   put('sets', {
@@ -76,9 +76,9 @@ test('update preview: honoured delta, red lines naming sets, and applying it', a
     'a description change is not a red line');
   assert.deepEqual(d.mcpLines, [
     { red: false, text: 'new MCP server: linear' },
-    { red: true, text: 'MCP SERVER REMOVED: legacy — leaves General with its values, secrets and test results' },
-    { red: true, text: 'MCP SERVER CHANGED: jira — secrets held in Billing, Team · acme/platform — follows the new default in General, Team · acme/platform' },
-    { red: true, text: 'jira: new required field Project — skipped in General, Shop, Team · acme/platform until filled' },
+    { red: true, text: 'MCP SERVER REMOVED: legacy; leaves General with its values, secrets and test results' },
+    { red: true, text: 'MCP SERVER CHANGED: jira; secrets held in Billing, Team · acme/platform; follows the new default in General, Team · acme/platform' },
+    { red: true, text: 'jira: new required field Project; skipped in General, Shop, Team · acme/platform until filled' },
   ]);
 
   const doc = new JSDOM('<!doctype html><body></body>').window.document;

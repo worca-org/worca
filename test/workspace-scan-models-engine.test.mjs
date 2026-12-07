@@ -51,7 +51,7 @@ test('validator per engine: a model the engine runs, its efforts, and agent fiel
   bad({ ...CODEX, engine: 42 }, /engine must be one of/);
   bad({ ...CODEX, scanModel: 'claude-sonnet-5' }, /does not run on OpenAI Codex/);
   bad({ ...CODEX, scanModel: 'dual-max', scanEffort: 'xhigh' }, /does not offer effort "xhigh" on OpenAI Codex/);
-  bad({ ...CODEX, agentModel: 'sonnet' }, /project agents on OpenAI Codex run on the scan model — leave it empty/);
+  bad({ ...CODEX, agentModel: 'sonnet' }, /project agents on OpenAI Codex run on the scan model; leave it empty/);
   bad({ ...CODEX, agentEffort: 'high' }, /agentEffort: project agents on OpenAI Codex .* leave it empty/);
   bad({ engine: 'claude', ...CLAUDE_PICK, agentModel: 'gpt-5.5' }, /agentModel must be one of sonnet \| opus \| fable/);
   bad({ ...CODEX, scanEffort: 'turbo' }, /scanEffort must be one of/, null);

@@ -96,7 +96,7 @@ test('signInRefusalText: one item per source', () => {
   const labels = { 'claude-opus-5-5': 'Opus 5.5' };
   const item = (source, extra = {}) => ({ nodeId: 'n_roles', node: 'Plan Review', model: 'claude-opus-5-5', source, ...extra });
   const text = (b) => signInRefusalText([b], labels);
-  const frame = (where) => `Claude Code isn't signed in, and ${where} names Opus 5.5, which needs it — pick a model routed through a provider on the Models page, or sign in (run \`claude\`, then /login)`;
+  const frame = (where) => `Claude Code isn't signed in, and ${where} names Opus 5.5, which needs it; pick a model routed through a provider on the Models page, or sign in (run \`claude\`, then /login)`;
   assert.equal(text(item('run')), frame("this run's pick for Plan Review"));
   assert.equal(text(item('project')), frame("the project's pick for Plan Review"));
   assert.equal(text(item('legacy')), frame('Models › Jobs › Steps › Plan Review'));
@@ -110,7 +110,7 @@ test('signInRefusalText: one item per source', () => {
   assert.equal(text(item('project', { role: 'Product' })), frame("the project's pick for Plan Review · Product"));
   assert.equal(text({ model: 'claude-opus-5-5', source: 'runModel' }), frame("the run's model"));
   assert.equal(signInRefusalText([item('slot'), item('slot', { role: 'Product' })], labels),
-    "Claude Code isn't signed in, and Models › Jobs › Steps › Plan Review names Opus 5.5; Models › Jobs › Helper jobs › Second-opinion reviewer names Opus 5.5, which need it — pick a model routed through a provider on the Models page, or sign in (run `claude`, then /login)");
+    "Claude Code isn't signed in, and Models › Jobs › Steps › Plan Review names Opus 5.5; Models › Jobs › Helper jobs › Second-opinion reviewer names Opus 5.5, which need it; pick a model routed through a provider on the Models page, or sign in (run `claude`, then /login)");
 });
 
 test('factoryModelsPayload: the Claude steps and the two Models-page helpers', () => {

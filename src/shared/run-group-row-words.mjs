@@ -70,7 +70,7 @@ function needsLine(row) {
   if (m === row.model.current && !m.prNeeds) return null;
   const who = mb.plans ? 'The planning run' : `Run ${memberRunNumber(row, mb) || members(row).indexOf(mb) + 1}`;
   const rounds = mb.rounds && mb.rounds.length ? `${mb.rounds.length} ${mb.rounds.length === 1 ? 'round' : 'rounds'}` : '';
-  if (m.prNeeds) return { lead: `${who} needs you`, rest: compact([m.pr && m.pr.needsYou ? m.pr.word : 'Watch stopped', rounds]) };
+  if (m.prNeeds) return { lead: `${who} needs you`, rest: compact([m.notMergedBack ? 'Not merged back' : m.pr && m.pr.needsYou ? m.pr.word : 'Watch stopped', rounds]) };
   if (m.state === 'needs-you') return { lead: `${who} needs you`, rest: [] };
   if (m.state === 'paused') return { lead: `${who} paused`, rest: compact([PAUSE_WORDS[mb.run && mb.run.pauseReason] || '']) };
   return m.state === 'failed' ? { lead: `${who} failed`, rest: [] } : null;
@@ -135,7 +135,7 @@ export function groupRowLine(row, { time = '', at = () => '' } = {}) {
     default: {
       // D5: a member's live fix round names itself: "Run 3 of 3 · Round 9 · merge dev in".
       const rd = cur.model.state === 'working' ? cur.model.round : null;
-      if (rd) return { lead: `Run ${k} of ${total}`, rest: compact([`Round ${rd.n}`, rd.by === 'watch' ? String(rd.request || '') : '']) };
+      if (rd) return { lead: `Run ${k} of ${total}`, rest: compact([`Round ${rd.n}`, rd.by === 'watch' || rd.by === 'resolve' ? String(rd.request || '') : '']) };
       return { lead: `Run ${k} of ${total}`, rest: compact([cur.title ? String(cur.title) : '']) };
     }
   }

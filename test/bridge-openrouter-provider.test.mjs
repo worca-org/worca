@@ -144,7 +144,7 @@ test('providerReadiness: an OpenRouter entry\'s key state, and why it is not rea
   const run = (setup, upstream, check) => async () => withSandbox(async () => { await setup(); check(providerReadiness(upstream)); });
   await withoutOpenRouterKey(() => checkRows([
     { name: 'no key anywhere: set the OpenRouter key', run: run(async () => {}, entry({ baseUrl: OR }), (r) => assert.deepEqual(r,
-      { ok: false, reason: 'no_key', message: 'provider openai: no API key — set the OpenRouter key under Models › Providers' })) },
+      { ok: false, reason: 'no_key', message: 'provider openai: no API key; set the OpenRouter key under Models › Providers' })) },
     { name: 'block ${OPENROUTER_KEY} unset: the variable is not set', run: run(async () => { await updateOpenRouter({ apiKey: '${OPENROUTER_KEY}' }); },
       entry({ baseUrl: OR }), (r) => { assert.equal(r.ok, false); assert.match(r.message, /\$\{VAR\} is not set/); }) },
     { name: 'the entry\'s own ${OPENROUTER_KEY} unset, nothing else: the variable is not set', run: run(async () => {},
@@ -158,10 +158,10 @@ test('providerReadiness: an OpenRouter entry\'s key state, and why it is not rea
     }, entry({ baseUrl: OR }), (r) => assert.deepEqual(r, { ok: true })) },
     { name: 'block sk-or and an http://openrouter.ai/api/v1 entry: the key goes only over https', run: run(async () => { await updateOpenRouter({ apiKey: 'sk-or' }); },
       entry({ baseUrl: 'http://openrouter.ai/api/v1' }), (r) => assert.deepEqual(r,
-        { ok: false, reason: 'no_key', message: 'provider openai: the OpenRouter key goes only over https — use https://openrouter.ai/api/v1 as the model\'s base URL' })) },
+        { ok: false, reason: 'no_key', message: 'provider openai: the OpenRouter key goes only over https; use https://openrouter.ai/api/v1 as the model\'s base URL' })) },
     { name: 'another OpenAI-compatible endpoint without a key: today\'s words', run: run(async () => {
       await updateProvider('openai', { baseUrl: GATEWAY, apiKey: null });
-    }, entry({ model: 'gpt-x' }), (r) => assert.deepEqual(r, { ok: false, reason: 'no_key', message: 'provider openai: no API key — open Models › Providers' })) },
+    }, entry({ model: 'gpt-x' }), (r) => assert.deepEqual(r, { ok: false, reason: 'no_key', message: 'provider openai: no API key; open Models › Providers' })) },
   ]));
 });
 
@@ -223,8 +223,8 @@ test('handleMessages: a call over a cap queues on its own queue; the OpenRouter 
       }
       assert.deepEqual([semaphore.active('openrouter'), semaphore.queued('openrouter'), semaphore.active('openai'), semaphore.queued('openai'), held.seen.length], [1, 1, 1, 1, 2]);
       assert.deepEqual(logged, [
-        '[worca] bridge: requests queued for OpenRouter (cap 1) — raise it on the OpenRouter row under Models › Providers if this is slow',
-        '[worca] bridge: requests queued for openai (cap 1) — raise it under Models › Providers if this is slow',
+        '[worca] bridge: requests queued for OpenRouter (cap 1); raise it on the OpenRouter row under Models › Providers if this is slow',
+        '[worca] bridge: requests queued for openai (cap 1); raise it under Models › Providers if this is slow',
       ], 'one line per queue, even on one tag');
     } finally {
       held.open();
@@ -264,7 +264,7 @@ test('handleMessages: a block key in an unset ${OPENROUTER_KEY} answers not sign
     await handleMessages({ entry: { id: 'or-grok', upstream: entry() }, body: BODY, tag: 'or-unset', fetch: async () => { calls += 1; return okStream(); }, log: () => {} }, reply);
     assert.equal(reply.statusCode, 401);
     assert.equal(reply.body.error.type, 'authentication_error');
-    assert.match(reply.body.error.message, /^provider openai: not signed in — .*the API key's \$\{VAR\} is not set/);
+    assert.match(reply.body.error.message, /^provider openai: not signed in: .*the API key's \$\{VAR\} is not set/);
     assert.equal(calls, 0);
   }));
 });

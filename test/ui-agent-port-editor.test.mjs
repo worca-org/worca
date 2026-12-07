@@ -201,7 +201,7 @@ test('hints mirror the store rules VERBATIM and appear/disappear live, without b
   const plan = host.querySelectorAll('.agent-ports-in .port-row')[0];
   plan.querySelector('.pf-id').value = 'await';
   input(window, plan.querySelector('.pf-id'));
-  assert.match(hints(), /inputs: port id "await" is reserved — the engine synthesizes the await gate port on every agent node/);
+  assert.match(hints(), /inputs: port id "await" is reserved; the engine synthesizes the await gate port on every agent node/);
   plan.querySelector('.pf-id').value = 'Plan Two';
   input(window, plan.querySelector('.pf-id'));
   assert.match(hints(), /inputs: bad port id "Plan Two"/);

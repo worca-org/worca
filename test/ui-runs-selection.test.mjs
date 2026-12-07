@@ -59,7 +59,7 @@ test('a run sequence\'s waiting member is never counted for Stop or Delete: the 
   const bar = barModel([seq]);
   assert.equal(bar.stop.count, 1, 'the running member is stopped; the waiting one is left to the sequence');
   assert.equal(bar.delete.count, 0);
-  assert.equal(bar.delete.title, 'Skipped 1 still running — stop it first: Roles. Skipped 1 part of a run sequence: Invites.');
+  assert.equal(bar.delete.title, 'Skipped 1 still running; stop it first: Roles. Skipped 1 part of a run sequence: Invites.');
   // The same member alone (its row's ⋯ menu) is skipped too.
   assert.equal(barModel([rowTarget({ kind: 'sched', key: 'sched:t2', ticketId: 't2', title: 'Invites', model: waiting, run: { ticket: { sequence: true } } })]).delete.count, 0);
   // A plain chain's waiting member is still cancelled.
@@ -93,5 +93,5 @@ test('an interrupted History row offers Archive and Delete, resume point or not,
   const by = Object.fromEntries(rows.map((r) => [r.pipelineId, barModel([rowTarget(r)])]));
   assert.deepEqual([by.p1.archive.count, by.p1.delete.count, by.p1.stop.count], [1, 1, 0]);
   assert.deepEqual([by.p2.archive.count, by.p2.delete.count, by.p2.stop.count], [1, 1, 0]);
-  assert.equal(by.p2.stop.title, 'Skipped 1 interrupted — resume it first: Parked.');
+  assert.equal(by.p2.stop.title, 'Skipped 1 interrupted; resume it first: Parked.');
 });

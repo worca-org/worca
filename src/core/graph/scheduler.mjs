@@ -30,7 +30,7 @@ const TERMINAL = new Set(['done', 'error', 'skipped']);
 /** The reserved synthesized gate input: bound for readiness, never a payload, never a mode. */
 const AWAIT_ID = AWAIT_PORT.id;
 /** The §3 completion warning for a run that quiesced without reaching End (A8: ONE literal). */
-export const QUIESCENCE_WARNING = 'finished at quiescence — End not reached';
+export const QUIESCENCE_WARNING = 'finished at quiescence: End not reached';
 
 /**
  * The SECOND warning line a quiesced run gets when an output fired into nothing —
@@ -41,7 +41,7 @@ export const QUIESCENCE_WARNING = 'finished at quiescence — End not reached';
  * @param {string[]} ids sorted '<nodeId>.<portId>' list
  */
 export const quiescenceDeadEnd = (ids) =>
-  `dead-ended output${ids.length === 1 ? '' : 's'}: ${ids.join(', ')} — fired with no wire`;
+  `dead-ended output${ids.length === 1 ? '' : 's'}: ${ids.join(', ')}: fired with no wire`;
 
 function defaultMaxParallel() {
   const n = Number(process.env.WORCA_MAX_PARALLEL);
@@ -859,7 +859,7 @@ export function createScheduler(opts) {
     syncGate();
     if (!entry) return;
     if (answer !== 'another' && answer !== 'continue') {
-      failGate(entry, new Error(`unrecognised gate answer ${JSON.stringify(answer ?? null)} — expected "another" or "continue"`));
+      failGate(entry, new Error(`unrecognised gate answer ${JSON.stringify(answer ?? null)}; expected "another" or "continue"`));
       return;
     }
     const decision = answer;

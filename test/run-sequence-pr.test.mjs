@@ -144,7 +144,7 @@ function fakes({ states, prs = {}, reviews = {}, result = null } = {}) {
     persistPrState: (id, pr) => w.persisted.push([id, pr]),
     appendAuditById: (id, line) => w.audits.push([id, line]),
     setWatch: (o) => w.watched.push(o),
-    watchablePrUrl: () => true,
+    forgeOfPrUrl: () => 'github',
     broadcast: () => {}, prWatchFrame: () => ({}), kickPrWatch: () => {},
   };
   return w;

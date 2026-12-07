@@ -25,7 +25,7 @@ import { cardTarget, namedOf, runBodyFromCard, scheduleFieldsOf } from '../../..
 import { planInputOfCard } from '../../../src/shared/plan-input.mjs';
 import { proposalChips, shownChips } from '../../../src/shared/run-card-chips.mjs';
 import { scheduleShortText, workflowStepNames, splitBranchTail } from '../../../src/shared/run-card-words.mjs';
-import { SOURCE_BRANCH_TEXT, fixedBranchLabel } from '../../../src/shared/chat-source-branch.mjs';
+import { SOURCE_BRANCH_TEXT, fixedBranchLabel, soleBranchPick } from '../../../src/shared/chat-source-branch.mjs';
 import { NO_PROJECT_KEY, NO_PROJECT_NAME, NEEDS_REPO_NOTE } from '../../../src/shared/no-project.mjs';
 import { formatInstant } from '../../../src/shared/schedule/recurrence.mjs';
 import { tagsProblemText } from '../../../src/shared/tag-dimensions.mjs';
@@ -511,6 +511,7 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     const g = d && d.chatSourceBranch;
     st.gate = g && Array.isArray(g.needs) ? g : null;
     if (branchShown() && !card.sourceBranch && target === 'project' && !needsPick() && !fixedSource()) loadCurrent();
+    if (needsPick() && !st.pick) pickSole();
     paint();
   });
   need('cardOptions').then((o) => {
@@ -567,6 +568,15 @@ export function buildRunProposalCard(block, ctx, controls = registeredControls) 
     branchBlock.branches().then((b) => {
       if (st.dead || !b) return;
       if (b.current && b.current !== 'HEAD') { st.current = b.current; paint(); }
+    });
+  }
+  /** #1854: the gate needs a branch and the project has one branch: that one is picked, so Start never waits for a
+   *  choice of one. Only at the gate's read: a pick the server refused, or one an answer took back, is not made again. */
+  function pickSole() {
+    branchBlock.branches().then((b) => {
+      if (st.dead || st.pick || !b || !needsPick()) return;
+      const name = soleBranchPick({ need: true, branches: b.branches, want: '' });
+      if (name) setPick({ from: 'local', name });
     });
   }
   /** The source is one branch of one project, so the person can change it here (a workspace's are in Advanced; a run
@@ -1188,6 +1198,13 @@ export function buildRunSequenceCard(block, ctx, controls = registeredControls) 
         if (st.dead || !b || !b.current || b.current === 'HEAD') return;
         st.current = b.current;
         paint();
+      });
+    }
+    if (needsPick() && !st.pick) {   // #1854: the project's one branch is picked, as on a run's card
+      branchBlock.branches().then((b) => {
+        if (st.dead || st.pick || !b || !needsPick()) return;
+        const name = soleBranchPick({ need: true, branches: b.branches, want: '' });
+        if (name) setPick({ from: 'local', name });
       });
     }
     paint();

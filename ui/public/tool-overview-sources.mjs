@@ -135,7 +135,7 @@ function fixRows(parent, deps, known, { threadId, cost }) {
     for (const f of list) { known.add(f.runId); const snap = liveOf(rs, f); if (snap?.runId) known.add(snap.runId); }
     const last = list.at(-1);
     const snap = liveOf(rs, last);
-    return [{ key: `fixes:${parent.pipelineId}`, child: true, dot: runModel(snap?.run || { status: last.status }), text: `${list.length} auto-fixes`,
+    return [{ key: `fixes:${parent.pipelineId}`, child: true, dot: runModel(snap?.run || { status: last.status }), text: list.every((f) => f.by === 'resolve') ? `${list.length} conflict fixes` : `${list.length} auto-fixes`,
       meta: `Latest: ${statusText(snap, last)}`, title: `PR auto-fix runs of ${parent.title || parent.pipelineId}`,
       open: () => openChatRun(deps, threadId, parent, liveOf(rs, parent), parent.href || progressRoute({ runId: parent.runId, pipelineId: parent.pipelineId }, null)) }];
   }
@@ -145,8 +145,8 @@ function fixRows(parent, deps, known, { threadId, cost }) {
     if (snap?.runId) known.add(snap.runId);
     const ident = { runId: f.runId, pipelineId: f.pipelineId };
     const own = cost ? runCostLabel(f.runEngine, snap ? snap.costUsd : f.costUsd, fmtUsd, f.runEngines) : '';
-    return { key: `run:${f.pipelineId}`, child: true, dot: runModel(snap?.run || { status: f.status }), text: `Auto-fix ${f.n}`,
-      meta: [statusText(snap, f), own].filter(Boolean).join(' · '), title: `PR auto-fix run ${f.pipelineId}`,
+    return { key: `run:${f.pipelineId}`, child: true, dot: runModel(snap?.run || { status: f.status }), text: f.by === 'resolve' ? `Resolve conflicts ${f.n}` : `Auto-fix ${f.n}`,
+      meta: [statusText(snap, f), own].filter(Boolean).join(' · '), title: `${f.by === 'resolve' ? 'Conflict-fix run' : 'PR auto-fix run'} ${f.pipelineId}`,
       open: () => openChatRun(deps, threadId, f, snap, snap ? progressRoute(ident, snap) : (f.href || progressRoute(ident, null))) };
   });
 }

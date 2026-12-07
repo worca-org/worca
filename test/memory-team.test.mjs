@@ -1397,7 +1397,7 @@ test('1b: a share is checked against the branch as it is now — when that fetch
   await seeded(K, { alpha: ['About alpha', 'A.'], build: ['How to build', 'Mine.'] }, { build: { desc: 'How to build', body: 'Theirs.' } });
   const pv = await previewTeamSeed(K);
   const projectDir = mkdtempSync(join(tmp, 'no-checkout-'));   // git fetch fails here: not a repository
-  await assert.rejects(seedTeamMemory(K, [decide(pv, 'alpha', 'share')], { projectDir }), (err) => err.code === 'FETCH_FAILED' && /try again/.test(err.message));
+  await assert.rejects(seedTeamMemory(K, [decide(pv, 'alpha', 'share')], { projectDir }), (err) => err.code === 'FETCH_FAILED' && /try again/i.test(err.message));
   await assert.rejects(resolveTeamClash(K, decide(pv, 'build', 'share'), { projectDir }), (err) => err.code === 'FETCH_FAILED', 'keep mine');
   assert.deepEqual([...(await _testing.queuedNames(K))], []);
   assert.deepEqual([(await teamMemoryStatus(K)).seed.last, await readSeedOffer(K)], [null, 'pending'], 'nothing recorded');

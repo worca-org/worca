@@ -87,11 +87,11 @@ test('receipt Revert after the user changed it again: 409 CHANGED_SINCE, nothing
   assert.equal((await post('/api/settings', { theme: 'light' })).status, 200);
   const r = await cardPost(s, { state: 'reverted' });
   assert.equal(r.status, 409);
-  assert.deepEqual(await r.json(), { error: 'Changed since — not reverted', code: 'CHANGED_SINCE' });
+  assert.deepEqual(await r.json(), { error: 'Changed since: not reverted', code: 'CHANGED_SINCE' });
   assert.equal((await get('/api/settings')).theme, 'light');
   const card = store.findCard(s.threadId, s.cardId).block;
   assert.equal(card.state, 'applied');
-  assert.deepEqual(card.card.result, { code: 'CHANGED_SINCE', error: 'Changed since — not reverted' });
+  assert.deepEqual(card.card.result, { code: 'CHANGED_SINCE', error: 'Changed since: not reverted' });
   await post('/api/settings', { theme: '' });
 });
 

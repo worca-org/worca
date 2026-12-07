@@ -83,11 +83,11 @@ test('refusals: unknown key, un-ported sidecar, placeable:false', async () => {
   const ghost = GRAPH();
   ghost.nodes = ghost.nodes.map((n) => (n.id === 'n_plan' ? { ...n, key: 'ghost' } : n));
   const { id } = await writeGraphWorkflow({ ...ghost, id: 'wf_ghost' });
-  await assert.rejects(() => resolveGraph(projectDir, id, REG()), /unknown agent "ghost" — no such key in the registry/);
+  await assert.rejects(() => resolveGraph(projectDir, id, REG()), /unknown agent "ghost"; no such key in the registry/);
   const legacy = { ...REG(), planner: { ...REG().planner, inputs: undefined, outputs: undefined } };
   const { id: id2 } = await writeGraphWorkflow({ ...GRAPH(), id: 'wf_legacy' });
   await assert.rejects(() => resolveGraph(projectDir, id2, legacy),
-    /agent "planner" has no v2 ports — port its sidecar to metaVersion 2/);
+    /agent "planner" has no v2 ports; port its sidecar to metaVersion 2/);
   const scanner = GRAPH();
   scanner.nodes = scanner.nodes.map((n) => (n.id === 'n_plan' ? { ...n, key: 'workspaceScanner' } : n));
   const { id: id3 } = await writeGraphWorkflow({ ...scanner, id: 'wf_scanner' });
@@ -201,7 +201,7 @@ test('resolveGraph: a script node resolves to a script ctx (merged params, timeo
 test('resolveGraph: an unknown script key throws the registry sentence; the run gate validates with scripts', async () => {
   const { scripts } = scriptLayer();
   const { id } = await writeGraphWorkflow({ ...SCRIPT_GRAPH({ params: { cmd: 'x' } }), id: 'wf_rg_script3' });
-  await assert.rejects(resolveGraph(projectDir, id, REG(), undefined, { scripts: {} }), { message: 'unknown script "runTests" — no such key in the registry' });
+  await assert.rejects(resolveGraph(projectDir, id, REG(), undefined, { scripts: {} }), { message: 'unknown script "runTests"; no such key in the registry' });
   await assert.rejects(assertRunnableWorkflow(id, { registry: REG(), scripts: {} }), (e) => e.code === 'INVALID_GRAPH' && /unknown script "runTests"/.test(e.message));
   const live = await assertRunnableWorkflow(id, { registry: REG(), scripts });
   assert.equal(live.id, id);

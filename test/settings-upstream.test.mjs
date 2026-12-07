@@ -331,7 +331,7 @@ test('openai-responses api + reasoningEfforts capability: accepted where allowed
   assert.equal(assertModelUpstream({ provider: 'openai', api: 'openai-responses', model: 'gpt-5-codex' }).api, 'openai-responses');
   assert.throws(() => assertModelUpstream({ provider: 'anthropic', api: 'openai-responses', model: 'm' }), /cannot be driven through api openai-responses/);
   assert.throws(() => assertModelCapabilities({ reasoningEfforts: 'high' }), /reasoningEfforts must be an array of effort levels/);
-  assert.throws(() => assertModelCapabilities({ reasoningEfforts: ['turbo'] }), /reasoningEfforts: unknown level "turbo" — allowed: none, minimal, low, medium, high, xhigh, max/);
+  assert.throws(() => assertModelCapabilities({ reasoningEfforts: ['turbo'] }), /reasoningEfforts: unknown level "turbo"; allowed: none, minimal, low, medium, high, xhigh, max/);
   assert.equal(assertModelCapabilities({ reasoningEfforts: [] }), undefined);
   assert.equal(assertModelCapabilities({ reasoningEfforts: null }), undefined);
   assert.throws(() => assertModelCapabilities({ colour: true }), /allowed: toolCalls, vision, reasoning, maxPromptTokens, maxOutputTokens, reasoningEfforts/);

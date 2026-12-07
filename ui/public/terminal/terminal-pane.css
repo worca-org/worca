@@ -2,19 +2,31 @@
    left of it; --term-w is set by the pane's resize handle (default 460px). It sits beside the page, never over it:
    one hairline on its left, as the chats list has on its right, and no shadow. ── */
 .term-pane{position:fixed;top:0;right:0;bottom:0;width:var(--term-w,460px);z-index:39;display:flex;flex-direction:column;
-  background:var(--panel);border-left:1px solid var(--line);
-  /* xterm's 16 ANSI colours (terminal-pane.mjs reads them through probes). Each theme takes its own tone of a
-     token: the -ink tones are the ones written to be read on a light --field, the plain tones on a dark one.
-     "black" and "white" are ink greys, so neither disappears into the background in either theme. */
-  --term-ansi-black:light-dark(var(--ink),var(--ink-3));        --term-ansi-bright-black:var(--ink-3);
-  --term-ansi-red:light-dark(var(--red-ink),var(--red));        --term-ansi-bright-red:var(--red-ink);
-  --term-ansi-green:light-dark(var(--green-ink),var(--green));  --term-ansi-bright-green:var(--green-ink);
-  --term-ansi-yellow:light-dark(var(--amber-ink),var(--amber)); --term-ansi-bright-yellow:var(--amber-ink);
-  --term-ansi-blue:light-dark(var(--blue-ink),var(--blue));     --term-ansi-bright-blue:var(--blue-ink);
-  --term-ansi-magenta:light-dark(var(--pink-ink),var(--pink)); --term-ansi-bright-magenta:var(--pink-ink);
-  --term-ansi-cyan:light-dark(var(--teal-ink),var(--teal));     --term-ansi-bright-cyan:var(--teal-ink);
-  --term-ansi-white:var(--ink-2);                               --term-ansi-bright-white:var(--ink);}
+  background:var(--panel);border-left:1px solid var(--line);}
 .term-pane[hidden]{display:none;}
+/* The terminal's own colours (terminal-pane.mjs themeNow reads each through a probe). Every one is a light-dark() pair, like
+   the theme block's tokens. The surface is --field, one step off the panel: sunken in light, deeper in dark. Where no theme
+   token has the value, the arm is a --term-tone-* token (shell/self-hosted.css): no colour literal lives here. "black" and "white" are ink greys, so neither disappears in either theme. */
+.term-pane{
+  --term-bg:var(--field);
+  --term-edge:light-dark(var(--line-2),var(--line));
+  --term-fg:var(--ink);
+  --term-dim:light-dark(var(--term-tone-dim),var(--ink-3));                       /* SGR 2 and the "[shell exited…]" line */
+  --term-focus:var(--ink-2);                                         /* a 2px ring while the shell has the keyboard */
+  --term-cursor:var(--ink);
+  --term-cursor-text:var(--field);                                   /* the character under the block */
+  --term-selection:var(--term-tone-selection);
+  --term-scroll:light-dark(var(--term-tone-scroll),var(--line-2));
+  --term-scroll-hover:var(--term-tone-scroll-hover);
+  --term-ansi-black:light-dark(var(--ink),var(--term-tone-grey));                  --term-ansi-bright-black:var(--term-dim);
+  --term-ansi-red:light-dark(var(--red-ink-strong),var(--red));      --term-ansi-bright-red:light-dark(var(--term-tone-red),var(--red-ink));
+  --term-ansi-green:light-dark(var(--green-ink-strong),var(--green)); --term-ansi-bright-green:var(--green-ink);
+  --term-ansi-yellow:light-dark(var(--amber-ink-strong),var(--amber)); --term-ansi-bright-yellow:light-dark(var(--term-tone-yellow),var(--amber-ink));
+  --term-ansi-blue:light-dark(var(--blue-ink-strong),var(--blue));   --term-ansi-bright-blue:light-dark(var(--term-tone-blue),var(--blue-ink));
+  --term-ansi-magenta:light-dark(var(--pink-ink-strong),var(--pink)); --term-ansi-bright-magenta:light-dark(var(--term-tone-magenta),var(--pink-ink));
+  --term-ansi-cyan:light-dark(var(--teal-ink-strong),var(--teal));   --term-ansi-bright-cyan:light-dark(var(--term-tone-cyan),var(--teal-ink));
+  --term-ansi-white:var(--ink-2);                                    --term-ansi-bright-white:light-dark(var(--term-tone-white),var(--ink));
+}
 body.term-open .app{margin-right:var(--term-w,460px);}
 body.term-open .toasts{right:calc(var(--term-w,460px) + 20px);}
 /* The opener: an icon button in the run bar and the project page's title row, at their controls' height. */
@@ -37,12 +49,13 @@ body.term-open .toasts{right:calc(var(--term-w,460px) + 20px);}
 .term-banners:empty{display:none;}
 .term-banners{display:grid;gap:6px;padding:8px 12px 0;}
 .term-banner{margin:0;padding:6px 10px;border-radius:var(--r-ctrl);background:var(--field);color:var(--ink-2);border:1px solid var(--line);font-size:12px;}
-.term-screen{flex:1;min-height:0;margin:8px 12px 12px;padding:6px 8px;background:var(--field);color:var(--ink);
-  border:1px solid var(--line);border-radius:var(--r-ctrl);font-family:var(--mono);overflow:hidden;display:flex;flex-direction:column;}
+.term-screen{flex:1;min-height:0;margin:8px 12px 12px;padding:6px 8px;background:var(--term-bg);color:var(--term-fg);
+  border:1px solid var(--term-edge);border-radius:var(--r-ctrl);font-family:var(--mono);overflow:hidden;display:flex;flex-direction:column;}
+/* While the shell has the keyboard the 1px edge becomes a 2px ring (the extra pixel is inset: nothing moves). */
+.term-screen:focus-within{border-color:var(--term-focus);box-shadow:inset 0 0 0 1px var(--term-focus);}
 /* xterm opens in the host, never in .term-screen itself: FitAddon fits rows and columns to its parent's computed
    height and width, which under border-box would count the frame's padding and border (one row clipped). */
 .term-host{flex:1;min-height:0;min-width:0;padding:0;border:0;}
-.term-sel-probe{display:none;background:var(--blue-bg);}
 .term-ansi-probe{display:none;}
 /* issue 1064: below the slide breakpoint (RUNS_SPLIT_MIN 880) the tool panel is a full-screen sheet; the page does not shift */
 @media (max-width:879px){ body.term-open .app{margin-right:0;} .term-pane{width:100vw;} body.term-open .toasts{right:12px;} .tool-max,.term-pane .term-resize{display:none;} }

@@ -50,7 +50,7 @@ test('on refuses a project without origin; on / status / sync / rm / off round-t
   const only = await runCli(['memory', 'team', 'on', '--team-only', '--project', dir]);
   assert.match(only.out, /runs and chats load team notes only/);
   assert.equal(JSON.parse((await runCli(['memory', 'team', 'status', '--project', dir, '--json'])).out).load, 'team');
-  assert.match((await runCli(['memory', 'team', 'status', '--project', dir])).out, /on — runs and chats load team notes only/);
+  assert.match((await runCli(['memory', 'team', 'status', '--project', dir])).out, /on; runs and chats load team notes only/);
   assert.equal((await runCli(['memory', 'team', 'on', '--project', dir])).code, 0, 'on again: back to local and team notes');
   assert.equal(JSON.parse((await runCli(['memory', 'team', 'status', '--project', dir, '--json'])).out).load, 'both');
   await writeMemory(memoryRoot(), projectScope(key), 'cli-note', '---\nname: cli-note\ndescription: From the CLI test\n---\nBody.\n', { source: 'user' });
@@ -144,7 +144,7 @@ test('E10: `worca add` of a repo whose origin has worca-memory prints one hint a
   const r = await runCli(['add', 'cliteam', '--path', mine]);
   assert.equal(r.code, 0, r.err);
   const hint = r.out.split('\n').filter((l) => /team memory is available/.test(l));
-  assert.deepEqual(hint, [`team memory is available for this repo — \`worca memory team on --project ${JSON.stringify(mine)}\``]);
+  assert.deepEqual(hint, [`team memory is available for this repo: \`worca memory team on --project ${JSON.stringify(mine)}\``]);
   assert.equal(JSON.parse((await runCli(['memory', 'team', 'status', '--project', mine, '--json'])).out).enabled, false, 'only a hint');
   const lonely = cloneAs(root, 'cli-me', makeOrigin(root, 'clilonely'), 'clilonely');
   const quiet = await runCli(['add', 'clilonely', '--path', lonely]);

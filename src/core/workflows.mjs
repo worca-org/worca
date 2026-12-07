@@ -338,7 +338,7 @@ export async function writeGraphWorkflow(tpl, opts = {}) {
       : id === MEMORY_DEFRAG_WORKFLOW_ID ? MEMORY_DEFRAG_WORKFLOW_NAME
       : GRAPH_DEFAULT_WORKFLOW.name;
     throw Object.assign(
-      new Error(`the name "${which}" is reserved — choose another name`),
+      new Error(`the name "${which}" is reserved; choose another name`),
       { code: 'RESERVED_NAME' });
   }
   const domain = normDomain(tpl && tpl.domain);
@@ -355,7 +355,7 @@ export async function writeGraphWorkflow(tpl, opts = {}) {
   // and re-saving an archived name is the documented way to rebuild it.
   if (opts?.rejectCollision && minted && existing && !existing.archived_at) {
     throw Object.assign(
-      new Error(`a pipeline with the id "${id}" already exists — choose another name`),
+      new Error(`a pipeline with the id "${id}" already exists; choose another name`),
       { code: 'ID_TAKEN', id });
   }
   const createdAt = (typeof tpl?.createdAt === 'string' && tpl.createdAt) || existing?.created_at || now;
@@ -452,7 +452,7 @@ function assertValidGraph(tpl, registry, scripts) {
   if (ok) return;
   throw Object.assign(
     new Error(`workflow "${tpl.id}" no longer matches the agents it uses: `
-      + `${errors.map(formatIssue).join('; ')} — open it in the Workflows view and re-wire it`),
+      + `${errors.map(formatIssue).join('; ')}; open it in the Workflows view and re-wire it`),
     { code: 'INVALID_GRAPH', issues: errors },
   );
 }
@@ -476,7 +476,7 @@ export async function assertRunnableWorkflow(id, { registry, scripts, checkGraph
     // the callers map, with the fix in the message.
     if (pluginDisabled(live.origin, readPluginsLock())) {
       const plugin = live.origin.slice('plugin:'.length);
-      throw Object.assign(new Error(`workflow "${wanted}" belongs to plugin "${plugin}", which is disabled — `
+      throw Object.assign(new Error(`workflow "${wanted}" belongs to plugin "${plugin}", which is disabled; `
         + `enable the plugin (the Marketplace page, or: worca plugin enable ${plugin}) to use it`), { code: 'PLUGIN_DISABLED' });
     }
     // A v1 row is not a graph: engine-select owns its refusal (V1_RUN_RETIRED).
@@ -486,7 +486,7 @@ export async function assertRunnableWorkflow(id, { registry, scripts, checkGraph
   const archived = await readWorkflow(wanted, { includeArchived: true });
   if (archived) {
     throw Object.assign(new Error(`workflow "${wanted}" was archived by the v2 upgrade `
-      + '(v1 template, not runnable) — pick a v2 pipeline or rebuild it in the Workflows view'), { code: 'ARCHIVED' });
+      + '(v1 template, not runnable); pick a v2 pipeline or rebuild it in the Workflows view'), { code: 'ARCHIVED' });
   }
   throw workflowGone(wanted);
 }
@@ -514,13 +514,13 @@ function workflowGone(id) {
  */
 export async function setWorkflowNodeDefaults(id, map) {
   if (id === GRAPH_DEFAULT_WORKFLOW.id) {
-    throw new Error('the built-in Default workflow cannot store defaults — save a copy in the Workflows view first');
+    throw new Error('the built-in Default workflow cannot store defaults; save a copy in the Workflows view first');
   }
   if (id === LEAN_WORKFLOW_ID) {
-    throw new Error('the built-in Lean workflow cannot store defaults — save a copy in the Workflows view first');
+    throw new Error('the built-in Lean workflow cannot store defaults; save a copy in the Workflows view first');
   }
   if (id === MEMORY_DEFRAG_WORKFLOW_ID) {
-    throw new Error('the built-in Memory defragment workflow cannot store defaults — save a copy in the Workflows view first');
+    throw new Error('the built-in Memory defragment workflow cannot store defaults; save a copy in the Workflows view first');
   }
   const tpl = readRaw(id);
   if (!tpl) throw new Error(`workflow not found: ${id}`);
@@ -686,11 +686,11 @@ export async function workflowNeedsRepo(workflowId, { registry = loadAgentRegist
 
 export async function resolveGraph(projectDir, workflowId, registry, agentsDir = DEFAULT_AGENTS_DIR, opts = {}) {
   if (workflowId === AUTO_WORKFLOW_ID) {
-    throw new Error('the Auto workflow is decided per run — resolveGraph needs the adopted workflow id');
+    throw new Error('the Auto workflow is decided per run; resolveGraph needs the adopted workflow id');
   }
   const stored = await readRunnableWorkflow(workflowId, { use: opts.use ?? 'live' });
   if (!stored) throw new Error(`The workflow "${workflowId}" no longer exists. Pick another one.`);
-  if (stored.version !== 2) throw new Error('template is not a graph — runs on the v1 engine');
+  if (stored.version !== 2) throw new Error('template is not a graph; runs on the v1 engine');
   // The RESOLVED template: a private deep copy (the alias row spreads a deep-frozen
   // constant) whose agent nodes carry the RESOLVED key after workspace substitution.
   const reg = registry && typeof registry === 'object' ? registry : {};
@@ -810,7 +810,7 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
   for (const node of Array.isArray(tpl.nodes) ? tpl.nodes : []) {
     if (node.kind === 'script') {
       const meta = scripts[node.key];
-      if (!meta) throw new Error(`unknown script "${node.key}" — no such key in the registry`);
+      if (!meta) throw new Error(`unknown script "${node.key}"; no such key in the registry`);
       // Like an agent: a placeable:false card rides only a RESERVED built-in (wf_workspace_scan's map
       // stages); a saved row carrying one is refused — here and by the run gate's V4.
       if (meta.placeable === false && !isReservedWorkflowId(stored.id)) throw new Error(`script "${node.key}" declares placeable: false and cannot be a graph node`);
@@ -829,9 +829,9 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
     const key = variants[authored]?.key || authored;
     if (key !== authored) node.key = key;          // the resolved template carries the resolved key
     const meta = reg[key];
-    if (!meta) throw new Error(`unknown agent "${key}" — no such key in the registry`);
+    if (!meta) throw new Error(`unknown agent "${key}"; no such key in the registry`);
     if (!Array.isArray(meta.inputs) || !Array.isArray(meta.outputs)) {
-      throw new Error(`agent "${key}" has no v2 ports — port its sidecar to metaVersion 2`);
+      throw new Error(`agent "${key}" has no v2 ports; port its sidecar to metaVersion 2`);
     }
     if (meta.placeable === false && !isReservedWorkflowId(stored.id)) throw new Error(`agent "${key}" declares placeable: false and cannot be a graph node`);
     if (key !== authored && portSignature(meta) !== portSignature(reg[authored] || {})) {

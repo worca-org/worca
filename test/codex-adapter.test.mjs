@@ -313,7 +313,7 @@ test('runCodexProcess: a stderr tracing line does not hide the usage limit the t
   const f = fakeCodex(dir, { fixture: join(dir, 'limit.jsonl'), code: 1, stderr: 'ERROR codex_core::tools::router: error=apply_patch verification failed: Failed to find expected lines' });
   const err = await runCodexProcess({ cwd: dir, bin: f.bin, prompt: 'P', onEvent: () => {}, usageDir: dir }).then(() => null, (e) => e);
   assert.equal(err.errorClass, 'usage_limit');
-  assert.ok(err.message.startsWith(`${f.bin}: ${limit} — `), err.message);
+  assert.ok(err.message.startsWith(`${f.bin}: ${limit}: `), err.message);
   assert.match(err.message, /apply_patch verification failed/, 'the stderr detail stays after it');
 });
 
@@ -321,8 +321,8 @@ test('codexPreflight: signed in passes; signed out and a missing binary refuse; 
   const dir = tmp();
   const bin = (name, body) => { const p = join(dir, name); writeFileSync(p, `#!/bin/sh\n${body}\n`); chmodSync(p, 0o755); return p; };
   assert.deepEqual(await codexPreflight({ bin: bin('in', 'echo "Logged in using ChatGPT" 1>&2') }), {});
-  assert.match((await codexPreflight({ bin: bin('out', 'echo "Not logged in"; exit 1') })).refusal, /is not signed in — run `codex login`/);
-  assert.match((await codexPreflight({ bin: join(dir, 'no-such-codex') })).refusal, /cannot run .*no-such-codex \(ENOENT\) — install codex, or point WORCA_CODEX_BIN at it/);
+  assert.match((await codexPreflight({ bin: bin('out', 'echo "Not logged in"; exit 1') })).refusal, /is not signed in; run `codex login`/);
+  assert.match((await codexPreflight({ bin: join(dir, 'no-such-codex') })).refusal, /cannot run .*no-such-codex \(ENOENT\): install codex, or point WORCA_CODEX_BIN at it/);
   assert.match((await codexPreflight({ bin: bin('mute', 'exit 0') })).warning, /could not tell whether/);
   // The cause words the refusal short in the pickers (harness-state.mjs).
   assert.equal((await codexPreflight({ bin: bin('out2', 'echo "Not logged in"; exit 1') })).cause, 'signin');

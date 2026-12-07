@@ -1478,7 +1478,7 @@ test('large window in the composer: titled by the step, deferring inspector repa
   const ta = cmdTa(s);
   ta.closest('.ins-f').querySelector('.code-editor-expand').click();
   const root = s.doc.querySelector('body > .code-editor-modal');
-  assert.equal(root.querySelector('h2').textContent, 'Shell · n_sh — command');
+  assert.equal(root.querySelector('h2').textContent, 'Shell · n_sh: command');
   await checkRows([
     { name: 'the chat waits while the window is open', run: () => assert.equal(s.c.inspectorFocused(), true) },
     { name: 'a background op and a model reload leave the field and the window alone', run: () => {

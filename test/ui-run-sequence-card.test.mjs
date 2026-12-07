@@ -49,7 +49,7 @@ function makeCtx(over = {}) {
     startSequence: async (b, opts) => { rec.starts.push({ id: b.id, opts }); return over.startSequence ? over.startSequence(opts, rec.starts.length) : { ok: true, id: SEQ_ID }; },
     readSequence: async (id) => { rec.reads.push(id); return over.readSequence ? over.readSequence(id) : null; },
     runDefaults: async () => (over.runDefaults ? over.runDefaults() : DEFAULTS),
-    branchesOf: async (_dir, opts) => { rec.branchReads += 1; if (opts) rec.branchOpts.push(opts); return { status: 'ok', branches: ['main', 'dev'], current: 'main', remote: REMOTE }; },
+    branchesOf: async (_dir, opts) => { rec.branchReads += 1; if (opts) rec.branchOpts.push(opts); return over.branchesOf ? over.branchesOf() : { status: 'ok', branches: ['main', 'dev'], current: 'main', remote: REMOTE }; },
     ...(over.cardPicks ? { cardPicks: over.cardPicks } : {}),
     revealCard: () => true,
     runStore: { get: () => null, subscribe: (fn) => { rec.subs += 1; listeners.add(fn); return () => { rec.unsubs += 1; listeners.delete(fn); }; } },
@@ -258,6 +258,18 @@ test('Start posts the two ids, and the picked branch when the card named none', 
   click(p.q('.rpc-start'));
   await settle();
   assert.deepEqual(p.rec.starts, [{ id: 'card_00a0c501', opts: { sourceBranch: 'dev' } }]);
+});
+
+// #1854, as on a run's card: a choice of one is no choice.
+test('a branch needed in a project with one branch: it is picked, Start is on and sends it', async () => {
+  const gate = { ...DEFAULTS, chatSourceBranch: { mode: 'require', source: 'project', needs: ['acme-web'] } };
+  const p = await paint({ ...SEQ, sourceBranch: null }, { runDefaults: () => gate, branchesOf: () => ({ status: 'ok', branches: ['main'], current: 'main' }) });
+  await settle();
+  assert.equal(p.q('.rpc-pick-branch').textContent, 'main');
+  assert.equal(p.q('.rpc-start').getAttribute('aria-disabled'), null);
+  click(p.q('.rpc-start'));
+  await settle();
+  assert.deepEqual(p.rec.starts, [{ id: 'card_00a0c501', opts: { sourceBranch: 'main' } }]);
 });
 
 test('fixed mode: the card names the Fixed branch, asks nothing, and Start sends no branch (#1820)', async () => {

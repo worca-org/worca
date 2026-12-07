@@ -122,7 +122,7 @@ test('POST /api/workspaces/scan: signed out on the factory default → refused, 
   assert.equal(r.status, 409);
   const body = await r.json();
   assert.equal(body.code, 'claude-signed-out');
-  assert.equal(body.error, 'Workspace scan: claude-sonnet-5-5 needs Claude Code sign-in and no other scan model is set — pick one in Settings › Runs › Workspaces, or sign in (run `claude`, then /login)');
+  assert.equal(body.error, 'Workspace scan: claude-sonnet-5-5 needs Claude Code sign-in and no other scan model is set; pick one in Settings › Runs › Workspaces, or sign in (run `claude`, then /login)');
 });
 
 test('POST /api/workspaces/scan: signed out with a stored first-party scan pick → refused naming the setting and the model', { skip }, async () => {
@@ -133,7 +133,7 @@ test('POST /api/workspaces/scan: signed out with a stored first-party scan pick 
     assert.equal(r.status, 409);
     const body = await r.json();
     assert.equal(body.code, 'claude-signed-out');
-    assert.equal(body.error, "Claude Code isn't signed in, and Settings › Runs › Workspaces names claude-sonnet-5, which needs it — pick a routed model in Settings › Runs › Workspaces, or sign in (run `claude`, then /login)");
+    assert.equal(body.error, "Claude Code isn't signed in, and Settings › Runs › Workspaces names claude-sonnet-5, which needs it; pick a routed model in Settings › Runs › Workspaces, or sign in (run `claude`, then /login)");
   } finally { await post('/api/settings', { workspaceScan: null }); }
 });
 

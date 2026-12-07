@@ -83,7 +83,7 @@ export function buildGroupPage(doc) {
     panels.push(p);
   }
   const facts = el(doc, 'dl', 'gpage-facts');
-  for (const [k, label] of [['project', 'Project'], ['from', 'Starts from'], ['pr', 'Pull request'], ['labels', 'Labels']]) {
+  for (const [k, label] of [['project', 'Project'], ['from', 'Starts from'], ['pr', 'Pull request'], ['labels', 'Tags']]) {
     const f = el(doc, 'div', 'gpage-fact');
     f.dataset.fact = k;
     f.hidden = true;

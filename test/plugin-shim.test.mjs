@@ -520,7 +520,7 @@ test('WORCA_MOCK=1: the export ops answer (A6 design §4): options, tickets numb
   try {
     setMockSourceResponses(null);
     const o = await call('exportOptions', {});
-    assert.deepEqual(o, { projects: [{ value: 'SHOP', label: 'SHOP — Shop web' }, { value: 'OPS', label: 'OPS — Operations' }], doneStatus: 'Done' });
+    assert.deepEqual(o, { projects: [{ value: 'SHOP', label: 'SHOP: Shop web' }, { value: 'OPS', label: 'OPS: Operations' }], doneStatus: 'Done' });
     assert.deepEqual((await call('exportOptions', { project: 'SHOP' })).issueTypes.map((t) => t.label), ['Story', 'Task', 'Bug']);
     const both = await call('exportOptions', { project: 'SHOP', issueType: '10001' });
     assert.deepEqual(both.priorities.map((p) => p.label), ['Highest', 'High', 'Medium', 'Low']);
@@ -563,7 +563,7 @@ test('A6.1 mock answers (D18): search, a ticket, a gone key, a download into des
   const dir = tmpDir('worca-shim-dl-');
   const call = (op, args) => callSource({ plugin: 'x', sourceId: 'x', op, args });
   try {
-    assert.deepEqual((await call('importOptions', {})).projects.map((p) => p.label), ['SHOP — Shop web', 'OPS — Operations']);
+    assert.deepEqual((await call('importOptions', {})).projects.map((p) => p.label), ['SHOP: Shop web', 'OPS: Operations']);
     assert.deepEqual((await call('searchTickets', {})).tickets.map((t) => t.key), ['SHOP-123', 'SHOP-124', 'SHOP-131', 'SHOP-98'], 'newest first');
     assert.deepEqual((await call('searchTickets', { search: 'partial cancel' })).tickets.map((t) => t.key), ['SHOP-124']);
     assert.deepEqual((await call('searchTickets', { search: 'https://mock.test/browse/SHOP-131' })).tickets.map((t) => t.key), ['SHOP-131']);

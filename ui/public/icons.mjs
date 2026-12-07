@@ -21,6 +21,8 @@ export const ICONS = Object.freeze({
   workspace: '<rect x="3" y="3" width="7" height="7" rx="1.6"></rect><rect x="14" y="3" width="7" height="7" rx="1.6"></rect><rect x="3" y="14" width="7" height="7" rx="1.6"></rect><path d="M14 17.5h7M17.5 14v7"></path>',
   remember: '<path d="M7 4.5h10v15l-5-3.5-5 3.5z"></path>',
   tasks: '<path d="M10 7h10M10 12h10M10 17h10M4 7l1.2 1.2L7.5 6M4 12l1.2 1.2 2.3-2.2M4 17l1.2 1.2 2.3-2.2"></path>',
+  // The one tag glyph: the tag line, the picker, Settings › Tags and the top search's tag rows.
+  tag: '<path d="M3 11V4h7l10.5 10.5-7 7z"></path><circle cx="7.5" cy="8" r="1.2"></circle>',
   x: '<path d="M7 7l10 10M17 7 7 17"></path>',
   // A Story part's Change button (shape/story-fold.mjs).
   pencil: '<path d="M4 20h4L19 9a2.83 2.83 0 0 0-4-4L4 16z"></path><path d="M13.5 6.5l4 4"></path>',
@@ -113,7 +115,6 @@ export const ICONS = Object.freeze({
   // The run proposal card (chat/run-proposal-card.mjs): Advanced, the files and tags chips, a tracker task's chip.
   sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"></path><circle cx="15" cy="7" r="2"></circle><circle cx="9" cy="17" r="2"></circle>',
   attach: '<path d="M19.5 11.5l-7.3 7.3a4.5 4.5 0 0 1-6.4-6.4l7.6-7.6a3 3 0 0 1 4.2 4.2l-7.6 7.6a1.5 1.5 0 0 1-2.1-2.1l6.9-6.9"></path>',
-  tag: '<path d="M3.5 12.5V5A1.5 1.5 0 0 1 5 3.5h7.5l8 8-9 9z"></path><circle cx="8" cy="8" r="1.5"></circle>',
   issue: '<circle cx="12" cy="12" r="8.5"></circle><circle cx="12" cy="12" r="1.5"></circle>',
   // The chat head's Widgets button (chat/widgets-column.mjs): four rounded squares, two by two. They are outlines while
   // the widgets are hidden; chat-widgets.css fills them while the widgets show.

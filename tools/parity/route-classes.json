@@ -217,7 +217,7 @@
   "GET /api/run-groups": {"class": "probe", "reason": "lists run groups from DB, try/catch"},
   "GET /api/run-groups/:id/combine": {"class": "probe", "reason": "unknown group answers 404, try/catch"},
   "GET /api/run-sequences/:id": {"class": "probe", "reason": "SEQUENCE_ID_RE check, 404 for an unknown sequence before any read"},
-  "GET /api/run-links/:runId": {"class": "probe", "reason": "DB lookup, 404 when missing"},
+  "GET /api/run-links/:runId": {"class": "probe", "reason": "DB lookup, 404 for an unknown run id, 200 with pipelineId and historyKey null for a known run without a link"},
   "GET /api/runs": {"class": "probe", "reason": "DB list; hasGh is a cached local `gh --version` only"},
   "GET /api/runs/:id": {"class": "probe", "reason": "400 without ?projectDir; local read"},
   "GET /api/runs/:id/actions": {"class": "probe", "reason": "row lookup; local git for-each-ref only"},

@@ -31,14 +31,14 @@ export const SAY = {
   stale: 'This control is no longer valid. Use the newest message.',
   busy: 'Chat is still replying. Try again once the answer lands.',
   rate: 'Slow down a little: too many messages in a minute. Nothing was sent to the model.',
-  budget: 'Total cost limit reached — nothing was sent to the model. Raise the limit in worca Settings.',
+  budget: 'Total cost limit reached; nothing was sent to the model. Raise the limit in worca Settings.',
   off: 'Freeform chat is turned off for this channel.',
   /** `url` = the conversation's Open in worca link (null when no worcaUrl is configured: say how to get there). */
-  confirmInWorca: (url) => `This needs a confirmation in worca (branch sync, team policy or engine consent) — nothing was started. ${url ? `Confirm it in worca: ${url}` : NO_LINK_HINT}`,
+  confirmInWorca: (url) => `This needs a confirmation in worca (branch sync, team policy or engine consent); nothing was started. ${url ? `Confirm it in worca: ${url}` : NO_LINK_HINT}`,
   failed: (e) => `That did not work: ${String(e || 'unknown error').slice(0, 300)}`,
-  gate: (e) => `${String(e || 'This chat cannot start here.').slice(0, 400)} Open in worca to switch the chat engine or add your key — nothing was sent to the model.`,
+  gate: (e) => `${String(e || 'This chat cannot start here.').slice(0, 400)} Open in worca to switch the chat engine or add your key; nothing was sent to the model.`,
   answeredNoReply: (e) => `Answer saved, but the reply could not start: ${String(e || 'unknown error').slice(0, 300)}`,
-  done: 'Done — the message will update shortly.',
+  done: 'Done; the message will update shortly.',
   changesSent: 'Sent your change request. The proposal stays open.',
   /** Live status (discord-chat 0.5.0): what a "working" message becomes when no reply will be edited into it. */
   answerSaved: '✅ Answer saved.',
@@ -670,7 +670,7 @@ export function createConversationBridge(deps) {
       const t = deps.ask.createThread({ createdBy: c.worcaIdentity, scope: deps.ask.threadScope(c.askThreadId) });
       const next = conv.rebindConversation(c.id, { askThreadId: t.id }, { now: deps.now() });
       deps.watch(t.id);
-      await send(next, { title: null, severity: 'info', body: [{ kind: 'markdown', value: '— **New conversation** — earlier messages stay in worca.' }] }).catch(() => {});
+      await send(next, { title: null, severity: 'info', body: [{ kind: 'markdown', value: '**New conversation**: earlier messages stay in worca.' }] }).catch(() => {});
       await refreshHeader(next);
       return ephemeral('Started a new conversation.');
     }

@@ -760,7 +760,7 @@ export function resolveModelEnv(modelId, { tag } = {}) {
       // the person's own key for the plugin's slot (plugin-broker-slots.mjs).
       const { env, droppedSecrets } = flattenPluginModelEnv(pm, { withSecrets: !brokerEnabled() });
       for (const d of droppedSecrets) {
-        console.warn(`[worca] plugin "${pm.plugin}" model ${JSON.stringify(pm.id)}: dropping env ${d} — set it in the plugin's Model secrets`);
+        console.warn(`[worca] plugin "${pm.plugin}" model ${JSON.stringify(pm.id)}: dropping env ${d}; set it in the plugin's Model secrets`);
       }
       rawEnv = env;
       who = `${JSON.stringify(pm.id)} (plugin "${pm.plugin}")`;
@@ -871,7 +871,7 @@ export function foreignRunModel(model, engine, projectDir = null) {
   const id = typeof model === 'string' ? model.trim() : '';
   const harnesses = id ? enginesOfModel(id, { projectDir }) : null;
   if (!harnesses || harnesses.includes(engine)) return null;
-  return `model "${id}" runs on ${harnesses.join(' or ')}, not on ${engine} — pick a model ${engine} can run, or start the run with --engine ${harnesses[0]}`;
+  return `model "${id}" runs on ${harnesses.join(' or ')}, not on ${engine}; pick a model ${engine} can run, or start the run with --engine ${harnesses[0]}`;
 }
 
 /**
@@ -902,8 +902,8 @@ export async function assertSlotModels(items, { projectDir = '', pending = [] } 
     // `pending`: catalog rows a setup apply is about to import ({id, harnesses}); a slot may name one (setup D20).
     const hit = models.find((model) => model?.id?.toLowerCase() === lc)
       || (Array.isArray(pending) ? pending.find((p) => p?.id?.toLowerCase() === lc) : null);
-    if (!hit) throw bad(`unknown model "${value.model}" — add it to the catalog first`);
-    if (!runsOn(hit, engine)) throw bad(`"${hit.id}" runs on ${harnessesLabel(hit)} — this slot picks a model ${engineLabel(engine)} can run`);
+    if (!hit) throw bad(`unknown model "${value.model}"; add it to the catalog first`);
+    if (!runsOn(hit, engine)) throw bad(`"${hit.id}" runs on ${harnessesLabel(hit)}; this slot picks a model ${engineLabel(engine)} can run`);
     // A pending row has no efforts yet; only a catalog row is checked (role efforts never reach here, A7).
     // A model that offers no effort accepts the pick with or without one: the effort is inert. That covers every
     // Cursor model (cursor-agent has no effort lever) and an OpenCode Zen `opencode/*`, whose catalog row advertises
@@ -1631,7 +1631,7 @@ export const TEAM_METRICS_KEY = 'teamMetrics';
  */
 function assertProjectKey(key) {
   if (typeof key !== 'string' || !/^[a-z0-9][a-z0-9-]*-[0-9a-f]{8}$/.test(key)) {
-    throw new TypeError(`project prefs take a projectKey(), not ${JSON.stringify(key)} — did you pass a directory?`);
+    throw new TypeError(`project prefs take a projectKey(), not ${JSON.stringify(key)}. Did you pass a directory?`);
   }
   return key;
 }

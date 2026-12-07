@@ -1204,7 +1204,7 @@ test('project card (ChatCreate board): Name / Folder / Kind rows; Create / Decli
   ctx.doc.querySelector('[data-ask-projectcard="proposed"] [data-ask-project-decline]').click(); await ctx.tick();
   assert.deepEqual(rec.cardPosts.at(-1), ['card_00000022', { state: 'declined' }]);
   push('card_00000022', 'declined', {}, 8);
-  assert.ok([...ctx.doc.querySelectorAll('.ask-card-stub')].some((x) => x.textContent === 'Declined — Create landing-page'));
+  assert.ok([...ctx.doc.querySelectorAll('.ask-card-stub')].some((x) => x.textContent === 'Declined: Create landing-page'));
 });
 
 // ── Chat flow C4 (p5-t2): a run proposal Worca is starting by itself, then held ──

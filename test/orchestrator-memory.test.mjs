@@ -811,7 +811,7 @@ test('a defragment run whose mount fails PAUSES on the setup failure policy inst
   assert.match(String(st.pauseDetail || ''), /memory not mounted: boom/);
   assert.equal(orch.memory, null, 'no mount, no index');
   const detail = await readPipelineByKey(projectKey(dir), orch.pipeline.id);
-  assert.match(detail.auditMarkdown, /Memory: not mounted \(boom\) — a defragment run cannot continue\./);
+  assert.match(detail.auditMarkdown, /Memory: not mounted \(boom\); a defragment run cannot continue\./);
 });
 
 test('memoryScope rides the resume point: a paused defrag resumes with ONE scope and still stamps', { timeout: 120000 }, async () => {
@@ -943,14 +943,14 @@ test('a refused write into the rules copy is reported: warn line, audit, results
   assert.equal('proposed' in ch, false, 'the direct entry has no proposed array');
   assert.equal(ch.failed.length, 1);
   assert.equal(ch.failed[0].scope, 'project'); assert.equal(ch.failed[0].name, 'trap');
-  assert.match(ch.failed[0].reason, /^written into the read-only rules copy — Claude requested permissions to edit .* which is a sensitive file\.$/);
+  assert.match(ch.failed[0].reason, /^written into the read-only rules copy: Claude requested permissions to edit .* which is a sensitive file\.$/);
   assert.deepEqual(results.memory.totals, { added: 0, modified: 0, deleted: 0, rejected: 0, failed: 1, proposed: 0 });
   const detail = await readPipelineByKey(pk, orch.pipeline.id);
-  assert.match(detail.auditMarkdown, /Memory: \+0 ~0 -0 \(1 failed\) by implementer: failed project\/trap\.md — written into the read-only rules copy/);
+  assert.match(detail.auditMarkdown, /Memory: \+0 ~0 -0 \(1 failed\) by implementer: failed project\/trap\.md: written into the read-only rules copy/);
   const log = await readFile(join(orch.getState().pipelineDir, RUN_LOG_FILE), 'utf8');
   const warn = log.split('\n').filter((l) => /"level":"warn"/.test(l) && /never reached the store/.test(l));
   assert.equal(warn.length, 1, log.split('\n').filter((l) => /memory/.test(l)).join('\n'));
-  assert.match(warn[0], /project\/trap\.md written by implementer never reached the store — written into the read-only rules copy — Claude requested permissions/);
+  assert.match(warn[0], /project\/trap\.md written by implementer never reached the store: written into the read-only rules copy: Claude requested permissions/);
   const st = await readScopeState(memoryRoot(), projectScope(pk));
   assert.equal(st.failedWrites, 1); assert.equal(st.lastFailedRunId, orch.pipeline.id); assert.ok(st.lastFailedAt);
   assert.equal((await readScopeState(memoryRoot(), GLOBAL_SCOPE)).failedWrites, 0, 'only the scope that was written to');
@@ -1510,7 +1510,7 @@ test('I6: a defragment run keeps text F, and its rules copy follows what its syn
   assert.match(await readFile(rulesA, 'utf8'), /Rule A, rewritten\./, 'the rules copy holds the rewritten text');
 });
 
-const C9_REASON = 'changed in the read-only copy — put back; write into the memory directories instead';
+const C9_REASON = 'changed in the read-only copy and put back; write into the memory directories instead';
 /** A change list's entries as `<rel>/<name>`. */
 const refsOf = (list) => (list || []).map((r) => `${r.scope}/${r.name}`);
 /** The run log's warn lines that match `re`. */
@@ -1554,7 +1554,7 @@ test('C9 (I2): a step edits a note in the read-only copy, adds one there and del
     { scope: 'project', name: 'drop-me', reason: C9_REASON },
     { scope: 'project', name: 'stray', reason: C9_REASON },
   ]);
-  const warns = await warnLines(orch, /never reached the store — changed in the read-only copy/);
+  const warns = await warnLines(orch, /never reached the store: changed in the read-only copy/);
   assert.equal(warns.length, 3, warns.join('\n'));
   for (const f of ['global/edit-me.md', 'project/drop-me.md', 'project/stray.md']) assert.equal(warns.filter((l) => l.includes(`${f} written by planner`)).length, 1, f);
   assert.equal((await readScopeState(memoryRoot(), GLOBAL_SCOPE)).failedWrites, 1, 'one count for the global note');
@@ -1697,7 +1697,7 @@ test('C6: a scope at its file cap refuses a new note and takes an edit in the sa
     assert.equal(orch.memoryChanges.filter((c) => (c.rejected || []).length).length, 1, 'refused once');
     const warns = await warnLines(orch, /new-note\.md/);
     assert.equal(warns.length, 1, warns.join('\n'));
-    assert.match(warns[0], /memory: project\/new-note\.md written by implementer was refused by the store — scope is full \(3 files\)/);
+    assert.match(warns[0], /memory: project\/new-note\.md written by implementer was refused by the store: scope is full \(3 files\)/);
     const st = await readScopeState(memoryRoot(), scope);
     assert.equal(st.failedWrites, 1, 'counted once');
     assert.equal(st.lastFailedRunId, orch.pipeline.id);

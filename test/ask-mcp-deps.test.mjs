@@ -206,7 +206,7 @@ test('previewMcpImport: the review carries the warnings and a digest, writes not
   assert.equal(none.code, 'NOTHING_TO_IMPORT');
   assert.deepEqual(none.alreadyPresent.map((p) => p.name), ['dup-srv']);
   const bad = await previewMcpImport({ servers: [{ id: fixId('nope') }] }, fixIo());
-  assert.deepEqual([bad.code, bad.errors], ['IMPORT_INVALID', ["a picked server is no longer in the other tools' files (cursor:user:nope) — list them again"]]);
+  assert.deepEqual([bad.code, bad.errors], ['IMPORT_INVALID', ["a picked server is no longer in the other tools' files (cursor:user:nope); list them again"]]);
   // A container worca reads no home configs at review time either, and the registry reads honour io.viewContext.
   let reads = 0;
   const hosted = await previewMcpImport({ projects: [{ key: 'shop', path: '/nowhere/shop' }], servers: [{ id: fixId('openai') }] },

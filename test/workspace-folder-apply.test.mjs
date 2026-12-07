@@ -17,7 +17,7 @@ import { copyFolder, writeFolderManifest, scanChanges, buildChangesPatch, writeC
 import { writeRunManifest, readRunManifest } from '../src/core/run-manifest.mjs';
 import { folderMemberTarget, writeChangesRecord, FolderApplyError } from '../src/core/folder-apply.mjs';
 import { folderMemberFiles, releaseFolderMember, rollupChanges } from '../src/core/folder-members.mjs';
-import { folderApplyRetainFor, folderFacts, findPipelineRowById, readPipelineStateById } from '../src/core/artifacts.mjs';
+import { checkoutRecordsFor, folderApplyRetainFor, folderFacts, findPipelineRowById, readPipelineStateById } from '../src/core/artifacts.mjs';
 import { terminalTargets } from '../src/core/terminal/context.mjs';
 import { archivePipeline, discardRetainedWorktrees } from '../src/core/pipeline-delete.mjs';
 import { checkoutRun, discardCheckout } from '../src/core/checkout.mjs';
@@ -388,6 +388,19 @@ test('History: a Git member carries no workMode key (an all-Git workspace row st
   assert.deepEqual(modes(mixed.id), [[projectKey(f1), 'folder'], [projectKey(g2), '(no key)']].sort());
 });
 
+test('Archive of a run whose Git checkout is clean releases the checkout and archives in one go', async () => {
+  const f1 = folder('ok1'); const g = gitRepo('cok');
+  spawnSync('git', ['branch', 'worca-cc/x'], { cwd: g });
+  const run = await seedRun({ folders: [f1], gitMember: g });
+  await checkoutRun({ id: run.id, members: [projectKey(g)] });
+  const dir = checkoutRecordsFor(findPipelineRowById(run.id)).members[0].worktreeDir;
+  const r = await fetch(`${base}/api/runs/${run.id}?workspaceId=wks-fold-0000abcd`, { method: 'DELETE' });
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.equal((await r.json()).archived, true);
+  assert.ok(!existsSync(dir), 'the checkout folder went with the archive');
+  assert.ok(findPipelineRowById(run.id).archived_at);
+});
+
 test('A refused Archive of a mixed run (its Git member checked out, or its commit-failed work kept) closes no terminal', async () => {
   const { _testing: T } = await import('../ui/server.mjs');
   const archive = async (run) => {
@@ -398,12 +411,15 @@ test('A refused Archive of a mixed run (its Git member checked out, or its commi
     return [r.status, (await r.json()).error, closed];
   };
   await checkRows([
-    { name: 'the Git member is checked out: 409, no terminal closed, the Folder copy stays', run: async () => {
+    { name: 'the Git member\'s checkout has uncommitted edits: 409 naming it, no terminal closed, checkout and Folder copy stay', run: async () => {
       const f1 = folder('rc1'); const g = gitRepo('rco');
       spawnSync('git', ['branch', 'worca-cc/x'], { cwd: g });
       const run = await seedRun({ folders: [f1], gitMember: g });
       await checkoutRun({ id: run.id, members: [projectKey(g)] });
-      assert.deepEqual(await archive(run), [409, 'cannot archive while the run is checked out; discard the checkout first', []]);
+      const dir = checkoutRecordsFor(findPipelineRowById(run.id)).members[0].worktreeDir;
+      writeFileSync(join(dir, 'edit.txt'), 'mine\n');
+      assert.deepEqual(await archive(run), [409, `cannot archive: the checkout at ${dir} has uncommitted changes; commit or discard them first`, []]);
+      assert.ok(existsSync(join(dir, 'edit.txt')));
       assert.ok(existsSync(join(run.runRoot, 'repos', projectKey(f1))));
     } },
     { name: 'the Git member\'s commit-failed work is kept: 409, no terminal closed', run: async () => {
