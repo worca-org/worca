@@ -6,6 +6,7 @@ import { aggregate, isGroupBy, listScopes, parseScopeParam, readScope, resolveRa
 import { personKey, sharedPersonKey } from '../../../src/core/metrics/record.mjs';
 import { labelSharedActors, sharedActorNames } from '../../../src/core/metrics/shared-actors.mjs';
 import { discoverAll, flushAll, flushProject, flushSlug, gitUserEmail, gitUserName, scheduleFlush, slugDirName } from '../../../src/core/metrics/sync.mjs';
+import { joinPeople } from '../../../src/shared/team-metrics/people.mjs';
 import { isSharedIdentity, resolveIdentity } from '../../../src/core/identity.mjs';
 import { listProjects } from '../../../src/core/projects.mjs';
 import { scopePolicyValue } from '../../../src/core/policy/scope.mjs';
@@ -60,7 +61,7 @@ app.get('/api/team-metrics', async (req, res) => {
     const humanRateUsd = effectiveHumanRateUsd(read.rateProjectDir);
     // `HASH@shared` actors get the name this instance knows for them (display only; the branch never holds it).
     const who = resolveIdentity(req);
-    const records = labelSharedActors(read.records, sharedActorNames({ extra: isSharedIdentity(who.source) ? [who.name] : [] }));
+    const records = joinPeople(labelSharedActors(read.records, sharedActorNames({ extra: isSharedIdentity(who.source) ? [who.name] : [] })));
     // Flush trigger: page open (§4.5). reason:'page-open' backs off for 60 s after a failed flush,
     // so a failing push cannot loop through flush-failed → WS → page reload → GET → flush.
     for (const s of read.sync) if (s.pending > 0) scheduleFlush(s.slug, { reason: 'page-open' });

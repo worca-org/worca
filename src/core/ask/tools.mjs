@@ -2090,7 +2090,7 @@ export function createAskTools(deps) {
         rows: page.map((r) => ({
           id: r.id, title: R(String(r.title ?? '')), startedAt: r.startedAt, workflow: r.workflow, result: r.result,
           usd: r.usd, wallMs: r.wallMs, activeMs: r.activeMs, reviewCycles: r.reviewCycles, pr: r.pr,
-          actor: r.actor, source: r.source ? R(String(r.source)) : null, projects: r.projects,
+          actor: r.actor, ...(r.actorLabel && r.actorLabel !== r.actor ? { person: R(String(r.actorLabel)) } : {}), source: r.source ? R(String(r.source)) : null, projects: r.projects,
           // Run tags: redacted like title and source (records come from a branch anyone with push access writes).
           tags: (r.tags || []).map((t) => R(String(t))),
           local: typeof m.isLocalRun === 'function' ? m.isLocalRun(r.id) === true : false,

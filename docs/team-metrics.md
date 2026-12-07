@@ -393,7 +393,8 @@ record is changed only when its `actor` is not empty, does not end in `@shared`,
 the names of runs this machine started through a gate, and older address-shaped starters (not
 `local`, not `pr-watch`, not `github:` or `azure:`, not "someone via Slack", not the operator
 name). It flushes pending runs first, writes one commit and survives a concurrent push. Run it
-with `--dry-run` first to see the count. Run it again after teammates upgrade. A team branch
+with `--dry-run` first to see the count. Earlier commits are not rewritten: an address already
+pushed stays in the branch's git history. Run it again after teammates upgrade. A team branch
 reached over HTTPS without a git checkout is not supported.
 
 ## `worca metrics pr-workflow`
@@ -431,11 +432,15 @@ A local install or the CLI records the git user name, with a one-way person key 
 the git email (the address itself is never written). A person who signed in through a gate (a
 shared instance with Cloudflare Access or a trusted identity header) is recorded as
 `HASH@shared`, where the 16 hex are the same one-way key of their sign-in name or address, and
-`actorKey` holds the same hash; their sign-in address is never written. A run started with the
+`actorKey` holds the same hash; their sign-in address is never written. A start whose sign-in is
+unknown is keyed the same way when its name is an address. The key hides the address from a
+reader, but someone who already knows an address can compute its key. A run started with the
 single-operator name (`WORCA_IDENTITY_NAME`), a scheduler, PR-watch or a chat platform keeps
 today's actor. The name shown for a `HASH@shared` row is looked up on each instance from the
 names its own runs were started by, and falls back to the key; it is never stored on the
-branch. `enabledBy` and `updatedBy` in `config.json` are unchanged. Anyone with read access to the repository can read every record on `worca-metrics`, and
+branch. Records with the same key or the same git name count as one person on the page, under
+the git name when there is one. The CSV export's `person` column holds the name shown on this
+instance, which can be a sign-in address. `enabledBy` and `updatedBy` in `config.json` are unchanged. Anyone with read access to the repository can read every record on `worca-metrics`, and
 anyone with push access can write to it; there is no additional access control layer on top of
 your existing git permissions.
 

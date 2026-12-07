@@ -349,6 +349,13 @@ test('a NULL source counts as a gate name only when this instance has a gate row
     return snapshotFromHarness(h, { status: 'done' });
   };
   assert.equal((await run('Grace H')).actor, 'Grace H', 'no gate row: as today');
+  // An address is keyed on an instance that never saw it (a first start from Requirements, a run paused before the upgrade).
+  const first = await run('first@acme.test');
+  assert.equal(first.actor, `${sharedPersonKey('first@acme.test')}@shared`);
+  assert.ok(!JSON.stringify(first).includes('first@acme.test'));
+  for (const n of ['pr-watch', 'github:ada@acme.test', 'ada@acme.test via Slack']) assert.equal((await run(n)).actor, n);
+  process.env.WORCA_IDENTITY_NAME = 'op@acme.test';
+  try { assert.equal((await run('op@acme.test')).actor, 'op@acme.test'); } finally { delete process.env.WORCA_IDENTITY_NAME; }
   getDb().prepare("INSERT INTO pipelines (id, project_key, target, status, started_by, started_by_source) VALUES ('gate0001','k','project','done','Grace H','header')").run();
   assert.equal((await run('Grace H')).actor, `${sharedPersonKey('Grace H')}@shared`);
 });

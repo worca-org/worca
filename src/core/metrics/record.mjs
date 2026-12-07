@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { roundUsd } from '../cost-budget.mjs';
 import { prepare } from '../db.mjs';
 import { isSharedIdentity } from '../identity.mjs';
-import { isGateName } from './shared-actors.mjs';
+import { isGateName, isSignInAddress } from './shared-actors.mjs';
 import { readPrState, isTestPipeline } from '../artifacts.mjs';
 import { RESULTS_FILE } from '../results.mjs';
 import { UI_PHASE } from '../../shared/graph/manifest.mjs';
@@ -338,7 +338,7 @@ export async function snapshotFromHarness(harness, { status, error = null } = {}
   // A person a sign-in gate (access / header) named: recorded as a one-way key, never the address.
   const startedBy = actorForRecord(harness.state && harness.state.startedBy);
   const src = harness.state && harness.state.startedBySource;
-  const gate = !!startedBy && (isSharedIdentity(src) || (src == null && isGateName(startedBy)));
+  const gate = !!startedBy && (isSharedIdentity(src) || (src == null && (isGateName(startedBy) || isSignInAddress(startedBy))));
   const gateKey = gate ? sharedPersonKey(startedBy) : null;
   const results = await readResults(harness.pipeline?.dir);
   const summary = results?.summary || null;

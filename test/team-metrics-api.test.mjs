@@ -267,3 +267,17 @@ test('an @shared record whose name started a run here is served with actorName; 
   const rows = j.aggregate.breakdowns.actor.rows ?? j.aggregate.breakdowns.actor;
   assert.equal(rows.find((r) => r.key === actor).label, 'Ada Lovelace');
 });
+
+test('a laptop run with the same person key joins the @shared row, in the page and the Ask tool', { skip }, async () => {
+  const { sharedPersonKey } = await import('../src/core/metrics/record.mjs');
+  const { defaultMetricsDeps } = await import('../src/core/ask/metrics-deps.mjs');
+  const actorKey = sharedPersonKey('Ada Lovelace');
+  await sync.writeOutbox('gateway', { ...makeRecord({ id: 'lap1', project: 'gateway', startedAt: new Date().toISOString(), usd: 2, actor: 'Ada L' }), actorKey });
+  await sync.flushSlug('gateway');
+  const j = await (await get(`/api/team-metrics?scope=project:${gwKey}&range=this-month&groupBy=actor`)).json();
+  assert.equal(j.records.find((r) => r.id === 'sh1').person, 'Ada L');
+  const { agg } = await defaultMetricsDeps().metrics.read({ kind: 'project', id: gwKey }, { range: 'this-month', groupBy: 'actor' });
+  for (const rows of [j.aggregate.breakdowns.actor, agg.breakdowns.actor]) {
+    assert.deepEqual([rows.find((r) => r.key === 'Ada L').runs, rows.some((r) => r.key === `${actorKey}@shared`)], [2, false]);
+  }
+});

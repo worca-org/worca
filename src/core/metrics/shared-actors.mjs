@@ -1,7 +1,7 @@
 // src/core/metrics/shared-actors.mjs — naming a signed-in person on the team branch.
 // A run started through a sign-in gate (identity source access / header) is recorded as `HASH@shared`
 // (record.mjs sharedPersonKey), never as the address. This module holds the three things around that:
-//  - isGateName: the record-time fallback for a run whose source is unknown (an internal start);
+//  - isGateName / isSignInAddress: the record-time fallback for a run whose source is unknown (an internal start);
 //  - sharedActorNames / labelSharedActors: the display name this instance knows for a key (never stored);
 //  - migrateSharedActors: `worca metrics migrate-actors`, a re-runnable rewrite of the current files.
 import { readdir, readFile, writeFile, rename, lstat, realpath } from 'node:fs/promises';
@@ -24,6 +24,15 @@ export function isGateName(name, { db = null } = {}) {
     const d = db || getDb();
     return !!d.prepare("SELECT 1 FROM pipelines WHERE started_by = ? AND started_by_source IN ('access','header') LIMIT 1").get(name);
   } catch { return false; }
+}
+
+/** True when a starter of unknown source looks like a sign-in address: not a machine, an automation, a chat name or
+ *  the operator. Such a name is keyed, never published as it is, whatever path started the run. */
+export function isSignInAddress(name, { env = process.env } = {}) {
+  const n = norm(name);
+  if (!n.includes('@') || n.endsWith('@local') || n.includes(' via ')) return false;
+  if (n.startsWith('github:') || n.startsWith('azure:')) return false;
+  return n !== norm(env.WORCA_IDENTITY_NAME);
 }
 
 /** The distinct `started_by` values of this instance (not 'local') with their run counts. */
@@ -63,13 +72,8 @@ export function migrationNames({ names = [], db = null, env = process.env } = {}
   const set = new Set(names.map(norm).filter(Boolean));
   const d = db || getDb();
   for (const { started_by: v } of d.prepare("SELECT DISTINCT started_by FROM pipelines WHERE started_by IS NOT NULL AND started_by_source IN ('access','header')").all()) set.add(norm(v));
-  const operator = norm(env.WORCA_IDENTITY_NAME);
   for (const { started_by: v } of d.prepare("SELECT DISTINCT started_by FROM pipelines WHERE started_by IS NOT NULL AND started_by_source IS NULL").all()) {
-    const n = norm(v);
-    if (!n.includes('@') || n.endsWith('@local') || n === 'local' || n.includes(' via ')) continue;
-    if (n.startsWith('github:') || n.startsWith('azure:') || n === 'pr-workflow' || n === 'pr-watch') continue;
-    if (operator && n === operator) continue;
-    set.add(n);
+    if (isSignInAddress(v, { env })) set.add(norm(v));
   }
   set.delete('');
   return set;

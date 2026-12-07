@@ -239,7 +239,7 @@ import {
 import { extensionInstallInfo } from '../src/core/extension-package.mjs';
 import { pageOrigin, matchRunningAction } from '../src/core/extension-actions.mjs';
 import { detectDeployment, deploymentFacts } from '../src/core/deployment.mjs';
-import { resolveIdentity, startedByOf, actorOf, isSharedIdentity, byActor } from '../src/core/identity.mjs';
+import { resolveIdentity, startOrigin, actorOf, isSharedIdentity, byActor } from '../src/core/identity.mjs';
 import { withBillTo, currentBillTo, currentOwner } from '../src/core/billing.mjs';
 import { agentIdentity } from '../src/core/agent-user.mjs';
 import { spawn } from 'node:child_process';
@@ -2795,17 +2795,7 @@ const startRunHandler = async (req, res) => {
     // Who started it (identity.mjs): this request's resolved identity; a scheduled run keeps the
     // identity of whoever scheduled it (stored with the request, never taken from an HTTP body).
     // "Run now" credits whoever clicked it (internal.runNowBy, never from HTTP); a timer firing credits the scheduler.
-    const startedBy = internal
-      ? (typeof internal.runNowBy === 'string' && internal.runNowBy ? internal.runNowBy
-        : typeof stored.startedBy === 'string' && stored.startedBy ? stored.startedBy : null)
-      : (req._startedBy || startedByOf(req));
-    // The identity source that named it (decides `HASH@shared` in the team metrics record). Only the four known
-    // sources are kept; a ticket takes its stored (or Run-now) source, an invokeStartRun start with none stays NULL.
-    const sourceOf = (v) => (['access', 'header', 'operator', 'local'].includes(v) ? v : null);
-    const startedBySource = internal
-      ? (typeof internal.runNowBy === 'string' && internal.runNowBy ? sourceOf(internal.runNowBySource)
-        : typeof stored.startedBy === 'string' && stored.startedBy ? sourceOf(stored.startedBySource) : null)
-      : (req._startedBy ? sourceOf(req._startedBySource) : resolveIdentity(req).source);
+    const { startedBy, startedBySource } = startOrigin(req, { internal, stored });
 
     // Mutual exclusion: exactly one of workspaceId / projectDir / noProject (§2.6, P3 CONTRACT §3).
     if (body.noProject !== undefined && body.noProject !== null && typeof body.noProject !== 'boolean') {
@@ -3241,8 +3231,7 @@ const startRunHandler = async (req, res) => {
         ...(effectiveSource ? { source: effectiveSource } : {}),
         title, extras, agentsDir: AGENTS_DIR, workflowId, template: workflowRow, guardrailsId,
         ...(mcpOptOut.length ? { mcpOptOut } : {}),
-        startedBy,
-        startedBySource,
+        startedBy, startedBySource,
         humanInLoop: bodyHumanInLoop ?? true,
         ...(memoryScope ? { memoryScope } : {}),
         ...(noMemory ? { noMemory: true } : {}),
@@ -3389,8 +3378,7 @@ const startRunHandler = async (req, res) => {
         ...(runOverlay ? { overlay: runOverlay } : {}),
         guardrailsId, ...(guardrailsNote ? { guardrailsNote } : {}),
         ...(mcpOptOut.length ? { mcpOptOut } : {}),
-        startedBy,
-        startedBySource,
+        startedBy, startedBySource,
         ...(req._prWatchRunId ? { prWatchRunId: req._prWatchRunId } : {}),
         ...(reportTo ? { reportTo } : {}),   // A6 D15: the pipeline row names the ticket, so write-back reports to it
         branch,
@@ -3564,8 +3552,7 @@ const startRunHandler = async (req, res) => {
         template: workflowRow,
         guardrailsId, ...(guardrailsNote ? { guardrailsNote } : {}),
         ...(mcpOptOut.length ? { mcpOptOut } : {}),
-        startedBy,
-        startedBySource,
+        startedBy, startedBySource,
         ...(req._prWatchRunId ? { prWatchRunId: req._prWatchRunId } : {}),
         ...(reportTo ? { reportTo } : {}),   // A6 D15: the pipeline row names the ticket, so write-back reports to it
         branch,
@@ -4061,7 +4048,7 @@ function prFixRoundOf(r) {
   } catch { return null; }
 }
 
-/** Ticket id -> who clicked "Run now" (identity.mjs actor), consumed by the firing it causes. */
+/** Ticket id -> who clicked "Run now" ({ by, source }, identity.mjs), consumed by the firing it causes. */
 const RUN_NOW_BY = new Map();
 
 /** A run resumed or stopped by hand kills its pending scheduled resume (feed entry per ticket). Idempotent + best-effort. */
@@ -4223,9 +4210,7 @@ async function fireTicket(ticket) {
     body.featureBranch = `${body.featureBranch.trim()}-${stamp}`;
   }
   // A "Run now" click names its clicker for this one firing (scheduleVerb records it).
-  const runNowEntry = RUN_NOW_BY.get(ticket.id) || null; RUN_NOW_BY.delete(ticket.id);
-  const runNowBy = runNowEntry && typeof runNowEntry === 'object' ? runNowEntry.by : runNowEntry;
-  const runNowBySource = runNowEntry && typeof runNowEntry === 'object' ? runNowEntry.source : null;
+  const { by: runNowBy = null, source: runNowBySource = null } = RUN_NOW_BY.get(ticket.id) || {}; RUN_NOW_BY.delete(ticket.id);
   // Enforced tags (D11): saved at creation; a firing fills only what became mandatory since (after #718
   // inheritance above), then re-checks. A start it would refuse is SKIPPED with the reason — never started
   // untagged, and never a failure (the handler gate exempts fired tickets, D10).
@@ -4562,7 +4547,7 @@ async function scheduleVerb(verb, id, body = {}, { by = null, bySource = null } 
     }
     const ticket = found.kind === 'recurring' ? runScheduleNow(found.item.id, { by: by || undefined }) : requestRunNow(found.item.id, { by: by || undefined });
     if (!ticket) return out(409, { error: `this ${found.kind === 'recurring' ? 'schedule' : 'run'} is ${found.item.status} and cannot be started` });
-    if (by) RUN_NOW_BY.set(ticket.id, bySource ? { by, source: bySource } : by);
+    if (by) RUN_NOW_BY.set(ticket.id, { by, source: bySource });
     emitChanged('schedules-changed', 'run-now');
     emitChanged('notifications-changed');
     await schedulerTick();
@@ -7434,7 +7419,7 @@ const PR_TITLE_MAX = 256;
 /**
  * startRunHandler as `req`'s caller (identity, drain, every gate), with server-only extras; captures the answer.
  * Not invokeStartRun: that one sets `_internal`, which means "a scheduled ticket" and needs
- * `internal.ticket.id`. Object.create keeps the real request's headers/socket for startedByOf and the gates;
+ * `internal.ticket.id`. Object.create keeps the real request's headers/socket for startOrigin and the gates;
  * startRunHandler reads `req.body` once, at its top (the defragRequest precedent).
  */
 async function startRunAs(req, body, extra = {}) {

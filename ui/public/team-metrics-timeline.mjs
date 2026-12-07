@@ -460,7 +460,7 @@ export function renderTimelinePopover(it, { doc = globalThis.document, now = Dat
     if (it.mergedAt != null) row('Time to merge', fmtSpan(it.mergedAt - it.first));
     else if (open) row('Open for', fmtSpan(now - it.first));
   } else {
-    row('Driven by', it.actors.length ? it.actors.map((a) => (a === it.actor && it.actorName ? it.actorName : a)).join(', ') : 'Unattributed');
+    row('Driven by', it.actors.length ? (it.actorLabels || it.actors).join(', ') : 'Unattributed');
     row('Attempts', `${it.runs.length}${it.failed ? ` (${it.failed} failed)` : ''}`);
     if (it.reviewCycles) row('Review cycles', String(it.reviewCycles));
     row('Agent time', fmtSpan(it.activeMs));

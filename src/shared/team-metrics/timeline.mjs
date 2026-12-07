@@ -4,6 +4,8 @@
 // the server resolves (src/core/metrics/prs.mjs). A work item is every run on one ticket, or
 // on one branch when the runs carry no ticket; "shipped" means its pull request merged.
 
+import { lowName, personLabelOf, personOf, unionFind } from './people.mjs';
+
 const DAY = 86_400_000;
 /** An open pull request older than this needs attention (someone has to review it). */
 export const REVIEW_WAIT_DAYS = 2;
@@ -80,34 +82,25 @@ function normPr(p) {
  * @returns {{ key: string, label: string, items: object[] }[]} sorted by label, "Unattributed" last.
  */
 export function groupByPerson(items, { known = items } = {}) {
-  const low = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
   // Union-find over person keys and git names: a key and the git name it carries are one person,
   // so two keys (two emails) with the same name join. Logins never join keys: a PR's login is who
   // opened it, which need not be who wrote its commits.
-  const parent = new Map();
-  const find = (x) => {
-    if (!parent.has(x)) parent.set(x, x);
-    let r = x;
-    while (parent.get(r) !== r) r = parent.get(r);
-    while (parent.get(x) !== r) { const next = parent.get(x); parent.set(x, r); x = next; }
-    return r;
-  };
-  const union = (a, b) => { const ra = find(a); const rb = find(b); if (ra !== rb) parent.set(ra < rb ? rb : ra, ra < rb ? ra : rb); };
+  const { find, union, has } = unionFind();
   const loginKey = new Map();   // lower(login) → key, for key-less items only
   for (const it of known) {
     if (!it.actorKey) continue;
-    const gitName = it.actor && it.actor !== it.login ? low(it.actor) : null;
+    const gitName = it.actor && it.actor !== it.login ? lowName(it.actor) : null;
     if (gitName) union(`k:${it.actorKey}`, `n:${gitName}`);
     else find(`k:${it.actorKey}`);
-    if (it.login && !loginKey.has(low(it.login))) loginKey.set(low(it.login), it.actorKey);
+    if (it.login && !loginKey.has(lowName(it.login))) loginKey.set(lowName(it.login), it.actorKey);
   }
   const groups = new Map();
   for (const it of items) {
     let key = '';
     if (it.actorKey) key = find(`k:${it.actorKey}`);
-    else if (it.actor && parent.has(`n:${low(it.actor)}`)) key = find(`n:${low(it.actor)}`);
-    else if (it.login && loginKey.has(low(it.login))) key = find(`k:${loginKey.get(low(it.login))}`);
-    else if (it.actor) key = `n:${low(it.actor)}`;
+    else if (it.actor && has(`n:${lowName(it.actor)}`)) key = find(`n:${lowName(it.actor)}`);
+    else if (it.login && loginKey.has(lowName(it.login))) key = find(`k:${loginKey.get(lowName(it.login))}`);
+    else if (it.actor) key = `n:${lowName(it.actor)}`;
     if (!groups.has(key)) groups.set(key, { key, names: new Map(), items: [] });
     const g = groups.get(key);
     g.items.push(it);
@@ -155,8 +148,8 @@ export function buildWorkItems(records, { prs = {}, outside = [], now = Date.now
         result: RUN_RESULTS.has(r.result) ? r.result : 'done',
         costUsd: isNum(r?.cost?.usd) ? r.cost.usd : 0,
         activeMs: isNum(r.activeMs) ? r.activeMs : e - s,
-        actor: r.actor || null,
-        actorName: typeof r.actorName === 'string' && r.actorName ? r.actorName : null,
+        actor: personOf(r),
+        actorName: personLabelOf(r) !== personOf(r) ? personLabelOf(r) : null,
         actorKey: typeof r.actorKey === 'string' && r.actorKey ? r.actorKey : null,
         reviewCycles: isNum(r?.cycles?.review) ? r.cycles.review : 0,
       };
@@ -196,6 +189,7 @@ export function buildWorkItems(records, { prs = {}, outside = [], now = Date.now
       actorKey: (runs.find((x) => x.actor === actors[0] && x.actorKey) || runs.find((x) => x.actorKey))?.actorKey || null,
       login: null,
       actors,
+      actorLabels: actors.map((a) => runs.find((x) => x.actor === a && x.actorName)?.actorName || a),
       runs,
       first: runs[0].s,
       lastEnd: Math.max(...runs.map((x) => x.e)),

@@ -25129,7 +25129,7 @@ function tmIsViewerLabel(label) {
   if (tmState.viewerMatch?.data !== data) {
     const who = data.viewer || {};
     const labels = new Set((who.names || []).map((n) => String(n).toLowerCase()));
-    if (who.actorKey) for (const r of data.records || []) if (r.actor && r.actorKey === who.actorKey) { labels.add(r.actor.toLowerCase()); if (r.actorName) labels.add(String(r.actorName).toLowerCase()); }
+    if (who.actorKey) for (const r of data.records || []) if (r.actor && r.actorKey === who.actorKey) { labels.add(r.actor.toLowerCase()); for (const n of [r.actorName, r.person]) if (n) labels.add(String(n).toLowerCase()); }
     tmState.viewerMatch = { data, labels };
   }
   return tmState.viewerMatch.labels.has(String(label).toLowerCase());

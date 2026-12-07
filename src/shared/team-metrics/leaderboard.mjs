@@ -4,6 +4,7 @@
 // is compared with the best person on the team in the same period, so a score says "how close to
 // the best of the team", not "how big is the team".
 import { resolveRange } from './aggregate.mjs';
+import { personOf, personLabelOf } from './people.mjs';
 
 export const LEADERBOARD_WEIGHTS = Object.freeze({ merged: 35, success: 35, runs: 15, perRun: 15 });
 export const LEADERBOARD_MIN_RUNS = 3;
@@ -54,11 +55,12 @@ export function buildLeaderboard(records, { range, now = Date.now(), mergedPrs =
   const inWindow = leaderboardRecords(records, range, now);
   const totalRuns = inWindow.length;
   for (const r of inWindow) {
-    let p = people.get(r.actor);
-    if (!p) people.set(r.actor, (p = { key: r.actor, label: r.actorName || r.actor, runs: 0, done: 0, costed: 0, usd: 0, prs: new Set() }));
+    const key = personOf(r);
+    let p = people.get(key);
+    if (!p) people.set(key, (p = { key, label: personLabelOf(r), runs: 0, done: 0, costed: 0, usd: 0, prs: new Set() }));
     p.runs++;
     if (r.result === 'done') p.done++;
-    for (const key of mergedPrs.get(r.id) || []) p.prs.add(key);   // one pull request counts once per person, however many runs it carries
+    for (const prKey of mergedPrs.get(r.id) || []) p.prs.add(prKey);   // one pull request counts once per person, however many runs it carries
     if (isNum(r.cost?.usd)) { p.costed++; p.usd += r.cost.usd; }
   }
   const all = [...people.values()];
