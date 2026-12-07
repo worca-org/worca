@@ -9,8 +9,9 @@ export const BUTTON_SPEC = Object.freeze({
   fontSizes: { 'btn-sm': '12px', '': '13px', 'btn-lg': '13px' },
   corners: ['6px', '0px'],                              // 0 for the joined halves of a split button
   // One control size on the run page bar: its made .btn-sm actions (syncActions, shared with the chat run card) are
-  // medium there (style.css `:is(.rd-bar,.hd-bar) .rd-bar-end > …`).
-  mediumIn: ['.rd-bar-end'],
+  // medium there (style.css `:is(.rd-bar,.hd-bar) .rd-bar-end > …`). The chat head's tool icons are the same joined
+  // group (chat/chat-shell.css `.chat-head > .chat-tool-icons > .tool-icon`).
+  mediumIn: ['.rd-bar-end', '.chat-tool-icons'],
   // D10: controls, not §1.2 buttons. They still obey the radius tokens (test/ui-design-language.test.mjs).
   controls: ['.nav button', '.seg button', '.tab', '[role="tab"]', '[role="menuitem"]', '[role="menuitemradio"]',
     '[role="menuitemcheckbox"]', '[role="option"]', '[role="radio"]', '[role="switch"]', '.switch', '.link-btn',

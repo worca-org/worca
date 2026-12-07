@@ -335,7 +335,7 @@ test('the chat head\'s tool icons are one joined group, as on the run page\'s ba
   const G = '.chat-head > .chat-tool-icons';
   assert.equal(ruleBody(G), 'gap:0;', 'no gap: the icons overlap by 1px');
   const icon = ruleBody(`${G} > .tool-icon`);
-  for (const d of ['width:32px', 'height:32px', 'background:var(--panel)', 'border-color:var(--line-2)', 'color:var(--ink)',
+  for (const d of ['width:32px', 'height:32px', 'font-size:var(--fs-body)', 'background:var(--panel)', 'border-color:var(--line-2)', 'color:var(--ink)',
     'border-top-left-radius:0', 'border-bottom-left-radius:0', 'border-top-right-radius:0', 'border-bottom-right-radius:0']) {
     assert.ok(icon.includes(`${d};`), d);
   }

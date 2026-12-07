@@ -20,11 +20,12 @@ body.view-chat .main{display:flex;flex-direction:column;overflow:hidden;padding:
 .chat-history-toggle > svg{width:20px;height:20px;flex:none;}
 .chat-history-toggle[aria-pressed="true"]{background:var(--field);color:var(--ink);}
 /* The head's tool icons are one joined group, as on the run page's bar (runs/run-chrome.css C3): Overview, then
-   Terminal, Browser and Files (Design when it shows). The icons draw the edge themselves: a 32px bordered box is 30px
+   Terminal, Browser and Files (Design when it shows), made .btn-sm and brought up to the bar's medium size here (32px
+   and body size, the button audit's mediumIn). The icons draw the edge themselves: a 32px bordered box is 30px
    inside, so neighbours overlap by 1px and one divider shows; only the group's outer corners are rounded. The Widgets
    button stays on its own, before the group. No `display` on the group here: .tool-icons sets it (terminal-pane.css). */
 .chat-head > .chat-tool-icons{gap:0;}
-.chat-head > .chat-tool-icons > .tool-icon{width:32px;height:32px;background:var(--panel);border-color:var(--line-2);color:var(--ink);
+.chat-head > .chat-tool-icons > .tool-icon{width:32px;height:32px;font-size:var(--fs-body);background:var(--panel);border-color:var(--line-2);color:var(--ink);
   border-top-left-radius:0;border-bottom-left-radius:0;border-top-right-radius:0;border-bottom-right-radius:0;}
 .chat-head > .chat-tool-icons > .tool-icon:hover:not(:disabled){background-color:var(--btn-hover);}
 .chat-head > .chat-tool-icons > .tool-icon[aria-pressed="true"]{background:var(--hover);}
