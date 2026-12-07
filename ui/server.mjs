@@ -9429,6 +9429,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
     // A shared sign-in's name: the MCP child reads/marks notifications per person (step 3); Away mode
     // switches are attributed to it.
     const turnReader = reader || (thread.createdBy && askSharedOwner(thread) ? thread.createdBy : null);
+    const turnWho = resolveIdentity(turnReader ? chatActorReq(turnReader) : { headers: {} });   // C5: what a run it starts records (startOrigin)
     const origin = turnOrigin || (synthetic ? 'event' : 'person');
     // An event turn makes no title call and no suggestion call; a title the person or a design gave is never replaced.
     const helpers = turnHelperFlags({ synthetic: !!synthetic, userSeq: userMsg.seq, titleWasAuto });
@@ -9495,7 +9496,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
         resolveMentions: resolveAskMentions,
         // Chat flow C5: the proposals of this reply start by themselves when C2 says so, as the turn's person.
         ...turnStartDeps(autoStarter, { threadId: id, origin, mode: () => chatPrefs().runStart, channel: chatBound,
-          outsideBefore: threadReadOutside(askGetThread(id), prior), viewer: turnReader, actor: actorOf(turnReader ? chatActorReq(turnReader) : { headers: {} }) }),
+          outsideBefore: threadReadOutside(askGetThread(id), prior), viewer: turnReader, actor: turnWho.name, actorSource: turnWho.source }),
         // pause / resume / skip / mark-read in the MCP child: the Schedules page and the badges repaint.
         onScheduleMutation: () => { emitChanged('schedules-changed', 'ask'); emitChanged('notifications-changed'); },
       },

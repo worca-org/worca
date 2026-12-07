@@ -3,7 +3,7 @@
 // a started card clears `starting` (C4). All its deps are fakes; the clock is the test's.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAutoStarter, cardRequirements } from '../src/core/ask/auto-start.mjs';
+import { createAutoStarter, cardRequirements, turnStartDeps } from '../src/core/ask/auto-start.mjs';
 import { runBodyFromCard } from '../src/shared/run-card-body.mjs';
 
 const TID = 'ask_00a0c0de';
@@ -235,10 +235,20 @@ test('a Stop before the door starts nothing', async () => {
 
 test('a sequence card goes to the sequence door, as the person', async () => {
   const { start, calls } = rig();
-  assert.deepEqual(await start({ card: SEQ_CARD, actor: 'pat' }), { started: true });
-  assert.deepEqual(calls.seq, [{ threadId: TID, cardId: CID, actor: 'pat' }]);
+  assert.deepEqual(await start({ card: SEQ_CARD, actor: 'pat', actorSource: 'access' }), { started: true });
+  assert.deepEqual(calls.seq, [{ threadId: TID, cardId: CID, actor: 'pat', actorSource: 'access' }]);
   assert.deepEqual(calls.run, []);
   assert.deepEqual(calls.patches, []);
+});
+
+test('the turn hands the sequence door the source it was given beside the actor (#1898)', async () => {
+  const { starter, calls } = rig();
+  const deps = turnStartDeps(starter, { threadId: TID, origin: 'person', mode: 'auto', viewer: 'pat', actor: 'pat', actorSource: 'access' });
+  assert.deepEqual(await deps.autoStart({ cardId: CID, card: SEQ_CARD }), { started: true });
+  assert.deepEqual(calls.seq, [{ threadId: TID, cardId: CID, actor: 'pat', actorSource: 'access' }]);
+  const bare = rig();
+  await turnStartDeps(bare.starter, { threadId: TID, origin: 'person', mode: 'auto', actor: 'local' }).autoStart({ cardId: CID, card: SEQ_CARD });
+  assert.deepEqual(bare.calls.seq, [{ threadId: TID, cardId: CID, actor: 'local', actorSource: null }]);
 });
 
 test('a gone attachment holds the card with An attached file is no longer in this chat.', async () => {

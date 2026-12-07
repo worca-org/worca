@@ -100,7 +100,8 @@ function verbFacts(id, { now = Date.now(), isLive = () => false } = {}) {
 }
 
 const answer = (id) => ({ ok: true, view: sequenceViewOf(sequenceFacts(id)) });
-const requestOf = (id, position) => {
+/** A member's stored request (the run sequence member row's), parsed; {} when none. Shared with run-sequence-grow.mjs. */
+export const requestOf = (id, position) => {
   const r = getDb().prepare('SELECT request FROM run_sequence_members WHERE sequence_id = ? AND position = ?').get(id, position);
   try { return JSON.parse((r && r.request) || '{}'); } catch { return {}; }
 };

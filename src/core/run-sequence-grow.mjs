@@ -15,7 +15,7 @@ import {
   SEQUENCE_LIMITS, parseGrow, removeSequenceFiles, sequenceFacts, sequenceFilesDir, sequenceOwner, sequenceViewOf,
 } from './run-sequences.mjs';
 import { firedWorkflowRefusal, leavesNoPlansRefusal, memberRequest } from './run-sequence-prepare.mjs';
-import { SEQUENCE_REFUSALS } from './run-sequence-verbs.mjs';
+import { SEQUENCE_REFUSALS, requestOf } from './run-sequence-verbs.mjs';
 import { workflowPlanRefusal } from '../shared/plan-input.mjs';
 
 /** The most build runs a growth adds: the sequence's limit (SEQUENCE_LIMITS.max, 20), less its planning run. A literal:
@@ -144,13 +144,16 @@ async function growLocked(id, { force, now, isLive, d }) {
     emptyBuildFolders(id);
     const owner = sequenceOwner(id) || {};
     const projectDir = owner.projectDir || f.seq.project_dir;
+    // The identity source member 1 stored, only beside the same name (no column keeps it on the sequence).
+    const stored = requestOf(id, 1).internal || {};
+    const actorSource = owner.createdBy && stored.startedBy === owner.createdBy ? stored.startedBySource || null : null;
     const built = [];
     for (const [i, m] of membersFromIndex(index).entries()) {
       const k = i + 2;
       const title = m.title.trim().slice(0, SEQUENCE_LIMITS.title);
       staged.push(k);            // before the await: a staging that throws after writing leaves no folder behind
       const r = await memberRequest({ id, k, n: i + 1, title, workflowId: g.workflowId, member: m, common: g.shared || {},
-        overlay: g.overlay || null, projectDir, projectKey: f.seq.project_key, actor: owner.createdBy || null,
+        overlay: g.overlay || null, projectDir, projectKey: f.seq.project_key, actor: owner.createdBy || null, actorSource,
         sourceBranch: k === 2 ? f.seq.source_branch : null, syncBeforeStart: k === 2 ? g.syncBeforeStart : null },
       d.planForTicket ? { planForTicket: d.planForTicket } : {});
       if (!r.ok) {

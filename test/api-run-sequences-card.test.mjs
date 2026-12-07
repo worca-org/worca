@@ -127,6 +127,9 @@ test('sequenceInputFromCard: members in position order, a plan through planInput
   assert.equal(sequenceInputFromCard({ ...card, sourceBranch: 'main' }, { threadId: 't', cardId: 'c', sourceBranch: 'dev' }).sourceBranch, 'dev');
   assert.equal(sequenceInputFromCard({ ...card, sourceBranch: 'main' }, { threadId: 't', cardId: 'c' }).sourceBranch, 'main');
   assert.equal(sequenceInputFromCard(card, { threadId: 't', cardId: 'c', sourceBranch: 'dev' }).sourceBranch, 'dev');
+  // The source that named who pressed rides beside the name, only when the door has one (#1898).
+  assert.equal(sequenceInputFromCard(card, { threadId: 't', cardId: 'c', actor: 'pat', actorSource: 'header' }).actorSource, 'header');
+  assert.equal('actorSource' in sequenceInputFromCard(card, { threadId: 't', cardId: 'c', actor: 'pat' }), false);
   // A pick under Remote asks for the sync before the start; nothing else carries the key.
   assert.equal(sequenceInputFromCard(card, { threadId: 't', cardId: 'c', sourceBranch: 'dev', syncBeforeStart: true }).syncBeforeStart, true);
   assert.equal('syncBeforeStart' in sequenceInputFromCard(card, { threadId: 't', cardId: 'c', sourceBranch: 'dev' }), false);
@@ -643,4 +646,27 @@ test("the card's door asks the start's own gates too (review 2, majors A and B):
     if (prevFallback === undefined) delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; else process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = prevFallback;
   }
   assert.deepEqual(counts(), before, 'no refusal stored a sequence or a ticket');
+});
+
+test('#1898: a press behind a trusted identity header stores the header source beside the name on every member, and member 1 runs with it', async () => {
+  process.env.WORCA_IDENTITY_HEADER = 'X-Forwarded-Email';
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
+  try {
+    mode('require');
+    const link = sequenceCard({ sourceBranch: branch });
+    const r = await fetch(`${base}/api/run-sequences`, { method: 'POST', headers: { ...JSONH, 'X-Forwarded-Email': 'Ada Lovelace' }, body: JSON.stringify(link) });
+    const body = await r.json();
+    assert.equal(r.status, 201, JSON.stringify(body));
+    const rows = memberRows(body.id);
+    for (const m of rows) {
+      const { startedBy, startedBySource } = ticketRequest(m.ticket_id).internal;
+      assert.deepEqual([startedBy, startedBySource], ['Ada Lovelace', 'header'], `member ${m.position}`);
+    }
+    const pid = await until(() => memberRows(body.id)[0].pipeline_id);
+    const row = await until(() => getDb().prepare('SELECT started_by, started_by_source FROM pipelines WHERE id = ?').get(pid));
+    assert.deepEqual({ ...row }, { started_by: 'Ada Lovelace', started_by_source: 'header' });
+  } finally {
+    delete process.env.WORCA_IDENTITY_HEADER;
+    delete process.env.WORCA_IDENTITY_TRUSTED_PROXIES;
+  }
 });

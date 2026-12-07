@@ -126,6 +126,10 @@ test('POST /api/run-sequences: 400 for one member, for a forward dependsOn, for 
   assert.match(out.id, /^seq_[0-9a-f]{12}$/);
   assert.deepEqual(Object.keys(out), ['id']);
   made = out.id;
+  // Who started it and the source that named them ride every member's request (#1898): here the local machine.
+  for (const row of getDb().prepare('SELECT request FROM run_sequence_members WHERE sequence_id = ?').all(made)) {
+    assert.deepEqual(JSON.parse(row.request).internal, { startedBy: 'local', startedBySource: 'local' });
+  }
   // The create ticked the scheduler: member 1 started at once.
   const [t1] = memberTickets(made);
   assert.ok(runs.get(t1), 'member 1 runs');

@@ -87,16 +87,17 @@ export function leavesNoPlansRefusal(template, workflowId) {
  * prepareRunSequence builds, shared with run-sequence-grow.mjs (C15). `overlay` rides only a member on the sequence's
  * own workflow (the caller decides); `sourceBranch` only member 1's (or a growth's first build run's), and with it
  * `syncBeforeStart` when the start asked for one (a branch picked under Remote: the run starts from the remote's copy).
+ * `actorSource` (the identity source that named `actor`) rides only with a name, as a scheduled ticket stores it.
  * The caller removes what was staged when it refuses.
  * @returns {Promise<{ ok: true, request: object } | { ok: false, error: string }>} error = `Run {k}: …`
  */
 export async function memberRequest({ id, k, n = k, title, workflowId, member, common = {}, overlay = null, projectDir, projectKey, actor = null,
-  sourceBranch = null, syncBeforeStart = null }, { planForTicket = stagePlan } = {}) {
+  actorSource = null, sourceBranch = null, syncBeforeStart = null }, { planForTicket = stagePlan } = {}) {
   const m = member && typeof member === 'object' ? member : {};
   const request = { projectDir, title, workflowId, ...common,
     ...(given(overlay) ? { overlay } : {}),
     ...(given(m.plan) ? { plan: m.plan } : { prompt: m.prompt }),
-    internal: actor ? { startedBy: actor } : {} };
+    internal: actor ? { startedBy: actor, ...(actorSource ? { startedBySource: actorSource } : {}) } : {} };
   if (sourceBranch) request.sourceBranch = sourceBranch;
   if (sourceBranch && typeof syncBeforeStart === 'boolean') request.syncBeforeStart = syncBeforeStart;
   if (!given(m.plan)) return { ok: true, request };
@@ -171,6 +172,7 @@ export async function prepareRunSequence(input, deps) {
   const prOpen = given(pr.open) ? pr.open : await deps.scopePrOpen(projectDir);
   let shared = inp.shared && typeof inp.shared === 'object' && !Array.isArray(inp.shared) ? inp.shared : {};
   const actor = typeof inp.actor === 'string' && inp.actor ? inp.actor : null;
+  const actorSource = typeof inp.actorSource === 'string' && inp.actorSource ? inp.actorSource : null;
   if (typeof deps.checkShared === 'function') {
     const askLink = inp.askThreadId && inp.askCardId ? { threadId: inp.askThreadId, cardId: inp.askCardId } : null;
     // Every workflow a member runs, so the start gates (engine, exec env) are asked once per workflow; the shared
@@ -193,7 +195,7 @@ export async function prepareRunSequence(input, deps) {
   try {
     for (const { k, m, workflowId } of members) {
       const title = trimmed(m.title);
-      const r = await memberRequest({ id, k, title, workflowId, member: m, common, projectDir, projectKey, actor,
+      const r = await memberRequest({ id, k, title, workflowId, member: m, common, projectDir, projectKey, actor, actorSource,
         overlay: given(shared.overlay) && workflowId === inp.workflowId ? shared.overlay : null, sourceBranch: k === 1 ? sourceBranch : null,
         syncBeforeStart: k === 1 ? sync : null },
       { planForTicket });

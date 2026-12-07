@@ -46,14 +46,14 @@ function within(call, ms) {
 
 /**
  * @param {{ startRun: ({ body, viewer, extrasFiles }) => Promise<{ status: number, body: any }>,
- *   startSequence: ({ threadId, cardId, actor }) => Promise<{ status: number, body: any }>,
+ *   startSequence: ({ threadId, cardId, actor, actorSource }) => Promise<{ status: number, body: any }>,
  *   patchCard: (threadId, cardId, patch) => object | null,  // flipCard; null: the block is not stored
  *   findCard: (threadId, cardId) => object | null,          // the stored block, re-read
  *   attachmentFiles: (threadId, ids) => Array<{ id, name, path }> | null,   // null: one is gone
  *   requirementsOf: (threadId, cardId) => Array<{ seq: number }>,
  *   now?: () => number }} deps
  * @returns {{ verdict: (a: { threadId, card, input?, mode, origin, channel?, readOutside?, tries? }) => object,
- *   start: (a: { threadId, cardId, tool?, card, viewer?, actor?, signal? }) => Promise<{ started: boolean, code?: string }> }}
+ *   start: (a: { threadId, cardId, tool?, card, viewer?, actor?, actorSource?, signal? }) => Promise<{ started: boolean, code?: string }> }}
  */
 export function createAutoStarter(deps = {}) {
   const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
@@ -91,13 +91,13 @@ export function createAutoStarter(deps = {}) {
 
   /** Start a stored card by itself. Never throws; never resends with a consent (syncPolicy, confirmAttachedRunning,
    *  allowUnguardedEngine are the person's); every path that does not end started clears `starting`. */
-  async function start({ threadId, cardId, card, viewer = null, actor = null, signal = null } = {}) {
+  async function start({ threadId, cardId, card, viewer = null, actor = null, actorSource = null, signal = null } = {}) {
     try {
       if (signal && signal.aborted) { patch(threadId, cardId, { starting: null }); return { started: false, code: 'stopped' }; }
       const c = card && typeof card === 'object' ? card : {};
       const sequence = c.type === SEQUENCE_CARD_TYPE;
       let call;
-      if (sequence) call = () => deps.startSequence({ threadId, cardId, actor });
+      if (sequence) call = () => deps.startSequence({ threadId, cardId, actor, actorSource });
       else {
         const body = runBodyFromCard(c, { threadId, cardId });
         if (!body) { patch(threadId, cardId, { starting: null }); return { started: false, code: 'needs' }; }
@@ -133,12 +133,13 @@ export function createAutoStarter(deps = {}) {
 /**
  * The two turn deps (turn.mjs `startVerdict`, `autoStart`) for one turn, with what the server knows when the turn starts:
  * who started it, the setting (read at each proposal), the chat's channel, whether the chat read outside text before
- * this reply, and the person a start acts as. The reply's own reads come in as `readOutside`.
+ * this reply, and the person a start acts as (`actorSource`: the identity source that named them). The reply's own reads
+ * come in as `readOutside`.
  */
-export function turnStartDeps(starter, { threadId, origin, mode, channel = false, outsideBefore = false, viewer = null, actor = null } = {}) {
+export function turnStartDeps(starter, { threadId, origin, mode, channel = false, outsideBefore = false, viewer = null, actor = null, actorSource = null } = {}) {
   return {
     startVerdict: (a = {}) => starter.verdict({ ...a, threadId, origin, channel,
       mode: typeof mode === 'function' ? mode() : mode, readOutside: Boolean(a.readOutside) || Boolean(outsideBefore) }),
-    autoStart: (a = {}) => starter.start({ ...a, threadId, viewer, actor }),
+    autoStart: (a = {}) => starter.start({ ...a, threadId, viewer, actor, actorSource }),
   };
 }

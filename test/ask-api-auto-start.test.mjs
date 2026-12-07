@@ -157,6 +157,9 @@ test('chat flow C16: a message that asks to plan first starts one growing sequen
   assert.equal(planningRuns.length, 1, 'one planning run');
   await (await post(`/api/run-sequences/${card.sequenceId}/cancel`, {})).arrayBuffer();
   for (const runId of planningRuns) await stopRun(runId);
+  // #1898: member 1 stores the name and source a run this turn started records (startOrigin on the same request).
+  const { internal } = JSON.parse(getDb().prepare('SELECT request FROM run_sequence_members WHERE sequence_id = ? AND position = 1').get(card.sequenceId).request);
+  assert.deepEqual([internal.startedBy, internal.startedBySource], ['local', 'local']);
 });
 
 test('behind a shared sign-in: the run is started by the person who wrote the message, never by "worca"', async () => {

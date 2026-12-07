@@ -480,6 +480,20 @@ test('prepare: syncBeforeStart rides the first run only; a plans-first sequence 
   assert.equal('syncBeforeStart' in pfNone.prepared.grow, false);
 });
 
+test('prepare: the source that named the starter rides every member request beside the name, and never without one (#1898)', async () => {
+  const r = await prepareRunSequence(prepInput({ actor: 'Ada Lovelace', actorSource: 'header' }), fakeDeps());
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.prepared.members.map((m) => m.request.internal), [
+    { startedBy: 'Ada Lovelace', startedBySource: 'header' }, { startedBy: 'Ada Lovelace', startedBySource: 'header' }]);
+  const none = await prepareRunSequence(prepInput(), fakeDeps());
+  assert.deepEqual(none.prepared.members.map((m) => m.request.internal), [{ startedBy: 'ana' }, { startedBy: 'ana' }]);
+  const nobody = await prepareRunSequence(prepInput({ actor: null, actorSource: 'header' }), fakeDeps());
+  assert.deepEqual(nobody.prepared.members.map((m) => m.request.internal), [{}, {}]);
+  const pf = await prepareRunSequence(prepInput({ workflowId: 'wf_build', members: undefined, actorSource: 'access',
+    plansFirst: { workflowId: 'wf_default', prompt: 'Plan team accounts' } }), fakeDeps());
+  assert.deepEqual(pf.prepared.members[0].request.internal, { startedBy: 'ana', startedBySource: 'access' });
+});
+
 test('prepare: checkShared decides the shared settings every member carries, and its refusal stores nothing (M4, C1)', async () => {
   const seen = [];
   const checkShared = async (q) => { seen.push(q); return { shared: { ...q.shared, guardrailsId: 'normal' } }; };

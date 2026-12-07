@@ -21,7 +21,7 @@ import { normaliseLabels } from '../../../src/shared/run-labels.mjs';
 import { normaliseTags } from '../../../src/shared/run-tags.mjs';
 import { chatCardBranchGate, fixedBranchRef } from '../../../src/core/chat-source-branch-gate.mjs';
 import { gitAvailable } from '../../../src/core/git-available.mjs';
-import { actorOf } from '../../../src/core/identity.mjs';
+import { actorOf, resolveIdentity } from '../../../src/core/identity.mjs';
 import { scopePrSetting } from '../../../src/core/pr-auto.mjs';
 import { prAutoFinisher } from '../../../src/core/pr-auto-finish.mjs';
 import { workModeForStart } from '../../../src/core/project-kind.mjs';
@@ -216,7 +216,8 @@ async function startFromCard(req, res, b) {
   const { askThreadId: threadId, askCardId: cardId } = b;
   if (!isAskId(threadId) || !isAskId(cardId)) return badRequest(res, 'invalid askThreadId or askCardId');   // Δ1, before any read
   if (b.syncBeforeStart !== undefined && b.syncBeforeStart !== null && typeof b.syncBeforeStart !== 'boolean') return badRequest(res, 'syncBeforeStart must be true or false');
-  const a = await startSequenceFromCard({ threadId, cardId, actor: actorOf(req), sourceBranch: b.sourceBranch, syncBeforeStart: b.syncBeforeStart });
+  const who = resolveIdentity(req);
+  const a = await startSequenceFromCard({ threadId, cardId, actor: who.name, actorSource: who.source, sourceBranch: b.sourceBranch, syncBeforeStart: b.syncBeforeStart });
   res.status(a.status).json(a.body);
 }
 
@@ -225,11 +226,11 @@ async function startFromCard(req, res, b) {
  * the card's type and state, the one-start lock, the branch rule, prepare, the re-check, the create, the flip (which
  * also clears `starting` and `held`, C4) and what created() does after. The branch rule: a branch picked on the card
  * (`sourceBranch`) wins over the one the card names; with neither, "Chat runs: source branch" decides. Reads no viewer:
- * `actor` is the person the start is for. Answers the draining 503 too, so a start made in-process cannot pass a drain. A throw stays a throw
+ * `actor` is the person the start is for, `actorSource` the identity source that named them. Answers the draining 503 too, so a start made in-process cannot pass a drain. A throw stays a throw
  * (createPreparedSequence rethrows): the route answers it 500, the chat's starter reads it as a refusal.
  * → { status: 201, body: { id } } | { status: 400|409|422|503, body: { error, code?, fields?, members? } }
  */
-export async function startSequenceFromCard({ threadId, cardId, actor = null, sourceBranch = null, syncBeforeStart = null } = {}) {
+export async function startSequenceFromCard({ threadId, cardId, actor = null, actorSource = null, sourceBranch = null, syncBeforeStart = null } = {}) {
   const bad = (error) => ({ status: 400, body: { error } });
   if (DRAIN.on) return { status: 503, body: DRAIN_REFUSAL };
   if (!isAskId(threadId) || !isAskId(cardId)) return bad('invalid askThreadId or askCardId');   // Δ1, before any read
@@ -252,7 +253,7 @@ export async function startSequenceFromCard({ threadId, cardId, actor = null, so
       if (refused) return { status: 400, body: refused };
       picked = asked.sourceBranch ?? null;
     }
-    const r = await prepareRunSequence(sequenceInputFromCard(card, { threadId, cardId, actor, sourceBranch: picked, syncBeforeStart }), prepareDeps());
+    const r = await prepareRunSequence(sequenceInputFromCard(card, { threadId, cardId, actor, actorSource, sourceBranch: picked, syncBeforeStart }), prepareDeps());
     if (!r.ok) return refusalOf(r);
     // The card may have been started elsewhere (its own Start) during the awaits: nothing starts twice.
     const now = findCard(threadId, cardId);
@@ -429,8 +430,9 @@ app.post('/api/run-sequences', async (req, res) => {
     if (cardDoor(b)) return await startFromCard(req, res, b);
     for (const k of Object.keys(b)) if (!DOOR_KEYS.has(k)) return badRequest(res, `unknown field "${k}"`);
     const shared = Object.fromEntries(SHARED_KEYS.filter((k) => b[k] !== undefined).map((k) => [k, b[k]]));
+    const who = resolveIdentity(req);
     const r = await prepareRunSequence({ title: b.title, projectKey: b.projectKey, sourceBranch: b.sourceBranch, pr: b.pr,
-      workflowId: b.workflowId, shared, members: b.members, plansFirst: b.plansFirst, actor: actorOf(req) }, prepareDeps());
+      workflowId: b.workflowId, shared, members: b.members, plansFirst: b.plansFirst, actor: who.name, actorSource: who.source }, prepareDeps());
     if (!r.ok) return refuse(res, r);
     await created(res, createPreparedSequence(r.prepared));
   } catch (err) { if (!res.headersSent) res.status(500).json({ error: err?.message || String(err) }); }

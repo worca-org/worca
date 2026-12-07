@@ -38,11 +38,12 @@ const BUILD = { id: 'wf_build', name: 'Build it', nodes: [{ id: 'n_task', kind: 
 const DEFAULT = { id: 'wf_default', name: 'Default', nodes: [{ id: 'n_task', kind: 'task', config: {} }] };
 const GROW = { v: 1, workflowId: 'wf_build', shared: { mock: true, tags: ['kind:x'] }, overlay: { nodes: { n_task: { model: 'x' } } }, state: 'pending' };
 
-function makeGrowing({ dir = DIR, key = KEY, grow = GROW, actor = 'ana' } = {}) {
+function makeGrowing({ dir = DIR, key = KEY, grow = GROW, actor = 'ana', source = null } = {}) {
   return createRunSequence({ id: newSequenceId(), title: 'Team accounts', projectKey: key, projectDir: dir, sourceBranch: 'main',
     pr: { open: 'draft', mode: 'one' }, grow, actor, now: T0,
     members: [{ title: 'Plan: Team accounts', dependsOn: [],
-      request: { projectDir: dir, title: 'Plan: Team accounts', workflowId: 'wf_default', prompt: 'Plan team accounts', internal: { startedBy: actor } } }] });
+      request: { projectDir: dir, title: 'Plan: Team accounts', workflowId: 'wf_default', prompt: 'Plan team accounts',
+        internal: { startedBy: actor, ...(source ? { startedBySource: source } : {}) } } }] });
 }
 let pidN = 0;
 const nextPid = () => `c${(++pidN).toString(16).padStart(7, '0')}`;
@@ -133,6 +134,24 @@ test('a Grow that asks for the sync before the start gives it to member 2 alone 
   planned(plain);
   await growSequences({ now: T0 + 2000, deps: w.deps });
   assert.equal('syncBeforeStart' in ticketAt(plain.id, 2).request, false);
+});
+
+test('the grown members carry the source member 1 stored beside the same name; another name or no source leaves it out (#1898)', async () => {
+  const w = fakeDeps((id) => indexOf(id, FOUR));
+  const signed = makeGrowing({ actor: 'Ada Lovelace', source: 'header' });
+  planned(signed);
+  const other = makeGrowing({ actor: 'Ada Lovelace', source: 'header' });
+  getDb().prepare('UPDATE run_sequences SET created_by = ? WHERE id = ?').run('bob', other.id);
+  planned(other);
+  const plain = makeGrowing();
+  planned(plain);
+  assert.deepEqual(await growSequences({ now: T0 + 1000, deps: w.deps }), { grown: 3, held: 0, failed: 0 });
+  const pair = (id, k) => { const i = ticketAt(id, k).request.internal; return [i.startedBy, i.startedBySource]; };
+  for (const k of [2, 3, 4, 5]) {
+    assert.deepEqual(pair(signed.id, k), ['Ada Lovelace', 'header'], `member ${k}`);
+    assert.deepEqual(pair(other.id, k), ['bob', undefined], `member ${k} of a sequence whose member 1 names another person`);
+    assert.deepEqual(pair(plain.id, k), ['ana', undefined], `member ${k} of a sequence with no stored source`);
+  }
 });
 
 test('member 2 is due now on the source branch, 3 to 5 wait under hold, each after the ticket before, from its branch', async () => {

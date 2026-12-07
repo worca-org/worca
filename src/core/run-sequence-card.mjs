@@ -36,9 +36,9 @@ function plansFirstOf(pf, member) {
  * card), else the card's, else null (prepareRunSequence then falls back to the checked-out branch; the door decides
  * first). `syncBeforeStart` (a branch picked under Remote) is passed on only when it is a boolean.
  * @param {object} card the block's `card` ({ type: 'run-sequence', title, projectKey, workflowId, pr, members, … })
- * @param {{ threadId: string, cardId: string, actor?: string|null, sourceBranch?: string|null, syncBeforeStart?: boolean|null }} link
+ * @param {{ threadId: string, cardId: string, actor?: string|null, actorSource?: string|null, sourceBranch?: string|null, syncBeforeStart?: boolean|null }} link
  */
-export function sequenceInputFromCard(card, { threadId, cardId, actor = null, sourceBranch = null, syncBeforeStart = null }) {
+export function sequenceInputFromCard(card, { threadId, cardId, actor = null, actorSource = null, sourceBranch = null, syncBeforeStart = null }) {
   const c = card && typeof card === 'object' ? card : {};
   const shared = Object.fromEntries(SHARED_KEYS.filter((k) => present(c[k])).map((k) => [k, c[k]]));
   if (present(c.nodes)) shared.overlay = { nodes: c.nodes };
@@ -59,5 +59,6 @@ export function sequenceInputFromCard(card, { threadId, cardId, actor = null, so
     askThreadId: threadId,
     askCardId: cardId,
     actor,
+    ...(actorSource ? { actorSource } : {}),
   };
 }
