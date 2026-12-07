@@ -15,6 +15,7 @@ import { EventEmitter } from 'node:events';
 import { runs, _testing, buildWorkspaceMembers, firstInjectionSource } from '../ui/server.mjs';
 import { alreadyApplied, noteBoot } from '../ui/public/ws-seq.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { logBatchOf } from '../src/core/run-replay.mjs';
 
 function makeEntry(overrides = {}) {
   return {
@@ -421,6 +422,49 @@ test('a finished run drops its buffered state frames; past the cap the oldest fi
   } finally {
     for (const id of ids) runs.delete(id);
   }
+});
+
+// Each `state` frame is a full deep copy of the run (tens of KB). A live run keeps only its newest one, so a page
+// that loads and subscribes is not replayed every snapshot the run ever had (replayEntry sends a fresh one anyway).
+test('a live run buffers only its newest state frame; seq keeps counting and other frames stay in order', () => {
+  const entry = makeEntry({ id: 'uuid-STATE-1' });
+  runs.set(entry.id, entry);
+  try {
+    _testing.wireRun(entry);
+    entry.orch.emit('state', { status: 'running', phase: 'plan' });
+    entry.orch.emit('log', { line: 'a' });
+    entry.orch.emit('state', { status: 'running', phase: 'implement' });
+    entry.orch.emit('log', { line: 'b' });
+    entry.orch.emit('state', { status: 'running', phase: 'review' });
+    const kept = entry.events.map((ev) => [ev.type, ev.phase || ev.line, ev.seq]);
+    assert.deepEqual(kept, [['log', 'a', 2], ['log', 'b', 4], ['state', 'review', 5]]);
+  } finally {
+    runs.delete(entry.id);
+  }
+});
+
+test('replayEntry sends the run once: a buffered state frame is skipped when the closing snapshot follows', () => {
+  const sent = (entry) => { const out = []; _testing.replayEntry({ readyState: 1, OPEN: 1, send: (s) => out.push(JSON.parse(s)) }, entry); return out.map((f) => [f.type, f.phase || f.line]); };
+  const events = [{ type: 'log', line: 'a', seq: 1 }, { type: 'state', phase: 'old', seq: 2 }];
+  const live = makeEntry({ id: 'uuid-REPLAY-1', events });
+  live.orch.state = { phase: 'now' }; live.orch.getState = () => ({ phase: 'now' });
+  assert.deepEqual(sent(live), [['log', 'a'], ['state', 'now']]);
+  // No snapshot to send (an entry whose orch keeps no state): the buffered frame is all there is.
+  assert.deepEqual(sent(makeEntry({ id: 'uuid-REPLAY-2', events })), [['log', 'a'], ['state', 'old']]);
+});
+
+test('replayEntry without logs leaves out the log frames; logBatchOf holds them all, in order, as one frame', () => {
+  const capture = () => { const out = []; return { out, ws: { readyState: 1, OPEN: 1, send: (s) => out.push(JSON.parse(s)) } }; };
+  const events = [{ type: 'log', text: 'a', seq: 1 }, { type: 'exec', seq: 2 }, { type: 'log', text: 'b', seq: 3 }, { type: 'question', id: 'q1', seq: 4 }];
+  const entry = makeEntry({ id: 'uuid-LAZY-1', events, pendingQuestion: { id: 'q1' } });
+  const lazy = capture();
+  _testing.replayEntry(lazy.ws, entry, { logs: false });
+  assert.deepEqual(lazy.out.map((f) => f.type), ['exec', 'question']);
+  const full = capture();
+  _testing.replayEntry(full.ws, entry);
+  assert.deepEqual(full.out.map((f) => f.type), ['log', 'exec', 'log', 'question']);
+  const batch = logBatchOf(entry.id, entry.events);
+  assert.deepEqual([batch.type, batch.runId, batch.lines.map((l) => [l.text, l.seq])], ['log-batch', 'uuid-LAZY-1', [['a', 1], ['b', 3]]]);
 });
 
 // Session groups (Task 43): a session's transitions reach the browser live, tagged like every run event.
