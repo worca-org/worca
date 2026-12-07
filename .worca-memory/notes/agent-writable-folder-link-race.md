@@ -1,7 +1,7 @@
 ---
 name: agent-writable-folder-link-race
 description: Read before writing or reviewing server code that touches a folder an agent can write (the run cwd's .claude, <pipeline.dir>/memory): path checks do not hold
-updated: 2026-12-07T19:09:17.782Z
+updated: 2026-12-07T19:30:33.061Z
 author: Denislav Prinov
 ---
 
@@ -45,14 +45,23 @@ What holds:
 - **Act through a handle on Linux:** open each level `O_DIRECTORY|O_NOFOLLOW` through the one above, then act on
   `/proc/self/fd/<fd>/<name>`. Precedents: `design/paths.mjs` `inFolder`, folder-copy's walk, memory-sync `Folder`.
   Off Linux (no agent isolation) the path walk is accepted; say so in the comment.
-- **A recursive removal by path is a walk too** (expert-agents review cycle 2, probed): `fs.promises.rm` (JS rimraf
-  on Node 22-26) and Node 22's `rmSync` do lstat, rmdir (ENOTEMPTY), readdir, then remove each child BY PATH. A folder
-  renamed and replaced by a link between those steps empties the link's target, even when the parent is held and the
-  removal goes through `/proc/self/fd/<parent>/<name>`. Remove through handles at every level: open each folder
-  `O_NOFOLLOW` through the one above, list it with `readdirSync('/proc/self/fd/<fd>')`, unlink and rmdir through the
-  handles, unlink (never follow) a link, and cap depth and entries. `removeSubagentFolder` (`plugin-subagents.mjs`) is
-  the precedent. Pin it with an `fs.openSync` hook that swaps the folder right after its open, so a by-path mutant
-  reads `swapped === false` and a broken walk empties the victim.
+- **The handle walk that holds for removals:** `removeSubagentFolder` (`plugin-subagents.mjs`). It opens each folder
+  `O_NOFOLLOW` through the one above, lists it via `readdirSync('/proc/self/fd/<fd>')`, unlinks or rmdirs through the
+  handles, only unlinks a link, and caps depth and entries. Pin it with an `fs.openSync` hook that swaps the folder
+  right after its open.
+- **A handle walk that refuses links still deletes what an agent MOVES in** (expert-agents review cycle 3; traced on
+  `docker/entrypoint.sh:78,:84-87` and `agent-user.mjs` `claimForAgent`; the walk was probed on macOS, not on Linux).
+  - Moving a folder to another parent needs write on it and on both parents. Only a sticky source parent stops a
+    non-owner.
+  - `store/<key>` is a plain 2770 worca-share folder (only `store/` itself is sticky), and `pipelines` keeps group
+    write under its sticky bit. So any pool agent can move another project's whole `store/<key>/pipelines` into a
+    folder it made in its own `<pipeline.dir>`. Any automatic removal there then empties other people's run folders,
+    which the agent itself cannot open.
+  - Same reach at checkpoint `3de0c8a38`: the run's `<pipeline.dir>/skills` is removed by recursive `rm` on every
+    start (`run-harness.mjs` `_planSkills`/`_resolveSkills`). Archive's `rm(runDir)` has it too.
+  - What holds: after opening a folder and BEFORE listing it, `fstat` the fd. Refuse unless it is the server's uid with
+    no group/other write, since a folder an agent can move is writable by it.
+  - A create-then-open (`newFolder`) checks the same before its `fchmod`. `mkdir(0o750)` never yields g+w.
 - **Prefer writing nothing there.** The sync's write-back into the writable copy was dropped: a
   `stored:<mountHash>:<storeHash>` baseline lets the copy keep the run's bytes.
 - A re-read after a listing uses `readRegularText` (lstat + O_NOFOLLOW + O_NONBLOCK + `isFile`); a write goes to a
