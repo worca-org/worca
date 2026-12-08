@@ -36,11 +36,11 @@ export const WORK_GUIDES = {
     tour: null,
     steps: [
       { id: 'library', title: 'Your designs', paras: [
-        'Design opens on “What should we design?” with your newest designs under it. Show all designs lists every one, and Search designs finds one by name or kind.',
-        'Describe what you want, attach a logo or notes, and send.',
+        'Designs start on the Chat home, from its Design tab. Your designs opens your newest designs under its cards. More designs shows ten more, and Search designs finds one by name or kind.',
+        'Pick a card, describe what you want, attach a logo or notes, and send.',
       ] },
       { id: 'kinds', title: 'Pick a kind', paras: [
-        'A design is a Web page, a Presentation, a Pitch deck, a Video or a Document.',
+        'The Design tab has a card for each kind: Page, Presentation, Pitch deck, Video and Document.',
         'You can pick a project too. Worca reads its brand to match the look, and never writes to the project.',
       ] },
       { id: 'build', title: 'How it is built', paras: [
@@ -52,8 +52,8 @@ export const WORK_GUIDES = {
       ] },
     ],
     controls: [
-      { label: 'What should we design?', file: 'ui/public/design/studio.mjs' },
-      { label: 'Show all designs', file: 'ui/public/design/designs-grid.mjs' },
+      { label: 'Your designs', file: 'ui/public/chat/home-features.mjs' },
+      { label: 'More designs', file: 'ui/public/design/designs-grid.mjs' },
       { label: 'Search designs', file: 'ui/public/design/designs-grid.mjs' },
       { label: 'Rename', file: 'ui/public/design/library.mjs' },
       { label: 'Delete', file: 'ui/public/design/library.mjs' },

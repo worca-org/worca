@@ -29,20 +29,30 @@ tab. Each tab shows its cards (a name and a one-line hint):
   prompt in the composer and focus it, so you can finish the sentence. A draft you already typed is kept.
 - **A Design card** adds a removable format chip to the composer (the ✕ or Backspace in an empty field removes it), turns
   the heading's verb into "design" and changes the placeholder to a question for that format. When you send, Worca starts
-  a design through the Design start and opens it (`#design/<id>`); no chat message is posted. The design start's gear
-  (Lead and Builders models, Build fast, Pictures) shows beside the chip while it is armed, and its picks go to the
-  start. Files you attached go into the new design with the message, and leave the composer once it starts. **Your
-  designs** under the Design cards opens the list of designs. A format chip and an intent chip never show together.
+  a design and opens it (`#design/<id>`); no chat message is posted. While the chip is armed, the design's gear (Lead
+  and Builders models, Build fast, Pictures) sits in the composer's bottom row beside the model button, its panel
+  opening upward, and its picks go to the new design; a plain chat never shows it. Files you attached go into the new
+  design with the message, and leave the composer once it starts. A format chip and an intent chip never show together.
+- **Your designs** sits in the middle of the Design tab's foot, under the cards. It opens your designs under them, on
+  the same page: the newest ten as tiles, five to a row, and **More designs** under the tiles adds ten more until every
+  design shows. A second click closes them. Open or closed is remembered in this browser; the first time, they are
+  closed. With more than ten designs, **Search designs** sits at the right end of the foot while the list is open, and
+  a search shows every match. With none, the list reads "No designs yet. Pick a format above to start one." `#design`
+  and `#chat/new/design/all` open the home on the Design tab with the list open, and `#chat/new/design` with it closed;
+  the address then reads `#chat`. See [Design](design.md#how-it-works).
 - **Levels.** Schedule, Chain runs, Watch PRs and Explain a diff are Advanced; Explain a diff also needs git.
 
-**More actions** under the cards opens a menu: **Write a script**, **Add project** ([Projects](projects.md)),
+**More actions** under the cards of Build, Review and Automate (never on Design, which shows **Your designs** there)
+opens a menu: **Write a script**, **Add project** ([Projects](projects.md)),
 **Readiness check** (the readiness card of the chat's project, else of your most recent project, else Projects),
 **Tidy memory** (arms New run with "Run Memory defragment on <project>"), then the Advanced and Expert items (Team metrics,
 Add a model, New workspace, Remember something, Find tasks), then your **Pinned** workflows.
 
 Under the block, **Start from a preset** shows your run presets when you have any.
 
-On a narrow page, and in the side column, the tabs scroll sideways and the cards sit two to a row.
+Each card takes a fifth of the row. A tab with fewer than five cards (Build and Review, or any tab whose cards the
+level or git hides) shows them in the middle of the row; five fill it. On a narrow page (the block under 600px wide)
+the tabs scroll sideways and the cards sit two to a row, from the left. The side column beside a page shows no home.
 
 ## Pinned workflows
 
@@ -77,7 +87,7 @@ it once; a load that failed is tried again on the next show. Below 1100px the co
 menu, picker or dialog opened from it keeps it open, and picking a chat closes it and focuses the composer. While
 View › Show is Designs (a filter that shows only while the design flag is on), the list holds only chats
 with a design (`GET /api/ask/threads?show=designs`, its total and counts too), and its New is "New design": it opens
-`#chat/new/design`, the design start, instead of a new chat; see [Design](design.md#in-the-chat).
+the Chat home with a new chat and the Design tab in front (`#chat/new/design`); see [Design](design.md#in-the-chat).
 
 Topic groups: Select › Group N or a chat's ⋯ › Add to group… puts chats in a group (one group per chat; adding a
 grouped chat moves it; ⋯ on a selected chat adds the whole selection). A group row shows its count and expands with ⌄; View › Group by › Topic lists one section per

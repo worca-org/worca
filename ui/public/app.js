@@ -369,7 +369,7 @@ import { mountDesignView } from './design/view.mjs';
 import { createDesignChat } from './design/chat.mjs';
 import { startDesign } from './design/library.mjs';
 import { registerDesignChatCards } from './design/chat-cards.mjs';
-import { createDesignStudio, createDesignStartPage } from './design/studio.mjs';
+import { createDesignStudio } from './design/studio.mjs';
 import { createDesignKind } from './tool-design.mjs';
 import { createDesignTabs } from './design/design-tabs.mjs';
 import { createDesignMemory } from './design/design-memory.mjs';
@@ -1827,7 +1827,7 @@ function handleServerMessage(msg) {
   // Design frames are tagged by designId + buildId (no runId) and reach every socket: the Design view keeps the
   // open stage and the Activity menu its rows. Handle them BEFORE the !msg.runId early-return below.
   if (msg.type === 'design-attached') { askPanel?.setDesign(msg.threadId, msg.designId); return; }   // start_design: the design opens beside its chat
-  if (typeof msg.type === 'string' && msg.type.startsWith('design-')) { designStudio?.studio.pushFrame(msg); if (msg.type === 'design-build' && designActivity.frame(msg)) updateNavCounts(); return; }
+  if (typeof msg.type === 'string' && msg.type.startsWith('design-')) { designStudio?.studio.pushFrame(msg); chatHome?.pushDesignFrame(msg); if (msg.type === 'design-build' && designActivity.frame(msg)) updateNavCounts(); return; }
 
   // Ask Worca frames are tagged by threadId (job frames also carry messageId +
   // seq) and ride the same broadcast socket. Handle them BEFORE the
@@ -2384,6 +2384,7 @@ function onHello(msg) {
   askPanel?.onHello(msg.ask);
   wfvChat?.onHello();
   designStudio?.studio.onHello({ rebooted });    // the open design chat: its stage re-mints, its dock and pictures reload
+  chatHome?.onHello();                           // the Chat home's Your designs list reloads while it shows
   designActivity.hello(msg.design);              // Activity's builds, paused ones too (refreshAllCounts below repaints)
 
   // diff-comments-changed is a plain global broadcast with no per-socket buffer
@@ -36133,8 +36134,8 @@ const requirementsView = createRequirementsView({
 onFlagChange('requirements', (on) => { if (!on && currentView() === 'requirements') showView('chat', ''); });
 
 // Design (behind the design flag): the page module owns `#design/<id>`; `#design` itself is
-// the design start with every design shown (#chat/new/design/all, showView). app.js routes and relays the design-*
-// frames and hello's design list. A design opens as its chat (docs/design.md, "In the chat"): the Chat page's design
+// the Chat home's Design tab with Your designs open (an alias, showView and enterChatView). app.js routes and relays
+// the design-* frames and hello's design list. A design opens as its chat (docs/design.md, "In the chat"): the Chat page's design
 // slot holds its dock, the tool panel's Design tab its stage.
 const designSendWs = (obj) => { const s = state.ws; if (s && state.wsReady) { try { s.send(JSON.stringify(obj)); } catch { /* ignore */ } } };
 // As the Workflows chat's: once marked loads, the open design chat paints its replies again.
@@ -36146,7 +36147,8 @@ const designRenderMarkdown = (text, mount) => {
 };
 const DESIGN_HASH_RE = /^#?design\/(d_[0-9a-f]{12})$/;
 /** A design's chat: `#chat/<its thread>`. A design whose chat is gone (Delete all chat history) gets it back first; one
- *  that cannot be read leaves the design start as it was (a tile of it), else goes to `#design`. */
+ *  that cannot be read keeps a person on the Chat home (`#chat`, a tile of its list) with the list open and read
+ *  again, adding no history entry; from anywhere else it goes to `#design`. */
 async function openDesignChat(designId) {
   let threadId = null;
   try {
@@ -36165,8 +36167,9 @@ async function openDesignChat(designId) {
       if (sw && sw.ok) askPanel?.refreshDesign(threadId);
     }
   } catch { threadId = null; }
-  // A tile of the design start whose design cannot be read (deleted elsewhere): the start stays, its kind and list too.
-  if (!threadId && /^#chat\/new\/design(\/all)?$/.test(location.hash)) return;
+  // A home tile whose design cannot be read (deleted elsewhere): the home stays, its list reloaded. Pushing #design
+  // would come back to #chat through two swaps: two #chat entries, and a Back that does nothing.
+  if (!threadId && location.hash === '#chat') { chatHome?.showDesign({ designs: true }); return; }
   const target = threadId ? `chat/${threadId}` : 'design';
   // `#design/<id>` itself (a tile's own tab, an Activity row) is swapped, so Back does not land on it and come back here.
   if (DESIGN_HASH_RE.test(location.hash)) location.replace(`#${target}`);
@@ -36224,14 +36227,6 @@ const designChatHost = {
     // person left comes back as they left it, open or closed, and the panel's own follow restores that (design-tabs.remember).
     void designTabs.remember(threadId, designId, designTitleOf(designId));
   },
-  /** A new design chat: the Chat page's start (kind, project, models, files), which creates the design and opens it,
-   *  with the designs under it (`all`: every one shown, as `#design` asks). */
-  mountStart(slot, { setComposer, all = false } = {}) {
-    designChatHost.unmount();
-    const page = createDesignStartPage({ doc: document, win: window, host: slot, fetch: (...a) => fetch(...a), navigate: designNavigate, setComposer,
-      all, onAll: designStartRoute });
-    designStudio = { threadId: null, studio: page };
-  },
   unmount() { const d = designStudio; designStudio = null; d?.studio.destroy(); if (d) { designChatCards.repaint(); repaintChatNav(); } },
   /** The chat's designs changed with the same one showing: the head's switch repaints, a deleted design's tab closes and
    *  a renamed one takes its title. */
@@ -36246,21 +36241,10 @@ const designChatHost = {
   /** The chat's last design went (ask-panel setDesign): its Design tabs close. */
   syncTabs: (threadId, list, o) => designTabs.sync(threadId, list, o),
 };
-/** Show all designs and Show fewer on the design start: the address follows, swapped (no history entry, no route, so the
- *  start and what was typed stay), and Back from a design opened later returns to the list as it was left. Only while
- *  the start's own address shows: after a tile click the hash is the design's chat while the start stays up until that
- *  chat loads (ask-panel syncDesign). */
-function designStartRoute(all) {
-  if (!/^#chat\/new\/design(\/all)?$/.test(location.hash)) return;
-  const target = all ? 'chat/new/design/all' : 'chat/new/design';
-  if (location.hash.slice(1) === target) return;
-  try { window.history.replaceState(null, '', `#${target}`); } catch { /* sandboxed */ }
-  wfvReturn = target;                          // no hashchange, so showView never records the swapped address
-}
-// Turning the flag off leaves the Design page and the design start for the Chat home (a hidden page must not stay up).
+// Turning the flag off leaves the Design page (a `#design/<id>` still opening) for Chat (a hidden page must not stay up).
 onFlagChange('design', (on) => {
   askPanel?.refreshChatFlags();
-  if (!on && (currentView() === 'design' || (currentView() === 'chat' && /^#chat\/new\/design(\/|$)/.test(location.hash)))) showView('chat', '');
+  if (!on && currentView() === 'design') showView('chat', '');
   updateNavCounts();
 });
 
@@ -41864,8 +41848,9 @@ function showView(name, param = '') {
   if (name === 'requirements' && !flagOn('requirements')) return showView('chat', '');
   // Design too: a deep link while the design flag is off lands on Chat.
   if (name === 'design' && !flagOn('design')) return showView('chat', '');
-  // A bare #design is the design start with every design shown. The address is swapped, as #running's below, so Back
-  // does not land on #design and come back here; the nested call finds the hash already right and pushes nothing.
+  // A bare #design is the Chat home's Design tab with Your designs open (the #chat/new/design/all alias, which
+  // enterChatView swaps for #chat). The address is swapped, as #running's below, so Back does not land on #design and
+  // come back here; the nested call finds the hash already right and pushes nothing.
   if (name === 'design' && !param) {
     if (/^#design\/?$/.test(location.hash)) {
       try { window.history.replaceState(null, '', '#chat/new/design/all'); } catch { /* sandboxed */ }
@@ -42001,7 +41986,7 @@ function showView(name, param = '') {
 
   views.forEach((v) => v.classList.toggle('hidden', v.dataset.view !== viewSection(name)));
   paintNav(name, param);
-  // The design start and a design chat are Design routes: their How it works is the Design guide.
+  // A design chat is a Design route: its How it works is the Design guide.
   howItWorks.syncRoute(isDesignRoute(name, param) ? 'design' : name);
   setMobileNavOpen(false);   // any route (a drawer tap, back/forward, a deep link) puts the drawer away
   // Any route puts the Actions flyout away (a click inside it already did).
@@ -42453,12 +42438,11 @@ for (const t of ['input', 'change', 'click']) {
   document.getElementById('run-form')?.addEventListener(t, () => setTimeout(paintHiddenSettings, 0));
 }
 
-/** A design lives on the Chat page: a new design's start (#chat/new/design) and a chat whose design is on screen are
- *  Design routes. Only How it works follows this (the sidebar has no Design row). */
+/** A design lives on the Chat page: a chat whose design is on screen (or still loading) is a Design route; the Chat
+ *  home, its Design tab included, is Chat's. Only How it works follows this (the sidebar has no Design row). */
 function isDesignRoute(name, param) {
   if (name !== 'chat') return false;
   const p = String(param || '');
-  if (/^new\/design(?:\/|$)/.test(p)) return true;
   const thread = p.split('/')[0];
   // A design chat still loading reads its chats-list row, so the Design guide stays from one design chat to the next.
   return Boolean(thread && (designStudio?.threadId === thread || askPanel?.designChatLoading(thread)));
@@ -42657,18 +42641,12 @@ function enterChatView(param = '', prevView = null) {
   let threadId = CHAT_THREAD_RE.test(head) ? head : null;
   // Home's own address is #chat: a typo'd or stale chat id, and a bare #chat/new (the worca logo), land there.
   // Every swap below also moves the Workflows view's Back target (showView recorded the address before the swap).
-  // #chat/new/design (the Chat home's Design tab): a new design chat; #chat/new/design/all shows every design. Any other tail
-  // (a hand-typed address) is the plain start, and the address says so: Show all designs and a tile that cannot be read
-  // act on the start's own two addresses only (designStartRoute, openDesignChat).
-  const designStart = head === 'new' && parts[1] === 'design' && flagOn('design');
-  const designAll = designStart && parts.length === 3 && parts[2] === 'all';
-  const designParam = designAll ? 'new/design/all' : 'new/design';
-  if (designStart && String(param) !== designParam) {
-    try { window.history.replaceState(null, '', `#chat/${designParam}`); } catch { /* sandboxed */ }
-    wfvReturn = `chat/${designParam}`;
-    parts.length = designAll ? 3 : 2;
-  }
-  if (head && !threadId && !designStart && (head !== 'new' || parts[1] !== 'run')) {
+  // #chat/new/design and any tail after it (the chats list's New design, a hand-typed address) is an alias: the Chat
+  // home, a new chat, the Design tab in front; #chat/new/design/all (and #design, showView) opens Your designs too.
+  // The swap below makes every one of them #chat, flag on or off; no format is armed.
+  const designAlias = head === 'new' && parts[1] === 'design' && flagOn('design');
+  const designAll = designAlias && parts.length === 3 && parts[2] === 'all';
+  if (head && !threadId && (head !== 'new' || parts[1] !== 'run')) {
     try { window.history.replaceState(null, '', '#chat'); } catch { /* sandboxed */ }
     wfvReturn = 'chat';
     parts.length = 0;
@@ -42687,8 +42665,8 @@ function enterChatView(param = '', prevView = null) {
       wfvReturn = `chat/${pick}`;
     }
   }
-  askPanel?.open({ threadId });
-  if (designStart) askPanel?.startDesign({ all: designAll });
+  askPanel?.open({ threadId });     // from a chat: a new chat (the home); on the home a no-op, so a draft and a chip stay
+  if (designAlias) chatHome?.showDesign({ designs: designAll });
   if (chatComposerAdd) {
     const add = chatComposerAdd;
     chatComposerAdd = null;
@@ -42747,7 +42725,7 @@ function chatRoute(threadId, { replace = false, design = false } = {}) {
   const [, cur] = parseHash();
   const parts = String(cur || '').split('/');
   const tail = replace && parts[1] === 'run' ? `/${parts.slice(1).join('/')}` : '';
-  // design: a new design's start (the chats list's New under View › Show › Designs), as the Design tab opens it.
+  // design: the chats list's New under View › Show › Designs, the alias of the Chat home's Design tab (enterChatView).
   const target = design ? 'chat/new/design' : threadId ? `chat/${threadId}${tail}` : (tail ? `chat/new${tail}` : 'chat');
   if (location.hash.slice(1) === target) return;
   if (replace) {
@@ -44157,13 +44135,14 @@ const chatHomeTimers = {
 };
 const chatIntent = installIntentAddon({ onSend: () => { chatHome?.armFlip(); } });
 // The Design cards' format chip (chat/design-format.mjs): registered right after the intent chip, before the chat mounts.
-// A design send starts a design through the Design start path (startDesign), never a chat message.
+// A design send starts a design through library.mjs startDesign, never a chat message.
 const chatDesignFormat = installDesignFormatAddon({
   enabled: () => flagOn('design'),
   start: ({ kind, text, projectKey, files, fast, models, pictures, engine }) => startDesign({ doc: document, fetch: (...a) => fetch(...a), navigate: (h) => { location.hash = h; },
     kind, text, projectKey, files, ...(fast === undefined ? {} : { fast, models, pictures, engine }) }),
-  // The gear beside the armed chip: the design start's own (design/start-settings.mjs, one session state with it).
-  settings: (doc, { projectKey }) => createDesignStartSettings({ doc, win: window, fetch: (...a) => fetch(...a), projectKey }),
+  // The gear beside the model while a format is armed (the composer's end slot): Build fast, the models and Pictures
+  // (design/start-settings.mjs, one session state); its panel opens up, end-aligned.
+  settings: (doc, { projectKey }) => createDesignStartSettings({ doc, win: window, fetch: (...a) => fetch(...a), projectKey, mode: 'up-end' }),
 });
 // One chip at a time: a format clears the intent and the reverse; the hero names the format's verb.
 chatDesignFormat.onChange(() => { if (chatDesignFormat.current()) chatIntent.clear(); chatHome?.setDesignVerb(!!chatDesignFormat.current()); });
@@ -44203,6 +44182,8 @@ function mountChatHome() {
       presets: chatHomePresets,
       usePreset: (id) => void usePresetOnNewRun(id),   // Settings › Presets' Use path (D14)
       pins: loadHomePins,
+      fetch: (...a) => fetch(...a),   // Your designs: the designs list (GET /api/design)
+      openDesign: designNavigate,     // a design tile opens its design's chat
     },
   });
 }
@@ -44366,7 +44347,7 @@ const chatWidgetsHost = createChatWidgets({
 });
 askPanel = createAskPanel({
   doc: document,
-  designChat: designChatHost,   // a design chat's dock and a new design's start (docs/design.md, "In the chat")
+  designChat: designChatHost,   // a design chat's dock (docs/design.md, "In the chat")
   win: window,
   fetch: (...args) => fetch(...args),
   // Shared terminal (#574): a click on a command card's folder shows its tab in the pane below (Ask's own commands never do).

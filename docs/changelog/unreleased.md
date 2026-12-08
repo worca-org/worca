@@ -3,6 +3,33 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Your designs open on the Chat home
+
+**Your designs now open under the Design tab's cards, and the separate design start page is gone.**
+
+On the Chat home's Design tab, **Your designs** opens your newest ten designs as tiles under the cards. The heading,
+the composer and the tabs stay where they are. **More designs** under the tiles adds ten more, and a second click on
+**Your designs** closes the list. Worca remembers open or closed in this browser.
+
+With more than ten designs, **Search designs** sits at the right end of the tab's foot. With none yet, the list tells
+you to pick a format above. On the Design tab, **Your designs** takes the place of **More actions**.
+
+Pick a format card and the gear for the design's Lead and Builders models, Build fast and Pictures sits in the
+composer's bottom row, beside the model button. A plain chat never shows it.
+
+Every way that led to the old page now lands on the Chat home's Design tab: the chats list's **New design**, a
+design chat's **All designs**, and `#design`. All designs and `#design` open the list too.
+
+A tab with fewer than five cards, such as Build or Review, now shows them in the middle of the row.
+
+Chips: Design · Chat
+
+Read it: [Design](../design.md), [Chat home](../chat-home.md#the-feature-tabs)
+
+Pull requests (add each number when it opens):
+
+- Your designs open on the Chat home
+
 ## The old Shaper is gone
 
 **The old Shaper is gone. Work it had open was closed at upgrade; a notice lists it.**

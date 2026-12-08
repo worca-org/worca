@@ -40,7 +40,7 @@ function api(rec) {
       return { ok: true, status: 202, json: async () => ({ userMessageId: 'askm_u0000009', attachments: [], contexts: [] }) };
     }
     if (url.startsWith(`/api/ask/threads/${TID}`) && method === 'GET') {
-      return { ok: true, status: 200, json: async () => ({ thread: THREAD, messages: [], attachments: [], runLinks: rec.runLinks || [], inFlight: null }) };
+      return { ok: true, status: 200, json: async () => ({ thread: rec.thread || THREAD, messages: [], attachments: [], runLinks: rec.runLinks || [], inFlight: null }) };
     }
     return { ok: true, status: 200, json: async () => ({}) };
   };
@@ -263,7 +263,7 @@ test('composer add-ons: mounted once into the lead row with the CONTRACT ctx, up
   assert.equal(mounts, 1);
   assert.ok(lead && lead.matches('.ask-composer-box > [data-chat-composer-lead].chat-composer-lead'));
   assert.ok(lead.querySelector('.x-chip'));
-  for (const k of ['doc', 'fetch', 'threadId', 'thread', 'runStore', 'setPlaceholder', 'focus', 'announce']) assert.ok(k in actx, `ctx.${k}`);
+  for (const k of ['doc', 'fetch', 'threadId', 'thread', 'runStore', 'setPlaceholder', 'focus', 'announce', 'refit', 'endEl']) assert.ok(k in actx, `ctx.${k}`);
   assert.equal(actx.threadId(), TID);
   assert.equal(actx.thread().id, TID);
   assert.deepEqual(actx.thread().runLinks, []);
@@ -336,6 +336,89 @@ test('New chat hands the add-ons the empty chat at once (update(null)), before a
   assert.equal(seen.at(-1), TID);
   ctx.doc.querySelector('.chat-head [data-ask-new-btn]').click();
   assert.equal(seen.at(-1), null, 'the add-ons see the new (empty) chat');
+});
+
+// ── The add-ons' end slot (ctx.endEl): one generic slot in the bottom row, after the model ──────
+const VOICE = { createVoice: () => ({ active: () => false, preload() {}, destroy() {} }) };   // a voice control in the row, as in the app
+
+test('ctx.endEl: an element at mount time, after the lent end slot and before the voice control, hidden while empty', async () => {
+  let atMount;
+  let actx = null;
+  registerComposerAddon({ id: 'probe', mount: (_lead, c) => { actx = c; atMount = c.endEl; return {}; } });
+  const ctx = await openThread({}, VOICE);
+  const row = ctx.doc.querySelector('.ask-composer-row');
+  assert.ok(atMount && atMount.nodeType === 1, 'an element when the add-on mounts, not undefined');
+  assert.equal(actx.endEl, atMount, 'the same slot on every read');
+  assert.ok(atMount.matches('span.ask-composer-ext.ask-composer-addon-end[data-chat-composer-end]'));
+  assert.equal(atMount.parentElement, row, 'in the bottom row');
+  assert.equal(atMount.previousElementSibling, row.querySelector('[data-ask-composer-ext-end]'), 'right after the lent end slot');
+  assert.ok(atMount.nextElementSibling.matches('.ask-voice'), 'right before the voice control');
+  assert.equal(atMount.hidden, true, 'hidden while empty');
+  assert.equal(atMount.childElementCount, 0);
+});
+
+test('ctx.refit: shows the end slot once it holds a node, gives its titled buttons the styled tip, hides it again once empty, and fits the bar', async () => {
+  let actx = null;
+  registerComposerAddon({ id: 'probe', mount: (_lead, c) => { actx = c; return {}; } });
+  const ctx = await openThread({}, VOICE);
+  const { doc } = ctx;
+  const end = actx.endEl;
+  const wrap = doc.createElement('span');
+  const inner = Object.assign(doc.createElement('button'), { title: 'Models and Build fast' });
+  const label = Object.assign(doc.createElement('span'), { title: 'Not a button' });
+  wrap.append(inner, label);
+  const direct = Object.assign(doc.createElement('button'), { title: 'Open it' });
+  end.append(wrap, direct);
+  assert.equal(end.hidden, true, 'nothing shows before the add-on refits');
+  actx.refit();
+  assert.equal(end.hidden, false, 'a node and a refit: shown');
+  assert.deepEqual([inner.dataset.tip, inner.hasAttribute('title')], ['Models and Build fast', false], 'a child button of a node: the styled tip, no native title');
+  assert.deepEqual([direct.dataset.tip, direct.hasAttribute('title')], ['Open it', false], 'a button that is the node itself');
+  assert.deepEqual([label.title, 'tip' in label.dataset], ['Not a button', false], 'only buttons take the tip');
+  wrap.remove();
+  direct.remove();
+  actx.refit();
+  assert.equal(end.hidden, true, 'the node went and a refit: hidden again');
+  const row = doc.querySelector('.ask-composer-row');
+  Object.defineProperty(row, 'clientWidth', { configurable: true, get: () => 400 });
+  Object.defineProperty(row, 'scrollWidth', { configurable: true, get: () => 900 });   // never fits
+  delete row.dataset.fit;
+  actx.refit();
+  assert.equal(row.dataset.fit, '6', 'refit fits the bar');
+});
+
+test('a design chat\'s lent composer (setComposerExt with end nodes, then null) never touches the add-ons\' end slot', async () => {
+  let actx = null;
+  let mine = null;
+  registerComposerAddon({ id: 'probe', mount: (_lead, c) => {
+    actx = c;
+    mine = Object.assign(c.doc.createElement('button'), { className: 'x-end', title: 'Mine' });
+    c.endEl.append(mine);
+    c.refit();
+    return {};
+  } });
+  let lentGear = null;
+  const designChat = {
+    enabled: () => true,
+    mount(slot, { setComposer }) {
+      lentGear = Object.assign(slot.ownerDocument.createElement('button'), { className: 'x-lent', title: 'Lent' });
+      setComposer({ payload: () => ({}), endNodes: [lentGear] });
+    },
+    unmount() {},
+  };
+  const ctx = await openThread({ thread: { ...THREAD, designId: 'd_00000000000a' } }, { ...VOICE, designChat });
+  const { doc } = ctx;
+  const end = actx.endEl;
+  const lentSlot = doc.querySelector('[data-ask-composer-ext-end]');
+  assert.ok(lentGear && lentSlot.contains(lentGear), 'the design chat lent its gear to its own end slot');
+  assert.deepEqual([...end.children], [mine], 'the add-ons\' slot keeps its own node, and only it');
+  assert.equal(end.hidden, false);
+  assert.equal(mine.dataset.tip, 'Mine');
+  ctx.panel.open({ threadId: null });
+  await ctx.tick(); ctx.flush();
+  assert.deepEqual([lentSlot.childElementCount, lentSlot.hidden], [0, true], 'the lent end slot is cleared');
+  assert.deepEqual([...end.children], [mine], 'the add-ons\' slot still holds its node');
+  assert.deepEqual([end.hidden, mine.dataset.tip, mine.hasAttribute('title')], [false, 'Mine', false], 'its tip is not given back as a title: the add-on owns its node');
 });
 
 // ── A send that meets a running turn ───────────────────────────────

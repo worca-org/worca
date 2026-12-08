@@ -772,7 +772,7 @@ test('designChatLoading: a chat not on screen yet whose row has a design; never 
   assert.equal(ctx.panel.designChatLoading('ask_00000001'), false, 'the chat on screen answers through its mounted design');
 });
 
-test('under View › Show › Designs the list\'s New is New design: it asks for a new design\'s start and makes no chat; under All it is New chat again', async () => {
+test('under View › Show › Designs the list\'s New is New design: it asks for the Chat home\'s Design tab and makes no chat; under All it is New chat again', async () => {
   const routes = [];
   const { ctx, rec, col, doc } = await bootOn({ list: [T('ask_00000001', { designId: 'd_0000000000a1' })], flags: { design: true }, deps: { onRoute: (id, o) => routes.push([id, o]) } });
   const btn = col.querySelector('.runs-head > .chat-list-new');
@@ -787,7 +787,7 @@ test('under View › Show › Designs the list\'s New is New design: it asks for
   routes.length = 0;
   btn.click();
   await ticks(ctx);
-  assert.deepEqual(routes, [[null, { replace: false, design: true }]], 'the new design\'s start, by its address');
+  assert.deepEqual(routes, [[null, { replace: false, design: true }]], 'the Chat home\'s Design tab, by its address (#chat/new/design)');
   assert.equal(posts(), before, 'no chat is made');
   await pickShow(ctx, col, doc, 'All');
   assert.equal(btn.getAttribute('aria-label'), chatName, 'New chat again');

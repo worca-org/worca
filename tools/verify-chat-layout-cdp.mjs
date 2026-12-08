@@ -13,8 +13,11 @@
 // finished run shows two run groups above the widgets, the working one first, the conversation keeps 480px, and the
 // head's Widgets button folds it to the chip above the composer and back.
 // The Chat home: the heading's top at 22% of the home's own height (22–28% of the content area), the stack top-aligned
-// and still across the feature tabs, no stacking context or containing block on the home, the same spacer on the Design
-// start, the composer's menu fitting under it at its cap, and no home stack in the 360/440 px side column. Mock mode:
+// and still across the feature tabs, no stacking context or containing block on the home, the same band at #design (the
+// home with Your designs open), the composer's menu fitting under it at its cap, and no home stack in the 360/440 px side column. The feature
+// row: fewer than five cards sit in the middle, five fill it, the foot's button is on the block's centre on every tab,
+// and Your designs (twelve seeded designs) opens five tiles a row on the cards' columns with its search at the right
+// edge (two a row and a full-width search at 390, both themes at 1440). Mock mode:
 // `worca ui start --mock` as a child on a free port, with a scratch HOME and WORCA_HOME, at 1024 and 1440 px, dark theme. NOT part of `npm test`.
 // Run: npm run verify:chat-layout [-- --root DIR] [--label before|after] [--report-only]
 //   --root DIR    the tree whose CLI is started and whose store seeds the chats (default: this repo)
@@ -65,6 +68,11 @@ try {
   await mkdir(WH, { recursive: true });
   const REAL_ENV = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };   // Chrome keeps the real HOME, as verify-ask-forms does
   Object.assign(process.env, { HOME: home, USERPROFILE: home, WORCA_HOME: WH, WORCA_TEST_ALLOW_HOME_FALLBACK: '1' });
+  // Twelve designs for the Chat home's Your designs (ten tiles, More designs and the search), seeded before the server
+  // starts, so only one process runs the first migration (as verify-design-stage-cdp.mjs does).
+  const { createDesign } = await import(pathToFileURL(path.join(ROOT, 'src/core/design/store.mjs')).href);
+  const KINDS = ['web', 'presentation', 'pitch', 'video', 'document'];
+  for (let i = 0; i < 12; i += 1) createDesign({ kind: KINDS[i % KINDS.length], title: `Proof design ${i + 1}` });
   const port = await freePort();   // never the inherited PORT (the host app's 4317)
   const childEnv = { ...process.env };
   delete childEnv.FORCE_COLOR; delete childEnv.PORT;
@@ -590,13 +598,15 @@ try {
   }
   // ---- the Chat home stack (the optical centre): the heading's top is 22% of the home's own height (48px at least),
   // the stack starts at the top, the heading, composer and tab strip stay put across the feature tabs, with a stable
-  // gutter under classic scrollbars, and the home adds no stacking context and no containing block. The Design start
-  // shares the rule; the composer's downward menu fits under it at its cap; the side column never shows the stack.
-  // 600 wide puts the feature block (538px with classic bars) under its 600px container rule: 2 columns, so Build has
-  // 3 rows and Review 2. At 700 wide it is still 638px and keeps 5 columns.
-  const HOME_SIZES = [[1440, 900], [1440, 1970], [600, 900], [600, 1970]];
+  // gutter under classic scrollbars, and the home adds no stacking context and no containing block. #design (the home
+  // with Your designs open) keeps the rule; the composer's downward menu fits under it at its cap; the side column never shows the stack.
+  // 600 wide puts the feature block (538px with classic bars) under its 600px container rule: 2 cards per row, so Build
+  // has 3 rows and Review 2. At 700 wide it is still 638px and keeps 5 per row. 390 is a phone.
+  // The feature row (D10): wide, a tab with fewer than five cards shows them in the middle (equal free space left and
+  // right) and the Design tab's five fill the row; the foot's button (More actions, or Your designs on Design) sits on
+  // the block's centre on every tab. Your designs stays closed here (the stored open state is cleared first).
+  const HOME_SIZES = [[1440, 900], [1440, 1970], [600, 900], [600, 1970], [390, 900]];
   const HOME_SCOPE = '.chat-page > .chat-convo > .chat-home';
-  const DESIGN_SCOPE = '.dz-start-in-chat';
   // Classic 15px bars on the home (Chrome ignores ::-webkit-scrollbar while scrollbar-color applies, and style.css sets
   // it on html, which inherits), then the scroller is rebuilt once so the bar takes.
   const HOME_CLASSIC = (scopeSel) => `(() => { const s = document.createElement('style');
@@ -616,10 +626,28 @@ try {
       title: R(home.querySelector('.chat-home-title')),
       composer: R(home.querySelector('.ask-composer-box')),
       tabs: R(home.querySelector('.chat-feat-tabs')),
-      cols: panel ? getComputedStyle(panel).gridTemplateColumns.split(' ').length : null,
+      perRow: panel ? (() => { const tops = [...panel.children].filter((c) => c.getClientRects().length).map((c) => c.getBoundingClientRect().top);
+        return tops.filter((t) => Math.abs(t - tops[0]) <= 1).length; })() : null,   // cards on the first row (the panel is a wrapping flex row)
       gutter: cs.scrollbarGutter, justify: cs.justifyContent, inner: innerHeight, overflow: home.scrollHeight > home.clientHeight,
     };
   })()`;
+  // The feature block's boxes: the block, its shown cards, the foot's shown button (More actions or Your designs), the
+  // designs list's tiles and its search field.
+  const FEAT_MEASURE = (scopeSel) => `(() => {
+    const feat = document.querySelector(${JSON.stringify(`${scopeSel} .chat-feat`)});
+    if (!feat) return null;
+    const R = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, cx: r.left + r.width / 2 }; };
+    const shown = (sel) => [...feat.querySelectorAll(sel)].filter((e) => e.getClientRects().length && e.getBoundingClientRect().width > 0).map(R);
+    const foot = [...feat.querySelectorAll('.chat-feat-foot > :is(.chat-feat-more,.chat-feat-designs-btn)')].find((e) => !e.hidden);
+    const region = feat.querySelector('.chat-feat-designs');
+    return { block: R(feat), narrow: feat.clientWidth <= 600, cards: shown('.chat-feat-panel > .chat-feat-card'),
+      foot: R(foot), footKind: foot ? foot.className : null, btn: R(feat.querySelector('.chat-feat-designs-btn:not([hidden])')),
+      expanded: feat.querySelector('.chat-feat-designs-btn')?.getAttribute('aria-expanded') ?? null,
+      region: !!region && !region.hidden, tiles: shown('.chat-feat-designs a.dz-tile'),
+      find: R([...feat.querySelectorAll('.chat-feat-find .dz-find')].find((e) => !e.hidden && e.getBoundingClientRect().width > 0)) };
+  })()`;
+  // The boxes of one row: those on the first box's line (tops within 1px).
+  const firstRow = (boxes) => boxes.filter((b) => boxes.length && near(b.t, boxes[0].t, 1));
   const r1 = (x) => Math.round(x * 10) / 10;
   // The two band checks: the heading's top against the home's own height, and against the content area under the top bar.
   const bandChecks = (tag, m) => {
@@ -643,6 +671,7 @@ try {
   for (const [w, h] of HOME_SIZES) {
     const tag = `home ${w}x${h}`;
     await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+    await ev(`localStorage.removeItem('worca-cc.chat.designsOpen'); 1`);   // Your designs closed: the stack is measured bare
     const shown = await homeLoad('chat/new', READY_HOME, HOME_SCOPE);
     check(`${tag}: the home shows its heading, composer and tabs`, shown);
     if (!shown) { await shot(`${LABEL}-home-${w}x${h}.png`); continue; }
@@ -659,17 +688,37 @@ try {
     await shot(`${LABEL}-home-${w}x${h}.png`);
     const reads = [];
     const missing = [];
+    const offCentre = [];
     for (const t of ['build', 'review', 'design', 'automate', 'build']) {
       if (!(await tabClick(t))) { missing.push(t); continue; }
       const x = await ev(HOME_MEASURE(HOME_SCOPE));
       reads.push({ tab: t, title: [r1(x.title.t), r1(x.title.l)], composer: [r1(x.composer.t), r1(x.composer.l)], tabs: x.tabs ? [r1(x.tabs.t), r1(x.tabs.l)] : null, overflow: x.overflow, raw: x });
       if (t === 'review' && reads.length === 2) await shot(`${LABEL}-home-${w}x${h}-review.png`);
+      const f = await ev(FEAT_MEASURE(HOME_SCOPE));
+      const wantFoot = t === 'design' ? 'chat-feat-designs-btn' : 'chat-feat-more';
+      if (!f || !f.foot || !String(f.footKind).includes(wantFoot) || !near(f.foot.cx, f.block.cx, 1)) {
+        offCentre.push({ tab: t, foot: f && f.footKind, cx: f && f.foot ? r1(f.foot.cx) : null, block: f ? r1(f.block.cx) : null });
+      }
+      if (t === 'review' && f && !f.narrow) {
+        const row = firstRow(f.cards);
+        const left = row.length ? row[0].l - f.block.l : NaN, right = row.length ? f.block.r - row[row.length - 1].r : NaN;
+        check(`${tag}: on Review the cards sit in the middle (equal free space left and right)`, row.length > 0 && row.length < 5 && near(left, right, 1),
+          `${row.length} cards in the row; free space left ${r1(left)}px, right ${r1(right)}px`);
+      }
+      if (t === 'design' && f && !f.narrow) {
+        const row = firstRow(f.cards);
+        check(`${tag}: on Design five cards fill the row`,
+          f.cards.length === 5 && row.length === 5 && near(row[0].l, f.block.l, 1) && near(row[4].r, f.block.r, 1),
+          `${f.cards.length} cards, ${row.length} in the first row; ${row.length ? `${r1(row[0].l)}..${r1(row[row.length - 1].r)}` : '-'} in the block ${r1(f.block.l)}..${r1(f.block.r)}`);
+      }
     }
+    check(`${tag}: the foot's button is on the block's centre on every tab (More actions; Your designs on Design)`,
+      !missing.length && !offCentre.length, JSON.stringify({ missing, offCentre }));
     const first = reads[0]?.raw;
     const same = (a, b) => !!a && !!b && near(a.t, b.t, 0.5) && near(a.l, b.l, 0.5);
     check(`${tag}: heading, composer and tabs stay put across the tabs`,
       !missing.length && reads.length === 5 && reads.every((x) => same(x.raw.title, first.title) && same(x.raw.composer, first.composer) && same(x.raw.tabs, first.tabs)),
-      `cols ${m.cols}; missing tabs [${missing.join(',')}]; ` + JSON.stringify(reads.map(({ raw, ...x }) => x)));
+      `${m.perRow} cards per row; missing tabs [${missing.join(',')}]; ` + JSON.stringify(reads.map(({ raw, ...x }) => x)));
     // Containing block: a fixed child of the home must be placed by the window, not by the home.
     const fixedAt = await ev(`(() => { const home = document.querySelector(${JSON.stringify(HOME_SCOPE)});
       const d = document.createElement('div'); d.style.cssText = 'position:fixed;top:0;left:0;width:4px;height:4px;';
@@ -686,14 +735,69 @@ try {
     check(`${tag}: nothing on the home traps a z-index`, zHit === 'inner', `elementFromPoint hit ${zHit}`);
   }
 
-  // The Design start (#chat/new/design) shares the home's layout rule, spacer included.
-  for (const [w, h] of [[1440, 900], [1440, 1970]]) {
-    const tag = `design start ${w}x${h}`;
+  // Your designs on the Chat home: the Design tab's foot button opens the designs list under the cards. Wide (both
+  // themes): five tiles a row with their left edges on the cards' left edges, the button's centre (and More actions'
+  // on Build) on the block's centre, the search's right edge on the block's. At 390: two tiles a row, and the button
+  // above a full-width search. The stored open state is cleared before and after, so no other check meets an open list.
+  for (const [w, h, theme] of [[1440, 900, 'dark'], [1440, 900, 'light'], [390, 900, 'dark']]) {
+    const tag = `home ${w}x${h} ${theme}, Your designs open`;
     await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
-    const shown = await homeLoad('chat/new/design', `${DESIGN_SCOPE} .chat-home-title`, DESIGN_SCOPE);
-    check(`${tag}: the start page shows`, shown);
-    if (shown) bandChecks(tag, await ev(HOME_MEASURE(DESIGN_SCOPE)));
-    await shot(`${LABEL}-design-start-${w}x${h}.png`);
+    await ev(`localStorage.removeItem('worca-cc.chat.designsOpen'); 1`);
+    const shown = await homeLoad('chat/new', READY_HOME, HOME_SCOPE);
+    if (!shown) { check(`${tag}: the home shows`, false); continue; }
+    await ev(`document.documentElement.setAttribute('data-theme',${JSON.stringify(theme)}); 1`);
+    const press = async (sel) => {
+      const ok = await ev(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (!b || b.hidden) return false; b.click(); return true; })()`);
+      await settle(tag); await sleep(200); await settle(tag);
+      return ok;
+    };
+    await press(`${HOME_SCOPE} .chat-feat-tab[data-tab="build"]`);
+    const onBuild = await ev(FEAT_MEASURE(HOME_SCOPE));
+    const tab = await press(`${HOME_SCOPE} .chat-feat-tab[data-tab="design"]`);
+    const opened = tab && await press(`${HOME_SCOPE} .chat-feat-designs-btn`);
+    const listed = opened && await until(`document.querySelectorAll(${JSON.stringify(`${HOME_SCOPE} .chat-feat-designs a.dz-tile`)}).length >= 10`, 10000);
+    if (listed) { await settle(tag); await sleep(300); await settle(tag); }
+    const f = listed ? await ev(FEAT_MEASURE(HOME_SCOPE)) : null;
+    check(`${tag}: the button opens the list under the cards: ten tiles and the search`,
+      !!f && f.expanded === 'true' && f.region && f.tiles.length === 10 && !!f.find && f.tiles[0].t >= f.foot.b,
+      f ? JSON.stringify({ expanded: f.expanded, region: f.region, tiles: f.tiles.length, find: !!f.find }) : `not listed (Design tab ${tab}, button ${opened})`);
+    await shot(`${LABEL}-home-designs-${w}x${h}-${theme}.png`);
+    if (f && !f.narrow) {
+      const row = firstRow(f.tiles), cards = firstRow(f.cards);
+      check(`${tag}: five tiles a row, their left edges on the cards' left edges`,
+        row.length === 5 && cards.length === 5 && row.every((t, i) => near(t.l, cards[i].l, 1)),
+        `tiles ${row.map((t) => r1(t.l)).join(',')}; cards ${cards.map((c) => r1(c.l)).join(',')}`);
+      check(`${tag}: the button's centre is the block's, as More actions' is on Build`,
+        !!f.btn && near(f.btn.cx, f.block.cx, 1) && !!onBuild && !!onBuild.foot && String(onBuild.footKind).includes('chat-feat-more') && near(onBuild.foot.cx, onBuild.block.cx, 1),
+        `button ${f.btn ? r1(f.btn.cx) : '-'}, More actions ${onBuild && onBuild.foot ? r1(onBuild.foot.cx) : '-'}, block ${r1(f.block.cx)}`);
+      check(`${tag}: the search's right edge is the block's`, !!f.find && near(f.find.r, f.block.r, 1),
+        `search ${f.find ? `${r1(f.find.l)}..${r1(f.find.r)}` : '-'}, block ${r1(f.block.l)}..${r1(f.block.r)}`);
+    } else if (f) {
+      const row = firstRow(f.tiles);
+      check(`${tag}: two tiles a row`, row.length === 2, `${row.length} tiles in the first row`);
+      check(`${tag}: the button above a full-width search`,
+        !!f.btn && !!f.find && f.btn.b <= f.find.t + 0.5 && near(f.find.l, f.block.l, 1) && near(f.find.r, f.block.r, 1) && near(f.btn.cx, f.block.cx, 1),
+        `button ${f.btn ? JSON.stringify(f.btn) : '-'}, search ${f.find ? JSON.stringify(f.find) : '-'}, block ${r1(f.block.l)}..${r1(f.block.r)}`);
+    }
+    await ev(`localStorage.removeItem('worca-cc.chat.designsOpen'); 1`);
+  }
+
+  // #design has no page of its own: it is the Chat home (#chat) with the Design tab in front and Your designs open,
+  // the heading still on the home's band. The stored open state is cleared before and after.
+  for (const [w, h] of [[1440, 900], [1440, 1970]]) {
+    const tag = `#design ${w}x${h}`;
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+    await ev(`localStorage.removeItem('worca-cc.chat.designsOpen'); 1`);
+    const shown = await homeLoad('design', `${HOME_SCOPE} .chat-feat-designs a.dz-tile`, HOME_SCOPE);
+    const at = await ev(`({ hash: location.hash,
+      tab: document.querySelector(${JSON.stringify(`${HOME_SCOPE} .chat-feat-tab[aria-selected="true"]`)})?.dataset.tab ?? null })`);
+    const f = shown ? await ev(FEAT_MEASURE(HOME_SCOPE)) : null;
+    check(`${tag}: the Chat home, the Design tab in front, Your designs open with ten tiles`,
+      shown && at.hash === '#chat' && at.tab === 'design' && !!f && f.expanded === 'true' && f.region && f.tiles.length === 10,
+      JSON.stringify({ shown, ...at, expanded: f && f.expanded, region: f && f.region, tiles: f ? f.tiles.length : 0 }));
+    if (shown) bandChecks(tag, await ev(HOME_MEASURE(HOME_SCOPE)));
+    await shot(`${LABEL}-design-${w}x${h}.png`);
+    await ev(`localStorage.removeItem('worca-cc.chat.designsOpen'); 1`);
   }
 
   // The composer's menus open downward on home: at its cap, the scope menu still ends inside the window.
@@ -710,6 +814,61 @@ try {
     check(`${tag}: the composer menu fits under the composer at its cap`, !!pop && pop.t >= pop.composerB && pop.t + pop.cap <= pop.inner,
       pop ? `menu top ${r1(pop.t)} (composer ends ${r1(pop.composerB)}), cap ${r1(pop.cap)}px, ends at ${r1(pop.t + pop.cap)} of ${pop.inner}` : `the scope menu did not open (home ${shown}, button ${opened})`);
     if (pop) await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).then(() => send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }));
+  }
+
+  // A format armed on the home puts the design gear in the bar, between the model button and the mic (the composer's
+  // add-on end slot), and its panel opens up, end-aligned to it. placeFlyout clamps every mode into the window, so only
+  // the right edge tells a lost mode 'up-end'.
+  {
+    const tag = 'home 1440x900, a format armed';
+    const GEAR = `${HOME_SCOPE} [data-chat-composer-end] .dz-set`;
+    const TAB = `${HOME_SCOPE} .chat-feat-tab[data-tab="design"]:not([hidden])`;
+    const CARD = `${HOME_SCOPE} .chat-feat-card[data-card="web"]`;
+    const key = (k, code, vk) => send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code, windowsVirtualKeyCode: vk })
+      .then(() => send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk }));
+    await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    const shown = await homeLoad('chat/new', READY_HOME, HOME_SCOPE);
+    const tab = shown && await until(`!!document.querySelector(${JSON.stringify(TAB)})`, 5000);
+    if (tab) { await ev(`document.querySelector(${JSON.stringify(TAB)}).click(); 1`); await settle(tag); await sleep(200); await settle(tag); }
+    const carded = tab && await until(`!!document.querySelector(${JSON.stringify(CARD)})`, 5000);
+    if (carded) await ev(`document.querySelector(${JSON.stringify(CARD)}).click(); 1`);
+    const armed = carded && await until(`!!document.querySelector(${JSON.stringify(`${GEAR} .dz-set-btn`)})`, 5000);
+    if (armed) { await settle(tag); await sleep(300); await settle(tag); }
+    const BOXES = `(() => { const R = (s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect();
+        return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height }; };
+      return { model: R(${JSON.stringify(`${HOME_SCOPE} [data-ask-model-btn]`)}), gear: R(${JSON.stringify(GEAR)}), mic: R(${JSON.stringify(`${HOME_SCOPE} [data-ask-mic]`)}),
+        pop: R(${JSON.stringify(`${GEAR} .dz-set-pop:not([hidden])`)}), vw: innerWidth, vh: innerHeight }; })()`;
+    const row = armed ? await ev(BOXES) : null;
+    const inRow = (a, b) => !!a && !!b && a.t < b.b && a.b > b.t;
+    check(`${tag}: the gear sits in the bar between the model button and the mic`,
+      !!row && !!row.model && !!row.gear && !!row.mic && row.model.w > 0 && row.gear.w > 0 && row.mic.w > 0
+        && row.model.r <= row.gear.l + 0.5 && row.gear.r <= row.mic.l + 0.5 && inRow(row.gear, row.model) && inRow(row.gear, row.mic),
+      row ? JSON.stringify(row) : `no gear in the bar (home ${shown}, Design tab ${tab}, card ${carded})`);
+    if (row && row.gear) {
+      const at = await ev(`(() => { const b = document.querySelector(${JSON.stringify(`${GEAR} .dz-set-btn`)}); if (!b) return null;
+        const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      if (at) {
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      }
+      const open = !!at && await until(`!!document.querySelector(${JSON.stringify(`${GEAR} .dz-set-pop:not([hidden])`)})`, 5000);
+      if (open) { await settle(tag); await sleep(400); await settle(tag); }   // onOpen reloads Pictures and places the panel again
+      const p = open ? await ev(BOXES) : null;
+      check(`${tag}: the gear's panel opens up, its right edge on the gear's`,
+        !!p && !!p.pop && !!p.gear && near(p.pop.r, p.gear.r, 1) && p.pop.b <= p.gear.t + 0.5,
+        p && p.pop ? `panel ${JSON.stringify(p.pop)}, gear ${JSON.stringify(p.gear)}` : 'the panel did not open');
+      check(`${tag}: the gear's panel lies inside the window`,
+        !!p && !!p.pop && p.pop.l >= -0.5 && p.pop.t >= -0.5 && p.pop.r <= p.vw + 0.5 && p.pop.b <= p.vh + 0.5,
+        p && p.pop ? `panel ${JSON.stringify(p.pop)} in ${p.vw}x${p.vh}` : 'the panel did not open');
+      await shot(`${LABEL}-home-gear.png`);
+      if (open) { await key('Escape', 'Escape', 27); await settle(tag); }
+      const closed = await ev(`!document.querySelector(${JSON.stringify(`${GEAR} .dz-set-pop:not([hidden])`)})`);
+      await ev(`(() => { const x = document.querySelector(${JSON.stringify(`${HOME_SCOPE} .chat-design-format .chat-intent-x`)}); if (x) x.click(); return 1; })()`);
+      await settle(tag);
+      const gone = await ev(`(() => { const s = document.querySelector(${JSON.stringify(`${HOME_SCOPE} [data-chat-composer-end]`)});
+        return !!s && s.hidden && !s.childElementCount && !document.querySelector(${JSON.stringify(`${HOME_SCOPE} .dz-set`)}); })()`);
+      check(`${tag}: Escape closes the panel and clearing the format takes the gear out of the bar`, closed && gone, JSON.stringify({ closed, gone }));
+    }
   }
 
   // The side column (360 and 440 px) keeps its own empty state: the home stack never shows there.

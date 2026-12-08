@@ -275,7 +275,7 @@ test('dock host and design threads draw no track', async () => {
   assert.equal(c.track().hidden, false);
 
   const d = await openMoments({ threadOver: { designId: 'd_00000000000a' },
-    deps: { designChat: { enabled: () => true, mountStart() {}, mount() {}, unmount() {} } } });
+    deps: { designChat: { enabled: () => true, mount() {}, unmount() {} } } });
   assert.equal(d.track().hidden, true);
   assert.equal(d.press(']').defaultPrevented, false);
 });
