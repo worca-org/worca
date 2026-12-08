@@ -14,7 +14,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { withNoGit } from './helpers/git-off.mjs';
 import {
-  cmdContainer, detectRuntime, commonParent, seedEnv, composeFileArgs, initDir, OVERLAYS, COMPOSE_SRC_DIR,
+  cmdContainer, detectRuntime, commonParent, seedEnv, composeFileArgs, initDir, OVERLAYS, COMPOSE_SRC_DIR, syncForgesEnv,
 } from '../src/cli/container.mjs';
 import {
   resolveProjectDir, planProjectMasks, renderMaskOverlay, maskSettingsFor, boxName, maskLines, maskAliases, MOUNT_FILE, EMPTY_FILE, MAX_MASKS,
@@ -581,4 +581,34 @@ test('up: a remembered project that now resolves to another real path is remembe
     assert.equal(await cmdContainer(['up'], { ...o, exec, dir }), 0);
     assert.ok(!calls.some((k) => k.args.includes('down')), 'the same box again: nothing to stop');
   } finally { for (const p of [dir, repo, parent]) rmSync(p, { recursive: true, force: true }); }
+});
+
+test('syncForgesEnv: forges.env from the per-host tokens, the shell before .env; rewritten, removed, never a user\'s own file', () => {
+  const dir = tmp();
+  try {
+    const file = join(dir, 'forges.env');
+    const read = () => readFileSync(file, 'utf8').split('\n');
+    writeFileSync(join(dir, '.env'), ['GH_TOKEN=gh', 'WORCA_GITEA_HOSTS=git.example.org', 'WORCA_CODEBERG_TOKEN=cb', 'WORCA_GITEA_TOKEN_GIT_EXAMPLE_ORG=from-env',
+      'export WORCA_GITEA_WRITE_TOKEN_FJ_EXAMPLE_ORG="a$b #c"', 'WORCA_GITEA_READ_TOKEN_EMPTY_ORG=', ''].join('\n'));
+    assert.deepEqual(syncForgesEnv(dir, { env: {} }), { state: 'written', count: 2, skipped: [] });
+    const [mark, ...lines] = read();
+    assert.match(mark, /^# Written by worca container/);
+    assert.deepEqual(lines, ["WORCA_GITEA_TOKEN_GIT_EXAMPLE_ORG='from-env'", "WORCA_GITEA_WRITE_TOKEN_FJ_EXAMPLE_ORG='a$b #c'", ''],
+      'only the per-host tokens, single-quoted so compose takes them literally; no other variable of .env');
+    if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
+    // The shell wins, as for compose: a value replaces .env's, an empty one drops the token; a quote cannot be written.
+    assert.deepEqual(syncForgesEnv(dir, { env: { WORCA_GITEA_TOKEN_GIT_EXAMPLE_ORG: 'from-shell', WORCA_GITEA_WRITE_TOKEN_FJ_EXAMPLE_ORG: '', WORCA_GITEA_TOKEN_Q_ORG: "it's" } }),
+      { state: 'written', count: 1, skipped: ['WORCA_GITEA_TOKEN_Q_ORG'] });
+    assert.deepEqual(read().slice(1), ["WORCA_GITEA_TOKEN_GIT_EXAMPLE_ORG='from-shell'", '']);
+    // No token left: the generated file goes.
+    writeFileSync(join(dir, '.env'), 'GH_TOKEN=gh\n');
+    assert.deepEqual(syncForgesEnv(dir, { env: {} }), { state: 'removed', count: 0, skipped: [] });
+    assert.ok(!existsSync(file));
+    assert.deepEqual(syncForgesEnv(dir, { env: {} }), { state: 'none', count: 0, skipped: [] });
+    // A file without the marker is the user's own.
+    writeFileSync(file, 'WORCA_GITEA_TOKEN_MINE_ORG=mine\n');
+    assert.deepEqual(syncForgesEnv(dir, { env: { WORCA_GITEA_TOKEN_GIT_EXAMPLE_ORG: 'x' } }), { state: 'kept', count: 1, skipped: [] });
+    assert.deepEqual(syncForgesEnv(dir, { env: {} }), { state: 'none', count: 0, skipped: [] });
+    assert.equal(readFileSync(file, 'utf8'), 'WORCA_GITEA_TOKEN_MINE_ORG=mine\n');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

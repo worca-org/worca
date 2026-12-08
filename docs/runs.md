@@ -236,8 +236,9 @@ A finished run's page offers **Create PR**. In the dialog you can edit the title
 description as soon as the dialog opens.
 
 Worca then pushes the branch and opens the PR. On GitHub it uses the GitHub CLI (`gh`). On
-[Azure DevOps](azure-devops.md) it uses a personal access token, and on [Bitbucket Cloud](bitbucket.md) an access
-or API token. A run started from a GitHub issue closes the issue on merge, and a workspace run opens one linked PR
+[Azure DevOps](azure-devops.md) it uses a personal access token, on [Bitbucket Cloud](bitbucket.md) an access
+or API token, and on [Gitea, Forgejo](gitea.md) and [Codeberg](codeberg.md) that host's token. A run started
+from a GitHub issue closes the issue on merge, and a workspace run opens one linked PR
 per changed repo. Afterwards the button becomes **View PR**. A workspace run's button reads **View PRs** and lists each
 repository's PR; in the dialog, each repository row shows its own **View PR** link once its PR is open.
 
@@ -269,7 +270,7 @@ or a review that requests changes from the PR author or a collaborator. A review
 review bot, usually) counts too once its login is listed in the project's Settings under **Pull requests ›
 Reviewers that may trigger a fix**.
 
-On GitHub, a PR-level comment from a listed reviewer counts too, if it was posted after Watch PR was turned on
+On GitHub, Gitea, Forgejo and Codeberg, a PR-level comment from a listed reviewer counts too, if it was posted after Watch PR was turned on
 and asks for code changes. Review bots also post notices ("review skipped", "rate limit exceeded"), placeholders
 and summaries on the PR, so before starting a run Worca asks a small helper model (the project's classifier
 helper when one is set, else the Quick jobs role) whether the comment requests changes; this costs well under a cent. A comment that doesn't is skipped
@@ -280,8 +281,8 @@ each push, or turns a placeholder into findings) counts as a new comment and is 
 anyone not listed, and comments hidden on GitHub, never start a run. If the check can't run (the helper model is
 unreachable), Worca tries again ten minutes later.
 
-The reviewer list takes GitHub login names; on Bitbucket, list the account UUID (`{…}`). Azure DevOps already
-counts every reviewer.
+The reviewer list takes login names on GitHub, Gitea, Forgejo and Codeberg; on Bitbucket, list the account UUID
+(`{…}`). Azure DevOps already counts every reviewer.
 
 Some checks read only the PR's description and labels, not its code: on GitHub, a check from a
 `pull_request_target` workflow (a "Linked issue" check, say). No commit can fix one, so Worca never re-runs it or

@@ -5229,7 +5229,7 @@ async function watchShipped(pairs, repoDir, actor) {
 
 // ── One ship flow (slice 2): a Run-after chain ships through Create PR ───────────────────────────────────────────
 const CHAIN_SHIPPING = new Set();   // chain ids with a ship in flight
-const NO_PR_HOST = 'No pull request host is available: install the GitHub CLI (gh), set WORCA_ADO_TOKEN for Azure DevOps, WORCA_BB_TOKEN for Bitbucket, or WORCA_BB_SERVER_HOSTS + WORCA_BB_SERVER_TOKEN for a Bitbucket Server';
+const NO_PR_HOST = 'No pull request host is available: install the GitHub CLI (gh), set WORCA_ADO_TOKEN for Azure DevOps, WORCA_BB_TOKEN for Bitbucket, WORCA_BB_SERVER_HOSTS + WORCA_BB_SERVER_TOKEN for a Bitbucket Server, WORCA_CODEBERG_TOKEN for Codeberg, or WORCA_GITEA_TOKEN_<HOST> for a Gitea or Forgejo host listed in WORCA_GITEA_HOSTS';
 const livePr = (pid) => { const pr = readPrState(pid); return !!(pr && pr.url && pr.state !== 'CLOSED'); };
 /** After a chain or group ship, done or stopped part-way: Watch PR on each PR it made (when asked), then repaint. */
 function settleShipped(opened, watch, actor) {

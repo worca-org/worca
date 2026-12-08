@@ -199,6 +199,19 @@ own token (`WORCA_ADO_BOARDS_TOKEN`), which `compose.yml` does not pass: add it 
 open pull requests on `bitbucket.org`. `compose.yml` passes these four through. With the egress overlay, add
 `bitbucket.org,api.bitbucket.org` to `WORCA_EGRESS_ALLOW`. Scopes and limits: [Bitbucket](bitbucket.md).
 
+### Gitea and Forgejo
+
+`WORCA_GITEA_HOSTS` in `.env` names your Gitea and Forgejo instances, and one token per host,
+`WORCA_GITEA_TOKEN_<HOST>` (or a read/write pair), lets Worca clone, fetch, push and open pull requests
+there. `compose.yml` passes the list and the Codeberg variables through. The per-host tokens are named
+after the host, so they cannot be listed in `compose.yml`. Put them in `.env` with the rest: `worca container up`
+copies them into `forges.env` next to `compose.yml` (mode 0600) on every start, and compose reads that file as
+the container's `env_file`. If you run `docker compose` yourself, write `forges.env` by hand and keep it to
+these tokens, since every line of it enters Worca's container. This needs Docker Compose 2.24 or newer.
+Codeberg needs `WORCA_CODEBERG_TOKEN` in `.env` only. With the egress overlay, add every
+listed host (and `codeberg.org`) to `WORCA_EGRESS_ALLOW`. Scopes, the suffix rule and limits:
+[Gitea and Forgejo](gitea.md), [Codeberg](codeberg.md).
+
 ## Projects, paths and worktrees
 
 Worca isolates every run in a `git worktree`, and git records **absolute paths**
@@ -459,6 +472,8 @@ URL from `docker compose logs teams-tunnel`.
 | `GH_TOKEN` | | GitHub over HTTPS |
 | `WORCA_ADO_TOKEN`, `WORCA_ADO_READ_TOKEN`, `WORCA_ADO_WRITE_TOKEN` | | Azure DevOps over HTTPS ([Azure DevOps](#azure-devops)) |
 | `WORCA_BB_TOKEN`, `WORCA_BB_READ_TOKEN`, `WORCA_BB_WRITE_TOKEN`, `WORCA_BB_EMAIL` | | Bitbucket over HTTPS ([Bitbucket](#bitbucket)) |
+| `WORCA_GITEA_HOSTS`, `WORCA_GITEA_TOKEN_<HOST>` | | Gitea and Forgejo over HTTPS ([Gitea and Forgejo](#gitea-and-forgejo)) |
+| `WORCA_CODEBERG_TOKEN`, `WORCA_CODEBERG_READ_TOKEN`, `WORCA_CODEBERG_WRITE_TOKEN` | | Codeberg over HTTPS ([Codeberg](codeberg.md)) |
 | `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` | | see *Logging in* |
 | `WORCA_UID`, `WORCA_GID` | `1000` | Linux Engine: your ids (`id -u`, `id -g`) when not 1000, so the box can write your bind-mounted repos; the volumes work for any uid |
 | `WORCA_MEM`, `WORCA_CPUS` | `6g`, `4` | resource caps (`pids_limit` 2048 is fixed) |

@@ -14,6 +14,7 @@ import { resolveModelEnv, resolveModelCost, modelForEngine } from './config.mjs'
 import { resolveJobModel, modelForJob, JobModelRefusal } from './model-roles.mjs';
 import { runsOn } from '../shared/connections.mjs';
 import { AUX_EFFORT, helperEngineFor } from './model-env.mjs';
+import { FORGE_LABEL, isFamilyForge } from './forge.mjs';
 import {
   lookupPipelineRow, runDirForRow, upsertSubAgent, readPipelineExtras, runEngineOfRow, projectDirOfRow,
 } from './artifacts.mjs';
@@ -54,6 +55,8 @@ export const PR_DESCRIPTION_SYSTEM_PROMPT = [
 /** The system prompt for the PR host: GitHub's as before; Azure DevOps names the host and its 4,000-char cap;
  *  Bitbucket (Cloud or a self-hosted Server) names the host and plain markdown (it renders no GitHub-only syntax). */
 export function prDescriptionSystemPrompt(forge = 'github') {
+  // The Gitea family renders GitHub-flavoured Markdown (task lists included): only the host name changes.
+  if (isFamilyForge(forge)) return PR_DESCRIPTION_SYSTEM_PROMPT.replace('a GitHub pull request', `a ${FORGE_LABEL[forge]} pull request`);
   if (forge === 'bitbucket' || forge === 'bitbucket-server') {
     return PR_DESCRIPTION_SYSTEM_PROMPT
       .replace('a GitHub pull request', 'a Bitbucket pull request')

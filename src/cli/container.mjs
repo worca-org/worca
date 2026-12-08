@@ -11,7 +11,7 @@
 // tests never spawn a runtime.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, copyFileSync, appendFileSync, chmodSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, copyFileSync, appendFileSync, chmodSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -348,6 +348,37 @@ export function ensureEgressSecret(dir, { random = () => randomBytes(32).toStrin
   return true;
 }
 
+/** The variables compose.yml cannot list: one Gitea or Forgejo token per host. */
+export const PER_HOST_TOKEN_KEY = /^WORCA_GITEA_(?:READ_|WRITE_)?TOKEN_[A-Z0-9_]+$/;
+const FORGES_MARK = '# Written by worca container from the per-host tokens in .env and the shell. Edit those, not this file.';
+
+/** The variable names .env sets. */
+function envKeys(dir) {
+  try { return [...readFileSync(join(dir, '.env'), 'utf8').matchAll(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/gm)].map((m) => m[1]); } catch { return []; }
+}
+
+/**
+ * Write forges.env (compose.yml's env_file) from the per-host Gitea and Forgejo tokens, the shell before .env as
+ * compose reads them. Rewritten on every start and removed when no token is left; a forges.env without the marker is
+ * the user's own file and is never touched. Mode 0600.
+ * @returns {{state: 'written'|'removed'|'kept'|'none', count: number, skipped: string[]}}  count: the tokens written
+ *   (or, for 'kept', found); skipped: the names whose value cannot be written
+ */
+export function syncForgesEnv(dir, { env = process.env } = {}) {
+  const file = join(dir, 'forges.env');
+  const names = [...new Set([...Object.keys(env || {}), ...envKeys(dir)])].filter((k) => PER_HOST_TOKEN_KEY.test(k)).sort();
+  const all = names.map((k) => [k, composeValue(k, { env, envFile: (key) => readEnvValue(dir, key) })]).filter(([, v]) => v);
+  // Single quotes keep a value literal in an env_file (no comment, no ${…}); one holding a quote or a line break cannot be written.
+  const pairs = all.filter(([, v]) => !/[\r\n']/.test(v));
+  const skipped = all.filter(([, v]) => /[\r\n']/.test(v)).map(([k]) => k);
+  const body = existsSync(file) ? readFileSync(file, 'utf8') : null;
+  if (body !== null && !body.startsWith(FORGES_MARK)) return { state: all.length ? 'kept' : 'none', count: all.length, skipped: [] };
+  if (!pairs.length) { if (body !== null) rmSync(file); return { state: body !== null ? 'removed' : 'none', count: 0, skipped }; }
+  writeFileSync(file, `${FORGES_MARK}\n${pairs.map(([k, v]) => `${k}='${v}'`).join('\n')}\n`, { mode: 0o600 });
+  try { chmodSync(file, 0o600); } catch { /* Windows */ }
+  return { state: 'written', count: pairs.length, skipped };
+}
+
 /**
  * Refuse compose files that need the sidecar with an image that does not have it (the compose files ship with the
  * npm package, the image tag is pinned separately). Inspects the egress service's image label, pulling it once
@@ -403,6 +434,11 @@ export async function cmdContainer(argv, { out, c, fail, exec = defaultExec, dir
   let imageRefusal = null;   // WORCA_IMAGE was built for the other box
   const prepare = () => {
     const envFile = (k) => readEnvValue(dir, k);
+    const forges = syncForgesEnv(dir, { env: hostEnv });
+    if (forges.state === 'written') out(`${c('green', 'forges')}  wrote ${forges.count} per-host Gitea/Forgejo token${forges.count === 1 ? '' : 's'} into ${join(dir, 'forges.env')}`);
+    else if (forges.state === 'removed') out(`${c('green', 'forges')}  removed ${join(dir, 'forges.env')}: no per-host token is set any more`);
+    else if (forges.state === 'kept') out(`${c('yellow', 'forges')}  ${join(dir, 'forges.env')} is your own file, so the per-host tokens in .env were not copied into it`);
+    if (forges.skipped.length) out(`${c('yellow', 'forges')}  left out ${forges.skipped.join(', ')}: a value with a quote or a line break cannot go into forges.env`);
     const proxy = boxProxyEnv({ env: hostEnv, envFile, settings, login });
     sidecar = sidecarReason({ state: readState(dir), envFile, loginUpstream: proxy.loginUpstream });
     if (sidecar) {

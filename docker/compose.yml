@@ -20,6 +20,13 @@ services:
     # Docker's own default of 10 s would SIGKILL it halfway.
     stop_grace_period: 30s
     user: "${WORCA_UID:-1000}:${WORCA_GID:-1000}"
+    # Per-host Gitea and Forgejo tokens (WORCA_GITEA_TOKEN_<HOST>, …): their names depend on your hosts, so they
+    # cannot be listed under environment. `worca container up` writes forges.env from the ones in .env; if you run
+    # compose yourself, write the file by hand, with those tokens and nothing else: every line of it enters this
+    # container. Needs Docker Compose 2.24 (required: false).
+    env_file:
+      - path: ./forges.env
+        required: false
     ports:
       # Loopback only. The server's Host/Origin guard accepts localhost, and
       # nothing else should reach an unauthenticated UI that runs agents.
@@ -52,6 +59,11 @@ services:
       WORCA_BB_SERVER_TOKEN: ${WORCA_BB_SERVER_TOKEN:-}
       WORCA_BB_SERVER_READ_TOKEN: ${WORCA_BB_SERVER_READ_TOKEN:-}
       WORCA_BB_SERVER_WRITE_TOKEN: ${WORCA_BB_SERVER_WRITE_TOKEN:-}
+      # The Gitea and Forgejo hosts, one list; their per-host tokens come in through env_file above (forges.env).
+      WORCA_GITEA_HOSTS: ${WORCA_GITEA_HOSTS:-}
+      WORCA_CODEBERG_TOKEN: ${WORCA_CODEBERG_TOKEN:-}
+      WORCA_CODEBERG_READ_TOKEN: ${WORCA_CODEBERG_READ_TOKEN:-}
+      WORCA_CODEBERG_WRITE_TOKEN: ${WORCA_CODEBERG_WRITE_TOKEN:-}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       HTTPS_PROXY: ${HTTPS_PROXY:-}
