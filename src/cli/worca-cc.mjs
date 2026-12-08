@@ -3379,6 +3379,9 @@ Usage:
                                           metrics Timeline knows when work shipped without gh.
                                           Commit and push the file afterwards. --print writes it
                                           to stdout instead.
+  worca metrics migrate-actors [--project <path>] [--name <value>]... [--dry-run]
+                                          Rewrite old records whose actor is a known sign-in name or address
+                                          to the one-way key (HASH@shared) on the worca-metrics branch.
   worca metrics help
 
 Exit codes: 0 all pushed (or nothing pending) · 1 at least one outbox could not be pushed.
@@ -3426,6 +3429,22 @@ async function cmdMetrics(argv) {
         }
         out(r.status === 'unchanged' ? `${c('green', '✓')} ${rel} is up to date` : `${c('green', '✓')} ${r.status} ${rel}`);
         if (r.status !== 'unchanged') out(`  Commit and push it to the default branch. Run it once from the Actions tab ("Run workflow") to backfill recent pull requests.`);
+        return 0;
+      }
+      case 'migrate-actors': {
+        const a = pluginArgs(rest, ['--project'], ['--dry-run'], ['--name']);
+        if (a._.length) fail(`unexpected argument "${a._[0]}" — see: worca metrics help`);
+        const { migrateSharedActors } = await import('../core/metrics/shared-actors.mjs');
+        const r = await migrateSharedActors(resolve(a.project || process.cwd()), { names: a.name || [], dryRun: !!a['dry-run'] });
+        if (!r.ok) {
+          out(`${c('red', '✗')} ${r.slug ?? '(project)'}: ${r.code} — ${r.message}`);
+          if (r.stderr) process.stderr.write(r.stderr.endsWith('\n') ? r.stderr : `${r.stderr}\n`);
+          if (r.hint) out(`  hint: ${r.hint}`);
+          return 1;
+        }
+        if (r.dryRun) out(`${c('green', '✓')} ${r.slug}: would rewrite ${r.changed} record(s) (${r.names} known name(s))`);
+        else if (r.pushed) out(`${c('green', '✓')} ${r.slug}: rewrote ${r.changed} record(s) (pushed)`);
+        else out(`${c('green', '✓')} ${r.slug}: nothing to rewrite`);
         return 0;
       }
       default:

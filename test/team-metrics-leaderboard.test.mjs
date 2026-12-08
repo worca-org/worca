@@ -229,3 +229,11 @@ test('mergedLookupGaps: Bitbucket truncation joins Azure\'s; a Worca failure is 
   assert.deepEqual(mergedLookupGaps({ bitbucketTruncated: ['bitbucket.org/x/y'] }).truncated, ['bitbucket.org/x/y']);
   assert.deepEqual(mergedLookupGaps({ gh: 'unused', worcaError: 'HTTP 502' }), { providers: [], reasons: {}, truncated: [], worcaError: 'HTTP 502' });
 });
+
+test('an @shared actor is keyed by actor and labelled by its known name', () => {
+  const key = 'aaaaaaaaaaaaaaaa@shared';
+  const recs = runs(key, 3).map((r) => ({ ...r, actorName: 'Ada Lovelace' }));
+  const board = lb(recs);
+  assert.equal(board.rows[0].key, key);
+  assert.equal(board.rows[0].label, 'Ada Lovelace');
+});

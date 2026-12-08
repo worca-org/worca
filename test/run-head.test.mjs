@@ -359,6 +359,8 @@ test('canResolvePr and showsFixConflicts: the ▾ menu\'s rule; the head offers 
   assert.equal(canResolvePr({ watching: true, status: 'fixing' }), false);
   assert.equal(canResolvePr({ watching: false, status: 'idle' }), true);
   assert.equal(canResolvePr({ watching: true, status: 'needs-person' }), true);
+  // Issue 1741: a Resolve with Watch off runs a fix too; while it works, Fix conflicts is not offered again.
+  for (const status of ['starting', 'fixing', 'publishing']) assert.equal(canResolvePr({ watching: false, status, resolving: true }), false, status);
   for (const w of [null, { watching: true, status: 'idle' }, { watching: false, status: 'idle' }, { watching: true, status: 'needs-person' }]) {
     const h = headModel(F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: w } }));
     assert.equal(h.after.some((b) => b.id === 'fix-conflicts'), false, JSON.stringify(w));

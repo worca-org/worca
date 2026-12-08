@@ -1302,6 +1302,21 @@ test('POST /api/pr body order: description -> Closes line', async () => {
   assert.equal(bodyArg(seen), 'x\n\nCloses up/repo#42', 'a PR into me/repo names the repo');
 });
 
+test('POST /api/pr: a prompt run that names issues of the base repo gets a Refs line, never a Closes line', async () => {
+  const { id, dir } = await createPipeline(betaRepo, { prompt: 'Follow-up of issue #17, see https://github.com/up/repo/issues/9 and other/repo#3.',
+    title: 'Prompt feature', startedBy: 'grace@example.com' });
+  await writeState(dir, { projectKey: betaKey, id, title: 'Prompt feature', status: 'done',
+    branch: { source: 'main', feature: 'worca-cc/prompt-refs-run', branchKept: true } });
+  let seen = [];
+  stubForkRepo(seen);
+  assert.equal((await post({ projectKey: betaKey, id, body: 'Did it.', ...FORK })).status, 200);
+  assert.equal(bodyArg(seen), 'Did it.\n\nRefs #17, #9');
+  seen = [];
+  stubForkRepo(seen);
+  assert.equal((await post({ projectKey: betaKey, id, body: 'Did it. Refs #2', ...FORK })).status, 200);
+  assert.equal(bodyArg(seen), 'Did it. Refs #2', 'a description that links an issue is left alone');
+});
+
 test('POST /api/pr adds no Closes line for a prompt run, a PR-URL source, or a description that already closes the issue', async () => {
   let seen = [];
   stubForkRepo(seen);

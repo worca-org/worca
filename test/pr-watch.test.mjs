@@ -32,7 +32,7 @@ const openPr = (over = {}) => ({ url: URL, state: 'OPEN', branch: 'feat/x', head
 /** In-memory IO: a fake repo, GitHub and run launcher. */
 function harness({ pr = openPr(), clock = { t: Date.now() }, originOf = (o) => o } = {}) {
   const repo = { hasLocal: true, hasRemote: true, headSha: 'R1', remoteSha: 'R1', ahead: 0, behind: 0 };
-  const calls = { start: [], reply: [], comment: [], push: [], ff: [], notify: [], snapshot: 0, free: [], attach: [], fix: [], audit: [] };
+  const calls = { start: [], reply: [], comment: [], push: [], ff: [], notify: [], snapshot: 0, free: [], attach: [], fix: [], stop: [], audit: [] };
   const live = new Map(); const durable = new Map();
   const io = {
     pr, repo, calls, live, durable, clock,
@@ -75,6 +75,11 @@ function harness({ pr = openPr(), clock = { t: Date.now() }, originOf = (o) => o
     notify: (e) => calls.notify.push(e.kind),
     onFixRun: (e) => calls.fix.push(e),
     audit: (pid, text) => calls.audit.push(text),
+    stopFix: async (a) => {
+      calls.stop.push(a.pipelineId);
+      if (io.stopFails) throw new Error('busy');
+      live.set(a.pipelineId, { status: 'stopped', finishing: false });
+    },
   };
   return { io, deps, watcher: createPrWatcher(deps) };
 }
@@ -620,6 +625,65 @@ test('publishing re-reads the PR first: a PR closed meanwhile ends the watch wit
   assert.equal(io.calls.snapshot, before + 1);
   assert.deepEqual([w.enabled, w.status, w.reason, w.activeRunId, w.activePipelineId, w.pending], [false, 'ended', 'merged', null, null, null]);
   assert.deepEqual([io.calls.push, io.calls.reply, io.calls.comment], [[], [], []]);
+});
+
+test('a PR merged while its fix run sits paused stops the run and ends the watch', async () => {
+  const origin = seedOrigin();
+  setWatch({ prUrl: URL, pipelineId: origin, enabled: true });
+  const { io, watcher } = harness({ pr: openPr({ threads: [thread('T1', 1)] }) });
+  await watcher.tick();
+  const w = getWatch(URL);
+  // A usage limit paused the fix run; the PR is still open: the watch keeps waiting on it.
+  io.live.set(w.activePipelineId, { status: 'paused', finishing: false });
+  await watcher.tick();
+  assert.deepEqual([getWatch(URL).status, io.calls.stop], ['fixing', []]);
+  // Someone merged the PR meanwhile: the paused run is stopped, the watch ends, nothing is pushed.
+  io.pr = openPr({ state: 'MERGED' });
+  await watcher.tick();
+  const end = getWatch(URL);
+  assert.deepEqual(io.calls.stop, [w.activePipelineId]);
+  assert.deepEqual([end.enabled, end.status, end.reason, end.activeRunId, end.activePipelineId, end.pending], [false, 'ended', 'merged', null, null, null]);
+  assert.deepEqual([io.calls.push, io.calls.reply], [[], []]);
+  assert.deepEqual(io.calls.fix.at(-1).outcome, { kind: 'ended', reason: 'merged', fixRuns: 1 });
+  assert.match(io.calls.audit.at(-1), /stopped its fix run: the pull request was merged/);
+});
+
+test('a PR closed while its fix run works stops it; a failed stop or a run in teardown keeps the watch on it', async () => {
+  const origin = seedOrigin();
+  setWatch({ prUrl: URL, pipelineId: origin, enabled: true });
+  const { io, watcher } = harness({ pr: openPr({ threads: [thread('T1', 1)] }) });
+  await watcher.tick();
+  const w = getWatch(URL);
+  io.pr = openPr({ state: 'CLOSED' });
+  // Teardown is committing the run's work: publishing reads the PR then, so no read and no stop here.
+  io.live.set(w.activePipelineId, { status: 'running', finishing: true });
+  const before = io.calls.snapshot;
+  await watcher.tick();
+  assert.deepEqual([io.calls.snapshot, io.calls.stop, getWatch(URL).status], [before, [], 'fixing']);
+  // Still running: a refused stop leaves the watch holding the run, and the next tick tries again.
+  io.live.set(w.activePipelineId, { status: 'running', finishing: false });
+  io.stopFails = true;
+  await watcher.tick();
+  assert.deepEqual([io.calls.stop.length, getWatch(URL).status, getWatch(URL).activePipelineId], [1, 'fixing', w.activePipelineId]);
+  io.stopFails = false;
+  await watcher.tick();
+  assert.deepEqual([io.calls.stop.length, getWatch(URL).status, getWatch(URL).reason], [2, 'ended', 'closed']);
+});
+
+test('a fix run with no readable PR keeps going: a failed read backs off, it never stops the run', async () => {
+  const origin = seedOrigin();
+  setWatch({ prUrl: URL, pipelineId: origin, enabled: true });
+  const { io, watcher } = harness({ pr: openPr({ threads: [thread('T1', 1)] }) });
+  await watcher.tick();
+  io.snapshotResult = () => ({ ok: false, class: 'failed', error: 'down' });
+  await watcher.tick();
+  const w = getWatch(URL);
+  assert.deepEqual([w.status, io.calls.stop, w.retryState.read.count], ['fixing', [], 1]);
+  // The run still finishes and publishes once reads work again.
+  io.snapshotResult = null; io.clock.t += 60_000;
+  finishRun(io, w);
+  await watcher.tick(); await watcher.tick();
+  assert.deepEqual([getWatch(URL).status, io.calls.push], ['watching', ['C1']]);
 });
 
 test('the reply names what the fix commits did, under the watch marker', async () => {
@@ -1207,4 +1271,35 @@ test('s2: a fix run carries the origin\'s tags and labels', async () => {
   await watcher.tick();
   const { body } = io.calls.start.at(-1);
   assert.deepEqual([body.tags, body.labels], [['client:acme'], ['hotfix']]);
+});
+
+test('a failed check from a pull_request_target workflow is no fix run\'s trigger', () => {
+  const pr = { headSha: 'h', baseSettled: true, basePassing: ['Linked issue', 'unit'], contexts: [
+    named('Linked issue', { runEvent: 'pull_request_target' }), named('unit', { runEvent: 'pull_request' })] };
+  let t = collectTriggers(pr, []);
+  assert.deepEqual([t.notCode, t.handledKeys, t.fire], [[{ name: 'Linked issue', key: 'check:Linked issue@h' }], ['check:unit@h'], true]);
+  // Alone it fires nothing; once handled it is not reported again.
+  t = collectTriggers({ ...pr, contexts: [pr.contexts[0]] }, []);
+  assert.deepEqual([t.fire, t.notCode.length], [false, 1]);
+  assert.deepEqual(collectTriggers({ ...pr, contexts: [pr.contexts[0]] }, ['check:Linked issue@h']).notCode, []);
+});
+
+test('the watcher leaves a pull_request_target check to a person: handled once, audited and notified, no fix run', async () => {
+  const origin = seedOrigin();
+  setWatch({ prUrl: URL, pipelineId: origin, enabled: true });
+  const { io, watcher } = harness({ pr: openPr({ contexts: [named('Linked issue', { databaseId: 1, runEvent: 'pull_request_target' })] }) });
+  await watcher.tick(); await watcher.tick();
+  const w = getWatch(URL);
+  assert.deepEqual([w.status, w.handled, io.calls.start.length], ['watching', ['check:Linked issue@R1'], 0]);
+  assert.deepEqual(io.calls.notify, ['skipped']);
+  assert.equal(io.calls.audit.length, 1);
+  assert.match(io.calls.audit[0], /`Linked issue`.*base branch's workflow/);
+  // A real failure alongside it starts a fix run that never names it.
+  io.pr = openPr({ headSha: 'R2', contexts: [named('Linked issue', { databaseId: 2, runEvent: 'pull_request_target' }),
+    named('unit', { databaseId: 3, runEvent: 'pull_request' })] });
+  io.repo.headSha = 'R2'; io.repo.remoteSha = 'R2';
+  await watcher.tick();
+  assert.equal(io.calls.start.length, 1);
+  assert.doesNotMatch(io.calls.start[0].body.prompt, /Linked issue/);
+  assert.match(io.calls.start[0].body.prompt, /Failed check: unit/);
 });

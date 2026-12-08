@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { dirname, basename, join, resolve, sep } from 'node:path';
 import { getDb, tx } from './db.mjs';
 import { worcaHome } from './projects.mjs';
-import { checkoutNameIn, createWorktree, removeWorktree, worktreePathForBranch, snapshotWorktreePatch } from './worktree.mjs';
+import { checkoutNameIn, createWorktree, removeWorktree, worktreePathForBranch, snapshotWorktreePatch, runGitCapture } from './worktree.mjs';
 import { staleGitLockNote } from './git-lock.mjs';
 import { readRunManifest, writeRunManifest, updateRunManifest, rmGuarded, RETAIN_REASONS, liveRetainMembers } from './run-manifest.mjs';
 import { findPipelineRowById, retainedWorkFor, checkoutRecordsFor, readPrState, appendAuditById,
@@ -379,6 +379,33 @@ export async function freeBranchCheckout({ projectDir, branch, busy = new Set(),
   if (busy.has(row.id)) throw cerr('The branch checkout is in use by a live or finishing run.', 'BUSY');
   await discardCheckout({ id: row.id, members: [rec.projectKey], force: false, stopServices, by });
   return { released: true, runId: row.id, projectKey: rec.projectKey };
+}
+
+/**
+ * Archive's one-click path: a checkout with nothing uncommitted is released first (services stopped, folder
+ * removed, a linked folder only unlinked), so Archive never asks the person to Discard by hand. A checkout with
+ * uncommitted edits is left as it was and refused (RETAINED_WORKTREE): archive deletes the run folder, so a
+ * discard patch saved there would go with it. No checkout: a no-op. Call it OUTSIDE withRunLock (not re-entrant).
+ */
+export async function releaseCheckoutForArchive({ id, stopServices = async () => {}, by = null }) {
+  const row = findPipelineRowById(id);
+  // A live or test row is left to archivePipeline's own refusal; nothing is touched first.
+  if (!row || isTestRow(row) || retainedWorkFor(row) || !FINISHED.has(String(row.status || '').toLowerCase())) return { released: [] };
+  const recs = checkoutRecordsFor(row)?.members || [];
+  if (!recs.length) return { released: [] };
+  for (const rec of recs) {
+    if (rec.external || !existsSync(rec.worktreeDir)) continue;
+    const st = await runGitCapture(rec.worktreeDir, ['status', '--porcelain']);
+    if (!st.ok || st.stdout.trim()) {
+      throw cerr(`cannot archive: the checkout at ${rec.worktreeDir} has uncommitted changes; commit or discard them first`, 'RETAINED_WORKTREE');
+    }
+  }
+  const out = await discardCheckout({ id, force: false, stopServices, by });
+  // An edit landed between the check and the discard: its patch sits in the run folder archive would delete.
+  if (out.patches.length) {
+    throw cerr(`cannot archive: uncommitted changes were found and saved as ${out.patches.join(', ')}; copy them elsewhere before you archive again`, 'RETAINED_WORKTREE');
+  }
+  return { released: [...out.removed, ...out.unlinked] };
 }
 
 /** All live checkouts, oldest first: [{ runId, at, policy }]. */

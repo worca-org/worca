@@ -128,6 +128,8 @@ function conflicts(x, pr, watch, base, adv) {
     return need('conflicts', 'warn', `This branch conflicts with ${where}. The pull request cannot merge until that is fixed.`,
       { actions: canResolvePr(watch) ? [fix('fix-conflicts', 'Merge the base branch into this pull request in a fix run, then push')] : [] });
   }
+  // Issue 1741: while its fix run holds the branch, Fix conflicts is not offered again (Re-check finishes it).
+  if (base && base.fixing) return need('conflicts', 'warn', `This branch conflicts with ${where}. A fix run is merging it in.`);
   return need('conflicts', 'warn', `This branch conflicts with ${where}.`,
     { actions: [fix('base-pipeline', 'Merge the base branch into this branch in a fix run', { minLevel: 'advanced' })] });
 }

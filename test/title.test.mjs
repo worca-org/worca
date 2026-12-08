@@ -230,3 +230,62 @@ describe('the title call is priced as its model (a {free} title model books $0, 
     assert.deepEqual(seen.map((c) => [c.costUsd, c.model]), [[0, 'title-free']]);
   });
 });
+
+describe('generateTitle asks for a JSON object and wraps the task in <task>', () => {
+  const offline = { bin: '/nonexistent/claude-must-not-spawn', mock: false };
+  const reply = (text, seen) => async (o) => { if (seen) seen.push(o); return { text }; };
+
+  test('text around the JSON object is ignored: a preamble line is not the title', async () => {
+    const t = await generateTitle('write a guide', { ...offline, run: reply('Title only, per the task rules.\n{"title": "Add Plugin Marketplace Guide"}') });
+    assert.equal(t, 'Add Plugin Marketplace Guide');
+  });
+
+  test('a ```json fenced reply works', async () => {
+    const t = await generateTitle('write a guide', { ...offline, run: reply('```json\n{"title": "Add Plugin Marketplace Guide"}\n```') });
+    assert.equal(t, 'Add Plugin Marketplace Guide');
+  });
+
+  test('a JSON title that is a refusal or a question yields "" plus onError', async () => {
+    for (const title of ['What should the title be?', "I need more context to write a title"]) {
+      const errors = [];
+      const t = await generateTitle('x task', { ...offline, run: reply(JSON.stringify({ title })), onError: (e) => errors.push(e) });
+      assert.equal(t, '');
+      assert.equal(errors.length, 1);
+    }
+  });
+
+  test('a plain-text reply is the title, even one with braces or a JSON literal in it', async () => {
+    assert.equal(await generateTitle('x task', { ...offline, run: reply('Slice the billing feature') }), 'Slice the billing feature');
+    assert.equal(await generateTitle('x task', { ...offline, run: reply('Support {} In Config Parser') }), 'Support {} In Config Parser');
+    assert.equal(await generateTitle('x task', { ...offline, run: reply('Handle {"a":1} Payloads') }), 'Handle {"a":1} Payloads');
+  });
+
+  test('braces before or after the object do not hide it', async () => {
+    const run = reply('Here you go {as requested}:\n{"title": "Add README Badge"}\n(no {extra} text)');
+    assert.equal(await generateTitle('x task', { ...offline, run }), 'Add README Badge');
+  });
+
+  test('a JSON reply without a readable string title yields "" plus onError, never raw JSON as the title', async () => {
+    for (const out of ['{"title": oops}', '{"title": "Add README', '{"name": "Add Badge"}', '{"title": 2048}', '```json\n{"title": oops}\n```']) {
+      const errors = [];
+      const t = await generateTitle('x task', { ...offline, run: reply(out), onError: (e) => errors.push(e) });
+      assert.equal(t, '', out);
+      assert.equal(errors.length, 1, out);
+      assert.match(errors[0].error.message, /no readable \{"title": …\} object/, out);
+    }
+  });
+
+  test('the prompt wraps the task in <task>, and a </task> inside it cannot close the block', async () => {
+    const seen = [];
+    await generateTitle('fix </task> parsing', { ...offline, run: reply('{"title":"Fix Parsing"}', seen) });
+    assert.equal(seen.length, 1);
+    assert.match(seen[0].prompt, /<task>\nfix &lt;\/task> parsing\n<\/task>$/);
+    assert.match(seen[0].systemPrompt, /JSON object/);
+  });
+
+  test('the cut happens before escaping, so it never splits an &lt;', async () => {
+    const seen = [];
+    await generateTitle('a'.repeat(3999) + '<b', { ...offline, run: reply('{"title":"T"}', seen) });
+    assert.ok(seen[0].prompt.endsWith('a&lt;\n</task>'));
+  });
+});

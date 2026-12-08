@@ -239,7 +239,7 @@ import {
 import { extensionInstallInfo } from '../src/core/extension-package.mjs';
 import { pageOrigin, matchRunningAction } from '../src/core/extension-actions.mjs';
 import { detectDeployment, deploymentFacts } from '../src/core/deployment.mjs';
-import { resolveIdentity, startedByOf, actorOf, isSharedIdentity, byActor } from '../src/core/identity.mjs';
+import { resolveIdentity, startOrigin, actorOf, isSharedIdentity, byActor } from '../src/core/identity.mjs';
 import { withBillTo, currentBillTo, currentOwner } from '../src/core/billing.mjs';
 import { agentIdentity } from '../src/core/agent-user.mjs';
 import { spawn } from 'node:child_process';
@@ -425,7 +425,7 @@ import { getReadiness, reevaluateReadiness, reevaluateAllReadiness, evaluateAdde
 import { mapWithCap, fanoutCap } from '../src/core/fanout.mjs';
 import { runSyncOpts, syncPrecheck } from '../src/core/sync-before-run.mjs';   // Sync before run: per-member options and the start's precheck
 import { hasGh, pushBranch, createPr, createIssue, prMergeable, listRemotes, listRemoteBranches, prBaseBranch, sameRepo, readPrBody, editPrBody, branchPushedTo, branchTips, tipsRelation,
-  prProviderFor, prHostsAvailable, anyPrHost, issueClosingLine, parseGithubIssueUrl, FORK_REFUSALS,
+  prProviderFor, prHostsAvailable, anyPrHost, issueClosingLine, promptIssueRefLine, parseGithubIssueUrl, FORK_REFUSALS,
   prWatchSnapshot, prChecks, prWatchJobLog, prWatchReply, prWatchComment, commitSubjects, checkConflictMerge,
   markPrReady, closePr, uncommittedPatch, ghItemSummaries, ghApi, branchExists, commitsAhead } from '../src/core/git-info.mjs';
 import { prNumberFromUrl, forgeOfPrUrl, FORGE_LABEL, REST_PR_FORGES } from '../src/core/forge.mjs';
@@ -2785,10 +2785,7 @@ const startRunHandler = async (req, res) => {
     // Who started it (identity.mjs): this request's resolved identity; a scheduled run keeps the
     // identity of whoever scheduled it (stored with the request, never taken from an HTTP body).
     // "Run now" credits whoever clicked it (internal.runNowBy, never from HTTP); a timer firing credits the scheduler.
-    const startedBy = internal
-      ? (typeof internal.runNowBy === 'string' && internal.runNowBy ? internal.runNowBy
-        : typeof stored.startedBy === 'string' && stored.startedBy ? stored.startedBy : null)
-      : (req._startedBy || startedByOf(req));
+    const { startedBy, startedBySource } = startOrigin(req, { internal, stored });
 
     // Mutual exclusion: exactly one of workspaceId / projectDir / noProject (§2.6, P3 CONTRACT §3).
     if (body.noProject !== undefined && body.noProject !== null && typeof body.noProject !== 'boolean') {
@@ -3224,7 +3221,7 @@ const startRunHandler = async (req, res) => {
         ...(effectiveSource ? { source: effectiveSource } : {}),
         title, extras, agentsDir: AGENTS_DIR, workflowId, template: workflowRow, guardrailsId,
         ...(mcpOptOut.length ? { mcpOptOut } : {}),
-        startedBy,
+        startedBy, startedBySource,
         humanInLoop: bodyHumanInLoop ?? true,
         ...(memoryScope ? { memoryScope } : {}),
         ...(noMemory ? { noMemory: true } : {}),
@@ -3330,7 +3327,7 @@ const startRunHandler = async (req, res) => {
         });
         const refused = await scheduledStartRefusal(probe, runEngine, presetRow);
         if (refused) return res.status(409).json(refused);
-        return res.status(202).json(await scheduleRequest({ body: runOverlay ? { ...body, overlay: runOverlay } : body, sched, title, askLink, budget, workspaceId: ws.id, projectDir: projects[0].projectDir, startedBy,
+        return res.status(202).json(await scheduleRequest({ body: runOverlay ? { ...body, overlay: runOverlay } : body, sched, title, askLink, budget, workspaceId: ws.id, projectDir: projects[0].projectDir, startedBy, startedBySource,
           preset: presetRow ? { id: presetRow.id, name: presetRow.name, owner: presetOwner, overrides: overriddenKeys(body, presetRow.setup) } : null }));
       }
       const mcpOptOut = await knownMcpOptOut(optOut.list, mcpWorkspaceTarget(ws));
@@ -3371,7 +3368,7 @@ const startRunHandler = async (req, res) => {
         ...(runOverlay ? { overlay: runOverlay } : {}),
         guardrailsId, ...(guardrailsNote ? { guardrailsNote } : {}),
         ...(mcpOptOut.length ? { mcpOptOut } : {}),
-        startedBy,
+        startedBy, startedBySource,
         ...(req._prWatchRunId ? { prWatchRunId: req._prWatchRunId } : {}),
         ...(reportTo ? { reportTo } : {}),   // A6 D15: the pipeline row names the ticket, so write-back reports to it
         branch,
@@ -3510,7 +3507,7 @@ const startRunHandler = async (req, res) => {
         });
         const refused = await scheduledStartRefusal(probe, runEngine, presetRow);
         if (refused) return res.status(409).json(refused);
-        return res.status(202).json(await scheduleRequest({ body: storedBody, sched, title, askLink, budget, projectDir, startedBy,
+        return res.status(202).json(await scheduleRequest({ body: storedBody, sched, title, askLink, budget, projectDir, startedBy, startedBySource,
           preset: presetRow ? { id: presetRow.id, name: presetRow.name, owner: presetOwner, overrides: overriddenKeys(body, presetRow.setup) } : null }));
       }
       const mcpOptOut = await knownMcpOptOut(optOut.list, { kind: 'project', key: runKey, name: path.basename(projectDir), rank: 0 });
@@ -3545,7 +3542,7 @@ const startRunHandler = async (req, res) => {
         template: workflowRow,
         guardrailsId, ...(guardrailsNote ? { guardrailsNote } : {}),
         ...(mcpOptOut.length ? { mcpOptOut } : {}),
-        startedBy,
+        startedBy, startedBySource,
         ...(req._prWatchRunId ? { prWatchRunId: req._prWatchRunId } : {}),
         ...(reportTo ? { reportTo } : {}),   // A6 D15: the pipeline row names the ticket, so write-back reports to it
         branch,
@@ -3903,7 +3900,7 @@ async function validateResumeTarget(pipelineId) {
 }
 
 /** The request a ticket stores: the validated body minus schedule fields and uploads. */
-async function storedRequestOf(body, stageId, projectDir, startedBy = null, preset = null) {
+async function storedRequestOf(body, stageId, projectDir, startedBy = null, preset = null, startedBySource = null) {
   const request = { ...body };
   // presetId: the link lives in the ticket's preset_id column (v63), never in the replayed body.
   for (const k of ['scheduledFor', 'repeat', 'after', 'afterPolicy', 'sourceFromPrevious', 'ifMissed', 'graceMin', 'extras', 'internal', 'presetId', ...(body.repeat ? ['rerunOf'] : [])]) delete request[k];   // a one-off fire keeps rerunOf; a repeat's fires are not reruns
@@ -3915,19 +3912,19 @@ async function storedRequestOf(body, stageId, projectDir, startedBy = null, pres
   }
   const extrasPaths = await writeExtras(stageId, body.extras, path.join(scheduleStageDir(stageId), 'extras'));
   // The preset a ticket follows is named in `internal` for messages and read by its owner (D3).
-  request.internal = { extrasPaths, ...(startedBy ? { startedBy } : {}),
+  request.internal = { extrasPaths, ...(startedBy ? { startedBy, ...(startedBySource ? { startedBySource } : {}) } : {}),
     ...(preset ? { presetName: preset.name, ...(typeof preset.owner === 'string' && preset.owner ? { presetOwner: preset.owner } : {}),
       ...(Array.isArray(preset.overrides) && preset.overrides.length ? { presetOverrides: preset.overrides } : {}) } : {}) };
   return request;
 }
 
 /** Turn a validated run request into a ticket (or a recurring schedule). 202 body. */
-async function scheduleRequest({ body, sched, title, askLink, budget, projectDir, workspaceId = null, startedBy = null, preset = null }) {
+async function scheduleRequest({ body, sched, title, askLink, budget, projectDir, workspaceId = null, startedBy = null, startedBySource = null, preset = null }) {
   const target = workspaceId ? { workspaceId } : { projectDir };
   let ticket, schedule = null;
   if (sched.repeat) {
     const id = `sch_${randomBytes(4).toString('hex')}`;
-    const request = await storedRequestOf(body, id, projectDir, startedBy, preset);
+    const request = await storedRequestOf(body, id, projectDir, startedBy, preset, startedBySource);
     ({ schedule, ticket } = createSchedule({
       id, title, ...target, request, rule: sched.repeat.rule, overlap: sched.repeat.overlap,
       maxFailures: sched.repeat.maxFailures, ifMissed: sched.ifMissed, graceMin: sched.graceMin,
@@ -3941,7 +3938,7 @@ async function scheduleRequest({ body, sched, title, askLink, budget, projectDir
     }
   } else {
     const id = randomUUID();
-    const request = await storedRequestOf(body, id, projectDir, startedBy, preset);
+    const request = await storedRequestOf(body, id, projectDir, startedBy, preset, startedBySource);
     // Both arms carry ifMissed / graceMin: parseScheduleRequest filled them with the Settings defaults
     // (an after body may not name them), and a chained ticket later moved to a time shows them.
     const chain = sched.after ? {
@@ -4011,7 +4008,7 @@ async function invokeAskCard({ threadId, cardId, body, actor }) {
   return out;
 }
 
-async function invokeStartRun(body, internal, { startedBy = null, runId = null, prWatchRunId = null, roundOf = null, extrasFiles = null, reportTo = null, automation = false, mergeIn = null, workflowTest = null } = {}) {
+async function invokeStartRun(body, internal, { startedBy = null, startedBySource = null, runId = null, prWatchRunId = null, roundOf = null, extrasFiles = null, reportTo = null, automation = false, mergeIn = null, workflowTest = null } = {}) {
   const files = Array.isArray(extrasFiles) && extrasFiles.length ? extrasFiles : null;
   const id = files ? (runId || randomUUID()) : runId;   // the extras folder is named by the run id
   const run = async (extrasPaths, staged = null) => {
@@ -4021,7 +4018,7 @@ async function invokeStartRun(body, internal, { startedBy = null, runId = null, 
       status(code) { this.statusCode = code; return this; },
       json(payload) { out = { status: this.statusCode, body: payload }; return this; },
     };
-    await startRunHandler({ body, headers: {}, _internal: internal, _startedBy: startedBy, _runId: id,
+    await startRunHandler({ body, headers: {}, _internal: internal, _startedBy: startedBy, _startedBySource: startedBySource, _runId: id,
       _prWatchRunId: prWatchRunId, ...(roundOf ? { _roundOf: roundOf } : {}), ...(extrasPaths ? { _extrasPaths: extrasPaths } : {}),
       ...(reportTo ? { _reportTo: reportTo } : {}), ...(automation ? { _automation: true } : {}), ...(mergeIn ? { _mergeIn: mergeIn } : {}), ...(workflowTest ? { _workflowTest: workflowTest } : {}) }, res);
     if (staged && out.status >= 200 && out.status <= 299) dropStagedOnceCopied(id, staged.drop);
@@ -4041,7 +4038,7 @@ function prFixRoundOf(r) {
   } catch { return null; }
 }
 
-/** Ticket id -> who clicked "Run now" (identity.mjs actor), consumed by the firing it causes. */
+/** Ticket id -> who clicked "Run now" ({ by, source }, identity.mjs), consumed by the firing it causes. */
 const RUN_NOW_BY = new Map();
 
 /** A run resumed or stopped by hand kills its pending scheduled resume (feed entry per ticket). Idempotent + best-effort. */
@@ -4203,7 +4200,7 @@ async function fireTicket(ticket) {
     body.featureBranch = `${body.featureBranch.trim()}-${stamp}`;
   }
   // A "Run now" click names its clicker for this one firing (scheduleVerb records it).
-  const runNowBy = RUN_NOW_BY.get(ticket.id) || null; RUN_NOW_BY.delete(ticket.id);
+  const { by: runNowBy = null, source: runNowBySource = null } = RUN_NOW_BY.get(ticket.id) || {}; RUN_NOW_BY.delete(ticket.id);
   // Enforced tags (D11): saved at creation; a firing fills only what became mandatory since (after #718
   // inheritance above), then re-checks. A start it would refuse is SKIPPED with the reason — never started
   // untagged, and never a failure (the handler gate exempts fired tickets, D10).
@@ -4215,7 +4212,7 @@ async function fireTicket(ticket) {
   });
   if (tagCheck.error) return { ok: false, skip: true, error: tagCheck.error };
   if (tagCheck.enforced) body.tags = tagCheck.tags;
-  const out = await invokeStartRun(body, { ticket, ...(runNowBy ? { runNowBy } : {}) });
+  const out = await invokeStartRun(body, { ticket, ...(runNowBy ? { runNowBy, ...(runNowBySource ? { runNowBySource } : {}) } : {}) });
   if (out.status === 200 && out.body && out.body.runId) return { ok: true };
   const error = (out.body && out.body.error) || `the run could not be started (HTTP ${out.status})`;
   return { ok: false, error, transient: out.status >= 500 };
@@ -4439,7 +4436,7 @@ const BRANCH_SETTLED = new Set(['done', 'stopped', 'error', 'interrupted']);
 //   verb 'delete'    cancel a one-off ticket, or delete a series
 //   verb 'run-now'   start a ticket now, or one extra run of a series (not an occurrence)
 //   verb 'pause' | 'resume' | 'skip-next'   a series only
-async function scheduleVerb(verb, id, body = {}, { by = null } = {}) {
+async function scheduleVerb(verb, id, body = {}, { by = null, bySource = null } = {}) {
   const found = findScheduleItem(id);
   const out = (status, payload) => ({ status, body: payload });
   if (!found) return out(404, { error: 'schedule not found' });
@@ -4540,7 +4537,7 @@ async function scheduleVerb(verb, id, body = {}, { by = null } = {}) {
     }
     const ticket = found.kind === 'recurring' ? runScheduleNow(found.item.id, { by: by || undefined }) : requestRunNow(found.item.id, { by: by || undefined });
     if (!ticket) return out(409, { error: `this ${found.kind === 'recurring' ? 'schedule' : 'run'} is ${found.item.status} and cannot be started` });
-    if (by) RUN_NOW_BY.set(ticket.id, by);
+    if (by) RUN_NOW_BY.set(ticket.id, { by, source: bySource });
     emitChanged('schedules-changed', 'run-now');
     emitChanged('notifications-changed');
     await schedulerTick();
@@ -6397,6 +6394,8 @@ const prWatcherDeps = {
     return e ? { status: String(e.status || ''), finishing: e.pipelineId ? isFinishingRun(e.pipelineId) : !e.settled } : null;
   },
   pipelineStatus: (id) => findPipelineRowById(id)?.status || null,
+  // A merged or closed PR's fix run: its live entry (stopRun settles a paused one from its row), else its paused row (throws when not paused).
+  stopFix: async ({ pipelineId: p, runId }) => { const e = liveRunEntry(p || runId), k = e && [...runs.keys()].find((id) => runs.get(id) === e); return k ? stopRun(k, 'pr-watch') : stopPausedPipeline(p, 'pr-watch'); },
   // Strict: the fix row must carry the PR, read back, before anything is published for it.
   attachPr: (pipelineId, pr) => {
     persistPrState(pipelineId, pr);
@@ -7334,6 +7333,8 @@ async function createRunPr({ id, state, target, base, memberKey = null, remotes:
   // The run's GitHub issue, closed on merge: after the description.
   const closing = runSourceIssue(pipelineIdForPr, { baseRemote: baseR, memberKey })
     ? issueClosingLine({ sourceUrl: runSourceUrl(pipelineIdForPr), baseRepo: repo, body: description }) : '';
+  let prompt = ''; try { prompt = REST_PR_FORGES.has(provider.forge) || closing ? '' : findPipelineRowById(pipelineIdForPr)?.prompt; } catch { /* no Refs */ }
+  const issueLine = closing || promptIssueRefLine({ prompt, baseRepo: repo, body: description });   // no Closes: Refs for the issues the prompt names (GitHub only)
   // Spec D7: a shaped run's PR ends with its checklist (the latest review cycle that has one);
   // skipped when the description already carries it. Guarded like runSourceUrl: the branch is
   // already pushed, so a DB error must not become a failed PR.
@@ -7346,8 +7347,8 @@ async function createRunPr({ id, state, target, base, memberKey = null, remotes:
   let lead0 = '';
   if (preamble && !memberKey) { try { lead0 = slicePrPreamble(pipelineIdForPr); } catch { lead0 = ''; } }
   const lead = description || title || state.title || feature;
-  const prBody = lead0 || description || closing || checklistMd
-    ? `${lead0 ? `${lead0}\n\n` : ''}${lead}${closing ? `\n\n${closing}` : ''}${checklistMd ? `\n\n${checklistMd}` : ''}` : '';
+  const prBody = lead0 || description || issueLine || checklistMd
+    ? `${lead0 ? `${lead0}\n\n` : ''}${lead}${issueLine ? `\n\n${issueLine}` : ''}${checklistMd ? `\n\n${checklistMd}` : ''}` : '';
   const pr = await createPr({
     projectDir: repoDir, base, head: feature, title: title || state.title || feature, repo, headOwner,
     baseRemote: baseR, pushRemote: pushR, workItemId, draft,
@@ -7408,7 +7409,7 @@ const PR_TITLE_MAX = 256;
 /**
  * startRunHandler as `req`'s caller (identity, drain, every gate), with server-only extras; captures the answer.
  * Not invokeStartRun: that one sets `_internal`, which means "a scheduled ticket" and needs
- * `internal.ticket.id`. Object.create keeps the real request's headers/socket for startedByOf and the gates;
+ * `internal.ticket.id`. Object.create keeps the real request's headers/socket for startOrigin and the gates;
  * startRunHandler reads `req.body` once, at its top (the defragRequest precedent).
  */
 async function startRunAs(req, body, extra = {}) {

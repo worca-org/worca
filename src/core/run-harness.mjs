@@ -1848,6 +1848,7 @@ export class RunHarness extends EventEmitter {
         title: this.opts.title,
         guardrailsId: this.guardrailsId,
         startedBy: this.opts.startedBy || null,
+        startedBySource: this.opts.startedBySource || null,
         prWatchRunId: this.opts.prWatchRunId || null,
         tags: this.opts.tags || [],
         labels: this.opts.labels || [],
@@ -1886,6 +1887,7 @@ export class RunHarness extends EventEmitter {
       this.state.guardrailsId = this.guardrailsId;
       // Who started it (identity.mjs): creation-immutable too, mirrored for the same reason.
       this.state.startedBy = this.opts.startedBy || null;
+      this.state.startedBySource = this.opts.startedBySource || null;
       // Rerun: the source as rowToState shows it, so a live rerun's page links back without reading the saved run.
       // toPipelineRow keeps no such key: rerun_of was written by createPipeline above.
       if (typeof this.opts.rerunOf === 'string') this.state.rerunOf = resolveRerunOf(this.opts.rerunOf);
@@ -2247,6 +2249,8 @@ export class RunHarness extends EventEmitter {
       this.state.title = row.title;
       this.state.startedAt = row.started_at;
       this.state.prompt = row.prompt;
+      this.state.startedBy = row.started_by ?? null;
+      this.state.startedBySource = row.started_by_source ?? null;
       this.state.stepper = safeParse(row.stepper);
       this.state.tools = safeParse(row.tools);
       this.state.branch = safeParse(row.branch);

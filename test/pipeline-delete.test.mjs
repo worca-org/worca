@@ -626,10 +626,11 @@ test('purgePipeline stores credit_key from started_by (lowercased) and still nul
   const prev = process.env.WORCA_HOME;
   try {
     const a = await freshStore(await freshRepo(), { id: 'cccc0001', base: 'credit-a', datePrefix: '01-01-26', status: 'done', title: 'A' });
-    getDb().prepare("UPDATE pipelines SET started_by = 'Ana@X.io' WHERE id = ?").run('cccc0001');
+    getDb().prepare("UPDATE pipelines SET started_by = 'Ana@X.io', started_by_source = 'header' WHERE id = ?").run('cccc0001');
     await purgePipeline({ key: a.key, id: 'cccc0001' });
-    const row = getDb().prepare('SELECT started_by, credit_key, deleted_at FROM pipelines WHERE id = ?').get('cccc0001');
+    const row = getDb().prepare('SELECT started_by, started_by_source, credit_key, deleted_at FROM pipelines WHERE id = ?').get('cccc0001');
     assert.equal(row.started_by, null);
+    assert.equal(row.started_by_source, null, 'the source goes with the name');
     assert.equal(row.credit_key, 'ana@x.io');
     assert.ok(row.deleted_at);
 

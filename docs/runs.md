@@ -245,6 +245,11 @@ To push the branch without a PR, use **Publish** on the branch's row in **Where 
 branch has commits the remote doesn't, the same button reads **Push changes** and sends them to the remote the branch is
 already on. A branch that already has a PR never offers **Publish**. The row also says where the branch is published.
 
+A run started from a GitHub issue ends its PR description with `Closes #N`. A run started from a prompt that names
+issues of the PR's repository (the issue's link, `owner/repo#N`, or `#N` after a word such as "issue", "fixes" or
+"refs") ends it with `Refs #N` instead, which links the issues without closing them. A description that already links
+an issue gets no `Refs` line.
+
 #### Shipping from a fork
 
 If you work in a fork, set **Push remote** in the Create PR dialog to your fork and **Into** to the repository that
@@ -277,6 +282,11 @@ unreachable), Worca tries again ten minutes later.
 
 The reviewer list takes GitHub login names; on Bitbucket, list the account UUID (`{…}`). Azure DevOps already
 counts every reviewer.
+
+Some checks read only the PR's description and labels, not its code: on GitHub, a check from a
+`pull_request_target` workflow (a "Linked issue" check, say). No commit can fix one, so Worca never re-runs it or
+starts a fix run for it: it notes the check in the run's activity log and leaves it to you. When the PR is merged or
+closed while a fix run is still working or paused, Worca stops that run and turns Watch PR off.
 
 After a run, Worca also checks whether the branch still merges into its base. If it does, you get **Update**. If it
 conflicts, the row that needs you offers **Fix conflicts** (Advanced), with **Fix in terminal** in its menu.

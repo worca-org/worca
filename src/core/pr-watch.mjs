@@ -171,6 +171,9 @@ const keyFor = (c) => c.type === 'status' || c.__typename === 'StatusContext'
   ? `status:${c.context}@${c.headSha}` : `check:${c.name}@${c.headSha}`;
 const completed = (c) => c.type === 'status' || c.__typename === 'StatusContext'
   ? !['PENDING', 'EXPECTED'].includes(c.state) : c.status === 'COMPLETED';
+/** A check whose workflow ran on pull_request_target: GitHub runs the BASE branch's workflow code for it, so its
+ *  result follows the PR's metadata (description, labels), never the PR's commits. */
+const baseCodeCheck = (c) => c.type === 'check' && c.runEvent === 'pull_request_target';
 const passing = (c) => c.type === 'status' || c.__typename === 'StatusContext'
   ? ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(c.state) : PASSING.has(c.conclusion);
 
@@ -181,6 +184,8 @@ const passing = (c) => c.type === 'status' || c.__typename === 'StatusContext'
  *
  * Once the checks settle, each failure is sorted, in this order:
  *   - also failing on the base branch head: the base's problem, `skipped` (named in the brief);
+ *   - run by a pull_request_target workflow: the base branch's code reading the PR's description and labels (a
+ *     linked-issue check), which no commit changes: `notCode` ({ name, key }), a person's, never fixed;
  *   - no finished result on the base head yet: `waitingOnBase` holds every failure back, until the
  *     base finishes or the caller says the bounded wait is over (`baseWaitOver`);
  *   - the PR is behind its base and the base head passes the check: merge the base in first, as its own
@@ -190,7 +195,7 @@ const passing = (c) => c.type === 'status' || c.__typename === 'StatusContext'
 export function collectTriggers(pr, alreadyHandled = [], { conflictOnly = false, baseWaitOver = false, trustedLogins = [], commentsSince = null, now = Date.now() } = {}) {
   const seen = new Set(alreadyHandled);
   const none = { fire: false, checksSettled: false, failures: [], threads: [], comments: [], reviews: [], reviewOnlyComment: false, conflict: null,
-    handledKeys: [], skipped: [], waitingOnBase: [] };
+    handledKeys: [], skipped: [], waitingOnBase: [], notCode: [] };
   if (pr.mergeable === 'CONFLICTING' && pr.base && pr.baseSha) {
     const key = `conflict:${pr.headSha}@${pr.baseSha}`;
     if (conflictOnly || !seen.has(key)) return { ...none, fire: true, conflict: { base: pr.base, baseSha: pr.baseSha }, handledKeys: [key] };
@@ -206,6 +211,8 @@ export function collectTriggers(pr, alreadyHandled = [], { conflictOnly = false,
   const inherited = new Set(pr.baseFailing || []);
   const skipped = [...new Set(failed.filter((c) => inherited.has(nameOf(c))).map(nameOf))];
   let failures = failed.filter((c) => !inherited.has(nameOf(c)) && !seen.has(keyOf(c)));
+  const notCode = failures.filter(baseCodeCheck).map((c) => ({ name: nameOf(c), key: keyOf(c) }));
+  if (notCode.length) failures = failures.filter((c) => !baseCodeCheck(c));
   // A check the base head has no finished result for, while the base is still running (a job that
   // needs another one does not exist until that one finishes): it may yet turn out to be the base's.
   const baseDone = new Set([...(pr.baseFailing || []), ...(pr.basePassing || [])]);
@@ -218,7 +225,7 @@ export function collectTriggers(pr, alreadyHandled = [], { conflictOnly = false,
   if (behind.length) {
     // Those checks' failures ride along: the merge run's brief quotes their logs, so it knows which tests to run.
     return { ...none, fire: true, checksSettled: true, skipped, failures: failures.filter((c) => behind.includes(nameOf(c))),
-      conflict: { base: pr.base, baseSha: pr.baseSha, why: 'behind', checks: behind }, handledKeys: behind.map((n) => `behind:${n}`) };
+      conflict: { base: pr.base, baseSha: pr.baseSha, why: 'behind', checks: behind }, handledKeys: behind.map((n) => `behind:${n}`), notCode };
   }
   const threads = [];
   const trusted = (item) => countsAsRequest(item, pr.author?.login || pr.authorLogin, trustedLogins);
@@ -244,7 +251,7 @@ export function collectTriggers(pr, alreadyHandled = [], { conflictOnly = false,
     ...reviews.map((r) => `review:${r.databaseId}`),
   ];
   return { fire: handledKeys.length > 0, checksSettled: settled, failures, threads, comments, reviews,
-    reviewOnlyComment: reviews.length > 0, conflict: null, handledKeys, skipped, waitingOnBase };
+    reviewOnlyComment: reviews.length > 0, conflict: null, handledKeys, skipped, waitingOnBase, notCode };
 }
 
 const NEVER = 'Never rebase, reset, fetch or force-push, and leave no conflict markers behind.';
@@ -417,6 +424,7 @@ const LIVE = new Set(['starting', 'running', 'paused']);
  *   liveRun({ runId, pipelineId }) → { status, finishing } | null  (by pipeline once one exists: a resume
  *                             runs under a new run id; by the reserved run id only before that)
  *   pipelineStatus(id)      → durable pipeline status | null
+ *   stopFix({ pipelineId, runId }) → stops a working or paused fix run (throws when it could not)
  *   attachPr(pipelineId, pr) → persist the PR facts on the fix row (throws when not persisted)
  *   notify({ kind, title, message }), onChange(watch), audit?(pipelineId, text)
  *   onFixRun({ phase: 'started', watch, runId, trigger, once } | { phase: 'ended', watch, runId, pipelineId, outcome })
@@ -466,6 +474,16 @@ export function createPrWatcher(deps = {}) {
     if (!drop.size) return { w, triggers };
     const handledKeys = triggers.handledKeys.filter((k) => !drop.has(k));
     return { w, triggers: { ...triggers, comments: keep, handledKeys, fire: handledKeys.length > 0 } };
+  }
+  /** Failed checks no commit can fix (collectTriggers' `notCode`): marked handled so they never start a run, with
+   *  one audit line and one notification per check and head, since the PR still needs a person for them. */
+  function leaveToPerson(w, origin, notCode) {
+    w = transition(w, { handled: [...w.handled, ...notCode.map((c) => c.key)] });
+    const names = notCode.map((c) => `\`${c.name}\``).join(', ');
+    const what = `${names} ${notCode.length > 1 ? 'fail' : 'fails'} in the base branch's workflow, which reads the pull request's description and labels: no commit changes ${notCode.length > 1 ? 'them' : 'it'}, so Watch PR leaves ${notCode.length > 1 ? 'them' : 'it'} to you.`;
+    try { deps.audit?.(origin.pipelineId, what); } catch { /* best effort */ }
+    notify('skipped', w, what);
+    return w;
   }
   /** The options every watch-loop collectTriggers call shares: the reviewer list (read once per call site)
    *  and when the watch began taking PR-level comments. */
@@ -710,13 +728,29 @@ export function createPrWatcher(deps = {}) {
    * is read by pipeline, so a run resumed under a new run id is still found. A durable `running` row with
    * no live entry is not final either: the stale-run reconciler flips a dead owner to `interrupted`.
    */
-  async function observeFix(w) {
+  async function observeFix(w, origin) {
     const live = await deps.liveRun?.({ runId: w.activeRunId, pipelineId: w.activePipelineId });
-    if (live && (LIVE.has(live.status) || live.finishing)) return w;
+    if (live?.finishing) return w;                     // teardown commits the work; publishing reads the PR next
     const status = live?.status || await deps.pipelineStatus?.(w.activePipelineId);
-    if (LIVE.has(status) || status === 'created' || status === 'pausing') return w;
+    if (LIVE.has(status) || status === 'created' || status === 'pausing') return stopIfPrEnded(w, origin);
     if (status === 'done') return transition(w, { status: 'publishing' });
     return needsPerson(w, status === 'interrupted' ? 'fix-interrupted' : 'fix-failed', { activeRunId: null, pending: null });
+  }
+
+  /** A fix run still working or paused on a PR someone merged or closed meanwhile: nothing it makes is pushed
+   *  (publishFix), so it is stopped, not left to spend money, or paused for good on a limit and holding its round
+   *  open. A failed read or a refused stop keeps the watch on the run; the next tick tries again. */
+  async function stopIfPrEnded(w, origin) {
+    if (paused() || held(w) || !due(w, 'read')) return w;
+    const snap = await deps.host.snapshot({ projectDir: origin.projectDir, prUrl: w.prUrl });
+    if (!snap?.ok) return retry(w, 'read', snap || {});
+    w = resetRetry(w, 'read');
+    if (snap.pr.state === 'OPEN') return w;
+    const state = String(snap.pr.state).toLowerCase();
+    try { await deps.stopFix({ pipelineId: w.activePipelineId, runId: w.activeRunId }); }
+    catch (err) { deps.log?.(`pr-watch: ${w.prUrl}: could not stop fix run ${w.activePipelineId} of a ${state} PR: ${err?.message || err}`); return w; }
+    try { deps.audit?.(origin.pipelineId, `Watch PR stopped its fix run: the pull request was ${state}.`); } catch { /* best effort */ }
+    return endWatch(w, snap.pr.state, { activeRunId: null, activePipelineId: null, pending: null });
   }
 
   function finish(w) {
@@ -791,7 +825,7 @@ export function createPrWatcher(deps = {}) {
     const origin = await deps.originOf?.(w);
     if (!origin) return needsPerson(w, 'origin-gone');
     if (w.status === 'starting') return recoverStarting(w);
-    if (w.status === 'fixing') return observeFix(w);
+    if (w.status === 'fixing') return observeFix(w, origin);
     if (w.status === 'publishing') return publishFix(w, origin);
     if (!w.enabled || w.status !== 'watching' || paused() || held(w)) return w;
     if (!due(w, 'read') || !due(w, 'preflight')) return w;
@@ -807,6 +841,7 @@ export function createPrWatcher(deps = {}) {
     w = trackBaseWait(w, first.waitingOnBase.length > 0);
     let triggers = first.waitingOnBase.length && baseWaitOver(w) ? collectTriggers(snap.pr, w.handled, { ...opts, baseWaitOver: true }) : first;
     ({ w, triggers } = await triageComments(w, origin, triggers));
+    if (triggers.notCode.length) w = leaveToPerson(w, origin, triggers.notCode);
     if (!triggers.fire) return waitOn(w, origin, null);
     if (w.fixRuns >= MAX_FIX_RUNS) return needsPerson(w, 'cap');
     return prepareAndStart(w, origin, snap.pr, triggers);

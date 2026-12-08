@@ -41,7 +41,8 @@ const ADV = new Set(['advanced', 'expert']);
 /** Today's Resolve rule, shared by the head and the ▾ menu: the watch answer is read, and no watch is fixing the
  *  conflict on its own (off, or waiting for a person). While the answer loads: false. */
 export function canResolvePr(w) {
-  return !!w && (!w.watching || w.status === 'needs-person');
+  // A fix run at work (a Resolve with Watch off runs one too) is not offered again.
+  return !!w && !HD_PR_WATCH_ACTIVE.has(w.status) && (!w.watching || w.status === 'needs-person');
 }
 /** A live run, or a run asking a question (needs-you with no PR reason): no head, a working Changes node. Teardown has
  *  not run yet, so no kept work or folder copy can exist here. */

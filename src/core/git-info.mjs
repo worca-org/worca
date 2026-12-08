@@ -698,6 +698,37 @@ export function issueClosingLine({ sourceUrl, baseRepo = null, body = '' } = {})
   return inBase ? `Closes #${n}` : `Closes ${slug}#${n}`;
 }
 
+// An issue the prompt names on purpose: the issue's URL, `owner/repo#N`, or `#N` after a word that says it is
+// an issue ("issue #12", "fixes #12", "refs #12"). A bare `#N` is not one: "step #2" is not an issue.
+const PROMPT_ISSUE_RE = new RegExp(
+  'https://github\\.com/([\\w.-]+)/([\\w.-]+)/issues/(\\d+)'
+  + '|(?<![\\w/.-])([\\w.-]+)/([\\w.-]+)#(\\d+)'
+  + `|\\b(?:issues?|${CLOSING_KEYWORD}|refs?|see|part of|related to):?\\s+#(\\d+)`,
+  'gi',
+);
+const BODY_ISSUE_RE = new RegExp(
+  `\\b(?:${CLOSING_KEYWORD}|refs?|part of|related to):?\\s+(?:(?:[\\w.-]+/[\\w.-]+)?#\\d+|https://github\\.com/[\\w.-]+/[\\w.-]+/issues/\\d+)`, 'i');
+
+/**
+ * The `Refs` line for a run with no source issue whose prompt names issues of the PR's repository, or '' when
+ * the prompt names none or `body` already links an issue. Only issues of `baseRepo` (OWNER/REPO, case-insensitive)
+ * count; `#N` counts only after a word that marks it as an issue. `Refs`, not `Closes`: the prompt may name an issue
+ * the run only touches. At most five issues, in the order the prompt names them. Pure.
+ */
+export function promptIssueRefLine({ prompt = '', baseRepo = null, body = '' } = {}) {
+  if (typeof baseRepo !== 'string' || !baseRepo.includes('/')) return '';
+  if (BODY_ISSUE_RE.test(String(body ?? ''))) return '';
+  const base = baseRepo.toLowerCase();
+  const nums = [];
+  for (const m of String(prompt ?? '').matchAll(PROMPT_ISSUE_RE)) {
+    const slug = m[1] ? `${m[1]}/${m[2]}` : m[4] ? `${m[4]}/${m[5]}` : base;
+    const n = Number(m[3] || m[6] || m[7]);
+    if (slug.toLowerCase() === base && n > 0 && !nums.includes(n)) nums.push(n);
+    if (nums.length === 5) break;
+  }
+  return nums.length ? `Refs ${nums.map((n) => `#${n}`).join(', ')}` : '';
+}
+
 // ── gh issue create ───────────────────────────────────────────────────────────
 // The run reporter's one write to GitHub. The body is a whole JSON report (40 KB on
 // the largest run measured), so it rides a FILE: --body argv would be at the mercy of
@@ -1518,7 +1549,7 @@ async function watchGraphql(query, vars, { projectDir, repo, role = 'read' }) {
 const BASE_TARGET = 'target{oid ... on Commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}';
 // `compare` against refs/pull/<n>/head (it lives in the base repository, fork or not): behindBy is how
 // many base commits the PR lacks.
-const WATCH_QUERY = `query PrWatch($owner:String!,$repo:String!,$number:Int!,$headRef:String!,$contextsCursor:String,$threadsCursor:String,$commentsCursor:String,$reviewsCursor:String,$withContexts:Boolean!,$withThreads:Boolean!,$withComments:Boolean!,$withReviews:Boolean!,$withBase:Boolean!){repository(owner:$owner,name:$repo){pullRequest(number:$number){url state headRefName headRefOid baseRefName baseRefOid mergeable author{login} statusCheckRollup{contexts(first:100,after:$contextsCursor) @include(if:$withContexts){nodes{__typename ... on CheckRun{databaseId name status conclusion detailsUrl isRequired(pullRequestNumber:$number)} ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number)}} pageInfo{hasNextPage endCursor}}} reviewThreads(first:100,after:$threadsCursor) @include(if:$withThreads){nodes{id isResolved comments(first:100){nodes{databaseId body author{login} authorAssociation} pageInfo{hasNextPage endCursor}}} pageInfo{hasNextPage endCursor}} issueComments:comments(first:100,after:$commentsCursor) @include(if:$withComments){nodes{databaseId body createdAt lastEditedAt updatedAt isMinimized author{login} authorAssociation} pageInfo{hasNextPage endCursor}} reviews(first:100,after:$reviewsCursor) @include(if:$withReviews){nodes{databaseId body state author{login} authorAssociation} pageInfo{hasNextPage endCursor}} baseRef @include(if:$withBase){compare(headRef:$headRef){behindBy} ${BASE_TARGET}}}}}`;
+const WATCH_QUERY = `query PrWatch($owner:String!,$repo:String!,$number:Int!,$headRef:String!,$contextsCursor:String,$threadsCursor:String,$commentsCursor:String,$reviewsCursor:String,$withContexts:Boolean!,$withThreads:Boolean!,$withComments:Boolean!,$withReviews:Boolean!,$withBase:Boolean!){repository(owner:$owner,name:$repo){pullRequest(number:$number){url state headRefName headRefOid baseRefName baseRefOid mergeable author{login} statusCheckRollup{contexts(first:100,after:$contextsCursor) @include(if:$withContexts){nodes{__typename ... on CheckRun{databaseId name status conclusion detailsUrl isRequired(pullRequestNumber:$number) checkSuite{workflowRun{event}}} ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number)}} pageInfo{hasNextPage endCursor}}} reviewThreads(first:100,after:$threadsCursor) @include(if:$withThreads){nodes{id isResolved comments(first:100){nodes{databaseId body author{login} authorAssociation} pageInfo{hasNextPage endCursor}}} pageInfo{hasNextPage endCursor}} issueComments:comments(first:100,after:$commentsCursor) @include(if:$withComments){nodes{databaseId body createdAt lastEditedAt updatedAt isMinimized author{login} authorAssociation} pageInfo{hasNextPage endCursor}} reviews(first:100,after:$reviewsCursor) @include(if:$withReviews){nodes{databaseId body state author{login} authorAssociation} pageInfo{hasNextPage endCursor}} baseRef @include(if:$withBase){compare(headRef:$headRef){behindBy} ${BASE_TARGET}}}}}`;
 const BASE_CHECKS_QUERY = `query PrBaseChecks($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){baseRefName baseRef{${BASE_TARGET}}}}}`;
 const COMMENTS_QUERY = `query PrWatchComments($threadId:ID!,$commentsCursor:String){node(id:$threadId){... on PullRequestReviewThread{comments(first:100,after:$commentsCursor){nodes{databaseId body author{login} authorAssociation} pageInfo{hasNextPage endCursor}}}}}`;
 
@@ -1575,7 +1606,10 @@ export async function ghPrWatchSnapshot({ projectDir, prUrl } = {}) {
     for (const c of cc.nodes) {
       if (typeof c.isRequired !== 'boolean') return { ok: false, class: 'failed', error: 'GitHub omitted isRequired' };
       if (c.__typename === 'StatusContext') { contexts.push({ ...c, type: 'status', headSha: facts.headSha }); continue; }
-      contexts.push({ ...c, type: 'check' });
+      // The event that ran a check run's Actions workflow: pull_request_target runs the base branch's code, which no
+      // commit on the PR changes. null for other apps.
+      const { checkSuite, ...run } = c;
+      contexts.push({ ...run, type: 'check', runEvent: checkSuite?.workflowRun?.event || null });
     }
     for (const t of tt.nodes) {
       if (!t?.id || !t.comments || !Array.isArray(t.comments.nodes) || !pageOk(t.comments.pageInfo)) return { ok: false, class: 'failed', error: 'malformed review thread' };
