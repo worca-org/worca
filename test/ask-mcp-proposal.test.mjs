@@ -261,3 +261,17 @@ test('kind "import" with no import validator is unavailable', async () => {
   assert.equal(r.ok, false);
   assert.deepEqual(r.errors, [MCP_ERRORS.importOff]);
 });
+
+test('API servers: chat cannot add or edit one, can remove one, and sees its tools', async () => {
+  const lab = norm({ type: 'api', url: 'https://lab.example/api', fields: [], description: 'Lab',
+    tools: [{ name: 'find', description: 'Find.', method: 'GET', path: '/x' }, { name: 'book', description: 'Book.', method: 'POST', path: '/b', off: true }] }, 'lab');
+  catalog.push({ id: 'manual:lab', source: 'manual', name: 'lab', base: 'lab', sourceLabel: 'Manual', def: lab, inSets: [] });
+  try {
+    assert.equal(await errsOf({ kind: 'add', name: 'newlab', type: 'api', url: 'https://lab.example/api' }), MCP_ERRORS.api);
+    assert.equal(await errsOf({ kind: 'edit', name: 'lab', type: 'api', url: 'https://lab.example/v2' }), MCP_ERRORS.api);
+    const r = await validate({ kind: 'remove', name: 'lab' });
+    assert.equal(r.ok, true);
+    assert.ok(r.card.changes.some((c) => c.label === 'tool book' && c.before === 'POST /b · changes data · off'));
+    assert.deepEqual(describeForChat(lab).tools, ['find · GET /x', 'book · POST /b · off']);
+  } finally { catalog.pop(); }
+});

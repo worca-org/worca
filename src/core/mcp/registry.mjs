@@ -4,7 +4,8 @@
 // input, like policy/effective.mjs — and resolveRegistry is its IO shell.
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MCP_ENV_VAR_RE, URL_SAFE_SECRET_RE } from './definitions.mjs';
+import { MCP_ENV_VAR_RE, URL_SAFE_SECRET_RE, defDigest } from './definitions.mjs';
+import { apiDefDir, apiDefPath, ensureApiDefs } from './api-defs.mjs';
 import { QUERY_SECRET_RE, hasTokenShape } from '../mcp-secrets.mjs';
 import { copyName, secretEnvName } from './identity.mjs';
 import { collectSets } from './sets.mjs';
@@ -58,10 +59,11 @@ function plainSecret(parts) {
  *   entry = the CatalogEntry; values = the membership's non-secret values; secrets = its
  *   secrets.json records `{ [key]: { value, updatedAt } }`; copy = the §4.4 copy name (env names);
  *   name = the final name (`--copy`).
- * @param {{ env?: object, platform: string, execPath: string, worcaRoot: string, resolveCommand?: Function }} ctx
+ * @param {{ env?: object, platform: string, execPath: string, worcaRoot: string, resolveCommand?: Function, apiDefs?: string|null }} ctx
+ *   apiDefs = the folder of API server definition files (api-defs.mjs); without it an api copy is skipped
  * @returns {{ reason: string } | { server: object, env: Record<string,string>, secretValues: string[], fingerprint: string }}
  */
-export function materializeCopy({ entry, values = {}, secrets = {}, copy, name }, { env = {}, platform, execPath, worcaRoot, resolveCommand }) {
+export function materializeCopy({ entry, values = {}, secrets = {}, copy, name }, { env = {}, platform, execPath, worcaRoot, resolveCommand, apiDefs = null }) {
   const { def } = entry;
   const stored = (key) => (Object.hasOwn(secrets, key) ? secrets[key] : null);
   for (const f of def.fields) {
@@ -158,7 +160,24 @@ export function materializeCopy({ entry, values = {}, secrets = {}, copy, name }
     // `https://` prefix passes that screen (it parses as scheme `deploy:`), so the materialized URL is checked here.
     const passwordPlain = !!u && u.password !== '';
     if (!schemeOk || refOutside || refUnsafe || queryPlain || passwordPlain) return { reason: 'invalid-url' };
-    server = { type: def.type, url: text(url), ...(headers.length ? { headers: Object.fromEntries(headers.map(([k, p]) => [k, text(p)])) } : {}) };
+    if (def.type === 'api') {
+      // An API server (plans/api-servers-plan.md) is a launcher stdio copy whose command is the API bridge: the base URL
+      // and each header reach it as declared env (secrets as ${MCPSECRET_…} refs, never argv), the definition as a file
+      // named by its digest (api-defs.mjs, written by the IO shells: resolveRegistry, viewContext).
+      if (!apiDefs) return { reason: 'api-def-missing' };
+      const digest = defDigest(def);
+      const file = apiDefPath(apiDefs, digest);
+      if ([[file], [name]].some(unsafe)) return { reason: 'unsafe-text' };
+      const bridgeEnv = [['WORCA_API_URL', url], ...headers.map(([k, p], i) => [`WORCA_API_H${i}`, [`${k}: `, ...p]])];
+      server = {
+        type: 'stdio', command: execPath,
+        args: [join(worcaRoot, 'src', 'core', 'mcp', 'launch.mjs'), '--copy', name, '--env', bridgeEnv.map(([k]) => k).join(','),
+          '--', execPath, join(worcaRoot, 'src', 'core', 'mcp', 'api-bridge.mjs'), '--def', file, '--digest', digest],
+        env: Object.fromEntries(bridgeEnv.map(([k, p]) => [`MCPCHILD_${k}`, text(p)])),
+      };
+    } else {
+      server = { type: def.type, url: text(url), ...(headers.length ? { headers: Object.fromEntries(headers.map(([k, p]) => [k, text(p)])) } : {}) };
+    }
   }
 
   const fpValues = {};
@@ -197,6 +216,7 @@ const WHY = {
   'engine-remote': "a remote server, and this chat's engine attaches local (stdio) servers only",
   'engine-name': "a name this chat's engine cannot use (only letters, digits, _ and -, at most 64 characters)",
   'engine-incomplete': 'no command and no url',
+  'api-def-missing': 'an API server, and this surface has no folder for its definition file',
 };
 
 /** The reason part of a skip's line (§5.7), e.g. "API token not set": `missing:<key>` reads "<field label> not set". */
@@ -224,12 +244,12 @@ export { teamMembers } from './sets.mjs';
 export function resolveMcpServers({
   surface, targets = [], teams = {}, store, optOut = [], off = { sets: [], members: [] }, env = {},
   platform, execPath, worcaRoot, toolNameLimit = 128, copyCap = surface === 'ask' ? 12 : 24, taken = [],
-  mcpTimeoutMs = null, resolveCommand,
+  mcpTimeoutMs = null, resolveCommand, apiDefs = null,
 }) {
   const ask = surface === 'ask';
   const catalog = new Map(store.catalog.map((e) => [e.id, e]));
   const sets = collectSets({ ask, targets, teams, store });
-  const ctx = { env, platform, execPath, worcaRoot, resolveCommand };
+  const ctx = { env, platform, execPath, worcaRoot, resolveCommand, apiDefs };
   const opted = new Set(ask ? [] : optOut);
   const offSets = new Set(ask ? off?.sets ?? [] : []);
   const offMembers = new Set(ask ? off?.members ?? [] : []);
@@ -380,13 +400,13 @@ export function toolNameLimitFor(models) {
 /** This host's facts for materializeCopy / resolveMcpServers: one launcher path and PATH lookup for every spawn
  *  and for Test (§7.3 "exactly as a spawn would"). */
 export function hostContext() {
-  return { env: process.env, platform: process.platform, execPath: process.execPath, worcaRoot: WORCA_ROOT,
+  return { env: process.env, platform: process.platform, execPath: process.execPath, worcaRoot: WORCA_ROOT, apiDefs: apiDefDir(),
     resolveCommand: (bin) => resolveWindowsCommand(bin, { pathEnv: process.env.PATH ?? '', pathext: process.env.PATHEXT }) };
 }
 
 /**
  * The IO shell: the store snapshot, the catalog and this host's facts into resolveMcpServers. `opts` is the §5
- * input minus store, env, platform, execPath, worcaRoot and resolveCommand. A registry file written by a newer
+ * input minus store, env, platform, execPath, worcaRoot, resolveCommand and apiDefs. A registry file written by a newer
  * Worca resolves nothing (§4.5) and says so with `newer: true`.
  */
 export async function resolveRegistry(opts) {
@@ -396,6 +416,7 @@ export async function resolveRegistry(opts) {
     return { servers: {}, env: {}, secretValues: [], grants: [], disallowedTools: [], copies: [], skipped: [], skippedTools: [], sets: [], newer: true };
   }
   const catalog = await loadCatalog(snap);
+  ensureApiDefs(catalog);
   return resolveMcpServers({
     ...opts,
     store: { catalog, bases: snap.bases, sets: snap.sets, teams: snap.teams, projects: snap.projects, secrets: snap.secrets, tests: snap.tests },

@@ -27,7 +27,8 @@ import { createHash } from 'node:crypto';
  *  askEngineSwitchPlan and mcpForEngine apply). Claude, Cursor, Gemini, OpenCode and Qwen attach every transport. */
 export function enginesFor(name, def, io = {}) {
   const engineOf = io.getEngine ?? getEngine;
-  const probe = { [name]: def.type === 'stdio' ? { command: 'x' } : { url: 'https://x.invalid/' } };
+  // An API server runs as a local (stdio) copy: the API bridge (registry.mjs materializeCopy).
+  const probe = { [name]: def.type === 'stdio' || def.type === 'api' ? { command: 'x' } : { url: 'https://x.invalid/' } };
   const on = []; const off = [];
   for (const e of ENGINE_NAMES) {
     const fn = engineOf(e)?.unattachableMcp;
