@@ -18,7 +18,9 @@ The browser extension has no dialog: its rows open the engine's setup section in
 
 The composer is a compact bar of icons: the **+** button (attach files), the project button, **Requirements** (when the requirements flag is on in Labs) and **Sets** (the layers icon, Advanced, shown once a set in play has a member), then
 the context ring, the model button (Advanced), which carries the mark of the engine the chat runs on, and one voice control. In a design's chat, the
-**Models and Build fast** gear sits beside the model button ([Design](design.md#in-the-chat)).
+**Models and Build fast** gear sits beside the model button ([Design](design.md#in-the-chat)). A format picked on the
+Chat home's Design tab puts the same gear there (Lead and Builders models, Build fast, Pictures) until you send or
+take the format away ([Chat home](chat-home.md#the-feature-tabs)); a plain chat has none.
 
 ## A chat that is the home page
 

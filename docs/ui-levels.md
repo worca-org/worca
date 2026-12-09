@@ -472,7 +472,7 @@ missing (`data-needs-git`), at every level.
 | Ask: the project switch card ("Your turn: pick a project") and the "Switched to …" divider | all (rule 4) |
 | Ask: the chevron on a reply's activity line (`Done · 7.4s · …`) | A when it opens tool rows, E when it opens only sub-agents; the line itself shows at every level |
 | Ask: per-agent lane, the context popover's Agents and Worktrees sections, sub-agent logs | E; a run card carrying Chat's per-agent picks shows its lane at every mode (the picks apply at Start) |
-| Chat home: heading, composer, the Build, Review, Design and Automate tabs with their Simple cards (New run, Build workflow, Fix an issue, Research, Review a PR, Security review, Review a document, the Design formats, Track a run, Away mode), More actions (Write a script, Add project, Readiness check, Tidy memory, Pinned) | S |
+| Chat home: heading, composer, the Build, Review, Design and Automate tabs with their Simple cards (New run, Build workflow, Fix an issue, Research, Review a PR, Security review, Review a document, the Design formats, Track a run, Away mode), Your designs on the Design tab (its tiles, More designs, Search designs; design flag on), More actions (Write a script, Add project, Readiness check, Tidy memory, Pinned) | S |
 | Chat home: the Schedule, Chain runs, Watch PRs and Explain a diff cards; More actions › New workspace, Remember something, Find tasks | A; with the page or surface that owns each feature |
 | Chat home: More › Team metrics, Add a model | E; with the Team metrics and Models pages |
 | Getting started: all nine tiles show at every level, ordered Simple → Advanced → Expert; steps 6 and 7 wear "Advanced", steps 8 and 9 "Expert" | S |

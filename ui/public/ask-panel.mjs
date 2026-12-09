@@ -203,8 +203,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     designMount: 0,           // a ticket per mount: a replaced studio's late setComposer is ignored
     focusChains: new Map(),   // chat id → its focus PATCH chain in flight (focusDesign): { want, refresh, promise }
     listDesigns: false,       // View › Show › Designs is on: the chats list holds only chats with a design (onDesignsView)
-    designStart: false,       // the design slot shows a new design's start (startDesign)
-    ext: null,                // the composer's extension (setComposerExt): a design chat's or a new design's own controls
+    ext: null,                // the composer's extension (setComposerExt): a view's own controls (a design chat's)
     lentTips: [],             // [{btn, title}]: the ext's buttons whose title became a tip while lent (setComposerExt gives it back)
     model: null,              // createThreadModel for the active thread (Task 4+)
     picker: homePick.picker,
@@ -310,7 +309,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     stopAfterSend: false,     // voice asked to stop while the send POST was out: stop that turn as soon as the 202 lands
     echo: null,               // the composer's send while its POST is out: {sendId, quoted, requirements, cleared}; its echo clears the composer
     hist: { idx: -1, draft: '' },   // ArrowUp history walk: idx into historyEntries(), -1 = not walking; the draft it replaced
-    draftFor: undefined,      // whose draft the composer holds: a chat id or NEW_CHAT; null = nobody's (a new design's start); undefined = no chat shown yet
+    draftFor: undefined,      // whose draft the composer holds: a chat id or NEW_CHAT; null = nobody's (its chat's drafts were forgotten); undefined = no chat shown yet
     draftSwapping: false,     // swapDraft() is loading another draft: nothing is saved meanwhile
     basePlaceholder: INPUT_PLACEHOLDER,   // the add-ons' placeholder (addonCtx.setPlaceholder); a suggestion shows only over the default
     suggestion: null,         // the suggestion on screen ({messageId, text}) — what Tab accepts
@@ -408,9 +407,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
 
   // ---- drafts (text, features, files and quote, per chat) ---------------------
-  /** The key of the chat on screen, or loading; null in a new design's start, which keeps no draft. */
+  /** The key of the chat on screen, or loading (NEW_CHAT on the home). */
   function draftKeyNow() {
-    if (st.designStart && !st.threadId) return null;
     return typeof st.wantThread === 'string' ? st.wantThread : st.threadId || NEW_CHAT;
   }
   /** What the composer holds becomes its owner's draft (an empty composer removes it). During a history walk the
@@ -602,8 +600,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     convo.appendChild(el.transcript);
     // Design (docs/design.md, "In the chat"): app.js mounts a chat's design here (designChat.mount). In a chat with a
     // design the slot moves to the end of the transcript (placeDesignSlot): the plan, the build's questions and feed
-    // follow the chat's last message and scroll with it. A new design's start (startDesign) fills the column in place
-    // of the home and the transcript (design/design.css .chat-page[data-view="design"]).
+    // follow the chat's last message and scroll with it. Any other chat leaves it hidden beside the transcript.
     el.designSlot = make('div', 'chat-design');
     el.designSlot.setAttribute('data-chat-design', '');
     el.designSlot.hidden = true;
@@ -1336,8 +1333,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   function scopeProjectKey() {
     return st.scope && st.scope.pinned && !st.scope.workspaceId && typeof st.scope.projectKey === 'string' && st.scope.projectKey ? st.scope.projectKey : null;
   }
-  /** The extension takes the message instead of an Ask turn (a design chat's dock, a new design's create). Its answer is
-   *  {ok} or {ok: false, error}; a sent message clears the composer as an Ask send does. */
+  /** The extension takes the message instead of an Ask turn (a view's own send). Its answer is {ok} or
+   *  {ok: false, error}; a sent message clears the composer as an Ask send does. */
   async function sendThroughExt(draft, text, queued) {
     const ext = st.ext;
     const owner = st.draftFor;
@@ -1380,8 +1377,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     renderChips();
   }
   /**
-   * A view's own controls in this composer, so a design chat and a new design use the chat's composer, not one of
-   * their own (`null` takes them out). `ext`:
+   * A view's own controls in this composer, so a view (a design chat) uses the chat's composer, not one of its own
+   * (`null` takes them out). `ext`:
    * - `send({text, files, pick, projectKey})` takes every message: → `{ok}` or `{ok: false, error}`; or, instead,
    *   `payload()` → fields added to this chat's own message (a chat's design and its pins), and `sent()` once it is in;
    * - `pills` [{key, label(), title?(), caption, items() → [{text, checked, pick()}]}]: pills after the scope pill, each
@@ -1390,7 +1387,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    * - `endNodes`: its own buttons after the model button, before the voice control and Send (Design's gear);
    *   a lent button's `title` (the node, or a direct child button of it) shows as the row's tip while it is lent;
    * - `scope: 'fixed'` shows the chat's project without its menu; `sets: false` hides Sets; `placeholder`;
-   * - `onScope(projectKey)` hears a scope pick; `composerSlot` holds the composer while a new design shows (syncView).
+   * - `onScope(projectKey)` hears a scope pick.
    * → `{refresh, restore(text)}`: the view repaints its pills, or gives a refused first message back to the input.
    */
   function setComposerExt(ext) {
@@ -2356,6 +2353,12 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.extEndSlot.setAttribute('data-ask-composer-ext-end', '');
     el.extEndSlot.hidden = true;
     row.appendChild(el.extEndSlot);
+    // The composer add-ons' end (addonCtx.endEl): an add-on's own buttons after the model, before the voice and Send.
+    // setComposerExt never touches it; the add-on that puts a node here or takes one out calls ctx.refit().
+    el.addonEndSlot = make('span', 'ask-composer-ext ask-composer-addon-end');
+    el.addonEndSlot.setAttribute('data-chat-composer-end', '');
+    el.addonEndSlot.hidden = true;
+    row.appendChild(el.addonEndSlot);
 
     el.send = make('button', 'btn btn-primary btn-icon ask-send');
     el.send.type = 'button';
@@ -2469,8 +2472,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    *  (hashchange → app.js enterChatView → open) never loads it twice. */
   function showThread(id) {
     const want = typeof id === 'string' && id ? id : null;
-    // A new design's start (startDesign) is no chat yet either, but it is not the Chat home: #chat leaves it.
-    if (st.wantThread === want && !(st.designStart && !want)) return;
+    if (st.wantThread === want) return;
     // Home that was never left (no chat shown or loading yet) is the new chat already: Open in Chat of a side column chat
     // with no row (its page scope, its Sets, its model pick) must not reset it on the way to chat/new.
     if (!want && st.wantThread === undefined && isNewChat()) { st.wantThread = null; storeThread(null); showHomeDraft(); return; }
@@ -2480,7 +2482,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
 
   /** The panel moved to another chat: app.js points the address at it (pushed, or swapped with `replace`). `design`:
-   *  a new design's start (#chat/new/design), not a chat. */
+   *  the Chat home's Design tab (#chat/new/design, an alias app.js swaps for #chat), not a chat. */
   function route(threadId, { replace = false, design = false } = {}) {
     if (typeof onRoute !== 'function') return;
     try { onRoute(threadId || null, design ? { replace, design: true } : { replace }); } catch { /* the address is a nicety */ }
@@ -2525,18 +2527,16 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   function syncView() {
     if (!el.page) return;
     const loading = typeof st.wantThread === 'string' && st.wantThread !== st.threadId;
-    const design = !loading && st.designStart && !st.threadId;   // a new design's start; a chat with a design is a thread
     // A chat with a design and no message yet (its first message on its way, a chat made again after Delete all) is a
     // thread: its design shows above the composer, never under the home's hero.
     const designed = !!st.designThread && st.designThread === st.threadId;
-    const home = !design && !loading && !designed && (!st.model || st.model.messages().length === 0);
-    const view = design ? 'design' : home ? 'home' : 'thread';
+    const home = !loading && !designed && (!st.model || st.model.messages().length === 0);
+    const view = home ? 'home' : 'thread';
     if (el.page.dataset.view !== view) el.page.dataset.view = view;
-    // A new chat or a new design is already what New chat would make: the head's button hides (chat-shell.css).
-    const fresh = home || (design && !st.threadId) ? 'yes' : 'no';
+    // A new chat is already what New chat would make: the head's button hides (chat-shell.css).
+    const fresh = home ? 'yes' : 'no';
     if (el.page.dataset.fresh !== fresh) el.page.dataset.fresh = fresh;
-    const startSlot = design && st.designStart && st.ext && st.ext.composerSlot && st.ext.composerSlot.isConnected ? st.ext.composerSlot : null;
-    const slot = startSlot || (home && st.host !== 'dock' ? el.heroSlot : el.chatDock);   // the side column has no hero: its composer stays docked
+    const slot = home && st.host !== 'dock' ? el.heroSlot : el.chatDock;   // the side column has no hero: its composer stays docked
     if (el.composer.parentNode !== slot) {
       const hadFocus = el.composer.contains(doc.activeElement);
       slot.appendChild(el.composer);
@@ -2552,11 +2552,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    *  chat stays a chat: this transcript draws its messages and the design's cards. Any other thread, or none, gives the
    *  slot back. */
   function syncDesign(thread) {
-    if (st.designStart) { st.designStart = false; el.designSlot.hidden = true; setComposerExt(null); try { designChat.unmount(); } catch { /* the page's own trouble */ } }
     const clearHead = () => { el.headSlot.replaceChildren(); el.headSlot.hidden = true; };
     const want = designChat && designChat.enabled?.() !== false && thread && typeof thread.id === 'string' && typeof thread.designId === 'string' && thread.designId
       ? thread.id : null;
-    // The chats list is as the person left it (open by default) on a design's start and its chat, as on any chat.
+    // The chats list is as the person left it (open by default) on a design's chat, as on any chat.
     // The same chat on the same design keeps its dock; a new list of the chat's designs only repaints the head's switch.
     if (want === st.designThread && (!want || thread.designId === st.designId)) {
       if (want && Array.isArray(thread.designs) && designsKey(thread.designs) !== designsKey(st.designs)) {
@@ -2654,26 +2653,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (snap && snap.thread) syncDesign({ ...snap.thread, id: threadId });
   }
   /** The design slot's place: after the transcript's last message (`inline`, a chat with a design), else beside the
-   *  transcript (a new design's start, which hides the transcript). */
+   *  transcript, hidden (any other chat). */
   function placeDesignSlot(inline) {
     if (inline) { if (el.designSlot.parentNode !== el.transcript) el.transcript.appendChild(el.designSlot); }
     else if (el.designSlot.previousSibling !== el.transcript) el.transcript.after(el.designSlot);
-  }
-  /** A new design chat (#chat/new/design, the Chat home's Design tab; #chat/new/design/all, `#design`): the design start in
-   *  the slot, with the designs under it (`all`: every one shown). Its Send creates the design and its chat, and opens it
-   *  (app.js). → false where there is no design start (the flag off). */
-  function startDesign({ all = false } = {}) {
-    if (!designChat || typeof designChat.mountStart !== 'function' || st.destroyed) return false;
-    newThread({ focus: false });
-    swapDraft(null);                    // a design's start is not New chat: its brief is nobody's draft
-    st.designStart = true;
-    el.designSlot.hidden = false;
-    el.designSlot.removeAttribute('data-inline');
-    placeDesignSlot(false);
-    try { designChat.mountStart(el.designSlot, { setComposer: (ext) => (st.designStart ? setComposerExt(ext) : null), all }); } catch (e) { console.warn('[worca] the design start failed to open', e); }
-    paintTitle('New design');
-    syncView();
-    return true;
   }
   /** The chat's title, in the Chat page's head and on the side column's chats menu button. */
   function paintTitle(text) {
@@ -3025,7 +3008,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    *  `words` is the visible text; the list's copy reads "New", and the accessible name keeps "New chat ⌥⌘N". */
   function newChatPlus(words = 'New chat', { list = false } = {}) {
     // Like the Runs page's New run: a small primary button with its icon and its words (the key stays in the tooltip).
-    // The list's New under View › Show › Designs (st.listDesigns) starts a new design.
+    // The list's New under View › Show › Designs (st.listDesigns) goes to the Chat home's Design tab (app.js's alias).
     const b = iconButton('btn btn-sm btn-primary chat-head-btn chat-new-plus', `New chat ${keyHint(['alt', 'mod', 'N'], isMac(win))}`,
       svgIcon(ICONS.plus, 14, 2), () => {
         if (historyOverlayOpen()) setHistoryOpen(false, { persist: false });
@@ -7536,10 +7519,25 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     setPlaceholder: (text) => { st.basePlaceholder = typeof text === 'string' && text ? text : INPUT_PLACEHOLDER; updateSuggestion(); },
     focus: () => focusComposer(),
     announce: (text) => announce(text),
-    refit: () => { if (el.fitBar) el.fitBar(); },   // an add-on put a control in the bar or took one out
+    /** The bottom row's slot for an add-on's own buttons (after the model, before the voice control and Send). */
+    get endEl() { return el.addonEndSlot; },
+    /** An add-on put a control in the bar or took one out: the end slot shows only while it holds a node, its titled
+     *  buttons (a node, or a child of it) take the row's styled tip, and the bar fits again. The add-on owns its nodes,
+     *  so no title is given back. */
+    refit: () => {
+      const end = el.addonEndSlot;
+      end.hidden = !end.childElementCount;
+      for (const node of end.children) {
+        for (const btn of [node, ...node.children]) {
+          const title = btn.tagName === 'BUTTON' ? btn.getAttribute('title') : null;
+          if (title) setTip(btn, title);
+        }
+      }
+      if (el.fitBar) el.fitBar();
+    },
     attachedFiles: () => st.pendingFiles.length,     // how many files the composer holds
-    /** The composer's files as a fresh array of { name, dataBase64 }: an add-on that takes the send hands them on (the design
-     *  start keeps them for the design's first message). */
+    /** The composer's files as a fresh array of { name, dataBase64 }: an add-on that takes the send hands them on (a new
+     *  design keeps them for its first message). */
     attachedFileData: () => st.pendingFiles.map(({ name, dataBase64 }) => ({ name, dataBase64 })),
     /** The add-on's send went through: the files it took (the `attachedFileData` it read) left with it, so their chips go; a file
      *  attached while the send was in flight stays. A failed or canceled send keeps them all. Without a list, every file goes. */
@@ -7778,7 +7776,6 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     unreadThreadId: () => (st.unread ? st.unreadThread : null),
     contextChanged: () => onHashChange(),           // the page context changed with no hashchange (replaceState)
     pageChanged: () => onPageChange(),              // Ask worca beside the page: a Details tab or a Diff file changed (no hashchange)
-    startDesign,                                    // #chat/new/design: a new design chat
     /** The chat `threadId`'s active design changed (start_design, a switch, a delete): with none left its design goes
      *  at once; else the chat is read again and its active design shows (refreshDesign). */
     setDesign(threadId, designId) {
