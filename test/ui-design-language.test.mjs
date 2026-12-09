@@ -31,17 +31,17 @@ const ALL = rules(css);
 const decls = (body, prop) => [...body.matchAll(new RegExp(`(?:^|;)\\s*(${prop})\\s*:\\s*([^;]+)`, 'g'))].map((m) => [m[1], m[2].replace(/!important/, '').trim()]);
 const where = (r, v) => `style.css:${r.line} ${r.sel.slice(0, 80)} → ${v}`;
 
-const TOKEN = /^(?:var\(--r-(?:xs|sm|md|lg|pill|card|ctrl)\)|0|inherit)$/;
+const TOKEN = /^(?:var\(--r-(?:xs|sm|md|lg|pill|card|ctrl|widget)\)|0|inherit)$/;
 // D2: the five round kinds. Extend only with a selector of one of these kinds.
 // Dots: nav-rollup, tl-mark.is-open, tl-pr-start, hd-base-pill::before, rg-td, ask-rp-kicker::before, npip/nwarn,
 // mdl-st::before (the Models page's state word).
 // Knobs: .wz .tog::after. Spinners: the busy::after rings. Radios: .qopt::before (the pick-one option mark).
 const ROUND = /dot|\bava\b|-ava\b|avatar|person-ini|knob|switch::after|tog::after|spin|busy::after|\bled\b|radio|status-word::before|nav-rollup|tl-mark\.is-open|tl-pr-start|hd-base-pill::before|rg-td|kicker::before|npip|nwarn|mdl-st::before|qopt::before|rom-run\.is-lit::before/;
 
-test('radius tokens (decided 2026-10-19): xs 4, sm 6, md 8, lg 12, pill; card = md, ctrl = sm', () => {
+test('radius tokens (decided 2026-10-19): xs 4, sm 6, md 8, lg 12, pill; card = md, ctrl = sm; the chat widget card\'s 36 (2026-12-09)', () => {
   const root = ALL.find((r) => r.sel === ':root').body;   // the first :root (line 14) is the token block
   for (const re of [/--r-xs:4px;/, /--r-sm:6px;/, /--r-md:8px;/, /--r-lg:12px;/, /--r-pill:999px;/,
-    /--r-card:var\(--r-md\);/, /--r-ctrl:var\(--r-sm\);/]) assert.match(root, re);
+    /--r-card:var\(--r-md\);/, /--r-ctrl:var\(--r-sm\);/, /--r-widget:36px;/]) assert.match(root, re);
   assert.doesNotMatch(root, /--r-xl:/, 'no 20px corner: the run group beside a chat lost its outline (2026-12-07)');
 });
 
@@ -58,12 +58,21 @@ const rlPart = (s) => /\.rl-[\w-]/.test(s.replace(/:(?:not|has|is|where)\((?:[^(
   .split(/\s*[>+~]\s*|\s+/).at(-1));
 // --r-lg (run page restyle C14, S13): the chat composer shell and the run page's cards, by exact name: every top-level part
 // ENDS in `.ask-composer-box`, `.rov-card` or `.rov-strip` (`.rov .rov-card` passes; `.rov-card.rov-extra`, `.rov-card:hover`
-// and `:is(.rov-card, .rov-strip)` do not). Chat flow C11: every card in the chat's widget column (`.chat-run-card`,
-// `.chat-widget`) and the conversation's live strip (`.chat-live-strip`) too.
-const lgPart = (s) => /(?:\.ask-composer-box|\.rov-card|\.rov-strip|\.chat-run-card|\.chat-widget|\.chat-live-strip|\.gcard|\.gruns)$/.test(s);
-test('--r-pill only on the switch track and the run status line (.rl-), --r-lg only on the chat composer shell, the raised chat card and the run page\'s cards', () => {
+// and `:is(.rov-card, .rov-strip)` do not). Chat flow C11: the conversation's live strip (`.chat-live-strip`) too.
+const lgPart = (s) => /(?:\.ask-composer-box|\.rov-card|\.rov-strip|\.chat-live-strip|\.gcard|\.gruns)$/.test(s);
+// The chat's widget cards (docs/design-system.md › Chat widgets, redesign 2026-12-09) draw their buttons, bars, round
+// marks, the file row and the chip as pills: a part passes when the selector STARTS with a class of the widget column's
+// own (`.chat-widget…`, `.chat-widgets-chip…`, `.chat-run-…`, `.chat-piece-…`), so `.card .chat-widget-seg` does not.
+const wgPart = (s) => /^\.(?:chat-widget|chat-widgets-chip|chat-run-|chat-piece-)/.test(s.trim());
+// --r-widget, the one large corner: a widget card, a followed run's card and the column's own ground, by exact selector.
+const WIDGET_CORNER = ['.chat-widget', '.chat-run-card', '.chat-page[data-widgets="column"] .chat-widgets'];
+test('--r-pill only on the switch track, the run status line (.rl-) and the chat widget cards\' pills; --r-lg only on the chat composer shell, the raised chat card and the run page\'s cards; --r-widget only on the cards beside a chat', () => {
   const uses = (tok) => ALL.filter((r) => decls(r.body, 'border-radius').some(([, v]) => v.includes(`var(--r-${tok})`)));
-  assert.deepEqual(uses('pill').filter((r) => !splitTop(r.sel).every((s) => /^\.switch$/.test(s) || rlPart(s))).map((r) => where(r, 'pill')), []);
+  assert.deepEqual(uses('pill').filter((r) => !splitTop(r.sel).every((s) => /^\.switch$/.test(s) || rlPart(s) || wgPart(s))).map((r) => where(r, 'pill')), []);
+  assert.deepEqual(['.chat-widget-seg', '.chat-widget-btns > .btn', '.chat-widgets-chip', '.chat-run-file', '.chat-piece-bar > span',
+    '.card .chat-widget-seg', '.btn', '.chat-home-preset', '.chat-live-row'].map(wgPart), [true, true, true, true, true, false, false, false, false]);
+  assert.deepEqual(uses('widget').map((r) => r.sel).filter((sel) => !WIDGET_CORNER.includes(sel)), [], '--r-widget on the cards beside a chat only');
+  for (const sel of WIDGET_CORNER) assert.ok(uses('widget').some((r) => r.sel === sel), `${sel} has the large corner`);
   assert.deepEqual(['.rl-track', '.rl[data-tone="x"] .rl-ink', '.rl-cell.is-now', '.rl .bar', '.rl-x .bar', '.btn:not(.rl-x)',
     '.card:has(.rl-pill)', '.chip:is(.rl-a, .x)', '.mk-tile[data-x=".rl-a"]'].map(rlPart), [true, true, true, false, false, false, false,
     false, false]);
@@ -71,7 +80,7 @@ test('--r-pill only on the switch track and the run status line (.rl-), --r-lg o
   assert.deepEqual(uses('lg').filter((r) => !splitTop(r.sel).every((s) => s === '.rpc-card' || lgPart(s))).map((r) => where(r, 'lg')), []);
   assert.deepEqual(['.rov .rov-card', '.rov-card.rov-extra', '.rov-card:hover', ':is(.rov-card, .rov-strip)'].map((s) => splitTop(s).every(lgPart)),
     [true, false, false, false]);
-  for (const end of ['.rov-card', '.rov-strip', '.chat-run-card', '.chat-widget']) {
+  for (const end of ['.rov-card', '.rov-strip', '.chat-live-strip']) {
     assert.ok(uses('lg').some((r) => splitTop(r.sel).some((s) => s.endsWith(end))), `a rule ending in ${end} has border-radius:var(--r-lg)`);
   }
   // The run group beside a chat draws no line and no corner of its own (its dotted outline left, 2026-12-07).
@@ -424,22 +433,38 @@ test('no bordered box inside a bordered card (B2)', () => {
   assert.match(ov.body, /border:0;/);
 });
 
-test('chat widgets: no resting shadow, the 12px corner (chat flow C11), 12px titles', () => {
-  // README S26, plan 02 D6: a widget card follows the system as it is (docs/design-system.md › Chat widgets).
-  const widget = ALL.filter((r) => splitTop(r.sel).some((s) => /\.chat-widgets?(?![\w-])|\.chat-widget-|\.chat-run-|\.chat-cells?(?![\w-])/.test(s)));
-  assert.ok(widget.length > 5, 'the part is in style.css');
-  assert.deepEqual(widget.filter((r) => /box-shadow/.test(r.body)).map((r) => where(r, 'box-shadow')), []);
-  const card = ALL.find((r) => r.sel === '.chat-widget' && !r.media);
-  assert.match(card.body, /border-radius:var\(--r-lg\);/);
-  const run = ALL.find((r) => r.sel === '.chat-run-card' && !r.media);
-  assert.match(run.body, /border-radius:var\(--r-lg\);/);
-  assert.match(run.body, /border:1px solid var\(--line-2\);/);
-  assert.match(run.body, /background:var\(--panel\);/);
-  assert.match(card.body, /border:1px solid var\(--line-2\);/);
-  const title = ALL.find((r) => r.sel === '.chat-widget-title' && !r.media);
-  assert.match(title.body, /font-size:var\(--fs-meta\);/);
-  assert.match(title.body, /font-weight:600;/);
-  assert.match(ALL.find((r) => r.sel === ':root').body, /--fs-meta:12px;/);
+test('chat widgets: square cards (redesign 2026-12-09) — no drop shadow, no line, the 36px corner, 340px at least, --panel on a --bg column, quiet 13px titles', () => {
+  // docs/design-system.md › Chat widgets: the cards beside a chat have a look of their own, stated there and pinned here.
+  const widget = ALL.filter((r) => splitTop(r.sel).some((s) => /\.chat-widgets?(?![\w-])|\.chat-widget-|\.chat-run-|\.chat-cells?(?![\w-])|\.chat-piece-/.test(s)));
+  assert.ok(widget.length > 40, 'the part is in style.css');
+  // No drop shadow: a shadow is `none`, or a ring (the status line's knob wears a ring of the card's own colour).
+  const drop = widget.flatMap((r) => decls(r.body, 'box-shadow').filter(([, v]) => !/^(?:none|0 0 0 [\d.]+px var\(--panel\))$/.test(v)).map(([, v]) => where(r, v)));
+  assert.deepEqual(drop, []);
+  for (const sel of ['.chat-widget', '.chat-run-card']) {
+    const card = ALL.find((r) => r.sel === sel && !r.media);
+    assert.match(card.body, /border-radius:var\(--r-widget\);/, sel);
+    assert.match(card.body, /background:var\(--panel\);/, sel);
+    assert.match(card.body, /min-height:340px;/, sel);
+    assert.match(card.body, /padding:24px 26px;/, sel);
+    assert.doesNotMatch(card.body, /(?:^|;)border:/, `${sel} draws no line`);
+  }
+  assert.match(ALL.find((r) => r.sel === '.chat-widgets' && !r.media).body, /background:var\(--bg\);/, 'the column is the page\'s ground, so the cards stand on it');
+  for (const sel of ['.chat-widget-title', '.chat-run-title']) {
+    const title = ALL.find((r) => r.sel === sel && !r.media);
+    assert.match(title.body, /font-size:var\(--fs-body\);/, sel);
+    assert.match(title.body, /font-weight:500;/, sel);
+  }
+  // One accent, and the grey scale: no green, amber, red, blue or peach in a card.
+  const hue = widget.filter((r) => !/\.chat-run-ava/.test(r.sel) && /var\(--(?:green|amber|red|blue|peach|violet)(?:-[\w-]+)?\)/.test(r.body)).map((r) => where(r, 'a status hue'));
+  assert.deepEqual(hue, []);
+  const root = ALL.find((r) => r.sel === ':root').body;
+  for (const t of ['cwg-accent', 'cwg-on-accent', 'cwg-accent-ink', 'cwg-accent-text', 'cwg-accent-bg', 'cwg-fill', 'cwg-mid', 'cwg-ink-3']) {
+    assert.match(root, new RegExp(`--${t}:light-dark\\(#[0-9A-Fa-f]{6},#[0-9A-Fa-f]{6}\\);`), t);
+  }
+  // The accent tokens stay in the cards beside a chat (and the run line inside a card): nowhere else in style.css.
+  const out = ALL.filter((r) => r.sel !== ':root' && /var\(--cwg-(?:accent|on-accent|fill|mid|ink-3)/.test(r.body) && !splitTop(r.sel).every((s) => /\.chat-widgets?(?![\w-])|\.chat-widget-|\.chat-widgets-chip|\.chat-run-|\.chat-cells?(?![\w-])|\.chat-piece-/.test(s)))
+    .map((r) => where(r, '--cwg-*'));
+  assert.deepEqual(out, []);
 });
 
 test('run 4 D6: a question\'s options are divided rows, not boxes', () => {
@@ -567,15 +592,15 @@ test('the guide exists with Foundations, Components, Patterns and Do and don\'t'
   for (const h of ['## Foundations', '## Components', '## Patterns', '## Do and don\'t']) assert.ok(g.includes(`\n${h}\n`), h);
 });
 
-test('the guide\'s corner table is the :root radius set, 4/6/8/12 and nothing else', () => {
+test('the guide\'s corner table is the :root radius set, 4/6/8/12, the chat widget card\'s 36, and nothing else', () => {
   const g = readFileSync(GUIDE, 'utf8');
   const root = ALL.find((r) => r.sel === ':root').body;
-  const rows = guideRows(g, /^\| `(--r-(?:xs|sm|md|lg|xl))` \| (\d+px) \|/gm);
-  assert.deepEqual(rows.map(([, v]) => v), ['4px', '6px', '8px', '12px']);
+  const rows = guideRows(g, /^\| `(--r-(?:xs|sm|md|lg|xl|widget))` \| (\d+px) \|/gm);
+  assert.deepEqual(rows.map(([, v]) => v), ['4px', '6px', '8px', '12px', '36px']);
   for (const [tok, v] of rows) assert.match(root, new RegExp(`${tok}:${v};`), `${tok} is ${v} in style.css`);
   // No other radius token anywhere in style.css (--r-pill is the switch track; --r-card / --r-ctrl are aliases).
   const own = ALL.flatMap((r) => decls(r.body, '--r-[\\w-]+').map(([p, v]) => [p, v, r]))
-    .filter(([p]) => !['--r-xs', '--r-sm', '--r-md', '--r-lg', '--r-pill', '--r-card', '--r-ctrl'].includes(p));
+    .filter(([p]) => !['--r-xs', '--r-sm', '--r-md', '--r-lg', '--r-pill', '--r-card', '--r-ctrl', '--r-widget'].includes(p));
   assert.deepEqual(own.map(([p, v, r]) => where(r, `${p}:${v}`)), []);
 });
 
@@ -919,12 +944,17 @@ test('type: pxOf reads font-size and the font shorthand; relative sizes are not 
 test('type: the guide\'s Type table is the :root --fs-* set; titles 1.25, the rest 1.5; body is 13 / 1.5', () => {
   const g = readFileSync(GUIDE, 'utf8');
   const rows = [...g.matchAll(/^\| `(--fs-[a-z]+)` \| (\d+)px \| ([\d.]+) \|/gm)].map((m) => [m[1], Number(m[2]), m[3]]);
-  assert.deepEqual(rows.map(([, px]) => px), [11, 12, 13, 15, 18, 22, 22, 28, 32]);
+  assert.deepEqual(rows.map(([, px]) => px), [11, 12, 13, 15, 18, 22, 22, 28, 32, 44, 64]);
   const root = ALL.find((r) => r.sel === ':root').body;
   for (const [tok, px, lh] of rows) {
     assert.match(root, new RegExp(`${tok}:${px}px;`), `${tok} is ${px}px in style.css`);
-    assert.equal(lh, px <= 13 ? '1.5' : '1.25', `${tok} line height in the guide`);
+    // The two figure sizes of a chat widget card (44, 64) are single lines of numerals, set tight.
+    assert.equal(lh, px <= 13 ? '1.5' : px >= 44 ? '1.1' : '1.25', `${tok} line height in the guide`);
   }
+  // The figure sizes stay in the cards beside a chat.
+  const figures = ALL.filter((r) => /var\(--fs-(?:figure|clock)\)/.test(r.body) && !splitTop(r.sel).every((s) => /^\.chat-(?:widget|piece)-/.test(s.trim())))
+    .map((r) => where(r, 'a figure size'));
+  assert.deepEqual(figures, [], '--fs-figure and --fs-clock on a chat widget card only');
   assert.match(root, /--lh-body:1\.5;/);
   assert.match(root, /--lh-title:1\.25;/);
   const own = ALL.flatMap((r) => decls(r.body, '--fs-[\\w-]+').map(([p]) => p)).filter((p) => !rows.some(([t]) => t === p));

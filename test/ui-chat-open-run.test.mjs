@@ -20,6 +20,14 @@ const threadArm = (href, opts) => {
 const hashOf = (ctx) => ctx.window.location.hash;
 const runReads = (ctx, id) => ctx.calls.filter((c) => c.url.split('?')[0].endsWith(`/api/ask/runs/${id}`)).length;
 const noPanel = (ctx) => assert.equal(ctx.window.document.querySelector('[data-chat-panel], aside.chat-panel'), null, 'no run panel beside the chat');
+// A followed run's card beside the chat (chat/run-card-view.mjs, the square card): its actions stand at its foot, Open and
+// the main action as buttons of one row. `shownActs` is the words of those that show, in order; null with no card.
+const runCard = (page, pid) => page.querySelector(`aside.chat-widgets > .chat-run-group[data-key="run:${pid}"] > .chat-run-card`);
+const shownActs = (page, pid) => {
+  const card = runCard(page, pid);
+  if (!card) return null;
+  return [...card.querySelectorAll('.chat-run-foot:not([hidden]) > .chat-run-acts:not([hidden]) > .chat-run-act:not([hidden])')].map((b) => b.textContent);
+};
 
 // The old address's read: GET /api/ask/runs/<id> answers what `answers[id]` holds (a body, a status, a hold, a throw).
 function redirectArms(answers) {
@@ -386,17 +394,21 @@ test('C14: a run from a chat opens on the Runs page; the old run panel address i
       await ctx.settle(8);
       assert.equal(archivedFetches, 2, 'the open page refetches the Archived feed instead of dropping it');
     } },
-    { name: 'a finished run\'s card beside the chat offers Create PR once the first History load names a PR host (no frame comes for it)', run: async () => {
+    { name: 'a finished run\'s card beside the chat is folded to its top row; opened by its name, it offers Create PR once the first History load names a PR host (no frame comes for it)', run: async () => {
       // Kept code of the removed panel tests (ui-chat-run-controls-history-load): app.js pokes the run store with no run
       // when History loads, and the column repaints its cards then.
+      // A finished run's group is folded until the person opens it (C11), and a folded card is now its top row alone (it
+      // kept its result's action before the square card): the card offers its action once the run's name is pressed.
       const h = held();
       const PID = 'beef00aa';
       const FOLLOW = { key: `run:${PID}`, kind: 'run', run: PID, liveId: null, sequence: null, title: 'Done run', project: 'p',
         origin: 'track', cardId: null, ended: true, at: '2026-12-05T11:00:00.000Z' };
+      const FOLD_URL = `/api/ask/threads/${TID}/widgets/groups/run:${PID}`;   // the group's key keeps its colon
       const arms = (href, opts) => {
         const path = href.split('?')[0];
         if (path === '/api/history') return h.hold.then(() => ok({ pipelines: [], live: [], ghAvailable: true }));
         if (path === `/api/ask/threads/${TID}/widgets`) return ok({ rev: 1, widgets: [], folded: [], hidden: [], holds: {} });
+        if (path === FOLD_URL && (opts.method || 'GET').toUpperCase() === 'POST') return ok({ ok: true });
         if (path === `/api/ask/threads/${TID}/follows`) return ok({ follows: [FOLLOW] });
         if (path === `/api/ask/runs/${PID}`) {
           return ok({ state: { id: PID, title: 'Done run', projectDir: '/tmp/p', projectKey: 'proj-00000001', status: 'done' }, live: null,
@@ -415,22 +427,44 @@ test('C14: a run from a chat opens on the Runs page; the old run panel address i
       await ctx.settle(6);
       ctx.go(`chat/${TID}`);
       await ctx.settle(10);
-      const act = () => page.querySelector(`aside.chat-widgets > .chat-run-group[data-key="run:${PID}"] .chat-run-result-act`);
-      assert.equal(act()?.textContent, 'Open', 'no PR host known yet');
+      const card = runCard(page, PID);
+      assert.ok(card, 'the finished run\'s card');
+      assert.equal(card.dataset.folded, 'true', 'a finished run is folded until the person opens it');
+      assert.deepEqual(shownActs(page, PID), [], 'folded: the top row alone, no action');
+      assert.equal(card.querySelector('.chat-run-short').textContent, 'Ready', 'the row says how it ended');
+      // The run's name is the fold: a press opens the card and stores the choice.
+      const fold = card.querySelector('.chat-run-top .chat-run-fold');
+      assert.equal(fold.getAttribute('aria-label'), 'Unfold Done run');
+      click(ctx, fold);
+      await ctx.settle(6);
+      const posts = ctx.calls.filter((c) => c.url.split('?')[0] === FOLD_URL);
+      assert.deepEqual(posts.map((c) => [c.opts.method, JSON.parse(c.opts.body)]), [['POST', { folded: false }]]);
+      assert.equal(runCard(page, PID), card, 'the same card');
+      assert.equal(card.hasAttribute('data-folded'), false);
+      assert.equal(fold.getAttribute('aria-expanded'), 'true');
+      assert.deepEqual(shownActs(page, PID), ['Open'], 'no PR host known yet: Open alone');
       h.release();
       await ctx.settle(10);
-      assert.equal(act()?.textContent, 'Create PR', 'the History load named a PR host: no frame needed');
+      // Create PR is Advanced, so Open stays beside it (the row ends in an action at every level).
+      assert.deepEqual(shownActs(page, PID), ['Open', 'Create PR'], 'the History load named a PR host: no frame needed');
+      assert.equal(card.querySelector('.chat-run-act-main').dataset.minLevel, 'advanced');
+      assert.equal(card.querySelector('.chat-run-acts').dataset.act, 'create-pr');
+      // The result's own row left with the square card.
+      assert.equal(page.querySelector('.chat-run-result, .chat-run-result-act'), null);
     } },
     { name: 'Create PR on a finished run\'s card beside the chat opens Ship it over the chat (chatRunControls.openShipIt)', run: async () => {
       // A History row with `pr: null` (openShipItFor waits while it is undefined) and a PR host (histCanShip); ROW.id with
-      // KEY, so the detail read is the boot's own.
+      // KEY, so the detail read is the boot's own. The person opened this finished run's group before (the stored choice,
+      // `groupFold`): a folded card is its top row alone and shows no action.
       const PID = ROW.id;
       const FOLLOW = { key: `run:${PID}`, kind: 'run', run: PID, liveId: null, sequence: null, title: 'Done run', project: 'p',
         origin: 'track', cardId: null, ended: true, at: '2026-12-05T11:00:00.000Z' };
       const arms = (href, opts) => {
         const path = href.split('?')[0];
         if (path === '/api/history') return ok({ pipelines: [{ ...ROW, pr: null }], live: [], ghAvailable: true });
-        if (path === `/api/ask/threads/${TID}/widgets`) return ok({ rev: 1, widgets: [], folded: [], hidden: [], holds: {} });
+        if (path === `/api/ask/threads/${TID}/widgets`) {
+          return ok({ rev: 1, widgets: [], folded: [], hidden: [], holds: {}, groupFold: { [`run:${PID}`]: 'open' } });
+        }
         if (path === `/api/ask/threads/${TID}/follows`) return ok({ follows: [FOLLOW] });
         if (path === `/api/ask/runs/${PID}`) {
           return ok({ state: { id: PID, title: 'Done run', projectDir: ROW.projectDir, projectKey: KEY, status: 'done' }, live: null,
@@ -448,8 +482,10 @@ test('C14: a run from a chat opens on the Runs page; the old run panel address i
       await ctx.settle(6);
       ctx.go(`chat/${TID}`);
       await ctx.settle(10);
-      const act = () => page.querySelector(`aside.chat-widgets > .chat-run-group[data-key="run:${PID}"] .chat-run-result-act`);
-      assert.equal(act()?.textContent, 'Create PR');
+      assert.equal(runCard(page, PID).hasAttribute('data-folded'), false, 'the stored choice keeps the finished run open');
+      assert.deepEqual(shownActs(page, PID), ['Open', 'Create PR']);
+      const act = () => runCard(page, PID).querySelector('button.chat-run-act-main');
+      assert.equal(act().textContent, 'Create PR', 'the card\'s main action, at its foot');
       const modal = ctx.window.document.querySelector('#shipit-modal');
       assert.equal(modal.classList.contains('hidden'), true, 'precondition: Ship it is closed');
       click(ctx, act());

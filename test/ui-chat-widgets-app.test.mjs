@@ -4,6 +4,8 @@
 // checks to it (02-3: Escape closes the widgets' sheet first, Δ2; 02-4 Δ3: a row bound to a run sequence opens its
 // group page through openGroup). The column has no Labs flag (D18): it is always on. Chat flow C10-C12: the runs the
 // chat follows are groups before the widgets; app.js hands its frames to the column's host and its run controls to it.
+// A group has no head of its own (the square cards, 2026-12-09): its first child is the run's card, whose top row is the
+// run's name and the group's fold, and whose actions are buttons at its foot.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootChat, ok, fail, pageOf, hello, liveRun, esc, click } from './helpers/chat-panel-boot.mjs';
@@ -193,14 +195,36 @@ test('app: a chat\'s stored widget shows in the column beside the conversation',
   assert.ok(group, 'the followed run is a group in the column');
   assert.equal(aside.firstElementChild, group, 'before the widgets');
   assert.equal(group.getAttribute('aria-label'), 'Build it', 'named by its title alone, though the follow names its project');
-  // controls → chatRunControls: Resume resumes in place (POST /api/resume), it opens nothing.
-  const resume = group.querySelector('.chat-run-wait button');
-  assert.equal(resume && resume.textContent, 'Resume');
+  // The group has no head of its own: its first child is the run's card, which carries the run's name.
+  const runCard = group.firstElementChild;
+  assert.ok(runCard.matches('section.chat-run-card'), 'the run\'s card first: ' + runCard.className);
+  assert.equal(group.querySelector('.chat-run-group-head, .chat-run-group-fold'), null, 'no head, no fold button of the group\'s own');
+  assert.equal(runCard.querySelector('h3.chat-run-title .chat-run-name').textContent, 'Build it');
+  assert.equal(runCard.hasAttribute('data-empty'), false, 'its facts are the run store\'s');
+  // controls → chatRunControls: Resume resumes in place (POST /api/resume), it opens nothing. The action is a button at
+  // the card's foot.
+  const resume = runCard.querySelector('.chat-run-foot > .chat-run-acts > button.chat-run-act-main');
+  assert.equal(resume && !resume.hidden && resume.textContent, 'Resume');
   from = ctx.calls.length;
   click(ctx, resume);
   await ctx.settle(6);
   assert.ok(urls(from).includes('/api/resume'), 'controls: ' + JSON.stringify(urls(from)));
   assert.equal(ctx.window.location.hash, `#chat/${TID}`, 'resumed in place');
+  // The group folds by its card's top row, the run's name: the choice is posted, and the card is one row.
+  const runFold = runCard.querySelector('h3.chat-run-title > button.chat-run-fold');
+  assert.equal(runFold.getAttribute('aria-expanded'), 'true');
+  from = ctx.calls.length;
+  click(ctx, runFold);
+  await ctx.settle(6);
+  assert.ok(ctx.calls.slice(from).some((c) => c.opts.method === 'POST' && c.url.split('?')[0] === `/api/ask/threads/${TID}/widgets/groups/run:${PID}`),
+    'the fold is posted: ' + JSON.stringify(urls(from)));
+  assert.equal(group.dataset.folded, 'true');
+  assert.equal(runFold.getAttribute('aria-expanded'), 'false');
+  assert.equal(runCard.querySelector('.chat-run-foot').hidden, true, 'folded: one row');
+  click(ctx, runFold);
+  await ctx.settle(6);
+  assert.equal(group.dataset.folded, 'false', 'and opens again');
+  assert.equal(group.firstElementChild, runCard, 'the same card');
   // run-groups-changed (handled before the ask-* fan-out) reads the follows again while the chat follows a run of a
   // sequence (its next run is a new follow). A sequence's run is a group of its own, as any run.
   followed = [FOLLOW, { ...FOLLOW, key: `seq:${SEQ}:1`, run: null, liveId: null, sequence: SEQ, origin: 'sequence', cardId: null,

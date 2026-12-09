@@ -1,35 +1,34 @@
-// ui/public/chat/run-card-view.mjs — a followed run's card beside the chat (chat flow plan C12, D11): it paints a RunCard
-// of src/shared/run-card.mjs and nothing else: no network, no panel. The head says the state and the clock, the line
-// is the run page's own status line (paintRunLine), then the checks, what the run waits on, who works on what, the
-// newest file the run wrote and the result's one action: the head's word says how the run ended, so the action's row
-// holds no text. A repaint writes only what changed (a MutationObserver sees nothing on an equal paint), so the focus
-// and the line's motion stay. Every text goes in through textContent.
-import { paintStatusDot } from '../status-dot.mjs';
+// ui/public/chat/run-card-view.mjs — a followed run's card beside the chat (chat flow plan C12, D11; the square card of
+// the redesign, 2026-12-09): it paints a RunCard of src/shared/run-card.mjs and nothing else: no network, no panel. The
+// top row is the run's name (the card's heading and its fold button) and the clock; then the state in the card's large
+// type and its sub-line, the run page's own status line (paintRunLine), the checks, what the run waits on, who works on
+// what, the newest file the run wrote and, at the card's foot, its actions as full buttons. Folded, the card is one row:
+// the state's mark, the name and the state's short word. A repaint writes only what changed (a MutationObserver sees
+// nothing on an equal paint), so the focus and the line's motion stay. Every text goes in through textContent.
+import { paintStatusDot, DONE_CHECK } from '../status-dot.mjs';
 import { icon } from '../icons.mjs';
 import { paintRunLine } from '../run-line.mjs';
-import { USER_AGENT_ICON } from '../graph/view.mjs';
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
-import { sanitizeIcon } from '../../../src/shared/graph/manifest.mjs';
 
 /** At most this many agent rows (RunCard.agents holds at most 2). */
 const AGENT_ROWS = 2;
-/** The step colours the part restates (`.chat-run-ava.h-<fam>`, the status line's thirteen pairs). */
-const FAMILIES = new Set(['flow', 'violet', 'blue', 'green', 'red', 'peach', 'amber', 'teal', 'pink', 'indigo', 'lime', 'cocoa',
-  'slate']);
-/** A step's glyph (its meta's path markup, sanitized) in the status line's own wrapper; the agent's glyph without one. */
-const avaSvg = (glyph) => '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
-  + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
-  + `${sanitizeIcon(glyph) || USER_AGENT_ICON}</svg>`;
 /** The RunCard states of a run that has ended: its clock reads `31m 02s`, a working one's `m:ss`. */
 const ENDED = new Set(['ready', 'done', 'in-review', 'merged', 'failed', 'stopped']);
-/** The word's ink, by the head's state (C12): amber while it asks, green when done, red when failed. */
+/** The RunCard states of a run that ended well: the folded card's mark is the check. */
+const ENDED_WELL = new Set(['ready', 'done', 'in-review', 'merged']);
+/** The word's ink, by the head's state (C12): the accent while it asks; `done` and `failed` name the state for a test
+ *  or a rule, in the card's own ink. */
 const WORD_TONE = Object.freeze({ 'needs-you': 'ask', ready: 'done', done: 'done', 'in-review': 'done', merged: 'done', failed: 'failed' });
 /** The result's actions that are Advanced, as Create PR is today. */
 const ADVANCED_ACTS = new Set(['create-pr', 'fix-conflicts']);
+/** A state word up to this long takes the card's large type on one line; a longer one steps down and may wrap. */
+const WORD_FIT_MAX = 13;
 
 /** el → { parts, card, handlers, opts, last }: the nodes this module built, what its listeners answer with, and the
  *  values last written where a write would queue a record even when equal (the dot, the line). */
 const cards = new WeakMap();
+/** Each card's own number, for the id of its short word. */
+let idSeq = 0;
 
 function make(doc, tag, cls, parent) {
   const n = doc.createElement(tag);
@@ -72,61 +71,84 @@ export function clockWords(clock, { now = Date.now(), ended = false } = {}) {
   return `${m}:${pad(s % 60)}`;
 }
 
-/** The dot's model for a RunCard state; null for none. */
+/** The folded card's mark for a RunCard state: the check for a run that ended well, else the state's own dot; null
+ *  for none. The short word stands beside it, so it is never named. */
 function dotOf(state) {
+  if (ENDED_WELL.has(state)) return { ...DONE_CHECK, state };
   return Object.hasOwn(RUN_STATES, state) ? { ...RUN_STATES[state], state } : null;
 }
+/** The state's short word, for the folded card: `Ready`, `Needs you`, `Failed`. */
+const shortWord = (state) => (state === 'done' ? 'Done' : Object.hasOwn(RUN_STATES, state) ? RUN_STATES[state].word : '');
 
 function build(doc) {
   const el = make(doc, 'section', 'chat-run-card');
-  const head = make(doc, 'div', 'chat-run-head', el);
-  const dot = make(doc, 'span', 'status-dot', head);
-  const words = make(doc, 'div', 'chat-run-words', head);
-  const word = make(doc, 'b', 'chat-run-word', words);
-  const sub = make(doc, 'span', 'chat-run-sub', words);
-  const time = make(doc, 'span', 'chat-run-time', head);
+  // The top row: the run's name is the card's heading and its fold button; the clock at the right.
+  const top = make(doc, 'div', 'chat-run-top', el);
+  const h = make(doc, 'h3', 'chat-run-title', top);
+  const fold = make(doc, 'button', 'chat-run-fold', h);
+  fold.type = 'button';
+  const mark = make(doc, 'span', 'chat-run-mark', fold);
+  mark.setAttribute('aria-hidden', 'true');
+  const dot = make(doc, 'span', 'status-dot', mark);
+  const name = make(doc, 'span', 'chat-run-name', fold);
+  // The button's name is "Fold {title}" / "Unfold {title}", which stands in for its content: the short word is its
+  // description, so a screen reader still hears the state of a folded card (Ready, Needs you, Failed).
+  const short = make(doc, 'span', 'chat-run-short', fold);
+  short.id = `crc-${++idSeq}-s`;
+  fold.setAttribute('aria-describedby', short.id);
+  fold.append(icon(doc, 'chevron-down', 14, 'ic chat-run-chev'));
+  const time = make(doc, 'span', 'chat-run-time', top);
+  const word = make(doc, 'p', 'chat-run-word', el);
+  const sub = make(doc, 'p', 'chat-run-sub', el);
   const line = make(doc, 'div', 'chat-run-line', el);
   const strip = make(doc, 'div', 'chat-run-strip', el);
   const cells = make(doc, 'div', 'chat-cells', strip);
+  const stripNote = make(doc, 'div', 'chat-run-strip-note', strip);
   const wait = make(doc, 'div', 'chat-run-wait', el);
   const waitDot = make(doc, 'span', 'chat-run-wait-dot', wait);
   waitDot.setAttribute('aria-hidden', 'true');
   const waitWords = make(doc, 'div', 'chat-run-wait-words', wait);
   const waitTitle = make(doc, 'b', 'chat-run-wait-title', waitWords);
   const waitText = make(doc, 'span', 'chat-run-wait-text', waitWords);
-  const waitAct = make(doc, 'button', 'btn btn-sm btn-primary chat-run-wait-act', wait);
-  waitAct.type = 'button';
+  // The foot: who works, the file and the actions, held at the card's lower edge.
+  const foot = make(doc, 'div', 'chat-run-foot', el);
   const agents = [];
   for (let i = 0; i < AGENT_ROWS; i += 1) {
-    const row = make(doc, 'div', 'chat-run-agent', el);
-    const ava = make(doc, 'span', 'chat-run-ava', row);
-    ava.setAttribute('aria-hidden', 'true');
-    const body = make(doc, 'div', 'chat-run-agent-words', row);
-    const top = make(doc, 'div', 'chat-run-agent-top', body);
-    const name = make(doc, 'span', 'chat-run-agent-name', top);
-    const at = make(doc, 'span', 'chat-run-agent-time', top);
-    const doing = make(doc, 'span', 'chat-run-agent-doing', body);
-    agents.push({ row, ava, name, at, doing, fam: null, icon: null });
+    const row = make(doc, 'div', 'chat-run-agent', foot);
+    const pip = make(doc, 'span', 'chat-run-agent-dot', row);
+    pip.setAttribute('aria-hidden', 'true');
+    const words = make(doc, 'span', 'chat-run-agent-words', row);
+    const nm = make(doc, 'b', 'chat-run-agent-name', words);
+    const doing = make(doc, 'span', 'chat-run-agent-doing', words);
+    agents.push({ row, name: nm, doing });
   }
-  const more = make(doc, 'div', 'chat-run-more', el);
-  const file = make(doc, 'button', 'row-btn chat-run-file', el);
+  const more = make(doc, 'div', 'chat-run-more', foot);
+  const file = make(doc, 'button', 'row-btn chat-run-file', foot);
   file.type = 'button';
   file.append(icon(doc, 'file', 14, 'ic chat-run-file-ic'));
   const fileName = make(doc, 'span', 'chat-run-file-name', file);
   const fileMore = make(doc, 'span', 'chat-run-file-more', file);
-  const result = make(doc, 'div', 'chat-run-result', el);
-  const resultLink = make(doc, 'a', 'link-btn chat-run-result-link', result);
-  resultLink.target = '_blank';
-  resultLink.rel = 'noopener noreferrer';
-  const resultAct = make(doc, 'button', 'btn btn-sm chat-run-result-act', result);
-  resultAct.type = 'button';
-  const resultOpen = make(doc, 'a', 'link-btn chat-run-result-open', result);
-  resultOpen.href = '#';
-  resultOpen.textContent = 'Open';
+  file.append(icon(doc, 'chevron', 14, 'ic chat-run-file-go'));
+  // The actions: Open (alone, or beside an Advanced action), the main action, or the pull request's link.
+  const acts = make(doc, 'div', 'chat-run-acts', foot);
+  const actOpen = make(doc, 'button', 'btn chat-run-act chat-run-act-open', acts);
+  actOpen.type = 'button';
+  actOpen.textContent = 'Open';
+  const actMain = make(doc, 'button', 'btn btn-primary chat-run-act chat-run-act-main', acts);
+  actMain.type = 'button';
+  const actLabel = make(doc, 'span', 'chat-run-act-label', actMain);
+  const actGo = make(doc, 'span', 'chat-run-act-go', actMain);
+  actGo.setAttribute('aria-hidden', 'true');
+  actGo.append(icon(doc, 'arrow-up', 20));
+  const actLink = make(doc, 'a', 'btn chat-run-act chat-run-act-link', acts);
+  actLink.target = '_blank';
+  actLink.rel = 'noopener noreferrer';
+  const actLinkLabel = make(doc, 'span', 'chat-run-act-label', actLink);
+  actLink.append(icon(doc, 'external', 16));
   return {
     el,
-    parts: { dot, word, sub, time, line, strip, cells, wait, waitDot, waitTitle, waitText, waitAct, agents, more, file,
-      fileName, fileMore, result, resultLink, resultAct, resultOpen },
+    parts: { fold, mark, dot, name, short, time, word, sub, line, strip, cells, stripNote, wait, waitDot, waitTitle, waitText, foot,
+      agents, more, file, fileName, fileMore, acts, actOpen, actMain, actLabel, actGo, actLink, actLinkLabel },
   };
 }
 
@@ -145,26 +167,26 @@ function actHandler(id) {
   return 'open';
 }
 
+/** The card's one action: what it waits on has it (Answer, Resume, a failed run's Open), else the result's. */
+function actOf(card) {
+  const w = card && card.wait && card.wait.act;
+  if (w) return w;
+  return (card && card.result && card.result.act) || null;
+}
+
 function listen(el, p) {
-  p.waitAct.addEventListener('click', () => {
+  p.fold.addEventListener('click', () => call(el, 'fold'));
+  p.actMain.addEventListener('click', () => {
     const st = cards.get(el);
-    const act = st && st.card && st.card.wait && st.card.wait.act;
+    const act = st ? actOf(st.card) : null;
     if (act) call(el, actHandler(act.id));
   });
-  p.resultAct.addEventListener('click', () => {
-    const st = cards.get(el);
-    const act = st && st.card && st.card.result && st.card.result.act;
-    if (act) call(el, actHandler(act.id));
-  });
-  p.resultLink.addEventListener('click', (ev) => {
+  p.actOpen.addEventListener('click', () => call(el, 'open'));
+  p.actLink.addEventListener('click', (ev) => {
     const st = cards.get(el);
     if (!st || typeof st.handlers.viewPr !== 'function') return;   // the link opens the pull request itself
     ev.preventDefault();
-    st.handlers.viewPr(p.resultLink.getAttribute('href') || '');
-  });
-  p.resultOpen.addEventListener('click', (ev) => {
-    ev.preventDefault();
-    call(el, 'open');
+    st.handlers.viewPr(p.actLink.getAttribute('href') || '');
   });
   p.file.addEventListener('click', () => {
     const st = cards.get(el);
@@ -173,78 +195,71 @@ function listen(el, p) {
   });
 }
 
-function paintWait(doc, p, wait, last) {
-  setHidden(p.wait, !wait);
+/** What the run waits on: a round mark, a title and a line. With the checks' cells the words stand under the cells
+ *  instead (`note`), and the block is not drawn. */
+function paintWait(doc, p, wait, last, note) {
+  setHidden(p.wait, !wait || note);
   if (!wait) return;
   setAttr(p.waitDot, 'data-kind', wait.kind);
-  // `?` on amber while it asks, `!` on red when it failed, the clock or the pause icon on --field for the other two.
+  // `?` on the accent while it asks, `!` on ink when it failed, the clock or the pause icon in a ring for the other two.
   const glyph = wait.kind === 'ask' ? 'text:?' : wait.kind === 'failed' ? 'text:!' : wait.kind === 'pause' ? 'icon:pause' : 'icon:schedule';
   if (last.glyph !== glyph) {
     last.glyph = glyph;
     if (glyph.startsWith('text:')) p.waitDot.textContent = glyph.slice(5);
-    else p.waitDot.replaceChildren(icon(doc, glyph.slice(5), 14));
+    else p.waitDot.replaceChildren(icon(doc, glyph.slice(5), 12));
   }
   setText(p.waitTitle, wait.title);
   setText(p.waitText, wait.text);
   setHidden(p.waitText, !wait.text);
-  setHidden(p.waitAct, !wait.act);
-  if (wait.act) setText(p.waitAct, wait.act.label);
 }
 
-function paintAgents(p, card, opts, folded) {
+function paintAgents(p, card) {
   const list = Array.isArray(card.agents) ? card.agents : [];
   p.agents.forEach((a, i) => {
     const ag = list[i] || null;
-    setHidden(a.row, folded || !ag);
+    setHidden(a.row, !ag);
     if (!ag) return;
     setClass(a.row, 'is-idle', !!ag.idle);
-    const fam = FAMILIES.has(ag.fam) ? ag.fam : 'blue';
-    if (a.fam !== fam) {
-      if (a.fam) a.ava.classList.remove(`h-${a.fam}`);
-      a.ava.classList.add(`h-${fam}`);
-      a.fam = fam;
-    }
-    const glyph = typeof ag.icon === 'string' ? ag.icon : '';
-    if (a.icon !== glyph) {
-      a.icon = glyph;
-      a.ava.innerHTML = avaSvg(glyph);
-    }
     setText(a.name, ag.name);
-    setText(a.at, clockWords(ag.time, { now: opts.now }));
-    setHidden(a.at, !ag.time);
-    setText(a.doing, ag.doing);
+    // One line: the name, a space, what it does (the space is the doing's own, so an empty doing adds none).
+    setText(a.doing, ag.doing ? ` ${ag.doing}` : '');
   });
 }
 
-/** The result's row: its action and nothing else. */
-function paintResult(p, result) {
-  const act = result && result.act ? result.act : null;
-  setHidden(p.result, !act);
+/** The actions' row: nothing, Open, the main action (Answer, Resume), an Advanced action beside Open, or the link. */
+function paintActs(p, card) {
+  const act = actOf(card);
+  setHidden(p.acts, !act);
   if (!act) return;
   const isLink = act.id === 'view-pr' && typeof act.href === 'string' && !!act.href;
-  setHidden(p.resultLink, !isLink);
+  const isOpen = !isLink && act.id === 'open';
+  const isMain = !isLink && !isOpen;
+  const advanced = isMain && ADVANCED_ACTS.has(act.id);
+  setAttr(p.acts, 'data-act', isLink ? 'view-pr' : String(act.id || ''));
+  setHidden(p.actLink, !isLink);
   if (isLink) {
-    setAttr(p.resultLink, 'href', act.href);
-    setText(p.resultLink, act.label);
+    setAttr(p.actLink, 'href', act.href);
+    setText(p.actLinkLabel, act.label);
   }
-  const isBtn = !isLink;
-  setHidden(p.resultAct, !isBtn);
-  if (isBtn) setText(p.resultAct, act.label);
-  const advanced = isBtn && ADVANCED_ACTS.has(act.id);
-  setAttr(p.resultAct, 'data-min-level', advanced ? 'advanced' : null);
-  // O6: at Simple the row still ends in an action.
-  setHidden(p.resultOpen, !advanced);
+  setHidden(p.actMain, !isMain);
+  if (isMain) setText(p.actLabel, act.label);
+  setAttr(p.actMain, 'data-min-level', advanced ? 'advanced' : null);
+  // Answer carries its arrow; no other action does.
+  setHidden(p.actGo, !(isMain && act.id === 'answer'));
+  // O6: at Simple the row still ends in an action, so Open stands beside an Advanced one.
+  setHidden(p.actOpen, !(isOpen || advanced));
 }
 
 /**
  * Paint `card` into `el` (built when null). Idempotent: an equal paint writes nothing.
  * @param {Document} doc
  * @param {Element|null} el a card this module built, or null
- * @param {object} card the RunCard (src/shared/run-card.mjs)
+ * @param {object} card the RunCard (src/shared/run-card.mjs); `{}` while the run's facts have not come: the card is then
+ *   its top row alone
  * @param {{answer?:Function, resume?:Function, open?:Function, viewPr?:Function, createPr?:Function,
- *   openFile?:Function}} handlers
+ *   openFile?:Function, fold?:Function}} handlers `fold`: a press on the card's name
  * @param {{now?:number, width?:number, title?:string, folded?:boolean}} [opts] the clock's now, the line's width (the
- *   column's), the run's title (the card's name) and whether its group is folded
+ *   column's), the run's title (the card's name) and whether the card is folded
  * @returns {Element}
  */
 export function paintRunCard(doc, el, card, handlers = {}, opts = {}) {
@@ -260,29 +275,47 @@ export function paintRunCard(doc, el, card, handlers = {}, opts = {}) {
   const o = opts && typeof opts === 'object' ? opts : {};
   const now = Number.isFinite(o.now) ? o.now : Date.now();
   const folded = o.folded === true;
+  const title = typeof o.title === 'string' ? o.title : '';
+  // No facts yet: the top row alone, as a folded card is.
+  const empty = !c.state && !c.word;
+  const small = folded || empty;
   st.card = c;
   st.handlers = handlers && typeof handlers === 'object' ? handlers : {};
   const p = st.parts;
   const last = st.last;
 
-  setAttr(el, 'aria-label', typeof o.title === 'string' && o.title ? o.title : c.word || 'Run');
+  setAttr(el, 'aria-label', title || c.word || 'Run');
   setAttr(el, 'data-state', c.state || '');
   setAttr(el, 'data-folded', folded ? 'true' : null);
+  setAttr(el, 'data-empty', empty ? 'true' : null);
 
-  // The head: the dot (written only when the state changes: paintStatusDot always writes its class), the words, the clock.
+  // The top row: the name (the fold button), the folded card's mark and short word, the clock.
+  setText(p.name, title || 'Run');
+  setAttr(p.fold, 'aria-expanded', String(!folded));
+  setAttr(p.fold, 'aria-label', `${folded ? 'Unfold' : 'Fold'} ${title || 'run'}`);
+  // The dot is written only when the state changes: paintStatusDot always writes its class.
   if (last.state !== c.state) {
     last.state = c.state;
     const m = dotOf(c.state);
     if (m) paintStatusDot(p.dot, m);
     else p.dot.className = 'status-dot';
   }
-  setText(p.word, c.word || '');
-  setAttr(p.word, 'data-tone', Object.hasOwn(WORD_TONE, c.state) ? WORD_TONE[c.state] : null);
-  setText(p.sub, c.sub ? ` · ${c.sub}` : '');
-  setHidden(p.sub, !c.sub);
+  setHidden(p.mark, !folded || !dotOf(c.state));
+  setText(p.short, shortWord(c.state));
+  setAttr(p.short, 'data-tone', Object.hasOwn(WORD_TONE, c.state) ? WORD_TONE[c.state] : null);
+  setHidden(p.short, !folded || !shortWord(c.state));
   const ended = !!c.result || ENDED.has(c.state);
   setText(p.time, clockWords(c.clock, { now, ended }));
-  setHidden(p.time, !c.clock);
+  setHidden(p.time, small || !c.clock);
+
+  // The state in the card's large type, and its sub-line.
+  const word = String(c.word || '');
+  setText(p.word, word);
+  setAttr(p.word, 'data-tone', Object.hasOwn(WORD_TONE, c.state) ? WORD_TONE[c.state] : null);
+  setAttr(p.word, 'data-fit', word.length <= WORD_FIT_MAX ? 'l' : 's');
+  setHidden(p.word, small || !word);
+  setText(p.sub, c.sub || '');
+  setHidden(p.sub, small || !c.sub);
 
   // The line: its painter installs no observer when it is given a width, and `narrow` then holds.
   const width = Number.isFinite(o.width) ? o.width : 0;
@@ -291,31 +324,38 @@ export function paintRunCard(doc, el, card, handlers = {}, opts = {}) {
     last.width = width;
     paintRunLine(p.line, c.line || null, { width, narrow: true });
   }
+  // paintRunLine hides its host when there is no line to draw; the card hides it while it is one row too.
+  const noLine = !c.line || !Array.isArray(c.line.steps) || !c.line.steps.length;
+  setHidden(p.line, small || noLine);
 
-  // The checks of a pull request.
+  // The checks of a pull request: tall cells, and under them what the run waits on.
   const strip = Array.isArray(c.strip) && c.strip.length ? c.strip : null;
-  setHidden(p.strip, !strip);
+  const wait = c.wait || null;
+  setHidden(p.strip, small || !strip);
   if (strip) {
     while (p.cells.children.length > strip.length) p.cells.lastElementChild.remove();
     while (p.cells.children.length < strip.length) make(doc, 'span', 'chat-cell', p.cells);
     strip.forEach((s, i) => setAttr(p.cells.children[i], 'data-state', s));
     setAttr(p.cells, 'aria-label', `${strip.filter((s) => s === 'done').length} of ${strip.length} checks passed`);
     setAttr(p.cells, 'role', 'img');
+    setText(p.stripNote, wait ? [wait.title, wait.text].filter(Boolean).join(' · ') : '');
   }
 
-  paintWait(doc, p, c.wait || null, last);
-  paintAgents(p, c, { now }, folded);
+  paintWait(doc, p, small ? null : wait, last, !!strip);
+  paintAgents(p, c);
   setText(p.more, c.more || '');
-  setHidden(p.more, folded || !c.more);
+  setHidden(p.more, !c.more);
 
   const file = c.file && typeof c.file === 'object' && c.file.path ? c.file : null;
-  setHidden(p.file, folded || !file);
+  setHidden(p.file, !file);
   if (file) {
-    setText(p.fileName, `Open ${file.name}`);
+    setText(p.fileName, file.name);
+    setAttr(p.file, 'aria-label', `Open ${file.name}`);
     setText(p.fileMore, file.more > 0 ? `+${file.more}` : '');
     setHidden(p.fileMore, !(file.more > 0));
   }
 
-  paintResult(p, c.result || null);
+  paintActs(p, c);
+  setHidden(p.foot, small);
   return el;
 }

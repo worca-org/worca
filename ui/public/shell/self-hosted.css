@@ -131,6 +131,14 @@
   /* The group card's asks blue (design 2026-12): the line, bubble, action row and Runs-tab rail of a run that asks. */
   --ask:light-dark(#5B8DEF,#7FA6F5);--ask-bg:light-dark(#DEE8FB,#1E2A44);--ask-ink:light-dark(#2A4F9E,#A9C1F7);--ask-disc:light-dark(#9DBBF5,#4E6FAF);
   --t-md-bg:light-dark(#E4ECFD,#1E2A44);
+  /* The chat's widget cards (docs/design-system.md › Chat widgets, redesign 2026-12-09): one orange accent on the grey scale.
+     --cwg-accent fills what happens now (a working mark, the step's bubble, the primary button), with --cwg-on-accent on it;
+     --cwg-accent-ink is the big accent word and number; --cwg-accent-text the small accent text on --cwg-accent-bg (a pressed
+     button, Answer); --cwg-fill the raised grey of a second button and the file row; --cwg-mid the count's total, a dashed
+     ring and a paused knob; --cwg-ink-3 the quiet text (4.5:1 on --panel in both modes, which --ink-3 is not in light). */
+  --cwg-accent:light-dark(#F26B3A,#F26B3A);--cwg-on-accent:light-dark(#1B0E07,#1B0E07);--cwg-accent-ink:light-dark(#E4572A,#F26B3A);
+  --cwg-accent-text:light-dark(#B03A0A,#F47A4A);--cwg-accent-bg:light-dark(#FBE2D6,#3B2114);
+  --cwg-fill:light-dark(#F1F1EF,#262626);--cwg-mid:light-dark(#8F8F8F,#707070);--cwg-ink-3:light-dark(#707070,#8A8A8A);
   --t-json:light-dark(#9B7BEA,#B39BF2);
   --t-json-bg:light-dark(#EEE8FC,#2A2342);
   --t-void:light-dark(#A2A2A8,#8A8A8A);
@@ -190,12 +198,13 @@
   --r-sm:6px;               /* controls: buttons, inputs, selects, segment containers, menu items, tooltips */
   --r-md:8px;               /* cards, panels, dialogs, menus, popovers */
   --r-lg:12px;              /* the chat composer shell, the raised chat cards (.rpc-card), the run page's cards (.rov-card, .rov-strip) and every card beside a chat: the widget column's and its run cards (.chat-run-card), the live strip (.chat-live-strip) */
-  --r-pill:999px;           /* switch tracks only, and the run status line (.rl-: track, fills, bubble, cells, round chip) */
+  --r-pill:999px;           /* switch tracks, the run status line (.rl-: track, fills, bubble, cells, round chip) and the chat widget cards' pills (buttons, bars, the file row, a folded run, the chip) */
+  --r-widget:36px;          /* a chat widget card and a followed run's card (.chat-widget, .chat-run-card): the one large corner */
   --r-card:var(--r-md);
   --r-ctrl:var(--r-sm);
   --scrollbar-w:10px;        /* the width in shell/scrollbars.css; the Chat transcript has its own (--chat-scrollbar-w, chat/chat-shell.css) */
   /* Type scale (docs/design-system.md › Type): one scale, no half sizes. 11 is the floor. */
-  --fs-caption:11px;--fs-meta:12px;--fs-body:13px;--fs-section:15px;--fs-subpage:18px;--fs-page:22px;--fs-stat:22px;--fs-display:28px;--fs-hero:32px;
+  --fs-caption:11px;--fs-meta:12px;--fs-body:13px;--fs-section:15px;--fs-subpage:18px;--fs-page:22px;--fs-stat:22px;--fs-display:28px;--fs-hero:32px;--fs-figure:44px;--fs-clock:64px;
   --lh-body:1.5;--lh-title:1.25;
   --shadow-pop:0 6px 28px light-dark(rgba(25,25,27,.10),rgba(0,0,0,.55)),0 1px 2px light-dark(rgba(25,25,27,.06),rgba(0,0,0,.4));
   --shadow-sheet:0 18px 60px light-dark(rgba(25,25,27,.14),rgba(0,0,0,.65)),0 2px 6px light-dark(rgba(25,25,27,.06),rgba(0,0,0,.4));

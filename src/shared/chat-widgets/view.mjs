@@ -177,6 +177,36 @@ function boundRows(row, b, f) {
 
 const plural = (n, one, many) => (n === 1 ? one : many);
 
+/** More rows than this draw no line of segments under the count (the checker's most cells in a row's picture). */
+const HERO_SEGS_MAX = 24;
+/** A row's mark → its segment: done, at work now (it works or asks), failed; every other mark is still to do. */
+const SEG_OF = Object.freeze({ done: 'done', work: 'work', ask: 'work', failed: 'failed' });
+
+/**
+ * A card's figure (redesign 2026-12-09): the one big fact over its rows, from the rows as they are before the cut.
+ * `{ kind: 'count', done, total, segs }` when two or more of its own rows (not a step's items) carry a mark: how many
+ * are done of how many, and one segment per marked row (null past 24); `{ kind: 'files', n }` when every row opens a
+ * file (a run's file, or one attached to the chat) and none is marked. null otherwise, and for a card with a picture
+ * row: the picture is its figure.
+ * @param {Array<{ mark, child, opens, piece }>} rows
+ * @returns {null|{ kind: 'count', done: number, total: number, segs: string[]|null }|{ kind: 'files', n: number }}
+ */
+export function rowsHero(rows) {
+  const top = (Array.isArray(rows) ? rows : []).filter((r) => r && !r.child);
+  if (!top.length || top.some((r) => r.piece)) return null;
+  const marked = top.filter((r) => r.mark);
+  if (marked.length >= 2) {
+    return {
+      kind: 'count',
+      done: marked.filter((r) => r.mark === 'done').length,
+      total: marked.length,
+      segs: marked.length <= HERO_SEGS_MAX ? marked.map((r) => (Object.hasOwn(SEG_OF, r.mark) ? SEG_OF[r.mark] : 'todo')) : null,
+    };
+  }
+  if (!marked.length && top.every((r) => r.opens && (r.opens.file || r.opens.attachment))) return { kind: 'files', n: top.length };
+  return null;
+}
+
 /** W27: the sub-line, from the record and the uncut rows; the first rule that fits. */
 function subLine(records, rows, facts) {
   const binds = records.map(bindOf);
@@ -216,9 +246,9 @@ function subLine(records, rows, facts) {
  * @param {object} widget  a stored record (README S3)
  * @param {(kind: string, id: string) => any} facts  undefined = not loaded yet, null = gone
  * @param {{ holds?: object, folded?: boolean }} [opts]  the stored column's holds; whether the card is folded
- * @returns {{ id, title, sub: string, folded: boolean,
+ * @returns {{ id, title, sub: string, folded: boolean, hero: null|{ kind: 'count'|'files' },
  *   rows: Array<{ mark, text, end, child, opens, piece: null|{ kind: 'cells'|'ring'|'changes'|'clock' } }>, more: number,
- *   moreOpens: null|{run:string}|{group:string}, buttons: Array<{id,label,state}> }}
+ *   moreOpens: null|{run:string}|{group:string}, buttons: Array<{id,label,state}> }}  `hero`: the card's figure (rowsHero)
  */
 export function widgetView(widget, facts, { holds = {}, folded = false } = {}) {
   const w = widget || {};
@@ -247,7 +277,7 @@ export function widgetView(widget, facts, { holds = {}, folded = false } = {}) {
     const h = Object.hasOwn(held, key) ? held[key] : null;
     return { id: btn.id, label: btn.label, state: h && HELD.has(h.state) ? h.state : 'ready' };
   });
-  return { id: w.id, title: w.title, sub, folded: folded === true, rows, more, moreOpens, buttons };
+  return { id: w.id, title: w.title, sub, folded: folded === true, hero: rowsHero(all), rows, more, moreOpens, buttons };
 }
 
 /** 1 when the card has a button; 2 when a row works, asks or failed; else 3 (README S4's column order). */

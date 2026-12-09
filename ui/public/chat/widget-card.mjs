@@ -1,10 +1,12 @@
-// ui/public/chat/widget-card.mjs — one widget card on screen (plan 02 C5, README S26): the head (an h3 holding the fold
-// button, and a quiet × that hides), then the rows. It paints a view of src/shared/chat-widgets/view.mjs and nothing
-// else: no network, no panel. Every text goes in through textContent. A repaint updates the same nodes in place, so
-// the focus and the ids stay. Then the buttons (C12): a button that cannot be pressed (held by its card, or its press in
-// flight) is `aria-disabled`, never `disabled`, so the focus is never dropped (Δ2); its click still reaches `press`,
-// and the column's guard refuses it. A written row's picture (chat flow C20: cells, ring, changes, clock) is painted by
-// widget-pieces.mjs into a box that is the row's first part, so it comes before the row's label.
+// ui/public/chat/widget-card.mjs — one widget card on screen (plan 02 C5, README S26; the square card of the redesign,
+// 2026-12-09): the head (an h3 holding the fold button, and a quiet × that hides), the card's figure (how many of its
+// rows are done, with one segment per row; or how many files), then the rows. It paints a view of
+// src/shared/chat-widgets/view.mjs and nothing else: no network, no panel. Every text goes in through textContent. A
+// repaint updates the same nodes in place, so the focus and the ids stay. Then the buttons (C12), the main one last (at
+// the right): a button that cannot be pressed (held by its card, or its press in flight) is `aria-disabled`, never
+// `disabled`, so the focus is never dropped (Δ2); its click still reaches `press`, and the column's guard refuses it. A
+// written row's picture (chat flow C20: cells, ring, changes, clock) is painted by widget-pieces.mjs into a box that is
+// the row's first part, so it comes before the row's label.
 import { paintStatusDot, DONE_CHECK } from '../status-dot.mjs';
 import { paintPiece, PIECE_KINDS } from './widget-pieces.mjs';
 import { icon } from '../icons.mjs';
@@ -23,7 +25,8 @@ export const MARK_DOTS = Object.freeze({
   todo: Object.freeze({ word: 'Not started', dot: 'todo', pulse: false, symbol: null, state: 'todo' }),
 });
 /** A button's words per state (C12); `ready` reads the button's own label. */
-const HELD_LABELS = Object.freeze({ waiting: 'Waiting for your answer', starting: 'Starting…', scheduled: 'Scheduled' });
+const HELD_LABELS = Object.freeze({ waiting: 'Waiting for your answer', starting: 'Starting', scheduled: 'Scheduled' });
+const BUTTON_STATES = new Set(['ready', 'waiting', 'starting', 'scheduled']);
 /** What a widget button reads: the card's and the chip's (widgets-column.mjs) one wording. */
 export function buttonLabel(button) {
   const b = button || {};
@@ -31,6 +34,41 @@ export function buttonLabel(button) {
 }
 /** Pressable: ready and no press of it in flight (`busy`, the column's guard). */
 export const buttonPressable = (button) => !!button && (button.state || 'ready') === 'ready' && !button.busy;
+
+/**
+ * A widget button's face, the card's and the chip's (widgets-column.mjs): its words in a span of their own, `data-state`
+ * (ready, waiting, starting, scheduled), a clock before the words while it is scheduled and three dots after them while
+ * it starts or its press is in flight; `aria-disabled` while it cannot be pressed and `aria-busy` while its press is out.
+ * The caller owns the class. A repaint writes only what changed.
+ * @param {Document} doc
+ * @param {HTMLButtonElement} b
+ * @param {{ id, label, state, busy? }} button
+ */
+export function paintButtonFace(doc, b, button) {
+  const state = BUTTON_STATES.has(button.state) ? button.state : 'ready';
+  let label = b.querySelector(':scope > .chat-widget-btn-label');
+  if (!label) { label = make(doc, 'span', 'chat-widget-btn-label'); b.replaceChildren(label); }
+  setAttr(b, 'data-button', String(button.id ?? ''));
+  setAttr(b, 'data-state', state);
+  setText(label, buttonLabel(button));
+  const clock = b.querySelector(':scope > .chat-widget-btn-ic');
+  if (state === 'scheduled') { if (!clock) b.prepend(icon(doc, 'schedule', 16, 'ic chat-widget-btn-ic')); }
+  else if (clock) clock.remove();
+  const dots = b.querySelector(':scope > .chat-widget-btn-dots');
+  if (state === 'starting' || button.busy) {
+    if (!dots) {
+      const d = make(doc, 'span', 'chat-widget-btn-dots');
+      d.setAttribute('aria-hidden', 'true');
+      d.append(make(doc, 'span'), make(doc, 'span'), make(doc, 'span'));
+      b.append(d);
+    }
+  } else if (dots) dots.remove();
+  if (buttonPressable(button)) {
+    if (b.hasAttribute('aria-disabled')) b.removeAttribute('aria-disabled');
+  } else setAttr(b, 'aria-disabled', 'true');
+  if (button.busy) setAttr(b, 'aria-busy', 'true');
+  else if (b.hasAttribute('aria-busy')) b.removeAttribute('aria-busy');
+}
 
 /** Marks that keep their spoken name even with an end word beside them. */
 const NAMED = new Set(['ask', 'failed']);
@@ -69,19 +107,30 @@ function build(doc) {
   fold.setAttribute('aria-controls', `cwg-${n}-r`);
   const name = make(doc, 'span', 'chat-widget-name');
   const sub = make(doc, 'span', 'chat-widget-sub');
-  fold.append(name);
+  const chev = icon(doc, 'chevron-down', 14, 'ic chat-widget-chev');
+  fold.append(name, chev);
   h3.append(fold);
   const hide = make(doc, 'button', 'btn btn-sm btn-quiet btn-icon chat-widget-hide');
   hide.type = 'button';
   hide.title = 'Hide';
   hide.append(icon(doc, 'x', 14));
   head.append(h3, hide);
+  // The figure: a big count and one segment per row, between the head and the rows; hidden with no figure and while folded.
+  const hero = make(doc, 'div', 'chat-widget-hero');
+  hero.hidden = true;
+  const figure = make(doc, 'div', 'chat-widget-figure');
+  const num = make(doc, 'span', 'chat-widget-num');
+  const of = make(doc, 'span', 'chat-widget-of');
+  figure.append(num, of);
+  const segs = make(doc, 'div', 'chat-widget-segs');
+  segs.setAttribute('aria-hidden', 'true');
+  hero.append(figure, segs);
   const ul = make(doc, 'ul', 'chat-widget-rows');
   ul.id = `cwg-${n}-r`;
-  el.append(head, ul);
+  el.append(head, hero, ul);
   const btns = make(doc, 'div', 'chat-widget-btns');   // appended while the view has buttons
 
-  const state = { parts: { head, fold, name, sub, hide, ul, btns }, view: null, handlers: {} };
+  const state = { parts: { head, fold, name, sub, chev, hide, hero, figure, num, of, segs, ul, btns }, view: null, handlers: {} };
   cards.set(el, state);
   const call = (fn, ...args) => { if (typeof state.handlers[fn] === 'function') state.handlers[fn](...args); };
   fold.addEventListener('click', () => call('fold', state.view));
@@ -102,20 +151,24 @@ function build(doc) {
     const b = ev.target && ev.target.closest ? ev.target.closest('button') : null;
     if (!b || b.parentElement !== btns) return;
     const v = state.view;
-    const button = (Array.isArray(v.buttons) ? v.buttons : [])[[...btns.children].indexOf(b)];
+    // By its id: the buttons are drawn with the main one last, so a place in the row is not a place in the view.
+    const button = (Array.isArray(v.buttons) ? v.buttons : []).find((x) => x && String(x.id ?? '') === b.getAttribute('data-button'));
     if (button) call('press', v, button);
   });
   return el;
 }
 
-/** The mark box: the shared dot for a known mark, else empty. */
-function paintMark(doc, box, mark, end) {
+/** The mark box: the shared dot for a known mark; a file's glyph for an unmarked row that opens a file; else empty. */
+function paintMark(doc, box, mark, end, file = false) {
   const m = Object.hasOwn(MARK_DOTS, mark) ? MARK_DOTS[mark] : null;
   if (!m) {
-    if (box.firstChild) box.replaceChildren();
+    const has = box.firstElementChild && box.firstElementChild.classList.contains('chat-widget-file-ic');
+    if (file && !has) box.replaceChildren(icon(doc, 'file', 14, 'ic chat-widget-file-ic'));
+    else if (!file && box.firstChild) box.replaceChildren();
     return;
   }
   let dot = box.firstElementChild;
+  if (dot && dot.classList.contains('chat-widget-file-ic')) { dot.remove(); dot = null; }
   if (!dot) { dot = doc.createElement('span'); box.append(dot); }
   paintStatusDot(dot, end ? m : { ...m, dotLabel: m.word });
   // paintStatusDot names every mark with a symbol; with an end word beside it only ask and failed keep the name.
@@ -157,7 +210,10 @@ function paintRow(doc, li, row) {
   // The mark, the label and the end are always the row's last three parts.
   const [box, text, end] = [...r.children].slice(-3);
   const words = String(row.end ?? '');
-  paintMark(doc, box, row.mark, words);
+  const known = Object.hasOwn(MARK_DOTS, row.mark);
+  const file = !known && !!row.opens && (!!row.opens.file || !!row.opens.attachment);
+  paintMark(doc, box, row.mark, words, file);
+  setAttr(r, 'data-mark', known ? String(row.mark) : file ? 'file' : 'none');
   setText(text, row.text);
   setText(end.firstElementChild, words);
   if (row.opens) setAttr(r, 'aria-label', `Open ${String(row.text ?? '')}`);
@@ -177,28 +233,54 @@ function paintMore(doc, li, view) {
   setText(r, `+${view.more} more`);
 }
 
-/** One widget button, built or kept: the first is the card's primary (C12), the class kept in every state. */
-function paintButton(doc, box, i, button) {
-  let b = box.children[i];
-  if (!b) { b = make(doc, 'button'); b.type = 'button'; box.append(b); }
-  const cls = i === 0 ? 'btn btn-primary btn-block' : 'btn btn-block';
+/** One widget button, built or kept, at place `at` of the row: the view's first is the card's primary (C12), the class
+ *  kept in every state. */
+function paintButton(doc, box, at, button, primary) {
+  const b = box.children[at];
+  const cls = primary ? 'btn btn-primary btn-block' : 'btn btn-block';
   if (b.className !== cls) b.className = cls;
-  setAttr(b, 'data-button', String(button.id ?? ''));
-  setText(b, buttonLabel(button));
-  if (buttonPressable(button)) {
-    if (b.hasAttribute('aria-disabled')) b.removeAttribute('aria-disabled');
-  } else setAttr(b, 'aria-disabled', 'true');
-  if (button.busy) setAttr(b, 'aria-busy', 'true');
-  else if (b.hasAttribute('aria-busy')) b.removeAttribute('aria-busy');
+  paintButtonFace(doc, b, button);
+}
+
+/** What the figure says: `2 of 5` for a count, `6 files` for files. */
+function heroWords(hero) {
+  if (!hero) return '';
+  if (hero.kind === 'count') return `${hero.done} of ${hero.total}`;
+  return `${hero.n} ${hero.n === 1 ? 'file' : 'files'}`;
+}
+
+/** The card's figure: the count (or the files) and one segment per row; hidden with none and while the card is folded. */
+function paintHero(doc, p, hero, folded) {
+  const show = !!hero && !folded;
+  if (p.hero.hidden !== !show) p.hero.hidden = !show;
+  if (!hero) return;
+  const count = hero.kind === 'count';
+  setAttr(p.hero, 'data-kind', count ? 'count' : 'files');
+  setText(p.num, String(count ? hero.done : hero.n));
+  setText(p.of, count ? `/${hero.total}` : hero.n === 1 ? 'file' : 'files');
+  // A count is read as one name ("2 of 5 done"), never as "2 slash 5"; "6 files" reads as it is written.
+  if (count) {
+    setAttr(p.figure, 'role', 'img');
+    setAttr(p.figure, 'aria-label', `${hero.done} of ${hero.total} done`);
+  } else {
+    if (p.figure.hasAttribute('role')) p.figure.removeAttribute('role');
+    if (p.figure.hasAttribute('aria-label')) p.figure.removeAttribute('aria-label');
+  }
+  const segs = count && Array.isArray(hero.segs) ? hero.segs : [];
+  if (p.segs.hidden !== !segs.length) p.segs.hidden = !segs.length;
+  while (p.segs.children.length > segs.length) p.segs.lastElementChild.remove();
+  while (p.segs.children.length < segs.length) p.segs.append(make(doc, 'span', 'chat-widget-seg'));
+  segs.forEach((s, i) => setAttr(p.segs.children[i], 'data-state', String(s)));
 }
 
 /**
  * Paint one widget card.
  * @param {Document} doc
  * @param {HTMLElement|null} el  a card this function returned before (repainted in place), or null for a new one
- * @param {{ id, title, sub, folded, rows: Array<{ mark, text, end, child, opens, piece? }>, more, moreOpens,
+ * @param {{ id, title, sub, folded, hero?, rows: Array<{ mark, text, end, child, opens, piece? }>, more, moreOpens,
  *   buttons?: Array<{ id, label, state, busy? }>, hideable? }} view  `busy` is the column's: a press of that button is in
- *   flight; `hideable: false`: no × (a card Worca draws itself, a growing sequence's Plans card, leaves with its group)
+ *   flight; `hideable: false`: no × (a card Worca draws itself, a growing sequence's Plans card, leaves with its group);
+ *   `hero`: the card's figure (view.mjs `rowsHero`)
  * @param {{ open?(target, view), fold?(view), hide?(view), press?(view, button) }} handlers
  * @returns {HTMLElement} the `section`
  */
@@ -207,22 +289,30 @@ export function paintWidget(doc, el, view, handlers) {
   const state = cards.get(card);
   state.view = view;
   state.handlers = handlers || {};
-  const { head, fold, name, sub, hide, ul, btns } = state.parts;
+  const { head, fold, name, sub, chev, hide, ul, btns } = state.parts;
   const title = String(view.title ?? '');
+  const folded = view.folded === true;
+  const hero = view.hero && typeof view.hero === 'object' ? view.hero : null;
 
   setAttr(card, 'data-widget', String(view.id ?? ''));
   setAttr(card, 'aria-label', title);
-  flag(card, 'data-folded', view.folded === true);
+  flag(card, 'data-folded', folded);
+  if (hero) setAttr(card, 'data-hero', hero.kind === 'count' ? 'count' : 'files');
+  else if (card.hasAttribute('data-hero')) card.removeAttribute('data-hero');
   setText(name, title);
-  if (view.sub) {
-    setText(sub, view.sub);
-    if (sub.parentNode !== fold) fold.append(sub);
+  // The sub-line stands in the head where the figure is not drawn: with no figure it is the view's own; on a folded
+  // card it is the figure's words (so the card says the same thing open and folded), else the view's own.
+  const subText = folded ? String(heroWords(hero) || view.sub || '') : hero ? '' : String(view.sub ?? '');
+  if (subText) {
+    setText(sub, subText);
+    if (sub.parentNode !== fold) fold.insertBefore(sub, chev);
   } else if (sub.parentNode) sub.remove();
+  paintHero(doc, state.parts, hero, folded);
   setAttr(hide, 'aria-label', `Hide ${title}`);
   if (view.hideable === false) { if (hide.parentNode) hide.remove(); }
   else if (hide.parentNode !== head) head.append(hide);
-  setAttr(fold, 'aria-expanded', view.folded === true ? 'false' : 'true');
-  if (ul.hidden !== (view.folded === true)) ul.hidden = view.folded === true;
+  setAttr(fold, 'aria-expanded', folded ? 'false' : 'true');
+  if (ul.hidden !== folded) ul.hidden = folded;
 
   const rows = Array.isArray(view.rows) ? view.rows : [];
   const want = rows.length + (view.more > 0 ? 1 : 0);
@@ -234,8 +324,11 @@ export function paintWidget(doc, el, view, handlers) {
   // The buttons stay drawn while the card is folded (W39).
   const buttons = Array.isArray(view.buttons) ? view.buttons.filter(Boolean) : [];
   flag(card, 'data-btns', buttons.length > 0);
-  while (btns.children.length > buttons.length) btns.lastElementChild.remove();
-  buttons.forEach((b, i) => paintButton(doc, btns, i, b));
+  // Drawn with the main button last, so it stands at the right of the row and the second button at its left. A button
+  // that goes or comes does so at the front: the main button keeps its element, and the focus on it.
+  while (btns.children.length > buttons.length) btns.firstElementChild.remove();
+  while (btns.children.length < buttons.length) { const b = make(doc, 'button'); b.type = 'button'; btns.prepend(b); }
+  buttons.forEach((b, i) => paintButton(doc, btns, buttons.length - 1 - i, b, i === 0));
   if (buttons.length && btns.parentNode !== card) card.append(btns);
   else if (!buttons.length && btns.parentNode) btns.remove();
   return card;

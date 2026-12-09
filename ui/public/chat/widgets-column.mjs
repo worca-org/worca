@@ -11,10 +11,12 @@
 // card's button and the chip's are one button, with one in-flight guard; its hold comes back with the next signal. What
 // changes is said through the panel's polite region (C13): a widget shown for the first time in a chat, a button's new
 // state; never a row. No state in module scope.
-// The runs the chat follows come first (chat flow C10, C11): each RUN is a group (`div.chat-run-group`, no outline,
-// named by the run's title; no project line, a chat works in one project) holding the run's card (run-card-view.mjs, its facts from run-card-facts.mjs) and the
+// The runs the chat follows come first (chat flow C10, C11): each RUN is a group (`div.chat-run-group`, no outline and no
+// head of its own, named by the run's title; no project line, a chat works in one project) holding the run's card
+// (run-card-view.mjs, its facts from run-card-facts.mjs) and the
 // widgets about that run, in the follows' order; the loose widgets follow in their stored order. A group is always one
-// run: a run sequence's runs are groups of their own, and a widget about a whole sequence is loose. A group folds (the
+// run: a run sequence's runs are groups of their own, and a widget about a whole sequence is loose. A group folds by its
+// run card's top row, the run's name (the
 // choice is stored with the widgets, `POST …/widgets/groups/:key`) and has no ×: it leaves with the follow.
 // Where there is no room and a followed run has not ended, the live strip (live-strip.mjs, C19) stands where the chip is:
 // one row per such run, a press opens the sheet at that run's group; the chip then follows it only for the loose widgets.
@@ -26,14 +28,14 @@
 // thing in the chat on every width, with the column shown, folded to a chip or closed: the panel hands its slot
 // (`agents`). A press on a run's name in it takes the conversation to that run's anchor (run-line-row.mjs) and lights
 // it for a moment.
-import { widgetView, bindTargets, widgetMark, aboutOf } from '../../../src/shared/chat-widgets/view.mjs';
+import { widgetView, bindTargets, widgetMark, aboutOf, rowsHero } from '../../../src/shared/chat-widgets/view.mjs';
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { createWidgetFacts } from './widget-facts.mjs';
 import { createRunCardFacts } from './run-card-facts.mjs';
 import { paintRunCard } from './run-card-view.mjs';
 import { paintLiveStrip, clearLiveStrip, isLive, headLiveOf, paintHeadLive, clearHeadLive } from './live-strip.mjs';
 import { agentsLineOf, createAgentsLine } from './agents-line.mjs';
-import { paintWidget, buttonLabel, buttonPressable } from './widget-card.mjs';
+import { paintWidget, paintButtonFace } from './widget-card.mjs';
 import { widgetsMode, readClosed, setClosed } from './widgets-layout.mjs';
 import { keepFocus } from './keep-focus.mjs';
 import { chatSubject } from '../feedback.mjs';
@@ -52,9 +54,9 @@ const groupUrl = (threadId, key) => `${widgetsUrl(threadId)}/groups/${encodeURIC
 const FOLLOWS_AFTER_MS = 400;
 /** How long a run's anchor stays lit after a press on its name in the agents line. */
 const ANCHOR_LIT_MS = 1600;
-/** What a run card's status line loses to the column's width: the group's padding (10, each side) and
- *  the card's border and padding (1 + 16, each side). */
-const LINE_INSET = 2 * 10 + 2 * (1 + 16);
+/** What a run card's status line loses to the column's width: the group's padding (9, each side) and
+ *  the card's padding (26, each side). */
+const LINE_INSET = 2 * 9 + 2 * 26;
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** A follow the column can paint (C10's shape; a key and a run's kind: every follow is one run). */
 const goodFollow = (f) => isObj(f) && typeof f.key === 'string' && !!f.key && f.kind === 'run';
@@ -288,12 +290,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       if (parts.btn.parentNode !== chip || chip.lastElementChild !== parts.btn) chip.append(parts.btn);
       const cls = (button.state || 'ready') === 'ready' ? 'btn btn-sm btn-primary' : 'btn btn-sm';
       if (parts.btn.className !== cls) parts.btn.className = cls;
-      setAttr(parts.btn, 'data-button', String(button.id ?? ''));
-      setText(parts.btn, buttonLabel(button));
-      if (buttonPressable(button)) { if (parts.btn.hasAttribute('aria-disabled')) parts.btn.removeAttribute('aria-disabled'); }
-      else setAttr(parts.btn, 'aria-disabled', 'true');
-      if (button.busy) setAttr(parts.btn, 'aria-busy', 'true');
-      else if (parts.btn.hasAttribute('aria-busy')) parts.btn.removeAttribute('aria-busy');
+      paintButtonFace(doc, parts.btn, button);
     }
 
     // ---- the head's button (C11): hidden with no widget and in the side column; pressed while the cards show, and its
@@ -347,8 +344,8 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       paintToggle(page.dataset.widgets);
       // That run's group (a strip row's press), else the first group's fold button, else the first card's (C11).
       const at = key ? groups.get(key) : null;
-      const first = (at && at.el.isConnected ? at.fold : null)
-        || column.querySelector(':scope > .chat-run-group .chat-run-group-fold')
+      const first = (at && at.el.isConnected && at.card ? at.card.querySelector('.chat-run-fold') : null)
+        || column.querySelector(':scope > .chat-run-group .chat-run-fold')
         || column.querySelector(':scope > section.chat-widget .chat-widget-fold');
       try { first?.focus(); } catch { /* detached */ }
       if (at && at.el.isConnected && typeof at.el.scrollIntoView === 'function') {
@@ -444,21 +441,12 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       return by;
     }
 
-    /** The group's nodes (C11's DOM); its run card is painted by paintGroup. */
+    /** The group's node (C11's DOM); its run card, which carries the run's name and the fold, is painted by paintGroup. */
     function buildGroup() {
       const el = make(doc, 'div', 'chat-run-group');
       el.setAttribute('role', 'group');
-      const head = make(doc, 'div', 'chat-run-group-head');
-      const names = make(doc, 'div', 'chat-run-group-names');
-      const title = make(doc, 'h3', 'chat-run-group-title');
-      names.append(title);
-      const fold = make(doc, 'button', 'btn btn-sm btn-icon chat-run-group-fold');
-      fold.type = 'button';
-      head.append(names, fold);
-      el.append(head);
-      const g = { el, head, names, title, fold, card: null, glyph: null, follow: null };
+      const g = { el, card: null, follow: null };
       g.handlers = cardHandlers(g);
-      fold.addEventListener('click', () => { if (g.follow) foldGroup(g.follow); });
       return g;
     }
 
@@ -478,6 +466,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
         createPr: () => { if (controls && typeof controls.openShipIt === 'function') controls.openShipIt(ref()); else openIt(); },
         openFile: (path) => { const pid = ref().pipelineId; if (pid) openFile(pid, path); },
         viewPr: (href) => { if (href) { try { ctx.win.open(href, '_blank', 'noopener'); } catch { /* blocked */ } } },
+        fold: () => { if (g.follow) foldGroup(g.follow); },
       };
     }
 
@@ -486,15 +475,10 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       setAttr(g.el, 'aria-label', title);
       setAttr(g.el, 'data-key', f.key);
       setAttr(g.el, 'data-folded', String(folded));
-      setText(g.title, title);
-      setAttr(g.fold, 'aria-expanded', String(!folded));
-      setAttr(g.fold, 'aria-label', `${folded ? 'Unfold' : 'Fold'} ${title}`);
-      const glyph = folded ? 'chevron' : 'chevron-down';
-      if (g.glyph !== glyph) { g.glyph = glyph; g.fold.replaceChildren(icon(doc, glyph, 16)); }
       const card = runFacts.cardOf(f);
+      // No facts yet: the card is its top row alone (the run's name, the fold).
       g.card = paintRunCard(doc, g.card, card || {}, g.handlers, { now: now(), width: lineW, title, folded });
-      if (g.card.hidden !== !card) g.card.hidden = !card;   // no facts yet: the head only
-      if (g.head.nextSibling !== g.card) g.el.insertBefore(g.card, g.head.nextSibling);
+      if (g.el.firstChild !== g.card) g.el.insertBefore(g.card, g.el.firstChild);
       return card;
     }
 
@@ -503,7 +487,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       if (f.plans !== true) return null;
       const p = runFacts.plansOf(f);
       if (!p || !Array.isArray(p.rows) || !p.rows.length) return null;
-      return { id: `plans:${f.key}`, title: 'Plans', sub: p.sub, folded: plansFolded.has(f.key), rows: p.rows, hideable: false };
+      return { id: `plans:${f.key}`, title: 'Plans', sub: p.sub, folded: plansFolded.has(f.key), hero: rowsHero(p.rows), rows: p.rows, hideable: false };
     }
 
     /** The Plans card of the group of `f`, built or repainted; said the first time it shows, as a widget is. Its fold is
@@ -902,7 +886,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
         next = el.previousElementSibling;
         while (next && !card(next)) next = next.previousElementSibling;
       }
-      const fold = group ? group.querySelector('.chat-run-group-fold') : null;
+      const fold = group ? group.querySelector('.chat-run-fold') : null;
       return () => {
         const target = (next && next.isConnected && next.querySelector('.chat-widget-fold'))
           || (fold && fold.isConnected ? fold : null)

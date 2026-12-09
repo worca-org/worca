@@ -548,6 +548,9 @@ try {
           && w1.chip.l >= w1.box.l - 0.5 && w1.chip.r <= w1.box.r + 0.5, JSON.stringify(w1));
         const w1m = await ev(MEASURE);
         check(`${w}px ${t}: the page has no horizontal overflow with the chip`, w1m.overflowX <= 0, `scrollWidth - innerWidth = ${w1m.overflowX}`);
+        // A row at work breathes in the column (a compositor animation). The frame in which the column's layers leave can
+        // be captured before the composer under it is drawn again, so the shot waits that frame out.
+        await sleep(250); await settle(`${w} ${t} chip`);
         await shot(`${LABEL}-${t}-${w}-chip.png`);
         const back = await pressToggle() && await until(`document.querySelector('[data-chat-page]').dataset.widgets === 'column'`);
         await settle(`${w} ${t} column`);

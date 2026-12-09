@@ -1,6 +1,8 @@
-// ui/public/chat/widget-pieces.mjs — the picture a chat-written widget row can carry (chat flow plan C20, D21): cells (one
-// per item, the run card's .chat-cells), a ring (done of total, an inline svg), changes (lines added and removed, with a
-// two-part bar) or a clock (time since, or until). It paints a view row's `piece` (src/shared/chat-widgets/view.mjs) into
+// ui/public/chat/widget-pieces.mjs — the picture a chat-written widget row can carry (chat flow plan C20, D21), drawn as
+// the card's figure (the square card of the redesign, 2026-12-09): cells (the count of the done ones over one tall cell
+// per item, the run card's .chat-cells), a ring (done of total, an inline svg, the count inside it), changes (lines
+// added over lines removed, a two-part bar, the files under it) or a clock (time since, or until, in the card's largest
+// type). It paints a view row's `piece` (src/shared/chat-widgets/view.mjs) into
 // the row's piece box and nothing else: the label and a cells row's value stay on the row's own line (widget-card.mjs).
 // A repaint writes only what changed, so the nodes stay. Clocks tick here, once a second, on one timer this module owns:
 // the column (widgets-column.mjs) has no timer. A clock on a hidden page or card is not painted; a removed one is dropped,
@@ -11,12 +13,14 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 /** The pieces this module paints (the checker's PIECE_KEYS, src/shared/chat-widgets/check.mjs). */
 export const PIECE_KINDS = Object.freeze(['cells', 'ring', 'changes', 'clock']);
 const KINDS = new Set(PIECE_KINDS);
-/** The ring's box and radius (the canvas's: 64px, r 26; its 7px stroke is the stylesheet's). */
-const RING_SIZE = 64;
-const RING_R = 26;
+/** The ring's box and radius (the canvas's: 168px, r 67; its 9px stroke is the stylesheet's). */
+const RING_SIZE = 168;
+const RING_R = 67;
 const RING_C = 2 * Math.PI * RING_R;
-/** The ring's inner width a long count is held to (the circle's 45px inside the stroke). */
-const RING_TEXT_MAX = 46;
+/** The ring's inner width a long count is held to (the circle's 125px inside the stroke, less a margin). */
+const RING_TEXT_MAX = 108;
+/** A clock's words past this length (`1h 12m`) take the smaller of its two sizes. */
+const CLOCK_FIT_MAX = 5;
 const TICK_MS = 1000;
 const MINUS = '−';
 
@@ -71,9 +75,15 @@ export function clockText(piece, now = Date.now()) {
 // ---- cells ----
 
 function buildCells(doc) {
+  // The count is the cells' own name written large; the cells carry the name, so the count is not read twice.
+  const figure = make(doc, 'span', 'chat-piece-figure');
+  figure.setAttribute('aria-hidden', 'true');
+  const num = make(doc, 'span', 'chat-piece-num');
+  const of = make(doc, 'span', 'chat-piece-of');
+  figure.append(num, of);
   const box = make(doc, 'span', 'chat-cells');
   box.setAttribute('role', 'img');
-  return { nodes: [box], box };
+  return { nodes: [figure, box], box, num, of };
 }
 function cellsName(cells) {
   const n = (s) => cells.filter((c) => c === s).length;
@@ -81,8 +91,10 @@ function cellsName(cells) {
   const failed = n('failed');
   return `${n('done')} of ${cells.length} done${work ? `, ${work} working` : ''}${failed ? `, ${failed} failed` : ''}`;
 }
-function paintCells(doc, { box }, piece) {
+function paintCells(doc, { box, num, of }, piece) {
   const cells = Array.isArray(piece.cells) ? piece.cells : [];
+  setText(num, String(cells.filter((c) => c === 'done').length));
+  setText(of, `/${cells.length}`);
   while (box.children.length > cells.length) box.lastElementChild.remove();
   while (box.children.length < cells.length) box.append(make(doc, 'span', 'chat-cell'));
   cells.forEach((c, i) => setAttr(box.children[i], 'data-state', String(c)));
@@ -111,8 +123,8 @@ function paintRing(doc, { ring, arc, text }, piece) {
   setAttr(arc, 'visibility', ratio > 0 ? 'visible' : 'hidden');
   const words = `${done}/${total}`;
   setText(text, words);
-  // The size steps down with the count's length (13, then 11px); the longest is also held inside the ring.
-  const fit = words.length <= 4 ? 'l' : words.length <= 5 ? 'm' : 's';
+  // The size steps down with the count's length (32, 22, then 18px); the longest is also held inside the ring.
+  const fit = words.length <= 5 ? 'l' : words.length <= 7 ? 'm' : 's';
   setAttr(text, 'data-fit', fit);
   if (fit === 's') {
     setAttr(text, 'textLength', String(RING_TEXT_MAX));
@@ -126,17 +138,18 @@ function paintRing(doc, { ring, arc, text }, piece) {
 // ---- changes ----
 
 function buildChanges(doc) {
+  // Added over removed, each on its own line; the bar; then the files.
   const nums = make(doc, 'span', 'chat-piece-nums');
   const add = make(doc, 'span', 'chat-piece-add');
   const del = make(doc, 'span', 'chat-piece-del');
-  const files = make(doc, 'span', 'chat-piece-files');
-  nums.append(add, del, files);
+  nums.append(add, del);
   const bar = make(doc, 'span', 'chat-piece-bar');
   bar.setAttribute('aria-hidden', 'true');
   const barAdd = make(doc, 'span', 'chat-piece-bar-add');
   const barDel = make(doc, 'span', 'chat-piece-bar-del');
   bar.append(barAdd, barDel);
-  return { nodes: [nums, bar], add, del, files, bar, barAdd, barDel };
+  const files = make(doc, 'span', 'chat-piece-files');
+  return { nodes: [nums, bar, files], add, del, files, bar, barAdd, barDel };
 }
 function paintChanges(doc, p, piece) {
   const added = Number(piece.added) || 0;
@@ -162,8 +175,13 @@ function buildClock(doc) {
   time.setAttribute('role', 'timer');
   return { nodes: [time], time };
 }
+/** The clock's words, and the size they take: `38:12` the largest, `1h 12m` one step down so it stays on one line. */
+function setClock(time, words) {
+  setText(time, words);
+  setAttr(time, 'data-fit', words.length <= CLOCK_FIT_MAX ? 'l' : 'm');
+}
 function paintClock(doc, { time }, piece) {
-  setText(time, clockText(piece));
+  setClock(time, clockText(piece));
 }
 
 const BUILD = { cells: buildCells, ring: buildRing, changes: buildChanges, clock: buildClock };
@@ -178,7 +196,7 @@ function tick() {
   for (const el of clocks) {
     const st = hosts.get(el);
     if (!st || st.kind !== 'clock' || !el.isConnected) { clocks.delete(el); continue; }
-    if (!hiddenNow(el)) setText(st.parts.time, clockText(st.piece, now));
+    if (!hiddenNow(el)) setClock(st.parts.time, clockText(st.piece, now));
   }
   if (!clocks.size) stopTick();
 }

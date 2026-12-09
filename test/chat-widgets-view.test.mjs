@@ -1,8 +1,9 @@
 // test/chat-widgets-view.test.mjs — the view of a widget (plan 02 C1, README S6): a record and live facts in, what a
-// card shows out. Pure: the facts are given directly. Row text is the design's (FL tables); no workflow is read.
+// card shows out. Pure: the facts are given directly. Row text is the design's (FL tables); no workflow is read. The
+// card's figure (`hero`, the square cards of the redesign, 2026-12-09) is worked out here too, over the rows before the cut.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { aboutOf, bindTargets, widgetView, widgetTier, widgetMark, stateMark } from '../src/shared/chat-widgets/view.mjs';
+import { aboutOf, bindTargets, widgetView, widgetTier, widgetMark, stateMark, rowsHero } from '../src/shared/chat-widgets/view.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const RUN = '3f9a1c2e';
@@ -257,6 +258,148 @@ test('view: twelve rows, then +N more (W26)', () => {
   assert.equal(f.more, 3);
   assert.deepEqual(f.moreOpens, { run: RUN });
   assert.equal(f.sub, '14 files');
+});
+
+// ---- the card's figure (redesign 2026-12-09): `rowsHero` over view rows, and `widgetView(...).hero` ----
+
+const count = (done, total, segs) => ({ kind: 'count', done, total, segs });
+const opensFile = (text) => row(null, text, '', { opens: { file: { run: RUN, path: `${text}.md` } } });
+
+test('rowsHero: two or more marked rows give a count: how many are done of how many, and one segment per marked row', () => {
+  assert.deepEqual(rowsHero([row('done', 'a'), row('done', 'b'), row('work', 'c'), row('wait', 'd'), row('wait', 'e')]),
+    count(2, 5, ['done', 'done', 'work', 'todo', 'todo']));
+  // The segment of each mark: done; at work now (it works, or it asks); failed; every other mark is still to do.
+  assert.deepEqual(rowsHero(['done', 'work', 'ask', 'failed', 'wait', 'todo'].map((m) => row(m, m))),
+    count(1, 6, ['done', 'work', 'work', 'failed', 'todo', 'todo']));
+  assert.deepEqual(rowsHero([row('wait', 'a'), row('wait', 'b')]), count(0, 2, ['todo', 'todo']), 'nothing done yet reads 0 of 2');
+  assert.deepEqual(rowsHero([row('done', 'a'), row('done', 'b')]), count(2, 2, ['done', 'done']));
+  // The total is the marked rows: a row with no mark among them is not counted, and draws no segment.
+  assert.deepEqual(rowsHero([row('done', 'a'), row(null, 'Note'), row('work', 'b'), opensFile('Brief')]), count(1, 2, ['done', 'work']));
+  // A row that opens something counts as any other: the mark decides.
+  assert.deepEqual(rowsHero([fileRow('Roles', 'p1.md'), fileRow('Invites', 'p2.md'), row('work', 'Build it', 'Working', { opens: { run: BUILD } })]),
+    count(2, 3, ['done', 'done', 'work']));
+});
+
+test('rowsHero: a step\'s items are not counted; one marked row is no count; a picture row is the card\'s figure', () => {
+  // Its own rows only: the child rows under a step at work say nothing in the figure.
+  assert.deepEqual(rowsHero([row('done', 'Split'), row('work', 'Plan', '1 of 4'), kid('done', 'Roles', ''), kid('work', 'Invites', 'Working'),
+    kid('wait', 'Billing', 'Waiting'), row('wait', 'Sweep')]), count(1, 3, ['done', 'work', 'todo']));
+  assert.equal(rowsHero([row('work', 'Plan'), kid('done', 'Roles', ''), kid('done', 'Invites', '')]), null, 'two marked items under one marked step: no count');
+  assert.equal(rowsHero([row('work', 'Build it')]), null, 'one marked row');
+  assert.equal(rowsHero([row('done', 'a'), row(null, 'b')]), null, 'one marked row beside a plain one');
+  assert.equal(rowsHero([row(null, 'a'), row(null, 'b')]), null, 'no mark and no file: nothing to count');
+  // A card with a picture has no count of its own, however many of its rows are marked.
+  const ring = row('done', 'Tasks built', '', { piece: { kind: 'ring', done: 6, total: 8 } });
+  assert.equal(rowsHero([ring, row('done', 'a'), row('work', 'b')]), null);
+  assert.equal(rowsHero([opensFile('a'), { ...opensFile('b'), piece: { kind: 'clock', since: '2026-12-05T10:00:00.000Z' } }]), null,
+    'nor a count of files');
+  assert.equal(rowsHero([]), null);
+  assert.equal(rowsHero(null), null);
+  assert.equal(rowsHero(undefined), null);
+  assert.deepEqual(rowsHero([null, row('done', 'a'), undefined, row('done', 'b')]), count(2, 2, ['done', 'done']), 'a hole in the list is passed over');
+});
+
+test('rowsHero: no row marked and every row opens a file gives the files, a file attached to the chat among them too; a run or a plain row among them gives none', () => {
+  assert.deepEqual(rowsHero(['a', 'b', 'c', 'd', 'e', 'f'].map(opensFile)), { kind: 'files', n: 6 });
+  assert.deepEqual(rowsHero([opensFile('a')]), { kind: 'files', n: 1 }, 'one file is a figure too');
+  assert.equal(rowsHero([opensFile('a'), row(null, 'Note')]), null, 'a row that opens nothing');
+  assert.equal(rowsHero([opensFile('a'), row(null, 'Run', '', { opens: { run: BUILD } })]), null, 'a row that opens a run');
+  // An attachment is a file too: its row draws the file's glyph (widget-card.mjs), so the figure counts it.
+  assert.deepEqual(rowsHero([opensFile('a'), row(null, 'Photo', '', { opens: { attachment: 'att_1' } })]), { kind: 'files', n: 2 });
+  assert.deepEqual(rowsHero([row(null, 'Photo', '', { opens: { attachment: 'att_1' } })]), { kind: 'files', n: 1 });
+  // One marked file among them: not a count (one mark), and not the files (a row is marked).
+  assert.equal(rowsHero([opensFile('a'), fileRow('b', 'b.md'), opensFile('c')]), null);
+  // Two marked: the count, over the marked ones.
+  assert.deepEqual(rowsHero([opensFile('a'), fileRow('b', 'b.md'), fileRow('c', 'c.md')]), count(2, 2, ['done', 'done']));
+});
+
+test('rowsHero: one segment per row up to 24 rows; past that the count stands alone', () => {
+  const marked = (n) => Array.from({ length: n }, (_, i) => row(i < 3 ? 'done' : 'wait', `Row ${i + 1}`));
+  const at = rowsHero(marked(24));
+  assert.equal(at.segs.length, 24);
+  assert.deepEqual([at.done, at.total], [3, 24]);
+  assert.deepEqual(rowsHero(marked(25)), count(3, 25, null), 'no line of segments, the count is still whole');
+  assert.deepEqual(rowsHero(marked(60)), count(3, 60, null));
+});
+
+test('view: the hero is the figure of the card\'s rows (FL tables)', () => {
+  const steps = (...list) => widgetView(PLANNING, factsOf({ [`steps:${RUN}`]: list })).hero;
+  assert.deepEqual(steps(step('Split', 'needs-you'), step('Plan', 'waiting'), step('Sweep', 'waiting')), count(0, 3, ['work', 'todo', 'todo']),
+    'Planning at Split asks: the step that asks is the one at work');
+  const items = [{ title: 'Roles and permissions', state: 'done' }, { title: 'Invites', state: 'working' }, { title: 'Billing data', state: 'working' }];
+  assert.deepEqual(steps(step('Split', 'done'), step('Plan', 'working', { count: { done: 1, total: 3 }, items }), step('Sweep', 'waiting')),
+    count(1, 3, ['done', 'work', 'todo']), 'the steps, never the items of the step at work');
+  assert.deepEqual(steps(step('Split', 'done'), step('Plan', 'failed'), step('Sweep', 'skipped')), count(1, 3, ['done', 'failed', 'todo']));
+  // Plans ready (W2): four written rows, each done and each a file. The count wins; the view still gives the sub-line,
+  // and the card shows the one the figure does not say (test/ui-chat-widgets-card.test.mjs).
+  const plans = widgetView(PLANS, factsOf({}));
+  assert.deepEqual(plans.hero, count(4, 4, ['done', 'done', 'done', 'done']));
+  assert.equal(plans.sub, '4 files');
+  // The app's row in the button's place (FL10) is one more marked row.
+  const building = widgetView({ ...PLANS, rows: [...PLANS.rows, { label: 'Build all in a row', bind: { group: SEQ } }], buttons: [] },
+    factsOf({ [`group:${SEQ}`]: { id: SEQ, title: 'Build team accounts', state: 'working', done: 0, total: 4, members: [] } }));
+  assert.deepEqual(building.hero, count(4, 5, ['done', 'done', 'done', 'done', 'work']));
+  // A sequence's runs, one row each.
+  const each = widgetView({ id: 'build', title: 'Build', rows: [{ bind: { group: SEQ, each: true } }] }, factsOf({ [`group:${SEQ}`]: {
+    id: SEQ, title: 'Build team accounts', state: 'working', done: 1, total: 3,
+    members: [{ title: 'Roles', state: 'merged', run: MEMBER }, { title: 'Invites', state: 'working', run: BUILD }, { title: 'Billing', state: 'waiting', run: null }],
+  } }));
+  assert.deepEqual(each.hero, count(1, 3, ['done', 'work', 'todo']));
+  // The files a run wrote: no row is marked and each opens a file.
+  const files = (n) => widgetView({ id: 'files', title: 'Files', rows: [{ bind: { files: RUN } }] },
+    factsOf({ [`files:${RUN}`]: Array.from({ length: n }, (_, i) => ({ path: `f${i}.md`, name: `f${i}.md` })) }));
+  assert.deepEqual(files(6).hero, { kind: 'files', n: 6 });
+  assert.deepEqual(files(1).hero, { kind: 'files', n: 1 });
+  assert.equal(files(0).hero, null, 'no rows: no figure (the sub-line says No files)');
+});
+
+test('view: no hero for one marked row, plain rows, a row not loaded or gone, an empty card, and a card with a picture', () => {
+  const bare = { id: 'run', title: 'Run', rows: [{ bind: { run: BUILD } }] };
+  assert.equal(widgetView(bare, factsOf({ [`run:${BUILD}`]: { id: BUILD, title: 'B', state: 'working', step: null } })).hero, null, 'one run: one mark');
+  assert.equal(widgetView({ id: 'notes', title: 'Notes', rows: [{ label: 'Brief', value: 'v2', open: { attachment: 'att_1' } }, { label: 'Plain' }] },
+    factsOf({})).hero, null);
+  assert.equal(widgetView(PLANNING, () => undefined).hero, null, 'not loaded yet: the one "…" row');
+  assert.equal(widgetView(PLANNING, () => null).hero, null, 'gone: the one "Removed" row');
+  assert.equal(widgetView({ ...PLANS, rows: [] }, factsOf({})).hero, null);
+  assert.equal(widgetView(null, factsOf({})).hero, null);
+  const pics = { id: 'pics', title: 'Pictures', rows: [
+    { label: 'Tasks built', state: 'done', ring: { done: 6, total: 8 } }, { label: 'Roles', state: 'done' }, { label: 'Invites', state: 'wait' }] };
+  assert.equal(widgetView(pics, factsOf({})).hero, null, 'the picture is the card\'s figure');
+  // A picture the view does not take (a stored record the checker would refuse) is no picture: the rows count again.
+  const odd = { ...pics, rows: [{ label: 'Tasks built', state: 'done', ring: 'x' }, ...pics.rows.slice(1)] };
+  assert.deepEqual(widgetView(odd, factsOf({})).hero, count(2, 3, ['done', 'done', 'todo']));
+});
+
+test('view: the hero counts every row, the ones behind "+N more" too; folded or not it is the same', () => {
+  // Thirteen marked rows: eleven are shown, the figure says all thirteen.
+  const written = Array.from({ length: 12 }, (_, i) => planFile(`Plan ${i + 1}`, `p${i + 1}-plan.md`));
+  const swap = { id: 'plans', title: 'Plans', rows: [...written, { label: 'Build it', bind: { run: BUILD } }] };
+  const v = widgetView(swap, factsOf({ [`run:${BUILD}`]: { id: BUILD, title: 'B', state: 'working', step: null } }));
+  assert.equal(v.rows.length, 11);
+  assert.equal(v.more, 2);
+  assert.deepEqual(v.hero, count(12, 13, [...Array.from({ length: 12 }, () => 'done'), 'work']), 'the run at work is behind the cut, and counted');
+  assert.deepEqual(rowsHero(v.rows), count(11, 11, Array.from({ length: 11 }, () => 'done')), 'the shown rows alone would say 11 of 11');
+  // Fourteen files: eleven rows and "+3 more"; the figure says 14 files, as the sub-line does.
+  const f = widgetView({ id: 'files', title: 'Files', rows: [{ bind: { files: RUN } }] },
+    factsOf({ [`files:${RUN}`]: Array.from({ length: 14 }, (_, i) => ({ path: `f${i}.md`, name: `f${i}.md` })) }));
+  assert.equal(f.rows.length, 11);
+  assert.equal(f.more, 3);
+  assert.deepEqual(f.hero, { kind: 'files', n: 14 });
+  assert.equal(f.sub, '14 files');
+  // A step's items fill the card past the cut: the count is still the steps'.
+  const items = Array.from({ length: 13 }, (_, i) => ({ title: `Item ${i + 1}`, state: 'working' }));
+  const many = widgetView(PLANNING, factsOf({
+    [`steps:${RUN}`]: [step('Split', 'done'), step('Plan', 'working', { count: { done: 0, total: 13 }, items }), step('Sweep', 'waiting')],
+  }));
+  assert.equal(many.more, 5);
+  assert.deepEqual(many.hero, count(1, 3, ['done', 'work', 'todo']), 'Sweep is behind the cut, and counted');
+  // A long sequence: past 24 rows the count stands alone.
+  const members = Array.from({ length: 25 }, (_, i) => ({ title: `M${i}`, state: i < 2 ? 'merged' : 'waiting', run: null }));
+  const long = widgetView({ id: 'build', title: 'Build', rows: [{ bind: { group: SEQ, each: true } }] },
+    factsOf({ [`group:${SEQ}`]: { id: SEQ, title: 'S', state: 'working', done: 2, total: 25, members } }));
+  assert.equal(long.rows.length, 11);
+  assert.deepEqual(long.hero, count(2, 25, null));
+  assert.deepEqual(widgetView(swap, factsOf({}), { folded: true }).hero, widgetView(swap, factsOf({})).hero, 'folded passes through; the figure is the rows\'');
 });
 
 test('view: not loaded and gone (D11, W27a)', () => {

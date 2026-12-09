@@ -192,7 +192,12 @@ test('a press opens the sheet at that group', async () => {
   r.click(second);
   assert.equal(r.page.dataset.widgetsSheet, 'open', 'the sheet, as the chip opens it');
   const g = r.group(`run:${P(2)}`);
-  assert.equal(r.doc.activeElement, g.querySelector('.chat-run-group-fold'), 'the focus on that group, not the first');
+  // The group has no head of its own now: its fold is the run card's top row, the run's name.
+  const fold = g.querySelector(':scope > .chat-run-card .chat-run-fold');
+  assert.ok(fold, 'the run card of that group carries the fold');
+  assert.equal(g.querySelector('.chat-run-group-fold, .chat-run-group-head'), null, 'no head, no fold button of the group');
+  assert.equal(r.doc.activeElement, fold, 'the focus on that group, not the first');
+  assert.equal(fold.getAttribute('aria-label'), 'Fold Run 2');
   assert.deepEqual(r.scrolled, [g], 'scrolled to that group');
   // Escape closes the sheet and the focus goes back to the row.
   r.column.dispatchEvent(new r.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));

@@ -101,13 +101,37 @@ test('column: paints the stored order', async () => {
   assert.equal(r.page.dataset.widgets, 'column', 'pageW 1216, chatsW 340: 596 left');
   const [plans] = r.cards();
   assert.equal(plans.getAttribute('aria-label'), 'Plans');
-  assert.equal(plans.querySelector('.chat-widget-sub').textContent, '2 files');
+  // Two rows, both done: the card's figure says it in the card's large type (with one segment per row), so the head
+  // carries no sub-line beside it. A folded card says the figure's words ("2 of 2") in its head (see the stored fold below).
+  assert.equal(plans.dataset.hero, 'count');
+  const hero = plans.querySelector(':scope > .chat-widget-hero');
+  assert.equal(hero.hidden, false);
+  assert.equal(hero.querySelector('.chat-widget-figure').getAttribute('aria-label'), '2 of 2 done');
+  assert.equal(hero.querySelector('.chat-widget-figure').textContent, '2/2');
+  assert.deepEqual([...hero.querySelectorAll('.chat-widget-seg')].map((x) => x.dataset.state), ['done', 'done']);
+  assert.equal(plans.querySelector('.chat-widget-sub'), null, 'the figure says it: no sub-line in the head');
+  assert.deepEqual([...plans.children].map((n) => n.className), ['chat-widget-head', 'chat-widget-hero', 'chat-widget-rows'],
+    'the head, the figure, the rows');
+  // Each row names its mark: a done row, and an unmarked row that opens a file (its glyph).
+  const marks = (card) => [...card.querySelectorAll('.chat-widget-row')].map((x) => x.dataset.mark);
+  assert.deepEqual(marks(plans), ['done', 'done']);
+  // Notes: two unmarked rows, each opening a file attached to the chat. Its figure is how many files it holds.
+  const notes = r.cards()[1];
+  assert.deepEqual(marks(notes), ['file', 'file']);
+  assert.equal(notes.dataset.hero, 'files');
+  assert.equal(notes.querySelector(':scope > .chat-widget-hero').hidden, false);
+  assert.equal(notes.querySelector('.chat-widget-figure').textContent, '2files', 'the number, then its word (two spans)');
+  assert.equal(notes.querySelector('.chat-widget-segs').hidden, true, 'no segments for files');
+  assert.equal(notes.querySelector('.chat-widget-sub'), null);
   assert.equal(r.gets(A), 1);
-  // A bound row shows "…" until its facts come (02-2b).
+  // A bound row shows "…" until its facts come (02-2b). One row with no mark and nothing to open: no figure is drawn.
   const r2 = rig({ docs: { [A]: doc0([BUILD]) } });
   r2.handle.relayout();
   await settle();
   assert.equal(r2.cards()[0].querySelector('.chat-widget-text').textContent, 'Build it');
+  assert.equal(r2.cards()[0].hasAttribute('data-hero'), false);
+  assert.equal(r2.cards()[0].querySelector(':scope > .chat-widget-hero').hidden, true);
+  assert.deepEqual(marks(r2.cards()[0]), ['none']);
   r.handle.destroy();
   r2.handle.destroy();
 });
@@ -267,6 +291,9 @@ test('column: fold posts and reverts on failure', async () => {
   const fold = () => r.cards()[0].querySelector('.chat-widget-fold');
   fold().click();
   assert.equal(r.cards()[0].hasAttribute('data-folded'), true, 'flipped at once');
+  assert.equal(fold().getAttribute('aria-expanded'), 'false');
+  assert.equal(r.cards()[0].querySelector('.chat-widget-hero').hidden, true, 'folded: the figure goes');
+  assert.equal(r.cards()[0].querySelector('.chat-widget-sub').textContent, '2 of 2', 'and the head says the figure\'s words');
   const posted = r.calls.filter((c) => c.method === 'POST');
   assert.deepEqual(posted.map((c) => [c.url, c.body]), [[`/api/ask/threads/${A}/widgets/plans`, { folded: true }]]);
   await settle();
@@ -278,6 +305,8 @@ test('column: fold posts and reverts on failure', async () => {
   assert.deepEqual(r.calls.filter((c) => c.method === 'POST').at(-1).body, { folded: false });
   assert.equal(r.cards()[0].hasAttribute('data-folded'), true, 'flipped back');
   assert.equal(fold().getAttribute('aria-expanded'), 'false');
+  assert.equal(r.cards()[0].querySelector('.chat-widget-hero').hidden, true, 'the figure with it');
+  assert.equal(r.cards()[0].querySelector('.chat-widget-sub').textContent, '2 of 2');
   assert.deepEqual(r.toasts.map((t) => [t.tone, t.title, t.detail, t.subject]),
     [['err', 'Could not fold the widget.', 'disk full', `chat:${A}`]]);
   r.handle.destroy();
@@ -288,7 +317,19 @@ test('column: a stored fold paints folded', async () => {
   r.handle.relayout();
   await settle();
   assert.deepEqual(r.cards().map((c) => c.hasAttribute('data-folded')), [false, true]);
+  assert.deepEqual(r.cards().map((c) => c.querySelector('.chat-widget-rows').hidden), [false, true]);
   r.handle.destroy();
+  // A folded card with a figure: the figure hides with the rows, and the head says the sub-line in its place.
+  const r2 = rig({ docs: { [A]: doc0([PLANS, NOTES], { folded: ['plans'] }) } });
+  r2.handle.relayout();
+  await settle();
+  const [plans] = r2.cards();
+  assert.equal(plans.hasAttribute('data-folded'), true);
+  assert.equal(plans.dataset.hero, 'count', 'it still has a figure');
+  assert.equal(plans.querySelector('.chat-widget-hero').hidden, true, 'not drawn while folded');
+  assert.equal(plans.querySelector('.chat-widget-fold > .chat-widget-sub').textContent, '2 of 2', 'the figure\'s words, in the fold button');
+  assert.equal(plans.querySelector('.chat-widget-fold').getAttribute('aria-expanded'), 'false');
+  r2.handle.destroy();
 });
 
 test('column: hide, Undo, and gone', async () => {
@@ -394,6 +435,27 @@ test('column: every button of a card is a .btn or a control the button audit kno
   const allow = STRAY_SPEC.allow.join(',');
   assert.deepEqual(buttons.filter((b) => !b.classList.contains('btn') && !b.matches(allow)).map((b) => b.className), [],
     'a live audit counts no stray');
+  r.handle.destroy();
+});
+
+test('column: a card draws its main button last, and a press goes to the button that was pressed', async () => {
+  const GO = { id: 'go', title: 'Go', rows: [{ label: 'One' }], buttons: [{ id: 'start', label: 'Start' }, { id: 'later', label: 'Later' }] };
+  const r = rig({ docs: { [A]: doc0([GO]) } });
+  r.handle.relayout();
+  await settle();
+  const btns = () => [...r.cards()[0].querySelectorAll(':scope > .chat-widget-btns > button')];
+  assert.deepEqual(btns().map((b) => [b.dataset.button, b.className, b.textContent]),
+    [['later', 'btn btn-block', 'Later'], ['start', 'btn btn-primary btn-block', 'Start']],
+    'the stored first button is the main one: primary, and last in the row (at the right)');
+  assert.equal(r.cards()[0].lastElementChild.className, 'chat-widget-btns', 'the buttons close the card');
+  const presses = () => r.calls.filter((c) => c.method === 'POST').map((c) => c.url);
+  btns()[1].click();
+  await settle();
+  assert.deepEqual(presses(), [`/api/ask/threads/${A}/widgets/go/buttons/start/press`], 'the last in the row is the stored first');
+  // A press on a button's words: the button is found by its id, never by its place in the row.
+  btns()[0].querySelector('.chat-widget-btn-label').click();
+  await settle();
+  assert.deepEqual(presses(), [`/api/ask/threads/${A}/widgets/go/buttons/start/press`, `/api/ask/threads/${A}/widgets/go/buttons/later/press`]);
   r.handle.destroy();
 });
 

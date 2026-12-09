@@ -1,7 +1,9 @@
 // test/ui-chat-widgets-buttons.test.mjs — a widget's buttons in the column and the chip (plan 02 C12, C13, 02-4): the
 // four states, the press and each of its answers (README S11), one in-flight guard per button shared by the chip and the
 // card, a press answered after a chat switch (Δ1), a button that cannot be pressed staying focusable (Δ2), what a screen
-// reader hears, and a card's tab order. jsdom, a fake `fetch` whose press answers can be held, a fake panel ctx.
+// reader hears, and a card's tab order. The button's face is the square card's (redesign 2026-12-09): its state in
+// `data-state`, a clock while it is scheduled, three dots while it starts or its press is out, the main button last in
+// the card's row. jsdom, a fake `fetch` whose press answers can be held, a fake panel ctx.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -19,6 +21,7 @@ const NOTES = { id: 'notes', title: 'Notes', rows: [{ label: 'Brief' }] };
 const doc0 = (widgets, extra = {}) => ({ rev: 1, widgets, folded: [], hidden: [], holds: {}, ...extra });
 const held = (state, key = 'plans/build-all') => ({ [key]: { card: CARD, state } });
 const PRESS = `/api/ask/threads/${A}/widgets/plans/buttons/build-all/press`;
+const PRESS_ONE = `/api/ask/threads/${A}/widgets/plans/buttons/one/press`;
 
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 const deferred = () => { let release; const p = new Promise((r) => { release = r; }); return { p, release }; };
@@ -91,14 +94,25 @@ function rig({ docs = {}, press = () => json(200, { cardId: CARD }), pageW = 121
     go: (id) => { state.thread = id; },
   };
 }
+/** A button's face (widget-card.mjs paintButtonFace): its words, the three dots, the clock. */
+const labelOf = (b) => b.querySelector(':scope > span.chat-widget-btn-label');
+const dotsOf = (b) => b.querySelector(':scope > span.chat-widget-btn-dots');
+const clockOf = (b) => b.querySelector(':scope > .chat-widget-btn-ic');
 const ready = (b, label = 'Build all in a row') => {
   assert.equal(b.textContent, label);
+  assert.equal(labelOf(b).textContent, label, 'its words in a span of their own');
+  assert.equal(b.dataset.state, 'ready');
+  assert.equal(b.children.length, 1, 'its words alone: no dots, no clock');
   assert.equal(b.hasAttribute('aria-busy'), false, 'not busy');
   assert.equal(b.hasAttribute('aria-disabled'), false, 'pressable');
   assert.equal(b.disabled, false);
 };
 const busy = (b, label = 'Build all in a row') => {
   assert.equal(b.textContent, label, 'the label stays');
+  assert.equal(b.dataset.state, 'ready', 'its press is out: no hold yet, so its state is still its own');
+  assert.ok(dotsOf(b), 'three dots while the press is out');
+  assert.deepEqual([...b.children], [labelOf(b), dotsOf(b)], 'the dots after the label');
+  assert.equal(dotsOf(b).getAttribute('aria-hidden'), 'true');
   assert.equal(b.getAttribute('aria-busy'), 'true');
   assert.equal(b.getAttribute('aria-disabled'), 'true');
   assert.equal(b.disabled, false, 'focusable (Δ2)');
@@ -106,23 +120,72 @@ const busy = (b, label = 'Build all in a row') => {
 
 test('buttons: the four states', async () => {
   const states = ['ready', 'waiting', 'starting', 'scheduled'];
-  const r = rig({ docs: { [A]: (n) => doc0([TWO], { rev: n, holds: n === 1 ? {} : held(states[n - 1]) }) } });
+  const r = rig({ docs: { [A]: (n) => doc0([TWO], { rev: n, holds: n === 1 || n > states.length ? {} : held(states[n - 1]) }) } });
   r.handle.relayout();
   await settle();
   ready(r.button());
   assert.equal(r.button().className, 'btn btn-primary btn-block');
   ready(r.button('one'), 'Build one');
   assert.equal(r.button('one').className, 'btn btn-block');
-  for (const [n, label] of [[2, 'Waiting for your answer'], [3, 'Starting…'], [4, 'Scheduled']]) {
+  const main = r.button();
+  for (const [n, label] of [[2, 'Waiting for your answer'], [3, 'Starting'], [4, 'Scheduled']]) {
     r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev: n });
     await settle();
     const b = r.button();
+    assert.equal(b, main, `${label}: the same element`);
     assert.equal(b.textContent, label);
+    assert.equal(labelOf(b).textContent, label);
+    assert.equal(b.dataset.state, states[n - 1], `${label}: the state is said in data-state`);
     assert.equal(b.getAttribute('aria-disabled'), 'true', `${label}: not pressable`);
+    assert.equal(b.hasAttribute('aria-busy'), false, `${label}: held by its card, no press is out`);
     assert.equal(b.disabled, false, `${label}: never disabled (Δ2)`);
     assert.equal(b.className, 'btn btn-primary btn-block');
+    // Starting draws three dots after its word (so the word has no "…"); Scheduled a clock before it.
+    assert.equal(!!dotsOf(b), label === 'Starting', `${label}: dots only while it starts`);
+    assert.equal(!!clockOf(b), label === 'Scheduled', `${label}: a clock only while it is scheduled`);
+    if (label === 'Starting') assert.equal(b.lastElementChild, dotsOf(b));
+    if (label === 'Scheduled') assert.equal(b.firstElementChild, clockOf(b));
     ready(r.button('one'), 'Build one');
   }
+  // The hold goes: ready again, its own words alone.
+  r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev: 5 });
+  await settle();
+  assert.equal(r.button(), main);
+  ready(r.button());
+  r.handle.destroy();
+});
+
+test('buttons: the main button stands last in the card\'s row, at the right; each button posts its own press and has its own guard', async () => {
+  const hold = deferred();
+  const r = rig({ docs: { [A]: (n) => doc0([TWO], { rev: n, holds: n >= 2 ? held('waiting', 'plans/one') : {} }) },
+    press: (call) => (call.url === PRESS_ONE ? hold.p : json(200, { cardId: CARD })) });
+  r.handle.relayout();
+  await settle();
+  const row = () => [...r.card().querySelectorAll(':scope > .chat-widget-btns > button')];
+  assert.deepEqual(row().map((b) => [b.dataset.button, b.className]), [['one', 'btn btn-block'], ['build-all', 'btn btn-primary btn-block']],
+    'the widget\'s first button is the main one, and the last in the row');
+  // The first in the row is the second button: a press on it is its own, found by its id and not by its place.
+  r.click(row()[0]);
+  busy(r.button('one'), 'Build one');
+  ready(r.button());
+  // The main one, pressed while the other's press is out: one guard per button, so it posts too.
+  r.click(row()[1]);
+  await settle();
+  assert.deepEqual(r.presses().map((c) => c.url), [PRESS_ONE, PRESS]);
+  assert.deepEqual(r.revealed, [CARD], 'the main button\'s answer');
+  busy(r.button('one'), 'Build one');
+  ready(r.button());
+  hold.release(json(200, { cardId: CARD }));
+  await settle();
+  ready(r.button('one'), 'Build one');
+  assert.deepEqual(r.revealed, [CARD, CARD]);
+  // A hold on the second button alone: it waits, the main one stays ready and in its place.
+  r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev: 2 });
+  await settle();
+  assert.deepEqual(row().map((b) => [b.dataset.button, b.dataset.state]), [['one', 'waiting'], ['build-all', 'ready']]);
+  assert.equal(r.button('one').textContent, 'Waiting for your answer');
+  assert.equal(r.button('one').className, 'btn btn-block', 'the class is kept in every state');
+  ready(r.button());
   r.handle.destroy();
 });
 
@@ -253,9 +316,18 @@ test('buttons: the chip\'s button and the card\'s share one guard', async () => 
   ready(r.button());
   r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev: 2 });
   await settle();
-  assert.equal(r.chipButton().textContent, 'Starting…');
+  // One painter draws the face on the chip and on the card: the same words, the same state, the same dots.
+  for (const b of [r.chipButton(), r.button()]) {
+    assert.equal(b.textContent, 'Starting');
+    assert.equal(b.dataset.state, 'starting');
+    assert.deepEqual([...b.children], [labelOf(b), dotsOf(b)], 'its word, then three dots');
+    assert.equal(dotsOf(b).children.length, 3);
+    assert.equal(b.getAttribute('aria-disabled'), 'true');
+    assert.equal(b.hasAttribute('aria-busy'), false);
+  }
+  assert.equal(r.chipButton(), cb, 'the chip\'s button is the same element through every state');
   assert.equal(r.chipButton().className, 'btn btn-sm', 'no longer primary once held');
-  assert.equal(r.chipButton().getAttribute('aria-disabled'), 'true');
+  assert.equal(r.button().className, 'btn btn-primary btn-block', 'the card\'s keeps its class');
   r.click(r.chipButton());
   await settle();
   assert.equal(n, 1, 'a held chip button posts nothing');
@@ -341,14 +413,17 @@ test('buttons: a state change is announced; a new widget once; rows that move sa
   r.handle.destroy();
 });
 
-test('buttons: the tab order of a card: fold, ×, the rows that open, the buttons', async () => {
+test('buttons: the tab order of a card: fold, ×, the rows that open, the buttons as they stand in their row (the main one last, at the right)', async () => {
   const r = rig({ docs: { [A]: doc0([TWO]) } });
   r.handle.relayout();
   await settle();
   const focusable = [...r.card().querySelectorAll('button, [tabindex]')].filter((el) => !el.closest('[hidden]') && el.tabIndex >= 0);
   assert.deepEqual(focusable.map((el) => el.getAttribute('aria-label') || el.querySelector('.chat-widget-name')?.textContent || el.textContent), [
-    'Plans', 'Hide Plans', 'Open p1t1-plan.md', 'Open p1t2-plan.md', 'Build all in a row', 'Build one',
+    'Plans', 'Hide Plans', 'Open p1t1-plan.md', 'Open p1t2-plan.md', 'Build one', 'Build all in a row',
   ]);
   assert.ok(focusable[0].classList.contains('chat-widget-fold'));
+  // The figure between the head and the rows holds nothing to stop on.
+  assert.equal(r.card().querySelector('.chat-widget-hero').querySelectorAll('button, a, [tabindex]').length, 0);
+  assert.ok(focusable.slice(-2).every((el) => el.parentElement.classList.contains('chat-widget-btns')));
   r.handle.destroy();
 });

@@ -1,6 +1,8 @@
 // test/ui-chat-widgets-chip.test.mjs — the chip, the sheet and the head's button of a chat's widgets (plan 02 C11, C13,
 // 02-3): where the column has no room the cards fold into one strip above the message box; a press opens the same
 // aside as a sheet over the page; the chat head's Widgets button closes the column for this chat and opens it again.
+// The sheet's first focus is the first run's fold (the top row of its run card: a group has no fold button of its own),
+// else the first widget's; the chip's button wears the card button's face (widget-card.mjs paintButtonFace).
 // jsdom, a fake `fetch`, a fake `storage` and a fake panel ctx with the panel's slots (scrim, chip, head).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,6 +19,7 @@ const BUILD = { id: 'build', title: 'Build', rows: [{ label: 'Compile', state: '
 const PLANS = { id: 'plans', title: 'Plans', rows: [{ label: 'One', state: 'done' }] };
 const doc0 = (widgets, extra = {}) => ({ rev: 1, widgets, folded: [], hidden: [], holds: {}, ...extra });
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+const deferred = () => { let release; const p = new Promise((r) => { release = r; }); return { p, release }; };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 4) => { for (let i = 0; i < n; i++) await tick(); };
 
@@ -26,9 +29,10 @@ function memStorage(seed = {}) {
   return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: (k) => { m.delete(k); }, m };
 }
 
-/** The panel's page with every slot of the widgets (C7), a fake ctx and the column mounted on it. */
+/** The panel's page with every slot of the widgets (C7), a fake ctx and the column mounted on it. `post(call)` answers
+ *  each POST (a 200 by default); `other(url)` any GET that is neither the widgets nor the follows read. */
 function rig({ docs = {}, pageW = 1056, chatsW = 340, thread = A, host = 'page', storage = memStorage(), winW = 1440, follows = {},
-  runStore = null, now = () => 1_000_000 } = {}) {
+  runStore = null, now = () => 1_000_000, post = () => json(200, { rev: 2 }), other = () => null } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div class="chat-page" data-chat-page data-widgets="none">'
     + '<aside class="chat-history"></aside><div class="chat-convo"><header class="chat-head"><button class="opener-elsewhere">x</button>'
     + '<span class="chat-widgets-head"></span></header>'
@@ -49,11 +53,13 @@ function rig({ docs = {}, pageW = 1056, chatsW = 340, thread = A, host = 'page',
   const calls = [];
   const fetch = async (url, opts = {}) => {
     const method = (opts.method || 'GET').toUpperCase();
-    calls.push({ url: String(url), method, body: opts.body ? JSON.parse(opts.body) : null });
-    if (method === 'POST') return json(200, { rev: 2 });
+    const call = { url: String(url), method, body: opts.body ? JSON.parse(opts.body) : null };
+    calls.push(call);
+    if (method === 'POST') return post(call);
     const fid = String(url).match(/^\/api\/ask\/threads\/(ask_[0-9a-f]{8})\/follows$/)?.[1];
     if (fid) return json(200, { follows: follows[fid] || [] });   // the runs the chat follows (C10): none by default
     const id = String(url).match(/^\/api\/ask\/threads\/(ask_[0-9a-f]{8})\/widgets$/)?.[1];
+    if (!id && other(call.url)) return other(call.url);
     return json(200, docs[id] || doc0([]));
   };
   const state = { thread, host, chats: 0 };
@@ -149,7 +155,12 @@ test('chip: a followed run counts as a card and comes first: its mark, its title
   assert.equal(r.chip.querySelector('.btn'), null, 'a group first: no button in the chip');
   r.press(open);
   assert.equal(r.sheet(), true);
-  assert.equal(r.doc.activeElement, r.column.querySelector(':scope > .chat-run-group .chat-run-group-fold'), 'the group\'s fold button');
+  // The group has no fold button of its own: its fold is the top row of the run's card, the run's name.
+  const fold = r.column.querySelector(':scope > .chat-run-group > section.chat-run-card h3.chat-run-title > button.chat-run-fold');
+  assert.ok(fold, 'the run card\'s top row');
+  assert.equal(fold.querySelector('.chat-run-name').textContent, 'Team invites');
+  assert.equal(r.doc.activeElement, fold, 'the first focus: the group\'s fold, before any widget\'s');
+  assert.equal(r.column.querySelector('.chat-run-group-fold'), null, 'no fold button outside the card');
   r.handle.destroy();
   // With no follow, the chip is the first widget's again, button and all.
   const r2 = rig({ docs: { [A]: doc0([GO, PLANS]) } });
@@ -157,7 +168,109 @@ test('chip: a followed run counts as a card and comes first: its mark, its title
   await settle();
   assert.equal(r2.open().querySelector('.chat-widgets-chip-title').textContent, 'Go');
   assert.equal(r2.chip.querySelector('.btn')?.textContent, 'Start');
+  assert.equal(r2.chip.querySelector('.btn > .chat-widget-btn-label')?.textContent, 'Start', 'the label in its own span');
   r2.handle.destroy();
+});
+
+test('chip: the sheet\'s first focus is the run\'s fold even before the run\'s facts come, and while its group is folded', async () => {
+  const follow = { key: 'card:card_1a2b3c4d', kind: 'run', run: 'deadbeef', liveId: null, sequence: null, title: 'Team invites',
+    project: 'worca', origin: 'card', cardId: 'card_1a2b3c4d', ended: false, at: '2026-12-05T11:00:00.000Z' };
+  // The run's read never answers: the card is its top row alone, and that row is the fold.
+  const read = deferred();
+  const r = rig({ docs: { [A]: doc0([PLANS]) }, follows: { [A]: [follow] }, other: (url) => (url === '/api/ask/runs/deadbeef' ? read.p : null) });
+  r.handle.relayout();
+  await settle();
+  assert.equal(r.page.dataset.widgets, 'chip');
+  const card = r.column.querySelector(':scope > .chat-run-group > section.chat-run-card');
+  assert.ok(card, 'the card is in the group before its facts');
+  assert.equal(card.dataset.empty, 'true');
+  r.press(r.open());
+  assert.equal(r.sheet(), true);
+  assert.equal(r.doc.activeElement, card.querySelector('.chat-run-fold'), 'the fold of a card with no facts yet');
+  r.handle.closeSheet();
+  r.handle.destroy();
+  // A folded group: the fold is still the first focus, never a widget hidden under it or the loose card after it.
+  const about = { id: 'about', title: 'About', about: { run: 'deadbeef' }, rows: [{ label: 'One' }] };
+  const r2 = rig({ docs: { [A]: { ...doc0([about, PLANS]), groupFold: { 'card:card_1a2b3c4d': 'folded' } } }, follows: { [A]: [follow] },
+    other: (url) => (url === '/api/ask/runs/deadbeef' ? json(404, { error: 'not found' }) : null) });
+  r2.handle.relayout();
+  await settle();
+  const g = r2.column.querySelector(':scope > .chat-run-group');
+  assert.equal(g.dataset.folded, 'true');
+  assert.equal(g.querySelector(':scope > section.chat-widget').hidden, true, 'the docked widget is hidden');
+  r2.press(r2.open());
+  const fold2 = g.querySelector('.chat-run-fold');
+  assert.equal(fold2.getAttribute('aria-expanded'), 'false');
+  assert.equal(r2.doc.activeElement, fold2);
+  r2.handle.destroy();
+});
+
+test('chip: the button\'s face is the card button\'s: its words in a span, data-state, three dots while it starts or its press is out, a clock while scheduled', async () => {
+  const GO = { id: 'go', title: 'Go', rows: [{ label: 'One' }], buttons: [{ id: 'start', label: 'Start' }, { id: 'later', label: 'Later' }] };
+  const held = (state) => ({ 'go/start': { card: 'card_1a2b3c4d', state } });
+  const docs = { [A]: doc0([GO]) };
+  let gate = deferred();
+  const r = rig({ docs, post: () => gate.p });
+  r.handle.relayout();
+  await settle();
+  const btn = () => r.chip.querySelector(':scope > button.btn');
+  /** The button as it reads: its class, its state, its parts in order, its words, and whether it can be pressed. */
+  const face = () => {
+    const b = btn();
+    return { cls: b.className, state: b.dataset.state, parts: [...b.children].map((n) => n.className.split(' ').at(-1)),
+      label: b.querySelector(':scope > .chat-widget-btn-label').textContent, text: b.textContent,
+      off: b.getAttribute('aria-disabled'), busy: b.getAttribute('aria-busy') };
+  };
+  const first = btn();
+  assert.ok(first, 'the first widget\'s first button');
+  assert.equal(first.type, 'button');
+  assert.equal(first.dataset.button, 'start');
+  assert.equal(r.chip.lastElementChild, first, 'after the chip\'s left part');
+  assert.deepEqual(face(), { cls: 'btn btn-sm btn-primary', state: 'ready', parts: ['chat-widget-btn-label'], label: 'Start', text: 'Start',
+    off: null, busy: null }, 'ready: its own label, primary');
+  // Its press is out: three dots after the words, and it cannot be pressed again. It stays ready and primary.
+  r.press(first);
+  assert.deepEqual(face(), { cls: 'btn btn-sm btn-primary', state: 'ready', parts: ['chat-widget-btn-label', 'chat-widget-btn-dots'],
+    label: 'Start', text: 'Start', off: 'true', busy: 'true' }, 'busy');
+  const dots = btn().querySelector(':scope > .chat-widget-btn-dots');
+  assert.equal(dots.getAttribute('aria-hidden'), 'true', 'the dots are not read');
+  assert.equal(dots.children.length, 3);
+  assert.equal(btn(), first, 'the same button, repainted');
+  gate.release(json(200, {}));
+  await settle();
+  assert.deepEqual(face(), { cls: 'btn btn-sm btn-primary', state: 'ready', parts: ['chat-widget-btn-label'], label: 'Start', text: 'Start',
+    off: null, busy: null }, 'answered: ready again, the dots gone');
+  // The hold comes with the next signal: each held state has its words, and is no longer primary.
+  const hold = async (state, rev) => {
+    docs[A] = doc0([GO], { rev, holds: state ? held(state) : {} });
+    r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev });
+    await settle();
+    return face();
+  };
+  assert.deepEqual(await hold('starting', 2), { cls: 'btn btn-sm', state: 'starting', parts: ['chat-widget-btn-label', 'chat-widget-btn-dots'],
+    label: 'Starting', text: 'Starting', off: 'true', busy: null }, 'starting: the dots say it moves, no "…" in the words');
+  assert.deepEqual(await hold('scheduled', 3), { cls: 'btn btn-sm', state: 'scheduled', parts: ['chat-widget-btn-ic', 'chat-widget-btn-label'],
+    label: 'Scheduled', text: 'Scheduled', off: 'true', busy: null }, 'scheduled: a clock before the words');
+  assert.ok(btn().querySelector(':scope > .chat-widget-btn-ic svg'), 'the clock is an icon');
+  assert.deepEqual(await hold('waiting', 4), { cls: 'btn btn-sm', state: 'waiting', parts: ['chat-widget-btn-label'],
+    label: 'Waiting for your answer', text: 'Waiting for your answer', off: 'true', busy: null }, 'waiting: words alone');
+  // A held button posts nothing.
+  const posts = () => r.calls.filter((c) => c.method === 'POST').length;
+  const before = posts();
+  r.press(btn());
+  await settle();
+  assert.equal(posts(), before, 'held: no press is posted');
+  assert.deepEqual(await hold(null, 5), { cls: 'btn btn-sm btn-primary', state: 'ready', parts: ['chat-widget-btn-label'], label: 'Start', text: 'Start',
+    off: null, busy: null }, 'the hold gone: ready and primary again');
+  assert.equal(btn(), first, 'one button through every state');
+  // The card's own first button reads the same (one face for both), and it is drawn last in its row.
+  r.width.page = 1216;
+  r.handle.relayout();
+  assert.equal(r.page.dataset.widgets, 'column');
+  const cardBtns = [...r.column.querySelectorAll('section.chat-widget[data-widget="go"] .chat-widget-btns > button')];
+  assert.deepEqual(cardBtns.map((b) => [b.dataset.button, b.dataset.state, b.querySelector(':scope > .chat-widget-btn-label').textContent]),
+    [['later', 'ready', 'Later'], ['start', 'ready', 'Start']], 'the main button last');
+  r.handle.destroy();
 });
 
 test('chip: a group\'s clock stands still while the sheet is closed, and ticks while it is open', async (t) => {
