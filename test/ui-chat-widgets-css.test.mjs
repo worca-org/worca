@@ -65,7 +65,7 @@ test('css: tokens only, no left edge, no !important; the grey scale and the one 
   const OWN_INK = ['.chat-widget-btn-dots > span', '.chat-widgets-toggle[aria-pressed="true"] rect'];
   // The colours a widget rule may use: ink and its quiet steps, the page and the card, one line, the hover and the
   // scrim, and the cards' own accent and greys (--cwg-*).
-  const COLOURS = new Set(['--ink', '--ink-2', '--on-ink', '--bg', '--panel', '--line-2', '--hover', '--scrim-soft',
+  const COLOURS = new Set(['--ink', '--ink-2', '--on-ink', '--panel', '--line-2', '--hover', '--scrim-soft',
     '--cwg-accent', '--cwg-on-accent', '--cwg-accent-ink', '--cwg-accent-text', '--cwg-accent-bg', '--cwg-fill', '--cwg-mid', '--cwg-ink-3']);
   const used = new Set();
   for (const r of RULES) {
@@ -114,14 +114,15 @@ test('css: the column takes WIDGETS_COLUMN_W (320px): its own width and the conv
   assert.match(shown, new RegExp(`(?:^|;)margin:${h}px ${bar}px 0 0;`), 'under the head, the scrollbar\'s gutter free at its right');
   assert.match(shown, /(?:^|;)position:relative;/, 'over the scrollport\'s empty right part, so the cards take the pointer');
   assert.doesNotMatch(shown, /z-index/, 'no z-index: the conversation\'s popovers stay above it');
-  assert.match(shown, /(?:^|;)border-radius:var\(--r-widget\) var\(--r-widget\) 0 0;/, 'its two top corners are the cards\' corner');
+  assert.doesNotMatch(shown, /border-radius|background/, 'no tray behind the cards: the column is no shape of its own');
   assert.match(col, /(?:^|;)padding:12px 0;/, '12px between the head and the first group, and under the last');
   assert.doesNotMatch(col, /margin|position/, 'the sheet\'s aside keeps neither');
   assert.match(col, /(?:^|;)gap:10px;/);
   assert.match(col, /(?:^|;)overflow-y:auto;/);
-  // Its ground is the page's, so the cards (--panel) stand on it as tiles.
-  assert.match(col, /(?:^|;)background:var\(--bg\);/);
-  assert.notEqual(token('--bg'), token('--panel'), 'a card and its ground are two colours');
+  // Its ground is the conversation's own (the owner's call, 2026-12-09: no grey behind the cards), so a card is drawn
+  // by its line, not by a ground of another colour.
+  assert.match(col, /(?:^|;)background:var\(--panel\);/);
+  assert.doesNotMatch(part.replace(/\/\*[\s\S]*?\*\//g, ''), /var\(--bg\)/, 'the page\'s grey is nowhere in the part');
 });
 
 test('css: beside the column the head runs on to the page\'s right edge and the scrollbar sits right of the widgets; the text column stays centred', () => {
@@ -139,17 +140,17 @@ test('css: beside the column the head runs on to the page\'s right edge and the 
   assert.ok(reach.every((r) => r.sel.startsWith('.chat-page[data-widgets="column"] ')));
 });
 
-test('css: the card is a square tile: --panel, the one large corner, no line and no shadow, 288px wide and 340px high at least', () => {
+test('css: the card is a square tile: --panel with a 1px --line-2 line (it stands on the same --panel), the one large corner, no shadow, 288px wide and 340px high at least', () => {
   const card = body('.chat-widget');
   assert.match(card, /(?:^|;)background:var\(--panel\);/);
   assert.match(card, /(?:^|;)color:var\(--ink\);/);
-  assert.doesNotMatch(card, /(?:^|;)border(?:-(?:top|right|bottom|left|width|style|color))?:/, 'no line: the card stands on the column\'s ground');
+  assert.match(card, /(?:^|;)border:1px solid var\(--line-2\);/, 'the line draws the card on a ground of its own colour');
   assert.doesNotMatch(card, /outline|box-shadow/);
   assert.match(card, /(?:^|;)border-radius:var\(--r-widget\);/, 'the one large corner (36px)');
   assert.match(card, /(?:^|;)min-height:340px;/, 'the picture\'s ratio at its width; taller when its rows need it');
   assert.doesNotMatch(card, /(?:^|;)(?:height|max-height):/, 'a floor, never a fixed height');
   assert.match(card, /(?:^|;)margin:0 9px;/, 'a loose card is as wide as one inside a run group');
-  assert.match(card, /(?:^|;)padding:24px 26px;/);
+  assert.match(card, /(?:^|;)padding:23px 25px;/, '24px 26px to the card\'s edge, its 1px line counted');
   assert.match(card, /(?:^|;)box-sizing:border-box;/, 'the 340px hold the padding');
   assert.match(card, /(?:^|;)display:flex;/);
   assert.match(card, /(?:^|;)flex-direction:column;/);
@@ -185,7 +186,7 @@ test('css: the card is a square tile: --panel, the one large corner, no line and
   // Folded: the head alone (the name in ink, 600), the chevron turned, no floor.
   const folded = body('.chat-widget[data-folded]');
   assert.match(folded, /(?:^|;)min-height:0;/, 'a folded card is as high as its head');
-  assert.match(folded, /(?:^|;)padding:16px 20px;/);
+  assert.match(folded, /(?:^|;)padding:15px 19px;/);
   assert.ok(place('.chat-widget[data-folded]') > place('.chat-widget'), 'after the card\'s own rule');
   const foldedName = body('.chat-widget[data-folded] .chat-widget-fold');
   assert.match(foldedName, /(?:^|;)font-weight:600;/);
@@ -408,7 +409,7 @@ test('css: the buttons are one row of 48px pills at the card\'s foot: the main o
   assert.match(body('.chat-widget-btn-dots > span:nth-child(3)'), /^animation-delay:\.5s;?$/);
   assert.match(body('.chat-widget-btn-ic'), /^flex:none;?$/);
   // A folded card keeps its buttons under its head.
-  assert.match(body('.chat-widget[data-folded][data-btns]'), /^padding-bottom:18px;?$/);
+  assert.match(body('.chat-widget[data-folded][data-btns]'), /^padding-bottom:17px;?$/);
 });
 
 /** A selector's weight, in classes: each class, attribute and pseudo-class is one; `:is()`, `:not()` and `:has()` weigh
@@ -480,7 +481,7 @@ test('css: the sheet floats with --shadow-sheet and a scrim', () => {
   assert.match(sheet, /(?:^|;)width:min\(320px,88%\);/);
   const side = Number(body('.chat-widget').match(/(?:^|;)margin:0 (\d+)px;/)[1]);
   assert.equal(320 - 2 * 7 - 2 * side, CARD_W);
-  assert.doesNotMatch(sheet, /background/, 'the column\'s own ground (--bg) under the cards');
+  assert.doesNotMatch(sheet, /background/, 'the column\'s own ground (--panel) under the cards');
   assert.match(body('.chat-widgets-scrim'), /^display:none;?$/, 'no scrim unless the sheet is open');
   const scrim = body('.chat-page[data-widgets-sheet="open"] .chat-widgets-scrim:not([hidden])');
   assert.match(scrim, /(?:^|;)display:block;/);
@@ -500,8 +501,8 @@ test('css: the chip is one 52px pill capped at the text column, its button a 40p
   assert.match(chip, /(?:^|;)display:flex;/);
   assert.match(chip, /(?:^|;)min-height:52px;/);
   assert.match(chip, /(?:^|;)border-radius:var\(--r-pill\);/);
-  assert.match(chip, /(?:^|;)background:var\(--bg\);/, 'on the conversation\'s ground its fill is the page\'s grey');
-  assert.doesNotMatch(chip, /(?:^|;)border:/, 'no line, as the cards');
+  assert.match(chip, /(?:^|;)background:var\(--panel\);/, 'a card\'s kin: the conversation\'s own ground');
+  assert.match(chip, /(?:^|;)border:1px solid var\(--line-2\);/, 'and a card\'s line');
   // Its left part opens the sheet: the whole pill's height less the chip's edge, with no box of its own.
   const open = body('.chat-widgets-chip-open');
   assert.match(open, /(?:^|;)flex:1 1 auto;/);
@@ -524,18 +525,16 @@ test('css: the chip is one 52px pill capped at the text column, its button a 40p
   assert.match(body('.chat-widgets-chip-mark'), /(?:^|;)width:22px;height:22px;/);
   assert.match(body('.chat-widgets-chip-mark:empty'), /^display:none;?$/);
   assert.ok(MARKS.includes('.chat-widgets-chip-mark'));
-  // The first card's button: a 40px pill, the accent while it is ready (the column gives it .btn-primary then), the
-  // tint while it starts (one rule for the card and the chip) and, while it is held, the card's colour: the raised grey
-  // is the chip's own grey in light, so a held button would have no shape on it.
+  // The first card's button: a 40px pill, the accent while it is ready (the column gives it .btn-primary then), and
+  // the card's grey and tint while it is held or starts (one rule for the card and the chip): the chip is --panel, so
+  // the raised grey shows on it.
   const btn = body('.chat-widgets-chip > .btn');
   assert.match(btn, /(?:^|;)height:40px;/);
   assert.match(btn, /(?:^|;)flex:none;/);
   assert.match(btn, /(?:^|;)border:0;/);
   assert.match(btn, /(?:^|;)border-radius:var\(--r-pill\);/);
-  assert.match(btn, /(?:^|;)background:var\(--panel\);/);
-  const CHIP_HELD = '.chat-widgets-chip > .btn[aria-disabled="true"]:not([data-state="starting"]):not([aria-busy="true"])';
-  assert.match(body(CHIP_HELD), /^background:var\(--panel\);?$/);
-  assert.ok(weight(CHIP_HELD) > weight(':is(.chat-widget-btns,.chat-widgets-chip) > .btn[aria-disabled="true"]'), 'it outranks the shared held grey');
+  assert.match(btn, /(?:^|;)background:var\(--cwg-fill\);/);
+  assert.equal(RULES.some((r) => r.sel.startsWith('.chat-widgets-chip > .btn[aria-disabled')), false, 'no held look of the chip\'s own');
   assert.match(btn, /(?:^|;)font-weight:600;/);
   const main = body('.chat-widgets-chip > .btn-primary');
   assert.match(main, /(?:^|;)background:var\(--cwg-accent\);/);

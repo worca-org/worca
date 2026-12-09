@@ -1,15 +1,15 @@
 /* Chat flow C11, C12: the runs a chat follows, in the widget column (docs/design-system.md › Chat widgets; the square
    cards of the redesign, 2026-12-09). Each followed run is a group with no outline, fill, corner or head of its own: it
    holds the run's card (chat/run-card-view.mjs) and the widgets about that run, 9px in at the sides and 10px apart, as
-   every card in the column is. The card is a widget card: --panel on the column's --bg, the one large corner
-   (--r-widget), no line, no shadow, 340px high at least. Its top row is the run's name (the fold button) and the clock;
+   every card in the column is. The card is a widget card: --panel with a 1px --line-2 line, the one large corner
+   (--r-widget), no shadow, 340px high at least. Its top row is the run's name (the fold button) and the clock;
    then the state in the large type, its sub-line, the run page's own status line in the cards' colours, and at its foot
    who works, the newest file and the actions as 48px pills. One accent (--cwg-accent) means now; done is grey, failed is
    ink. Its checks are cells of their own (.chat-cells): the status line's .rl-cell is scoped to .rl. Tokens only. */
 .chat-run-group{flex:none;display:flex;flex-direction:column;gap:10px;padding:0 9px;}
 /* A docked widget is the card's width: the group's 9px padding is its inset, not the loose card's own 9px margin. */
 .chat-run-group > .chat-widget{margin:0;}
-.chat-run-card{flex:none;display:flex;flex-direction:column;min-width:0;min-height:340px;box-sizing:border-box;padding:24px 26px;border-radius:var(--r-widget);background:var(--panel);color:var(--ink);}
+.chat-run-card{flex:none;display:flex;flex-direction:column;min-width:0;min-height:340px;box-sizing:border-box;padding:23px 25px;border:1px solid var(--line-2);border-radius:var(--r-widget);background:var(--panel);color:var(--ink);}
 .chat-run-top{display:flex;align-items:center;gap:8px;min-height:24px;}
 .chat-run-title{flex:1 1 auto;min-width:0;margin:0;font-size:var(--fs-body);line-height:18px;font-weight:500;}
 .chat-run-fold{display:flex;align-items:center;gap:6px;width:100%;min-width:0;min-height:24px;padding:0;border:0;border-radius:var(--r-sm);background:none;color:var(--ink-2);font:inherit;text-align:left;cursor:pointer;}
@@ -110,7 +110,7 @@
 .chat-run-card[data-state="failed"] .chat-run-act-open:hover:not(:disabled){background-color:var(--ink);opacity:.9;}
 /* Folded (and while the run's facts have not come): one 64px row, the state's mark, the name in ink, the state's short
    word and the chevron turned. The whole row is the fold button. */
-.chat-run-card:is([data-folded],[data-empty]){min-height:64px;justify-content:center;padding:0 16px;}
+.chat-run-card:is([data-folded],[data-empty]){min-height:64px;justify-content:center;padding:0 15px;}
 .chat-run-card:is([data-folded],[data-empty]) .chat-run-fold{gap:10px;min-height:64px;font-size:var(--fs-body);line-height:20px;font-weight:600;color:var(--ink);}
 .chat-run-card:is([data-folded],[data-empty]) .chat-run-name{flex:1 1 auto;}
 /* The avatar of a run's agent in the live strip (chat/live-strip.mjs): the step's own family tint, as .rl-ava draws it. */

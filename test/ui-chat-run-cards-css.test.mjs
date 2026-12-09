@@ -93,11 +93,11 @@ test('css: the group has no outline, corner, fill or head of its own (the head\'
   has(body('.chat-run-group > .chat-widget'), 'margin:0');
 });
 
-test('css: the run\'s card is a square widget card: --panel, no border and no shadow, the one large corner (--r-widget) on its bare rule, 340px high at least, 24px 26px in', () => {
+test('css: the run\'s card is a square widget card: --panel with a 1px --line-2 line (the column is --panel too), no shadow, the one large corner (--r-widget) on its bare rule, 340px high at least, 24px 26px in with its line', () => {
   const c = body('.chat-run-card');
-  for (const d of ['background:var(--panel)', 'border-radius:var(--r-widget)', 'min-height:340px', 'padding:24px 26px', 'box-sizing:border-box',
-    'display:flex', 'flex-direction:column', 'color:var(--ink)']) has(c, d);
-  lacks(c, ['border', 'outline', 'box-shadow'], 'no line around the card, no shadow under it (it was 1px --line-2 with the 12px corner)');
+  for (const d of ['background:var(--panel)', 'border:1px solid var(--line-2)', 'border-radius:var(--r-widget)', 'min-height:340px', 'padding:23px 25px',
+    'box-sizing:border-box', 'display:flex', 'flex-direction:column', 'color:var(--ink)']) has(c, d);
+  lacks(c, ['outline', 'box-shadow'], 'no shadow under the card');
   assert.doesNotMatch(c, /(?:^|;)gap:/, 'each part sets its own space above it');
   // Nothing else gives a card a corner, a line or another fill: a state changes its Open button, never the card.
   for (const r of RULES.filter((x) => /^\.chat-run-card(?:\[[^\]]*\]|:is\([^)]*\))*$/.test(x.sel) && x.sel !== '.chat-run-card')) {
@@ -261,7 +261,7 @@ test('css: the actions are 48px pills at the card\'s foot (the result\'s row is 
 
 test('css: folded, and while the run\'s facts have not come, the card is one 64px row with the same corner; the whole row is the fold button and the name takes the room', () => {
   const small = body('.chat-run-card:is([data-folded],[data-empty])');
-  for (const d of ['min-height:64px', 'justify-content:center', 'padding:0 16px']) has(small, d);
+  for (const d of ['min-height:64px', 'justify-content:center', 'padding:0 15px']) has(small, d);
   const fold = body('.chat-run-card:is([data-folded],[data-empty]) .chat-run-fold');
   for (const d of ['min-height:64px', 'font-weight:600', 'color:var(--ink)']) has(fold, d);
   has(body('.chat-run-card:is([data-folded],[data-empty]) .chat-run-name'), 'flex:1 1 auto');

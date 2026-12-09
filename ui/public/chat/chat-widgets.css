@@ -3,13 +3,14 @@
    redesign, 2026-12-09). The column is a child of .chat-page after .chat-convo, shown while the page says
    data-widgets="column" (chat/widgets-column.mjs). It takes WIDGETS_COLUMN_W (320px, chat/widgets-layout.mjs): its own
    306px and, at its right, the 14px of the conversation's scrollbar (--chat-scrollbar-w). It starts under the chat head's
-   52px row; its ground is the page's (--bg), so the cards (--panel) stand on it as tiles: 12px above the first and below
+   52px row and has the conversation's own ground (--panel: no tray of another colour behind the cards, the owner's call,
+   2026-12-09), so a card is --panel too and a 1px --line-2 line draws its shape: 12px above the first and below
    the last, 10px between them, 9px at each side, so every card is 288px wide. A card is 340px high at least (the
-   picture's ratio) and grows with its rows; it has the one large corner (--r-widget), no line and no shadow. One accent,
+   picture's ratio) and grows with its rows; it has the one large corner (--r-widget) and no shadow. One accent,
    orange (--cwg-accent), means now: a working mark, the step's bubble, the main button. Done is grey, failed is ink.
    Tokens only. */
-.chat-widgets{display:none;flex:0 0 306px;width:306px;min-width:0;min-height:0;box-sizing:border-box;flex-direction:column;gap:10px;padding:12px 0;overflow-y:auto;background:var(--bg);}
-.chat-page[data-widgets="column"] .chat-widgets{display:flex;position:relative;margin:52px 14px 0 0;border-radius:var(--r-widget) var(--r-widget) 0 0;}
+.chat-widgets{display:none;flex:0 0 306px;width:306px;min-width:0;min-height:0;box-sizing:border-box;flex-direction:column;gap:10px;padding:12px 0;overflow-y:auto;background:var(--panel);}
+.chat-page[data-widgets="column"] .chat-widgets{display:flex;position:relative;margin:52px 14px 0 0;}
 /* Beside the column the chat head runs on over it, to the page's right edge, and the conversation's scrollbar sits at
    that edge, right of the widgets. The conversation keeps its own box (its width is still the measure of the composer
    and of every container query): only its head and its scrollport reach 320px past it, and the scrollport pads the same
@@ -18,7 +19,7 @@
 .chat-page[data-widgets="column"] .chat-convo{overflow:visible;}
 .chat-page[data-widgets="column"] .chat-head{margin-right:-320px;}
 .chat-page[data-widgets="column"] .chat-convo > .ask-transcript{margin-right:-320px;padding-right:340px;}
-.chat-widget{flex:none;display:flex;flex-direction:column;min-width:0;min-height:340px;box-sizing:border-box;margin:0 9px;padding:24px 26px;border-radius:var(--r-widget);background:var(--panel);color:var(--ink);}
+.chat-widget{flex:none;display:flex;flex-direction:column;min-width:0;min-height:340px;box-sizing:border-box;margin:0 9px;padding:23px 25px;border:1px solid var(--line-2);border-radius:var(--r-widget);background:var(--panel);color:var(--ink);}
 /* The head: the card's name is its fold button, in the quiet ink, with the chevron; the × beside it. */
 .chat-widget-head{display:flex;align-items:center;gap:8px;min-height:24px;}
 .chat-widget-title{flex:1 1 auto;min-width:0;margin:0;font-size:var(--fs-body);line-height:18px;font-weight:500;}
@@ -97,8 +98,8 @@ button.chat-widget-more{padding-left:40px;}
 .chat-widget-btn-dots > span:nth-child(2){animation-delay:.25s;}
 .chat-widget-btn-dots > span:nth-child(3){animation-delay:.5s;}
 /* Folded: the head alone (the name in ink, the sub-line, the chevron turned), and the buttons, which stay. */
-.chat-widget[data-folded]{min-height:0;padding:16px 20px;}
-.chat-widget[data-folded][data-btns]{padding-bottom:18px;}
+.chat-widget[data-folded]{min-height:0;padding:15px 19px;}
+.chat-widget[data-folded][data-btns]{padding-bottom:17px;}
 .chat-widget[data-folded] .chat-widget-fold{font-size:var(--fs-body);line-height:20px;font-weight:600;color:var(--ink);}
 :is(.chat-widget,.chat-run-card)[data-folded] :is(.chat-widget-chev,.chat-run-chev){transform:rotate(-90deg);}
 /* A written row's picture (chat flow C20, chat/widget-pieces.mjs) is the card's figure: its box is the row's first part,
@@ -146,10 +147,10 @@ button.chat-widget-more{padding-left:40px;}
 .chat-widgets-scrim{display:none;}
 .chat-page[data-widgets-sheet="open"] .chat-widgets-scrim:not([hidden]){display:block;position:absolute;inset:0;z-index:5;background:var(--scrim-soft);}
 /* The chip (C11, D13): one 52px pill in the dock above the queue, capped at the text column as the queue and the composer
-   box are; a direct child of .ask-composer, so it rides the dock's pointer rule (chat-shell.css). It stands on the
-   conversation's own ground, so its fill is the page's grey (--bg): the first card's mark, its title, "+N" and, at its
+   box are; a direct child of .ask-composer, so it rides the dock's pointer rule (chat-shell.css). It is a card's kin:
+   --panel with the 1px --line-2 line: the first card's mark, its title, "+N" and, at its
    right edge, the first card's button as a 40px pill. */
-.chat-widgets-chip{width:100%;max-width:var(--ask-col-max);margin:0 auto 6px;box-sizing:border-box;display:flex;align-items:center;gap:8px;min-height:52px;padding:0 6px 0 6px;border-radius:var(--r-pill);background:var(--bg);}
+.chat-widgets-chip{width:100%;max-width:var(--ask-col-max);margin:0 auto 6px;box-sizing:border-box;display:flex;align-items:center;gap:8px;min-height:52px;padding:0 5px;border:1px solid var(--line-2);border-radius:var(--r-pill);background:var(--panel);}
 .chat-widgets-chip-open{display:flex;align-items:center;gap:10px;flex:1 1 auto;min-width:0;min-height:40px;padding:0 12px;box-sizing:border-box;border:0;border-radius:var(--r-pill);background:none;color:var(--ink);font:inherit;font-size:var(--fs-body);line-height:20px;text-align:left;cursor:pointer;}
 .chat-widgets-chip-open:hover{background:var(--hover);}
 .chat-widgets-chip-open:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
@@ -157,11 +158,9 @@ button.chat-widget-more{padding-left:40px;}
 .chat-widgets-chip-mark:empty{display:none;}
 .chat-widgets-chip-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;}
 .chat-widgets-chip-more{flex:none;margin-left:auto;font-size:var(--fs-meta);font-weight:500;color:var(--cwg-ink-3);font-variant-numeric:tabular-nums;}
-.chat-widgets-chip > .btn{flex:none;height:40px;padding:0 16px;gap:8px;border:0;border-radius:var(--r-pill);background:var(--panel);color:var(--ink);font-size:var(--fs-body);font-weight:600;}
+.chat-widgets-chip > .btn{flex:none;height:40px;padding:0 16px;gap:8px;border:0;border-radius:var(--r-pill);background:var(--cwg-fill);color:var(--ink);font-size:var(--fs-body);font-weight:600;}
 .chat-widgets-chip > .btn-primary{background:var(--cwg-accent);color:var(--cwg-on-accent);}
 .chat-widgets-chip > .btn-primary:hover:not(:disabled):not([aria-disabled="true"]){background-color:var(--cwg-accent);opacity:.9;}
-/* On the chip a held button is the card's colour (--panel): the raised grey would not show on the chip's own grey. */
-.chat-widgets-chip > .btn[aria-disabled="true"]:not([data-state="starting"]):not([aria-busy="true"]){background:var(--panel);}
 /* The chat head's Widgets button (C11) sits in its own slot between the meter and the tools; empty, the slot is no box.
    Its icon is four squares in ink: outlines while the widgets are hidden, filled while they show (the column or the
    sheet; the button is then pressed). */

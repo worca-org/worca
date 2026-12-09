@@ -67,7 +67,7 @@ list cards. Chat message cards keep their own.
 | `--r-sm` | 6px | buttons, fields, segmented controls, filter chips, menu items, highlighted list rows |
 | `--r-md` | 8px | cards, dialogs, menus, popovers |
 | `--r-lg` | 12px | the chat composer, the raised chat cards, the run page's cards, the live strip, and the group page's card `.gcard` and Runs rail `.gruns` |
-| `--r-widget` | 36px | a card beside a chat: `.chat-widget`, `.chat-run-card`, and the top of the column's own ground |
+| `--r-widget` | 36px | a card beside a chat: `.chat-widget`, `.chat-run-card` |
 The 12px corner is on the chat composer shell, the raised chat card (`.rpc-card`), on the run page on `.rov-card` and
 `.rov-strip`, and on the
 conversation's live strip (`.chat-live-strip`), by name and nowhere else (the Task tab's card stays 8px). The 36px
@@ -711,7 +711,8 @@ A chat's widgets are square cards beside the conversation (`ui/public/chat/widge
 "Widgets"), a child of `.chat-page` after `.chat-convo`. It is `display:none` until the page
 carries `data-widgets="column"`. It then takes 320px beside the conversation (`WIDGETS_COLUMN_W`,
 `chat/widgets-layout.mjs`; a test pins the CSS to it): its own 306px and, at its right, the 14px of the conversation's
-scrollbar. Its ground is the page's (`--bg`, its two top corners 36px), so the cards (`--panel`) stand on it as tiles;
+scrollbar. Its ground is the conversation's own (`--panel`: no tray of another colour behind the cards, the owner's
+call, 2026-12-09), so a card is `--panel` too and a 1px `--line-2` line draws its shape;
 it scrolls on its own and starts under the chat head's 52px row: 12px above the first group
 and below the last, 10px between groups and loose cards. A loose card sits 9px in (`margin: 0 9px`), so every card is
 288px wide, inside a run group or not. The run groups come first, then the loose cards in their stored order;
@@ -735,7 +736,8 @@ keeping its own fold and ×. A press on the run card's top row folds the group. 
 docked widgets are hidden, and no line names
 them.
 The run's card (`section.chat-run-card`, named by the run's title; `ui/public/chat/run-card-view.mjs`) is a widget card:
-`--panel`, the 36px corner, no line, no shadow, padding 24px 26px, 340px high at least. Its top row is the run's name
+`--panel`, a 1px `--line-2` line, the 36px corner, no shadow, 24px 26px from its edge to its content (its line
+counted), 340px high at least. Its top row is the run's name
 (an `h3` holding `button.chat-run-fold`, 13px / 500 `--ink-2`, one line with an ellipsis, a 14px chevron; "Fold
 {title}" / "Unfold {title}", `aria-expanded`) and the clock at the right (13px, tabular numbers: `m:ss` under an
 hour, then `1h 12m`; a finished run `31m 02s`). Then the state in the card's large type (`p.chat-run-word`,
@@ -771,8 +773,9 @@ push width, less 320, must be 480 or more; a run group counts as a card. The mea
 pure function decides (`widgetsMode`). In a window 760px wide or less and in the side column the cards never show
 beside the conversation.
 A card (`section.chat-widget`, named by its title) is a square tile, a look of its own beside the house's (redesign
-2026-12-09, after the owner's reference of phone widget cards): `--panel` on the column's `--bg`, the one large corner
-(`--r-widget`, 36px), no line and no shadow, padding 24px 26px, 340px high at least (the reference's ratio at 288px
+2026-12-09, after the owner's reference of phone widget cards): `--panel` with a 1px `--line-2` line (the column is
+`--panel` too), the one large corner
+(`--r-widget`, 36px), no shadow, 24px 26px from its edge to its content, 340px high at least (the reference's ratio at 288px
 wide) and taller when its rows need it. One accent, orange, means now (`--cwg-accent`: a working mark, a segment at
 work, the main button); done is grey, failed is ink, and no card uses green, amber or red: the words say the state.
 It has no title above it. Its head is an `h3`
@@ -799,7 +802,7 @@ dot for working, the `--cwg-accent` disc with "?" for needs you, a 2px `--line-2
 file glyph in the mark's place; a row with neither has no mark box. A mark with no word after it is named (Done,
 Working, Needs you, Waiting, Failed). A new card rises
 in once per chat and page, as a new chat row does (`wr-rise`, 10px, .2s), and not under reduced motion. Every text is
-drawn as text. Folded, a card is its head alone (the title in `--ink` / 600, padding 16px 20px) and its buttons.
+drawn as text. Folded, a card is its head alone (the title in `--ink` / 600, 16px 20px in) and its buttons.
 A written row may draw one piece (chat flow C20, `ui/public/chat/widget-pieces.mjs`, `.chat-widget-row[data-piece]`),
 and the piece is then the card's figure, so a card with a piece has no count of its own:
 its box (`.chat-widget-piece`) is the row's first part, above the row's own line (mark, label, end); where that row is
@@ -830,8 +833,7 @@ stays on it and it keeps its held look under the pointer (every hover rule of th
 that goes or comes does so at the row's front, so the main button keeps its element and the focus on it. One guard per
 chat and button refuses a second press, from the
 card or the chip alike. On the chip, the first card's first button is a `.btn.btn-sm` drawn as a 40px pill at the chip's
-right edge, `.btn-primary` (the accent) while ready, the tint while it starts and `--panel` while it is held (the
-raised grey is the chip's own grey in light). One painter draws a button's face on the card and on the chip
+right edge, `.btn-primary` (the accent) while ready, the tint while it starts and the raised grey while it is held. One painter draws a button's face on the card and on the chip
 (`paintButtonFace`, `ui/public/chat/widget-card.mjs`).
 Screen reader (C13): the column says "Shown beside the chat: {title}" the first time a card or a run group shows in a
 chat (nothing when it only moves), and
@@ -839,8 +841,8 @@ chat (nothing when it only moves), and
 announced. A card's tab order is its fold button, its ×, its rows that open, then its buttons.
 When the column has no room (`data-widgets="chip"`: a narrow window, a phone, the side column, or a chat the person
 closed), the cards fold to the chip: `.chat-widgets-chip` in the composer, right before the queue, capped at the text
-column (`--ask-col-max`). It is a group named "Widgets": one 52px pill (`--r-pill`) filled with `--bg`, since it stands
-on the conversation's own `--panel`, holding one `button.chat-widgets-chip-open` (40px high, no border, a pill of its
+column (`--ask-col-max`). It is a group named "Widgets": one 52px pill (`--r-pill`), `--panel` with a 1px `--line-2`
+line as a card is, holding one `button.chat-widgets-chip-open` (40px high, no border, a pill of its
 own): the first group's or card's 22px mark (the same status dot, in the cards' look), its title at
 600 with an ellipsis, and "+N" (`--fs-meta`, `--cwg-ink-3`) for the other groups and cards. Its name is "Show widgets: {title}" or "Show widgets:
 {title} and {n} more"; it carries `aria-haspopup="dialog"`, `aria-controls` and `aria-expanded`. A press opens the

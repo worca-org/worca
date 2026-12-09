@@ -55,8 +55,8 @@ const FOLLOWS_AFTER_MS = 400;
 /** How long a run's anchor stays lit after a press on its name in the agents line. */
 const ANCHOR_LIT_MS = 1600;
 /** What a run card's status line loses to the column's width: the group's padding (9, each side) and
- *  the card's padding (26, each side). */
-const LINE_INSET = 2 * 9 + 2 * 26;
+ *  the card's line and padding (1 + 25, each side). */
+const LINE_INSET = 2 * 9 + 2 * (1 + 25);
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** A follow the column can paint (C10's shape; a key and a run's kind: every follow is one run). */
 const goodFollow = (f) => isObj(f) && typeof f.key === 'string' && !!f.key && f.kind === 'run';

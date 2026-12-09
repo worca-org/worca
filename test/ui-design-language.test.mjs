@@ -64,8 +64,8 @@ const lgPart = (s) => /(?:\.ask-composer-box|\.rov-card|\.rov-strip|\.chat-live-
 // marks, the file row and the chip as pills: a part passes when the selector STARTS with a class of the widget column's
 // own (`.chat-widget…`, `.chat-widgets-chip…`, `.chat-run-…`, `.chat-piece-…`), so `.card .chat-widget-seg` does not.
 const wgPart = (s) => /^\.(?:chat-widget|chat-widgets-chip|chat-run-|chat-piece-)/.test(s.trim());
-// --r-widget, the one large corner: a widget card, a followed run's card and the column's own ground, by exact selector.
-const WIDGET_CORNER = ['.chat-widget', '.chat-run-card', '.chat-page[data-widgets="column"] .chat-widgets'];
+// --r-widget, the one large corner: a widget card and a followed run's card, by exact selector.
+const WIDGET_CORNER = ['.chat-widget', '.chat-run-card'];
 test('--r-pill only on the switch track, the run status line (.rl-) and the chat widget cards\' pills; --r-lg only on the chat composer shell, the raised chat card and the run page\'s cards; --r-widget only on the cards beside a chat', () => {
   const uses = (tok) => ALL.filter((r) => decls(r.body, 'border-radius').some(([, v]) => v.includes(`var(--r-${tok})`)));
   assert.deepEqual(uses('pill').filter((r) => !splitTop(r.sel).every((s) => /^\.switch$/.test(s) || rlPart(s) || wgPart(s))).map((r) => where(r, 'pill')), []);
@@ -433,7 +433,7 @@ test('no bordered box inside a bordered card (B2)', () => {
   assert.match(ov.body, /border:0;/);
 });
 
-test('chat widgets: square cards (redesign 2026-12-09) — no drop shadow, no line, the 36px corner, 340px at least, --panel on a --bg column, quiet 13px titles', () => {
+test('chat widgets: square cards (redesign 2026-12-09) — no drop shadow, a 1px line, the 36px corner, 340px at least, --panel on a --panel column, quiet 13px titles', () => {
   // docs/design-system.md › Chat widgets: the cards beside a chat have a look of their own, stated there and pinned here.
   const widget = ALL.filter((r) => splitTop(r.sel).some((s) => /\.chat-widgets?(?![\w-])|\.chat-widget-|\.chat-run-|\.chat-cells?(?![\w-])|\.chat-piece-/.test(s)));
   assert.ok(widget.length > 40, 'the part is in style.css');
@@ -445,10 +445,10 @@ test('chat widgets: square cards (redesign 2026-12-09) — no drop shadow, no li
     assert.match(card.body, /border-radius:var\(--r-widget\);/, sel);
     assert.match(card.body, /background:var\(--panel\);/, sel);
     assert.match(card.body, /min-height:340px;/, sel);
-    assert.match(card.body, /padding:24px 26px;/, sel);
-    assert.doesNotMatch(card.body, /(?:^|;)border:/, `${sel} draws no line`);
+    assert.match(card.body, /padding:23px 25px;/, sel);
+    assert.match(card.body, /(?:^|;)border:1px solid var\(--line-2\);/, `${sel} is drawn by its line`);
   }
-  assert.match(ALL.find((r) => r.sel === '.chat-widgets' && !r.media).body, /background:var\(--bg\);/, 'the column is the page\'s ground, so the cards stand on it');
+  assert.match(ALL.find((r) => r.sel === '.chat-widgets' && !r.media).body, /background:var\(--panel\);/, 'no ground of another colour behind the cards (the owner\'s call)');
   for (const sel of ['.chat-widget-title', '.chat-run-title']) {
     const title = ALL.find((r) => r.sel === sel && !r.media);
     assert.match(title.body, /font-size:var\(--fs-body\);/, sel);
