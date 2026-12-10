@@ -2,7 +2,7 @@
 name: chat-outside-run-sources
 description: Which runs carry outside (tracker / forge) text and which chat tools return it; read before changing the chat's C2 "read outside" mark or any run-trust rule.
 paths: src/shared/chat-run-start.mjs, src/core/ask/tools.mjs, src/core/ask/turn.mjs, ui/routes/chat/run-events.mjs
-updated: 2026-12-10T18:44:02.209Z
+updated: 2026-12-10T19:15:31.985Z
 author: Denislav Prinov
 ---
 
@@ -32,3 +32,14 @@ Checked 2026-12-10 at f09e97fcd. The task text that led to it had three of these
 **Run-event wakes** run with `noMcp: true` (`ui/routes/chat/run-events.mjs` `runStarter`), so the woken turn reads no
 tools. Its text (title, question lines, failure message) is the only way the run's words get in. A wake can still be
 dropped after the follower fires (gates, answered meanwhile, no model), so judge right before `start(...)`.
+
+**Where the rule lives now** (built 2026-12-10): `src/shared/chat-run-start.mjs` (`RUN_READER_TOOLS`, `runReaderId`,
+`runRowFromOutside`), the DB side in `src/core/ask/outside-runs.mjs` (`runFromOutside`, `chatReadOutside`,
+`markIfRunFromOutside`). Every "read outside before" verdict (server `outsideBefore`, tool-deps `startVerdict`, the
+widget press) must call `chatReadOutside`, never the two-argument `threadReadOutside`, or stored run reads are missed.
+
+**Pinning a line inside `runStarter` after its gates** (cost a mutation cycle): a row with `chat.replyToRuns` off never
+reaches `runStarter`, because the follower's `startRunEventTurn` refuses first (`{ skipped: 'setting' }`). So "moved
+above the first `gateOf`" stays green there. Use the deferred wake of `test/ask-api-run-wake.test.mjs`: `busy(thread)`,
+emit the event, `release()`, turn the switch off, then `mod._testing.drainAskDeferred(threadId)`: the starter's own
+gate drops it.
