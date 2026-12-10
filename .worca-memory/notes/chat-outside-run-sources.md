@@ -2,7 +2,7 @@
 name: chat-outside-run-sources
 description: Which runs carry outside (tracker / forge) text and which chat tools return it; read before changing the chat's C2 "read outside" mark or any run-trust rule.
 paths: src/shared/chat-run-start.mjs, src/core/ask/tools.mjs, src/core/ask/turn.mjs, ui/routes/chat/run-events.mjs
-updated: 2026-12-10T20:00:55.144Z
+updated: 2026-12-10T20:08:11.680Z
 author: Denislav Prinov
 ---
 
@@ -79,3 +79,8 @@ text, `read_attachment` returns it), and walk EVERY lineage link that copies a t
   (no `typeof` check), so `runId: ["abcd1234"]` resolves the run (`String(['x']) === 'x'`) while a parser taking only
   strings and numbers returns nothing (probed). `tools.mjs` handlers using `str()` drop arrays instead. Nothing enforces
   the inputSchema (rpc-server checks only that `arguments` is an object).
+- ...and it must never throw (review cycle 3, probed). `String({"toString":"x"})` (a JSON object with its own
+  non-function `toString`) throws. A stored-reply judgement runs at EVERY turn start (`startAskTurn`'s `outsideBefore`
+  sits inside its try, then 500), and on the widget press (no catch). So one stored block answers 500 to every later
+  message of that chat. Live, `events.mjs:703` swallows the throw and the mark is skipped. Coerce each item inside its
+  own `try`, and pin a mixed list (a good id plus a hostile one) that must not throw.
