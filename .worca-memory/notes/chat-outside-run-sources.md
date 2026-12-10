@@ -2,7 +2,7 @@
 name: chat-outside-run-sources
 description: Which runs carry outside (tracker / forge) text and which chat tools return it; read before changing the chat's C2 "read outside" mark or any run-trust rule.
 paths: src/shared/chat-run-start.mjs, src/core/ask/tools.mjs, src/core/ask/turn.mjs, ui/routes/chat/run-events.mjs
-updated: 2026-12-10T19:42:36.287Z
+updated: 2026-12-10T20:00:55.144Z
 author: Denislav Prinov
 ---
 
@@ -70,3 +70,12 @@ is read (`runStartVerdict`). Do not demand a row for it.
 **Reach of a "run reader" rule** (review 2026-12-10, both blocking): list two-step reads too (`show_files` copies the
 text, `read_attachment` returns it), and walk EVERY lineage link that copies a task (`rerun_of`, `roundOf`, AND
 `branch.resolves.runId`), not only the ones the plan names.
+- A run built from another run's plan (propose_run `plan: {artifact: {run}}`, every `fromRun` sequence member) stores
+  `pipelines.plan_ref` = `{from:'run', run, path, …}` (`artifacts.mjs` writeState, `run-plan.mjs` `planRefOf`): its task
+  IS that run's plan, so `plan_ref.run` is a lineage link too. Unfollowed by `runLinks` ON PURPOSE: the plan of record
+  lists it under "Not outside on their own" (agent-written text); review cycle 2 kept it minor. Re-open only by a decision.
+  A follow-up run after a merge (`run-changes.mjs` `startFrom`) stores no link at all.
+- An id parser must coerce exactly as the tool does. `show-files.mjs` resolves `String(f.runId)` / `String(a.runId || '')`
+  (no `typeof` check), so `runId: ["abcd1234"]` resolves the run (`String(['x']) === 'x'`) while a parser taking only
+  strings and numbers returns nothing (probed). `tools.mjs` handlers using `str()` drop arrays instead. Nothing enforces
+  the inputSchema (rpc-server checks only that `arguments` is an object).
