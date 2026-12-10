@@ -618,7 +618,7 @@ Read it: [Design](../design.md)
 
 Pull requests (add each number when it opens):
 
-- Chat reply style and per-reply tokens (closes #1230)
+- Chat reply style and per-reply tokens (#1543)
 
 ## Remotes through an SSH Host alias
 
