@@ -89,7 +89,8 @@ Touch screens raise every button to 40px. Fields stay 32px on touch screens; Set
 
 ### Shadows (checked)
 None at rest. Only floating surfaces (menus, popovers, dialogs, the dock) use `--shadow-menu`, `--shadow-pop`,
-`--shadow-sheet` and `--shadow-dock`; `--shadow-raised` on the raised chat cards only (› Raised chat cards).
+`--shadow-sheet` and `--shadow-dock`; `--shadow-raised` on the raised chat cards only (› Raised chat cards);
+`--shadow-widget` on the cards beside a chat only (`.chat-widget`, `.chat-run-card`; › Chat widgets).
 
 ### Focus
 `outline:2px solid var(--ink); outline-offset:2px` on `:focus-visible`; tabs and rows use an inset `-2px` offset. A
@@ -713,8 +714,8 @@ carries `data-widgets="column"`. It then takes 320px beside the conversation (`W
 `chat/widgets-layout.mjs`; a test pins the CSS to it): its own 306px and, at its right, the 14px of the conversation's
 scrollbar. Its ground is the conversation's own (`--panel`: no tray of another colour behind the cards, the owner's
 call, 2026-12-09), so a card is `--panel` too and a 1px `--line-2` line draws its shape;
-it scrolls on its own and starts under the chat head's 52px row: 12px above the first group
-and below the last, 10px between groups and loose cards. A loose card sits 9px in (`margin: 0 9px`), so every card is
+it scrolls on its own and starts under the chat head's 52px row: 12px above the first group,
+24px below the last, 20px between groups and loose cards (the room a card's shadow takes). A loose card sits 9px in (`margin: 0 9px`), so every card is
 288px wide, inside a run group or not. The run groups come first, then the loose cards in their stored order;
 the browser never sorts them.
 Beside the column the chat head runs on over it, to the page's right edge, and the conversation's scrollbar sits at
@@ -727,7 +728,7 @@ tracks, each run of a run sequence it started; `GET /api/ask/threads/:id/follows
 that ended) is `div.chat-run-group[role=group]`, named by the run's title: no outline, no fill, no shadow and no head
 of its own (the dotted outline left, 2026-12-07; the title above the card left with the square cards, 2026-12-09: the
 run's name is the card's top row; no project line, since a chat works in one project). It is its cards, 9px in at the
-sides and 10px apart, as every card in the column is. A group is always
+sides and 20px apart, as every card in the column is. A group is always
 one run: a run sequence is never a group, each of its runs is one. A group has no ×: it
 leaves when the run leaves the follows. Inside: the run's card first, then each widget about that run (its `about`, or
 the one run all its rows are bound to; a widget about a whole run sequence is about several runs and stays loose), each
@@ -736,7 +737,7 @@ keeping its own fold and ×. A press on the run card's top row folds the group. 
 docked widgets are hidden, and no line names
 them.
 The run's card (`section.chat-run-card`, named by the run's title; `ui/public/chat/run-card-view.mjs`) is a widget card:
-`--panel`, a 1px `--line-2` line, the 36px corner, no shadow, 24px 26px from its edge to its content (its line
+`--panel`, a 1px `--line-2` line, the 36px corner, the cards' soft shadow (`--shadow-widget`), 24px 26px from its edge to its content (its line
 counted), 340px high at least. Its top row is the run's name
 (an `h3` holding `button.chat-run-fold`, 13px / 500 `--ink-2`, one line with an ellipsis, a 14px chevron; "Fold
 {title}" / "Unfold {title}", `aria-expanded`) and the clock at the right (13px, tabular numbers: `m:ss` under an
@@ -775,8 +776,12 @@ beside the conversation.
 A card (`section.chat-widget`, named by its title) is a square tile, a look of its own beside the house's (redesign
 2026-12-09, after the owner's reference of phone widget cards): `--panel` with a 1px `--line-2` line (the column is
 `--panel` too), the one large corner
-(`--r-widget`, 36px), no shadow, 24px 26px from its edge to its content, 340px high at least (the reference's ratio at 288px
-wide) and taller when its rows need it. One accent, orange, means now (`--cwg-accent`: a working mark, a segment at
+(`--r-widget`, 36px), 24px 26px from its edge to its content, 340px high at least (the reference's ratio at 288px
+wide) and taller when its rows need it. It casts one soft shadow, `--shadow-widget` (the owner's call, 2026-12-10; on
+`.chat-widget` and `.chat-run-card` by exact selector and nowhere else): a light halo around the card and a deeper
+layer under it. Each layer ends 9px from the card's sides, where the column clips, and about 19px under the card; the
+20px between two cards and the 24px under the last hold it, so no card lies on another's shadow. A folded card casts
+the same one. One accent, orange, means now (`--cwg-accent`: a working mark, a segment at
 work, the main button); done is grey, failed is ink, and no card uses green, amber or red: the words say the state.
 It has no title above it. Its head is an `h3`
 holding one button (`.chat-widget-fold`): the title at 13px / 500 in `--ink-2` and a 14px chevron (down while open,

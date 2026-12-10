@@ -1,15 +1,15 @@
 /* Chat flow C11, C12: the runs a chat follows, in the widget column (docs/design-system.md › Chat widgets; the square
    cards of the redesign, 2026-12-09). Each followed run is a group with no outline, fill, corner or head of its own: it
-   holds the run's card (chat/run-card-view.mjs) and the widgets about that run, 9px in at the sides and 10px apart, as
+   holds the run's card (chat/run-card-view.mjs) and the widgets about that run, 9px in at the sides and 20px apart, as
    every card in the column is. The card is a widget card: --panel with a 1px --line-2 line, the one large corner
-   (--r-widget), no shadow, 340px high at least. Its top row is the run's name (the fold button) and the clock;
+   (--r-widget), the cards' soft shadow (--shadow-widget), 340px high at least. Its top row is the run's name (the fold button) and the clock;
    then the state in the large type, its sub-line, the run page's own status line in the cards' colours, and at its foot
    who works, the newest file and the actions as 48px pills. One accent (--cwg-accent) means now; done is grey, failed is
    ink. Its checks are cells of their own (.chat-cells): the status line's .rl-cell is scoped to .rl. Tokens only. */
-.chat-run-group{flex:none;display:flex;flex-direction:column;gap:10px;padding:0 9px;}
+.chat-run-group{flex:none;display:flex;flex-direction:column;gap:20px;padding:0 9px;}
 /* A docked widget is the card's width: the group's 9px padding is its inset, not the loose card's own 9px margin. */
 .chat-run-group > .chat-widget{margin:0;}
-.chat-run-card{flex:none;display:flex;flex-direction:column;min-width:0;min-height:340px;box-sizing:border-box;padding:23px 25px;border:1px solid var(--line-2);border-radius:var(--r-widget);background:var(--panel);color:var(--ink);}
+.chat-run-card{flex:none;display:flex;flex-direction:column;min-width:0;min-height:340px;box-sizing:border-box;padding:23px 25px;border:1px solid var(--line-2);border-radius:var(--r-widget);background:var(--panel);box-shadow:var(--shadow-widget);color:var(--ink);}
 .chat-run-top{display:flex;align-items:center;gap:8px;min-height:24px;}
 .chat-run-title{flex:1 1 auto;min-width:0;margin:0;font-size:var(--fs-body);line-height:18px;font-weight:500;}
 .chat-run-fold{display:flex;align-items:center;gap:6px;width:100%;min-width:0;min-height:24px;padding:0;border:0;border-radius:var(--r-sm);background:none;color:var(--ink-2);font:inherit;text-align:left;cursor:pointer;}
@@ -128,7 +128,7 @@
 .chat-run-ava.h-lime{background:var(--lime-bg);color:var(--lime-ink);}
 .chat-run-ava.h-cocoa{background:var(--cocoa-bg);color:var(--cocoa-ink);}
 .chat-run-ava.h-slate{background:var(--slate-bg);color:var(--slate-ink);}
-/* C19, D22: the live strip where the column has no room (chat/live-strip.mjs): one card like the widget cards (--panel,
+/* C19, D22: the live strip where the column has no room (chat/live-strip.mjs): one flat card (--panel,
    1px --line-2, the 12px corner, no shadow) above the chip, one 40px row button per run at work, three at most, then
    "+N more". A row is the run's agent (28px here), its title over its words, its cells or round, its time. */
 .chat-live-strip{width:100%;max-width:var(--ask-col-max);margin:0 auto 6px;box-sizing:border-box;display:flex;flex-direction:column;padding:4px;border:1px solid var(--line-2);border-radius:var(--r-lg);background:var(--panel);}

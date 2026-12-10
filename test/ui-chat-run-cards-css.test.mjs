@@ -38,7 +38,7 @@ test('css: right after chat-widgets.css (card-nesting.css stays last), a plain f
   }
 });
 
-test('css: tokens only; no drop shadow (the one shadow is a 3px ring of the card around the line\'s knob), no left edge, no !important', () => {
+test('css: tokens only; one drop shadow, the card\'s (--shadow-widget; the other shadow is a 3px ring of the card around the line\'s knob), no left edge, no !important', () => {
   const bare = part.replace(/\/\*[\s\S]*?\*\//g, '');
   assert.doesNotMatch(bare, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|(?<![\w-])(?:white|black|currentColor)(?![\w-])|!important|border-left/i);
   for (const r of RULES) {
@@ -46,12 +46,13 @@ test('css: tokens only; no drop shadow (the one shadow is a 3px ring of the card
       assert.match(m[2], /var\(--|^(?:none|0|inherit)\b|^\d+px solid var\(--/, `${r.sel} ${m[1]}:${m[2]}`);
     }
   }
-  // No drop shadow: a shadow is `none`, or a ring with no offset and no blur in a token. The one ring is the card's own
-  // colour around the status line's knob and its running dot (the run page draws the same ring, 2.5px, in run-line.css).
+  // One drop shadow, the cards' own token on the card's bare rule (the owner's call, 2026-12-10). Any other shadow is
+  // `none`, or a ring with no offset and no blur in a token. The one ring is the card's own colour around the status
+  // line's knob and its running dot (the run page draws the same ring, 2.5px, in run-line.css).
   const shadows = RULES.flatMap((r) => [...r.body.matchAll(/(?:^|;)box-shadow:([^;]+)/g)].map((m) => [r.sel, m[1]]));
-  for (const [sel, v] of shadows) assert.match(v, /^(?:none|0 0 0 \d+(?:\.\d+)?px var\(--[\w-]+\))$/, `${sel} box-shadow:${v}`);
+  for (const [sel, v] of shadows) assert.match(v, /^(?:none|var\(--shadow-widget\)|0 0 0 \d+(?:\.\d+)?px var\(--[\w-]+\))$/, `${sel} box-shadow:${v}`);
   assert.deepEqual(shadows.filter(([, v]) => v !== 'none'),
-    [['.chat-run-line .rl-knob,.chat-run-line .rl-dot.is-run', '0 0 0 3px var(--panel)']]);
+    [['.chat-run-card', 'var(--shadow-widget)'], ['.chat-run-line .rl-knob,.chat-run-line .rl-dot.is-run', '0 0 0 3px var(--panel)']]);
   assert.doesNotMatch(bare, /drop-shadow|text-shadow/);
   // Nothing is see-through: the bubble in a card drops the tone's outline by its width, not by a transparent colour.
   assert.deepEqual(RULES.filter((r) => /transparent/.test(r.body)).map((r) => r.sel), []);
@@ -71,6 +72,8 @@ test('css: grey scale and one accent: the group and its card name no status colo
   for (const r of CARD_RULES) {
     for (const m of r.body.matchAll(/var\((--[\w-]+)/g)) {
       if (SIZES.test(m[1])) continue;
+      // The card's shadow is no hue: ink and black at a low alpha (--shadow-widget, on the card's bare rule only).
+      if (m[1] === '--shadow-widget' && r.sel === '.chat-run-card') continue;
       assert.ok(GREYS.includes(m[1]) || m[1].startsWith('--cwg-'), `${r.sel} names ${m[1]}`);
     }
   }
@@ -81,9 +84,11 @@ test('css: grey scale and one accent: the group and its card name no status colo
   assert.match(root, /--r-widget:36px;/, 'the one large corner');
 });
 
-test('css: the group has no outline, corner, fill or head of its own (the head\'s rules left: the run\'s card names the run and folds it); 9px in at the sides, 10px between its cards', () => {
+test('css: the group has no outline, corner, fill or head of its own (the head\'s rules left: the run\'s card names the run and folds it); 9px in at the sides, 20px between its cards (the room a card\'s shadow takes)', () => {
   const g = body('.chat-run-group');
-  for (const d of ['padding:0 9px', 'gap:10px', 'display:flex', 'flex-direction:column']) has(g, d);
+  for (const d of ['padding:0 9px', 'gap:20px', 'display:flex', 'flex-direction:column']) has(g, d);
+  // As far apart as the column's own cards are.
+  assert.match(style.match(/\.chat-widgets\{[^}]*\}/)[0], /[;{]gap:20px;/);
   lacks(g, ['border', 'outline', 'background', 'box-shadow'], 'no line, no corner, no fill: space alone sets a run apart');
   // The head, its title (two lines at most, once) and its fold button are gone; so is the project line before them.
   for (const gone of ['chat-run-group-head', 'chat-run-group-names', 'chat-run-group-title', 'chat-run-group-fold', 'chat-run-group-project']) noRule(gone);
@@ -93,11 +98,11 @@ test('css: the group has no outline, corner, fill or head of its own (the head\'
   has(body('.chat-run-group > .chat-widget'), 'margin:0');
 });
 
-test('css: the run\'s card is a square widget card: --panel with a 1px --line-2 line (the column is --panel too), no shadow, the one large corner (--r-widget) on its bare rule, 340px high at least, 24px 26px in with its line', () => {
+test('css: the run\'s card is a square widget card: --panel with a 1px --line-2 line (the column is --panel too), the cards\' soft shadow (--shadow-widget), the one large corner (--r-widget) on its bare rule, 340px high at least, 24px 26px in with its line', () => {
   const c = body('.chat-run-card');
   for (const d of ['background:var(--panel)', 'border:1px solid var(--line-2)', 'border-radius:var(--r-widget)', 'min-height:340px', 'padding:23px 25px',
-    'box-sizing:border-box', 'display:flex', 'flex-direction:column', 'color:var(--ink)']) has(c, d);
-  lacks(c, ['outline', 'box-shadow'], 'no shadow under the card');
+    'box-sizing:border-box', 'display:flex', 'flex-direction:column', 'color:var(--ink)', 'box-shadow:var(--shadow-widget)']) has(c, d);
+  lacks(c, ['outline'], 'the line is a border');
   assert.doesNotMatch(c, /(?:^|;)gap:/, 'each part sets its own space above it');
   // Nothing else gives a card a corner, a line or another fill: a state changes its Open button, never the card.
   for (const r of RULES.filter((x) => /^\.chat-run-card(?:\[[^\]]*\]|:is\([^)]*\))*$/.test(x.sel) && x.sel !== '.chat-run-card')) {

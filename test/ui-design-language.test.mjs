@@ -195,11 +195,14 @@ const ANCHOR_CARD = '.rpc-card:has(> .rpc-anchor)';
 test('no resting drop shadows: rings, insets and the floating tokens only (spec §1.3, D14)', () => {
   // Definitions and uses, @keyframes included.
   assert.deepEqual(css.match(/--shadow(?:-soft|-hover|-card|-glass)?(?![\w-])/g) || [], []);
-  // The one resting shadow: --shadow-raised, on the raised chat card's shell only (exactly `.rpc-card`).
+  // The two resting shadows, each by exact selector: --shadow-raised on the raised chat card's shell (`.rpc-card`) and
+  // --shadow-widget on the cards beside a chat (`.chat-widget`, `.chat-run-card`; the owner's call, 2026-12-10).
   const raised = (r, v) => v === 'var(--shadow-raised)' && splitTop(r.sel).every((s) => s === '.rpc-card');
-  const bad = ALL.flatMap((r) => decls(r.body, 'box-shadow').filter(([, v]) => !raised(r, v) && !splitTop(v).every((p) => RING.test(p))).map(([, v]) => where(r, v)));
+  const widget = (r, v) => v === 'var(--shadow-widget)' && splitTop(r.sel).every((s) => s === '.chat-widget' || s === '.chat-run-card');
+  const bad = ALL.flatMap((r) => decls(r.body, 'box-shadow').filter(([, v]) => !raised(r, v) && !widget(r, v) && !splitTop(v).every((p) => RING.test(p))).map(([, v]) => where(r, v)));
   assert.deepEqual(bad, []);
   assert.deepEqual(ALL.filter((r) => /var\(--shadow-raised\)/.test(r.body)).map((r) => r.sel), ['.rpc-card'], '--shadow-raised on the raised card only');
+  assert.deepEqual(ALL.filter((r) => /var\(--shadow-widget\)/.test(r.body)).map((r) => r.sel).sort(), ['.chat-run-card', '.chat-widget'], '--shadow-widget on the two cards beside a chat only');
   // A card that is a run's anchor gives the shadow up: one flat line in the conversation.
   const flat = ALL.find((r) => r.sel === ANCHOR_CARD);
   assert.match(flat ? flat.body : '', /(?:^|;)box-shadow:none;/, 'the card of a run\'s anchor has no shadow');
@@ -433,12 +436,14 @@ test('no bordered box inside a bordered card (B2)', () => {
   assert.match(ov.body, /border:0;/);
 });
 
-test('chat widgets: square cards (redesign 2026-12-09) — no drop shadow, a 1px line, the 36px corner, 340px at least, --panel on a --panel column, quiet 13px titles', () => {
+test('chat widgets: square cards (redesign 2026-12-09) — one soft shadow on the two card rules (--shadow-widget), a 1px line, the 36px corner, 340px at least, --panel on a --panel column, quiet 13px titles', () => {
   // docs/design-system.md › Chat widgets: the cards beside a chat have a look of their own, stated there and pinned here.
   const widget = ALL.filter((r) => splitTop(r.sel).some((s) => /\.chat-widgets?(?![\w-])|\.chat-widget-|\.chat-run-|\.chat-cells?(?![\w-])|\.chat-piece-/.test(s)));
   assert.ok(widget.length > 40, 'the part is in style.css');
-  // No drop shadow: a shadow is `none`, or a ring (the status line's knob wears a ring of the card's own colour).
-  const drop = widget.flatMap((r) => decls(r.body, 'box-shadow').filter(([, v]) => !/^(?:none|0 0 0 [\d.]+px var\(--panel\))$/.test(v)).map(([, v]) => where(r, v)));
+  // One drop shadow, the cards' own (--shadow-widget, the owner's call, 2026-12-10), on the two card rules. Any other
+  // shadow is `none`, or a ring (the status line's knob wears a ring of the card's own colour).
+  const own = (r, v) => v === 'var(--shadow-widget)' && (r.sel === '.chat-widget' || r.sel === '.chat-run-card') && !r.media;
+  const drop = widget.flatMap((r) => decls(r.body, 'box-shadow').filter(([, v]) => !own(r, v) && !/^(?:none|0 0 0 [\d.]+px var\(--panel\))$/.test(v)).map(([, v]) => where(r, v)));
   assert.deepEqual(drop, []);
   for (const sel of ['.chat-widget', '.chat-run-card']) {
     const card = ALL.find((r) => r.sel === sel && !r.media);
@@ -447,6 +452,7 @@ test('chat widgets: square cards (redesign 2026-12-09) — no drop shadow, a 1px
     assert.match(card.body, /min-height:340px;/, sel);
     assert.match(card.body, /padding:23px 25px;/, sel);
     assert.match(card.body, /(?:^|;)border:1px solid var\(--line-2\);/, `${sel} is drawn by its line`);
+    assert.match(card.body, /(?:^|;)box-shadow:var\(--shadow-widget\);/, `${sel} casts the cards' shadow`);
   }
   assert.match(ALL.find((r) => r.sel === '.chat-widgets' && !r.media).body, /background:var\(--panel\);/, 'no ground of another colour behind the cards (the owner\'s call)');
   for (const sel of ['.chat-widget-title', '.chat-run-title']) {

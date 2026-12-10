@@ -115,9 +115,9 @@ test('css: the column takes WIDGETS_COLUMN_W (320px): its own width and the conv
   assert.match(shown, /(?:^|;)position:relative;/, 'over the scrollport\'s empty right part, so the cards take the pointer');
   assert.doesNotMatch(shown, /z-index/, 'no z-index: the conversation\'s popovers stay above it');
   assert.doesNotMatch(shown, /border-radius|background/, 'no tray behind the cards: the column is no shape of its own');
-  assert.match(col, /(?:^|;)padding:12px 0;/, '12px between the head and the first group, and under the last');
+  assert.match(col, /(?:^|;)padding:12px 0 24px;/, '12px between the head and the first group; 24px under the last, for its shadow');
   assert.doesNotMatch(col, /margin|position/, 'the sheet\'s aside keeps neither');
-  assert.match(col, /(?:^|;)gap:10px;/);
+  assert.match(col, /(?:^|;)gap:20px;/, 'the room a card\'s shadow takes');
   assert.match(col, /(?:^|;)overflow-y:auto;/);
   // Its ground is the conversation's own (the owner's call, 2026-12-09: no grey behind the cards), so a card is drawn
   // by its line, not by a ground of another colour.
@@ -140,12 +140,13 @@ test('css: beside the column the head runs on to the page\'s right edge and the 
   assert.ok(reach.every((r) => r.sel.startsWith('.chat-page[data-widgets="column"] ')));
 });
 
-test('css: the card is a square tile: --panel with a 1px --line-2 line (it stands on the same --panel), the one large corner, no shadow, 288px wide and 340px high at least', () => {
+test('css: the card is a square tile: --panel with a 1px --line-2 line (it stands on the same --panel), the one large corner, one soft shadow (--shadow-widget), 288px wide and 340px high at least', () => {
   const card = body('.chat-widget');
   assert.match(card, /(?:^|;)background:var\(--panel\);/);
   assert.match(card, /(?:^|;)color:var\(--ink\);/);
   assert.match(card, /(?:^|;)border:1px solid var\(--line-2\);/, 'the line draws the card on a ground of its own colour');
-  assert.doesNotMatch(card, /outline|box-shadow/);
+  assert.doesNotMatch(card, /outline/);
+  assert.match(card, /(?:^|;)box-shadow:var\(--shadow-widget\);/, 'the cards\' soft shadow (the owner\'s call, 2026-12-10)');
   assert.match(card, /(?:^|;)border-radius:var\(--r-widget\);/, 'the one large corner (36px)');
   assert.match(card, /(?:^|;)min-height:340px;/, 'the picture\'s ratio at its width; taller when its rows need it');
   assert.doesNotMatch(card, /(?:^|;)(?:height|max-height):/, 'a floor, never a fixed height');
@@ -159,11 +160,12 @@ test('css: the card is a square tile: --panel with a 1px --line-2 line (it stand
   const own = Number(body('.chat-widgets').match(/(?:^|;)width:(\d+)px;/)[1]);
   const side = Number(card.match(/(?:^|;)margin:0 (\d+)px;/)[1]);
   assert.equal(own - 2 * side, CARD_W);
-  // No shadow anywhere in the part: the sheet's own float is its only one. A shadow of `none` takes one away (the
-  // shared dot's ring).
+  // Two shadows in the part: the card's own and the sheet's float. A shadow of `none` takes one away (the shared dot's
+  // ring).
   const shadows = RULES.flatMap((r) => [...r.body.matchAll(/(?:^|;)\s*box-shadow\s*:\s*([^;]+)/g)].map((m) => [r.sel, m[1]]))
     .filter(([, v]) => v !== 'none');
-  assert.deepEqual(shadows, [['.chat-page[data-widgets-sheet="open"] > [data-chat-widgets][role="dialog"]', 'var(--shadow-sheet)']]);
+  assert.deepEqual(shadows, [['.chat-widget', 'var(--shadow-widget)'],
+    ['.chat-page[data-widgets-sheet="open"] > [data-chat-widgets][role="dialog"]', 'var(--shadow-sheet)']]);
 
   // The head: the card's name is its fold button, quiet, 13px / 500, with the chevron; the × beside it.
   const title = body('.chat-widget-title');
@@ -472,12 +474,12 @@ test('css: the sheet floats with --shadow-sheet and a scrim', () => {
   assert.match(sheet, /(?:^|;)right:0;/, 'from the right');
   assert.match(sheet, /(?:^|;)bottom:0;/);
   assert.match(sheet, /(?:^|;)z-index:6;/, 'over the scrim, as the Chats overlay');
-  // Its float sits on the aside while it is a dialog: ui-design-language's "no resting shadow" bans box-shadow on every
-  // .chat-widget* rule, and its A2 row lets a floating token only on a floating selector (a dialog).
+  // Its float sits on the aside while it is a dialog: ui-design-language's chat widgets row lets a .chat-widget* rule
+  // cast the cards' own shadow only, and its A2 row lets a floating token only on a floating selector (a dialog).
   assert.match(body('.chat-page[data-widgets-sheet="open"] > [data-chat-widgets][role="dialog"]'), /^box-shadow:var\(--shadow-sheet\);?$/);
   assert.doesNotMatch(sheet, /box-shadow/);
   // Over the head: no 52px top. 7px at each side and the card's own 9px: a card is as wide in the sheet as in the column.
-  assert.match(sheet, /(?:^|;)padding:16px 7px;/);
+  assert.match(sheet, /(?:^|;)padding:16px 7px 24px;/, '24px under the last card, for its shadow, as in the column');
   assert.match(sheet, /(?:^|;)width:min\(320px,88%\);/);
   const side = Number(body('.chat-widget').match(/(?:^|;)margin:0 (\d+)px;/)[1]);
   assert.equal(320 - 2 * 7 - 2 * side, CARD_W);
@@ -547,4 +549,34 @@ test('css: the chip is one 52px pill capped at the text column, its button a 40p
   assert.equal(RULES.filter((r) => /(?:^|;)fill:currentColor/.test(r.body)).length, 1, 'filled only while pressed');
   // The strip rides the dock's pointer rule: a direct child of the composer.
   assert.match(style, /\.chat-dock > \.ask-composer > \*\{pointer-events:auto;\}/);
+});
+
+test('css: a card\'s shadow fits the room around it: no layer passes the 9px at a card\'s sides (the column clips there), the 12px over the first card, the space between two cards or the space under the last', () => {
+  // Top-level layers of the token: `x y blur [spread] colour`, the colour a light-dark() pair (both modes).
+  const layers = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of token('--shadow-widget')) {
+    if (ch === '(') depth += 1;
+    if (ch === ')') depth -= 1;
+    if (ch === ',' && depth === 0) { layers.push(cur.trim()); cur = ''; } else cur += ch;
+  }
+  layers.push(cur.trim());
+  assert.equal(layers.length, 2, 'a halo around the card and a deeper layer under it');
+  const col = body('.chat-widgets');
+  const side = Number(body('.chat-widget').match(/(?:^|;)margin:0 (\d+)px;/)[1]);
+  const gap = Number(col.match(/(?:^|;)gap:(\d+)px;/)[1]);
+  const [top, bottom] = col.match(/(?:^|;)padding:(\d+)px 0 (\d+)px;/).slice(1).map(Number);
+  for (const l of layers) {
+    const m = l.match(/^0 (\d+)px (\d+)px(?: (-?\d+)px)? light-dark\(rgba\([\d.,]+\),rgba\([\d.,]+\)\)$/);
+    assert.ok(m, `${l}: straight under the card, a colour for each mode`);
+    const [y, blur, spread] = [Number(m[1]), Number(m[2]), Number(m[3] || 0)];
+    assert.ok(blur + spread <= side, `${l}: ${blur + spread}px at the sides, ${side}px to the column's edge`);
+    assert.ok(blur + spread - y <= top, `${l}: ${blur + spread - y}px over the card, ${top}px over the first`);
+    assert.ok(y + blur + spread <= gap, `${l}: ${y + blur + spread}px under the card, ${gap}px to the next`);
+    assert.ok(y + blur + spread <= bottom, `${l}: ${y + blur + spread}px under the card, ${bottom}px under the last`);
+  }
+  // The same room in a run group and in the sheet.
+  assert.match(style.match(/\.chat-run-group\{[^}]*\}/)[0], new RegExp(`[;{]gap:${gap}px;`));
+  assert.match(body('.chat-page[data-widgets-sheet="open"] .chat-widgets'), new RegExp(`(?:^|;)padding:\\d+px \\d+px ${bottom}px;`));
 });
