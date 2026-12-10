@@ -3,6 +3,7 @@
 // refused token, 404 as gone, the property in the create body and its fallback, add-only labels, the fingerprint.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import createTaskSource, { fingerprintOf, AFTER_KEY_TIMEOUT_MS } from '../plugins/jira-source/connector/index.mjs';
 import { markdownToWiki } from '../plugins/jira-source/connector/markup.mjs';
 import { startFakeJira } from './helpers/fake-jira.mjs';
@@ -125,7 +126,8 @@ test('createTicket: a required custom field is a refusal naming it from create m
   for (const deployment of BOTH) {
     const { jira, src } = await site({ deployment, requiredField: { id: 'customfield_10050', name: 'Team' } });
     assert.deepEqual(await src.createTicket({ ticket: { ...TICKET, marker: 'rexp_0123456789ab' } }),
-      { refused: { field: 'Team', message: 'Jira needs a value for “Team” in SHOP.' } }, deployment);
+      { refused: { field: 'Team', message: 'Jira needs a value for “Team” in SHOP.' },
+        refusals: [{ id: 'customfield_10050', name: 'Team', message: 'Jira needs a value for “Team” in SHOP.' }] }, deployment);
     assert.equal(jira.issues.size, 0);
   }
 });
@@ -165,7 +167,8 @@ test('updateTicket: summary, description and fields rewritten, labels only added
   const { src } = await site({ refuseOnUpdate: { id: 'customfield_10080', message: 'Sprint goal is too long.' } });
   await src.createTicket({ ticket: TICKET });
   assert.deepEqual(await src.updateTicket({ key: 'SHOP-101', ticket: { ...TICKET, criteria: { target: 'field', field: 'customfield_10080', items: ['x'] } } }),
-    { refused: { field: 'Sprint goal', message: 'Jira refused “Sprint goal”: Sprint goal is too long.' } });
+    { refused: { field: 'Sprint goal', message: 'Jira refused “Sprint goal”: Sprint goal is too long.' },
+      refusals: [{ id: 'customfield_10080', name: 'Sprint goal', message: 'Jira refused “Sprint goal”: Sprint goal is too long.' }] });
 });
 
 test('updateTicket sends issuetype only when it changes: a site that refuses it in an edit still takes the update', async () => {
@@ -307,4 +310,138 @@ test('fingerprintOf: CRLF, trailing spaces and outer blank lines never count; an
   assert.equal(fingerprintOf('a  \r\nb\t\r\n\r\n'), fingerprintOf('a\nb'));
   assert.notEqual(fingerprintOf('a\nb'), fingerprintOf('a\nc'));
   assert.match(fingerprintOf(''), /^[0-9a-f]{64}$/);
+});
+
+// ---- Import and export links v2 (plans/…-v2.md §3.1): fields and extra, every refusal, the fingerprint over the target ids ----
+const SECTIONS = { ...TICKET, criteria: undefined, fields: [
+  { id: 'description', kind: 'text', text: '## Goal\n\nCancel before it ships.\n' },
+  { id: 'customfield_10070', kind: 'text', text: '- R-po-1 Cancel while unpaid\n- R-po-2 Refund' },
+  { id: 'customfield_10080', kind: 'line', text: 'Fewer calls [a]' }] };
+
+test('createTicket with fields: each section lands in its own field by kind; a line stays plain', async () => {
+  for (const deployment of BOTH) {
+    const { jira, src } = await site({ deployment });
+    const r = await src.createTicket({ ticket: SECTIONS });
+    const f = jira.issues.get(r.key).fields;
+    assert.equal(f.description, 'h2. Goal\n\nCancel before it ships.', deployment);
+    assert.equal(f.customfield_10070, '* R-po-1 Cancel while unpaid\n* R-po-2 Refund', deployment);
+    assert.equal(f.customfield_10080, 'Fewer calls [a]', `${deployment}: plain, not wiki-escaped`);
+  }
+});
+
+test('createTicket extra: list, multi-list, number and date are formatted by the field\'s kind, and extra never replaces a field the sections fill', async () => {
+  for (const deployment of BOTH) {
+    const { jira, src } = await site({ deployment, richFields: true });
+    const extra = { customfield_10100: '30002', customfield_10104: ['40001', '40002'], customfield_10101: '8', customfield_10103: '2026-12-31',
+      customfield_10080: 'From extra' };
+    const r = await src.createTicket({ ticket: { ...SECTIONS, extra } });
+    const f = jira.issues.get(r.key).fields;
+    assert.deepEqual([f.customfield_10100, f.customfield_10104, f.customfield_10101, f.customfield_10103],
+      [{ id: '30002' }, [{ id: '40001' }, { id: '40002' }], 8, '2026-12-31'], deployment);
+    assert.equal(f.customfield_10080, 'Fewer calls [a]', `${deployment}: a field the sections fill keeps its text`);
+    const single = await src.createTicket({ ticket: { ...SECTIONS, extra: { customfield_10104: '40002' } } });
+    assert.deepEqual(jira.issues.get(single.key).fields.customfield_10104, [{ id: '40002' }], `${deployment}: a multi field takes a list even for one value`);
+  }
+});
+
+test('updateTicket with fields and extra writes them (kinds from the issue\'s editmeta)', async () => {
+  for (const deployment of BOTH) {
+    const { jira, src } = await site({ deployment, richFields: true });
+    await src.createTicket({ ticket: TICKET });
+    const r = await src.updateTicket({ key: 'SHOP-101', ticket: { ...SECTIONS, extra: { customfield_10100: '30001', customfield_10101: 3 } } });
+    const f = jira.issues.get('SHOP-101').fields;
+    assert.deepEqual([r.key, f.customfield_10070, f.customfield_10100, f.customfield_10101], ['SHOP-101', '* R-po-1 Cancel while unpaid\n* R-po-2 Refund', { id: '30001' }, 3], deployment);
+  }
+});
+
+test('a refusal names every field Jira refused: the first as before, all of them in refusals; nothing is created or written', async () => {
+  for (const deployment of BOTH) {
+    const { jira, src } = await site({ deployment, requiredFields: [{ id: 'customfield_10050', name: 'Team' }],
+      refuseFields: { customfield_10080: 'Sprint goal is too long.' } });
+    const r = await src.createTicket({ ticket: { ...SECTIONS, marker: 'rexp_0123456789ab' } });
+    assert.equal(r.refusals.length, 2, deployment);
+    assert.deepEqual(r.refusals.map((x) => [x.id, x.name]).sort(), [['customfield_10050', 'Team'], ['customfield_10080', 'Sprint goal']], deployment);
+    assert.deepEqual(r.refusals.find((x) => x.id === 'customfield_10050').message, 'Jira needs a value for “Team” in SHOP.');
+    assert.deepEqual(r.refusals.find((x) => x.id === 'customfield_10080').message, 'Jira refused “Sprint goal”: Sprint goal is too long.');
+    assert.deepEqual(r.refused, { field: r.refusals[0].name, message: r.refusals[0].message });
+    assert.equal(jira.issues.size, 0, 'I2: no partial issue');
+  }
+  const { jira, src } = await site({ refuseFields: { customfield_10070: 'Too long.', customfield_10080: 'Also too long.' } });
+  await src.createTicket({ ticket: TICKET });
+  const before = { ...jira.issues.get('SHOP-101').fields };
+  const upd = await src.updateTicket({ key: 'SHOP-101', ticket: { ...SECTIONS, title: 'Changed' } });
+  assert.deepEqual(upd.refusals.map((x) => [x.id, x.name, x.message]), [
+    ['customfield_10070', 'Acceptance Criteria', 'Jira refused “Acceptance Criteria”: Too long.'],
+    ['customfield_10080', 'Sprint goal', 'Jira refused “Sprint goal”: Also too long.']]);
+  assert.equal(upd.refused.field, 'Acceptance Criteria');
+  assert.deepEqual(jira.issues.get('SHOP-101').fields, before, 'I2: a refused update changes nothing');
+});
+
+test('a refused field the metadata does not know is named by its id', async () => {
+  const { src } = await site({ refuseFields: { customfield_99999: 'No.' } });
+  const r = await src.createTicket({ ticket: { ...SECTIONS, extra: { customfield_99999: 'x' } } });
+  assert.deepEqual(r.refusals, [{ id: 'customfield_99999', name: 'customfield_99999', message: 'Jira refused “customfield_99999”: No.' }]);
+});
+
+test('without fields the legacy description + criteria shape still works', async () => {
+  const { jira, src } = await site();
+  await src.createTicket({ ticket: { ...TICKET, criteria: { target: 'field', field: 'customfield_10070', items: ['R-po-1 Cancel'] } } });
+  const f = jira.issues.get('SHOP-101').fields;
+  assert.deepEqual([f.description.startsWith('h2. Goal'), f.customfield_10070], [true, '* R-po-1 Cancel']);
+});
+
+test('fingerprint: target ids absent or [description] are exactly today\'s fingerprintOf; other ids hash the read-back values in sorted order', async () => {
+  for (const deployment of BOTH) {
+    const { jira, src } = await site({ deployment, storeCrlf: true });
+    const legacy = await src.createTicket({ ticket: TICKET });
+    const desc = jira.issues.get('SHOP-101').fields.description;
+    assert.equal(legacy.fingerprint, fingerprintOf(desc), deployment);
+    assert.equal((await src.ticketState({ key: 'SHOP-101', fields: ['description'] })).fingerprint, fingerprintOf(desc));
+    assert.equal((await src.ticketState({ key: 'SHOP-101' })).fingerprint, fingerprintOf(desc));
+    const made = await src.createTicket({ ticket: SECTIONS });
+    const f = jira.issues.get(made.key).fields;
+    const norm = (s) => String(s).replace(/\r\n?/g, '\n').split('\n').map((l) => l.replace(/[ \t]+$/, '')).join('\n').trim();
+    const expected = createHash('sha256').update(['customfield_10070', 'customfield_10080', 'description'].map((id) => `${id}\n${norm(f[id])}\n`).join('')).digest('hex');
+    assert.equal(made.fingerprint, expected, `${deployment}: sorted ids, read-back values`);
+    assert.notEqual(made.fingerprint, fingerprintOf(f.description));
+    const ids = SECTIONS.fields.map((x) => x.id);
+    assert.equal((await src.ticketState({ key: made.key, fields: ids })).fingerprint, made.fingerprint, `${deployment}: no edit, no change`);
+    jira.issues.get(made.key).fields.customfield_10080 = 'Edited in Jira';
+    assert.notEqual((await src.ticketState({ key: made.key, fields: ids })).fingerprint, made.fingerprint, `${deployment}: a mapped custom field edit shows`);
+    const read = jira.requests.filter((q) => q.method === 'GET' && q.path === `/rest/api/2/issue/${made.key}`);
+    assert.deepEqual(read.at(-1).query.fields.split(',').sort(), ['customfield_10070', 'customfield_10080', 'description']);
+  }
+});
+
+test('updateTicket answers the fingerprint over the fields it was given, read back', async () => {
+  const { jira, src } = await site();
+  const made = await src.createTicket({ ticket: SECTIONS });
+  const upd = await src.updateTicket({ key: made.key, ticket: { ...SECTIONS, fields: [...SECTIONS.fields.slice(0, 2), { id: 'customfield_10080', kind: 'line', text: 'New goal' }] } });
+  assert.notEqual(upd.fingerprint, made.fingerprint);
+  assert.equal((await src.ticketState({ key: made.key, fields: SECTIONS.fields.map((x) => x.id) })).fingerprint, upd.fingerprint);
+  assert.equal(jira.issues.get(made.key).fields.customfield_10080, 'New goal');
+});
+
+// ── Review fixes: M2 (extra never replaces what Worca fills), M4 (no issue type: left alone) ──
+
+test('extra never replaces what Worca fills itself: description, labels, summary stay; the priority too once one is chosen', async () => {
+  for (const deployment of BOTH) {
+    const { jira, src } = await site({ deployment });
+    const r = await src.createTicket({ ticket: { ...TICKET, extra: { description: 'GONE', labels: 'x', summary: 'other', priority: '1' } } });
+    const f = jira.issues.get(r.key).fields;
+    assert.equal(f.description, markdownToWiki(DESC), deployment);
+    assert.deepEqual([f.summary, f.labels, f.priority.id], [TICKET.title, TICKET.labels, '3'], deployment);
+    const u = await src.updateTicket({ key: r.key, ticket: { ...TICKET, extra: { labels: 'x', description: 'GONE' } } });
+    assert.equal(u.key, r.key);
+    assert.equal(jira.issues.get(r.key).fields.description, markdownToWiki(DESC), `${deployment}: an update too (labels as a text would have thrown)`);
+  }
+});
+
+test('updateTicket with no issue type leaves the type alone', async () => {
+  const { jira, src } = await site({});
+  const made = await src.createTicket({ ticket: TICKET });
+  const before = jira.issues.get(made.key).fields.issuetype;
+  const r = await src.updateTicket({ key: made.key, ticket: { ...TICKET, issueType: '' } });
+  assert.equal(r.key, made.key);
+  assert.deepEqual(jira.issues.get(made.key).fields.issuetype, before);
 });

@@ -12,12 +12,13 @@ import { callSource, setMockSourceResponses, PluginOpError } from '../src/core/p
 import { emptySpec } from '../src/core/requirements/spec.mjs';
 import {
   createFeature, getFeature, updateFeature, appendTurn, listTurns, getExportLink, getExportSetup, upsertExportSetup, setPendingExport, saveExportLink,
+  getJiraChoice, putJiraChoice,
 } from '../src/core/requirements/store.mjs';
-import { exportTime } from '../src/core/requirements/ticket.mjs';
+import { exportTime, buildTicket } from '../src/core/requirements/ticket.mjs';
 import { startOrientation, settled, isBusy } from '../src/core/requirements/interview.mjs';
-import { markStarting, unmarkStarting } from '../src/core/requirements/starting.mjs';
+import { markStarting, unmarkStarting, ticketClaimedBy } from '../src/core/requirements/starting.mjs';
 import {
-  saveSetup, exportOptions, exportSetupView, previewExport, runExport, forgetLink, exportView, isExporting, _resetExportCaches,
+  saveSetup, exportOptions, exportSetupView, previewExport, runExport, forgetLink, exportView, isExporting, _resetExportCaches, linkExport, exportFieldsView,
 } from '../src/core/requirements/export.mjs';
 
 useTempHome(after, 'worca-req-export-');
@@ -28,8 +29,15 @@ after(() => { if (prevMock === undefined) delete process.env.WORCA_MOCK; else pr
 const TARGET = { ok: true, label: 'Project shop is registered' };
 const SCOPE = { scopeType: 'project', scopeKey: 'shop-1' };
 const seen = [];
-const d = { callSource: (o) => { seen.push(o); return callSource(o); } };
-const reset = () => { seen.length = 0; setMockSourceResponses(null); };
+// The mock's new-issue read lists required fields (Team, Business case, Risk register); most tests are about something else, so a read
+// answers none unless a test turns `needing` on.
+let needing = false;
+const d = { callSource: async (o) => { seen.push(o); const r = await callSource(o); return o.op === 'exportFields' && !needing && r && r.required ? { ...r, required: [] } : r; } };
+const reset = () => { seen.length = 0; needing = false; setMockSourceResponses(null); };
+/** What reached the tracker besides the capability probe and the fields reads (which every preview and send makes). */
+const writes = () => seen.filter((c) => c.op !== 'capabilities' && c.op !== 'exportFields');
+const CONN_ACME = { plugin: 'jira-source', sourceId: 'jira', profile: 'acme' };
+const CONN_BETA = { plugin: 'jira-source', sourceId: 'jira', profile: 'beta' };
 const fp = (text) => createHash('sha256').update(text).digest('hex');   // the mock shim's fingerprint
 const waitFor = async (pred) => { for (let i = 0; i < 200 && !pred(); i += 1) await new Promise((r) => setTimeout(r, 5)); };
 
@@ -64,10 +72,11 @@ test("create: the setup's connection, a marker, exactly the previewed ticket; th
   assert.deepEqual([p.mode, p.key, p.tracker, p.comment, p.edited, p.gone, p.link], ['create', null, 'Jira', null, false, false, null]);
   assert.deepEqual(p.ticket.labels, ['worca', `worca-${f.id}`]);
   assert.match(p.ticket.description, new RegExp(`\\nFrom Worca ${f.id} · exported \\d{1,2} [A-Z][a-z]{2} \\d{4}\\n$`));
-  assert.deepEqual([p.fields.project, p.fields.issueType, p.fields.connection, p.fields.conn, p.fields.fixedLabel, p.fields.criteria, p.fields.summary],
+  assert.deepEqual([p.fields.project, p.fields.issueType, p.fields.connection, p.fields.conn, p.fields.fixedLabel, 'criteria' in p.fields, p.fields.summary],
     [{ value: 'SHOP', label: 'SHOP — Shop web' }, { value: '10001', label: 'Story' }, 'acme.atlassian.net (Cloud)',
-      { plugin: 'jira-source', sourceId: 'jira', profile: 'acme' }, `worca-${f.id}`, { target: 'description' }, 'Cancel order']);
-  assert.equal(seen.filter((c) => c.op !== 'capabilities').length, 0, 'a create preview calls no tracker');
+      { plugin: 'jira-source', sourceId: 'jira', profile: 'acme' }, `worca-${f.id}`, false, 'Cancel order']);
+  assert.deepEqual(seen.filter((c) => c.op !== 'capabilities').map((c) => [c.op, c.args]), [['exportFields', { project: 'SHOP', issueType: '10001' }]],
+    'a create preview only reads the fields');
   const r = await runExport(f.seq, { mode: 'create', previewHash: p.previewHash }, { by: 'po', target: TARGET }, d);
   assert.deepEqual(r, { action: 'created', key: 'SHOP-123', url: 'https://mock.test/browse/SHOP-123' });
   const call = seen.find((c) => c.op === 'createTicket');
@@ -99,7 +108,7 @@ test('only what the preview shows (D6): an edit after the preview is refused and
   assert.equal(getExportLink(f.seq), null);
   assert.equal((await exportNow(f.seq, body)).action, 'created');
   assert.deepEqual(getExportLink(f.seq).fields, { projectName: 'SHOP — Shop web', issueType: '10002', issueTypeName: 'Task',
-    labels: ['needs-review', 'worca'], priority: '3', priorityName: 'Medium', criteria: { target: 'description' } });
+    labels: ['needs-review', 'worca'], priority: '3', priorityName: 'Medium', targets: ['description'], mapping: {} });
   assert.deepEqual(getExportSetup('project', 'shop-1').labels, ['worca'], 'the setup keeps its values');
 });
 
@@ -131,7 +140,7 @@ test("update (D7, D9): the link's own connection, no marker; edited is refused u
     seen.length = 0;
     const p = await previewExport(f.seq, { mode: 'update' }, { target: TARGET }, d);
     assert.deepEqual([p.key, p.edited, p.gone, p.link.key, p.changes], ['SHOP-123', false, false, 'SHOP-123', [{ line: 'Business rules: 1 line added', id: null }]]);
-    assert.deepEqual(seen.map((c) => [c.op, c.profile]), [['ticketState', 'acme']]);
+    assert.deepEqual(seen.map((c) => [c.op, c.profile]), [['exportFields', 'acme'], ['ticketState', 'acme']]);
     const r = await runExport(f.seq, { mode: 'update', previewHash: p.previewHash }, { by: 'po', target: TARGET }, d);
     assert.deepEqual(r, { action: 'updated', key: 'SHOP-123', url: 'https://mock.test/browse/SHOP-123' });
     const upd = seen.find((c) => c.op === 'updateTicket');
@@ -186,19 +195,19 @@ test('comment (D7, D8): what changed since the last export; nothing changed is r
   await assert.rejects(runExport(f.seq, { mode: 'comment', previewHash: q.previewHash }, { by: 'po', target: TARGET }, d), (e) => e.data.gone === true);
 });
 
-test('modes: create only without a ticket, the others only with one; a new ticket moves the link, the old key stays in the history', async () => {
+test('modes: create only without a ticket, the others only with one; mode new is gone (a feature keeps its first ticket)', async () => {
   reset();
   const f = readyFeature();
-  for (const mode of ['update', 'comment', 'new']) {
+  for (const mode of ['update', 'comment']) {
     await assert.rejects(previewExport(f.seq, { mode }, { target: TARGET }, d), (e) => e.message === 'This feature has no ticket yet.', mode);
   }
   await assert.rejects(previewExport(f.seq, { mode: 'split' }, { target: TARGET }, d), (e) => e.code === 'BAD_REQUEST');
   await exportNow(f.seq);
   await assert.rejects(previewExport(f.seq, { mode: 'create' }, { target: TARGET }, d), (e) => e.message === 'This feature has a ticket already. Export it again instead.');
-  const r = await exportNow(f.seq, { mode: 'new' });
-  assert.deepEqual([r.action, r.key, getExportLink(f.seq).key], ['new', 'SHOP-124', 'SHOP-124']);
-  const v = await exportView(getFeature(f.seq), listTurns(f.seq), d);
-  assert.deepEqual(v.history.map((x) => [x.action, x.key]), [['new', 'SHOP-124'], ['created', 'SHOP-123']]);
+  await assert.rejects(previewExport(f.seq, { mode: 'new' }, { target: TARGET }, d), (e) => e.code === 'BAD_REQUEST' && /new/.test(e.message));
+  await assert.rejects(runExport(f.seq, { mode: 'new', previewHash: 'x' }, { target: TARGET }, d), (e) => e.code === 'BAD_REQUEST');
+  assert.equal(getExportLink(f.seq).key, 'SHOP-123', 'the first link stays');
+  assert.equal(seen.filter((c) => c.op === 'createTicket').length, 1);
 });
 
 test("refused (D11): the plugin's sentence, nothing created, the pending marker cleared", async () => {
@@ -211,25 +220,21 @@ test("refused (D11): the plugin's sentence, nothing created, the pending marker 
   assert.equal(exportTurns(f.seq).length, 0);
 });
 
-test('a refused update is fixed by Change the export setup: a setup on the link\'s connection and project gives the criteria, issue type and priority', async () => {
+test('a refused update is fixed by Change the export setup: a setup on the link\'s connection and project gives the issue type and priority', async () => {
   reset();
   const was = getExportSetup('project', 'shop-1');
   try {
-    upsertExportSetup({ ...SCOPE, ...was, criteria: { target: 'field', field: 'customfield_10070', name: 'Acceptance Criteria' } });
     const f = readyFeature();
     await exportNow(f.seq);
     updateFeature(f.seq, { spec: { ...readySpec(), rules: ['A new rule'] } });
-    setMockSourceResponses({ updateTicket: { refused: { field: 'Acceptance Criteria',
-      message: 'Jira refused “Acceptance Criteria”: Field cannot be set. It is not on the appropriate screen, or unknown.' } } });
+    setMockSourceResponses({ updateTicket: { refused: { field: 'Priority', message: 'Jira refused “Priority”: Field cannot be set.' } } });
     const p = await previewExport(f.seq, { mode: 'update' }, { target: TARGET }, d);
-    assert.equal(p.ticket.criteria.target, 'field');
     await assert.rejects(runExport(f.seq, { mode: 'update', previewHash: p.previewHash }, { by: 'po', target: TARGET }, d), (e) => e.data.refused === true);
     setMockSourceResponses(null);
     await saveSetup(SCOPE, { plugin: 'jira-source', sourceId: 'jira', profile: 'acme', project: 'SHOP', projectName: 'SHOP — Shop web', issueType: '10002',
-      issueTypeName: 'Task', labels: ['worca'], priority: '3', priorityName: 'Medium', criteria: { target: 'description' } }, { by: 'po' }, d);
+      issueTypeName: 'Task', labels: ['worca'], priority: '3', priorityName: 'Medium' }, { by: 'po' }, d);
     const q = await previewExport(f.seq, { mode: 'update' }, { target: TARGET }, d);
-    assert.deepEqual([q.ticket.criteria, q.fields.criteria, q.ticket.issueType, q.ticket.priority], [{ target: 'description' }, { target: 'description' }, '10002', '3'],
-      'the fresh preview has no criteria field');
+    assert.deepEqual([q.ticket.issueType, q.ticket.priority, 'criteria' in q.ticket, 'criteria' in q.fields], ['10002', '3', false, false]);
     assert.match(q.ticket.description, /## Acceptance criteria/);
     assert.equal((await runExport(f.seq, { mode: 'update', previewHash: q.previewHash }, { by: 'po', target: TARGET }, d)).action, 'updated');
   } finally { upsertExportSetup({ ...SCOPE, ...was }); }
@@ -330,7 +335,7 @@ test('a lost answer (D10): the next export finds the ticket by label, marker and
   seen.length = 0;
   const r = await exportNow(f.seq);
   assert.deepEqual([r.action, r.key], ['updated', 'SHOP-777']);
-  assert.deepEqual(seen.map((c) => c.op), ['findTicket', 'updateTicket'], 'no create, no state check');
+  assert.deepEqual(writes().map((c) => c.op), ['findTicket', 'updateTicket'], 'no create, no state check');
   assert.deepEqual(exportTurns(f.seq).map((t) => [t.payload.action, t.payload.key]), [['linked', 'SHOP-777'], ['updated', 'SHOP-777']]);
   assert.deepEqual([getExportLink(f.seq).key, getExportLink(f.seq).pendingMarker], ['SHOP-777', null]);
 });
@@ -350,7 +355,8 @@ test("findTicket's checks (D10): another install's marker, a wrong footer or a m
   const g = readyFeature();
   await exportNow(g.seq);
   seen.length = 0;
-  await exportNow(g.seq, { mode: 'new' });
+  updateFeature(g.seq, { spec: { ...readySpec(), rules: ['Another rule'] } });
+  await exportNow(g.seq, { mode: 'update' });
   assert.equal(seen.some((c) => c.op === 'findTicket'), false, 'no pending marker: no search');
 });
 
@@ -450,10 +456,10 @@ test('saveSetup and exportOptions: the connection must be a listed tracker; a re
   const ws = { scopeType: 'workspace', scopeKey: 'ws-1' };
   const s = await saveSetup(ws, { plugin: 'jira-source', sourceId: 'jira', profile: 'beta', project: 'OPS', projectName: 'OPS — Operations', issueType: '10002',
     issueTypeName: 'Task', labels: ['a b', 'worca'], priority: '', criteria: { target: 'field', field: 'customfield_10070', name: 'Acceptance Criteria' } }, { by: 'po' }, d);
-  assert.deepEqual([s.profile, s.labels, s.priority, s.criteria, s.doneStatus],
-    ['beta', ['a-b', 'worca'], null, { target: 'field', field: 'customfield_10070', name: 'Acceptance Criteria' }, 'Done'], "beta's last options named Done");
+  assert.deepEqual([s.profile, s.labels, s.priority, 'criteria' in s, s.doneStatus],
+    ['beta', ['a-b', 'worca'], null, false, 'Done'], "beta's last options named Done; a client's criteria is ignored (D1)");
   const v = await exportSetupView(ws, {}, d);
-  assert.deepEqual([v.setup.trackerProject, v.trackers.length, v.defaultProfile], ['OPS', 1, { plugin: 'jira-source', sourceId: 'jira', profile: 'acme' }]);
+  assert.deepEqual([v.setup.trackerProject, 'criteria' in v.setup, v.trackers.length, v.defaultProfile], ['OPS', false, 1, { plugin: 'jira-source', sourceId: 'jira', profile: 'acme' }]);
   assert.doesNotMatch(JSON.stringify(v), /token|baseUrl|email/);
 });
 
@@ -500,7 +506,7 @@ test('an Export anyway reason is one line: its newlines cannot make a heading in
 
 test('a keyless pending row from another connection or project is looked for where it was made; found: linked, nothing sent, the preview is stale', async () => {
   const elsewhere = { plugin: 'jira-source', sourceId: 'jira', profile: 'beta', trackerProject: 'OPS', marker: 'rexp_00000000000b' };
-  const ops = (pred = () => true) => seen.filter((c) => c.op !== 'capabilities').filter(pred).map((c) => [c.op, c.profile, c.args.project || null]);
+  const ops = (pred = () => true) => writes().filter(pred).map((c) => [c.op, c.profile, c.args.project || null]);
   reset();
   const f = readyFeature();
   setPendingExport(f.seq, elsewhere);
@@ -527,14 +533,13 @@ test('a keyless pending row from another connection or project is looked for whe
 // ---- never a ticket the preview did not name; the hash covers the connection; a link with no spec copy;
 // the tracker's search lag after a lost create ----
 
-test('a lost New ticket never takes over a later Update or Comment of the old ticket: linked, nothing sent, the preview is stale', async () => {
+test('a lost pending marker on a linked row (made before New ticket went) never takes over a later Update or Comment of the old ticket: linked, nothing sent, the preview is stale', async () => {
   for (const mode of ['update', 'comment']) {
     reset();
     const f = readyFeature();
     await exportNow(f.seq);
-    setMockSourceResponses({ createTicket: () => { throw new PluginOpError('timeout', 'exceeded'); } });
-    await assert.rejects(exportNow(f.seq, { mode: 'new' }), (e) => e.data.kind === 'timeout');
-    const marker = getExportLink(f.seq).pendingMarker;
+    const marker = 'rexp_0000000000aa';
+    setPendingExport(f.seq, { plugin: 'jira-source', sourceId: 'jira', profile: 'acme', trackerProject: 'SHOP', marker });
     assert.deepEqual([getExportLink(f.seq).key, /^rexp_/.test(marker)], ['SHOP-123', true]);
     updateFeature(f.seq, { spec: { ...readySpec(), rules: ['A new rule'] } });
     setMockSourceResponses({ findTicket: (a) => (a.marker === marker ? { key: 'SHOP-124', url: 'https://mock.test/browse/SHOP-124', fingerprint: 'f124',
@@ -544,7 +549,7 @@ test('a lost New ticket never takes over a later Update or Comment of the old ti
     seen.length = 0;
     await assert.rejects(runExport(f.seq, { mode, previewHash: p.previewHash }, { by: 'po', target: TARGET }, d),
       (e) => e.code === 'CONFLICT' && e.data.stale === true && e.data.linked === 'SHOP-124' && e.message === STALE, mode);
-    assert.deepEqual(seen.map((c) => c.op), ['findTicket'], `${mode}: nothing sent to a ticket the preview did not name`);
+    assert.deepEqual(writes().map((c) => c.op), ['findTicket'], `${mode}: nothing sent to a ticket the preview did not name`);
     assert.deepEqual([getExportLink(f.seq).key, getExportLink(f.seq).pendingMarker], ['SHOP-124', null]);
     assert.deepEqual(exportTurns(f.seq).map((t) => t.payload.action), ['created', 'linked']);
     assert.equal(isExporting(f.seq), false);
@@ -565,11 +570,10 @@ test('the preview hash covers the connection: a setup switched to another site b
   } finally { upsertExportSetup({ ...SCOPE, ...was }); }
 });
 
-test('a link with no spec copy (linked from another site): no comment until one update; its update keeps the criteria in the description', async () => {
+test('a link with no spec copy (linked from another site): no comment until one update; its update keeps the whole spec in the description', async () => {
   reset();
   const was = getExportSetup('project', 'shop-1');
   try {
-    upsertExportSetup({ ...SCOPE, ...was, criteria: { target: 'field', field: 'customfield_10070', name: 'Acceptance Criteria' } });
     const f = readyFeature();
     setPendingExport(f.seq, { plugin: 'jira-source', sourceId: 'jira', profile: 'beta', trackerProject: 'OPS', marker: 'rexp_00000000000c' });
     setMockSourceResponses({ findTicket: (a) => ({ key: 'OPS-9', url: 'https://mock.test/browse/OPS-9', fingerprint: null,
@@ -580,8 +584,7 @@ test('a link with no spec copy (linked from another site): no comment until one 
       (e) => e.code === 'CONFLICT' && e.message === 'Update OPS-9 once to give Worca a starting point for comments.');
     setMockSourceResponses(null);
     const u = await previewExport(f.seq, { mode: 'update' }, { target: TARGET }, d);
-    assert.deepEqual([u.ticket.criteria, u.fields.criteria], [{ target: 'description' }, { target: 'description' }],
-      "no custom field id from the setup's other site");
+    assert.deepEqual([u.sends.map((x) => x.id), u.missing], [['description'], []], "no field of the setup's other site");
     assert.match(u.ticket.description, /## Acceptance criteria/);
     assert.equal((await runExport(f.seq, { mode: 'update', previewHash: u.previewHash }, { by: 'po', target: TARGET }, d)).action, 'updated');
     updateFeature(f.seq, { spec: { ...readySpec(), rules: ['A rule'] } });
@@ -600,13 +603,13 @@ test("the tracker's search lag: a lost create's marker younger than two minutes 
   seen.length = 0;
   await assert.rejects(exportNow(f.seq), (e) => e.code === 'BUSY'
     && e.message === 'Worca is still checking whether Jira made the ticket. Try again in a moment.');
-  assert.deepEqual(seen.filter((c) => c.op !== 'capabilities').map((c) => c.op), ['findTicket']);
+  assert.deepEqual(writes().map((c) => c.op), ['findTicket']);
   assert.deepEqual([getExportLink(f.seq).key, getExportLink(f.seq).pendingMarker], [null, marker], 'the marker stays');
   assert.equal(isExporting(f.seq), false);
   seen.length = 0;
   const r = await exportVia(f.seq, { mode: 'create' }, later());
   assert.deepEqual([r.action, r.key], ['created', 'SHOP-123']);
-  assert.deepEqual(seen.filter((c) => c.op !== 'capabilities').map((c) => c.op), ['findTicket', 'createTicket']);
+  assert.deepEqual(writes().map((c) => c.op), ['findTicket', 'createTicket']);
 });
 
 test('the search grace follows the failure: after a refused token or the rate limit Try again makes the ticket at once; after a timeout, a protocol failure or a network failure it waits', async () => {
@@ -621,7 +624,7 @@ test('the search grace follows the failure: after a refused token or the rate li
     seen.length = 0;
     const r = await exportVia(f.seq, { mode: 'create' }, soon());
     assert.equal(r.action, 'created', `${kind}: no ticket was made, so no wait`);
-    assert.deepEqual(seen.filter((c) => c.op !== 'capabilities').map((c) => c.op), ['findTicket', 'createTicket'], `${kind}: the marker is still looked for`);
+    assert.deepEqual(writes().map((c) => c.op), ['findTicket', 'createTicket'], `${kind}: the marker is still looked for`);
     assert.equal(getExportLink(f.seq).pendingMarker, null);
   }
   for (const [kind, fail] of [['timeout', () => { throw new PluginOpError('timeout', 'exceeded'); }],
@@ -747,17 +750,17 @@ test("A6.1 D11: the comment is \"since the import\" until the first export; the 
   assert.equal((await previewExport(f.seq, { mode: 'update' }, { target: TARGET }, d)).edited, false);
 });
 
-test('A6.1 D11: without an export setup an imported feature still updates; a new ticket needs the setup and makes an ordinary export link', async () => {
+test('A6.1 D11: without an export setup an imported feature still updates; a create needs a setup or a connection, project and type in the body', async () => {
   reset();
   const f = importedFeature('shop-no-setup');
   const p = await previewExport(f.seq, { mode: 'update' }, { target: TARGET }, d);
   assert.equal((await runExport(f.seq, { mode: 'update', previewHash: p.previewHash }, { by: 'po', target: TARGET }, d)).key, 'SHOP-124');
-  await assert.rejects(previewExport(f.seq, { mode: 'new' }, { target: TARGET }, d), (e) => e.message === 'Set up the export first.');
-  const g = importedFeature();
-  const n = await previewExport(g.seq, { mode: 'new' }, { target: TARGET }, d);
-  assert.match(n.ticket.description, /\(from SHOP-124\)/, 'a new ticket keeps where the criterion came from');
-  await runExport(g.seq, { mode: 'new', previewHash: n.previewHash }, { by: 'po', target: TARGET }, d);
-  assert.equal(getExportLink(g.seq).origin, 'export');
+  const bare = createFeature({ scopeType: 'project', scopeKey: 'shop-no-setup', title: 'Bare', description: 'd' });
+  appendTurn(bare.seq, { kind: 'round', payload: { questions: [], done: true } });
+  updateFeature(bare.seq, { status: 'done', criteriaSeq: 2, assumptionSeq: 1, spec: readySpec() });
+  await assert.rejects(previewExport(bare.seq, { mode: 'create' }, { target: TARGET }, d), (e) => e.message === 'Set up the export first.');
+  await assert.rejects(previewExport(bare.seq, { mode: 'create', connection: CONN_ACME, project: 'SHOP' }, { target: TARGET }, d),
+    (e) => e.message === 'Set up the export first.', 'a project without an issue type');
 });
 
 test("A6.1: the feature's export view carries the origin and the import's History entry", async () => {
@@ -770,4 +773,420 @@ test("A6.1: the feature's export view carries the origin and the import's Histor
   appendTurn(f.seq, { kind: 'export', payload: { action: 'updated', tracker: 'Jira', key: 'SHOP-124', url: null, at: new Date().toISOString() } });
   const w = await exportView(getFeature(f.seq), listTurns(f.seq), d);
   assert.deepEqual(w.history.map((x) => [x.action, 'linked' in x]), [['updated', false], ['imported', true]], "the import's own turn kind; an export's entry is A6's");
+});
+
+// The description a ticket carries with no field mapping, byte for byte: the golden the section composition must keep.
+const GOLDEN_SPEC = { ...emptySpec(), goal: { text: 'Customers cancel an order.', measure: 'fewer calls' }, actors: ['Customer', 'Support agent'],
+  flow: ['Open the order.', 'Choose Cancel.'], rules: ['Refund the way it was paid.'], edgeCases: ['Parcel picked up meanwhile.'], outOfScope: ['Returns.'],
+  criteria: [{ id: 'R-po-1', text: 'Cancel while unpaid' }, { id: 'R-po-2', text: 'Refund in 3 days', source: 'refunds.pdf' }],
+  assumptions: [{ id: 'A-1', text: 'Full refund', status: 'confirmed' }, { id: 'A-2', text: 'Open one', status: 'open' }], openQuestions: ['Q?'] };
+const GOLDEN_DESCRIPTION = 'Exported before Ready: Estimates tomorrow.\n\n## Goal\n\nCustomers cancel an order.\n\nMeasure: fewer calls\n\n## Actors\n\n'
+  + 'Customer · Support agent\n\n## Main flow\n\n1. Open the order.\n2. Choose Cancel.\n\n## Business rules\n\n- Refund the way it was paid.\n\n'
+  + '## Edge cases\n\n- Parcel picked up meanwhile.\n\n## Out of scope\n\n- Returns.\n\n## Acceptance criteria\n\n- R-po-1 Cancel while unpaid\n'
+  + '- R-po-2 Refund in 3 days (from refunds.pdf)\n\n## Confirmed assumptions\n\n- A-1 Full refund\n\n## Files the spec mentions\n\n- a.pdf\n- b.md\n\n'
+  + 'From Worca FEAT-9 · exported 26 Oct 2026\n';
+
+const goldenTicket = () => buildTicket({ id: 'FEAT-9', title: 'Cancel', spec: GOLDEN_SPEC }, { project: 'SHOP', issueType: '10001', exportedOn: '26 Oct 2026',
+  reason: 'Estimates tomorrow.', mentionedFiles: ['a.pdf', 'b.md'] });
+
+test('golden: the ticket description with no mapping is unchanged', () => {
+  assert.equal(goldenTicket().description, GOLDEN_DESCRIPTION);
+});
+
+test('buildTicket no longer carries criteria (the setup-level criteria option is gone)', () => {
+  assert.equal('criteria' in goldenTicket(), false);
+});
+
+// ---- import and export links v2 (plans/…-import-export-to-jira-v2.md §3.4, §3.5): links, mapped fields, required fields, refusals ----
+
+/** A Ready feature in another scope (one with no export setup). */
+function readyIn(scopeKey, title = 'Elsewhere') {
+  const f = createFeature({ scopeType: 'project', scopeKey, title, description: 'Before it ships' });
+  appendTurn(f.seq, { kind: 'round', payload: { questions: [], done: true } });
+  return updateFeature(f.seq, { status: 'done', criteriaSeq: 2, assumptionSeq: 1, spec: readySpec() });
+}
+const RICH_SPEC = () => ({ ...readySpec(), actors: ['Customer', 'Agent'], edgeCases: ['Parcel picked up'] });
+/** A Ready feature that follows `key` on a connection; `fields` is what the last send recorded (none: a legacy link). */
+function linkedFeature({ profile = 'acme', key = 'SHOP-124', fields } = {}) {
+  const f = createFeature({ ...SCOPE, title: `Linked ${key}`, description: 'd' });
+  saveExportLink(f.seq, { plugin: 'jira-source', sourceId: 'jira', profile, trackerProject: key.split('-')[0], key, url: `https://mock.test/browse/${key}`,
+    createdAt: IMPORTED_AT, exportedAt: IMPORTED_AT, spec: f.spec, fingerprint: 'fp-import', origin: 'import',
+    fields: fields === undefined ? { projectName: 'Shop web', issueType: '10003', issueTypeName: 'Bug', priority: '2', priorityName: 'High', labels: ['worca'] } : fields });
+  appendTurn(f.seq, { kind: 'round', payload: { questions: [], done: true } });
+  return updateFeature(f.seq, { status: 'done', criteriaSeq: 2, assumptionSeq: 1, spec: RICH_SPEC() });
+}
+const paste = (n, conn = CONN_ACME) => ({ url: `https://mock.test/browse/SHOP-${n}`, ...conn });
+const tracker = () => seen.filter((c) => c.op !== 'capabilities');
+const refusedTwo = { refused: { field: 'Team', message: 'Jira needs a value for “Team” in SHOP.' },
+  refusals: [{ id: 'customfield_10080', name: 'Team', message: 'Jira needs a value for “Team” in SHOP.' },
+    { id: 'customfield_10081', name: 'Business case', message: 'Jira refused “Business case”: it is too long.' }] };
+
+test('a pasted link on an unlinked feature (D12): re-resolved at preview and export, no edited check, saved on success', async () => {
+  reset();
+  const f = readyFeature();
+  const body = { mode: 'update', link: paste(200) };
+  const p = await previewExport(f.seq, body, { target: TARGET }, d);
+  assert.deepEqual([p.key, p.edited, p.gone, p.link, p.tracker], ['SHOP-200', false, false, null, 'Jira']);
+  assert.deepEqual(tracker().map((c) => [c.op, c.profile]), [['linkKey', 'acme'], ['exportFields', 'acme'], ['ticketState', 'acme']]);
+  seen.length = 0;
+  const r = await runExport(f.seq, { ...body, previewHash: p.previewHash }, { by: 'po', target: TARGET }, d);
+  assert.deepEqual([r.action, r.key], ['updated', 'SHOP-200']);
+  assert.equal(tracker().filter((c) => c.op === 'linkKey').length, 1, 're-resolved at export');
+  assert.equal(tracker().find((c) => c.op === 'updateTicket').args.key, 'SHOP-200');
+  const l = getExportLink(f.seq);
+  assert.deepEqual([l.key, l.origin, l.profile, l.trackerProject, l.fields.targets, l.createdAt === l.exportedAt], ['SHOP-200', 'export', 'acme', 'SHOP', ['description'], true]);
+  assert.equal(exportTurns(f.seq).at(-1).payload.action, 'updated');
+});
+
+test('a pasted link is never taken from the client: a forged URL, connection or key is refused; a link another feature follows is 409 linkedTo', async () => {
+  reset();
+  const f = readyFeature();
+  await assert.rejects(previewExport(f.seq, { mode: 'update', link: { ...paste(210), url: 'https://evil.test/browse/SHOP-210' } }, { target: TARGET }, d),
+    (e) => e.code === 'BAD_REQUEST' && e.data.notConnected === true);
+  await assert.rejects(previewExport(f.seq, { mode: 'update', link: { ...paste(210), profile: 'nope' } }, { target: TARGET }, d),
+    (e) => e.code === 'BAD_REQUEST' && e.message === 'Choose a connection from the list.');
+  const p = await previewExport(f.seq, { mode: 'update', link: { ...paste(210), key: 'SHOP-1' } }, { target: TARGET }, d);
+  assert.equal(p.key, 'SHOP-210', "the key comes from the URL's own connection, not the body");
+  const other = linkedFeature({ key: 'SHOP-300' });
+  await assert.rejects(previewExport(f.seq, { mode: 'update', link: paste(300) }, { target: TARGET }, d),
+    (e) => e.code === 'CONFLICT' && e.data.linkedTo.id === other.id && /SHOP-300/.test(e.message));
+  assert.equal(getExportLink(f.seq), null);
+});
+
+test('a feature keeps its first link (A-6): a different link is 409 linkFixed, the same one is fine; create on a linked feature is 409', async () => {
+  reset();
+  const f = linkedFeature({ key: 'SHOP-410' });
+  await assert.rejects(previewExport(f.seq, { mode: 'update', link: paste(999) }, { target: TARGET }, d), (e) => e.code === 'CONFLICT' && e.data.linkFixed === true);
+  assert.equal((await previewExport(f.seq, { mode: 'update', link: paste(410) }, { target: TARGET }, d)).key, 'SHOP-410');
+  await assert.rejects(previewExport(f.seq, { mode: 'create' }, { target: TARGET }, d), (e) => e.code === 'CONFLICT');
+});
+
+test('an existing issue (R-jira-10, R-jira-11): mapped sections land in the chosen fields, the rest and the footer stay in Description; targets and mapping are kept', async () => {
+  reset();
+  const f = linkedFeature({ key: 'SHOP-411' });
+  const mapping = { acceptance_criteria: 'customfield_10070', edge_cases: 'customfield_10070', actors: 'customfield_10072' };
+  const body = { mode: 'update', mapping };
+  const p = await previewExport(f.seq, body, { target: TARGET }, d);
+  assert.deepEqual(tracker().find((c) => c.op === 'exportFields').args, { key: 'SHOP-411' });
+  assert.deepEqual(p.sends.map((x) => [x.id, x.name]), [['description', 'Description'], ['customfield_10070', 'Acceptance Criteria'], ['customfield_10072', 'Release note']]);
+  const text = Object.fromEntries(p.sends.map((x) => [x.id, x.text]));
+  assert.doesNotMatch(text.description, /## Acceptance criteria|## Edge cases|## Actors/);
+  assert.match(text.description, /## Goal[\s\S]*From Worca FEAT-\d+ · exported/);
+  assert.match(text.customfield_10070, /^## Edge cases\n\n- Parcel picked up\n\n## Acceptance criteria\n\n- R-po-1 Cancel while unpaid/);
+  assert.equal(text.customfield_10072, 'Customer · Agent', 'a line field gets its section on one line');
+  assert.deepEqual(p.ticket.fields.map((x) => x.id), ['description', 'customfield_10070', 'customfield_10072']);
+  seen.length = 0;
+  await runExport(f.seq, { ...body, previewHash: p.previewHash }, { by: 'po', target: TARGET }, d);
+  assert.deepEqual(tracker().find((c) => c.op === 'updateTicket').args.ticket.fields.map((x) => [x.id, x.kind]),
+    [['description', 'text'], ['customfield_10070', 'text'], ['customfield_10072', 'line']]);
+  const l = getExportLink(f.seq);
+  assert.deepEqual([l.fields.targets, l.fields.mapping, 'criteria' in l.fields], [['description', 'customfield_10070', 'customfield_10072'], mapping, false]);
+  seen.length = 0;
+  const again = await previewExport(f.seq, { mode: 'update' }, { target: TARGET }, d);
+  assert.deepEqual(tracker().find((c) => c.op === 'ticketState').args, { key: 'SHOP-411', fields: l.fields.targets }, 'the edited check reads the fields last sent');
+  assert.equal(again.edited, false);
+});
+
+test('an existing issue with no choice sends the whole spec to Description; a legacy link with no targets is not reported as edited; an unknown field is stale', async () => {
+  reset();
+  const f = linkedFeature({ key: 'SHOP-412' });
+  setMockSourceResponses({ ticketState: (a) => ({ exists: true, fingerprint: a.fields ? 'a-new-kind-of-hash' : 'fp-import' }) });
+  const p = await previewExport(f.seq, { mode: 'update' }, { target: TARGET }, d);
+  assert.deepEqual([p.sends.map((x) => x.id), p.edited, p.missing], [['description'], false, []]);
+  assert.match(p.ticket.description, /## Acceptance criteria/);
+  assert.equal(tracker().find((c) => c.op === 'ticketState').args.fields, undefined, 'no targets recorded: the legacy single-field read');
+  setMockSourceResponses(null);
+  await assert.rejects(previewExport(f.seq, { mode: 'update', mapping: { goal: 'customfield_99999' } }, { target: TARGET }, d),
+    (e) => e.code === 'CONFLICT' && e.data.stale === true);
+});
+
+test('R-jira-12: a feature imported through beta exports to beta while the setup is on acme', async () => {
+  reset();
+  assert.equal(getExportSetup('project', 'shop-1').profile, 'acme');
+  const f = linkedFeature({ profile: 'beta', key: 'OPS-5' });
+  const p = await previewExport(f.seq, { mode: 'update' }, { target: TARGET }, d);
+  await runExport(f.seq, { mode: 'update', previewHash: p.previewHash }, { by: 'po', target: TARGET }, d);
+  assert.ok(tracker().length >= 4);
+  assert.deepEqual([...new Set(tracker().map((c) => c.profile))], ['beta']);
+  assert.equal(p.fields.conn.profile, 'beta');
+});
+
+test('a new issue (R-jira-13..16): the body gives connection, project and type; the required fields the mapping does not fill block Send, an other field never does; extra creates it', async () => {
+  reset();
+  needing = true;
+  const f = readyFeature();
+  const body = { mode: 'create', connection: CONN_BETA, project: 'OPS', projectName: 'Operations', issueType: '10002', issueTypeName: 'Task' };
+  const p = await previewExport(f.seq, body, { target: TARGET }, d);
+  const read = tracker().find((c) => c.op === 'exportFields');
+  assert.deepEqual([read.args, read.profile], [{ project: 'OPS', issueType: '10002' }, 'beta']);
+  assert.deepEqual([p.missing, p.fields.project, p.fields.conn.profile], [['customfield_10080', 'customfield_10081'], { value: 'OPS', label: 'Operations' }, 'beta']);
+  await assert.rejects(runExport(f.seq, { ...body, previewHash: p.previewHash }, { by: 'po', target: TARGET }, d),
+    (e) => e.code === 'BAD_REQUEST' && JSON.stringify(e.data.missing) === JSON.stringify(['customfield_10080', 'customfield_10081']));
+  assert.deepEqual([tracker().some((c) => c.op === 'createTicket'), getExportLink(f.seq)], [false, null]);
+  const extra = { customfield_10080: '20001', customfield_10081: 'Because.', customfield_10082: 'free text' };
+  const r = await exportNow(f.seq, { ...body, extra });
+  assert.equal(r.action, 'created');
+  const made = tracker().find((c) => c.op === 'createTicket');
+  assert.deepEqual([made.profile, made.args.ticket.project, made.args.ticket.issueType, made.args.ticket.extra], ['beta', 'OPS', '10002', extra]);
+  const l = getExportLink(f.seq);
+  assert.deepEqual([l.profile, l.trackerProject, l.key, l.origin], ['beta', 'OPS', r.key, 'export']);
+  assert.deepEqual([l.fields.issueTypeName, l.fields.projectName], ['Task', 'Operations']);
+});
+
+test('a required field the mapping fills is not missing; an extra id or value the fields do not have is stale', async () => {
+  reset();
+  needing = true;
+  setMockSourceResponses({ exportFields: (a) => ({ targets: [{ id: 'description', name: 'Description', kind: 'text' }, { id: 'customfield_10070', name: 'Acceptance Criteria', kind: 'text' }],
+    required: [{ id: 'customfield_10070', name: 'Acceptance Criteria', kind: 'text' },
+      { id: 'customfield_10080', name: 'Team', kind: 'list', multi: true, allowed: [{ value: '1', label: 'A' }, { value: '2', label: 'B' }] },
+      { id: 'customfield_10083', name: 'Due', kind: 'date' }, { id: 'customfield_10084', name: 'Odd', kind: 'other' }], names: {} }) });
+  const f = readyFeature();
+  const body = { mode: 'create', mapping: { acceptance_criteria: 'customfield_10070' } };
+  assert.deepEqual((await previewExport(f.seq, body, { target: TARGET }, d)).missing, ['customfield_10080', 'customfield_10083']);
+  assert.deepEqual((await previewExport(f.seq, { ...body, extra: { customfield_10080: ['1', '2'], customfield_10083: '2026-12-01' } }, { target: TARGET }, d)).missing, [],
+    'a multi list takes several allowed values');
+  for (const extra of [{ customfield_nope: 'x' }, { customfield_10080: ['1', '9'] }]) {
+    await assert.rejects(previewExport(f.seq, { ...body, extra }, { target: TARGET }, d), (e) => e.code === 'CONFLICT' && e.data.stale === true, JSON.stringify(extra));
+  }
+  await assert.rejects(previewExport(f.seq, { ...body, extra: { customfield_10083: { a: 1 } } }, { target: TARGET }, d), (e) => e.code === 'BAD_REQUEST');
+});
+
+test('create works with no setup when the body names connection, project and type', async () => {
+  reset();
+  needing = true;
+  const f = readyIn('shop-no-setup');
+  const r = await exportNow(f.seq, { mode: 'create', connection: CONN_ACME, project: 'SHOP', issueType: '10001', extra: { customfield_10080: '20002', customfield_10081: 'x' } });
+  assert.equal(r.action, 'created');
+  assert.deepEqual([getExportLink(f.seq).trackerProject, getExportLink(f.seq).fields.issueType], ['SHOP', '10001']);
+});
+
+test('R-jira-17: Jira refuses two fields: 409 with both and what the read knows; nothing linked, no marker; the same export with extra filled succeeds', async () => {
+  reset();
+  needing = true;
+  const f = readyFeature();
+  setMockSourceResponses({ createTicket: refusedTwo });
+  const body = { mode: 'create', extra: { customfield_10080: '20001', customfield_10081: 'x' } };
+  await assert.rejects(exportNow(f.seq, body), (e) => {
+    assert.deepEqual([e.code, e.data.refused, e.data.field, e.message], ['CONFLICT', true, 'Team', 'Jira needs a value for “Team” in SHOP.']);
+    assert.deepEqual(e.data.fields.map((x) => [x.id, x.name, x.kind]), [['customfield_10080', 'Team', 'list'], ['customfield_10081', 'Business case', 'text']]);
+    assert.deepEqual(e.data.fields[0].allowed, [{ value: '20001', label: 'Checkout' }, { value: '20002', label: 'Fulfilment' }]);
+    assert.equal(e.data.fields[1].message, 'Jira refused “Business case”: it is too long.');
+    return true;
+  });
+  assert.equal(getExportLink(f.seq), null, 'no link and no pending marker');
+  assert.equal(exportTurns(f.seq).length, 0);
+  setMockSourceResponses(null);
+  assert.equal((await exportNow(f.seq, body)).action, 'created');
+});
+
+test('a refused update lists every refused field and changes nothing stored', async () => {
+  reset();
+  const f = linkedFeature({ key: 'SHOP-413' });
+  setMockSourceResponses({ updateTicket: { refused: { field: 'Release note', message: 'm1' }, refusals: [{ id: 'customfield_10072', name: 'Release note', message: 'm1' }, { id: 'zzz', name: 'zzz', message: 'm2' }] } });
+  const was = getExportLink(f.seq);
+  await assert.rejects(exportNow(f.seq, { mode: 'update', mapping: { actors: 'customfield_10072' } }), (e) => e.data.refused === true
+    && JSON.stringify(e.data.fields.map((x) => [x.id, x.kind, x.message])) === JSON.stringify([['customfield_10072', 'line', 'm1'], ['zzz', undefined, 'm2']]));
+  assert.deepEqual(getExportLink(f.seq), was);
+});
+
+test('R-jira-18: a read that throws or answers unimplemented sends the whole spec to Description, on a create and on an update', async () => {
+  for (const [kind, fail] of [['plugin', () => { throw new PluginOpError('plugin', 'boom'); }], ['unimplemented', () => { throw new PluginOpError('unimplemented', 'no op'); }],
+    ['gone', () => ({ gone: true })]]) {
+    reset();
+    setMockSourceResponses({ exportFields: fail });
+    const f = readyFeature(`Fallback ${kind}`);
+    const body = { mode: 'create', mapping: { acceptance_criteria: 'customfield_10070' }, extra: { customfield_10080: '20001' } };
+    const p = await previewExport(f.seq, body, { target: TARGET }, d);
+    assert.deepEqual([p.sends.map((x) => x.id), p.missing], [['description'], []], kind);
+    assert.match(p.ticket.description, /## Acceptance criteria/);
+    assert.equal(p.ticket.extra, undefined, 'nothing to validate it against: not sent');
+    assert.equal((await exportNow(f.seq, body)).action, 'created');
+    assert.deepEqual(getExportLink(f.seq).fields.targets, ['description']);
+    const g = linkedFeature({ key: 'SHOP-414' });
+    const q = await previewExport(g.seq, { mode: 'update', mapping: { goal: 'customfield_10070' } }, { target: TARGET }, d);
+    assert.deepEqual(q.sends.map((x) => x.id), ['description'], `${kind}: update`);
+    assert.equal((await exportNow(g.seq, { mode: 'update', mapping: { goal: 'customfield_10070' } })).action, 'updated');
+  }
+  reset();
+});
+
+test('a stale preview (I3): a mapping, extra or link changed after the preview, or a read that fails only at send time, is 409 stale and nothing is sent', async () => {
+  reset();
+  needing = true;
+  const f = readyFeature();
+  const body = { mode: 'create', mapping: { acceptance_criteria: 'customfield_10070' }, extra: { customfield_10080: '20001', customfield_10081: 'x' } };
+  const p = await previewExport(f.seq, body, { target: TARGET }, d);
+  const send = (b) => runExport(f.seq, { ...b, previewHash: p.previewHash }, { by: 'po', target: TARGET }, d);
+  for (const changed of [{ ...body, mapping: { acceptance_criteria: 'customfield_10071' } }, { ...body, mapping: {} }, { ...body, extra: { ...body.extra, customfield_10081: 'y' } },
+    { ...body, extra: { customfield_10080: '20001' } }]) {
+    await assert.rejects(send(changed), (e) => e.code === 'CONFLICT' && e.data.stale === true, JSON.stringify(changed));
+  }
+  setMockSourceResponses({ exportFields: () => { throw new PluginOpError('timeout', 'late'); } });
+  await assert.rejects(send(body), (e) => e.data.stale === true, 'a read that fails at send time: the mapping would be dropped');
+  setMockSourceResponses(null);
+  assert.equal(tracker().some((c) => c.op === 'createTicket'), false);
+  const u = readyFeature('Pasted');
+  const q = await previewExport(u.seq, { mode: 'update', link: paste(220) }, { target: TARGET }, d);
+  await assert.rejects(runExport(u.seq, { mode: 'update', link: paste(221), previewHash: q.previewHash }, { by: 'po', target: TARGET }, d), (e) => e.data.stale === true);
+});
+
+test('Remember (I7): only after success, per kind and issue type, for the connection and project used; a failed write never fails the export', async () => {
+  reset();
+  needing = true;
+  const key = (extra) => ({ scopeType: 'project', scopeKey: 'shop-1', ...CONN_ACME, trackerProject: 'SHOP', ...extra });
+  const mapping = { acceptance_criteria: 'customfield_10070' };
+  const f = readyFeature();
+  setMockSourceResponses({ createTicket: refusedTwo });
+  await assert.rejects(exportNow(f.seq, { mode: 'create', mapping, remember: true, extra: { customfield_10080: '20001', customfield_10081: 'x' } }), (e) => e.data.refused === true);
+  assert.equal(getJiraChoice(key({ kind: 'new', issueType: '10001' })), null, 'a refusal remembers nothing');
+  setMockSourceResponses(null);
+  await exportNow(f.seq, { mode: 'create', mapping, remember: true, extra: { customfield_10080: '20001', customfield_10081: 'x' } });
+  assert.deepEqual(getJiraChoice(key({ kind: 'new', issueType: '10001' })), { map: mapping });
+  assert.equal(getJiraChoice(key({ kind: 'new', issueType: '10002' })), null, 'its own issue type');
+  assert.equal(getJiraChoice(key({ kind: 'existing' })), null);
+  assert.equal(getJiraChoice(key({ kind: 'new', issueType: '10001', profile: 'beta' })), null, 'its own connection');
+  await exportNow(f.seq, { mode: 'update', mapping: { goal: 'customfield_10071' } });
+  assert.equal(getJiraChoice(key({ kind: 'existing' })), null, 'Remember unticked: nothing saved');
+  await exportNow(f.seq, { mode: 'update', mapping: { goal: 'customfield_10071' }, remember: true });
+  assert.deepEqual(getJiraChoice(key({ kind: 'existing' })), { map: { goal: 'customfield_10071' } });
+  const g = linkedFeature({ key: 'SHOP-415' });
+  const dd = { ...d, putJiraChoice: () => { throw new Error('disk full'); } };
+  const prevErr = console.error;
+  const logged = [];
+  console.error = (...a) => { logged.push(a.join(' ')); };
+  try { assert.equal((await exportVia(g.seq, { mode: 'update', mapping, remember: true }, dd)).action, 'updated'); } finally { console.error = prevErr; }
+  assert.ok(logged.some((l) => /could not remember/.test(l)));
+});
+
+test('exportFieldsView: the fields, the sections, the remembered map pruned against them; a failed read prunes nothing', async () => {
+  reset();
+  needing = true;
+  const f = linkedFeature({ key: 'SHOP-416' });
+  const k = { scopeType: 'project', scopeKey: 'shop-1', ...CONN_ACME, trackerProject: 'SHOP' };
+  putJiraChoice({ ...k, kind: 'existing', issueType: '' }, { map: { actors: 'customfield_10072', goal: 'customfield_gone' } });
+  const v = await exportFieldsView(f.seq, { mode: 'existing', ...CONN_ACME, key: 'SHOP-416' }, d);
+  assert.deepEqual(v.sections.map((s) => s.key), ['goal', 'actors', 'edge_cases', 'acceptance_criteria', 'assumptions']);
+  assert.deepEqual([v.readFailed, v.targets.map((t) => t.id), v.remembered], [false, ['description', 'customfield_10070', 'customfield_10071', 'customfield_10072'],
+    { map: { actors: 'customfield_10072' } }]);
+  assert.deepEqual(getJiraChoice({ ...k, kind: 'existing', issueType: '' }), { map: { actors: 'customfield_10072', goal: 'customfield_gone' } }, 'what is stored is left as the person made it');
+  putJiraChoice({ ...k, kind: 'existing', issueType: '' }, { map: { goal: 'customfield_gone' } });
+  setMockSourceResponses({ exportFields: () => { throw new PluginOpError('plugin', 'boom'); } });
+  const bad = await exportFieldsView(f.seq, { mode: 'existing', ...CONN_ACME, key: 'SHOP-416' }, d);
+  assert.deepEqual([bad.readFailed, bad.targets, bad.required, bad.remembered], [true, [], [], { map: { goal: 'customfield_gone' } }]);
+  setMockSourceResponses(null);
+  putJiraChoice({ ...k, trackerProject: 'OPS', kind: 'existing', issueType: '' }, { map: { goal: 'customfield_gone', actors: 'customfield_10072' } });
+  const made = await exportFieldsView(f.seq, { mode: 'new', ...CONN_ACME, project: 'OPS', issueType: '10001' }, d);
+  assert.deepEqual([made.required.map((x) => x.kind), made.projectUrl], [['list', 'text', 'other'], 'https://mock.test/browse/OPS']);
+  assert.deepEqual(made.remembered, { map: { actors: 'customfield_10072' } }, 'a new ticket starts from the existing choice, pruned against the live fields (read only)');
+  assert.deepEqual(getJiraChoice({ ...k, trackerProject: 'OPS', kind: 'new', issueType: '10001' }), null);
+  assert.equal((await exportFieldsView(f.seq, { mode: 'new', ...CONN_ACME, project: 'CRM', issueType: '10001' }, d)).remembered, null, 'another Jira project: nothing');
+});
+
+// ---- review fixes: M1 (one ticket, one feature), M2 (extra never replaces what Worca fills), M3 (refused fields outside the read), M4 (a failed read is not "not found") ----
+
+test('M1: two features sending the same pasted link at once: one follows the ticket, the other is refused 409 linkedTo and saves nothing', async () => {
+  reset();
+  const a = readyFeature('Race A');
+  const b = readyFeature('Race B');
+  const body = { mode: 'update', link: paste(710) };
+  const [pa, pb] = [await previewExport(a.seq, body, { target: TARGET }, d), await previewExport(b.seq, body, { target: TARGET }, d)];
+  seen.length = 0;
+  const sends = await Promise.allSettled([
+    runExport(a.seq, { ...body, previewHash: pa.previewHash }, { by: 'po', target: TARGET }, d),
+    runExport(b.seq, { ...body, previewHash: pb.previewHash }, { by: 'po', target: TARGET }, d)]);
+  assert.deepEqual(sends.map((x) => x.status).sort(), ['fulfilled', 'rejected']);
+  const lost = sends.find((x) => x.status === 'rejected').reason;
+  assert.deepEqual([lost.code, Boolean(lost.data.linkedTo)], ['CONFLICT', true]);
+  assert.equal([a, b].filter((f) => getExportLink(f.seq) && getExportLink(f.seq).key === 'SHOP-710').length, 1, 'one link');
+  assert.equal(seen.filter((c) => c.op === 'updateTicket').length, 1, 'Jira was written once');
+  assert.equal(isExporting(a.seq) || isExporting(b.seq), false);
+});
+
+test('M1: a ticket linked by another feature between the check and the save is refused inside the save, and the claim is let go after a failure', async () => {
+  reset();
+  const a = readyFeature('Late link');
+  const other = createFeature({ ...SCOPE, title: 'Got there first', description: 'd' });
+  const body = { mode: 'update', link: paste(711) };
+  const p = await previewExport(a.seq, body, { target: TARGET }, d);
+  const late = { callSource: async (o) => { const r = await d.callSource(o); if (o.op === 'updateTicket') saveExportLink(other.seq, { ...CONN_ACME, trackerProject: 'SHOP', key: 'SHOP-711', url: 'https://mock.test/browse/SHOP-711' }); return r; } };
+  await assert.rejects(runExport(a.seq, { ...body, previewHash: p.previewHash }, { by: 'po', target: TARGET }, late), (e) => e.code === 'CONFLICT' && e.data.linkedTo && /updated in Jira|was updated in/.test(e.message));
+  assert.equal(getExportLink(a.seq), null);
+  assert.equal(ticketClaimedBy(CONN_ACME, 'SHOP-711'), null, 'the claim is released');
+});
+
+test('M2: extra can never fill a field Worca fills itself (description, labels, summary…) nor the priority once one is chosen', async () => {
+  reset();
+  const f = readyFeature();
+  for (const id of ['description', 'labels', 'summary', 'project', 'issuetype']) {
+    await assert.rejects(previewExport(f.seq, { mode: 'create', extra: { [id]: 'x' } }, { target: TARGET }, d), (e) => e.code === 'BAD_REQUEST' && e.data.filled === id, id);
+  }
+  await assert.rejects(previewExport(f.seq, { mode: 'create', priority: '3', extra: { priority: '1' } }, { target: TARGET }, d), (e) => e.data.filled === 'priority');
+  await assert.rejects(previewExport(f.seq, { mode: 'create', extra: { priority: '1' } }, { target: TARGET }, d), (e) => e.data.stale === true && !e.data.filled,
+    'no priority chosen: it is an ordinary field, here one this read does not list');
+});
+
+test('M2: the preview lists the person\'s own values beside the mapped fields', async () => {
+  reset();
+  needing = true;
+  const f = readyFeature();
+  const p = await previewExport(f.seq, { mode: 'create', extra: { customfield_10080: '20001', customfield_10081: 'Why' } }, { target: TARGET }, d);
+  assert.deepEqual(p.sends.filter((x) => x.id !== 'description').map((x) => [x.id, x.name, x.text]), [['customfield_10080', 'Team', 'Checkout'], ['customfield_10081', 'Business case', 'Why']]);
+});
+
+test('M3: a refused field the read does not list can be filled and sent; a field nobody named is still stale', async () => {
+  reset();
+  const f = readyFeature();
+  const refusedComponent = { refused: { field: 'Components', message: 'Jira needs a value for “Components” in SHOP.' },
+    refusals: [{ id: 'components', name: 'Components', message: 'Jira needs a value for “Components” in SHOP.' }] };
+  const body = { mode: 'create' };
+  setMockSourceResponses({ createTicket: refusedComponent });
+  const first = await assert.rejects(exportNow(f.seq, body), (e) => e.data.refused === true && e.data.fields[0].id === 'components');
+  assert.equal(first, undefined);
+  setMockSourceResponses(null);
+  await assert.rejects(previewExport(f.seq, { ...body, extra: { nope: 'x' } }, { target: TARGET }, d), (e) => e.data.stale === true && e.data.fields[0] === 'nope');
+  const r = await exportNow(f.seq, { ...body, extra: { components: '10000' } });
+  assert.equal(r.action, 'created');
+  assert.deepEqual(seen.filter((c) => c.op === 'createTicket').at(-1).args.ticket.extra, { components: '10000' });
+});
+
+test('M3: a refused field the read lists as one of the screen\'s other fields is checked against its kind and allowed values', async () => {
+  reset();
+  const f = readyFeature();
+  const screen = (o) => { const r = callSource(o); return o.op === 'exportFields' ? Promise.resolve(r).then((x) => ({ ...x, required: [], fields: [{ id: 'customfield_9', name: 'Points', kind: 'number' },
+    { id: 'components', name: 'Components', kind: 'list', multi: true, allowed: [{ value: '1', label: 'Web' }] }] })) : r; };
+  const dd = { callSource: async (o) => screen(o) };
+  const ok = await previewExport(f.seq, { mode: 'create', extra: { customfield_9: 3, components: ['1'] } }, { target: TARGET }, dd);
+  assert.deepEqual(ok.sends.filter((x) => x.id !== 'description').map((x) => [x.name, x.text]), [['Points', '3'], ['Components', 'Web']]);
+  for (const extra of [{ customfield_9: '3' }, { components: ['2'] }]) {
+    await assert.rejects(previewExport(f.seq, { mode: 'create', extra }, { target: TARGET }, dd), (e) => e.data.stale === true, JSON.stringify(extra));
+  }
+});
+
+test('M4: a pasted link whose fields read fails (a throw, unimplemented) is still updated, whole spec in Description, issue type left alone; a gone issue is "not found"', async () => {
+  for (const [kind, fail] of [['plugin', () => { throw new PluginOpError('plugin', 'boom'); }], ['unimplemented', () => { throw new PluginOpError('unimplemented', 'no op'); }],
+    ['timeout', () => { throw new PluginOpError('timeout', 'late'); }]]) {
+    reset();
+    setMockSourceResponses({ exportFields: fail });
+    const f = readyFeature(`Pasted ${kind}`);
+    const n = 720 + ['plugin', 'unimplemented', 'timeout'].indexOf(kind);
+    const body = { mode: 'update', link: paste(n) };
+    const p = await previewExport(f.seq, body, { target: TARGET }, d);
+    assert.deepEqual([p.key, p.sends.map((x) => x.id), p.fields.issueType.value], [`SHOP-${n}`, ['description'], ''], kind);
+    assert.equal((await runExport(f.seq, { ...body, previewHash: p.previewHash }, { by: 'po', target: TARGET }, d)).action, 'updated', kind);
+    assert.equal(getExportLink(f.seq).key, `SHOP-${n}`);
+    assert.equal(seen.find((c) => c.op === 'updateTicket').args.ticket.issueType, '', 'the issue type is left to Jira');
+  }
+  reset();
+  const g = readyFeature('Pasted gone');
+  await assert.rejects(previewExport(g.seq, { mode: 'update', link: paste(999) }, { target: TARGET }, d), (e) => e.code === 'CONFLICT' && e.data.gone === true && /not found/.test(e.message));
+});
+
+test('M1 (cycle 2): a value for a field a section is mapped to is refused 400 filled, so the preview never lists two rows for one field', async () => {
+  reset();
+  const f = readyFeature();
+  const mapping = { acceptance_criteria: 'customfield_10070' };
+  const ok = await previewExport(f.seq, { mode: 'create', mapping }, { target: TARGET }, d);
+  assert.equal(ok.sends.filter((x) => x.id === 'customfield_10070').length, 1);
+  await assert.rejects(previewExport(f.seq, { mode: 'create', mapping, extra: { customfield_10070: 'OVERRIDE' } }, { target: TARGET }, d),
+    (e) => e.code === 'BAD_REQUEST' && e.data.filled === 'customfield_10070');
 });

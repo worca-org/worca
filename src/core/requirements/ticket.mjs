@@ -4,7 +4,10 @@
 // preview hash. Pure: no I/O; dates are the server's local time with English month abbreviations.
 import { createHash } from 'node:crypto';
 import { changedSince } from './ready.mjs';
-import { renderTicketMarkdown, criterionLine } from './markdown.mjs';
+import { RequirementsError } from './spec.mjs';
+import { renderTicketMarkdown, specSections, ticketText, sectionBlock } from './markdown.mjs';
+
+export { specSections };
 
 export const EXPORT_LIMITS = Object.freeze({ labels: 10, label: 255 });
 /** The ticket's sections in board 27's order, with their names (the again dialog and the comment use them too). */
@@ -45,17 +48,42 @@ export function exportTime(iso) {
   return `${day}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-/** The neutral ticket (D4, §4). `criteria` is the setup's target; with a field the description leaves its criteria out. */
-export function buildTicket(f, { project, issueType, labels = [], priority = null, criteria = { target: 'description' }, reason = null, exportedOn,
-  mentionedFiles = [], ownKey = null } = {}) {
-  const toField = !!(criteria && criteria.target === 'field' && criteria.field);
+/** The neutral ticket (D4, §4). Its description carries every section; the fields they are mapped to are composed apart (`composeFields`). */
+export function buildTicket(f, { project, issueType, labels = [], priority = null, reason = null, exportedOn, mentionedFiles = [], ownKey = null } = {}) {
   return {
     project, issueType, title: f.title,
-    description: renderTicketMarkdown(f, { reason, exportedOn, criteriaInDescription: !toField, mentionedFiles, ownKey }),
+    description: renderTicketMarkdown(f, { reason, exportedOn, mentionedFiles, ownKey }),
     labels: normalizeLabels(labels, exportLabel(f)),
     priority: priority || null,
-    criteria: toField ? { target: 'field', field: criteria.field, items: f.spec.criteria.map((c) => criterionLine(c, ownKey)) } : { target: 'description' },
   };
+}
+
+/** A section as plain text on one line: its lines without list markers, joined with " · ". */
+const oneLine = (text) => text.split('\n').map((l) => l.replace(/^(?:- |\d+\. )/, '').trim()).filter(Boolean).join(' · ');
+
+/**
+ * The ticket's fields (import-export-to-jira D8, D9): the description, and every target a section is mapped to.
+ * `mapping` is { sectionKey: fieldId }; `targets` are the text and line fields the tracker offers ({ id, name, kind }, never the summary).
+ * The description always gets the lead line and the footer, and the sections no field claims, in spec order under their headings.
+ * Sections mapped to one text field merge in spec order under their headings; a line field gets its sections' text on one line,
+ * joined with " · ". A mapping to a field that is not a target is a stale plan (CONFLICT { stale: true }).
+ */
+export function composeFields({ sections, mapping = {}, targets, lead = null, footer = null }) {
+  const byId = new Map(targets.map((t) => [t.id, t]));
+  for (const id of Object.values(mapping)) {
+    if (id !== 'description' && !byId.has(id)) throw new RequirementsError('CONFLICT', 'A field the ticket was mapped to is no longer there.', { stale: true });
+  }
+  const to = (sec) => (mapping[sec.key] && mapping[sec.key] !== 'description' ? mapping[sec.key] : 'description');
+  const description = byId.get('description');
+  const fields = [{ id: 'description', name: (description && description.name) || 'Description', kind: 'text',
+    text: ticketText({ lead, sections: sections.filter((sec) => to(sec) === 'description'), footer }) }];
+  for (const t of targets) {
+    if (t.id === 'description') continue;
+    const mine = sections.filter((sec) => to(sec) === t.id);
+    if (!mine.length) continue;
+    fields.push({ id: t.id, name: t.name, kind: t.kind, text: t.kind === 'line' ? mine.map((sec) => oneLine(sec.text)).join(' · ') : mine.map(sectionBlock).join('\n\n') });
+  }
+  return { fields };
 }
 
 const confirmedOf = (spec) => ((spec && spec.assumptions) || []).filter((a) => a && a.status === 'confirmed');

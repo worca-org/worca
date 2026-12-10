@@ -5,8 +5,10 @@ scheduled runs, and write results back as an issue comment (optionally moving
 the issue through a named transition). Works with Jira Cloud and Jira Data
 Center / Server.
 
-Version 0.2.0 adds [Ticket updates](#ticket-updates) (what a finished run does to its ticket) and [Import](#import) (start
-a Requirements feature from an issue); [Export](#export) came before it. Marketplace offers 0.2.0 as an update.
+Version 0.3.0 lets the product owner pick an issue's other fields and attachments on [Import](#import) and map spec
+sections to Jira fields on [Export](#export). Version 0.2.0 added [Ticket updates](#ticket-updates) (what a finished run
+does to its ticket) and Import (start a Requirements feature from an issue); Export came before it. Marketplace offers
+0.3.0 as an update.
 
 ![A Jira profile under Marketplace › Installed, connected](screenshots/plugin-profile-light.jpg)
 
@@ -169,26 +171,36 @@ Until Ticket updates is saved for a connection, write-back works exactly as desc
 
 Worca's Requirements page can send a feature's spec to Jira as an issue (**Export ▾ › Export to Jira…**), through the
 same connection (profile) as above; the token never leaves the plugin. The plugin answers `capabilities()` with
-`export: true` and implements the optional export ops:
+`export: true` and implements the optional export ops. Worca keeps no list of Jira's fields: every name, required flag,
+default and allowed value comes from Jira each time the dialog opens, and only the product owner's remembered choice is
+stored. A new issue is created only for a feature with no link; a feature keeps its first link.
 
-- **exportOptions** — the projects, the project's issue types (not sub-tasks), the priorities and the multi-line text
-  fields that can hold acceptance criteria, from create metadata (`/rest/api/2/issue/createmeta/<project>/issuetypes`,
-  Jira Cloud and Data Center 8.4 or later; an older Data Center cannot be set up for export). `doneStatus` is
-  **Transition on completion**.
-- **createTicket** — a v2 issue with the description in wiki markup, the labels Worca sends, the priority and the
-  criteria field, and Worca's marker as the hidden issue property `worca.export` (in the create body, or set right after
+- **exportOptions** — the projects, the project's issue types (not sub-tasks), the priorities, from create metadata
+  (`/rest/api/2/issue/createmeta/<project>/issuetypes`, Jira Cloud and Data Center 8.4 or later; an older Data Center
+  cannot be set up for export). `doneStatus` is **Transition on completion**.
+- **exportFields** — the fields a spec section can go to and, for a new issue, the fields Jira requires. Given an issue
+  key it reads the issue's edit metadata (`/rest/api/2/issue/<key>/editmeta`); given a project and issue type it reads
+  create metadata. Targets are single-line (`textfield`) and multi-line (`textarea`) text fields plus the Description and
+  Environment; the summary is never one. For a new issue it also returns the required fields Worca can show (a list with
+  its allowed values, text, a number, a date; anything else is "other", which never blocks the export) with Jira's default,
+  and a link to the project in Jira.
+- **linkKey** — turns a pasted issue link into its key, offline: it answers only when the link's address is this
+  connection's site, otherwise `null`. Worca asks every connection to find which one a pasted link belongs to.
+- **createTicket** — a v2 issue with each chosen field's text (wiki markup for multi-line fields, plain text for
+  single-line ones, `{id}` for a list), the labels Worca sends, the priority and any value the product owner gave a
+  required field, and Worca's marker as the hidden issue property `worca.export` (in the create body, or set right after
   it where a site refuses that). Worca uses the marker and the label `worca-FEAT-<n>` to find an issue whose create
   answer was lost, instead of making a second one.
-- **updateTicket** — rewrites summary, description, issue type, priority and the criteria field; labels are only added,
-  so labels the team set in Jira stay. The field has to be on the edit screen.
+- **updateTicket** — rewrites summary, description, issue type, priority and the chosen fields; labels are only added,
+  so labels the team set in Jira stay. A field has to be on the edit screen.
 - **commentTicket** — adds the comment Worca previewed.
-- **ticketState** / **findTicket** — read an issue's description back. Each create and update returns a fingerprint of
-  the stored description (line endings and trailing spaces do not count), so Worca can tell when the description was
-  edited in Jira since the last export.
+- **ticketState** / **findTicket** — read an issue back. Each create and update returns a fingerprint of the stored
+  values of the fields Worca writes (line endings and trailing spaces do not count; for the Description alone it is the
+  description's fingerprint), so Worca can tell when they were edited in Jira since the last export.
 
-A field Jira refuses comes back as Jira's message naming it ("Jira needs a value for “Team” in SHOP."), and a deleted
-issue as gone; nothing is created then. Run results of a run started with **Report back** are written back as described
-above.
+Jira's refusals come back as every field it names with its message ("Jira needs a value for “Team” in SHOP."), and a
+deleted issue as gone; nothing is created then. Run results of a run started with **Report back** are written back as
+described above.
 
 ## Import
 
@@ -197,14 +209,22 @@ connection (profile); the token never leaves the plugin and nothing is written t
 with `import: true` and implements the optional import ops:
 
 - **importOptions** — the projects, for the picker's project select.
-- **searchTickets** — the project's most recently updated issues, or a text search (`text ~ "…"`), 20 a page; a pasted key
-  or issue link finds that issue in any project. Never your saved JQL filter. On Jira Cloud an empty search in all projects
+- **searchTickets** — the project's open issues (status category is not Done), most recently updated first, or, once
+  words are typed, a text search over every status (`text ~ "…"`), 20 a page; a pasted key or issue link finds that issue
+  in any project, whatever its status. Never your saved JQL filter. On Jira Cloud an empty search in all projects
   lists the issues updated in the last year (`updated >= -365d`).
+- **linkKey** — as under Export: a pasted link finds its connection and key without a connection being picked.
 - **importTicket** — the summary, the rendered description as Markdown (an image becomes "(image: <name>)", a table row
-  "| a | b |", a person's link their name), the criteria from a multi-line text field (the export setup's criteria field, else
-  one named "Acceptance Criteria"), the newest 50 comments with the author's display name only (comments restricted to a
-  group or role are left out and counted; app and automation authors are marked), the attachments' names and sizes, and the
-  description's fingerprint (so a later export can tell when it was edited in Jira).
+  "| a | b |", a person's link their name), the acceptance criteria from the one multi-line text field the host names (the
+  field the remembered export mapping sends the criteria to; a field named "Acceptance Criteria" is no longer matched by
+  name), the ticket's other fields (those on its edit screen that have something to show: at most 30, each cut at 4,000
+  characters, with the count of those left out; a person is shown by display name only), the newest 50 comments with the
+  author's display name only (comments restricted to a group or role are left out and counted; app and automation authors
+  are marked), the attachments' names and sizes, and the description's fingerprint (so a later export can tell when it was
+  edited in Jira).
+- **attachmentAccess** — checks the picked attachments one by one (a one-byte ranged request, nothing stored): Jira's
+  refusal, a removed file or a file over the size cap comes back as `forbidden`, `gone` or `tooLarge`, so the preview shows
+  it as unreadable and unticked. A failed check marks nothing.
 - **downloadAttachment** — one attachment the product owner picked, into a file the host names. Only from the site's own
   address with the connection's auth; Jira Cloud's one redirect to its signed media address is followed over https without
   the token. The size is checked before and during the download (25 MB), and a partial file is deleted.

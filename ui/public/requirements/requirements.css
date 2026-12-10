@@ -613,8 +613,6 @@ a.req-src-tag:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .req-export-x:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
 .req-export-rad{display:flex;align-items:center;gap:10px;min-height:28px;font-size:var(--fs-body);color:var(--ink);cursor:pointer}
 .req-export-rad input{margin:0}
-.req-export-radrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
-.req-export-radrow .select-wrap{flex:1 1 220px;min-width:0}
 .req-export-alert{margin:0}
 .req-export-alert:empty{display:none}
 .req-dialog.req-export .req-dlg-btns{padding-top:14px;border-top:1px solid var(--line)}   /* board 26: the buttons under a rule */
@@ -635,6 +633,20 @@ a.req-src-tag:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .req-export-fields{display:flex;flex-direction:column;gap:14px}
 .req-export-val{margin:0;font-size:var(--fs-body);color:var(--ink);overflow-wrap:anywhere}
 .req-export-items{margin:0;padding-left:18px;font-size:var(--fs-meta);color:var(--ink-2)}
+.req-export-linkbox input[readonly]{background:var(--field);color:var(--ink-2)}
+.req-export-linkbox .btn{align-self:flex-start}
+.req-export-linkmsg{margin:0}
+.req-export-linkmsg:empty{display:none}
+.req-export-linkchoices{display:flex;flex-wrap:wrap;gap:8px}
+.req-export-linkchoices[hidden]{display:none}
+.req-export-map,.req-export-needs{display:flex;flex-direction:column;gap:14px;padding-top:14px;border-top:1px solid var(--line)}
+.req-export-map[hidden],.req-export-needs[hidden]{display:none}
+.req-export-map h3,.req-export-needs h3{margin:0;font-size:var(--fs-body);font-weight:700}
+.req-export-needs textarea,.req-export-needs input{width:100%;box-sizing:border-box}
+.req-export-refmsg{margin:0}
+.req-export-remember[hidden]{display:none}
+.req-export-send + .req-export-send{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.req-export-sendhead{margin:0 0 6px;font-weight:600;color:var(--ink-2)}
 .req-export-desc{max-height:548px;overflow:auto;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--bg);
   font-size:var(--fs-body);line-height:1.5;color:var(--ink);overflow-wrap:anywhere}
 .req-export-desc:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
@@ -772,6 +784,11 @@ a.chip.req-export-chip:focus-visible{outline:2px solid var(--ink);outline-offset
 .req-import-off .req-import-check{cursor:not-allowed;color:var(--ink-2)}
 .req-import-why{margin:2px 0 0 24px;font-size:var(--fs-meta)}
 .req-import-why[hidden]{display:none}
+.req-import-linkchoices{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.req-import-linkchoices[hidden]{display:none}
+.req-import-fields > .hint{margin:0}
+.req-import-ftext{overflow-wrap:anywhere;color:var(--ink-2);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.req-import-remember{margin-top:4px;padding-top:8px;border-top:1px solid var(--line)}
 /* A6.1 (board 36, D19): at 900 px and narrower both dialogs are A6's full-screen sheets (← New feature first, full-width buttons); the
    preview is one column, a comment shows its author and date only, three at first; every row and small button reaches 44 px through an
    ::after hit area (a 19–20 px row + 2 × 13; rows 26 px apart, so the areas touch but never overlap; a 28 px .btn-sm + 2 × 9). */

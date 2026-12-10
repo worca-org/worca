@@ -995,3 +995,148 @@ test("CSS: the strip has the form's 18px rhythm; the 28 px buttons get 44 px tap
   assert.ok(b.lastIndexOf('.req-import-chip-x::after') > b.lastIndexOf('@media (min-width:601px) and (max-width:900px)'), 'only 601 to 900 px: A8 owns 600 and under');
   assert.ok(!/min-height:44px/.test(b));
 });
+
+// ---- p4t2: a pasted link, the Fields card, Remember, the merge into the description ----
+
+const FIELDS = [
+  { id: 'customfield_10100', name: 'Business value', text: 'Fewer support calls about late cancels.', cut: false, picked: false },
+  { id: 'customfield_10200', name: 'Risks', text: 'Refund rules differ per country.', cut: true, picked: true }];
+const linkReply = (over = {}) => ({ connection: { ...CONN, label: 'acme.atlassian.net (Cloud)' }, key: 'SHOP-124', ...over });
+const pasteLink = async (value) => { const el = q('pick-link'); el.value = value; el.dispatchEvent(new window.Event('change')); await settle(); };
+
+test('open tickets are listed before anything is typed: the first search carries no words', async () => {
+  const m = await openNew();
+  q('import-open', m.host).click();
+  await settle();
+  const first = m.calls.find((c) => c.url === `${IMP}/search`);
+  assert.equal(first.body.search, undefined);
+  assert.equal(text(dlg().querySelector('.req-import-status')), 'Recently updated in SHOP');
+  m.view.destroy();
+});
+
+test('a pasted link opens the preview with no connection chosen; the link route is asked, then the preview with what it answered', async () => {
+  const m = await openNew(ROUTES({ [`POST ${IMP}/link`]: linkReply() }));
+  q('import-open', m.host).click();
+  await settle();
+  const box = q('pick-link');
+  assert.ok(box.compareDocumentPosition(dlg().querySelector('#req-pick-project')) & window.Node.DOCUMENT_POSITION_FOLLOWING, 'the link box is above the selects');
+  await pasteLink('https://acme.test/browse/SHOP-124');
+  const link = m.calls.find((c) => c.url === `${IMP}/link`);
+  assert.deepEqual(link.body, { url: 'https://acme.test/browse/SHOP-124' });
+  assert.equal(text(dlg().querySelector('h2')), 'Start from SHOP-124');
+  const prev = m.calls.filter((c) => c.url === `${IMP}/preview`).pop();
+  assert.deepEqual([prev.body.plugin, prev.body.sourceId, prev.body.profile, prev.body.key], ['jira-source', 'jira', 'acme', 'SHOP-124']);
+  m.view.destroy();
+});
+
+test('an ambiguous link shows the connections to choose from, then asks again with the one chosen', async () => {
+  const choices = [{ ...CONN, label: 'acme.atlassian.net (Cloud)' }, { plugin: 'jira-source', sourceId: 'jira', profile: 'beta', label: 'jira.beta.test (Data Center)' }];
+  const m = await openNew(ROUTES({ [`POST ${IMP}/link`]: (b) => (b.connection ? linkReply({ connection: { ...b.connection, label: 'x' } }) : { ambiguous: true, choices }) }));
+  q('import-open', m.host).click();
+  await settle();
+  await pasteLink('https://acme.test/browse/SHOP-124');
+  assert.equal(text(dlg().querySelector('h2')), 'Start from a ticket', 'still on the pick');
+  const opts = [...dlg().querySelectorAll('[data-ui^="pick-link-choice-"]')];
+  assert.deepEqual(opts.map(text), ['acme.atlassian.net (Cloud)', 'jira.beta.test (Data Center)']);
+  opts[1].click();
+  await settle();
+  const again = m.calls.filter((c) => c.url === `${IMP}/link`).pop();
+  assert.deepEqual(again.body.connection, { plugin: 'jira-source', sourceId: 'jira', profile: 'beta' });
+  assert.equal(text(dlg().querySelector('h2')), 'Start from SHOP-124');
+  assert.equal(m.calls.filter((c) => c.url === `${IMP}/preview`).pop().body.profile, 'beta');
+  m.view.destroy();
+});
+
+test('a link no connection owns shows the server\'s sentence and stays on the pick', async () => {
+  const m = await openNew(ROUTES({ [`POST ${IMP}/link`]: { __status: 400, body: { error: 'That link points to a Jira that is not connected in Worca.', notConnected: true } } }));
+  q('import-open', m.host).click();
+  await settle();
+  await pasteLink('https://other.test/browse/X-1');
+  assert.equal(text(dlg().querySelector('.req-export-alert')), 'That link points to a Jira that is not connected in Worca.');
+  assert.equal(text(dlg().querySelector('h2')), 'Start from a ticket');
+  m.view.destroy();
+});
+
+test('the Fields card: a checkbox per Jira field with its name, the ticked defaults, the cut and more notes; unreadable attachments are disabled and unticked', async () => {
+  const m = await openNew(ROUTES({ [`POST ${IMP}/preview`]: () => PREVIEW({ fields: FIELDS, fieldsMore: 3,
+    attachments: [{ id: '1', name: 'locked.pdf', kind: 'binary', mime: 'application/pdf', bytes: 10, refused: null, picked: false, capped: null,
+      unreadable: { code: 'forbidden', reason: 'Not offered: you are not allowed to read it in Jira.' } }] }) }));
+  await toPreview(m);
+  const a = q('ipv-field-customfield_10100');
+  const b = q('ipv-field-customfield_10200');
+  assert.deepEqual([a.checked, b.checked], [false, true]);
+  assert.equal(a.closest('label').textContent.includes('Business value'), true);
+  const card = dlg().querySelector('.req-import-fields');
+  assert.ok(/3 more fields/.test(text(card)), text(card));
+  assert.ok(/cut/i.test(text(b.closest('li'))) && !/cut/i.test(text(a.closest('li'))));
+  const att = q('ipv-att-1');
+  assert.deepEqual([att.checked, att.disabled], [false, true]);
+  assert.match(text(dlg().querySelector('#req-ipv-why-1')), /not allowed to read it in Jira/);
+  m.view.destroy();
+});
+
+test('no fields on the ticket: no Fields card and no Remember', async () => {
+  const m = await openNew();
+  await toPreview(m);
+  assert.equal(dlg().querySelector('.req-import-fields'), null);
+  assert.equal(q('ipv-remember'), null);
+  m.view.destroy();
+});
+
+test('Use this ticket merges the ticked fields into the description; the create sends their ids and remember', async () => {
+  const m = await openNew(ROUTES({ [`POST ${IMP}/preview`]: () => PREVIEW({ description: 'Body text.', fields: FIELDS }), 'POST /api/requirements': () => CREATED }));
+  await toPreview(m);
+  q('ipv-field-customfield_10100').click();   // both ticked now
+  q('ipv-remember').click();
+  q('ipv-use').click();
+  await settle();
+  assert.equal(m.host.querySelector('#req-new-desc').value,
+    'Body text.\n\n## Business value\n\nFewer support calls about late cancels.\n\n## Risks\n\nRefund rules differ per country.');
+  [...m.host.querySelectorAll('.req-new-btns .btn-primary')][0].click();
+  await settle();
+  const post = m.calls.find((c) => c.method === 'POST' && c.url === '/api/requirements');
+  assert.deepEqual([post.body.fromTicket.fields, post.body.fromTicket.remember], [['customfield_10100', 'customfield_10200'], true]);
+  m.view.destroy();
+});
+
+test('with no field ticked and Remember off, the description and the request are as before', async () => {
+  const none = FIELDS.map((f) => ({ ...f, picked: false }));
+  const m = await openNew(ROUTES({ [`POST ${IMP}/preview`]: () => PREVIEW({ description: 'Body text.', fields: none }), 'POST /api/requirements': () => CREATED }));
+  await toPreview(m);
+  q('ipv-use').click();
+  await settle();
+  assert.equal(m.host.querySelector('#req-new-desc').value, 'Body text.');
+  [...m.host.querySelectorAll('.req-new-btns .btn-primary')][0].click();
+  await settle();
+  const ft = m.calls.find((c) => c.method === 'POST' && c.url === '/api/requirements').body.fromTicket;
+  assert.deepEqual([ft.fields, ft.remember], [undefined, undefined]);
+  m.view.destroy();
+});
+
+test('the connection label of the pick comes from the model: the source leads only when several sources exist', async () => {
+  const m = await openNew(ROUTES({ [`GET ${IMP}`]: { sources: [{ plugin: 'jira-source', sourceId: 'jira', name: 'Jira', profiles: [ACME, { id: 'beta', label: 'jira.beta.test (Data Center)' }] }],
+    defaultConnection: CONN, defaultProject: null } }));
+  q('import-open', m.host).click();
+  await settle();
+  assert.deepEqual(optionTexts(q('pick-conn')), ['acme.atlassian.net (Cloud)', 'jira.beta.test (Data Center)']);
+  m.view.destroy();
+});
+
+test('M6: clearing the link box while its lookup is in flight drops the late answer: no preview of that ticket opens', async () => {
+  let release = null;
+  const m = await openNew(ROUTES({ [`POST ${IMP}/link`]: () => new Promise((r) => { release = () => r(linkReply()); }) }));
+  q('import-open', m.host).click();
+  await settle();
+  const box = q('pick-link');
+  box.value = 'https://acme.test/browse/SHOP-124';
+  box.dispatchEvent(new window.Event('change'));
+  await settle();
+  box.value = '';
+  box.dispatchEvent(new window.Event('change'));
+  await settle();
+  release();
+  await settle();
+  assert.equal(m.calls.filter((c) => c.url === `${IMP}/preview`).length, 0, 'the ticket the box no longer names is not previewed');
+  assert.notEqual(text(dlg().querySelector('h2')), 'Start from SHOP-124');
+  m.view.destroy();
+});

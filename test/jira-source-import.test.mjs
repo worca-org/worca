@@ -5,18 +5,18 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import createTaskSource, { fingerprintOf } from '../plugins/jira-source/connector/index.mjs';
 import { htmlToMarkdown, plainWiki } from '../plugins/jira-source/connector/markup.mjs';
-import { startFakeJira } from './helpers/fake-jira.mjs';
+import { startFakeJira, RICH_CUSTOM } from './helpers/fake-jira.mjs';
 
 const open = [];
 after(async () => { for (const j of open) await j.close(); });
-async function site(o = {}) {
+async function site(o = {}, deps = {}) {
   const jira = await startFakeJira(o);
   open.push(jira);
   const cloud = (o.deployment || 'cloud') === 'cloud';
   const map = new Map();
   const ctx = { apiVersion: 5, profile: 'acme', log: () => {}, config: { baseUrl: jira.base, email: cloud ? 'ann@acme.test' : '', token: 'tok', transitionOnComplete: 'Done' },
     state: { map, get: async (k) => map.get(k) ?? null, set: async (k, v) => { map.set(k, v); } } };
-  return { jira, src: createTaskSource(ctx) };
+  return { jira, src: createTaskSource(ctx, deps) };
 }
 const BOTH = ['cloud', 'datacenter'];
 const person = (name, id) => ({ displayName: name, accountId: id, accountType: 'atlassian', active: true, name: name.toLowerCase().replace(' ', '.'),
@@ -99,10 +99,10 @@ test("searchTickets: 20 a page; the cursor is Cloud's nextPageToken or Data Cent
   }
 });
 
-test('importTicket: the description as Markdown; criteria from the field named "Acceptance Criteria"; comments with names only; attachments; meta; fingerprint', async () => {
+test('importTicket: the description as Markdown; criteria from the field the setup named; comments with names only; attachments; meta; fingerprint', async () => {
   for (const deployment of BOTH) {
     const { jira, src } = await site({ deployment, seed: [ISSUE()] });
-    const t = await src.importTicket({ key: 'shop-124' });
+    const t = await src.importTicket({ key: 'shop-124', criteriaField: 'customfield_10070' });
     assert.equal(t.key, 'SHOP-124', deployment);
     assert.equal(t.url, `${jira.base}/browse/SHOP-124`);
     assert.equal(t.description, 'When an order has several items, customers cannot cancel the rest.\n\n(image: packing-slip.png)\n\n| Item | State |\n| Mug | Shipped |\n\n'
@@ -117,8 +117,10 @@ test('importTicket: the description as Markdown; criteria from the field named "
     const json = JSON.stringify(t);
     for (const secret of ['acc-ann', 'acc-bo', '@example.test', 'avatars.test', '5b10ac8d82e05b22cc7d4ef5', 'tok"']) assert.ok(!json.includes(secret), `${deployment}: no ${secret}`);
     const read = jira.requests.find((r) => r.path === '/rest/api/2/issue/SHOP-124');
-    assert.equal(read.query.fields, 'summary,description,issuetype,priority,status,project,attachment,comment,customfield_10070');
-    assert.equal(read.query.expand, 'renderedFields,names');
+    assert.equal(read.query.fields, '*all');
+    assert.equal(read.query.expand, 'renderedFields,names,editmeta');
+    assert.deepEqual([t.fields, t.fieldsMore], [[], 0], 'the criteria field is never offered as an extra one');
+    assert.ok(t.knownFields.includes('customfield_10070') && t.knownFields.includes('summary'), 'every id in names');
   }
 });
 
@@ -130,6 +132,12 @@ test("importTicket: the export setup's criteria field is read when given; withou
   assert.ok(!jira.requests.some((r) => r.path === '/rest/api/2/field'), 'a named field needs no field list');
   const bare = await site({ seed: [ISSUE({ custom: {} })] });
   assert.equal((await bare.src.importTicket({ key: 'SHOP-124' })).criteria, null);
+  for (const deployment of BOTH) {
+    const named = await site({ deployment, seed: [ISSUE()] });
+    const t = await named.src.importTicket({ key: 'SHOP-124' });
+    assert.equal(t.criteria, null, `${deployment}: a field named "Acceptance Criteria" is not picked by its name`);
+    assert.deepEqual(t.fields.map((x) => x.id), ['customfield_10070'], 'it is just another field a person may bring in');
+  }
 });
 
 test('importTicket: comments past the embedded page are read newest 50 first and answered oldest first', async () => {
@@ -189,7 +197,7 @@ test('importTicket: a criteria field Jira did not render is read through plainWi
   for (const deployment of BOTH) {
     const { src } = await site({ deployment, seed: [ISSUE({ custom: { customfield_10070: { name: 'Acceptance Criteria', rendered: null,
       value: '* Ask [~accountid:acc-ann] first\n* Check with [Bo|~accountid:acc-bo]\n* Ping [~cy.example]' } } })] });
-    const t = await src.importTicket({ key: 'SHOP-124' });
+    const t = await src.importTicket({ key: 'SHOP-124', criteriaField: 'customfield_10070' });
     assert.deepEqual(t.criteria.items, ['Ask someone first', 'Check with Bo', 'Ping someone'], deployment);
     const json = JSON.stringify(t);
     for (const secret of ['acc-ann', 'acc-bo', 'cy.example', 'accountid']) assert.ok(!json.includes(secret), `${deployment}: no ${secret}`);
@@ -199,7 +207,7 @@ test('importTicket: a criteria field Jira did not render is read through plainWi
 test('importTicket: a nested criteria list gives one item per list item', async () => {
   const { src } = await site({ seed: [ISSUE({ custom: { customfield_10070: { name: 'Acceptance Criteria', value: '* A\n** B\n** C\n* D',
     rendered: '<ul><li>A<ul><li>B</li><li>C</li></ul></li><li>D</li></ul>' } } })] });
-  assert.deepEqual((await src.importTicket({ key: 'SHOP-124' })).criteria.items, ['A', 'B', 'C', 'D']);
+  assert.deepEqual((await src.importTicket({ key: 'SHOP-124', criteriaField: 'customfield_10070' })).criteria.items, ['A', 'B', 'C', 'D']);
 });
 
 test('searchTickets: all projects with no words lists the recently updated tickets (Cloud bounds the JQL, as Jira Cloud requires)', async () => {
@@ -246,17 +254,6 @@ test('plainWiki: a profile link is its text only; a link tip is dropped; other l
   assert.equal(plainWiki('[|https://acme.test/secure/ViewProfile.jspa?accountId=5b10] said so'), 'someone said so');
 });
 
-test('importTicket: of several fields named "Acceptance Criteria", the one with a value is read', async () => {
-  const extraFields = [{ fieldId: 'customfield_10090', name: 'Acceptance criteria', schema: { type: 'string', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:textarea' } }];
-  const { jira, src } = await site({ extraFields, seed: [ISSUE({ custom: {
-    customfield_10070: { name: 'Acceptance Criteria', value: null, rendered: '' },
-    customfield_10090: { name: 'Acceptance criteria', value: '* The real one', rendered: '<ul><li>The real one</li></ul>' } } })] });
-  const t = await src.importTicket({ key: 'SHOP-124' });
-  assert.deepEqual(t.criteria, { field: { id: 'customfield_10090', name: 'Acceptance criteria' }, items: ['The real one'] });
-  assert.equal(jira.requests.find((r) => r.path === '/rest/api/2/issue/SHOP-124').query.fields,
-    'summary,description,issuetype,priority,status,project,attachment,comment,customfield_10070,customfield_10090');
-});
-
 test('importTicket (Data Center): a rendered mention links ViewProfile.jspa?name=…; only the name is kept, in the description and the comments', async () => {
   const mention = '<a href="https://jira.acme.test/secure/ViewProfile.jspa?name=bo.example" class="user-hover" rel="bo.example" id="user_bo.example">Bo Example</a>';
   const { src } = await site({ deployment: 'datacenter', seed: [ISSUE({ custom: {}, rendered: `<p>Ask ${mention}.</p>`,
@@ -266,4 +263,138 @@ test('importTicket (Data Center): a rendered mention links ViewProfile.jspa?name
   assert.equal(t.description, 'Ask Bo Example.');
   assert.equal(t.comments[0].body, 'Thanks Bo Example.');
   assert.ok(!JSON.stringify(t).includes('bo.example'));
+});
+
+// ---- Import and export links v2 (plans/…-v2.md §3.1, D6, D14) ----
+
+const done = (over = {}) => ISSUE({ key: 'SHOP-130', summary: 'Retired cancel flow', status: 'Done', statusCategory: 'done', custom: {},
+  updated: '2026-10-27T12:00:00.000+0000', ...over });
+const lastJql = (jira) => jira.requests.filter((r) => /\/search/.test(r.path)).at(-1).query.jql;
+
+test('searchTickets openOnly: open tickets with no words (unassigned ones too); words and a key or link reach a Done ticket', async () => {
+  for (const deployment of BOTH) {
+    const { jira, src } = await site({ deployment, seed: [ISSUE(), ...OTHERS, done()] });
+    assert.deepEqual((await src.searchTickets({ project: 'SHOP', openOnly: true })).tickets.map((t) => t.key), ['SHOP-123', 'SHOP-124'], deployment);
+    assert.equal(lastJql(jira), 'project = "SHOP" AND statusCategory != Done ORDER BY updated DESC');
+    assert.ok(!/assignee/.test(lastJql(jira)), 'unassigned tickets are listed');
+    assert.deepEqual((await src.searchTickets({ project: 'SHOP' })).tickets.map((t) => t.key), ['SHOP-130', 'SHOP-123', 'SHOP-124'], 'without openOnly: every status');
+    assert.deepEqual((await src.searchTickets({ project: 'SHOP', search: 'retired', openOnly: true })).tickets.map((t) => t.key), ['SHOP-130']);
+    assert.ok(!/statusCategory/.test(lastJql(jira)), 'typed words search every status');
+    assert.deepEqual((await src.searchTickets({ search: 'shop-130', openOnly: true })).tickets.map((t) => t.key), ['SHOP-130']);
+    assert.deepEqual((await src.searchTickets({ search: `${jira.base}/browse/SHOP-130`, openOnly: true })).tickets.map((t) => t.key), ['SHOP-130']);
+  }
+});
+
+test('searchTickets openOnly: with no project Cloud keeps its recent window next to the open clause', async () => {
+  for (const deployment of BOTH) {
+    const { jira, src } = await site({ deployment, seed: [ISSUE(), ...OTHERS, done()] });
+    assert.deepEqual((await src.searchTickets({ openOnly: true })).tickets.map((t) => t.key), ['SHOP-123', 'SHOP-124', 'OPS-7'], deployment);
+    assert.equal(lastJql(jira), deployment === 'cloud' ? '(updated >= -365d) AND statusCategory != Done ORDER BY updated DESC'
+      : 'statusCategory != Done ORDER BY updated DESC');
+  }
+});
+
+const withFields = (custom) => ISSUE({ custom });
+const ids = (t) => t.fields.map((f) => f.id);
+
+test('importTicket fields: editmeta order; people by displayName only; leaves out the shown ids and what editmeta does not list; knownFields lists every id', async () => {
+  for (const deployment of BOTH) {
+    const { src } = await site({ deployment, richFields: true, seed: [withFields({ ...RICH_CUSTOM })] });
+    const t = await src.importTicket({ key: 'SHOP-124' });
+    assert.deepEqual(t.fields.map((f) => [f.id, f.name, f.text, f.cut]), [
+      ['components', 'Components', 'Checkout, Payments', false], ['customfield_10100', 'Customer tier', 'Gold', false],
+      ['customfield_10101', 'Story points', '5', false], ['customfield_10102', 'Product owner', 'Ann Lee', false],
+      ['customfield_10103', 'Due on', '2026-12-31', false], ['customfield_10104', 'Regions', 'EU, US', false]], deployment);
+    assert.equal(t.fieldsMore, 0);
+    assert.ok(t.knownFields.includes('customfield_10105'), 'a field editmeta leaves out still exists');
+    const json = JSON.stringify(t);
+    for (const secret of ['5b10ac8d82e05b22cc7d4ef5', 'ann@acme.test']) assert.ok(!json.includes(secret), `${deployment}: no ${secret}`);
+    for (const shown of ['summary', 'description', 'comment', 'attachment', 'issuetype', 'priority', 'status', 'project']) assert.ok(!ids(t).includes(shown), shown);
+  }
+});
+
+test('importTicket fields: with no editmeta (no permission to edit) every readable field is offered, in names order', async () => {
+  const { src } = await site({ richFields: true, seed: [ISSUE({ editmeta: false, custom: { ...RICH_CUSTOM } })] });
+  const t = await src.importTicket({ key: 'SHOP-124' });
+  assert.deepEqual(ids(t).slice(0, 7), ['components', 'customfield_10100', 'customfield_10101', 'customfield_10102', 'customfield_10103', 'customfield_10104', 'customfield_10105']);
+  assert.equal(t.fields[6].text, 'Only the team sees this');
+});
+
+test('importTicket fields: a custom field added to the site appears with no code change; rendered HTML becomes Markdown; raw wiki loses its mentions', async () => {
+  const { src } = await site({ seed: [withFields({
+    customfield_10999: { name: 'Release train', value: 'R42' },
+    customfield_10998: { name: 'Rollout', value: 'h2. x', rendered: '<p>Ship <b>slowly</b>.</p>' },
+    customfield_10997: { name: 'Contact', value: 'Ask [~accountid:acc-ann] today', rendered: null },
+    customfield_10996: { name: 'Empty one', value: null, rendered: '' } })] });
+  const t = await src.importTicket({ key: 'SHOP-124' });
+  assert.deepEqual(t.fields.map((f) => [f.id, f.name, f.text]), [['customfield_10999', 'Release train', 'R42'], ['customfield_10998', 'Rollout', 'Ship **slowly**.'],
+    ['customfield_10997', 'Contact', 'Ask someone today']]);
+  assert.ok(t.knownFields.includes('customfield_10996'), 'an empty field is known, not offered');
+  assert.ok(!JSON.stringify(t).includes('acc-ann'));
+});
+
+test('importTicket fields: stops at 30 and says how many more; a text is sent up to 20,000 characters (the host redacts, then cuts at 4,000)', async () => {
+  const many = Object.fromEntries(Array.from({ length: 35 }, (_, i) => [`customfield_${20000 + i}`, { name: `Extra ${i}`, value: `v${i}` }]));
+  const long = await site({ seed: [withFields({ ...many, customfield_20100: { name: 'Long', value: 'x'.repeat(5000) } })] });
+  const t = await long.src.importTicket({ key: 'SHOP-124' });
+  assert.equal(t.fields.length, 30);
+  assert.equal(t.fieldsMore, 6);
+  const one = await site({ seed: [withFields({ customfield_20100: { name: 'Huge', value: 'x'.repeat(25_000) }, customfield_20101: { name: 'Exact', value: 'y'.repeat(20_000) },
+    customfield_20102: { name: 'Mid', value: 'z'.repeat(5000) } })] });
+  const [huge, exact, mid] = (await one.src.importTicket({ key: 'SHOP-124' })).fields;
+  assert.deepEqual([huge.cut, huge.text.length], [true, 20_000]);
+  assert.deepEqual([exact.cut, exact.text.length], [false, 20_000]);
+  assert.deepEqual([mid.cut, mid.text.length], [false, 5000], 'the 4,000-character cut is the host\'s');
+});
+
+// ---- attachmentAccess (D14, I10) ----
+const body = Buffer.from('0123456789abcdef');
+const ATT = (id, over = {}) => ({ id, filename: `f${id}.txt`, mimeType: 'text/plain', size: body.length, created: '2026-10-21T09:00:00.000+0000', body, ...over });
+const recordingFetch = (seen) => async (url, init) => { seen.push({ url: String(url), range: init?.headers?.range ?? null, auth: init?.headers?.authorization ?? null }); return globalThis.fetch(url, init); };
+
+test('attachmentAccess: marks forbidden, gone and too large ones; the rest are ok', async () => {
+  for (const deployment of BOTH) {
+    const attachments = [ATT('1'), ATT('2', { metaStatus: 403 }), ATT('3', { metaStatus: 404 }), ATT('4', { contentStatus: 403 }), ATT('5', { contentStatus: 404 }),
+      ATT('6', { size: 26 * 1024 * 1024 }), ATT('7', { contentStatus: 500 })];
+    const { jira, src } = await site({ deployment, seed: [ISSUE({ attachments })] }, { allowHttpRedirect: true });
+    const r = await src.attachmentAccess({ key: 'SHOP-124', ids: attachments.map((a) => a.id) });
+    assert.deepEqual(r, { access: { 1: { ok: true }, 2: { ok: false, reason: 'forbidden' }, 3: { ok: false, reason: 'gone' }, 4: { ok: false, reason: 'forbidden' },
+      5: { ok: false, reason: 'gone' }, 6: { ok: false, reason: 'tooLarge' }, 7: { ok: true } } }, deployment);
+    assert.ok(!jira.requests.some((q) => /attachment\/content\/6$|secure\/attachment\/6\//.test(q.path)), 'a too-large file is not probed');
+  }
+});
+
+test('attachmentAccess: one ranged request per attachment (bytes=0-0), the token never on another origin, only the first 30 probed', async () => {
+  for (const deployment of BOTH) {
+    const seen = [];
+    const attachments = Array.from({ length: 33 }, (_, i) => ATT(String(100 + i)));
+    const { jira, src } = await site({ deployment, seed: [ISSUE({ attachments })] }, { allowHttpRedirect: true, fetch: recordingFetch(seen) });
+    const r = await src.attachmentAccess({ key: 'SHOP-124', ids: attachments.map((a) => a.id) });
+    assert.equal(Object.keys(r.access).length, 30, 'only the first 30 are asked');
+    assert.ok(Object.values(r.access).every((x) => x.ok === true));
+    const probes = seen.filter((q) => q.range);
+    assert.equal(probes.filter((q) => q.url.startsWith(jira.base)).length, 30, deployment);   // Cloud's signed address is asked once more for each
+    assert.ok(probes.every((q) => q.range === 'bytes=0-0'));
+    for (const m of jira.media.requests) assert.equal(m.auth, null, 'the signed address gets no token');
+    for (const q of seen.filter((x) => !x.url.startsWith(jira.base))) assert.equal(q.auth, null, `${deployment}: no token to ${q.url}`);
+  }
+});
+
+test('attachmentAccess: a content address on another origin is never asked and marks nothing; a probe that cannot finish marks nothing', async () => {
+  for (const deployment of BOTH) {
+    const elsewhere = await site({ deployment, contentElsewhere: true, seed: [ISSUE({ attachments: [ATT('1')] })] }, { allowHttpRedirect: true });
+    assert.deepEqual(await elsewhere.src.attachmentAccess({ key: 'SHOP-124', ids: ['1'] }), { access: { 1: { ok: true } } }, deployment);
+    assert.equal(elsewhere.jira.media.requests.length, 0, 'nothing reached the other origin');
+  }
+  // Cloud's redirect to plain http is refused unless a test allows it: the probe fails, and that marks nothing
+  const strict = await site({ seed: [ISSUE({ attachments: [ATT('1')] })] });
+  assert.deepEqual(await strict.src.attachmentAccess({ key: 'SHOP-124', ids: ['1'] }), { access: { 1: { ok: true } } });
+  assert.equal(strict.jira.media.requests.length, 0);
+});
+
+test('attachmentAccess: a bad token is an error, not a mark', async () => {
+  const { jira } = await site({ seed: [ISSUE({ attachments: [ATT('1')] })] });
+  const bad = createTaskSource({ apiVersion: 5, profile: 'acme', log: () => {}, config: { baseUrl: jira.base, email: 'ann@acme.test', token: 'wrong' },
+    state: { get: async () => 'cloud', set: async () => {} } });
+  await assert.rejects(bad.attachmentAccess({ key: 'SHOP-124', ids: ['1'] }), (e) => e.kind === 'auth');
 });

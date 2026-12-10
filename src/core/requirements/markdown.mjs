@@ -50,27 +50,38 @@ export function renderTaskMarkdown(feature, { spec = feature.spec, targetName = 
 export const criterionLine = (c, ownKey = null) => `${c.id} ${c.text}${ownKey && c.source === ownKey ? '' : from(c)}`;
 
 /**
- * The ticket's description (plans/requirements-a6-design.md D4), board 27's order: Goal (text, then "Measure: ..."), Actors
- * (" · "), Main flow, Business rules, Edge cases, Out of scope, Acceptance criteria (only when they go to the description),
- * Confirmed assumptions, Files the spec mentions (names only), then the footer. An empty section is left out (the export's
- * "_None yet._" is never sent); open questions, open and rejected assumptions and the first description are not in it. An
- * Export anyway reason leads.
+ * The spec's sections as a ticket offers them (plans/…-import-export-to-jira D8), board 27's order: Goal (text, then "Measure: ..."),
+ * Actors (" · "), Main flow, Business rules, Edge cases, Out of scope, Acceptance criteria, Confirmed assumptions, Files the spec
+ * mentions (names only). An empty section is not offered (the export's "_None yet._" is never sent); open questions, open and
+ * rejected assumptions and the first description are not in it. Each is { key, heading, text } with the key stable for a mapping.
+ */
+export function specSections(s, { mentionedFiles = [], ownKey = null } = {}) {
+  const confirmed = s.assumptions.filter((a) => a.status === 'confirmed');
+  return [
+    ['goal', 'Goal', [s.goal.text, s.goal.measure ? `Measure: ${s.goal.measure}` : ''].filter(Boolean).join('\n\n')],
+    ['actors', 'Actors', s.actors.join(' · ')],
+    ['main_flow', 'Main flow', s.flow.length ? numbered(s.flow) : ''],
+    ['business_rules', 'Business rules', s.rules.length ? bullets(s.rules) : ''],
+    ['edge_cases', 'Edge cases', s.edgeCases.length ? bullets(s.edgeCases) : ''],
+    ['out_of_scope', 'Out of scope', s.outOfScope.length ? bullets(s.outOfScope) : ''],
+    ['acceptance_criteria', 'Acceptance criteria', s.criteria.length ? bullets(s.criteria.map((c) => criterionLine(c, ownKey))) : ''],
+    ['assumptions', 'Confirmed assumptions', confirmed.length ? bullets(confirmed.map((a) => `${a.id} ${a.text}${from(a)}`)) : ''],
+    ['files', 'Files the spec mentions', mentionedFiles.length ? bullets(mentionedFiles) : ''],
+  ].filter(([, , text]) => text).map(([key, heading, text]) => ({ key, heading, text }));
+}
+
+/** A section under its `##` heading, as the ticket's text shows it. */
+export const sectionBlock = (sec) => `## ${sec.heading}\n\n${sec.text}`;
+
+/** A text field's body: the lead line (if any), the sections under their headings, the footer (if any), a newline last. */
+export const ticketText = ({ lead = null, sections = [], footer = null } = {}) =>
+  `${[lead, ...sections.map(sectionBlock), footer].filter(Boolean).join('\n\n')}\n`;
+
+/**
+ * The ticket's description (plans/requirements-a6-design.md D4): an Export anyway reason leads, then the sections of
+ * `specSections`, then the footer. Acceptance criteria are left out when they do not go to the description.
  */
 export function renderTicketMarkdown(f, { reason = null, exportedOn, criteriaInDescription = true, mentionedFiles = [], ownKey = null } = {}) {
-  const s = f.spec;
-  const out = [];
-  const section = (title, body) => { if (body) out.push(`## ${title}`, body); };
-  if (reason) out.push(`Exported before Ready: ${reason}`);
-  section('Goal', [s.goal.text, s.goal.measure ? `Measure: ${s.goal.measure}` : ''].filter(Boolean).join('\n\n'));
-  section('Actors', s.actors.join(' · '));
-  section('Main flow', s.flow.length ? numbered(s.flow) : '');
-  section('Business rules', s.rules.length ? bullets(s.rules) : '');
-  section('Edge cases', s.edgeCases.length ? bullets(s.edgeCases) : '');
-  section('Out of scope', s.outOfScope.length ? bullets(s.outOfScope) : '');
-  if (criteriaInDescription) section('Acceptance criteria', s.criteria.length ? bullets(s.criteria.map((c) => criterionLine(c, ownKey))) : '');
-  const confirmed = s.assumptions.filter((a) => a.status === 'confirmed');
-  section('Confirmed assumptions', confirmed.length ? bullets(confirmed.map((a) => `${a.id} ${a.text}${from(a)}`)) : '');
-  section('Files the spec mentions', mentionedFiles.length ? bullets(mentionedFiles) : '');
-  out.push(`From Worca ${f.id} · exported ${exportedOn}`);
-  return `${out.join('\n\n')}\n`;
+  const sections = specSections(f.spec, { mentionedFiles, ownKey }).filter((sec) => criteriaInDescription || sec.key !== 'acceptance_criteria');
+  return ticketText({ lead: reason ? `Exported before Ready: ${reason}` : null, sections, footer: `From Worca ${f.id} · exported ${exportedOn}` });
 }

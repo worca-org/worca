@@ -249,69 +249,9 @@ test("D11: after the first export it is A6's dialog, saying when the ticket was 
   m.view.destroy();
 });
 
-test('D11: Create a new ticket without a setup opens Set up export first, then the preview of a new ticket', async () => {
-  const SETUP_URL = '/api/requirements/export-setup/project/shop-1';
-  const m = await openFeature(ready(), {
-    [`POST ${PREVIEW_URL}`]: (b) => (b.mode === 'new' ? AGAIN({ mode: 'new', key: null, link: null }) : AGAIN()),
-    [`GET ${SETUP_URL}`]: { setup: null, trackers: [{ plugin: 'jira-source', sourceId: 'jira', name: 'Jira', multiProfile: true, profiles: [{ id: 'acme', label: 'acme.atlassian.net (Cloud)' }] }],
-      defaultProfile: { plugin: 'jira-source', sourceId: 'jira', profile: 'acme' } },
-    [`POST ${SETUP_URL}/options`]: { projects: [{ value: 'SHOP', label: 'SHOP — Shop web' }], issueTypes: [{ value: '10001', label: 'Story' }], priorities: [], criteriaFields: [], doneStatus: null },
-    [`PUT ${SETUP_URL}`]: (b) => ({ setup: b }),
-  });
-  q('menu-export', m.host).click();
-  q('mi-export', m.host).click();
-  await settle();
-  q('again-new', m.host.ownerDocument).click();
-  q('again-continue', m.host.ownerDocument).click();
-  await settle();
-  assert.equal(text(document.querySelector('.req-dlg-wrap [role="dialog"] h2')), 'Set up export for shop');
-  m.view.destroy();
-});
-
-// ── the review's fixes: the link, the copy, and a new ticket after a gone one ──
-const SETUP_URL = '/api/requirements/export-setup/project/shop-1';
-const SETUP_ROUTES = () => ({
-  [`GET ${SETUP_URL}`]: { setup: null, trackers: [{ plugin: 'jira-source', sourceId: 'jira', name: 'Jira', multiProfile: true, profiles: [{ id: 'acme', label: 'acme.atlassian.net (Cloud)' }] }],
-    defaultProfile: { plugin: 'jira-source', sourceId: 'jira', profile: 'acme' } },
-  [`POST ${SETUP_URL}/options`]: { projects: [{ value: 'SHOP', label: 'SHOP — Shop web' }], issueTypes: [{ value: '10001', label: 'Story' }], priorities: [], criteriaFields: [], doneStatus: null },
-  [`PUT ${SETUP_URL}`]: (b) => ({ setup: b }),
-});
-const NEWFIELDS = { conn: { plugin: 'jira-source', sourceId: 'jira', profile: 'acme' }, connection: 'acme.atlassian.net (Cloud)', project: { value: 'SHOP', label: 'SHOP — Shop web' },
-  issueType: { value: '10001', label: 'Story' }, labels: ['worca'], fixedLabel: 'worca-FEAT-8', priority: null, criteria: { target: 'description' }, summary: 'Partial cancel' };
+// ── the review's fixes: the link and the copy (a feature keeps its first ticket: there is no "Create a new ticket") ──
 const dlg = () => document.querySelector('.req-dlg-wrap [role="dialog"]');
 const exportNow = async (m) => { q('menu-export', m.host).click(); q('mi-export', m.host).click(); await settle(); };
-const previews = (m) => m.calls.filter((c) => c.method === 'POST' && c.url === PREVIEW_URL);
-
-test('D11, board 29 (3): a ticket gone from Jira, no setup: New ticket opens Set up export first, then previews mode new', async () => {
-  const m = await openFeature(ready(), { ...SETUP_ROUTES(),
-    [`POST ${PREVIEW_URL}`]: (b) => AGAIN({ mode: b.mode, gone: b.mode !== 'new', ...(b.mode === 'new' ? { key: null, link: null, changes: [], fields: NEWFIELDS } : {}) }) });
-  await exportNow(m);
-  assert.equal(text(dlg().querySelector('[role="alert"]')), 'SHOP-124 no longer exists in Jira.');
-  q('export-new').click();
-  await settle();
-  assert.equal(text(dlg().querySelector('h2')), 'Set up export for shop');
-  assert.deepEqual(previews(m).map((c) => c.body.mode), ['update'], 'no new-ticket preview before the setup is saved');
-  q('setup-save').click();
-  await settle();
-  assert.equal(previews(m).at(-1).body.mode, 'new');
-  assert.equal(text(q('export-go')), 'Create in Jira');
-  m.view.destroy();
-});
-
-test('D11: Create a new ticket without a setup: after the setup is saved the preview is asked with mode new', async () => {
-  const m = await openFeature(ready(), { ...SETUP_ROUTES(),
-    [`POST ${PREVIEW_URL}`]: (b) => (b.mode === 'new' ? AGAIN({ mode: 'new', key: null, link: null }) : AGAIN()) });
-  await exportNow(m);
-  q('again-new', m.host.ownerDocument).click();
-  q('again-continue', m.host.ownerDocument).click();
-  await settle();
-  assert.equal(text(dlg().querySelector('h2')), 'Set up export for shop');
-  assert.equal(previews(m).length, 1);
-  q('setup-save').click();
-  await settle();
-  assert.deepEqual(previews(m).map((c) => c.body.mode), ['update', 'new']);
-  m.view.destroy();
-});
 
 test('D11: a plain A6 link (made by an export) without a setup also opens the again dialog, not the setup', async () => {
   const plain = { ...LINK, origin: 'export', importedOn: null, sinceImport: false };

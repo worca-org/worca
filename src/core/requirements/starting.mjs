@@ -19,3 +19,23 @@ export const EXPORTING_MESSAGE = 'Worca is exporting this feature. Try again in 
 export const markExporting = (seq) => { exporting.add(Number(seq)); };
 export const unmarkExporting = (seq) => { exporting.delete(Number(seq)); };
 export const isExporting = (seq) => exporting.has(Number(seq));
+
+// A pasted ticket an export is about to follow: held from the export's check of the link until its stored link, so no other
+// export or import saves a link for the same ticket in between (one ticket follows one feature, and the awaits in between
+// leave room for a second feature to pass the same check).
+const claimed = new Map();
+const ticketId = (conn, key) => `${conn.plugin}\u0000${conn.sourceId}\u0000${conn.profile || ''}\u0000${String(key).toUpperCase()}`;
+/** Take the ticket for feature `seq`; false when another feature holds it. */
+export function claimTicket(conn, key, seq) {
+  const id = ticketId(conn, key);
+  const held = claimed.get(id);
+  if (held !== undefined && held !== Number(seq)) return false;
+  claimed.set(id, Number(seq));
+  return true;
+}
+export function releaseTicket(conn, key, seq) {
+  const id = ticketId(conn, key);
+  if (claimed.get(id) === Number(seq)) claimed.delete(id);
+}
+/** The feature that holds the ticket, or null. */
+export const ticketClaimedBy = (conn, key) => claimed.get(ticketId(conn, key)) ?? null;

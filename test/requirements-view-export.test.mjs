@@ -160,19 +160,14 @@ test('board 26: the first Export to Jira… opens Set up export for shop, each s
   assert.deepEqual([...d.querySelectorAll('.req-export-lab')].map(text), ['worca']);
   assert.equal(d.querySelector('.req-export-x').getAttribute('aria-label'), 'Remove label worca');
   assert.equal(d.querySelector('.req-export-x svg') !== null && !/×/.test(d.querySelector('.req-export-x').textContent), true, 'an icon, not a glyph');
-  const group = d.querySelector('[role="radiogroup"]');
-  assert.equal(text(document.getElementById(group.getAttribute('aria-labelledby'))), 'Acceptance criteria go to');
-  assert.deepEqual([q('setup-crit-desc').checked, q('setup-crit-select').disabled, q('setup-crit-select').getAttribute('aria-label')],
-    [true, true, 'Jira field for acceptance criteria']);
-  assert.deepEqual([...group.querySelectorAll('.req-export-rad')].map(text), ['A section of the description', 'A Jira field']);
-  assert.deepEqual(optionTexts(q('setup-crit-select')), ['Acceptance Criteria (custom field)', 'Definition of Done (custom field)'], 'board 26');
-  assert.equal(text(group.querySelector('p.hint')), 'The list shows the text fields of SHOP that can hold the criteria.');
+  assert.deepEqual([d.querySelector('[role="radiogroup"]'), q('setup-crit-desc'), q('setup-crit-field'), q('setup-crit-select')], [null, null, null, null],
+    'the setup keeps defaults only: no acceptance-criteria radios (they are mapped per export)');
   assert.deepEqual(calls.filter((c) => c.url === `${SETUP_URL}/options`).map((c) => c.body),
     [CONN, { ...CONN, project: 'SHOP' }, { ...CONN, project: 'SHOP', issueType: '10001' }]);
   assert.deepEqual([text(q('setup-save')), q('setup-save').disabled], ['Save and continue', false]);
 });
 
-test('setup: labels added (Enter) and removed, a Jira field for the criteria, a priority; Save sends the names; Export setup… says Save and closes', async () => {
+test('setup: labels added (Enter) and removed, a priority; Save sends the names and no criteria; Export setup… says Save and closes', async () => {
   const { host, calls } = await openFeature(feature(), SETUP_ROUTES({ ...CONN, trackerProject: 'SHOP', issueType: '10001', priority: null, labels: ['worca'],
     criteria: { target: 'description' } }));
   q('menu-export', host).click();
@@ -186,15 +181,11 @@ test('setup: labels added (Enter) and removed, a Jira field for the criteria, a 
   assert.equal(document.activeElement, q('setup-lab-in'), 'focus stays in the field');
   q('setup-lab-x-0').click();
   assert.deepEqual([...dlg().querySelectorAll('.req-export-lab')].map(text), ['needs review']);
-  q('setup-crit-field').click();
-  q('setup-crit-field').dispatchEvent(new window.Event('change'));
-  assert.equal(q('setup-crit-select').disabled, false);
-  pick(q('setup-crit-select'), 'customfield_10071');
   pick(q('setup-prio'), '2');
   q('setup-save').click();
   await settle();
   assert.deepEqual(calls.find((c) => c.method === 'PUT').body, { ...CONN, project: 'SHOP', projectName: 'SHOP — Shop web', issueType: '10001', issueTypeName: 'Story',
-    labels: ['needs review'], priority: '2', priorityName: 'High', criteria: { target: 'field', field: 'customfield_10071', name: 'Definition of Done' } });
+    labels: ['needs review'], priority: '2', priorityName: 'High' });
   assert.equal(dlg(), null);
   assert.equal(document.activeElement, q('menu-export', host));
 });
@@ -410,13 +401,12 @@ test('board 27: with a setup a Ready feature goes straight to the preview: the f
     ['FEAT-7', 'FEAT-7 · Cancel an order before it ships']);
   assert.equal(text(d.querySelector('.req-dlg-lead')), 'This is the ticket Worca will create in SHOP. Change the issue type, labels or priority for this export.');
   assert.deepEqual(calls.find((c) => c.url === PREVIEW_URL).body, { mode: 'create' });
-  assert.deepEqual([...d.querySelectorAll('.req-export-fields > .req-export-fld')].map((x) => text(x.firstChild)),
-    ['Project', 'Issue type', 'Summary', 'Labels', 'Priority', 'Acceptance criteria']);
-  const fld = (i) => d.querySelectorAll('.req-export-fields > .req-export-fld')[i];
+  const shown = [...d.querySelectorAll('.req-export-fields > .req-export-fld')].filter((x) => !x.hidden);
+  assert.deepEqual(shown.map((x) => text(x.firstChild)), ['Connection', 'Project', 'Issue type', 'Summary', 'Labels', 'Priority'], 'two connections: a choice');
+  const fld = (i) => shown[i + 1];
   const valHint = (i) => [text(fld(i).querySelector('.req-export-val')), text(fld(i).querySelector('.hint'))];
   assert.deepEqual(valHint(0), ['SHOP — Shop web', 'Saved in the export setup · acme.atlassian.net (Cloud)']);
   assert.deepEqual(valHint(2), ['Cancel an order before it ships', "The feature's title"]);
-  assert.deepEqual(valHint(5), ['→ Description', 'A section of the description, as in the export setup']);
   assert.deepEqual([...d.querySelectorAll('.req-export-lab')].map(text), ['worca', 'worca-FEAT-7']);
   assert.equal(d.querySelectorAll('.req-export-lab .req-export-x').length, 1, 'the fixed label cannot be removed');
   assert.equal(text(document.getElementById(d.querySelector('.req-export-fixed').getAttribute('aria-describedby'))),
@@ -500,7 +490,7 @@ test('board 27: not Ready, its dialog comes first; the checks as the board write
   assert.equal(text(dlg().querySelector('.req-export-desc p')), 'Exported before Ready: The team estimates in Jira tomorrow.');
 });
 
-test('board 28: with a ticket: Export FEAT-7 again, the three choices, what changed; Continue previews Update SHOP-123', async () => {
+test('board 28: with a ticket: Export FEAT-7 again, the two choices, what changed; Continue previews Update SHOP-123', async () => {
   const { host, calls } = await openFeature(feature({ export: XV({ link: LINK }) }), { ...SETUP_ROUTES(), [`POST ${PREVIEW_URL}`]: (b) => AGAIN({ mode: b.mode }) });
   q('menu-export', host).click();
   q('mi-export', host).click();
@@ -514,8 +504,8 @@ test('board 28: with a ticket: Export FEAT-7 again, the three choices, what chan
   assert.equal(group.getAttribute('aria-label'), 'What should happen');
   assert.deepEqual([...group.querySelectorAll('.req-export-mode')].map((m) => [text(m.querySelector('b')), text(m.querySelector('.hint'))]), [
     ['Update SHOP-123', 'Rewrites its summary, description and fields.'],
-    ['Add a comment to SHOP-123', 'Lists what changed since the last export. The description stays.'],
-    ['Create a new ticket', 'For example when the feature was split.']]);
+    ['Add a comment to SHOP-123', 'Lists what changed since the last export. The description stays.']]);
+  assert.equal(q('again-new'), null, 'I5: a feature keeps its first ticket; no create is offered');
   assert.equal(q('again-update').checked, true);
   assert.equal(text(d.querySelector('#req-again-chg')), 'What changed since the last export (26 Oct)');
   assert.deepEqual([...d.querySelectorAll('.req-export-change')].map(text), ['Added R-po-6 An order with some items shipped can cancel only the items not yet picked up.',
@@ -530,17 +520,16 @@ test('board 28: with a ticket: Export FEAT-7 again, the three choices, what chan
   assert.equal(text(dlg().querySelector('.req-dlg-lead')), 'This is the ticket Worca will update in SHOP. Change the issue type, labels or priority for this export.');
 });
 
-test('again: with nothing changed it says so and Add a comment is disabled; Create a new ticket previews mode new', async () => {
+test('again: with nothing changed it says so and Add a comment is disabled; Continue previews the update', async () => {
   const { calls } = await openExport(feature({ export: XV({ link: LINK }) }), { [`POST ${PREVIEW_URL}`]: (b) => AGAIN({ mode: b.mode, changes: [] }) });
   const d = dlg();
   assert.equal(text(d.querySelector('#req-again-desc')), 'SHOP-123 was made on 26 Oct. The spec has not changed since the last export (26 Oct).');
   assert.equal(q('again-comment').disabled, true);
   assert.equal(d.querySelector('.req-export-changes').hidden, true);
-  q('again-new').click();
   q('again-continue').click();
   await settle();
-  assert.deepEqual(calls.filter((c) => c.url === PREVIEW_URL).at(-1).body, { mode: 'new' });
-  assert.equal(text(q('export-go')), 'Create in Jira');
+  assert.deepEqual(calls.filter((c) => c.url === PREVIEW_URL).at(-1).body, { mode: 'update' });
+  assert.equal(text(q('export-go')), 'Update SHOP-123');
 });
 
 test('board 28: edited in Jira since the last export: the alert, Update anyway (a forced update) and Add a comment instead', async () => {
@@ -702,7 +691,7 @@ test('a comment on a ticket Worca has no starting point for: the sentence, Add c
   q('comment-back').click();
   await settle();
   assert.equal(text(dlg().querySelector('h2')), 'Export FEAT-7 again');
-  assert.deepEqual(['again-update', 'again-comment', 'again-new'].map((u) => q(u).disabled), [false, false, false]);
+  assert.deepEqual(['again-update', 'again-comment'].map((u) => q(u).disabled), [false, false]);
   assert.equal(q('again-continue').disabled, false);
 });
 
@@ -967,38 +956,20 @@ test('board 29 (1): a later preview that fails (502) keeps the one on screen and
   assert.match(text(note), /^Nothing was recorded\. The preview stays open/);
 });
 
-test('board 29 (2): Jira refuses a field: its sentence and Change the export setup, which comes back to the preview after Save', async () => {
-  const { calls } = await openExport(feature(), { [`POST ${PREVIEW_URL}`]: () => preview(),
-    [`POST ${EXPORT_URL}`]: () => ({ __status: 409, body: { error: 'Jira needs a value for “Team” in SHOP.', refused: true, field: 'Team' } }),
-    [`GET ${SETUP_URL}`]: { setup: { ...CONN, trackerProject: 'SHOP', issueType: '10001', priority: null, labels: ['worca'], criteria: { target: 'description' } },
-      trackers: TRACKERS, defaultProfile: CONN } });
-  q('export-go').focus();
-  q('export-go').click();
-  await settle();
-  assert.equal(text(dlg().querySelector('[role="alert"]')), 'Jira needs a value for “Team” in SHOP.');
-  assert.equal(document.activeElement, q('export-change-setup'), 'the focus, on the hidden Create in Jira, moves to the state button');
-  q('export-change-setup').click();
-  await settle();
-  assert.deepEqual([text(dlg().querySelector('h2')), text(q('setup-save'))], ['Set up export for shop', 'Save and continue']);
-  q('setup-save').click();
-  await settle();
-  assert.equal(text(dlg().querySelector('h2')), 'Export FEAT-7 to Jira');
-  assert.equal(calls.filter((c) => c.url === PREVIEW_URL).length, 2, 'a fresh preview');
-});
-
-test('board 29 (3): the ticket is gone: the again dialog says so first; Forget the link drops the chip; New ticket previews mode new', async () => {
+test('board 29 (3): the ticket is gone: the again dialog says so first; Forget the link drops the chip; no New ticket (the next export creates)', async () => {
   const forgot = { feature: feature({ export: XV({ history: [{ action: 'forgot', tracker: 'Jira', key: 'SHOP-123', url: LINK.url, reason: null,
     when: '26 Oct, 11:00', by: 'Ann Example' }] }) }), turns: [] };
   const gone = { [`POST ${PREVIEW_URL}`]: (b) => AGAIN({ mode: b.mode, gone: b.mode === 'update' || b.mode === 'comment' }),
     [`DELETE ${EXPORT_URL}/link`]: () => forgot };
-  let m = await openExport(feature({ export: XV({ link: LINK }) }), gone);
+  const m = await openExport(feature({ export: XV({ link: LINK }) }), gone);
   const d = dlg();
   assert.equal(document.activeElement, d.querySelector('h2'), 'the focus stays in the dialog, on its title (no choices to focus)');
   assert.equal(text(d.querySelector('[role="alert"]')), 'SHOP-123 no longer exists in Jira.');
   assert.equal(text(d.querySelector('.req-export-alert-hint')),
     'It was deleted or moved where this connection cannot see it. Forget the link removes the SHOP-123 chip; the history keeps the export.');
   assert.ok(d.querySelector('.req-export-alert-btns').compareDocumentPosition(d.querySelector('.req-export-alert-hint')) & window.Node.DOCUMENT_POSITION_FOLLOWING,
-    'board 29 (3): the note under Forget the link and New ticket');
+    'board 29 (3): the note under Forget the link');
+  assert.equal(q('export-new'), null, 'mode new is gone: after Forget the link the next export creates');
   assert.deepEqual([d.querySelector('[role="radiogroup"]').hidden, q('again-continue').hidden], [true, true]);
   q('export-forget').click();
   q('export-forget').click();
@@ -1007,14 +978,9 @@ test('board 29 (3): the ticket is gone: the again dialog says so first; Forget t
   assert.equal(q('export-chip', m.host), null);
   assert.equal(document.activeElement, q('menu-export', m.host));
   assert.equal(m.calls.filter((c) => c.method === 'DELETE' && c.url === `${EXPORT_URL}/link`).length, 1, 'one DELETE, however often it is pressed');
-  m = await openExport(feature({ export: XV({ link: LINK }) }), gone);
-  q('export-new').click();
-  await settle();
-  assert.deepEqual(m.calls.filter((c) => c.url === PREVIEW_URL).at(-1).body, { mode: 'new' });
-  assert.equal(text(q('export-go')), 'Create in Jira');
 });
 
-test('board 29 (3): a ticket gone on send: the sentence, Forget the link and New ticket; Create in Jira is gone', async () => {
+test('board 29 (3): a ticket gone on send: the sentence and Forget the link; Update is gone', async () => {
   await openExport(feature({ export: XV({ link: LINK }) }), { [`POST ${PREVIEW_URL}`]: (b) => AGAIN({ mode: b.mode }),
     [`POST ${EXPORT_URL}`]: () => ({ __status: 409, body: { error: 'SHOP-123 no longer exists in Jira.', gone: true } }) });
   q('again-continue').click();
@@ -1023,7 +989,7 @@ test('board 29 (3): a ticket gone on send: the sentence, Forget the link and New
   q('export-go').click();
   await settle();
   assert.equal(text(dlg().querySelector('[role="alert"]')), 'SHOP-123 no longer exists in Jira.');
-  assert.deepEqual([q('export-go').hidden, text(q('export-forget')), text(q('export-new'))], [true, 'Forget the link', 'New ticket']);
+  assert.deepEqual([q('export-go').hidden, text(q('export-forget')), q('export-new')], [true, 'Forget the link', null]);
   assert.equal(document.activeElement, q('export-forget'));
 });
 
@@ -1434,4 +1400,322 @@ test("Ticket updates (D14): Report back's hint says the rule's move; without one
   assert.equal(await hint({ kind: 'category', label: '' }), old);
   assert.equal(await hint(null), 'When the run ends, Worca comments with the result and the pull request link, '
     + 'and moves the ticket to Done (the status named in the Jira connection; without one, it only comments).');
+});
+
+// ── export v2: a Jira field per section, "Jira needs these", a pasted link, refused fields ──
+const FIELDS_URL = `${F}/export/fields`;
+const LINK_URL = `${F}/export/link`;
+const TARGETS = [{ id: 'description', name: 'Description', kind: 'text' }, { id: 'customfield_10070', name: 'Acceptance Criteria', kind: 'text' }];
+const SECTIONS = [{ key: 'goal', heading: 'Goal' }, { key: 'acceptance_criteria', heading: 'Acceptance criteria' }];
+const readOf = (over = {}) => ({ targets: TARGETS, required: [], sections: SECTIONS, remembered: null, readFailed: false, ...over });
+const TEAM = { id: 'customfield_5', name: 'Team', kind: 'text' };
+const SQUAD = { id: 'customfield_6', name: 'Squad', kind: 'list', allowed: [{ value: 'a', label: 'Alpha' }, { value: 'b', label: 'Beta' }], default: 'a' };
+const MISC = { id: 'customfield_7', name: 'Cost centre', kind: 'other' };
+/** A preview that follows the body: the project and type it names, and the fields the mapping sends. */
+const previewFollowing = (b) => preview({ previewHash: `h-${JSON.stringify(b)}`,
+  fields: { ...FIELDS, conn: { ...CONN, ...(b.connection || {}) }, project: { value: b.project || 'SHOP', label: b.projectName || 'SHOP — Shop web' },
+    issueType: { value: b.issueType || '10001', label: b.issueTypeName || 'Story' } },
+  sends: [{ id: 'description', name: 'Description', text: '## Goal\n\nCancel an order.' },
+    ...(b.mapping ? [{ id: 'customfield_10070', name: 'Acceptance Criteria', text: '- R-po-1 A customer can cancel.' }] : [])] });
+const typeIn = (el, value) => { el.value = value; el.dispatchEvent(new window.Event('input')); el.dispatchEvent(new window.Event('change')); };
+const lastBody = (calls, url) => calls.filter((c) => c.url === url).at(-1).body;
+
+test('export v2: a Jira field per section, Description by default; picking one maps it and the preview shows each field it sends', async () => {
+  const { calls } = await openExport(feature(), { [`POST ${PREVIEW_URL}`]: previewFollowing, [`POST ${FIELDS_URL}`]: () => readOf() });
+  assert.deepEqual(calls.find((c) => c.url === FIELDS_URL).body, { ...CONN, mode: 'new', project: 'SHOP', issueType: '10001' });
+  const sels = [...dlg().querySelectorAll('.req-export-map select')];
+  assert.deepEqual(sels.map((s) => s.getAttribute('data-ui')), ['export-map-goal', 'export-map-acceptance_criteria'], 'one select per section');
+  assert.deepEqual(sels.map((s) => s.value), ['description', 'description']);
+  assert.deepEqual([...dlg().querySelectorAll('.req-export-map label')].map(text), ['Goal', 'Acceptance criteria']);
+  assert.deepEqual(optionTexts(sels[1]), ['Description', 'Acceptance Criteria']);
+  assert.equal(dlg().querySelectorAll('.req-export-sendhead').length, 0, 'one send: Description alone');
+  pick(q('export-map-acceptance_criteria'), 'customfield_10070');
+  await settle();
+  assert.deepEqual(lastBody(calls, PREVIEW_URL).mapping, { acceptance_criteria: 'customfield_10070' });
+  assert.deepEqual([...dlg().querySelectorAll('.req-export-sendhead')].map(text), ['→ Description', '→ Acceptance Criteria']);
+  assert.equal(calls.filter((c) => c.url === FIELDS_URL).length, 1, 'a mapping change does not read the fields again');
+});
+
+test('export v2: a remembered mapping is applied at once and sent with the preview', async () => {
+  const { calls } = await openExport(feature(), { [`POST ${PREVIEW_URL}`]: previewFollowing,
+    [`POST ${FIELDS_URL}`]: () => readOf({ remembered: { map: { acceptance_criteria: 'customfield_10070', goal: 'customfield_gone' } } }) });
+  assert.deepEqual([q('export-map-goal').value, q('export-map-acceptance_criteria').value], ['description', 'customfield_10070'], 'a stale id falls back to Description');
+  assert.deepEqual(lastBody(calls, PREVIEW_URL).mapping, { acceptance_criteria: 'customfield_10070' });
+});
+
+test('export v2: Jira needs these: Send waits until the required fields are filled; defaults prefill; an unknown kind never blocks', async () => {
+  const { calls } = await openExport(feature(), { [`POST ${PREVIEW_URL}`]: previewFollowing,
+    [`POST ${FIELDS_URL}`]: () => readOf({ required: [TEAM, SQUAD, MISC, { id: 'customfield_9', name: 'Mystery', kind: 'weird' }], projectUrl: 'https://acme.test/projects/SHOP' }),
+    [`POST ${EXPORT_URL}`]: () => exportAnswer('created', 'SHOP-9') });
+  const needs = dlg().querySelector('.req-export-needs');
+  assert.equal(needs.hidden, false);
+  assert.deepEqual([...needs.querySelectorAll('.req-export-fl')].map(text), ['Team', 'Squad', 'Cost centre', 'Mystery']);
+  assert.equal(q('export-need-customfield_5').tagName, 'TEXTAREA');
+  assert.deepEqual(optionTexts(q('export-need-customfield_6')), ['Choose…', 'Alpha', 'Beta']);
+  assert.equal(q('export-need-customfield_6').value, 'a', "Jira's default is prefilled");
+  assert.equal(q('export-need-link-customfield_7').getAttribute('href'), 'https://acme.test/projects/SHOP', 'an other field links to its Jira project');
+  assert.equal(q('export-go').disabled, true, 'Team is required and empty');
+  q('export-go').click();
+  await settle();
+  assert.equal(calls.filter((c) => c.url === EXPORT_URL).length, 0, 'a disabled Send posts nothing');
+  typeIn(q('export-need-customfield_5'), 'Platform');
+  await settle();
+  assert.equal(q('export-go').disabled, false);
+  assert.deepEqual(lastBody(calls, PREVIEW_URL).extra, { customfield_5: 'Platform', customfield_6: 'a' }, 'the values are part of the preview, so its hash covers them');
+  q('export-go').click();
+  await settle();
+  assert.deepEqual(calls.find((c) => c.url === EXPORT_URL).body.extra, { customfield_5: 'Platform', customfield_6: 'a' });
+});
+
+test('export v2: a field a section is mapped to is not asked for again', async () => {
+  const { calls } = await openExport(feature(), { [`POST ${PREVIEW_URL}`]: previewFollowing,
+    [`POST ${FIELDS_URL}`]: () => readOf({ required: [{ id: 'customfield_10070', name: 'Acceptance Criteria', kind: 'text' }] }) });
+  assert.equal(q('export-need-customfield_10070') !== null, true);
+  assert.equal(q('export-go').disabled, true);
+  pick(q('export-map-acceptance_criteria'), 'customfield_10070');
+  await settle();
+  assert.equal(q('export-need-customfield_10070'), null, 'the mapping fills it');
+  assert.equal(q('export-go').disabled, false);
+  assert.equal(lastBody(calls, PREVIEW_URL).extra, undefined);
+});
+
+test('export v2: the project, the issue type and the connection each read the fields again (create)', async () => {
+  const two = [{ ...TRACKERS[0] }];
+  const { calls } = await openExport(feature(), { [`POST ${PREVIEW_URL}`]: previewFollowing, [`POST ${FIELDS_URL}`]: () => readOf(),
+    [`GET ${SETUP_URL}`]: { setup: null, trackers: two, defaultProfile: CONN } });
+  const reads = () => calls.filter((c) => c.url === FIELDS_URL).map((c) => c.body);
+  assert.deepEqual(reads(), [{ ...CONN, mode: 'new', project: 'SHOP', issueType: '10001' }]);
+  pick(q('export-type'), '10002');
+  await settle();
+  assert.deepEqual(reads().at(-1), { ...CONN, mode: 'new', project: 'SHOP', issueType: '10002' });
+  assert.deepEqual(optionTexts(q('export-project')), ['SHOP — Shop web', 'OPS — Operations']);
+  pick(q('export-project'), 'OPS');
+  await settle();
+  assert.deepEqual(calls.filter((c) => c.url === `${SETUP_URL}/options`).map((c) => c.body).at(-2), { ...CONN, project: 'OPS' }, 'its issue types are asked for first');
+  assert.deepEqual(lastBody(calls, PREVIEW_URL), { mode: 'create', connection: CONN, project: 'OPS', projectName: 'OPS — Operations', issueType: '10001', issueTypeName: 'Story' });
+  assert.deepEqual(reads().at(-1), { ...CONN, mode: 'new', project: 'OPS', issueType: '10001' });
+  assert.equal(lastBody(calls, PREVIEW_URL).project, 'OPS');
+});
+
+test('export v2: a connection change asks for its projects, then the fields of its first project', async () => {
+  const both = [{ ...TRACKERS[0] }];
+  const { calls } = await openExport(feature(), { [`POST ${PREVIEW_URL}`]: previewFollowing, [`POST ${FIELDS_URL}`]: () => readOf(),
+    [`GET ${SETUP_URL}`]: { setup: null, trackers: [{ ...both[0], profiles: [{ id: 'acme', label: 'acme.atlassian.net (Cloud)' }, { id: 'beta', label: 'jira.beta.test (Data Center)' }] }], defaultProfile: CONN },
+    [`POST ${SETUP_URL}/options`]: (b) => ({ ...optionsAnswer(b), ...(b.profile === 'beta' && b.project ? { issueTypes: [{ value: '20001', label: 'Task' }] } : {}) }) });
+  assert.deepEqual(optionTexts(q('export-conn')), ['acme.atlassian.net (Cloud)', 'jira.beta.test (Data Center)']);
+  pick(q('export-conn'), 'jira-source|jira|beta');
+  await settle();
+  assert.deepEqual(lastBody(calls, PREVIEW_URL).connection, { plugin: 'jira-source', sourceId: 'jira', profile: 'beta' });
+  assert.deepEqual(lastBody(calls, PREVIEW_URL).project, 'OPS');
+  assert.deepEqual(lastBody(calls, FIELDS_URL), { plugin: 'jira-source', sourceId: 'jira', profile: 'beta', mode: 'new', project: 'OPS', issueType: '20001' });
+});
+
+test('export v2: a field Jira refuses comes back as an input with its message; the next Send carries the value', async () => {
+  let sent = 0;
+  const refusal = { error: 'Jira refused two fields.', refused: true, field: 'customfield_5', fields: [
+    { id: 'customfield_5', name: 'Team', message: 'Option is not valid', kind: 'list', allowed: [{ value: 'a', label: 'Alpha' }] },
+    { id: 'customfield_8', name: 'Reviewer', message: 'Too long', kind: 'text' }] };
+  const { calls } = await openExport(feature(), { [`POST ${PREVIEW_URL}`]: previewFollowing, [`POST ${FIELDS_URL}`]: () => readOf(),
+    [`POST ${EXPORT_URL}`]: () => { sent += 1; return sent === 1 ? { __status: 409, body: refusal } : exportAnswer('created', 'SHOP-9'); } });
+  q('export-go').click();
+  await settle();
+  assert.equal(text(dlg().querySelector('[role="alert"]')), 'Jira refused two fields.');
+  assert.deepEqual([...dlg().querySelectorAll('.req-export-needs .req-export-fl')].map(text), ['Team', 'Reviewer']);
+  assert.deepEqual([...dlg().querySelectorAll('.req-export-refmsg')].map(text), ['Option is not valid', 'Too long'], "Jira's message under each field");
+  assert.equal(q('export-need-customfield_5').tagName, 'SELECT');
+  assert.equal(q('export-need-customfield_8').tagName, 'TEXTAREA');
+  assert.equal(q('export-go').disabled, false, 'the same ticket can go again with its values');
+  pick(q('export-need-customfield_5'), 'a');
+  typeIn(q('export-need-customfield_8'), 'Ann');
+  await settle();
+  q('export-go').click();
+  await settle();
+  assert.deepEqual(calls.filter((c) => c.url === EXPORT_URL).at(-1).body.extra, { customfield_5: 'a', customfield_8: 'Ann' });
+  assert.equal(dlg(), null, 'sent');
+});
+
+test('export v2: a read that fails sends the whole spec to Description and blocks nothing', async () => {
+  const { calls } = await openExport(feature(), { [`POST ${PREVIEW_URL}`]: previewFollowing,
+    [`POST ${FIELDS_URL}`]: () => readOf({ targets: [], required: [], sections: [], readFailed: true }) });
+  assert.equal(dlg().querySelector('.req-export-map').hidden, true);
+  assert.equal(dlg().querySelector('.req-export-needs').hidden, true);
+  assert.equal(q('export-go').disabled, false);
+  assert.deepEqual(lastBody(calls, PREVIEW_URL), { mode: 'create' });
+});
+
+test('export v2: Remember is sent with the export, only when ticked', async () => {
+  const { calls } = await openExport(feature(), { [`POST ${PREVIEW_URL}`]: previewFollowing, [`POST ${FIELDS_URL}`]: () => readOf(),
+    [`POST ${EXPORT_URL}`]: () => exportAnswer('created', 'SHOP-9') });
+  q('export-remember').click();
+  q('export-go').click();
+  await settle();
+  assert.equal(calls.find((c) => c.url === EXPORT_URL).body.remember, true);
+});
+
+test('export v2: no link on the feature: a link box and "Create a new issue"; a pasted link previews an update of that ticket', async () => {
+  const { calls } = await openExport(feature(), { [`POST ${PREVIEW_URL}`]: (b) => (b.link ? AGAIN({ mode: 'update', key: 'SHOP-124', previewHash: 'hl' }) : previewFollowing(b)),
+    [`POST ${FIELDS_URL}`]: () => readOf(), [`POST ${LINK_URL}`]: () => ({ connection: { ...CONN, label: 'acme' }, key: 'SHOP-124' }) });
+  assert.deepEqual([q('export-link').hasAttribute('readonly'), q('export-create-new').getAttribute('aria-pressed')], [false, 'true']);
+  typeIn(q('export-link'), 'https://acme.test/browse/SHOP-124');
+  await settle();
+  assert.deepEqual(calls.find((c) => c.url === LINK_URL).body, { url: 'https://acme.test/browse/SHOP-124' });
+  assert.deepEqual(lastBody(calls, PREVIEW_URL), { mode: 'update', link: { url: 'https://acme.test/browse/SHOP-124', ...CONN } });
+  assert.deepEqual(lastBody(calls, FIELDS_URL), { ...CONN, mode: 'existing', key: 'SHOP-124' }, 'the fields of that ticket');
+  assert.equal(text(q('export-go')), 'Update SHOP-124');
+  assert.equal(q('export-create-new').getAttribute('aria-pressed'), 'false');
+  q('export-create-new').click();
+  await settle();
+  assert.deepEqual(lastBody(calls, PREVIEW_URL), { mode: 'create' });
+  assert.deepEqual([text(q('export-go')), q('export-link').value], ['Create in Jira', '']);
+});
+
+test('export v2: a link several connections own asks which; one that another feature follows says so and keeps creating', async () => {
+  let ambiguous = true;
+  const { calls } = await openExport(feature(), { [`POST ${PREVIEW_URL}`]: (b) => (b.link ? AGAIN({ mode: 'update', key: 'SHOP-124' }) : previewFollowing(b)),
+    [`POST ${FIELDS_URL}`]: () => readOf(),
+    [`POST ${LINK_URL}`]: (b) => {
+      if (b.connection) return { connection: { ...CONN, label: 'acme' }, key: 'SHOP-124' };
+      return ambiguous ? { ambiguous: true, choices: [{ ...CONN, label: 'acme' }, { ...CONN, profile: 'beta', label: 'beta' }] }
+        : { __status: 409, body: { error: 'SHOP-124 is already followed by FEAT-3.', linkedTo: { id: 'FEAT-3', title: 'x' } } };
+    } });
+  typeIn(q('export-link'), 'https://x.test/browse/SHOP-124');
+  await settle();
+  assert.deepEqual([q('export-link-choice-0'), q('export-link-choice-1')].map(text), ['acme', 'beta']);
+  q('export-link-choice-0').click();
+  await settle();
+  assert.deepEqual(calls.filter((c) => c.url === LINK_URL).at(-1).body, { url: 'https://x.test/browse/SHOP-124', connection: CONN });
+  assert.equal(text(q('export-go')), 'Update SHOP-124');
+  q('export-create-new').click();
+  await settle();
+  ambiguous = false;
+  typeIn(q('export-link'), 'https://x.test/browse/SHOP-125');
+  await settle();
+  assert.equal(text(dlg().querySelector('.req-export-linkmsg')), 'SHOP-124 is already followed by FEAT-3.');
+  assert.equal(text(q('export-go')), 'Create in Jira');
+});
+
+test('export v2 (I5): a feature with a ticket has a read-only link box and no way to create; an imported one the same', async () => {
+  const imported = { ...LINK, origin: 'import', importedOn: '26 Oct', sinceImport: true };
+  const { calls } = await openExport(feature({ export: XV({ link: imported }) }), { [`POST ${PREVIEW_URL}`]: (b) => AGAIN({ mode: b.mode, changes: [] }),
+    [`POST ${FIELDS_URL}`]: () => readOf() });
+  q('again-continue').click();
+  await settle();
+  const box = q('export-link');
+  assert.deepEqual([box.hasAttribute('readonly'), box.value], [true, LINK.url]);
+  assert.deepEqual([q('export-create-new'), q('again-new'), q('export-new')], [null, null, null]);
+  assert.deepEqual([q('export-project').closest('[hidden]') !== null, q('export-conn').closest('[hidden]') !== null], [true, true], 'the connection and project are the ticket\'s own');
+  assert.deepEqual(lastBody(calls, FIELDS_URL), { ...CONN, mode: 'existing', key: 'SHOP-123' });
+  assert.equal(text(q('export-go')), 'Update SHOP-123');
+  assert.ok(text(dlg().querySelector('.req-export-linkbox .hint')).includes('Forget the link first'));
+});
+
+test('CSS: the export v2 rules sit in the Requirements block and use tokens only', () => {
+  const css = readStyleCss();
+  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
+  const end = css.indexOf('/* ── marketplace P3 ── */');
+  for (const sel of ['.req-export-map', '.req-export-needs', '.req-export-refmsg', '.req-export-sendhead', '.req-export-linkchoices']) {
+    const at = css.indexOf(sel);
+    assert.ok(at > start && at < end, `${sel} inside the Requirements block`);
+  }
+});
+
+// ---- review fixes: M5 (the dialog never loops on stale), M6 (a cleared link box), M2 (Worca's own fields have no input) ----
+const STALE_ANSWER = { __status: 409, body: { error: 'A field of the ticket changed in Jira. Look at the preview again.', stale: true } };
+
+test('M5: changing the issue type drops the mapping and the values of the old one, so the new type\'s preview settles instead of asking again forever', async () => {
+  const targetsFor = (type) => (type === '10002' ? [TARGETS[0]] : TARGETS);
+  const { calls } = await openExport(feature(), {
+    [`POST ${PREVIEW_URL}`]: (b) => (Object.values(b.mapping || {}).every((id) => targetsFor(b.issueType || '10001').some((t) => t.id === id)) ? previewFollowing(b) : STALE_ANSWER),
+    [`POST ${FIELDS_URL}`]: (b) => readOf({ targets: targetsFor(b.issueType), remembered: b.issueType === '10001' ? { map: { acceptance_criteria: 'customfield_10070' } } : null }) });
+  assert.deepEqual(lastBody(calls, PREVIEW_URL).mapping, { acceptance_criteria: 'customfield_10070' });
+  const before = calls.filter((c) => c.url === PREVIEW_URL).length;
+  pick(q('export-type'), '10002');
+  await settle();
+  const asked = calls.filter((c) => c.url === PREVIEW_URL).slice(before);
+  assert.ok(asked.length <= 2, `the preview settled (${asked.length} asks)`);
+  assert.equal(asked.at(-1).body.mapping, undefined, 'nothing of the old type is sent');
+  assert.equal(text(dlg().querySelector('[role="alert"]')) || '', '', 'no message left on screen');
+  assert.equal(q('export-go').disabled, false);
+});
+
+test('M5: an answer that stays stale reads the fields again and previews once more, then shows its sentence and stops', async () => {
+  let stale = false;
+  const { calls } = await openExport(feature(), { [`POST ${PREVIEW_URL}`]: (b) => (stale ? STALE_ANSWER : previewFollowing(b)), [`POST ${FIELDS_URL}`]: () => readOf() });
+  const reads = calls.filter((c) => c.url === FIELDS_URL).length;
+  const asks = calls.filter((c) => c.url === PREVIEW_URL).length;
+  stale = true;
+  pick(q('export-map-acceptance_criteria'), 'customfield_10070');
+  await settle();
+  await settle();
+  assert.equal(calls.filter((c) => c.url === FIELDS_URL).length, reads + 1, 'the fields are read again');
+  assert.equal(calls.filter((c) => c.url === PREVIEW_URL).length - asks, 2, 'the pick, and one more preview: no loop');
+  assert.match(text(dlg().querySelector('[role="alert"]')), /changed in Jira/);
+});
+
+test('M5: a refused number field outside the needed list goes back as a number', async () => {
+  let sent = 0;
+  const refusal = { error: 'Jira refused a field.', refused: true, fields: [{ id: 'customfield_9', name: 'Points', message: 'Required', kind: 'number' }] };
+  const { calls } = await openExport(feature(), { [`POST ${PREVIEW_URL}`]: previewFollowing, [`POST ${FIELDS_URL}`]: () => readOf(),
+    [`POST ${EXPORT_URL}`]: () => { sent += 1; return sent === 1 ? { __status: 409, body: refusal } : exportAnswer('created', 'SHOP-9'); } });
+  q('export-go').click();
+  await settle();
+  typeIn(q('export-need-customfield_9'), '5');
+  await settle();
+  assert.deepEqual(lastBody(calls, PREVIEW_URL).extra, { customfield_9: 5 });
+});
+
+test('M2: Jira refusing a field Worca fills itself shows its message with no input; a multi list refused reopens as a multiple select', async () => {
+  const refusal = { error: 'Jira refused two fields.', refused: true, fields: [{ id: 'description', name: 'Description', message: 'Too long' },
+    { id: 'components', name: 'Components', message: 'Required', kind: 'list', multi: true, allowed: [{ value: '1', label: 'Web' }] }] };
+  await openExport(feature(), { [`POST ${PREVIEW_URL}`]: previewFollowing, [`POST ${FIELDS_URL}`]: () => readOf(), [`POST ${EXPORT_URL}`]: { __status: 409, body: refusal } });
+  q('export-go').click();
+  await settle();
+  assert.equal(q('export-need-description'), null, 'no box to type a description in');
+  assert.equal(text(q('export-refused-description')), 'Too long');
+  assert.equal(q('export-need-components').multiple, true);
+});
+
+test('M6: clearing the link box while its lookup is in flight leaves the dialog creating; the late answer is dropped, so is a click on Create a new issue', async () => {
+  const hold = held({ connection: { ...CONN, label: 'acme' }, key: 'SHOP-124' });
+  const { calls } = await openExport(feature(), { [`POST ${PREVIEW_URL}`]: (b) => (b.link ? AGAIN({ mode: 'update', key: 'SHOP-124' }) : previewFollowing(b)),
+    [`POST ${FIELDS_URL}`]: () => readOf(), [`POST ${LINK_URL}`]: hold.route });
+  typeIn(q('export-link'), 'https://acme.test/browse/SHOP-124');
+  await settle();
+  typeIn(q('export-link'), '');
+  await settle();
+  hold.release();
+  await settle();
+  assert.deepEqual([q('export-link').value, text(q('export-go')), q('export-create-new').getAttribute('aria-pressed')], ['', 'Create in Jira', 'true']);
+  assert.equal(calls.filter((c) => c.url === PREVIEW_URL && c.body.link).length, 0, 'an update of that ticket was never previewed');
+  const again = held({ connection: { ...CONN, label: 'acme' }, key: 'SHOP-125' });
+  const second = await openExport(feature(), { [`POST ${PREVIEW_URL}`]: (b) => (b.link ? AGAIN({ mode: 'update', key: 'SHOP-125' }) : previewFollowing(b)),
+    [`POST ${FIELDS_URL}`]: () => readOf(), [`POST ${LINK_URL}`]: again.route });
+  typeIn(q('export-link'), 'https://acme.test/browse/SHOP-125');
+  await settle();
+  q('export-create-new').click();
+  await settle();
+  again.release();
+  await settle();
+  assert.deepEqual([q('export-link').value, text(q('export-go'))], ['', 'Create in Jira']);
+  assert.equal(second.calls.filter((c) => c.url === PREVIEW_URL && c.body.link).length, 0);
+});
+
+test('M2 (cycle 2): a fields read still in flight when the issue type changes is dropped: its mapping and defaults never reach the new type', async () => {
+  let release;
+  let open;
+  const held = new Promise((resolve) => { release = resolve; });
+  const later = new Promise((resolve) => { open = resolve; });
+  const { calls } = await openExport(feature(), { [`POST ${PREVIEW_URL}`]: (b) => (b.issueType === '10002' ? later.then(() => previewFollowing(b)) : previewFollowing(b)),
+    [`POST ${FIELDS_URL}`]: (b) => (b.issueType === '10001' ? held.then(() => readOf({ remembered: { map: { acceptance_criteria: 'customfield_10070' } }, required: [SQUAD] })) : readOf()) });
+  pick(q('export-type'), '10002');
+  await settle();
+  release();   // the old type's read lands while the new type's preview is still out
+  await settle();
+  open();
+  await settle();
+  assert.equal(lastBody(calls, FIELDS_URL).issueType, '10002');
+  const asked = lastBody(calls, PREVIEW_URL);
+  assert.equal(asked.issueType, '10002');
+  assert.equal(asked.mapping, undefined, 'the old type\'s remembered mapping is not applied');
+  assert.equal(asked.extra, undefined, 'nor its required defaults');
 });

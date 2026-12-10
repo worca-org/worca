@@ -9,7 +9,10 @@ import { LIMITS, clip } from './spec.mjs';
 import { REQ_ATTACH_LIMITS, OFFICE_EXTENSIONS, displayName } from './attachments.mjs';
 import { exportDate } from './ticket.mjs';
 
-export const IMPORT_LIMITS = Object.freeze({ comments: 50, commentChars: 4000, page: 20 });
+export const IMPORT_LIMITS = Object.freeze({ comments: 50, commentChars: 4000, page: 20, fields: 30, fieldChars: 4000 });
+const FIELD_ID_MAX = 100;
+const FIELD_NAME_MAX = 200;
+const FIELD_CUT_NOTE = '(cut at 4,000 characters)';
 export const CAP_FILES = 'A feature takes up to 10 files; 10 are picked.';
 export const CAP_BYTES = "Picked files are at 100 MB, a new feature's limit. Add more on the feature page.";
 
@@ -83,7 +86,14 @@ export function redactCounted(text) {
   return { text: out, hidden: Math.max(0, marks(out) - marks(s)) };
 }
 
-export const commentsFileName = (key) => `${key} comments.md`;
+/** A field the connector cut ends where a secret may have been cut in half, which the redactor no longer knows: an unterminated private
+ *  key goes, and so does the last word. */
+function withoutSplitSecret(s) {
+  const t = s.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----(?![\s\S]*-----END)[\s\S]*$/, '<redacted>');
+  return t.replace(/\s*\S+$/, '');
+}
+
+export const commentsFileName =(key) => `${key} comments.md`;
 export const descriptionFileName = (key) => `${key} description.md`;
 
 export const AUTHOR_MAX = 80;
@@ -120,6 +130,18 @@ export function importReason(name, cls, bytes) {
   return null;
 }
 
+/** D14: why a file the person cannot read in Jira is not offered, by the connector's reason code. */
+const UNREADABLE = Object.freeze({
+  forbidden: 'Not offered: you are not allowed to read it in Jira.',
+  gone: 'Not offered: it is no longer on the ticket.',
+  tooLarge: 'Not offered: it is over 25 MB.',
+});
+/** The `unreadable` mark of an attachmentAccess entry ({ ok:false, reason }); null for a readable or an unknown answer. */
+export function unreadableOf(entry) {
+  if (!entry || entry.ok !== false || typeof entry.reason !== 'string') return null;
+  return { code: entry.reason, reason: UNREADABLE[entry.reason] || 'Not offered: Jira does not let you read it.' };
+}
+
 const named = (v) => (v && (v.id != null || v.name) ? { id: v.id == null ? null : String(v.id), name: oneLine(v.name) } : null);
 const text1 = (v) => (v == null ? null : oneLine(v));
 // Only the contract's documented keys go on; whatever else a tracker sends stays behind.
@@ -128,8 +150,9 @@ function pickMeta(m) {
   return { project: text1(o.project), projectName: text1(o.projectName), type: named(o.type), status: text1(o.status), priority: named(o.priority) };
 }
 
-/** D5–D9: a tracker's importTicket answer (§4) as the preview shows it and the create stores it. Redacted, clipped, capped. */
-export function processTicket(raw, { tracker }) {
+/** D5–D9: a tracker's importTicket answer (§4) as the preview shows it and the create stores it. Redacted, clipped, capped.
+ *  `access`: attachmentAccess's `{ [id]: { ok, reason? } }`, when it was asked (D14). */
+export function processTicket(raw, { tracker, access = null }) {
   let redacted = 0;
   const red = (s) => { const r = redactCounted(s); redacted += r.hidden; return r.text; };
   const key = String(raw.key);
@@ -170,7 +193,18 @@ export function processTicket(raw, { tracker }) {
     const name = displayName(a.name);
     const cls = classifyExtension(extOf(name));
     const bytes = Math.max(0, Number(a.bytes) || 0);
-    return { id: String(a.id), name, kind: cls ? cls.kind : null, mime: cls ? cls.mime : '', bytes, refused: importReason(name, cls, bytes) };
+    return { id: String(a.id), name, kind: cls ? cls.kind : null, mime: cls ? cls.mime : '', bytes, refused: importReason(name, cls, bytes),
+      unreadable: access ? unreadableOf(access[String(a.id)]) : null };
+  });
+  // the fields: redacted whole, then cut (a secret that straddles the cut is still seen), and the limits are the host's own: the ones
+  // past the 30th are counted in fieldsMore, and an id or a name is clipped
+  const offered = (Array.isArray(raw.fields) ? raw.fields : []).filter((f) => f && f.id != null);
+  const fields = offered.slice(0, IMPORT_LIMITS.fields).map((f) => {
+    const id = sclip(String(f.id), FIELD_ID_MAX);
+    const whole = f.cut === true ? withoutSplitSecret(red(String(f.text ?? ''))) : red(String(f.text ?? ''));
+    const long = whole.length > IMPORT_LIMITS.fieldChars;
+    return { id, name: sclip(oneLine(f.name), FIELD_NAME_MAX) || id, text: long ? `${sclip(whole, IMPORT_LIMITS.fieldChars)}\n\n${FIELD_CUT_NOTE}` : whole,
+      cut: long || f.cut === true, picked: false };
   });
   const descriptionFile = clipped.clipped
     ? { name: descriptionFileName(key), text: whole, bytes: Buffer.byteLength(whole, 'utf8') } : null;
@@ -178,23 +212,26 @@ export function processTicket(raw, { tracker }) {
     key, url: raw.url || null, tracker, meta: pickMeta(raw.meta), title: sclip(oneLine(red(String(raw.title ?? ''))), LIMITS.title) || key,
     description: clipped.text, descriptionFile, clipped: clipped.clipped, redacted, criteria, comments, commentsTotal, restrictedComments,
     olderComments: Math.max(0, commentsTotal - restrictedComments - comments.length), attachments, fingerprint: raw.fingerprint || null,
+    fields, fieldsMore: Math.max(0, Math.floor(Number(raw.fieldsMore) || 0)) + (offered.length - fields.length), knownFields: Array.isArray(raw.knownFields) ? raw.knownFields.map(String) : null,
   };
 }
 
-/** D5, D9: the default ticks. `form`: the files already on the New feature form ({ count, bytes }). */
-export function pickDefaults(p, { count = 0, bytes = 0 } = {}) {
+/** D5, D9: the default ticks. `count` and `bytes`: the files already on the New feature form; `fields`: the ids of the remembered
+ *  Jira fields (already pruned against the live ones), ticked when the ticket has them. */
+export function pickDefaults(p, { count = 0, bytes = 0, fields: chosen = [] } = {}) {
   const L = REQ_ATTACH_LIMITS;
   const comments = p.comments.map((c) => ({ ...c, picked: c.authorKind === 'person' }));
   const picked = comments.filter((c) => c.picked);
   let n = count + (picked.length ? 1 : 0) + (p.descriptionFile ? 1 : 0);
   let size = bytes + picked.reduce((s, c) => s + c.bytes, 0) + (p.descriptionFile ? p.descriptionFile.bytes : 0);
   const attachments = p.attachments.map((a) => {
-    if (a.refused) return { ...a, picked: false, capped: null };
+    if (a.refused || a.unreadable) return { ...a, picked: false, capped: null };
     if (n + 1 > L.files) return { ...a, picked: false, capped: 'files' };
     if (size + a.bytes > L.requestBytes) return { ...a, picked: false, capped: 'bytes' };
     n += 1;
     size += a.bytes;
     return { ...a, picked: true, capped: null };
   });
-  return { ...p, criteria: { ...p.criteria, picked: p.criteria.items.map(() => true) }, comments, attachments };
+  const fields = p.fields.map((f) => ({ ...f, picked: chosen.includes(f.id) }));
+  return { ...p, criteria: { ...p.criteria, picked: p.criteria.items.map(() => true) }, comments, attachments, fields };
 }

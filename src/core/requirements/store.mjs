@@ -607,22 +607,23 @@ export function getExportSetup(scopeType, scopeKey) {
   return toSetup(prepare('SELECT * FROM req_export_setups WHERE scope_type = ? AND scope_key = ?').get(scopeType, scopeKey));
 }
 
+/** The setup's defaults only (D1): `criteria_json` is no longer written; it stays a read-only seed for latestMappingFor. */
 export function upsertExportSetup({ scopeType, scopeKey, plugin, sourceId, profile = null, trackerProject, trackerProjectName, issueType, issueTypeName,
-  labels = ['worca'], priority = null, priorityName = null, criteria = { target: 'description' }, doneStatus = null } = {}, { by = null } = {}) {
+  labels = ['worca'], priority = null, priorityName = null, doneStatus = null } = {}, { by = null } = {}) {
   checkScope(scopeType, scopeKey);
   getDb();
   const ts = iso();
   prepare(`INSERT INTO req_export_setups (scope_type, scope_key, plugin, source_id, profile, tracker_project, tracker_project_name, issue_type,
-      issue_type_name, labels_json, priority, priority_name, criteria_json, done_status, created_by, created_at, updated_by, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      issue_type_name, labels_json, priority, priority_name, done_status, created_by, created_at, updated_by, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (scope_type, scope_key) DO UPDATE SET plugin = excluded.plugin, source_id = excluded.source_id, profile = excluded.profile,
         tracker_project = excluded.tracker_project, tracker_project_name = excluded.tracker_project_name, issue_type = excluded.issue_type,
         issue_type_name = excluded.issue_type_name, labels_json = excluded.labels_json, priority = excluded.priority,
-        priority_name = excluded.priority_name, criteria_json = excluded.criteria_json, done_status = excluded.done_status,
+        priority_name = excluded.priority_name, done_status = excluded.done_status,
         updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
     .run(scopeType, scopeKey, plugin, sourceId, profile || null, trackerProject, trackerProjectName || trackerProject, issueType,
       issueTypeName || issueType, JSON.stringify(labels || []), priority || null, priority ? (priorityName || priority) : null,
-      JSON.stringify(criteria || { target: 'description' }), doneStatus || null, by, ts, by, ts);
+      doneStatus || null, by, ts, by, ts);
   return getExportSetup(scopeType, scopeKey);
 }
 
@@ -701,4 +702,58 @@ export function linkByTicket({ plugin, sourceId, profile = null, key } = {}) {
       WHERE l.plugin = ? AND l.source_id = ? AND COALESCE(l.profile, '') = ? AND UPPER(l.ticket_key) = UPPER(?) ORDER BY l.feature_seq LIMIT 1`)
     .get(String(plugin || ''), String(sourceId || ''), profile || '', String(key || ''));
   return r ? { seq: Number(r.feature_seq), id: featureId(r.feature_seq), title: r.title } : null;
+}
+
+// ---- remembered Jira choices (D13, D1a): what a person last picked per scope, connection, Jira project and kind ----
+
+const CHOICE_KINDS = Object.freeze(['import', 'existing', 'new']);
+
+/** The row's primary key, every part pinned (I6): a missing profile is '' and the issue type counts only for kind 'new'. */
+function choiceKey(k = {}) {
+  checkScope(k.scopeType, k.scopeKey);
+  if (!CHOICE_KINDS.includes(k.kind)) throw new RequirementsError('BAD_REQUEST', 'kind must be "import", "existing" or "new"');
+  return [k.scopeType, k.scopeKey, String(k.plugin || ''), String(k.sourceId || ''), k.profile || '', String(k.trackerProject || ''), k.kind,
+    k.kind === 'new' ? String(k.issueType || '') : ''];
+}
+
+const CHOICE_WHERE = 'scope_type = ? AND scope_key = ? AND plugin = ? AND source_id = ? AND profile = ? AND tracker_project = ? AND kind = ? AND issue_type = ?';
+
+export function getJiraChoice(key) {
+  const k = choiceKey(key);
+  getDb();
+  const r = prepare(`SELECT choice_json FROM req_jira_choices WHERE ${CHOICE_WHERE}`).get(...k);
+  return r ? json(r.choice_json, null) : null;
+}
+
+export function putJiraChoice(key, choice, by = null) {
+  const k = choiceKey(key);
+  getDb();
+  prepare(`INSERT INTO req_jira_choices (scope_type, scope_key, plugin, source_id, profile, tracker_project, kind, issue_type, choice_json, updated_by, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (scope_type, scope_key, plugin, source_id, profile, tracker_project, kind, issue_type) DO UPDATE SET
+        choice_json = excluded.choice_json, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
+    .run(...k, JSON.stringify(choice || {}), by, iso());
+}
+
+const criteriaSeed = (criteria) => (criteria && criteria.target === 'field' && criteria.field ? { map: { acceptance_criteria: String(criteria.field) } } : null);
+
+/** The map to start from for an existing ticket or a new one on this connection and Jira project: the remembered `existing` row,
+ *  else the most recent `new` row, else the legacy seed (D1a): the criteria field of a linked ticket in this scope, then the
+ *  setup's `criteria_json`, when it is a field. The seed is read, never written back. */
+export function latestMappingFor(scope = {}, conn = {}, project = '') {
+  const { scopeType, scopeKey } = scope;
+  checkScope(scopeType, scopeKey);
+  getDb();
+  const c = [String(conn.plugin || ''), String(conn.sourceId || ''), conn.profile || '', String(project || '')];
+  const row = (kind) => prepare(`SELECT choice_json FROM req_jira_choices WHERE scope_type = ? AND scope_key = ? AND plugin = ? AND source_id = ?
+      AND profile = ? AND tracker_project = ? AND kind = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1`).get(scopeType, scopeKey, ...c, kind);
+  const kept = row('existing') || row('new');
+  if (kept) { const choice = json(kept.choice_json, null); if (choice && choice.map) return { map: { ...choice.map } }; }
+  const links = prepare(`SELECT l.fields_json FROM req_export_links l JOIN req_features f ON f.seq = l.feature_seq
+      WHERE f.scope_type = ? AND f.scope_key = ? AND l.plugin = ? AND l.source_id = ? AND COALESCE(l.profile, '') = ? AND l.tracker_project = ?
+      AND l.ticket_key IS NOT NULL ORDER BY l.updated_at DESC, l.feature_seq DESC`).all(scopeType, scopeKey, ...c);
+  for (const l of links) { const seed = criteriaSeed((json(l.fields_json, null) || {}).criteria); if (seed) return seed; }
+  const setup = prepare(`SELECT criteria_json FROM req_export_setups WHERE scope_type = ? AND scope_key = ? AND plugin = ? AND source_id = ?
+      AND COALESCE(profile, '') = ? AND tracker_project = ?`).get(scopeType, scopeKey, ...c);
+  return setup ? criteriaSeed(json(setup.criteria_json, null)) : null;
 }

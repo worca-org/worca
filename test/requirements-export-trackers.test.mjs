@@ -11,7 +11,8 @@ import { createProfile } from '../src/core/plugin-config.mjs';
 import { readPluginsLock, writePluginsLock } from '../src/core/plugins-lock.mjs';
 import { setBinding } from '../src/core/source-bindings.mjs';
 import { PluginOpError } from '../src/core/plugin-shim.mjs';
-import { EXPORT_TIMEOUT_MS, exportTrackers, _resetExportCaches } from '../src/core/requirements/export.mjs';
+import { createFeature } from '../src/core/requirements/store.mjs';
+import { EXPORT_TIMEOUT_MS, exportTrackers, exportFieldsView, linkExport, _resetExportCaches } from '../src/core/requirements/export.mjs';
 import { PROBE_TIMEOUT_MS, PROBE_RETRY_MS, trackersWith, warmTrackerProbe, defaultConnection, reachReason, reachSentence } from '../src/core/requirements/trackers.mjs';
 
 useTempHome(after, 'worca-req-export-trackers-');
@@ -229,4 +230,25 @@ test('warmTrackerProbe never throws or rejects; a failure is logged once, with i
   assert.equal(logged.length, 1, 'logged once, not twice');
   assert.match(logged[0], /clock/);
   assert.ok(logged.every((m) => !/secret/.test(m)));
+});
+
+test('a source that has no fields or link op (R-jira-18): the fields read is readFailed, a pasted link is not connected, neither is a 5xx', async () => {
+  _resetExportCaches();
+  const callSource = fakeCall({
+    'jira-source': (o) => {
+      if (o.op === 'capabilities') return { export: true };
+      throw new PluginOpError('unimplemented', `connector does not implement op "${o.op}"`);
+    },
+    'mock-source': { writeBack: true },
+  });
+  const f = createFeature({ scopeType: 'project', scopeKey: 'shop-trackers', title: 'No ops', description: 'd' });
+  const conn = { plugin: 'jira-source', sourceId: 'jira', profile: 'acme' };
+  for (const body of [{ mode: 'existing', ...conn, key: 'SHOP-1' }, { mode: 'new', ...conn, project: 'SHOP', issueType: '1' }]) {
+    const v = await exportFieldsView(f.seq, body, { callSource });
+    assert.deepEqual([v.readFailed, v.targets, v.required, v.remembered], [true, [], [], null]);
+    assert.deepEqual(v.sections.map((x) => x.key), [], 'a feature with an empty spec has no section to map');
+  }
+  assert.ok(callSource.calls.some((c) => c.op === 'exportFields'));
+  await assert.rejects(linkExport(f.seq, { url: 'https://jira.test/browse/SHOP-1' }, { callSource }), (e) => e.code === 'BAD_REQUEST' && e.data.notConnected === true);
+  assert.ok(callSource.calls.some((c) => c.op === 'linkKey'));
 });

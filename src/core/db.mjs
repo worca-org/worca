@@ -66,7 +66,7 @@ const OPEN_BACKOFF_MS = 15;
 /** Latest schema version. Bump + append a new migration step when the DDL grows.
  *  Exported so migration tests assert "reached the module's current version"
  *  instead of hardcoding the number — a schema bump then touches no test file. */
-export const SCHEMA_VERSION = 113;
+export const SCHEMA_VERSION = 114;
 
 /** store_meta row holding the install's default guardrail set id (JSON string). */
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
@@ -1638,6 +1638,27 @@ CREATE TABLE IF NOT EXISTS req_export_links (
 );
 `;
 
+// v114 Requirements (D13): what a person last picked for a Jira import or export, per scope, connection, Jira project and
+// kind ('import' | 'existing' | 'new'). profile is '' for a single-profile source and issue_type is '' unless kind = 'new',
+// so the key never holds a NULL. choice_json is {fields:[id]} for import, {map:{sectionKey: fieldId}} for existing and new.
+// Reconcile-safe: IF NOT EXISTS + an INCREMENTAL_TABLES entry; no foreign keys.
+const REQUIREMENTS_JIRA_CHOICES_DDL = `
+CREATE TABLE IF NOT EXISTS req_jira_choices (
+  scope_type      TEXT NOT NULL,
+  scope_key       TEXT NOT NULL,
+  plugin          TEXT NOT NULL,
+  source_id       TEXT NOT NULL,
+  profile         TEXT NOT NULL DEFAULT '',
+  tracker_project TEXT NOT NULL,
+  kind            TEXT NOT NULL,
+  issue_type      TEXT NOT NULL DEFAULT '',
+  choice_json     TEXT NOT NULL,
+  updated_by      TEXT,
+  updated_at      TEXT NOT NULL,
+  PRIMARY KEY (scope_type, scope_key, plugin, source_id, profile, tracker_project, kind, issue_type)
+);
+`;
+
 // v92 Design (SPEC C-9): the library row per design, one row per build round, one per agent process, and the spend
 // ledger (its rows outlive a deleted design). <home>/design/<designId>/ is the disk half. No spending limit of its own
 // (M13): spend counts toward worca's limits. Reconcile-safe: IF NOT EXISTS + INCREMENTAL_TABLES; no foreign keys.
@@ -1751,6 +1772,7 @@ const INCREMENTAL_TABLES = {
   req_helper_messages: REQUIREMENTS_HELPER_DDL,
   req_export_setups: REQUIREMENTS_EXPORT_DDL,  // v80 (A6)
   req_export_links:  REQUIREMENTS_EXPORT_DDL,  // v80 (A6)
+  req_jira_choices:  REQUIREMENTS_JIRA_CHOICES_DDL,  // v114
   designs:            DESIGN_DDL,  // v92 Design (C-9)
   design_builds:      DESIGN_DDL,  // v92
   design_agents:      DESIGN_DDL,  // v92
@@ -3080,6 +3102,8 @@ export function migrate(db) {
     // v112 (one home for Shaper picks): every Shaper id's node rows move into wf_shape; the card and PATCH /api/config write there
     if (current < 112 && hasSqliteObject(db, 'table', 'config_workflow_nodes')) migrateShaperPicksHome(db);
     // v113 (team metrics name a signed-in person by a key): pipelines.started_by_source — INCREMENTAL_COLUMNS
+    // v114 (remembered Jira import/export choices): req_jira_choices
+    if (current < 114) db.exec(REQUIREMENTS_JIRA_CHOICES_DDL);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');
   } catch (err) {

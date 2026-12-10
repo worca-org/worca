@@ -9,9 +9,9 @@ import express from 'express';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { linkPlugin } from '../src/core/plugin-store.mjs';
 import { createProfile, writePluginConfig } from '../src/core/plugin-config.mjs';
-import { setMockSourceResponses, PluginOpError } from '../src/core/plugin-shim.mjs';
+import { callSource, setMockSourceResponses, PluginOpError } from '../src/core/plugin-shim.mjs';
 import { emptySpec } from '../src/core/requirements/spec.mjs';
-import { createFeature, updateFeature, appendTurn, setPendingExport } from '../src/core/requirements/store.mjs';
+import { createFeature, updateFeature, appendTurn, setPendingExport, saveExportLink, getExportLink, getExportSetup } from '../src/core/requirements/store.mjs';
 import { settled } from '../src/core/requirements/interview.mjs';
 import { registerRequirementsRoutes, REQUIREMENTS_ROUTES } from '../src/core/requirements/routes.mjs';
 import { _resetExportCaches } from '../src/core/requirements/export.mjs';
@@ -24,6 +24,10 @@ process.env.WORCA_MOCK = '1';
 const SECRET = 'tok-SECRET-1234';
 const frames = [];
 let srv; let base; let projKey; let projDir;
+// The mock's new-issue read lists required fields (Team, Business case, Risk register); most tests here are about something else, so a
+// read answers none unless a test turns `needing` on.
+let needing = false;
+const reads = async (o) => { const r = await callSource(o); return o.op === 'exportFields' && !needing && r && r.required ? { ...r, required: [] } : r; };
 
 before(async () => {
   const { addProject } = await import('../src/core/projects.mjs');
@@ -36,7 +40,7 @@ before(async () => {
   _resetExportCaches();
   const app = express();
   app.use(express.json());
-  registerRequirementsRoutes(app, { broadcast: (f) => frames.push(f), deps: { startRun: async () => ({ status: 200, body: {} }) } });
+  registerRequirementsRoutes(app, { broadcast: (f) => frames.push(f), deps: { startRun: async () => ({ status: 200, body: {} }), callSource: reads } });
   srv = app.listen(0, '127.0.0.1');
   await new Promise((r) => srv.once('listening', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -68,7 +72,7 @@ const saveSetup = () => call('PUT', setupPath(), { ...CONN, project: 'SHOP', pro
 test('the route table: the export routes, the setup ones before GET /api/requirements', () => {
   const keys = REQUIREMENTS_ROUTES.map((r) => `${r.method} ${r.path}`);
   for (const k of [`GET ${P}/export-setup/:scopeType/:scopeKey`, `PUT ${P}/export-setup/:scopeType/:scopeKey`, `POST ${P}/export-setup/:scopeType/:scopeKey/options`,
-    `POST ${P}/:seq/export/preview`, `POST ${P}/:seq/export`, `DELETE ${P}/:seq/export/link`]) assert.ok(keys.includes(k), k);
+    `POST ${P}/:seq/export/preview`, `POST ${P}/:seq/export`, `DELETE ${P}/:seq/export/link`, `POST ${P}/:seq/export/link`, `POST ${P}/:seq/export/fields`]) assert.ok(keys.includes(k), k);
   assert.ok(keys.indexOf(`GET ${P}/export-setup/:scopeType/:scopeKey`) < keys.indexOf(`GET ${P}`));
 });
 
@@ -84,7 +88,7 @@ test('GET export-setup: the trackers, no setup yet, the default connection; neve
 test("POST options: the tracker's answer; an unknown connection is 400; a reach failure is 502 with the sentence and its kind", async () => {
   const r = await call('POST', `${setupPath()}/options`, { ...CONN, project: 'SHOP', issueType: '10001' });
   assert.equal(r.status, 200);
-  assert.deepEqual([r.json.projects.length, r.json.issueTypes.length, r.json.priorities.length, r.json.criteriaFields.length, r.json.doneStatus], [2, 3, 4, 2, 'Done']);
+  assert.deepEqual([r.json.projects.length, r.json.issueTypes.length, r.json.priorities.length, r.json.criteriaFields, r.json.doneStatus], [2, 3, 4, undefined, 'Done']);
   assert.equal((await call('POST', `${setupPath()}/options`, { ...CONN, profile: 'nope' })).status, 400);
   setMockSourceResponses({ exportOptions: () => { throw new PluginOpError('auth', 'Jira token invalid'); } });
   try {
@@ -197,4 +201,105 @@ test('an Update raced by an edit in Jira is 409 with edited and its sentence; no
     const bad = await call('POST', `${setupPath()}/options`, CONN);
     assert.deepEqual([bad.status, bad.json], [502, { kind: 'unimplemented', error: 'Jira cannot export any more.' }]);
   } finally { setMockSourceResponses(null); }
+});
+
+// ---- import and export links v2 (plans/…-v2.md §3.5) ----
+const linkedTo = (key, profile = 'acme') => {
+  const f = createFeature({ scopeType: 'project', scopeKey: projKey, title: `Linked ${key}`, description: 'd' });
+  saveExportLink(f.seq, { plugin: 'jira-source', sourceId: 'jira', profile, trackerProject: key.split('-')[0], key, url: `https://mock.test/browse/${key}`,
+    createdAt: '2026-10-27T09:12:00.000Z', exportedAt: '2026-10-27T09:12:00.000Z', spec: f.spec, fingerprint: 'fp', origin: 'import' });
+  appendTurn(f.seq, { kind: 'round', payload: { questions: [], done: true } });
+  return updateFeature(f.seq, { status: 'done', criteriaSeq: 1, assumptionSeq: 1, spec: readySpec() });
+};
+
+test('POST export/link: a pasted link as its connection and key; unconnected is 400, a followed ticket 409 linkedTo, another link on a linked feature 409 linkFixed', async () => {
+  await saveSetup();
+  const f = readyFeature();
+  const ok = await call('POST', `${P}/${f.seq}/export/link`, { url: 'https://mock.test/browse/SHOP-501' });
+  assert.deepEqual([ok.status, ok.json.key, ok.json.connection], [200, 'SHOP-501', { ...CONN, label: 'acme.atlassian.net (Cloud)' }]);
+  const bad = await call('POST', `${P}/${f.seq}/export/link`, { url: 'https://elsewhere.test/browse/SHOP-501' });
+  assert.deepEqual([bad.status, bad.json.notConnected], [400, true]);
+  assert.equal((await call('POST', `${P}/${f.seq}/export/link`, {})).status, 400);
+  assert.equal((await call('POST', `${P}/${f.seq}/export/link`, { url: 'https://mock.test/browse/SHOP-501', connection: { ...CONN, profile: 'nope' } })).status, 400);
+  const other = linkedTo('SHOP-502');
+  const taken = await call('POST', `${P}/${f.seq}/export/link`, { url: 'https://mock.test/browse/SHOP-502' });
+  assert.deepEqual([taken.status, taken.json.linkedTo.id], [409, other.id]);
+  const fixed = await call('POST', `${P}/${other.seq}/export/link`, { url: 'https://mock.test/browse/SHOP-999' });
+  assert.deepEqual([fixed.status, fixed.json.linkFixed], [409, true]);
+  const same = await call('POST', `${P}/${other.seq}/export/link`, { url: 'https://mock.test/browse/SHOP-502' });
+  assert.deepEqual([same.status, same.json.key], [200, 'SHOP-502']);
+  assert.equal(getExportLink(f.seq), null, 'nothing stored');
+});
+
+test('POST export/fields: the targets, required fields, sections and remembered map; a failed read is 200 readFailed, never 5xx; a bad body is 400', async () => {
+  await saveSetup();
+  const f = readyFeature();
+  const url = `${P}/${f.seq}/export/fields`;
+  const made = await call('POST', url, { mode: 'new', ...CONN, project: 'SHOP', issueType: '10001' });
+  assert.equal(made.status, 200, JSON.stringify(made.json));
+  assert.deepEqual([made.json.readFailed, made.json.targets.map((t) => t.id).includes('customfield_10070'), made.json.sections.map((x) => x.key), made.json.remembered, made.json.projectUrl],
+    [false, true, ['goal', 'acceptance_criteria', 'assumptions'], null, 'https://mock.test/browse/SHOP']);
+  const existing = await call('POST', url, { mode: 'existing', ...CONN, key: 'SHOP-7' });
+  assert.deepEqual([existing.status, existing.json.readFailed, existing.json.required], [200, false, []]);
+  for (const fail of [() => { throw new PluginOpError('auth', 'x'); }, () => { throw new PluginOpError('unimplemented', 'x'); }, () => ({ gone: true })]) {
+    setMockSourceResponses({ exportFields: fail });
+    const r = await call('POST', url, { mode: 'existing', ...CONN, key: 'SHOP-7' });
+    assert.deepEqual([r.status, r.json.readFailed, r.json.targets, r.json.required, r.json.sections.length], [200, true, [], [], 3]);
+  }
+  setMockSourceResponses(null);
+  assert.equal((await call('POST', url, { mode: 'both', ...CONN })).status, 400);
+  assert.equal((await call('POST', url, { mode: 'existing', ...CONN, key: 'nope' })).status, 400);
+  assert.equal((await call('POST', url, { mode: 'new', ...CONN, project: 'SHOP' })).status, 400);
+  assert.equal((await call('POST', url, { mode: 'existing', ...CONN, profile: 'nope', key: 'SHOP-7' })).status, 400);
+  assert.equal((await call('POST', `${P}/99999/export/fields`, { mode: 'existing', ...CONN, key: 'SHOP-7' })).status, 404);
+});
+
+test('preview and export with the new bodies: mode new is 400, a missing required field 400 {missing}, Jira refusing two fields 409 with both, extra fills them and the feature is linked', async () => {
+  await saveSetup();
+  needing = true;
+  try {
+    const f = readyFeature();
+    assert.equal((await call('POST', `${P}/${f.seq}/export/preview`, { mode: 'new' })).status, 400);
+    assert.equal((await call('POST', `${P}/${f.seq}/export`, { mode: 'new', previewHash: 'x' })).status, 400);
+    const p = await call('POST', `${P}/${f.seq}/export/preview`, { mode: 'create' });
+    assert.deepEqual([p.status, p.json.missing, p.json.sends.map((x) => x.id)], [200, ['customfield_10080', 'customfield_10081'], ['description']]);
+    const short = await call('POST', `${P}/${f.seq}/export`, { mode: 'create', previewHash: p.json.previewHash });
+    assert.deepEqual([short.status, short.json.missing], [400, ['customfield_10080', 'customfield_10081']]);
+    const body = { mode: 'create', mapping: { acceptance_criteria: 'customfield_10070' }, extra: { customfield_10080: '20001', customfield_10081: 'x' }, remember: true };
+    const q = await call('POST', `${P}/${f.seq}/export/preview`, body);
+    assert.deepEqual(q.json.sends.map((x) => x.id), ['description', 'customfield_10070', 'customfield_10080', 'customfield_10081'], 'the person\'s own values are listed');
+    setMockSourceResponses({ createTicket: { refused: { field: 'Team', message: 'Jira needs a value for “Team” in SHOP.' },
+      refusals: [{ id: 'customfield_10080', name: 'Team', message: 'Jira needs a value for “Team” in SHOP.' }, { id: 'customfield_10081', name: 'Business case', message: 'too long' }] } });
+    const ref = await call('POST', `${P}/${f.seq}/export`, { ...body, previewHash: q.json.previewHash });
+    assert.deepEqual([ref.status, ref.json.refused, ref.json.fields.map((x) => [x.id, x.kind])], [409, true, [['customfield_10080', 'list'], ['customfield_10081', 'text']]]);
+    assert.equal(getExportLink(f.seq), null, 'a refusal leaves no link and no marker');
+    setMockSourceResponses(null);
+    const stale = await call('POST', `${P}/${f.seq}/export`, { ...body, extra: {}, previewHash: q.json.previewHash });
+    assert.deepEqual([stale.status, stale.json.stale], [409, true]);
+    const done = await call('POST', `${P}/${f.seq}/export`, { ...body, previewHash: q.json.previewHash });
+    assert.deepEqual([done.status, done.json.action, getExportLink(f.seq).fields.mapping], [200, 'created', body.mapping]);
+    const again = await call('POST', `${P}/${f.seq}/export/preview`, { mode: 'create' });
+    assert.equal(again.status, 409, 'create on a linked feature');
+  } finally { needing = false; }
+});
+
+test('a pasted link on an unlinked feature exports as an update and the link is saved; a forged URL is 400', async () => {
+  await saveSetup();
+  const f = readyFeature();
+  const link = { url: 'https://mock.test/browse/SHOP-503', ...CONN };
+  const forged = await call('POST', `${P}/${f.seq}/export/preview`, { mode: 'update', link: { ...link, url: 'https://elsewhere.test/browse/SHOP-503' } });
+  assert.deepEqual([forged.status, forged.json.notConnected], [400, true]);
+  const p = await call('POST', `${P}/${f.seq}/export/preview`, { mode: 'update', link });
+  assert.deepEqual([p.status, p.json.key, p.json.edited, p.json.link], [200, 'SHOP-503', false, null]);
+  const x = await call('POST', `${P}/${f.seq}/export`, { mode: 'update', link, previewHash: p.json.previewHash });
+  assert.deepEqual([x.status, x.json.action, x.json.key, x.json.feature.export.link.key], [200, 'updated', 'SHOP-503', 'SHOP-503']);
+  assert.equal(getExportLink(f.seq).origin, 'export');
+});
+
+test('the setup: PUT and GET carry no criteria; a client that still sends one is ignored', async () => {
+  const put = await call('PUT', setupPath(), { ...CONN, project: 'SHOP', projectName: 'SHOP — Shop web', issueType: '10001', issueTypeName: 'Story', labels: ['worca'],
+    criteria: { target: 'field', field: 'customfield_10070', name: 'Acceptance Criteria' } });
+  assert.deepEqual([put.status, 'criteria' in put.json.setup], [200, false]);
+  assert.equal('criteria' in (await call('GET', setupPath())).json.setup, false);
+  assert.deepEqual(getExportSetup('project', projKey).criteria, { target: 'description' }, 'nothing written to criteria_json');
 });

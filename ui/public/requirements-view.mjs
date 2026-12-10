@@ -12,6 +12,7 @@
 
 import { gitOn, onGitChange, GIT_MISSING_TEXT } from './git-gate.mjs';
 import { makeSwitch } from './switch.mjs';
+import { mergeFields, connLabel, defaultMapping, neededFields, fieldInput, canSend, refusedInputs } from './requirements-ticket-model.mjs';
 import { icon as sharedIcon, runIcon } from './icons.mjs';
 import { openRunSetupOverlay, RUN_IN_PROGRESS_TEXT } from './run-setup-overlay.mjs';
 import { STATE, READY_CHECKS, RUN_LIVE, liveStart, readyText } from './feature-pull/labels.mjs';
@@ -759,7 +760,9 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       lastPick = pick;
       createFail.replaceChildren();
       const edited = !!imp && !!filled && (title.value !== filled.title || desc.value !== filled.description);
-      const fill = () => { title.value = t.title; desc.value = t.description; filled = { title: t.title, description: t.description }; };
+      // the ticked Jira fields join the description as "## <name>" sections; the same text is what Keep mine compares against
+      const text = mergeFields(t.description, t.fields, (t.fields || []).map((f) => f.id));
+      const fill = () => { title.value = t.title; desc.value = text; filled = { title: t.title, description: text }; };
       imp = t;
       descOwn = edited;
       if (!edited) fill();
@@ -1026,7 +1029,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
           const attachments = picked.length ? await Promise.all(picked.map(encodeFile)) : undefined;
           const sent = imp;   // the ticket as posted: Stop using or × while the create runs must not lose its lines
           const fromTicket = imp ? { ...imp.conn, key: imp.key, criteria: imp.criteria, comments: imp.comments.map((c) => c.id),
-            attachments: imp.attachments.map((a) => a.id), descriptionFile: !!imp.descriptionFile } : undefined;
+            attachments: imp.attachments.map((a) => a.id), descriptionFile: !!imp.descriptionFile,
+            ...(imp.fields && imp.fields.length ? { fields: imp.fields.map((f) => f.id) } : {}), ...(imp.remember ? { remember: true } : {}) } : undefined;
           const data = await api('POST', '/api/requirements', { scopeType, scopeKey: rest.join(':'), title: title.value, description: desc.value,
             ...(attachments ? { attachments } : {}), ...(fromTicket ? { fromTicket } : {}), ...(who ? { model: who.value() } : {}) });
           // A file the server could not store, and what the ticket no longer has, are named on the feature page (the feature stays).
@@ -3850,8 +3854,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   async function openSetup(f, { trigger = null, then = null } = {}) {
     closeDialog(false);
     const scopeName = targetName(f);
-    const st = { trackers: [], conn: null, projects: [], project: null, types: [], type: null, prios: [], prio: null, fields: [],
-      crit: { target: 'description' }, labels: ['worca'], labDraft: labelDraft(), ready: false, tooOld: false, busy: false, loads: 0 };
+    const st = { trackers: [], conn: null, projects: [], project: null, types: [], type: null, prios: [], prio: null,
+      labels: ['worca'], labDraft: labelDraft(), ready: false, tooOld: false, busy: false, loads: 0 };
     const body = h('div', { class: 'req-export-body' });
     const alertEl = h('p', { class: 'form-msg err req-export-alert', role: 'alert' });
     const save = h('button', { type: 'button', class: 'btn btn-primary', 'data-ui': 'setup-save', disabled: true }, then ? 'Save and continue' : 'Save');
@@ -3873,7 +3877,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const conns = () => {
       const several = st.trackers.length > 1;
       return st.trackers.flatMap((t) => (t.profiles || []).map((p) => ({ value: connValue({ plugin: t.plugin, sourceId: t.sourceId, profile: p.id }),
-        label: `${several ? `${t.name} · ` : ''}${p.label}` })));
+        label: connLabel(t.name, p.label, several) })));
     };
     // a saved connection that is gone (or none at all): the list leads with "Choose a connection", so picking any one loads
     const connKnown = () => !!st.conn && conns().some((x) => x.value === connValue(st.conn));
@@ -3881,7 +3885,6 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
 
     let c = null;   // the controls, once built
     function build() {
-      const radio = (ui, onpick) => h('input', { type: 'radio', name: 'req-setup-crit', 'data-ui': ui, onchange: onpick });
       c = {
         conn: exportSelect({ id: 'req-setup-conn', ui: 'setup-conn', list: [], value: '', describedBy: 'req-setup-conn-h', onchange: (e) => {
           const v = e.currentTarget.value;
@@ -3894,15 +3897,6 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         type: exportSelect({ id: 'req-setup-type', ui: 'setup-type', list: [], value: null,
           onchange: (e) => { st.type = e.currentTarget.value; void load('fields'); } }),
         prio: exportSelect({ id: 'req-setup-prio', ui: 'setup-prio', list: [], value: '', onchange: (e) => { st.prio = e.currentTarget.value || null; } }),
-        critDesc: radio('setup-crit-desc', () => { st.crit = { target: 'description' }; sync(); }),
-        critField: radio('setup-crit-field', () => {
-          const ff = st.fields[0];
-          if (ff) { st.crit = { target: 'field', field: ff.value, name: ff.label }; sync(); }
-        }),
-        critFieldText: h('span'),
-        crit: exportSelect({ ui: 'setup-crit-select', list: [], value: null, disabled: true,
-          onchange: (e) => { st.crit = { target: 'field', field: e.currentTarget.value, name: nameIn(st.fields, e.currentTarget.value) }; } }),
-        critHint: h('p', { class: 'hint' }),
       };
       c.connFld = exportField('req-setup-conn', 'Connection', c.conn, ' ', 'req-setup-conn-h');
       c.projFld = exportField('req-setup-proj', 'Project', c.proj);
@@ -3911,12 +3905,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         h('div', { class: 'req-export-pair' }, c.projFld, exportField('req-setup-type', 'Issue type', c.type)),
         h('div', { class: 'req-export-pair' },
           labelsField({ id: 'req-setup-lab', ui: 'setup-lab', labels: st.labels, draft: st.labDraft, onChange: (next) => { st.labels = next; } }),
-          exportField('req-setup-prio', ['Priority ', h('span', { class: 'opt', text: 'optional' })], c.prio)),
-        h('div', { class: 'field req-export-fld req-export-crit', role: 'radiogroup', 'aria-labelledby': 'req-setup-crit-l' },
-          h('span', { class: 'req-export-fl', id: 'req-setup-crit-l', text: 'Acceptance criteria go to' }),
-          h('label', { class: 'req-export-rad' }, c.critDesc, 'A section of the description'),
-          h('div', { class: 'req-export-radrow' }, h('label', { class: 'req-export-rad' }, c.critField, c.critFieldText), c.crit),
-          c.critHint));
+          exportField('req-setup-prio', ['Priority ', h('span', { class: 'opt', text: 'optional' })], c.prio)));
     }
 
     /** Brings the built controls up to date with `st`, in place. */
@@ -3930,18 +3919,6 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         syncSelect(selOf(c.proj), st.projects, st.project);
         syncSelect(selOf(c.type), st.types, st.type);
         syncSelect(selOf(c.prio), [{ value: '', label: 'None' }, ...st.prios], st.prio || '');
-        const toField = st.crit.target === 'field';
-        const firstField = st.fields[0] || null;
-        c.critDesc.checked = !toField;
-        c.critField.checked = toField;
-        c.critField.disabled = !firstField;
-        c.critFieldText.textContent = `A ${tn} field`;
-        // board 26 names them "Acceptance Criteria (custom field)"; the saved name stays the field's own
-        const critSel = selOf(c.crit);
-        syncSelect(critSel, st.fields.map((x) => ({ value: x.value, label: `${x.label} (custom field)` })), toField ? st.crit.field : (firstField || {}).value);
-        critSel.disabled = !toField;
-        critSel.setAttribute('aria-label', `${tn} field for acceptance criteria`);
-        c.critHint.textContent = `The list shows the text fields of ${st.project || tn} that can hold the criteria.`;
       }
       save.disabled = st.busy || !st.ready;
       if (focusUi) { const el = card.querySelector(`[data-ui="${focusUi}"]`); if (el && !el.disabled) el.focus(); }
@@ -3971,9 +3948,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
           const r = await ask({ project: st.project, issueType: st.type });
           if (!live(g) || n !== st.loads) return;
           st.prios = r.priorities || [];
-          st.fields = r.criteriaFields || [];
           if (st.prio && !st.prios.some((p) => p.value === st.prio)) st.prio = null;
-          if (st.crit.target === 'field' && !st.fields.some((x) => x.value === st.crit.field)) st.crit = { target: 'description' };
         }
         if (st.tooOld) alertEl.textContent = `This ${(trackerNow() || {}).name || 'tracker'} is too old for export setup.`;
         st.ready = !!(st.project && st.type) && !st.tooOld;
@@ -3991,8 +3966,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       sync();
       try {
         await api('PUT', setupUrl(f), { ...st.conn, project: st.project, projectName: nameIn(st.projects, st.project), issueType: st.type,
-          issueTypeName: nameIn(st.types, st.type), labels: st.labels, priority: st.prio, priorityName: st.prio ? nameIn(st.prios, st.prio) : null,
-          criteria: st.crit });
+          issueTypeName: nameIn(st.types, st.type), labels: st.labels, priority: st.prio, priorityName: st.prio ? nameIn(st.prios, st.prio) : null });
         importChanged();   // the saved setup is where the import dialog starts (its connection and project)
         if (!live(g)) return;
         st.busy = false;
@@ -4013,7 +3987,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       st.trackers = r.trackers || [];
       const s = r.setup;
       st.conn = s ? { plugin: s.plugin, sourceId: s.sourceId, profile: s.profile } : (r.defaultProfile || null);
-      if (s) Object.assign(st, { project: s.trackerProject, type: s.issueType, prio: s.priority, labels: s.labels || [], crit: s.criteria || { target: 'description' } });
+      if (s) Object.assign(st, { project: s.trackerProject, type: s.issueType, prio: s.priority, labels: s.labels || [] });
       build();
       // the focus goes on to the Connection only while it is still where the dialog put it (never taken from the user)
       sync(document.activeElement === title ? 'setup-conn' : null);
@@ -4082,23 +4056,16 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       },
     };
   }
-  /** A new ticket for a feature, the export setup first when it has none (one place for the again dialog's Continue and the gone
-   *  state's New ticket). */
-  function newTicket(f, { reason = null, trigger = null } = {}) {
-    const go = () => openPreview(f, { mode: 'new', reason, trigger });
-    if (!(xOf(f) || {}).hasSetup) void openSetup(f, { trigger, then: go });
-    else go();
-  }
   /** A ticket gone from the tracker, as the server says it (D11). */
   const goneError = (key, name) => ({ status: 409, data: { gone: true, error: `${key} no longer exists in ${name}.` } });
-  /** Board 29's states (D11, D12): a tracker that cannot be reached (nothing recorded; the main button tries again), a field it
-   *  refuses (Change the export setup, then back here), a ticket that is gone (Forget the link, New ticket), a spec that
+  /** Board 29's states (D11, D12): a tracker that cannot be reached (nothing recorded; the main button tries again), fields it
+   *  refuses (the preview's own: ctx.onRefused shows each as an input), a ticket that is gone (Forget the link), a spec that
    *  changed under the preview (a fresh one). Anything else: the server's sentence. A state that hides the main button
    *  while it has the focus hands the focus to the state's first button; a failed send (its buttons waited, disabled, so the
    *  focus fell to <body>) hands it back to the main button. `focus: false`: the caller places the focus itself. */
   function showFailure(box, err, ctx, { focus = true } = {}) {
     const dd = (err && err.data) || {};
-    const { f, name, reason, trigger } = ctx;
+    const { f, name } = ctx;
     const toMain = () => { const m = focus && ctx.main ? ctx.main() : null; if (m && !m.hidden && !m.disabled) focusLost(m); };
     const lost = focus ? focusLost : () => {};
     if (err && err.status === 502) {
@@ -4108,13 +4075,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         ? `Nothing was recorded. The preview stays open, so you can try again once the connection is fixed on the Marketplace page (Installed › ${name}).` : null });
       ctx.retryLabel('Try again');
       toMain();
-    } else if (dd.refused) {
-      // board 29 (2): Cancel and Change the export setup; sending the same ticket again would be refused again
-      ctx.hideGo(true);
-      const change = h('button', { type: 'button', class: 'btn', 'data-ui': 'export-change-setup',
-        onclick: () => { void openSetup(f, { trigger, then: ctx.reopen }); } }, 'Change the export setup');
-      box.show(errText(err), { buttons: [change] });
-      lost(change);
+    } else if (dd.refused && ctx.onRefused) {
+      ctx.onRefused(err);   // each refused field becomes an input with Jira's message under it; the same ticket goes again with its values
     } else if (dd.gone) {
       const key = ctx.key();
       ctx.hideGo(true);
@@ -4136,14 +4098,12 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
           if (live(ctx.g)) box.show(errText(e), { note, buttons });
         }
       } }, 'Forget the link');
-      const fresh = h('button', { type: 'button', class: 'btn btn-primary', 'data-ui': 'export-new',
-        onclick: () => { if (!forgetting) newTicket(f, { reason, trigger }); } }, 'New ticket');
-      const buttons = [forget, fresh];
+      const buttons = [forget];
       box.show(dd.error || `${key} no longer exists in ${name}.`, { note, buttons });
       lost(forget);
     } else if (dd.stale) {
       box.show(errText(err));
-      ctx.reload();
+      if (ctx.stale) ctx.stale(); else ctx.reload();
     } else { box.show(errText(err)); toMain(); }
   }
   /** The focus was on a control a state just hid or removed (or nowhere): it goes to `to`. Left alone anywhere else. */
@@ -4310,16 +4270,24 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   }
 
   /** Board 27 (D6): the ticket as the tracker will show it; only this is sent. Issue type, labels and priority change for this
-   *  export only, and each change asks for a fresh preview (and hash). `mode`: create, update or new. The fields are built
-   *  with the first preview and updated in place after (an open dropdown, the focus and a label being typed stay). */
+   *  export only, and each change asks for a fresh preview (and hash). `mode`: create or update (a feature that has a ticket, or
+   *  that follows a pasted link). A feature without a ticket also takes a link to an existing one, a Jira field per spec section
+   *  and a value for each field Jira needs; a refused field comes back as an input. The fields are built with the first preview
+   *  and updated in place after (an open dropdown, the focus and a label being typed stay). */
   function openPreview(f, { mode, reason = null, force = false, trigger = null } = {}) {
     closeDialog(false);
+    const own = linkOf(f);   // I5: a feature that has a link keeps it and never creates
+    let curMode = mode;
     // the tracker's name: the feature's view until the preview answers with the one it exports to (several trackers, none bound)
-    let name = (mode === 'update' && (linkOf(f) || {}).tracker) || trackerName(f) || 'the tracker';
+    let name = (curMode === 'update' && (own || {}).tracker) || trackerName(f) || 'the tracker';
     // this export's own choices (undefined / null: the preview's base); the issue types and priorities as …/options answered
     const st = { issueType: undefined, issueTypeName: null, labels: null, priority: undefined, priorityName: null,
-      types: null, prios: null, choicesFor: null, labDraft: labelDraft() };
-    let data = null; let busy = false; let n = 0; let choicesN = 0; let forceNow = force;
+      types: null, prios: null, choicesFor: null, labDraft: labelDraft(),
+      conn: null, project: undefined, projectName: null, projects: null, trackers: null,
+      pasted: null, read: null, readKey: null, mapping: {}, picked: {}, values: {}, refused: [], remember: false };
+    let data = null; let busy = false; let n = 0; let choicesN = 0; let readN = 0; let linkN = 0; let whereN = 0;
+    let forceNow = force; let settled = true; let reading = false; let staleLeft = 1;
+    let shown = null;   // the last preview that loaded: what a re-read of the fields is for, after a later one failed
     const lead = h('p', { class: 'req-dlg-lead' });
     const fieldsEl = h('div', { class: 'req-export-fields' });
     const desc = h('div', { class: 'req-export-desc folded', id: 'req-exp-desc', tabindex: '0', role: 'region', 'aria-label': 'Description preview' });
@@ -4329,8 +4297,29 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const descHead = h('h3', { id: 'req-exp-desc-h', text: `Description, as ${name} will show it` });
     const titleTo = document.createTextNode(`to ${name}`);
     const onlyHint = h('span', { class: 'hint', text: `Only what you see here is sent to ${name}.` });
+    // the ticket this feature follows, or the link to one to follow
+    const linkIn = h('input', { type: 'text', id: 'req-exp-link', 'data-ui': 'export-link', autocomplete: 'off', 'aria-describedby': 'req-exp-link-h',
+      ...(own ? { readonly: true } : { placeholder: 'Paste a ticket link' }) });
+    if (own) linkIn.value = own.url || own.key;
+    const linkMsg = h('p', { class: 'form-msg err req-export-linkmsg', 'aria-live': 'polite' });   // not role=alert: the dialog's own alert line is the first one
+    const linkChoices = h('div', { class: 'req-export-linkchoices', role: 'group', 'aria-label': 'Connections that own this link', hidden: true });
+    const createBtn = own ? null : h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': 'export-create-new', 'aria-pressed': 'true',
+      onclick: () => { if (!busy) dropLink(); } }, 'Create a new issue');
+    const linkEl = h('div', { class: 'field req-export-fld req-export-linkbox' },
+      h('label', { for: 'req-exp-link' }, own ? `${own.key} · the ticket this feature follows` : 'Existing ticket'), linkIn,
+      h('p', { class: 'hint', id: 'req-exp-link-h', text: own ? 'The link stays with this feature. Forget the link first to follow another ticket.'
+        : 'Paste a link to update that ticket, or leave this empty to create a new issue.' }),
+      createBtn, linkMsg, linkChoices);
+    const mapEl = h('div', { class: 'req-export-map', role: 'group', 'aria-labelledby': 'req-exp-map-h', hidden: true },
+      h('h3', { id: 'req-exp-map-h', text: 'Where each part goes' }));
+    const needEl = h('div', { class: 'req-export-needs', role: 'group', 'aria-labelledby': 'req-exp-need-h', hidden: true });
+    const rem = makeSwitch(document, { label: 'Remember this for next time', rowClass: 'req-export-remember', data: { ui: 'export-remember' } });
+    rem.input.addEventListener('change', () => { st.remember = rem.input.checked; });
+    const rememberEl = rem.row;
+    rememberEl.hidden = true;
     const grid = h('div', { class: 'req-export-grid', hidden: true },
-      h('div', { class: 'req-export-col', role: 'group', 'aria-labelledby': 'req-exp-fields-h' }, h('h3', { id: 'req-exp-fields-h', text: 'Fields' }), fieldsEl),
+      h('div', { class: 'req-export-col', role: 'group', 'aria-labelledby': 'req-exp-fields-h' }, h('h3', { id: 'req-exp-fields-h', text: 'Fields' }),
+        linkEl, fieldsEl, mapEl, needEl, rememberEl),
       h('div', { class: 'req-export-col', role: 'group', 'aria-labelledby': 'req-exp-desc-h' },
         descHead, desc, more));
     const box = stateBox();
@@ -4352,25 +4341,66 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         h('div', { class: 'req-dlg-btns' }, cancel, go), box.hint));   // board 29 (1): the note under Cancel and Try again
     openModal(card, { trigger, first: title, canClose: () => !busy, page: true });
     const g = dlgGen;
-    const key = () => (data && data.key) || (linkOf(f) || {}).key || '';
-    const goLabel = () => (mode === 'update' ? `Update ${key()}` : `Create in ${name}`);
+    const key = () => (data && data.key) || (own || {}).key || '';
+    const goLabel = () => (curMode === 'update' ? `Update ${key()}` : `Create in ${name}`);
     go.textContent = goLabel();
+
+    const baseConn = () => (data && data.fields && data.fields.conn) || null;
+    /** What the person gave for the fields Jira needs and for the ones it refused, as the server takes it: { id: text | number | [text] }. */
+    function extraOf() {
+      const ids = [...needList().map((x) => x.id), ...st.refused.map((x) => x.id)];
+      const mapped = new Set(Object.values(st.mapping));   // a field a section goes to takes no value of its own
+      const out = {};
+      for (const id of new Set(ids)) {
+        if (mapped.has(id)) continue;
+        const v = st.values[id];
+        if (Array.isArray(v)) { if (v.length) out[id] = v; continue; }
+        if (v == null || String(v).trim() === '') continue;
+        const needed = needList().find((x) => x.id === id);
+        const refused = st.refused.find((x) => x.id === id);
+        const isNumber = needed ? needed.kind === 'number' : !!refused && refused.input && refused.input.type === 'number';
+        const num = Number(v);
+        out[id] = isNumber && Number.isFinite(num) ? num : String(v);
+      }
+      return out;
+    }
+    const mappingOf = () => Object.fromEntries(Object.entries(st.mapping).filter(([, to]) => to !== 'description'));
+    const bodyOf = () => {
+      const map = mappingOf();
+      const extra = extraOf();
+      return { mode: curMode, ...(reason ? { reason } : {}),
+        ...(curMode === 'create' && st.conn ? { connection: st.conn } : {}),
+        ...(curMode === 'create' && st.project !== undefined ? { project: st.project, projectName: st.projectName } : {}),
+        ...(curMode === 'update' && st.pasted ? { link: { url: st.pasted.url, plugin: st.pasted.plugin, sourceId: st.pasted.sourceId, profile: st.pasted.profile } } : {}),
+        ...(st.issueType !== undefined ? { issueType: st.issueType, issueTypeName: st.issueTypeName } : {}),
+        ...(st.labels ? { labels: st.labels } : {}),
+        ...(st.priority !== undefined ? { priority: st.priority, priorityName: st.priorityName } : {}),
+        ...(Object.keys(map).length ? { mapping: map } : {}), ...(Object.keys(extra).length ? { extra } : {}) };
+    };
+    // I4: Send waits only for the kinds a person can fill; an unknown kind never blocks
+    const sendable = () => !reading && canSend({ needed: needList(), values: st.values });
+    const gate = () => { if (data && !go.hidden && !busy && settled) go.disabled = !sendable(); };
     go.addEventListener('click', () => { if (busy) return; if (data) void run(); else void load(); });
-    const bodyOf = () => ({ mode, ...(reason ? { reason } : {}),
-      ...(st.issueType !== undefined ? { issueType: st.issueType, issueTypeName: st.issueTypeName } : {}),
-      ...(st.labels ? { labels: st.labels } : {}),
-      ...(st.priority !== undefined ? { priority: st.priority, priorityName: st.priorityName } : {}) });
     const ctx = { f, g, name, key, reason, trigger, setBusy: (b) => { busy = b; },
       hideGo: (b) => { go.hidden = b; }, retryLabel: (t) => { go.textContent = t; go.disabled = false; },
       main: () => go, wait: (b) => { go.disabled = b; cancel.disabled = b; },
-      hasPreview: () => descMd !== null,   // a preview was drawn (it stays on screen when a later one fails)
-      reload: () => load({ keep: true }), reopen: () => openPreview(f, { mode, reason, force: forceNow, trigger }),
-      notReady: (why, nf = f) => openPreview(nf, { mode, reason: why, trigger }) };
+      hasPreview: () => descSig !== null,   // a preview was drawn (it stays on screen when a later one fails)
+      reload: () => load({ keep: true }), stale: () => staleReload(), onRefused: (err) => showRefused(err),
+      notReady: (why, nf = f) => openPreview(nf, { mode: curMode, reason: why, trigger }) };
+    /** The server says the field set is stale: what was read and mapped is dropped, the fields are read again and one fresh preview follows. Once
+     *  per successful preview, so an answer that stays stale shows its message and stops (it would hammer the tracker otherwise). */
+    async function staleReload() {
+      if (staleLeft <= 0) return;
+      staleLeft -= 1;
+      Object.assign(st, { read: null, readKey: null, mapping: {} });
+      needSig = null; mapSig = null;
+      const started = await ensureRead();
+      if (!started && live(g)) void load({ keep: true });
+    }
     const setName = (next) => {
       if (typeof next !== 'string' || !next || next === name) return;
       name = next; ctx.name = next;
       titleTo.textContent = `to ${name}`;
-      descHead.textContent = `Description, as ${name} will show it`;
       onlyHint.textContent = `Only what you see here is sent to ${name}.`;
     };
     const showEdited = () => {
@@ -4382,56 +4412,152 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     async function load({ keep = false } = {}) {
       const k = ++n;
       go.disabled = true;
+      settled = false;
       try {
         const d = await api('POST', exportUrl(f, '/preview'), bodyOf());
         if (!live(g) || k !== n) return;
+        settled = true;
+        staleLeft = 1;
         data = d;
+        shown = d;
         setName(d.tracker);
         if (!keep) box.clear();
         grid.hidden = false;
         go.hidden = false;
         go.textContent = goLabel();
-        go.disabled = busy;
+        void ensureRead();   // sets `reading` before the gate below looks at it
         fill();
+        go.disabled = busy || !sendable();
         if (d.gone) { go.hidden = true; showFailure(box, goneError(key(), name), ctx); }
-        else if (d.edited && mode === 'update' && !forceNow) showEdited();
+        else if (d.edited && curMode === 'update' && !forceNow) showEdited();
         void loadChoices();
       } catch (err) {
         if (!live(g) || k !== n) return;
+        settled = true;
         data = null;
+        const dd = (err && err.data) || {};
+        if (st.pasted && (dd.gone || dd.linkedTo || dd.linkFixed)) {   // the pasted link cannot be followed: say so at the link box and go back to creating
+          linkMsg.textContent = errText(err);
+          st.pasted = null;
+          linkIn.value = '';
+          retarget('create');
+          void load();
+          return;
+        }
         if (failed(box, err, ctx) || !live(g)) return;   // the Not Ready dialog takes over
         if (!go.hidden) { go.textContent = 'Try again'; go.disabled = false; }
       }
     }
-    /** The issue types of the project and the priorities of the issue type, once per issue type the preview shows. */
+    /** The issue types of the project and the priorities of the issue type, once per issue type the preview shows (the same answer
+     *  lists the connection's projects); a create also asks for the connections there are, once. */
     async function loadChoices() {
       const fl = data && data.fields;
-      if (!fl || st.choicesFor === fl.issueType.value) return;
-      st.choicesFor = fl.issueType.value;
+      if (!fl) return;
+      if (curMode === 'create' && !own && !st.trackers) {
+        st.trackers = [];
+        try { const r = await api('GET', setupUrl(f)); if (live(g)) { st.trackers = r.trackers || []; fill(); } } catch { /* one connection: no choice */ }
+      }
+      if (st.choicesFor === `${connValue(fl.conn)}|${fl.project.value}|${fl.issueType.value}`) return;
+      st.choicesFor = `${connValue(fl.conn)}|${fl.project.value}|${fl.issueType.value}`;
       const k = ++choicesN;
       try {
         const r = await api('POST', setupUrl(f, '/options'), { ...fl.conn, project: fl.project.value, issueType: fl.issueType.value });
         if (!live(g) || k !== choicesN || !data) return;
         st.types = r.issueTypes || [];
         st.prios = r.priorities || [];
+        st.projects = r.projects || st.projects;
         fill();
       } catch {
         if (k === choicesN) st.choicesFor = null;   // the selects keep the current value alone; the next preview asks again
       }
     }
 
+    /** Where each section can go and what Jira needs: read for the connection and the issue (or the project and type of a new one);
+     *  asked again only when one of them changed. A read that fails leaves the whole spec in Description and blocks nothing (I4). */
+    async function ensureRead() {
+      const now = data || shown;
+      const fl = now && now.fields;
+      if (!fl || !fl.conn) return false;
+      const target = curMode === 'create' ? { mode: 'new', project: fl.project.value, issueType: fl.issueType.value } : { mode: 'existing', key: now.key };
+      if (target.mode === 'existing' && !target.key) return false;
+      const rk = JSON.stringify([connValue(fl.conn), target]);
+      if (st.readKey === rk) return false;
+      st.readKey = rk;
+      const k = ++readN;
+      reading = true;
+      try {
+        const r = await api('POST', exportUrl(f, '/fields'), { ...target, plugin: fl.conn.plugin, sourceId: fl.conn.sourceId, profile: fl.conn.profile || null });
+        if (!live(g) || k !== readN) return false;
+        reading = false;
+        st.read = r;
+        st.mapping = r.readFailed ? {} : defaultMapping(r.sections || [], { ...((r.remembered && r.remembered.map) || {}), ...st.picked }, r.targets || []);
+        drawMap();
+        drawNeeds();
+        gate();
+        if (Object.keys(mappingOf()).length) { void load({ keep: true }); return true; }   // the preview shows the remembered mapping
+        return false;
+      } catch {
+        if (!live(g) || k !== readN) return false;
+        reading = false;
+        st.read = null;
+        st.readKey = null;   // the next preview asks again; until then the whole spec goes to Description
+        gate();
+        return false;
+      }
+    }
+    const needList = () => {
+      const r = st.read;
+      if (!r || r.readFailed || curMode !== 'create' || !data || !data.fields) return [];
+      return neededFields(r.required || [], st.mapping, [], { priority: !!data.fields.priority });
+    };
+
     let c = null;        // the field controls, built with the first preview
     let labSig = null;   // the labels the Labels field was last built from (the server's, normalised)
-    let descMd = null;
+    let descSig = null;
     const selOf = (wrap) => wrap.querySelector('select');
     const val = (t = '') => h('p', { class: 'req-export-val', text: t });
     // a list that lacks the current value (choices not loaded yet, or failed) still shows it
     const withNow = (list, now) => (now && !list.some((x) => x.value === now.value) ? [now, ...list] : list);
+    const conns = () => {
+      const several = (st.trackers || []).length > 1;
+      return (st.trackers || []).flatMap((t) => (t.profiles || []).map((p) => ({ value: connValue({ plugin: t.plugin, sourceId: t.sourceId, profile: p.id }),
+        label: connLabel(t.name, p.label, several) })));
+    };
+    /** A project picked (or the first of a connection): its issue types, one of them chosen as the setup does (Story, else the first), then a fresh preview. */
+    async function pickProject(conn, project, label) {
+      const k = ++whereN;
+      try {
+        const r = await api('POST', setupUrl(f, '/options'), { ...conn, project });
+        if (!live(g) || k !== whereN) return;
+        const types = r.issueTypes || [];
+        const type = types.find((t) => t.label === 'Story') || types[0];
+        resetFields();
+        Object.assign(st, { conn, project, projectName: label, types, issueType: type ? type.value : undefined, issueTypeName: type ? type.label : null, choicesFor: null });
+        void load();
+      } catch (err) { if (live(g) && k === whereN) box.show(errText(err)); }
+    }
+    async function pickConnection(conn) {
+      const k = ++whereN;
+      try {
+        const r = await api('POST', setupUrl(f, '/options'), { ...conn });
+        if (!live(g) || k !== whereN) return;
+        st.projects = r.projects || [];
+        const first = st.projects[0];
+        if (!first) { box.show('That connection has no project to export to.'); return; }
+        await pickProject(conn, first.value, first.label);
+      } catch (err) { if (live(g) && k === whereN) box.show(errText(err)); }
+    }
     function build() {
-      c = { proj: val(), summary: val(), types: [], prios: [], lab: h('div'), crit: h('div'),
+      c = { proj: val(), summary: val(), types: [], prios: [], lab: h('div'),
+        conn: exportSelect({ id: 'req-exp-conn', ui: 'export-conn', list: [], value: '', onchange: (e) => { if (e.currentTarget.value) void pickConnection(connFrom(e.currentTarget.value)); } }),
+        projSel: exportSelect({ id: 'req-exp-proj', ui: 'export-project', list: [], value: '', onchange: (e) => {
+          const o = (st.projects || []).find((x) => x.value === e.currentTarget.value);
+          if (o) void pickProject(st.conn || baseConn(), o.value, o.label);
+        } }),
         type: exportSelect({ id: 'req-exp-type', ui: 'export-type', list: [], value: null, onchange: (e) => {
           const o = c.types.find((x) => x.value === e.currentTarget.value);
           if (!o) return;
+          resetFields();
           st.issueType = o.value; st.issueTypeName = o.label;
           void load();
         } }),
@@ -4441,16 +4567,123 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
           st.priority = o.value || null; st.priorityName = o.value ? o.label : null;
           void load();
         } }) };
-      c.projFld = exportField(null, 'Project', c.proj, ' ');
-      fieldsEl.replaceChildren(c.projFld, exportField('req-exp-type', 'Issue type', c.type), exportField(null, 'Summary', c.summary, "The feature's title"),
-        c.lab, exportField('req-exp-prio', 'Priority', c.prio), c.crit);
+      c.connFld = exportField('req-exp-conn', 'Connection', c.conn);
+      c.projSel.hidden = true;
+      c.projFld = exportField('req-exp-proj', 'Project', [c.proj, c.projSel], ' ');
+      fieldsEl.replaceChildren(c.connFld, c.projFld, exportField('req-exp-type', 'Issue type', c.type), exportField(null, 'Summary', c.summary, "The feature's title"),
+        c.lab, exportField('req-exp-prio', 'Priority', c.prio));
+    }
+    /** The field of a Jira input the person fills: a select, a text box, a number or a date, by its kind. */
+    function inputFor(spec, fieldId, id, ui, labelId) {
+      const set = (v) => { st.values[fieldId] = v; };
+      const edit = (el, read) => {
+        el.addEventListener('input', () => { set(read()); gate(); });
+        el.addEventListener('change', () => { set(read()); gate(); void load({ keep: true }); });   // the value is part of what the preview's hash covers
+        return el;
+      };
+      const now = st.values[fieldId];
+      if (spec.type === 'select') {
+        const opts = (spec.options || []).map((a) => (a && typeof a === 'object' ? { value: String(a.value), label: String(a.label ?? a.value) } : { value: String(a), label: String(a) }));
+        const sel = h('select', { id, 'data-ui': ui, 'aria-labelledby': labelId, multiple: spec.multi || null },
+          ...(spec.multi ? [] : [h('option', { value: '', text: 'Choose…' })]), ...opts.map((o) => h('option', { value: o.value, text: o.label })));
+        const picked = [].concat(now == null ? [] : now).map(String);
+        for (const o of sel.options) o.selected = picked.includes(o.value);
+        if (!spec.multi && !picked.length) sel.value = '';
+        return h('div', { class: 'select-wrap' }, edit(sel, () => (spec.multi ? [...sel.selectedOptions].map((o) => o.value) : sel.value)));
+      }
+      const el = spec.type === 'textarea' ? h('textarea', { id, rows: '3', 'data-ui': ui, 'aria-labelledby': labelId })
+        : h('input', { id, 'data-ui': ui, 'aria-labelledby': labelId, type: spec.type === 'number' ? 'number' : spec.type === 'date' ? 'date' : 'text' });
+      el.value = now == null ? '' : String(now);
+      return edit(el, () => el.value);
+    }
+    /** The label a field of Jira's has: the name as Jira writes it. */
+    const needField = (x, { hint = null, message = null, spec }) => {
+      const id = `req-exp-need-${x.id}`;
+      const lab = h('span', { class: 'req-export-fl', id: `${id}-l`, text: x.name });
+      return h('div', { class: 'field req-export-fld' }, lab, inputFor(spec, x.id, id, `export-need-${x.id}`, `${id}-l`),
+        hint, message ? h('p', { class: 'form-msg err req-export-refmsg', id: `${id}-m`, text: message }) : null);
+    };
+    /** "Jira needs these": the required fields no section fills, each with the input its kind has and the default Jira names; the
+     *  fields Jira refused follow, each with its message. Redrawn only when the list changes, so a value being typed stays. */
+    let needSig = null;
+    function drawNeeds() {
+      const list = needList();
+      const listed = new Set(list.map((x) => x.id));
+      const refused = st.refused.filter((x) => !listed.has(x.id));   // a required field Jira refused too is its own row, with its message below
+      const sig = JSON.stringify([list.map((x) => x.id), refused.map((x) => [x.id, x.message]), (st.read || {}).projectUrl || null]);
+      if (sig === needSig) return;
+      needSig = sig;
+      for (const x of list) {
+        if (st.values[x.id] === undefined && x.default != null) st.values[x.id] = x.multi ? [].concat(x.default) : [].concat(x.default)[0];
+      }
+      const projectUrl = (st.read || {}).projectUrl;
+      const safe = typeof projectUrl === 'string' && /^https?:\/\//i.test(projectUrl) ? projectUrl : null;
+      const rows = list.map((x) => {
+        const spec = fieldInput(x.kind, x.allowed, x.multi);
+        const link = spec.type === 'link' && safe
+          ? h('p', { class: 'hint' }, h('a', { href: safe, target: '_blank', rel: 'noopener noreferrer', 'data-ui': `export-need-link-${x.id}`, text: `Set ${x.name} in ${name}` })) : null;
+        return needField(x, { spec: spec.type === 'link' ? { type: 'text' } : spec, hint: link });
+      });
+      const again = refused.map((x) => (x.input
+        ? needField({ id: x.id, name: x.name }, { spec: x.input.type === 'link' ? { type: 'text' } : x.input, message: x.message })
+        : h('div', { class: 'field req-export-fld' }, h('span', { class: 'req-export-fl', text: x.name }),   // Worca fills it itself: the message alone
+          h('p', { class: 'form-msg err req-export-refmsg', 'data-ui': `export-refused-${x.id}`, text: x.message }))));
+      needEl.replaceChildren(h('h3', { id: 'req-exp-need-h', text: list.length ? `${name} needs these` : `${name} refused these` }),
+        ...(list.length ? rows : []), ...(refused.length && list.length ? [h('h3', { text: `${name} refused these` })] : []), ...again);
+      needEl.hidden = !(list.length || refused.length);
+    }
+    /** A Jira field for each section of the spec (Description by default), once the fields were read. */
+    let mapSig = null;
+    const mapSels = new Map();
+    function drawMap() {
+      const r = st.read;
+      const show = !!r && !r.readFailed && (r.sections || []).length > 0;
+      mapEl.hidden = !show;
+      rememberEl.hidden = !(r && !r.readFailed);
+      if (!show) return;
+      const list = [{ value: 'description', label: 'Description' }, ...(r.targets || []).filter((t) => t.id !== 'description').map((t) => ({ value: t.id, label: t.name }))];
+      const sig = JSON.stringify([r.sections.map((s) => s.key), list]);
+      if (sig !== mapSig) {
+        mapSig = sig;
+        mapSels.clear();
+        mapEl.replaceChildren(mapEl.firstChild, ...r.sections.map((s) => {
+          const wrap = exportSelect({ id: `req-exp-map-${s.key}`, ui: `export-map-${s.key}`, list, value: 'description', onchange: (e) => {
+            st.mapping[s.key] = e.currentTarget.value;
+            st.picked[s.key] = e.currentTarget.value;
+            drawNeeds();
+            void load();
+          } });
+          mapSels.set(s.key, selOf(wrap));
+          return exportField(`req-exp-map-${s.key}`, s.heading, wrap);
+        }));
+      }
+      for (const [k, sel] of mapSels) syncSelect(sel, list, st.mapping[k] || 'description');
+      rememberEl.querySelector('.switch-label').textContent = `Remember this for ${(data && data.fields && data.fields.project.label) || name} tickets`;
+    }
+    /** 409 refused: each refused field is an input with Jira's message under it; the next Send carries what is typed. */
+    function showRefused(err) {
+      st.refused = refusedInputs((err.data || {}).fields, st.read, { priority: !!(data && data.fields && data.fields.priority), mapped: mappingOf() });
+      needSig = null;
+      drawNeeds();
+      box.show(errText(err));
+      go.disabled = false;
+      const first = needEl.querySelector('input, select, textarea');
+      if (first) first.focus();
     }
     /** Brings the fields and the description up to date with the preview, in place. */
     function fill() {
       const fl = data.fields;
       if (!c) build();
       const active = card.contains(document.activeElement) ? document.activeElement : null;
-      lead.textContent = `This is the ticket Worca will ${mode === 'update' ? 'update' : 'create'} in ${fl.project.value}. Change the issue type, labels or priority for this export.`;
+      lead.textContent = `This is the ticket Worca will ${curMode === 'update' ? 'update' : 'create'} in ${fl.project.value}. Change the issue type, labels or priority for this export.`;
+      const choose = curMode === 'create' && !own && !st.pasted;
+      const cl = conns();
+      c.connFld.hidden = !(choose && cl.length > 1);
+      if (!c.connFld.hidden) syncSelect(selOf(c.conn), cl, connValue(fl.conn));
+      const plist = choose && st.projects ? withNow(st.projects, fl.project) : null;
+      c.projSel.hidden = !(plist && plist.length > 1);
+      c.proj.hidden = !c.projSel.hidden;
+      if (plist) syncSelect(selOf(c.projSel), plist, fl.project.value);
       c.proj.textContent = fl.project.label;
       c.projFld.querySelector('.hint').textContent = `Saved in the export setup · ${fl.connection}`;
       c.summary.textContent = fl.summary;
@@ -4467,21 +4700,85 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         c.lab.replaceWith(lab);
         c.lab = lab;
       }
-      const crit = fl.criteria.target === 'field'
-        ? exportField(null, 'Acceptance criteria', [val(`→ ${fl.criteria.name}`), h('ul', { class: 'req-export-items' }, ...(fl.criteria.items || []).map((i) => h('li', { text: i })))])
-        : exportField(null, 'Acceptance criteria', val('→ Description'), 'A section of the description, as in the export setup');
-      c.crit.replaceWith(crit);
-      c.crit = crit;
-      if (data.ticket.description !== descMd) { descMd = data.ticket.description; desc.replaceChildren(...mdBlocks(descMd)); }
+      // what goes to each Jira field: Description alone as the setup's one place; the fields a mapping fills after it
+      const sends = Array.isArray(data.sends) && data.sends.length ? data.sends : [{ id: 'description', name: 'Description', text: data.ticket.description }];
+      const dsig = JSON.stringify(sends);
+      if (dsig !== descSig) {
+        descSig = dsig;
+        const named = sends.length > 1 || sends[0].id !== 'description';
+        desc.replaceChildren(...sends.map((s) => h('div', { class: 'req-export-send', 'data-send': s.id },
+          named ? h('p', { class: 'req-export-sendhead', text: `→ ${s.name}` }) : null, ...mdBlocks(s.text))));
+        descHead.textContent = named ? `What ${name} will show` : `Description, as ${name} will show it`;
+      }
+      if (createBtn) createBtn.setAttribute('aria-pressed', String(curMode === 'create'));
+      drawMap();
+      drawNeeds();
       // a control that was rebuilt under the focus hands it to its successor
       const ui = active && !active.isConnected ? active.getAttribute('data-ui') : null;
       if (ui) { const el = card.querySelector(`[data-ui="${ui}"]`); if (el && !el.disabled) el.focus(); }
+    }
+
+    /** A pasted link: the connection that owns it and its key, then a preview of updating that ticket (D12). Several owners ask which. */
+    async function followLink(connection = null) {
+      const url = linkIn.value.trim();
+      linkMsg.textContent = '';
+      linkChoices.replaceChildren();
+      linkChoices.hidden = true;
+      if (!url) { dropLink(); return; }
+      const k = ++linkN;
+      try {
+        const r = await api('POST', exportUrl(f, '/link'), { url, ...(connection ? { connection } : {}) });
+        if (!live(g) || k !== linkN) return;
+        if (r.ambiguous) {
+          linkMsg.textContent = 'More than one connection can open that link. Choose one.';
+          linkChoices.replaceChildren(...(r.choices || []).map((o, i) => h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': `export-link-choice-${i}`,
+            onclick: () => { void followLink({ plugin: o.plugin, sourceId: o.sourceId, profile: o.profile || null }); } }, o.label)));
+          linkChoices.hidden = false;
+          return;
+        }
+        st.pasted = { url, plugin: r.connection.plugin, sourceId: r.connection.sourceId, profile: r.connection.profile || null, key: r.key };
+        retarget('update');
+        linkMsg.textContent = '';
+        void load();
+      } catch (err) { if (live(g) && k === linkN) linkMsg.textContent = errText(err); }
+    }
+    /** Back to creating a new issue. */
+    function dropLink() {
+      linkN += 1;   // a lookup still in flight is for a link the person withdrew: its answer is dropped
+      linkMsg.textContent = '';
+      linkChoices.replaceChildren();
+      linkChoices.hidden = true;
+      if (!st.pasted) { linkIn.value = ''; return; }
+      st.pasted = null;
+      linkIn.value = '';
+      retarget('create');
+      void load();
+    }
+    /** The ticket this export is about changed: what was read, mapped and chosen for the old one no longer applies. */
+    function retarget(next) {
+      curMode = next;
+      Object.assign(st, { issueType: undefined, issueTypeName: null, priority: undefined, priorityName: null, conn: null, project: undefined, projectName: null,
+        choicesFor: null });
+      resetFields();
+      go.textContent = goLabel();
+    }
+    /** What was read, mapped and typed for the old target: nothing of it carries over to another project, issue type or connection (the server
+     *  would answer stale for a field the new one lacks, and the dialog would ask again forever). */
+    function resetFields() {
+      Object.assign(st, { read: null, readKey: null, mapping: {}, picked: {}, refused: [], values: {} });
+      readN += 1; reading = false; staleLeft = 1;   // a read still in flight is for the old target: its answer is dropped
+      needSig = null; mapSig = null;
+      mapEl.hidden = true; needEl.hidden = true; rememberEl.hidden = true;
+    }
+    if (!own) {
+      linkIn.addEventListener('change', () => { void followLink(); });
+      linkIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); void followLink(); } });
     }
     function run() {
       if (busy || !data) return undefined;
       box.clear();
       return sendExport(f, g, { name, statusEl, buttons: [go, cancel], setBusy: ctx.setBusy,
-        body: { ...bodyOf(), previewHash: data.previewHash, ...(forceNow ? { force: true } : {}) },
+        body: { ...bodyOf(), previewHash: data.previewHash, ...(forceNow ? { force: true } : {}), ...(st.remember ? { remember: true } : {}) },
         onFail: (err) => sendFailed(box, err, ctx, g, showEdited) });
     }
     void load();
@@ -4503,8 +4800,6 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       onclick: () => {
         if (busy || !data) return;
         if (mode === 'comment') openComment(f, { reason, trigger });
-        // A6.1 D11: a new ticket needs the export setup, which a feature that started from a ticket may not have yet
-        else if (mode === 'new') newTicket(f, { reason, trigger });
         else openPreview(f, { mode, reason, trigger });
       } }, 'Continue');
     const lk0 = linkOf(f) || {};
@@ -4520,7 +4815,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const g = dlgGen;
     const key = () => (data && data.link && data.link.key) || (linkOf(f) || {}).key || '';
     const ctx = { f, g, name, key, reason, trigger, setBusy: (b) => { busy = b; }, hideGo: (b) => { cont.hidden = b; },
-      retryLabel: () => {}, reload: () => {}, reopen: () => openAgain(f, { reason, trigger }),
+      retryLabel: () => {}, reload: () => {},
       notReady: (why, nf = f) => openAgain(nf, { reason: why, trigger }) };
     let loading = false;
     const retry = h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': 'again-retry', onclick: () => { void load(); } }, 'Try again');
@@ -4561,8 +4856,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         option('update', `Update ${L.key}`, first ? `Rewrites its summary, description and fields. Its description was written in ${name}; ${name} keeps the old text in the ticket's history.`
           : 'Rewrites its summary, description and fields.'),
         option('comment', `Add a comment to ${L.key}`, first ? 'Lists what changed since the import. The description stays.'
-          : 'Lists what changed since the last export. The description stays.', !changed),
-        option('new', 'Create a new ticket', 'For example when the feature was split.'));
+          : 'Lists what changed since the last export. The description stays.', !changed));
       modes.hidden = false;
       changes.replaceChildren(h('h3', { id: 'req-again-chg', text: first ? `What changed since the import (${L.importedOn})` : `What changed since the last export (${L.lastOn})` }),
         ...data.changes.map(changeNode));
@@ -4630,7 +4924,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     openModal(card, { trigger, first: title, canClose: () => !busy, page: true });
     const g = dlgGen;
     const ctx = { f, g, name, key: () => linkKey, reason, trigger, setBusy: (b) => { busy = b; }, hideGo: (b) => { add.hidden = b; },
-      retryLabel: (t) => { add.textContent = t; add.disabled = false; }, reload: () => load({ keep: true }), reopen: () => openComment(f, { reason, trigger }),
+      retryLabel: (t) => { add.textContent = t; add.disabled = false; }, reload: () => load({ keep: true }),
       main: () => add, wait: (b) => { add.disabled = b; back.disabled = b; },
       hasPreview: () => body.childElementCount > 0,   // a comment was drawn (it stays on screen when a later load fails)
       notReady: (why, nf = f) => openComment(nf, { reason: why, trigger }) };
@@ -4769,6 +5063,10 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const title = h('h2', { id: 'req-pick-title', tabindex: '-1', text: 'Start from a ticket' });
     const lead = h('p', { class: 'req-dlg-lead', id: 'req-pick-desc' });
     const connField = h('div', { class: 'field req-export-fld', hidden: true });
+    // a pasted ticket link: the server says which connection owns it; with none chosen here, the preview opens at once
+    const linkIn = h('input', { type: 'text', id: 'req-pick-link', 'data-ui': 'pick-link', placeholder: 'Paste a ticket link', autocomplete: 'off',
+      'aria-describedby': 'req-pick-link-h' });
+    const linkChoices = h('div', { class: 'req-import-linkchoices', role: 'group', 'aria-label': 'Connections that own this link', hidden: true });
     const projLabel = h('label', { for: 'req-pick-project' });
     const projSel = h('select', { id: 'req-pick-project', 'data-ui': 'pick-project' });
     const search = h('input', { type: 'search', id: 'req-pick-search', 'data-ui': 'pick-search', placeholder: 'Search by key or words',
@@ -4787,7 +5085,10 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       onclick: () => { if (!st.chosen) return; importPrefs = { conn: st.conn, project: st.project }; openImportPreview(ctx, st); } }, 'Continue');
     const card = h('section', { class: 'card req-dialog req-export req-import req-import-pick', role: 'dialog', 'aria-modal': 'true',
       'aria-labelledby': 'req-pick-title', 'aria-describedby': 'req-pick-desc' },
-      importBack(), title, lead, connField,
+      importBack(), title, lead,
+      h('div', { class: 'field req-export-fld' }, h('label', { for: 'req-pick-link' }, 'Ticket link'), linkIn,
+        h('p', { class: 'hint', id: 'req-pick-link-h', text: 'Paste a link to open that ticket, whichever project or connection it is in.' }), linkChoices),
+      connField,
       h('div', { class: 'field req-export-fld' }, projLabel, h('div', { class: 'select-wrap' }, projSel)),
       h('div', { class: 'field req-export-fld' }, h('label', { for: 'req-pick-search' }, 'Find a ticket'),
         h('div', { class: 'req-import-search' }, sharedIcon(document, 'search', 14), search),
@@ -4894,7 +5195,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         }
         const sources = st.info.sources || [];
         const conns = sources.flatMap((t) => (t.profiles || []).map((p) => ({ conn: { plugin: t.plugin, sourceId: t.sourceId, profile: p.id || null },
-          label: sources.length > 1 ? `${t.name} · ${p.label}` : p.label })));
+          label: connLabel(t.name, p.label, sources.length > 1) })));
         if (!st.conn) {
           const pref = importPrefs && conns.find((c) => sameConnUi(c.conn, importPrefs.conn));
           st.conn = pref ? pref.conn : st.info.defaultConnection || (conns[0] && conns[0].conn) || null;
@@ -4949,6 +5250,50 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         if (keep) render(); else await run();   // the kept pick again, with the projects as they came back
       } catch (err) { if (live(g)) showFail(err); }
     }
+    // A link is read once per paste or change; an older answer that lands late is dropped. One owner opens the preview with its
+    // connection; several show a choice, and the choice asks again with that connection (the answer then names the key).
+    let linkSeq = 0;
+    let asking = '';   // the link in flight: a paste followed by a change must not ask twice
+    async function openLink(connection = null) {
+      const url = linkIn.value.trim();
+      if (!url) {   // a box cleared during a lookup: its answer is no longer wanted
+        linkSeq += 1;
+        if (asking) { asking = ''; status.replaceChildren(); }
+        return;
+      }
+      if (!connection && url === asking) return;
+      asking = url;
+      const n = ++linkSeq;
+      clearFail();
+      linkChoices.hidden = true;
+      linkChoices.replaceChildren();
+      status.replaceChildren(h('span', { class: 'badge blue', text: 'Looking for that ticket…' }));
+      try {
+        const r = await api('POST', importUrl(s, '/link'), { url, ...(connection ? { connection } : {}) });
+        if (!live(g) || n !== linkSeq) return;
+        if (r.ambiguous) {
+          status.textContent = 'More than one connection can open that link. Choose one.';
+          linkChoices.replaceChildren(...(r.choices || []).map((c, i) => h('button', { type: 'button', class: 'btn btn-sm', 'data-ui': `pick-link-choice-${i}`,
+            onclick: () => { void openLink({ plugin: c.plugin, sourceId: c.sourceId, profile: c.profile || null }); } }, c.label)));
+          linkChoices.hidden = false;
+          asking = '';
+          return;
+        }
+        if (!st.info) st.info = await api('GET', importUrl(s));
+        if (!live(g) || n !== linkSeq) return;
+        const conn = { plugin: r.connection.plugin, sourceId: r.connection.sourceId, profile: r.connection.profile || null };
+        if (!sameConnUi(conn, st.conn)) {
+          st.seq += 1; st.tickets = []; st.cursor = null; st.searched = ''; st.projects = []; st.project = '';
+        }
+        st.conn = conn;
+        st.chosen = r.key;
+        importPrefs = { conn, project: st.project };
+        openImportPreview(ctx, st);
+      } catch (err) { if (live(g) && n === linkSeq) { asking = ''; showFail(err); } }
+    }
+    linkIn.addEventListener('change', () => { void openLink(); });
+    linkIn.addEventListener('paste', () => { setTimeout(() => { if (live(g)) void openLink(); }, 0); });
+    linkIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); void openLink(); } });
     projSel.addEventListener('change', () => { st.project = projSel.value; importPrefs = { conn: st.conn, project: st.project }; void run(); });
     search.addEventListener('input', () => {
       st.search = search.value;
@@ -4985,7 +5330,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         h('div', { class: 'req-dlg-btns' }, h('button', { type: 'button', class: 'btn', 'data-ui': 'ipv-back', onclick: () => openPick(ctx, pick) }, 'Back'), use)));
     openModal(card, { trigger: ctx.trigger, first: title, page: true });
     const g = dlgGen;
-    const ui = { crit: [], comments: new Map(), atts: new Map(), critHead: null, critHint: null, comHead: null, attHead: null };
+    const ui = { crit: [], comments: new Map(), atts: new Map(), fields: new Map(), remember: null, critHead: null, critHint: null, comHead: null, attHead: null, fieldHead: null };
 
     function critSection(L) {
       const items = L.criteria.items || [];
@@ -5033,18 +5378,50 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         restricted ? h('p', { class: 'hint', text: restricted === 1 ? `1 comment visible only to a ${name} group or role is left out.`
           : `${restricted} comments visible only to a ${name} group or role are left out.` }) : null);
     }
+    /** The ticket's own Jira fields: a checkbox each, named as Jira names it; the ticked ones join the description. Remember keeps the
+     *  choice for this Jira project. Null when the ticket has none and none were left out. */
+    function fieldsSection(L) {
+      ui.fields.clear();
+      ui.remember = null;
+      ui.fieldHead = null;
+      const list = L.fields || [];
+      const more = Number(L.fieldsMore) || 0;
+      if (!list.length && !more) return null;
+      const rows = list.map((f) => {
+        const cb = h('input', { type: 'checkbox', 'data-ui': `ipv-field-${f.id}`, 'aria-describedby': `req-ipv-ftext-${f.id}` });
+        cb.checked = !!f.picked;
+        cb.addEventListener('change', sync);
+        ui.fields.set(f.id, cb);
+        return h('li', {}, h('label', { class: 'req-import-check' }, cb,
+          h('span', { class: 'req-import-ctext' }, h('b', { text: f.name }), h('span', { class: 'req-import-ftext', id: `req-ipv-ftext-${f.id}`, text: f.text }),
+            f.cut ? h('span', { class: 'hint', text: `The rest of ${f.name} was cut: only its start is used.` }) : null)));
+      });
+      if (list.length) {
+        ui.remember = h('input', { type: 'checkbox', 'data-ui': 'ipv-remember' });
+        ui.fieldHead = h('h3', { class: 'req-import-h' });
+      }
+      return h('section', { class: 'req-import-sec req-import-fields' },
+        ui.fieldHead || h('h3', { class: 'req-import-h', text: 'Jira fields' }),
+        list.length ? h('p', { class: 'hint', text: `Ticked fields are added to the description as sections named after the field.` }) : null,
+        list.length ? h('ul', { class: 'req-import-list' }, ...rows) : null,
+        more ? h('p', { class: 'hint', text: `and ${plural(more, 'more field')} on ${L.key} that are not shown` }) : null,
+        ui.remember ? h('label', { class: 'req-import-check req-import-remember' }, ui.remember, h('span', { text: `Remember these fields for ${(L.meta && L.meta.project) || 'this project'} tickets` })) : null);
+    }
+    /** Why an attachment cannot be taken: the file type's refusal, else Jira's own "you cannot read it". */
+    const offReason = (a) => a.refused || (a.unreadable && a.unreadable.reason) || null;
     function attachmentsSection(L) {
       ui.atts.clear();
       ui.attHead = h('h3', { class: 'req-import-h' });
       const rows = L.attachments.map((a) => {
         const cb = h('input', { type: 'checkbox', 'data-ui': `ipv-att-${a.id}`, 'aria-label': `Add ${a.name} as a feature file` });
-        cb.checked = !!a.picked && !a.refused;
-        cb.disabled = !!a.refused;
+        const off = offReason(a);
+        cb.checked = !!a.picked && !off;
+        cb.disabled = !!off;
         cb.addEventListener('change', sync);
-        const why = h('p', { class: 'hint req-import-why', id: `req-ipv-why-${a.id}`, hidden: !a.refused, text: a.refused || '' });
-        cb.setAttribute('aria-describedby', a.refused ? `req-ipv-ameta-${a.id} ${why.id}` : `req-ipv-ameta-${a.id}`);
+        const why = h('p', { class: 'hint req-import-why', id: `req-ipv-why-${a.id}`, hidden: !off, text: off || '' });
+        cb.setAttribute('aria-describedby', off ? `req-ipv-ameta-${a.id} ${why.id}` : `req-ipv-ameta-${a.id}`);
         ui.atts.set(a.id, { cb, why, a });
-        return h('li', { class: a.refused ? 'req-import-off' : null }, h('label', { class: 'req-import-check' }, cb,
+        return h('li', { class: off ? 'req-import-off' : null }, h('label', { class: 'req-import-check' }, cb,
           icon(a.kind === 'image' ? ICONS.image : ICONS.file, { size: 16 }), h('span', { class: 'req-import-aname', text: a.name }),
           h('span', { class: 'hint', id: `req-ipv-ameta-${a.id}`, text: a.kind ? `${KIND_TITLE[a.kind]} · ${sizeText(a.bytes)}` : sizeText(a.bytes) })), why);
       });
@@ -5070,6 +5447,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
             L.criteria.from === 'section' ? h('p', { class: 'hint', text: 'Without its Acceptance criteria section, which becomes the criteria below.' }) : null,
             L.clipped ? h('p', { class: 'hint', text: `${L.key}'s description is longer than 20,000 characters. The form keeps the start; the whole text goes along as ${L.key} description.md.` }) : null,
             hidden ? h('p', { class: 'hint', text: hidden === 1 ? 'Worca hid 1 thing that looked like a key or password.' : `Worca hid ${hidden} things that looked like keys or passwords.` }) : null,
+            fieldsSection(L),
             critSection(L)),
           h('div', { class: 'req-import-col' }, commentsSection(L), attachmentsSection(L))));
       sync();
@@ -5082,6 +5460,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         if (c.cb.checked) { n += 1; c.code.textContent = `R-po-${n}`; c.cb.setAttribute('aria-label', `Use R-po-${n}: ${c.text}`); }
         else { c.code.textContent = ''; c.cb.setAttribute('aria-label', `Use this criterion: ${c.text}`); }
       }
+      if (ui.fieldHead) ui.fieldHead.textContent = `Jira fields · ${[...ui.fields.values()].filter((cb) => cb.checked).length} of ${ui.fields.size}`;
       const items = L.criteria.items || [];
       ui.critHead.textContent = items.length ? `Acceptance criteria · ${items.length}` : 'Acceptance criteria · none';
       ui.critHint.textContent = !items.length ? `None found in ${L.key}. Round 1 asks for them.`
@@ -5099,7 +5478,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       const bytes = form.bytes + coms.reduce((sum, c) => sum + (Number(c.bytes) || 0), 0) + (L.descriptionFile ? L.descriptionFile.bytes : 0)
         + atts.reduce((sum, x) => sum + x.a.bytes, 0);
       for (const x of ui.atts.values()) {
-        if (x.a.refused) continue;
+        if (offReason(x.a)) continue;
         const cap = x.cb.checked ? null : count + 1 > REQ_ATTACH.maxFiles ? CAP_FILES_UI : bytes + x.a.bytes > REQ_ATTACH.maxRequestBytes ? CAP_BYTES_UI : null;
         x.cb.disabled = !!cap;
         x.cb.closest('li').classList.toggle('req-import-off', !!cap);   // a capped row looks off like a refused one
@@ -5114,6 +5493,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       const comments = L.comments.filter((c) => ui.comments.get(c.id).checked);
       return { conn: pick.conn, tracker: L.tracker, key: L.key, url: L.url, meta: L.meta || {}, connection: L.connection, linkedTo: L.linkedTo || null,
         title: L.title, description: L.description, clipped: !!L.clipped, descriptionFile: L.descriptionFile || null,
+        fields: (L.fields || []).filter((f) => ui.fields.get(f.id).checked).map((f) => ({ id: f.id, name: f.name, text: f.text })),
+        remember: !!(ui.remember && ui.remember.checked),
         criteria: ui.crit.filter((c) => c.cb.checked).map((c) => c.text),
         comments: comments.map((c) => ({ id: c.id, author: c.author, when: c.when, bytes: c.bytes })),
         commentsFile: comments.length ? { name: `${L.key} comments.md`, bytes: comments.reduce((sum, c) => sum + (Number(c.bytes) || 0), 0) } : null,

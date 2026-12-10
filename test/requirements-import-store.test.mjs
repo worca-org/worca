@@ -6,8 +6,9 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { LIMITS } from '../src/core/requirements/spec.mjs';
 import {
   createFeature, updateFeature, saveExportLink, getExportLink, linkByTicket, insertAttachment, getAttachment, updateAttachment,
-  listDownloadingAttachments, mintAttachmentId,
+  listDownloadingAttachments, mintAttachmentId, getJiraChoice, putJiraChoice,
 } from '../src/core/requirements/store.mjs';
+import { readChoice, rememberChoice } from '../src/core/requirements/ticket-choices.mjs';
 
 useTempHome(after, 'worca-req-import-store-');
 const SCOPE = { scopeType: 'project', scopeKey: 'shop-1' };
@@ -79,4 +80,43 @@ test('a file still to be downloaded (D10, D13): status downloading, where from i
     sha256: 'b'.repeat(64) }).fetch, null);
   assert.throws(() => insertAttachment({ id: mintAttachmentId(), ownerType: 'feature', ownerId: f.seq, name: 'x.md', kind: 'text', mime: 'text/plain',
     bytes: 1, sha256: 'c', status: 'fetching' }), /unknown status/);
+});
+
+// ---- remembered import choices (D13): read pruned against the live ids, written best-effort ----
+const CHOICE_KEY = { ...SCOPE, ...CONN, trackerProject: 'SHOP', kind: 'import', issueType: '' };
+
+test('readChoice: with live ids, a stale id is dropped from what is read, never from what is stored; none stored reads null', () => {
+  assert.equal(readChoice('import', CHOICE_KEY, ['a', 'b']), null);
+  putJiraChoice(CHOICE_KEY, { fields: ['a', 'gone', 'b'] });
+  assert.deepEqual(readChoice('import', CHOICE_KEY, ['a', 'b', 'c']), { fields: ['a', 'b'] });
+  assert.deepEqual(getJiraChoice(CHOICE_KEY), { fields: ['a', 'gone', 'b'] }, 'a field this issue does not list may be live for the next one: the stored choice stays');
+  const k = { ...CHOICE_KEY, kind: 'existing' };
+  putJiraChoice(k, { map: { acceptance_criteria: 'f1', notes: 'f2' } });
+  assert.deepEqual(readChoice('existing', k, ['f1']), { map: { acceptance_criteria: 'f1' } });
+  assert.deepEqual(getJiraChoice(k), { map: { acceptance_criteria: 'f1', notes: 'f2' } });
+  assert.deepEqual(readChoice('existing', k, []), { map: { acceptance_criteria: 'f1', notes: 'f2' } }, 'an empty list of live ids says nothing: nothing is pruned (I4)');
+  assert.deepEqual(readChoice('import', CHOICE_KEY, []), { fields: ['a', 'gone', 'b'] });
+});
+
+test('readChoice: liveIds null (a failed read) prunes and saves nothing (I4)', () => {
+  const k = { ...CHOICE_KEY, kind: 'new', issueType: '10001' };
+  putJiraChoice(k, { map: { notes: 'stale' } });
+  assert.deepEqual(readChoice('new', k, null), { map: { notes: 'stale' } });
+  assert.deepEqual(getJiraChoice(k), { map: { notes: 'stale' } });
+});
+
+test('rememberChoice: writes the choice, and a failing put is logged and never thrown (I7)', () => {
+  const k = { ...CHOICE_KEY, trackerProject: 'REM' };
+  rememberChoice('import', k, { fields: ['x'] }, 'po');
+  assert.deepEqual(getJiraChoice({ ...k, kind: 'import' }), { fields: ['x'] });
+  const logged = [];
+  const orig = console.error;
+  console.error = (...a) => logged.push(a.join(' '));
+  try {
+    assert.doesNotThrow(() => rememberChoice('import', k, { fields: ['y'] }, 'po', () => { throw new Error('disk full'); }));
+    assert.doesNotThrow(() => rememberChoice('bogus', k, {}, 'po'));
+  } finally { console.error = orig; }
+  assert.equal(logged.length, 2);
+  assert.match(logged[0], /disk full/);
+  assert.deepEqual(getJiraChoice({ ...k, kind: 'import' }), { fields: ['x'] });
 });

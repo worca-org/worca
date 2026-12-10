@@ -22,6 +22,15 @@ const mockFingerprints = new Map();
 export function resetMockTickets() { mockTicketNo = 123; mockFingerprints.clear(); }
 const mockFingerprint = (text) => createHash('sha256').update(String(text ?? '')).digest('hex');
 const mockUrl = (key) => `https://mock.test/browse/${key}`;
+// The fingerprint over the fields a write sent (plan §3.1): with no target ids, or only the description, it is the description's
+// sha256 as before; otherwise sha256 over `id\n<normalised value>\n` per id in sorted order. `fields` absent is the legacy shape.
+const mockNormalise = (text) => String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.replace(/[ \t]+$/, '')).join('\n').trim();
+function mockTicketFingerprint(t = {}) {
+  const fields = Array.isArray(t.fields) ? t.fields : null;
+  if (!fields || (fields.length === 1 && fields[0].id === 'description')) return mockFingerprint(t.description ?? fields?.[0]?.text);
+  const body = [...fields].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map((f) => `${f.id}\n${mockNormalise(f.text)}\n`).join('');
+  return createHash('sha256').update(body).digest('hex');
+}
 // Ticket updates (plans/ticket-updates-design.md D17): board 3's projects, board 4's CRM workflow (SHOP adds Resolved), and a
 // reportResult that answers by its move, so the Marketplace section and its browser proof run offline.
 const MOCK_PROJECTS = [['SHOP', 'Shop'], ['CRM', 'Customer portal'], ['OPS', 'Operations'], ['SUP', 'Support desk'],
@@ -73,6 +82,25 @@ const MOCK_ATTACHMENTS = Object.freeze([
 ].map(([id, name, mime, bytes]) => Object.freeze({ id, name, mime, bytes, created: '2026-10-21T09:00:00.000Z' })));
 const MOCK_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
 const mockBody = (name) => (/\.png$/i.test(name) ? MOCK_PNG : /\.pdf$/i.test(name) ? Buffer.from('%PDF-1.7\n% Worca mock\n') : Buffer.from(`Mock text of ${name}.\n`));
+// Jira field ops (plan §3.2): the editable text targets, the fields a new ticket needs, the extra fields an import shows and the
+// one attachment the signed-in person may not read.
+const MOCK_TARGETS = Object.freeze([
+  { id: 'description', name: 'Description', kind: 'text' },
+  { id: 'customfield_10070', name: 'Acceptance Criteria', kind: 'text' },
+  { id: 'customfield_10071', name: 'Definition of Done', kind: 'text' },
+  { id: 'customfield_10072', name: 'Release note', kind: 'line' },
+].map((t) => Object.freeze(t)));
+const MOCK_REQUIRED = Object.freeze([
+  { id: 'customfield_10080', name: 'Team', kind: 'list', multi: false, allowed: [{ value: '20001', label: 'Checkout' }, { value: '20002', label: 'Fulfilment' }] },
+  { id: 'customfield_10081', name: 'Business case', kind: 'text', default: 'See the linked requirement.' },
+  { id: 'customfield_10082', name: 'Risk register', kind: 'other' },
+].map((f) => Object.freeze(f)));
+const MOCK_EXTRA_FIELDS = Object.freeze([
+  { id: 'customfield_10070', name: 'Acceptance Criteria', text: '- A customer can cancel the items that have not been picked up.', cut: false },
+  { id: 'customfield_10072', name: 'Release note', text: 'Partial cancel for multi-item orders.', cut: false },
+].map((f) => Object.freeze(f)));
+const MOCK_FORBIDDEN_ATTACHMENT = '10045';
+const mockNames = (list) => Object.fromEntries(list.map((f) => [f.id, f.name]));
 const mockPasted = (s) => {
   const t = String(s || '').trim();
   if (/^[A-Z][A-Z0-9_]*-\d+$/i.test(t)) return t.toUpperCase();
@@ -107,14 +135,39 @@ export const MOCK_DEFAULTS = {
   createTicket: (args = {}) => {
     const t = args.ticket || {};
     const key = `${t.project || 'MOCK'}-${mockTicketNo++}`;
-    mockFingerprints.set(key, mockFingerprint(t.description));
+    mockFingerprints.set(key, mockTicketFingerprint(t));
     return { key, url: mockUrl(key), fingerprint: mockFingerprints.get(key) };
   },
   updateTicket: (args = {}) => {
-    mockFingerprints.set(args.key, mockFingerprint(args.ticket && args.ticket.description));
+    mockFingerprints.set(args.key, mockTicketFingerprint(args.ticket));
     return { key: args.key, url: mockUrl(args.key), fingerprint: mockFingerprints.get(args.key) };
   },
   commentTicket: () => ({ ok: true }),
+  linkKey: (args = {}) => {
+    const m = /^https:\/\/mock\.test\/browse\/([A-Z][A-Z0-9_]*-\d+)\/?$/i.exec(String(args.url || '').trim());
+    return m ? { key: m[1].toUpperCase() } : null;
+  },
+  exportFields: (args = {}) => {
+    const byKey = !!args.key;
+    const byType = !!args.project && !!args.issueType;
+    if (byKey === byType || (byKey && (args.project || args.issueType))) {
+      throw Object.assign(new Error('exportFields needs exactly one of key, or project and issueType'), { kind: 'plugin' });
+    }
+    const targets = MOCK_TARGETS.map((t) => ({ ...t }));
+    if (byKey) {
+      const key = String(args.key).toUpperCase();
+      if (key === 'SHOP-999') return { gone: true };
+      return { targets, names: mockNames(targets), projectKey: key.split('-')[0], issueType: '10001', issueTypeName: 'Story' };
+    }
+    return {
+      targets, required: MOCK_REQUIRED.map((f) => ({ ...f })), names: mockNames([...targets, ...MOCK_REQUIRED]),
+      projectUrl: mockUrl(args.project),
+    };
+  },
+  attachmentAccess: (args = {}) => ({
+    access: Object.fromEntries((Array.isArray(args.ids) ? args.ids : []).map((id) => [String(id),
+      String(id) === MOCK_FORBIDDEN_ATTACHMENT ? { ok: false, reason: 'forbidden' } : { ok: true }])),
+  }),
   ticketState: (args = {}) => ({ exists: true, url: mockUrl(args.key), fingerprint: mockFingerprints.get(args.key) ?? null }),
   findTicket: () => null,
   importOptions: () => ({ projects: [{ value: 'SHOP', label: 'SHOP: Shop web' }, { value: 'OPS', label: 'OPS: Operations' }] }),
@@ -137,6 +190,7 @@ export const MOCK_DEFAULTS = {
       comments: MOCK_COMMENTS.map((c) => ({ ...c })), commentsTotal: 7, restrictedComments: 1, attachments: MOCK_ATTACHMENTS.map((a) => ({ ...a })),
       meta: { project: key.split('-')[0], projectName: 'Shop web', type: known && known.type === 'Bug' ? { id: '10003', name: 'Bug' } : { id: '10001', name: 'Story' },
         status: known ? known.status : 'In progress', priority: { id: '3', name: 'Medium' } },
+      fields: MOCK_EXTRA_FIELDS.map((f) => ({ ...f })), fieldsMore: 0, knownFields: MOCK_TARGETS.map((t) => t.id),
       fingerprint: fp,
     };
   },

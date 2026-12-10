@@ -1,10 +1,11 @@
 // test/jira-source-connector.test.mjs — Jira connector, pure unit tests with an injected fake fetch
 // (no network, no shim child). The connector is plain ESM so it imports directly from plugins/.
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import createTaskSource, { buildJql, pastedKey, isCloud } from '../plugins/jira-source/connector/index.mjs';
 import { htmlToMarkdown, markdownToWiki, wikiLink } from '../plugins/jira-source/connector/markup.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { startFakeJira } from './helpers/fake-jira.mjs';
 
 // ── harness ────────────────────────────────────────────────────────────────────
 function res(status, body, headers = {}) {
@@ -346,4 +347,146 @@ test('markdownToWiki, wikiLink, htmlToMarkdown', async () => {
         'See [docs](https://x.test/?a=1&b=2) & no');
     } },
   ]);
+});
+
+// ── Import and export links v2: linkKey, exportFields (plans/…-v2.md §3.1) ─────
+const BOTH = ['cloud', 'datacenter'];
+const SITES = { cloud: { baseUrl: 'https://acme.atlassian.net', email: 'ann@acme.test' }, datacenter: { baseUrl: 'https://jira.acme.test/jira/', email: '' } };
+
+test('linkKey: the key of a /browse/KEY or selectedIssue=KEY link on the connection\'s own site, with its context path', async () => {
+  for (const deployment of BOTH) {
+    const cfg = SITES[deployment];
+    const src = createTaskSource(makeCtx(cfg), { fetch: fakeFetch([]) });
+    const root = cfg.baseUrl.replace(/\/+$/, '');
+    assert.deepEqual(await src.linkKey({ url: `${root}/browse/shop-12` }), { key: 'SHOP-12' }, deployment);
+    assert.deepEqual(await src.linkKey({ url: `${root}/secure/RapidBoard.jspa?rapidView=3&selectedIssue=OPS-7` }), { key: 'OPS-7' });
+    assert.deepEqual(await src.linkKey({ url: `  ${root}/browse/SHOP-12?focusedCommentId=5#c  ` }), { key: 'SHOP-12' });
+  }
+});
+
+test('linkKey: another host, another port, a path outside the context path, a bare key and garbage are null; it never throws', async () => {
+  for (const deployment of BOTH) {
+    const cfg = SITES[deployment];
+    const fetch = fakeFetch([]);
+    const src = createTaskSource(makeCtx(cfg), { fetch });
+    const root = cfg.baseUrl.replace(/\/+$/, '');
+    const other = (patch) => { const u = new URL(root); Object.assign(u, patch); return `${u.origin}${u.pathname.replace(/\/$/, '')}/browse/SHOP-12`; };
+    for (const url of [other({ hostname: 'evil.test' }), other({ port: '8443' }), other({ protocol: 'http:' }),
+      `${root}/browse/no-key`, 'SHOP-12', 'not a url', '', undefined, null, 42, 'http://', '//acme.atlassian.net/browse/SHOP-12']) {
+      assert.equal(await src.linkKey({ url }), null, `${deployment}: ${String(url)}`);
+    }
+    assert.equal(await src.linkKey(), null);
+    assert.equal(fetch.calls.length, 0, 'offline');
+  }
+  // a site with a context path: a path outside it, or one that only starts with the same letters, is another site
+  const dc = createTaskSource(makeCtx(SITES.datacenter), { fetch: fakeFetch([]) });
+  for (const url of ['https://jira.acme.test/jira2/browse/SHOP-12', 'https://jira.acme.test/elsewhere/browse/SHOP-12', 'https://jira.acme.test/browse/SHOP-12']) {
+    assert.equal(await dc.linkKey({ url }), null, url);
+  }
+});
+
+// exportFields against the fake Jira over real HTTP
+const fakes = [];
+after(async () => { for (const j of fakes) await j.close(); });
+async function fakeSite(o = {}) {
+  const jira = await startFakeJira(o);
+  fakes.push(jira);
+  const cloud = (o.deployment || 'cloud') === 'cloud';
+  const map = new Map();
+  const ctx = { apiVersion: 5, profile: 'acme', log: () => {}, config: { baseUrl: jira.base, email: cloud ? 'ann@acme.test' : '', token: 'tok' },
+    state: { map, get: async (k) => map.get(k) ?? null, set: async (k, v) => { map.set(k, v); } } };
+  return { jira, src: createTaskSource(ctx) };
+}
+const SEEDED = (over = {}) => ({ key: 'SHOP-124', project: 'SHOP', projectName: 'Shop web', summary: 'Partial cancel', description: 'x', rendered: '<p>x</p>',
+  type: { id: '10001', name: 'Story' }, status: 'To Do', priority: { id: '3', name: 'Medium' }, updated: '2026-10-25T12:00:00.000+0000', comments: [], attachments: [],
+  custom: { customfield_10070: { name: 'Acceptance Criteria', value: '* a' }, customfield_10080: { name: 'Sprint goal', value: 'g' },
+    environment: { name: 'Environment', value: 'prod' } }, ...over });
+const ENV = { fieldId: 'environment', name: 'Environment', required: false, schema: { type: 'string', system: 'environment' } };
+
+test('exportFields({key}): the text fields editmeta lists, never summary, with kinds; the project and issue type; a missing ticket is gone', async () => {
+  for (const deployment of BOTH) {
+    const { src } = await fakeSite({ deployment, createFields: [ENV], seed: [SEEDED()] });
+    const r = await src.exportFields({ key: 'shop-124' });
+    assert.deepEqual(r.targets, [{ id: 'description', name: 'Description', kind: 'text' }, { id: 'customfield_10070', name: 'Acceptance Criteria', kind: 'text' },
+      { id: 'customfield_10080', name: 'Sprint goal', kind: 'line' }, { id: 'environment', name: 'Environment', kind: 'text' }], deployment);
+    assert.deepEqual([r.projectKey, r.issueType], ['SHOP', '10001']);
+    assert.equal(r.names.summary, 'Summary');
+    assert.equal(r.names.priority, 'Priority');
+    assert.deepEqual(await src.exportFields({ key: 'SHOP-999' }), { gone: true }, deployment);
+  }
+});
+
+test('exportFields({key}): a field added to the site is a target with no code change; a field editmeta leaves out is not', async () => {
+  const extra = { fieldId: 'customfield_10300', name: 'Release notes', required: false, schema: { type: 'string', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:textarea' } };
+  const { src } = await fakeSite({ createFields: [extra], seed: [SEEDED({ custom: { customfield_10300: { name: 'Release notes', value: 'n' },
+    customfield_10080: { name: 'Sprint goal', value: 'g', editable: false } } })] });
+  assert.deepEqual((await src.exportFields({ key: 'SHOP-124' })).targets.map((t) => t.id), ['description', 'customfield_10300']);
+});
+
+test('exportFields({project, issueType}): text targets, the required fields with kinds, allowed values and defaults, names and the project link', async () => {
+  const text = (id, name, custom) => ({ fieldId: id, name, required: true, schema: { type: 'string', custom: `com.atlassian.jira.plugin.system.customfieldtypes:${custom}` } });
+  for (const deployment of BOTH) {
+    const { jira, src } = await fakeSite({ deployment, richFields: true,
+      createFields: [text('customfield_10300', 'Reason', 'textfield'),
+        { fieldId: 'customfield_10301', name: 'Effort', required: true, schema: { type: 'number', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:float' } },
+        { fieldId: 'customfield_10302', name: 'Needed by', required: true, schema: { type: 'date', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:datepicker' } },
+        { fieldId: 'customfield_10303', name: 'Reporter team', required: true, schema: { type: 'user', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:userpicker' } }],
+      requiredFields: [{ id: 'customfield_10200', name: 'Severity', allowedValues: [{ id: '1', value: 'Low' }, { id: '2', value: 'High' }], defaultValue: { id: '2', value: 'High' } },
+        { id: 'customfield_10201', name: 'Areas', schema: { type: 'array', items: 'option', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:multiselect' },
+          allowedValues: [{ id: '5', value: 'UI' }, { id: '6', value: 'API' }], defaultValue: [{ id: '5', value: 'UI' }] }] });
+    const r = await src.exportFields({ project: 'SHOP', issueType: '10001' });
+    assert.deepEqual(r.targets.map((t) => [t.id, t.kind]), [['customfield_10070', 'text'], ['customfield_10080', 'line'], ['customfield_10105', 'text'], ['customfield_10300', 'line']], deployment);
+    assert.deepEqual(r.required, [
+      { id: 'customfield_10300', name: 'Reason', kind: 'text' },
+      { id: 'customfield_10301', name: 'Effort', kind: 'number' },
+      { id: 'customfield_10302', name: 'Needed by', kind: 'date' },
+      { id: 'customfield_10303', name: 'Reporter team', kind: 'other' },
+      { id: 'customfield_10200', name: 'Severity', kind: 'list', allowed: [{ value: '1', label: 'Low' }, { value: '2', label: 'High' }], default: '2' },
+      { id: 'customfield_10201', name: 'Areas', kind: 'list', multi: true, allowed: [{ value: '5', label: 'UI' }, { value: '6', label: 'API' }], default: ['5'] }]);
+    assert.equal(r.names.customfield_10300, 'Reason');
+    assert.equal(r.projectUrl, `${jira.base}/browse/SHOP`);
+    assert.ok(!r.targets.some((t) => t.id === 'summary'));
+  }
+});
+
+test('exportFields: exactly one of key or project and issueType; anything else is a plugin error in plain words', async () => {
+  const { src } = await fakeSite({});
+  for (const args of [{}, { key: 'SHOP-1', project: 'SHOP', issueType: '10001' }, { project: 'SHOP' }, { issueType: '10001' }, { key: 'SHOP-1', project: 'SHOP' }]) {
+    await assert.rejects(src.exportFields(args), (e) => e.kind === 'plugin' && /either a ticket key or a project and an issue type/.test(e.message), JSON.stringify(args));
+  }
+});
+
+// ── Review fixes: M7 (no person in a default), M3 (the screen's other fields), M7/m7 (a project key is never a path) ──
+
+test('exportFields: a required field\'s default is a text or a number; a person is reduced to a name, never an account id or an email; a string list stays strings', async () => {
+  const { src } = await fakeSite({ requiredFields: [
+    { id: 'customfield_10400', name: 'Owner', schema: { type: 'user', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:userpicker' },
+      defaultValue: { accountId: '5b10ac8d82e05b22cc7d4ef5', emailAddress: 'ann@acme.test', displayName: 'Ann Lee' } },
+    { id: 'customfield_10401', name: 'Keys', schema: { type: 'array', items: 'string' }, defaultValue: ['a', 'b'] },
+    { id: 'customfield_10402', name: 'Areas', schema: { type: 'array', items: 'option' }, allowedValues: [{ id: '5', value: 'UI' }, { id: '6', value: 'API' }], defaultValue: ['5', { id: '6', value: 'API' }] },
+    { id: 'customfield_10403', name: 'Opaque', schema: { type: 'user' }, defaultValue: { accountId: 'abc', emailAddress: 'x@y.test' } }] });
+  const r = await src.exportFields({ project: 'SHOP', issueType: '10001' });
+  const by = Object.fromEntries(r.required.map((x) => [x.id, x]));
+  assert.equal(by.customfield_10400.default, 'Ann Lee');
+  assert.deepEqual(by.customfield_10401.default, ['a', 'b']);
+  assert.deepEqual(by.customfield_10402.default, ['5', '6']);
+  assert.equal('default' in by.customfield_10403, false, 'a shape with no name is no default');
+  assert.equal(/ann@acme|5b10ac8d|accountId/.test(JSON.stringify(r)), false, 'nothing of the person left the connector');
+});
+
+test('exportFields: `fields` lists every other field of the screen with its kind and allowed values (the first 100), never a default and never what Worca fills itself', async () => {
+  const many = Array.from({ length: 120 }, (_, i) => ({ id: String(i), value: `v${i}` }));
+  const { src } = await fakeSite({ richFields: true, createFields: [
+    { fieldId: 'components', name: 'Components', required: false, schema: { type: 'array', items: 'component' }, allowedValues: many, hasDefaultValue: true, defaultValue: [{ id: '1' }] },
+    { fieldId: 'customfield_10500', name: 'Points', required: false, schema: { type: 'number', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:float' } }] });
+  const r = await src.exportFields({ project: 'SHOP', issueType: '10001' });
+  const by = Object.fromEntries(r.fields.map((x) => [x.id, x]));
+  assert.deepEqual([by.customfield_10500.kind, by.components.kind, by.components.multi, by.components.allowed.length, by.components.allowedCut], ['number', 'list', true, 100, true]);
+  assert.equal(r.fields.some((x) => 'default' in x), false);
+  assert.equal(r.fields.some((x) => ['project', 'issuetype', 'summary', 'description', 'labels'].includes(x.id)), false);
+});
+
+test('exportFields: a project key that is a path is refused in its own words, and the project link is encoded', async () => {
+  const { src } = await fakeSite({});
+  await assert.rejects(src.exportFields({ project: '../x', issueType: '10001' }), (e) => e.kind === 'plugin' && /project key cannot be a path/.test(e.message));
 });

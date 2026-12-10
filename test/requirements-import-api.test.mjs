@@ -12,7 +12,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { linkPlugin } from '../src/core/plugin-store.mjs';
 import { createProfile, writePluginConfig } from '../src/core/plugin-config.mjs';
 import { setMockSourceResponses, PluginOpError } from '../src/core/plugin-shim.mjs';
-import { createFeature, getFeature, getExportLink, saveExportLink, listAttachments, listFeatures, listTurns } from '../src/core/requirements/store.mjs';
+import { createFeature, getFeature, getExportLink, saveExportLink, listAttachments, listFeatures, listTurns, getJiraChoice, linkByTicket } from '../src/core/requirements/store.mjs';
 import { settled } from '../src/core/requirements/interview.mjs';
 import { attachmentFile, isDownloading } from '../src/core/requirements/attachment-job.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
@@ -78,11 +78,11 @@ function hold() {
   return { waiting, drain: async (seq) => waitFor(() => { while (waiting.length) waiting.shift()(); return listAttachments('feature', seq).every((a) => a.status !== 'downloading'); }) };
 }
 
-test('the route table: the four import routes, before GET /api/requirements', () => {
+test('the route table: the five import routes, before GET /api/requirements', () => {
   const keys = REQUIREMENTS_ROUTES.map((r) => `${r.method} ${r.path}`);
   const list = keys.indexOf(`GET ${P}`);
   for (const k of [`GET ${P}/import/:scopeType/:scopeKey`, `POST ${P}/import/:scopeType/:scopeKey/options`, `POST ${P}/import/:scopeType/:scopeKey/search`,
-    `POST ${P}/import/:scopeType/:scopeKey/preview`]) {
+    `POST ${P}/import/:scopeType/:scopeKey/preview`, `POST ${P}/import/:scopeType/:scopeKey/link`]) {
     assert.ok(keys.includes(k) && keys.indexOf(k) < list, k);
   }
 });
@@ -229,4 +229,68 @@ test("the server's 'listening' starts the tracker probe once, with the flag on; 
     setMockSourceResponses(null);
     _resetExportCaches();
   }
+});
+
+// ---- Jira fields, readable attachments, Remember and the pasted link (plan §3.4, §3.5) ----
+const NOT_CONNECTED = 'That link points to a Jira that is not connected in Worca.';
+const KEY = (over = {}) => ({ scopeType: 'project', scopeKey: projKey, ...ACME, trackerProject: 'SHOP', ...over });
+
+test('POST …/link: a link to a connected Jira answers its connection and key; an unconnected one is 400 notConnected; a connection that does not own it is refused; every error is a body', async () => {
+  setMockSourceResponses(null);
+  const ok = await call('POST', imp('/link'), { url: 'https://mock.test/browse/shop-124' });
+  assert.deepEqual([ok.status, ok.json], [200, { connection: { ...ACME, label: 'acme.atlassian.net (Cloud)' }, key: 'SHOP-124' }]);
+  const pinned = await call('POST', imp('/link'), { url: 'https://mock.test/browse/SHOP-124', connection: ACME });
+  assert.deepEqual([pinned.status, pinned.json.key], [200, 'SHOP-124']);
+  const none = await call('POST', imp('/link'), { url: 'https://elsewhere.test/browse/SHOP-124' });
+  assert.deepEqual([none.status, none.json.notConnected, none.json.error], [400, true, NOT_CONNECTED]);
+  const wrong = await call('POST', imp('/link'), { url: 'https://elsewhere.test/browse/SHOP-124', connection: ACME });
+  assert.deepEqual([wrong.status, wrong.json.notConnected], [400, true]);
+  assert.equal((await call('POST', imp('/link'), { url: 'https://mock.test/browse/SHOP-124', connection: { ...ACME, profile: 'nope' } })).status, 400);
+  assert.equal((await call('POST', imp('/link'), {})).status, 400);
+  assert.equal((await call('POST', `${P}/import/project/no-such-project/link`, { url: 'https://mock.test/browse/SHOP-124' })).status >= 400, true);
+});
+
+test('preview answers the Jira fields, the fieldsMore count and the unreadable mark; a forbidden attachment is left unticked and a create naming it still answers 201', async () => {
+  setMockSourceResponses(null);
+  const p = await call('POST', imp('/preview'), { ...ACME, key: 'SHOP-124' });
+  assert.deepEqual([p.json.fields.map((f) => [f.id, f.picked]), p.json.fieldsMore], [[['customfield_10070', false], ['customfield_10072', false]], 0]);
+  const a = p.json.attachments.at(-1);
+  assert.deepEqual([a.id, a.picked, a.unreadable.code], ['10045', false, 'forbidden']);
+  assert.equal(p.json.attachments[0].unreadable, null);
+  assert.ok(!('knownFields' in p.json));
+  const r = await create({}, FROM({ comments: [], attachments: ['10045'] }));
+  assert.equal(r.status, 201);
+  assert.deepEqual(r.json.notOnTicket.attachments, [{ id: '10045', reason: 'Not offered: it is over 25 MB.' }]);
+  await settled(r.json.feature.seq);
+});
+
+test('Remember: a create with fields and remember saves the choice after the commit; the form text stays the description; the next preview starts ticked; an unticked create saves nothing', async () => {
+  setMockSourceResponses(null);
+  const key = { ...KEY(), kind: 'import' };
+  assert.equal(getJiraChoice(key), null);
+  const r = await create({ title: 'Remember me', description: 'Mine.' }, FROM({ comments: [], attachments: [], fields: ['customfield_10070', 'bogus'], remember: true }));
+  assert.equal(r.status, 201);
+  assert.equal(getFeature(r.json.feature.seq).description, 'Mine.');
+  assert.deepEqual(listTurns(r.json.feature.seq).find((t) => t.kind === 'import').payload.fields, ['customfield_10070']);
+  assert.deepEqual(getJiraChoice(key), { fields: ['customfield_10070'] });
+  const next = await call('POST', imp('/preview'), { ...ACME, key: 'SHOP-131' });
+  assert.deepEqual(next.json.fields.map((f) => [f.id, f.picked]), [['customfield_10070', true], ['customfield_10072', false]]);
+  await settled(r.json.feature.seq);
+  const again = await create({ title: 'Not remembered' }, FROM({ key: 'SHOP-98', comments: [], attachments: [], fields: ['customfield_10072'] }));
+  assert.equal(again.status, 201);
+  assert.deepEqual(getJiraChoice(key), { fields: ['customfield_10070'] }, 'no remember flag, no write');
+  assert.equal(linkByTicket({ ...ACME, key: 'SHOP-98' }).seq, again.json.feature.seq);
+  await settled(again.json.feature.seq);
+});
+
+test('POST …/link with two connections that own the link answers ambiguous with each one\'s label (the person picks)', async () => {
+  setMockSourceResponses(null);
+  createProfile('jira-source', 'beta', 'jira.beta.test (Data Center)');
+  await writePluginConfig('jira-source', [{ key: 'baseUrl', type: 'text' }, { key: 'email', type: 'text' }, { key: 'token', type: 'text', secret: true }],
+    { baseUrl: 'https://jira.beta.test', email: 'ann@beta.test', token: SECRET }, 'beta');
+  const r = await call('POST', imp('/link'), { url: 'https://mock.test/browse/SHOP-124' });
+  assert.deepEqual([r.status, r.json.ambiguous, r.json.choices.map((c) => [c.profile, c.label])],
+    [200, true, [['acme', 'acme.atlassian.net (Cloud)'], ['beta', 'jira.beta.test (Data Center)']]]);
+  const pinned = await call('POST', imp('/link'), { url: 'https://mock.test/browse/SHOP-124', connection: { ...ACME, profile: 'beta' } });
+  assert.deepEqual([pinned.status, pinned.json.connection.profile, pinned.json.key], [200, 'beta', 'SHOP-124']);
 });

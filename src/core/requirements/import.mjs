@@ -8,8 +8,11 @@ import { callSource as shimCallSource } from '../plugin-shim.mjs';
 import { tx } from '../db.mjs';
 import { redactAskText } from '../ask/redact.mjs';
 import { RequirementsError, LIMITS, clip } from './spec.mjs';
-import { getExportSetup, linkByTicket, createFeature, saveExportLink, appendTurn, listAttachments } from './store.mjs';
-import { trackersWith, keptList, defaultConnection, connectionLabel, sameConn, reachSentence, firstLine } from './trackers.mjs';
+import { getExportSetup, getFeature, linkByTicket, createFeature, saveExportLink, appendTurn, listAttachments, latestMappingFor } from './store.mjs';
+import { trackersWith, keptList, defaultConnection, connectionLabel, reachSentence, firstLine } from './trackers.mjs';
+import { resolveLink } from './ticket-link.mjs';
+import { ticketClaimedBy } from './starting.mjs';
+import { readChoice, rememberChoice } from './ticket-choices.mjs';
 import { exportDate } from './ticket.mjs';
 import { IMPORT_LIMITS, processTicket, pickDefaults, commentsFileName, commentsMarkdown } from './ticket-import.mjs';
 import { REQ_ATTACH_LIMITS, checkNewFiles, displayName } from './attachments.mjs';
@@ -18,6 +21,8 @@ import { insertDownloadRow } from './attachment-fetch.mjs';
 
 /** D17: importOptions, searchTickets and importTicket (which may page through comments). */
 export const IMPORT_TIMEOUT_MS = 60_000;
+/** D14: the preview waits this long for attachmentAccess; a late or failed answer marks nothing. */
+export const ACCESS_TIMEOUT_MS = 15_000;
 
 const callOf = (d) => (d && typeof d.callSource === 'function' ? d.callSource : shimCallSource);
 const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -85,7 +90,9 @@ export async function searchTickets(scope, body = {}, d = {}) {
   const project = text(body.project, 100);
   const search = text(body.search, 200);
   const cursor = text(body.cursor, CURSOR_MAX);
-  const r = (await trackerCall(d, t.name, conn, 'searchTickets', { ...(project ? { project } : {}), ...(search ? { search } : {}), ...(cursor ? { cursor } : {}) })) || {};
+  // openOnly: with no search text the list is the open tickets (a pasted link or a typed search finds a Done one)
+  const r = (await trackerCall(d, t.name, conn, 'searchTickets', { ...(project ? { project } : {}), ...(search ? { search } : {}), ...(cursor ? { cursor } : {}),
+    openOnly: !search })) || {};
   const tickets = (Array.isArray(r.tickets) ? r.tickets : []).filter((x) => x && typeof x.key === 'string' && KEY_RE.test(x.key))
     .slice(0, IMPORT_LIMITS.page).map((x) => {
       const linked = linkByTicket({ ...conn, key: x.key });
@@ -104,11 +111,19 @@ export function keyOf(v) {
 }
 const formOf = (v) => ({ count: Math.max(0, Math.floor(Number(v && v.count) || 0)), bytes: Math.max(0, Number(v && v.bytes) || 0) });
 
-/** importTicket through the connection, with the export setup's criteria field when that setup is on the same connection (D7).
+/** The Jira project of a ticket key ("SHOP-124" → "SHOP"). */
+const projectOfKey = (key) => key.slice(0, key.lastIndexOf('-'));
+
+/** A remembered choice's key (I6): the scope, the connection and the ticket's Jira project; a choice never crosses one of them. */
+const choiceKeyOf = (scope, conn, key, meta) => ({ scopeType: scope.scopeType, scopeKey: scope.scopeKey, plugin: conn.plugin, sourceId: conn.sourceId,
+  profile: conn.profile || null, trackerProject: (meta && meta.project) || projectOfKey(key) });
+
+/** importTicket through the connection, with the criteria field of the mapping last used on this connection and Jira project (D6):
+ *  a field is read as the criteria only when a mapping names it, never because of its name.
  *  A ticket the connection cannot see is NOT_FOUND with `gone` (D16). */
 export async function readTicket(d, t, conn, key, scope) {
-  const setup = getExportSetup(scope.scopeType, scope.scopeKey);
-  const field = setup && sameConn(setup, conn) && setup.criteria && setup.criteria.target === 'field' ? setup.criteria.field : null;
+  const mapped = latestMappingFor(scope, conn, projectOfKey(key));
+  const field = (mapped && mapped.map && mapped.map.acceptance_criteria) || null;
   const r = await trackerCall(d, t.name, conn, 'importTicket', { key, ...(field ? { criteriaField: field } : {}) });
   if (!r || r.gone === true) throw new RequirementsError('NOT_FOUND', `${key} was not found in ${t.name}, or this connection cannot see it.`, { gone: true });
   if (typeof r.key !== 'string' || !KEY_RE.test(r.key)) {
@@ -118,13 +133,57 @@ export async function readTicket(d, t, conn, key, scope) {
   return { ...r, key: r.key.toUpperCase(), url: httpUrl(r.url) };
 }
 
+/** D14: which attachments the signed-in person cannot read, as attachmentAccess says, within ACCESS_TIMEOUT_MS. A failure, a connector
+ *  without the op or a late answer is null: nothing is marked and the preview still shows. Never throws. */
+async function readAccess(d, conn, key, attachments) {
+  const ids = (Array.isArray(attachments) ? attachments : []).map((a) => a && a.id).filter((id) => id !== undefined && id !== null && id !== '').map(String);
+  if (!ids.length) return null;
+  const limit = Number.isFinite(d.accessTimeoutMs) ? d.accessTimeoutMs : ACCESS_TIMEOUT_MS;
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(() => resolve(null), limit); });
+  try {
+    const call = Promise.resolve().then(() => callOf(d)({ plugin: conn.plugin, sourceId: conn.sourceId, profile: conn.profile || undefined,
+      op: 'attachmentAccess', args: { key, ids }, timeoutMs: limit })).then((r) => (r && r.access && typeof r.access === 'object' ? r.access : null), () => null);
+    return await Promise.race([call, late]);
+  } finally { clearTimeout(timer); }
+}
+
+/** The fields this scope, connection and Jira project last took (D13), pruned against the fields the ticket's Jira still has. A read
+ *  that fails starts the fields unticked: it never fails the preview. */
+function rememberedFields(scope, conn, p) {
+  try {
+    const choice = readChoice('import', choiceKeyOf(scope, conn, p.key, p.meta), p.knownFields);
+    return choice && Array.isArray(choice.fields) ? choice.fields : [];
+  } catch (err) {
+    console.error('requirements: the remembered Jira fields could not be read:', firstLine(err));
+    return [];
+  }
+}
+
+/** POST …/link: a pasted ticket link as the connection that owns it and its key, or the connections that all do (the person picks). */
+export async function linkTicket(scope, body = {}, d = {}) {
+  const url = text(body.url, 2000);
+  if (!url) throw new RequirementsError('BAD_REQUEST', 'url is required');
+  let connection;
+  if (body.connection !== undefined && body.connection !== null) {
+    if (typeof body.connection !== 'object' || Array.isArray(body.connection)) throw new RequirementsError('BAD_REQUEST', 'connection must be an object');
+    ({ conn: connection } = await sourceFor(body.connection, d));
+  }
+  const r = await resolveLink({ url, purpose: 'import', connection }, d);
+  if (r.ambiguous) return { ambiguous: true, choices: r.choices };
+  return { connection: { plugin: r.connection.plugin, sourceId: r.connection.sourceId, profile: r.connection.profile || null, label: connectionLabel(r.connection) }, key: r.key };
+}
+
 /** POST …/preview (D5–D9, D12): what the new feature would take, with the default ticks; nothing is stored or sent. */
 export async function previewImport(scope, body = {}, d = {}) {
   const { conn, t } = await sourceFor(body, d);
   const key = keyOf(body.key);
-  const p = pickDefaults(processTicket(await readTicket(d, t, conn, key, scope), { tracker: t.name }), formOf(body.formFiles));
+  const raw = await readTicket(d, t, conn, key, scope);
+  const access = await readAccess(d, conn, raw.key, raw.attachments);
+  const read = processTicket(raw, { tracker: t.name, access });
+  const p = pickDefaults(read, { ...formOf(body.formFiles), fields: rememberedFields(scope, conn, read) });
   const linked = linkByTicket({ ...conn, key: p.key });
-  const { fingerprint: _fp, ...shown } = p;
+  const { fingerprint: _fp, knownFields: _known, ...shown } = p;
   return { ...shown, descriptionFile: p.descriptionFile ? { name: p.descriptionFile.name, bytes: p.descriptionFile.bytes } : null,
     connection: connectionLabel(conn), linkedTo: linked ? { id: linked.id, title: linked.title } : null };
 }
@@ -153,6 +212,7 @@ export async function prepareImport(scope, ft, { diskFiles = [] } = {}, d = {}) 
   const p = processTicket(raw, { tracker: t.name });
   const wantComments = ids(ft.comments);
   const wantFiles = ids(ft.attachments);
+  const fields = ids(ft.fields).filter((id) => p.fields.some((f) => f.id === id));   // D7: an id the ticket no longer has is dropped
   const comments = p.comments.filter((c) => wantComments.includes(c.id));
   const downloads = p.attachments.filter((a) => wantFiles.includes(a.id) && !a.refused);
   const notOnTicket = { key: p.key, comments: wantComments.filter((id) => !p.comments.some((c) => c.id === id)),
@@ -177,7 +237,7 @@ export async function prepareImport(scope, ft, { diskFiles = [] } = {}, d = {}) 
   const criteria = (Array.isArray(ft.criteria) ? ft.criteria : []).slice(0, LIMITS.items)
     .map((x) => ({ text: clip(typeof x === 'string' ? redactAskText(x) : x, LIMITS.item), source: p.key }));
   return { conn, tracker: t.name, key: p.key, url: p.url, meta: p.meta || {}, fingerprint: p.fingerprint, criteriaField: p.criteria.from === 'field' ? p.criteria.field : null,
-    criteria, comments: comments.length, generated, diskFiles, downloads, notOnTicket };
+    criteria, comments: comments.length, generated, diskFiles, downloads, notOnTicket, fields, remember: ft.remember === true };
 }
 
 /** D11: the link's fields, from the ticket: its own issue type and priority (an Update keeps them), the label, where criteria are. */
@@ -194,7 +254,9 @@ const importFields = (plan) => ({
  *  turn's `comments` count (D14's "its comments are in …") is written with the feature, before the comments file is stored, so in the
  *  rare case that file lands in filesNotStored the thread line still names it and the round's <attachments> simply lacks it. */
 export function createImported(scope, { title, description, model = null } = {}, plan, { by = null } = {}, d = {}) {
-  const linked = linkByTicket({ ...plan.conn, key: plan.key });   // D12: one ticket follows one feature
+  // D12: one ticket follows one feature; a feature whose export is about to follow this ticket holds it too
+  const holder = ticketClaimedBy(plan.conn, plan.key);
+  const linked = linkByTicket({ ...plan.conn, key: plan.key }) || (holder === null ? null : getFeature(holder));
   const at = new Date().toISOString();
   const f = tx(() => {
     const made = createFeature({ ...scope, title, description, criteria: plan.criteria, model }, { by });
@@ -203,10 +265,12 @@ export function createImported(scope, { title, description, model = null } = {},
         exportedAt: at, spec: made.spec, fields: importFields(plan), fingerprint: plan.fingerprint, origin: 'import' }, { by });
     }
     appendTurn(made.seq, { kind: 'import', payload: { tracker: plan.tracker, key: plan.key, url: plan.url, at, linked: !linked,
-      ...(linked ? { linkedTo: linked.id } : {}), criteria: made.spec.criteria.map((c) => c.id), comments: plan.comments,
+      ...(linked ? { linkedTo: linked.id } : {}), criteria: made.spec.criteria.map((c) => c.id), fields: plan.fields, comments: plan.comments,
       commentsFile: plan.comments ? commentsFileName(plan.key) : null, files: plan.downloads.map((a) => a.name) } }, { by });
     return made;
   });
+  // I7: written after the commit, best-effort: a failed write is logged and never fails the import
+  if (plan.remember) rememberChoice('import', choiceKeyOf(scope, plan.conn, plan.key, plan.meta), { fields: plan.fields }, by, typeof d.putJiraChoice === 'function' ? d.putJiraChoice : undefined);
   const owner = { type: 'feature', id: f.seq };
   const from = { tracker: plan.tracker, key: plan.key };
   const filesNotStored = [];

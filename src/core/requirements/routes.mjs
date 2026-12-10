@@ -42,8 +42,8 @@ import { readiness, displayState, changedSince, unaskedRejections, unaskedFiles 
 import { startFeature, startView, REASON_MAX } from './start.mjs';
 import { searchFeatures, resolveAttachments } from './attach.mjs';
 import { checkNote, NOTE_MAX } from './note-check.mjs';
-import { exportSetupView, exportOptions, saveSetup, previewExport, runExport, forgetLink, exportView } from './export.mjs';
-import { importView, importOptions, searchTickets, previewImport, prepareImport, createImported } from './import.mjs';
+import { exportSetupView, exportOptions, saveSetup, previewExport, runExport, forgetLink, exportView, linkExport, exportFieldsView } from './export.mjs';
+import { importView, importOptions, searchTickets, previewImport, prepareImport, createImported, linkTicket } from './import.mjs';
 import { warmTrackerProbe } from './trackers.mjs';
 import { budgetStatus, requirementsWindowedSpendUsd } from '../cost-budget.mjs';
 import { renderSpecMarkdown } from './markdown.mjs';
@@ -72,7 +72,7 @@ export const REQUIREMENTS_ROUTES = Object.freeze([
   ['POST', `${P}/export-setup/:scopeType/:scopeKey/options`],
   // A6.1 §6: start from a ticket, before the /:seq routes
   ['GET', `${P}/import/:scopeType/:scopeKey`], ['POST', `${P}/import/:scopeType/:scopeKey/options`],
-  ['POST', `${P}/import/:scopeType/:scopeKey/search`], ['POST', `${P}/import/:scopeType/:scopeKey/preview`],
+  ['POST', `${P}/import/:scopeType/:scopeKey/search`], ['POST', `${P}/import/:scopeType/:scopeKey/preview`], ['POST', `${P}/import/:scopeType/:scopeKey/link`],
   ['GET', P], ['POST', P],
   // 9c §5: the harness list and the step estimates, before the /:seq routes
   ['GET', `${P}/models`], ['GET', `${P}/estimates`],
@@ -90,6 +90,7 @@ export const REQUIREMENTS_ROUTES = Object.freeze([
   ['GET', `${P}/:seq/markdown`], ['POST', `${P}/:seq/save`],
   ['POST', `${P}/:seq/start`], ['POST', `${P}/:seq/note-check`], ['PUT', `${P}/:seq/early-start-reason`], ['POST', `${P}/:seq/revert`],
   ['POST', `${P}/:seq/export/preview`], ['POST', `${P}/:seq/export`], ['DELETE', `${P}/:seq/export/link`],
+  ['POST', `${P}/:seq/export/link`], ['POST', `${P}/:seq/export/fields`],
   // A3 §5: Feature chat, one chat per feature
   ['GET', `${P}/:seq/helper`], ['DELETE', `${P}/:seq/helper`], ['POST', `${P}/:seq/helper/messages`], ['POST', `${P}/:seq/helper/stop`],
   ['POST', `${P}/:seq/helper/retry`], ['POST', `${P}/:seq/helper/messages/:msgId/proposals/:n/accept`],
@@ -744,6 +745,10 @@ export function registerRequirementsRoutes(app, { broadcast, server, deps = {} }
       await checkTarget(...scope(req));
       res.json(await previewImport({ scopeType: req.params.scopeType, scopeKey: req.params.scopeKey }, req.body || {}, d));
     },
+    [`POST ${P}/import/:scopeType/:scopeKey/link`]: async (req, res) => {
+      await checkTarget(...scope(req));
+      res.json(await linkTicket({ scopeType: req.params.scopeType, scopeKey: req.params.scopeKey }, req.body || {}, d));
+    },
     [`GET ${P}`]: async (req, res) => {
       const q = req.query || {};
       const targets = new Map();
@@ -1038,6 +1043,13 @@ export function registerRequirementsRoutes(app, { broadcast, server, deps = {} }
       }
       onChange(seq);
       res.json({ ...r, ...(await featureView(seq, d)) });
+    },
+    // import and export links v2 (§3.5): a pasted link as its connection and key; the fields a mapping can use. Neither stores or sends anything.
+    [`POST ${P}/:seq/export/link`]: async (req, res) => {
+      res.json(await linkExport(seqOf(req), req.body || {}, d));
+    },
+    [`POST ${P}/:seq/export/fields`]: async (req, res) => {
+      res.json(await exportFieldsView(seqOf(req), req.body || {}, d));
     },
     [`DELETE ${P}/:seq/export/link`]: async (req, res) => {
       const seq = seqOf(req);

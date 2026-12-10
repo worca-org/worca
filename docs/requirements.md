@@ -422,17 +422,35 @@ connected on the Marketplace page (**Installed › Jira**, Advanced mode). Impor
 sent to Jira. The import itself costs nothing. Reading the picked comments file and attachments costs what any file read
 costs, through the interview model.
 
-- **Find the ticket.** Pick the connection (only with several) and the Jira project, then search by words, or paste the
-  ticket's key or link to find it in any project. An empty search lists the project's most recently updated tickets. On
-  Jira Cloud an empty search in All projects lists tickets updated in the last year. A ticket another feature already
-  follows says "Linked to FEAT-7".
-- **See what comes along.** The preview shows the title, the description, the acceptance criteria Worca found (in a Jira
-  field, or under an "Acceptance criteria" heading in the description), the comments and the attachments, each with a
-  checkbox. Keys and passwords in the ticket's text are hidden. Comments by people are ticked, those by apps and automation
-  are not; comments visible only to a group or role are left out. Attachments Worca cannot read (Office files, other types,
-  over 25 MB) are not offered, and a new feature takes up to 10 files and 100 MB in all.
-- **Use this ticket** fills New feature: the title, the description (yours to change), the criteria and the ticket's
-  files. **Change ticket…** picks another one; × stops using it and keeps what you typed.
+- **Find the ticket.** Pick the connection (only with several) and the Jira project. The list starts with the project's
+  **open issues**, most recently updated first: an issue is open when its status category is not Done. Type words, or a
+  ticket's key, and Worca searches every status. Or paste a **link** to the ticket with no connection picked: Worca asks
+  each connection which one the link belongs to, and offers a choice when more than one does. A link to a Jira that is not
+  connected in Worca is refused ("That link points to a Jira that is not connected in Worca."). On Jira Cloud an empty
+  search in All projects lists tickets updated in the last year. A ticket another feature already follows says "Linked to
+  FEAT-7".
+- **See what comes along.** The preview shows the title, the description, the acceptance criteria, the comments and the
+  attachments, each with a checkbox, and a **Fields** card with the ticket's other fields. Keys and passwords in the
+  ticket's text are hidden. Comments by people are ticked, those by apps and automation are not; comments visible only to a
+  group or role are left out. Attachments Worca cannot read (Office files, other types, over 25 MB) are not offered, and a
+  new feature takes up to 10 files and 100 MB in all. An attachment Jira will not let Worca read (no permission, removed, or
+  too large) is shown as unreadable, with the reason, and starts unticked.
+- **Fields.** The card lists the other fields a person can set on this ticket (Jira's own list for the ticket), each with
+  its text and a checkbox: components, a "Steps to reproduce" text, a team and so on. It leaves out what the preview
+  already shows (title, description, comments, attachments, issue type, priority, status, project) and fields with nothing
+  to show. A long field is cut at 4,000 characters, with "(cut at 4,000 characters)"; the card shows at most 30 fields and
+  says how many more there are. Each ticked field is added to the description under its own heading ("## Steps to
+  reproduce"), in the card's order.
+- **Acceptance criteria.** Worca takes them from the Jira field your remembered export mapping sends the criteria to (see
+  [Export to a tracker](#export-to-a-tracker)); with none remembered, from a section of the description. A field named
+  "Acceptance criteria" is no longer matched by its name.
+- **Remember.** **Remember these fields for <project> tickets** on the import keeps which fields you ticked, per connection and
+  Jira project; the next import there starts with them ticked. Worca keeps no list of Jira's fields: their names, and which
+  exist, are read from the connection each time the dialog opens. A remembered field the ticket in front of you does not have
+  is left unticked for it, and stays remembered for the next ticket that does.
+- **Use this ticket** fills New feature: the title, the description (yours to change, with the ticked fields merged in), the
+  criteria and the ticket's files. **Change ticket…** picks another one, and if you edited the title or description since, you
+  choose **Keep mine** or **Replace**; × stops using it and keeps what you typed.
 - **Start the interview** reads the ticket again and opens the feature at once. The ticked criteria start the spec as your
   own criteria R-po-1…, tagged "SHOP-124"; the picked comments become one file, "SHOP-124 comments.md", that Worca reads
   like your other files; the picked attachments show **Downloading…** while Worca gets them from Jira, then **Reading…**.
@@ -450,28 +468,52 @@ tracker…**: trackers are connected on the Marketplace page (**Installed › Ji
 Worca. Exporting costs nothing: no model is called.
 
 - **Setup.** The first export from a project or workspace asks once: the connection, the Jira project, the issue type
-  (Story by default), labels (`worca` by default), an optional priority, and where the acceptance criteria go (a section
-  of the description, or a Jira multi-line text field). Change it later in **Export ▾ › Export setup…**. The setup names
-  a connection only; the token stays in the plugin. If the saved connection was removed, the list starts with **Choose a
-  connection**.
+  (Story by default), labels (`worca` by default) and an optional priority. These are only defaults; change them later in
+  **Export ▾ › Export setup…**. The setup names a connection only; the token stays in the plugin. If the saved connection
+  was removed, the list starts with **Choose a connection**.
 - With [Ticket updates](ticket-updates.md) (Labs), the setup's project list holds only the projects you work on in that
   connection; a project the setup already names stays listed.
-- **Preview.** Every export shows the ticket as Jira will show it: the fields and the description (goal and its measure,
-  actors, main flow, business rules, edge cases, out of scope, acceptance criteria, confirmed assumptions, the names of
-  the files the spec mentions, and the footer "From Worca FEAT-7 · exported 26 Oct 2026"). You can change the issue
-  type, labels and priority for that export. Only what the preview shows is sent; if the spec changes in the meantime,
-  Worca asks you to look at the preview again. The label `worca-FEAT-7` is always added: Worca uses it to find the ticket
-  again.
+- **Existing or new.** A feature keeps its first link, and a new issue is created only when the feature has no link. A
+  feature with no link either creates an issue (in the project and issue type the dialog shows, which start from the setup)
+  or updates an existing one: paste its link, and Worca finds the connection it belongs to. A ticket another feature already
+  follows is refused: one ticket follows one feature. Once a feature has a link, the link cannot point elsewhere; only
+  **Forget the link** lets you start again.
+- **Which section goes where.** The spec's sections are the goal, actors, main flow, business rules, edge cases, out of
+  scope, acceptance criteria, confirmed assumptions and the names of the files it mentions (a section with nothing in it is
+  not offered). Each section has a select listing the text fields Jira lets you set on that issue (or on a new issue of that
+  project and type): the Description, or another multi-line or single-line text field. A section with nothing chosen goes to
+  the Description, so with no mapping the Description is what Worca has always sent. The "Exported before Ready" line and the
+  "From Worca FEAT-7 · exported …" footer always stay in the Description. A single-line field gets its sections on one line,
+  joined with " · " (Jira may refuse a long one).
+- **Jira needs these.** Fields the Jira project requires on a new issue, and that Worca does not fill itself, are listed
+  in a **Jira needs these** block with an input each: a list (with Jira's allowed values, and its default filled in), text,
+  a number or a date. A field of any other kind (a user picker, a cascading select, …) shows its name, a text box and a link
+  to the project in Jira. A new issue is never blocked by a field the Jira project requires that Worca cannot show; fields
+  Worca can show are asked for before Send. If Jira still refuses fields, every one it names is listed with its message, so
+  you can fix them and send again; nothing is created meanwhile. If Worca cannot read Jira's fields (Jira did not answer),
+  the whole spec goes to the Description and nothing is asked.
+- **Remember.** **Remember this for next time** keeps the section → field mapping: one for updating an existing issue and one for
+  creating, per connection and Jira project (a new issue also per issue type). The next export there starts with it, and the
+  import reads the acceptance criteria from the field it names. It is the only thing Worca stores about Jira's fields: field
+  names, which are required, their defaults and allowed values are read from the connection each time the dialog opens, so a
+  field Jira renamed shows its current name and a removed one is dropped quietly. A setup saved before this version that
+  sent the criteria to a custom field is used as the starting point until you remember another mapping.
+- **Preview.** Every export shows the ticket as Jira will show it: each field Worca sends with its text (the goal and its
+  measure, actors, main flow, business rules, edge cases, out of scope, acceptance criteria, confirmed assumptions, the
+  names of the files the spec mentions, and the footer "From Worca FEAT-7 · exported 26 Oct 2026"). You can change the issue
+  type, labels and priority for that export. Only what the preview shows is sent; if the spec or the chosen fields change in
+  the meantime, Worca asks you to look at the preview again. The label `worca-FEAT-7` is always added: Worca uses it to find
+  the ticket again.
 - **Not Ready yet.** A feature that is not Ready can be exported with a reason. The reason is recorded on the feature and
   put at the top of the description: "Exported before Ready: …".
 - **After the export.** The header shows the ticket (**SHOP-123**, opening it in a new tab), and the **History** card lists
   every export.
-- **Export again.** For a feature with a ticket you choose each time: **Update SHOP-123** (summary, description and
-  fields are rewritten; labels are only added), **Add a comment** (what changed since the last export, shown before it is
-  sent; the description stays) or **Create a new ticket** (the chip then follows the new one). If the description was
-  edited in Jira since your last export, Worca warns before replacing it. If the ticket was deleted, choose **Forget the
-  link** or **New ticket**. A ticket linked from another connection or project needs one **Update** before a comment:
-  that gives Worca a starting point to compare against.
+- **Export again.** For a feature with a ticket you choose each time: **Update SHOP-123** (summary, description and the
+  mapped fields are rewritten; labels are only added) or **Add a comment** (what changed since the last export, shown before
+  it is sent; the description stays). If the fields Worca writes were edited in Jira since your last export, Worca warns
+  before replacing them. If the ticket was deleted, choose **Forget the link**, then export again to create a new issue. A
+  ticket linked from another connection or project needs one **Update** before a comment: that gives Worca a starting point
+  to compare against.
 - **Report back.** Once a feature has a ticket, **Start in Worca** has **Report back to SHOP-123**, on by default: when the
   run ends, Worca comments on the ticket with the result and the pull request link, and moves it to the status named in
   the Jira connection (**Transition on completion**), if any. With [Ticket updates](ticket-updates.md) (Labs) saved for that
@@ -487,7 +529,9 @@ Worca. Exporting costs nothing: no model is called.
   may ask you to try again in a moment while Worca checks whether Jira made the ticket.
 - On a phone or a narrow window (900 px and narrower) the export dialogs open as full-screen sheets, with **← FEAT-7** to
   go back and the description folded behind **Show all**.
-- Not in this version: epics and "is blocked by" links, reading changes back from Jira, attachments in Jira.
+- Not in this version: two-way sync (reading changes back from Jira), editing imported values apart from the description,
+  several issues or several trackers at once for one feature, epics and "is blocked by" links, and sending attachments to
+  Jira.
 
 ## Shaper's requirements (small runs)
 

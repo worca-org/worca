@@ -43,21 +43,18 @@ export async function jiraFetch(jira, path, { method = 'GET', body, anonymous = 
 }
 
 /**
- * A6.1 (plans/requirements-a61-design.md D9, D15, §5): one attachment's body streamed into `dest`, a path the host made. Only the
- * site's own content address, with the profile's auth and `redirect: 'manual'`; one redirect at most, to the site with the header,
- * elsewhere only over https: (or plain http when a test allows it) and without it. The size is checked on the response and while
- * it streams; `dest` is created exclusively and deleted on any failure, never a file this call did not create. It has no timeout
- * of its own: the host's callSource kills the child at DOWNLOAD_TIMEOUT_MS (120 s), and a partial body.part left by that kill is
- * removed with the host's single-use folder (the contract, D9).
+ * The one request for an attachment's content address, with the origin and redirect rules jiraDownload and jiraProbe share: only the
+ * site's own address, with the profile's auth and `redirect: 'manual'`; one redirect at most, to the site with the header, elsewhere
+ * only over https: (or plain http when a test allows it) and without it. `headers` and `signal` join each request. Answers the
+ * response and whether the request that produced it carried the token.
  */
-export async function jiraDownload(jira, content, { dest, maxBytes, allowHttpRedirect = false } = {}) {
+async function fetchContent(jira, content, { allowHttpRedirect = false, headers = {}, signal } = {}) {
   const site = new URL(jira.base).origin;
   let url;
   try { url = new URL(String(content || '')); } catch { throw err('plugin', 'the attachment has no address Jira serves'); }
   if (url.origin !== site) throw err('plugin', "the attachment's address is not on this Jira site");
-  const get = (u, withAuth) => jira.fetch(u.href, { method: 'GET', redirect: 'manual',
-    headers: { accept: '*/*', 'user-agent': 'worca-cc-jira-source', ...(withAuth ? { authorization: authHeader(jira) } : {}) } });
-  const drop = async (r) => { try { await r.body?.cancel(); } catch { /* nothing to read */ } };
+  const get = (u, withAuth) => jira.fetch(u.href, { method: 'GET', redirect: 'manual', ...(signal ? { signal } : {}),
+    headers: { accept: '*/*', 'user-agent': 'worca-cc-jira-source', ...headers, ...(withAuth ? { authorization: authHeader(jira) } : {}) } });
   let res;
   let authed = true;   // whether the answer below came from a request that carried the token
   try {
@@ -76,6 +73,19 @@ export async function jiraDownload(jira, content, { dest, maxBytes, allowHttpRed
     if (e && e.kind) throw e;
     throw err('network', `Jira unreachable: ${e?.message || e}`);
   }
+  return { res, authed };
+}
+const drop = async (r) => { try { await r.body?.cancel(); } catch { /* nothing to read */ } };
+
+/**
+ * A6.1 (plans/requirements-a61-design.md D9, D15, §5): one attachment's body streamed into `dest`, a path the host made. Only the
+ * site's own content address (fetchContent). The size is checked on the response and while it streams; `dest` is created
+ * exclusively and deleted on any failure, never a file this call did not create. It has no timeout of its own: the host's
+ * callSource kills the child at DOWNLOAD_TIMEOUT_MS (120 s), and a partial body.part left by that kill is removed with the host's
+ * single-use folder (the contract, D9).
+ */
+export async function jiraDownload(jira, content, { dest, maxBytes, allowHttpRedirect = false } = {}) {
+  const { res, authed } = await fetchContent(jira, content, { allowHttpRedirect });
   // A 401 is the token only when the request carried it; from Cloud's signed address (no header) it is that address's problem, and
   // Try again asks the site for a new one (final review M2)
   if (res.status === 401 && authed) { await drop(res); throw err('auth', 'Jira token invalid or expired (or the email does not match it)', { status: 401 }); }
@@ -102,4 +112,16 @@ export async function jiraDownload(jira, content, { dest, maxBytes, allowHttpRed
     throw err('network', `the download stopped: ${e?.message || e}`);
   }
   return { bytes: written };
+}
+
+/**
+ * D14: whether Jira would let the host read an attachment: one `Range: bytes=0-0` GET at its content address, through the same
+ * origin and redirect rules as jiraDownload (fetchContent), the token never sent to another origin. Stores no bytes; answers the
+ * final HTTP status. A timeout, a network failure or a refused address throws: the caller marks nothing for those.
+ */
+export async function jiraProbe(jira, content, { allowHttpRedirect = false, timeoutMs = 5000 } = {}) {
+  const { res } = await fetchContent(jira, content, { allowHttpRedirect, headers: { range: 'bytes=0-0' },
+    ...(timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {}) });
+  await drop(res);
+  return res.status;
 }
