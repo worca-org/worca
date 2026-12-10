@@ -1936,6 +1936,57 @@ test('Model access › Copilot: a host saved at Sign in is kept by Cancel, named
   } finally { g.close(); }
 });
 
+test('Model access › Copilot: the saved line goes once another tab moves the saved host', async () => {
+  const server = copilotServer();
+  const h = await onAccess(server);
+  try {
+    await plan(h, 'ghe-com');
+    await h.type(HOST_FIELD, 'acme.ghe.com');
+    await h.click('.sa-cp-signin');
+    await h.click('.mv-cp-cancel');
+    assert.equal(h.$('.sa-cp-saved').textContent, 'GitHub Copilot is saved on acme.ghe.com. It stays saved if you close setup.');
+    server.st.copilot = { connected: true, accountType: 'individual', login: 'carol' };   // another tab moves it back and signs in
+    await h.click('.sa-cp-signin');
+    assert.match(h.$('.sa-cp').textContent, /Connected as @carol/);
+    assert.equal(pressedPlan(h), 'individual', 'an untouched pick follows what is saved');
+    assert.equal(h.$('.sa-cp-saved'), null, 'nothing is saved on acme.ghe.com any more');
+    await h.goTo('review');
+    assert.doesNotMatch(h.$('.sa-review tr[data-group="access"] .sa-review-marks')?.textContent || '', /Saved/);
+    assert.doesNotMatch(h.status().textContent, /acme\.ghe\.com/);
+  } finally { h.close(); }
+});
+
+test('Model access › Copilot: a refusal that answers an overtaken save shows the sign-in read, not the refusal, and takes no focus', async () => {
+  await checkRows([
+    // Signed out elsewhere: there is nothing new to ask about, and the refusal is for a pick the person left.
+    { name: 'signed out elsewhere', now: { connected: false, login: null }, check: (h) => {
+      assert.notEqual(h.status().textContent, 'The sign-in changed.');
+      assert.doesNotMatch(h.$('.sa-copilot').textContent, /Connected as/);
+    } },
+    // Another account elsewhere: the move question is drawn about it, and the person keeps typing the host.
+    { name: 'another account elsewhere', now: { login: 'carol' }, check: (h) => {
+      assert.ok(h.$('.sa-cp-move').textContent.includes('(@carol)'), h.$('.sa-cp-move').textContent);
+    } },
+  ].map((c) => ({ name: c.name, run: async () => {
+    const gate = deferred();
+    const server = copilotServer({ connected: true, accountType: 'individual', login: 'jdoe' }, { patch: () => gate.promise });
+    const h = await onAccess(server);
+    try {
+      await plan(h, 'ghe-com');
+      await h.type(HOST_FIELD, 'acme.ghe.com');
+      await h.click('.sa-cp-move-go');                         // the save is out, agreeing to sign @jdoe out
+      h.field(HOST_FIELD).focus();
+      await h.type(HOST_FIELD, 'other.ghe.com');               // the person moves on: that save is overtaken
+      Object.assign(server.st.copilot, c.now);                 // another tab changed the sign-in meanwhile
+      gate.resolve(CHANGED); await h.settle();
+      c.check(h);
+      assert.equal(h.doc.activeElement, h.field(HOST_FIELD), 'the focus stays in the host field');
+      assert.equal(h.field(HOST_FIELD).value, 'other.ghe.com');
+      assert.deepEqual(copilotWrites(h), [SAVE], 'no sign-in started');
+    } finally { h.close(); }
+  } })));
+});
+
 test('Model access › Copilot: the broker keeps the sign-in, so no Plan, host or save', async () => {
   const providers = { ...BROKER('set'), copilot: ON_TENANT };
   const h = await open({ entry: 'fix', step: 'access', providers });

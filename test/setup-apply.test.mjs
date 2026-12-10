@@ -751,6 +751,18 @@ test('commit refuses when a written key changed on disk since plan', async () =>
   assert.equal(read().pipelineCostLimitUsd, 9);
 });
 
+test('commit refuses a host move planned while signed out once a Copilot sign-in landed since plan, so Apply drops no sign-in', async () => {
+  seed({ providers: { copilot: { accountType: 'individual' } } });
+  const { deps, writes } = fakeDeps();
+  const plan = await planSetupApply({ access: { copilot: { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' } } }, deps);
+  assert.deepEqual(plan.written, ['providers']);                 // nobody was signed in at plan, so the move was allowed
+  const signedIn = { accountType: 'individual', githubToken: 'gho_test', login: 'ada' };
+  seed({ providers: { copilot: signedIn } });                    // a device sign-in in another tab finished in between
+  await assert.rejects(commitSetupPlan(plan, deps), (e) => e instanceof SetupConflictError && e.keys[0] === 'providers');
+  assert.deepEqual(writes, []);
+  assert.deepEqual(read().providers.copilot, signedIn);
+});
+
 test('label pins: provider labels match Models › Providers, login labels match the card', async () => {
   const { PROVIDER_LABELS: viewLabels } = await import('../ui/public/bridge-view.mjs');
   assert.deepEqual({ ...PROVIDER_LABELS }, viewLabels);

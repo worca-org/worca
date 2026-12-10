@@ -429,9 +429,9 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     applying: false, early: [], job: null, results: new Map(), body: null, done: null, error: '', errField: null, pollT: null, pollFails: 0, passT: null,
     // Model access › Copilot: cpFlow the device code on screen, cpT its poll timer, cpSeq a generation counter that drops an
     // answer a plan or host change, Cancel or a newer sign-in has overtaken, cpBusy a save or a login start in flight,
-    // cpWriting a save or sign-out that can change the sign-in (the dialog does not close meanwhile), cpSavedLine the line
-    // once a plan or host was saved ahead of Apply (it takes effect at once, like the network apply on Next).
-    cpFlow: null, cpT: null, cpSeq: 0, cpBusy: false, cpWriting: false, cpSavedLine: '', cpSwitch: false, copilotModels: [], copilotModelsAsked: false, expanded: false, more: false, hadLogin: false, retryLogin: null, note: '', sharing: false, team: null,
+    // cpWriting a save or sign-out that can change the sign-in (the dialog does not close meanwhile), cpSavedHost the
+    // GitHub host once a plan or host was saved ahead of Apply (it takes effect at once, like the network apply on Next).
+    cpFlow: null, cpT: null, cpSeq: 0, cpBusy: false, cpWriting: false, cpSavedHost: '', cpSwitch: false, copilotModels: [], copilotModelsAsked: false, expanded: false, more: false, hadLogin: false, retryLogin: null, note: '', sharing: false, team: null,
     // Network applies on Next (a network-only apply): netJob while it runs; netRetry { fromStep, body, login } after
     // a failed step; netPending what a Retry would resend; netSaved the line once it is saved.
     netJob: false, netRetry: null, netPending: null, netSaved: '',
@@ -833,7 +833,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
         }
         const on = copilotBlockHost(pv.copilot);   // where a sign-in lives: the saved host
         if (!on) box.append(el('p', 'hint sa-cp-nohost', 'No valid GHE.com host is saved.'));
-        if (S.cpSavedLine) box.append(el('p', 'hint sa-cp-saved', `${S.cpSavedLine} It stays saved if you close setup.`));
+        if (cpSavedLine()) box.append(el('p', 'hint sa-cp-saved', `${cpSavedLine()} It stays saved if you close setup.`));
         if (a.copilotConnected) {
           // A plan or host that moves the sign-in to another GitHub host asks first (the server signs the account out in
           // the same write); otherwise Use another account: sign out (the endpoint Models › Providers uses), then the
@@ -1016,7 +1016,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     const labelOf = (() => { const all = [...S.saved.catalog, ...pendingCopilotModels(S.copilotModels)]; return (id) => all.find((m) => m.id === id)?.label || id; })();
     for (const r of diffRows(S.saved, S.answers, { detect: S.detect })) {
       // Saved ahead of Apply: the network on Next, a Copilot plan or host at Sign in.
-      const early = !r.changed && !!({ network: S.netSaved, access: S.cpSavedLine })[r.group];
+      const early = !r.changed && !!({ network: S.netSaved, access: cpSavedLine() })[r.group];
       if (entry !== 'first' && !r.changed && !early) continue;
       const tr = el('tr'); tr.dataset.group = r.group;
       const what = el('td', 'sa-review-what'); what.append(el('div', 'sa-review-name', r.label));
@@ -1150,7 +1150,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
   }
 
   /** What this dialog already saved ahead of Apply, in words; '' when nothing. */
-  const savedAhead = () => [S.netSaved, S.cpSavedLine].filter(Boolean).join(' ');
+  const savedAhead = () => [S.netSaved, cpSavedLine()].filter(Boolean).join(' ');
   /** Finish with nothing to apply: the same ready screen, on the last step with no rows. */
   function finishNothing() {
     S.done = { ok: true, retry: null }; S.step = 'apply'; S.error = ''; S.errField = null;
@@ -1231,6 +1231,12 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     guard.markClean();
   }
 
+  /**
+   * The line for a Copilot plan or host this dialog saved ahead of Apply. '' when it saved none, or when the saved
+   * host is another one since (another tab or the CLI moved it): the line then names a host nothing is saved on.
+   */
+  const cpSavedLine = () => (S.cpSavedHost && copilotBlockHost(S.saved?.providers?.copilot) === S.cpSavedHost ? `GitHub Copilot is saved on ${S.cpSavedHost}.` : '');
+
   /** Move values of S.opened, the baseline "changed" compares with: for what is saved already. */
   function rebase(access) {
     const base = JSON.parse(S.opened); Object.assign(base.access, access); S.opened = JSON.stringify(base);
@@ -1307,21 +1313,29 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
   // The server's rule refused the host on screen: say so on the field. Nothing is sent.
   function refuseHost() { S.error = GHE_HOST_LINE; S.errField = HOST_FIELD; paint(); }
 
-  /** Show the sign-in a re-read found (another tab or the CLI changed it): a pick on another host then asks about it. */
-  function showSignIn(providers) {
+  /**
+   * Show the sign-in a re-read found (another tab or the CLI changed it): a pick on another host then asks about it.
+   * `asked` false: the answer to a request the person has since moved on from, so the focus stays where they are.
+   */
+  function showSignIn(providers, { asked = true } = {}) {
     S.provSeq++; S.saved.providers = providers; S.cpSwitch = false;
     followSavedCopilot(); syncCopilotSignIn();
     paint();
-    body.querySelector('.sa-cp-move-cancel')?.focus();   // a question takes the focus, on its safe answer
+    if (asked) body.querySelector('.sa-cp-move-cancel')?.focus();   // a question takes the focus, on its safe answer
   }
 
-  /** After a 409 COPILOT_SIGN_IN_CHANGED (the server changed nothing): read who is signed in now and show it. */
-  async function rereadSignIn(refusal) {
+  /**
+   * After a 409 COPILOT_SIGN_IN_CHANGED (the server changed nothing): read who is signed in now and show it. `seq` is
+   * the caller's generation: what was read is the server's truth either way, but an overtaken request's refusal is not
+   * shown and takes no focus.
+   */
+  async function rereadSignIn(refusal, seq) {
     const r = await call('/api/providers');
     if (closed || !r.ok) return false;
     S.cpBusy = false;
-    showSignIn(r.data);
-    if (!S.answers.access.copilotConnected) { S.error = refusal; paintFoot(); }   // nothing new to show: say why
+    const asked = seq === S.cpSeq;   // read before showSignIn: following a moved host bumps cpSeq
+    showSignIn(r.data, { asked });
+    if (asked && !S.answers.access.copilotConnected) { S.error = refusal; paintFoot(); }   // nothing new to show: say why
     return true;
   }
 
@@ -1344,7 +1358,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     const r = await call('/api/providers/copilot/logout', { method: 'POST', body: { agreedSignOut: named } });
     S.cpWriting = false;
     if (closed) return;
-    if (r.data?.code === SIGN_IN_CHANGED && await rereadSignIn(r.data.error)) return;
+    if (r.data?.code === SIGN_IN_CHANGED && await rereadSignIn(r.data.error, seq)) return;
     if (closed) return;
     S.cpBusy = false;
     if (!r.ok) { if (seq === S.cpSeq) S.error = r.data?.error || "Couldn't sign out of GitHub Copilot"; paint(); return; }
@@ -1410,14 +1424,14 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     const r = await call('/api/providers/copilot', { method: 'PATCH', body: { ...copilotPlanBody(a), agreedSignOut } });
     S.cpWriting = false;
     if (closed) return false;
-    if (r.data?.code === SIGN_IN_CHANGED && await rereadSignIn(r.data.error)) return false;
+    if (r.data?.code === SIGN_IN_CHANGED && await rereadSignIn(r.data.error, seq)) return false;
     if (closed) return false;
     if (!r.ok || !isRecord(r.data?.copilot)) {
       if (seq === S.cpSeq) { S.error = r.data?.error || "Couldn't save the GitHub Copilot plan"; S.errField = tenant && HOST_REFUSAL.test(r.data?.error || '') ? HOST_FIELD : null; }
       return false;
     }
     S.provSeq++; S.saved.providers = r.data;   // the server's truth, even when this save was overtaken meanwhile
-    S.cpSavedLine = `GitHub Copilot is saved on ${host}.`;
+    S.cpSavedHost = host;
     // Saved, so no longer a change to discard (a pick made while the save was out still is one).
     const live = S.answers.access;
     rebase(seq === S.cpSeq ? { copilotAccount: live.copilotAccount, copilotHost: live.copilotHost } : savedCopilotAnswers(r.data));
@@ -1441,7 +1455,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     if (from !== to && cp.connected) { S.cpBusy = false; showSignIn(read.data); return; }
     if (from === to && copilotBlockHost(S.saved.providers?.copilot) !== to) {
       // Moved to this host elsewhere: what the dialog knew about the sign-in belonged to the old host.
-      S.saved.providers = read.data; syncCopilotSignIn();
+      S.provSeq++; S.saved.providers = read.data; syncCopilotSignIn();
       // The pick is what is saved now, so it is nothing to discard.
       if (a.copilotAccount === savedCopilotAnswers(read.data).copilotAccount) rebase({ copilotAccount: a.copilotAccount, copilotHost: a.copilotHost });
       if (a.copilotConnected) { S.cpBusy = false; paint(); return; }   // signed in there already: no new code
