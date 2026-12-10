@@ -2,7 +2,7 @@
 name: chat-outside-run-sources
 description: Which runs carry outside (tracker / forge) text and which chat tools return it; read before changing the chat's C2 "read outside" mark or any run-trust rule.
 paths: src/shared/chat-run-start.mjs, src/core/ask/tools.mjs, src/core/ask/turn.mjs, ui/routes/chat/run-events.mjs
-updated: 2026-12-10T19:39:08.769Z
+updated: 2026-12-10T19:42:36.287Z
 author: Denislav Prinov
 ---
 
@@ -53,7 +53,8 @@ model), so judge the wake's own text right before `start(...)`. Sequence wakes (
 `pipelineId`.
 
 **Where the rule lives now** (built 2026-12-10): `src/shared/chat-run-start.mjs` (`RUN_READER_TOOLS`, `runReaderId`,
-`runRowFromOutside`), the DB side in `src/core/ask/outside-runs.mjs` (`runFromOutside`, `chatReadOutside`,
+`RUN_COPY_TOOLS` + `runReaderIds` for `show_files`' run ids, `runRowFromOutside` following `rerun_of`, `roundOf` and
+`resolves`; a stored run read whose input was clipped counts), the DB side in `src/core/ask/outside-runs.mjs` (`runFromOutside`, `chatReadOutside`,
 `markIfRunFromOutside`). Every "read outside before" verdict (server `outsideBefore`, tool-deps `startVerdict`, the
 widget press) must call `chatReadOutside`, never the two-argument `threadReadOutside`, or stored run reads are missed.
 
