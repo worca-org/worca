@@ -2,7 +2,7 @@
 name: chat-widgets-groups-rig-traps
 description: Fixture traps of test/ui-chat-widgets-groups.test.mjs's rig (the column beside a chat): Plans cards on ended runs, the fold's children pins, refollow timing; an
 paths: test/ui-chat-widgets-groups.test.mjs, ui/public/chat/widgets-column.mjs, ui/public/chat/run-card-facts.mjs, ui/public/chat/run-card-view.mjs, ui/public/chat/widget-card.mjs, ui/public/chat/chat-run-cards.css, ui/public/chat/chat-widgets.css, tools/verify-chat-layout-cdp.mjs
-updated: 2026-12-11T12:29:48.180Z
+updated: 2026-12-11T12:48:30.774Z
 author: Denislav Prinov
 ---
 
@@ -40,3 +40,11 @@ Found on the chat widgets fixes run (Task 2, the fold, 2026-12-11).
   a "tops within 6px" check is red on a correct card.
 - **The side column slides in:** a sheet measured right after `#topnav-ask` read 316px wide with 284px cards (320 and
   288 once open). Wait for the column's full width before measuring the sheet.
+- **The proof's gallery never draws the run line:** every `GALLERY` fixture passes `line: null`. For cards with real
+  lines, build RunCards in node (`runModel`, `runLine`, `lineEndFor` + `runCardOf` over
+  `test/helpers/run-line-fixtures.mjs` `moment(n)`: 3 = working, 7 = ready; `moment(4)` with status and last step
+  `error`, `active = []` = failed with a `failed` wait), serialise them and paint them in the page.
+- **Comparing against a design board:** a board `template.html` opened by file:// draws text about 10% narrower than
+  the app (22px "Merged" is 74.5px there, 83px in the app). Compare vertical offsets and fixed sizes, not text widths
+  or where lines wrap. A board's "today" and "proposed" columns can share a simplified drawing (the run line's bar).
+  Such a part is not a target of the change; diff the two columns before calling a gap a defect.
