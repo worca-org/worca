@@ -138,9 +138,6 @@
 .reuse-task{margin:8px 0 0;}
 .reuse-task .link-btn{font-size:12px;}
 #start-btn-clock[hidden],#start-btn-play[hidden]{display:none;}
-/* a proposal Ask Worca scheduled (propose_run when / every): the line above the footer */
-.ask-card-sched-proposed{margin:0 18px 12px;padding:10px 12px;border-radius:var(--r-sm);background:var(--canvas-2);border:1px solid var(--line);}
-.ask-card-sched-proposed .link-btn{font-size:12px;}
 /* a run card whose task is a tracker task (propose_run source): the reference instead of the brief */
 .ask-card-task{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:11px 13px;border:1px solid var(--line);border-radius:var(--r-ctrl);background:var(--canvas-2);font-size:13px;}
 .ask-card-task .badge{letter-spacing:0;text-transform:none;font-family:var(--mono);font-size:11px;font-weight:600;color:var(--ink-2);}

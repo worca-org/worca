@@ -190,10 +190,10 @@ test('Gemini CLI and Qwen Code: step slots only, like Cursor', () => {
 test('pr.open: project > team default > none; no user layer (settings.json is ignored)', () => {
   const doc = (fields) => writeTeamPolicyPrefs(projectKey(dir), { present: true, docKnown: true, slug: 'acme/cascade', headSha: 'abc1234', delegateTo: null, doc: { ...TEAM_DOC, fields }});
   assert.deepEqual(pick(resolveSetting('pr.open', { projectDir: dir })), { value: 'none', source: 'default' });
-  assert.deepEqual(pick(resolveSetting('pr.slices', { projectDir: dir })), { value: 'each', source: 'default' });
-  doc({ 'pr.open': { kind: 'default', value: 'ready' }, 'pr.slices': { kind: 'default', value: 'one' } });
+  // Plan 08: pr.slices left the registry; a resolve of it is an unknown setting.
+  assert.throws(() => resolveSetting('pr.slices', { projectDir: dir }), /unknown setting "pr\.slices"/);
+  doc({ 'pr.open': { kind: 'default', value: 'ready' } });
   assert.deepEqual(pick(resolveSetting('pr.open', { projectDir: dir })), { value: 'ready', source: 'team' });
-  assert.deepEqual(pick(resolveSetting('pr.slices', { projectDir: dir })), { value: 'one', source: 'team' });
   writeUser({ pr: { open: 'draft' } });
   assert.equal(resolveSetting('pr.open', { projectDir: dir }).source, 'team', 'a user layer never applies');
   writeProjectRow({ extra: { settings: { pr: { open: 'draft' } } } });

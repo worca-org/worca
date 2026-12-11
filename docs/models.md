@@ -148,7 +148,7 @@ A model pick can name the harness it runs on: `engine` beside `model` (`claude`,
 - **Start checks cover every harness the run uses:** sign-in, the credential broker, the guardrail rules each can hold,
   MCP servers and the capability lines, each naming its steps on a mixed run (`engine codex (Plan): …`), all before the
   run exists.
-- **A pin is set.** A Settings step slot and Care's model fill skip a step whose workflow pick names a harness; a
+- **A pin is set.** A Settings step slot skips a step whose workflow pick names a harness; a
   workflow pick without one ranks below them, as before.
 - **One harness per remote run and per Auto run.** Picking E2B or Docker for a run whose steps use more than one
   harness is refused: pick Local. A saved remote default runs such a run locally and says why. An Auto run drops a pin
@@ -390,7 +390,7 @@ them: you only set a model elsewhere to override a role.
 |---|---|---|
 | Deep thinking | `deep` | Plans and reviews: the Plan, Plan review, Refine plan, Review implementation, Deck review and Bug Root Cause steps, Away mode's decider (`nightMode.deciderModel`), the Design page's lead (`designLead`) and the Workflow-test judge (an example with no checking model of its own) |
 | Everyday tasks | `everyday` | Every other step, Chat (`askModels`; an empty one starts on Everyday's Worca default), Pinpoint (Chat's model, at its own effort), Agent generation (`agentGenModel`), the Requirements interview (`requirementsInterview`), Claude's Auto classifier (`autoWorkflowModel`), the Workspace scan (`workspaceScan`, the scan agent; it surveys every member and writes the cross-project synthesis) and Design builders (`designBuilder`) |
-| Quick jobs | `quick` | Chat's next-message suggestions, Titles (`titleModel`), PR comment triage, PR description (`prDescriptionModel`), Run overview, Memory defragment (`memoryDefrag`, including its step), Run naming (`namingModel`), Automation triage, Command summaries (`commandSummaryModel`), Refiner (`guideModel`) and every other `utilityModels.<engine>.*` job, Codex's Auto classifier included (not `secondOpinion`, which has no role) |
+| Quick jobs | `quick` | Chat's next-message suggestions, Titles (`titleModel`), PR comment triage, PR description (`prDescriptionModel`), Run overview, Memory defragment (`memoryDefrag`, including its step), Run naming (`namingModel`), Automation triage, Command summaries (`commandSummaryModel`) and every other `utilityModels.<engine>.*` job, Codex's Auto classifier included (not `secondOpinion`, which has no role) |
 
 Each role tile on Models › Jobs lists these jobs as its **Covers:** line, from the same table the jobs resolve with
 (`src/shared/model-jobs.mjs`). An empty role runs Worca's default for it on Claude Code and Codex; when that cannot run
@@ -497,16 +497,14 @@ that decides) is not list-priced in Design's cost estimate.
 
 The built-in workflows name no model. Each model they used to pin is now a
 factory default you can change on Models › Jobs. The helper jobs show theirs as
-"(default)" until you set your own; the two step rows show your role, because
-their factory default applies to role reviews only:
+"(default)" until you set your own; the Plan Review step row shows your role, because
+its factory default applies to role reviews only:
 
 | Where you set it | Used by | Factory default |
 |---|---|---|
-| Models › Jobs › Steps › Plan Review | role reviews of a plan (Shaper's Plan Review step) | Sonnet 5.5 · medium |
-| Models › Jobs › Steps › Requirements Review | role reviews of the requirements (Shaper with requirements first) | Sonnet 5.5 · medium |
-| Models › Jobs › Helper jobs › Second-opinion reviewer | the one role a role review names as its second opinion (Shaper's Product reviewer) | Opus 5.5 · medium |
+| Models › Jobs › Steps › Plan Review | role reviews of a plan (a Plan Review step that declares roles) | Sonnet 5.5 · medium |
+| Models › Jobs › Helper jobs › Second-opinion reviewer | the one role a role review names as its second opinion | Opus 5.5 · medium |
 | Models › Jobs › Helper jobs › Memory defragment | the Memory defragment run | Sonnet 5 |
-| Models › Jobs › Helper jobs › Refiner | the quick check of a Shaper prompt in the chat composer (`shaperSmallRuns`) | your Quick jobs role (else Haiku 5.5) |
 | Settings › Runs › Workspaces | the workspace scan | on Claude Code: your Everyday tasks role (else Sonnet 5 · medium), project agents `sonnet` · medium; on another engine: the engine's Workspace scan helper slot, then its Everyday tasks role, then its Worca default, else the scan asks for a model, and the project agents run on the scan model |
 
 **Which engine a workspace scan runs on.** The wizard, the pick-a-model window and Settings › Runs › Workspaces
@@ -527,7 +525,7 @@ takes the Quick jobs role first, and the workspace scan the Everyday tasks role 
 **Second-opinion reviewer** (`secondOpinionModel` on Claude, a `{ model, effort }`
 pair; `utilityModels.codex.secondOpinion` on Codex) is a helper job of its own.
 A role review names its second opinion with `roleReview.secondOpinion: "<role key>"`
-(Shaper names `product`), and that role runs on this model, so one reviewer
+(for example `product`), and that role runs on this model, so one reviewer
 always judges on another model than its step. It is set per user only and has
 no role: from a role it would land on its step's model again.
 
@@ -559,8 +557,7 @@ curl -X POST http://localhost:4317/api/settings -H 'Content-Type: application/js
   -d '{ "secondOpinionModel": { "model": "claude-opus-5-5", "effort": "high" } }'
 ```
 
-`null` clears it. A saved copy of Shaper made before this change keeps the
-models it was saved with and does not name a second opinion.
+`null` clears it.
 
 ## Providers
 
@@ -866,18 +863,6 @@ free model touching only the pipeline steps. Command summaries' redaction is bes
 (token shapes and `Bearer` values, not a `--password foo` flag), and the Summarise commands
 switch in Settings › Chat turns the job off. A changed Command summaries model applies to new
 commands within a minute, while lines already written stay until a restart.
-
-*Refiner* is the quick check of a Shaper prompt from the chat composer, made after you press Send, listed under Helper jobs only
-while the shaperSmallRuns flag is on (`shaperSmallRuns`). It takes a model and an effort, on the
-Claude Code tile only (`guideModel`, user-level); unset, it follows the Quick jobs role, else Worca's
-Quick default; when neither can run, Refiner makes no call. Change it at Models › Jobs › Helper jobs › Refiner: the composer's Refiner switch
-names the model in its tooltip and follows a save without a reload. Refiner is asked the prompt
-alone: no chat, no files, no role name and no tools, from an empty folder. It checks five things in
-the asker's wording, plain for Product, UX and Compliance and technical otherwise: who it is for,
-what they get, what starts it, its limits and how you know it worked. For each check it returns
-covered or one open question, plus a size of small, medium or large. A prompt over 8000 characters
-is not sent, and with the Refiner switch off nothing is sent. The check's wording follows the role picked in the
-composer's role picker. The composer makes no Refiner call before you press Send. The setting is stored as `guideModel`, and its API fields and error codes keep the `guide` name.
 
 The *Requirements interview* helper (the Requirements page's product briefs, code looks and interview
 rounds) runs on Claude only and is set per user. Unlike Memory defragment, it takes an effort without a
@@ -1581,23 +1566,12 @@ agent step (`propose_run` `nodes`), from the models the run's default harness ru
   and it is never treated as a free model. `list_models` and the chat's catalog
   show each model's vendor, tier, list price, free flag and prompt window; a user or plugin entry's
   own `cost` wins over the list price. Haiku 5.5's prompts over 100k tokens cost 5× its listed rates.
-- **On the card** the Agents section shows each pick beside the project's own setting
-  (*project: …*), marked **Chat** with the reason and the model's facts on hover; a row
-  carrying a pick or an edit has **Use project default** (*Use default* on a workspace card), and
-  **Reset to proposal** brings the picks back. Each row's model is the harness › provider › model picker (**inherit** is the workflow default; on a role row, the node's model): a pick names its harness, and the row's effort pills and its Sub-agents (Claude Code only) follow that harness. **Default harness** under Advanced is where every other step runs; changing it keeps the rows pinned to a harness, and a Start a step's harness refuses asks once for **Allow unguarded**. The section shows at every interface mode when the
-  card carries picks.
-- **The picks apply to that run only**, and so does any other change you make in a run card's
-  Agents section. **Start run** (or **Schedule…**: the scheduled run keeps them) sends them with the run
+- **On the card** a chip next to **Advanced** names the picks (*2 custom models*), and **Start** (or **Schedule · <when>**)
+  sends them. **Advanced** opens New run with the picks in its Agents section, to change or reset any of them first.
+- **The picks apply to that run only.** **Start** (or **Schedule**: the scheduled run keeps them) sends them with the run
   (`POST /api/run` `overlay.nodes`), which checks them again; each node must be an agent node of
   the workflow; each model must be in the catalog, run on the harness its pick names (else the run's default harness) and offer the effort,
-  and never writes the project's settings. Turn on **Save as project defaults** (project targets
-  only) to save the lane as the project's agent settings first, as before. A workspace card's
-  lane is editable for the run too; it names every pick outright, because the run merges them
-  over its primary member's settings, which the card does not show; an agent a workspace run
-  always fans out shows fan-out on and locked. A **Start run** while the Agents section loads
-  waits for it; one that could not load lists the picks and sends them as proposed. **Open in New run** asks
-  first whenever picks would stay behind: New run starts from the saved settings, so per-run
-  picks do not come along. The run page's model pill ends in *· this run* (*Picked for this run
+  and never writes the project's settings. The run page's model pill ends in *· this run* (*Picked for this run
   only* on hover) on a node that ran the model the picks set.
 - **Errors and warnings**: `nodes` is refused with Auto (`wf_auto`, which picks at start), the
   Memory defragment workflow (Settings › Memory owns its model) and a run on the Copilot engine
@@ -1624,10 +1598,9 @@ agent step (`propose_run` `nodes`), from the models the run's default harness ru
 
 A node can review as several independent reviewers at once: its config's `roleReview`
 declares the roles, and the run starts one slice per role, in parallel, each seeing only its
-own role. Their findings are merged into one file for the refiner (#990: independent reviewers
-are an engine capability, not Shaper's alone).
-A node saved with the older `roleReview: true` still reads as Shaper's plan review (perspectives
-picked per run, findings to Refine). Every node and role pick is cleaned in one place,
+own role. Their findings are merged into one file for the refiner (#990).
+A node saved with the older `roleReview: true` still reads as a plan review of the perspectives
+picked per run, with findings to Refine. Every node and role pick is cleaned in one place,
 `src/shared/graph/role-slots.mjs`; `test/model-pick-cleaner-single.test.mjs` guards it.
 
 ```json
@@ -1656,7 +1629,7 @@ picked per run, findings to Refine). Every node and role pick is cleaned in one 
   implementer's `fix`, as for a plain reviewer: a reviewer node opts in by config alone, with its
   wires unchanged. Each fix cycle is the next round of the same pass, and a role that was clean
   is skipped (its record is carried forward). The loop's cycle gate lists the roles' rows.
-  Shaper's Review ships this way, with `correctness`, `security` and `fit` (Project fit):
+  For example, with `correctness`, `security` and `fit` (Project fit):
 
   ```json
   { "roleReview": { "roles": [{ "key": "correctness", "label": "Correctness" },
@@ -1681,9 +1654,9 @@ picked per run, findings to Refine). Every node and role pick is cleaned in one 
   runs every role on the run's model.
 - **The record names what ran:** each role's review records the model and effort its slice
   ran on.
-- **Set them in the Chat run card** (Advanced › Agents): a node that declares roles gets one row
-  per role, labelled like `Plan Review · Architect`, with the model picker (**inherit**, *Node's model*, is no pick; a pick names its harness, and a pick without one runs on the node's harness) and effort pills. An edited row rides that run only, or becomes the project's default
-  with *Save as project defaults*. A workflow, the project config and a run overlay set them too.
+- **Set them in New run** (its Agents section; a Chat card's **Advanced** opens it with the card's picks): a node that declares roles gets one row
+  per role, labelled like `Plan Review · Architect`, with the model picker (**inherit**, *Node's model*, is no pick; a pick names its harness, and a pick without one runs on the node's harness) and effort pills. An edited row rides that run only.
+  A workflow, the project config and a run overlay set them too.
 - **A pick its harness cannot run is named, never dropped silently.** Its harness is the one it names, else the
   run's default (a node) or its node's (a role). The node or role runs on what the layers below give it, its record keeps the request as `wanted`, and the run
   page shows one warning per drop, logged and audited once at start:
@@ -1694,8 +1667,8 @@ picked per run, findings to Refine). Every node and role pick is cleaned in one 
     `runs Codex's default effort` (a node).
 
   Only the winning layer counts: a lower layer's pick that a higher one overrode never ran, so
-  it is not named. Worca's factory defaults (Shaper's Plan Review and Second-opinion reviewer
-  models, for example, see [Built-in workflows take their models from the Models page](#built-in-workflows-take-their-models-from-the-models-page))
+  it is not named. Worca's factory defaults (the Plan Review and Second-opinion reviewer
+  models, see [Built-in workflows take their models from the Models page](#built-in-workflows-take-their-models-from-the-models-page))
   are recorded as `wanted` but never warned about: they are nobody's pick. A saved workflow's
   own models are, so they warn.
 - **A usage limit during a role names the role's connection.** If a role runs on a provider

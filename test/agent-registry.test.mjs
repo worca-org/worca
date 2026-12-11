@@ -9,7 +9,7 @@ import { loadAgentRegistry, registryToSteps, normalizeMeta, collectDomains } fro
 import { AGENT_STEPS } from '../src/core/config.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-test('loadAgentRegistry returns all shipped agents (10 coding + 8 presentation + 4 workspace + 2 architecture + 8 video)', () => {
+test('loadAgentRegistry returns all shipped agents (10 coding + 8 presentation + 4 workspace + 2 architecture + 8 video + 3 planning)', () => {
   const reg = loadAgentRegistry();
   assert.deepEqual(
     Object.keys(reg).sort(),
@@ -17,18 +17,18 @@ test('loadAgentRegistry returns all shipped agents (10 coding + 8 presentation +
       'decomposer', 'implementer', 'manualTestsChecklist', 'manualWebUiTesting', 'memoryDefragmenter',
       'planReviewer', 'planner',
       'promoCapture', 'promoExplorer', 'promoMascot', 'promoReview', 'promoScenes', 'promoSetup', 'promoVoice', 'promoWriter',
-      'refiner', 'requirementsDrafter', 'requirementsRefiner', 'requirementsReviewer', 'reviewer', 'testWriter', 'workspaceReviewer', 'workspaceScanner',
-      'workspaceSynthesizer', 'workspaceUsageMapper'].concat('featureVerifier').sort(),
+      'refiner', 'reviewer', 'testWriter', 'workspaceReviewer', 'workspaceScanner',
+      'workspaceSynthesizer', 'workspaceUsageMapper'].concat('planSizer', 'planWriter', 'planSweep').sort(),
   );
-  assert.equal(Object.keys(reg).length, 37);
-  // The four workspace agents are scope:'workspace-only'; the other 33 are 'project'.
+  assert.equal(Object.keys(reg).length, 36);
+  // The four workspace agents are scope:'workspace-only'; the other 32 are 'project'.
   const projectScoped = Object.values(reg).filter((m) => m.scope !== 'workspace-only').map((m) => m.key).sort();
   assert.deepEqual(projectScoped,
     ['architect', 'architectSetup', 'clarify', 'deckAudit', 'deckBuilder', 'deckClarify', 'deckExport', 'deckNarrative', 'deckOutputs', 'deckReviewer', 'deckSystem',
       'decomposer', 'implementer', 'manualTestsChecklist', 'manualWebUiTesting', 'memoryDefragmenter',
       'planReviewer', 'planner',
       'promoCapture', 'promoExplorer', 'promoMascot', 'promoReview', 'promoScenes', 'promoSetup', 'promoVoice', 'promoWriter',
-      'refiner', 'requirementsDrafter', 'requirementsRefiner', 'requirementsReviewer', 'reviewer', 'testWriter'].concat('featureVerifier').sort());
+      'refiner', 'reviewer', 'testWriter'].concat('planSizer', 'planWriter', 'planSweep').sort());
 });
 
 test('normalizeMeta.domain: default general, sentinel shared, malformed→general, valid kebab passes', () => {
@@ -38,6 +38,16 @@ test('normalizeMeta.domain: default general, sentinel shared, malformed→genera
   assert.equal(normalizeMeta({ ...base, domain: 'Marketing!' }).domain, 'general'); // malformed
   assert.equal(normalizeMeta({ ...base, domain: 'financing' }).domain, 'financing'); // valid
   assert.equal(normalizeMeta({ ...base, domain: 'a'.repeat(40) }).domain, 'general'); // too long (>32)
+});
+
+test('the registry keeps writesProject: false from a sidecar; the three planning agents carry it', () => {
+  const raw = { metaVersion: 2, key: 'notes', displayName: 'Notes', runnerType: 'producer', order: 9,
+    inputs: [{ id: 'task', type: 'md' }], outputs: [{ id: 'notes', type: 'md', filename: 'notes.md' }] };
+  assert.equal(normalizeMeta({ ...raw, writesProject: false }).writesProject, false);
+  assert.equal('writesProject' in normalizeMeta(raw), false, 'absent stays absent');
+  assert.equal('writesProject' in normalizeMeta({ ...raw, writesProject: true }), false);
+  const reg = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
+  assert.deepEqual(Object.values(reg).filter((m) => m.writesProject === false).map((m) => m.key).sort(), ['planSizer', 'planSweep', 'planWriter']);
 });
 
 test('collectDomains: ordered unique, general pinned last, shared excluded from headers', () => {
@@ -58,18 +68,20 @@ test('registry insertion order follows .order ascending', () => {
   // clarify (order 0) sorts first; the scan's workspaceScanner (0.5), workspaceUsageMapper (0.6) and
   // workspaceSynthesizer (0.7) sort next; workspaceReviewer (order 4.5) sorts between reviewer (4) and
   // manualTestsChecklist (5). The architecture pair (architectSetup 63, architect 64) follows, and
-  // the promo video crew (70–77, in workflow order) sorts last.
+  // the promo video crew (70–77, in workflow order) follows, then the requirements stage (78–82); the three
+  // planning agents (83–85) sort last.
   assert.deepEqual(Object.keys(reg), [
     'clarify', 'workspaceScanner', 'workspaceUsageMapper', 'workspaceSynthesizer', 'planner', 'refiner', 'decomposer', 'implementer', 'reviewer', 'workspaceReviewer',
     'manualTestsChecklist', 'manualWebUiTesting', 'planReviewer', 'memoryDefragmenter',
     'deckClarify', 'deckNarrative', 'deckSystem', 'deckBuilder', 'deckAudit', 'deckReviewer', 'deckExport', 'deckOutputs',
     'architectSetup', 'architect',
     'promoSetup', 'promoVoice', 'promoExplorer', 'promoWriter', 'promoCapture', 'promoMascot', 'promoScenes', 'promoReview',
-    'requirementsDrafter', 'requirementsReviewer', 'requirementsRefiner', 'testWriter', 'featureVerifier',
+    'testWriter',
+    'planSizer', 'planWriter', 'planSweep',
   ]);
 });
 
-test('registryToSteps: 33 project steps with labels, fanOut and questions flags, equal to AGENT_STEPS', async () => {
+test('registryToSteps: 32 project steps with labels, fanOut and questions flags, equal to AGENT_STEPS', async () => {
   const steps = registryToSteps(loadAgentRegistry());
   await checkRows([
     { name: 'registryToSteps matches the legacy AGENT_STEPS for the original 4', run: () => {
@@ -88,7 +100,7 @@ test('registryToSteps: 33 project steps with labels, fanOut and questions flags,
       assert.deepEqual(steps, AGENT_STEPS);
     } },
     { name: 'registryToSteps appends the new agents with their display names', run: () => {
-      assert.equal(steps.length, 33);
+      assert.equal(steps.length, 32);
       assert.deepEqual(steps[0], { key: 'clarify', label: 'Clarify', fanOut: true, asksQuestions: true, questionsLocked: true, questionsDefault: true });
       assert.deepEqual(steps[3], { key: 'decomposer', label: 'Decompose', fanOut: true, asksQuestions: true, questionsLocked: false, questionsDefault: false });
       assert.deepEqual(steps[6], { key: 'manualTestsChecklist', label: 'Manual Tests Checklist', fanOut: false, asksQuestions: true, questionsLocked: false, questionsDefault: false });
@@ -102,12 +114,18 @@ test('registryToSteps: 33 project steps with labels, fanOut and questions flags,
         ['deckClarify', 'deckNarrative', 'deckSystem', 'deckBuilder', 'deckAudit', 'deckReviewer', 'deckExport', 'deckOutputs',
           'architectSetup', 'architect',
           'promoSetup', 'promoVoice', 'promoExplorer', 'promoWriter', 'promoCapture', 'promoMascot', 'promoScenes', 'promoReview',
-          'requirementsDrafter', 'requirementsReviewer', 'requirementsRefiner', 'testWriter', 'featureVerifier']);
+          'testWriter',
+          'planSizer', 'planWriter', 'planSweep']);
       assert.deepEqual(steps[18], { key: 'architectSetup', label: 'C4: setup', fanOut: false, asksQuestions: true, questionsLocked: true, questionsDefault: true });
       assert.deepEqual(steps[19], { key: 'architect', label: 'C4: architect', fanOut: true, asksQuestions: false, questionsLocked: false, questionsDefault: false });
       assert.deepEqual(steps[20], { key: 'promoSetup', label: 'Promo: setup', fanOut: false, asksQuestions: true, questionsLocked: true, questionsDefault: true });
       assert.deepEqual(steps[23], { key: 'promoWriter', label: 'Promo: script', fanOut: false, asksQuestions: true, questionsLocked: false, questionsDefault: true });
       assert.deepEqual(steps[26], { key: 'promoScenes', label: 'Promo: scenes', fanOut: true, asksQuestions: false, questionsLocked: false, questionsDefault: false });
+      assert.deepEqual(steps.slice(-3), [
+        { key: 'planSizer', label: 'Split', fanOut: true, asksQuestions: true, questionsLocked: false, questionsDefault: true },
+        { key: 'planWriter', label: 'Plan', fanOut: true, asksQuestions: false, questionsLocked: false, questionsDefault: false },
+        { key: 'planSweep', label: 'Sweep', fanOut: true, asksQuestions: true, questionsLocked: false, questionsDefault: true },
+      ]);
     } },
   ]);
 });
@@ -133,7 +151,7 @@ test('exactly the loop sources carry a verdict, and each declares both arms', ()
   const reg = loadAgentRegistry();
   const withVerdict = Object.values(reg).filter((m) => m.verdict).map((m) => m.key).sort();
   assert.deepEqual(withVerdict, ['deckAudit', 'deckExport', 'deckReviewer', 'manualWebUiTesting', 'planReviewer', 'promoReview', 'refiner',
-    'requirementsRefiner', 'requirementsReviewer', 'reviewer', 'workspaceReviewer']);
+    'reviewer', 'workspaceReviewer']);
   for (const m of Object.values(reg)) {
     if (m.runnerType === 'verifier') assert.ok(m.verdict, `${m.key} verifier declares a verdict`);
     if (!m.verdict) continue;

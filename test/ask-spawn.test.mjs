@@ -266,6 +266,19 @@ test('web on: native WebFetch/WebSearch stay denied and never allowed, and the w
   ]);
 });
 
+test('buildMcpConfig adds the switch and the origin only when given', () => {
+  const at = (more) => buildMcpConfig({ homeBase: '/h', threadId: 'ask_00000001', serverPath: '/s.mjs', env: {}, ...more }).mcpServers.worca.env;
+  assert.deepEqual(at({}), { WORCA_HOME: resolve('/h'), WORCA_ASK_THREAD_ID: 'ask_00000001' }, 'absent by default');
+  assert.deepEqual(at({ widgets: false, turnOrigin: null }), at({}));
+  assert.equal(at({ widgets: true }).WORCA_ASK_WIDGETS, '1');
+  assert.ok(!('WORCA_ASK_TURN' in at({ widgets: true })));
+  assert.equal(at({ turnOrigin: 'event' }).WORCA_ASK_TURN, 'event');
+  assert.ok(!('WORCA_ASK_WIDGETS' in at({ turnOrigin: 'event' })), 'the origin rides every turn, the switch only when the server gives the turn widgets');
+  const relay = buildMcpConfig({ homeBase: '/h', threadId: 'ask_00000001', serverPath: '/s.mjs', env: {}, widgets: true, turnOrigin: 'person',
+    relay: { url: 'http://127.0.0.1:1/api/ask/relay', token: 'tok' } }).mcpServers.worca.env;
+  assert.deepEqual(relay, { WORCA_ASK_RELAY_TOKEN: 'tok', WORCA_ASK_THREAD_ID: 'ask_00000001' }, 'the relay child forwards lines only');
+});
+
 test('buildMcpConfig: unchanged without web; WORCA_ASK_WEB with web, never the key value (M1: the json sits in the chat cwd)', () => {
   const plain = buildMcpConfig({ homeBase: '/h', threadId: 't', serverPath: '/s.mjs', env: {} });
   assert.ok(!('WORCA_ASK_WEB' in plain.mcpServers.worca.env));
@@ -333,8 +346,8 @@ const REG = () => ({
 const EMPTY = () => ({ servers: {}, env: {}, secretValues: [], grants: [], disallowedTools: [], copies: [], skipped: [], skippedTools: [], sets: [] });
 
 test('§9.3 sandboxNote: today\'s two notes byte for byte without copies; with copies the network sentence names them', () => {
-  assert.equal(sha(sandboxNote()), '655b1ddb591fcc66fb4b25af1e58c78d1e0968bb10653e0fb6bd0c4f24c3d66d', 'SANDBOX_NOTE (+ the draft/graph sentence)');
-  assert.equal(sha(sandboxNote({ web: true })), '08d6d0d1183dd2af282d176d6cfe60ffe53aa60e43fa3281541da3fa6362a6dc', 'SANDBOX_NOTE_WEB (+ the draft/graph sentence)');
+  assert.equal(sha(sandboxNote()), '8d2b7c5c2b74f3f48dcd80016735c02d48d0fab43b065027cbd62429e8acb99b', 'SANDBOX_NOTE (+ the draft/graph sentence, + propose_run_sequence 05-5)');
+  assert.equal(sha(sandboxNote({ web: true })), 'fa274509ee4cb361d0f27f70e4f2c46cd5916fde058a6749b5764e2b73c261b8', 'SANDBOX_NOTE_WEB (+ the draft/graph sentence, + propose_run_sequence 05-5)');
   assert.equal(sandboxNote({ web: false, copies: [] }), SANDBOX_NOTE);
   assert.equal(sandboxNote({ web: true, copies: [] }), SANDBOX_NOTE_WEB);
   const off = sandboxNote({ copies: ['jira', 'sentry_billing'] });

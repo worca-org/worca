@@ -105,7 +105,7 @@ body.tool-maxed .term-resize{display:none;}
 /* the header icon strip (chat and run pages) */
 .tool-icons{display:inline-flex;align-items:center;gap:2px;flex:none;}
 .tool-icon[aria-pressed="true"]{color:var(--ink);background:var(--hover);}
-.crp .tool-icons,.chat-page[data-host="dock"] .chat-tool-icons{display:none;}
+.chat-page[data-host="dock"] .chat-tool-icons{display:none;}
 /* An assistant's tab arrived while the panel was closed: a dot on its kind's icon (and the project page's opener) until the person opens the panel. */
 .tool-icon.has-dot,.term-opener.has-dot{position:relative;}
 .tool-icon.has-dot::after,.term-opener.has-dot::after{content:"";position:absolute;top:3px;right:3px;width:6px;height:6px;border-radius:50%;background:var(--blue-ink-strong);pointer-events:none;}
@@ -232,7 +232,3 @@ code .ask-file-link{font-family:inherit;}
 .tov-note,.tov-empty{margin:4px 6px 0;color:var(--ink-2);font-size:var(--fs-meta);}
 .tov-empty{margin:8px 6px;}
 .tov-body{padding:4px 6px 0;font-size:var(--fs-body);}
-/* The Run tab (tool-run.mjs): the Chat run panel's frame fills the tab, without the card it wears beside a new chat. */
-.tool-body[data-kind="run"] > .chat-panel{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;}
-.tool-body[data-kind="run"] > .chat-panel:focus{outline:none;}
-.tool-body[data-kind="run"] .crp-close{display:none;}   /* the tab's own × closes it; Open full page stays */

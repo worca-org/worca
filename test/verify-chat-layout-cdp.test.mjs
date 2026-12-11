@@ -14,10 +14,28 @@ test('verify:chat-layout keeps its #959 checks', () => {
     "every graph well is as wide as its card's content", 'the page has no horizontal overflow', 'scrollWidth - innerWidth',
     'revalidateWorkflowProposal', "'.ask-wfcard .gv-well .gv-world .node'", 'opens at 0.3x at its start edge', 'no well taller than its placed graph',
     'the transcript never scrolls sideways', 'tr.scrollWidth - tr.clientWidth', 'the transcript thumb is at least', 'above the minimum the thumb stays proportional',
-    'the hovered thumb fills out', "'Layout: wide answer'", "'Layout: long thread'", '--chat-scrollbar-w', 'scrollers inside the transcript stay native']) {
+    'the hovered thumb fills out', "'Layout: wide answer'", "'Layout: long thread'", '--chat-scrollbar-w', 'scrollers inside the transcript stay native',
+    // 02-3 Δ5: a chat with two widgets, the column at 1024 and 1440, the head's button to the chip and back.
+    'writeWidgetList(', 'readWidgetDoc(', "'Layout: widgets'",
+    'the widget chat holds two widgets', 'the widgets column takes 320px', 'the conversation keeps at least 480px beside the widgets',
+    // Chat flow C10-C12: the widget chat follows one working and one finished run, each its own run group, first.
+    // The finished one is a mock run whose Clarify question the proof answers (read from the server's hello frame).
+    'a chat following one working and one finished run', "'/api/answer'", '.pendingQuestion', 'store.linkRun(wg.id,', '.chat-widgets > .chat-run-group + .chat-run-group',
+    'the working one open, the finished one folded',
+    "'.chat-widgets-toggle'", 'a press on the head\'s Widgets button folds the column to the chip',
+    'the chip sits above the composer', 'a second press brings the column back',
+    // Chat flow C18: a run in the conversation is one line.
+    'the run is one line, and no large run card is drawn', '.rpc-run-line .rpc-line[data-line="started"]']) {
     assert.ok(src.includes(needle), needle);
   }
   assert.ok(!src.includes('--hide-scrollbars'), 'the proof needs classic scrollbars drawn');
+  // Only an Auto run reads the human-in-the-loop switch: on a saved workflow it never took the run past Clarify.
+  assert.ok(!src.includes('humanInLoop'), 'the proof answers the mock run; it does not lean on humanInLoop');
+  assert.doesNotMatch(src, /\.(?:chat|ask)-rc[ .-]/, 'no proof waits for the large run card (C18)');
+  assert.ok(!src.includes('the widgets column is 280px') && !src.includes('the widgets column is 336px'), 'the column takes 320px now');
+  // Widgets need no flag (plan Task 1, D18): the proof sets none, and the CLI's server serves the column as it is.
+  assert.doesNotMatch(src, /chatWidgets/, 'no Labs flag for the widgets');
+  assert.match(src, /const CARDLESS = \[[^\]]*'widgets'[^\]]*\]/, 'the widget chat has no message card');
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.match(pkg.scripts['verify:chat-layout'], /tools\/verify-chat-layout-cdp\.mjs/);
 });

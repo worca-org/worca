@@ -144,6 +144,8 @@ export function normalizeAgentMeta(raw, opts = {}) {
   if (raw.progressStage !== undefined && !PROGRESS_STAGE_SET.has(raw.progressStage)) {
     err(`progressStage must be one of ${PROGRESS_STAGES.join(', ')}`);
   }
+  // 07-3 C18.1 (S29): the agent never changes the project; optional, a boolean or nothing.
+  if (raw.writesProject !== undefined && typeof raw.writesProject !== 'boolean') err('writesProject must be true or false');
   if (raw.workspaceStrategy !== undefined && !WORKSPACE_STRATEGIES.has(raw.workspaceStrategy)) {
     err(`workspaceStrategy must be one of ${[...WORKSPACE_STRATEGIES].join(', ')}`);
   }
@@ -230,6 +232,8 @@ export function normalizeAgentMeta(raw, opts = {}) {
   if (WORKSPACE_STRATEGIES.has(raw.workspaceStrategy)) meta.workspaceStrategy = raw.workspaceStrategy;
   if (workspaceVariantOf) meta.workspaceVariantOf = workspaceVariantOf;
   if (raw.placeable !== undefined && !raw.placeable) meta.placeable = false;
+  // C18.1: only `false` is kept; true (the default) and absent leave no key, so every sidecar of today diffs as before.
+  if (raw.writesProject === false) meta.writesProject = false;
   return { errors, meta };
 }
 

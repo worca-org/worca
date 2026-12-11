@@ -12,7 +12,8 @@ const read = (p) => (p === INDEX_HTML ? readIndexHtml() : readFileSync(new URL(`
 
 test('every string that names the page reads "New run"', () => {
   for (const [file, text] of [
-    ['ui/public/ask-panel.mjs', "'Open in New run'"],
+    // M5: the old proposal form's 'Open in New run' left with it; the four-line card's Advanced hands over unnamed.
+    ['ui/public/how-it-works/guides/work.mjs', 'Advanced to change it in New run first'],
     ['ui/public/app.js', "emptyText: 'No runs yet. Start one from New run.'"],
     ['ui/public/engine-settings-view.mjs', "hint: 'New run starts on this engine. You can still switch per run.'"],
     ['ui/public/memory-view.mjs', '. Pick another project on the New run page.`'],

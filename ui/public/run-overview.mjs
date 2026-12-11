@@ -5,7 +5,7 @@
 // runs/run-overview.css (the `rov-` classes).
 import { isSafeHref } from './actions-view.mjs';
 import { icon } from './icons.mjs';
-import { paintStatusDot, RUN_MARK_DOTS } from './status-dot.mjs';
+import { paintStatusDot } from './status-dot.mjs';
 import { openMenu } from './workflows/menu.mjs';
 import { RUN_STATES } from '../../src/shared/run-model.mjs';
 import { ledgerRows, rowMs } from './graph/run-decor.mjs';
@@ -134,12 +134,19 @@ export function paintRovNums(card, nums) {
 
 // ── C4: the row that needs you ─────────────────────────────────────────────────────────────────────────────────
 
+/** The dots the Overview's rows draw (the values status-dot.mjs's run marks had; that map left with the old Shaper). */
+const OVERVIEW_DOTS = Object.freeze({
+  live: Object.freeze({ dot: 'peach', pulse: true, symbol: null }),
+  ask: Object.freeze({ dot: 'amber', pulse: false, symbol: 'question' }),
+  faint: Object.freeze({ dot: 'grey-ring', pulse: false, symbol: null }),
+  failed: Object.freeze({ dot: 'red', pulse: false, symbol: 'alert' }),
+});
 /** The row's icons: the product's status symbol for a question or a failure, the peach pulsing dot for work under way,
  *  else a 16px glyph (amber for a warning, in the stylesheet). */
 const NEED_DOT = Object.freeze({
   ask: Object.freeze({ state: 'needs-you', ...RUN_STATES['needs-you'] }),
   alert: Object.freeze({ state: 'failed', ...RUN_STATES.failed }),
-  live: Object.freeze({ state: 'working', ...RUN_MARK_DOTS.live }),
+  live: Object.freeze({ state: 'working', ...OVERVIEW_DOTS.live }),
 });
 const NEED_GLYPH = Object.freeze({ warn: 'warning', info: 'info', pause: 'pause', stop: 'stop-square' });
 /** A link the row may draw as an anchor: an in-app route, a path on this server or http(s). Never one with a backslash
@@ -507,7 +514,7 @@ export function paintRovNow(card, model, fmt) {
       b.type = 'button';
       b.className = 'row-btn rov-row';
       b.dataset.rdTab = 'workflow';
-      const dot = RUN_MARK_DOTS[MARK_DOT[r.mark]] || RUN_MARK_DOTS.faint;
+      const dot = OVERVIEW_DOTS[MARK_DOT[r.mark]] || OVERVIEW_DOTS.faint;
       b.append(dotSpan(doc, { state: r.mark, ...dot, pulse: dot.pulse && live, word: r.word || 'Running' }));
       const tx = doc.createElement('span');
       tx.className = 'rov-row-tx';
@@ -548,7 +555,7 @@ export function paintRovNow(card, model, fmt) {
     for (const x of roles && Array.isArray(roles.rows) ? roles.rows : []) {
       const li = doc.createElement('li');
       li.className = 'rov-role';
-      li.append(dotSpan(doc, x.live ? { state: 'live', ...RUN_MARK_DOTS.live } : { state: 'waiting', ...RUN_MARK_DOTS.faint }));
+      li.append(dotSpan(doc, x.live ? { state: 'live', ...OVERVIEW_DOTS.live } : { state: 'waiting', ...OVERVIEW_DOTS.faint }));
       const l = doc.createElement('span');
       l.className = 'rov-role-label';
       l.textContent = x.label;

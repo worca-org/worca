@@ -1424,6 +1424,28 @@ export async function prLifecycleState({ projectDir, prUrl }) {
   return ghPrLifecycleState({ projectDir, prUrl });
 }
 
+/**
+ * The branch a PR merges into, by the PR URL's forge. Never throws:
+ * { ok:true, base } | { ok:false, reason, retryAt? } (`rate-limited` with `retryAt`, `gh-unavailable`, `failed`).
+ * One narrow read: gh's baseRefName on github.com, the Watch snapshot's `base` on Azure DevOps and Bitbucket.
+ */
+export async function prBaseOf({ projectDir = null, prUrl } = {}) {
+  if (!prUrl) return { ok: false, reason: 'failed' };
+  const rest = restFor(forgeOfPrUrl(prUrl))?.pr || null;
+  if (rest) {
+    let snap = null;
+    try { snap = await rest.prWatchSnapshot({ projectDir, prUrl }); } catch { snap = null; }
+    const base = snap && snap.ok && snap.pr ? snap.pr.base : null;
+    return typeof base === 'string' && base ? { ok: true, base } : { ok: false, reason: 'failed' };
+  }
+  if (!(await ghUsable())) return { ok: false, reason: 'gh-unavailable' };
+  const r = await ghRead('graphql', ['pr', 'view', prUrl, '--json', 'baseRefName', '-q', '.baseRefName'],
+    { cwd: projectDir || undefined, env: (await githubEnv('read', { repo: ownerRepoOfPrUrl(prUrl) })).env });
+  if (r.rateLimited) return { ok: false, reason: 'rate-limited', retryAt: r.rateLimited.until };
+  const base = r.ok ? String(r.stdout || '').trim() : '';
+  return base ? { ok: true, base } : { ok: false, reason: 'failed' };
+}
+
 // Shaper s4: ownerRepoOfPrUrl is module-private, which is why createDraftRelease lives here.
 /** Shaper s4: the newest tag reachable from HEAD, or null (no tags, not a repo, any failure). Never throws. */
 export async function latestTag(projectDir) {
@@ -1741,6 +1763,21 @@ export async function prChecks({ projectDir, prUrl } = {}) {
   const checks = rollupChecks(f.items, { baseFailing: f.baseFailing });
   return { checks, mergeable: f.mergeable, base: f.base,
     status: prMergeStatus({ checks, mergeable: f.mergeable, mergeState: f.mergeState, reviewDecision: f.reviewDecision, draft: f.draft, base: f.base }) };
+}
+
+/**
+ * The commits `to` has and `from` does not, oldest first and without merges, as [{ subject, body }]: what a pull
+ * request of `to` into `from` carries. The newest `max` when there are more. [] on a git failure.
+ */
+export async function commitMessages(projectDir, from, to, { max = 200 } = {}) {
+  if (!projectDir || !from || !to) return [];
+  const r = await _run('git', ['log', '--no-merges', '--reverse', `--max-count=${max}`, '--format=%x1e%s%x1f%b', `${from}..${to}`, '--'],
+    { cwd: projectDir, timeout: DIFF_TIMEOUT_MS });
+  if (!r.ok) return [];
+  return String(r.stdout || '').split('\x1e').slice(1).map((rec) => {
+    const [subject = '', body = ''] = rec.split('\x1f');
+    return { subject: subject.trim(), body: body.trim() };
+  }).filter((c) => c.subject);
 }
 
 export async function commitSubjects(projectDir, from, to) {

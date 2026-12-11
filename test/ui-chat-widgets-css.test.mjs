@@ -1,0 +1,582 @@
+// test/ui-chat-widgets-css.test.mjs — the part of a chat's widgets (plan 02 C6, 02-2a2; the chip and the sheet, 02-3; the
+// square cards of the redesign, 2026-12-09): where it sits in parts.json, tokens only on the grey scale with the one
+// accent, the column's width and top, the head and the scrollbar that run on past it, the card's look and its rise, its
+// figure, its marks and its buttons, the sheet over the page and the chip above the message box.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { cssRules } from './helpers/css-rules.mjs';
+import { SIDEBAR_PIECES, SHADOW_PIECES, cutPiece } from '../tools/extension-css.mjs';
+import { WIDGETS_COLUMN_W } from '../ui/public/chat/widgets-layout.mjs';
+
+const BANNER = '/* ---------- Chat: widgets ---------- */';
+const part = readFileSync('ui/public/chat/chat-widgets.css', 'utf8');
+const style = readStyleCss();
+const RULES = cssRules(part);
+const body = (sel, media = '') => {
+  const r = RULES.find((x) => x.sel === sel && x.media === media);
+  assert.ok(r, `${sel} ${media}`);
+  return r.body;
+};
+/** Where a rule stands in the part: of two rules of one weight, the later one wins. */
+const place = (sel) => {
+  const i = RULES.findIndex((r) => r.sel === sel && r.media === '');
+  assert.ok(i >= 0, sel);
+  return i;
+};
+const noComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
+/** A root token's value in the assembled stylesheet. */
+const token = (name) => {
+  const m = style.match(new RegExp(`(?:^|[;{\\s])${name}:([^;]+);`));
+  assert.ok(m, `${name} is a root token`);
+  return m[1];
+};
+/** The card's width beside a chat: the column's own width less the card's two side margins. */
+const CARD_W = 288;
+/** The marks' boxes: a row's, a folded run card's and the chip's draw the shared status dot in one look. */
+const MARKS = ':is(.chat-widget-mark,.chat-run-mark,.chat-widgets-chip-mark) > .status-dot';
+
+test('css: the part is listed before card-nesting.css and after composer-bar.css, opens with its banner, is outside both extension slices', () => {
+  const list = JSON.parse(readFileSync('ui/public/parts.json', 'utf8')).css;
+  const at = list.indexOf('chat/chat-widgets.css');
+  assert.ok(at > list.indexOf('chat/composer-bar.css'), 'after composer-bar.css');
+  assert.ok(at < list.indexOf('chat/card-nesting.css'), 'before card-nesting.css');
+  assert.equal(list.at(-1), 'chat/card-nesting.css', 'card-nesting.css stays last');
+  assert.ok(at > list.indexOf('design/design.css'), 'not between chat-moments.css and design/design.css');
+  // The marks restyle the shared status dot with rules of the dot's own weight: they win by coming after it.
+  assert.ok(at > list.indexOf('runs/running-detail-bar.css') && list.includes('runs/running-detail-bar.css'), 'after the status dot\'s own rules');
+  assert.ok(part.startsWith(`${BANNER}\n`), 'opens with its banner');
+  assert.ok(part.endsWith('}\n'), 'ends with a newline');
+  assert.ok(style.includes(part.trim()), 'assembled into style.css');
+  // No rule of the part ships in the extension's slices. The root tokens do (the cards' own among them), and a token's
+  // comment may name the card it is for: a comment is no rule.
+  for (const p of [...SIDEBAR_PIECES, ...SHADOW_PIECES]) {
+    assert.equal(noComments(cutPiece(style, p).text).includes('.chat-widget'), false, `not in the extension's ${p.name} piece`);
+  }
+});
+
+test('css: tokens only, no left edge, no !important; the grey scale and the one accent, no green, amber or red', () => {
+  const bare = noComments(part);
+  assert.doesNotMatch(bare, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|(?<![\w-])(?:white|black)(?![\w-])|!important/i);
+  assert.doesNotMatch(bare, /border-left/);
+  // A part that takes the colour of the element it sits in says currentColor: a button's three dots take the button's
+  // ink, the head icon's squares the icon's. That colour is a token's; nothing else may say it.
+  const OWN_INK = ['.chat-widget-btn-dots > span', '.chat-widgets-toggle[aria-pressed="true"] rect'];
+  // The colours a widget rule may use: ink and its quiet steps, the page and the card, one line, the hover and the
+  // scrim, and the cards' own accent and greys (--cwg-*).
+  const COLOURS = new Set(['--ink', '--ink-2', '--on-ink', '--panel', '--line-2', '--hover', '--scrim-soft',
+    '--cwg-accent', '--cwg-on-accent', '--cwg-accent-ink', '--cwg-accent-text', '--cwg-accent-bg', '--cwg-fill', '--cwg-mid', '--cwg-ink-3']);
+  const used = new Set();
+  for (const r of RULES) {
+    for (const m of r.body.matchAll(/(?:^|;)\s*(color|background(?:-color)?|border(?:-[a-z]+)?|outline|stroke|fill)\s*:\s*([^;]+)/g)) {
+      const [, prop, value] = m;
+      if (value === 'currentColor') {
+        assert.ok(OWN_INK.includes(r.sel), `${r.sel} ${prop}:${value}`);
+        continue;
+      }
+      assert.match(value, /var\(--|^(?:none|0|inherit)\b/, `${r.sel} ${prop}:${value}`);
+      if (prop === 'border-radius') continue;
+      for (const [name] of value.matchAll(/--[\w-]+/g)) {
+        assert.ok(COLOURS.has(name), `${r.sel} ${prop}:${value}`);
+        used.add(name);
+      }
+    }
+  }
+  assert.deepEqual([...COLOURS].filter((c) => !used.has(c)), [], 'every colour of the list is used');
+  assert.doesNotMatch(bare, /var\(--(?:green|amber|red|peach|violet|slate)[\w-]*\)/, 'no signal colour: the words say the state');
+  // Every token the part reads is a root token, the cards' own (--cwg-*, --r-widget, --fs-figure, --fs-clock) included.
+  for (const name of new Set([...bare.matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1]))) token(name);
+  assert.equal(token('--r-widget'), '36px');
+  assert.equal(token('--r-pill'), '999px');
+  assert.deepEqual(['--fs-figure', '--fs-clock'].map(token), ['44px', '64px']);
+  // No radius but the house's and the card's own; no font size but the type scale's.
+  for (const r of RULES) {
+    for (const m of r.body.matchAll(/(?:^|;)\s*(border-radius|font-size)\s*:\s*([^;]+)/g)) {
+      assert.match(m[2], m[1] === 'font-size' ? /^var\(--fs-[\w-]+\)$/ : /^(?:var\(--r-[\w-]+\)|0)(?: (?:var\(--r-[\w-]+\)|0))*$/, `${r.sel} ${m[1]}:${m[2]}`);
+    }
+  }
+});
+
+test('css: the column takes WIDGETS_COLUMN_W (320px): its own width and the conversation\'s scrollbar at its right; it starts under the head\'s 52px', () => {
+  assert.equal(WIDGETS_COLUMN_W, 320);
+  const bar = Number(style.match(/\.chat-convo\{[^}]*\}/)[0].match(/--chat-scrollbar-w:(\d+)px;/)[1]);
+  const own = WIDGETS_COLUMN_W - bar;
+  const col = body('.chat-widgets');
+  assert.match(col, new RegExp(`(?:^|;)flex:0 0 ${own}px;`));
+  assert.match(col, new RegExp(`(?:^|;)width:${own}px;`));
+  assert.match(col, /(?:^|;)display:none;/, 'hidden unless the page says column');
+  const head = style.match(/\.chat-head\{[^}]*\}/)[0];
+  const h = Number(head.match(/height:(\d+)px/)[1]);
+  assert.equal(h, 52);
+  const shown = body('.chat-page[data-widgets="column"] .chat-widgets');
+  assert.match(shown, /(?:^|;)display:flex;/);
+  assert.match(shown, new RegExp(`(?:^|;)margin:${h}px ${bar}px 0 0;`), 'under the head, the scrollbar\'s gutter free at its right');
+  assert.match(shown, /(?:^|;)position:relative;/, 'over the scrollport\'s empty right part, so the cards take the pointer');
+  assert.doesNotMatch(shown, /z-index/, 'no z-index: the conversation\'s popovers stay above it');
+  assert.doesNotMatch(shown, /border-radius|background/, 'no tray behind the cards: the column is no shape of its own');
+  assert.match(col, /(?:^|;)padding:12px 0 24px;/, '12px between the head and the first group; 24px under the last, for its shadow');
+  assert.doesNotMatch(col, /margin|position/, 'the sheet\'s aside keeps neither');
+  assert.match(col, /(?:^|;)gap:20px;/, 'the room a card\'s shadow takes');
+  assert.match(col, /(?:^|;)overflow-y:auto;/);
+  // Its ground is the conversation's own (the owner's call, 2026-12-09: no grey behind the cards), so a card is drawn
+  // by its line, not by a ground of another colour.
+  assert.match(col, /(?:^|;)background:var\(--panel\);/);
+  assert.doesNotMatch(part.replace(/\/\*[\s\S]*?\*\//g, ''), /var\(--bg\)/, 'the page\'s grey is nowhere in the part');
+});
+
+test('css: beside the column the head runs on to the page\'s right edge and the scrollbar sits right of the widgets; the text column stays centred', () => {
+  const W = WIDGETS_COLUMN_W;
+  assert.match(body('.chat-page[data-widgets="column"] .chat-head'), new RegExp(`^margin-right:-${W}px;?$`));
+  // The scrollport reaches W past the conversation and pads W back, on top of the transcript's own right padding.
+  const own = Number(style.match(/\.ask-transcript\{[^}]*\}/)[0].match(/padding:\d+px (\d+)px \d+px;/)[1]);
+  const port = body('.chat-page[data-widgets="column"] .chat-convo > .ask-transcript');
+  assert.match(port, new RegExp(`(?:^|;)margin-right:-${W}px;`));
+  assert.match(port, new RegExp(`(?:^|;)padding-right:${W + own}px;?$`));
+  assert.match(body('.chat-page[data-widgets="column"] .chat-convo'), /^overflow:visible;?$/, 'the head and the scrollport show past the conversation');
+  // Only beside the column: the chip, the sheet and a chat with no widget keep the conversation as it is.
+  const reach = RULES.filter((r) => /margin-right:-|overflow:visible/.test(r.body));
+  assert.equal(reach.length, 3);
+  assert.ok(reach.every((r) => r.sel.startsWith('.chat-page[data-widgets="column"] ')));
+});
+
+test('css: the card is a square tile: --panel with a 1px --line-2 line (it stands on the same --panel), the one large corner, one soft shadow (--shadow-widget), 288px wide and 340px high at least', () => {
+  const card = body('.chat-widget');
+  assert.match(card, /(?:^|;)background:var\(--panel\);/);
+  assert.match(card, /(?:^|;)color:var\(--ink\);/);
+  assert.match(card, /(?:^|;)border:1px solid var\(--line-2\);/, 'the line draws the card on a ground of its own colour');
+  assert.doesNotMatch(card, /outline/);
+  assert.match(card, /(?:^|;)box-shadow:var\(--shadow-widget\);/, 'the cards\' soft shadow (the owner\'s call, 2026-12-10)');
+  assert.match(card, /(?:^|;)border-radius:var\(--r-widget\);/, 'the one large corner (36px)');
+  assert.match(card, /(?:^|;)min-height:340px;/, 'the picture\'s ratio at its width; taller when its rows need it');
+  assert.doesNotMatch(card, /(?:^|;)(?:height|max-height):/, 'a floor, never a fixed height');
+  assert.match(card, /(?:^|;)margin:0 9px;/, 'a loose card is as wide as one inside a run group');
+  assert.match(card, /(?:^|;)padding:23px 25px;/, '24px 26px to the card\'s edge, its 1px line counted');
+  assert.match(card, /(?:^|;)box-sizing:border-box;/, 'the 340px hold the padding');
+  assert.match(card, /(?:^|;)display:flex;/);
+  assert.match(card, /(?:^|;)flex-direction:column;/);
+  assert.match(card, /(?:^|;)flex:none;/, 'the column scrolls; a card never shrinks');
+  // 306px of column less the two 9px margins.
+  const own = Number(body('.chat-widgets').match(/(?:^|;)width:(\d+)px;/)[1]);
+  const side = Number(card.match(/(?:^|;)margin:0 (\d+)px;/)[1]);
+  assert.equal(own - 2 * side, CARD_W);
+  // Two shadows in the part: the card's own and the sheet's float. A shadow of `none` takes one away (the shared dot's
+  // ring).
+  const shadows = RULES.flatMap((r) => [...r.body.matchAll(/(?:^|;)\s*box-shadow\s*:\s*([^;]+)/g)].map((m) => [r.sel, m[1]]))
+    .filter(([, v]) => v !== 'none');
+  assert.deepEqual(shadows, [['.chat-widget', 'var(--shadow-widget)'],
+    ['.chat-page[data-widgets-sheet="open"] > [data-chat-widgets][role="dialog"]', 'var(--shadow-sheet)']]);
+
+  // The head: the card's name is its fold button, quiet, 13px / 500, with the chevron; the × beside it.
+  const title = body('.chat-widget-title');
+  assert.match(title, /(?:^|;)font-size:var\(--fs-body\);/);
+  assert.match(title, /(?:^|;)font-weight:500;/);
+  assert.match(title, /(?:^|;)margin:0;/);
+  assert.match(body('.chat-widget-fold'), /(?:^|;)color:var\(--ink-2\);/, 'the name is quiet: the figure is the card\'s large type');
+  assert.match(body('.chat-widget-fold'), /(?:^|;)border:0;/);
+  assert.match(body('.chat-widget-name'), /text-overflow:ellipsis;/);
+  const sub = body('.chat-widget-sub');
+  assert.match(sub, /(?:^|;)font-size:var\(--fs-meta\);/);
+  assert.match(sub, /(?:^|;)margin-left:auto;/, 'at the head\'s right, before the chevron');
+  assert.match(sub, /(?:^|;)color:var\(--ink-2\);/);
+  assert.match(body('.chat-widget-chev'), /(?:^|;)color:var\(--cwg-ink-3\);/);
+  assert.match(body('.chat-widget-hide'), /(?:^|;)opacity:0;/, 'the × shows on hover and focus');
+  assert.match(body('.chat-widget:hover .chat-widget-hide,.chat-widget-hide:focus-visible'), /^opacity:1;?$/);
+  assert.match(body('.chat-widget-hide', '@media (pointer:coarse)'), /^opacity:1;?$/, '…and always on a touch screen');
+  assert.match(body('.chat-widget-fold:focus-visible'), /outline:2px solid var\(--ink\);/);
+
+  // Folded: the head alone (the name in ink, 600), the chevron turned, no floor.
+  const folded = body('.chat-widget[data-folded]');
+  assert.match(folded, /(?:^|;)min-height:0;/, 'a folded card is as high as its head');
+  assert.match(folded, /(?:^|;)padding:15px 19px;/);
+  assert.ok(place('.chat-widget[data-folded]') > place('.chat-widget'), 'after the card\'s own rule');
+  const foldedName = body('.chat-widget[data-folded] .chat-widget-fold');
+  assert.match(foldedName, /(?:^|;)font-weight:600;/);
+  assert.match(foldedName, /(?:^|;)color:var\(--ink\);/);
+  assert.match(body(':is(.chat-widget,.chat-run-card)[data-folded] :is(.chat-widget-chev,.chat-run-chev)'), /^transform:rotate\(-90deg\);?$/);
+});
+
+test('css: the rows: a 22px mark, the text on one line, the end word; the row at work is 600, a row still to do is quiet', () => {
+  const row = body('.chat-widget-row');
+  assert.match(row, /(?:^|;)display:flex;/);
+  assert.match(row, /(?:^|;)gap:10px;/);
+  assert.match(row, /(?:^|;)min-height:32px;/);
+  assert.match(row, /(?:^|;)font-size:var\(--fs-body\);/);
+  assert.match(row, /(?:^|;)font-weight:500;/);
+  assert.match(row, /(?:^|;)color:var\(--ink\);/);
+  assert.match(body('.chat-widget-rows'), /(?:^|;)flex:1 1 auto;/, 'the rows take the card\'s height, so the buttons stand at its foot');
+  assert.match(body('.chat-widget-rows'), /list-style:none;/);
+  const opens = body('button.chat-widget-row');
+  assert.match(opens, /margin-inline:-8px;/, 'its hover reaches 8px past the text on each side');
+  assert.match(opens, /(?:^|;)width:calc\(100% \+ 16px\);/);
+  assert.match(opens, /padding-inline:8px;/);
+  assert.match(opens, /border-radius:var\(--r-md\);/);
+  assert.match(body('button.chat-widget-row', '@media (pointer:coarse)'), /min-height:40px;/);
+  // The row says its mark (widget-card.mjs, data-mark), and the stylesheet reads it.
+  assert.match(body('.chat-widget-row:is([data-mark="work"],[data-mark="ask"])'), /^font-weight:600;?$/, 'what happens now is bold');
+  assert.match(body('.chat-widget-row:is([data-mark="wait"],[data-mark="todo"])'), /^color:var\(--cwg-ink-3\);?$/, 'what has not started is quiet');
+  const child = body('.chat-widget-row.is-child');
+  assert.match(child, /(?:^|;)min-height:28px;/);
+  assert.match(child, /(?:^|;)font-size:var\(--fs-meta\);/);
+  assert.match(child, /(?:^|;)padding-left:32px;/, 'under its step\'s text: the mark\'s 22px and the 10px gap');
+  assert.match(body('button.chat-widget-row.is-child'), /^padding-left:40px;?$/, '…the same place in a row that opens (its 8px reach added)');
+  assert.match(body('.chat-widget-more'), /(?:^|;)padding-left:32px;/);
+  const mark = body('.chat-widget-mark');
+  assert.match(mark, /(?:^|;)width:22px;/);
+  assert.match(mark, /(?:^|;)height:22px;/);
+  assert.match(mark, /(?:^|;)flex:none;/);
+  assert.match(mark, /(?:^|;)color:var\(--ink-2\);/, 'the file glyph\'s ink');
+  assert.match(body('.chat-widget-mark:empty'), /^display:none;?$/, 'a row with no mark and no file has no mark box');
+  assert.match(body('.chat-widget-row.is-child > .chat-widget-mark'), /^width:18px;height:18px;?$/);
+  const text = body('.chat-widget-text');
+  assert.match(text, /(?:^|;)min-width:0;/);
+  assert.match(text, /text-overflow:ellipsis;/);
+  assert.match(text, /white-space:nowrap;/);
+  const end = body('.chat-widget-end');
+  assert.match(end, /(?:^|;)font-size:var\(--fs-meta\);/);
+  assert.match(end, /(?:^|;)color:var\(--cwg-ink-3\);/);
+  assert.match(end, /(?:^|;)flex:none;/);
+});
+
+test('css: the figure: the count in --fs-figure with its total in the quiet grey, over one 5px segment per row', () => {
+  const num = body('.chat-widget-num,.chat-piece-num');
+  assert.match(num, /(?:^|;)font-size:var\(--fs-figure\);/, '44px');
+  assert.match(num, /(?:^|;)font-weight:600;/);
+  assert.match(num, /(?:^|;)font-variant-numeric:tabular-nums;/, 'the count does not jump as it grows');
+  assert.match(num, /(?:^|;)color:var\(--ink\);/);
+  const of = body('.chat-widget-of,.chat-piece-of');
+  assert.match(of, /(?:^|;)font-size:var\(--fs-stat\);/, '22px');
+  assert.match(of, /(?:^|;)color:var\(--cwg-mid\);/);
+  assert.match(body('.chat-widget-figure'), /(?:^|;)align-items:baseline;/, 'the total sits on the count\'s baseline');
+  assert.match(body('.chat-widget-figure'), /(?:^|;)white-space:nowrap;/);
+  // "6 files": the word is ink, a step smaller than a total.
+  const files = body('.chat-widget-hero[data-kind="files"] .chat-widget-of');
+  assert.match(files, /(?:^|;)font-size:var\(--fs-section\);/);
+  assert.match(files, /(?:^|;)color:var\(--ink\);/);
+  assert.match(body('.chat-widget-segs'), /(?:^|;)display:flex;/);
+  assert.match(body('.chat-widget-segs'), /(?:^|;)gap:5px;/);
+  const seg = body('.chat-widget-seg');
+  assert.match(seg, /(?:^|;)flex:1 1 0;/, 'the segments share the card\'s width');
+  assert.match(seg, /(?:^|;)height:5px;/);
+  assert.match(seg, /(?:^|;)border-radius:var\(--r-pill\);/);
+  assert.match(seg, /(?:^|;)background:var\(--line-2\);/, 'still to do: the track');
+  assert.match(body('.chat-widget-seg[data-state="done"]'), /^background:var\(--ink\);?$/, 'done is ink');
+  const work = body('.chat-widget-seg[data-state="work"]');
+  assert.match(work, /(?:^|;)background:var\(--cwg-accent\);/, 'at work is the accent');
+  assert.match(work, /(?:^|;)animation:chat-cell-breathe 1\.6s ease-in-out infinite;/, '…and breathes, as a cell at work does');
+  assert.match(style, /@keyframes chat-cell-breathe\{/, 'the run card\'s keyframes');
+  assert.match(body('.chat-widget-seg[data-state="failed"]'), /^background:var\(--cwg-mid\);?$/, 'failed is grey, never red');
+  // Every state the view gives a segment (done, work, failed, todo) has a look: todo is the track itself.
+  const states = RULES.map((r) => r.sel.match(/^\.chat-widget-seg\[data-state="([a-z]+)"\]$/)).filter(Boolean).map((m) => m[1]);
+  assert.deepEqual(states.sort(), ['done', 'failed', 'work']);
+});
+
+test('css: every text takes a step of the type scale: the card\'s, the figure\'s and the pictures\' sizes, in tokens', () => {
+  // Each rule that sets a size, the token it takes and what the token is. A new text gets a row here.
+  const SIZES = [
+    ['.chat-widget-title', '--fs-body', '13px'],
+    ['.chat-widget-sub', '--fs-meta', '12px'],
+    ['.chat-widget[data-folded] .chat-widget-fold', '--fs-body', '13px'],
+    ['.chat-widget-num,.chat-piece-num', '--fs-figure', '44px'],
+    ['.chat-widget-of,.chat-piece-of', '--fs-stat', '22px'],
+    ['.chat-widget-hero[data-kind="files"] .chat-widget-of', '--fs-section', '15px'],
+    ['.chat-widget-row', '--fs-body', '13px'],
+    ['.chat-widget-row.is-child', '--fs-meta', '12px'],
+    ['.chat-widget-end', '--fs-meta', '12px'],
+    ['.chat-widget-btns > .btn', '--fs-section', '15px'],
+    ['.chat-widget-btns > .btn[data-state="waiting"]', '--fs-body', '13px'],
+    // A written row's picture (chat/widget-pieces.mjs): the ring's count steps down as it grows, the changes are the
+    // ring's size, the clock is the card's largest type and takes the figure's once its words are long.
+    ['.chat-piece-ring text', '--fs-hero', '32px'],
+    ['.chat-piece-ring text[data-fit="m"]', '--fs-page', '22px'],
+    ['.chat-piece-ring text[data-fit="s"]', '--fs-subpage', '18px'],
+    ['.chat-piece-nums', '--fs-hero', '32px'],
+    ['.chat-piece-files', '--fs-caption', '11px'],
+    ['.chat-piece-clock', '--fs-clock', '64px'],
+    ['.chat-piece-clock[data-fit="m"]', '--fs-figure', '44px'],
+    ['.chat-widgets-chip-open', '--fs-body', '13px'],
+    ['.chat-widgets-chip-more', '--fs-meta', '12px'],
+    ['.chat-widgets-chip > .btn', '--fs-body', '13px'],
+  ];
+  for (const [sel, name, px] of SIZES) {
+    assert.match(body(sel), new RegExp(`(?:^|;)font-size:var\\(${name}\\);`), sel);
+    assert.equal(token(name), px, name);
+  }
+  const sized = RULES.filter((r) => /(?:^|;)font-size:/.test(r.body)).map((r) => r.sel);
+  assert.deepEqual(sized.sort(), SIZES.map(([sel]) => sel).sort(), 'no other rule sets a size');
+  // The pictures' boxes: cells 36px high with the 8px corner, the ring's 9px stroke, the changes' 16px bar.
+  assert.match(body('.chat-widget-piece > .chat-cells > .chat-cell'), /^height:36px;border-radius:var\(--r-md\);?$/);
+  assert.equal(token('--r-md'), '8px');
+  assert.match(body('.chat-piece-ring circle'), /(?:^|;)stroke-width:9;/);
+  assert.match(body('.chat-piece-bar'), /(?:^|;)height:16px;/);
+  // The large numbers keep their columns as they change.
+  for (const sel of ['.chat-widget-num,.chat-piece-num', '.chat-widget-of,.chat-piece-of', '.chat-piece-ring text', '.chat-piece-nums', '.chat-piece-clock']) {
+    assert.match(body(sel), /(?:^|;)font-variant-numeric:tabular-nums;/, sel);
+  }
+});
+
+test('css: the marks are the shared status dot in the cards\' own look: grey, ink and the accent, 22px', () => {
+  const size = body(MARKS);
+  assert.match(size, /(?:^|;)width:22px;/);
+  assert.match(size, /(?:^|;)height:22px;/);
+  assert.match(body(`${MARKS}.has-sym > svg`), /^width:22px;height:22px;?$/);
+  // Done: a grey disc with the check in ink.
+  assert.match(body(`${MARKS}.is-done-check`), /^color:var\(--line-2\);?$/);
+  assert.match(body(`${MARKS}.is-done-check .status-sym > g`), /^stroke:var\(--ink\);?$/);
+  // Needs you: the accent disc with "?" on it.
+  assert.match(body(`${MARKS}.is-amber`), /^color:var\(--cwg-accent\);?$/);
+  assert.match(body(`${MARKS}.is-amber .status-sym > g`), /^stroke:var\(--cwg-on-accent\);?$/);
+  // Failed: an ink disc with "!" on it.
+  assert.match(body(`${MARKS}.is-red`), /^color:var\(--ink\);?$/);
+  assert.match(body(`${MARKS}.is-red .status-sym > g`), /^stroke:var\(--on-ink\);?$/);
+  // Working: a 10px accent dot (it pulses by the dot's own rule).
+  const working = body(`${MARKS}:is(.is-peach,.is-amber:not(.has-sym))`);
+  assert.match(working, /(?:^|;)width:10px;/);
+  assert.match(working, /(?:^|;)height:10px;/);
+  assert.match(working, /(?:^|;)color:var\(--cwg-accent\);/);
+  // Waiting, and every other plain dot (a done one, a reviewed one): a 2px grey ring, whatever colour the dot had.
+  const ring = body(`${MARKS}:is(.is-grey,.is-dark-grey,.is-grey-ring,.is-green,.is-violet)`);
+  assert.match(ring, /(?:^|;)border:2px solid var\(--line-2\);/);
+  assert.match(ring, /(?:^|;)background:none;/);
+  assert.match(ring, /(?:^|;)box-shadow:none;/, 'the shared ring is a shadow: taken away for the border');
+  // Not started: a 2px dashed ring.
+  const todo = body(`${MARKS}.is-todo`);
+  assert.match(todo, /(?:^|;)border:2px dashed var\(--cwg-mid\);/);
+  assert.match(todo, /(?:^|;)background:none;/);
+  // Every dot class a row's mark can carry (widget-card.mjs MARK_DOTS: done-check, peach, amber, grey-ring, red, todo)
+  // has a rule here, so none keeps the shared dot's green, amber or red.
+  const marked = RULES.filter((r) => r.sel.startsWith(MARKS)).map((r) => r.sel).join(' ');
+  for (const cls of ['is-done-check', 'is-peach', 'is-amber', 'is-grey-ring', 'is-red', 'is-todo']) assert.ok(marked.includes(`.${cls}`), cls);
+  // The size rule comes before the looks that change it (the 10px dot), all of one weight.
+  assert.ok(place(`${MARKS}:is(.is-peach,.is-amber:not(.has-sym))`) > place(MARKS));
+  // A child row's mark is 18px; its working dot stays the 10px one.
+  assert.match(body('.chat-widget-row.is-child > .chat-widget-mark > .status-dot:not(.is-peach)'), /^width:18px;height:18px;?$/);
+  assert.match(body('.chat-widget-row.is-child > .chat-widget-mark > .status-dot.has-sym > svg'), /^width:18px;height:18px;?$/);
+});
+
+test('css: the buttons are one row of 48px pills at the card\'s foot: the main one the accent, the second the raised grey', () => {
+  const row = body('.chat-widget-btns');
+  assert.match(row, /(?:^|;)display:flex;/);
+  assert.doesNotMatch(row, /flex-direction/, 'one row: the main button is last in it (widget-card.mjs), so it stands at the right');
+  assert.match(row, /(?:^|;)gap:6px;/);
+  assert.match(row, /(?:^|;)margin-top:12px;/);
+  const btn = body('.chat-widget-btns > .btn');
+  assert.match(btn, /(?:^|;)height:48px;/);
+  assert.match(btn, /(?:^|;)border-radius:var\(--r-pill\);/);
+  assert.match(btn, /(?:^|;)border:0;/);
+  assert.match(btn, /(?:^|;)background:var\(--cwg-fill\);/);
+  assert.match(btn, /(?:^|;)color:var\(--ink\);/);
+  assert.match(btn, /(?:^|;)font-size:var\(--fs-section\);/);
+  assert.match(btn, /(?:^|;)font-weight:600;/);
+  assert.match(btn, /(?:^|;)flex:1 1 0;/);
+  assert.match(btn, /(?:^|;)min-width:0;/, 'a long label is cut, the row never grows past the card');
+  const main = body('.chat-widget-btns > .btn-primary');
+  assert.match(main, /(?:^|;)background:var\(--cwg-accent\);/);
+  assert.match(main, /(?:^|;)color:var\(--cwg-on-accent\);/);
+  assert.match(main, /(?:^|;)flex:1\.35 1 0;/, 'a little wider than the second');
+  assert.ok(place('.chat-widget-btns > .btn-primary') > place('.chat-widget-btns > .btn'), 'the accent over the grey');
+  assert.match(body('.chat-widget-btn-label'), /text-overflow:ellipsis;/);
+  assert.match(body('.chat-widget-btn-label'), /(?:^|;)overflow:hidden;/);
+
+  // A button that cannot be pressed is grey, at full strength (it is not `disabled`, so nothing dims it).
+  const HELD = ':is(.chat-widget-btns,.chat-widgets-chip) > .btn[aria-disabled="true"]';
+  const held = body(HELD);
+  assert.match(held, /(?:^|;)background:var\(--cwg-fill\);/);
+  assert.match(held, /(?:^|;)color:var\(--cwg-ink-3\);/);
+  assert.match(held, /(?:^|;)opacity:1;/);
+  assert.match(held, /(?:^|;)cursor:default;/);
+  // Starting, or its press out: the accent's tint, in the accent's text. It is aria-disabled too: its rule comes after
+  // the grey one, with the same weight, so the tint wins.
+  const STARTING = ':is(.chat-widget-btns,.chat-widgets-chip) > .btn:is([data-state="starting"],[aria-busy="true"])';
+  const starting = body(STARTING);
+  assert.match(starting, /(?:^|;)background:var\(--cwg-accent-bg\);/);
+  assert.match(starting, /(?:^|;)color:var\(--cwg-accent-text\);/);
+  assert.ok(place(STARTING) > place(HELD), 'the tint after the grey');
+  // Waiting: its words are long, so they are 13px and the two buttons stand one over the other, in their own order
+  // (the main one last): a reversed column would put the tab order against the order on screen.
+  assert.match(body('.chat-widget-btns > .btn[data-state="waiting"]'), /^font-size:var\(--fs-body\);?$/);
+  assert.match(body('.chat-widget-btns:has(> .btn[data-state="waiting"])'), /^flex-direction:column;?$/);
+  assert.doesNotMatch(part, /flex-direction:column-reverse/, 'no reversed column in the part');
+  assert.match(body('.chat-widget-btns:has(> .btn[data-state="waiting"]) > .btn'), /^flex:none;?$/);
+  // The three dots: 5px, the button's own ink, breathing one after the other; still under reduced motion.
+  const dots = body('.chat-widget-btn-dots');
+  assert.match(dots, /(?:^|;)display:inline-flex;/);
+  assert.match(dots, /(?:^|;)gap:3px;/);
+  const dot = body('.chat-widget-btn-dots > span');
+  assert.match(dot, /(?:^|;)width:5px;height:5px;/);
+  assert.match(dot, /(?:^|;)border-radius:var\(--r-pill\);/);
+  assert.match(dot, /(?:^|;)background:currentColor;/);
+  assert.match(dot, /(?:^|;)animation:chat-cell-breathe 1\.6s ease-in-out infinite;/);
+  assert.match(body('.chat-widget-btn-dots > span:nth-child(2)'), /^animation-delay:\.25s;?$/);
+  assert.match(body('.chat-widget-btn-dots > span:nth-child(3)'), /^animation-delay:\.5s;?$/);
+  assert.match(body('.chat-widget-btn-ic'), /^flex:none;?$/);
+  // A folded card keeps its buttons under its head.
+  assert.match(body('.chat-widget[data-folded][data-btns]'), /^padding-bottom:17px;?$/);
+});
+
+/** A selector's weight, in classes: each class, attribute and pseudo-class is one; `:is()`, `:not()` and `:has()` weigh
+ *  as their heaviest part. Enough for the part's own selectors, which hold no id, tag or pseudo-element where it counts. */
+function weight(sel) {
+  let rest = sel;
+  let n = 0;
+  const fn = /:(?:is|not|has)\(([^()]*)\)/;
+  for (let m = fn.exec(rest); m; m = fn.exec(rest)) {
+    n += Math.max(...m[1].split(',').map(weight));
+    rest = rest.replace(m[0], '');
+  }
+  return n + (rest.match(/\.[\w-]+|\[[^\]]*\]|:[\w-]+/g) || []).length;
+}
+
+test('css: a button that cannot be pressed keeps its look under the pointer: no hover rule outranks the grey and the tint', () => {
+  // A held button and one whose press is out are aria-disabled, never `disabled` (Δ2), so a `:hover:not(:disabled)` rule
+  // still fits them; and the pointer rests on a button that was just pressed. The rule that draws the held look, and
+  // the one that draws the tint, must win over every hover rule that can fit such a button.
+  assert.equal(weight('.chat-widget-btns > .btn'), 2);
+  assert.equal(weight(':is(.chat-widget-btns,.chat-widgets-chip) > .btn[aria-disabled="true"]'), 3);
+  assert.equal(weight('.a > .b:hover:not(:disabled)'), 4);
+  const LOOKS = [
+    ':is(.chat-widget-btns,.chat-widgets-chip) > .btn[aria-disabled="true"]',
+    ':is(.chat-widget-btns,.chat-widgets-chip) > .btn:is([data-state="starting"],[aria-busy="true"])',
+  ];
+  // Every hover rule of a card's or the chip's button stands down for a button that cannot be pressed …
+  const allHovers = RULES.filter((r) => r.media === '' && /^\.(?:chat-widget-btns|chat-widgets-chip) > \.btn[\w-]*:hover/.test(r.sel));
+  assert.ok(allHovers.length >= 3, 'the card\'s two hover rules and the chip\'s');
+  assert.deepEqual(allHovers.filter((r) => !r.sel.includes(':not([aria-disabled="true"])')).map((r) => r.sel), []);
+  // … and one that did not would still have to lose to the held look and the tint.
+  const hovers = allHovers.filter((r) => !r.sel.includes(':not([aria-disabled="true"])'));
+  const lost = [];
+  for (const h of hovers) {
+    for (const look of LOOKS) {
+      const wins = weight(look) > weight(h.sel) || (weight(look) === weight(h.sel) && place(look) > place(h.sel));
+      if (!wins) lost.push(`${h.sel} {${h.body}} outranks ${look}`);
+    }
+  }
+  assert.deepEqual(lost, []);
+});
+
+test('css: a new card rises as a chat row does; reduced motion stops the rise, the segment at work and the dots', () => {
+  assert.match(body('.chat-widget[data-enter]'), /^animation:wr-rise \.2s cubic-bezier\(\.2,\.7,\.3,1\) both;?$/);
+  assert.match(style, /@keyframes wr-rise\{/, 'the chat rows\' keyframes');
+  const still = '@media (prefers-reduced-motion:reduce)';
+  assert.match(body('.chat-widget[data-enter]', still), /^animation:none;?$/);
+  assert.match(body('.chat-widget-seg[data-state="work"],.chat-widget-btn-dots > span', still), /^animation:none;?$/);
+  // Nothing else in the part moves: every animation has its stop.
+  const moving = RULES.filter((r) => r.media === '' && /(?:^|;)animation:/.test(r.body)).map((r) => r.sel);
+  assert.deepEqual(moving.sort(), ['.chat-widget-btn-dots > span', '.chat-widget-seg[data-state="work"]', '.chat-widget[data-enter]']);
+});
+
+test('css: the sheet floats with --shadow-sheet and a scrim', () => {
+  const SHEET = '.chat-page[data-widgets-sheet="open"] .chat-widgets';
+  const sheet = body(SHEET);
+  assert.match(sheet, /(?:^|;)display:flex;/, 'the same aside, shown');
+  assert.match(sheet, /(?:^|;)position:absolute;/);
+  assert.match(sheet, /(?:^|;)top:0;/);
+  assert.match(sheet, /(?:^|;)right:0;/, 'from the right');
+  assert.match(sheet, /(?:^|;)bottom:0;/);
+  assert.match(sheet, /(?:^|;)z-index:6;/, 'over the scrim, as the Chats overlay');
+  // Its float sits on the aside while it is a dialog: ui-design-language's chat widgets row lets a .chat-widget* rule
+  // cast the cards' own shadow only, and its A2 row lets a floating token only on a floating selector (a dialog).
+  assert.match(body('.chat-page[data-widgets-sheet="open"] > [data-chat-widgets][role="dialog"]'), /^box-shadow:var\(--shadow-sheet\);?$/);
+  assert.doesNotMatch(sheet, /box-shadow/);
+  // Over the head: no 52px top. 7px at each side and the card's own 9px: a card is as wide in the sheet as in the column.
+  assert.match(sheet, /(?:^|;)padding:16px 7px 24px;/, '24px under the last card, for its shadow, as in the column');
+  assert.match(sheet, /(?:^|;)width:min\(320px,88%\);/);
+  const side = Number(body('.chat-widget').match(/(?:^|;)margin:0 (\d+)px;/)[1]);
+  assert.equal(320 - 2 * 7 - 2 * side, CARD_W);
+  assert.doesNotMatch(sheet, /background/, 'the column\'s own ground (--panel) under the cards');
+  assert.match(body('.chat-widgets-scrim'), /^display:none;?$/, 'no scrim unless the sheet is open');
+  const scrim = body('.chat-page[data-widgets-sheet="open"] .chat-widgets-scrim:not([hidden])');
+  assert.match(scrim, /(?:^|;)display:block;/);
+  assert.match(scrim, /(?:^|;)position:absolute;/);
+  assert.match(scrim, /(?:^|;)inset:0;/);
+  assert.match(scrim, /(?:^|;)z-index:5;/);
+  assert.match(scrim, /(?:^|;)background:var\(--scrim-soft\);/);
+  // The sheet rule outranks the column's display:none and comes after the column's own rule.
+  assert.ok(place(SHEET) > place('.chat-page[data-widgets="column"] .chat-widgets'));
+});
+
+test('css: the chip is one 52px pill capped at the text column, its button a 40px pill at its right', () => {
+  const chip = body('.chat-widgets-chip');
+  assert.match(chip, /(?:^|;)width:100%;/);
+  assert.match(chip, /(?:^|;)max-width:var\(--ask-col-max\);/, 'the composer box\'s and the queue\'s cap');
+  assert.match(chip, /(?:^|;)margin:0 auto 6px;/, 'centred above the queue, as the queue sits above the box');
+  assert.match(chip, /(?:^|;)display:flex;/);
+  assert.match(chip, /(?:^|;)min-height:52px;/);
+  assert.match(chip, /(?:^|;)border-radius:var\(--r-pill\);/);
+  assert.match(chip, /(?:^|;)background:var\(--panel\);/, 'a card\'s kin: the conversation\'s own ground');
+  assert.match(chip, /(?:^|;)border:1px solid var\(--line-2\);/, 'and a card\'s line');
+  // Its left part opens the sheet: the whole pill's height less the chip's edge, with no box of its own.
+  const open = body('.chat-widgets-chip-open');
+  assert.match(open, /(?:^|;)flex:1 1 auto;/);
+  assert.match(open, /(?:^|;)min-width:0;/);
+  assert.match(open, /(?:^|;)min-height:40px;/);
+  assert.match(open, /(?:^|;)border:0;/);
+  assert.match(open, /(?:^|;)border-radius:var\(--r-pill\);/);
+  assert.match(open, /(?:^|;)background:none;/);
+  assert.match(open, /(?:^|;)font-size:var\(--fs-body\);/);
+  assert.match(body('.chat-widgets-chip-open:hover'), /^background:var\(--hover\);?$/);
+  assert.match(body('.chat-widgets-chip-open:focus-visible'), /outline:2px solid var\(--ink\);/);
+  const title = body('.chat-widgets-chip-title');
+  assert.match(title, /(?:^|;)min-width:0;/);
+  assert.match(title, /(?:^|;)text-overflow:ellipsis;/);
+  assert.match(title, /(?:^|;)white-space:nowrap;/);
+  assert.match(title, /(?:^|;)font-weight:600;/);
+  assert.match(body('.chat-widgets-chip-more'), /(?:^|;)font-size:var\(--fs-meta\);/);
+  assert.match(body('.chat-widgets-chip-more'), /(?:^|;)color:var\(--cwg-ink-3\);/);
+  // Its mark is a card's mark (the same dot rules name it).
+  assert.match(body('.chat-widgets-chip-mark'), /(?:^|;)width:22px;height:22px;/);
+  assert.match(body('.chat-widgets-chip-mark:empty'), /^display:none;?$/);
+  assert.ok(MARKS.includes('.chat-widgets-chip-mark'));
+  // The first card's button: a 40px pill, the accent while it is ready (the column gives it .btn-primary then), and
+  // the card's grey and tint while it is held or starts (one rule for the card and the chip): the chip is --panel, so
+  // the raised grey shows on it.
+  const btn = body('.chat-widgets-chip > .btn');
+  assert.match(btn, /(?:^|;)height:40px;/);
+  assert.match(btn, /(?:^|;)flex:none;/);
+  assert.match(btn, /(?:^|;)border:0;/);
+  assert.match(btn, /(?:^|;)border-radius:var\(--r-pill\);/);
+  assert.match(btn, /(?:^|;)background:var\(--cwg-fill\);/);
+  assert.equal(RULES.some((r) => r.sel.startsWith('.chat-widgets-chip > .btn[aria-disabled')), false, 'no held look of the chip\'s own');
+  assert.match(btn, /(?:^|;)font-weight:600;/);
+  const main = body('.chat-widgets-chip > .btn-primary');
+  assert.match(main, /(?:^|;)background:var\(--cwg-accent\);/);
+  assert.match(main, /(?:^|;)color:var\(--cwg-on-accent\);/);
+  assert.ok(place('.chat-widgets-chip > .btn-primary') > place('.chat-widgets-chip > .btn'));
+  assert.match(body('.chat-widgets-head'), /^display:contents;?$/, 'an empty head slot adds no gap to the head\'s row');
+  // The head's icon: ink, its squares outlines until the button is pressed (the widgets show), then filled.
+  assert.match(body('.chat-widgets-toggle'), /^color:var\(--ink\);?$/);
+  assert.match(body('.chat-widgets-toggle[aria-pressed="true"] rect'), /^fill:currentColor;?$/);
+  assert.equal(RULES.filter((r) => /(?:^|;)fill:currentColor/.test(r.body)).length, 1, 'filled only while pressed');
+  // The strip rides the dock's pointer rule: a direct child of the composer.
+  assert.match(style, /\.chat-dock > \.ask-composer > \*\{pointer-events:auto;\}/);
+});
+
+test('css: a card\'s shadow fits the room around it: no layer passes the 9px at a card\'s sides (the column clips there), the 12px over the first card, the space between two cards or the space under the last', () => {
+  // Top-level layers of the token: `x y blur [spread] colour`, the colour a light-dark() pair (both modes).
+  const layers = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of token('--shadow-widget')) {
+    if (ch === '(') depth += 1;
+    if (ch === ')') depth -= 1;
+    if (ch === ',' && depth === 0) { layers.push(cur.trim()); cur = ''; } else cur += ch;
+  }
+  layers.push(cur.trim());
+  assert.equal(layers.length, 2, 'a halo around the card and a deeper layer under it');
+  const col = body('.chat-widgets');
+  const side = Number(body('.chat-widget').match(/(?:^|;)margin:0 (\d+)px;/)[1]);
+  const gap = Number(col.match(/(?:^|;)gap:(\d+)px;/)[1]);
+  const [top, bottom] = col.match(/(?:^|;)padding:(\d+)px 0 (\d+)px;/).slice(1).map(Number);
+  for (const l of layers) {
+    const m = l.match(/^0 (\d+)px (\d+)px(?: (-?\d+)px)? light-dark\(rgba\([\d.,]+\),rgba\([\d.,]+\)\)$/);
+    assert.ok(m, `${l}: straight under the card, a colour for each mode`);
+    const [y, blur, spread] = [Number(m[1]), Number(m[2]), Number(m[3] || 0)];
+    assert.ok(blur + spread <= side, `${l}: ${blur + spread}px at the sides, ${side}px to the column's edge`);
+    assert.ok(blur + spread - y <= top, `${l}: ${blur + spread - y}px over the card, ${top}px over the first`);
+    assert.ok(y + blur + spread <= gap, `${l}: ${y + blur + spread}px under the card, ${gap}px to the next`);
+    assert.ok(y + blur + spread <= bottom, `${l}: ${y + blur + spread}px under the card, ${bottom}px under the last`);
+  }
+  // The same room in a run group and in the sheet.
+  assert.match(style.match(/\.chat-run-group\{[^}]*\}/)[0], new RegExp(`[;{]gap:${gap}px;`));
+  assert.match(body('.chat-page[data-widgets-sheet="open"] .chat-widgets'), new RegExp(`(?:^|;)padding:\\d+px \\d+px ${bottom}px;`));
+});

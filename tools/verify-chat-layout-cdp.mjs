@@ -2,15 +2,22 @@
 // tools/verify-chat-layout-cdp.mjs — headless-Chrome proof of the Chat layout rules (#959): one column edge for every
 // card, no part of a card outside the text column (a graph well is as wide as its card), no horizontal page overflow,
 // every graph inside its well, the run card's dot centred on its title line, one centre for the column, the
-// composer and Jump to latest, nothing under the composer, and the run proposal's fields (one-line labels, a whole
-// placeholder, an ellipsized branch with its tooltip, no pill), and the proposed workflow card's well: a graph that fits
+// composer and Jump to latest, nothing under the composer, and the run proposal card's branch line (plan 05, 05-2b: a
+// `main` source shown whole when named, picked and checked out, one row, the feature's tail inside the card, its
+// tooltip; the card at the column's left edge, at most as wide), and the proposed workflow card's well: a graph that fits
 // is drawn whole, one still wider than its well at the 0.3 floor opens at its start edge, and no well is taller than
 // its placed graph needs. The transcript never scrolls sideways, its gutter is --chat-scrollbar-w with the dock fade
 // stopping at it, scrollers inside it keep the page's scrollbar-color (native bars), and its thumb (read from pixels)
-// is at least --chat-thumb-min long, proportional above that, inset at rest and wider on hover. Mock mode:
+// is at least --chat-thumb-min long, proportional above that, inset at rest and wider on hover. A chat with two widgets
+// that follows two runs (plan 02, 02-3; chat flow C10-C12): the column takes 320px, the chat head and the conversation's scrollbar run on past it, a chat following one working and one
+// finished run shows two run groups above the widgets, the working one first, the conversation keeps 480px, and the
+// head's Widgets button folds it to the chip above the composer and back.
 // The Chat home: the heading's top at 22% of the home's own height (22–28% of the content area), the stack top-aligned
-// and still across the feature tabs, no stacking context or containing block on the home, the same spacer on the Design
-// start, the composer's menu fitting under it at its cap, and no home stack in the 360/440 px side column.
+// and still across the feature tabs, no stacking context or containing block on the home, the same band at #design (the
+// home with Your designs open), the composer's menu fitting under it at its cap, and no home stack in the 360/440 px side column. The feature
+// row: fewer than five cards sit in the middle, five fill it, the foot's button is on the block's centre on every tab,
+// and Your designs (twelve seeded designs) opens five tiles a row on the cards' columns with its search at the right
+// edge (two a row and a full-width search at 390, both themes at 1440). Mock mode:
 // `worca ui start --mock` as a child on a free port, with a scratch HOME and WORCA_HOME, at 1024 and 1440 px, dark theme. NOT part of `npm test`.
 // Run: npm run verify:chat-layout [-- --root DIR] [--label before|after] [--report-only]
 //   --root DIR    the tree whose CLI is started and whose store seeds the chats (default: this repo)
@@ -61,6 +68,11 @@ try {
   await mkdir(WH, { recursive: true });
   const REAL_ENV = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };   // Chrome keeps the real HOME, as verify-ask-forms does
   Object.assign(process.env, { HOME: home, USERPROFILE: home, WORCA_HOME: WH, WORCA_TEST_ALLOW_HOME_FALLBACK: '1' });
+  // Twelve designs for the Chat home's Your designs (ten tiles, More designs and the search), seeded before the server
+  // starts, so only one process runs the first migration (as verify-design-stage-cdp.mjs does).
+  const { createDesign } = await import(pathToFileURL(path.join(ROOT, 'src/core/design/store.mjs')).href);
+  const KINDS = ['web', 'presentation', 'pitch', 'video', 'document'];
+  for (let i = 0; i < 12; i += 1) createDesign({ kind: KINDS[i % KINDS.length], title: `Proof design ${i + 1}` });
   const port = await freePort();   // never the inherited PORT (the host app's 4317)
   const childEnv = { ...process.env };
   delete childEnv.FORCE_COLOR; delete childEnv.PORT;
@@ -77,7 +89,6 @@ try {
   // ---- seed: settings, a git project, a live mock run, the chats
   await api('/api/settings', { uiLevel: 'expert' });
   await api('/api/onboarding', { welcomeSeen: true });
-  await api('/api/worca-level/ack', { what: 'welcome' });   // the level welcome is a second boot-time modal
   proj =realpathSync(await mkdtemp(path.join(tmpdir(), 'worca-chatlayout-proj-')));
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: proj });
   execFileSync('git', ['-c', 'user.email=proof@worca.local', '-c', 'user.name=proof', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: proj });
@@ -98,7 +109,7 @@ try {
   const { projectKey } = await import(pathToFileURL(path.join(ROOT, 'src/core/store.mjs')).href);
   const key = projectKey(proj);
   const LOREM = 'The login form posts to /api/session and the handler compares the hash. '.repeat(6);
-  // Chat A — every message card kind next to text: the live run card, a command card, a files card, an applied change
+  // Chat A — every message card kind next to text: the run's line (chat flow C18), a command card, a files card, an applied change
   // and a stub; enough text rows above them that the transcript scrolls at 1440 × 900 (Jump to latest needs a scroll).
   const a = store.createThread({ title: 'Layout: cards' });
   for (let i = 0; i < 6; i += 1) {
@@ -118,13 +129,18 @@ try {
   // Chat B — the run proposal, with tags and a branch longer than its column.
   const b = store.createThread({ title: 'Layout: proposal' });
   const BRANCH = 'worca/paginate-the-search-endpoint-with-a-cursor-and-keep-all';
-  const v = await validateProposal({ projectKey: key, workflowId: 'wf_default', guardrailsId: 'normal', title: 'Paginate the search endpoint',
+  const v = await validateProposal({ projectKey: key, workflowId: 'wf_default', title: 'Paginate the search endpoint',
     brief: 'GET /contacts reads every row; page it with a cursor.', tags: ['client:acme'], featureBranch: BRANCH }, { cardId: 'card_rp000001' });
   if (!v.ok) throw new Error(`proposal: ${v.errors.join('; ')}`);
   // validateProposal may drop fields it does not own; the card is what the panel renders, so pin them on it.
   const rp = { ...v.card, tags: ['client:acme'], featureBranch: BRANCH };
   store.appendMessage(b.id, { role: 'user', text: 'Propose a run to page the contacts search.' });
-  store.appendMessage(b.id, { role: 'assistant', status: 'done', text: 'Here is a run for it:', blocks: [{ kind: 'card', id: 'card_rp000001', state: 'proposed', card: rp }] });
+  // A second one that names its source (pinned on the card: this process never probes git, so validateProposal would
+  // refuse a named branch). The first names none: "Chat runs: source branch" set to Chat asks me (`require`, set on the
+  // project before the widths below; the default, Auto (HEAD), shows the checked-out branch) shows Pick a branch.
+  const rpMain = { ...rp, sourceBranch: 'main' };
+  store.appendMessage(b.id, { role: 'assistant', status: 'done', text: 'Here is a run for it:', blocks: [{ kind: 'card', id: 'card_rp000001', state: 'proposed', card: rp },
+    { kind: 'card', id: 'card_rp000002', state: 'proposed', card: rpMain }] });
   // Chat C — two proposed workflow cards, built the way turn.mjs _onWorkflowResult builds one: a 2-agent shape that fits
   // its well, and a 9-agent one still wider than its well at the 0.3 floor (it pans, and must open at its Task node).
   const { revalidateWorkflowProposal } = await import(pathToFileURL(path.join(ROOT, 'src/core/ask/workflow-deps.mjs')).href);
@@ -158,6 +174,57 @@ try {
     store.appendMessage(long.id, { role: 'user', text: `Question ${i + 1}: why does the login fail?` });
     store.appendMessage(long.id, { role: 'assistant', status: 'done', text: LOREM });
   }
+  // Chat F — two widgets beside the conversation (plan 02, 02-3), stored as set_widgets stores them. The thread must
+  // exist first: the list is a column of the chat.
+  const { writeWidgetList, readWidgetDoc } = await import(pathToFileURL(path.join(ROOT, 'src/core/chat-widgets/store.mjs')).href);
+  const { checkWidgetInput } = await import(pathToFileURL(path.join(ROOT, 'src/shared/chat-widgets/check.mjs')).href);
+  const wg = store.createThread({ title: 'Layout: widgets' });
+  store.appendMessage(wg.id, { role: 'user', text: 'Keep the plan beside the chat.' });
+  store.appendMessage(wg.id, { role: 'assistant', status: 'done', text: 'Two cards beside the chat.' });
+  const wgIn = checkWidgetInput({ widgets: [
+    { id: 'plan', title: 'Plan', rows: [{ label: 'Split the work', state: 'done' }, { label: 'Review the split', state: 'ask' }] },
+    { id: 'notes', title: 'Notes', rows: [{ label: 'Keep the API stable' }, { label: 'Page with a cursor', value: 'later' }] },
+  ] });
+  if (wgIn.ok) writeWidgetList(wg.id, wgIn.widgets);
+  const wgDoc = readWidgetDoc(wg.id);
+  const wgCount = wgDoc && Array.isArray(wgDoc.widgets) ? wgDoc.widgets.length : 0;
+  check('the widget chat holds two widgets', wgCount === 2, JSON.stringify(wgDoc));
+  if (wgCount < 2) await shutdown(1);
+  // The widget chat also follows two runs (chat flow C10-C12), each its own run group above the widgets: the mock run
+  // above, which waits at Clarify (working), and a second one, answered here, which runs to its end (finished). A
+  // saved workflow asks at Clarify whatever the human-in-the-loop switch says (only an Auto run reads it), so the proof
+  // answers, as verify-run-page-cdp.mjs does. The server is a child process here: the waiting question is read from
+  // its hello frame. A run that ended stays in `live` with its end status. The follows route reads the links and the
+  // runs' stored rows.
+  const finished = await api('/api/run', { projectDir: proj, prompt: 'Tidy the login copy', workflowId: 'wf_default', mock: true });
+  const helloRuns = () => new Promise((resolve) => {
+    const s = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const done = (v) => { clearTimeout(t); try { s.close(); } catch { /* closed */ } resolve(v); };
+    const t = setTimeout(() => done([]), 5000);
+    s.addEventListener('message', (m) => { let f = null; try { f = JSON.parse(String(m.data)); } catch { /* not a frame */ } if (f && f.type === 'hello') done(Array.isArray(f.runs) ? f.runs : []); });
+    s.addEventListener('error', () => done([]));
+  });
+  let donePid = null;
+  const answered = new Set();
+  for (let i = 0; i < 400 && !donePid && finished && finished.runId; i += 1) {
+    const r = await api(`/api/runs?projectDir=${encodeURIComponent(proj)}`).catch(() => null);
+    const live = r && Array.isArray(r.live) ? r.live.find((x) => x.runId === finished.runId) : null;
+    const over = !live || live.status === 'done';
+    const row = over && r && Array.isArray(r.pipelines) ? r.pipelines.find((p) => p.id !== pipelineId && p.status === 'done') : null;
+    if (row) { donePid = row.id; break; }
+    if (!over && i % 4 === 0) {
+      const q = ((await helloRuns()).find((x) => x.runId === finished.runId) || {}).pendingQuestion;
+      if (q && q.id && !answered.has(q.id)) {
+        answered.add(q.id);
+        await api('/api/answer', { runId: finished.runId, id: q.id, payload: { answers: (q.questions || []).map((x) => ({ id: x.id, text: 'yes' })) } });
+      }
+    }
+    await sleep(150);
+  }
+  check('a chat following one working and one finished run: the finished mock run ended', !!donePid, JSON.stringify(finished));
+  if (!donePid) await shutdown(1);
+  store.linkRun(wg.id, { runId, pipelineId, status: 'running' });
+  store.linkRun(wg.id, { runId: finished.runId, pipelineId: donePid, status: 'done' });
 
   // ---- chrome + cdp (verify-run-monitor-cdp.mjs). Scrollbars stay drawn: the proof measures classic ones.
   profile = await mkdtemp(path.join(tmpdir(), 'worca-chatlayout-profile-'));
@@ -250,10 +317,10 @@ try {
     const fade = parseFloat(getComputedStyle(page.querySelector('.chat-convo')).getPropertyValue('--chat-dock-fade')) || 0;
     const jumpEl = page.querySelector('.chat-dock > .ask-jump');
     const out = { col, fade, cards: [], wells: [], spill: [], head: null, overflowX: document.documentElement.scrollWidth - innerWidth, composer: R(page.querySelector('.chat-dock .ask-composer-box')),
-      dock: R(page.querySelector('.chat-dock')), last: null, radii: [], rp: null,
+      dock: R(page.querySelector('.chat-dock')), last: null, radii: [],
       jump: jumpEl && !jumpEl.hidden ? R(jumpEl) : null };
-    const CARDS = '.ask-transcript-col > .ask-msg > :is(.ask-card,.ask-card-stub,.ask-ccard)';
-    for (const c of page.querySelectorAll(CARDS)) out.cards.push({ cls: c.className, ...R(c) });
+    const CARDS = '.ask-transcript-col > .ask-msg > :is(.ask-card,.ask-card-stub,.ask-ccard,.rpc-card)';
+    for (const c of page.querySelectorAll(CARDS)) out.cards.push({ cls: c.className, raised: c.matches('.rpc-card'), ...R(c) });
     // No part of a card leaves the text column: each descendant's box, cut by the ancestors that clip it (a graph well
     // clips its panned graph, a scroller its wide output), lies within the column.
     for (const c of page.querySelectorAll(CARDS)) {
@@ -284,16 +351,17 @@ try {
         pans: wf && z <= 0.3 + 1e-6 && r - l + 2 * 24 * z > R(w).w - 54 + 1,
         graphH: drawn.length ? Math.max(...drawn.map((x) => x.b)) - Math.min(...drawn.map((x) => x.t)) : 0 });
     }
-    const dot = page.querySelector('.chat-rc .ask-rc-head > .status-dot'), ttl = page.querySelector('.chat-rc .ask-rc-head > .ask-rc-title');
-    if (dot && ttl) out.head = { dot: R(dot).cy, title: R(ttl).cy, chip: !!page.querySelector('.chat-rc .ask-rc-head > .kind-chip:not([hidden])') };
+    // A run in the conversation is one line (chat flow C18): its dot on the title's line, and no large run card anywhere.
+    const dot = page.querySelector('.rpc-run-line .rpc-line > .status-dot'), ttl = page.querySelector('.rpc-run-line .rpc-line > .rpc-line-title');
+    if (dot && ttl) out.head = { dot: R(dot).cy, title: R(ttl).cy, old: !!page.querySelector('.chat-rc, .ask-rc') };
     const msgs = page.querySelectorAll('.ask-transcript-col > .ask-msg');
     if (msgs.length) out.last = R(msgs[msgs.length - 1]);
     // Corners inside a card: none past the card's own 8px, none a pill (radius ≥ half the short side on a non-square box
     // at least 12px tall: a control or a chip; a thinner box is a bar or a track, such as .run-chain-track at 6px with
-    // a 4px token corner, and is not a pill); inside the run proposal none past 6px. Round dots/knobs (square boxes) and
+    // a 4px token corner, and is not a pill). Round dots/knobs (square boxes) and
     // the shared .switch track are allowed.
     for (const card of page.querySelectorAll(CARDS)) {
-      const cap = card.matches('.ask-rp') ? 6 : 8;
+      const cap = 8;
       for (const e of card.querySelectorAll('*')) {
         if (e.closest('.switch')) continue;
         // A graph node is drawn in the zoomed .gv-world: its box is scaled, so its corner is too.
@@ -306,17 +374,6 @@ try {
         if (pill || (!square && r > cap + 0.01)) out.radii.push((typeof e.className === 'string' && e.className ? e.className : e.tagName) + ' ' + r + 'px');
       }
     }
-    const card = page.querySelector('.ask-card.ask-rp');
-    if (card) {
-      const tags = card.querySelector('.tag-input-text'), feat = card.querySelector('.ask-card-feature');
-      const fit = (inp) => { const cs = getComputedStyle(inp); const c = document.createElement('canvas').getContext('2d'); c.font = cs.font;
-        return c.measureText(inp.placeholder).width <= inp.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) + 0.5; };
-      const lines = (l) => { const lh = parseFloat(getComputedStyle(l).lineHeight) || 16; return Math.round(l.getBoundingClientRect().height / lh); };
-      out.rp = { placeholder: tags ? fit(tags) : null, featTitle: feat ? feat.title === feat.value : null,
-        featEllipsis: feat ? getComputedStyle(feat).textOverflow === 'ellipsis' : null,
-        wrapped: [...card.querySelectorAll('.ask-rp-label, .ask-rp-ctl > span:first-child')].filter((l) => l.offsetParent && lines(l) > 1).map((l) => l.textContent),
-        sameRow: (() => { const f = card.querySelector('.ask-card-same-source')?.closest('.ask-rp-field'); const g = f?.parentElement; return f && g ? Math.abs(R(f).w - R(g).w) < 1 : null; })() };
-    }
     const ts = getComputedStyle(tr), borders = parseFloat(ts.borderLeftWidth) + parseFloat(ts.borderRightWidth);
     const bar = { trX: tr.scrollWidth - tr.clientWidth, gutter: (tr.offsetWidth - tr.clientWidth - borders) / 2,
       token: parseFloat(ts.getPropertyValue('--chat-scrollbar-w')),
@@ -328,14 +385,69 @@ try {
       .map((e) => e.tagName + '.' + e.getAttribute('class') + ' ' + getComputedStyle(e).scrollbarColor);
     return { ...out, ...bar, scrollGap: tr.scrollHeight - tr.clientHeight - tr.scrollTop };
   })()`;
-  // (Wrapped labels: getClientRects() returns one rect for a wrapped inline-block or block, so the line count is the
-  // height over the line height.)
+  // The run proposal card's branches (plan 05, 05-2b; chat flow C9b), one entry per card: the source on its row, the
+  // run's branch on the row under it (two 20px rows, run-proposal-card.css), beside one drawing. The source of one
+  // project is a button that opens the branch picker; it reads Pick a branch (is-needed) while the run waits for one.
+  // The source is whole only when its content box holds its text: Chrome paints an ellipsis for any shortfall, and an
+  // integer clientWidth/scrollWidth pair rounds a sub-pixel loss away, so a Range measures the text.
+  const RPC = `(() => [...document.querySelectorAll('[data-chat-page] .rpc-card')].map((card) => {
+    const line = card.querySelector('.rpc-branch');
+    if (!line) return { id: card.dataset.cardId, line: false };
+    const lb = line.getBoundingClientRect(), cb = card.getBoundingClientRect();
+    const from = line.querySelector('.rpc-branch-from, .rpc-pick-branch');
+    const cs = getComputedStyle(from), fb = from.getBoundingClientRect();
+    const inner = fb.width - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((n, k) => n + (parseFloat(cs[k]) || 0), 0);
+    const rg = document.createRange(); rg.selectNodeContents(from);
+    const tail = line.querySelector('.rpc-branch-tail');
+    const rows = [...line.querySelectorAll('.rpc-branch-row')].map((r) => r.getBoundingClientRect()).filter((r) => r.height > 0);
+    return { id: card.dataset.cardId, line: true, from: from.textContent, pick: from.matches('.rpc-pick-branch'), needed: from.matches('.is-needed'),
+      fromWhole: inner >= rg.getBoundingClientRect().width - 0.01,
+      twoRows: rows.length === 2 && rows.every((r) => r.height <= 20.5) && rows[0].bottom <= rows[1].top + 0.5,
+      tailIn: !tail || tail.getBoundingClientRect().right <= lb.right + 0.5, inCard: lb.left >= cb.left - 0.5 && lb.right <= cb.right + 0.5,
+      title: line.title };
+  }))()`;
+  const branchOk = (b, from) => !!b && b.line && b.from === from && b.fromWhole && b.twoRows && b.tailIn && b.inCard && b.title.includes('paginate');
+  const patchProject = (body) => fetch(`${base}/api/projects/${encodeURIComponent(key)}/settings`, { method: 'PATCH',
+    headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body) }).then((r) => r.ok);
+  // The proposal chat measures Pick a branch: "Chat runs: source branch" Chat asks me (#1820 made Auto (HEAD) the default).
+  if (!(await patchProject({ 'chat.sourceBranch': 'require' }))) throw new Error('could not set chat.sourceBranch to require');
 
   const near = (x, y, tol) => Math.abs(x - y) <= tol;
-  const THREADS = [['cards', a.id, '.chat-rc .chat-rc-well .gv-world .node'], ['proposal', b.id, '.ask-card.ask-rp .ask-card-feature'],
+  const THREADS = [['cards', a.id, '.rpc-run-line .rpc-line[data-line="started"] .rpc-line-title'], ['proposal', b.id, '.rpc-card .rpc-pick-branch'],
     ['workflows', c.id, '.ask-wfcard .gv-well .gv-world .node'], ['wide', wide.id, '.ask-md table'],
-    ['long', long.id, '.ask-transcript-col > .ask-msg:last-child']];
-  const CARDLESS = ['wide', 'long'];
+    ['long', long.id, '.ask-transcript-col > .ask-msg:last-child'], ['widgets', wg.id, '[data-chat-page] > .chat-widgets > .chat-run-group + .chat-run-group']];
+  const CARDLESS = ['wide', 'long', 'widgets'];
+  // The widgets column and the chip (plan 02, 02-3): the column's and the conversation's widths, the chip's place.
+  const TOGGLE = '.chat-widgets-toggle';
+  const WIDGETS = `(() => {
+    const page = document.querySelector('[data-chat-page]'); const R = (e) => (e ? e.getBoundingClientRect() : null);
+    const col = R(page.querySelector(':scope > .chat-widgets')), convo = R(page.querySelector(':scope > .chat-convo'));
+    const chip = page.querySelector('.chat-dock .ask-composer > .chat-widgets-chip'), box = R(page.querySelector('.chat-dock .ask-composer-box'));
+    const cb = chip && !chip.hidden ? R(chip) : null;
+    const groups = [...page.querySelectorAll(':scope > .chat-widgets > .chat-run-group')];
+    const aside = page.querySelector(':scope > .chat-widgets'), tr = page.querySelector('.chat-convo > .ask-transcript');
+    const pr = R(page), hr = R(page.querySelector('.chat-convo > .chat-head')), trr = R(tr), tc = R(page.querySelector('.ask-transcript-col'));
+    // What the column takes: its box and its right margin (the scrollbar's gutter). The bar is one of the scrollport's
+    // two gutters (scrollbar-gutter: stable both-edges).
+    const take = col ? col.width + (parseFloat(getComputedStyle(aside).marginRight) || 0) : 0;
+    const reach = { page: pr.right, head: hr ? hr.right : 0, headB: hr ? hr.bottom : 0, port: trr ? trr.right : 0, col: col ? col.right : 0,
+      colT: col ? col.top : 0, bar: tr ? (tr.offsetWidth - tr.clientWidth) / 2 : 0, textCx: tc ? tc.left + tc.width / 2 : 0,
+      convoCx: convo ? convo.left + convo.width / 2 : 0,
+      hit: col ? (document.elementFromPoint(col.left + col.width / 2, col.top + 40)?.closest('.chat-widgets, .ask-transcript')?.className || '') : '' };
+    return { mode: page.dataset.widgets, colW: col ? col.width : 0, take, reach, convoW: convo ? convo.width : 0,
+      cards: page.querySelectorAll(':scope > .chat-widgets > section.chat-widget').length,
+      groups: groups.map((g) => ({ folded: g.dataset.folded === 'true', first: g === page.querySelector(':scope > .chat-widgets').firstElementChild,
+        card: !!g.querySelector(':scope > section.chat-run-card:not([hidden])') })),
+      chip: cb && cb.height > 0 ? { t: cb.top, b: cb.bottom, l: cb.left, r: cb.right } : null, box: box ? { t: box.top, l: box.left, r: box.right } : null };
+  })()`;
+  const pressToggle = async () => {
+    const at = await ev(`(() => { const b = document.querySelector('[data-chat-page] ' + ${JSON.stringify(TOGGLE)}); if (!b || b.hidden) return null;
+      const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    if (!at) return false;
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+    return true;
+  };
   let n = 0;
   for (const w of WIDTHS) {
     for (const [t, id, ready] of THREADS) {
@@ -350,7 +462,9 @@ try {
       if (!shown) { await shot(`${LABEL}-${t}-${w}.png`); continue; }
       await settle(`${w} ${t}`); await sleep(400); await settle(`${w} ${t}`);
       const m = await ev(MEASURE);
-      check(`${w}px ${t}: every card's left and right edge is the text column's`, (CARDLESS.includes(t) || m.cards.length > 0) && m.cards.every((c) => near(c.l, m.col.l, 0.5) && near(c.r, m.col.r, 0.5)), JSON.stringify(m.cards.filter((c) => !near(c.l, m.col.l, 0.5) || !near(c.r, m.col.r, 0.5))));
+      // A raised card (.rpc-card, 560px at most) keeps the left edge and ends at the right edge or inside it.
+      const edged = (c) => near(c.l, m.col.l, 0.5) && (c.raised ? c.r <= m.col.r + 0.5 : near(c.r, m.col.r, 0.5));
+      check(`${w}px ${t}: every card's left and right edge is the text column's`, (CARDLESS.includes(t) || m.cards.length > 0) && m.cards.every(edged), JSON.stringify(m.cards.filter((c) => !edged(c))));
       check(`${w}px ${t}: no part of a card leaves the text column`, m.spill.length === 0, `col ${Math.round(m.col.l)}..${Math.round(m.col.r)}: ` + m.spill.slice(0, 8).join(', '));
       check(`${w}px ${t}: every graph well is as wide as its card's content`, m.wells.every((x) => near(x.well.l, x.inner.l, 0.5) && near(x.well.r, x.inner.r, 0.5)), JSON.stringify(m.wells.map((x) => ({ well: [x.well.l, x.well.r], card: [x.inner.l, x.inner.r] }))));
       check(`${w}px ${t}: the page has no horizontal overflow`, m.overflowX <= 0, `scrollWidth - innerWidth = ${m.overflowX}`);
@@ -369,15 +483,80 @@ try {
           wf.every((x) => x.well.h <= Math.min(480, Math.max(220, Math.ceil(x.graphH + (2 * 24 + 12) * x.z))) + 1), JSON.stringify(wf.map((x) => ({ h: x.well.h, graphH: x.graphH, z: x.z }))));
       }
       check(`${w}px ${t}: every well is centred on the column`, m.wells.every((x) => near(x.well.cx, m.col.cx, 0.5)), JSON.stringify(m.wells.map((x) => x.well.cx)) + ` vs ${m.col.cx}`);
-      if (t === 'cards') check(`${w}px ${t}: the run card hosts a graph`, m.wells.length >= 1 && !!m.head);
-      if (m.head) check(`${w}px ${t}: the run card dot is centred on its title line (≤1px)`, near(m.head.dot, m.head.title, 1), `${m.head.dot} vs ${m.head.title}`);
-      if (m.head) check(`${w}px ${t}: a single run's head has no kind chip`, !m.head.chip);
+      if (t === 'cards') check(`${w}px ${t}: the run is one line, and no large run card is drawn`, !!m.head && !m.head.old);
+      if (m.head) check(`${w}px ${t}: the run line's dot is centred on its title line (≤1px)`, near(m.head.dot, m.head.title, 1), `${m.head.dot} vs ${m.head.title}`);
       check(`${w}px ${t}: the composer and the column share one centre`, near(m.composer.cx, m.col.cx, 0.5), `${m.composer.cx} vs ${m.col.cx}`);
       check(`${w}px ${t}: nothing under the composer at the pinned bottom`, m.scrollGap > 1 || m.last.b <= m.dock.t - m.fade + 1, `${m.last.b} > ${m.dock.t - m.fade}`);
       check(`${w}px ${t}: no pill and no corner past the card's inside a chat card`, m.radii.length === 0, m.radii.join(', '));
-      if (m.rp) check(`${w}px ${t}: run proposal — whole tags placeholder, ellipsized branch with its tooltip, one-line labels, the switch on its own row`,
-        m.rp.placeholder !== false && m.rp.featTitle && m.rp.featEllipsis && !m.rp.wrapped.length && m.rp.sameRow !== false, JSON.stringify(m.rp));
       await shot(`${LABEL}-${t}-${w}.png`);
+      if (t === 'proposal') {
+        // Named: the card that names main. Pick a branch: the other one, then main picked from its branch picker.
+        const lines = await ev(RPC);
+        const byId = (xs, id) => xs.find((x) => x.id === id);
+        check(`${w}px ${t}: run proposal card: main named shows whole on its own row, the run's branch under it, its tail inside the card`,
+          m.cards.some((c) => c.raised) && branchOk(byId(lines, 'card_rp000002'), 'main') && !byId(lines, 'card_rp000002').needed, JSON.stringify(lines));
+        const pickAt = await ev(`(() => { const b = document.querySelector('[data-card-id="card_rp000001"] .rpc-pick-branch'); if (!b) return null; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+        check(`${w}px ${t}: run proposal card: a card naming no branch offers Pick a branch`, !!pickAt && byId(lines, 'card_rp000001')?.pick === true
+          && byId(lines, 'card_rp000001').needed && byId(lines, 'card_rp000001').from === 'Pick a branch', JSON.stringify(lines));
+        if (pickAt) {
+          await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pickAt.x, y: pickAt.y, button: 'left', clickCount: 1 });
+          await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pickAt.x, y: pickAt.y, button: 'left', clickCount: 1 });
+          // The picker is the branch tree (chat/branch-tree.mjs): Local is open, with the project's branches under it.
+          const LEAF = '.rpc-tree-pop .rpc-tree-leaf[data-from="local"][data-name="main"]';
+          const menu = await until(`!!document.querySelector(${JSON.stringify(LEAF)})`);
+          if (menu) await ev(`document.querySelector(${JSON.stringify(LEAF)}).click(); 1`);
+          await until(`document.querySelector('[data-card-id="card_rp000001"] .rpc-pick-branch')?.textContent === 'main'`);
+          await settle(`${w} ${t} picked`);
+          const picked = byId(await ev(RPC), 'card_rp000001');
+          check(`${w}px ${t}: run proposal card: main picked shows whole on its own row, the run's branch under it, its tail inside the card`,
+            !!menu && branchOk(picked, 'main') && picked.pick && !picked.needed, JSON.stringify(picked));
+          await shot(`${LABEL}-${t}-${w}-picked.png`);
+        }
+        // Checked out: "Chat runs: source branch" Current, so the card shows the project's checked-out branch (main).
+        const set = await patchProject({ 'chat.sourceBranch': 'current' });
+        n += 1;
+        await send('Page.navigate', { url: `${base}/?r=${n}#chat/${id}` });
+        await until(`document.readyState === 'complete' && !!document.querySelector('[data-chat-page]')`);
+        await ev(`document.documentElement.setAttribute('data-theme','dark'); 1`);
+        await until(`document.querySelector('[data-card-id="card_rp000001"] :is(.rpc-branch-from, .rpc-pick-branch)')?.textContent === 'main'`);
+        await settle(`${w} ${t} checked out`);
+        const out = byId(await ev(RPC), 'card_rp000001');
+        check(`${w}px ${t}: run proposal card: main checked out shows whole on its own row, the run's branch under it, its tail inside the card`,
+          set && branchOk(out, 'main') && !out.needed, JSON.stringify(out));
+        await shot(`${LABEL}-${t}-${w}-checked-out.png`);
+        await patchProject({ 'chat.sourceBranch': 'require' });   // back to Chat asks me for the next width
+      }
+      if (t === 'widgets') {
+        const w0 = await ev(WIDGETS);
+        check(`${w}px ${t}: the widgets column shows both cards`, w0.mode === 'column' && w0.cards === 2, JSON.stringify(w0));
+        check(`${w}px ${t}: the widgets column takes 320px`, near(w0.take, 320, 0.5), JSON.stringify(w0));
+        const rc = w0.reach;
+        check(`${w}px ${t}: the chat head runs on over the widgets, to the page's right edge`, near(rc.head, rc.page, 0.5) && rc.colT >= rc.headB - 0.5, JSON.stringify(rc));
+        check(`${w}px ${t}: the conversation's scrollbar sits right of the widgets, at the page's right edge`,
+          near(rc.port, rc.page, 0.5) && rc.bar > 0 && rc.col <= rc.page - rc.bar + 0.5, JSON.stringify(rc));
+        check(`${w}px ${t}: beside the widgets the text column stays centred on the conversation`, near(rc.textCx, rc.convoCx, 0.5), JSON.stringify(rc));
+        check(`${w}px ${t}: a press on a widget reaches the widgets, not the scrollport under them`, /chat-widgets/.test(rc.hit), JSON.stringify(rc));
+        check(`${w}px ${t}: a chat following one working and one finished run shows two run groups first, the working one open, the finished one folded`,
+          w0.groups.length === 2 && w0.groups[0].first && w0.groups.every((g) => g.card) && !w0.groups[0].folded && w0.groups[1].folded, JSON.stringify(w0.groups));
+        check(`${w}px ${t}: the conversation keeps at least 480px beside the widgets`, w0.convoW >= 480, JSON.stringify(w0));
+        const pressed = await pressToggle();
+        const folded = pressed && await until(`document.querySelector('[data-chat-page]').dataset.widgets === 'chip'`);
+        await settle(`${w} ${t} chip`);
+        const w1 = await ev(WIDGETS);
+        check(`${w}px ${t}: a press on the head's Widgets button folds the column to the chip`, !!folded && w1.mode === 'chip', JSON.stringify(w1));
+        check(`${w}px ${t}: the chip sits above the composer, inside its column`, !!w1.chip && !!w1.box && w1.chip.b <= w1.box.t + 0.5
+          && w1.chip.l >= w1.box.l - 0.5 && w1.chip.r <= w1.box.r + 0.5, JSON.stringify(w1));
+        const w1m = await ev(MEASURE);
+        check(`${w}px ${t}: the page has no horizontal overflow with the chip`, w1m.overflowX <= 0, `scrollWidth - innerWidth = ${w1m.overflowX}`);
+        // A row at work breathes in the column (a compositor animation). The frame in which the column's layers leave can
+        // be captured before the composer under it is drawn again, so the shot waits that frame out.
+        await sleep(250); await settle(`${w} ${t} chip`);
+        await shot(`${LABEL}-${t}-${w}-chip.png`);
+        const back = await pressToggle() && await until(`document.querySelector('[data-chat-page]').dataset.widgets === 'column'`);
+        await settle(`${w} ${t} column`);
+        const w2 = await ev(WIDGETS);
+        check(`${w}px ${t}: a second press brings the column back`, !!back && w2.mode === 'column' && near(w2.take, 320, 0.5) && !w2.chip, JSON.stringify(w2));
+      }
       if (t === 'cards') {
         // Scroll up the way a reader does (a wheel over the transcript), so the panel unpins and shows the pill.
         await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.round(m.col.cx), y: 300, deltaX: 0, deltaY: -4000 });
@@ -387,8 +566,8 @@ try {
         check(`${w}px ${t}: Jump to latest sits in the band above the dock, on the column's centre`,
           !!j && j.b <= s.dock.t + 1 && j.t >= s.dock.t - s.fade - 1 && near(j.cx, s.col.cx, 0.5), JSON.stringify({ j, dock: s.dock.t, fade: s.fade, col: s.col.cx }));
         await shot(`${LABEL}-${t}-${w}-scrolled.png`);
-        // The run card itself, its graph well in view: the before/after pair for the well's width.
-        await ev(`document.querySelector('.chat-rc').scrollIntoView({ block: 'start' }); 1`);
+        // The run's line itself, in view.
+        await ev(`document.querySelector('.rpc-run-line').scrollIntoView({ block: 'start' }); 1`);
         await settle('card'); await sleep(250);
         await shot(`${LABEL}-${t}-${w}-card.png`);
       }
@@ -422,13 +601,15 @@ try {
   }
   // ---- the Chat home stack (the optical centre): the heading's top is 22% of the home's own height (48px at least),
   // the stack starts at the top, the heading, composer and tab strip stay put across the feature tabs, with a stable
-  // gutter under classic scrollbars, and the home adds no stacking context and no containing block. The Design start
-  // shares the rule; the composer's downward menu fits under it at its cap; the side column never shows the stack.
-  // 600 wide puts the feature block (538px with classic bars) under its 600px container rule: 2 columns, so Build has
-  // 3 rows and Review 2. At 700 wide it is still 638px and keeps 5 columns.
-  const HOME_SIZES = [[1440, 900], [1440, 1970], [600, 900], [600, 1970]];
+  // gutter under classic scrollbars, and the home adds no stacking context and no containing block. #design (the home
+  // with Your designs open) keeps the rule; the composer's downward menu fits under it at its cap; the side column never shows the stack.
+  // 600 wide puts the feature block (538px with classic bars) under its 600px container rule: 2 cards per row, so Build
+  // has 3 rows and Review 2. At 700 wide it is still 638px and keeps 5 per row. 390 is a phone.
+  // The feature row (D10): wide, a tab with fewer than five cards shows them in the middle (equal free space left and
+  // right) and the Design tab's five fill the row; the foot's button (More actions, or Your designs on Design) sits on
+  // the block's centre on every tab. Your designs stays closed here (the stored open state is cleared first).
+  const HOME_SIZES = [[1440, 900], [1440, 1970], [600, 900], [600, 1970], [390, 900]];
   const HOME_SCOPE = '.chat-page > .chat-convo > .chat-home';
-  const DESIGN_SCOPE = '.dz-start-in-chat';
   // Classic 15px bars on the home (Chrome ignores ::-webkit-scrollbar while scrollbar-color applies, and style.css sets
   // it on html, which inherits), then the scroller is rebuilt once so the bar takes.
   const HOME_CLASSIC = (scopeSel) => `(() => { const s = document.createElement('style');
@@ -448,10 +629,28 @@ try {
       title: R(home.querySelector('.chat-home-title')),
       composer: R(home.querySelector('.ask-composer-box')),
       tabs: R(home.querySelector('.chat-feat-tabs')),
-      cols: panel ? getComputedStyle(panel).gridTemplateColumns.split(' ').length : null,
+      perRow: panel ? (() => { const tops = [...panel.children].filter((c) => c.getClientRects().length).map((c) => c.getBoundingClientRect().top);
+        return tops.filter((t) => Math.abs(t - tops[0]) <= 1).length; })() : null,   // cards on the first row (the panel is a wrapping flex row)
       gutter: cs.scrollbarGutter, justify: cs.justifyContent, inner: innerHeight, overflow: home.scrollHeight > home.clientHeight,
     };
   })()`;
+  // The feature block's boxes: the block, its shown cards, the foot's shown button (More actions or Your designs), the
+  // designs list's tiles and its search field.
+  const FEAT_MEASURE = (scopeSel) => `(() => {
+    const feat = document.querySelector(${JSON.stringify(`${scopeSel} .chat-feat`)});
+    if (!feat) return null;
+    const R = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, cx: r.left + r.width / 2 }; };
+    const shown = (sel) => [...feat.querySelectorAll(sel)].filter((e) => e.getClientRects().length && e.getBoundingClientRect().width > 0).map(R);
+    const foot = [...feat.querySelectorAll('.chat-feat-foot > :is(.chat-feat-more,.chat-feat-designs-btn)')].find((e) => !e.hidden);
+    const region = feat.querySelector('.chat-feat-designs');
+    return { block: R(feat), narrow: feat.clientWidth <= 600, cards: shown('.chat-feat-panel > .chat-feat-card'),
+      foot: R(foot), footKind: foot ? foot.className : null, btn: R(feat.querySelector('.chat-feat-designs-btn:not([hidden])')),
+      expanded: feat.querySelector('.chat-feat-designs-btn')?.getAttribute('aria-expanded') ?? null,
+      region: !!region && !region.hidden, tiles: shown('.chat-feat-designs a.dz-tile'),
+      find: R([...feat.querySelectorAll('.chat-feat-find .dz-find')].find((e) => !e.hidden && e.getBoundingClientRect().width > 0)) };
+  })()`;
+  // The boxes of one row: those on the first box's line (tops within 1px).
+  const firstRow = (boxes) => boxes.filter((b) => boxes.length && near(b.t, boxes[0].t, 1));
   const r1 = (x) => Math.round(x * 10) / 10;
   // The two band checks: the heading's top against the home's own height, and against the content area under the top bar.
   const bandChecks = (tag, m) => {
@@ -475,6 +674,7 @@ try {
   for (const [w, h] of HOME_SIZES) {
     const tag = `home ${w}x${h}`;
     await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+    await ev(`localStorage.removeItem('worca-cc.chat.designsOpen'); 1`);   // Your designs closed: the stack is measured bare
     const shown = await homeLoad('chat/new', READY_HOME, HOME_SCOPE);
     check(`${tag}: the home shows its heading, composer and tabs`, shown);
     if (!shown) { await shot(`${LABEL}-home-${w}x${h}.png`); continue; }
@@ -491,17 +691,37 @@ try {
     await shot(`${LABEL}-home-${w}x${h}.png`);
     const reads = [];
     const missing = [];
+    const offCentre = [];
     for (const t of ['build', 'review', 'design', 'automate', 'build']) {
       if (!(await tabClick(t))) { missing.push(t); continue; }
       const x = await ev(HOME_MEASURE(HOME_SCOPE));
       reads.push({ tab: t, title: [r1(x.title.t), r1(x.title.l)], composer: [r1(x.composer.t), r1(x.composer.l)], tabs: x.tabs ? [r1(x.tabs.t), r1(x.tabs.l)] : null, overflow: x.overflow, raw: x });
       if (t === 'review' && reads.length === 2) await shot(`${LABEL}-home-${w}x${h}-review.png`);
+      const f = await ev(FEAT_MEASURE(HOME_SCOPE));
+      const wantFoot = t === 'design' ? 'chat-feat-designs-btn' : 'chat-feat-more';
+      if (!f || !f.foot || !String(f.footKind).includes(wantFoot) || !near(f.foot.cx, f.block.cx, 1)) {
+        offCentre.push({ tab: t, foot: f && f.footKind, cx: f && f.foot ? r1(f.foot.cx) : null, block: f ? r1(f.block.cx) : null });
+      }
+      if (t === 'review' && f && !f.narrow) {
+        const row = firstRow(f.cards);
+        const left = row.length ? row[0].l - f.block.l : NaN, right = row.length ? f.block.r - row[row.length - 1].r : NaN;
+        check(`${tag}: on Review the cards sit in the middle (equal free space left and right)`, row.length > 0 && row.length < 5 && near(left, right, 1),
+          `${row.length} cards in the row; free space left ${r1(left)}px, right ${r1(right)}px`);
+      }
+      if (t === 'design' && f && !f.narrow) {
+        const row = firstRow(f.cards);
+        check(`${tag}: on Design five cards fill the row`,
+          f.cards.length === 5 && row.length === 5 && near(row[0].l, f.block.l, 1) && near(row[4].r, f.block.r, 1),
+          `${f.cards.length} cards, ${row.length} in the first row; ${row.length ? `${r1(row[0].l)}..${r1(row[row.length - 1].r)}` : '-'} in the block ${r1(f.block.l)}..${r1(f.block.r)}`);
+      }
     }
+    check(`${tag}: the foot's button is on the block's centre on every tab (More actions; Your designs on Design)`,
+      !missing.length && !offCentre.length, JSON.stringify({ missing, offCentre }));
     const first = reads[0]?.raw;
     const same = (a, b) => !!a && !!b && near(a.t, b.t, 0.5) && near(a.l, b.l, 0.5);
     check(`${tag}: heading, composer and tabs stay put across the tabs`,
       !missing.length && reads.length === 5 && reads.every((x) => same(x.raw.title, first.title) && same(x.raw.composer, first.composer) && same(x.raw.tabs, first.tabs)),
-      `cols ${m.cols}; missing tabs [${missing.join(',')}]; ` + JSON.stringify(reads.map(({ raw, ...x }) => x)));
+      `${m.perRow} cards per row; missing tabs [${missing.join(',')}]; ` + JSON.stringify(reads.map(({ raw, ...x }) => x)));
     // Containing block: a fixed child of the home must be placed by the window, not by the home.
     const fixedAt = await ev(`(() => { const home = document.querySelector(${JSON.stringify(HOME_SCOPE)});
       const d = document.createElement('div'); d.style.cssText = 'position:fixed;top:0;left:0;width:4px;height:4px;';
@@ -518,14 +738,69 @@ try {
     check(`${tag}: nothing on the home traps a z-index`, zHit === 'inner', `elementFromPoint hit ${zHit}`);
   }
 
-  // The Design start (#chat/new/design) shares the home's layout rule, spacer included.
-  for (const [w, h] of [[1440, 900], [1440, 1970]]) {
-    const tag = `design start ${w}x${h}`;
+  // Your designs on the Chat home: the Design tab's foot button opens the designs list under the cards. Wide (both
+  // themes): five tiles a row with their left edges on the cards' left edges, the button's centre (and More actions'
+  // on Build) on the block's centre, the search's right edge on the block's. At 390: two tiles a row, and the button
+  // above a full-width search. The stored open state is cleared before and after, so no other check meets an open list.
+  for (const [w, h, theme] of [[1440, 900, 'dark'], [1440, 900, 'light'], [390, 900, 'dark']]) {
+    const tag = `home ${w}x${h} ${theme}, Your designs open`;
     await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
-    const shown = await homeLoad('chat/new/design', `${DESIGN_SCOPE} .chat-home-title`, DESIGN_SCOPE);
-    check(`${tag}: the start page shows`, shown);
-    if (shown) bandChecks(tag, await ev(HOME_MEASURE(DESIGN_SCOPE)));
-    await shot(`${LABEL}-design-start-${w}x${h}.png`);
+    await ev(`localStorage.removeItem('worca-cc.chat.designsOpen'); 1`);
+    const shown = await homeLoad('chat/new', READY_HOME, HOME_SCOPE);
+    if (!shown) { check(`${tag}: the home shows`, false); continue; }
+    await ev(`document.documentElement.setAttribute('data-theme',${JSON.stringify(theme)}); 1`);
+    const press = async (sel) => {
+      const ok = await ev(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (!b || b.hidden) return false; b.click(); return true; })()`);
+      await settle(tag); await sleep(200); await settle(tag);
+      return ok;
+    };
+    await press(`${HOME_SCOPE} .chat-feat-tab[data-tab="build"]`);
+    const onBuild = await ev(FEAT_MEASURE(HOME_SCOPE));
+    const tab = await press(`${HOME_SCOPE} .chat-feat-tab[data-tab="design"]`);
+    const opened = tab && await press(`${HOME_SCOPE} .chat-feat-designs-btn`);
+    const listed = opened && await until(`document.querySelectorAll(${JSON.stringify(`${HOME_SCOPE} .chat-feat-designs a.dz-tile`)}).length >= 10`, 10000);
+    if (listed) { await settle(tag); await sleep(300); await settle(tag); }
+    const f = listed ? await ev(FEAT_MEASURE(HOME_SCOPE)) : null;
+    check(`${tag}: the button opens the list under the cards: ten tiles and the search`,
+      !!f && f.expanded === 'true' && f.region && f.tiles.length === 10 && !!f.find && f.tiles[0].t >= f.foot.b,
+      f ? JSON.stringify({ expanded: f.expanded, region: f.region, tiles: f.tiles.length, find: !!f.find }) : `not listed (Design tab ${tab}, button ${opened})`);
+    await shot(`${LABEL}-home-designs-${w}x${h}-${theme}.png`);
+    if (f && !f.narrow) {
+      const row = firstRow(f.tiles), cards = firstRow(f.cards);
+      check(`${tag}: five tiles a row, their left edges on the cards' left edges`,
+        row.length === 5 && cards.length === 5 && row.every((t, i) => near(t.l, cards[i].l, 1)),
+        `tiles ${row.map((t) => r1(t.l)).join(',')}; cards ${cards.map((c) => r1(c.l)).join(',')}`);
+      check(`${tag}: the button's centre is the block's, as More actions' is on Build`,
+        !!f.btn && near(f.btn.cx, f.block.cx, 1) && !!onBuild && !!onBuild.foot && String(onBuild.footKind).includes('chat-feat-more') && near(onBuild.foot.cx, onBuild.block.cx, 1),
+        `button ${f.btn ? r1(f.btn.cx) : '-'}, More actions ${onBuild && onBuild.foot ? r1(onBuild.foot.cx) : '-'}, block ${r1(f.block.cx)}`);
+      check(`${tag}: the search's right edge is the block's`, !!f.find && near(f.find.r, f.block.r, 1),
+        `search ${f.find ? `${r1(f.find.l)}..${r1(f.find.r)}` : '-'}, block ${r1(f.block.l)}..${r1(f.block.r)}`);
+    } else if (f) {
+      const row = firstRow(f.tiles);
+      check(`${tag}: two tiles a row`, row.length === 2, `${row.length} tiles in the first row`);
+      check(`${tag}: the button above a full-width search`,
+        !!f.btn && !!f.find && f.btn.b <= f.find.t + 0.5 && near(f.find.l, f.block.l, 1) && near(f.find.r, f.block.r, 1) && near(f.btn.cx, f.block.cx, 1),
+        `button ${f.btn ? JSON.stringify(f.btn) : '-'}, search ${f.find ? JSON.stringify(f.find) : '-'}, block ${r1(f.block.l)}..${r1(f.block.r)}`);
+    }
+    await ev(`localStorage.removeItem('worca-cc.chat.designsOpen'); 1`);
+  }
+
+  // #design has no page of its own: it is the Chat home (#chat) with the Design tab in front and Your designs open,
+  // the heading still on the home's band. The stored open state is cleared before and after.
+  for (const [w, h] of [[1440, 900], [1440, 1970]]) {
+    const tag = `#design ${w}x${h}`;
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+    await ev(`localStorage.removeItem('worca-cc.chat.designsOpen'); 1`);
+    const shown = await homeLoad('design', `${HOME_SCOPE} .chat-feat-designs a.dz-tile`, HOME_SCOPE);
+    const at = await ev(`({ hash: location.hash,
+      tab: document.querySelector(${JSON.stringify(`${HOME_SCOPE} .chat-feat-tab[aria-selected="true"]`)})?.dataset.tab ?? null })`);
+    const f = shown ? await ev(FEAT_MEASURE(HOME_SCOPE)) : null;
+    check(`${tag}: the Chat home, the Design tab in front, Your designs open with ten tiles`,
+      shown && at.hash === '#chat' && at.tab === 'design' && !!f && f.expanded === 'true' && f.region && f.tiles.length === 10,
+      JSON.stringify({ shown, ...at, expanded: f && f.expanded, region: f && f.region, tiles: f ? f.tiles.length : 0 }));
+    if (shown) bandChecks(tag, await ev(HOME_MEASURE(HOME_SCOPE)));
+    await shot(`${LABEL}-design-${w}x${h}.png`);
+    await ev(`localStorage.removeItem('worca-cc.chat.designsOpen'); 1`);
   }
 
   // The composer's menus open downward on home: at its cap, the scope menu still ends inside the window.
@@ -542,6 +817,61 @@ try {
     check(`${tag}: the composer menu fits under the composer at its cap`, !!pop && pop.t >= pop.composerB && pop.t + pop.cap <= pop.inner,
       pop ? `menu top ${r1(pop.t)} (composer ends ${r1(pop.composerB)}), cap ${r1(pop.cap)}px, ends at ${r1(pop.t + pop.cap)} of ${pop.inner}` : `the scope menu did not open (home ${shown}, button ${opened})`);
     if (pop) await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).then(() => send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }));
+  }
+
+  // A format armed on the home puts the design gear in the bar, between the model button and the mic (the composer's
+  // add-on end slot), and its panel opens up, end-aligned to it. placeFlyout clamps every mode into the window, so only
+  // the right edge tells a lost mode 'up-end'.
+  {
+    const tag = 'home 1440x900, a format armed';
+    const GEAR = `${HOME_SCOPE} [data-chat-composer-end] .dz-set`;
+    const TAB = `${HOME_SCOPE} .chat-feat-tab[data-tab="design"]:not([hidden])`;
+    const CARD = `${HOME_SCOPE} .chat-feat-card[data-card="web"]`;
+    const key = (k, code, vk) => send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code, windowsVirtualKeyCode: vk })
+      .then(() => send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk }));
+    await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    const shown = await homeLoad('chat/new', READY_HOME, HOME_SCOPE);
+    const tab = shown && await until(`!!document.querySelector(${JSON.stringify(TAB)})`, 5000);
+    if (tab) { await ev(`document.querySelector(${JSON.stringify(TAB)}).click(); 1`); await settle(tag); await sleep(200); await settle(tag); }
+    const carded = tab && await until(`!!document.querySelector(${JSON.stringify(CARD)})`, 5000);
+    if (carded) await ev(`document.querySelector(${JSON.stringify(CARD)}).click(); 1`);
+    const armed = carded && await until(`!!document.querySelector(${JSON.stringify(`${GEAR} .dz-set-btn`)})`, 5000);
+    if (armed) { await settle(tag); await sleep(300); await settle(tag); }
+    const BOXES = `(() => { const R = (s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect();
+        return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height }; };
+      return { model: R(${JSON.stringify(`${HOME_SCOPE} [data-ask-model-btn]`)}), gear: R(${JSON.stringify(GEAR)}), mic: R(${JSON.stringify(`${HOME_SCOPE} [data-ask-mic]`)}),
+        pop: R(${JSON.stringify(`${GEAR} .dz-set-pop:not([hidden])`)}), vw: innerWidth, vh: innerHeight }; })()`;
+    const row = armed ? await ev(BOXES) : null;
+    const inRow = (a, b) => !!a && !!b && a.t < b.b && a.b > b.t;
+    check(`${tag}: the gear sits in the bar between the model button and the mic`,
+      !!row && !!row.model && !!row.gear && !!row.mic && row.model.w > 0 && row.gear.w > 0 && row.mic.w > 0
+        && row.model.r <= row.gear.l + 0.5 && row.gear.r <= row.mic.l + 0.5 && inRow(row.gear, row.model) && inRow(row.gear, row.mic),
+      row ? JSON.stringify(row) : `no gear in the bar (home ${shown}, Design tab ${tab}, card ${carded})`);
+    if (row && row.gear) {
+      const at = await ev(`(() => { const b = document.querySelector(${JSON.stringify(`${GEAR} .dz-set-btn`)}); if (!b) return null;
+        const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      if (at) {
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      }
+      const open = !!at && await until(`!!document.querySelector(${JSON.stringify(`${GEAR} .dz-set-pop:not([hidden])`)})`, 5000);
+      if (open) { await settle(tag); await sleep(400); await settle(tag); }   // onOpen reloads Pictures and places the panel again
+      const p = open ? await ev(BOXES) : null;
+      check(`${tag}: the gear's panel opens up, its right edge on the gear's`,
+        !!p && !!p.pop && !!p.gear && near(p.pop.r, p.gear.r, 1) && p.pop.b <= p.gear.t + 0.5,
+        p && p.pop ? `panel ${JSON.stringify(p.pop)}, gear ${JSON.stringify(p.gear)}` : 'the panel did not open');
+      check(`${tag}: the gear's panel lies inside the window`,
+        !!p && !!p.pop && p.pop.l >= -0.5 && p.pop.t >= -0.5 && p.pop.r <= p.vw + 0.5 && p.pop.b <= p.vh + 0.5,
+        p && p.pop ? `panel ${JSON.stringify(p.pop)} in ${p.vw}x${p.vh}` : 'the panel did not open');
+      await shot(`${LABEL}-home-gear.png`);
+      if (open) { await key('Escape', 'Escape', 27); await settle(tag); }
+      const closed = await ev(`!document.querySelector(${JSON.stringify(`${GEAR} .dz-set-pop:not([hidden])`)})`);
+      await ev(`(() => { const x = document.querySelector(${JSON.stringify(`${HOME_SCOPE} .chat-design-format .chat-intent-x`)}); if (x) x.click(); return 1; })()`);
+      await settle(tag);
+      const gone = await ev(`(() => { const s = document.querySelector(${JSON.stringify(`${HOME_SCOPE} [data-chat-composer-end]`)});
+        return !!s && s.hidden && !s.childElementCount && !document.querySelector(${JSON.stringify(`${HOME_SCOPE} .dz-set`)}); })()`);
+      check(`${tag}: Escape closes the panel and clearing the format takes the gear out of the bar`, closed && gone, JSON.stringify({ closed, gone }));
+    }
   }
 
   // The side column (360 and 440 px) keeps its own empty state: the home stack never shows there.

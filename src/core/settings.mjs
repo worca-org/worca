@@ -55,6 +55,7 @@
 
 import { isAnswererLead, answererLeadKeys } from '../shared/answerer.mjs';
 import { CHAT_SOURCE_BRANCH_MODES, SOURCE_BRANCH_TEXT, isFixedBranchName } from '../shared/chat-source-branch.mjs';
+import { RUN_START_MODES } from '../shared/chat-run-start.mjs';
 import { mkdir, writeFile, rename } from 'node:fs/promises';
 import { suggestModelHandle, runsOn, effortsOn } from '../shared/connections.mjs';
 export { suggestModelHandle };
@@ -1209,8 +1210,11 @@ const CHAT_NOTIFY_EVENTS = ['done', 'error', 'question', 'paused', 'away', 'prWa
  * chat's "Create and run scripts" switch and defaults ON, so only a stored false ever
  * takes save_script / test_script away. `suggestions` is Ask Worca's next-prompt ghost text after
  * each reply (one cheap model call per reply), default ON as well. `summariseCommands` (#911, flag
- * commandSummaries) shows chat commands as one-line rows, default ON too.
- * @returns {{notify: Record<string, boolean>, channels: Record<string, {enabled: boolean}>, scriptTools: boolean, suggestions: boolean, summariseCommands: boolean}}
+ * commandSummaries) shows chat commands as one-line rows, default ON too. `replyToRuns` (plan 06 C16) lets the chat
+ * reply by itself when a run it started asks or ends, default ON; only a stored false turns the whole wake off.
+ * `runStart` (chat flow C1, "Start runs without asking") is 'auto' unless 'ask' is stored: Worca starts a proposal the
+ * chat made in the person's own turn by itself; 'ask' always posts its card.
+ * @returns {{notify: Record<string, boolean>, channels: Record<string, {enabled: boolean}>, scriptTools: boolean, suggestions: boolean, summariseCommands: boolean, replyToRuns: boolean, runStart: 'auto'|'ask'}}
  */
 export function chatPrefs() {
   const raw = readSettings().chat;
@@ -1224,7 +1228,8 @@ export function chatPrefs() {
   // `suggestions`: Ask Worca's next-prompt ghost text after each reply — default ON, only a stored false stops it.
   // `summariseCommands` (#911, flag commandSummaries): chat commands as one-line rows — default ON.
   return { notify, channels, scriptTools: chat.scriptTools !== false, suggestions: chat.suggestions !== false,
-    summariseCommands: chat.summariseCommands !== false };
+    summariseCommands: chat.summariseCommands !== false, replyToRuns: chat.replyToRuns !== false,
+    runStart: chat.runStart === 'ask' ? 'ask' : 'auto' };
 }
 
 /** "Chat runs: source branch" input for a project: one of the modes, or null (no own value). Throws the shared sentence. */
@@ -1240,8 +1245,9 @@ export function assertChatSourceBranchInput(value, fixedName = undefined) {
 /**
  * Merge-patch the chat prefs: {notify?: {done?, error?, question?, paused?, away?},
  * channels?: {"<plugin>/<id>"?: {enabled: boolean}}, scriptTools?: boolean, suggestions?: boolean,
- * summariseCommands?: boolean}.
- * Unknown notify keys and a non-boolean scriptTools / suggestions / summariseCommands are rejected (400 at the API layer);
+ * summariseCommands?: boolean, replyToRuns?: boolean, runStart?: 'auto' | 'ask'}.
+ * Unknown notify keys and a non-boolean scriptTools / suggestions / summariseCommands / replyToRuns are rejected (400 at the API layer),
+ * and so is a runStart other than "auto" or "ask" (the first string key);
  * channels merge per key. A sourceBranch key is refused whatever its value: that setting is per project.
  */
 export async function setChatPrefs(patch = {}) {
@@ -1255,6 +1261,10 @@ export async function setChatPrefs(patch = {}) {
   if (hasSuggestions && typeof patch.suggestions !== 'boolean') throw new Error('chat suggestions must be true or false');
   const hasSummaries = Object.prototype.hasOwnProperty.call(patch, 'summariseCommands');
   if (hasSummaries && typeof patch.summariseCommands !== 'boolean') throw new Error('chat summariseCommands must be true or false');
+  const hasReplyToRuns = Object.prototype.hasOwnProperty.call(patch, 'replyToRuns');
+  if (hasReplyToRuns && typeof patch.replyToRuns !== 'boolean') throw new Error('chat replyToRuns must be true or false');
+  const hasRunStart = Object.prototype.hasOwnProperty.call(patch, 'runStart');
+  if (hasRunStart && !RUN_START_MODES.includes(patch.runStart)) throw new Error('chat runStart must be "auto" or "ask"');
   if (Object.prototype.hasOwnProperty.call(patch, 'sourceBranch') || Object.prototype.hasOwnProperty.call(patch, 'sourceBranchFixed')) throw new Error(SOURCE_BRANCH_TEXT.perProject);
   const settings = readSettings();
   const cur = settings.chat && typeof settings.chat === 'object' ? settings.chat : {};
@@ -1270,6 +1280,8 @@ export async function setChatPrefs(patch = {}) {
     ...(hasScriptTools ? { scriptTools: patch.scriptTools } : {}),
     ...(hasSuggestions ? { suggestions: patch.suggestions } : {}),
     ...(hasSummaries ? { summariseCommands: patch.summariseCommands } : {}),
+    ...(hasReplyToRuns ? { replyToRuns: patch.replyToRuns } : {}),
+    ...(hasRunStart ? { runStart: patch.runStart } : {}),
   };
   await persistSettings(settings);
   return chatPrefs();
@@ -1414,7 +1426,6 @@ export const SETTINGS_POST_KEYS = Object.freeze([
   'agentGenModel',                           // the agent wizard's Generate: model + effort (Claude, user-level)
   'namingModel',                             // Smart run naming's model + effort (Models › Jobs › Helper jobs, Claude, user-level)
   'commandSummaryModel',                     // Command summaries' model + effort (Models › Jobs › Helper jobs, Claude, user-level)
-  'guideModel',                              // Guide's model + effort (Models › Jobs › Helper jobs, Claude, user-level; shaperSmallRuns)
   'secondOpinionModel',                      // Second-opinion reviewer's model + effort (Models › Jobs › Helper jobs, Claude, user-level)
   'workspaceScan',                           // Settings › Runs › Workspaces: the scan's models
   'schedule',                                // scheduled-run defaults { graceMin, ifMissed, maxFailures }
@@ -1434,6 +1445,11 @@ export const SETTINGS_POST_KEYS = Object.freeze([
   'tagDimensions',                           // Settings › Tags › Tag dimensions [{ key, label, values, required, default? }]
   'enforceTags',                             // Settings › Tags › Require mandatory tags to start a run
 ]);
+
+// Keys a stale tab or an older client may still POST, read by nothing now. The route counts them as known, so a body
+// naming only one is ignored instead of becoming the legacy root-clearing body (plan 08: `guideModel`, the old Shaper's
+// Guide). A key is moved here, never just dropped from SETTINGS_POST_KEYS.
+export const RETIRED_SETTINGS_KEYS = Object.freeze(['guideModel']);
 
 let projectLayerReader = null;
 export function setProjectLayerReader(fn) { projectLayerReader = typeof fn === 'function' ? fn : null; }
@@ -2234,49 +2250,9 @@ export async function setCommandSummaryModel(input, { models = null } = {}) {
   return { commandSummaryModel: commandSummaryModel() };
 }
 
-// ── Guide model (Models › Jobs › Helper jobs › Guide, flag shaperSmallRuns) ───
-// `guideModel`: the { model, effort } pair of the composer's quick check of a Shaper prompt (guide-model.mjs).
-// User-level and Claude-only like commandSummaryModel. Unset = the cheapest ready Claude model at its lowest effort
-// (naming.mjs#resolveNamingModel).
-const warnedGuideModel = new Set();
-
-/** The STORED pair: `{ model, effort }`, both null when unset. Sync and never throws (namingModel's rules). */
-export function guideModel() {
-  if (homeGuarded()) return { model: null, effort: null };
-  const v = readSettings().guideModel;
-  if (v === undefined || v === null) return { model: null, effort: null };
-  const warnOnce = (what, tail) => {
-    const id = JSON.stringify(what);
-    if (warnedGuideModel.has(id)) return;
-    warnedGuideModel.add(id);
-    console.warn(`[worca] invalid guideModel ${id}; ${tail}`);
-  };
-  const m = isObj(v) ? v.model : undefined;
-  if (typeof m !== 'string' || !m.trim() || m.length > DEFRAG_MODEL_MAX_LEN) {
-    warnOnce(v, 'Refiner uses the cheapest ready Claude model');
-    return { model: null, effort: null };
-  }
-  const effort = typeof v.effort === 'string' && EFFORTS.includes(v.effort) ? v.effort : null;
-  if (v.effort !== undefined && v.effort !== null && effort === null) warnOnce(v, 'Refiner uses the model\'s default effort');
-  return { model: m.trim(), effort };
-}
-
-export function assertGuideModelInput(input, models = null) {
-  return assertModelPairInput('guideModel', input, models);
-}
-
-export async function setGuideModel(input, { models = null } = {}) {
-  const pair = assertGuideModelInput(input, models);
-  const settings = readSettings();
-  if (pair === null) delete settings.guideModel;
-  else settings.guideModel = pair.effort ? pair : { model: pair.model };
-  await persistSettings(settings);
-  return { guideModel: guideModel() };
-}
-
 // ── Second-opinion reviewer (Models › Jobs › Helper jobs › Second-opinion reviewer) ───
-// `secondOpinionModel`: the { model, effort } pair of the one role a role review names as `secondOpinion` (Shaper's
-// Product reviewer), so it judges on another model than its step. User-level only and no model role: mapped to a
+// `secondOpinionModel`: the { model, effort } pair of the one role a role review names as `secondOpinion`, so
+// it judges on another model than its step. User-level only and no model role: mapped to a
 // role it would land on its step's model again. Codex's is `utilityModels.codex.secondOpinion`. Unset = Worca's factory
 // default (factory-models.mjs).
 
@@ -3917,7 +3893,7 @@ function pinsMap(settings) {
   return Object.assign(Object.create(null), m && typeof m === 'object' && !Array.isArray(m) ? m : {});
 }
 
-/** The person's pinned workflow ids (Chat home quick actions), in pin order. Never set = ['wf_shape']. Never throws. */
+/** The person's pinned workflow ids (Chat home quick actions), in pin order. Never set = [] (nothing pinned). Never throws. */
 export function chatHomePinsFor(person) {
   if (homeGuarded()) return storedPins(undefined);
   return storedPins(pinsMap(readSettings())[pinsPersonKey(person)]);
@@ -3942,96 +3918,27 @@ function answererMap(settings) {
   return Object.assign(Object.create(null), m && typeof m === 'object' && !Array.isArray(m) ? m : {});
 }
 
-/** The person's profile, `{ lead }` (null when never set or unknown). `smallRuns` (the live flag) admits a Compliance
- *  lead; off, a stored one reads null. Never throws. */
-export function answererProfileFor(person, { smallRuns = false } = {}) {
+/** The person's profile, `{ lead }` (null when never set or unknown; a stored lead that is no lead any more reads
+ *  null). Never throws. */
+export function answererProfileFor(person) {
   if (homeGuarded()) return { lead: null };
   const lead = answererMap(readSettings())[pinsPersonKey(person)]?.lead;
-  return { lead: isAnswererLead(lead, { smallRuns }) ? lead : null };
+  return { lead: isAnswererLead(lead) ? lead : null };
 }
 
-/** Set the person's lead, keeping the record's other keys. Under `smallRuns` an explicit `null` ("No role") removes
- *  the lead. Throws { code: 'BAD_LEAD' } before any write, naming the leads `smallRuns` allows. */
-export async function setAnswererProfileFor(person, { lead } = {}, { smallRuns = false } = {}) {
-  const clear = lead === null && smallRuns === true;
-  if (!clear && !isAnswererLead(lead, { smallRuns })) throw Object.assign(new Error(`Pick one of: ${answererLeadKeys({ smallRuns }).join(', ')}`), { code: 'BAD_LEAD' });
+/** Set the person's lead, keeping the record's other keys. Throws { code: 'BAD_LEAD' } before any write, naming the
+ *  leads. */
+export async function setAnswererProfileFor(person, { lead } = {}) {
+  if (!isAnswererLead(lead)) throw Object.assign(new Error(`Pick one of: ${answererLeadKeys().join(', ')}`), { code: 'BAD_LEAD' });
   const settings = readSettings();
   const map = answererMap(settings);
   const key = pinsPersonKey(person);
   const record = map[key] && typeof map[key] === 'object' && !Array.isArray(map[key]) ? { ...map[key] } : {};
-  if (clear) delete record.lead;
-  else record.lead = lead;
+  record.lead = lead;
   map[key] = record;
   settings.answererProfiles = map;
   await persistSettings(settings);
-  return answererProfileFor(person, { smallRuns });
-}
-
-// Guide prefs (Shaper ask screens, flag shaperSmallRuns): in the person's answerer record, stored only away from their
-// defaults — `guideOn` only when false, `guideOfferSeen` and `guideRowsOpen` only when true.
-const GUIDE_PREF_KEYS = Object.freeze({ on: 'guideOn', offerSeen: 'guideOfferSeen', rowsOpen: 'guideRowsOpen' });
-
-/** The person's Guide prefs, `{ on, offerSeen, rowsOpen }` (the defaults when never set). Never throws. */
-export function guidePrefsFor(person) {
-  if (homeGuarded()) return { on: true, offerSeen: false, rowsOpen: false };
-  const record = answererMap(readSettings())[pinsPersonKey(person)];
-  const r = record && typeof record === 'object' && !Array.isArray(record) ? record : {};
-  return { on: r.guideOn !== false, offerSeen: r.guideOfferSeen === true, rowsOpen: r.guideRowsOpen === true };
-}
-
-/** A prefs patch: an object of one or more of on, offerSeen, rowsOpen, each a boolean. Throws { code: 'BAD_GUIDE_PREFS' }. */
-export function assertGuidePrefsInput(patch) {
-  const bad = () => Object.assign(new Error('Refiner preferences take on, offerSeen and rowsOpen, each true or false'), { code: 'BAD_GUIDE_PREFS' });
-  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw bad();
-  const keys = Object.keys(patch);
-  if (!keys.length) throw bad();
-  for (const k of keys) if (!Object.hasOwn(GUIDE_PREF_KEYS, k) || typeof patch[k] !== 'boolean') throw bad();
-  return Object.fromEntries(keys.map((k) => [k, patch[k]]));
-}
-
-/** Merge a prefs patch into the person's record, keeping the lead and every other key. A refusal writes nothing. */
-export async function setGuidePrefsFor(person, patch) {
-  const next = assertGuidePrefsInput(patch);
-  const settings = readSettings();
-  const map = answererMap(settings);
-  const key = pinsPersonKey(person);
-  const record = map[key] && typeof map[key] === 'object' && !Array.isArray(map[key]) ? { ...map[key] } : {};
-  for (const [k, v] of Object.entries(next)) {
-    const field = GUIDE_PREF_KEYS[k];
-    const atDefault = k === 'on' ? v === true : v === false;
-    if (atDefault) delete record[field]; else record[field] = v;
-  }
-  map[key] = record;
-  settings.answererProfiles = map;
-  await persistSettings(settings);
-  return guidePrefsFor(person);
-}
-
-// The Story's once-only sentence (flag shaperSmallRuns): `storyIntroSeen` in the person's answerer record, outside the
-// Guide prefs. Person keys claimed in this process, set before any write so two stories stored at once get one sentence.
-const storyIntroClaimed = new Set();
-
-/** True exactly once per person: when their first story is stored. Marks the record (keeping every other key). False
- *  when already marked or claimed, under the test home guard, or when the write fails (the claim is kept: at worst one
- *  sentence missed, never two). Never throws. */
-export async function claimStoryIntro(person) {
-  try {
-    if (homeGuarded()) return false;
-    const key = pinsPersonKey(person);
-    if (storyIntroClaimed.has(key)) return false;
-    storyIntroClaimed.add(key);
-    const settings = readSettings();
-    const map = answererMap(settings);
-    const record = map[key] && typeof map[key] === 'object' && !Array.isArray(map[key]) ? { ...map[key] } : {};
-    if (record.storyIntroSeen === true) return false;
-    record.storyIntroSeen = true;
-    map[key] = record;
-    settings.answererProfiles = map;
-    await persistSettings(settings);
-    return true;
-  } catch {
-    return false;
-  }
+  return answererProfileFor(person);
 }
 
 /** Local tag dimensions (Settings › Tags): used when the run target's team policy sets none. Never throws. */
