@@ -33,7 +33,8 @@ import { REMOTE_ENGINES } from '../../shared/exec-env.mjs';
 import { execEnvNames } from '../exec-env/registry.mjs';
 import { isSecretPath } from '../secret-paths.mjs';
 import { chatPrefs } from '../settings.mjs';
-import { runStartVerdict, threadReadOutside } from '../../shared/chat-run-start.mjs';
+import { runStartVerdict } from '../../shared/chat-run-start.mjs';
+import { chatReadOutside } from './outside-runs.mjs';
 
 /** Who started runs (pipelines.started_by), one row per person, most active first. Scope: a
  *  projectKey or a workspaceKey, else everything. Archived and pre-attribution (NULL) runs are
@@ -206,7 +207,7 @@ export function defaultToolDeps({ threadId, viewer = null }) {
     channelBound,
     startVerdict: ({ card, input, origin } = {}) => {
       let readOutside = false;
-      if (threadId) { try { readOutside = threadReadOutside(getThread(threadId), listMessages(threadId)); } catch { readOutside = true; } }
+      if (threadId) { try { readOutside = chatReadOutside(getThread(threadId), listMessages(threadId)); } catch { readOutside = true; } }
       return runStartVerdict({ mode: chatPrefs().runStart, origin, channel: channelBound, confirm: input?.confirm, card, readOutside, tries: 0, triesThisHour: 0 });
     },
     // ask_question (freeform chat D5): only on a thread bound to a chat conversation (read per tool list, like

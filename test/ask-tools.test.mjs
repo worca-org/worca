@@ -9,7 +9,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
+import { seedPipeline, seedWorkspacePipeline, seedPipelineRow } from './helpers/db-seed.mjs';
 import { createAskTools, AskToolError, splitUnifiedDiff, sliceBytes, isByteArtifact } from '../src/core/ask/tools.mjs';
 import { isSecretPath as isProtectedBasename } from '../src/core/secret-paths.mjs';
 import { viewerKindFor, BINARY_KINDS } from '../src/shared/artifact-kinds.mjs';
@@ -1697,4 +1697,20 @@ test('chat flow C3: defaultToolDeps builds startVerdict from the setting, the ch
     const { rmSync } = await import('node:fs');
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test('chat flow C2: the child\'s verdict counts a stored read of a tracker run; a prompt run starts', () => {
+  const card = { target: 'project', projectKey: 'demo-00000001', projectDir: '/p/demo', workflowId: 'wf_default' };
+  const verdictAfterRead = (source, n) => {
+    const id = `${String(n).padStart(8, '0')}-2222-4000-8000-000000000000`;
+    seedPipelineRow({ id, title: 'Fix #7', prompt: 'the issue text', startedAt: '2026-12-10T10:00:00.000Z' });
+    getDb().prepare('UPDATE pipelines SET source_type = ? WHERE id = ?').run(source, id);
+    const t = createThread();
+    appendMessage(t.id, { role: 'user', text: 'what did that run do?' });
+    appendMessage(t.id, { role: 'assistant', text: 'it…', status: 'done',
+      blocks: [{ kind: 'tool', id: 'toolu_1', name: 'mcp__worca__get_run', input: { id }, status: 'done' }] });
+    return defaultToolDeps({ threadId: t.id }).startVerdict({ card, input: {}, origin: 'person' });
+  };
+  assert.deepEqual(verdictAfterRead('plugin', 1), { start: 'card', code: 'outside', why: 'This chat read a web page or another outside source, so it asks first.' });
+  assert.deepEqual(verdictAfterRead('prompt', 2), { start: 'now' });
 });

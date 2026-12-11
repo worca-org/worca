@@ -610,6 +610,68 @@ test('chat flow C17: an ended run\'s woken text names its pull request and its c
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+/** A real pipelines row of this source (and starter) in a git dir; → its id. */
+async function outsideRow(dir, source, startedBy = null) {
+  const p = await createPipeline(dir, { prompt: 'Fix #7: the issue text', title: 'Fix #7' });
+  getDb().prepare('UPDATE pipelines SET source_type = ?, started_by = ? WHERE id = ?').run(source, startedBy, p.id);
+  return p.id;
+}
+
+test('chat flow C2: a run from outside marks the chat when it wakes it; a run the person started does not', async () => {
+  await idle();
+  const dir = gitDir('runwake-outside');
+  try {
+    for (const [source, startedBy, marked] of [['plugin', null, true], ['github', null, true], ['prompt', 'pr-watch', true], ['prompt', null, false]]) {
+      const pid = await outsideRow(dir, source, startedBy);
+      await idle();
+      const s = setup({ pid });
+      s.orch.emit('done', { status: 'done' });
+      await waitFor(() => wakes(s.thread.id).length === 1);
+      await idle();
+      assert.equal(Boolean(getThread(s.thread.id).readOutside), marked, `${source} ${startedBy}`);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('chat flow C2: an asked event of a tracker run marks the chat when it wakes it', async () => {
+  await idle();
+  const dir = gitDir('runwake-outside-ask');
+  try {
+    const s = setup({ pid: await outsideRow(dir, 'plugin') });
+    assert.equal(getThread(s.thread.id).readOutside, null);
+    s.ask(PQ());
+    await waitFor(() => wakes(s.thread.id).length === 1);
+    await idle();
+    assert.ok(getThread(s.thread.id).readOutside);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('chat flow C2: a wake the gate refuses marks nothing, also when the gate shuts while the wake waits', async () => {
+  await idle();
+  const dir = gitDir('runwake-outside-gate');
+  try {
+    await settings.setChatPrefs({ replyToRuns: false });
+    try {
+      const s = setup({ pid: await outsideRow(dir, 'plugin') });
+      s.orch.emit('done', { status: 'done' });
+      await tick(); await tick(); await idle();
+      assert.deepEqual(wakes(s.thread.id), []);
+      assert.equal(getThread(s.thread.id).readOutside, null, 'refused by the follower');
+    } finally { await settings.setChatPrefs({ replyToRuns: true }); }
+    // The wake waits for the busy chat; the switch turns off meanwhile: the starter's own gate drops it, unmarked.
+    const s = setup({ pid: await outsideRow(dir, 'plugin') });
+    const release = busy(s.thread.id);
+    try {
+      try { s.orch.emit('done', { status: 'done' }); await tick(); } finally { release(); }
+      await settings.setChatPrefs({ replyToRuns: false });
+      await mod._testing.drainAskDeferred(s.thread.id);
+      await idle();
+      assert.deepEqual(wakes(s.thread.id), []);
+      assert.equal(getThread(s.thread.id).readOutside, null, 'refused by the starter\'s gate');
+    } finally { await settings.setChatPrefs({ replyToRuns: true }); }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test('M2: a deferred wake whose switch turned off while it waited posts nothing (not even an engine notice)', async () => {
   await idle();
   const s = setup();

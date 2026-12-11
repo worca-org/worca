@@ -32,6 +32,7 @@ import { PLAN_INDEX_FILE, openPlansOf, readPlanIndex } from '../../../src/core/p
 import { onSequenceEvent, readRunSequence } from '../../../src/core/run-sequences.mjs';
 import { buildMembersOf, growStopText, isGrowStop } from '../../../src/shared/run-sequence-words.mjs';
 import { stopperOf } from '../../../src/core/ask/follow.mjs';
+import { markIfRunFromOutside } from '../../../src/core/ask/outside-runs.mjs';
 import {
   askChatEngineGate, askCredentialGate, askDeferred, askEventPick, askInFlight, askSharedOwner, broadcast, chatActorReq,
   flipCard, liveRunEntry, postAskSystemNotice, startAskTurn,
@@ -234,6 +235,8 @@ async function runStarter(key, w) {
     const timeZone = t.context && typeof t.context.timeZone === 'string' ? t.context.timeZone : null;
     const ctx = withChatScope(timeZone ? { timeZone } : {}, chatScopeOf(t.context));
     const start = _testing.start || startAskTurn;
+    // C2: a run from outside wakes the chat with its words: the chat counts as having read them (docs/chat.md).
+    if (typeof event.pipelineId === 'string') markIfRunFromOutside(threadId, event.pipelineId);
     const r = await start({ threadId, thread: t, ctx, model, effort: mv.effort, text: runEventText(event, facts),
       synthetic: { notice: runEventNotice(event), quiet: true, event: 'run' }, turnOrigin: 'run-event', limitsCap: RUN_EVENT_LIMITS, noMcp: true });
     if (r && r.ok) {

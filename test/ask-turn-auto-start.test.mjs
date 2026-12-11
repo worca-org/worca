@@ -10,6 +10,9 @@ import { createAskTurn } from '../src/core/ask/turn.mjs';
 import { createThread, appendMessage, getMessage, getThread, listMessages, updateCardBlock, findCard } from '../src/core/ask/store.mjs';
 import { createAutoStarter, turnStartDeps } from '../src/core/ask/auto-start.mjs';
 import { threadReadOutside } from '../src/shared/chat-run-start.mjs';
+import { chatReadOutside } from '../src/core/ask/outside-runs.mjs';
+import { seedPipelineRow } from './helpers/db-seed.mjs';
+import { getDb } from '../src/core/db.mjs';
 
 useTempHome(after);
 
@@ -92,6 +95,54 @@ function makeTurn(s, r, runClaudeImpl, extra = {}) {
 }
 
 const cards = (s) => getMessage(s.asst.id).blocks.filter((b) => b.kind === 'card');
+
+let runN = 0;
+/** A pipelines row in the temp home's DB (the turn's default lookup reads it); → its id. */
+function seedRun({ source = 'prompt', startedBy = null, rerunOf = null, branch = null } = {}) {
+  runN += 1;
+  const id = `${String(runN).padStart(8, '0')}-1111-4000-8000-000000000000`;
+  seedPipelineRow({ id, title: `run ${runN}`, prompt: 'Fix #7: the issue text', startedAt: '2026-12-10T10:00:00.000Z' });
+  getDb().prepare('UPDATE pipelines SET source_type = ?, started_by = ?, rerun_of = ?, branch = ? WHERE id = ?')
+    .run(source, startedBy, rerunOf, branch == null ? null : JSON.stringify(branch), id);
+  return id;
+}
+/** Each run reader, by the input that names its run; and a helper's get_run. */
+const RUN_READS = {
+  get_run: (onEvent, id) => { use(onEvent, 'toolu_rr', 'mcp__worca__get_run', { id }); answer(onEvent, 'toolu_rr', '{"ok":true}'); },
+  track_run: (onEvent, id) => { use(onEvent, 'toolu_rr', 'mcp__worca__track_run', { id }); answer(onEvent, 'toolu_rr', '{"ok":true}'); },
+  get_run_progress: (onEvent, id) => { use(onEvent, 'toolu_rr', 'mcp__worca__get_run_progress', { runId: id }); answer(onEvent, 'toolu_rr', '{"ok":true}'); },
+  read_run_artifact: (onEvent, id) => { use(onEvent, 'toolu_rr', 'mcp__worca__read_run_artifact', { runId: id, relPath: 'plan.md' }); answer(onEvent, 'toolu_rr', '{"ok":true}'); },
+  get_run_diff: (onEvent, id) => { use(onEvent, 'toolu_rr', 'mcp__worca__get_run_diff', { id }); answer(onEvent, 'toolu_rr', '{"ok":true}'); },
+  list_diff_comments: (onEvent, id) => { use(onEvent, 'toolu_rr', 'mcp__worca__list_diff_comments', { id }); answer(onEvent, 'toolu_rr', '{"ok":true}'); },
+  show_files_artifact: (onEvent, id) => { use(onEvent, 'toolu_rr', 'mcp__worca__show_files', { runArtifacts: [{ runId: id, relPath: 'plan.md' }] }); answer(onEvent, 'toolu_rr', '{"ok":true}'); },
+  show_files_file: (onEvent, id) => { use(onEvent, 'toolu_rr', 'mcp__worca__show_files', { files: [{ path: 'notes.md' }, { path: 'plan.md', runId: id }] }); answer(onEvent, 'toolu_rr', '{"ok":true}'); },
+  helper: (onEvent, id) => {
+    use(onEvent, 'toolu_task', 'Agent', { description: 'look at the run', subagent_type: 'general-purpose', prompt: 'x' });
+    use(onEvent, 'toolu_sub_rr', 'mcp__worca__get_run', { id }, 'toolu_task');
+    answer(onEvent, 'toolu_sub_rr', '{"ok":true}', 'toolu_task');
+  },
+};
+/** One reply that reads the run with `read` and then proposes; → { s, r }. */
+async function readThenPropose(read, id, extra = {}) {
+  const s = seed('What did that run do? Then do the next thing.');
+  const r = rig(s);
+  const turn = makeTurn(s, r, async ({ onEvent }) => { read(onEvent, id); propose(onEvent); push(onEvent, RESULT()); return { text: '', exitCode: 0 }; }, extra);
+  await turn.run();
+  await settle();
+  return { s, r };
+}
+const assertHeld = ({ s, r }, label) => {
+  assert.equal(r.runs.length, 0, label);
+  const [card] = cards(s);
+  assert.equal(card.state, 'proposed', label);
+  assert.deepEqual(card.held, { code: 'outside', why: OUTSIDE_WHY }, label);
+  assert.deepEqual(r.marks, [s.thread.id], `${label}: the chat is marked once`);
+};
+const assertStarted = ({ s, r }, label) => {
+  assert.equal(r.runs.length, 1, label);
+  assert.equal(cards(s)[0].state, 'started', label);
+  assert.deepEqual(r.marks, [], label);
+};
 const settle = () => new Promise((res) => setImmediate(res));
 
 test('a person\'s reply that proposes is stored starting, then started once through the door, as the person', async () => {
@@ -191,6 +242,80 @@ test('reading the person\'s own files or a project\'s list starts as usual and m
   await settle();
   assert.deepEqual(r.marks, []);
   assert.equal(r.runs.length, 1);
+});
+
+test('a run from outside, read in this reply, holds the card and marks the chat: each run reader, and a helper\'s', async () => {
+  for (const [name, read] of Object.entries(RUN_READS)) {
+    assertHeld(await readThenPropose(read, seedRun({ source: 'plugin' })), name);
+  }
+  // show_files naming the person's run first and a tracker run after it: every run it names is judged.
+  const own = seedRun({ source: 'prompt' });
+  const both = (onEvent, id) => {
+    use(onEvent, 'toolu_rr', 'mcp__worca__show_files', { files: [{ path: 'a.md', runId: own }], runArtifacts: [{ runId: id, relPath: 'plan.md' }] });
+    answer(onEvent, 'toolu_rr', '{"ok":true}');
+  };
+  assertHeld(await readThenPropose(both, seedRun({ source: 'plugin' })), 'show_files: the second run');
+});
+
+test('a run the person started (prompt, markdown) read by every reader starts as usual and marks nothing', async () => {
+  for (const source of ['prompt', 'markdown']) {
+    for (const [name, read] of Object.entries(RUN_READS)) {
+      assertStarted(await readThenPropose(read, seedRun({ source })), `${source} ${name}`);
+    }
+  }
+  // The readers that read no run's task text never look the run up (get_run_checkout's action tails are command output).
+  for (const tool of ['list_run_artifacts', 'get_run_checkout', 'list_runs']) {
+    const id = seedRun({ source: 'plugin' });
+    const read = (onEvent) => { use(onEvent, 'toolu_rr', `mcp__worca__${tool}`, { id, runId: id }); answer(onEvent, 'toolu_rr', '{"ok":true}'); };
+    assertStarted(await readThenPropose(read, id), tool);
+  }
+});
+
+test('a Git event run, a Watch PR fix run, a rerun and a round of a tracker run count; an unknown id does not', async () => {
+  const tracker = seedRun({ source: 'plugin' });
+  const runs = {
+    github: seedRun({ source: 'github' }),
+    azure: seedRun({ source: 'azure' }),
+    'pr-watch': seedRun({ startedBy: 'pr-watch' }),
+    rerun: seedRun({ rerunOf: tracker }),
+    round: seedRun({ branch: { name: 'worca-cc/fix-7', roundOf: { pipelineId: tracker, round: 2 } } }),
+    'conflict fix of a Watch PR round': (() => {
+      const own = seedRun({ source: 'prompt' });
+      const watch = seedRun({ startedBy: 'pr-watch', branch: { name: 'worca-cc/fix-7', roundOf: { pipelineId: own, round: 2 } } });
+      return seedRun({ branch: { name: 'worca-cc/fix-7', roundOf: { pipelineId: own, round: 3 }, resolves: { runId: watch, member: null } } });
+    })(),
+  };
+  for (const [name, id] of Object.entries(runs)) assertHeld(await readThenPropose(RUN_READS.get_run, id), name);
+  assertStarted(await readThenPropose(RUN_READS.get_run, '99999999-1111-4000-8000-000000000000'), 'no row');
+});
+
+test('a run lookup that throws holds the card', async () => {
+  assertHeld(await readThenPropose(RUN_READS.get_run, 'any-run', { runFromOutside: () => { throw new Error('x'); } }), 'a throw');
+});
+
+test('a tracker run read in an earlier reply holds the next reply\'s card', async () => {
+  const id = seedRun({ source: 'plugin' });
+  const s1 = seed('What did the run of PROJ-7 do?');
+  const turn1 = createAskTurn({
+    threadId: s1.thread.id, assistantMessageId: s1.asst.id, userMessageId: s1.user.id,
+    prompt: 'P', systemPrompt: 'S', restoredPrompt: 'R', model: 'claude-opus-5-5', effort: 'high', resumeSessionId: null,
+    firstTurn: false, firstText: 'x', deterministicTitle: null, mock: null, attachmentNames: {},
+    deps: { generateTitle: async () => '', failedBecauseSignedOut: async () => false, claudeAuthState: async () => 'unknown',
+      runClaudeImpl: async ({ onEvent }) => { RUN_READS.get_run(onEvent, id); push(onEvent, RESULT()); return { text: '', exitCode: 0 }; } },
+  });
+  await turn1.run();
+  assert.ok(getThread(s1.thread.id).readOutside, 'the real mark, through the real lookup');
+  const user = appendMessage(s1.thread.id, { role: 'user', text: 'Now do the next thing' });
+  const asst = appendMessage(s1.thread.id, { role: 'assistant', text: '', status: 'streaming' });
+  const s2 = { thread: s1.thread, user, asst };
+  const r = rig(s2);
+  const turn2 = makeTurn(s2, r, async ({ onEvent }) => { propose(onEvent); push(onEvent, RESULT()); return { text: '', exitCode: 0 }; });
+  await turn2.run();
+  await settle();
+  assert.equal(r.runs.length, 0);
+  assert.deepEqual(cards(s2)[0].held, { code: 'outside', why: OUTSIDE_WHY });
+  // A chat whose mark was never written: its stored run read counts.
+  assert.equal(chatReadOutside({ readOutside: null }, listMessages(s1.thread.id)), true);
 });
 
 test('a page read in an earlier reply holds the card, through the chat\'s mark or its stored tool rows', async () => {

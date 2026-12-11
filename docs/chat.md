@@ -79,10 +79,13 @@ The card waits for your **Start** instead when the first of these holds:
   sure of.
 - The chat has read something from outside, in this reply or an earlier one, by itself or through a helper: a web page
   or a web search, a browser tab, a tracker's issue, a command's output, another MCP server's tool, or an answer from
-  a model provider's or the team's server. A message sent from the [browser extension](browser-extension.md) counts
-  too (it carries the page's text), and so does a message that quotes another message's file. Text from outside could
-  have written the proposal. The card says "This chat read a web page or another outside source, so it asks first.",
-  and every later card of that chat asks too. A new chat starts fresh.
+  a model provider's or the team's server. A run whose task came from outside counts like its issue: a run started
+  from a tracker's issue or a Git event, a Watch PR fix run, and a rerun or a round of one of them, when the chat reads
+  it (its task, progress, files, changes or diff comments) or when it wakes the chat. A run started from your own words
+  or file does not, so "when the run ends, do the next thing" still starts by itself. A message sent from the
+  [browser extension](browser-extension.md) counts too (it carries the page's text), and so does a message that quotes
+  another message's file. Text from outside could have written the proposal. The card says "This chat read a web page
+  or another outside source, so it asks first.", and every later card of that chat asks too. A new chat starts fresh.
 - The card needs you: it has a warning line, it runs on a schedule, or its project's folder is not known.
 - Worca already tried to start 3 runs in this reply, or 10 in this chat in the last hour. The card says "Several runs
   were started from this chat already, so this one asks first."

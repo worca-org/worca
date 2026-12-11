@@ -12,10 +12,12 @@ import { rm } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { setCurrentSourceBranch, useSandboxHome } from './helpers/source-branch-current.mjs';
-import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
+import { _resetForTests as closeDbForTests, getDb } from '../src/core/db.mjs';
+import { createPipeline } from '../src/core/artifacts.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -522,6 +524,73 @@ test('a reply that read a web page, an extension message and a quoted file each 
     assert.ok(store.getThread(thread.id).readOutside);
   }
   assert.deepEqual(addedRuns(before), [], 'nothing started');
+});
+
+// ── a run from outside (C2) ─────────────────────────────────────────────────────────────────────────────────────
+/** A real pipelines row on the project whose task came from a tracker; → its id. */
+async function trackerRun() {
+  const p = await createPipeline(projectDir, { prompt: 'Fix PROJ-7: the issue text', title: 'Fix PROJ-7' });
+  getDb().prepare('UPDATE pipelines SET source_type = ? WHERE id = ?').run('plugin', p.id);
+  return p.id;
+}
+/** A chat whose stored reply read run `pid` with get_run (no mark). */
+function chatThatRead(pid) {
+  const t = store.createThread({ title: 'read a run' });
+  store.updateThread(t.id, { context: { pinned: true, projectKey } });
+  store.appendMessage(t.id, { role: 'user', text: 'what did that run do?' });
+  store.appendMessage(t.id, { role: 'assistant', text: 'It fixed PROJ-7.', status: 'done',
+    blocks: [{ kind: 'tool', id: 'toolu_1', name: 'mcp__worca__get_run', input: { id: pid }, status: 'done' }] });
+  assert.equal(store.getThread(t.id).readOutside, null, 'precondition: no mark');
+  return store.getThread(t.id);
+}
+
+test('chat flow C2: a stored read of a tracker run holds the next reply\'s card (outsideBefore)', async () => {
+  const thread = chatThatRead(await trackerRun());
+  const before = runIdsNow();
+  const { card } = await ask('propose a run for this project', { thread });
+  assert.deepEqual([card.state, card.held], ['proposed', { code: 'outside', why: OUTSIDE_WHY }]);
+  assert.deepEqual(addedRuns(before), []);
+});
+
+test('chat flow C2: a widget press in a chat that read a tracker run asks first', async () => {
+  const id = chatThatRead(await trackerRun()).id;
+  widgets.writeWidgetList(id, canon(P()), { origin: 'person', whole: ['plans'], tierOf: () => 3 });
+  const before = runIdsNow();
+  const { card } = await press(id);
+  assert.deepEqual([card.state, card.held], ['proposed', { code: 'outside', why: OUTSIDE_WHY }]);
+  assert.deepEqual(addedRuns(before), []);
+});
+
+test('chat flow C2: a tracker run that wakes the chat marks it, and the person\'s next turn posts the card', async () => {
+  const pid = await trackerRun();
+  const thread = store.createThread({ title: 'wake' });
+  store.updateThread(thread.id, { context: { projectKey } });
+  const runId = 'uuid-outside-wake-1';
+  const cardId = 'card_20000001';
+  store.appendMessage(thread.id, { role: 'assistant', text: '', status: 'done',
+    blocks: [{ kind: 'card', id: cardId, state: 'started', runId, card: { title: 'Fix PROJ-7', brief: 'Fix it', workflowId: 'wf_default' } }] });
+  store.linkRun(thread.id, { runId, cardId, pipelineId: pid, status: 'running', origin: 'card' });
+  const orch = new EventEmitter();
+  orch.state = { id: pid, title: 'Fix PROJ-7', status: 'running' };
+  orch.getState = () => ({ ...orch.state });
+  orch.answer = () => true;
+  mod.runs.set(runId, { id: runId, runId, kind: 'run', orch, pipelineId: pid, title: 'Fix PROJ-7', status: 'running',
+    startedAt: new Date().toISOString(), events: [], pendingQuestion: null, projectDir });
+  await settings.setChatPrefs({ replyToRuns: true });
+  try {
+    mod._testing.attachAskFollower(orch, { threadId: thread.id, runId, cardId });
+    orch.emit('done', { status: 'done' });
+    await until(() => store.listMessages(thread.id).some((m) => m.role === 'user' && (m.blocks || []).some((b) => b.kind === 'notice' && b.event === 'run')));
+    await until(() => !mod.askInFlight(thread.id));
+    assert.ok(store.getThread(thread.id).readOutside, 'the wake marked the chat');
+    const before = runIdsNow();
+    const { card } = await ask('propose a run for this project', { thread: store.getThread(thread.id) });
+    assert.deepEqual([card.state, card.held], ['proposed', { code: 'outside', why: OUTSIDE_WHY }]);
+    assert.deepEqual(addedRuns(before), []);
+  } finally {
+    await settings.setChatPrefs({ replyToRuns: false });
+    mod.runs.delete(runId);
+  }
 });
 
 // ── the chat's cards line and the boot (C4) ─────────────────────────────────────────────────────────────────────
