@@ -1,8 +1,8 @@
 ---
 name: chat-widgets-groups-rig-traps
-description: Fixture traps of test/ui-chat-widgets-groups.test.mjs's rig (the column beside a chat): Plans cards on ended runs, the fold's children pins, refollow timing.
-paths: test/ui-chat-widgets-groups.test.mjs, ui/public/chat/widgets-column.mjs, ui/public/chat/run-card-facts.mjs
-updated: 2026-12-11T07:11:49.822Z
+description: Fixture traps of test/ui-chat-widgets-groups.test.mjs's rig (the column beside a chat): Plans cards on ended runs, the fold's children pins, refollow timing; an
+paths: test/ui-chat-widgets-groups.test.mjs, ui/public/chat/widgets-column.mjs, ui/public/chat/run-card-facts.mjs, ui/public/chat/run-card-view.mjs, ui/public/chat/widget-card.mjs, ui/public/chat/chat-run-cards.css, ui/public/chat/chat-widgets.css, tools/verify-chat-layout-cdp.mjs
+updated: 2026-12-11T12:29:48.180Z
 author: Denislav Prinov
 ---
 
@@ -24,3 +24,19 @@ Found on the chat widgets fixes run (Task 2, the fold, 2026-12-11).
   `t.mock.timers.enable({ apis: ['setTimeout'] })` + `tick(399)` / `tick(1)` + `flush()`, as the 400 ms test does.
 - A docked card's press in the rig: `post(call)` answers every POST; hold only URLs ending `/press` with a `deferred()`
   to see the card while `aria-busy="true"`. Button holds go in `doc0(..., { holds: { '<widget>/<button>': { card, state } } })`.
+
+**Checking the cards in Chrome** (tighter linked cards, 2026-12-11):
+- **Any card state without seeding a run:** `tools/verify-chat-layout-cdp.mjs` `GALLERY` imports `/chat/run-card-view.mjs` and
+  `/chat/widget-card.mjs` IN THE PAGE and paints fixture cards into a `div.chat-page[data-widgets="column"] >
+  aside.chat-widgets` it appends, so the real stylesheet styles them. A widget `hero` needs its numbers (`{kind:'count',
+  done, total, segs:[...]}`, `{kind:'files', n}`): a bare `{kind}` paints "undefined of undefined".
+- **A one-off walk with the proof's seeding:** in node, take the proof's text up to and including its line
+  `await send('Page.enable'); await send('Runtime.enable');`, append your steps, then the proof's closing lines from
+  its `console.log(failures.length ? ...` line on. Write the result to scratch and run it with `--root <worktree>`
+  (`ROOT` comes from `--root`). You get the widget chat `wg` (two runs, docked and loose widgets), `base`, `ev`,
+  `until`, `settle`, `shot` and `check`.
+- **The state line shares one baseline:** the word (22px on a 28px line) and its detail (an 18px line) sit about 8px
+  apart at the top. "One line" means the detail's box lies inside the word's line box and starts right of the word;
+  a "tops within 6px" check is red on a correct card.
+- **The side column slides in:** a sheet measured right after `#topnav-ask` read 316px wide with 284px cards (320 and
+  288 once open). Wait for the column's full width before measuring the sheet.
