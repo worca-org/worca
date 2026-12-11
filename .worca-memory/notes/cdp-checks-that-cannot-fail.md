@@ -2,7 +2,7 @@
 name: cdp-checks-that-cannot-fail
 description: Writing or reviewing a geometry check in a tools/verify-*-cdp.mjs proof: two measurements that read as proof but pass whatever the page draws
 paths: tools/verify-*-cdp.mjs, test/verify-*-cdp.test.mjs
-updated: 2026-12-11T14:19:09.325Z
+updated: 2026-12-11T15:03:20.395Z
 author: Denislav Prinov
 ---
 
@@ -29,8 +29,14 @@ sample pixels; otherwise call the check what it is and keep the containing-block
 A pseudo with `content:none`, or a host that is `display:none`, has no `pseudoElements` entry: that is a real "not
 drawn" reading. `document.elementFromPoint` on the line answered the PARENT when the pseudo had `pointer-events:none`;
 without it, the answer is the host. Before mixing box-model coordinates with `getBoundingClientRect` or
-`elementFromPoint`, compare one element's two tops: the probe page was not scrolled, so their agreement under scroll is
-unproven.
+`elementFromPoint`, compare the two (the proof's `domVsRect`, at most 0.5).
+- **They agree on a scrolled column too** (hairline run, 2026-12-11): `DOM.getBoxModel` quads are viewport
+  coordinates after `col.scrollTop` moves. The working precedent is `hairlines()` / `lineHits()` in
+  `tools/verify-chat-layout-cdp.mjs`.
+- **Trap: the proof's widget column overflows its 900px window.** With the seed's two run groups and two loose cards,
+  the line above the last loose card is about 950px down at scroll 0, and `elementFromPoint` there answers null. A hit
+  check must bring each holder to the column's middle (`col.scrollTop += r.top - (c.top + col.clientHeight / 2)`),
+  `settle`, measure the box again, press it, then put the scroll back.
 
 **`scrollWidth === clientWidth` on a `flex:none` item is always true.** A `flex:none` span is sized to its own
 max-content, so it never overflows itself; the parent `.chat-run-file-name` has no `overflow` clip. Probe: tail
