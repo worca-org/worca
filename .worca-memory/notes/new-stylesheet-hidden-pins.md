@@ -2,7 +2,7 @@
 name: new-stylesheet-hidden-pins
 description: Tests outside a feature's own list that a new ui/public stylesheet, icon or design-system doc edit trips; read before planning or reviewing CSS or an icon
 paths: ui/public/**/*.css, ui/public/parts.json, ui/public/icons.mjs, ui/public/shell/self-hosted.css, docs/design-system.md
-updated: 2026-12-11T22:48:29.834Z
+updated: 2026-12-11T23:36:00.389Z
 author: Denislav Prinov
 ---
 
@@ -23,6 +23,11 @@ the whole suite), name these files in the run list by hand.
     (`tab seg btn chip preset act folder switch button`): a mockup's 44px button becomes `.btn-lg` (40). Rows are free.
   - No resting `box-shadow` (a mockup's `0 1px 2px` card shadow is dropped); `--shadow-pop` only on a FLOATING name
     or a selector some rule positions `absolute`/`fixed`/`sticky`. Font sizes only from the `--fs-*` scale.
+  - No solid ink on a pressed toggle (`:703`, ratchet over `test/fixtures/design-debt.json` `solidPressed`): a last
+    compound with `[aria-pressed="true"]`, `.on` or `.active` and `background:var(--ink)` fails unless the selector
+    names `.btn`/`.nav`; the message forbids adding to the fixture. A mockup's solid-black picked day or chip snaps to
+    the selected-filter look (`--field` fill, 1px ink edge, ink text). The Schedules plan (2026-12-12) listed
+    `.sx-cal-day[aria-pressed="true"]{background:var(--ink)}` and missed it; a prefix widening (`sxPart`) covers shapes only.
   - `50%` corners need a name that matches `ROUND` (`dot`, `-ava`, `knob`, …).
 - `test/ui-shared-controls.test.mjs`:
   - A `color-mix()` recipe (whitespace removed) in TWO rules outside the first `:root` fails, unless it holds
