@@ -484,10 +484,9 @@ once.
   the row becomes a button that opens the plan in Worca's file viewer. A row whose plan is still being written is not
   a button.
 - A widget about that run, or one whose rows all follow it, sits in the group under the run's card (the Plans card
-  first), with its own fold and ×. The run's cards are one stack: the cards under the run's card stand 20px in from
-  it, and one thin line runs down from the run's card with an elbow into each of them, the way the Runs list draws a
-  run under its chat. Inside a run the cards are 20px apart; between two runs, and between a run and a loose card,
-  44px.
+  first), with its own fold and ×. The run's cards are one stack of one width: inside a run the cards are 14px apart,
+  and a short tie links each to the card above it, a thin grey line with a small dot on each card's edge. Between two
+  runs, and between a run and a loose card, the cards are 32px apart.
 - Click the run's name to fold its group, and again to unfold it. A group is open while its run goes; a run that
   ended folds its own card by itself, and the cards under it stay shown. Folded, the run's card is one row: a mark for
   the state, the run's name and the same word the open card says, short (Done, Ready, Needs you, Failed). A fold of
@@ -495,13 +494,10 @@ once.
   them; a card under it with a button ready to press is never hidden by a fold.
 - A group has no ×: it leaves when the chat stops following the run. A run the chat starts shows within a moment, and
   the card follows the run live, with no reload.
-- **Names on two lines.** The run's name, a card's name, a row's text and a file's name wrap to a second line, then are
-  cut; pointing at one shows the whole text. The clock and the fold arrow stay on the first line.
-- **Three heights.** Every card is Small (136px), Medium (256px) or Large (408px), nothing between: it takes the
-  smallest that holds what it shows, and what holds more than Large grows past it. A run's card does not shrink while
-  its run works; it is sized again when the run's state changes. A folded card is its one row, not a size. As a rule of
-  thumb: a Plans card with one or two rows is Small, a working run with one agent or a run with nothing to ship is Medium, a run with
-  changes to ship or one that waits on you, is paused or failed is Large.
+- **Names on two lines.** The run's name, a card's name and a row's text wrap to a second line, then are cut;
+  pointing at one shows the whole text. The clock and the fold arrow stay on the first line. A file's name is one line
+  that gives way in its middle, so its end (`-review.md`) always shows; a folded run's name is one line.
+- **As tall as what they hold.** A card has no set height: it is as tall as its rows, its words and its buttons.
 - **Runs of this chat, on the strip.** Where the cards fold to the strip, every run still going gets a row of its own
   on top of it, up to 3, then "+N more": the run's agent, its title, what it does and who works on it, its cells (or
   its round) and its time. A row opens the sheet at that run's group. Loose cards keep the strip's usual row under

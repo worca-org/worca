@@ -32,8 +32,7 @@ import { widgetView, bindTargets, widgetMark, aboutOf, rowsHero } from '../../..
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { createWidgetFacts } from './widget-facts.mjs';
 import { createRunCardFacts } from './run-card-facts.mjs';
-import { paintRunCard, runCardShape } from './run-card-view.mjs';
-import { fitCard, forgetFit } from './widget-size.mjs';
+import { paintRunCard } from './run-card-view.mjs';
 import { paintLiveStrip, clearLiveStrip, isLive, headLiveOf, paintHeadLive, clearHeadLive } from './live-strip.mjs';
 import { agentsLineOf, createAgentsLine } from './agents-line.mjs';
 import { paintWidget, paintButtonFace } from './widget-card.mjs';
@@ -57,15 +56,13 @@ const FOLLOWS_AFTER_MS = 400;
 /** How long a run's anchor stays lit after a press on its name in the agents line. */
 const ANCHOR_LIT_MS = 1600;
 /** What a run card's status line loses to the column's width: the group's padding (9, each side) and
- *  the card's line and padding (1 + 25, each side). */
-const LINE_INSET = 2 * 9 + 2 * (1 + 25);
+ *  the card's line and padding (1 + 18, each side): a 306px column gives the line 250px, the card's content width. */
+const LINE_INSET = 2 * 9 + 2 * (1 + 18);
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** A follow the column can paint (C10's shape; a key and a run's kind: every follow is one run). */
 const goodFollow = (f) => isObj(f) && typeof f.key === 'string' && !!f.key && f.kind === 'run';
 /** What a button's new state is said as (C13). */
 const STATE_WORDS = Object.freeze({ ready: 'ready', waiting: 'waiting for your answer', starting: 'starting', scheduled: 'scheduled' });
-/** The RunCard states of a run at work: its card never gets smaller (C14, no jumping) until the state changes. */
-const GROWING = new Set(['working', 'starting']);
 
 /** The chip's mark: a view's mark (`widgetMark`) → the shared status dot's model, as the card paints its rows. */
 const CHIP_DOTS = Object.freeze({
@@ -97,17 +94,15 @@ async function reasonOf(res) {
 /**
  * @param {{ fetch: Function, storage?: Storage|null, now?: () => number, runStore?: object|null, controls?: object|null,
  *   openFile: (run: string, path: string, list?: object[]) => void, openRun: (ref: object) => void, openGroup: (id: string) => void,
- *   openAttachment: (threadId: string, att: object) => void, notify: (o: object) => void, pressTimeoutMs?: number,
- *   measure?: (el: Element) => number }} deps
+ *   openAttachment: (threadId: string, att: object) => void, notify: (o: object) => void, pressTimeoutMs?: number }} deps
  *   `openFile`'s `list`: the files a run's card counted (C8), when it has them;
  *   `pressTimeoutMs`: a press with no answer by then is said as failed (C12); `controls`: app.js's chatRunControls
- *   (resume, openShipIt, prHost), which a run card's actions call; `measure`: a card's laid-out height (C14; 0 while it is
- *   not laid out), which sizes it
+ *   (resume, openShipIt, prHost), which a run card's actions call
  * @returns {{ mount(slots: object, ctx: object): { onSignal(frame), onFrame(frame), relayout(), reload(), sheetOpen(),
  *   closeSheet(), destroy() }, onFrame(frame) }}  the host's `onFrame` hands a frame to every mounted column
  */
 export function createChatWidgets({ fetch, storage = null, now = () => Date.now(), runStore = null, controls = null,
-  openFile, openRun, openGroup, openAttachment, notify, pressTimeoutMs = 15000, measure = (n) => n.offsetHeight }) {
+  openFile, openRun, openGroup, openAttachment, notify, pressTimeoutMs = 15000 }) {
   const mounts = new Set();
 
   /**
@@ -154,7 +149,6 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
     let lineW = 0;               // the width last given to the run cards' status lines
     let refollow = null;         // the timer of a follows read that is due
     let lit = null;              // { el, timer }: the anchor's card lit by a press in the agents line
-    let paintW = null;           // { w, mode, sheet }: the column's width paint() read before it wrote, for fitAll (C14)
     const keeper = keepFocus(column, doc);
 
     // The bound rows' facts; a change repaints the cards whose view changed (paint compares each view's JSON).
@@ -198,45 +192,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       paintChip(shown);
       paintToggle(shown);
       paintLabel();
-      fitAll();
     }
-
-    // ---- the three heights (C14): each card shown is measured once per key (what gives it its height, and the column's
-    // width) and takes the smallest size that holds it (widget-size.mjs). Nothing is read while the column is not on
-    // screen; a folded or hidden card is not measured and its key is dropped, so it is measured when it shows again.
-    function fitAll() {
-      if (destroyed) return;
-      const m = page.dataset.widgets;
-      // The width paint() read before its writes, while the mode is the same: no forced layout on the clock's tick.
-      const known = paintW && paintW.mode === m && paintW.sheet === !!sheet ? paintW.w : null;
-      paintW = null;
-      if (m !== 'column' && !(m === 'chip' && sheet)) return;
-      const w = known ?? column.clientWidth;
-      const fit = (el, key, grow = false) => {
-        if (el.hidden || el.hasAttribute('data-folded') || el.hasAttribute('data-empty')) { forgetFit(el); return; }
-        fitCard(el, { key: `${key}\n${w}`, measure, grow });
-      };
-      for (const g of groups.values()) {
-        if (!g.card || !g.follow || !g.el.isConnected) continue;
-        const card = groupCards.get(g.follow.key) ?? null;
-        const shape = runCardShape(card, { title: String(g.follow.title ?? ''), folded: foldedOf(g.follow) });
-        fit(g.card, shape, !!card && GROWING.has(card.state));
-      }
-      for (const c of planCards.values()) if (c.el.isConnected) fit(c.el, c.key);
-      for (const c of cards.values()) if (c.el.isConnected) fit(c.el, c.key);
-    }
-
-    /** Every card is measured again (the fonts came: a card measured in the fallback font kept its size). */
-    function refitAll() {
-      for (const g of groups.values()) if (g.card) forgetFit(g.card);
-      for (const c of planCards.values()) forgetFit(c.el);
-      for (const c of cards.values()) forgetFit(c.el);
-      fitAll();
-    }
-    try {
-      const ready = doc.fonts && doc.fonts.ready;
-      if (ready && typeof ready.then === 'function') ready.then(() => { if (!destroyed) refitAll(); }, () => {});
-    } catch { /* no font loading API */ }
 
     // ---- the live strip (C19): the followed runs that have not ended, where the chip is
     const liveFollows = () => shownFollows().filter((f) => isLive(f, groupCards.get(f.key) ?? null));
@@ -388,7 +344,6 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       try { if (typeof ctx.closeChats === 'function') ctx.closeChats(); } catch { /* the panel's own trouble */ }
       paintChip(page.dataset.widgets);
       paintToggle(page.dataset.widgets);
-      fitAll();   // the column shows now: its cards are measured (C14)
       // That run's group (a strip row's press), else the first group's fold button, else the first card's (C11).
       const at = key ? groups.get(key) : null;
       const first = (at && at.el.isConnected && at.card ? at.card.querySelector('.chat-run-fold') : null)
@@ -701,7 +656,6 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
         prev = el;
       }
       paintAgents(fl);
-      paintW = { w: cw, mode: page.dataset.widgets, sheet: !!sheet };
       setMode();
     }
 

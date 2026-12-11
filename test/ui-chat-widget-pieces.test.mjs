@@ -277,7 +277,7 @@ test('pieces in a card: the cells come before their label and value; the row say
   assert.equal(plain.querySelector('.chat-widget-piece'), null, 'a row without a piece has no piece box');
   // The picture is the card's figure: the card draws no count of its own over it.
   assert.equal(el.hasAttribute('data-hero'), false);
-  assert.equal(el.querySelector(':scope > .chat-widget-hero').hidden, true);
+  assert.equal(el.querySelector(':scope > .chat-widget-segs').hidden, true, 'a piece row: no segments shown');
   // An unmarked picture row says so, and its mark box holds nothing: the stylesheet starts its label at the card's edge.
   assert.equal(cells.dataset.mark, 'none');
   assert.equal(cells.querySelector(':scope > .chat-widget-mark').childNodes.length, 0);
@@ -323,12 +323,12 @@ const token = (name) => {
 };
 
 test('pieces: the look is the square card\'s: the picture is the card\'s figure, above the row\'s own line, in the large type, in tokens', () => {
-  // The piece's box over the row's line; between them a row that takes the room left, so in a card of one row the line
-  // stands at the card's foot.
+  // The piece's box right over the row's line: a card is as tall as what it holds, so no row takes room that is left.
   const row = body('.chat-widget-row[data-piece]');
   assert.match(row, /(?:^|;)display:grid;/);
-  assert.match(row, /grid-template-areas:"piece piece piece" "\. \. \." "mark text end";/, 'the piece above the row\'s line');
-  assert.match(row, /grid-template-rows:auto 1fr auto;/);
+  assert.match(row, /grid-template-areas:"piece piece piece" "mark text end";/, 'the piece above the row\'s line');
+  assert.match(row, /grid-template-rows:auto auto;/);
+  assert.doesNotMatch(row, /1fr auto;|"\. \. \."/, 'no row between them that stretches');
   assert.match(row, /grid-template-columns:auto minmax\(0,1fr\) auto;/);
   assert.match(body('.chat-widget-row[data-piece] > .chat-widget-piece'), /^grid-area:piece;?$/);
   assert.match(body('.chat-widget-row[data-piece] > .chat-widget-mark'), /^grid-area:mark;?$/);
@@ -336,7 +336,7 @@ test('pieces: the look is the square card\'s: the picture is the card\'s figure,
   assert.match(body('.chat-widget-row[data-piece] > .chat-widget-end'), /^grid-area:end;?$/);
   assert.match(body('.chat-widget-row[data-piece][data-mark="none"] > .chat-widget-text'), /^grid-column:1 \/ 3;?$/,
     'with no mark the label starts at the card\'s edge');
-  assert.match(body('.chat-widget-rows > li:only-child:has(> [data-piece])'), /(?:^|;)flex:1 1 auto;/, 'the only row fills the card');
+  assert.equal(RULES.some((r) => r.sel.includes(':only-child')), false, 'the only row is as tall as it is: nothing fills the card');
   assert.match(body('.chat-widget-piece'), /(?:^|;)flex-direction:column;/);
   // The ring is no longer beside its label: it is centred over it, as every picture is over its line.
   assert.equal(RULES.some((r) => r.sel.includes('[data-piece="ring"]')), false, 'no rule of its own for a ring row');
@@ -353,13 +353,15 @@ test('pieces: the look is the square card\'s: the picture is the card\'s figure,
   assert.match(body('.chat-piece-ring text[data-fit="m"]'), /^font-size:var\(--fs-page\);?$/);
   assert.match(body('.chat-piece-ring text[data-fit="s"]'), /^font-size:var\(--fs-subpage\);?$/);
   assert.deepEqual(['--fs-hero', '--fs-page', '--fs-subpage'].map(token), ['32px', '22px', '18px']);
-  // The cells' count is the card figure's type; the cells under it are 36px high with the 8px corner.
-  const num = body('.chat-widget-num,.chat-piece-num');
+  // The cells' count is in the figure's type; the cells under it are 36px high with the 8px corner. The card's own
+  // figure is gone (its count is in the head), so the pieces' rules stand alone.
+  const num = body('.chat-piece-num');
   assert.match(num, /font-size:var\(--fs-figure\);/);
   assert.match(num, /font-weight:600;/);
   assert.match(num, /font-variant-numeric:tabular-nums;/);
   assert.match(num, /color:var\(--ink\);/);
-  const of = body('.chat-widget-of,.chat-piece-of');
+  const of = body('.chat-piece-of');
+  assert.equal(RULES.some((r) => /chat-widget-(?:num|of|figure|hero)/.test(r.sel)), false, 'no rule for the card\'s old figure');
   assert.match(of, /font-size:var\(--fs-stat\);/);
   assert.match(of, /color:var\(--cwg-mid\);/, 'the total is the quiet half');
   assert.deepEqual(['--fs-figure', '--fs-stat'].map(token), ['44px', '22px']);

@@ -1,12 +1,11 @@
 // test/ui-chat-run-cards-css.test.mjs — the part of the runs a chat follows (chat flow plan C11, C12; the square cards of
 // the redesign, 2026-12-09): where it sits in parts.json, tokens only, grey scale with the one accent, the group with no
-// outline and no head, the run's square card and its top row, the state in the large type, the status line in the cards'
-// colours, the cells and their breath, the wait mark, the foot with its actions, the folded card and the avatars' family
-// tints the live strip keeps (the status line's thirteen pairs).
+// outline and no head, the tie that links a run's cards, the run's square card and its top row, the state on one line,
+// the status line in the cards' colours, the cells and their breath, the wait mark, the foot with its actions, the
+// folded pill and the avatars' family tints the live strip keeps (the status line's thirteen pairs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { JSDOM } from 'jsdom';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { cssRules } from './helpers/css-rules.mjs';
 import { SIDEBAR_PIECES, SHADOW_PIECES, cutPiece } from '../tools/extension-css.mjs';
@@ -33,19 +32,12 @@ const twoLines = (sel) => {
   assert.doesNotMatch(body(sel), /white-space:nowrap|text-overflow/, `${sel} is not held to one line`);
 };
 
-// Chat widgets fixes C13 (the look): a run's cards are one stack. The line is shaped as the Runs list draws a run under
-// its chat (runs/running-redesign.css): an elbow on every docked card and a run-on while a shown docked card follows.
-const ELBOW = '.chat-run-group > .chat-widget::before';
-const ELBOW_FOLDED = '.chat-run-group > .chat-widget[data-folded]::before';
-const RUN_ON = '.chat-run-group > .chat-widget:has(~ .chat-widget:not([hidden]))::after';
-const RUN_ON_FOLDED = '.chat-run-group > .chat-widget[data-folded]:has(~ .chat-widget:not([hidden]))::after';
-const STACK_SELS = [ELBOW, ELBOW_FOLDED, RUN_ON, RUN_ON_FOLDED];
-// Under a coarse pointer a head with its × is 36px high and the name comes 6px down (chat-widgets.css): the line follows.
-const COARSE = '@media (pointer:coarse)';
-const HAS_X = ':has(> .chat-widget-head > .chat-widget-hide)';
-const COARSE_SELS = [`.chat-run-group > .chat-widget${HAS_X}::before`, `.chat-run-group > .chat-widget[data-folded]${HAS_X}::before`,
-  `.chat-run-group > .chat-widget${HAS_X}:has(~ .chat-widget:not([hidden]))::after`,
-  `.chat-run-group > .chat-widget[data-folded]${HAS_X}:has(~ .chat-widget:not([hidden]))::after`];
+// The tie (the tighter cards, D1): a 1px line across the gap between a run's cards and a 5px dot on each border it meets,
+// drawn by the docked card's ::before and its head's ::before and ::after, placed against the card.
+const LINE = '.chat-run-group > .chat-widget::before';
+const DOTS = '.chat-run-group > .chat-widget > .chat-widget-head::before,.chat-run-group > .chat-widget > .chat-widget-head::after';
+const DOT_UP = '.chat-run-group > .chat-widget > .chat-widget-head::before';
+const DOT_DOWN = '.chat-run-group > .chat-widget > .chat-widget-head::after';
 const px = (b, prop) => {
   const m = b.match(new RegExp(`(?:^|;)${prop}:(-?\\d+)px;`));
   assert.ok(m, `${prop} in ${b}`);
@@ -73,12 +65,8 @@ test('css: right after chat-widgets.css (card-nesting.css stays last), a plain f
 test('css: tokens only; one drop shadow, the card\'s (--shadow-widget; the other shadow is a 3px ring of the card around the line\'s knob), no left edge, no !important', () => {
   const bare = part.replace(/\/\*[\s\S]*?\*\//g, '');
   assert.doesNotMatch(bare, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|(?<![\w-])(?:white|black|currentColor)(?![\w-])|!important/i);
-  // No coloured left edge: the one left line is C13's 1px --line-2 stack line, drawn by the docked cards' pseudo-elements.
-  const lefts = RULES.filter((r) => /(?:^|;)border-left/.test(r.body));
-  assert.deepEqual(lefts.map((r) => r.sel), [ELBOW, RUN_ON], 'the elbow and the run-on draw the one left line');
-  for (const r of lefts) {
-    assert.match(r.body, /(?:^|;)border-left:1px solid var\(--line-2\);/, r.sel);
-  }
+  // No left edge at all: the tie between a run's cards is a 1px box, not a border.
+  assert.deepEqual(RULES.filter((r) => /(?:^|;)border-left/.test(r.body)).map((r) => r.sel), []);
   for (const r of RULES) {
     for (const m of r.body.matchAll(/(?:^|;)\s*(color|background(?:-color)?|border(?:-(?!radius)[a-z]+)?|outline)\s*:\s*([^;]+)/g)) {
       assert.match(m[2], /var\(--|^(?:none|0|inherit)\b|^\d+px solid var\(--/, `${r.sel} ${m[1]}:${m[2]}`);
@@ -119,173 +107,120 @@ test('css: grey scale and one accent: the group and its card name no status colo
   for (const t of ['--cwg-accent', '--cwg-on-accent', '--cwg-accent-ink', '--cwg-accent-text', '--cwg-accent-bg', '--cwg-fill', '--cwg-mid', '--cwg-ink-3']) {
     assert.match(root, new RegExp(`${t}:light-dark\\(`), `${t} is a token of :root, for both modes`);
   }
-  assert.match(root, /--r-widget:36px;/, 'the one large corner');
+  assert.match(root, /--r-widget:28px;/, 'the one large corner');
 });
 
-test('css: the group has no outline, corner, fill or head of its own (the head\'s rules left: the run\'s card names the run and folds it); 9px in at the sides, 20px between its cards (the room a card\'s shadow takes)', () => {
+test('css: the group has no outline, corner, fill or head of its own (the head\'s rules left: the run\'s card names the run and folds it); 9px in at the sides, 14px between its cards', () => {
   const g = body('.chat-run-group');
-  for (const d of ['padding:0 9px', 'gap:20px', 'display:flex', 'flex-direction:column']) has(g, d);
-  // As far apart as the column's own cards are.
-  assert.match(style.match(/\.chat-widgets\{[^}]*\}/)[0], /[;{]gap:20px;/);
+  for (const d of ['padding:0 9px', 'gap:14px', 'display:flex', 'flex-direction:column']) has(g, d);
+  // Between two runs, the column's own gap (32px): a run's cards are closer to each other than to the next run.
+  assert.match(style.match(/\.chat-widgets\{[^}]*\}/)[0], /[;{]gap:32px;/);
   lacks(g, ['border', 'outline', 'background', 'box-shadow'], 'no line, no corner, no fill: space alone sets a run apart');
   // The head, its title (two lines at most, once) and its fold button are gone; so is the project line before them.
   for (const gone of ['chat-run-group-head', 'chat-run-group-names', 'chat-run-group-title', 'chat-run-group-fold', 'chat-run-group-project']) noRule(gone);
   assert.deepEqual(RULES.filter((r) => r.sel.includes('.chat-run-group')).map((r) => [r.sel, r.media]), [
-    ['.chat-run-group', ''], ['.chat-run-group > .chat-widget', ''], ...STACK_SELS.map((s) => [s, '']), ...COARSE_SELS.map((s) => [s, COARSE]),
-  ], 'the group, its docked widgets and the line that joins them: nothing else');
-  // A docked widget stands 20px in from the run's card (268px wide): the group's 9px padding is still its right inset.
-  assert.match(body('.chat-run-group > .chat-widget'), /^margin:0 0 0 20px;position:relative;?$/);
+    ['.chat-run-group', ''], ['.chat-run-group > .chat-widget', ''], [LINE, ''], [DOTS, ''], [DOT_UP, ''], [DOT_DOWN, ''],
+  ], 'the group, its docked widgets and the tie that links them: nothing else, under no pointer of its own');
+  // A docked widget is as wide as the run's card (288px): no inset. It is positioned, so the tie is placed against it,
+  // and it paints over the shadow of the card above (D14).
+  assert.match(body('.chat-run-group > .chat-widget'), /^margin:0;position:relative;?$/);
 });
 
-test('css: C13 a run\'s cards are one stack: the elbow joins each docked card to the card above, in the middle of the 20px inset, from under the card above\'s corner to the middle of the head\'s first line', () => {
-  const e = body(ELBOW);
-  for (const d of ["content:''", 'position:absolute', 'box-sizing:border-box', 'border-left:1px solid var(--line-2)',
-    'border-bottom:1px solid var(--line-2)', 'border-bottom-left-radius:var(--r-sm)', 'pointer-events:none']) has(e, d);
-  // Longhands only (test/ui-design-language.test.mjs B2: no `border:` in a rule under .chat-widget), no fill, no shadow.
-  lacks(e, ['background', 'box-shadow', 'outline'], 'a line, no box');
-  assert.doesNotMatch(e, /(?:^|;)border:/);
-  // Offsets are the padding box's (the pseudo-element's containing block), 1px inside the card's line.
-  const LINE = 1;
-  const inset = Number(body('.chat-run-group > .chat-widget').match(/margin:0 0 0 (\d+)px/)[1]);
-  const left = px(e, 'left');
-  const width = px(e, 'width');
-  // Its line's left pixel sits half the inset left of the card's outer edge: x = -10 in the card's border box.
-  assert.equal(left + LINE, -inset / 2, 'in the middle of the 20px inset');
-  assert.equal(left + width, -LINE, 'it runs right to the card\'s edge (its 1px line)');
-  // It starts where the card above's 36px corner (--r-widget) meets the line, about 11px above that card's bottom:
-  // a line from the gap's top would leave a break under the curve.
-  const R = Number(style.match(/--r-widget:(\d+)px;/)[1]);
-  const gap = Number(body('.chat-run-group').match(/(?:^|;)gap:(\d+)px;/)[1]);
-  const dx = R - (inset / 2 + 0.5);
-  const under = R - Math.sqrt(R * R - dx * dx);   // the curve's height above the card's bottom, at the line's x
-  const top = px(e, 'top');
-  assert.ok(Math.abs(-(top + LINE) - (gap + under)) <= 1, `starts ${-(top + LINE)}px over the card, the curve meets x at ${gap + under}px`);
-  assert.equal(-(top + LINE), 31, 'about 31px above the docked card\'s top');
-  // It turns at the middle of the head's first line: the card's padding, the name's margin, half its line (C12's offsets).
-  const turn = (b) => px(b, 'top') + px(b, 'height');
-  const head = (open) => {
-    const pad = Number((open ? wbody('.chat-widget') : wbody('.chat-widget[data-folded]')).match(/(?:^|;)padding:(\d+)px/)[1]);
-    const nm = open ? wbody('.chat-widget-name') : wbody('.chat-widget[data-folded] :is(.chat-widget-name,.chat-widget-sub)');
-    const lh = open ? wbody('.chat-widget-title') : wbody('.chat-widget[data-folded] .chat-widget-fold');
-    return pad + px(nm, 'margin-top') + px(lh, 'line-height') / 2;
-  };
-  assert.equal(head(true), 35, 'an open card\'s first line: 35px under its top');
-  assert.equal(head(false), 27, 'a folded card\'s: 27px');
-  assert.equal(turn(e), head(true), 'the elbow\'s bottom line ends on the open head\'s first line');
-  assert.match(body(ELBOW_FOLDED), /^height:\d+px;?$/, 'folded: only its height changes');
-  assert.equal(px(e, 'top') + px(body(ELBOW_FOLDED), 'height'), head(false));
+test('css: the tie: a 1px line at x=31px across the 14px between a run\'s cards, a 5px dot centred on each border it meets, in --cwg-mid, never in the pointer\'s way', () => {
+  const gap = px(body('.chat-run-group'), 'gap');
+  assert.equal(gap, 14);
+  const B = 1;   // the card's line: an absolute box's offsets are its padding box's
+  const line = body(LINE);
+  for (const d of ["content:''", 'position:absolute', 'width:1px', 'background:var(--cwg-mid)', 'pointer-events:none']) has(line, d);
+  assert.equal(px(line, 'left') + B, 31, 'x=31px in the card\'s border box');
+  assert.equal(px(line, 'top'), -(gap + B), 'from the card above\'s lower edge…');
+  assert.equal(px(line, 'height'), gap, '…across the gap to this card\'s line');
+  const dots = body(DOTS);
+  for (const d of ["content:''", 'position:absolute', 'width:5px', 'height:5px', 'border-radius:var(--r-pill)', 'background:var(--cwg-mid)',
+    'pointer-events:none']) has(dots, d);
+  // Centred on the line: its left less two (5px wide, the line's 1px in the middle).
+  assert.equal(px(dots, 'left'), px(line, 'left') - 2);
+  // The upper dot is centred on the card above's 1px line (y = -(gap + 1.5)), the lower on this card's own (y = -0.5).
+  assert.match(body(DOT_UP), /^top:-?\d+px;?$/);
+  assert.match(body(DOT_DOWN), /^top:-?\d+px;?$/);
+  assert.equal(px(body(DOT_UP), 'top'), -(gap + B) - 3);
+  assert.equal(px(body(DOT_DOWN), 'top'), -3);
+  // Shapes, not lines: no border and no shadow on any of the three (B2: no `border:` under .chat-widget).
+  for (const b of [line, dots, body(DOT_UP), body(DOT_DOWN)]) lacks(b, ['border', 'box-shadow', 'outline'], b);
+  // The head the dots hang on is not positioned, so they are placed against the card, as the line is.
+  assert.doesNotMatch(wbody('.chat-widget-head'), /position/);
+  assert.equal(cssRules(readFileSync('ui/public/chat/chat-widgets.css', 'utf8')).some((r) => /\.chat-widget-head(?![-\w])[^,]*$/.test(r.sel) && /position:/.test(r.body)), false);
 });
 
-test('css: C13 the run-on: a docked card with a shown docked card after it carries the line down its left side to its bottom edge, so the next elbow meets it; a hidden card draws none and is not counted', () => {
-  const e = body(ELBOW);
-  const r = body(RUN_ON);
-  for (const d of ["content:''", 'position:absolute', 'border-left:1px solid var(--line-2)', 'pointer-events:none']) has(r, d);
-  assert.doesNotMatch(r, /(?:^|;)border:|border-bottom|background|box-shadow/);
-  assert.equal(px(r, 'left'), px(e, 'left'), 'the same x as the elbow');
-  assert.equal(px(r, 'bottom'), -1, 'down to the card\'s outer bottom edge');
-  // From the elbow's turn: one line, no gap.
-  assert.equal(px(r, 'top'), px(e, 'top') + px(e, 'height') - 1);
-  assert.equal(px(body(RUN_ON_FOLDED), 'top'), px(e, 'top') + px(body(ELBOW_FOLDED), 'height') - 1);
-  assert.match(body(RUN_ON_FOLDED), /^top:\d+px;?$/);
-  // "After" counts only shown docked cards: a hidden one is display:none (the [hidden] rule) and is skipped.
-  assert.ok(RUN_ON.includes(':has(~ .chat-widget:not([hidden]))'));
-  // The gap the next elbow climbs: its start (31px over its card) passes the 20px gap, so it meets this card's run-on.
-  assert.ok(-(px(e, 'top') + 1) > Number(body('.chat-run-group').match(/(?:^|;)gap:(\d+)px;/)[1]));
-});
-
-test('css: C13 under a coarse pointer a head with its × puts the name 6px down: the elbow and the run-on follow it', () => {
-  const down = Number(wbody('.chat-widget-head:has(> .chat-widget-hide) > .chat-widget-title', COARSE).match(/^margin-top:(\d+)px;?$/)[1]);
-  assert.equal(down, 6);
-  const [open, folded, runOn, runOnFolded] = COARSE_SELS.map((s) => body(s, COARSE));
-  assert.equal(px(open, 'height'), px(body(ELBOW), 'height') + down);
-  assert.equal(px(folded, 'height'), px(body(ELBOW_FOLDED), 'height') + down);
-  assert.equal(px(runOn, 'top'), px(body(RUN_ON), 'top') + down);
-  assert.equal(px(runOnFolded, 'top'), px(body(RUN_ON_FOLDED), 'top') + down);
-  for (const b of [open, folded]) assert.match(b, /^height:\d+px;?$/);
-  for (const b of [runOn, runOnFolded]) assert.match(b, /^top:\d+px;?$/);
-});
-
-test('css: the run\'s card is a square widget card: --panel with a 1px --line-2 line (the column is --panel too), the cards\' soft shadow (--shadow-widget), the one large corner (--r-widget) on its bare rule, Small high at least (--h-widget-s), 24px 26px in with its line', () => {
+test('css: the run\'s card is a square widget card: --panel with a 1px --line-2 line (the column is --panel too), the cards\' soft shadow (--shadow-widget), the one large corner (--r-widget) on its bare rule, 16px 18px in, as tall as what it holds', () => {
   const c = body('.chat-run-card');
-  for (const d of ['background:var(--panel)', 'border:1px solid var(--line-2)', 'border-radius:var(--r-widget)', 'min-height:var(--h-widget-s)', 'padding:23px 25px',
+  for (const d of ['background:var(--panel)', 'border:1px solid var(--line-2)', 'border-radius:var(--r-widget)', 'padding:16px 18px',
     'box-sizing:border-box', 'display:flex', 'flex-direction:column', 'color:var(--ink)', 'box-shadow:var(--shadow-widget)']) has(c, d);
+  assert.doesNotMatch(c, /(?:^|;)(?:min-height|height):/, 'no floor: as tall as what it holds');
+  assert.equal(RULES.some((r) => r.sel.includes('[data-size=')), false, 'no size');
   lacks(c, ['outline'], 'the line is a border');
   assert.doesNotMatch(c, /(?:^|;)gap:/, 'each part sets its own space above it');
-  // Nothing else gives a card a corner, a line or another fill: a state changes its Open button, never the card.
+  // Nothing else gives a card a line or another fill: a state changes its Open button, never the card. The folded pill
+  // takes the pill's corner (below).
   for (const r of RULES.filter((x) => /^\.chat-run-card(?:\[[^\]]*\]|:is\([^)]*\))*$/.test(x.sel) && x.sel !== '.chat-run-card')) {
-    lacks(r.body, ['border', 'outline', 'box-shadow', 'background', 'border-radius'], r.sel);
+    lacks(r.body, ['border', 'outline', 'box-shadow', 'background'], r.sel);
   }
   // The old head and its one-line words are gone.
   for (const gone of ['chat-run-head', 'chat-run-words']) noRule(gone);
 });
 
-test('css: three heights (C14): a sized run card takes its size\'s token as its floor; a folded card and one with no facts yet keep their row', () => {
-  assert.doesNotMatch(part.replace(/\/\*[\s\S]*?\*\//g, ''), /min-height:340px/, 'no fixed 340px left');
-  const SIZED = (s) => `.chat-run-card:not([data-folded]):not([data-empty])[data-size="${s}"]`;
-  for (const s of ['m', 'l']) assert.match(body(SIZED(s)), new RegExp(`^min-height:var\\(--h-widget-${s}\\);?$`), s);
-  assert.ok(!RULES.some((r) => r.sel.includes('[data-size="s"]')), 'Small is the bare rule\'s floor');
-  const sized = RULES.filter((r) => r.sel.includes('[data-size='));
-  assert.deepEqual(sized.map((r) => r.sel), [SIZED('m'), SIZED('l')]);
-  const { window } = new JSDOM('<!doctype html><body></body>');
-  const card = (attrs) => {
-    const el = window.document.createElement('section');
-    el.className = 'chat-run-card';
-    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
-    return el;
-  };
-  for (const s of ['m', 'l']) {
-    assert.ok(card({ 'data-size': s }).matches(SIZED(s)), `an open card at ${s}`);
-    for (const st of [{ 'data-folded': 'true' }, { 'data-empty': 'true' }]) {
-      const el = card({ ...st, 'data-size': s });
-      assert.deepEqual(sized.filter((r) => el.matches(r.sel)).map((r) => r.sel), [], `${Object.keys(st)[0]} keeps its row at ${s}`);
-      assert.ok(el.matches('.chat-run-card:is([data-folded],[data-empty])'));
-    }
-  }
-  has(body('.chat-run-card:is([data-folded],[data-empty])'), 'min-height:66px');
-});
-
-test('css: the card\'s top row: the run\'s name is a bare button the width of its heading, two lines at most, with a focus ring; the clock keeps its digits\' width; the row aligns to the name\'s first line, where centring put each part', () => {
+test('css: the card\'s top row: the run\'s name is a bare button the width of its heading, two lines at most, with a focus ring; the clock keeps its digits\' width; the row aligns to the name\'s first line', () => {
   // C12: the row and the fold align to the top, so the clock, the arrow and the short word stay on a two-line name's
-  // first line; a one-line row looks as it did centred in 24px: the 18px name and clock 3px down, the 14px arrow 5px,
-  // the 22px mark 1px.
-  for (const d of ['display:flex', 'align-items:flex-start', 'min-height:24px']) has(body('.chat-run-top'), d);
-  for (const d of ['display:flex', 'align-items:flex-start', 'min-height:24px']) has(body('.chat-run-fold'), d);
-  for (const sel of ['.chat-run-top', '.chat-run-fold']) assert.doesNotMatch(body(sel), /align-items:center/, sel);
+  // first line: the 13px name and the 12px clock on an 18px line, the 14px arrow 2px down. No floor: the line sets it.
+  for (const sel of ['.chat-run-top', '.chat-run-fold']) {
+    for (const d of ['display:flex', 'align-items:flex-start']) has(body(sel), d);
+    assert.doesNotMatch(body(sel), /align-items:center|min-height/, sel);
+  }
   const title = body('.chat-run-title');
-  for (const d of ['margin:0', 'flex:1 1 auto', 'min-width:0', 'font-size:var(--fs-body)']) has(title, d);
+  for (const d of ['margin:0', 'flex:1 1 auto', 'min-width:0', 'font-size:var(--fs-body)', 'line-height:18px', 'font-weight:500']) has(title, d);
   const fold = body('.chat-run-fold');
   for (const d of ['width:100%', 'min-width:0', 'padding:0', 'border:0', 'background:none', 'font:inherit', 'text-align:left', 'cursor:pointer',
     'color:var(--ink-2)']) has(fold, d);
   const ring = body('.chat-run-fold:focus-visible');
   for (const d of ['outline:2px solid var(--ink)', 'outline-offset:2px']) has(ring, d);
-  // Two lines at most: a long name is told apart from its neighbour's.
+  // Two lines at most: a long name is told apart from its neighbour's. It takes the row, the chevron at its right end.
   twoLines('.chat-run-name');
-  has(body('.chat-run-name'), 'margin-top:3px');
+  has(body('.chat-run-name'), 'flex:1 1 auto');
+  assert.doesNotMatch(body('.chat-run-name'), /margin-top/);
   const time = body('.chat-run-time');
-  for (const d of ['font-size:var(--fs-body)', 'line-height:18px', 'font-variant-numeric:tabular-nums', 'color:var(--ink-2)', 'white-space:nowrap', 'flex:none',
-    'margin-top:3px']) has(time, d);
-  // The folded card's mark is a 22px box around the dot; its short word stands at the right, the accent while it asks.
-  for (const d of ['width:22px', 'height:22px', 'flex:none', 'margin-top:1px']) has(body('.chat-run-mark'), d);
-  for (const d of ['margin-left:auto', 'margin-top:3px', 'font-size:var(--fs-meta)', 'color:var(--ink-2)', 'white-space:nowrap']) has(body('.chat-run-short'), d);
+  for (const d of ['font-size:var(--fs-meta)', 'line-height:18px', 'font-variant-numeric:tabular-nums', 'color:var(--ink-2)', 'white-space:nowrap', 'flex:none']) has(time, d);
+  assert.doesNotMatch(time, /margin-top/);
+  // The folded card's mark is a 20px box around the dot; its short word stands at the right, the accent while it asks.
+  for (const d of ['width:20px', 'height:20px', 'flex:none']) has(body('.chat-run-mark'), d);
+  assert.doesNotMatch(body('.chat-run-mark'), /margin-top/);
+  const short = body('.chat-run-short');
+  for (const d of ['font-size:var(--fs-meta)', 'font-weight:500', 'color:var(--ink-2)', 'white-space:nowrap']) has(short, d);
+  assert.doesNotMatch(short, /margin-top/);
   has(body('.chat-run-short[data-tone="ask"]'), 'color:var(--cwg-accent-text)');
-  for (const d of ['color:var(--cwg-ink-3)', 'margin-top:5px']) has(body('.chat-run-chev'), d);
+  for (const d of ['color:var(--cwg-ink-3)', 'margin-top:2px']) has(body('.chat-run-chev'), d);
 });
 
-test('css: the state is the card\'s large type (--fs-hero, 600), a step down when it does not fit; the accent while it asks, ink when done or failed (no green, no red); the sub-line is two lines at most', () => {
+test('css: the state is one line: the word (22px, 600) and, on its baseline, the quiet detail that gives way; the accent while it asks, ink when done or failed (no green, no red); the facts are one 12px line', () => {
+  const line = body('.chat-run-state');
+  for (const d of ['display:flex', 'flex-wrap:wrap', 'align-items:baseline', 'column-gap:8px', 'margin:6px 0 0']) has(line, d);
   const word = body('.chat-run-word');
-  for (const d of ['font-size:var(--fs-hero)', 'line-height:34px', 'font-weight:600', 'color:var(--ink)', 'overflow-wrap:anywhere']) has(word, d);
-  for (const d of ['font-size:var(--fs-page)', 'line-height:28px']) has(body('.chat-run-word[data-fit="s"]'), d);
+  for (const d of ['flex:0 1 auto', 'min-width:0', 'font-size:var(--fs-page)', 'line-height:28px', 'font-weight:600', 'letter-spacing:-0.02em',
+    'color:var(--ink)', 'overflow-wrap:anywhere']) has(word, d);
+  assert.doesNotMatch(word, /margin/, 'the line sets the space above it');
   has(body('.chat-run-word[data-tone="ask"]'), 'color:var(--cwg-accent-ink)');
   // `done` and `failed` name the state on the word and draw no colour of their own (they were --green-ink and --red-ink).
-  assert.deepEqual(RULES.filter((r) => r.sel.includes('.chat-run-word[data-tone')).map((r) => r.sel), ['.chat-run-word[data-tone="ask"]']);
+  assert.deepEqual(RULES.filter((r) => r.sel.includes('.chat-run-word[')).map((r) => r.sel), ['.chat-run-word[data-tone="ask"]'], 'no data-fit step');
   const sub = body('.chat-run-sub');
-  for (const d of ['font-size:var(--fs-body)', 'color:var(--ink-2)', 'display:-webkit-box', '-webkit-box-orient:vertical', '-webkit-line-clamp:2',
-    'overflow:hidden', 'overflow-wrap:anywhere']) has(sub, d);
-  assert.doesNotMatch(sub, /white-space:nowrap/, 'not held to one line');
-  // Chat widgets fixes C5: the size of the change is one line of its own in the sub-line's look, its figures aligned.
+  for (const d of ['flex:0 1 auto', 'min-width:0', 'font-size:var(--fs-body)', 'line-height:18px', 'font-weight:400', 'letter-spacing:0', 'color:var(--ink-2)',
+    'white-space:nowrap', 'overflow:hidden', 'text-overflow:ellipsis']) has(sub, d);
+  assert.doesNotMatch(sub, /line-clamp|margin/, 'one line that gives way, beside the word or on the line under it');
   const change = body('.chat-run-change');
-  for (const d of ['margin:2px 0 0', 'font-size:var(--fs-body)', 'line-height:18px', 'color:var(--ink-2)',
+  for (const d of ['margin:2px 0 0', 'font-size:var(--fs-meta)', 'line-height:18px', 'color:var(--ink-2)',
     'font-variant-numeric:tabular-nums', 'white-space:nowrap', 'overflow:hidden', 'text-overflow:ellipsis']) has(change, d);
+  // The line stands 10px under the block above it while live; a finished line (no bubble) 12px.
+  has(body('.chat-run-line'), 'margin-top:10px');
+  has(body('.chat-run-line:has(> .rl:is([data-tone="done"],[data-tone="review"],[data-tone="merged"]))'), 'margin-top:12px');
+  has(body('.chat-run-strip'), 'margin-top:12px');
 });
 
 test('css: in a card the run page\'s status line is smaller (the bubble\'s name, the names and the footer 11px) and wears the cards\' colours: the accent for now, grey when it stands still, ink when failed or finished', () => {
@@ -335,10 +270,12 @@ test('css: the cells are 8px with --r-xs, and 30px with --r-md in a run card; do
   has(body('.chat-run-strip-note:empty'), 'display:none');
 });
 
-test('css: the wait mark is a 22px circle in a grey ring ("?" on the accent, "!" on ink: no amber, no red) and its block holds no button; the live strip\'s avatar is a 24px circle in the step\'s tint', () => {
+test('css: the wait mark is a 20px circle in a grey ring ("?" on the accent, "!" on ink: no amber, no red) and its block holds no button; the live strip\'s avatar is a 24px circle in the step\'s tint', () => {
+  const wait = body('.chat-run-wait');
+  for (const d of ['display:flex', 'align-items:flex-start', 'gap:10px', 'margin-top:12px']) has(wait, d);
   const dot = body('.chat-run-wait-dot');
-  for (const d of ['width:22px', 'height:22px', 'box-sizing:border-box', 'border-radius:var(--r-pill)', 'border:2px solid var(--line-2)',
-    'color:var(--ink-2)']) has(dot, d);
+  for (const d of ['width:20px', 'height:20px', 'box-sizing:border-box', 'border-radius:var(--r-pill)', 'border:2px solid var(--line-2)',
+    'color:var(--ink-2)', 'font-size:var(--fs-meta)', 'font-weight:700']) has(dot, d);
   lacks(dot, ['background'], 'a ring, not a disc: the clock and the pause icon stand in it');
   const ask = body('.chat-run-wait-dot[data-kind="ask"]');
   for (const d of ['border:0', 'background:var(--cwg-accent)', 'color:var(--cwg-on-accent)']) has(ask, d);
@@ -347,7 +284,7 @@ test('css: the wait mark is a 22px circle in a grey ring ("?" on the accent, "!"
   // The title and the line take two lines each at most.
   const title = body('.chat-run-wait-title');
   for (const d of ['font-size:var(--fs-body)', 'line-height:20px', 'font-weight:600', 'color:var(--ink)', '-webkit-line-clamp:2', 'overflow:hidden']) has(title, d);
-  for (const d of ['font-size:var(--fs-meta)', 'color:var(--ink-2)', '-webkit-line-clamp:2']) has(body('.chat-run-wait-text'), d);
+  for (const d of ['font-size:var(--fs-meta)', 'line-height:16px', 'color:var(--ink-2)', '-webkit-line-clamp:2']) has(body('.chat-run-wait-text'), d);
   noRule('chat-run-wait-act', 'the wait\'s button left: the card\'s action is at its foot');
   // The avatar left the card's agent rows and stays for the live strip (chat/live-strip.mjs).
   const ava = body('.chat-run-ava');
@@ -362,9 +299,11 @@ test('css: the wait mark is a 22px circle in a grey ring ("?" on the accent, "!"
   assert.deepEqual(tints(RULES, '.chat-run-ava'), want);
 });
 
-test('css: the foot holds at the card\'s lower edge: an agent is a breathing accent dot, its name in ink and what it does on one line (idle: dimmed, a still grey dot); the more line is a quiet caption; the file is a 40px pill', () => {
+test('css: the foot: an agent is a breathing accent dot, its name in ink and what it does on one line (idle: dimmed, a still grey dot); the more line is a quiet caption; the file is a quiet row whose name gives way in its middle', () => {
   const foot = body('.chat-run-foot');
-  for (const d of ['margin-top:auto', 'display:flex', 'flex-direction:column', 'min-width:0']) has(foot, d);
+  for (const d of ['display:flex', 'flex-direction:column', 'min-width:0', 'margin-top:8px', 'gap:0']) has(foot, d);
+  assert.doesNotMatch(foot, /auto|padding/, 'right under the block above: the card is as tall as what it holds');
+  has(body('.chat-run-foot > .chat-run-agent:first-child'), 'margin-top:2px');
   const agent = body('.chat-run-agent');
   for (const d of ['display:flex', 'align-items:center', 'font-size:var(--fs-meta)', 'color:var(--ink-2)']) has(agent, d);
   const pip = body('.chat-run-agent-dot');
@@ -379,28 +318,44 @@ test('css: the foot holds at the card\'s lower edge: an agent is a breathing acc
   for (const gone of ['chat-run-agent-top', 'chat-run-agent-time']) noRule(gone);
   const more = body('.chat-run-more');
   for (const d of ['font-size:var(--fs-caption)', 'color:var(--cwg-ink-3)']) has(more, d);
+  // The newest file: a quiet list row (no fill at rest; .row-btn's hover), its hover reaching 8px past the text.
   const file = body('.chat-run-file');
-  // C12: the file's name takes two lines at most, so the pill grows from its 40px: 10px above and under each line.
-  for (const d of ['min-height:40px', 'padding:10px 12px 10px 14px', 'line-height:20px', 'border-radius:var(--r-pill)', 'background:var(--cwg-fill)', 'color:var(--ink)',
-    'display:flex', 'min-width:0']) has(file, d);
-  assert.doesNotMatch(file, /(?:^|;)height:/, 'no fixed height');
-  twoLines('.chat-run-file-name');
+  for (const d of ['display:flex', 'align-items:flex-start', 'gap:10px', 'min-height:28px', 'padding:5px 8px', 'margin-inline:-8px',
+    'width:calc(100% + 16px)', 'border-radius:var(--r-md)', 'background:none', 'font-size:var(--fs-body)', 'line-height:18px', 'font-weight:500']) has(file, d);
+  assert.doesNotMatch(file, /(?:^|;)height:|--cwg-fill|--r-pill/, 'no pill, no fill, no fixed height');
+  noRule('.chat-run-file:hover', 'the row button\'s own hover');
+  // The 15px glyph stands in a 20px slot, as a row's mark does.
+  const ic = body('.chat-run-file-ic');
+  has(ic, 'flex:none');
+  const [top, right, , left] = ic.match(/(?:^|;)margin:(\d+)(?:px)? (\d+)(?:px)? (\d+)(?:px)? (\d+)(?:px)?;/).slice(1).map(Number);
+  assert.equal(15 + left + right, 20, 'a 20px slot');
+  assert.equal(top, 1, 'on the 18px line (15px, 1px down, as close to its middle as a whole pixel goes)');
+  const name = body('.chat-run-file-name');
+  for (const d of ['flex:1 1 auto', 'display:flex', 'white-space:pre', 'min-width:0']) has(name, d);
+  assert.doesNotMatch(name, /line-clamp/, 'one line');
+  for (const d of ['min-width:0', 'overflow:hidden', 'text-overflow:ellipsis']) has(body('.chat-run-file-head'), d);
+  has(body('.chat-run-file-tail'), 'flex:none');
   has(body('.chat-run-file-more'), 'color:var(--cwg-ink-3)');
-  has(body('.chat-run-file-go'), 'color:var(--cwg-ink-3)');
+  for (const d of ['color:var(--cwg-ink-3)', 'margin-top:2px']) has(body('.chat-run-file-go'), d);
 });
 
-test('css: the actions are 48px pills at the card\'s foot (the result\'s row is gone): Open the raised grey, ink on a failed run; the main action the accent; Answer the accent\'s tint with its arrow in an ink disc', () => {
+test('css: the actions are 40px pills at the card\'s foot (the result\'s row is gone): Open the raised grey, ink on a failed run; the main action the accent, Answer too, its arrow after its label', () => {
   const row = body('.chat-run-acts');
-  for (const d of ['display:flex', 'gap:6px', 'min-width:0']) has(row, d);
+  for (const d of ['display:flex', 'gap:6px', 'min-width:0', 'margin-top:6px']) has(row, d);
+  // 8px under a file row; it comes after the acts' own rule, of a greater weight.
+  const after = '.chat-run-file:not([hidden]) ~ .chat-run-acts';
+  has(body(after), 'margin-top:8px');
+  assert.ok(RULES.findIndex((r) => r.sel === after) > RULES.findIndex((r) => r.sel === '.chat-run-acts'));
   const act = body('.chat-run-acts > .chat-run-act');
-  for (const d of ['flex:1 1 0', 'height:48px', 'border:0', 'border-radius:var(--r-pill)', 'background:var(--cwg-fill)', 'color:var(--ink)',
-    'font-size:var(--fs-section)', 'font-weight:600']) has(act, d);
+  for (const d of ['flex:1 1 0', 'height:40px', 'padding:0 14px', 'gap:6px', 'border:0', 'border-radius:var(--r-pill)', 'background:var(--cwg-fill)',
+    'color:var(--ink)', 'font-size:var(--fs-body)', 'font-weight:600']) has(act, d);
   const main = body('.chat-run-acts > .chat-run-act-main');
-  for (const d of ['background:var(--cwg-accent)', 'color:var(--cwg-on-accent)']) has(main, d);
-  const answer = body('.chat-run-acts[data-act="answer"] > .chat-run-act-main');
-  for (const d of ['background:var(--cwg-accent-bg)', 'color:var(--cwg-accent-text)', 'justify-content:space-between', 'height:52px']) has(answer, d);
+  for (const d of ['flex:1.35 1 0', 'background:var(--cwg-accent)', 'color:var(--cwg-on-accent)']) has(main, d);
+  assert.deepEqual(RULES.filter((r) => r.sel.includes('[data-act="answer"]')).map((r) => r.sel), [], 'Answer is a plain accent pill');
   const go = body('.chat-run-act-go');
-  for (const d of ['width:42px', 'height:42px', 'border-radius:var(--r-pill)', 'background:var(--ink)', 'color:var(--on-ink)']) has(go, d);
+  for (const d of ['flex:none', 'display:inline-flex', 'color:inherit']) has(go, d);
+  lacks(go, ['background', 'width', 'height', 'border-radius'], 'no disc');
+  has(body('.chat-run-act-go > .ic'), 'transform:rotate(90deg)');
   const failedOpen = body('.chat-run-card[data-state="failed"] .chat-run-act-open');
   for (const d of ['background:var(--ink)', 'color:var(--on-ink)']) has(failedOpen, d);
   // A hover keeps the pill's own fill or steps one grey: no new colour.
@@ -410,20 +365,19 @@ test('css: the actions are 48px pills at the card\'s foot (the result\'s row is 
   for (const gone of ['chat-run-result', 'chat-run-sum']) noRule(gone);
 });
 
-test('css: folded, and while the run\'s facts have not come, the card is one 64px row with the same corner; the whole row is the fold button and the name takes the room, two lines at most', () => {
+test('css: folded, and while the run\'s facts have not come, the card is a 50px pill: the mark, the name on one line, the short word, +N and the chevron', () => {
   const small = body('.chat-run-card:is([data-folded],[data-empty])');
-  // 64px inside the card's 1px line, as at the checkpoint (the fold was 64px there): 66px border-box.
-  for (const d of ['min-height:66px', 'justify-content:center', 'padding:0 15px']) has(small, d);
-  // C12: the fold keeps the head's 24px floor and the card centres it, so a one-line row stands where it did and a
-  // two-line name keeps the arrow on its first line.
+  for (const d of ['min-height:50px', 'justify-content:center', 'padding:0 16px 0 14px', 'border-radius:var(--r-pill)']) has(small, d);
+  assert.ok(RULES.findIndex((r) => r.sel === '.chat-run-card:is([data-folded],[data-empty])') > RULES.findIndex((r) => r.sel === '.chat-run-card'), 'after the card\'s corner');
   const fold = body('.chat-run-card:is([data-folded],[data-empty]) .chat-run-fold');
-  for (const d of ['line-height:20px', 'font-weight:600', 'color:var(--ink)']) has(fold, d);
-  assert.doesNotMatch(fold, /min-height/, 'the fold is the head\'s 24px, not the card\'s 64px');
-  // The 20px line sits 2px down in the 24px fold, as centring put it.
-  for (const d of ['flex:1 1 auto', 'margin-top:2px']) has(body('.chat-run-card:is([data-folded],[data-empty]) .chat-run-name'), d);
-  has(body('.chat-run-card:is([data-folded],[data-empty]) :is(.chat-run-short,.chat-run-hides)'), 'margin-top:2px');
+  for (const d of ['gap:10px', 'font-size:var(--fs-body)', 'line-height:20px', 'font-weight:600', 'color:var(--ink)']) has(fold, d);
+  assert.doesNotMatch(fold, /min-height/);
+  // One line: the pill holds no second line; the whole name is the fold's title.
+  const name = body('.chat-run-card:is([data-folded],[data-empty]) .chat-run-name');
+  for (const d of ['display:block', 'white-space:nowrap', 'overflow:hidden', 'text-overflow:ellipsis']) has(name, d);
+  noRule(':is(.chat-run-short,.chat-run-hides)', 'the 20px line needs no offset');
   // C13: the `+N` of a fold that hides cards is in the quiet ink, never the folded row's 600 ink.
-  for (const d of ['flex:none', 'font-size:var(--fs-meta)', 'font-weight:500', 'color:var(--cwg-ink-3)', 'white-space:nowrap']) {
+  for (const d of ['flex:none', 'font-size:var(--fs-meta)', 'font-weight:400', 'color:var(--cwg-ink-3)', 'white-space:nowrap']) {
     has(body('.chat-run-hides'), d);
   }
   // What a folded card hides is hidden by the painter (the `hidden` attribute), not by a rule here.

@@ -1,6 +1,7 @@
 // ui/public/chat/widget-card.mjs — one widget card on screen (plan 02 C5, README S26; the square card of the redesign,
-// 2026-12-09): the head (an h3 holding the fold button, and a quiet × that hides), the card's figure (how many of its
-// rows are done, with one segment per row; or how many files), then the rows. It paints a view of
+// 2026-12-09; the tighter card, 2026-12-11): the head (an h3 holding the fold button, whose sub-line says how many of its
+// rows are done or how many files it holds, and a quiet × that hides), one segment per row under it, then the rows. A row
+// that opens a file is a quiet list row whose name gives way in its middle. It paints a view of
 // src/shared/chat-widgets/view.mjs and nothing else: no network, no panel. Every text goes in through textContent. A
 // repaint updates the same nodes in place, so the focus and the ids stay. Then the buttons (C12), the main one last (at
 // the right): a button that cannot be pressed (held by its card, or its press in flight) is `aria-disabled`, never
@@ -11,6 +12,7 @@ import { paintStatusDot, DONE_CHECK } from '../status-dot.mjs';
 import { paintPiece, PIECE_KINDS } from './widget-pieces.mjs';
 import { icon } from '../icons.mjs';
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
+import { splitBranchTail } from '../../../src/shared/run-card-words.mjs';
 
 /** A view row's mark → the shared status dot's model. RUN_STATES entries hold no `state`; paintStatusDot writes
  *  `data-state` from it, so each carries its own (as ask-command-card.mjs does). Exported: the run sequence's stop card
@@ -115,22 +117,17 @@ function build(doc) {
   hide.title = 'Hide';
   hide.append(icon(doc, 'x', 14));
   head.append(h3, hide);
-  // The figure: a big count and one segment per row, between the head and the rows; hidden with no figure and while folded.
-  const hero = make(doc, 'div', 'chat-widget-hero');
-  hero.hidden = true;
-  const figure = make(doc, 'div', 'chat-widget-figure');
-  const num = make(doc, 'span', 'chat-widget-num');
-  const of = make(doc, 'span', 'chat-widget-of');
-  figure.append(num, of);
+  // One segment per counted row, between the head and the rows (the head's sub-line says the count); hidden with no count
+  // and while folded.
   const segs = make(doc, 'div', 'chat-widget-segs');
   segs.setAttribute('aria-hidden', 'true');
-  hero.append(figure, segs);
+  segs.hidden = true;
   const ul = make(doc, 'ul', 'chat-widget-rows');
   ul.id = `cwg-${n}-r`;
-  el.append(head, hero, ul);
+  el.append(head, segs, ul);
   const btns = make(doc, 'div', 'chat-widget-btns');   // appended while the view has buttons
 
-  const state = { parts: { head, fold, name, sub, chev, hide, hero, figure, num, of, segs, ul, btns }, view: null, handlers: {} };
+  const state = { parts: { head, fold, name, sub, chev, hide, segs, ul, btns }, view: null, handlers: {} };
   cards.set(el, state);
   const call = (fn, ...args) => { if (typeof state.handlers[fn] === 'function') state.handlers[fn](...args); };
   fold.addEventListener('click', () => call('fold', state.view));
@@ -163,7 +160,7 @@ function paintMark(doc, box, mark, end, file = false) {
   const m = Object.hasOwn(MARK_DOTS, mark) ? MARK_DOTS[mark] : null;
   if (!m) {
     const has = box.firstElementChild && box.firstElementChild.classList.contains('chat-widget-file-ic');
-    if (file && !has) box.replaceChildren(icon(doc, 'file', 14, 'ic chat-widget-file-ic'));
+    if (file && !has) box.replaceChildren(icon(doc, 'file', 15, 'ic chat-widget-file-ic'));
     else if (!file && box.firstChild) box.replaceChildren();
     return;
   }
@@ -214,10 +211,27 @@ function paintRow(doc, li, row) {
   const file = !known && !!row.opens && (!!row.opens.file || !!row.opens.attachment);
   paintMark(doc, box, row.mark, words, file);
   setAttr(r, 'data-mark', known ? String(row.mark) : file ? 'file' : 'none');
-  setText(text, row.text);
+  paintText(doc, text, String(row.text ?? ''), file);
   setAttr(text, 'title', String(row.text ?? ''));
   setText(end.firstElementChild, words);
   if (row.opens) setAttr(r, 'aria-label', `Open ${String(row.text ?? '')}`);
+}
+
+/** A row's text: a file row's name in two parts (the head gives way, the tail stays whole), else the text itself. The
+ *  element is kept either way; only what changed is written. */
+function paintText(doc, text, t, file) {
+  if (file) {
+    let [head, tail] = text.children;
+    if (text.children.length !== 2 || !head.classList.contains('chat-widget-text-head')) {
+      head = make(doc, 'span', 'chat-widget-text-head');
+      tail = make(doc, 'span', 'chat-widget-text-tail');
+      text.replaceChildren(head, tail);
+    }
+    const [h, rest] = splitBranchTail(t);
+    setText(head, h);
+    setText(tail, rest);
+  } else if (text.firstElementChild) text.textContent = t;
+  else setText(text, t);
 }
 
 /** The last "+N more" row: a button that opens `moreOpens`, or a div when there is nothing to open. */
@@ -243,35 +257,21 @@ function paintButton(doc, box, at, button, primary) {
   paintButtonFace(doc, b, button);
 }
 
-/** What the figure says: `2 of 5` for a count, `6 files` for files. */
+/** What the head's sub-line says of the rows: `2 of 5` for a count, `6 files` for files. */
 function heroWords(hero) {
   if (!hero) return '';
   if (hero.kind === 'count') return `${hero.done} of ${hero.total}`;
   return `${hero.n} ${hero.n === 1 ? 'file' : 'files'}`;
 }
 
-/** The card's figure: the count (or the files) and one segment per row; hidden with none and while the card is folded. */
-function paintHero(doc, p, hero, folded) {
-  const show = !!hero && !folded;
-  if (p.hero.hidden !== !show) p.hero.hidden = !show;
-  if (!hero) return;
-  const count = hero.kind === 'count';
-  setAttr(p.hero, 'data-kind', count ? 'count' : 'files');
-  setText(p.num, String(count ? hero.done : hero.n));
-  setText(p.of, count ? `/${hero.total}` : hero.n === 1 ? 'file' : 'files');
-  // A count is read as one name ("2 of 5 done"), never as "2 slash 5"; "6 files" reads as it is written.
-  if (count) {
-    setAttr(p.figure, 'role', 'img');
-    setAttr(p.figure, 'aria-label', `${hero.done} of ${hero.total} done`);
-  } else {
-    if (p.figure.hasAttribute('role')) p.figure.removeAttribute('role');
-    if (p.figure.hasAttribute('aria-label')) p.figure.removeAttribute('aria-label');
-  }
-  const segs = count && Array.isArray(hero.segs) ? hero.segs : [];
-  if (p.segs.hidden !== !segs.length) p.segs.hidden = !segs.length;
-  while (p.segs.children.length > segs.length) p.segs.lastElementChild.remove();
-  while (p.segs.children.length < segs.length) p.segs.append(make(doc, 'span', 'chat-widget-seg'));
-  segs.forEach((s, i) => setAttr(p.segs.children[i], 'data-state', String(s)));
+/** One segment per counted row, under the head; hidden with no count, with none to draw and while the card is folded. */
+function paintSegs(doc, segs, hero, folded) {
+  const list = hero && hero.kind === 'count' && Array.isArray(hero.segs) ? hero.segs : [];
+  const show = list.length > 0 && !folded;
+  if (segs.hidden !== !show) segs.hidden = !show;
+  while (segs.children.length > list.length) segs.lastElementChild.remove();
+  while (segs.children.length < list.length) segs.append(make(doc, 'span', 'chat-widget-seg'));
+  list.forEach((st, i) => setAttr(segs.children[i], 'data-state', String(st)));
 }
 
 /**
@@ -281,7 +281,7 @@ function paintHero(doc, p, hero, folded) {
  * @param {{ id, title, sub, folded, hero?, rows: Array<{ mark, text, end, child, opens, piece? }>, more, moreOpens,
  *   buttons?: Array<{ id, label, state, busy? }>, hideable? }} view  `busy` is the column's: a press of that button is in
  *   flight; `hideable: false`: no × (a card Worca draws itself, a growing sequence's Plans card, leaves with its group);
- *   `hero`: the card's figure (view.mjs `rowsHero`)
+ *   `hero`: what the rows count (view.mjs `rowsHero`): the head's sub-line says it, and a count draws its segments
  * @param {{ open?(target, view), fold?(view), hide?(view), press?(view, button) }} handlers
  * @returns {HTMLElement} the `section`
  */
@@ -290,7 +290,7 @@ export function paintWidget(doc, el, view, handlers) {
   const state = cards.get(card);
   state.view = view;
   state.handlers = handlers || {};
-  const { head, fold, name, sub, chev, hide, ul, btns } = state.parts;
+  const { head, fold, name, sub, chev, hide, segs, ul, btns } = state.parts;
   const title = String(view.title ?? '');
   const folded = view.folded === true;
   const hero = view.hero && typeof view.hero === 'object' ? view.hero : null;
@@ -303,14 +303,13 @@ export function paintWidget(doc, el, view, handlers) {
   setText(name, title);
   // The name and a row's text take two lines at most: the whole text is their title.
   setAttr(name, 'title', title);
-  // The sub-line stands in the head where the figure is not drawn: with no figure it is the view's own; on a folded
-  // card it is the figure's words (so the card says the same thing open and folded), else the view's own.
-  const subText = folded ? String(heroWords(hero) || view.sub || '') : hero ? '' : String(view.sub ?? '');
+  // The sub-line says what the rows count ("2 of 5", "6 files"), else the view's own; the same open and folded.
+  const subText = String(heroWords(hero) || view.sub || '');
   if (subText) {
     setText(sub, subText);
     if (sub.parentNode !== fold) fold.insertBefore(sub, chev);
   } else if (sub.parentNode) sub.remove();
-  paintHero(doc, state.parts, hero, folded);
+  paintSegs(doc, segs, hero, folded);
   setAttr(hide, 'aria-label', `Hide ${title}`);
   if (view.hideable === false) { if (hide.parentNode) hide.remove(); }
   else if (hide.parentNode !== head) head.append(hide);

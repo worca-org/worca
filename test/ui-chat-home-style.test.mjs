@@ -22,11 +22,9 @@ test('tokens only: no hex colour, no colour function, no coloured left-edge line
   const rules = block().replace(/\/\*[\s\S]*?\*\//g, '');
   assert.doesNotMatch(rules, /#[0-9a-fA-F]{3,8}\b/);
   assert.doesNotMatch(rules, /\brgba?\(|\bhsla?\(|(?<![-\w])(?:white|black)(?![-\w])/i);
-  // The section runs to the stylesheet's end, so it holds the chat's run groups too: their docked card's elbow and
-  // run-on line (chat widgets fixes C13, chat/chat-run-cards.css) are a 1px --line-2 longhand, a line, not a coloured
-  // edge. Only that declaration, only in those rules, is let through.
-  const elbows = rules.replace(/(\.chat-run-group > \.chat-widget[^{]*\{[^}]*?)border-left:1px solid var\(--line-2\);?/g, '$1');
-  assert.doesNotMatch(elbows, /border-left/);
+  // The section runs to the stylesheet's end, so it holds the chat's run groups too: the tie between a run's cards is a
+  // 1px box (chat/chat-run-cards.css), no left edge.
+  assert.doesNotMatch(rules, /border-left/);
 });
 
 test('cards: one rule, tokens, no images or gradients', () => {

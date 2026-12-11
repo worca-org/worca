@@ -1,7 +1,8 @@
 // test/ui-chat-widgets-card.test.mjs — one widget card on screen (plan 02 C5, 02-2a1; buttons, 02-4; the square card of
-// the redesign, 2026-12-09: the figure under the head, each row saying its mark, the main button last). jsdom,
-// `paintWidget` alone: the view is built by hand in widgetView's shape (src/shared/chat-widgets/view.mjs), its figure
-// (`hero`) by the view's own rule over the rows, as widgetView gives it.
+// the redesign, 2026-12-09; the tighter card, 2026-12-11: the count in the head's sub-line, the segments under the head,
+// each row saying its mark, a file row's name giving way in its middle, the main button last). jsdom, `paintWidget` alone:
+// the view is built by hand in widgetView's shape (src/shared/chat-widgets/view.mjs), its count (`hero`) by the view's own
+// rule over the rows, as widgetView gives it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -30,9 +31,7 @@ const calls = () => {
   };
 };
 const rowsOf = (el) => [...el.querySelectorAll('ul.chat-widget-rows > li > .chat-widget-row')];
-const heroOf = (el) => el.querySelector(':scope > .chat-widget-hero');
-const figureOf = (el) => heroOf(el).querySelector(':scope > .chat-widget-figure');
-const segsOf = (el) => heroOf(el).querySelector(':scope > .chat-widget-segs');
+const segsOf = (el) => el.querySelector(':scope > .chat-widget-segs');
 const foldOf = (el) => el.querySelector('.chat-widget-head > h3.chat-widget-title > button.chat-widget-fold');
 const subOf = (el) => foldOf(el).querySelector(':scope > .chat-widget-sub');
 
@@ -47,8 +46,11 @@ test('card: the DOM of a Plans card', () => {
   assert.equal(el.hasAttribute('data-btns'), false, 'no buttons in 02-2a1');
   assert.equal(el.hasAttribute('data-enter'), false, 'data-enter is the column\'s (C8)');
   assert.equal(el.dataset.hero, 'count', 'four marked rows: the card has a count');
-  assert.deepEqual([...el.children].map((n) => n.className), ['chat-widget-head', 'chat-widget-hero', 'chat-widget-rows'],
-    'the head, the figure, the rows');
+  assert.deepEqual([...el.children].map((n) => n.className), ['chat-widget-head', 'chat-widget-segs', 'chat-widget-rows'],
+    'the head, the segments, the rows');
+  for (const gone of ['.chat-widget-hero', '.chat-widget-figure', '.chat-widget-num', '.chat-widget-of']) {
+    assert.equal(el.querySelector(gone), null, `${gone}: the count figure left the card`);
+  }
 
   const fold = el.querySelector('.chat-widget-head > h3.chat-widget-title > button.chat-widget-fold');
   assert.ok(fold, 'the head is an h3 holding one button');
@@ -58,13 +60,14 @@ test('card: the DOM of a Plans card', () => {
   assert.ok(ul.id && fold.getAttribute('aria-controls') === ul.id, 'the fold controls the rows');
   assert.ok(fold.id && fold.id !== ul.id);
   assert.equal(fold.querySelector('.chat-widget-name').textContent, 'Plans');
-  // The figure says the count, so the head carries no sub-line: the name, then the chevron.
-  assert.deepEqual([...fold.children].map((n) => n.className), ['chat-widget-name', 'ic chat-widget-chev']);
+  // The head says the count in its sub-line: the name, the count, then the chevron.
+  assert.deepEqual([...fold.children].map((n) => n.className), ['chat-widget-name', 'chat-widget-sub', 'ic chat-widget-chev']);
+  assert.equal(subOf(el).textContent, '4 of 4');
   const chev = fold.lastElementChild;
   assert.equal(chev.getAttribute('aria-hidden'), 'true');
   assert.ok(chev.querySelector('svg'), 'the chevron');
   assert.equal(chev.style.width, '14px');
-  assert.equal(fold.textContent, 'Plans', 'the fold button says the title and nothing else');
+  assert.equal(fold.textContent, 'Plans4 of 4', 'the fold button says the title and the count');
   assert.equal(el.querySelectorAll('button button').length, 0, 'never a button inside a button');
 
   const hide = el.querySelector('.chat-widget-head > button.chat-widget-hide');
@@ -74,17 +77,10 @@ test('card: the DOM of a Plans card', () => {
   assert.ok(hide.querySelector('svg'), 'the × icon');
   assert.equal(hide.querySelector('.ic').style.width, '14px');
 
-  // The figure: 4 of 4, one segment per row.
-  const hero = heroOf(el);
-  assert.equal(hero.tagName, 'DIV');
-  assert.equal(hero.hidden, false);
-  assert.equal(hero.dataset.kind, 'count');
-  const figure = figureOf(el);
-  assert.deepEqual([...figure.children].map((n) => [n.tagName, n.className, n.textContent]),
-    [['SPAN', 'chat-widget-num', '4'], ['SPAN', 'chat-widget-of', '/4']]);
-  assert.equal(figure.getAttribute('role'), 'img');
-  assert.equal(figure.getAttribute('aria-label'), '4 of 4 done', 'read as one name, never "4 slash 4"');
+  // One segment per row, under the head.
   const segs = segsOf(el);
+  assert.equal(segs.tagName, 'DIV');
+  assert.equal(segs.hidden, false);
   assert.equal(segs.getAttribute('aria-hidden'), 'true', 'the segments say nothing the name does not');
   assert.deepEqual([...segs.children].map((s) => [s.tagName, s.className, s.dataset.state]),
     Array.from({ length: 4 }, () => ['SPAN', 'chat-widget-seg', 'done']));
@@ -117,55 +113,45 @@ test('card: the DOM of a Plans card', () => {
   assert.notEqual(other.querySelector('.chat-widget-rows').id, ul.id);
 });
 
-// ---- the figure (redesign 2026-12-09): `view.hero`, between the head and the rows ----
+// ---- the count (the tighter card, 2026-12-11): `view.hero`, said in the head, its segments between the head and the rows ----
 
-test('card: the figure is the count of the done rows over one segment per row, named "2 of 5 done"', () => {
+test('card: the count is in the head; the segments under it', () => {
   const steps = (...marks) => ['Split', 'Plan', 'Build', 'Review', 'Ship'].map((t, i) => line(marks[i], t));
   const el = paintWidget(doc, null, plans({ title: 'Steps', sub: 'Step 3 of 5', rows: steps('done', 'done', 'work', 'wait', 'wait') }), calls().handlers);
   assert.equal(el.dataset.hero, 'count');
-  const hero = heroOf(el);
-  assert.equal(hero.hidden, false);
-  assert.equal(hero.dataset.kind, 'count');
-  assert.equal(hero.previousElementSibling.className, 'chat-widget-head');
-  assert.equal(hero.nextElementSibling, el.querySelector('ul.chat-widget-rows'), 'between the head and the rows');
-  assert.deepEqual([...hero.children].map((n) => n.className), ['chat-widget-figure', 'chat-widget-segs']);
-  const figure = figureOf(el);
-  const num = figure.querySelector(':scope > .chat-widget-num');
-  const of = figure.querySelector(':scope > .chat-widget-of');
-  assert.deepEqual([num.textContent, of.textContent], ['2', '/5']);
-  assert.equal(figure.getAttribute('role'), 'img');
-  assert.equal(figure.getAttribute('aria-label'), '2 of 5 done');
+  assert.equal(subOf(el).textContent, '2 of 5', 'the count, not the view\'s sub-line');
   const segs = segsOf(el);
+  assert.equal(segs.previousElementSibling.className, 'chat-widget-head');
+  assert.equal(segs.nextElementSibling, el.querySelector('ul.chat-widget-rows'), 'between the head and the rows');
   assert.equal(segs.hidden, false);
   assert.equal(segs.getAttribute('aria-hidden'), 'true');
-  assert.ok([...segs.children].every((s) => s.tagName === 'SPAN' && s.className === 'chat-widget-seg'));
-  assert.deepEqual([...segs.children].map((s) => s.dataset.state), ['done', 'done', 'work', 'todo', 'todo']);
+  assert.ok([...segs.children].every((x) => x.tagName === 'SPAN' && x.className === 'chat-widget-seg'));
+  assert.deepEqual([...segs.children].map((x) => x.dataset.state), ['done', 'done', 'work', 'todo', 'todo']);
 
   // A step ends and the next one works: the same nodes, moved on.
   const kept = [...segs.children];
-  const total = of.firstChild;
   paintWidget(doc, el, plans({ title: 'Steps', sub: 'Step 4 of 5', rows: steps('done', 'done', 'done', 'work', 'wait') }), calls().handlers);
-  assert.deepEqual([num.textContent, of.textContent], ['3', '/5']);
-  assert.equal(of.firstChild, total, 'an unchanged total is not rewritten');
-  assert.equal(figure.getAttribute('aria-label'), '3 of 5 done');
-  assert.ok(kept.every((s, i) => segs.children[i] === s), 'the same segments');
-  assert.deepEqual([...segs.children].map((s) => s.dataset.state), ['done', 'done', 'done', 'work', 'todo']);
+  assert.equal(subOf(el).textContent, '3 of 5');
+  assert.ok(kept.every((x, i) => segs.children[i] === x), 'the same segments');
+  assert.deepEqual([...segs.children].map((x) => x.dataset.state), ['done', 'done', 'done', 'work', 'todo']);
   // A failed step has a segment of its own.
   paintWidget(doc, el, plans({ title: 'Steps', rows: steps('done', 'done', 'done', 'failed', 'wait') }), calls().handlers);
-  assert.deepEqual([...segs.children].map((s) => s.dataset.state), ['done', 'done', 'done', 'failed', 'todo']);
+  assert.deepEqual([...segs.children].map((x) => x.dataset.state), ['done', 'done', 'done', 'failed', 'todo']);
   // Rows go and come: a segment for each, the ones that stay kept.
   paintWidget(doc, el, plans({ title: 'Steps', rows: steps('done', 'work') }), calls().handlers);
-  assert.deepEqual([num.textContent, of.textContent, segs.children.length], ['1', '/2', 2]);
+  assert.deepEqual([subOf(el).textContent, segs.children.length], ['1 of 2', 2]);
   assert.ok(segs.children[0] === kept[0] && segs.children[1] === kept[1]);
-  paintWidget(doc, el, plans({ title: 'Steps', rows: steps('done', 'done', 'done', 'done', 'done') }), calls().handlers);
-  assert.equal(figure.getAttribute('aria-label'), '5 of 5 done');
-  assert.deepEqual([...segs.children].map((s) => s.dataset.state), ['done', 'done', 'done', 'done', 'done']);
 
-  // Past 24 rows the view gives no segments (`segs: null`): the count stands alone, its line hidden.
+  // Folded: the segments go with the rows, the count stays in the head.
+  paintWidget(doc, el, plans({ title: 'Steps', rows: steps('done', 'work'), folded: true }), calls().handlers);
+  assert.equal(segs.hidden, true, 'folded: no segments');
+  assert.equal(subOf(el).textContent, '1 of 2', 'folded: the count kept');
+  paintWidget(doc, el, plans({ title: 'Steps', rows: steps('done', 'work') }), calls().handlers);
+  assert.equal(segs.hidden, false);
+
+  // Past 24 rows the view gives no segments (`segs: null`): the count stands alone in the head.
   paintWidget(doc, el, plans({ title: 'Steps', hero: { kind: 'count', done: 3, total: 30, segs: null } }), calls().handlers);
-  assert.deepEqual([num.textContent, of.textContent], ['3', '/30']);
-  assert.equal(figure.getAttribute('aria-label'), '3 of 30 done');
-  assert.equal(hero.hidden, false);
+  assert.equal(subOf(el).textContent, '3 of 30');
   assert.equal(segs.hidden, true, 'no line of segments');
   assert.equal(segs.children.length, 0);
   paintWidget(doc, el, plans({ title: 'Steps', hero: { kind: 'count', done: 0, total: 2, segs: [] } }), calls().handlers);
@@ -175,67 +161,59 @@ test('card: the figure is the count of the done rows over one segment per row, n
   assert.equal(segs.children.length, 3);
 });
 
-test('card: a card of files says "6 files" as its figure, read as written, with no segments', () => {
+test('card: a card of files says "6 files" in its head, with no segments', () => {
   const files = (n) => Array.from({ length: n }, (_, i) => fileRow(`notes-${i + 1}`));
-  const el = paintWidget(doc, null, plans({ title: 'Files', sub: '6 files', rows: files(6) }), calls().handlers);
+  const el = paintWidget(doc, null, plans({ title: 'Files', sub: '', rows: files(6) }), calls().handlers);
   assert.equal(el.dataset.hero, 'files');
-  const hero = heroOf(el);
-  assert.equal(hero.hidden, false);
-  assert.equal(hero.dataset.kind, 'files');
-  const figure = figureOf(el);
-  assert.deepEqual([...figure.children].map((n) => [n.className, n.textContent]), [['chat-widget-num', '6'], ['chat-widget-of', 'files']]);
-  assert.equal(figure.hasAttribute('role'), false, 'no picture to name: the number and its word are read');
-  assert.equal(figure.hasAttribute('aria-label'), false);
+  assert.equal(subOf(el).textContent, '6 files');
   const segs = segsOf(el);
   assert.equal(segs.hidden, true);
   assert.equal(segs.children.length, 0);
-  paintWidget(doc, el, plans({ title: 'Files', sub: '1 file', rows: files(1) }), calls().handlers);
-  assert.deepEqual([...figure.children].map((n) => n.textContent), ['1', 'file'], 'one file is "1 file"');
+  paintWidget(doc, el, plans({ title: 'Files', sub: '', rows: files(1) }), calls().handlers);
+  assert.equal(subOf(el).textContent, '1 file', 'one file is "1 file"');
 
-  // The rows get marks: the same card turns to a count, with its name and its segments; and back.
+  // The rows get marks: the same card turns to a count, with its segments; and back.
   paintWidget(doc, el, plans({ title: 'Files', rows: [fileRow('a', 'done'), fileRow('b', 'work')] }), calls().handlers);
   assert.equal(el.dataset.hero, 'count');
-  assert.equal(hero.dataset.kind, 'count');
-  assert.equal(figureOf(el), figure, 'the same figure');
-  assert.deepEqual([...figure.children].map((n) => n.textContent), ['1', '/2']);
-  assert.equal(figure.getAttribute('role'), 'img');
-  assert.equal(figure.getAttribute('aria-label'), '1 of 2 done');
-  assert.deepEqual([segs.hidden, ...[...segs.children].map((s) => s.dataset.state)], [false, 'done', 'work']);
+  assert.equal(subOf(el).textContent, '1 of 2');
+  assert.deepEqual([segs.hidden, ...[...segs.children].map((x) => x.dataset.state)], [false, 'done', 'work']);
   paintWidget(doc, el, plans({ title: 'Files', rows: files(3) }), calls().handlers);
   assert.equal(el.dataset.hero, 'files');
-  assert.equal(hero.dataset.kind, 'files');
-  assert.deepEqual([...figure.children].map((n) => n.textContent), ['3', 'files']);
-  assert.equal(figure.hasAttribute('role'), false, 'the count\'s role goes with the count');
-  assert.equal(figure.hasAttribute('aria-label'), false, '…and its name');
-  assert.deepEqual([segs.hidden, segs.children.length], [true, 0], '…and its segments');
+  assert.equal(subOf(el).textContent, '3 files');
+  assert.deepEqual([segs.hidden, segs.children.length], [true, 0], 'the segments go with the count');
 });
 
-test('card: with no figure the hero is hidden and the card says none; a figure comes and goes in place', () => {
+test('card: with no count the segments are hidden and the head says the view\'s sub-line; a count comes and goes in place', () => {
   const one = [line('work', 'Build it', 'Working · Implement', { run: 'p_1' })];
   const el = paintWidget(doc, null, plans({ sub: '', rows: one }), calls().handlers);
   assert.equal(el.hasAttribute('data-hero'), false);
-  const hero = heroOf(el);
-  assert.ok(hero, 'the box is there');
-  assert.equal(hero.hidden, true);
-  // A view with no `hero` at all (a card drawn by hand) is a card with no figure.
+  const segs = segsOf(el);
+  assert.ok(segs, 'the box is there');
+  assert.equal(segs.hidden, true);
+  assert.equal(subOf(el), null, 'no count and no sub-line: nothing to say');
+  // A view with no `hero` at all (a card drawn by hand) is a card with no count.
   const { hero: _none, ...bare } = plans();
   const old = paintWidget(doc, null, bare, calls().handlers);
   assert.equal(old.hasAttribute('data-hero'), false);
-  assert.equal(heroOf(old).hidden, true);
+  assert.equal(segsOf(old).hidden, true);
   assert.equal(subOf(old).textContent, '4 files', '…and its sub-line stands in the head');
-  // Anything that is not a figure reads as none.
-  assert.equal(paintWidget(doc, null, plans({ hero: '2 of 5' }), calls().handlers).hasAttribute('data-hero'), false);
+  // Anything that is not a count reads as none.
+  const notOne = paintWidget(doc, null, plans({ hero: '2 of 5' }), calls().handlers);
+  assert.equal(notOne.hasAttribute('data-hero'), false);
+  assert.equal(subOf(notOne).textContent, '4 files');
 
   paintWidget(doc, el, plans({ sub: '' }), calls().handlers);
-  assert.equal(heroOf(el), hero, 'the same box');
-  assert.equal(hero.hidden, false);
+  assert.equal(segsOf(el), segs, 'the same box');
+  assert.equal(segs.hidden, false);
   assert.equal(el.dataset.hero, 'count');
+  assert.equal(subOf(el).textContent, '4 of 4');
   paintWidget(doc, el, plans({ sub: '', rows: one }), calls().handlers);
-  assert.equal(hero.hidden, true, 'the figure goes with its rows');
+  assert.equal(segs.hidden, true, 'the count goes with its rows');
   assert.equal(el.hasAttribute('data-hero'), false);
+  assert.equal(subOf(el), null);
 });
 
-test('card: the sub-line stands in the head only where the figure does not say it', () => {
+test('card: the sub-line says the count where there is one, else the view\'s own; the same open and folded', () => {
   const handlers = calls().handlers;
   const noFigure = [line('work', 'Build it', 'Working', { run: 'p_1' }), line(null, 'Note')];
   const five = ['done', 'done', 'work', 'wait', 'wait'].map((m, i) => line(m, `Step ${i + 1}`));
@@ -244,7 +222,7 @@ test('card: the sub-line stands in the head only where the figure does not say i
   const NAME_CHEV = ['chat-widget-name', 'ic chat-widget-chev'];
   const NAME_SUB_CHEV = ['chat-widget-name', 'chat-widget-sub', 'ic chat-widget-chev'];
 
-  // No figure: the view's sub-line, between the name and the chevron; none when it is "".
+  // No count: the view's sub-line, between the name and the chevron; none when it is "".
   const el = paintWidget(doc, null, plans({ sub: 'Step 2 of 3', rows: noFigure }), handlers);
   assert.equal(subOf(el).textContent, 'Step 2 of 3');
   assert.equal(subOf(el).tagName, 'SPAN');
@@ -256,33 +234,23 @@ test('card: the sub-line stands in the head only where the figure does not say i
   assert.equal(subOf(el).textContent, 'Step 3 of 3', 'it comes back with its text');
   assert.deepEqual(head(el), NAME_SUB_CHEV, '…before the chevron again');
 
-  // A figure, the card open: the figure says it, the head does not.
+  // A count, open or folded: the count's words first, not the view's sub-line.
   paintWidget(doc, el, plans({ sub: 'Step 3 of 5', rows: five }), handlers);
-  assert.equal(subOf(el), null);
-  assert.deepEqual(head(el), NAME_CHEV);
-  assert.equal(heroOf(el).hidden, false);
-
-  // Folded, the figure is away: the head says the figure's own words, so the card says the same thing open and
-  // folded; the view's sub-line only where there is no figure.
-  paintWidget(doc, el, plans({ sub: 'Step 3 of 5', rows: five, folded: true }), handlers);
-  assert.equal(subOf(el).textContent, '2 of 5', 'the figure\'s words first, not the view\'s sub-line');
+  assert.equal(subOf(el).textContent, '2 of 5');
   assert.deepEqual(head(el), NAME_SUB_CHEV);
-  assert.equal(heroOf(el).hidden, true);
-  paintWidget(doc, el, plans({ sub: '', rows: five, folded: true }), handlers);
-  assert.equal(subOf(el).textContent, '2 of 5', 'else what the count says');
+  assert.equal(segsOf(el).hidden, false);
+  paintWidget(doc, el, plans({ sub: 'Step 3 of 5', rows: five, folded: true }), handlers);
+  assert.equal(subOf(el).textContent, '2 of 5');
+  assert.equal(segsOf(el).hidden, true);
   paintWidget(doc, el, plans({ sub: '', rows: six, folded: true }), handlers);
   assert.equal(subOf(el).textContent, '6 files', 'else what the files say');
-  paintWidget(doc, el, plans({ sub: '', rows: six.slice(0, 1), folded: true }), handlers);
+  paintWidget(doc, el, plans({ sub: '', rows: six.slice(0, 1) }), handlers);
   assert.equal(subOf(el).textContent, '1 file');
   paintWidget(doc, el, plans({ sub: '', rows: noFigure, folded: true }), handlers);
-  assert.equal(subOf(el), null, 'no sub-line and no figure: nothing to say');
+  assert.equal(subOf(el), null, 'no sub-line and no count: nothing to say');
   assert.deepEqual(head(el), NAME_CHEV);
   paintWidget(doc, el, plans({ sub: 'Step 2 of 3', rows: noFigure, folded: true }), handlers);
-  assert.equal(subOf(el).textContent, 'Step 2 of 3', 'folded with no figure: the sub-line as it is');
-
-  // Unfolded again with a figure: the sub-line leaves the head.
-  paintWidget(doc, el, plans({ sub: '', rows: five }), handlers);
-  assert.equal(subOf(el), null);
+  assert.equal(subOf(el).textContent, 'Step 2 of 3', 'folded with no count: the sub-line as it is');
 });
 
 test('card: a row without opens is a div; no mark keeps an empty box', () => {
@@ -359,7 +327,7 @@ test('card: an unmarked row that opens a file or an attachment draws a file in t
     assert.equal(ic.tagName, 'SPAN');
     assert.equal(ic.getAttribute('aria-hidden'), 'true', 'the row\'s name says what it opens');
     assert.ok(ic.querySelector('svg'), 'the file icon');
-    assert.equal(ic.style.width, '14px');
+    assert.equal(ic.style.width, '15px', 'a 15px glyph in the 20px mark box');
     assert.equal(box.querySelector('.status-dot'), null, 'no dot: the row has no state');
   }
   for (const box of boxes().slice(2, 5)) assert.equal(box.childNodes.length, 0, 'a run, a sequence or nothing: no file to show');
@@ -432,13 +400,12 @@ test('card: child rows and +N more', () => {
   assert.equal(noMore.querySelector('.chat-widget-more'), null, 'no "+N more" row when more is 0');
 });
 
-test('card: the figure counts the rows behind "+N more" too: it is the view\'s, never counted from the rows drawn', () => {
+test('card: the count counts the rows behind "+N more" too: it is the view\'s, never counted from the rows drawn', () => {
   // Thirteen plans, eleven drawn: the view's figure says 12 of 13.
   const all = Array.from({ length: 13 }, (_, i) => fileRow(`Plan ${i + 1}`, i < 12 ? 'done' : 'work'));
   const el = paintWidget(doc, null, plans({ sub: '13 files', hero: rowsHero(all), rows: all.slice(0, 11), more: 2 }), calls().handlers);
   assert.equal(rowsOf(el).length, 12, 'eleven rows and "+2 more"');
-  assert.equal(figureOf(el).getAttribute('aria-label'), '12 of 13 done');
-  assert.deepEqual([...figureOf(el).children].map((n) => n.textContent), ['12', '/13']);
+  assert.equal(subOf(el).textContent, '12 of 13');
   assert.equal(segsOf(el).children.length, 13, 'a segment for each row, shown or not');
   assert.equal(segsOf(el).lastElementChild.dataset.state, 'work');
 });
@@ -450,15 +417,15 @@ test('card: folded', () => {
   assert.equal(fold.getAttribute('aria-expanded'), 'false');
   assert.equal(el.hasAttribute('data-folded'), true);
   assert.equal(fold.querySelector('.chat-widget-name').textContent, 'Plans', 'the title still drawn');
-  assert.equal(fold.querySelector('.chat-widget-sub').textContent, '4 of 4', 'the figure\'s words stand in the head (not the view\'s "4 files")');
-  assert.equal(heroOf(el).hidden, true, 'the figure is folded away with the rows');
-  assert.equal(el.dataset.hero, 'count', 'the card still says which figure it has');
+  assert.equal(fold.querySelector('.chat-widget-sub').textContent, '4 of 4', 'the count stands in the head (not the view\'s "4 files")');
+  assert.equal(segsOf(el).hidden, true, 'the segments are folded away with the rows');
+  assert.equal(el.dataset.hero, 'count', 'the card still says what it counts');
   paintWidget(doc, el, plans(), calls().handlers);
   assert.equal(el.querySelector('ul.chat-widget-rows').hidden, false, 'unfolded again');
   assert.equal(fold.getAttribute('aria-expanded'), 'true');
   assert.equal(el.hasAttribute('data-folded'), false);
-  assert.equal(heroOf(el).hidden, false, 'the figure is back');
-  assert.equal(fold.querySelector('.chat-widget-sub'), null, '…and says the count, so the sub-line leaves the head');
+  assert.equal(segsOf(el).hidden, false, 'the segments are back');
+  assert.equal(fold.querySelector('.chat-widget-sub').textContent, '4 of 4', '…and the count stays in the head');
 });
 
 test('card: repaint keeps the element', () => {
@@ -466,7 +433,8 @@ test('card: repaint keeps the element', () => {
   const el = paintWidget(doc, null, plans(), first.handlers);
   const all = [...el.querySelectorAll('*')];
   const keptText = rowsOf(el)[0].querySelector('.chat-widget-text').firstChild;
-  const keptNum = figureOf(el).querySelector('.chat-widget-num').firstChild;
+  const keptSub = subOf(el).firstChild;
+  const keptSegs = [...segsOf(el).children];
   const ids = [el.querySelector('.chat-widget-fold').id, el.querySelector('.chat-widget-rows').id];
   const changed = plans();
   changed.rows = changed.rows.map((r, i) => (i === 2 ? fileRow('Search, again', 'done') : r));
@@ -479,7 +447,8 @@ test('card: repaint keeps the element', () => {
   assert.equal(now.length, all.length);
   assert.ok(all.every((n, i) => now[i] === n), 'no other node replaced');
   assert.equal(rowsOf(el)[0].querySelector('.chat-widget-text').firstChild, keptText, 'an unchanged text is not rewritten');
-  assert.equal(figureOf(el).querySelector('.chat-widget-num').firstChild, keptNum, 'nor an unchanged figure');
+  assert.equal(subOf(el).firstChild, keptSub, 'nor an unchanged count');
+  assert.ok(keptSegs.every((x, i) => segsOf(el).children[i] === x), 'the segments kept');
   assert.deepEqual([el.querySelector('.chat-widget-fold').id, el.querySelector('.chat-widget-rows').id], ids, 'the ids kept');
   assert.equal(el.querySelector('.chat-widget-fold').getAttribute('aria-controls'), ids[1]);
 
@@ -492,11 +461,11 @@ test('card: repaint keeps the element', () => {
   const fewer = plans({ rows: plans().rows.slice(0, 2) });
   paintWidget(doc, el, fewer, second.handlers);
   assert.equal(rowsOf(el).length, 2, 'rows that went are removed');
-  assert.equal(figureOf(el).getAttribute('aria-label'), '2 of 2 done', 'the figure follows the rows');
+  assert.equal(subOf(el).textContent, '2 of 2', 'the count follows the rows');
   assert.equal(segsOf(el).children.length, 2, 'a segment goes with its row');
   paintWidget(doc, el, plans(), second.handlers);
   assert.equal(rowsOf(el).length, 4);
-  assert.equal(figureOf(el).getAttribute('aria-label'), '4 of 4 done');
+  assert.equal(subOf(el).textContent, '4 of 4');
   assert.equal(segsOf(el).children.length, 4);
 
   // A mark that went, on a row that opens a file: the file's glyph stands in its place.
@@ -535,15 +504,63 @@ test('card: text is text', () => {
   assert.equal(el.querySelector('.chat-widget-text').textContent, evil);
   assert.equal(el.querySelector('.chat-widget-end').textContent, evil);
   assert.equal(el.querySelector('.chat-widget-hide').getAttribute('aria-label'), `Hide ${evil}`);
-  // The figure's numbers and its segments' states, and a button's words, are text too.
+  // The count's numbers and its segments' states, a file row's two parts and a button's words are text too.
   const odd = paintWidget(doc, null, plans({ hero: { kind: 'count', done: evil, total: evil, segs: [evil, 'done'] },
-    buttons: [{ id: evil, label: evil, state: 'ready' }] }), calls().handlers);
+    rows: [fileRow(`${evil}-and-a-tail.md`)], buttons: [{ id: evil, label: evil, state: 'ready' }] }), calls().handlers);
   assert.equal(odd.querySelector('img'), null);
-  assert.equal(odd.querySelector('.chat-widget-num').textContent, evil);
-  assert.equal(odd.querySelector('.chat-widget-of').textContent, `/${evil}`);
+  assert.equal(odd.querySelector('.chat-widget-sub').textContent, `${evil} of ${evil}`);
+  assert.equal(odd.querySelector('.chat-widget-name').textContent, 'Plans');
+  assert.equal(odd.querySelector('.chat-widget-row[data-mark="file"] .chat-widget-text').textContent, `${evil}-and-a-tail.md`);
   assert.equal(odd.querySelector('.chat-widget-seg').dataset.state, evil);
   assert.equal(odd.querySelector('.chat-widget-btn-label').textContent, evil);
   assert.equal(odd.querySelector('.chat-widget-btns > button').dataset.button, evil);
+});
+
+test('card: a file row\'s name gives way in its middle', () => {
+  const name = '10-12-26-tracker-runs-chat-outside-review.md';
+  const el = paintWidget(doc, null, plans({ sub: '', rows: [fileRow(name)] }), calls().handlers);
+  const [row] = rowsOf(el);
+  assert.equal(row.dataset.mark, 'file');
+  const text = row.querySelector('.chat-widget-text');
+  assert.deepEqual([...text.children].map((n) => [n.tagName, n.className, n.textContent]),
+    [['SPAN', 'chat-widget-text-head', '10-12-26-tracker-runs-chat-outside'], ['SPAN', 'chat-widget-text-tail', '-review.md']]);
+  assert.equal(text.textContent, name, 'the two parts are the whole name');
+  assert.equal(text.getAttribute('title'), name);
+  assert.equal(row.querySelector('.chat-widget-mark > .chat-widget-file-ic').style.width, '15px');
+  assert.equal(row.getAttribute('aria-label'), `Open ${name}`);
+  // A short name is all head; an equal paint keeps both nodes.
+  const [head, tail] = text.children;
+  paintWidget(doc, el, plans({ sub: '', rows: [fileRow('a')] }), calls().handlers);
+  assert.deepEqual([text.children[0], text.children[1]], [head, tail], 'the same two spans');
+  assert.deepEqual([head.textContent, tail.textContent], ['a', '']);
+  // A marked row that opens a file is a plain row: no split.
+  const marked = rowsOf(paintWidget(doc, null, plans({ sub: '', rows: [fileRow(name, 'done')] }), calls().handlers))[0];
+  assert.equal(marked.querySelector('.chat-widget-text').children.length, 0);
+  assert.equal(marked.querySelector('.chat-widget-text').textContent, name);
+});
+
+test('card: a row that stops opening a file keeps its element and gets its plain text back (and back again)', () => {
+  const name = '10-12-26-tracker-runs-chat-outside-review.md';
+  const el = paintWidget(doc, null, plans({ sub: '', rows: [fileRow(name)] }), calls().handlers);
+  const [row] = rowsOf(el);
+  const text = row.querySelector('.chat-widget-text');
+  // The same row element (a button: it opens the run), now a plain row: its text is the name again, one text node.
+  paintWidget(doc, el, plans({ sub: '', rows: [line(null, name, '', { run: 'p_1' })] }), calls().handlers);
+  assert.equal(rowsOf(el)[0], row, 'the same row');
+  assert.equal(row.querySelector('.chat-widget-text'), text, 'the same text element');
+  assert.equal(row.dataset.mark, 'none');
+  assert.equal(text.children.length, 0, 'no parts');
+  assert.equal(text.textContent, name);
+  // And back to a file: the parts again, in the same element.
+  paintWidget(doc, el, plans({ sub: '', rows: [fileRow(name)] }), calls().handlers);
+  assert.equal(rowsOf(el)[0], row);
+  assert.equal(row.querySelector('.chat-widget-text'), text);
+  assert.deepEqual([...text.children].map((n) => n.className), ['chat-widget-text-head', 'chat-widget-text-tail']);
+  assert.equal(text.textContent, name);
+  // A mark comes on the file row: plain text again.
+  paintWidget(doc, el, plans({ sub: '', rows: [fileRow(name, 'done')] }), calls().handlers);
+  assert.equal(text.children.length, 0);
+  assert.equal(text.textContent, name);
 });
 
 // ---- buttons (02-4, C12; Δ2: a button that cannot be pressed stays focusable, aria-disabled, never `disabled`) ----
@@ -815,7 +832,7 @@ test('card: a row\'s piece (chat flow C20) is its first part; a repaint keeps it
   assert.equal(row.dataset.mark, 'none');
   assert.equal(row.getAttribute('aria-label'), 'Open Built');
   assert.equal(el.hasAttribute('data-hero'), false, 'the picture is the card\'s figure: no count of its own');
-  assert.equal(heroOf(el).hidden, true);
+  assert.equal(segsOf(el).hidden, true);
   const svg = row.querySelector('.chat-widget-piece > svg');
   assert.equal(svg.getAttribute('aria-label'), '5 of 8');
   paintWidget(doc, el, ring(6), { open: (target) => opened.push(target) });

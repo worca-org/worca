@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createChatWidgets } from '../ui/public/chat/widgets-column.mjs';
 import { BUTTON_SPEC, STRAY_SPEC } from '../tools/button-audit.mjs';
-import { CARD_HEIGHTS } from '../ui/public/chat/widget-size.mjs';
 import { moment } from './helpers/run-line-fixtures.mjs';
 
 const A = 'ask_0000000a';
@@ -28,11 +27,10 @@ const settle = async (n = 4) => { for (let i = 0; i < n; i++) await tick(); };
 /**
  * A page with the panel's children, a fake panel ctx and the column mounted on it.
  * `docs[threadId]` is what GET answers (a function of the call count may hold it); `posts` answers each POST;
- * `follows[threadId]` the runs the chat follows. `measure`, `storage`, and a chip and a head slot (`slots`) when a case
- * needs them.
+ * `follows[threadId]` the runs the chat follows. `storage`, and a chip and a head slot (`slots`) when a case needs them.
  */
 function rig({ docs = {}, post = () => json(200, { rev: 2 }), pageW = 1216, chatsW = 340, thread = A,
-  view = 'thread', resizeObserver = null, runStore = null, other = () => null, follows = {}, measure, storage = null,
+  view = 'thread', resizeObserver = null, runStore = null, other = () => null, follows = {}, storage = null,
   slots = false, fonts = null } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div class="chat-page" data-chat-page data-widgets="none">'
     + '<aside class="chat-history"></aside><div class="chat-convo"><textarea class="ask-input"></textarea></div>'
@@ -80,7 +78,6 @@ function rig({ docs = {}, post = () => json(200, { rev: 2 }), pageW = 1216, chat
   const host = createChatWidgets({
     fetch,
     storage: storage || { getItem: () => null, setItem: () => {}, removeItem: () => {} },
-    ...(measure ? { measure } : {}),
     now: () => 1_000_000,
     runStore,
     openFile: (run, path) => opened.push(['file', run, path]),
@@ -112,36 +109,33 @@ test('column: paints the stored order', async () => {
   assert.equal(r.page.dataset.widgets, 'column', 'pageW 1216, chatsW 340: 596 left');
   const [plans] = r.cards();
   assert.equal(plans.getAttribute('aria-label'), 'Plans');
-  // Two rows, both done: the card's figure says it in the card's large type (with one segment per row), so the head
-  // carries no sub-line beside it. A folded card says the figure's words ("2 of 2") in its head (see the stored fold below).
+  // Two rows, both done: the head's sub-line says the count, with one segment per row under the head. A folded card
+  // says the same in its head (see the stored fold below).
   assert.equal(plans.dataset.hero, 'count');
-  const hero = plans.querySelector(':scope > .chat-widget-hero');
-  assert.equal(hero.hidden, false);
-  assert.equal(hero.querySelector('.chat-widget-figure').getAttribute('aria-label'), '2 of 2 done');
-  assert.equal(hero.querySelector('.chat-widget-figure').textContent, '2/2');
-  assert.deepEqual([...hero.querySelectorAll('.chat-widget-seg')].map((x) => x.dataset.state), ['done', 'done']);
-  assert.equal(plans.querySelector('.chat-widget-sub'), null, 'the figure says it: no sub-line in the head');
-  assert.deepEqual([...plans.children].map((n) => n.className), ['chat-widget-head', 'chat-widget-hero', 'chat-widget-rows'],
-    'the head, the figure, the rows');
+  const segs = plans.querySelector(':scope > .chat-widget-segs');
+  assert.equal(segs.hidden, false);
+  assert.deepEqual([...segs.querySelectorAll('.chat-widget-seg')].map((x) => x.dataset.state), ['done', 'done']);
+  assert.equal(plans.querySelector('.chat-widget-fold > .chat-widget-sub').textContent, '2 of 2', 'the count, in the head');
+  assert.equal(plans.querySelector('.chat-widget-hero'), null, 'no figure');
+  assert.deepEqual([...plans.children].map((n) => n.className), ['chat-widget-head', 'chat-widget-segs', 'chat-widget-rows'],
+    'the head, the segments, the rows');
   // Each row names its mark: a done row, and an unmarked row that opens a file (its glyph).
   const marks = (card) => [...card.querySelectorAll('.chat-widget-row')].map((x) => x.dataset.mark);
   assert.deepEqual(marks(plans), ['done', 'done']);
-  // Notes: two unmarked rows, each opening a file attached to the chat. Its figure is how many files it holds.
+  // Notes: two unmarked rows, each opening a file attached to the chat. Its head says how many files it holds.
   const notes = r.cards()[1];
   assert.deepEqual(marks(notes), ['file', 'file']);
   assert.equal(notes.dataset.hero, 'files');
-  assert.equal(notes.querySelector(':scope > .chat-widget-hero').hidden, false);
-  assert.equal(notes.querySelector('.chat-widget-figure').textContent, '2files', 'the number, then its word (two spans)');
+  assert.equal(notes.querySelector('.chat-widget-sub').textContent, '2 files');
   assert.equal(notes.querySelector('.chat-widget-segs').hidden, true, 'no segments for files');
-  assert.equal(notes.querySelector('.chat-widget-sub'), null);
   assert.equal(r.gets(A), 1);
-  // A bound row shows "…" until its facts come (02-2b). One row with no mark and nothing to open: no figure is drawn.
+  // A bound row shows "…" until its facts come (02-2b). One row with no mark and nothing to open: nothing is counted.
   const r2 = rig({ docs: { [A]: doc0([BUILD]) } });
   r2.handle.relayout();
   await settle();
   assert.equal(r2.cards()[0].querySelector('.chat-widget-text').textContent, 'Build it');
   assert.equal(r2.cards()[0].hasAttribute('data-hero'), false);
-  assert.equal(r2.cards()[0].querySelector(':scope > .chat-widget-hero').hidden, true);
+  assert.equal(r2.cards()[0].querySelector(':scope > .chat-widget-segs').hidden, true);
   assert.deepEqual(marks(r2.cards()[0]), ['none']);
   r.handle.destroy();
   r2.handle.destroy();
@@ -303,8 +297,8 @@ test('column: fold posts and reverts on failure', async () => {
   fold().click();
   assert.equal(r.cards()[0].hasAttribute('data-folded'), true, 'flipped at once');
   assert.equal(fold().getAttribute('aria-expanded'), 'false');
-  assert.equal(r.cards()[0].querySelector('.chat-widget-hero').hidden, true, 'folded: the figure goes');
-  assert.equal(r.cards()[0].querySelector('.chat-widget-sub').textContent, '2 of 2', 'and the head says the figure\'s words');
+  assert.equal(r.cards()[0].querySelector('.chat-widget-segs').hidden, true, 'folded: the segments go');
+  assert.equal(r.cards()[0].querySelector('.chat-widget-sub').textContent, '2 of 2', 'and the head keeps the count');
   const posted = r.calls.filter((c) => c.method === 'POST');
   assert.deepEqual(posted.map((c) => [c.url, c.body]), [[`/api/ask/threads/${A}/widgets/plans`, { folded: true }]]);
   await settle();
@@ -316,7 +310,7 @@ test('column: fold posts and reverts on failure', async () => {
   assert.deepEqual(r.calls.filter((c) => c.method === 'POST').at(-1).body, { folded: false });
   assert.equal(r.cards()[0].hasAttribute('data-folded'), true, 'flipped back');
   assert.equal(fold().getAttribute('aria-expanded'), 'false');
-  assert.equal(r.cards()[0].querySelector('.chat-widget-hero').hidden, true, 'the figure with it');
+  assert.equal(r.cards()[0].querySelector('.chat-widget-segs').hidden, true, 'the segments with it');
   assert.equal(r.cards()[0].querySelector('.chat-widget-sub').textContent, '2 of 2');
   assert.deepEqual(r.toasts.map((t) => [t.tone, t.title, t.detail, t.subject]),
     [['err', 'Could not fold the widget.', 'disk full', `chat:${A}`]]);
@@ -330,15 +324,15 @@ test('column: a stored fold paints folded', async () => {
   assert.deepEqual(r.cards().map((c) => c.hasAttribute('data-folded')), [false, true]);
   assert.deepEqual(r.cards().map((c) => c.querySelector('.chat-widget-rows').hidden), [false, true]);
   r.handle.destroy();
-  // A folded card with a figure: the figure hides with the rows, and the head says the sub-line in its place.
+  // A folded card with a count: the segments hide with the rows, and the head keeps the count.
   const r2 = rig({ docs: { [A]: doc0([PLANS, NOTES], { folded: ['plans'] }) } });
   r2.handle.relayout();
   await settle();
   const [plans] = r2.cards();
   assert.equal(plans.hasAttribute('data-folded'), true);
-  assert.equal(plans.dataset.hero, 'count', 'it still has a figure');
-  assert.equal(plans.querySelector('.chat-widget-hero').hidden, true, 'not drawn while folded');
-  assert.equal(plans.querySelector('.chat-widget-fold > .chat-widget-sub').textContent, '2 of 2', 'the figure\'s words, in the fold button');
+  assert.equal(plans.dataset.hero, 'count', 'it still has a count');
+  assert.equal(plans.querySelector('.chat-widget-segs').hidden, true, 'not drawn while folded');
+  assert.equal(plans.querySelector('.chat-widget-fold > .chat-widget-sub').textContent, '2 of 2', 'the count, in the fold button');
   assert.equal(plans.querySelector('.chat-widget-fold').getAttribute('aria-expanded'), 'false');
   r2.handle.destroy();
 });
@@ -600,182 +594,37 @@ test('column: a hide or fold that fails after a chat switch rolls back nothing a
   r.handle.destroy();
 });
 
-/**
- * A fake layout (C14): each card's content height by its widget id (`run` for a run's card), the floor its size gives
- * it, 0 for a card that is not laid out (the column is not shown, the card is hidden or out of the document). It counts
- * the reads per card.
- */
-function layout(page, content) {
-  const reads = new Map();
-  let out = null;
-  const nameOf = (el) => (el.matches('.chat-run-card') ? 'run' : el.dataset.widget);
-  const measure = (el) => {
-    const name = nameOf(el);
-    reads.set(name, (reads.get(name) || 0) + 1);
-    const shown = page.dataset.widgets === 'column' || page.dataset.widgetsSheet === 'open';
-    if (!shown || !el.isConnected || el.closest('[hidden]')) return 0;
-    return Math.max(CARD_HEIGHTS[el.getAttribute('data-size') || 's'], out.content[name] || 0);
-  };
-  out = { measure, reads, read: (name) => reads.get(name) || 0, content };
-  return out;
-}
-const sizes = (r) => r.cards().map((c) => c.getAttribute('data-size'));
-
-test('column (C14): the cards are fitted at the end of a paint, once per key; a folded one is not measured', async () => {
-  const content = { plans: 200, notes: 100 };
-  let lay = null;
-  const r = rig({ docs: { [A]: doc0([PLANS, NOTES], { folded: ['notes'] }) }, measure: (el) => lay.measure(el) });
-  lay = layout(r.page, content);
-  r.handle.relayout();
-  await settle();
-  assert.equal(r.page.dataset.widgets, 'column');
-  assert.deepEqual(sizes(r), ['m', null], 'plans holds 200px: Medium; notes is folded: a row, no size');
-  assert.equal(lay.read('notes'), 0, 'a folded card is never measured');
-  const reads = lay.read('plans');
-  assert.ok(reads >= 1);
-  // A relayout and a repaint with nothing changed read no layout.
-  for (let i = 0; i < 3; i++) r.handle.relayout();
-  await settle();
-  assert.equal(lay.read('plans'), reads, 'an equal key: no read');
-  // Unfolded, the card is measured and sized.
-  r.cards()[1].querySelector('.chat-widget-fold').click();
-  await settle();
-  assert.equal(r.cards()[1].hasAttribute('data-folded'), false);
-  assert.deepEqual(sizes(r), ['m', 's']);
-  // A fold drops the card's key: opened again, it is measured, though its view is the one it had. A repaint reads the
-  // column's width once (paint's own read, before it writes): the fit takes that one, no second forced layout.
-  let widthReads = 0;
-  Object.defineProperty(r.column, 'clientWidth', { get: () => { widthReads += 1; return 0; }, configurable: true });
-  r.cards()[0].querySelector('.chat-widget-fold').click();
-  assert.equal(widthReads, 1, 'one read of the width per paint');
-  await settle();
-  lay.content.plans = 300;
-  r.cards()[0].querySelector('.chat-widget-fold').click();
-  await settle();
-  assert.deepEqual(sizes(r), ['l', 's'], 'measured as it opens');
-  lay.content.plans = 200;
-  r.handle.relayout();
-  assert.deepEqual(sizes(r), ['l', 's'], 'and then kept for its key');
-  // A new width is a new key: measured again (what it holds is smaller at this width: it takes the smaller size).
-  const before = lay.read('plans');
-  lay.content.plans = 100;
-  Object.defineProperty(r.column, 'clientWidth', { get: () => 306, configurable: true });
-  r.handle.relayout();
-  assert.ok(lay.read('plans') > before, 'a new width: the card is measured again');
-  assert.deepEqual(sizes(r), ['s', 's']);
-  r.handle.destroy();
-});
-
-test('column (C14): without a measure (jsdom\'s 0) nothing is fitted and nothing written', async () => {
-  const r = rig({ docs: { [A]: doc0([PLANS, NOTES]) } });
-  r.handle.relayout();
-  await settle();
-  assert.deepEqual(sizes(r), [null, null]);
-  r.handle.destroy();
-});
-
-test('column (C14): a closed sheet\'s cards are not measured; they are fitted when it opens', async () => {
-  let lay = null;
-  const r = rig({ docs: { [A]: doc0([PLANS, NOTES]) }, pageW: 1056, slots: true, measure: (el) => lay.measure(el) });
-  lay = layout(r.page, { plans: 300, notes: 100 });
-  r.handle.relayout();
-  await settle();
-  assert.equal(r.page.dataset.widgets, 'chip');
-  assert.equal(lay.read('plans') + lay.read('notes'), 0, 'no read while the column is not on screen');
-  assert.deepEqual(sizes(r), [null, null]);
-  r.chip.querySelector('.chat-widgets-chip-open').click();
-  assert.equal(r.handle.sheetOpen(), true);
-  assert.deepEqual(sizes(r), ['l', 's'], 'measured as the sheet opens');
-  r.handle.destroy();
-});
-
-test('column (C14): a column the person reopens with the head\'s button is fitted', async () => {
-  const kept = new Map();
-  const storage = { getItem: (k) => (kept.has(k) ? kept.get(k) : null), setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
-  let lay = null;
-  const docs = { [A]: doc0([PLANS]) };
-  const r = rig({ docs, slots: true, storage, measure: (el) => lay.measure(el) });
-  lay = layout(r.page, { plans: 200 });
-  r.handle.relayout();
-  await settle();
-  assert.equal(r.page.dataset.widgets, 'column');
-  assert.deepEqual(sizes(r), ['m']);
-  const toggle = r.head.querySelector('.chat-widgets-toggle');
-  toggle.click();                                        // closed for this chat: the chip
-  assert.equal(r.page.dataset.widgets, 'chip');
-  // What the card holds changes while the column is closed: a new key, not measured (the column is not shown).
-  const before = lay.read('plans');
-  docs[A] = doc0([{ ...PLANS, rows: [...PLANS.rows, fileRow('p1t3-plan.md')] }], { rev: 2 });
-  lay.content.plans = 300;
-  r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev: 2 });
-  await settle();
-  assert.equal(r.cards()[0].querySelectorAll('.chat-widget-row').length, 3);
-  assert.equal(lay.read('plans'), before, 'no read while the column is closed');
-  assert.deepEqual(sizes(r), ['m']);
-  toggle.click();                                        // opened again: the column, and nothing else is called
-  assert.equal(r.page.dataset.widgets, 'column');
-  assert.deepEqual(sizes(r), ['l'], 'fitted as the column comes back');
-  r.handle.destroy();
-});
-
-test('column (C14): a working run\'s card never gets smaller; it is sized again when the run\'s state changes', async () => {
+test('column: the column writes no card height and reads none (cards are as tall as what they hold)', async () => {
   const P = '3f9a1c2e';
-  const snaps = new Map();
-  const subs = new Set();
+  const snaps = new Map([['r7', { source: 'live', runId: 'r7', pipelineId: P, title: 'Team invites', projectKey: null,
+    workspaceId: null, projectDir: '/w/app', status: 'running', pendingQuestion: null, terminal: false, branch: 'feat/x', run: moment(3) }]]);
   const runStore = {
     get: (id) => snaps.get(id) || null,
     byPipeline: (pid) => [...snaps.values()].find((x) => x.pipelineId === pid) || null,
-    subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
+    subscribe() { return () => {}; },
   };
-  const snap = (run) => ({ source: 'live', runId: 'r7', pipelineId: P, title: 'Team invites', projectKey: null, workspaceId: null,
-    projectDir: '/w/app', status: run.status, pendingQuestion: run.pendingQuestion || null, terminal: false, branch: 'feat/x', run });
-  snaps.set('r7', snap(moment(3)));
   const follow = { key: 'card:card_1a2b3c4d', kind: 'run', run: P, liveId: 'r7', sequence: null, title: 'Team invites',
     project: 'worca', origin: 'card', cardId: 'card_1a2b3c4d', ended: false, at: '2026-12-05T11:00:00.000Z' };
-  const content = { run: 250 };
-  let lay = null;
-  const r = rig({ docs: { [A]: doc0([]) }, follows: { [A]: [follow] }, runStore, measure: (el) => lay.measure(el) });
-  lay = layout(r.page, content);
-  r.handle.relayout();
-  await settle();
-  const card = () => r.column.querySelector('.chat-run-group > section.chat-run-card');
-  assert.equal(card().dataset.state, 'working');
-  assert.equal(card().getAttribute('data-size'), 'm');
-  const reads = lay.read('run');
-  // The clock ticks: no read.
-  r.handle.relayout();
-  assert.equal(lay.read('run'), reads);
-  // The run moves on, still working, and holds less: the card keeps its size (no jumping).
-  content.run = 100;
-  snaps.set('r7', snap(moment(4)));
-  for (const fn of [...subs]) fn('r7', 'state');
-  await settle();
-  assert.equal(card().dataset.state, 'working');
-  assert.ok(lay.read('run') > reads, 'a new shape is measured');
-  assert.equal(card().getAttribute('data-size'), 'm', 'never smaller while it works');
-  // The run ends: a new state is sized again, smaller if it holds less.
-  snaps.set('r7', { ...snap(moment(7)), status: 'done', terminal: true, run: { ...moment(7), settled: true } });
-  for (const fn of [...subs]) fn('r7', 'state');
-  await settle();
-  assert.notEqual(card().dataset.state, 'working');
-  assert.equal(card().hasAttribute('data-folded'), false, 'the follow has not ended yet: the card stays open');
-  assert.equal(card().getAttribute('data-size'), 's');
-  r.handle.destroy();
-});
-
-test('column (C14): once the fonts load, every card is measured again (a size taken in the fallback font is dropped)', async () => {
   const fontsReady = deferred();
-  let lay = null;
-  const r = rig({ docs: { [A]: doc0([PLANS, NOTES]) }, fonts: { ready: fontsReady.p }, measure: (el) => lay.measure(el) });
-  lay = layout(r.page, { plans: 120, notes: 120 });
+  const r = rig({ docs: { [A]: doc0([PLANS, NOTES]) }, follows: { [A]: [follow] }, runStore, fonts: { ready: fontsReady.p } });
+  // Every card's laid-out height is counted where it is read (a card would be 200px tall).
+  let reads = 0;
+  const proto = r.win.HTMLElement.prototype;
+  Object.defineProperty(proto, 'offsetHeight', { configurable: true, get() {
+    if (this.matches('.chat-widget, .chat-run-card')) reads += 1;
+    return 200;
+  } });
   r.handle.relayout();
   await settle();
-  assert.deepEqual(sizes(r), ['s', 's']);
-  lay.content.plans = 300;                               // the real font sets the rows taller
-  r.handle.relayout();
-  assert.deepEqual(sizes(r), ['s', 's'], 'the same key: not measured');
-  fontsReady.release();
+  assert.equal(r.page.dataset.widgets, 'column');
+  assert.ok(r.column.querySelector('.chat-run-card'), 'the run\'s card is painted');
+  r.cards().at(-1).querySelector('.chat-widget-fold').click();          // a fold
   await settle();
-  assert.deepEqual(sizes(r), ['l', 's']);
+  Object.defineProperty(r.column, 'clientWidth', { get: () => 320, configurable: true });
+  r.handle.relayout();                                                   // a new width
+  fontsReady.release();                                                  // the fonts come
+  await settle();
+  assert.equal(r.column.querySelectorAll('[data-size]').length, 0, 'no card carries a size');
+  assert.equal(reads, 0, 'no card\'s height is read');
   r.handle.destroy();
 });

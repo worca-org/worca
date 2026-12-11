@@ -26,13 +26,16 @@ test('verify:chat-layout keeps its #959 checks', () => {
     'the chip sits above the composer', 'a second press brings the column back',
     // Chat flow C18: a run in the conversation is one line.
     'the run is one line, and no large run card is drawn', '.rpc-run-line .rpc-line[data-line="started"]',
-    // Chat widgets fixes (Task 9): two widgets docked under the finished run (a second write, once its id exists), the
-    // three heights, names on two lines, the docked stack's inset, line and spacing, in dark and in light.
+    // The tighter cards: two widgets docked under the finished run (a second write, once its id exists), every card
+    // 288px with no height floor, names on two lines, the docked cards' edge, the tie and the spacing, 40px buttons, the
+    // 50px folded pill, in dark and in light; and board 3's states painted into a fixture column at 1440.
     'about: { run: donePid }', 'the widget chat holds two widgets docked under the finished run',
-    'every card that is not folded is as high as one of the three size tokens', 'none of the seeded cards is over Large',
-    'a long name shows two lines', "a docked card's left edge is 20px right of its run's card",
-    'the line runs unbroken from the first elbow to the second', 'the space between two runs is 44px, inside a run 20px',
-    "a one-line name's top is where the checkpoint put it", 'the elbow meets the card above it with no break',
+    'every card is 288px wide: the run cards, the docked cards and the loose cards', 'no open card has a height floor',
+    'a long name shows two lines', "a docked card's left edge is its run card's left edge",
+    'the tie: a 1px line spans the 14px between a docked card and the card above, 31px in from their left edge',
+    "the tie's dots sit on the two borders it joins", 'the space between two runs is 32px, inside a run 14px',
+    "a one-line name's top is where the design puts it", 'every card button is 40px high', 'the folded run is a 50px pill',
+    'widget states (board 3)', 'the detail is on its own line and ends in an ellipsis', "import('/chat/run-card-view.mjs')", "import('/chat/widget-card.mjs')",
     "setAttribute('data-theme','light')", "mode === 'column'"]) {
     assert.ok(src.includes(needle), needle);
   }
@@ -43,6 +46,8 @@ test('verify:chat-layout keeps its #959 checks', () => {
   assert.ok(!src.includes('the widgets column is 280px') && !src.includes('the widgets column is 336px'), 'the column takes 320px now');
   // Widgets need no flag (plan Task 1, D18): the proof sets none, and the CLI's server serves the column as it is.
   assert.doesNotMatch(src, /chatWidgets/, 'no Labs flag for the widgets');
+  // No card has a size or a height token any more (the tighter cards): the proof reads neither.
+  assert.ok(!src.includes('--h-widget-') && !src.includes('dataset.size'), 'the proof reads no card size');
   assert.match(src, /const CARDLESS = \[[^\]]*'widgets'[^\]]*\]/, 'the widget chat has no message card');
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.match(pkg.scripts['verify:chat-layout'], /tools\/verify-chat-layout-cdp\.mjs/);

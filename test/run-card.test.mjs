@@ -699,3 +699,19 @@ test("lineEndFor's end is what runLine reads: the merged line names the base and
   assert.equal(c.line.headline.href, URL_PR);
   assert.equal(card(DONE({ pr: PR() })).word, 'Pull request open');
 });
+
+test('prRef: the pull request\'s ref when the headline links it, else empty (the chat card leads its facts with it)', () => {
+  const merged = card(DONE({ pr: PR({ state: 'MERGED' }) }));
+  assert.equal(merged.prRef, 'PR #1852');
+  assert.equal(merged.sub, 'PR #1852', 'the sub is unchanged');
+  assert.equal(card(PLAN_LIVE()).prRef, '', 'a live card');
+  assert.equal(card(DONE()).prRef, '', 'a finished card with no pull request');
+  const open = card(DONE({ pr: PR() }));
+  assert.equal(open.word, 'Pull request open');
+  assert.notEqual(open.sub, '', 'its sub is the line\'s words');
+  assert.equal(open.prRef, '', '"Pull request open": the sub is no ref');
+  const conflicts = card(DONE({ pr: PR({ mergeable: 'CONFLICTING' }) }));
+  assert.match(conflicts.word, /^Conflicts with /);
+  assert.equal(conflicts.prRef, 'PR #1852', 'conflicts with a pull request: the ref');
+  assert.equal(runCardOf({ run: PLAN_LIVE(), model: runModel(PLAN_LIVE(), { now: NOW }), line: null, now: NOW }).prRef, '', 'no line');
+});

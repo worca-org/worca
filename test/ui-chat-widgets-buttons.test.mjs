@@ -422,8 +422,8 @@ test('buttons: the tab order of a card: fold, ×, the rows that open, the button
     'Plans', 'Hide Plans', 'Open p1t1-plan.md', 'Open p1t2-plan.md', 'Build one', 'Build all in a row',
   ]);
   assert.ok(focusable[0].classList.contains('chat-widget-fold'));
-  // The figure between the head and the rows holds nothing to stop on.
-  assert.equal(r.card().querySelector('.chat-widget-hero').querySelectorAll('button, a, [tabindex]').length, 0);
+  // The segments between the head and the rows hold nothing to stop on.
+  assert.equal(r.card().querySelector(':scope > .chat-widget-segs').querySelectorAll('button, a, [tabindex]').length, 0);
   assert.ok(focusable.slice(-2).every((el) => el.parentElement.classList.contains('chat-widget-btns')));
   r.handle.destroy();
 });

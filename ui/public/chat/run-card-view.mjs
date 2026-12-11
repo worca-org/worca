@@ -1,9 +1,10 @@
 // ui/public/chat/run-card-view.mjs — a followed run's card beside the chat (chat flow plan C12, D11; the square card of
-// the redesign, 2026-12-09): it paints a RunCard of src/shared/run-card.mjs and nothing else: no network, no panel. The
-// top row is the run's name (the card's heading and its fold button) and the clock; then the state in the card's large
-// type and its sub-line, an ended run's size of change, the run page's own status line (paintRunLine), the checks, what
-// the run waits on, who works on what, the newest file the run wrote and, at the card's foot, its actions as full
-// buttons. Folded, the card is one row:
+// the redesign, 2026-12-09; the tighter card, 2026-12-11): it paints a RunCard of src/shared/run-card.mjs and nothing
+// else: no network, no panel. The top row is the run's name (the card's heading and its fold button) and the clock; then
+// one state line (the state's word in the card's large type and, on its baseline, a quiet detail), one facts line (the
+// pull request's ref and an ended run's size of change), what the run waits on, the run page's own status line
+// (paintRunLine), the checks, who works on what, the newest file the run wrote as a quiet row and, at the card's foot, its
+// actions as full buttons. Folded, the card is one row:
 // the state's mark, the name and the state's short word. A repaint writes only what changed (a MutationObserver sees
 // nothing on an equal paint), so the focus and the line's motion stay. Every text goes in through textContent.
 import { paintStatusDot, DONE_CHECK } from '../status-dot.mjs';
@@ -11,6 +12,7 @@ import { icon } from '../icons.mjs';
 import { paintRunLine } from '../run-line.mjs';
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { MINUS, grouped } from './widget-pieces.mjs';
+import { splitBranchTail } from '../../../src/shared/run-card-words.mjs';
 
 /** At most this many agent rows (RunCard.agents holds at most 2). */
 const AGENT_ROWS = 2;
@@ -23,8 +25,8 @@ const ENDED_WELL = new Set(['ready', 'done', 'in-review', 'merged']);
 const WORD_TONE = Object.freeze({ 'needs-you': 'ask', ready: 'done', done: 'done', 'in-review': 'done', merged: 'done', failed: 'failed' });
 /** The result's actions that are Advanced, as Create PR is today. */
 const ADVANCED_ACTS = new Set(['create-pr', 'fix-conflicts']);
-/** A state word up to this long takes the card's large type on one line; a longer one steps down and may wrap. */
-const WORD_FIT_MAX = 13;
+/** What may follow the state's short word in its headline and go to the quiet detail: "Merged" + "into main". */
+const SPLIT_REST = /^(into|at|with) /;
 
 /** el → { parts, card, handlers, opts, last }: the nodes this module built, what its listeners answer with, and the
  *  values last written where a write would queue a record even when equal (the dot, the line). */
@@ -103,22 +105,25 @@ function build(doc) {
   hides.setAttribute('aria-hidden', 'true');
   fold.append(icon(doc, 'chevron-down', 14, 'ic chat-run-chev'));
   const time = make(doc, 'span', 'chat-run-time', top);
-  const word = make(doc, 'p', 'chat-run-word', el);
-  const sub = make(doc, 'p', 'chat-run-sub', el);
-  // An ended run's size of change, one line in the sub-line's look; its label says it in words (the line's "−" and
-  // "·" are no words).
+  // One state line: the state's word in the large type and, on its baseline, the quiet detail (it gives way).
+  const stateLine = make(doc, 'p', 'chat-run-state', el);
+  const word = make(doc, 'span', 'chat-run-word', stateLine);
+  const sub = make(doc, 'span', 'chat-run-sub', stateLine);
+  // The facts line: the pull request's ref and an ended run's size of change; its label says it in words (the line's
+  // "−" and "·" are no words).
   const change = make(doc, 'p', 'chat-run-change', el);
   change.setAttribute('role', 'img');
-  const line = make(doc, 'div', 'chat-run-line', el);
-  const strip = make(doc, 'div', 'chat-run-strip', el);
-  const cells = make(doc, 'div', 'chat-cells', strip);
-  const stripNote = make(doc, 'div', 'chat-run-strip-note', strip);
+  // What the run waits on stands above the line (board 3, "Failed": the state, the wait, the line, the button).
   const wait = make(doc, 'div', 'chat-run-wait', el);
   const waitDot = make(doc, 'span', 'chat-run-wait-dot', wait);
   waitDot.setAttribute('aria-hidden', 'true');
   const waitWords = make(doc, 'div', 'chat-run-wait-words', wait);
   const waitTitle = make(doc, 'b', 'chat-run-wait-title', waitWords);
   const waitText = make(doc, 'span', 'chat-run-wait-text', waitWords);
+  const line = make(doc, 'div', 'chat-run-line', el);
+  const strip = make(doc, 'div', 'chat-run-strip', el);
+  const cells = make(doc, 'div', 'chat-cells', strip);
+  const stripNote = make(doc, 'div', 'chat-run-strip-note', strip);
   // The foot: who works, the file and the actions, held at the card's lower edge.
   const foot = make(doc, 'div', 'chat-run-foot', el);
   const agents = [];
@@ -134,8 +139,11 @@ function build(doc) {
   const more = make(doc, 'div', 'chat-run-more', foot);
   const file = make(doc, 'button', 'row-btn chat-run-file', foot);
   file.type = 'button';
-  file.append(icon(doc, 'file', 14, 'ic chat-run-file-ic'));
+  file.append(icon(doc, 'file', 15, 'ic chat-run-file-ic'));
+  // The name on one line that gives way in its middle: the head takes the ellipsis, the tail stays whole.
   const fileName = make(doc, 'span', 'chat-run-file-name', file);
+  const fileHead = make(doc, 'span', 'chat-run-file-head', fileName);
+  const fileTail = make(doc, 'span', 'chat-run-file-tail', fileName);
   const fileMore = make(doc, 'span', 'chat-run-file-more', file);
   file.append(icon(doc, 'chevron', 14, 'ic chat-run-file-go'));
   // The actions: Open (alone, or beside an Advanced action), the main action, or the pull request's link.
@@ -148,16 +156,17 @@ function build(doc) {
   const actLabel = make(doc, 'span', 'chat-run-act-label', actMain);
   const actGo = make(doc, 'span', 'chat-run-act-go', actMain);
   actGo.setAttribute('aria-hidden', 'true');
-  actGo.append(icon(doc, 'arrow-up', 20));
+  actGo.append(icon(doc, 'arrow-up', 14));
   const actLink = make(doc, 'a', 'btn chat-run-act chat-run-act-link', acts);
   actLink.target = '_blank';
   actLink.rel = 'noopener noreferrer';
   const actLinkLabel = make(doc, 'span', 'chat-run-act-label', actLink);
-  actLink.append(icon(doc, 'external', 16));
+  actLink.append(icon(doc, 'external', 14));
   return {
     el,
-    parts: { fold, mark, dot, name, short, hides, time, word, sub, change, line, strip, cells, stripNote, wait, waitDot, waitTitle, waitText, foot,
-      agents, more, file, fileName, fileMore, acts, actOpen, actMain, actLabel, actGo, actLink, actLinkLabel },
+    parts: { fold, mark, dot, name, short, hides, time, stateLine, word, sub, change, line, strip, cells, stripNote, wait, waitDot, waitTitle,
+      waitText, foot, agents, more, file, fileName, fileHead, fileTail, fileMore, acts, actOpen, actMain, actLabel, actGo, actLink,
+      actLinkLabel },
   };
 }
 
@@ -225,18 +234,47 @@ function paintWait(doc, p, wait, last, note) {
   setHidden(p.waitText, !wait.text);
 }
 
-/** An ended run's size of change (chat widgets fixes C5): "14 files · +1,204 −318", the numbers written as the changes
- *  picture writes them; hidden without one. */
-function paintChange(p, changes) {
-  const ch = changes && typeof changes === 'object' && Number.isFinite(changes.files) && changes.files > 0 ? changes : null;
-  setHidden(p.change, !ch);
-  if (!ch) return;
-  const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
-  const [files, added, removed] = [ch.files, n(ch.added), n(ch.removed)];
-  const fileWord = `${grouped(files)} ${files === 1 ? 'file' : 'files'}`;
-  setText(p.change, `${fileWord} \u00b7 +${grouped(added)} ${MINUS}${grouped(removed)}`);
-  setAttr(p.change, 'aria-label',
-    `${fileWord} changed, ${grouped(added)} ${added === 1 ? 'line' : 'lines'} added, ${grouped(removed)} removed`);
+/**
+ * The card's state line and facts line, from the model's words (C3): the state's short word stands alone when its
+ * headline goes on with "into", "at" or "with" (that rest leads the quiet detail); while the card shows an ask, the word
+ * is the short word ("Needs you": the ask block says what is asked). The pull request's ref leaves the detail for the
+ * facts line, which then names an ended run's size of change: "PR #1913 · 14 files · +684 −20".
+ * @param {object} card the RunCard, or anything
+ * @returns {{word:string, detail:string, facts:string, factsLabel:string}}
+ */
+export function stateWords(card) {
+  const c = card && typeof card === 'object' ? card : {};
+  const short = typeof c.short === 'string' && c.short ? c.short : shortWord(c.state);
+  const w = String(c.word || '');
+  let word = w;
+  let rest = '';
+  if (c.state === 'needs-you' && c.wait && c.wait.kind === 'ask' && short) {
+    word = short;
+  } else if (short && w.startsWith(`${short} `) && SPLIT_REST.test(w.slice(short.length + 1))) {
+    word = short;
+    rest = w.slice(short.length + 1);
+  }
+  const prRef = typeof c.prRef === 'string' ? c.prRef : '';
+  const sub = typeof c.sub === 'string' ? c.sub : '';
+  const subPart = prRef && sub === prRef ? '' : sub;
+  const detail = [rest, subPart].filter(Boolean).join(', ');
+  // An ended run's size of change, the numbers written as the changes picture writes them.
+  const ch = c.changes && typeof c.changes === 'object' && Number.isFinite(c.changes.files) && c.changes.files > 0 ? c.changes : null;
+  let change = '';
+  let changeLabel = '';
+  if (ch) {
+    const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+    const [files, added, removed] = [ch.files, n(ch.added), n(ch.removed)];
+    const fileWord = `${grouped(files)} ${files === 1 ? 'file' : 'files'}`;
+    change = `${fileWord} \u00b7 +${grouped(added)} ${MINUS}${grouped(removed)}`;
+    changeLabel = `${fileWord} changed, ${grouped(added)} ${added === 1 ? 'line' : 'lines'} added, ${grouped(removed)} removed`;
+  }
+  return {
+    word,
+    detail,
+    facts: [prRef, change].filter(Boolean).join(' \u00b7 '),
+    factsLabel: [prRef, changeLabel].filter(Boolean).join(', '),
+  };
 }
 
 function paintAgents(p, card) {
@@ -274,26 +312,6 @@ function paintActs(p, card) {
   setHidden(p.actGo, !(isMain && act.id === 'answer'));
   // O6: at Simple the row still ends in an action, so Open stands beside an Advanced one.
   setHidden(p.actOpen, !(isOpen || advanced));
-}
-
-/**
- * What gives a run's card its height (chat widgets fixes C14), as one string: the column fits the card again only when
- * it changes. The clock and what an agent does change every second and never the height, so they are not in it.
- * @param {object|null} card the RunCard, or null while the run's facts have not come
- * @param {{title?:string, folded?:boolean}} [opts]
- * @returns {string}
- */
-export function runCardShape(card, { title = '', folded = false } = {}) {
-  const c = card && typeof card === 'object' ? card : {};
-  const ch = c.changes && typeof c.changes === 'object' ? [c.changes.files, c.changes.added, c.changes.removed] : null;
-  const line = !!c.line && Array.isArray(c.line.steps) && c.line.steps.length > 0;
-  const wait = c.wait ? [c.wait.kind, c.wait.title, c.wait.text] : null;
-  const strip = Array.isArray(c.strip) ? c.strip.length : 0;
-  const agents = Array.isArray(c.agents) ? Math.min(c.agents.length, AGENT_ROWS) : 0;
-  const file = c.file && typeof c.file === 'object' && c.file.path ? String(c.file.name ?? '') : null;
-  const act = actOf(c);
-  return JSON.stringify([!!folded, String(title ?? ''), c.state ?? null, c.word ?? null, c.sub ?? null, ch, line, wait, strip,
-    agents, c.more || '', file, act ? act.id ?? null : null]);
 }
 
 /**
@@ -364,15 +382,17 @@ export function paintRunCard(doc, el, card, handlers = {}, opts = {}) {
   setText(p.time, clockWords(c.clock, { now, ended }));
   setHidden(p.time, small || !c.clock);
 
-  // The state in the card's large type, and its sub-line.
-  const word = String(c.word || '');
-  setText(p.word, word);
+  // The state line (the word in the large type, the quiet detail on its baseline) and the facts line.
+  const words = stateWords(c);
+  setText(p.word, words.word);
   setAttr(p.word, 'data-tone', Object.hasOwn(WORD_TONE, c.state) ? WORD_TONE[c.state] : null);
-  setAttr(p.word, 'data-fit', word.length <= WORD_FIT_MAX ? 'l' : 's');
-  setHidden(p.word, small || !word);
-  setText(p.sub, c.sub || '');
-  setHidden(p.sub, small || !c.sub);
-  paintChange(p, small ? null : c.changes);
+  setHidden(p.word, !words.word);
+  setText(p.sub, words.detail);
+  setHidden(p.sub, !words.detail);
+  setHidden(p.stateLine, small || !(words.word || words.detail));
+  setText(p.change, words.facts);
+  if (words.facts) setAttr(p.change, 'aria-label', words.factsLabel);
+  setHidden(p.change, small || !words.facts);
 
   // The line: its painter installs no observer when it is given a width, and `narrow` then holds.
   const width = Number.isFinite(o.width) ? o.width : 0;
@@ -406,7 +426,9 @@ export function paintRunCard(doc, el, card, handlers = {}, opts = {}) {
   const file = c.file && typeof c.file === 'object' && c.file.path ? c.file : null;
   setHidden(p.file, !file);
   if (file) {
-    setText(p.fileName, file.name);
+    const [head, tail] = splitBranchTail(file.name);
+    setText(p.fileHead, head);
+    setText(p.fileTail, tail);
     setAttr(p.fileName, 'title', String(file.name ?? ''));
     setAttr(p.file, 'aria-label', `Open ${file.name}`);
     setText(p.fileMore, file.more > 0 ? `+${file.more}` : '');

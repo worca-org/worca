@@ -68,7 +68,7 @@ const cardOf = (g) => g.querySelector(':scope > section.chat-run-card');
 /** A group's fold: the top row of its run card, the run's name. */
 const foldOf = (g) => g.querySelector(':scope > section.chat-run-card > .chat-run-top > h3.chat-run-title > button.chat-run-fold');
 /** Which of a run card's parts under its top row are hidden: the state's word, the sub-line, the status line, the foot. */
-const UNDER = ['.chat-run-word', '.chat-run-sub', '.chat-run-line', '.chat-run-foot'];
+const UNDER = ['.chat-run-state', '.chat-run-change', '.chat-run-line', '.chat-run-foot'];
 const hiddenUnder = (card) => UNDER.map((sel) => card.querySelector(sel).hidden);
 /** The old head's parts: a group has none of them. */
 const OLD_HEAD = '.chat-run-group-head, .chat-run-group-names, .chat-run-group-title, .chat-run-group-fold';
@@ -272,7 +272,7 @@ test('folded, the docked widgets are hidden and nothing in the card names them',
   assert.equal(g.firstElementChild, card, 'and stays first: the widgets that came after it dock under it');
   // Folded, the card is one row: the state's mark, the run's name and the state's short word.
   assert.equal(card.dataset.folded, 'true', 'the card folds with its group');
-  assert.deepEqual(hiddenUnder(card), [true, true, true, true], 'no word, no sub-line, no status line, no foot');
+  assert.deepEqual(hiddenUnder(card), [true, true, true, true], 'no state line, no facts line, no status line, no foot');
   assert.equal(card.querySelector('.chat-run-time').hidden, true, 'no clock');
   assert.equal(card.querySelector('.chat-run-mark').hidden, false);
   assert.equal(card.querySelector('.chat-run-mark > .status-dot').dataset.state, 'working', 'the run\'s state as a mark');
@@ -293,7 +293,7 @@ test('folded, the docked widgets are hidden and nothing in the card names them',
   assert.equal(fold.getAttribute('aria-expanded'), 'true');
   assert.equal(fold.getAttribute('aria-label'), 'Fold Team invites and its 2 cards');
   assert.equal(card.hasAttribute('data-folded'), false);
-  assert.deepEqual(hiddenUnder(card), [false, false, false, false], 'the word, the sub-line, the status line and the foot are back');
+  assert.deepEqual(hiddenUnder(card), [false, true, false, false], 'the state line, the status line and the foot are back (a live run has no facts line)');
   assert.equal(card.querySelector('.chat-run-word').textContent, 'Building');
   assert.equal(card.querySelector('.chat-run-mark').hidden, true, 'open: the word says the state, no mark');
   assert.equal(card.querySelector('.chat-run-short').hidden, true);
@@ -547,7 +547,7 @@ test('a run the column knows no facts of yet shows its card\'s top row alone (da
   r2.handle.destroy();
 });
 
-test('the run line is handed the column\'s width less 70 (the group\'s 9 and the card\'s 26, each side)', async () => {
+test('the run line is handed the column\'s width less 56 (the group\'s 9 and the card\'s 19, each side)', async () => {
   const r = rig({ docs: { [A]: doc0([]) }, follows: { [A]: [follow()] }, snaps: [held('r7', P, moment(3))] });
   const cw = { v: 0 };
   Object.defineProperty(r.column, 'clientWidth', { get: () => cw.v, configurable: true });
@@ -563,24 +563,24 @@ test('the run line is handed the column\'s width less 70 (the group\'s 9 and the
     r.handle.relayout();
     return card.querySelector('.chat-run-line .rl').getAttribute('data-dense');
   };
-  assert.equal(dense(70 + 8 * n), '0', `${8 * n}px for the line: 8px a stop`);
-  assert.equal(dense(70 + 8 * n - 1), '1', 'one pixel less');
-  assert.equal(dense(70 + 4 * n), '1');
-  assert.equal(dense(70 + 4 * n - 1), '2', 'under 4px a stop');
-  assert.equal(dense(71), '2', 'one pixel is left for the line');
-  assert.equal(dense(288), '0', 'the square card\'s own width: 218px for the line');
+  assert.equal(dense(56 + 8 * n), '0', `${8 * n}px for the line: 8px a stop`);
+  assert.equal(dense(56 + 8 * n - 1), '1', 'one pixel less');
+  assert.equal(dense(56 + 4 * n), '1');
+  assert.equal(dense(56 + 4 * n - 1), '2', 'under 4px a stop');
+  assert.equal(dense(57), '2', 'one pixel is left for the line');
+  assert.equal(dense(288), '0', 'the card\'s own width: 232px for the line');
   // A column no wider than the insets leaves the line no width: nothing is painted for it.
   let reads = 0;
   const get = r.runStore.get;
   r.runStore.get = (id) => { reads += 1; return get(id); };
-  cw.v = 70;
+  cw.v = 56;
   r.handle.relayout();
-  assert.ok(reads > 0, '288 → 70: the width went');
+  assert.ok(reads > 0, '288 → 56: the width went');
   reads = 0;
-  cw.v = 54;
+  cw.v = 40;
   r.handle.relayout();
-  assert.equal(reads, 0, '70 and 54 are both no width: no paint');
-  cw.v = 71;
+  assert.equal(reads, 0, '56 and 40 are both no width: no paint');
+  cw.v = 57;
   r.handle.relayout();
   assert.ok(reads > 0, 'a pixel of width: painted again');
   r.handle.destroy();
@@ -978,16 +978,14 @@ test('a planning run\'s group has a Plans card first, with a row per plan; a wri
   const plans = g.querySelector(':scope > section.chat-widget');
   assert.equal(plans.getAttribute('aria-label'), 'Plans');
   assert.equal(plans.querySelector('.chat-widget-name').textContent, 'Plans');
-  // The card's figure says how many plans are written (rowsHero of the plans' rows), with one segment per plan: the
-  // head carries no sub-line beside it.
-  const figure = () => plans.querySelector('.chat-widget-hero > .chat-widget-figure');
-  const segs = () => [...plans.querySelectorAll('.chat-widget-hero > .chat-widget-segs > .chat-widget-seg')].map((s) => s.dataset.state);
+  // The head's sub-line says how many plans are written (rowsHero of the plans' rows), with one segment per plan under
+  // the head.
+  const segs = () => [...plans.querySelectorAll(':scope > .chat-widget-segs > .chat-widget-seg')].map((s) => s.dataset.state);
   assert.equal(plans.dataset.hero, 'count');
-  assert.equal(plans.querySelector('.chat-widget-hero').hidden, false);
-  assert.equal(figure().getAttribute('aria-label'), '1 of 4 done');
-  assert.equal(figure().textContent, '1/4');
+  assert.equal(plans.querySelector(':scope > .chat-widget-segs').hidden, false);
+  assert.equal(plans.querySelector('.chat-widget-hero'), null, 'no figure');
   assert.deepEqual(segs(), ['done', 'work', 'todo', 'failed'], 'written, being planned, not started, failed');
-  assert.equal(plans.querySelector('.chat-widget-sub'), null, 'the figure says it');
+  assert.equal(plans.querySelector('.chat-widget-sub').textContent, '1 of 4', 'the head says the count');
   assert.equal(plans.querySelector('.chat-widget-hide'), null, 'no ×: it leaves with its group');
   const rows = () => [...plans.querySelectorAll('.chat-widget-row')].map((row) => [row.querySelector('.status-dot').dataset.state,
     row.querySelector('.chat-widget-text').textContent, row.querySelector('.chat-widget-word').textContent]);
@@ -1007,13 +1005,13 @@ test('a planning run\'s group has a Plans card first, with a row per plan; a wri
   r.click(fold);
   assert.equal(fold.getAttribute('aria-expanded'), 'false');
   assert.equal(plans.querySelector('.chat-widget-rows').hidden, true);
-  assert.equal(plans.querySelector('.chat-widget-hero').hidden, true, 'folded: no figure');
-  assert.equal(plans.querySelector('.chat-widget-sub').textContent, '1 of 4', 'the head says the figure\'s words instead');
+  assert.equal(plans.querySelector(':scope > .chat-widget-segs').hidden, true, 'folded: no segments');
+  assert.equal(plans.querySelector('.chat-widget-sub').textContent, '1 of 4', 'the head keeps the count');
   r.click(fold);
   assert.equal(fold.getAttribute('aria-expanded'), 'true');
   assert.equal(plans.querySelector('.chat-widget-rows').hidden, false);
-  assert.equal(plans.querySelector('.chat-widget-hero').hidden, false);
-  assert.equal(plans.querySelector('.chat-widget-sub'), null);
+  assert.equal(plans.querySelector(':scope > .chat-widget-segs').hidden, false);
+  assert.equal(plans.querySelector('.chat-widget-sub').textContent, '1 of 4');
   assert.equal(posts(), 0);
   // The group folded (by its run card's top row): the Plans card hides, and the run's card does not name it.
   r.click(foldOf(g));
@@ -1035,7 +1033,7 @@ test('a planning run\'s group has a Plans card first, with a row per plan; a wri
   assert.deepEqual(r.kids(), [`group:seq:${SEQ}:2`, `group:${key}`, 'widget:notes']);
   assert.deepEqual(r.docked(`seq:${SEQ}:2`), [], 'a build run has no Plans card');
   assert.equal(r.group(key).querySelector(':scope > section.chat-widget'), plans, 'the same card');
-  assert.equal(figure().getAttribute('aria-label'), '1 of 4 done');
+  assert.equal(plans.querySelector('.chat-widget-sub').textContent, '1 of 4');
   assert.deepEqual(segs(), ['done', 'work', 'todo', 'failed']);
   assert.equal(rows()[0].join('|'), 'ready|Data model and roles|Done');
   assert.ok(!plans.textContent.includes('Build'), 'no row says building or built');

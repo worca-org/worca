@@ -315,7 +315,9 @@ export function fileOf(files, { taken = false } = {}) {
  *   `model` is runModel's, `line` runLine's (with lineEndFor's end); `activity` is `{ [executionId]: { text, desc, at } }`;
  *   `files` are the run's artifacts, oldest first, each with its kind and its step; `fileTaken`: the chat lists them;
  *   `results` the server's read of the run's results (`filesChanged`, `additions`, `deletions`).
- * @returns {object} the RunCard
+ * @returns {object} the RunCard: `state`, `word`, `short`, `sub`, `prRef` (the sub when it is the pull request's ref, the
+ *   headline linking it; else ''), `clock`, `line`, `strip`, `wait`, `agents`, `agentCount`, `more`, `file`, `result`,
+ *   `changes`
  */
 export function runCardOf({ run, model, line = null, activity = {}, files = null, fileTaken = false, canCreatePr = false, now,
   results = null } = {}) {
@@ -400,6 +402,8 @@ export function runCardOf({ run, model, line = null, activity = {}, files = null
     word: headline ? str(headline.title) : str(m.word),
     short: str(m.word),                                // the folded card's word (chat widgets fixes C5)
     sub: headline ? str(headline.sub) : '',
+    // The pull request's ref when the sub is it (the headline links it: merged, in review, conflicts), else ''.
+    prRef: headline && str(headline.href) ? str(headline.sub) : '',
     clock, line: l, strip, wait, agents, agentCount: workers.length, more, file, result,
     changes: changesOf(results, ended),               // the size of the change (chat widgets fixes C5)
   };

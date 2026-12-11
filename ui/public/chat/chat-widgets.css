@@ -1,17 +1,17 @@
 /* ---------- Chat: widgets ---------- */
 /* A chat's widgets beside the conversation (docs/design-system.md › Chat widgets; plan 02 C6; the square cards of the
-   redesign, 2026-12-09). The column is a child of .chat-page after .chat-convo, shown while the page says
-   data-widgets="column" (chat/widgets-column.mjs). It takes WIDGETS_COLUMN_W (320px, chat/widgets-layout.mjs): its own
-   306px and, at its right, the 14px of the conversation's scrollbar (--chat-scrollbar-w). It starts under the chat head's
-   52px row and has the conversation's own ground (--panel: no tray of another colour behind the cards, the owner's call,
-   2026-12-09), so a card is --panel too and a 1px --line-2 line draws its shape: 12px above the first, 24px below
-   the last, 20px between them, 9px at each side, so every card is 288px wide. A card takes one of three heights
-   (Small, Medium, Large; C14) and grows past Large with its rows; it has the one large corner (--r-widget) and a soft shadow
-   (--shadow-widget, the owner's call, 2026-12-10). The space under a card holds its shadow: no card lies on another's,
-   and the column, which clips at 9px from a card's sides, cuts none. One accent,
-   orange (--cwg-accent), means now: a working mark, the step's bubble, the main button. Done is grey, failed is ink.
-   Tokens only. */
-.chat-widgets{display:none;flex:0 0 306px;width:306px;min-width:0;min-height:0;box-sizing:border-box;flex-direction:column;gap:20px;padding:12px 0 24px;overflow-y:auto;background:var(--panel);}
+   redesign, 2026-12-09; the tighter cards, 2026-12-11). The column is a child of .chat-page after .chat-convo, shown while
+   the page says data-widgets="column" (chat/widgets-column.mjs). It takes WIDGETS_COLUMN_W (320px,
+   chat/widgets-layout.mjs): its own 306px and, at its right, the 14px of the conversation's scrollbar (--chat-scrollbar-w).
+   It starts under the chat head's 52px row and has the conversation's own ground (--panel: no tray of another colour
+   behind the cards, the owner's call, 2026-12-09), so a card is --panel too and a 1px --line-2 line draws its shape: 12px
+   above the first, 24px below the last, 32px between two runs (or a run and a loose card), 9px at each side, so every
+   card is 288px wide. A card is as tall as what it holds; it has the one large corner (--r-widget) and a soft shadow
+   (--shadow-widget, the owner's call, 2026-12-10). The 32px between two runs holds the shadow; inside a run (14px) the
+   next card covers it (chat-run-cards.css), and the column, which clips at 9px from a card's sides, cuts none. One
+   accent, orange (--cwg-accent), means now: a working mark, the step's bubble, the main button. Done is grey, failed is
+   ink. Tokens only. */
+.chat-widgets{display:none;flex:0 0 306px;width:306px;min-width:0;min-height:0;box-sizing:border-box;flex-direction:column;gap:32px;padding:12px 0 24px;overflow-y:auto;background:var(--panel);}
 .chat-page[data-widgets="column"] .chat-widgets{display:flex;position:relative;margin:52px 14px 0 0;}
 /* Beside the column the chat head runs on over it, to the page's right edge, and the conversation's scrollbar sits at
    that edge, right of the widgets. The conversation keeps its own box (its width is still the measure of the composer
@@ -21,66 +21,59 @@
 .chat-page[data-widgets="column"] .chat-convo{overflow:visible;}
 .chat-page[data-widgets="column"] .chat-head{margin-right:-320px;}
 .chat-page[data-widgets="column"] .chat-convo > .ask-transcript{margin-right:-320px;padding-right:340px;}
-.chat-widget{flex:none;display:flex;flex-direction:column;min-width:0;min-height:var(--h-widget-s);box-sizing:border-box;margin:0 9px;padding:23px 25px;border:1px solid var(--line-2);border-radius:var(--r-widget);background:var(--panel);box-shadow:var(--shadow-widget);color:var(--ink);}
-/* C14: three heights. The column measures a card once per key (chat/widget-size.mjs) and writes data-size: Medium or Large
-   is then its floor, Small is the bare rule's; what holds more grows past Large. A folded card is a row, not a size. */
-.chat-widget:not([data-folded])[data-size="m"]{min-height:var(--h-widget-m);}
-.chat-widget:not([data-folded])[data-size="l"]{min-height:var(--h-widget-l);}
-/* C13: space sets one run apart: 44px (24px over the column's 20px gap) between a run and the next run or loose card, 20px
-   inside it (chat-run-cards.css). Two classes, so it beats a loose card's own margin in either part's order. */
-.chat-widgets > * + .chat-run-group,.chat-widgets > .chat-run-group + *{margin-top:24px;}
-/* The head: the card's name is its fold button, in the quiet ink, with the chevron; the × beside it. The name takes two
-   lines at most (C12): the head and the fold align to the top, so the sub-line, the chevron and the × stay on a long
-   name's first line, each where centring in the 24px row put it on a one-line name (the 18px name and sub-line 3px down,
-   the 14px chevron 5px; the × keeps its 28px hit area, -2px above and under; folded, the 20px line 2px). */
-.chat-widget-head{display:flex;align-items:flex-start;gap:8px;min-height:24px;}
-.chat-widget-title{flex:1 1 auto;min-width:0;margin:0;font-size:var(--fs-body);line-height:18px;font-weight:500;}
-.chat-widget-fold{display:flex;align-items:flex-start;gap:6px;width:100%;min-width:0;min-height:24px;padding:0;border:0;border-radius:var(--r-sm);background:none;color:var(--ink-2);font:inherit;text-align:left;cursor:pointer;}
+.chat-widget{flex:none;display:flex;flex-direction:column;min-width:0;box-sizing:border-box;margin:0 9px;padding:14px 18px;border:1px solid var(--line-2);border-radius:var(--r-widget);background:var(--panel);box-shadow:var(--shadow-widget);color:var(--ink);}
+/* The head: the card's name is its fold button, in the quiet ink, with the sub-line (how many of how many, or how many
+   files) and the chevron; the × beside it. The name takes two lines at most (C12): the head and the fold align to the top,
+   so the sub-line, the chevron and the × stay on a long name's first line: the name and the sub-line on its 20px line,
+   the 14px chevron 3px down, the 28px × 4px above and under it, so the row stays 20px (folded too). */
+.chat-widget-head{display:flex;align-items:flex-start;gap:8px;}
+.chat-widget-title{flex:1 1 auto;min-width:0;margin:0;font-size:var(--fs-body);line-height:20px;font-weight:500;}
+.chat-widget-fold{display:flex;align-items:flex-start;gap:6px;width:100%;min-width:0;min-height:20px;padding:0;border:0;border-radius:var(--r-sm);background:none;color:var(--ink-2);font:inherit;text-align:left;cursor:pointer;}
 .chat-widget-fold:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
-.chat-widget-name{min-width:0;margin-top:3px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere;}
-.chat-widget-sub{flex:none;margin-left:auto;margin-top:3px;font-size:var(--fs-meta);font-weight:500;color:var(--ink-2);font-variant-numeric:tabular-nums;white-space:nowrap;}
-.chat-widget-chev{flex:none;margin-top:5px;color:var(--cwg-ink-3);}
-.chat-widget-hide{flex:none;margin:-2px -8px -2px 0;opacity:0;}
+.chat-widget-name{flex:1 1 auto;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere;}
+.chat-widget-sub{flex:none;margin:0;font-size:var(--fs-meta);line-height:20px;font-weight:500;color:var(--ink-2);font-variant-numeric:tabular-nums;white-space:nowrap;}
+.chat-widget-chev{flex:none;margin-top:3px;color:var(--cwg-ink-3);}
+.chat-widget-hide{flex:none;margin:-4px -8px -4px 0;opacity:0;}
 .chat-widget:hover .chat-widget-hide,.chat-widget-hide:focus-visible{opacity:1;}
-/* The figure: how many rows are done of how many (or how many files), in the card's large type, and one segment per
-   row under it: done in ink, the one at work in the accent (it breathes), the rest on the track. */
-.chat-widget-hero{margin-top:4px;}
-.chat-widget-figure{display:flex;align-items:baseline;gap:6px;white-space:nowrap;}
-.chat-widget-num,.chat-piece-num{font-size:var(--fs-figure);line-height:48px;font-weight:600;letter-spacing:-0.03em;font-variant-numeric:tabular-nums;color:var(--ink);}
-.chat-widget-of,.chat-piece-of{font-size:var(--fs-stat);line-height:28px;font-weight:600;color:var(--cwg-mid);font-variant-numeric:tabular-nums;}
-.chat-widget-hero[data-kind="files"] .chat-widget-of{font-size:var(--fs-section);line-height:20px;color:var(--ink);}
-.chat-widget-segs{display:flex;gap:5px;margin-top:10px;}
-.chat-widget-seg{flex:1 1 0;min-width:2px;height:5px;border-radius:var(--r-pill);background:var(--line-2);}
+/* The segments: one per row, 8px under the head (the count is the head's sub-line): done in ink, the one at work in the
+   accent (it breathes), the rest on the track. The pieces keep their own large numbers. */
+.chat-piece-num{font-size:var(--fs-figure);line-height:48px;font-weight:600;letter-spacing:-0.03em;font-variant-numeric:tabular-nums;color:var(--ink);}
+.chat-piece-of{font-size:var(--fs-stat);line-height:28px;font-weight:600;color:var(--cwg-mid);font-variant-numeric:tabular-nums;}
+.chat-widget-segs{display:flex;gap:4px;margin-top:8px;}
+.chat-widget-seg{flex:1 1 0;min-width:2px;height:4px;border-radius:var(--r-pill);background:var(--line-2);}
 .chat-widget-seg[data-state="done"]{background:var(--ink);}
 .chat-widget-seg[data-state="work"]{background:var(--cwg-accent);animation:chat-cell-breathe 1.6s ease-in-out infinite;}
 .chat-widget-seg[data-state="failed"]{background:var(--cwg-mid);}
-/* The rows: a 22px mark, the text on two lines at most (C12), the end word, and a chevron on a row that opens something.
-   The row at work is 600; a row still to do is quiet. A row aligns to its text's first line: a one-line row looks as it
-   did centred, its 20px line 6px down in 32px (each height sets its own: 10px in a 40px button row on a touch screen,
-   4px in a 28px child row), the 22px mark 1px above the line (an 18px child mark 1px under it), the end word on it
-   (20px high with no word too, so a lone chevron stays centred on the line). */
-.chat-widget-rows{flex:1 1 auto;display:flex;flex-direction:column;margin:8px 0 0;padding:0;list-style:none;}
-.chat-widget-row{display:flex;align-items:flex-start;gap:10px;width:100%;min-width:0;min-height:32px;padding:6px 0 4px;box-sizing:border-box;font-size:var(--fs-body);line-height:20px;font-weight:500;color:var(--ink);}
+/* The rows: a 20px mark, the text on two lines at most (C12), the end word, and a chevron on a row that opens something.
+   The row at work is 600; a row still to do is quiet. A row aligns to its text's first line: its 18px line 5px down in
+   28px (11px in a 40px button row on a touch screen; a child row keeps its own 28px), the 20px mark 1px above the line
+   (an 18px child mark on it), the end word and its 14px chevron on it (18px high with no word too). A file's name is one
+   line that gives way in its middle: the head is cut, its last part stays whole. */
+.chat-widget-rows{display:flex;flex-direction:column;margin:6px 0 0;padding:0;list-style:none;}
+.chat-widget-row{display:flex;align-items:flex-start;gap:10px;width:100%;min-width:0;min-height:28px;padding:5px 0;box-sizing:border-box;font-size:var(--fs-body);line-height:18px;font-weight:500;color:var(--ink);}
 button.chat-widget-row{width:calc(100% + 16px);margin-inline:-8px;padding-inline:8px;border-radius:var(--r-md);}
 .chat-widget-row:is([data-mark="work"],[data-mark="ask"]){font-weight:600;}
 .chat-widget-row:is([data-mark="wait"],[data-mark="todo"]){color:var(--cwg-ink-3);}
-.chat-widget-row.is-child{min-height:28px;padding-top:4px;padding-left:32px;font-size:var(--fs-meta);}
-button.chat-widget-row.is-child{padding-left:40px;}
-.chat-widget-more{padding-left:32px;font-weight:600;color:var(--ink-2);}
-button.chat-widget-more{padding-left:40px;}
-.chat-widget-mark{flex:none;display:inline-grid;place-items:center;width:22px;height:22px;color:var(--ink-2);}
+.chat-widget-row.is-child{min-height:28px;padding-top:5px;padding-left:30px;font-size:var(--fs-meta);}
+button.chat-widget-row.is-child{padding-left:38px;}
+.chat-widget-more{padding-left:30px;font-weight:600;color:var(--ink-2);}
+button.chat-widget-more{padding-left:38px;}
+.chat-widget-mark{flex:none;display:inline-grid;place-items:center;width:20px;height:20px;color:var(--ink-2);}
 .chat-widget-mark:empty{display:none;}
 .chat-widget-row.is-child > .chat-widget-mark{width:18px;height:18px;}
 .chat-widget-row:not([data-piece]) > .chat-widget-mark{margin-top:-1px;}
-.chat-widget-row.is-child:not([data-piece]) > .chat-widget-mark{margin-top:1px;}
+.chat-widget-row.is-child:not([data-piece]) > .chat-widget-mark{margin-top:0;}
 .chat-widget-text{flex:1 1 auto;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere;}
-.chat-widget-end{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:20px;font-size:var(--fs-meta);font-weight:500;color:var(--cwg-ink-3);white-space:nowrap;}
-.chat-widget-end > .ic{color:var(--cwg-ink-3);}
+.chat-widget-row[data-mark="file"] > .chat-widget-text{display:flex;white-space:pre;}
+.chat-widget-text-head{min-width:0;overflow:hidden;text-overflow:ellipsis;}
+.chat-widget-text-tail{flex:none;}
+.chat-widget-end{flex:none;display:inline-flex;align-items:flex-start;gap:6px;min-height:18px;font-size:var(--fs-meta);font-weight:500;color:var(--cwg-ink-3);white-space:nowrap;}
+.chat-widget-end > .ic{margin-top:2px;color:var(--cwg-ink-3);}.chat-widget-end > .ic{color:var(--cwg-ink-3);}
 /* The marks are the shared status dot (status-dot.mjs) in the cards' own look, here, on a folded run card and on the chip:
    done a grey disc with the check in ink, working a breathing accent dot, needs you the accent disc with "?", failed an
    ink disc with "!", waiting a ring, not started a dashed ring. No green, amber or red: the words say the state. */
-:is(.chat-widget-mark,.chat-run-mark,.chat-widgets-chip-mark) > .status-dot{width:22px;height:22px;box-sizing:border-box;}
-:is(.chat-widget-mark,.chat-run-mark,.chat-widgets-chip-mark) > .status-dot.has-sym > svg{width:22px;height:22px;}
+:is(.chat-widget-mark,.chat-run-mark,.chat-widgets-chip-mark) > .status-dot{width:20px;height:20px;box-sizing:border-box;}
+:is(.chat-widget-mark,.chat-run-mark,.chat-widgets-chip-mark) > .status-dot.has-sym > svg{width:20px;height:20px;}
 :is(.chat-widget-mark,.chat-run-mark,.chat-widgets-chip-mark) > .status-dot .status-sym > g{transform-origin:12px 12px;transform:scale(.62);stroke-width:3.4;}
 :is(.chat-widget-mark,.chat-run-mark,.chat-widgets-chip-mark) > .status-dot.is-done-check{color:var(--line-2);}
 :is(.chat-widget-mark,.chat-run-mark,.chat-widgets-chip-mark) > .status-dot.is-done-check .status-sym > g{stroke:var(--ink);}
@@ -88,15 +81,16 @@ button.chat-widget-more{padding-left:40px;}
 :is(.chat-widget-mark,.chat-run-mark,.chat-widgets-chip-mark) > .status-dot.is-amber .status-sym > g{stroke:var(--cwg-on-accent);}
 :is(.chat-widget-mark,.chat-run-mark,.chat-widgets-chip-mark) > .status-dot.is-red{color:var(--ink);}
 :is(.chat-widget-mark,.chat-run-mark,.chat-widgets-chip-mark) > .status-dot.is-red .status-sym > g{stroke:var(--on-ink);}
-:is(.chat-widget-mark,.chat-run-mark,.chat-widgets-chip-mark) > .status-dot:is(.is-peach,.is-amber:not(.has-sym)){width:10px;height:10px;color:var(--cwg-accent);}
+:is(.chat-widget-mark,.chat-run-mark,.chat-widgets-chip-mark) > .status-dot:is(.is-peach,.is-amber:not(.has-sym)){width:9px;height:9px;color:var(--cwg-accent);}
 :is(.chat-widget-mark,.chat-run-mark,.chat-widgets-chip-mark) > .status-dot:is(.is-grey,.is-dark-grey,.is-grey-ring,.is-green,.is-violet){border:2px solid var(--line-2);background:none;box-shadow:none;}
 :is(.chat-widget-mark,.chat-run-mark,.chat-widgets-chip-mark) > .status-dot.is-todo{border:2px dashed var(--cwg-mid);background:none;}
 .chat-widget-row.is-child > .chat-widget-mark > .status-dot:not(.is-peach){width:18px;height:18px;}
 .chat-widget-row.is-child > .chat-widget-mark > .status-dot.has-sym > svg{width:18px;height:18px;}
-/* The buttons: one row of 48px pills at the card's foot, the main one at the right in the accent, the second in the
-   raised grey. A pressed or starting button is the accent's tint with three breathing dots; a held one is grey. */
-.chat-widget-btns{display:flex;gap:6px;margin-top:12px;}
-.chat-widget-btns > .btn{flex:1 1 0;min-width:0;height:48px;padding:0 10px;gap:8px;border:0;border-radius:var(--r-pill);background:var(--cwg-fill);color:var(--ink);font-size:var(--fs-section);font-weight:600;}
+/* The buttons: one row of 40px pills at the card's foot (10px under the rows, or under a folded card's head), the main
+   one at the right in the accent, the second in the raised grey. A pressed or starting button is the accent's tint with
+   three breathing dots; a held one is grey. */
+.chat-widget-btns{display:flex;gap:6px;margin-top:10px;}
+.chat-widget-btns > .btn{flex:1 1 0;min-width:0;height:40px;padding:0 14px;gap:6px;border:0;border-radius:var(--r-pill);background:var(--cwg-fill);color:var(--ink);font-size:var(--fs-body);font-weight:600;}
 .chat-widget-btns > .btn-primary{flex:1.35 1 0;background:var(--cwg-accent);color:var(--cwg-on-accent);}
 /* A button that cannot be pressed (aria-disabled, never disabled) keeps its held look under the pointer too. */
 .chat-widget-btns > .btn:hover:not(:disabled):not([aria-disabled="true"]){background-color:var(--line-2);}
@@ -104,7 +98,6 @@ button.chat-widget-more{padding-left:40px;}
 .chat-widget-btn-label{min-width:0;overflow:hidden;text-overflow:ellipsis;}
 :is(.chat-widget-btns,.chat-widgets-chip) > .btn[aria-disabled="true"]{background:var(--cwg-fill);color:var(--cwg-ink-3);opacity:1;cursor:default;}
 :is(.chat-widget-btns,.chat-widgets-chip) > .btn:is([data-state="starting"],[aria-busy="true"]){background:var(--cwg-accent-bg);color:var(--cwg-accent-text);opacity:1;}
-.chat-widget-btns > .btn[data-state="waiting"]{font-size:var(--fs-body);}
 /* A held button's words (Waiting for your answer) do not fit half a row: the two buttons then stand one over the other,
    in their own order (the main one last), so the tab order is still the order on screen. */
 .chat-widget-btns:has(> .btn[data-state="waiting"]){flex-direction:column;}
@@ -114,26 +107,22 @@ button.chat-widget-more{padding-left:40px;}
 .chat-widget-btn-dots > span{width:5px;height:5px;border-radius:var(--r-pill);background:currentColor;animation:chat-cell-breathe 1.6s ease-in-out infinite;}
 .chat-widget-btn-dots > span:nth-child(2){animation-delay:.25s;}
 .chat-widget-btn-dots > span:nth-child(3){animation-delay:.5s;}
-/* Folded: the head alone (the name in ink, the sub-line, the chevron turned), and the buttons, which stay. */
-.chat-widget[data-folded]{min-height:0;padding:15px 19px;}
-.chat-widget[data-folded][data-btns]{padding-bottom:17px;}
+/* Folded: the head alone in the card's own padding (the name in ink, the sub-line, the chevron turned), and the buttons,
+   which stay. */
 .chat-widget[data-folded] .chat-widget-fold{font-size:var(--fs-body);line-height:20px;font-weight:600;color:var(--ink);}
-.chat-widget[data-folded] :is(.chat-widget-name,.chat-widget-sub){margin-top:2px;}
 :is(.chat-widget,.chat-run-card)[data-folded] :is(.chat-widget-chev,.chat-run-chev){transform:rotate(-90deg);}
 /* A written row's picture (chat flow C20, chat/widget-pieces.mjs) is the card's figure: its box is the row's first part,
-   above the row's own line (mark, label, end). Where the picture's row is the card's only row, its line stands at the
-   card's foot. Cells are the run card's .chat-cells, 36px high here, under the count of the done ones. The ring is a
-   168px inline svg, the accent on the track, its count inside it. The changes are the lines added over the lines removed
-   (the accent), a 16px two-part bar and the files. The clock is the card's largest type. Tokens only. Its line keeps its
-   parts centred (C12 aligns the other rows to the top). */
-.chat-widget-row[data-piece]{display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto 1fr auto;grid-template-areas:"piece piece piece" ". . ." "mark text end";column-gap:10px;padding-block:8px 4px;}
+   right above the row's own line (mark, label, end). Cells are the run card's .chat-cells, 36px high here, under the
+   count of the done ones. The ring is a 168px inline svg, the accent on the track, its count inside it. The changes are
+   the lines added over the lines removed (the accent), a 16px two-part bar and the files. The clock is the card's
+   largest type. Tokens only. Its line keeps its parts centred (C12 aligns the other rows to the top). */
+.chat-widget-row[data-piece]{display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto auto;grid-template-areas:"piece piece piece" "mark text end";column-gap:10px;padding-block:8px 4px;}
 .chat-widget-row[data-piece] > .chat-widget-piece{grid-area:piece;}
 .chat-widget-row[data-piece] > .chat-widget-mark{grid-area:mark;}
 .chat-widget-row[data-piece] > .chat-widget-text{grid-area:text;}
 /* With no mark the label starts at the card's edge: it takes the mark's column too. */
 .chat-widget-row[data-piece][data-mark="none"] > .chat-widget-text{grid-column:1 / 3;}
 .chat-widget-row[data-piece] > .chat-widget-end{grid-area:end;}
-.chat-widget-rows > li:only-child:has(> [data-piece]){flex:1 1 auto;display:flex;}
 .chat-widget-piece{display:flex;flex-direction:column;min-width:0;margin-bottom:12px;}
 .chat-piece-figure{display:flex;align-items:baseline;gap:6px;white-space:nowrap;}
 .chat-widget-piece > .chat-cells{gap:4px;margin-top:12px;}
@@ -168,12 +157,12 @@ button.chat-widget-more{padding-left:40px;}
 /* The chip (C11, D13): one 52px pill in the dock above the queue, capped at the text column as the queue and the composer
    box are; a direct child of .ask-composer, so it rides the dock's pointer rule (chat-shell.css). It is a card's kin:
    --panel with the 1px --line-2 line: the first card's mark, its title, "+N" and, at its
-   right edge, the first card's button as a 40px pill. */
+   right edge, the first card's button as a 40px pill, as a card's buttons are. */
 .chat-widgets-chip{width:100%;max-width:var(--ask-col-max);margin:0 auto 6px;box-sizing:border-box;display:flex;align-items:center;gap:8px;min-height:52px;padding:0 5px;border:1px solid var(--line-2);border-radius:var(--r-pill);background:var(--panel);}
 .chat-widgets-chip-open{display:flex;align-items:center;gap:10px;flex:1 1 auto;min-width:0;min-height:40px;padding:0 12px;box-sizing:border-box;border:0;border-radius:var(--r-pill);background:none;color:var(--ink);font:inherit;font-size:var(--fs-body);line-height:20px;text-align:left;cursor:pointer;}
 .chat-widgets-chip-open:hover{background:var(--hover);}
 .chat-widgets-chip-open:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
-.chat-widgets-chip-mark{flex:none;display:inline-grid;place-items:center;width:22px;height:22px;}
+.chat-widgets-chip-mark{flex:none;display:inline-grid;place-items:center;width:20px;height:20px;}
 .chat-widgets-chip-mark:empty{display:none;}
 .chat-widgets-chip-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;}
 .chat-widgets-chip-more{flex:none;margin-left:auto;font-size:var(--fs-meta);font-weight:500;color:var(--cwg-ink-3);font-variant-numeric:tabular-nums;}
@@ -188,9 +177,9 @@ button.chat-widget-more{padding-left:40px;}
 .chat-widgets-toggle[aria-pressed="true"] rect{fill:currentColor;}
 @media (pointer:coarse){
 .chat-widget-hide{opacity:1;}
-/* The × is 40px here and the head 36px: the name comes 6px down, where centring put it, while the × is drawn. */
+/* The × is 40px here (32px in the head's row): the name comes 6px down, centred on it, while the × is drawn. */
 .chat-widget-head:has(> .chat-widget-hide) > .chat-widget-title{margin-top:6px;}
-button.chat-widget-row{min-height:40px;padding-top:10px;}
+button.chat-widget-row{min-height:40px;padding-top:11px;}
 }
 @media (prefers-reduced-motion:reduce){
 .chat-widget[data-enter]{animation:none;}
