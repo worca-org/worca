@@ -87,7 +87,7 @@ test('a Codex custom model takes Codex efforts and refuses env, a non-Responses 
   assert.deepEqual(m, { id: 'cx-tune', label: 'cx-tune', efforts: ['low', 'high'], engine: 'codex' });
   assert.equal(engineOfModel('cx-tune'), 'codex', 'a custom entry names its engine');
   assert.equal((await listModels('')).find((r) => r.id === 'cx-tune').engine, 'codex');
-  await assert.rejects(() => addGlobalModel({ id: 'cx-2', engine: 'codex', efforts: ['max'] }), /unknown effort "max"; must be one of minimal \| low \| medium \| high/);
+  await assert.rejects(() => addGlobalModel({ id: 'cx-2', engine: 'codex', efforts: ['none'] }), /unknown effort "none"; must be one of minimal \| low \| medium \| high \| xhigh \| max \| ultra/);
   await assert.rejects(() => addGlobalModel({ id: 'cx-3', engine: 'codex', env: { ANTHROPIC_BASE_URL: 'https://x' } }), /a codex model takes no env/);
   await assert.rejects(() => addGlobalModel({ id: 'cx-4', engine: 'codex', upstream: { provider: 'openai', api: 'openai-chat', model: 'gpt-x' } }), /a codex model speaks the Responses API only/);
   await assert.rejects(() => addGlobalModel({ id: 'cx-4', engine: 'codex', upstream: { provider: 'copilot', api: 'openai-responses', model: 'gpt-x' } }), /OpenAI-compatible endpoint only/);
@@ -122,7 +122,7 @@ test('a Codex model takes an OpenAI-compatible Responses endpoint as its upstrea
 test('a hand-edited Codex entry with env or upstream reads without them, loudly', async () => {
   await mkdir(join(home, '.worca-cc'), { recursive: true });
   await writeFile(join(home, '.worca-cc', 'settings.json'), JSON.stringify({
-    models: [{ id: 'cx-hand', engine: 'codex', efforts: ['minimal', 'max'], env: { ANTHROPIC_BASE_URL: 'https://x' }, upstream: { provider: 'openai', api: 'openai-chat', model: 'gpt-x' } }],
+    models: [{ id: 'cx-hand', engine: 'codex', efforts: ['minimal', 'none'], env: { ANTHROPIC_BASE_URL: 'https://x' }, upstream: { provider: 'openai', api: 'openai-chat', model: 'gpt-x' } }],
   }));
   const warned = [];
   const orig = console.warn;

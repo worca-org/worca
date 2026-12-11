@@ -65,8 +65,8 @@ Copilot, Cursor and Goose take no endpoint: they run their own sign-in's models.
   in both harness groups and counts it once, every picker on a run of either
   harness offers it, and a run switched from one to the other keeps it.
 - It keeps one effort list, its own engine's. The other harness gets the nearest
-  effort it has: `xhigh` and `max` run as `high` on Codex, `minimal` and
-  `low` as `medium` on Claude Code.
+  effort it has: `none` runs as `minimal` on Codex, `minimal` and
+  `low` as `medium` (and `ultra` as `max`) on Claude Code.
 - **The model id is worca's handle.** A sign-in model uses the model's own id.
   The ids of the built-in models belong to their sign-in, so a gateway that
   serves the same model takes an id of its own: the model form fills the ID as
@@ -453,7 +453,7 @@ resolves, at run time, to Worca's default:
 | Role | Claude Code | Codex (derived from the catalog by price tier) |
 |---|---|---|
 | Deep thinking | Opus 5.5 | the cheapest top-tier model (`gpt-5.6-sol` today) |
-| Everyday tasks | Sonnet 5.5 | the cheapest strong-tier model, Codex's own default on a tie (`gpt-6.1-sol`) |
+| Everyday tasks | Sonnet 5.5 | the cheapest strong-tier model, Codex's own default on a tie (`gpt-6.2-sol`) |
 | Quick jobs | Haiku 5.5 | the cheapest model that is not free and takes tool calls (`gpt-6-luna`) |
 
 A Worca default carries no effort and is never a premium model. It applies on
@@ -1106,7 +1106,8 @@ On a Codex run the helper jobs (titles, the run overview, the PR description, th
 
 - **The classifier and the night decider still look into the repository.** With no shell, they read it through worca's own `read_file`, `grep` and `glob`, limited to the run's checkout (and, for the night decider, its plan files), under the same protected-file rules as Chat. Their tool calls are capped as on Claude: 10 for the classifier, 12 for the night decider.
 - **The night decider uses Codex models on a Codex run.** Away mode's "Decided by" model is used when it is a Codex model; otherwise the run's own Codex model, otherwise Codex's default.
-- **Every Codex call is priced.** When no Codex model is set, worca runs Codex's own default, GPT-5.6 Sol, by name, so its cost shows instead of $0.00.
+- **Live model catalog.** On `codex-cli 0.66.0` and newer, worca reads `$CODEX_HOME/models_cache.json` (default `~/.codex/models_cache.json`) for the signed-in account's visible models, context windows, and per-model reasoning efforts (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`), falling back to worca's built-in Codex list when the cache file is absent.
+- **Every Codex call is priced.** When no Codex model is set, worca runs Codex's own default, GPT-6.2 Sol, by name, so its cost shows instead of $0.00. Standard OpenAI API list rates are bundled for known built-ins and can be overridden per model on the Models page.
 
 **MCP servers on Codex.** A pipeline's MCP servers attach to its Codex nodes, with these limits:
 

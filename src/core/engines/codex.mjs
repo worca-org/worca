@@ -31,6 +31,8 @@ import { createRedactor } from '../redact.mjs';
 import { strongestClass } from '../recoverable-error.mjs';
 import { ARGV_INLINE_LIMIT } from './claude.mjs';
 import { CODEX_PRICES, CODEX_DEFAULT_MODEL, codexCachedRate } from '../list-prices.mjs';
+import { CODEX_EFFORTS } from '../model-env.mjs';
+import { isCodexBuiltinId } from '../codex-catalog.mjs';
 import { codexEndpointSpawn, findCodexEndpointEntry, hasCodexEndpoint } from './codex-endpoint.mjs';
 import { makeChatDescriptor, openaiListRates } from './chat-descriptor.mjs';
 import { chatEnginesTaking } from '../../shared/engine-switch.mjs';
@@ -318,20 +320,12 @@ export function codexRolloutUsage(home, thread) {
 /** codex's rate-limit windows by length: the 5-hour session, the week and the day. */
 const CODEX_WINDOW_KIND = Object.freeze({ 300: 'session', 10080: 'week', 1440: 'day' });
 
-/**
- * The plan-limit reading codex last recorded for the thread (`payload.rate_limits` on the last `token_count` line):
- * `{ observedAt, windows: [{ kind, pct, resetsAt }] }`, or null with no file, no line, no `rate_limits` (an API-key
- * sign-in) or no window of a known length. Windows map by `window_minutes` only (primary/secondary are not fixed);
- * two on one kind keep the higher pct. `resets_in_seconds` (older CLIs) counts from `observedAt`.
- */
-export function codexRolloutLimits(home, thread) {
-  const file = findCodexRollout(home, thread);
-  if (!file) return null;
-  const evt = lastTokenCountLine(file);
+/** Parse `payload.rate_limits` from one `token_count` event into `{ observedAt, windows }`, or null when empty/unknown. */
+function rateLimitsFromEvent(evt, fallbackObservedAt) {
   const rl = evt?.payload?.rate_limits;
   if (!rl || typeof rl !== 'object') return null;
   let observedAt = typeof evt.timestamp === 'string' ? Date.parse(evt.timestamp) : NaN;
-  if (!Number.isFinite(observedAt)) { try { observedAt = statSync(file).mtimeMs; } catch { observedAt = Date.now(); } }
+  if (!Number.isFinite(observedAt)) observedAt = fallbackObservedAt;
   const byKind = new Map();
   for (const w of [rl.primary, rl.secondary]) {
     const kind = w && typeof w === 'object' ? CODEX_WINDOW_KIND[w.window_minutes] : undefined;
@@ -345,11 +339,92 @@ export function codexRolloutLimits(home, thread) {
   return windows.length ? { observedAt, windows } : null;
 }
 
+/** Extract the latest non-empty rate-limit reading from a Codex rollout file, skipping trailing empty-window
+ *  buckets (e.g. codex-cli 0.177+'s `limit_id: "premium"` with `primary: null, secondary: null`). */
+function rolloutLimitsFromFile(file) {
+  let fallback = null;
+  const getFallback = () => {
+    if (fallback === null) {
+      try { fallback = statSync(file).mtimeMs; } catch { fallback = Date.now(); }
+    }
+    return fallback;
+  };
+  let found = null;
+  lastTokenCountLine(file, (evt) => {
+    const parsed = rateLimitsFromEvent(evt, getFallback());
+    if (parsed) { found = parsed; return true; }
+    return false;
+  });
+  return found;
+}
+
+/**
+ * The plan-limit reading codex last recorded for the thread (`payload.rate_limits` on the last `token_count` line
+ * carrying at least one known window): `{ observedAt, windows: [{ kind, pct, resetsAt }] }`, or null with no file,
+ * no line, no `rate_limits` (an API-key sign-in) or no window of a known length. Windows map by `window_minutes` only
+ * (primary/secondary are not fixed); two on one kind keep the higher pct. `resets_in_seconds` (older CLIs) counts
+ * from `observedAt`.
+ */
+export function codexRolloutLimits(home, thread) {
+  const file = findCodexRollout(home, thread);
+  if (!file) return null;
+  return rolloutLimitsFromFile(file);
+}
+
+/** Collect recent Codex rollout files across `homes` (newest mtime first, capped for cheap reads). */
+function recentCodexRollouts(homes, limit = 20) {
+  const found = [];
+  const walk = (dir, depth) => {
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    if (depth < 3) {
+      // Sessions live under sessions/YYYY/MM/DD: sort descending so recent dates are visited first.
+      const dirs = entries.filter((e) => e.isDirectory()).sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0));
+      for (const d of dirs.slice(0, depth === 2 ? 3 : 2)) walk(join(dir, d.name), depth + 1);
+    }
+    for (const e of entries) {
+      if (!e.isFile() || !e.name.startsWith('rollout-') || !e.name.endsWith('.jsonl')) continue;
+      const p = join(dir, e.name);
+      try { found.push({ file: p, mtimeMs: statSync(p).mtimeMs }); } catch { /* vanished */ }
+    }
+  };
+  for (const h of homes) if (h) walk(join(h, 'sessions'), 0);
+  found.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return found.slice(0, limit);
+}
+
+/** The newest valid plan-limit reading recorded in any recent Codex rollout across `homes`, or null. */
+export function latestCodexRolloutLimits(homes = knownCodexHomes()) {
+  let best = null;
+  for (const { file } of recentCodexRollouts(homes)) {
+    const lim = rolloutLimitsFromFile(file);
+    if (lim && (!best || lim.observedAt > best.observedAt)) best = lim;
+    if (best) break;
+  }
+  return best;
+}
+
+let lastCodexSyncSig = null;
+/** Refresh `usage-limits.json` from the newest local Codex rollout when its mtime/size moved. Never throws. */
+export function syncCodexRolloutLimits(homes = knownCodexHomes()) {
+  if (process.env.NODE_TEST_CONTEXT) return false;
+  try {
+    const files = recentCodexRollouts(homes, 8);
+    const sig = files.map((f) => `${f.file}:${f.mtimeMs}`).join('\n');
+    if (!sig || sig === lastCodexSyncSig) return false;
+    lastCodexSyncSig = sig;
+    for (const { file } of files) {
+      const lim = rolloutLimitsFromFile(file);
+      if (lim) return recordUsageReading('codex', lim);
+    }
+  } catch { /* a display figure: never fails a route */ }
+  return false;
+}
+
 // ── sub-agents ───────────────────────────────────────────────────────────────
 
 /** The codex agent role worca's fan-out dispatches (`spawn_agent` with this `agent_type`). */
 export const CODEX_INVESTIGATOR_ROLE = 'worca_investigator';
-const CODEX_EFFORTS = Object.freeze(['minimal', 'low', 'medium', 'high', 'xhigh']);
 const DEFAULT_INVESTIGATOR_PROMPT = 'You are a read-only investigator dispatched by a worca pipeline agent. Investigate exactly what you were asked, in the directories you were given. Never edit, write, commit, branch or spawn sub-agents. Report concrete findings with file paths, then stop.';
 
 /**
@@ -365,9 +440,9 @@ export function codexInvestigatorRole({ agents, subagentSystemPrompt, inheritMod
     typeof subagentSystemPrompt === 'string' ? subagentSystemPrompt.trim() : ''].filter(Boolean).join('\n\n');
   const lines = [`developer_instructions = ${tomlString(prompt)}`];
   // On a custom endpoint the role inherits the parent's model with its provider: a built-in id would go to the endpoint.
-  const model = !inheritModel && codexModelPriced(def?.model) && def?.model ? def.model : null;
+  const model = !inheritModel && def?.model && (codexModelPriced(def.model) || isCodexBuiltinId(def.model)) ? def.model : null;
   if (model) lines.push(`model = ${tomlString(model)}`);
-  const effort = def?.effort === 'max' ? 'xhigh' : def?.effort;
+  const effort = def?.effort;
   if (CODEX_EFFORTS.includes(effort)) lines.push(`model_reasoning_effort = ${tomlString(effort)}`);
   return { description: typeof def?.description === 'string' && def.description ? def.description : 'Read-only investigator for one area; reports its findings to the agent that dispatched it.',
     toml: `${lines.join('\n')}\n`, model };
@@ -468,7 +543,8 @@ export function codexModelPriced(model) {
   const m = model == null || model === '' ? CODEX_DEFAULT_MODEL : model;
   const endpoint = findCodexEndpointEntry(m);
   if (endpoint) return !!endpoint.cost;
-  return typeof m === 'string' && Object.hasOwn(CODEX_PRICES, m);
+  if (typeof m !== 'string') return false;
+  return Object.hasOwn(CODEX_PRICES, m.trim().toLowerCase());
 }
 
 /** codex's answer to `exec resume <unknown thread>` (plans/ask-on-codex-spike.md (g)). */
@@ -548,7 +624,8 @@ export { CODEX_PRICES };
 /** $ estimate for one turn's usage delta, or null for an unknown model. Cached
  *  input is part of `input`; reasoning is part of `output` (never added twice). */
 export function estimateCodexCostUsd(model, usage) {
-  const price = typeof model === 'string' ? CODEX_PRICES[model] : undefined;
+  const lc = typeof model === 'string' ? model.trim().toLowerCase() : '';
+  const price = lc && Object.hasOwn(CODEX_PRICES, lc) ? CODEX_PRICES[lc] : undefined;
   if (!price || !usage) return null;
   const input = Number(usage.input) || 0;
   const cached = Math.min(Number(usage.cached) || 0, input);
@@ -721,15 +798,16 @@ export function createCodexNormalizer({ model, priorUsage = null, unpriced = fal
 
 // ── errors and auth ──────────────────────────────────────────────────────────
 
-/** @returns {'auth'|'usage_limit'|'rate_limit'|'quota'|'network'|null} */
+/** @returns {'auth'|'model'|'usage_limit'|'rate_limit'|'quota'|'network'|null} */
 export function classifyCodexError(err) {
   if (err && typeof err === 'object' && 'errorClass' in err && err.errorClass !== undefined) return err.errorClass;
   const msg = String((err && err.message) || err || '');
+  if (/model[ _]not[ _]found|does not exist or you do not have access|no access to this model/i.test(msg)) return 'model';
   if (/\b40[13]\b|unauthorized|not logged in|please run .*login|codex login|invalid api key|authentication/i.test(msg)) return 'auth';
-  if (/hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b|usage limit[^.]*try again/i.test(msg)) return 'usage_limit';
+  if (/usage_limit_exceeded|hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b|usage limit[\s\S]*?(?:try again|resets?)/i.test(msg)) return 'usage_limit';
   if (/\b429\b|\b529\b|rate.?limit|too many requests|overloaded/i.test(msg)) return 'rate_limit';
   if (/credit balance|insufficient_quota|quota|billing/i.test(msg)) return 'quota';
-  if (/ECONNRESET|ETIMEDOUT|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|EPIPE|socket hang up|fetch failed|stream error|network|connection (refused|reset|closed|error)/i.test(msg)) return 'network';
+  if (/ECONNRESET|ETIMEDOUT|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|EPIPE|socket hang up|fetch failed|stream (?:error|disconnected)|network|connection (refused|reset|closed|error)|unexpected EOF|other side closed|\btimed?[ -]?out\b|\btimeout\b|\b50[0234]\b|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout|BodyTimeoutError|HeadersTimeoutError|UND_ERR_(?:BODY|HEADERS)_TIMEOUT/i.test(msg)) return 'network';
   return null;
 }
 
@@ -989,7 +1067,9 @@ export async function runCodexProcess({
     const usage = now || f.cumulativeUsage;
     if (usage) storeUsage(usageDir, sawThread, usage);
     // The plan-limit reading (the usage rings), completed turn or not; a display figure never fails the spawn.
-    try { const lim = codexRolloutLimits(home, sawThread); if (lim) recordUsageReading('codex', lim); } catch { /* no reading */ }
+    if (!remote) {
+      try { const lim = codexRolloutLimits(home, sawThread); if (lim) recordUsageReading('codex', lim); } catch { /* no reading */ }
+    }
     return f;
   };
   // maxTurns: the main agent's tool calls (sub-agent calls do not count). An Ask chat's cap is its watchdog's alone

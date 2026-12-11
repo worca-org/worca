@@ -32,7 +32,7 @@ export const TEXT_MAX = 200;
 // settings.mjs UI_LEVELS (not importable here: the registry stays a leaf); test/policy-registry.test.mjs pins equality.
 const SETUP_UI_LEVELS = Object.freeze(['simple', 'advanced', 'expert']);
 // `EFFORTS` (below) is the Claude scale; Codex roles use this one.
-const ROLE_CODEX_EFFORTS = Object.freeze(['minimal', 'low', 'medium', 'high']);
+const ROLE_CODEX_EFFORTS = Object.freeze(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
 
 const GROUPS = Object.freeze({
   cost: 'Cost', ask: 'Chat', guardrails: 'Guardrails', models: 'Models', setup: 'Setup', plugins: 'Plugins', runs: 'Runs',
@@ -328,7 +328,7 @@ function baseError(meta, value) {
           if (!MODEL_ROLES.includes(r)) return `${hn}: role "${r}" is not one of ${MODEL_ROLES.join(' | ')}`;
           if (!isPlainObject(sel) || !(typeof sel.model === 'string' && MODEL_ID_RE.test(sel.model))) return `${hn}.${r}: model must be an upstream model id`;
           for (const k of Object.keys(sel)) if (k !== 'model' && k !== 'effort') return `${hn}.${r}: unknown field "${k}"`;
-          // Codex takes its own effort scale (team-policy-view.mjs CODEX_EFFORTS: minimal | low | medium | high).
+          // Codex takes its own effort scale (minimal | low | medium | high | xhigh | max | ultra).
           const allowed = hn === 'codex' ? ROLE_CODEX_EFFORTS : EFFORTS;
           if (sel.effort != null && !allowed.includes(sel.effort)) return `${hn}.${r}: effort must be one of ${allowed.join(' | ')}`;
         }

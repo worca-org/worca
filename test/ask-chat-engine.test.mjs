@@ -86,7 +86,7 @@ test('validateModelEffort: any engine before the first turn; inside a chat only 
     { ok: false, error: 'this chat runs on OpenAI Codex; switch it to Claude Code from the Chat model picker first' });
   assert.deepEqual(await m.validateModelEffort('gpt-5.5', 'low', { engine: 'claude' }),
     { ok: false, error: 'this chat runs on Claude Code; switch it to OpenAI Codex from the Chat model picker first' });
-  assert.deepEqual(await m.validateModelEffort('gpt-5.5', 'max'), { ok: false, error: 'effort "max" is not available for model "gpt-5.5"' });
+  assert.deepEqual(await m.validateModelEffort('gpt-5.5', 'none'), { ok: false, error: 'effort "none" is not available for model "gpt-5.5"' });
 });
 
 test('the event-turn fallback stays on the chat\'s engine', async () => {

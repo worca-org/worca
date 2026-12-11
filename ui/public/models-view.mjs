@@ -190,7 +190,7 @@ function stepNames(doc) {
  * step 1; `provider`: a new provider form's choice; `takenIds`: every listed id, refused on add and copy; `copyFrom`: a
  * source id — the model drawn as on edit, collected as a new one with `id` and `label`.
  */
-export function renderModelEditor(model, efforts, { doc = globalThis.document, providers = null, copilotModels = [], codexEfforts = ['minimal', 'low', 'medium', 'high'], copilotEfforts = [], gooseEfforts = ['low', 'medium', 'high', 'max'], opencodeEfforts = ['minimal', 'low', 'medium', 'high', 'max'], where = '', steps = false, provider = '', takenIds = [], copyFrom = '', id = '', label = '' } = {}) {
+export function renderModelEditor(model, efforts, { doc = globalThis.document, providers = null, copilotModels = [], codexEfforts = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'], copilotEfforts = [], gooseEfforts = ['low', 'medium', 'high', 'max'], opencodeEfforts = ['minimal', 'low', 'medium', 'high', 'max'], where = '', steps = false, provider = '', takenIds = [], copyFrom = '', id = '', label = '' } = {}) {
   const copying = !!(model && copyFrom);
   const editing = !!model && !copying;
   const root = h(doc, 'section', 'card mv-editor');

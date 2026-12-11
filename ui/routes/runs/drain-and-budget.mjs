@@ -6,6 +6,7 @@ import { budgetWindowSavings } from '../../../src/core/stats.mjs';
 import { listUsageLimitPauses } from '../../../src/core/artifacts.mjs';
 import { usageLimitsAnswer, onUsageLimitsChanged } from '../../../src/core/usage-limits.mjs';
 import { createGeminiQuotaPoller } from '../../../src/core/gemini-quota.mjs';
+import { syncCodexRolloutLimits } from '../../../src/core/engines/codex.mjs';
 import process from 'node:process';
 import { bearerMatches, drainServer, emitChanged, serverMockMode, sockets } from '../../server.mjs';
 
@@ -47,6 +48,7 @@ if (!serverMockMode()) {
 // The providers' plan-limit readings for the profile's usage rings, with each usage-limit pause's window at 100% until
 // its reset. A failed pause read degrades to the stored readings, never a 500.
 app.get('/api/usage-limits', (_req, res) => {
+  if (!serverMockMode()) syncCodexRolloutLimits();
   let pauses = [];
   try { pauses = listUsageLimitPauses(); } catch { /* the stored readings alone */ }
   res.json(usageLimitsAnswer({ now: Date.now(), pauses }));

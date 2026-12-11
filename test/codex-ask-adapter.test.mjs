@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import {
   buildCodexArgs, createCodexNormalizer, codexMcpOverrides, mcpResultText, codexModelPriced, codexResumeNotFound,
   CODEX_ASK_LOCKDOWN, CODEX_ASK_FEATURES, CODEX_DEFAULT_MODEL, runCodexProcess, codexCapabilities, codexAskSupport, parseCodexFeatures,
-  codexRolloutUsage, codexRolloutLimits, estimateCodexCostUsd, expandMcpRefs,
+  codexRolloutUsage, codexRolloutLimits, latestCodexRolloutLimits, estimateCodexCostUsd, expandMcpRefs,
 } from '../src/core/engines/codex.mjs';
 import { usageLimits, _resetUsageLimitsForTests } from '../src/core/usage-limits.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -336,6 +336,38 @@ test('codexRolloutLimits: rate_limits null or absent gives no reading', () => {
 test('codexRolloutLimits: a torn last line falls back to the previous token_count line', () => {
   const home = codexHomeWithRollout([tokenCount(1, 1, 0, { timestamp: TS, rate_limits: { primary: win(33, 300) } }), '{"type":"event_msg","payload":{"type":"token_count","rate_li']);
   assert.deepEqual(codexRolloutLimits(home, CAPPED).windows, [{ kind: 'session', pct: 33, resetsAt: 1790439000000 }]);
+});
+
+test('codexRolloutLimits: skips trailing empty rate_limits (e.g. codex 0.177+ premium bucket with null primary/secondary)', () => {
+  const home = codexHomeWithRollout([
+    tokenCount(1, 1, 0, { timestamp: '2026-12-12T19:03:09.801Z', rate_limits: { limit_id: 'codex', primary: win(100, 300, { resets_at: 1797116906 }), secondary: win(31, 10080, { resets_at: 1797659979 }) } }),
+    tokenCount(1, 1, 0, { timestamp: '2026-12-12T19:03:10.202Z', rate_limits: { limit_id: 'premium', primary: null, secondary: null } }),
+  ]);
+  assert.deepEqual(codexRolloutLimits(home, CAPPED), {
+    observedAt: Date.parse('2026-12-12T19:03:09.801Z'),
+    windows: [
+      { kind: 'session', pct: 100, resetsAt: 1797116906000 },
+      { kind: 'week', pct: 31, resetsAt: 1797659979000 },
+    ],
+  });
+});
+
+test('latestCodexRolloutLimits: finds newest valid rollout reading across homes, skipping empty-window rollouts', () => {
+  const home = tmp();
+  const dir = join(home, 'sessions', '2026', '12', '12');
+  mkdirSync(dir, { recursive: true });
+  const older = join(dir, 'rollout-2026-12-12T19-57-54-01a26b9e-6c43-7732-9c70-f286a7ee640e.jsonl');
+  const newerEmpty = join(dir, 'rollout-2026-12-12T20-13-41-01a26bac-df5c-7c71-8060-a697bbfc1197.jsonl');
+  writeFileSync(older, [
+    tokenCount(1, 1, 0, { timestamp: '2026-12-12T19:03:09.801Z', rate_limits: { limit_id: 'codex', primary: win(100, 300, { resets_at: 1797116906 }) } }),
+    tokenCount(1, 1, 0, { timestamp: '2026-12-12T19:03:10.202Z', rate_limits: { limit_id: 'premium', primary: null, secondary: null } }),
+  ].join('\n') + '\n');
+  writeFileSync(newerEmpty, tokenCount(0, 0, 0, { timestamp: '2026-12-12T19:13:43.661Z', rate_limits: { limit_id: 'premium', primary: null, secondary: null } }) + '\n');
+  const lim = latestCodexRolloutLimits([home]);
+  assert.deepEqual(lim, {
+    observedAt: Date.parse('2026-12-12T19:03:09.801Z'),
+    windows: [{ kind: 'session', pct: 100, resetsAt: 1797116906000 }],
+  });
 });
 
 test('runCodexProcess: settleUsage records the reading after a completed turn', POSIX, async () => {

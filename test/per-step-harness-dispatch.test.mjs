@@ -41,7 +41,7 @@ test('a step pinned to Codex spawns on Codex with its model and a Codex effort; 
   assert.equal(res.status, 'done', res.error);
   const plan = seen.filter((s) => s.key === 'planner');
   assert.ok(plan.length > 0);
-  for (const s of plan) assert.deepEqual(s, { key: 'planner', engine: 'codex', nodeEngine: 'codex', model: 'gpt-5.5', effort: 'high', bin: null, noSubagents: true });
+  for (const s of plan) assert.deepEqual(s, { key: 'planner', engine: 'codex', nodeEngine: 'codex', model: 'gpt-5.5', effort: 'max', bin: null, noSubagents: true });
   for (const s of seen.filter((x) => x.key !== 'planner')) assert.deepEqual([s.engine, s.nodeEngine, s.bin], ['claude', 'claude', '/opt/fake-claude'], s.key);
 });
 test('_stepEngine: a role\'s pin while its model runs there, else its node\'s harness; pins step aside after a switch and under Model for all', () => {
