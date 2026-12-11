@@ -1,6 +1,6 @@
 // test/ui-chat-run-cards-css.test.mjs — the part of the runs a chat follows (chat flow plan C11, C12; the square cards of
 // the redesign, 2026-12-09): where it sits in parts.json, tokens only, grey scale with the one accent, the group with no
-// outline and no head, the tie that links a run's cards, the run's square card and its top row, the state on one line,
+// outline and no head, nothing drawn between a run's cards, the run's square card and its top row, the state on one line,
 // the status line in the cards' colours, the cells and their breath, the wait mark, the foot with its actions, the
 // folded pill and the avatars' family tints the live strip keeps (the status line's thirteen pairs).
 import { test } from 'node:test';
@@ -32,17 +32,6 @@ const twoLines = (sel) => {
   assert.doesNotMatch(body(sel), /white-space:nowrap|text-overflow/, `${sel} is not held to one line`);
 };
 
-// The tie (the tighter cards, D1): a 1px line across the gap between a run's cards and a 5px dot on each border it meets,
-// drawn by the docked card's ::before and its head's ::before and ::after, placed against the card.
-const LINE = '.chat-run-group > .chat-widget::before';
-const DOTS = '.chat-run-group > .chat-widget > .chat-widget-head::before,.chat-run-group > .chat-widget > .chat-widget-head::after';
-const DOT_UP = '.chat-run-group > .chat-widget > .chat-widget-head::before';
-const DOT_DOWN = '.chat-run-group > .chat-widget > .chat-widget-head::after';
-const px = (b, prop) => {
-  const m = b.match(new RegExp(`(?:^|;)${prop}:(-?\\d+)px;`));
-  assert.ok(m, `${prop} in ${b}`);
-  return Number(m[1]);
-};
 const wbody = (sel, media = '') => {
   const r = cssRules(readFileSync('ui/public/chat/chat-widgets.css', 'utf8')).find((x) => x.sel === sel && x.media === media);
   assert.ok(r, `${sel} ${media}`);
@@ -65,7 +54,7 @@ test('css: right after chat-widgets.css (card-nesting.css stays last), a plain f
 test('css: tokens only; one drop shadow, the card\'s (--shadow-widget; the other shadow is a 3px ring of the card around the line\'s knob), no left edge, no !important', () => {
   const bare = part.replace(/\/\*[\s\S]*?\*\//g, '');
   assert.doesNotMatch(bare, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|(?<![\w-])(?:white|black|currentColor)(?![\w-])|!important/i);
-  // No left edge at all: the tie between a run's cards is a 1px box, not a border.
+  // No left edge at all: nothing links a run's cards, and no part draws a line down a card's side.
   assert.deepEqual(RULES.filter((r) => /(?:^|;)border-left/.test(r.body)).map((r) => r.sel), []);
   for (const r of RULES) {
     for (const m of r.body.matchAll(/(?:^|;)\s*(color|background(?:-color)?|border(?:-(?!radius)[a-z]+)?|outline)\s*:\s*([^;]+)/g)) {
@@ -110,44 +99,27 @@ test('css: grey scale and one accent: the group and its card name no status colo
   assert.match(root, /--r-widget:28px;/, 'the one large corner');
 });
 
-test('css: the group has no outline, corner, fill or head of its own (the head\'s rules left: the run\'s card names the run and folds it); 9px in at the sides, 14px between its cards', () => {
+test('css: the group has no outline, corner, fill or head of its own (the head\'s rules left: the run\'s card names the run and folds it); 9px in at the sides, 6px between its cards', () => {
   const g = body('.chat-run-group');
-  for (const d of ['padding:0 9px', 'gap:14px', 'display:flex', 'flex-direction:column']) has(g, d);
+  for (const d of ['padding:0 9px', 'gap:6px', 'display:flex', 'flex-direction:column']) has(g, d);
   // Between two runs, the column's own gap (32px): a run's cards are closer to each other than to the next run.
   assert.match(style.match(/\.chat-widgets\{[^}]*\}/)[0], /[;{]gap:32px;/);
   lacks(g, ['border', 'outline', 'background', 'box-shadow'], 'no line, no corner, no fill: space alone sets a run apart');
   // The head, its title (two lines at most, once) and its fold button are gone; so is the project line before them.
   for (const gone of ['chat-run-group-head', 'chat-run-group-names', 'chat-run-group-title', 'chat-run-group-fold', 'chat-run-group-project']) noRule(gone);
   assert.deepEqual(RULES.filter((r) => r.sel.includes('.chat-run-group')).map((r) => [r.sel, r.media]), [
-    ['.chat-run-group', ''], ['.chat-run-group > .chat-widget', ''], [LINE, ''], [DOTS, ''], [DOT_UP, ''], [DOT_DOWN, ''],
-  ], 'the group, its docked widgets and the tie that links them: nothing else, under no pointer of its own');
-  // A docked widget is as wide as the run's card (288px): no inset. It is positioned, so the tie is placed against it,
-  // and it paints over the shadow of the card above (D14).
+    ['.chat-run-group', ''], ['.chat-run-group > .chat-widget', ''],
+  ], 'the group and its docked widgets: nothing else; nothing links a run\'s cards');
+  // A docked widget is as wide as the run's card (288px): no inset. It is positioned and later in the tree, so it paints
+  // over the shadow of the card above (D14).
   assert.match(body('.chat-run-group > .chat-widget'), /^margin:0;position:relative;?$/);
 });
 
-test('css: the tie: a 1px line at x=31px across the 14px between a run\'s cards, a 5px dot centred on each border it meets, in --cwg-mid, never in the pointer\'s way', () => {
-  const gap = px(body('.chat-run-group'), 'gap');
-  assert.equal(gap, 14);
-  const B = 1;   // the card's line: an absolute box's offsets are its padding box's
-  const line = body(LINE);
-  for (const d of ["content:''", 'position:absolute', 'width:1px', 'background:var(--cwg-mid)', 'pointer-events:none']) has(line, d);
-  assert.equal(px(line, 'left') + B, 31, 'x=31px in the card\'s border box');
-  assert.equal(px(line, 'top'), -(gap + B), 'from the card above\'s lower edge…');
-  assert.equal(px(line, 'height'), gap, '…across the gap to this card\'s line');
-  const dots = body(DOTS);
-  for (const d of ["content:''", 'position:absolute', 'width:5px', 'height:5px', 'border-radius:var(--r-pill)', 'background:var(--cwg-mid)',
-    'pointer-events:none']) has(dots, d);
-  // Centred on the line: its left less two (5px wide, the line's 1px in the middle).
-  assert.equal(px(dots, 'left'), px(line, 'left') - 2);
-  // The upper dot is centred on the card above's 1px line (y = -(gap + 1.5)), the lower on this card's own (y = -0.5).
-  assert.match(body(DOT_UP), /^top:-?\d+px;?$/);
-  assert.match(body(DOT_DOWN), /^top:-?\d+px;?$/);
-  assert.equal(px(body(DOT_UP), 'top'), -(gap + B) - 3);
-  assert.equal(px(body(DOT_DOWN), 'top'), -3);
-  // Shapes, not lines: no border and no shadow on any of the three (B2: no `border:` under .chat-widget).
-  for (const b of [line, dots, body(DOT_UP), body(DOT_DOWN)]) lacks(b, ['border', 'box-shadow', 'outline'], b);
-  // The head the dots hang on is not positioned, so they are placed against the card, as the line is.
+test('css: no tie (variant B): no rule of the part draws a ::before or ::after; a card\'s head is not positioned', () => {
+  // Tight cards, loose groups (2026-12-11): inside a run the 6px alone joins the cards; nothing is drawn between them.
+  assert.deepEqual(RULES.filter((r) => /::?(?:before|after)\b/.test(r.sel)).map((r) => r.sel), []);
+  noRule('.chat-widget-head', 'the part styles no widget head');
+  // The head is not positioned: nothing in a card is placed against it.
   assert.doesNotMatch(wbody('.chat-widget-head'), /position/);
   assert.equal(cssRules(readFileSync('ui/public/chat/chat-widgets.css', 'utf8')).some((r) => /\.chat-widget-head(?![-\w])[^,]*$/.test(r.sel) && /position:/.test(r.body)), false);
 });

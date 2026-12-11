@@ -5,12 +5,13 @@
    chat/widgets-layout.mjs): its own 306px and, at its right, the 14px of the conversation's scrollbar (--chat-scrollbar-w).
    It starts under the chat head's 52px row and has the conversation's own ground (--panel: no tray of another colour
    behind the cards, the owner's call, 2026-12-09), so a card is --panel too and a 1px --line-2 line draws its shape: 12px
-   above the first, 24px below the last, 32px between two runs (or a run and a loose card), 9px at each side, so every
-   card is 288px wide. A card is as tall as what it holds; it has the one large corner (--r-widget) and a soft shadow
-   (--shadow-widget, the owner's call, 2026-12-10). The 32px between two runs holds the shadow; inside a run (14px) the
-   next card covers it (chat-run-cards.css), and the column, which clips at 9px from a card's sides, cuts none. One
-   accent, orange (--cwg-accent), means now: a working mark, the step's bubble, the main button. Done is grey, failed is
-   ink. Tokens only. */
+   above the first, 24px below the last, 32px between two groups (a run, or a loose card: a group of one), with a 1px
+   --line-2 hairline in its middle, as wide as the cards, and 9px at each side, so every card is 288px wide. A card is as
+   tall as what it holds; it has the one large corner (--r-widget) and a soft shadow (--shadow-widget, the owner's call,
+   2026-12-10). The 32px between two groups holds the shadow; inside a run (6px) the next card covers it
+   (chat-run-cards.css), and the column, which clips at 9px from a card's sides, cuts none. One accent, orange
+   (--cwg-accent), means now: a working mark, the step's bubble, the main button. Done is grey, failed is ink. Tokens
+   only. */
 .chat-widgets{display:none;flex:0 0 306px;width:306px;min-width:0;min-height:0;box-sizing:border-box;flex-direction:column;gap:32px;padding:12px 0 24px;overflow-y:auto;background:var(--panel);}
 .chat-page[data-widgets="column"] .chat-widgets{display:flex;position:relative;margin:52px 14px 0 0;}
 /* Beside the column the chat head runs on over it, to the page's right edge, and the conversation's scrollbar sits at
@@ -22,6 +23,15 @@
 .chat-page[data-widgets="column"] .chat-head{margin-right:-320px;}
 .chat-page[data-widgets="column"] .chat-convo > .ask-transcript{margin-right:-320px;padding-right:340px;}
 .chat-widget{flex:none;display:flex;flex-direction:column;min-width:0;box-sizing:border-box;margin:0 9px;padding:14px 18px;border:1px solid var(--line-2);border-radius:var(--r-widget);background:var(--panel);box-shadow:var(--shadow-widget);color:var(--ink);}
+/* Between two groups (variant B, tight cards, loose groups, 2026-12-11): a 1px --line-2 hairline in the middle of the
+   32px. Each shown item with a shown item before it draws the line as its own ::before, and holds it (it is positioned):
+   16px under the item above, 15px over its own, as wide as the cards. A run group has no border, so its line sits its
+   9px side padding in, at the cards' edges; a loose card's padding box is 1px inside its border, so its line reaches 1px
+   out each way and 1px higher. None above the first shown item and none below the last. Insets, never a width, so the
+   line follows the cards in the narrower sheet. No DOM, no focus stop, never in the pointer's way. */
+.chat-widgets > :not([hidden]) ~ :not([hidden]){position:relative;}
+.chat-widgets > :not([hidden]) ~ :not([hidden])::before{content:'';position:absolute;top:-16px;left:9px;right:9px;height:1px;background:var(--line-2);pointer-events:none;}
+.chat-widgets > :not([hidden]) ~ .chat-widget:not([hidden])::before{top:-17px;left:-1px;right:-1px;}
 /* The head: the card's name is its fold button, in the quiet ink, with the sub-line (how many of how many, or how many
    files) and the chevron; the × beside it. The name takes two lines at most (C12): the head and the fold align to the top,
    so the sub-line, the chevron and the × stay on a long name's first line: the name and the sub-line on its 20px line,

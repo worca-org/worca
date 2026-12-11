@@ -484,9 +484,9 @@ once.
   the row becomes a button that opens the plan in Worca's file viewer. A row whose plan is still being written is not
   a button.
 - A widget about that run, or one whose rows all follow it, sits in the group under the run's card (the Plans card
-  first), with its own fold and ×. The run's cards are one stack of one width: inside a run the cards are 14px apart,
-  and a short tie links each to the card above it, a thin grey line with a small dot on each card's edge. Between two
-  runs, and between a run and a loose card, the cards are 32px apart.
+  first), with its own fold and ×. The run's cards are one stack of one width: inside a run the cards are 6px apart,
+  with nothing between them. Between two runs, between a run and a loose card, and between two loose cards, the cards
+  are 32px apart, with a thin grey line across the middle of that space.
 - Click the run's name to fold its group, and again to unfold it. A group is open while its run goes; a run that
   ended folds its own card by itself, and the cards under it stay shown. Folded, the run's card is one row: a mark for
   the state, the run's name and the same word the open card says, short (Done, Ready, Needs you, Failed). A fold of

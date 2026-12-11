@@ -27,19 +27,29 @@ test('verify:chat-layout keeps its #959 checks', () => {
     // Chat flow C18: a run in the conversation is one line.
     'the run is one line, and no large run card is drawn', '.rpc-run-line .rpc-line[data-line="started"]',
     // The tighter cards: two widgets docked under the finished run (a second write, once its id exists), every card
-    // 288px with no height floor, names on two lines, the docked cards' edge, the tie and the spacing, 40px buttons, the
-    // 50px folded pill, in dark and in light; and board 3's states painted into a fixture column at 1440.
+    // 288px with no height floor, names on two lines, the docked cards' edge, the spacing, 40px buttons, the 50px folded
+    // pill, in dark and in light; and board 3's states painted into a fixture column at 1440. Variant B (tight cards,
+    // loose groups): 6px inside a run with nothing drawn there, and a 1px --line-2 hairline in the middle of the 32px
+    // between groups, its pseudo node's box measured (DOM.getBoxModel), in the column, with the first group hidden and
+    // in the sheet the chip opens.
     'about: { run: donePid }', 'the widget chat holds two widgets docked under the finished run',
     'every card is 288px wide: the run cards, the docked cards and the loose cards', 'no open card has a height floor',
     'a long name shows two lines', "a docked card's left edge is its run card's left edge",
-    'the tie: a 1px line spans the 14px between a docked card and the card above, 31px in from their left edge',
-    "the tie's dots sit on the two borders it joins", 'the space between two runs is 32px, inside a run 14px',
+    'the space between two groups is 32px, inside a run 6px', 'no tie: no docked card or its head draws a ::before or ::after',
+    'one 1px hairline between each two shown groups, none above the first or below the last',
+    'each hairline is centred in the 32px: 16px under the group above, 15px over the next',
+    'each hairline is as wide as the cards, in --line-2', 'a hairline never takes the pointer',
+    'with the first group hidden, the next shown group draws no hairline',
+    'in the sheet, one hairline between each two shown groups, as wide as the cards', 'Escape closes the sheet',
+    'DOM.getBoxModel', '.chat-widgets-chip-open',
     "a one-line name's top is where the design puts it", 'every card button is 40px high', 'the folded run is a 50px pill',
     'widget states (board 3)', 'the detail is on its own line and ends in an ellipsis', "import('/chat/run-card-view.mjs')", "import('/chat/widget-card.mjs')",
     "setAttribute('data-theme','light')", "mode === 'column'"]) {
     assert.ok(src.includes(needle), needle);
   }
   assert.ok(!src.includes('--hide-scrollbars'), 'the proof needs classic scrollbars drawn');
+  // The tie left (variant B): no check reads its line or its dots, and inside a run is 6px.
+  for (const gone of ["the tie's dots", '31px in from their left edge', 'inside a run 14px']) assert.ok(!src.includes(gone), gone);
   // Only an Auto run reads the human-in-the-loop switch: on a saved workflow it never took the run past Clarify.
   assert.ok(!src.includes('humanInLoop'), 'the proof answers the mock run; it does not lean on humanInLoop');
   assert.doesNotMatch(src, /\.(?:chat|ask)-rc[ .-]/, 'no proof waits for the large run card (C18)');

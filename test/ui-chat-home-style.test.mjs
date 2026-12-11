@@ -22,8 +22,8 @@ test('tokens only: no hex colour, no colour function, no coloured left-edge line
   const rules = block().replace(/\/\*[\s\S]*?\*\//g, '');
   assert.doesNotMatch(rules, /#[0-9a-fA-F]{3,8}\b/);
   assert.doesNotMatch(rules, /\brgba?\(|\bhsla?\(|(?<![-\w])(?:white|black)(?![-\w])/i);
-  // The section runs to the stylesheet's end, so it holds the chat's run groups too: the tie between a run's cards is a
-  // 1px box (chat/chat-run-cards.css), no left edge.
+  // The section runs to the stylesheet's end, so it holds the chat's run groups and the hairline between groups too:
+  // neither draws a left edge.
   assert.doesNotMatch(rules, /border-left/);
 });
 

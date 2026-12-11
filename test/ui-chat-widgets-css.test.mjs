@@ -2,10 +2,11 @@
 // square cards of the redesign, 2026-12-09): where it sits in parts.json, tokens only on the grey scale with the one
 // accent, the column's width and top, the head and the scrollbar that run on past it, the card's look and its rise, its
 // segments, its marks and its buttons, the sheet over the page and the chip above the message box (the tighter cards,
-// 2026-12-11: as tall as what they hold).
+// 2026-12-11: as tall as what they hold), and the hairline between groups (variant B, tight cards, loose groups, 2026-12-11).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { cssRules } from './helpers/css-rules.mjs';
 import { SIDEBAR_PIECES, SHADOW_PIECES, cutPiece } from '../tools/extension-css.mjs';
@@ -607,14 +608,14 @@ test('css: the chip is one 52px pill capped at the text column, its button a 40p
   assert.match(style, /\.chat-dock > \.ask-composer > \*\{pointer-events:auto;\}/);
 });
 
-test('css: the space between runs is the column\'s 32px gap: no rule of this part names a run group', () => {
-  assert.match(body('.chat-widgets'), /(?:^|;)gap:32px;/, 'between two runs, and between a run and a loose card');
+test('css: the space between groups is the column\'s 32px gap (a run, or a loose card: a group of one): no rule of this part names a run group', () => {
+  assert.match(body('.chat-widgets'), /(?:^|;)gap:32px;/, 'between two runs, a run and a loose card, or two loose cards');
   assert.deepEqual(RULES.filter((r) => r.sel.includes('.chat-run-group')).map((r) => r.sel), [], 'inside a run, its own gap (chat-run-cards.css)');
-  assert.match(style.match(/\.chat-run-group\{[^}]*\}/)[0], /[;{]gap:14px;/, 'inside a run');
+  assert.match(style.match(/\.chat-run-group\{[^}]*\}/)[0], /[;{]gap:6px;/, 'inside a run');
   assert.match(body('.chat-widget'), /(?:^|;)margin:0 9px;/);
 });
 
-test('css: a card\'s shadow fits the room around it: no layer passes the 9px at a card\'s sides (the column clips there), the 12px over the first card, the space between two runs or the space under the last', () => {
+test('css: a card\'s shadow fits the room around it: no layer passes the 9px at a card\'s sides (the column clips there), the 12px over the first card, the space between two groups or the space under the last; inside a run the next card\'s halo stops at the card above', () => {
   // Top-level layers of the token: `x y blur [spread] colour`, the colour a light-dark() pair (both modes).
   const layers = [];
   let depth = 0;
@@ -639,10 +640,88 @@ test('css: a card\'s shadow fits the room around it: no layer passes the 9px at 
     assert.ok(y + blur + spread <= gap, `${l}: ${y + blur + spread}px under the card, ${gap}px to the next run`);
     assert.ok(y + blur + spread <= bottom, `${l}: ${y + blur + spread}px under the card, ${bottom}px under the last`);
   }
-  // Inside a run the gap is 14px, so the shadow runs under the next card: every docked card is positioned and later in
-  // the tree, so it paints over the shadow of the card above (D14). The sheet keeps the column's room under the last.
+  // Inside a run the gap is 6px, so most of the shadow runs under the next card: every docked card is positioned and
+  // later in the tree, so it paints over the shadow of the card above (D14). Its own halo reaches up no further than the
+  // 6px, to the edge of the card above. The sheet keeps the column's room under the last.
   const runs = cssRules(readFileSync('ui/public/chat/chat-run-cards.css', 'utf8'));
-  assert.match(runs.find((r) => r.sel === '.chat-run-group' && r.media === '').body, /(?:^|;)gap:14px;/);
+  assert.match(runs.find((r) => r.sel === '.chat-run-group' && r.media === '').body, /(?:^|;)gap:6px;/);
+  const runGap = Number(runs.find((r) => r.sel === '.chat-run-group' && r.media === '').body.match(/(?:^|;)gap:(\d+)px;/)[1]);
+  for (const l of layers) {
+    const [y, blur, spread] = l.match(/^0 (\d+)px (\d+)px(?: (-?\d+)px)? /).slice(1).map((v) => Number(v || 0));
+    assert.ok(blur + spread - y <= runGap, `${l}: ${blur + spread - y}px over the next card, ${runGap}px to the card above`);
+  }
   assert.match(runs.find((r) => r.sel === '.chat-run-group > .chat-widget' && r.media === '').body, /(?:^|;)position:relative;/);
   assert.match(body('.chat-page[data-widgets-sheet="open"] .chat-widgets'), new RegExp(`(?:^|;)padding:\\d+px \\d+px ${bottom}px;`));
+});
+
+test('css: a 1px --line-2 hairline in the middle of the 32px between two groups, as wide as the cards; none above the first shown group or below the last; decoration only', () => {
+  const HOST = '.chat-widgets > :not([hidden]) ~ :not([hidden])';
+  const LOOSE = '.chat-widgets > :not([hidden]) ~ .chat-widget:not([hidden])::before';
+  const num = (b, prop) => {
+    const m = b.match(new RegExp(`(?:^|;)${prop}:(-?\\d+)px;`));
+    assert.ok(m, `${prop} in ${b}`);
+    return Number(m[1]);
+  };
+  // The holder is the line's containing block: every shown item with a shown item before it.
+  assert.match(body(HOST), /^position:relative;?$/);
+  const line = body(`${HOST}::before`);
+  for (const d of ["content:''", 'position:absolute', 'top:-16px', 'left:9px', 'right:9px', 'height:1px', 'background:var(--line-2)', 'pointer-events:none']) {
+    assert.match(line, new RegExp(`(?:^|;)${d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')};`), d);
+  }
+  // Insets, never a width: in the sheet the column is narrower and the line follows the cards.
+  assert.doesNotMatch(line, /(?:^|;)(?:width|border(?:-[a-z-]+)?|box-shadow|outline):/, 'a 1px box with a fill, as wide as its insets');
+  assert.match(body(LOOSE), /^top:-17px;left:-1px;right:-1px;?$/);
+  // Only these pseudo rules: the line is drawn above an item, never below one.
+  const pseudo = RULES.filter((r) => /::?(?:before|after)\b/.test(r.sel)).map((r) => r.sel);
+  assert.deepEqual(pseudo, [`${HOST}::before`, LOOSE]);
+  // The geometry, from the column's gap, the run group's side padding and the card's line.
+  const gap = num(body('.chat-widgets'), 'gap');
+  const runs = cssRules(readFileSync('ui/public/chat/chat-run-cards.css', 'utf8'));
+  const pad = Number(runs.find((r) => r.sel === '.chat-run-group' && r.media === '').body.match(/(?:^|;)padding:0 (\d+)px;/)[1]);
+  const border = Number(body('.chat-widget').match(/(?:^|;)border:(\d+)px solid /)[1]);
+  const h = num(line, 'height');
+  assert.equal(h, 1);
+  // A run group has no border: its padding box is its border box, so the insets are its side padding (the cards' edges).
+  assert.equal(num(line, 'left'), pad);
+  assert.equal(num(line, 'right'), pad);
+  // A loose card's padding box is 1px inside its line: the line runs from its outer edge to its outer edge.
+  assert.equal(num(body(LOOSE), 'left'), -border);
+  assert.equal(num(body(LOOSE), 'right'), -border);
+  const above = { group: gap + num(line, 'top'), card: gap + num(body(LOOSE), 'top') + border };
+  const below = { group: -num(line, 'top') - h, card: -(num(body(LOOSE), 'top') + border) - h };
+  assert.deepEqual(above, { group: 16, card: 16 }, '16px under the item above');
+  assert.deepEqual(below, { group: 15, card: 15 }, '15px over its own item');
+  assert.ok(Math.abs(above.group - below.group) <= 1, 'centred in the gap, to within the 1px line');
+  // Which items hold a line (H) and which take the loose card's numbers (L), with hidden items: the selectors are the
+  // part's own rules', read above.
+  const H = pseudo[0].replace(/::before$/, '');
+  const L = pseudo[1].replace(/::before$/, '');
+  const { window } = new JSDOM('<!doctype html><body></body>');
+  const doc = window.document;
+  const column = (kids) => {
+    const aside = doc.createElement('aside');
+    aside.className = 'chat-widgets';
+    for (const k of kids) {
+      const el = doc.createElement(k.startsWith('group') ? 'div' : 'section');
+      el.className = k.startsWith('group') ? 'chat-run-group' : 'chat-widget';
+      if (k.endsWith('[hidden]')) el.hidden = true;
+      aside.append(el);
+    }
+    doc.body.replaceChildren(aside);
+    return [...aside.children];
+  };
+  const T = true, F = false;
+  const TABLE = [
+    [['group', 'group', 'card', 'card'], [F, T, T, T], [F, F, T, T]],
+    [['group[hidden]', 'group', 'card'], [F, F, T], [F, F, T]],
+    [['card[hidden]', 'card[hidden]', 'card'], [F, F, F], [F, F, F]],
+    [['group', 'card[hidden]', 'card'], [F, F, T], [F, F, T]],
+    [['group', 'group', 'card[hidden]'], [F, T, F], [F, F, F]],
+  ];
+  for (const [kids, h2, l2] of TABLE) {
+    const els = column(kids);
+    assert.deepEqual(els.map((e) => e.matches(H)), h2, `${kids.join(', ')}: the holders`);
+    assert.deepEqual(els.map((e) => e.matches(L)), l2, `${kids.join(', ')}: the loose cards' lines`);
+  }
+  window.close();
 });

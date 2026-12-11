@@ -13,9 +13,10 @@
 // finished run shows two run groups above the widgets, the working one first, the conversation keeps 480px, and the
 // head's Widgets button folds it to the chip above the composer and back. Two widgets docked under the finished run
 // (the tighter cards, 2026-12-11), in dark and in a light pass: every card is 288px wide and has no height floor, a long
-// name takes two lines, a one-line name sits where the design puts it, a docked card's left edge is its run card's, the
-// tie (a 1px line and a dot on each border) spans the 14px between them, 32px between runs, 40px buttons, a 50px folded
-// pill; and at 1440 a gallery of board 3's states, painted by the real painters into a fixture column.
+// name takes two lines, a one-line name sits where the design puts it, a docked card's left edge is its run card's, 6px
+// inside a run with nothing between the cards, 32px between groups with a 1px --line-2 hairline measured in its middle
+// (and in the sheet), 40px buttons, a 50px folded pill; and at 1440 a gallery of board 3's states, painted by the real
+// painters into a fixture column.
 // The Chat home: the heading's top at 22% of the home's own height (22–28% of the content area), the stack top-aligned
 // and still across the feature tabs, no stacking context or containing block on the home, the same band at #design (the
 // home with Your designs open), the composer's menu fitting under it at its cap, and no home stack in the 360/440 px side column. The feature
@@ -468,8 +469,7 @@ try {
     return true;
   };
   // The cards beside a chat (the tighter cards): each card's box, floor, corner, name and shown buttons; each run group's
-  // box, its run card and its docked cards, with the tie drawn on them (the card's ::before is the line, its head's
-  // ::before and ::after the dots: read from their computed boxes against the card's padding box, the head being static).
+  // box, its run card and its docked cards; the loose cards' boxes.
   const STACK = `(() => {
     const col = document.querySelector('[data-chat-page] > .chat-widgets');
     if (!col) return null;
@@ -484,19 +484,10 @@ try {
         minH: cs.minHeight, corner: px(cs.borderTopLeftRadius), btns,
         name: name ? name.textContent : '', nameTop: nb ? nb.t - b.t : null, lines: nb && lh ? Math.round(nb.h / lh) : 0, ...b };
     };
-    const tie = (e) => {
-      const s = getComputedStyle(e), b = R(e);
-      const pb = { l: b.l + px(s.borderLeftWidth), t: b.t + px(s.borderTopWidth) };
-      const pseudo = (el, which) => { const p = el ? getComputedStyle(el, which) : null; return !p || p.content === 'none' || p.display === 'none' ? null : p; };
-      const box = (p) => (p ? { l: pb.l + px(p.left), r: pb.l + px(p.left) + px(p.width), t: pb.t + px(p.top), b: pb.t + px(p.top) + px(p.height),
-        events: p.pointerEvents, borders: px(p.borderTopWidth) + px(p.borderLeftWidth), shadow: p.boxShadow } : null);
-      const head = e.querySelector(':scope > .chat-widget-head');
-      return { line: box(pseudo(e, '::before')), up: box(pseudo(head, '::before')), down: box(pseudo(head, '::after')), after: !!pseudo(e, '::after') };
-    };
     const groups = [...col.querySelectorAll(':scope > .chat-run-group')].filter(shown).map((g) => {
       const rc = g.querySelector(':scope > section.chat-run-card');
       return { ...R(g), card: rc ? card(rc) : null,
-        docked: [...g.querySelectorAll(':scope > section.chat-widget')].filter(shown).map((e) => ({ ...card(e), ...tie(e) })) };
+        docked: [...g.querySelectorAll(':scope > section.chat-widget')].filter(shown).map(card) };
     });
     return { mode: document.querySelector('[data-chat-page]').dataset.widgets, scheme: getComputedStyle(document.documentElement).colorScheme,
       cards: [...col.querySelectorAll('section.chat-run-card, section.chat-widget')].filter(shown).map(card),
@@ -511,6 +502,101 @@ try {
   // its 50px pill (15px).
   const NAME_TOP = { open: 15, run: 17 };
   const nameTopOf = (c) => (c.kind === 'run' && !c.folded ? NAME_TOP.run : NAME_TOP.open);
+  // The hairline between groups (variant B, tight cards, loose groups, 2026-12-11): each shown child of the column with a
+  // shown one before it draws a 1px --line-2 line as its ::before. jsdom has no pseudo box, and one computed from the
+  // pseudo's own top and left is arithmetic: here the line is MEASURED, its pseudo node's box from the box model
+  // (DOM.getBoxModel), as the column's children's are. A box Chrome cannot give is null (a pseudo node with no box is a
+  // box of NaN: there, and failing every measure); every check fails on either, never skips.
+  const COLUMN = '[data-chat-page] > .chat-widgets';
+  const quadRect = (q) => ({ l: Math.min(q[0], q[2], q[4], q[6]), r: Math.max(q[0], q[2], q[4], q[6]), t: Math.min(q[1], q[3], q[5], q[7]), b: Math.max(q[1], q[3], q[5], q[7]) });
+  const boxOf = async (nodeId) => { try { return quadRect((await send('DOM.getBoxModel', { nodeId })).model.border); } catch { return null; } };
+  const NO_BOX = { l: NaN, r: NaN, t: NaN, b: NaN };
+  const hairlines = async () => {
+    const { root } = await send('DOM.getDocument', { depth: -1, pierce: true });
+    const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: COLUMN });
+    const find = (n) => { if (n.nodeId === nodeId) return n; for (const k of n.children || []) { const f = find(k); if (f) return f; } return null; };
+    const col = nodeId ? find(root) : null;
+    if (!col) return null;
+    const attrs = (n) => { const a = n.attributes || [], o = {}; for (let i = 0; i < a.length; i += 2) o[a[i]] = a[i + 1]; return o; };
+    const is = (n, c) => !!n && ` ${attrs(n).class || ''} `.includes(` ${c} `);
+    const kids = (n) => (n.children || []).filter((k) => k.nodeType === 1);
+    const pseudo = (n, type) => (n && n.pseudoElements || []).find((p) => p.pseudoType === type) || null;
+    const lineOf = async (n, type) => { const p = pseudo(n, type); return p ? (await boxOf(p.nodeId)) || NO_BOX : null; };
+    const items = [], docked = [];
+    for (const n of kids(col)) {
+      const kind = is(n, 'chat-run-group') ? 'group' : is(n, 'chat-widget') ? 'card' : 'other';
+      const box = await boxOf(n.nodeId);
+      // The cards' edges: a group's run card, a loose card's own box.
+      const edge = kind === 'group' ? kids(n).find((k) => k.localName === 'section' && is(k, 'chat-run-card')) : kind === 'card' ? n : null;
+      const eb = !edge ? null : edge === n ? box : await boxOf(edge.nodeId);
+      items.push({ kind, hidden: 'hidden' in attrs(n), box, cardL: eb ? eb.l : null, cardR: eb ? eb.r : null,
+        before: await lineOf(n, 'before'), after: await lineOf(n, 'after') });
+      for (const d of kind === 'group' ? kids(n).filter((k) => k.localName === 'section' && is(k, 'chat-widget')) : []) {
+        const head = kids(d).find((k) => is(k, 'chat-widget-head'));
+        docked.push({ before: !!pseudo(d, 'before'), after: !!pseudo(d, 'after'), headBefore: !!pseudo(head, 'before'), headAfter: !!pseudo(head, 'after') });
+      }
+    }
+    // The box model and getBoundingClientRect must agree before a box is pressed with elementFromPoint.
+    const rects = await ev(`[...document.querySelector(${JSON.stringify(COLUMN)}).children].map((e) => { const r = e.getBoundingClientRect(); return [r.left, r.top]; })`);
+    const domVsRect = Math.max(0, ...items.map((it, i) => (it.hidden ? 0 : !it.box || !rects[i] ? Infinity
+      : Math.max(Math.abs(it.box.l - rects[i][0]), Math.abs(it.box.t - rects[i][1])))));
+    return { items, docked, domVsRect };
+  };
+  // In the page: --line-2 in the current theme (a scratch div in the column, removed at once) and each child's ::before
+  // colour.
+  const LINE_COLOURS = `(() => {
+    const col = document.querySelector(${JSON.stringify(COLUMN)}); if (!col) return null;
+    const probe = document.createElement('div'); probe.style.background = 'var(--line-2)'; col.append(probe);
+    const line2 = getComputedStyle(probe).backgroundColor; probe.remove();
+    return { line2, colours: [...col.children].map((e) => getComputedStyle(e, '::before').backgroundColor) };
+  })()`;
+  // What a press on each line's middle reaches: the column, never the line (pointer-events:none). The column scrolls, so
+  // each holder is brought to the column's middle and its line measured again there; the column's scroll comes back.
+  const lineHits = async (h) => {
+    const hits = [];
+    const top = await ev(`document.querySelector(${JSON.stringify(COLUMN)})?.scrollTop ?? 0`);
+    try {
+      for (let i = 0; i < h.items.length; i += 1) {
+        if (h.items[i].hidden || !h.items[i].before) continue;
+        await ev(`(() => { const col = document.querySelector(${JSON.stringify(COLUMN)}); const e = col && col.children[${i}]; if (!e) return 0;
+          col.scrollTop += e.getBoundingClientRect().top - (col.getBoundingClientRect().top + col.clientHeight / 2); return 1; })()`);
+        await settle('hairline hit');
+        const again = await hairlines();
+        const b = again && again.items[i] ? again.items[i].before : null;
+        const x = b ? (b.l + b.r) / 2 : NaN, y = b ? (b.t + b.b) / 2 : NaN;
+        // The scrolled read's box model must still agree with getBoundingClientRect before its box is pressed.
+        hits.push(Number.isFinite(x) && Number.isFinite(y) && again.domVsRect <= 0.5
+          && await ev(`document.elementFromPoint(${x}, ${y}) === document.querySelector(${JSON.stringify(COLUMN)})`));
+      }
+    } finally {
+      await ev(`(() => { const col = document.querySelector(${JSON.stringify(COLUMN)}); if (col) col.scrollTop = ${Number(top) || 0}; return 1; })()`);
+      await settle('hairline hit back');
+    }
+    return hits;
+  };
+  /** One verdict over a hairline read, for the column and the sheet: `lines` is how many shown items hold a line. */
+  const lineVerdict = (h, reads, hits) => {
+    const shown = h.items.map((it, i) => ({ ...it, i })).filter((it) => !it.hidden);
+    const holders = shown.slice(1);
+    const one = (b) => !!b && near(b.b - b.t, 1, 0.01);
+    return { lines: holders.length,
+      count: shown.length >= 2 && shown[0].before === null && holders.every((it) => one(it.before)) && h.items.every((it) => it.after === null) && h.domVsRect <= 0.5,
+      centred: holders.length > 0 && holders.every((it, k) => one(it.before) && !!shown[k].box && !!it.box
+        && near(it.before.t - shown[k].box.b, 16, 0.5) && near(it.box.t - it.before.b, 15, 0.5)),
+      wide: holders.length > 0 && holders.every((it) => one(it.before) && it.cardL != null && it.cardR != null
+        && near(it.before.l, it.cardL, 0.5) && near(it.before.r, it.cardR, 0.5)),
+      colour: !!reads && holders.length > 0 && holders.every((it) => reads.colours[it.i] === reads.line2),
+      pointer: holders.length > 0 && hits.length === holders.length && hits.every((x) => x === true) };
+  };
+  /** Measure the hairlines where the column is now; null with no column. */
+  const lineRead = async () => {
+    const h = await hairlines();
+    if (!h) return null;
+    const reads = await ev(LINE_COLOURS);
+    const hits = await lineHits(h);
+    return { h, v: lineVerdict(h, reads, hits), detail: JSON.stringify({ items: h.items, domVsRect: h.domVsRect, reads, hits }) };
+  };
+  const FIRST_GROUP = `document.querySelector(${JSON.stringify(COLUMN + ' > .chat-run-group')})`;
   const stackChecks = async (w, theme) => {
     const tag = `${w}px widgets, ${theme}`;
     await until(STACK_READY, 10000);
@@ -540,24 +626,37 @@ try {
     const [d0, d1] = g.docked;
     check(`${tag}: a docked card's left edge is its run card's left edge`, g.docked.every((d) => near(d.l, g.card.l, 0.5) && near(d.r, g.card.r, 0.5)),
       JSON.stringify({ card: [g.card.l, g.card.r], docked: g.docked.map((d) => [d.l, d.r]) }));
-    // The tie: from the card above's lower edge to this card's upper edge, 1px wide, 31px in from their left edge.
-    const above = [g.card, d0];
-    const lineOk = (d, i) => !!d.line && !d.after && near(d.line.l - d.l, 31, 0.5) && near(d.line.r - d.line.l, 1, 0.01)
-      && near(d.line.t, above[i].b, 0.5) && near(d.line.b, d.t, 0.5) && d.line.events === 'none' && d.line.borders === 0 && d.line.shadow === 'none';
-    check(`${tag}: the tie: a 1px line spans the 14px between a docked card and the card above, 31px in from their left edge`,
-      g.docked.every(lineOk), JSON.stringify(g.docked.map((d, i) => ({ d: [d.l, d.t], above: above[i].b, line: d.line, after: d.after }))));
-    // Each dot's centre on the middle of the 1px border it sits on (the card above's lower line, this card's upper line),
-    // and on the line's own middle.
-    const mid = (b) => ({ x: (b.l + b.r) / 2, y: (b.t + b.b) / 2 });
-    const dotsOk = (d, i) => !!d.up && !!d.down && !!d.line && [d.up, d.down].every((x) => near(x.r - x.l, 5, 0.01) && near(x.b - x.t, 5, 0.01)
-      && near(mid(x).x, mid(d.line).x, 0.5) && x.events === 'none' && x.borders === 0)
-      && near(mid(d.up).y, above[i].b - 0.5, 0.5) && near(mid(d.down).y, d.t + 0.5, 0.5);
-    check(`${tag}: the tie's dots sit on the two borders it joins`, g.docked.every(dotsOk),
-      JSON.stringify(g.docked.map((d, i) => ({ up: d.up && mid(d.up), down: d.down && mid(d.down), line: d.line && mid(d.line), above: above[i].b, top: d.t }))));
+    // Groups by space: 32px between two groups (run and run, run and loose card, two loose cards), 6px inside a run.
     const [g0, g1] = s.groups;
-    const gaps = { runs: g1.t - g0.b, toLoose: s.loose.length ? s.loose[0].t - g1.b : null, inRun: [d0.t - g.card.b, d1.t - d0.b] };
-    check(`${tag}: the space between two runs is 32px, inside a run 14px`,
-      near(gaps.runs, 32, 0.5) && gaps.toLoose != null && near(gaps.toLoose, 32, 0.5) && gaps.inRun.every((x) => near(x, 14, 0.5)), JSON.stringify(gaps));
+    const gaps = { runs: g1.t - g0.b, toLoose: s.loose.length ? s.loose[0].t - g1.b : null, loose: s.loose.length > 1 ? s.loose[1].t - s.loose[0].b : null,
+      inRun: [d0.t - g.card.b, d1.t - d0.b] };
+    check(`${tag}: the space between two groups is 32px, inside a run 6px`, near(gaps.runs, 32, 0.5) && gaps.toLoose != null && near(gaps.toLoose, 32, 0.5)
+      && gaps.loose != null && near(gaps.loose, 32, 0.5) && gaps.inRun.every((x) => near(x, 6, 0.5)), JSON.stringify(gaps));
+    const r = await lineRead();
+    if (!r) { check(`${tag}: the hairlines are measured`, false, 'no .chat-widgets'); return; }
+    // Nothing is drawn inside a run: no docked card and no head of one has a pseudo node.
+    check(`${tag}: no tie: no docked card or its head draws a ::before or ::after`,
+      r.h.docked.length >= 2 && r.h.docked.every((d) => !d.before && !d.after && !d.headBefore && !d.headAfter), JSON.stringify(r.h.docked));
+    // The seed's four shown items (the two run groups, the loose Plan and Notes) hold three lines.
+    check(`${tag}: one 1px hairline between each two shown groups, none above the first or below the last`, r.v.count && r.v.lines === 3, r.detail);
+    check(`${tag}: each hairline is centred in the 32px: 16px under the group above, 15px over the next`, r.v.centred, r.detail);
+    check(`${tag}: each hairline is as wide as the cards, in --line-2`, r.v.wide && r.v.colour, r.detail);
+    check(`${tag}: a hairline never takes the pointer`, r.v.pointer, r.detail);
+    // A hidden first item draws nothing and takes no gap, and the first SHOWN item then draws no line. The column never
+    // writes a group's hidden (widgets-column.mjs), so nothing undoes the probe before it is put back.
+    let hid = null;
+    try {
+      await ev(`(() => { const g = ${FIRST_GROUP}; if (g) g.hidden = true; return 1; })()`);
+      await settle(`${tag} first group hidden`);
+      hid = await hairlines();
+    } finally {
+      await ev(`(() => { const g = ${FIRST_GROUP}; if (g) g.hidden = false; return 1; })()`);
+      await settle(`${tag} first group shown`);
+    }
+    const left = hid ? hid.items.filter((it) => !it.hidden) : [];
+    check(`${tag}: with the first group hidden, the next shown group draws no hairline`, !!hid && hid.items[0].hidden && left.length === 3
+      && left[0].kind === 'group' && left[0].before === null && left.slice(1).every((it) => it.kind === 'card' && !!it.before && near(it.before.b - it.before.t, 1, 0.01)),
+      JSON.stringify(hid));
   };
   // Board 3's states (the tighter cards), at 1440 in dark and in light: the real painters (chat/run-card-view.mjs,
   // chat/widget-card.mjs) paint fixture cards into a fixture column the real stylesheet styles, three columns side by side.
@@ -773,11 +872,29 @@ try {
         // be captured before the composer under it is drawn again, so the shot waits that frame out.
         await sleep(250); await settle(`${w} ${t} chip`);
         await shot(`${LABEL}-${t}-${w}-chip.png`);
+        // The sheet (C11, D14): the chip's press opens the same aside over the page (min(320px, 88%) wide), and its
+        // hairlines follow its cards there; Escape closes it (the panel's onDocKeydown) and the chip stays.
+        const chipAt = await ev(`(() => { const b = document.querySelector('[data-chat-page] .chat-widgets-chip-open'); if (!b || !b.getClientRects().length) return null;
+          const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+        if (chipAt) {
+          await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: chipAt.x, y: chipAt.y, button: 'left', clickCount: 1 });
+          await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: chipAt.x, y: chipAt.y, button: 'left', clickCount: 1 });
+        }
+        const sheetOpen = !!chipAt && await until(`document.querySelector('[data-chat-page]').dataset.widgetsSheet === 'open'`);
+        await settle(`${w} ${t} sheet`); await sleep(250); await settle(`${w} ${t} sheet`);
+        const sr = sheetOpen ? await lineRead() : null;
+        check(`${w}px ${t}: in the sheet, one hairline between each two shown groups, as wide as the cards`,
+          !!sr && sr.v.count && sr.v.lines === 3 && sr.v.centred && sr.v.wide && sr.v.colour && sr.v.pointer, sr ? sr.detail : JSON.stringify({ chipAt, sheetOpen }));
+        await shot(`${LABEL}-${t}-${w}-sheet.png`);
+        for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
+        const sheetShut = await until(`!document.querySelector('[data-chat-page]').dataset.widgetsSheet`);
+        await settle(`${w} ${t} sheet closed`);
+        check(`${w}px ${t}: Escape closes the sheet`, sheetOpen && sheetShut, JSON.stringify({ sheetOpen, sheetShut }));
         const back = await pressToggle() && await until(`document.querySelector('[data-chat-page]').dataset.widgets === 'column'`);
         await settle(`${w} ${t} column`);
         const w2 = await ev(WIDGETS);
         check(`${w}px ${t}: a second press brings the column back`, !!back && w2.mode === 'column' && near(w2.take, 320, 0.5) && !w2.chip, JSON.stringify(w2));
-        // The light pass: the same cards, the same rules, drawn in light (the tie is --cwg-mid in both).
+        // The light pass: the same cards, the same rules, drawn in light (the hairline is --line-2 in both).
         await ev(`document.documentElement.setAttribute('data-theme','light'); 1`);
         await settle(`${w} ${t} light`); await sleep(250); await settle(`${w} ${t} light`);
         await stackChecks(w, 'light');

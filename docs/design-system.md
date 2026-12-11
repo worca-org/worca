@@ -19,7 +19,7 @@ a `color-mix()` recipe used twice is a named token (`--btn-hover`, `--red-tint`,
 | violet | `--violet*` | Labs only (the merged status dot, a list row's merged glyph `.status-ring.is-merged` with the word beside it `.runs-pr.is-word.is-merged`, the merged run orb and the run page route's merged circle `.rd-route-dot.is-merged` and merged words `.rd-fact-tx.is-merged` are the named exceptions, as is workflow tests' "Can be checked exactly" line under a criterion `.wft-crit-meta.is-exact` and the "Worca suggests" box `.wft-sugg` with its tag `.wft-sugg-tag`, and the "Can be checked exactly" pill `.wft-exact` in Compare by criterion (an exact check, without AI), the run status line's merged fill `.rl[data-tone="merged"] .rl-ink` and the group card's merged line of runs `.rl-runs[data-tone="merged"]` (its fill and its current dot); the Marketplace chat kind tile and dot follow its kind colours, › Marketplace exceptions) | sources, "Official", policy, a badge, a chart series |
 | ask blue | `--ask`, `--ask-bg`, `--ask-ink`, `--ask-disc` | asks: the line of runs' dot, pill and badge, and the `?` disc of a group card and the Runs-tab rail (blue, design 2026-12) | any other surface (blue information is `--blue*`) |
 | slate | `--slate*` | neutral metadata: a source, "Official", policy (`.badge.slate`) | a state |
-| widget orange | `--cwg-accent`, `--cwg-on-accent`, `--cwg-accent-ink`, `--cwg-accent-text`, `--cwg-accent-bg`; the greys `--cwg-fill`, `--cwg-mid`, `--cwg-ink-3` | the cards beside a chat (› Chat widgets): what happens now (a working mark, the step's bubble, the main button), with the greys for a second button, a piece's total, the tie between a run's cards and quiet text | any other surface; a done or failed state (grey and ink there) |
+| widget orange | `--cwg-accent`, `--cwg-on-accent`, `--cwg-accent-ink`, `--cwg-accent-text`, `--cwg-accent-bg`; the greys `--cwg-fill`, `--cwg-mid`, `--cwg-ink-3` | the cards beside a chat (› Chat widgets): what happens now (a working mark, the step's bubble, the main button), with the greys for a second button, a piece's total and quiet text | any other surface; a done or failed state (grey and ink there) |
 Status-dot exceptions: peach = working (it pulses), violet = merged. They are the dots only, never a badge.
 Working and needs you must read as two states at dot size; `--peach` stays one orange.
 Surfaces: `--panel` page, `--surface` raised, `--field` field and tint fill; `--line` dividers, `--line-2` control borders.
@@ -75,7 +75,7 @@ corner is the chat widget cards' own (› Chat widgets), by exact selector and n
 chat (`.chat-run-group`) has no corner: it draws no outline. Dots, avatars, spinners, radios and switch
 knobs may be round; the switch track is a pill. The run page's status line
 (`.rl-`) also draws its track, fills, bubble, task cells and round chip as pills (an open question for the owner), and
-the chat widget cards draw their buttons, bars, round marks, the tie's dots, a folded run and the chip as pills (a
+the chat widget cards draw their buttons, bars, round marks, a folded run and the chip as pills (a
 selector that starts with a class of the widget column's own). A
 highlighted list row (selected, Needs you) takes the 6px corner and drops its own divider, like a sidebar nav item.
 
@@ -715,8 +715,13 @@ carries `data-widgets="column"`. It then takes 320px beside the conversation (`W
 scrollbar. Its ground is the conversation's own (`--panel`: no tray of another colour behind the cards, the owner's
 call, 2026-12-09), so a card is `--panel` too and a 1px `--line-2` line draws its shape;
 it scrolls on its own and starts under the chat head's 52px row: 12px above the first group,
-24px below the last and 32px between two runs, or a run and a loose card (the column's gap: space sets one run apart,
-and it holds a card's shadow). A loose card sits 9px in (`margin: 0 9px`), so it is
+24px below the last and 32px between two groups: two runs, a run and a loose card, or two loose cards (a loose card is a
+group of one; the column's gap: space sets one group apart, and it holds a card's shadow), with a 1px `--line-2`
+hairline in its middle. The hairline is the `::before` of each shown item that has a shown item before it
+(`.chat-widgets > :not([hidden]) ~ :not([hidden])`, which positions the item): 16px under the item above and 15px over
+its own, as wide as the cards (9px in at the column's sides; a loose card's runs from its outer edge to its outer edge).
+It never appears above the first shown item or below the last, and it is decoration only: no DOM, no focus stop,
+`pointer-events: none`. This is variant B, "Tight cards, loose groups", the owner's design (2026-12-11). A loose card sits 9px in (`margin: 0 9px`), so it is
 288px wide, as a run's own card and every card docked under it are (below). The run groups come first, then the loose cards in their stored order;
 the browser never sorts them.
 Beside the column the chat head runs on over it, to the page's right edge, and the conversation's scrollbar sits at
@@ -728,13 +733,11 @@ Run groups (chat flow C11, `ui/public/chat/chat-run-cards.css`): every run the c
 tracks, each run of a run sequence it started; `GET /api/ask/threads/:id/follows`, going first, then the three newest
 that ended) is `div.chat-run-group[role=group]`, named by the run's title: no outline, no fill, no shadow and no head
 of its own (the dotted outline left, 2026-12-07; the title above the card left with the square cards, 2026-12-09: the
-run's name is the card's top row; no project line, since a chat works in one project). It is its cards, 9px in at the sides and 14px apart, every
-one 288px wide. The tie links them (the tighter cards, 2026-12-11, board 2's "A · Tie"): across the 14px between a
-docked card and the card above runs a 1px `--cwg-mid` line, 31px in from their left edge, with a 5px `--cwg-mid` dot
-centred on each of the two borders it meets. The docked card draws the line (`::before`) and its head the two dots
-(`::before`, `::after`), placed against the card: no DOM, no border, never in the pointer's way; a hidden card is
-`display: none` and draws none. The card's shadow reaches about 19px under it, so inside a run it runs under the next
-card, which is positioned and later in the tree and paints over it. A group is always
+run's name is the card's top row; no project line, since a chat works in one project). It is its cards, 9px in at the
+sides and 6px apart, every one 288px wide, with nothing drawn between them (variant B, 2026-12-11: the tie that linked
+them, board 2's "A · Tie", left). The card's shadow reaches about 19px under it, so inside a run most of it runs under
+the next card, which is positioned and later in the tree and paints over it; the next card's halo reaches 6px up, to
+the edge of the card above and no further. A group is always
 one run: a run sequence is never a group, each of its runs is one. A group has no ×: it
 leaves when the run leaves the follows. Inside: the run's card first, then each widget about that run (its `about`, or
 the one run all its rows are bound to; a widget about a whole run sequence is about several runs and stays loose), each
@@ -793,8 +796,8 @@ A card (`section.chat-widget`, named by its title) is a square tile, a look of i
 (folded or not, docked or loose), and as tall as what it holds: no card has a height floor, and the column never
 measures a card. It casts one soft shadow, `--shadow-widget` (the owner's call, 2026-12-10; on `.chat-widget` and
 `.chat-run-card` by exact selector and nowhere else): a light halo around the card and a deeper layer under it. Each
-layer ends 9px from the card's sides, where the column clips, and about 19px under the card; the 32px between two runs
-and the 24px under the last hold it, and inside a run the next card covers it. A folded card casts the same one. One
+layer ends 9px from the card's sides, where the column clips, and about 19px under the card; the 32px between two
+groups and the 24px under the last hold it, and inside a run (6px) the next card covers it. A folded card casts the same one. One
 accent, orange, means now (`--cwg-accent`: a working mark, a segment at
 work, the main button); done is grey, failed is ink, and no card uses green, amber or red: the words say the state.
 It has no title above it. Its head is an `h3`

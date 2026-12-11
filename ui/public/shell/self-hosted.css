@@ -135,8 +135,7 @@
      --cwg-accent fills what happens now (a working mark, the step's bubble, the primary button), with --cwg-on-accent on it;
      --cwg-accent-ink is the large accent word (Needs you) and the lines removed; --cwg-accent-text the small accent text on
      --cwg-accent-bg (a pressed button); --cwg-fill the raised grey of a second button; --cwg-mid a piece's total, a dashed
-     ring, a paused knob and the tie between a run's cards; --cwg-ink-3 the quiet text (4.5:1 on --panel in both modes,
-     which --ink-3 is not in light). */
+     ring and a paused knob; --cwg-ink-3 the quiet text (4.5:1 on --panel in both modes, which --ink-3 is not in light). */
   --cwg-accent:light-dark(#F26B3A,#F26B3A);--cwg-on-accent:light-dark(#1B0E07,#1B0E07);--cwg-accent-ink:light-dark(#D9480F,#F26B3A);
   --cwg-accent-text:light-dark(#B03A0A,#F47A4A);--cwg-accent-bg:light-dark(#FBE2D6,#3B2114);
   --cwg-fill:light-dark(#F1F1EF,#262626);--cwg-mid:light-dark(#8F8F8F,#707070);--cwg-ink-3:light-dark(#707070,#8A8A8A);

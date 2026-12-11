@@ -1,24 +1,18 @@
 /* Chat flow C11, C12: the runs a chat follows, in the widget column (docs/design-system.md › Chat widgets; the square
-   cards of the redesign, 2026-12-09; the tighter cards, 2026-12-11). Each followed run is a group with no outline, fill,
-   corner or head of its own: it holds the run's card (chat/run-card-view.mjs) and the widgets about that run, 9px in at
-   the sides and 14px apart, every card 288px wide. The card is a widget card: --panel with a 1px --line-2 line, the one
-   large corner (--r-widget), the cards' soft shadow (--shadow-widget), as tall as what it holds. Its top row is the run's
-   name (the fold button), the chevron and the clock; then the state on one line (the word and its quiet detail), the
-   facts, what the run waits on, the run page's own status line in the cards' colours, and at its foot who works, the
-   newest file as a quiet row and the actions as 40px pills. One accent (--cwg-accent) means now; done is grey, failed
-   is ink. Its checks are cells of their own (.chat-cells): the status line's .rl-cell is scoped to .rl. Tokens only. */
-.chat-run-group{flex:none;display:flex;flex-direction:column;gap:14px;padding:0 9px;}
-/* The tie (the tighter cards, D1): a run's cards are linked across the 14px between them by a 1px --cwg-mid line at
-   x=31px and a 5px dot centred on each border it meets. The docked card draws the line (::before); its head, which is
-   not positioned, draws the two dots, placed against the card (the upper on the card above's line, the lower on its
-   own). Offsets are the padding box's, 1px inside the card's line. No border, no box inside a card, never in the
-   pointer's way. A hidden card is display:none and draws none. The docked card is positioned and later in the tree, so
-   it paints over the shadow of the card above (D14). */
+   cards of the redesign, 2026-12-09; the tighter cards, 2026-12-11; variant B, tight cards, loose groups, 2026-12-11).
+   Each followed run is a group with no outline, fill, corner or head of its own: it holds the run's card
+   (chat/run-card-view.mjs) and the widgets about that run, 9px in at the sides and 6px apart, with nothing drawn between
+   them, every card 288px wide. The card is a widget card: --panel with a 1px --line-2 line, the one large corner
+   (--r-widget), the cards' soft shadow (--shadow-widget), as tall as what it holds. Its top row is the run's name (the
+   fold button), the chevron and the clock; then the state on one line (the word and its quiet detail), the facts, what
+   the run waits on, the run page's own status line in the cards' colours, and at its foot who works, the newest file as
+   a quiet row and the actions as 40px pills. One accent (--cwg-accent) means now; done is grey, failed is ink. Its
+   checks are cells of their own (.chat-cells): the status line's .rl-cell is scoped to .rl. Tokens only. */
+.chat-run-group{flex:none;display:flex;flex-direction:column;gap:6px;padding:0 9px;}
+/* A docked widget is as wide as the run's card: no inset. It is positioned and later in the tree, so it paints over the
+   shadow of the card above (D14). That shadow reaches about 19px under the card, so most of it lies under the next card
+   and 6px of it shows in the gap; the next card's halo reaches 6px up, to the edge of the card above and no further. */
 .chat-run-group > .chat-widget{margin:0;position:relative;}
-.chat-run-group > .chat-widget::before{content:'';position:absolute;left:30px;top:-15px;width:1px;height:14px;background:var(--cwg-mid);pointer-events:none;}
-.chat-run-group > .chat-widget > .chat-widget-head::before,.chat-run-group > .chat-widget > .chat-widget-head::after{content:'';position:absolute;left:28px;width:5px;height:5px;border-radius:var(--r-pill);background:var(--cwg-mid);pointer-events:none;}
-.chat-run-group > .chat-widget > .chat-widget-head::before{top:-18px;}
-.chat-run-group > .chat-widget > .chat-widget-head::after{top:-3px;}
 .chat-run-card{flex:none;display:flex;flex-direction:column;min-width:0;box-sizing:border-box;padding:16px 18px;border:1px solid var(--line-2);border-radius:var(--r-widget);background:var(--panel);box-shadow:var(--shadow-widget);color:var(--ink);}
 /* C12: the name takes two lines at most. The row and the fold align to the top, so the chevron, the clock, the mark and
    the short word stay on a long name's first line: the 13px name and the 12px clock on its 18px line, the 14px chevron
