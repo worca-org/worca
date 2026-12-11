@@ -6178,7 +6178,7 @@ export class RunHarness extends EventEmitter {
   /**
    * Run on the source branch (branch.sameAsSource): fast-forward the member's source to the hidden
    * branch this run committed on — only for a `done` run whose work committed (D4). Records
-   * branchRecord.mergeBack ({ merged:true, sha, commits, at } | { merged:false, kind, reason, at }) and
+   * branchRecord.mergeBack ({ merged:true, sha, commits, at } | { merged:false, kind, reason, at, sha? }) and
    * returns true when the source now holds the work (the caller then deletes the hidden branch).
    * false, recording nothing, for every other run. Never throws: a throw in the teardown loop would
    * skip its final _persist.
@@ -6188,11 +6188,14 @@ export class RunHarness extends EventEmitter {
     if (!branchRecord || branchRecord.sameAsSource !== true || this._isWorkspaceScan() || this._isTestTry()) return false;
     const source = branchRecord.source;
     const at = new Date().toISOString();
+    let to = '';                                   // the hidden branch's tip, once read
     const notMerged = async (kind, reason, paths = null, holder = null) => {
       // paths: the worktree(s) holding the source checked out (kind in-use): the banner's commands run there.
       // holder: the run whose Worca checkout that worktree is (checkout.mjs fastForwardSource), so the page can name it.
-      branchRecord.mergeBack = { merged: false, kind, reason, at, ...(Array.isArray(paths) && paths.length ? { paths } : {}),
-        ...(holder ? { holder } : {}) };
+      // sha: the tip left unmerged. Once the branch is gone, its being on the source is what "landed by hand" means
+      // (git-info landedOnSource); branch.commit misses commits teardown did not make.
+      branchRecord.mergeBack = { merged: false, kind, reason, at, ...(to ? { sha: to } : {}),
+        ...(Array.isArray(paths) && paths.length ? { paths } : {}), ...(holder ? { holder } : {}) };
       this._log('worktree', 'warn', `${key}: not merged back into ${source} (${kind}): ${reason}`);
       if (this.pipeline) {
         await appendAudit(this.pipeline.dir, `Not merged back into \`${source}\` (\`${key}\`): ${reason}. The work stays on \`${info.branch}\`.`).catch(() => {});
@@ -6205,7 +6208,7 @@ export class RunHarness extends EventEmitter {
       // is that dir's own HEAD.
       const dir = resolve(this.memberByKey.get(key)?.projectDir || this.projectDir);
       const tip = await this._git(['rev-parse', '--verify', '--quiet', `refs/heads/${info.branch}^{commit}`], { cwd: dir, ignoreAbort: true });
-      const to = tip.ok ? tip.stdout.trim() : '';
+      to = tip.ok ? tip.stdout.trim() : '';
       if (this.state.status !== 'done') {
         // A run that ended before committing anything left nothing behind: the source already holds all of it
         // (merged, 0 commits), so no "not merged back" warning and the caller drops the empty hidden branch.

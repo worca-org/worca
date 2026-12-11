@@ -195,6 +195,21 @@ export async function commitsAhead(projectDir, source, feature, { timeout = 0 } 
 const aheadCache = new Map();
 
 /**
+ * A run's own branch has landed on its source (local refs only, no fetch): while the branch exists, it is not
+ * ahead of the source; once it is gone, its recorded tip `sha` is an ancestor of the source. A tip the source
+ * does not hold (deleted unmerged) has not landed. A gone branch with no recorded tip (a record from before
+ * mergeBack.sha, whose teardown made no commit) cannot be checked, so it reads as landed, as it did before the tip
+ * was recorded. Check out and the run page's settled merge back share this rule.
+ */
+export async function landedOnSource(projectDir, { feature, source, sha = null } = {}) {
+  if (!projectDir || !feature || !source) return false;
+  if (await branchExists(projectDir, feature)) return (await commitsAhead(projectDir, source, feature)) === 0;
+  if (sha == null || sha === '') return true;
+  if (typeof sha !== 'string' || !/^[0-9a-f]{7,64}$/i.test(sha)) return false;
+  return (await _run('git', ['merge-base', '--is-ancestor', sha, `refs/heads/${source}`], { cwd: projectDir })).ok;
+}
+
+/**
  * Parse `git diff --name-status -M` rows. `head` omitted -> diff base vs working tree.
  * Rename/copy rows look like `R100\told\tnew`; status letter is the first char.
  * `pathspecs` (optional) are appended AFTER the bare '--' so callers can restrict
