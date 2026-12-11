@@ -1871,6 +1871,7 @@ function handleServerMessage(msg) {
 
   if (msg.type === 'run-pr-changed') {
     for (const fn of [...runPrListeners]) { try { fn(msg.pipelineId, msg.memberKey || null); } catch (e) { console.warn('run pr listener:', e); } }
+    if (askPanel) chatWidgetsHost.onFrame(msg);   // chat widgets fixes C2: the run's card beside a chat reads it again
     return;
   }
 
@@ -1882,6 +1883,7 @@ function handleServerMessage(msg) {
     const row = !msg.memberKey ? (state.historyAll || []).find((p) => p && p.id === msg.pipelineId) : null;
     if (row && row.pr && typeof row.pr === 'object') { row.pr.fixing = !!msg.fixing; updateNavCounts(); scheduleRunsPaint(); }
     chatRunCards?.refreshPipeline(msg.pipelineId);  // Shaper s5 (D23): the run's card re-reads its watch fact
+    if (askPanel) chatWidgetsHost.onFrame(msg);   // chat widgets fixes C2: the run's card beside a chat reads it again
     return;
   }
   // Shaper s5 (D16): a round of a run (Ask for changes, a Watch PR fix run) changed: its origin's card re-reads its
@@ -1918,6 +1920,7 @@ function handleServerMessage(msg) {
     else if (state.historyArchived !== null) state.historyArchived = null;
     gatherRunGroups();
     if (currentView() === 'stats') loadStatsView();
+    if (askPanel) chatWidgetsHost.onFrame(msg);   // chat widgets fixes C2: a settled run's card reads it again (after `settled`)
     return;
   }
   // A cost pause or a budget-key settings save moves spend/limits; the indicator
@@ -35574,7 +35577,7 @@ async function downloadRunArtifact(ctx, artifact) {
 
 // Chat P5 (CONTRACT §3): the Chat opens artifacts in this same popup. ask-panel reads chatDeps.openArtifact at call
 // time; chatDeps is P1's, declared at the top of this file beside askPanel, so it exists when this statement runs.
-chatDeps.openArtifact = (ref, artifact) => { openRunArtifactPopup(ref || {}, artifact); };
+chatDeps.openArtifact = (ref, artifact, list) => { openRunArtifactPopup(ref || {}, artifact, list); };   // `list`: the files ←/→ walk
 chatDeps.downloadArtifact = (ref, artifact) => downloadRunArtifact(ref || {}, artifact);   // P3: the no-project run card's Download
 // The chat files card (show_files, docs/show-files.md) opens its files in the same popup, over the attachment route.
 chatDeps.openFiles = ({ threadId, items, index = 0 }) => {
@@ -44338,7 +44341,7 @@ function chatPrefill(text) {
 const chatWidgetsHost = createChatWidgets({
   fetch: (...a) => fetch(...a), storage: localStorage, now: () => Date.now(), runStore: askRunStore,
   controls: chatRunControls,     // a followed run's card (chat flow C12): Resume, Create PR, and whether a PR host exists
-  openFile: (run, path) => chatDeps.openArtifact({ pipelineId: run }, { relPath: path }),
+  openFile: (run, path, list) => chatDeps.openArtifact({ pipelineId: run }, { relPath: path }, list),   // a run card's files (C8)
   openRun: (ref) => chatDeps.openRun(ref),
   openGroup: (id) => { askSide?.uncover?.(); location.hash = `#group/${encodeURIComponent(id)}`; },
   openAttachment: (threadId, att) => chatDeps.openFiles({ threadId, index: 0,

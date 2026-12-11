@@ -25,7 +25,15 @@ test('verify:chat-layout keeps its #959 checks', () => {
     "'.chat-widgets-toggle'", 'a press on the head\'s Widgets button folds the column to the chip',
     'the chip sits above the composer', 'a second press brings the column back',
     // Chat flow C18: a run in the conversation is one line.
-    'the run is one line, and no large run card is drawn', '.rpc-run-line .rpc-line[data-line="started"]']) {
+    'the run is one line, and no large run card is drawn', '.rpc-run-line .rpc-line[data-line="started"]',
+    // Chat widgets fixes (Task 9): two widgets docked under the finished run (a second write, once its id exists), the
+    // three heights, names on two lines, the docked stack's inset, line and spacing, in dark and in light.
+    'about: { run: donePid }', 'the widget chat holds two widgets docked under the finished run',
+    'every card that is not folded is as high as one of the three size tokens', 'none of the seeded cards is over Large',
+    'a long name shows two lines', "a docked card's left edge is 20px right of its run's card",
+    'the line runs unbroken from the first elbow to the second', 'the space between two runs is 44px, inside a run 20px',
+    "a one-line name's top is where the checkpoint put it", 'the elbow meets the card above it with no break',
+    "setAttribute('data-theme','light')", "mode === 'column'"]) {
     assert.ok(src.includes(needle), needle);
   }
   assert.ok(!src.includes('--hide-scrollbars'), 'the proof needs classic scrollbars drawn');

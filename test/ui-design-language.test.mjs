@@ -436,7 +436,7 @@ test('no bordered box inside a bordered card (B2)', () => {
   assert.match(ov.body, /border:0;/);
 });
 
-test('chat widgets: square cards (redesign 2026-12-09) — one soft shadow on the two card rules (--shadow-widget), a 1px line, the 36px corner, 340px at least, --panel on a --panel column, quiet 13px titles', () => {
+test('chat widgets: square cards (redesign 2026-12-09) — one soft shadow on the two card rules (--shadow-widget), a 1px line, the 36px corner, three heights (--h-widget-s/m/l), --panel on a --panel column, quiet 13px titles', () => {
   // docs/design-system.md › Chat widgets: the cards beside a chat have a look of their own, stated there and pinned here.
   const widget = ALL.filter((r) => splitTop(r.sel).some((s) => /\.chat-widgets?(?![\w-])|\.chat-widget-|\.chat-run-|\.chat-cells?(?![\w-])|\.chat-piece-/.test(s)));
   assert.ok(widget.length > 40, 'the part is in style.css');
@@ -449,11 +449,23 @@ test('chat widgets: square cards (redesign 2026-12-09) — one soft shadow on th
     const card = ALL.find((r) => r.sel === sel && !r.media);
     assert.match(card.body, /border-radius:var\(--r-widget\);/, sel);
     assert.match(card.body, /background:var\(--panel\);/, sel);
-    assert.match(card.body, /min-height:340px;/, sel);
+    assert.match(card.body, /(?:^|;)min-height:var\(--h-widget-s\);/, sel);
+    assert.doesNotMatch(card.body, /min-height:\d/, `${sel}: a token, never a number`);
     assert.match(card.body, /padding:23px 25px;/, sel);
     assert.match(card.body, /(?:^|;)border:1px solid var\(--line-2\);/, `${sel} is drawn by its line`);
     assert.match(card.body, /(?:^|;)box-shadow:var\(--shadow-widget\);/, `${sel} casts the cards' shadow`);
   }
+  // Three heights (C14, D13): Small, Medium and Large are root tokens; a card's data-size takes Medium or Large as its
+  // floor, never on a folded card (nor on a run's card with no facts yet).
+  const rootTokens = ALL.find((r) => r.sel === ':root').body;
+  for (const [s, px] of [['s', 136], ['m', 256], ['l', 408]]) assert.match(rootTokens, new RegExp(`--h-widget-${s}:${px}px;`), s);
+  const sizedRules = widget.filter((r) => r.sel.includes('[data-size='));
+  assert.deepEqual(sizedRules.map((r) => [r.sel, r.body.replace(/;$/, '')]), [
+    ['.chat-widget:not([data-folded])[data-size="m"]', 'min-height:var(--h-widget-m)'],
+    ['.chat-widget:not([data-folded])[data-size="l"]', 'min-height:var(--h-widget-l)'],
+    ['.chat-run-card:not([data-folded]):not([data-empty])[data-size="m"]', 'min-height:var(--h-widget-m)'],
+    ['.chat-run-card:not([data-folded]):not([data-empty])[data-size="l"]', 'min-height:var(--h-widget-l)'],
+  ]);
   assert.match(ALL.find((r) => r.sel === '.chat-widgets' && !r.media).body, /background:var\(--panel\);/, 'no ground of another colour behind the cards (the owner\'s call)');
   for (const sel of ['.chat-widget-title', '.chat-run-title']) {
     const title = ALL.find((r) => r.sel === sel && !r.media);

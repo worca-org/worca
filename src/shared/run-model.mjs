@@ -63,7 +63,7 @@ const SEQUENCE_OWNS = new Set(['ship', 'start-now', 'cancel']);
 
 // The pause reasons (src/core/failure-policy.mjs REASON) that ui/public/runs-list.mjs PAUSE_WORDS names, lower-cased.
 // Every other reason (error, recoverable, night_guardrail) and a person's own pause read plain "paused", as the list does.
-const PAUSE_WORD = Object.freeze({
+export const PAUSE_WORD = Object.freeze({
   usage_limit: 'usage limit', cost_pipeline: 'cost limit', cost_total: 'total budget', cost_pipeline_policy: 'team cap',
   cost_total_policy: 'team total', drain: 'restart',
 });
@@ -301,6 +301,8 @@ function workModeOf(r) {
   for (const x of [r.workMode, r.branch && typeof r.branch === 'object' ? r.branch.workMode : null]) if (RUN_MODES.has(x)) return x;
   return 'git';
 }
+/** A finished run whose teardown has not settled yet (chat widgets fixes C5). */
+const FINISHING = Object.freeze({ word: 'Finishing', line: 'Finishing' });
 /** A finished run with nothing to ship (Projects, any way): a Folder run lands its changes through its Apply bar
  *  ("Applied · 14 files changed"), a run without a project leaves only its files, a git run where git is missing
  *  (`gitChrome: false`) shows no git chrome, and a git run in one project that changed nothing has no branch left (its
@@ -344,7 +346,9 @@ export function runModel(run, opts = {}) {
   const unmerged = String(r.status || '') === 'done' && r.pendingQuestion == null ? notMergedBackOf(r, pr) : null;
   const state = watchNeeds || unmerged ? 'needs-you' : stateOf(r, quiet && pr && pr.needsYou ? { ...pr, needsYou: false } : pr);
   const mode = workModeOf(r);
-  const fin = state === 'ready' ? finishedWords(r, mode) : null;
+  // Chat widgets fixes C5: a finished run whose teardown has not settled (the chat card's `finishing`) says so and offers
+  // nothing yet, whatever its finished words would be once it settles.
+  const fin = state === 'ready' ? (r.finishing === true ? FINISHING : finishedWords(r, mode)) : null;
   const prUnknown = state === 'ready' && !fin && !pr && r.prUnknown === true;
   const prog = r.status ? runProgress(r, opts.memo || null) : null;
   const meta = RUN_STATES[state];

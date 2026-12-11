@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { paintPiece, clockText } from '../ui/public/chat/widget-pieces.mjs';
+import { paintPiece, clockText, MINUS, grouped } from '../ui/public/chat/widget-pieces.mjs';
 import { paintWidget } from '../ui/public/chat/widget-card.mjs';
 import { cssRules } from './helpers/css-rules.mjs';
 
@@ -134,6 +134,18 @@ test('pieces: changes, +added over −removed, a two-part bar under them, then t
   paintPiece(doc, el, { kind: 'changes', added: 3, removed: 40, files: 0 });
   assert.deepEqual([files.hidden, files.textContent], [false, '0 files'], 'no file touched is still a count');
   assert.deepEqual([add.hidden, del.hidden, bar.hasAttribute('data-empty')], [false, false, false]);
+});
+
+// Chat widgets fixes C5: the run card's change line writes its numbers as this picture does, from the same two exports.
+test('pieces: MINUS is the minus sign (U+2212) and grouped writes a number with commas, as the changes picture uses them', () => {
+  assert.equal(MINUS, '\u2212');
+  assert.equal(grouped(1204), '1,204');
+  assert.equal(grouped(0), '0');
+  assert.equal(grouped(12345678), '12,345,678');
+  const doc = fresh();
+  const el = host(doc);
+  paintPiece(doc, el, { kind: 'changes', added: 1204, removed: 318, files: 14 });
+  assert.deepEqual([...el.children[0].children].map((n) => n.textContent), [`+${grouped(1204)}`, `${MINUS}${grouped(318)}`]);
 });
 
 test('pieces: the clock says the time since, or until; until stops at 0:00', () => {

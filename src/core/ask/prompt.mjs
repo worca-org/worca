@@ -339,7 +339,8 @@ export function renderWebSection(web, { engine = 'claude', composer = false } = 
 }
 
 /** Chat flow C17: what the chat says about the runs it follows. Appended right after the Widgets section, under the same
- *  switch: every run a chat follows has its card beside the chat, so the chat does not repeat it and offers the next step. */
+ *  switch: every run a chat follows has its card beside the chat, so the chat does not repeat it and offers the next step.
+ *  Chat widgets fixes C11: the card picks one file by a rule, so a set of files the person wants is the chat's widget. */
 export function renderRunsSection() {
   return [
     '## Runs you started',
@@ -348,6 +349,7 @@ export function renderRunsSection() {
     "- A run's question is on its own card in the chat. Only the person answers it.",
     '- When a run ends, say in one or two sentences what it produced or why it stopped, then offer the one next step that fits and is not on its card already: building the plans it wrote, a fix for what failed, the follow-up the person asked for. Offer it as a widget button, or as a card with confirm.',
     "- A widget about one run names it with about, so it sits with that run's card.",
+    "- The card shows one file the run wrote, picked by a simple rule. When the person asked for certain files, or the run's result is a set of files, list them yourself in a widget about that run, one row per file that opens it. The card then shows no file of its own.",
   ].join('\n');
 }
 

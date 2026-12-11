@@ -29,12 +29,14 @@ function projectOfRow(row) {
   return isNoProjectKey(row.project_key) ? null : metaName(row.project_key);
 }
 
-/** A link's stored run: its title, status and project, or null while it has no row (or its row was deleted). */
+/** A link's stored run: its title, status and project; `{ gone: true }` once its row is archived or deleted (the chat
+ *  stops following it; a restore brings it back); null while it has no row. */
 function runOf(link) {
   const id = link && typeof link.pipelineId === 'string' ? link.pipelineId : '';
   if (!PIPELINE_ID_RE.test(id)) return null;
   const row = findPipelineRowById(id);
-  if (!row || row.deleted_at) return null;
+  if (!row) return null;
+  if (row.deleted_at || row.archived_at) return { gone: true };
   return { title: row.title || '', status: row.status || '', project: projectOfRow(row) };
 }
 

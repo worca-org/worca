@@ -39,10 +39,12 @@ const get = async (path, headers = {}) => {
   const res = await fetch(`${base}${path}`, { headers: { connection: 'close', ...headers } });
   return { status: res.status, body: await res.json().catch(() => null) };
 };
-const pipeline = (id, { title, status, projectKey = 'web-app-0a0b0c0d', workspaceKey = null, workspaceName = null, deleted = false }) => {
-  prepare(`INSERT INTO pipelines (id, project_key, workspace_key, target, title, status, started_at, workspace_meta, deleted_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, projectKey, workspaceKey, workspaceKey ? 'workspace' : 'project', title, status,
-    new Date().toISOString(), workspaceName ? JSON.stringify({ workspaceName }) : null, deleted ? new Date().toISOString() : null);
+const pipeline = (id, { title, status, projectKey = 'web-app-0a0b0c0d', workspaceKey = null, workspaceName = null, deleted = false,
+  archived = false }) => {
+  prepare(`INSERT INTO pipelines (id, project_key, workspace_key, target, title, status, started_at, workspace_meta, deleted_at, archived_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, projectKey, workspaceKey, workspaceKey ? 'workspace' : 'project', title, status,
+    new Date().toISOString(), workspaceName ? JSON.stringify({ workspaceName }) : null, deleted ? new Date().toISOString() : null,
+    archived ? new Date().toISOString() : null);
 };
 const FOLLOW_KEYS = ['at', 'cardId', 'ended', 'key', 'kind', 'liveId', 'origin', 'project', 'run', 'sequence', 'title'];
 
@@ -80,17 +82,22 @@ test('GET follows: C10\'s shape: card, tracked, workspace and no-project runs, a
   assert.equal(by['run:3c4d5e6f'].title, 'Scratch');
 });
 
-test('GET follows: a deleted row reads as no row; a live run is not ended', async () => {
+test('GET follows: a deleted or an archived row is not listed; a link with no row yet is; a live run is not ended', async () => {
   const id = store.createThread({ title: 'chat' }).id;
   pipeline('5e6f7081', { title: 'Gone', status: 'running', deleted: true });
   pipeline('6f708192', { title: 'Going', status: 'running' });
+  pipeline('708192a3', { title: 'Archived', status: 'done', archived: true });
   store.linkRun(id, { runId: 'live-5', pipelineId: '5e6f7081', status: 'running', origin: 'track' });
   store.linkRun(id, { runId: 'live-6', pipelineId: '6f708192', status: 'running', origin: 'track' });
+  store.linkRun(id, { runId: 'live-7', pipelineId: '708192a3', status: 'done', origin: 'track' });
+  store.linkRun(id, { runId: 'live-9', pipelineId: '92a3b4c5', status: 'running', origin: 'track' });
   const entry = { id: 'live-6', pipelineId: '6f708192', kind: 'run', status: 'running', orch: {}, events: [] };
   mod.runs.set('live-6', entry);
   try {
     const { follows } = (await get(`/api/ask/threads/${id}/follows`)).body;
-    assert.deepEqual(follows.map((f) => [f.key, f.ended, f.title]), [['run:6f708192', false, 'Going'], ['run:5e6f7081', true, 'Run']]);
+    assert.deepEqual(follows.map((f) => [f.key, f.ended, f.title]).sort(),
+      [['run:6f708192', false, 'Going'], ['run:92a3b4c5', true, 'Run']]);
+    assert.equal(follows[0].key, 'run:6f708192', 'the live run first');
   } finally { mod.runs.delete('live-6'); }
 });
 

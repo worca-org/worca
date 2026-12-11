@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  stepOrderOf, stepStatesOf, toStepState, runFactsOf, stepFactsOf, fileFactsOf, groupFactsOf, taskEntryOf,
+  stepOrderOf, stepStatesOf, toStepState, runFactsOf, stepFactsOf, fileFactsOf, groupFactsOf, taskEntryOf, taskOfStepKey,
 } from '../src/shared/chat-widgets/facts.mjs';
 import { decorFromState } from '../ui/public/graph/run-decor.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -200,6 +200,15 @@ test('facts: a step with an expands input but no wire into it runs once', () => 
   assert.deepEqual(stepFactsOf(st, { tasks: [] }).find((s) => s.name === 'B'), { name: 'B', state: 'waiting', count: null, items: null });
   // The same step with its wire counts from the facts.
   assert.deepEqual(stepFactsOf({ ...st, stepper: NEUTRAL }, { tasks: [] })[1].count, { done: 0, total: 4 });
+});
+
+test('facts: taskOfStepKey names the task a file\'s step key is of; a step\'s own key and junk name none (C10)', () => {
+  assert.deepEqual(taskOfStepKey('x:n_plan:1:p1t1'), { node: 'n_plan', task: 'p1t1' });
+  assert.deepEqual(taskOfStepKey('x:n_plan:3:p2t4'), { node: 'n_plan', task: 'p2t4' }, 'any cycle');
+  assert.equal(taskOfStepKey('x:n_split:1'), null, 'a step\'s own key');
+  for (const junk of [null, undefined, '', 'p1t1', 'x:n_plan', 'x:n_plan:one:p1t1', 'y:n_plan:1:p1t1', 42, {}]) {
+    assert.equal(taskOfStepKey(junk), null, String(junk));
+  }
 });
 
 test('facts: taskEntryOf takes the node out of the execution id', () => {

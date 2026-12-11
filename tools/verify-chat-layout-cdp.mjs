@@ -11,7 +11,10 @@
 // is at least --chat-thumb-min long, proportional above that, inset at rest and wider on hover. A chat with two widgets
 // that follows two runs (plan 02, 02-3; chat flow C10-C12): the column takes 320px, the chat head and the conversation's scrollbar run on past it, a chat following one working and one
 // finished run shows two run groups above the widgets, the working one first, the conversation keeps 480px, and the
-// head's Widgets button folds it to the chip above the composer and back.
+// head's Widgets button folds it to the chip above the composer and back. Two widgets docked under the finished run
+// (chat widgets fixes C12-C14), in dark and in a light pass: every open card is one of the three heights and none is over
+// Large, a long name takes two lines, a one-line name sits where the checkpoint put it, a docked card stands 20px in
+// from its run's card, one line runs from the card above through both elbows, 44px between runs and 20px inside one.
 // The Chat home: the heading's top at 22% of the home's own height (22–28% of the content area), the stack top-aligned
 // and still across the feature tabs, no stacking context or containing block on the home, the same band at #design (the
 // home with Your designs open), the composer's menu fitting under it at its cap, and no home stack in the 360/440 px side column. The feature
@@ -181,13 +184,15 @@ try {
   const wg = store.createThread({ title: 'Layout: widgets' });
   store.appendMessage(wg.id, { role: 'user', text: 'Keep the plan beside the chat.' });
   store.appendMessage(wg.id, { role: 'assistant', status: 'done', text: 'Two cards beside the chat.' });
-  const wgIn = checkWidgetInput({ widgets: [
+  const WG_LOOSE = [
     { id: 'plan', title: 'Plan', rows: [{ label: 'Split the work', state: 'done' }, { label: 'Review the split', state: 'ask' }] },
     { id: 'notes', title: 'Notes', rows: [{ label: 'Keep the API stable' }, { label: 'Page with a cursor', value: 'later' }] },
-  ] });
+  ];
+  const wgIn = checkWidgetInput({ widgets: WG_LOOSE });
   if (wgIn.ok) writeWidgetList(wg.id, wgIn.widgets);
   const wgDoc = readWidgetDoc(wg.id);
-  const wgCount = wgDoc && Array.isArray(wgDoc.widgets) ? wgDoc.widgets.length : 0;
+  // The loose ones: the two widgets docked under the finished run come in a second write, once that run's id exists.
+  const wgCount = wgDoc && Array.isArray(wgDoc.widgets) ? wgDoc.widgets.filter((x) => !x.about).length : 0;
   check('the widget chat holds two widgets', wgCount === 2, JSON.stringify(wgDoc));
   if (wgCount < 2) await shutdown(1);
   // The widget chat also follows two runs (chat flow C10-C12), each its own run group above the widgets: the mock run
@@ -225,6 +230,19 @@ try {
   if (!donePid) await shutdown(1);
   store.linkRun(wg.id, { runId, pipelineId, status: 'running' });
   store.linkRun(wg.id, { runId: finished.runId, pipelineId: donePid, status: 'done' });
+  // Two widgets about the finished run (chat widgets fixes D11-D12): the column docks them under its card, 20px in and
+  // joined to it by one line, and they stay shown though the run's end folded its card. The first one's name is longer
+  // than its line (two lines, D10). The loose two are written again with them: the list is written whole.
+  const DOCKED_LONG = 'Check the login copy on every error page';
+  const wgDocked = checkWidgetInput({ widgets: [...WG_LOOSE,
+    { id: 'copy', title: DOCKED_LONG, about: { run: donePid }, rows: [{ label: 'Wrong password', state: 'done' }, { label: 'Locked account', state: 'ask' }] },
+    { id: 'follow-up', title: 'Follow-ups', about: { run: donePid }, rows: [{ label: 'Ship the copy', value: 'next' }, { label: 'Tell support', value: 'later' }] },
+  ] });
+  if (wgDocked.ok) writeWidgetList(wg.id, wgDocked.widgets);
+  const wgDoc2 = readWidgetDoc(wg.id);
+  const wgDockedCount = wgDoc2 && Array.isArray(wgDoc2.widgets) ? wgDoc2.widgets.filter((x) => x.about && x.about.run === donePid).length : 0;
+  check('the widget chat holds two widgets docked under the finished run', wgDocked.ok && wgDockedCount === 2, JSON.stringify(wgDocked.ok ? wgDoc2 : wgDocked.errors));
+  if (wgDockedCount < 2) await shutdown(1);
 
   // ---- chrome + cdp (verify-run-monitor-cdp.mjs). Scrollbars stay drawn: the proof measures classic ones.
   profile = await mkdtemp(path.join(tmpdir(), 'worca-chatlayout-profile-'));
@@ -448,6 +466,95 @@ try {
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', clickCount: 1 });
     return true;
   };
+  // The cards beside a chat (chat widgets fixes C12-C14): each card's box, size and name; each run group's box, its run
+  // card and its docked cards, with the line drawn beside them (the elbow ::before, the run-on ::after: 1px left borders,
+  // read from their computed boxes against the card's padding box).
+  const STACK = `(() => {
+    const col = document.querySelector('[data-chat-page] > .chat-widgets');
+    if (!col) return null;
+    const px = (v) => parseFloat(v) || 0;
+    const R = (e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height }; };
+    const shown = (e) => !e.hidden && e.getClientRects().length > 0;
+    const cs = getComputedStyle(col);
+    const card = (e) => {
+      const name = e.querySelector(':scope > :is(.chat-run-top, .chat-widget-head) :is(.chat-run-name, .chat-widget-name)');
+      const b = R(e), nb = name ? R(name) : null, lh = name ? px(getComputedStyle(name).lineHeight) : 0;
+      return { kind: e.matches('.chat-run-card') ? 'run' : 'widget', folded: e.hasAttribute('data-folded'), empty: e.hasAttribute('data-empty'),
+        size: e.dataset.size || null, name: name ? name.textContent : '', nameTop: nb ? nb.t - b.t : null, lines: nb && lh ? Math.round(nb.h / lh) : 0, ...b };
+    };
+    const line = (e) => {
+      const s = getComputedStyle(e), b = R(e);
+      const pb = { l: b.l + px(s.borderLeftWidth), t: b.t + px(s.borderTopWidth), b: b.b - px(s.borderBottomWidth) };
+      const pseudo = (which) => { const p = getComputedStyle(e, which); return p.content === 'none' || p.display === 'none' ? null : p; };
+      const be = pseudo('::before'), af = pseudo('::after');
+      return { before: be ? { x: pb.l + px(be.left), r: pb.l + px(be.left) + px(be.width), t: pb.t + px(be.top), b: pb.t + px(be.top) + px(be.height) } : null,
+        after: af ? { x: pb.l + px(af.left), t: pb.t + px(af.top), b: pb.b - px(af.bottom) } : null };
+    };
+    const corner = (e) => { const s = getComputedStyle(e), b = R(e);
+      const tl = px(s.borderTopLeftRadius), bl = px(s.borderBottomLeftRadius), br = px(s.borderBottomRightRadius);
+      return bl * Math.min(1, b.h / ((tl + bl) || 1), b.w / ((bl + br) || 1)); };
+    const groups = [...col.querySelectorAll(':scope > .chat-run-group')].filter(shown).map((g) => {
+      const rc = g.querySelector(':scope > section.chat-run-card');
+      return { ...R(g), card: rc ? { ...card(rc), corner: corner(rc) } : null,
+        docked: [...g.querySelectorAll(':scope > section.chat-widget')].filter(shown).map((e) => ({ ...card(e), ...line(e) })) };
+    });
+    return { mode: document.querySelector('[data-chat-page]').dataset.widgets, scheme: getComputedStyle(document.documentElement).colorScheme,
+      sizes: ['s', 'm', 'l'].map((k) => px(cs.getPropertyValue('--h-widget-' + k))),
+      cards: [...col.querySelectorAll('section.chat-run-card, section.chat-widget')].filter(shown).map(card),
+      loose: [...col.querySelectorAll(':scope > section.chat-widget')].filter(shown).map(R), groups };
+  })()`;
+  // Every shown card has its facts and its size: an empty run card or an unsized open card is still being painted.
+  const STACK_READY = `(() => { const col = document.querySelector('[data-chat-page] > .chat-widgets'); if (!col) return false;
+    const cards = [...col.querySelectorAll('section.chat-run-card, section.chat-widget')].filter((e) => !e.hidden && e.getClientRects().length);
+    return cards.length > 0 && cards.every((e) => !e.hasAttribute('data-empty') && (e.hasAttribute('data-folded') || !!e.dataset.size)); })()`;
+  // Where a one-line name's top sits in its card (C12), as measured on the checkpoint (095496445, every head centred; this
+  // proof run there with --root and --report-only): an open card's name 27px under the card's top (1px line, 23px padding,
+  // the 18px line 3px down in the 24px head), a folded run card's 23px (its 20px line centred in the 66px row). No folded
+  // widget is seeded, so none is measured.
+  const NAME_TOP = { open: 27, run: 23 };
+  const stackChecks = async (w, theme) => {
+    const tag = `${w}px widgets, ${theme}`;
+    await until(STACK_READY, 10000);
+    const s = await ev(STACK);
+    if (!s) { check(`${tag}: the widgets column is drawn`, false, 'no .chat-widgets'); return; }
+    check(`${tag}: the column stays in column mode`, s.mode === 'column', JSON.stringify({ mode: s.mode }));
+    if (theme === 'light') check(`${tag}: the light pass draws in light`, s.scheme === 'light', s.scheme);
+    const open = s.cards.filter((c) => !c.folded && !c.empty);
+    const L = s.sizes[2];
+    check(`${tag}: every card that is not folded is as high as one of the three size tokens (±1px)`,
+      s.sizes.every((x) => x > 0) && open.length >= 3 && open.every((c) => s.sizes.some((x) => near(c.h, x, 1))),
+      JSON.stringify({ sizes: s.sizes, off: open.filter((c) => !s.sizes.some((x) => near(c.h, x, 1))).map((c) => ({ name: c.name, size: c.size, h: c.h })) }));
+    check(`${tag}: none of the seeded cards is over Large`, s.cards.every((c) => c.h <= L + 1),
+      JSON.stringify(s.cards.filter((c) => c.h > L + 1).map((c) => ({ name: c.name, h: c.h }))));
+    const long = s.cards.find((c) => c.name === DOCKED_LONG);
+    check(`${tag}: a long name shows two lines`, !!long && long.lines === 2, JSON.stringify(long || s.cards.map((c) => c.name)));
+    const off = s.cards.filter((c) => c.lines === 1 && !(c.folded && c.kind === 'widget'))
+      .map((c) => ({ name: c.name, at: c.nameTop, want: c.folded ? NAME_TOP.run : NAME_TOP.open, h: c.h }));
+    check(`${tag}: a one-line name's top is where the checkpoint put it`, off.length >= 3 && off.every((c) => near(c.at, c.want, 0.5)),
+      JSON.stringify(off.filter((c) => !near(c.at, c.want, 0.5))));
+    const g = s.groups.find((x) => x.docked.length === 2);
+    check(`${tag}: the finished run's group holds its two docked cards, the working run's none`,
+      s.groups.length === 2 && !!g && s.groups.filter((x) => x.docked.length).length === 1, JSON.stringify(s.groups.map((x) => ({ card: x.card && x.card.name, docked: x.docked.map((d) => d.name) }))));
+    if (!g || !g.card) return;
+    const [d0, d1] = g.docked;
+    check(`${tag}: a docked card's left edge is 20px right of its run's card`, g.docked.every((d) => near(d.l - g.card.l, 20, 0.5)),
+      JSON.stringify({ card: g.card.l, docked: g.docked.map((d) => d.l) }));
+    const xs = [d0.before && d0.before.x, d0.after && d0.after.x, d1.before && d1.before.x];
+    check(`${tag}: under a run with two docked cards the line runs unbroken from the first elbow to the second`,
+      !!d0.before && !!d0.after && !!d1.before && !d1.after && xs.every((x) => near(x, xs[0], 0.5))
+        && d0.after.t <= d0.before.b + 0.5 && d1.before.t <= d0.after.b + 0.5 && d1.before.b > d1.before.t
+        && g.docked.every((d) => near(d.before.r, d.l, 0.5)),
+      JSON.stringify(g.docked.map((d) => ({ l: d.l, t: d.t, b: d.b, before: d.before, after: d.after }))));
+    // The elbow starts on the card above's edge where its rounded corner crosses the line's x (C13): at or above it.
+    const dx = d0.before ? d0.before.x + 0.5 - g.card.l : 0, r = g.card.corner;
+    const edgeY = dx >= r ? g.card.b : g.card.b - r + Math.sqrt(Math.max(0, r * r - (r - dx) * (r - dx)));
+    check(`${tag}: the elbow meets the card above it with no break`, !!d0.before && d0.before.t <= edgeY + 0.5 && d0.before.t >= g.card.t,
+      JSON.stringify({ elbowTop: d0.before && d0.before.t, edge: edgeY, card: { t: g.card.t, b: g.card.b, corner: r }, dx }));
+    const [g0, g1] = s.groups;
+    const gaps = { runs: g1.t - g0.b, toLoose: s.loose.length ? s.loose[0].t - g1.b : null, inRun: [d0.t - g.card.b, d1.t - d0.b] };
+    check(`${tag}: the space between two runs is 44px, inside a run 20px`,
+      near(gaps.runs, 44, 0.5) && gaps.toLoose != null && near(gaps.toLoose, 44, 0.5) && gaps.inRun.every((x) => near(x, 20, 0.5)), JSON.stringify(gaps));
+  };
   let n = 0;
   for (const w of WIDTHS) {
     for (const [t, id, ready] of THREADS) {
@@ -539,6 +646,7 @@ try {
         check(`${w}px ${t}: a chat following one working and one finished run shows two run groups first, the working one open, the finished one folded`,
           w0.groups.length === 2 && w0.groups[0].first && w0.groups.every((g) => g.card) && !w0.groups[0].folded && w0.groups[1].folded, JSON.stringify(w0.groups));
         check(`${w}px ${t}: the conversation keeps at least 480px beside the widgets`, w0.convoW >= 480, JSON.stringify(w0));
+        await stackChecks(w, 'dark');
         const pressed = await pressToggle();
         const folded = pressed && await until(`document.querySelector('[data-chat-page]').dataset.widgets === 'chip'`);
         await settle(`${w} ${t} chip`);
@@ -556,6 +664,12 @@ try {
         await settle(`${w} ${t} column`);
         const w2 = await ev(WIDGETS);
         check(`${w}px ${t}: a second press brings the column back`, !!back && w2.mode === 'column' && near(w2.take, 320, 0.5) && !w2.chip, JSON.stringify(w2));
+        // The light pass: the same cards, the same rules, drawn in light (C13's line is --line-2 in both).
+        await ev(`document.documentElement.setAttribute('data-theme','light'); 1`);
+        await settle(`${w} ${t} light`); await sleep(250); await settle(`${w} ${t} light`);
+        await stackChecks(w, 'light');
+        await shot(`${LABEL}-${t}-${w}-light.png`);
+        await ev(`document.documentElement.setAttribute('data-theme','dark'); 1`);
       }
       if (t === 'cards') {
         // Scroll up the way a reader does (a wheel over the transcript), so the panel unpins and shows the pill.

@@ -200,6 +200,7 @@
   --r-lg:12px;              /* the chat composer shell, the raised chat cards (.rpc-card), the run page's cards (.rov-card, .rov-strip) and every card beside a chat: the widget column's and its run cards (.chat-run-card), the live strip (.chat-live-strip) */
   --r-pill:999px;           /* switch tracks, the run status line (.rl-: track, fills, bubble, cells, round chip) and the chat widget cards' pills (buttons, bars, the file row, a folded run, the chip) */
   --r-widget:36px;          /* a chat widget card and a followed run's card (.chat-widget, .chat-run-card): the one large corner */
+  --h-widget-s:136px;--h-widget-m:256px;--h-widget-l:408px;   /* the three heights of those cards (Small, Medium, Large; chat/widget-size.mjs CARD_HEIGHTS): a card takes the smallest that holds it */
   --r-card:var(--r-md);
   --r-ctrl:var(--r-sm);
   --scrollbar-w:10px;        /* the width in shell/scrollbars.css; the Chat transcript has its own (--chat-scrollbar-w, chat/chat-shell.css) */

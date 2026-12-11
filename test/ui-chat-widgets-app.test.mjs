@@ -9,6 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootChat, ok, fail, pageOf, hello, liveRun, esc, click } from './helpers/chat-panel-boot.mjs';
+import { moment } from './helpers/run-line-fixtures.mjs';
 
 const TID = 'ask_0000c0de';
 const chatRow = { id: TID, title: 'Widgets', createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} };
@@ -24,8 +25,18 @@ test('app: a chat\'s stored widget shows in the column beside the conversation',
   let stored = { rev: 1, widgets: [PLANS], folded: [], hidden: [], holds: {} };
   let hideFails = false;
   let followed = [];
+  // Chat widgets fixes: a run the tab does not hold, read over REST, and the files it wrote.
+  const PID2 = 'd4e5f6a7';
+  const PID2_FILES = [
+    { kind: 'plan', stepKey: 'x:n_plan:1:p1t1', nodeId: 'n_plan', cycle: 1, relPath: 'p1t1-plan.md', bytes: 10, createdAt: 1 },
+    { kind: 'plan', stepKey: 'x:n_plan:1:p1t2', nodeId: 'n_plan', cycle: 1, relPath: 'p1t2-plan.md', bytes: 10, createdAt: 2 },
+  ];
   const arms = (href, opts = {}) => {
     const path = href.split('?')[0];
+    if (path === `/api/ask/runs/${PID2}`) {
+      return ok({ state: { id: PID2, title: 'Fix the login', projectKey: 'app-0001', target: 'project', ...moment(7) }, live: null, extras: null });
+    }
+    if (path === `/api/runs/${PID2}/artifacts`) return ok({ artifacts: PID2_FILES, truncated: false });
     if (path === `/api/ask/threads/${TID}/follows`) return ok({ follows: followed });
     if (opts.method === 'POST' && path.startsWith(`/api/ask/threads/${TID}/widgets/`)) return hideFails ? fail(500, { error: 'disk full' }) : ok({ ok: true });
     if (path === `/api/ask/threads/${TID}/widgets`) return ok(stored);
@@ -236,4 +247,43 @@ test('app: a chat\'s stored widget shows in the column beside the conversation',
   ctx.dispatch({ type: 'run-groups-changed' });
   await wait400();
   assert.equal(followGets(), reads + 1, 'run-groups-changed: the follows are read again');
+
+  // Chat widgets fixes C2: app.js hands `run-pr-changed`, `pr-watch-changed` and `pipelines-changed` to the column, and a
+  // followed run's card reads its run again on each (C3). The run is one the tab does not hold: its card is the REST read.
+  const FOLLOW2 = { key: `run:${PID2}`, kind: 'run', run: PID2, liveId: null, sequence: null, title: 'Fix the login', project: 'worca',
+    origin: 'track', cardId: null, ended: true, at: '2026-12-05T11:00:00.000Z' };
+  followed = [FOLLOW, FOLLOW2];
+  ctx.dispatch({ type: 'ask-run-status', threadId: TID, runId: 'r7', pipelineId: PID, status: 'running' });
+  await wait400();
+  const group2 = aside.querySelector(`:scope > .chat-run-group[data-key="run:${PID2}"]`);
+  assert.ok(group2, 'the ended run is a group');
+  const runReads = () => ctx.calls.filter((c) => c.url.split('?')[0] === `/api/ask/runs/${PID2}`).length;
+  assert.ok(runReads() >= 1, 'its card is read over REST');
+  for (const frame of [{ type: 'run-pr-changed', pipelineId: PID2 }, { type: 'pr-watch-changed', pipelineId: PID2, fixing: false },
+    { type: 'pipelines-changed', settledRunId: PID2 }]) {
+    const n = runReads();
+    ctx.dispatch(frame);
+    await ctx.settle(8);
+    assert.equal(runReads(), n + 1, `${frame.type}: the run's card reads its run again`);
+  }
+
+  // Chat widgets fixes C8: a press on the card's file hands the viewer the files the card counted (app.js's `openFile`
+  // and `chatDeps.openArtifact` pass the list on): the popup steps to the run's other file.
+  const card2 = group2.firstElementChild;
+  if (group2.dataset.folded === 'true') { click(ctx, card2.querySelector('h3.chat-run-title > button.chat-run-fold')); await ctx.settle(6); }
+  const fileBtn = card2.querySelector('.chat-run-foot > button.chat-run-file');
+  assert.ok(fileBtn && !fileBtn.hidden, 'the card shows its file');
+  assert.equal(fileBtn.querySelector('.chat-run-file-name').textContent, 'p1t2-plan.md', 'the newest file worth reading');
+  from = ctx.calls.length;
+  click(ctx, fileBtn);
+  await ctx.settle(6);
+  assert.ok(urls(from).includes(`/api/runs/${PID2}/artifact?rel=p1t2-plan.md`), 'openFile: ' + JSON.stringify(urls(from)));
+  const apv = doc.querySelector('.viewer-modal.apv');
+  const prev = apv.querySelector('.apv-prev');
+  assert.equal(prev.hidden, false, 'the popup has the card\'s list: it can step');
+  from = ctx.calls.length;
+  click(ctx, prev);
+  await ctx.settle(6);
+  assert.ok(urls(from).includes(`/api/runs/${PID2}/artifact?rel=p1t1-plan.md`), 'the other file: ' + JSON.stringify(urls(from)));
+  await closeViewer();
 });

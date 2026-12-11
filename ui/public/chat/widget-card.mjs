@@ -215,6 +215,7 @@ function paintRow(doc, li, row) {
   paintMark(doc, box, row.mark, words, file);
   setAttr(r, 'data-mark', known ? String(row.mark) : file ? 'file' : 'none');
   setText(text, row.text);
+  setAttr(text, 'title', String(row.text ?? ''));
   setText(end.firstElementChild, words);
   if (row.opens) setAttr(r, 'aria-label', `Open ${String(row.text ?? '')}`);
 }
@@ -300,6 +301,8 @@ export function paintWidget(doc, el, view, handlers) {
   if (hero) setAttr(card, 'data-hero', hero.kind === 'count' ? 'count' : 'files');
   else if (card.hasAttribute('data-hero')) card.removeAttribute('data-hero');
   setText(name, title);
+  // The name and a row's text take two lines at most: the whole text is their title.
+  setAttr(name, 'title', title);
   // The sub-line stands in the head where the figure is not drawn: with no figure it is the view's own; on a folded
   // card it is the figure's words (so the card says the same thing open and folded), else the view's own.
   const subText = folded ? String(heroWords(hero) || view.sub || '') : hero ? '' : String(view.sub ?? '');

@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { cssRules } from './helpers/css-rules.mjs';
 import { SIDEBAR_PIECES, SHADOW_PIECES, cutPiece } from '../tools/extension-css.mjs';
@@ -36,6 +37,13 @@ const token = (name) => {
 const CARD_W = 288;
 /** The marks' boxes: a row's, a folded run card's and the chip's draw the shared status dot in one look. */
 const MARKS = ':is(.chat-widget-mark,.chat-run-mark,.chat-widgets-chip-mark) > .status-dot';
+/** A name or a row's text on two lines at most (chat widgets fixes C12): clamped, broken anywhere, never one line. */
+const twoLines = (sel) => {
+  const b = body(sel);
+  for (const d of ['display:-webkit-box', '-webkit-box-orient:vertical', '-webkit-line-clamp:2', 'line-clamp:2', 'overflow:hidden',
+    'overflow-wrap:anywhere', 'min-width:0']) assert.match(b, new RegExp(`(?:^|;)${d};`), `${sel}: ${d}`);
+  assert.doesNotMatch(b, /white-space:nowrap|text-overflow/, `${sel} is not held to one line`);
+};
 
 test('css: the part is listed before card-nesting.css and after composer-bar.css, opens with its banner, is outside both extension slices', () => {
   const list = JSON.parse(readFileSync('ui/public/parts.json', 'utf8')).css;
@@ -140,7 +148,7 @@ test('css: beside the column the head runs on to the page\'s right edge and the 
   assert.ok(reach.every((r) => r.sel.startsWith('.chat-page[data-widgets="column"] ')));
 });
 
-test('css: the card is a square tile: --panel with a 1px --line-2 line (it stands on the same --panel), the one large corner, one soft shadow (--shadow-widget), 288px wide and 340px high at least', () => {
+test('css: the card is a square tile: --panel with a 1px --line-2 line (it stands on the same --panel), the one large corner, one soft shadow (--shadow-widget), 288px wide and Small high at least (--h-widget-s)', () => {
   const card = body('.chat-widget');
   assert.match(card, /(?:^|;)background:var\(--panel\);/);
   assert.match(card, /(?:^|;)color:var\(--ink\);/);
@@ -148,11 +156,11 @@ test('css: the card is a square tile: --panel with a 1px --line-2 line (it stand
   assert.doesNotMatch(card, /outline/);
   assert.match(card, /(?:^|;)box-shadow:var\(--shadow-widget\);/, 'the cards\' soft shadow (the owner\'s call, 2026-12-10)');
   assert.match(card, /(?:^|;)border-radius:var\(--r-widget\);/, 'the one large corner (36px)');
-  assert.match(card, /(?:^|;)min-height:340px;/, 'the picture\'s ratio at its width; taller when its rows need it');
+  assert.match(card, /(?:^|;)min-height:var\(--h-widget-s\);/, 'Small at least; a sized card takes its size; taller when its rows need it');
   assert.doesNotMatch(card, /(?:^|;)(?:height|max-height):/, 'a floor, never a fixed height');
   assert.match(card, /(?:^|;)margin:0 9px;/, 'a loose card is as wide as one inside a run group');
   assert.match(card, /(?:^|;)padding:23px 25px;/, '24px 26px to the card\'s edge, its 1px line counted');
-  assert.match(card, /(?:^|;)box-sizing:border-box;/, 'the 340px hold the padding');
+  assert.match(card, /(?:^|;)box-sizing:border-box;/, 'the heights hold the padding');
   assert.match(card, /(?:^|;)display:flex;/);
   assert.match(card, /(?:^|;)flex-direction:column;/);
   assert.match(card, /(?:^|;)flex:none;/, 'the column scrolls; a card never shrinks');
@@ -174,12 +182,26 @@ test('css: the card is a square tile: --panel with a 1px --line-2 line (it stand
   assert.match(title, /(?:^|;)margin:0;/);
   assert.match(body('.chat-widget-fold'), /(?:^|;)color:var\(--ink-2\);/, 'the name is quiet: the figure is the card\'s large type');
   assert.match(body('.chat-widget-fold'), /(?:^|;)border:0;/);
-  assert.match(body('.chat-widget-name'), /text-overflow:ellipsis;/);
+  // C12: the name takes two lines at most. The head and the fold align to the top, so the sub-line, the chevron and the
+  // × stay on its first line; a one-line head looks as it did centred in 24px: the 18px name and sub-line 3px down,
+  // the 14px chevron 5px, the × (28px, -2px above and under) where it was.
+  twoLines('.chat-widget-name');
+  for (const sel of ['.chat-widget-head', '.chat-widget-fold']) {
+    assert.match(body(sel), /(?:^|;)align-items:flex-start;/, sel);
+    assert.match(body(sel), /(?:^|;)min-height:24px;/, sel);
+    assert.doesNotMatch(body(sel), /align-items:center/, sel);
+  }
+  assert.match(body('.chat-widget-name'), /(?:^|;)margin-top:3px;/);
   const sub = body('.chat-widget-sub');
   assert.match(sub, /(?:^|;)font-size:var\(--fs-meta\);/);
   assert.match(sub, /(?:^|;)margin-left:auto;/, 'at the head\'s right, before the chevron');
+  assert.match(sub, /(?:^|;)margin-top:3px;/);
   assert.match(sub, /(?:^|;)color:var\(--ink-2\);/);
   assert.match(body('.chat-widget-chev'), /(?:^|;)color:var\(--cwg-ink-3\);/);
+  assert.match(body('.chat-widget-chev'), /(?:^|;)margin-top:5px;/);
+  assert.match(body('.chat-widget-hide'), /(?:^|;)margin:-2px -8px -2px 0;/, 'its 28px hit area, 24px in the head\'s row');
+  // On a touch screen the × is 40px and the head 36px: the name comes 6px down, where centring put it, while the × is drawn.
+  assert.match(body('.chat-widget-head:has(> .chat-widget-hide) > .chat-widget-title', '@media (pointer:coarse)'), /^margin-top:6px;?$/);
   assert.match(body('.chat-widget-hide'), /(?:^|;)opacity:0;/, 'the × shows on hover and focus');
   assert.match(body('.chat-widget:hover .chat-widget-hide,.chat-widget-hide:focus-visible'), /^opacity:1;?$/);
   assert.match(body('.chat-widget-hide', '@media (pointer:coarse)'), /^opacity:1;?$/, '…and always on a touch screen');
@@ -193,12 +215,52 @@ test('css: the card is a square tile: --panel with a 1px --line-2 line (it stand
   const foldedName = body('.chat-widget[data-folded] .chat-widget-fold');
   assert.match(foldedName, /(?:^|;)font-weight:600;/);
   assert.match(foldedName, /(?:^|;)color:var\(--ink\);/);
+  assert.match(foldedName, /(?:^|;)line-height:20px;/);
+  // Its 20px line sits 2px down in the 24px head, as centring put it.
+  assert.match(body('.chat-widget[data-folded] :is(.chat-widget-name,.chat-widget-sub)'), /^margin-top:2px;?$/);
   assert.match(body(':is(.chat-widget,.chat-run-card)[data-folded] :is(.chat-widget-chev,.chat-run-chev)'), /^transform:rotate\(-90deg\);?$/);
 });
 
-test('css: the rows: a 22px mark, the text on one line, the end word; the row at work is 600, a row still to do is quiet', () => {
+test('css: three heights (C14): the tokens, a sized card takes its size\'s floor, a folded card keeps its row whatever its data-size', () => {
+  assert.deepEqual(['--h-widget-s', '--h-widget-m', '--h-widget-l'].map(token), ['136px', '256px', '408px']);
+  assert.doesNotMatch(noComments(part), /min-height:340px/, 'no fixed 340px left');
+  const SIZED = (s) => `.chat-widget:not([data-folded])[data-size="${s}"]`;
+  for (const s of ['m', 'l']) {
+    assert.match(body(SIZED(s)), new RegExp(`^min-height:var\\(--h-widget-${s}\\);?$`), s);
+    assert.ok(place(SIZED(s)) > place('.chat-widget'), `${s} after the card's own rule`);
+  }
+  const sized = RULES.filter((r) => r.sel.includes('[data-size='));
+  assert.deepEqual(sized.map((r) => r.sel), [SIZED('m'), SIZED('l')], 'Small is the bare rule\'s floor');
+  const { window } = new JSDOM('<!doctype html><body></body>');
+  for (const s of ['m', 'l']) {
+    const el = window.document.createElement('section');
+    el.className = 'chat-widget';
+    el.setAttribute('data-size', s);
+    assert.ok(el.matches(SIZED(s)));
+    el.setAttribute('data-folded', '');
+    assert.deepEqual(sized.filter((r) => el.matches(r.sel)).map((r) => r.sel), [], `a folded card at ${s} keeps its row`);
+    assert.ok(el.matches('.chat-widget[data-folded]'));
+  }
+});
+
+test('css: the rows: a 22px mark, the text on two lines at most, the end word; the row at work is 600, a row still to do is quiet', () => {
   const row = body('.chat-widget-row');
   assert.match(row, /(?:^|;)display:flex;/);
+  // C12: aligned to the text's first line. A one-line row looks as it did centred: the 20px line 6px down in 32px (10px
+  // in a 40px button row on a touch screen, 4px in a 28px child row), the 22px mark 1px above it (an 18px child mark 1px
+  // under it), the end word on the line itself.
+  assert.match(row, /(?:^|;)align-items:flex-start;/);
+  assert.doesNotMatch(row, /align-items:center/);
+  assert.match(row, /(?:^|;)padding:6px 0 4px;/);
+  assert.match(row, /(?:^|;)line-height:20px;/);
+  assert.match(body('.chat-widget-row:not([data-piece]) > .chat-widget-mark'), /^margin-top:-1px;?$/);
+  assert.match(body('.chat-widget-row.is-child:not([data-piece]) > .chat-widget-mark'), /^margin-top:1px;?$/);
+  assert.match(body('.chat-widget-row.is-child'), /(?:^|;)padding-top:4px;/, 'its own, over the touch screen\'s 10px');
+  assert.match(body('button.chat-widget-row', '@media (pointer:coarse)'), /(?:^|;)padding-top:10px;/);
+  assert.doesNotMatch(body('.chat-widget-end'), /margin-top/, 'the end word is on the 20px line');
+  assert.match(body('.chat-widget-end'), /(?:^|;)min-height:20px;/, 'the line\'s height with no word too: a lone chevron stays centred on it');
+  // A row with a picture is a grid and stays as it was: its parts centred on its line, the mark with no offset.
+  assert.match(body('.chat-widget-row[data-piece]'), /(?:^|;)align-items:center;/);
   assert.match(row, /(?:^|;)gap:10px;/);
   assert.match(row, /(?:^|;)min-height:32px;/);
   assert.match(row, /(?:^|;)font-size:var\(--fs-body\);/);
@@ -228,10 +290,7 @@ test('css: the rows: a 22px mark, the text on one line, the end word; the row at
   assert.match(mark, /(?:^|;)color:var\(--ink-2\);/, 'the file glyph\'s ink');
   assert.match(body('.chat-widget-mark:empty'), /^display:none;?$/, 'a row with no mark and no file has no mark box');
   assert.match(body('.chat-widget-row.is-child > .chat-widget-mark'), /^width:18px;height:18px;?$/);
-  const text = body('.chat-widget-text');
-  assert.match(text, /(?:^|;)min-width:0;/);
-  assert.match(text, /text-overflow:ellipsis;/);
-  assert.match(text, /white-space:nowrap;/);
+  twoLines('.chat-widget-text');
   const end = body('.chat-widget-end');
   assert.match(end, /(?:^|;)font-size:var\(--fs-meta\);/);
   assert.match(end, /(?:^|;)color:var\(--cwg-ink-3\);/);
@@ -549,6 +608,20 @@ test('css: the chip is one 52px pill capped at the text column, its button a 40p
   assert.equal(RULES.filter((r) => /(?:^|;)fill:currentColor/.test(r.body)).length, 1, 'filled only while pressed');
   // The strip rides the dock's pointer rule: a direct child of the composer.
   assert.match(style, /\.chat-dock > \.ask-composer > \*\{pointer-events:auto;\}/);
+});
+
+test('css: C13 the space sets one run apart from the next: 44px between a run and what follows or precedes it (24px over the column\'s 20px gap), 20px inside a run', () => {
+  const SPACE = '.chat-widgets > * + .chat-run-group,.chat-widgets > .chat-run-group + *';
+  assert.match(body(SPACE), /^margin-top:24px;?$/);
+  const gap = Number(body('.chat-widgets').match(/(?:^|;)gap:(\d+)px;/)[1]);
+  assert.equal(gap + Number(body(SPACE).match(/margin-top:(\d+)px/)[1]), 44, 'between two runs, and between a run and a loose card');
+  assert.match(style.match(/\.chat-run-group\{[^}]*\}/)[0], /[;{]gap:20px;/, 'inside a run');
+  // It outranks a loose card's own margin (0,1,0) whichever part loads later; the run's card is no direct child of the column.
+  for (const s of SPACE.split(',')) assert.equal(weight(s), 2, s);
+  assert.equal(weight('.chat-widget'), 1);
+  assert.match(body('.chat-widget'), /(?:^|;)margin:0 9px;/);
+  // The one rule of the part that names the run group.
+  assert.deepEqual(RULES.filter((r) => r.sel.includes('.chat-run-group')).map((r) => r.sel), [SPACE]);
 });
 
 test('css: a card\'s shadow fits the room around it: no layer passes the 9px at a card\'s sides (the column clips there), the 12px over the first card, the space between two cards or the space under the last', () => {

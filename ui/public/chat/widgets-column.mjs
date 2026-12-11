@@ -32,13 +32,15 @@ import { widgetView, bindTargets, widgetMark, aboutOf, rowsHero } from '../../..
 import { RUN_STATES } from '../../../src/shared/run-model.mjs';
 import { createWidgetFacts } from './widget-facts.mjs';
 import { createRunCardFacts } from './run-card-facts.mjs';
-import { paintRunCard } from './run-card-view.mjs';
+import { paintRunCard, runCardShape } from './run-card-view.mjs';
+import { fitCard, forgetFit } from './widget-size.mjs';
 import { paintLiveStrip, clearLiveStrip, isLive, headLiveOf, paintHeadLive, clearHeadLive } from './live-strip.mjs';
 import { agentsLineOf, createAgentsLine } from './agents-line.mjs';
 import { paintWidget, paintButtonFace } from './widget-card.mjs';
 import { widgetsMode, readClosed, setClosed } from './widgets-layout.mjs';
 import { keepFocus } from './keep-focus.mjs';
 import { chatSubject } from '../feedback.mjs';
+import { CREATE_PR_FAILED } from '../ship-words.mjs';
 import { paintStatusDot, DONE_CHECK } from '../status-dot.mjs';
 import { icon } from '../icons.mjs';
 
@@ -62,6 +64,8 @@ const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const goodFollow = (f) => isObj(f) && typeof f.key === 'string' && !!f.key && f.kind === 'run';
 /** What a button's new state is said as (C13). */
 const STATE_WORDS = Object.freeze({ ready: 'ready', waiting: 'waiting for your answer', starting: 'starting', scheduled: 'scheduled' });
+/** The RunCard states of a run at work: its card never gets smaller (C14, no jumping) until the state changes. */
+const GROWING = new Set(['working', 'starting']);
 
 /** The chip's mark: a view's mark (`widgetMark`) → the shared status dot's model, as the card paints its rows. */
 const CHIP_DOTS = Object.freeze({
@@ -92,15 +96,18 @@ async function reasonOf(res) {
 
 /**
  * @param {{ fetch: Function, storage?: Storage|null, now?: () => number, runStore?: object|null, controls?: object|null,
- *   openFile: (run: string, path: string) => void, openRun: (ref: object) => void, openGroup: (id: string) => void,
- *   openAttachment: (threadId: string, att: object) => void, notify: (o: object) => void, pressTimeoutMs?: number }} deps
+ *   openFile: (run: string, path: string, list?: object[]) => void, openRun: (ref: object) => void, openGroup: (id: string) => void,
+ *   openAttachment: (threadId: string, att: object) => void, notify: (o: object) => void, pressTimeoutMs?: number,
+ *   measure?: (el: Element) => number }} deps
+ *   `openFile`'s `list`: the files a run's card counted (C8), when it has them;
  *   `pressTimeoutMs`: a press with no answer by then is said as failed (C12); `controls`: app.js's chatRunControls
- *   (resume, openShipIt, prHost), which a run card's actions call
+ *   (resume, openShipIt, prHost), which a run card's actions call; `measure`: a card's laid-out height (C14; 0 while it is
+ *   not laid out), which sizes it
  * @returns {{ mount(slots: object, ctx: object): { onSignal(frame), onFrame(frame), relayout(), reload(), sheetOpen(),
  *   closeSheet(), destroy() }, onFrame(frame) }}  the host's `onFrame` hands a frame to every mounted column
  */
 export function createChatWidgets({ fetch, storage = null, now = () => Date.now(), runStore = null, controls = null,
-  openFile, openRun, openGroup, openAttachment, notify, pressTimeoutMs = 15000 }) {
+  openFile, openRun, openGroup, openAttachment, notify, pressTimeoutMs = 15000, measure = (n) => n.offsetHeight }) {
   const mounts = new Set();
 
   /**
@@ -147,6 +154,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
     let lineW = 0;               // the width last given to the run cards' status lines
     let refollow = null;         // the timer of a follows read that is due
     let lit = null;              // { el, timer }: the anchor's card lit by a press in the agents line
+    let paintW = null;           // { w, mode, sheet }: the column's width paint() read before it wrote, for fitAll (C14)
     const keeper = keepFocus(column, doc);
 
     // The bound rows' facts; a change repaints the cards whose view changed (paint compares each view's JSON).
@@ -190,7 +198,45 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       paintChip(shown);
       paintToggle(shown);
       paintLabel();
+      fitAll();
     }
+
+    // ---- the three heights (C14): each card shown is measured once per key (what gives it its height, and the column's
+    // width) and takes the smallest size that holds it (widget-size.mjs). Nothing is read while the column is not on
+    // screen; a folded or hidden card is not measured and its key is dropped, so it is measured when it shows again.
+    function fitAll() {
+      if (destroyed) return;
+      const m = page.dataset.widgets;
+      // The width paint() read before its writes, while the mode is the same: no forced layout on the clock's tick.
+      const known = paintW && paintW.mode === m && paintW.sheet === !!sheet ? paintW.w : null;
+      paintW = null;
+      if (m !== 'column' && !(m === 'chip' && sheet)) return;
+      const w = known ?? column.clientWidth;
+      const fit = (el, key, grow = false) => {
+        if (el.hidden || el.hasAttribute('data-folded') || el.hasAttribute('data-empty')) { forgetFit(el); return; }
+        fitCard(el, { key: `${key}\n${w}`, measure, grow });
+      };
+      for (const g of groups.values()) {
+        if (!g.card || !g.follow || !g.el.isConnected) continue;
+        const card = groupCards.get(g.follow.key) ?? null;
+        const shape = runCardShape(card, { title: String(g.follow.title ?? ''), folded: foldedOf(g.follow) });
+        fit(g.card, shape, !!card && GROWING.has(card.state));
+      }
+      for (const c of planCards.values()) if (c.el.isConnected) fit(c.el, c.key);
+      for (const c of cards.values()) if (c.el.isConnected) fit(c.el, c.key);
+    }
+
+    /** Every card is measured again (the fonts came: a card measured in the fallback font kept its size). */
+    function refitAll() {
+      for (const g of groups.values()) if (g.card) forgetFit(g.card);
+      for (const c of planCards.values()) forgetFit(c.el);
+      for (const c of cards.values()) forgetFit(c.el);
+      fitAll();
+    }
+    try {
+      const ready = doc.fonts && doc.fonts.ready;
+      if (ready && typeof ready.then === 'function') ready.then(() => { if (!destroyed) refitAll(); }, () => {});
+    } catch { /* no font loading API */ }
 
     // ---- the live strip (C19): the followed runs that have not ended, where the chip is
     const liveFollows = () => shownFollows().filter((f) => isLive(f, groupCards.get(f.key) ?? null));
@@ -342,6 +388,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       try { if (typeof ctx.closeChats === 'function') ctx.closeChats(); } catch { /* the panel's own trouble */ }
       paintChip(page.dataset.widgets);
       paintToggle(page.dataset.widgets);
+      fitAll();   // the column shows now: its cards are measured (C14)
       // That run's group (a strip row's press), else the first group's fold button, else the first card's (C11).
       const at = key ? groups.get(key) : null;
       const first = (at && at.el.isConnected && at.card ? at.card.querySelector('.chat-run-fold') : null)
@@ -430,8 +477,15 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
       }
     }
 
-    /** C11: a group's fold. The person's choice wins; else open while the run goes and folded once it ended. */
+    /** C11: a group's fold, its run's card's. The person's choice wins; else open while the run goes and folded once it
+     *  ended. */
     const foldedOf = (f) => (groupFold[f.key] === 'folded' ? true : groupFold[f.key] === 'open' ? false : !!f.ended);
+    /** Chat widgets fixes C13 (D12): the group's docked cards are hidden by the person's fold alone, never by the run's
+     *  end. */
+    const foldHides = (f) => groupFold[f.key] === 'folded';
+    /** A docked card no fold hides: one with a button that can be pressed. `busy` is not asked: the card would blink
+     *  away during its own press. */
+    const keepsShown = (view) => Array.isArray(view && view.buttons) && view.buttons.some((b) => isObj(b) && (b.state || 'ready') === 'ready');
 
     /** run → the key of the group a widget about it docks in: that run's own group. A widget about a run sequence is
      *  about several runs, so it docks nowhere. */
@@ -463,26 +517,49 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
         },
         resume: () => { if (controls && typeof controls.resume === 'function') controls.resume(ref()); else openRun(ref()); },
         open: openIt,
-        createPr: () => { if (controls && typeof controls.openShipIt === 'function') controls.openShipIt(ref()); else openIt(); },
-        openFile: (path) => { const pid = ref().pipelineId; if (pid) openFile(pid, path); },
+        // The dialog answers how it ended: a failure is said, as the run's own Create PR says it; a Cancel is not.
+        createPr: async () => {
+          if (!controls || typeof controls.openShipIt !== 'function') { openIt(); return; }
+          let out = null;
+          try { out = await controls.openShipIt(ref()); } catch (e) { out = { opened: false, error: e && e.message ? e.message : String(e) }; }
+          if (!destroyed && isObj(out) && out.opened === false && out.error) say({ tone: 'err', title: CREATE_PR_FAILED, detail: String(out.error) });
+        },
+        // The files the card counted go on to the viewer, which steps through them (C8).
+        openFile: (path, list) => {
+          const pid = ref().pipelineId;
+          if (!pid) return;
+          if (Array.isArray(list) && list.length) openFile(pid, path, list);
+          else openFile(pid, path);
+        },
         viewPr: (href) => { if (href) { try { ctx.win.open(href, '_blank', 'noopener'); } catch { /* blocked */ } } },
         fold: () => { if (g.follow) foldGroup(g.follow); },
       };
     }
 
-    function paintGroup(g, f, folded) {
+    /** C9: whether a card of the group already opens a file of the run `f` stands for: a row of one of `views` whose
+     *  `opens.file.run` is one of its runs. Only the rows a view shows count (a row behind "+N more" does not). */
+    function opensRunFile(f, views) {
+      const ids = runFacts.runsOf(f);
+      return views.some((view) => isObj(view) && Array.isArray(view.rows) && view.rows.some((row) => isObj(row)
+        && isObj(row.opens) && isObj(row.opens.file) && ids.has(row.opens.file.run)));
+    }
+
+    /** `hides`: how many docked cards the fold hides now, or would hide (the fold's name and the folded row say it).
+     *  `fileTaken`: a card beside the run's already opens one of its files, so the run's card shows none (C9). */
+    function paintGroup(g, f, folded, hides, fileTaken = false) {
       const title = String(f.title ?? '');
       setAttr(g.el, 'aria-label', title);
       setAttr(g.el, 'data-key', f.key);
       setAttr(g.el, 'data-folded', String(folded));
-      const card = runFacts.cardOf(f);
+      const card = runFacts.cardOf(f, { fileTaken });
       // No facts yet: the card is its top row alone (the run's name, the fold).
-      g.card = paintRunCard(doc, g.card, card || {}, g.handlers, { now: now(), width: lineW, title, folded });
+      g.card = paintRunCard(doc, g.card, card || {}, g.handlers, { now: now(), width: lineW, title, folded, hides });
       if (g.el.firstChild !== g.card) g.el.insertBefore(g.card, g.el.firstChild);
       return card;
     }
 
-    /** A planning run's Plans card's view (D23): the plans it writes as rows, once one is known; else null. */
+    /** A planning run's Plans card's view (D23): the plans it writes as rows, once one is known; else null. A row whose
+     *  plan has a file opens it in the run `f.run` (C10). */
     function plansView(f) {
       if (f.plans !== true) return null;
       const p = runFacts.plansOf(f);
@@ -495,7 +572,8 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
     function placePlans(f, view, hide, seenHere) {
       const key = JSON.stringify(view);
       let c = planCards.get(f.key);
-      const handlers = { fold: () => { if (plansFolded.has(f.key)) plansFolded.delete(f.key); else plansFolded.add(f.key); paint(); } };
+      const handlers = { open: (target) => openTarget(target),
+        fold: () => { if (plansFolded.has(f.key)) plansFolded.delete(f.key); else plansFolded.add(f.key); paint(); } };
       if (!c) {
         c = { el: paintWidget(doc, null, view, handlers), key };
         planCards.set(f.key, c);
@@ -579,14 +657,21 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
         const folded = foldedOf(f);
         const mine = docked.get(f.key) || [];
         const plans = plansView(f);
-        const card = paintGroup(g, f, folded);
+        const personFold = foldHides(f);
+        // What a fold of the person's hides (C13): the Plans card and every docked card without a ready button. A run's
+        // end folds its card alone, so a group folded by it hides none now, and a press opens it.
+        const hideable = (plans ? 1 : 0) + mine.filter((w) => !keepsShown(views.get(w.id))).length;
+        // The views of the group's other cards, known before the run's card is painted: the docked widgets' and the
+        // Plans card's, whose rows open the plans' files (C10).
+        const fileTaken = opensRunFile(f, [...mine.map((w) => views.get(w.id)), plans]);
+        const card = paintGroup(g, f, folded, folded && !personFold ? 0 : hideable, fileTaken);
         groupCards.set(f.key, card || null);
         if (!firstGroup) firstGroup = { title: String(f.title ?? ''), state: card ? card.state : null };
         if (!seenG.has(f.key)) { seenG.add(f.key); ctx.announce(`Shown beside the chat: ${String(f.title ?? '')}`); }
         let prev = g.card;
         if (plans) {
           if (!firstView) firstView = plans;
-          const c = placePlans(f, plans, folded, seenHere);
+          const c = placePlans(f, plans, personFold, seenHere);
           if (prev.nextSibling !== c.el) g.el.insertBefore(c.el, prev.nextSibling);
           prev = c.el;
         } else if (planCards.has(f.key)) {
@@ -596,7 +681,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
         for (const w of mine) {
           const view = views.get(w.id);
           if (!firstView) firstView = view;
-          const c = placeCard(w, view, folded, seenHere);
+          const c = placeCard(w, view, personFold && !keepsShown(view), seenHere);
           if (prev.nextSibling !== c.el) g.el.insertBefore(c.el, prev.nextSibling);
           prev = c.el;
         }
@@ -616,6 +701,7 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
         prev = el;
       }
       paintAgents(fl);
+      paintW = { w: cw, mode: page.dataset.widgets, sheet: !!sheet };
       setMode();
     }
 
@@ -745,12 +831,24 @@ export function createChatWidgets({ fetch, storage = null, now = () => Date.now(
     const startedNew = (blocks) => Array.isArray(blocks) && blocks.some((b) => isObj(b) && b.kind === 'card' && b.state === 'started'
       && !shownFollows().some((f) => f.cardId === b.id));
 
-    /** A server frame (the host hands every one on): a run of this chat moved, a card of it started a run, or a run
-     *  sequence changed while the chat follows one (that frame names no chat). */
+    /** A server frame (the host hands every one on): a run of this chat moved, a card of it started a run, a run
+     *  sequence changed while the chat follows one, or a run settled or its pull request or watch moved (those frames
+     *  name no chat). */
     function onFrame(frame) {
       if (destroyed || !isObj(frame) || !thread || !wanted()) return;
       if (frame.type === 'run-groups-changed') {
         if (shownFollows().some((f) => f.sequence)) refollowSoon();   // a sequence's next run is a new follow
+        return;
+      }
+      // Chat widgets fixes C3: a run settled (its live id), or its pull request or watch moved: its card reads it again.
+      // A run of the chat may have ended, been archived or deleted: the follows are read again.
+      if (frame.type === 'pipelines-changed') {
+        if (shownFollows().length) refollowSoon();
+        if (frame.settledRunId) runFacts.again(String(frame.settledRunId));
+        return;
+      }
+      if (frame.type === 'run-pr-changed' || frame.type === 'pr-watch-changed') {
+        if (frame.pipelineId) runFacts.again(String(frame.pipelineId));
         return;
       }
       if (frame.threadId !== thread) return;

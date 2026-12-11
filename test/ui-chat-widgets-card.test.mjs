@@ -844,3 +844,29 @@ test('card: a picture row that opens a file shows the file in its mark box, unde
   assert.deepEqual([...row.children].map((n) => n.className), ['chat-widget-piece', 'chat-widget-mark', 'chat-widget-text', 'chat-widget-end']);
   assert.ok(row.querySelector(':scope > .chat-widget-mark > .chat-widget-file-ic'));
 });
+
+// Chat widgets fixes C12: the card's name and a row's text take two lines at most; the whole text is their title.
+test('card: the name and each row\'s text carry their whole text as a title, written only when it changes', () => {
+  const long = 'Plan: tracker runs mark the chat as outside, and the follows line says so';
+  const view = (title, texts) => plans({ title, rows: texts.map((t) => fileRow(t, 'done')) });
+  const el = paintWidget(doc, null, view(long, ['Roles and permissions for every workspace member', 'Audit trail']), {});
+  const name = el.querySelector('.chat-widget-name');
+  assert.equal(name.getAttribute('title'), long);
+  assert.deepEqual(rowsOf(el).map((r) => r.querySelector('.chat-widget-text').getAttribute('title')),
+    ['Roles and permissions for every workspace member', 'Audit trail']);
+  // The marks' dots write their own title on every paint (status-dot.mjs): only the name's and the texts' count here.
+  const named = (r) => r.attributeName === 'title' && /^chat-widget-(?:name|text)$/.test(r.target.className);
+  const mo = new doc.defaultView.MutationObserver(() => {});
+  mo.observe(el, { subtree: true, childList: true, attributes: true, characterData: true });
+  paintWidget(doc, el, view(long, ['Roles and permissions for every workspace member', 'Audit trail']), {});
+  assert.deepEqual(mo.takeRecords().filter(named), [], 'an equal paint writes no title');
+  paintWidget(doc, el, view('Plans', ['Roles and permissions for every workspace member', 'Search']), {});
+  const titled = mo.takeRecords().filter(named).map((r) => r.target);
+  const texts = rowsOf(el).map((r) => r.querySelector('.chat-widget-text'));
+  assert.deepEqual(titled, [name, texts[1]], 'the name and the changed row alone');
+  assert.equal(name.getAttribute('title'), 'Plans');
+  assert.equal(texts[1].getAttribute('title'), 'Search');
+  // A row with no text has an empty title, not "undefined".
+  paintWidget(doc, el, plans({ rows: [{ mark: 'wait', text: undefined, end: '', child: false, opens: null }] }), {});
+  assert.equal(rowsOf(el)[0].querySelector('.chat-widget-text').getAttribute('title'), '');
+});

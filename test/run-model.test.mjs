@@ -614,3 +614,36 @@ test('a run on its source branch whose merge back was refused needs you, a round
   // No source branch named: still says it, without a name.
   assert.equal(runModel({ ...done, sourceBranch: null }, OPTS).line, 'Not merged back into its source branch');
 });
+
+// Chat widgets fixes C5: a finished run whose teardown has not settled (the card's `finishing`, C1) says Finishing and
+// offers nothing; the Runs list and the run page pass no `finishing` and are unchanged.
+test('finishing: a done run with no open or merged PR reads Finishing and offers nothing; other states are unchanged', async () => {
+  const DONE_BRANCH = { source: 'main', feature: 'f', branchDeleted: { reason: 'unchanged', at: 'x' } };
+  await checkRows([
+    ['ready, no PR', FIN({ finishing: true })],
+    ['a run finishedWords has no words for (would be Ready to ship)', FIN({ finishing: true, target: 'workspace' })],
+    ['a run finishedWords words Done', FIN({ finishing: true, branch: DONE_BRANCH })],
+    ['a closed PR', FIN({ finishing: true, pr: { ...PR, state: 'CLOSED' } })],
+    ['a PR nobody read', FIN({ finishing: true, prUnknown: true })],
+  ].map(([name, run]) => ({ name, run: () => {
+    const m = runModel(run, OPTS);
+    assert.deepEqual({ state: m.state, word: m.word, line: m.line, actions: m.actions, prUnknown: !!m.prUnknown },
+      { state: 'ready', word: 'Finishing', line: 'Finishing', actions: [], prUnknown: false });
+  } })));
+  const same = (name, run) => ({ name, run: () => {
+    const { finishing: _, ...plain } = run;
+    const a = runModel(run, OPTS);
+    const b = runModel(plain, OPTS);
+    assert.deepEqual({ state: a.state, word: a.word, line: a.line, actions: a.actions }, { state: b.state, word: b.word, line: b.line, actions: b.actions });
+    assert.notEqual(a.word, 'Finishing');
+  } });
+  await checkRows([
+    same('in review', FIN({ finishing: true, pr: PR })),
+    same('merged', FIN({ finishing: true, pr: { ...PR, state: 'MERGED' } })),
+    same('failed', R({ finishing: true, status: 'error', steps: [row('n_clarify'), row('n_plan'), row('n_impl'), row('n_review', 'error')] })),
+    same('stopped', R({ finishing: true, status: 'stopped', steps: [row('n_clarify'), row('n_plan'), row('n_impl', 'stopped')] })),
+  ]);
+  const plain = runModel(FIN(), OPTS);
+  assert.deepEqual({ word: plain.word, line: plain.line, actions: plain.actions }, { word: 'Ready', line: 'Ready to ship', actions: ['ship'] }, 'no finishing: unchanged');
+  assert.equal(runModel(FIN({ finishing: 'yes' }), OPTS).word, 'Ready', 'only true is finishing');
+});

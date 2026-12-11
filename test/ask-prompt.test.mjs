@@ -1273,6 +1273,7 @@ const RUNS_SECTION = [
   '- A run\'s question is on its own card in the chat. Only the person answers it.',
   '- When a run ends, say in one or two sentences what it produced or why it stopped, then offer the one next step that fits and is not on its card already: building the plans it wrote, a fix for what failed, the follow-up the person asked for. Offer it as a widget button, or as a card with confirm.',
   '- A widget about one run names it with about, so it sits with that run\'s card.',
+  "- The card shows one file the run wrote, picked by a simple rule. When the person asked for certain files, or the run's result is a set of files, list them yourself in a widget about that run, one row per file that opens it. The card then shows no file of its own.",
 ].join('\n');
 
 test('chat flow C17: the Runs section, exact, right after the Widgets section', () => {
@@ -1281,6 +1282,7 @@ test('chat flow C17: the Runs section, exact, right after the Widgets section', 
   assert.ok(p.includes(`${renderWidgetsSection()}\n\n${RUNS_SECTION}`));
   assert.equal(p.split('## Runs you started').length - 1, 1, 'once');
   assert.ok(!buildSystemPrompt(CATALOG).includes('## Runs you started'), 'only with the widgets switch');
+  assert.ok(!buildSystemPrompt(CATALOG).includes('The card shows one file the run wrote'), 'the file line too (C11)');
   for (const tool of ['get_run', 'get_run_progress']) assert.match(ASK_SYSTEM_RULES, new RegExp(`\\b${tool}\\b`), `${tool} is a tool rule 1 names`);
 });
 

@@ -22,7 +22,8 @@ const RING_TEXT_MAX = 108;
 /** A clock's words past this length (`1h 12m`) take the smaller of its two sizes. */
 const CLOCK_FIT_MAX = 5;
 const TICK_MS = 1000;
-const MINUS = '−';
+/** The minus sign a count of removed lines takes (the run card's change line writes it too). */
+export const MINUS = '−';
 
 /** host → { kind, parts, piece }: the nodes this module built in a piece box, and what they show. */
 const hosts = new WeakMap();
@@ -51,7 +52,8 @@ function setAttr(n, name, value) {
 function setHidden(n, on) {
   if (n.hidden !== on) n.hidden = on;
 }
-const grouped = (n) => Number(n).toLocaleString('en-US');
+/** A count with its thousands grouped: `1,204` (the run card's change line writes its numbers so too). */
+export const grouped = (n) => Number(n).toLocaleString('en-US');
 
 /**
  * What a clock piece reads at `now`: the time since, or the time left until (counted down to the second it is due, then

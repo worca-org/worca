@@ -2,11 +2,11 @@
 // The card is built from the run page's own model and line (src/shared), so nothing here loads a file under ui/.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runModel } from '../src/shared/run-model.mjs';
+import { runModel, PAUSE_WORD } from '../src/shared/run-model.mjs';
 import { runLine } from '../src/shared/run-line.mjs';
 import { runHeadlineMs } from '../src/shared/run-elapsed.mjs';
 import {
-  activityWords, askWordsOf, stopperOf, lineEndFor, runCardOf, workingAgentsOf,
+  activityWords, askWordsOf, stopperOf, lineEndFor, runCardOf, workingAgentsOf, fileOf, PAUSE_TEXT,
 } from '../src/shared/run-card.mjs';
 import { stopperOf as followStopperOf } from '../src/core/ask/follow.mjs';
 
@@ -351,6 +351,92 @@ test('an interrupted run reads as paused', () => {
   assert.equal(c.wait.title, 'Paused');
 });
 
+// Chat widgets fixes C5: a parked run's action follows what its model offers.
+test('a pausing run still works: title Pausing, no text, no action', () => {
+  const c = card(RUN({ status: 'pausing', lastAction: { kind: 'pause', by: 'ada' }, steps: [row('n_plan', 1, live(5000))] }));
+  assert.deepEqual(c.wait, { kind: 'pause', title: 'Pausing', text: '', act: null });
+});
+
+test('an interrupted run that can never resume: Open, and it cannot be resumed', () => {
+  const c = card(RUN({ status: 'interrupted', resumable: false, steps: [row('n_plan', 1, { status: 'start' })] }));
+  assert.equal(c.wait.kind, 'pause');
+  assert.equal(c.wait.text, 'It cannot be resumed');
+  assert.deepEqual(c.wait.act, { id: 'open', label: 'Open' });
+  const can = card(RUN({ status: 'interrupted', steps: [row('n_plan', 1, { status: 'start' })] }));
+  assert.equal(can.wait.text, 'Nothing runs until you resume', 'one that can resume: as today');
+  assert.deepEqual(can.wait.act, { id: 'resume', label: 'Resume' });
+});
+
+// Chat widgets fixes C5: a parked run says why it paused when the run model names the cause.
+test('paused for a cause the run model names: the cause as a sentence, one per PAUSE_WORD key', () => {
+  assert.deepEqual(Object.keys(PAUSE_TEXT).sort(), Object.keys(PAUSE_WORD).sort(), 'one sentence per reason the model names');
+  const want = {
+    usage_limit: 'Usage limit reached', cost_pipeline: 'Cost limit reached', cost_total: 'Total budget reached',
+    cost_pipeline_policy: 'Team cap reached', cost_total_policy: 'Team total reached', drain: 'Paused for a restart',
+  };
+  assert.deepEqual({ ...PAUSE_TEXT }, want);
+  for (const [reason, text] of Object.entries(want)) {
+    const c = card(RUN({ status: 'paused', pauseReason: reason, elapsedSince: null }));
+    assert.equal(c.wait.title, 'Paused', reason);
+    assert.equal(c.wait.text, text, reason);
+    assert.deepEqual(c.wait.act, { id: 'resume', label: 'Resume' }, reason);
+  }
+});
+
+test('a pause: the reset time wins over the cause; no cause, a cause the model does not name, or a model to confirm: as today', () => {
+  const reset = NOW + 3600000;
+  assert.equal(card(RUN({ status: 'paused', pauseReason: 'cost_pipeline', limitResetAt: new Date(reset).toISOString() })).wait.text,
+    `It resets at ${clockText(reset, NOW)}`, 'a known reset time is said first');
+  assert.equal(card(RUN({ status: 'paused', pauseReason: 'usage_limit', limitResetAt: 'not a time' })).wait.text,
+    'Usage limit reached', 'a reset time that is no time: the cause');
+  for (const reason of [undefined, null, '', 'model_confirm', 'error', 'recoverable', 'night_guardrail', 'constructor', 'toString']) {
+    assert.equal(card(RUN({ status: 'paused', pauseReason: reason })).wait.text, 'Nothing runs until you resume', String(reason));
+  }
+  const cannot = card(RUN({ status: 'interrupted', resumable: false, pauseReason: 'cost_total', steps: [row('n_plan', 1, { status: 'start' })] }));
+  assert.equal(cannot.wait.text, 'It cannot be resumed', 'a run that can never resume says so, whatever paused it');
+});
+
+// Chat widgets fixes C5: an ended run says how big its change is, from its results.
+const RESULTS = { filesChanged: 14, additions: 1204, deletions: 318, checks: 2, topFiles: [] };
+test('changes: an ended run whose results changed a file; null with none, without results, while it works', () => {
+  assert.deepEqual(card(DONE(), { results: RESULTS }).changes, { files: 14, added: 1204, removed: 318 });
+  assert.deepEqual(card(DONE(), { results: { filesChanged: 1, additions: 0, deletions: 0 } }).changes,
+    { files: 1, added: 0, removed: 0 }, 'a file changed with no lines (a mode or a binary)');
+  const failed = RUN({ status: 'error', error: 'boom', steps: [row('n_plan', 1, { status: 'error' })] });
+  assert.deepEqual(card(failed, { results: RESULTS }).changes, { files: 14, added: 1204, removed: 318 }, 'a failed run too');
+  const stopped = RUN({ status: 'stopped', steps: [row('n_plan', 1, { status: 'stopped' })] });
+  assert.deepEqual(card(stopped, { results: RESULTS }).changes, { files: 14, added: 1204, removed: 318 }, 'a stopped run too');
+  assert.equal(card(DONE(), { results: { filesChanged: 0, additions: 0, deletions: 0 } }).changes, null, 'zero files');
+  assert.equal(card(DONE(), { results: { additions: 12, deletions: 3 } }).changes, null, 'no file count');
+  assert.equal(card(DONE(), { results: { filesChanged: 'x', additions: 5 } }).changes, null, 'a count that is no number');
+  assert.equal(card(DONE()).changes, null, 'without results');
+  assert.equal(card(DONE(), { results: null }).changes, null);
+  assert.equal(card(DONE(), { results: [3] }).changes, null);
+  assert.equal(card(PLAN_LIVE(), { results: RESULTS }).changes, null, 'while it works');
+  assert.equal(card(RUN({ status: 'paused', pauseReason: 'drain' }), { results: RESULTS }).changes, null, 'while it is parked');
+  assert.equal(card(DONE(), { results: { filesChanged: 2.9, additions: -4, deletions: Infinity } }).changes.files, 2, 'whole counts');
+  assert.deepEqual(card(DONE(), { results: { filesChanged: 2.9, additions: -4, deletions: Infinity } }).changes,
+    { files: 2, added: 0, removed: 0 }, 'a count below zero or not finite reads 0');
+});
+
+// Chat widgets fixes C5: `short` is the folded card's word, the model's.
+test("short: the model's word, a finished word when one applies", () => {
+  const BRANCH_DROPPED = { source: 'main', feature: 'worca/seats', branchDeleted: { reason: 'unchanged', at: 'x' } };
+  const rows = [
+    ['Done', DONE({ branch: BRANCH_DROPPED })],
+    ['Finished', DONE({ workMode: 'none' })],
+    ['Applied', DONE({ workMode: 'folder', changes: { state: 'applied', counts: { added: 1 } } })],
+    ['Finishing', DONE({ finishing: true })],
+    ['Ready', DONE()],
+  ];
+  for (const [word, run] of rows) assert.equal(card(run).short, word, word);
+  for (const run of [PLAN_LIVE(), RUN({ status: 'error', steps: [row('n_plan', 1, { status: 'error' })] }), DONE({ pr: PR() })]) {
+    const model = runModel(run, { now: NOW });
+    assert.equal(card(run).short, model.word, model.state);
+    assert.ok(model.word);
+  }
+});
+
 test("a parked run's clock stands still", () => {
   const c = card(RUN({ status: 'paused', elapsedMs: 90000, elapsedSince: null }));
   assert.deepEqual(c.clock, { ms: 90000, since: null });
@@ -480,11 +566,17 @@ test('more than 12 checks draw no strip', () => {
 
 // ---- the file, the line
 
+const FILE_KEYS = ['path', 'name', 'more'];
+const fileOfCard = (c) => (c.file ? pick(c.file, FILE_KEYS) : c.file);
+
 test('the newest file, and how many others', () => {
   const files = [{ relPath: 'docs/plan.md' }, { relPath: 'out/b.md' }, { relPath: 'reports/x/report.html' }];
-  assert.deepEqual(card(PLAN_LIVE(), { files }).file, { path: 'reports/x/report.html', name: 'report.html', more: 2 });
-  assert.deepEqual(card(PLAN_LIVE(), { files: [{ relPath: 'a.md' }] }).file, { path: 'a.md', name: 'a.md', more: 0 });
+  assert.deepEqual(fileOfCard(card(PLAN_LIVE(), { files })), { path: 'reports/x/report.html', name: 'report.html', more: 2 });
+  assert.deepEqual(card(PLAN_LIVE(), { files }).file.list, files, 'the viewer walks the files the card counts, oldest first');
+  assert.deepEqual(fileOfCard(card(PLAN_LIVE(), { files: [{ relPath: 'a.md' }] })), { path: 'a.md', name: 'a.md', more: 0 });
   assert.equal(card(PLAN_LIVE(), { files: [] }).file, null);
+  // The column says the group already lists the run's files: the card shows none.
+  assert.equal(card(PLAN_LIVE(), { files, fileTaken: true }).file, null);
 });
 
 test('what the run was started with is never its file: the prompt, a workspace\'s description, the plan and files handed to it', () => {
@@ -494,11 +586,71 @@ test('what the run was started with is never its file: the prompt, a workspace\'
   assert.equal(card(PLAN_LIVE(), { files: started }).file, null);
   // What the run writes shows, and only that is counted: a plan it wrote is kind `plan` too, under plans/.
   const wrote = [{ relPath: 'plans/team-invites.md', kind: 'plan' }, { relPath: 'reviews/review-1.md', kind: 'review' }];
-  assert.deepEqual(card(PLAN_LIVE(), { files: [...started, ...wrote] }).file, { path: 'reviews/review-1.md', name: 'review-1.md', more: 1 });
-  assert.deepEqual(card(PLAN_LIVE(), { files: [wrote[0], ...started] }).file, { path: 'plans/team-invites.md', name: 'team-invites.md', more: 0 },
+  assert.deepEqual(fileOfCard(card(PLAN_LIVE(), { files: [...started, ...wrote] })), { path: 'reviews/review-1.md', name: 'review-1.md', more: 1 });
+  assert.deepEqual(fileOfCard(card(PLAN_LIVE(), { files: [wrote[0], ...started] })), { path: 'plans/team-invites.md', name: 'team-invites.md', more: 0 },
     'a start file indexed later does not take the row');
   // A file named prompt.md that the run wrote is its own.
-  assert.deepEqual(card(PLAN_LIVE(), { files: [{ relPath: 'out/prompt.md', kind: 'output' }] }).file, { path: 'out/prompt.md', name: 'prompt.md', more: 0 });
+  assert.deepEqual(fileOfCard(card(PLAN_LIVE(), { files: [{ relPath: 'out/prompt.md', kind: 'output' }] })), { path: 'out/prompt.md', name: 'prompt.md', more: 0 });
+});
+
+// ---- the card's file (chat widgets fixes C8): what the run wrote, never Worca's own records, a document first
+
+/** An artifact row as the files read keeps it (C7). */
+const art = (relPath, kind, nodeId = null, stepKey = null, cycle = null) => ({ relPath, kind, nodeId, stepKey, cycle });
+const shownFile = (files, opts) => { const f = fileOf(files, opts); return f ? pick(f, FILE_KEYS) : f; };
+
+test('fileOf: the real planning run shows its plan, +3 (the split, the brief, plans.json once)', () => {
+  const files = [
+    art('prompt.md', 'prompt'),
+    art('plan-split.json', 'split', 'n_split', 'x:n_split:1', 1),
+    art('tasks/p1-t1-tracker-runs-mark-the-chat-as-outside.md', 'brief', 'n_split', 'x:n_split:1', 1),
+    art('p1t1-plan.md', 'plan', 'n_plan', 'x:n_plan:1:p1t1', 1),
+    art('plans.json', 'index', 'n_sweep', 'x:n_sweep:1', 1),
+    art('plans.json', 'result', 'n_end', 'x:n_end:1', 1),
+    art('results.json', 'results'),
+  ];
+  const f = fileOf(files);
+  assert.deepEqual(pick(f, FILE_KEYS), { path: 'p1t1-plan.md', name: 'p1t1-plan.md', more: 3 });
+  assert.deepEqual(f.list, [files[1], files[2], files[3], files[5]], 'what the card counts, oldest first, the newest row of a path');
+  assert.deepEqual(fileOfCard(card(DONE(), { files })), { path: 'p1t1-plan.md', name: 'p1t1-plan.md', more: 3 }, 'runCardOf uses it');
+});
+
+test('fileOf: a build run shows its review, not its JSON, its diff or its results', () => {
+  const files = [art('prompt.md', 'prompt'), art('reviews/review-1.md', 'review', 'n_review', 'x:n_review:1', 1),
+    art('verdict.json', 'verdict', 'n_review', 'x:n_review:1', 1), art('tests.json', 'tests', 'n_test', 'x:n_test:1', 1),
+    art('diff-patch.patch', 'diff-patch'), art('results.json', 'results')];
+  assert.deepEqual(shownFile(files), { path: 'reviews/review-1.md', name: 'review-1.md', more: 2 });
+});
+
+test('fileOf: with no document the newest file; a picture never outranks a document', () => {
+  const json = [art('a.json', 'out', 'n_a'), art('b.json', 'out', 'n_b'), art('results.json', 'results')];
+  assert.deepEqual(shownFile(json), { path: 'b.json', name: 'b.json', more: 1 }, 'only JSON step files: the newest of them');
+  const shots = [art('shots/s01.png', 'shot', 'n_audit'), art('shots/s02.png', 'shot', 'n_audit')];
+  assert.deepEqual(shownFile([art('deck/notes.md', 'notes', 'n_deck'), ...shots]), { path: 'deck/notes.md', name: 'notes.md', more: 2 },
+    'pictures and a Markdown: the Markdown');
+  assert.deepEqual(shownFile(shots), { path: 'shots/s02.png', name: 's02.png', more: 1 }, 'pictures alone: the newest');
+});
+
+test('fileOf: Worca\'s own records alone show no file; a step\'s file of a record-looking kind is the run\'s', () => {
+  const records = ['results', 'diff-patch', 'directions', 'retained-work-patch', 'changes', 'changes-patch', 'folder-skipped']
+    .map((k, i) => art(`r${i}.md`, k));
+  assert.equal(fileOf(records), null, 'every record kind, with no step');
+  assert.equal(fileOf([art('prompt.md', 'prompt'), art('results.json', 'results'), art('diff-patch.patch', 'diff-patch')]), null);
+  assert.deepEqual(shownFile([art('out/results.md', 'results', 'n_report', 'x:n_report:1', 1), art('results.json', 'results')]),
+    { path: 'out/results.md', name: 'results.md', more: 0 }, 'it names a step: shown');
+  assert.deepEqual(shownFile([art('changes.md', 'changes', 'n_x')]), { path: 'changes.md', name: 'changes.md', more: 0 });
+});
+
+test('fileOf: the same path twice counts once, and its newest row stays; taken: no file', () => {
+  const files = [art('out/a.md', 'draft', 'n_a'), art('out/b.md', 'note', 'n_b'), art('out/a.md', 'final', 'n_c')];
+  const f = fileOf(files);
+  assert.deepEqual(pick(f, FILE_KEYS), { path: 'out/a.md', name: 'a.md', more: 1 });
+  assert.deepEqual(f.list, [files[1], files[2]]);
+  assert.equal(fileOf(files, { taken: true }), null);
+  assert.equal(fileOf(null), null);
+  assert.equal(fileOf([null, 3, {}, { relPath: '' }]), null);
+  // An older caller's `path` reads as the row's path.
+  assert.deepEqual(shownFile([{ path: 'x/y.md' }]), { path: 'x/y.md', name: 'y.md', more: 0 });
 });
 
 test('no line: the model word, no sub', () => {

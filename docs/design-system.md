@@ -715,8 +715,9 @@ carries `data-widgets="column"`. It then takes 320px beside the conversation (`W
 scrollbar. Its ground is the conversation's own (`--panel`: no tray of another colour behind the cards, the owner's
 call, 2026-12-09), so a card is `--panel` too and a 1px `--line-2` line draws its shape;
 it scrolls on its own and starts under the chat head's 52px row: 12px above the first group,
-24px below the last, 20px between groups and loose cards (the room a card's shadow takes). A loose card sits 9px in (`margin: 0 9px`), so every card is
-288px wide, inside a run group or not. The run groups come first, then the loose cards in their stored order;
+24px below the last, 20px between two cards (the room a card's shadow takes) and 44px between a run and the next run or
+loose card (`margin-top: 24px` over the column's 20px gap: space sets one run apart). A loose card sits 9px in (`margin: 0 9px`), so it is
+288px wide, as a run's own card is; a card docked under a run's card is 268px (below). The run groups come first, then the loose cards in their stored order;
 the browser never sorts them.
 Beside the column the chat head runs on over it, to the page's right edge, and the conversation's scrollbar sits at
 that edge, right of the widgets. The conversation keeps its own box: its head and its scrollport reach 320px past it
@@ -727,19 +728,23 @@ Run groups (chat flow C11, `ui/public/chat/chat-run-cards.css`): every run the c
 tracks, each run of a run sequence it started; `GET /api/ask/threads/:id/follows`, going first, then the three newest
 that ended) is `div.chat-run-group[role=group]`, named by the run's title: no outline, no fill, no shadow and no head
 of its own (the dotted outline left, 2026-12-07; the title above the card left with the square cards, 2026-12-09: the
-run's name is the card's top row; no project line, since a chat works in one project). It is its cards, 9px in at the
-sides and 20px apart, as every card in the column is. A group is always
+run's name is the card's top row; no project line, since a chat works in one project). It is its cards, 9px in at the sides and 20px apart. A widget docked under the run's card stands 20px in from it (268px
+wide; the group's 9px padding is its right inset), and a 1px `--line-2` line in the middle of that inset joins it to the
+card above, as the Runs list draws a run under its chat: an elbow from where the card above's 36px corner meets the line
+down to the middle of the docked card's head's first line, then right to its edge (the turn's corner `--r-sm`), and,
+while another shown docked card follows, a run-on line down to the card's bottom edge so the next elbow meets it.
+Longhand borders only, no fill, never in the pointer's way; a hidden card draws none. A group is always
 one run: a run sequence is never a group, each of its runs is one. A group has no ×: it
 leaves when the run leaves the follows. Inside: the run's card first, then each widget about that run (its `about`, or
 the one run all its rows are bound to; a widget about a whole run sequence is about several runs and stays loose), each
-keeping its own fold and ×. A press on the run card's top row folds the group. A followed run's group is open while the run goes and folded once it ended, unless the person chose
-(`groupFold`, stored with the widgets, `POST …/widgets/groups/:key`). Folded, the run's card is its one row and the
-docked widgets are hidden, and no line names
-them.
+keeping its own fold and ×. A press on the run card's top row folds the group. A run that ended folds its own card by itself, and the cards docked
+under it stay shown. A fold of the person's (`groupFold`, stored with the widgets, `POST …/widgets/groups/:key`; it wins
+over the run's end) also hides the docked cards, never one with a button ready to press; the fold's name then says
+"and its N cards", and the folded row shows "+N" for them. A run that is archived or deleted leaves the column.
 The run's card (`section.chat-run-card`, named by the run's title; `ui/public/chat/run-card-view.mjs`) is a widget card:
 `--panel`, a 1px `--line-2` line, the 36px corner, the cards' soft shadow (`--shadow-widget`), 24px 26px from its edge to its content (its line
-counted), 340px high at least. Its top row is the run's name
-(an `h3` holding `button.chat-run-fold`, 13px / 500 `--ink-2`, one line with an ellipsis, a 14px chevron; "Fold
+counted), one of the three heights (below). Its top row is the run's name
+(an `h3` holding `button.chat-run-fold`, 13px / 500 `--ink-2`, two lines at most, its whole text its title, a 14px chevron; "Fold
 {title}" / "Unfold {title}", `aria-expanded`) and the clock at the right (13px, tabular numbers: `m:ss` under an
 hour, then `1h 12m`; a finished run `31m 02s`). Then the state in the card's large type (`p.chat-run-word`,
 `--fs-hero` 32px / 600; a word over 13 characters, such as "Waiting for your answer", is 22px and may take two lines;
@@ -757,15 +762,17 @@ breathing, wait `--cwg-mid`, failed a 2px `--ink` outline) with what the run wai
 title and a 12px line, two lines each at most). At the card's foot (`.chat-run-foot`, held at its lower edge): who
 works (at most two rows: an 8px breathing `--cwg-accent` dot, the step's name in `--ink` / 600 and what it does in
 `--ink-2`, one 12px line; an idle row at 60% with a still grey dot),
-"+N more agents · N tasks wait" (11px `--cwg-ink-3`), the newest file the run wrote (a 40px `--cwg-fill` pill,
-`.row-btn.chat-run-file`, named "Open {name}": a file glyph, the name, "+N" and a chevron; what the run was started
-with, its prompt, a workspace's description, its plan and the files handed to it, is
-never that file, nor counted) and its one action as a 48px pill, as a widget's buttons are (`.chat-run-acts`): Answer
+"+N more agents · N tasks wait" (11px `--cwg-ink-3`), the run's file (a `--cwg-fill` pill at least 40px high, 10px above and below its name, which takes two lines at most,
+`.row-btn.chat-run-file`, named "Open {name}": a file glyph, the name, "+N" and a chevron; the newest document the run
+wrote, else its newest file, never what the run was started with (its prompt, a workspace's description, its plan,
+the files handed to it) nor Worca's own records of it; no file row when another card of the group opens the run's
+files) and its one action as a 48px pill, as a widget's buttons are (`.chat-run-acts`): Answer
 (the accent's tint with a round `--ink` disc holding an arrow, 52px), Resume (the accent), Open (`--cwg-fill`; `--ink`
 on a failed run), View PR (a link that opens the pull request in a new tab, with the external glyph), and Create PR and
 Fix conflicts (the accent, Advanced) beside an Open that shows at every level. A part with nothing to show is
-`hidden`. Folded, and while the run's facts have not come, the card is one 64px row: the state's 22px mark (the check
-once the run ended well), the name in `--ink` / 600, the state's short word (Ready, Needs you, Failed; 12px) and the
+`hidden`. Folded, and while the run's facts have not come, the card is one 64px row inside its 1px line (66px): the state's 22px mark (the check
+once the run ended well), the name in `--ink` / 600 (two lines at most), the open card's word, short (Done, Ready, Needs you, Failed;
+12px; `span.chat-run-short`), "+N" for the cards a fold of the person's hides (`span.chat-run-hides`) and the
 chevron turned right; the whole row is the fold button. The button's name stands in for its content, so it is
 described by the short word (`aria-describedby`): a screen reader says the state of a folded card.
 The column shows while the conversation keeps 480px (`WIDGETS_MIN_CONVO`): the page's width, less the Chats list's
@@ -776,15 +783,23 @@ beside the conversation.
 A card (`section.chat-widget`, named by its title) is a square tile, a look of its own beside the house's (redesign
 2026-12-09, after the owner's reference of phone widget cards): `--panel` with a 1px `--line-2` line (the column is
 `--panel` too), the one large corner
-(`--r-widget`, 36px), 24px 26px from its edge to its content, 340px high at least (the reference's ratio at 288px
-wide) and taller when its rows need it. It casts one soft shadow, `--shadow-widget` (the owner's call, 2026-12-10; on
+(`--r-widget`, 36px), 24px 26px from its edge to its content, and one of three heights (D13, C14): Small 136px,
+Medium 256px or Large 408px (`--h-widget-s`, `--h-widget-m`, `--h-widget-l`), nothing between. A card takes the
+smallest that holds what it shows: the column measures it once per key (what gives it its height, and the column's
+width; `ui/public/chat/widget-size.mjs`, `fitCard`) and writes `data-size`, whose token is then its `min-height`;
+Small is the bare rule's. What holds more than Large grows past it. A run's card does not get smaller while the run
+works or starts (no jumping); it is sized again when the run's state changes. Nothing is measured while the column is
+not on screen (the sheet is measured as it opens), and every card once more when the fonts have loaded. A folded card,
+and a run's card whose facts have not come, is its row, not a size (the size rules name `:not([data-folded])`). As a
+first count: the Plans card with one or two rows is Small; a finished run with nothing to ship, and a working run with
+one agent, Medium; a finished run with changes, and a run that waits on a person, is paused or failed, Large. It casts one soft shadow, `--shadow-widget` (the owner's call, 2026-12-10; on
 `.chat-widget` and `.chat-run-card` by exact selector and nowhere else): a light halo around the card and a deeper
 layer under it. Each layer ends 9px from the card's sides, where the column clips, and about 19px under the card; the
-20px between two cards and the 24px under the last hold it, so no card lies on another's shadow. A folded card casts
+20px between two cards (44px between runs) and the 24px under the last hold it, so no card lies on another's shadow. A folded card casts
 the same one. One accent, orange, means now (`--cwg-accent`: a working mark, a segment at
 work, the main button); done is grey, failed is ink, and no card uses green, amber or red: the words say the state.
 It has no title above it. Its head is an `h3`
-holding one button (`.chat-widget-fold`): the title at 13px / 500 in `--ink-2` and a 14px chevron (down while open,
+holding one button (`.chat-widget-fold`): the title at 13px / 500 in `--ink-2`, two lines at most, and a 14px chevron (down while open,
 turned right while folded); a click folds the card (`aria-expanded`, `data-folded`, the figure and the rows `hidden`).
 Beside it the
 quiet × (`.chat-widget-hide`, "Hide {title}") hides the card, with Undo in a toast; it shows on hover and on focus, and
@@ -796,7 +811,7 @@ many, "2" in `--fs-figure` (44px / 600) and "/5" in 22px `--cwg-mid`, named "2 o
 segments past 24 rows); when every row opens a file (a run's, or one attached to the chat) and none is marked, "6 files". The count is over all the rows, the
 ones behind "+N more" too. A card with a figure shows no sub-line; without one the sub-line (a count such as
 "Step 2 of 3") stands at the head's right in 12px `--ink-2`, and a folded card shows the figure's words there
-("2 of 5", so it says the same thing open and folded), else its sub-line. Rows are a 22px mark, the text (13px / 500, one line, an ellipsis) and the end text (12px / 500
+("2 of 5", so it says the same thing open and folded), else its sub-line. Rows are a 22px mark, the text (13px / 500, two lines at most) and the end text (12px / 500
 `--cwg-ink-3`), 32px high. The row at work is 600; a row that waits or has not started is `--cwg-ink-3`. A row that opens
 something is a `.row-btn` named "Open {text}", with a 14px chevron, its hover reaching 8px
 past the card's text on each side; a child row (an item of a step) is 28px high, 12px, indented 32px, its mark 18px. More
@@ -804,7 +819,9 @@ than 12 rows show 11 and a "+N more" row. The mark is the shared status dot in t
 run card and on the chip): a 22px `--line-2` disc with the check in `--ink` for done, a 10px breathing `--cwg-accent`
 dot for working, the `--cwg-accent` disc with "?" for needs you, a 2px `--line-2` ring for waiting, a 2px dashed
 `--cwg-mid` ring for not started, an `--ink` disc with "!" for failed. An unmarked row that opens a file shows a 14px
-file glyph in the mark's place; a row with neither has no mark box. A mark with no word after it is named (Done,
+file glyph in the mark's place; a row with neither has no mark box. A Plans card's row whose plan has a file is such a
+button ("Open {plan}"), opening the plan in the file viewer, and keeps its status dot, not the file glyph; while the
+plan is being written the row is no button. A mark with no word after it is named (Done,
 Working, Needs you, Waiting, Failed). A new card rises
 in once per chat and page, as a new chat row does (`wr-rise`, 10px, .2s), and not under reduced motion. Every text is
 drawn as text. Folded, a card is its head alone (the title in `--ink` / 600, 16px 20px in) and its buttons.

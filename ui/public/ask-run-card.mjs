@@ -107,6 +107,8 @@ export function snapshotFromState(state, { now = Date.now(), extras = null, live
       ...(typeof state.resumable === 'boolean' ? { resumable: state.resumable } : {}),
       // D24: the round marker (branch.roundOf) and the Watch PR fact (extras.watch) pass through; the model words them.
       branch: state.branch && typeof state.branch === 'object' ? state.branch : null, round: state.round || null,
+      // A workspace run's branch record mirrors its first member only: finishedWords reads these (chat widgets fixes C4).
+      target: state.target || null, branches: state.branches && typeof state.branches === 'object' ? state.branches : null,
       watch: (x && x.watch) || null,
       // Review A12: the live role rows read the role-review rounds.
       roleReviews: state.roleReviews || null,

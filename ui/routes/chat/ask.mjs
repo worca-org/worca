@@ -20,7 +20,7 @@ import { runPrUnknown } from '../../../src/core/run-status.mjs';
 import { isNoProjectKey } from '../../../src/core/store.mjs';
 import { REFS_MAX } from '../../../src/shared/chip-refs.mjs';
 import { askWordsOf } from '../../../src/shared/run-card.mjs';
-import { REMOTE_MODE, agentMayBeCaller, askCommandBridges, askCommands, askCommandsEnabled, askIdParam, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askThreadVisible, askTurnEngine, askViewer, badRequest, builtins, liveRunEntry, proxyHost, terminalSameOrigin } from '../../server.mjs';
+import { REMOTE_MODE, agentMayBeCaller, askCommandBridges, askCommands, askCommandsEnabled, askIdParam, askLiveRun, askProxyBridges, askRefResolver, askRelays, askRunFromPipelineRow, askRunningCount, askThreadVisible, askTurnEngine, askViewer, badRequest, builtins, isFinishingRun, liveRunEntry, proxyHost, terminalSameOrigin } from '../../server.mjs';
 
 export function register(app) {
 
@@ -185,7 +185,9 @@ app.get('/api/ask/runs/:id', async (req, res) => {
     if (!row || row.deleted_at) return res.status(404).json({ error: 'run not found' });
     const state = readPipelineStateById(row.id);
     const extras = await askRunCardExtras(row);
-    res.json({ state, live: askRunLive(entry, state), extras });
+    // Chat widgets fixes C1: the saved ending is in and the run's teardown has not settled yet (the card says Finishing).
+    const ended = ['done', 'stopped', 'error'].includes(String((state && state.status) || '').toLowerCase());
+    res.json({ state, live: askRunLive(entry, state), extras, finishing: ended && isFinishingRun(row.id) === true });
   } catch (err) {
     res.status(500).json({ error: err && err.message ? err.message : String(err) });
   }

@@ -208,3 +208,31 @@ test('the live probe is asked with the live id and the pipeline id', () => {
     isLive: (q) => { asked.push(q); return true; } });
   assert.deepEqual(asked, [{ id: 'uuid-a', pipelineId: 'e0000001' }]);
 });
+
+test('chat widgets fixes C6: a link whose run is gone (archived or deleted) is not listed; one with no row yet is', () => {
+  const fs = follows({
+    links: [link('uuid-a', 1, { pipelineId: 'e0000001', status: 'done' }), link('uuid-b', 2, { pipelineId: 'e0000002', status: 'running' }),
+      link('uuid-c', 3, { pipelineId: 'e0000003', status: 'done' })],
+    rows: { e0000001: { gone: true }, e0000003: { title: 'Kept', status: 'done', project: null } },
+    live: ['uuid-b'],
+  });
+  assert.deepEqual(keys(fs), ['run:e0000002', 'run:e0000003']);
+  assert.equal(fs[0].title, 'Run', 'no row yet: listed, with a plain title');
+});
+
+test('chat widgets fixes C6: a sequence member whose run is gone is not listed; the probe is asked with its run', () => {
+  const asked = [];
+  const v = seq('seq_0123456789ab', 1, { members: [member(1, 'done', 'e0000301'), member(2, 'working', 'e0000302'), member(3, 'waiting', null)] });
+  const fs = followsOf({ links: [], sequences: [v],
+    runOf: (l) => { asked.push(l.pipelineId); return l.pipelineId === 'e0000301' ? { gone: true } : null; } });
+  assert.deepEqual(keys(fs), ['seq:seq_0123456789ab:2']);
+  assert.deepEqual(asked, ['e0000301', 'e0000302'], 'a member with no run is not asked');
+});
+
+test('chat widgets fixes C6: a gone run takes none of the three ended places', () => {
+  const links = [1, 2, 3, 4, 5].map((n) => link(`uuid-${n}`, n, { pipelineId: `e000000${n}`, status: 'done' }));
+  const rows = Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`e000000${n}`, { title: `R${n}`, status: 'done', project: null }]));
+  rows.e0000005 = { gone: true };
+  rows.e0000004 = { gone: true };
+  assert.deepEqual(keys(follows({ links, rows })), ['run:e0000003', 'run:e0000002', 'run:e0000001'], 'the older ended runs take their place');
+});

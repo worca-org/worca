@@ -6,16 +6,18 @@
 // every 30 s while it works: its `live` (C7) fills the question, what each agent does now, the error and the wait. A 404
 // for a run that has not ended is a run with no row yet: its card shows the Worca row and the read repeats after 2 s; so
 // does a follow that names no run yet (a sequence's first run before it has a row). A planning run (`follow.plans`) also
-// reads its tasks (`GET /api/runs/:id/tasks`): the rows of its Plans card (`plansOf`, C9's planRowsOf, D23). The newest
-// file comes from the run's artifacts, every page of them, each with its kind (what a run is started with is not shown). The status line is runLine's, kept in a lineCache. One tick a
+// reads its tasks (`GET /api/runs/:id/tasks`): the rows of its Plans card (`plansOf`, C9's planRowsOf, D23). The card's
+// file comes from the run's artifacts, every page of them, each with its kind and its step (fileOf, chat widgets fixes C8). The status line is runLine's, kept in a lineCache. One tick a
 // second repaints the clocks, and picks up new activity, while a card that has not ended is shown. No DOM: the column
 // paints (run-card-view.mjs).
-import { snapshotFromState } from '../ask-run-card.mjs';
+import { TERMINAL_RUN_STATUS, snapshotFromState } from '../ask-run-card.mjs';
 import { modelInput } from './run-model-input.mjs';
 import { lineCache } from '../run-line.mjs';
 import { runModel } from '../../../src/shared/run-model.mjs';
 import { runLine } from '../../../src/shared/run-line.mjs';
 import { lineEndFor, planRowsOf, runCardOf, workingAgentsOf } from '../../../src/shared/run-card.mjs';
+import { taskOfStepKey } from '../../../src/shared/chat-widgets/facts.mjs';
+import { readsLikeDocument } from '../../../src/shared/artifact-kinds.mjs';
 
 const runUrl = (id) => `/api/ask/runs/${encodeURIComponent(id)}`;
 const tasksUrl = (id) => `/api/runs/${encodeURIComponent(id)}/tasks`;
@@ -25,10 +27,12 @@ const filesUrl = (id, offset) => `/api/runs/${encodeURIComponent(id)}/artifacts$
 const FILE_PAGES = 10;
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+/** A held run's status that means it ended (chat widgets fixes C4): an interrupted run is parked, not ended. */
+const ENDED_RUN = new Set([...TERMINAL_RUN_STATUS].filter((st) => st !== 'interrupted'));
 const str = (v) => (typeof v === 'string' ? v : '');
 
 /** A card for a run whose row is gone (a link with no row, no live run, ended): its head only. */
-const GONE = Object.freeze({ state: 'stopped', word: 'Deleted', sub: '', clock: null, line: null, strip: null, wait: null,
+const GONE = Object.freeze({ state: 'stopped', word: 'Deleted', short: 'Deleted', sub: '', clock: null, line: null, strip: null, wait: null,
   agents: [], agentCount: 0, more: '', file: null, result: null });
 
 /**
@@ -58,18 +62,19 @@ function refFrom(ident, snap) {
  * @param {{runStore?:object|null, fetch:Function, now?:()=>number, onChange:()=>void, canCreatePr?:()=>boolean,
  *   shown?:(follow:object)=>boolean, doc?:Document|null, rereadMs?:number, missingMs?:number, tickMs?:number,
  *   debounceMs?:number}} deps `shown(follow)` says whether that follow's card is on screen now (the tick asks it).
- * @returns {{want:(follows:object[])=>void, cardOf:(follow:object)=>object|null, agentsOf:(follow:object)=>object[],
- *   plansOf:(follow:object)=>({sub:string, rows:Array<{mark:string, text:string, end:string}>}|null),
- *   refOf:(follow:object)=>object, runsOf:(follow:object)=>Set<string>, destroy:()=>void}}
+ * @returns {{want:(follows:object[])=>void, cardOf:(follow:object, opts?:{fileTaken?:boolean})=>object|null,
+ *   agentsOf:(follow:object)=>object[],
+ *   plansOf:(follow:object)=>({sub:string, rows:Array<{mark:string, text:string, end:string, opens?:object}>}|null),
+ *   refOf:(follow:object)=>object, runsOf:(follow:object)=>Set<string>, again:(id:string)=>void, destroy:()=>void}}
  */
 export function createRunCardFacts({ runStore = null, fetch, now = () => Date.now(), onChange, canCreatePr = () => false,
   shown = () => true, doc = null, rereadMs = 30000, missingMs = 2000, tickMs = 1000, debounceMs = 400 }) {
   let destroyed = false;
   let wanted = [];                // the follows, in the column's order
   let ids = new Set();            // every run id (pipeline or live) a wanted follow names
-  const rest = new Map();         // run id → { snap: undefined|null|object, reads, readFor, want, missing, inflight, timer }
-  const files = new Map();        // pipeline id → { list: null|array, inflight, readFor, again, timer }
-  const tasks = new Map();        // pipeline id → { value: null|array, readFor, want, inflight }
+  const rest = new Map();         // run id → { snap: undefined|null|object, readFor, want, missing, inflight, timer, failed, again, soon }
+  const files = new Map();        // pipeline id → { list: null|array, inflight, readFor, again, timer, retry }
+  const tasks = new Map();        // pipeline id → { value: null|array, readFor, want, inflight, timer }
   const readNo = new WeakMap();   // a REST snapshot → its read's number (the line cache's sequence)
   let reads = 0;
   const lines = lineCache(32);
@@ -102,26 +107,41 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
 
   async function readRun(id, e) {
     e.inflight = true;
+    e.again = false;
     const forStatus = e.want;
     const { status, body } = await getJson(runUrl(id));
     if (destroyed || rest.get(id) !== e) return;
     e.inflight = false;
     clearTimeout(e.timer);
     e.timer = null;
-    const snap = status === 200 && isObj(body)
+    const read = status === 200 && isObj(body)
       ? snapshotFromState(body.state, { now: now(), extras: body.extras || null, live: body.live || null }) : null;
+    // C1: the server's own word that the run's ending is saved and its teardown still runs.
+    const snap = read ? { ...read, finishing: body.finishing === true } : null;
     let after = 0;
     if (status === 404) {
       e.snap = null;
-      if (e.missing) after = missingMs;                 // no row yet: it comes with the run's first frame
+      e.failed = false;
+      e.readFor = forStatus;
+      if (e.missing) after = missingMs;                // no row yet: it comes with the run's first frame
     } else if (!snap) {
-      after = rereadMs;                                 // offline or refused: keep what is known, ask again later
+      // Offline or refused: keep what is known, ask again later (soon while the card says Finishing).
+      e.failed = true;
+      after = e.soon || (isObj(e.snap) && e.snap.finishing === true) ? missingMs : rereadMs;
     } else {
+      e.failed = false;
       e.snap = snap;
       reads += 1;
       readNo.set(snap, reads);
       e.readFor = forStatus;
       if (!snap.terminal) after = rereadMs;
+      else if (snap.finishing) after = missingMs;     // the settle frame may never come (or name a run not held here)
+    }
+    // A frame asked again while this read was out, or a new ending came meanwhile: once more, now.
+    if (e.again || e.want !== forStatus) {
+      readRun(id, e);
+      changed();
+      return;
     }
     if (after) {
       e.timer = setTimeout(() => {
@@ -132,20 +152,48 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
     changed();
   }
 
-  /** The REST entry of a run: read when nothing is known, or when `forStatus` (a finished status) is new. */
+  /** The REST entry of a run: read when nothing is known, or, for a held run, when `forStatus` (the key of its ending:
+   *  `runId|status`, a resume makes a new live id) is not the key the last read was made for. The key asked for is kept
+   *  at once, so a timer or a late landing never files a read under another lineage. */
   function restRun(id, { forStatus = null, missing = false } = {}) {
     let e = rest.get(id);
     if (!e) {
-      e = { snap: undefined, readFor: null, want: null, missing, inflight: false, timer: null };
+      e = { snap: undefined, readFor: null, want: null, missing, inflight: false, timer: null, failed: false, again: false, soon: false };
       rest.set(id, e);
     }
     e.missing = missing;
-    if (e.inflight || e.timer) return e;
-    if (e.snap === undefined || (forStatus && e.snap !== null && e.readFor !== forStatus)) {
+    if (forStatus) {
+      const moved = e.want !== forStatus;
       e.want = forStatus;
-      readRun(id, e);
+      if (e.inflight) return e;                         // it lands, sees the new key and reads again
+      if (e.timer) {
+        if (!moved || e.readFor === forStatus) return e;
+        clearTimeout(e.timer);                          // a new ending: no wait for an older key's timer
+        e.timer = null;
+      }
+      if (e.readFor !== forStatus) readRun(id, e);
+      return e;
     }
+    if (e.inflight || e.timer) return e;
+    if (e.snap === undefined) readRun(id, e);
     return e;
+  }
+
+  /** A frame says a run moved where the tab cannot see it (it settled, its pull request or watch changed): its REST
+   *  entry is read again now. `id` is a pipeline id or a live id, resolved as the store's frames are. Nothing for a run
+   *  no wanted follow names, or with no entry yet (the first paint reads it). */
+  function again(id) {
+    if (destroyed || !str(id)) return;
+    const h = store ? store.get(id) : null;
+    const pid = h && h.pipelineId ? h.pipelineId : id;
+    if (!ids.has(id) && !ids.has(pid)) return;
+    const key = rest.has(pid) ? pid : rest.has(id) ? id : null;
+    if (!key) return;
+    const e = rest.get(key);
+    if (e.inflight) { e.again = true; return; }
+    clearTimeout(e.timer);
+    e.timer = null;
+    readRun(key, e);
   }
 
   // ---- a run's files (GET /api/runs/:id/artifacts, oldest first, every page) ----
@@ -161,13 +209,28 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
       const { status, body } = await getJson(filesUrl(pid, offset));
       if (destroyed || files.get(pid) !== e) return;
       if (status !== 200 || !isObj(body) || !Array.isArray(body.artifacts)) { ok = status === 404; break; }
-      for (const a of body.artifacts) if (isObj(a) && str(a.relPath)) list.push({ relPath: a.relPath, kind: str(a.kind) });
+      // Each row keeps who wrote it (C7): the card leaves out Worca's own records by it, the viewer labels a step by it.
+      for (const a of body.artifacts) {
+        if (isObj(a) && str(a.relPath)) {
+          list.push({ relPath: a.relPath, kind: str(a.kind), nodeId: a.nodeId ?? null, stepKey: a.stepKey ?? null, cycle: a.cycle ?? null });
+        }
+      }
       if (!Number.isInteger(body.nextOffset) || body.nextOffset <= offset) break;
       offset = body.nextOffset;
     }
     e.inflight = false;
-    if (ok) e.list = list;
-    e.readFor = forKey;                                 // a failed read waits for the next frame or status
+    clearTimeout(e.retry);
+    e.retry = null;
+    if (ok) {
+      e.list = list;
+      e.readFor = forKey;
+    } else {
+      // A failed read is not a read (C4): it is asked again once, after rereadMs, never at once.
+      e.retry = setTimeout(() => {
+        e.retry = null;
+        if (!destroyed && files.get(pid) === e && !e.inflight) readFiles(pid, e);
+      }, rereadMs);
+    }
     if (e.again) filesSoon(pid, e);
     changed();
   }
@@ -183,15 +246,15 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
   }
 
   /** A run's files, read when first wanted and again when `key` moves (a REST read, a new status); an artifact frame
-   *  of a held run reads them again a moment later (filesSoon). */
+   *  of a held run reads them again a moment later (filesSoon). A failed read waits for its retry (`e.retry`). */
   function filesOf(pid, key) {
     let e = files.get(pid);
     if (!e) {
-      e = { list: null, inflight: false, readFor: undefined, want: key, again: false, timer: null };
+      e = { list: null, inflight: false, readFor: undefined, want: key, again: false, timer: null, retry: null };
       files.set(pid, e);
     }
     e.want = key;
-    if (!e.inflight && !e.timer && e.readFor !== key) readFiles(pid, e);
+    if (!e.inflight && !e.timer && !e.retry && e.readFor !== key) readFiles(pid, e);
     return e.list;
   }
 
@@ -199,31 +262,59 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
 
   async function readTasks(pid, e) {
     e.inflight = true;
-    const forTotal = e.want;
+    const forKey = e.want;
     const { status, body } = await getJson(tasksUrl(pid));
     if (destroyed || tasks.get(pid) !== e) return;
     e.inflight = false;
-    if (status === 200 && isObj(body) && Array.isArray(body.tasks)) e.value = body.tasks.filter(isObj);
-    else if (status === 404) e.value = [];
-    e.readFor = forTotal;                              // a failed read waits for the next total
-    if (e.readFor !== e.want) readTasks(pid, e);       // a total changed while this read was out
+    clearTimeout(e.timer);
+    e.timer = null;
+    const ok = status === 200 && isObj(body) && Array.isArray(body.tasks);
+    if (ok || status === 404) {
+      e.value = ok ? body.tasks.filter(isObj) : [];
+      e.readFor = forKey;
+      if (forKey !== e.want) readTasks(pid, e);        // the cells moved while this read was out
+    } else {
+      // A failed read is not a read (C4): readFor stays, and only the timer reads again, with the key wanted then.
+      e.timer = setTimeout(() => {
+        e.timer = null;
+        if (!destroyed && tasks.get(pid) === e && !e.inflight) readTasks(pid, e);
+      }, rereadMs);
+    }
     changed();
   }
 
-  /** The plans the step with task cells lists, each its title and its task's state (the engine's status), read when its
-   *  total first shows and when it changes. */
-  function tasksOf(pid, line) {
+  /** The path of a task's own file (C10): of the run's files whose step key names the task (its node and id, in any
+   *  cycle: a file's step key is whoever wrote it last), the newest that reads like a document, else the newest. */
+  function taskFile(list, node, id) {
+    let newest = '';
+    for (let i = (Array.isArray(list) ? list.length : 0) - 1; i >= 0; i -= 1) {
+      const f = list[i];
+      const k = isObj(f) ? taskOfStepKey(f.stepKey) : null;
+      if (!k || k.node !== node || k.task !== id) continue;
+      if (readsLikeDocument(f.relPath)) return f.relPath;
+      if (!newest) newest = f.relPath;
+    }
+    return newest;
+  }
+
+  /** The plans the step with task cells lists, each its title, its task's state (the engine's status) and its file.
+   *  Read when its cells first show, when a cell moves and once more when the run ends (`ended`: the line has no
+   *  status, and a failed or stopped run's line is no full line); never on the tick. */
+  function tasksOf(pid, line, ended) {
     const step = line && Array.isArray(line.steps)
       ? line.steps.find((s) => isObj(s) && isObj(s.tasks) && Number(s.tasks.total) > 0) : null;
     if (!step) return null;
     let e = tasks.get(pid);
     if (!e) {
-      e = { value: null, readFor: null, want: null, inflight: false };
+      e = { value: null, readFor: null, want: null, inflight: false, timer: null };
       tasks.set(pid, e);
     }
-    e.want = `${step.id}:${step.tasks.total}`;
-    if (!e.inflight && e.readFor !== e.want) readTasks(pid, e);
-    return (e.value || []).filter((t) => t.node === step.id).map((t) => ({ title: str(t.title), state: str(t.status) }));
+    const cells = Array.isArray(step.tasks.cells) ? step.tasks.cells.join(',') : '';
+    e.want = `${step.id}:${step.tasks.total}:${step.tasks.done}:${cells}:${ended === true}`;
+    if (!e.inflight && !e.timer && e.readFor !== e.want) readTasks(pid, e);
+    const list = (files.get(pid) || {}).list;
+    return (e.value || []).filter((t) => t.node === step.id)
+      .map((t) => ({ title: str(t.title), state: str(t.status), file: taskFile(list, step.id, str(t.id)) }));
   }
 
   // ---- the cards ----
@@ -238,24 +329,57 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
     return s;
   }
 
-  /** A run's snapshot: the tab's own (with the server's read once it ended), else the REST one; undefined while it
-   *  is read, null when the server has no row. */
+  /** The tab's copy with what only the server's read holds (its pull request, its results, its watch). */
+  const merged = (held, r) => ({ ...held, pr: held.pr || r.pr, results: held.results || r.results, watch: held.watch || r.watch,
+    ...(r.prUnknown ? { prUnknown: true } : {}) });
+
+  /** A held run that ended (C4): the server's read of this ending is the run; until it lands, the tab's copy only when
+   *  this tab watched the run end (its own rows, not settled: Finishing), or when the read failed. */
+  function endedSnap(held, e, key) {
+    const r = e.snap;
+    const run = isObj(held.run) ? held.run : {};
+    const settled = run.settled === true;
+    const own = Array.isArray(run.steps) && run.steps.length > 0;
+    const finishing = (s) => (settled ? s : { ...s, finishing: true });
+    const ofThis = e.readFor === key;
+    e.soon = !settled;                                  // a failed read is asked again soon while this card says Finishing
+    if (ofThis && isObj(r) && r.terminal && r.status === held.status && isObj(r.run)) {
+      const s = { ...serverRun(held, r), runId: held.runId, finishing: r.finishing === true };
+      readNo.set(s, readNo.get(r) || 0);                // the line cache's sequence is the read's
+      return s;
+    }
+    if (ofThis && r === null) return finishing(held);   // the server has no row for this lineage
+    if (ofThis && isObj(r)) return finishing(merged(held, r));   // the saved row still says running
+    if (e.failed) return finishing(held);
+    // No read of this ending yet: the tab that watched it end says Finishing; any other copy draws nothing yet.
+    return !settled && own ? { ...held, finishing: true } : undefined;
+  }
+
+  /** A run's snapshot: the tab's own (the server's read once it ended), else the REST one; undefined while it is read,
+   *  null when the server has no row. */
   function snapOf(pid, liveId, missing) {
     const held = heldOf(pid, liveId);
     if (held) {
       const id = held.pipelineId || pid;
       if (held.terminal && id) {
-        const e = restRun(id, { forStatus: held.status });
+        const key = `${held.runId}|${held.status}`;
+        const e = restRun(id, { forStatus: key });
+        if (ENDED_RUN.has(str(held.status))) return endedSnap(held, e, key);
+        e.soon = false;
+        // A paused or interrupted run is the tab's copy, with what the server's read adds; an interrupted one takes
+        // whether it can ever resume from the read. A copy from a hello (no step rows) waits for the first read.
         const r = e.snap;
-        // A tab that got the run from a hello after it ended (a page loaded since) holds its graph and none of what
-        // it did: no step rows, no clock. The server's read of this ending is the run then; while the first read is
-        // out there is nothing to draw, as for a run the tab does not hold (a failed read leaves the tab's copy).
         const empty = isObj(held.run) && Array.isArray(held.run.steps) && !held.run.steps.length;
         if (empty && r === undefined && e.inflight) return undefined;
         if (isObj(r)) {
           if (empty && r.terminal && r.status === held.status && isObj(r.run)) return serverRun(held, r);
-          return { ...held, pr: held.pr || r.pr, results: held.results || r.results, watch: held.watch || r.watch,
-            ...(r.prUnknown ? { prUnknown: true } : {}) };
+          const out = merged(held, r);
+          // Only a read of this lineage that saw it parked says whether it can resume (a resume makes a new live id).
+          if (held.status === 'interrupted' && e.readFor === key && r.status === 'interrupted' && isObj(r.run)
+            && typeof r.run.resumable === 'boolean') {
+            out.run = { ...(isObj(held.run) ? held.run : {}), resumable: r.run.resumable };
+          }
+          return out;
         }
       }
       return held;
@@ -268,6 +392,7 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
   /** What a snapshot's words are built from: runModel's input and model, and the run's status line. */
   function partsFrom(s, key) {
     const input = modelInput(s, s.status, null, doc);
+    input.finishing = s.finishing === true;             // C4: modelInput copies named fields only
     const t = now();
     const model = runModel(input, { now: t });
     const end = lineEndFor({ run: input, model });
@@ -276,17 +401,18 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
     const seq = s.source === 'rest' ? `rest:${readNo.get(s) || 0}` : `live:${r._decorSeq || 0}`;
     const steps = Array.isArray(input.steps) ? input.steps : [];
     const sig = [input.status, steps.length, steps.length ? steps[steps.length - 1].status : '', model.state,
-      model.pr ? model.pr.id : '', end ? end.key : ''].join('|');
+      model.pr ? model.pr.id : '', end ? end.key : '', model.line].join('|');
     const line = lines.get(key, seq, sig, () => runLine({ run: input, model, end }));
     return { input, model, line, t };
   }
 
-  function cardFrom(s, key) {
+  function cardFrom(s, key, fileTaken = false) {
     const { input, model, line, t } = partsFrom(s, key);
     const pid = str(s.pipelineId);
     const fileKey = s.source === 'rest' ? `${input.status}|${readNo.get(s) || 0}` : input.status;
     const card = runCardOf({ run: input, model, line, activity: isObj(input.activity) ? input.activity : {},
-      files: pid ? filesOf(pid, fileKey) : null, canCreatePr: !!canCreatePr(), now: t });
+      files: pid ? filesOf(pid, fileKey) : null, fileTaken, canCreatePr: !!canCreatePr(), now: t,
+      results: isObj(s.results) ? s.results : null });  // C5: the size of the change, from the server's read
     // The server words a question it holds (askWordsOf, `live.asking`): its own text, which the bare words lose.
     const pq = s.source === 'rest' && isObj(input.pendingQuestion) ? input.pendingQuestion : null;
     if (pq && card.wait && card.wait.kind === 'ask') {
@@ -302,12 +428,12 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
     return runCardOf({ run: input, model, line: null, now: now() });
   }
 
-  function runCard(pid, liveId, { ended = false, key = pid || liveId } = {}) {
+  function runCard(pid, liveId, { ended = false, key = pid || liveId, fileTaken = false } = {}) {
     if (!pid && !liveId) return ended ? GONE : startingCard();   // no run yet (a sequence's first run before its row)
     const s = snapOf(pid, liveId, !ended);
     if (s === undefined) return null;
     if (s === null) return ended ? GONE : startingCard();
-    return cardFrom(s, key);
+    return cardFrom(s, key, fileTaken);
   }
 
   /** A planning run's plans (D23), one row each from the tasks of its step with task cells: a plan is done once it
@@ -316,17 +442,21 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
     if (destroyed || !isObj(follow) || follow.plans !== true || !str(follow.run)) return null;
     try {
       const card = runCard(follow.run, follow.liveId, { ended: !!follow.ended, key: follow.key });
-      const list = card && card.line ? tasksOf(follow.run, card.line) : null;
-      return list && list.length ? planRowsOf({ tasks: list }) : null;
+      if (!card || !card.line) return null;
+      const s = snapOf(follow.run, follow.liveId, !follow.ended);
+      const ended = !!follow.ended || (isObj(s) && TERMINAL_RUN_STATUS.has(str(s.status)));
+      const list = tasksOf(follow.run, card.line, ended);
+      return list && list.length ? planRowsOf({ tasks: list, run: follow.run }) : null;
     } catch {
       return null;
     }
   }
 
-  function cardOf(follow) {
+  /** `fileTaken`: a card beside it already opens one of the run's files, so the run's card shows none (C9). */
+  function cardOf(follow, { fileTaken = false } = {}) {
     if (destroyed || !isObj(follow)) return null;
     try {
-      return runCard(follow.run, follow.liveId, { ended: !!follow.ended, key: follow.key });
+      return runCard(follow.run, follow.liveId, { ended: !!follow.ended, key: follow.key, fileTaken: fileTaken === true });
     } catch {
       return null;
     }
@@ -346,9 +476,13 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
     }
   }
 
+  /** The ref of the snapshot the card is drawn from (an ended held run's: the server's project and the tab's run id),
+   *  else the tab's copy, else the follow's. */
   function refOf(follow) {
     if (!isObj(follow)) return refFrom(null, null);
-    const s = heldOf(follow.run, follow.liveId) || (rest.get(follow.run || follow.liveId) || {}).snap;
+    let s = null;
+    if (!destroyed) { try { s = snapOf(follow.run, follow.liveId, !follow.ended); } catch { s = null; } }
+    if (!isObj(s)) s = heldOf(follow.run, follow.liveId) || (rest.get(follow.run || follow.liveId) || {}).snap;
     return refFrom(follow, isObj(s) ? s : null);
   }
 
@@ -390,8 +524,8 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
     for (const f of wanted) snapOf(f.run, f.liveId, !f.ended);
     const keep = new Set(ids);
     for (const [id, e] of rest) if (!keep.has(id)) { clearTimeout(e.timer); rest.delete(id); }
-    for (const [id, e] of files) if (!keep.has(id)) { clearTimeout(e.timer); files.delete(id); }
-    for (const id of tasks.keys()) if (!keep.has(id)) tasks.delete(id);
+    for (const [id, e] of files) if (!keep.has(id)) { clearTimeout(e.timer); clearTimeout(e.retry); files.delete(id); }
+    for (const [id, e] of tasks) if (!keep.has(id)) { clearTimeout(e.timer); tasks.delete(id); }
     const live = wanted.some((f) => !f.ended);
     if (live && !ticker) ticker = setInterval(tick, tickMs);
     else if (!live && ticker) { clearInterval(ticker); ticker = null; }
@@ -413,9 +547,10 @@ export function createRunCardFacts({ runStore = null, fetch, now = () => Date.no
     if (ticker) clearInterval(ticker);
     ticker = null;
     for (const e of rest.values()) clearTimeout(e.timer);
-    for (const e of files.values()) clearTimeout(e.timer);
+    for (const e of files.values()) { clearTimeout(e.timer); clearTimeout(e.retry); }
+    for (const e of tasks.values()) clearTimeout(e.timer);
     if (typeof unsubscribe === 'function') unsubscribe();
   }
 
-  return { want, cardOf, plansOf, agentsOf, refOf, runsOf, destroy };
+  return { want, cardOf, plansOf, agentsOf, refOf, runsOf, again, destroy };
 }

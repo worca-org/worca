@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createChatWidgets } from '../ui/public/chat/widgets-column.mjs';
 import { BUTTON_SPEC, STRAY_SPEC } from '../tools/button-audit.mjs';
+import { CARD_HEIGHTS } from '../ui/public/chat/widget-size.mjs';
+import { moment } from './helpers/run-line-fixtures.mjs';
 
 const A = 'ask_0000000a';
 const B = 'ask_0000000b';
@@ -25,10 +27,13 @@ const settle = async (n = 4) => { for (let i = 0; i < n; i++) await tick(); };
 
 /**
  * A page with the panel's children, a fake panel ctx and the column mounted on it.
- * `docs[threadId]` is what GET answers (a function of the call count may hold it); `posts` answers each POST.
+ * `docs[threadId]` is what GET answers (a function of the call count may hold it); `posts` answers each POST;
+ * `follows[threadId]` the runs the chat follows. `measure`, `storage`, and a chip and a head slot (`slots`) when a case
+ * needs them.
  */
 function rig({ docs = {}, post = () => json(200, { rev: 2 }), pageW = 1216, chatsW = 340, thread = A,
-  view = 'thread', resizeObserver = null, runStore = null, other = () => null } = {}) {
+  view = 'thread', resizeObserver = null, runStore = null, other = () => null, follows = {}, measure, storage = null,
+  slots = false, fonts = null } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div class="chat-page" data-chat-page data-widgets="none">'
     + '<aside class="chat-history"></aside><div class="chat-convo"><textarea class="ask-input"></textarea></div>'
     + '<aside class="chat-widgets" id="chat-widgets"></aside></div></body></html>',
@@ -49,7 +54,8 @@ function rig({ docs = {}, post = () => json(200, { rev: 2 }), pageW = 1216, chat
     const call = { url: String(url), method, body: opts.body ? JSON.parse(opts.body) : null };
     calls.push(call);
     if (method === 'POST') return post(call);
-    if (/^\/api\/ask\/threads\/ask_[0-9a-f]{8}\/follows$/.test(String(url))) return json(200, { follows: [] });   // no runs followed
+    const fl = String(url).match(/^\/api\/ask\/threads\/(ask_[0-9a-f]{8})\/follows$/)?.[1];
+    if (fl) return json(200, { follows: follows[fl] || [] });   // no runs followed, unless the case says
     const id = String(url).match(/^\/api\/ask\/threads\/(ask_[0-9a-f]{8})\/widgets$/)?.[1];
     if (!id && other(call.url)) return other(call.url);
     const d = docs[id];
@@ -73,7 +79,8 @@ function rig({ docs = {}, post = () => json(200, { rev: 2 }), pageW = 1216, chat
   };
   const host = createChatWidgets({
     fetch,
-    storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    storage: storage || { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    ...(measure ? { measure } : {}),
     now: () => 1_000_000,
     runStore,
     openFile: (run, path) => opened.push(['file', run, path]),
@@ -82,9 +89,13 @@ function rig({ docs = {}, post = () => json(200, { rev: 2 }), pageW = 1216, chat
     openAttachment: (threadId, att) => opened.push(['attachment', threadId, att]),
     notify: (o) => { toasts.push(o); return { el: null, close() {} }; },
   });
-  const handle = host.mount({ page, column, scrim: null, chip: null, head: null }, ctx);
+  if (fonts) Object.defineProperty(doc, 'fonts', { value: fonts, configurable: true });
+  const chip = slots ? doc.createElement('div') : null;
+  const head = slots ? doc.createElement('div') : null;
+  if (slots) { chip.hidden = true; page.append(chip, head); }
+  const handle = host.mount({ page, column, scrim: null, chip, head }, ctx);
   return {
-    win, doc, page, column, calls, gets, toasts, opened, handle, ctx, width,
+    win, doc, page, column, chip, head, calls, gets, toasts, opened, handle, ctx, width,
     cards: () => [...column.querySelectorAll(':scope > section.chat-widget')],
     ids: () => [...column.querySelectorAll(':scope > section.chat-widget')].map((s) => s.dataset.widget),
     go: (id) => { state.thread = id; state.view = id ? 'thread' : 'home'; },
@@ -586,5 +597,185 @@ test('column: a hide or fold that fails after a chat switch rolls back nothing a
   assert.equal(r.cards()[0].hasAttribute('data-folded'), false, 'B\'s same-id card is not flipped');
   assert.equal(r.cards()[0].getAttribute('aria-label'), 'Plans of B');
   assert.deepEqual(r.toasts, [], 'no toast on B');
+  r.handle.destroy();
+});
+
+/**
+ * A fake layout (C14): each card's content height by its widget id (`run` for a run's card), the floor its size gives
+ * it, 0 for a card that is not laid out (the column is not shown, the card is hidden or out of the document). It counts
+ * the reads per card.
+ */
+function layout(page, content) {
+  const reads = new Map();
+  let out = null;
+  const nameOf = (el) => (el.matches('.chat-run-card') ? 'run' : el.dataset.widget);
+  const measure = (el) => {
+    const name = nameOf(el);
+    reads.set(name, (reads.get(name) || 0) + 1);
+    const shown = page.dataset.widgets === 'column' || page.dataset.widgetsSheet === 'open';
+    if (!shown || !el.isConnected || el.closest('[hidden]')) return 0;
+    return Math.max(CARD_HEIGHTS[el.getAttribute('data-size') || 's'], out.content[name] || 0);
+  };
+  out = { measure, reads, read: (name) => reads.get(name) || 0, content };
+  return out;
+}
+const sizes = (r) => r.cards().map((c) => c.getAttribute('data-size'));
+
+test('column (C14): the cards are fitted at the end of a paint, once per key; a folded one is not measured', async () => {
+  const content = { plans: 200, notes: 100 };
+  let lay = null;
+  const r = rig({ docs: { [A]: doc0([PLANS, NOTES], { folded: ['notes'] }) }, measure: (el) => lay.measure(el) });
+  lay = layout(r.page, content);
+  r.handle.relayout();
+  await settle();
+  assert.equal(r.page.dataset.widgets, 'column');
+  assert.deepEqual(sizes(r), ['m', null], 'plans holds 200px: Medium; notes is folded: a row, no size');
+  assert.equal(lay.read('notes'), 0, 'a folded card is never measured');
+  const reads = lay.read('plans');
+  assert.ok(reads >= 1);
+  // A relayout and a repaint with nothing changed read no layout.
+  for (let i = 0; i < 3; i++) r.handle.relayout();
+  await settle();
+  assert.equal(lay.read('plans'), reads, 'an equal key: no read');
+  // Unfolded, the card is measured and sized.
+  r.cards()[1].querySelector('.chat-widget-fold').click();
+  await settle();
+  assert.equal(r.cards()[1].hasAttribute('data-folded'), false);
+  assert.deepEqual(sizes(r), ['m', 's']);
+  // A fold drops the card's key: opened again, it is measured, though its view is the one it had. A repaint reads the
+  // column's width once (paint's own read, before it writes): the fit takes that one, no second forced layout.
+  let widthReads = 0;
+  Object.defineProperty(r.column, 'clientWidth', { get: () => { widthReads += 1; return 0; }, configurable: true });
+  r.cards()[0].querySelector('.chat-widget-fold').click();
+  assert.equal(widthReads, 1, 'one read of the width per paint');
+  await settle();
+  lay.content.plans = 300;
+  r.cards()[0].querySelector('.chat-widget-fold').click();
+  await settle();
+  assert.deepEqual(sizes(r), ['l', 's'], 'measured as it opens');
+  lay.content.plans = 200;
+  r.handle.relayout();
+  assert.deepEqual(sizes(r), ['l', 's'], 'and then kept for its key');
+  // A new width is a new key: measured again (what it holds is smaller at this width: it takes the smaller size).
+  const before = lay.read('plans');
+  lay.content.plans = 100;
+  Object.defineProperty(r.column, 'clientWidth', { get: () => 306, configurable: true });
+  r.handle.relayout();
+  assert.ok(lay.read('plans') > before, 'a new width: the card is measured again');
+  assert.deepEqual(sizes(r), ['s', 's']);
+  r.handle.destroy();
+});
+
+test('column (C14): without a measure (jsdom\'s 0) nothing is fitted and nothing written', async () => {
+  const r = rig({ docs: { [A]: doc0([PLANS, NOTES]) } });
+  r.handle.relayout();
+  await settle();
+  assert.deepEqual(sizes(r), [null, null]);
+  r.handle.destroy();
+});
+
+test('column (C14): a closed sheet\'s cards are not measured; they are fitted when it opens', async () => {
+  let lay = null;
+  const r = rig({ docs: { [A]: doc0([PLANS, NOTES]) }, pageW: 1056, slots: true, measure: (el) => lay.measure(el) });
+  lay = layout(r.page, { plans: 300, notes: 100 });
+  r.handle.relayout();
+  await settle();
+  assert.equal(r.page.dataset.widgets, 'chip');
+  assert.equal(lay.read('plans') + lay.read('notes'), 0, 'no read while the column is not on screen');
+  assert.deepEqual(sizes(r), [null, null]);
+  r.chip.querySelector('.chat-widgets-chip-open').click();
+  assert.equal(r.handle.sheetOpen(), true);
+  assert.deepEqual(sizes(r), ['l', 's'], 'measured as the sheet opens');
+  r.handle.destroy();
+});
+
+test('column (C14): a column the person reopens with the head\'s button is fitted', async () => {
+  const kept = new Map();
+  const storage = { getItem: (k) => (kept.has(k) ? kept.get(k) : null), setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
+  let lay = null;
+  const docs = { [A]: doc0([PLANS]) };
+  const r = rig({ docs, slots: true, storage, measure: (el) => lay.measure(el) });
+  lay = layout(r.page, { plans: 200 });
+  r.handle.relayout();
+  await settle();
+  assert.equal(r.page.dataset.widgets, 'column');
+  assert.deepEqual(sizes(r), ['m']);
+  const toggle = r.head.querySelector('.chat-widgets-toggle');
+  toggle.click();                                        // closed for this chat: the chip
+  assert.equal(r.page.dataset.widgets, 'chip');
+  // What the card holds changes while the column is closed: a new key, not measured (the column is not shown).
+  const before = lay.read('plans');
+  docs[A] = doc0([{ ...PLANS, rows: [...PLANS.rows, fileRow('p1t3-plan.md')] }], { rev: 2 });
+  lay.content.plans = 300;
+  r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev: 2 });
+  await settle();
+  assert.equal(r.cards()[0].querySelectorAll('.chat-widget-row').length, 3);
+  assert.equal(lay.read('plans'), before, 'no read while the column is closed');
+  assert.deepEqual(sizes(r), ['m']);
+  toggle.click();                                        // opened again: the column, and nothing else is called
+  assert.equal(r.page.dataset.widgets, 'column');
+  assert.deepEqual(sizes(r), ['l'], 'fitted as the column comes back');
+  r.handle.destroy();
+});
+
+test('column (C14): a working run\'s card never gets smaller; it is sized again when the run\'s state changes', async () => {
+  const P = '3f9a1c2e';
+  const snaps = new Map();
+  const subs = new Set();
+  const runStore = {
+    get: (id) => snaps.get(id) || null,
+    byPipeline: (pid) => [...snaps.values()].find((x) => x.pipelineId === pid) || null,
+    subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
+  };
+  const snap = (run) => ({ source: 'live', runId: 'r7', pipelineId: P, title: 'Team invites', projectKey: null, workspaceId: null,
+    projectDir: '/w/app', status: run.status, pendingQuestion: run.pendingQuestion || null, terminal: false, branch: 'feat/x', run });
+  snaps.set('r7', snap(moment(3)));
+  const follow = { key: 'card:card_1a2b3c4d', kind: 'run', run: P, liveId: 'r7', sequence: null, title: 'Team invites',
+    project: 'worca', origin: 'card', cardId: 'card_1a2b3c4d', ended: false, at: '2026-12-05T11:00:00.000Z' };
+  const content = { run: 250 };
+  let lay = null;
+  const r = rig({ docs: { [A]: doc0([]) }, follows: { [A]: [follow] }, runStore, measure: (el) => lay.measure(el) });
+  lay = layout(r.page, content);
+  r.handle.relayout();
+  await settle();
+  const card = () => r.column.querySelector('.chat-run-group > section.chat-run-card');
+  assert.equal(card().dataset.state, 'working');
+  assert.equal(card().getAttribute('data-size'), 'm');
+  const reads = lay.read('run');
+  // The clock ticks: no read.
+  r.handle.relayout();
+  assert.equal(lay.read('run'), reads);
+  // The run moves on, still working, and holds less: the card keeps its size (no jumping).
+  content.run = 100;
+  snaps.set('r7', snap(moment(4)));
+  for (const fn of [...subs]) fn('r7', 'state');
+  await settle();
+  assert.equal(card().dataset.state, 'working');
+  assert.ok(lay.read('run') > reads, 'a new shape is measured');
+  assert.equal(card().getAttribute('data-size'), 'm', 'never smaller while it works');
+  // The run ends: a new state is sized again, smaller if it holds less.
+  snaps.set('r7', { ...snap(moment(7)), status: 'done', terminal: true, run: { ...moment(7), settled: true } });
+  for (const fn of [...subs]) fn('r7', 'state');
+  await settle();
+  assert.notEqual(card().dataset.state, 'working');
+  assert.equal(card().hasAttribute('data-folded'), false, 'the follow has not ended yet: the card stays open');
+  assert.equal(card().getAttribute('data-size'), 's');
+  r.handle.destroy();
+});
+
+test('column (C14): once the fonts load, every card is measured again (a size taken in the fallback font is dropped)', async () => {
+  const fontsReady = deferred();
+  let lay = null;
+  const r = rig({ docs: { [A]: doc0([PLANS, NOTES]) }, fonts: { ready: fontsReady.p }, measure: (el) => lay.measure(el) });
+  lay = layout(r.page, { plans: 120, notes: 120 });
+  r.handle.relayout();
+  await settle();
+  assert.deepEqual(sizes(r), ['s', 's']);
+  lay.content.plans = 300;                               // the real font sets the rows taller
+  r.handle.relayout();
+  assert.deepEqual(sizes(r), ['s', 's'], 'the same key: not measured');
+  fontsReady.release();
+  await settle();
+  assert.deepEqual(sizes(r), ['l', 's']);
   r.handle.destroy();
 });

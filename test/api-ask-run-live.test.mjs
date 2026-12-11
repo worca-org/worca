@@ -158,3 +158,36 @@ test('a run with no entry answers live === null', async () => {
   const { id } = row;
   assert.equal(await liveOf(id), null);
 });
+
+// Chat widgets fixes C1: `finishing` says the run's saved ending is in and its teardown has not settled yet.
+const finishingOf = async (key) => {
+  const r = await fetch(`${base}/api/ask/runs/${key}`);
+  assert.equal(r.status, 200);
+  return (await r.json()).finishing;
+};
+
+test('finishing: true from the saved ending until the run settles; false for a run that works, and for no entry', async () => {
+  const ended = await seeded({ status: 'done' });
+  const entry = wired(ended, { status: 'done' });
+  try {
+    assert.equal(await finishingOf(ended.id), true, 'saved done, entry not settled');
+    assert.equal(await finishingOf('uuid-LIVE'), true, 'by the live id too');
+    entry.settled = true;
+    assert.equal(await finishingOf(ended.id), false, 'settled');
+  } finally { mod.runs.delete(entry.id); }
+  assert.equal(await finishingOf(ended.id), false, 'no entry: a boolean, false');
+
+  const working = await seeded();
+  const w = wired(working);
+  try {
+    assert.equal(await finishingOf(working.id), false, 'a run that still works');
+    w.status = 'done';                                  // _setStatus('done') comes before the row is saved
+    assert.equal(await finishingOf(working.id), false, 'a live entry already done whose row still says running');
+  } finally { mod.runs.delete(w.id); }
+
+  const stopped = await seeded({ status: 'Stopped' });
+  const s = wired(stopped, { status: 'stopped' });
+  try {
+    assert.equal(await finishingOf(stopped.id), true, 'the saved status is read lower-cased');
+  } finally { mod.runs.delete(s.id); }
+});

@@ -206,6 +206,18 @@ export function groupFactsOf(view, { runState = () => undefined } = {}) {
 }
 
 const EXEC_ID = /^x:(.+):\d+:[^:]+$/;
+const TASK_KEY = /^x:(.+):\d+:([^:]+)$/;
+
+/**
+ * The task a step key names (a task's execution id, the form EXEC_ID reads): its node and its task id. A step's own
+ * key (`x:n_split:1`) names none (chat widgets fixes C10).
+ * @param {*} stepKey  a file's `stepKey`
+ * @returns {{ node: string, task: string }|null}
+ */
+export function taskOfStepKey(stepKey) {
+  const m = typeof stepKey === 'string' ? TASK_KEY.exec(stepKey) : null;
+  return m ? { node: m[1], task: m[2] } : null;
+}
 
 /**
  * @param {{ id: string, phaseOrdinal?: number, title?: string|null, nodeId?: string, status?: string }} row  a listTasks row

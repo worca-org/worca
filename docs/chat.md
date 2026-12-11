@@ -450,24 +450,58 @@ chat; Escape, a click beside the sheet or the head's **Widgets** button closes i
 **Runs the chat follows** come first, each in its own group: the run's card, with the run's name as its top row,
 then the widgets about that run. A group is always one run. A chat follows a run it started from a proposal card, a run it
 tracks (track_run) and every run of a run sequence it started: a sequence has no group of its own, each of its runs
-has one, from the moment the run starts. It shows every run still going and the three that ended last.
+has one, from the moment the run starts. It shows every run still going and the three that ended last. The chat reads
+what it follows again when a run settles, is archived or is deleted: an archived or deleted run leaves the column at
+once.
 
 - The run's card shows the run's name and the clock, the state in large type ("Building", "Needs you", "Ready to
-  ship"), the run page's status line, the checks as cells, what the run waits on, who works (two agents at most, then
-  "+N more agents"), the newest file the run wrote (never what it was started with: its prompt, its plan, the files
-  handed to it) and, at its foot, its one action as a wide button.
-  The action: **Answer** scrolls to the run's question in the chat, **Resume** resumes a paused
-  run, **Open** opens the run. Once the run is done, **View PR** opens the pull request in a new tab, **Create PR** and
-  **Fix conflicts** (Advanced) start as on the run page, beside **Open**. A run that changed no code, as a
-  run that only writes plans, reads **Done** and offers no Create PR.
-- A widget about that run, or one whose rows all follow it, sits in the group under the run's card, with its own fold
-  and ×.
-- Click the run's name to fold its group, and again to unfold it. A group is open while its run goes and folds once
-  the run ended, unless you folded or opened it yourself (the choice is kept for the chat). Folded, the run's card is
-  one row: a mark for the state, the run's name and a short word (Ready, Needs you, Failed); its action and the widgets
-  under it are hidden until you unfold it.
+  ship", "Done"), the run page's status line, the checks as cells, what the run waits on, who works (two agents at
+  most, then "+N more agents"), one file of the run and, at its foot, its one action as a wide button.
+  While the run works the card follows it live from the page's own copy of the run. Once the run has ended, the card
+  says what the server read of that ending, as the run's line in the conversation does: that read is made again when
+  the run settles and when its pull request changes, so a chat you open long after the run ended says **Done** or
+  **Ready to ship** at once.
+  Between the run's last step and the moment Worca has settled it (its changes counted, its branch kept) the card
+  says **Finishing** and offers only **Open**: no Create PR or Fix conflicts shows before the run has settled.
+- The action: **Answer** scrolls to the run's question in the chat, **Resume** resumes a paused run, **Open** opens
+  the run. Once the run is done, **View PR** opens the pull request in a new tab, **Create PR** and **Fix conflicts**
+  (Advanced) start as on the run page, beside **Open**; Create PR opens the dialog with the run's project, and when it
+  cannot open, the column says why. A run that left nothing to ship (it changed no code, as a run that only writes
+  plans) reads **Done** and offers **Open** and no pull request. A run that ended with changes reads **Ready to ship**
+  with one quiet line under its sub-line, the size of the change ("14 files · +1,204 −318").
+- A paused run says why in place of "Nothing runs until you resume": "Cost limit reached", "Usage limit reached"
+  (with the time it resets, when known), "Total budget reached", "Team cap reached", "Paused for a restart". Resume
+  shows only when the run can be resumed; a run that cannot says "It cannot be resumed" and offers Open. A run that is
+  pausing says **Pausing** and offers nothing until it has stopped.
+- **The card's file** is one a person reads. It leaves out what the run started with (its prompt, its plan, the files
+  handed to it), Worca's own records of the run (its results, the diff patch and the like) and a second row of the same
+  file. Of the rest it shows the newest document (Markdown, text, HTML, PDF, an office file); with no document, the
+  newest file. "+N" counts the other files, and the viewer's arrows walk through them. When another card of the run's
+  group already opens the run's files (a widget docked under it whose rows open them, or the run's Plans card), the
+  run's card shows no file row of its own: the chat's choice wins.
+- **The Plans card** of a run that writes plans first stands under the run's card: one row per plan, which follows its
+  task. While the task plans the row says **Planning**; once the plan is written it says **Done**, with no reload, and
+  the row becomes a button that opens the plan in Worca's file viewer. A row whose plan is still being written is not
+  a button.
+- A widget about that run, or one whose rows all follow it, sits in the group under the run's card (the Plans card
+  first), with its own fold and ×. The run's cards are one stack: the cards under the run's card stand 20px in from
+  it, and one thin line runs down from the run's card with an elbow into each of them, the way the Runs list draws a
+  run under its chat. Inside a run the cards are 20px apart; between two runs, and between a run and a loose card,
+  44px.
+- Click the run's name to fold its group, and again to unfold it. A group is open while its run goes; a run that
+  ended folds its own card by itself, and the cards under it stay shown. Folded, the run's card is one row: a mark for
+  the state, the run's name and the same word the open card says, short (Done, Ready, Needs you, Failed). A fold of
+  your own (the choice is kept for the chat) also hides the cards under it, and the folded row then shows "+N" for
+  them; a card under it with a button ready to press is never hidden by a fold.
 - A group has no ×: it leaves when the chat stops following the run. A run the chat starts shows within a moment, and
   the card follows the run live, with no reload.
+- **Names on two lines.** The run's name, a card's name, a row's text and a file's name wrap to a second line, then are
+  cut; pointing at one shows the whole text. The clock and the fold arrow stay on the first line.
+- **Three heights.** Every card is Small (136px), Medium (256px) or Large (408px), nothing between: it takes the
+  smallest that holds what it shows, and what holds more than Large grows past it. A run's card does not shrink while
+  its run works; it is sized again when the run's state changes. A folded card is its one row, not a size. As a rule of
+  thumb: a Plans card with one or two rows is Small, a working run with one agent or a run with nothing to ship is Medium, a run with
+  changes to ship or one that waits on you, is paused or failed is Large.
 - **Runs of this chat, on the strip.** Where the cards fold to the strip, every run still going gets a row of its own
   on top of it, up to 3, then "+N more": the run's agent, its title, what it does and who works on it, its cells (or
   its round) and its time. A row opens the sheet at that run's group. Loose cards keep the strip's usual row under

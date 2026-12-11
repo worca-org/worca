@@ -14,6 +14,8 @@ import { runQuestionHeading, runStepLabel } from './run-question.mjs';
 import { runHeadlineMs } from './run-elapsed.mjs';
 import { growStopText, sequenceStopHead } from './run-sequence-words.mjs';
 import { BOOKEND_EXECUTION_IDS, KEYED_KINDS } from './graph/constants.mjs';
+import { RUN_RECORD_KINDS, readsLikeDocument } from './artifact-kinds.mjs';
+import { PAUSE_WORD } from './run-model.mjs';
 
 const BOOKENDS = new Set(BOOKEND_EXECUTION_IDS);
 const WORK_KINDS = new Set(KEYED_KINDS);
@@ -176,6 +178,23 @@ function resetText(iso, now) {
   return !Number.isFinite(now) || t > now ? `It resets at ${at}` : `It reset at ${at}`;
 }
 
+/** Why a run paused, as the pause row's text (chat widgets fixes C5): one sentence per reason the run model names
+ *  (`PAUSE_WORD`); any other reason (`model_confirm`, an error, a person's own pause) says the default. */
+export const PAUSE_TEXT = Object.freeze({
+  usage_limit: 'Usage limit reached', cost_pipeline: 'Cost limit reached', cost_total: 'Total budget reached',
+  cost_pipeline_policy: 'Team cap reached', cost_total_policy: 'Team total reached', drain: 'Paused for a restart',
+});
+const pauseText = (reason) => (typeof reason === 'string' && Object.hasOwn(PAUSE_WORD, reason)
+  && Object.hasOwn(PAUSE_TEXT, reason) ? PAUSE_TEXT[reason] : '');
+
+/** How big an ended run's change is (chat widgets fixes C5), from its results (src/core/ask/run-card-extras.mjs
+ *  `runCardResults`: `filesChanged`, `additions`, `deletions`); null while it runs, and for no file changed. */
+function changesOf(results, ended) {
+  if (!ended || !isObj(results)) return null;
+  const files = countOf(results.filesChanged);
+  return files > 0 ? { files, added: countOf(results.additions), removed: countOf(results.deletions) } : null;
+}
+
 /** The pull request's checks as `{ passed, total, cells }`, from the stored counts; null without them. Skipped checks
  *  are not in `total`, and a failure the base branch has too is in `inherited`, not in `failed`. */
 function checksOf(pr) {
@@ -260,18 +279,46 @@ function resultOf(m, { canCreatePr }) {
 
 /** What a run is started with, never its card's file: its prompt, a workspace's description, and the plan and the files
  *  handed to it (copied under `extras/`, src/core/artifacts.mjs). */
-const START_KINDS = new Set(['prompt', 'workspace-description']);
+export const START_KINDS = Object.freeze(new Set(['prompt', 'workspace-description']));
 const startedWith = (f) => START_KINDS.has(str(f.kind)) || /^extras[\\/]/.test(str(f.relPath || f.path));
+/** Worca's own record about the run (C8): a record kind written with no step. A step's file is the run's, whatever its
+ *  port calls its kind. */
+const ownRecord = (f) => RUN_RECORD_KINDS.has(str(f.kind)) && (f.nodeId === null || f.nodeId === undefined || f.nodeId === '');
+const pathOf = (f) => str(f.relPath || f.path);
+
+/**
+ * The card's file (chat widgets fixes C8). What the run was started with, Worca's own records and every row but the
+ * newest of a path are left out; of the rest, the newest that reads like a document, else the newest.
+ * @param {Array<{relPath?:string, path?:string, kind?:string, nodeId?:string|null}>|null} files the run's artifacts,
+ *   oldest first
+ * @param {{taken?:boolean}} [opts] `taken`: the chat already lists the run's files, so the card shows none
+ * @returns {{path:string, name:string, more:number, list:object[]}|null} `more`: the other paths counted; `list`: the
+ *   rows counted, oldest first, as they were handed in
+ */
+export function fileOf(files, { taken = false } = {}) {
+  const kept = (Array.isArray(files) ? files : []).filter((f) => isObj(f) && pathOf(f) && !startedWith(f) && !ownRecord(f));
+  const newest = new Map();                           // path → the index of its newest row
+  kept.forEach((f, i) => newest.set(pathOf(f), i));
+  const list = kept.filter((f, i) => newest.get(pathOf(f)) === i);
+  if (taken === true || !list.length) return null;
+  let pick = list[list.length - 1];
+  for (let i = list.length - 1; i >= 0; i -= 1) if (readsLikeDocument(pathOf(list[i]))) { pick = list[i]; break; }
+  const path = pathOf(pick);
+  return { path, name: path.split(/[\\/]/).pop(), more: list.length - 1, list };
+}
 
 /**
  * A run's card (C8).
  * @param {{run:object, model:object, line?:object|null, activity?:object,
- *   files?:Array<{relPath?:string, path?:string, kind?:string}>|null, canCreatePr?:boolean, now?:number}} input
+ *   files?:Array<{relPath?:string, path?:string, kind?:string, nodeId?:string|null}>|null, fileTaken?:boolean,
+ *   canCreatePr?:boolean, now?:number, results?:object|null}} input
  *   `model` is runModel's, `line` runLine's (with lineEndFor's end); `activity` is `{ [executionId]: { text, desc, at } }`;
- *   `files` are the run's artifacts, oldest first, each with its kind.
+ *   `files` are the run's artifacts, oldest first, each with its kind and its step; `fileTaken`: the chat lists them;
+ *   `results` the server's read of the run's results (`filesChanged`, `additions`, `deletions`).
  * @returns {object} the RunCard
  */
-export function runCardOf({ run, model, line = null, activity = {}, files = null, canCreatePr = false, now } = {}) {
+export function runCardOf({ run, model, line = null, activity = {}, files = null, fileTaken = false, canCreatePr = false, now,
+  results = null } = {}) {
   const r = isObj(run) ? run : {};
   const m = isObj(model) ? model : {};
   const l = isObj(line) ? line : null;
@@ -299,12 +346,19 @@ export function runCardOf({ run, model, line = null, activity = {}, files = null
     wait = { kind: 'clock', title: 'Waiting for a free slot', text: inner ? inner[1].trim() : '', act: null };
   } else if (!ended && r.execEnvWaiting) {
     wait = { kind: 'clock', title: 'Waiting for a sandbox', text: '', act: null };
+  } else if (parked && status === 'pausing') {
+    wait = { kind: 'pause', title: 'Pausing', text: '', act: null };   // it still works: nothing to resume yet
   } else if (parked) {
     // An automatic pause records no action, so an older one of a person can still be there: the reason is asked first.
     const a = isObj(r.lastAction) ? r.lastAction : null;
     const byYou = !!a && a.kind === 'pause' && !r.pauseReason && stopperOf(a.by) === 'person';
+    // What the model offers decides the action: an interrupted run that can never resume only opens.
+    const resumes = Array.isArray(m.actions) && m.actions.includes('resume');
     wait = { kind: 'pause', title: byYou ? 'Paused by you' : 'Paused',
-      text: resetText(r.limitResetAt, now) || 'Nothing runs until you resume', act: { id: 'resume', label: 'Resume' } };
+      // When it resets, else why it paused, else the default (a model to confirm waits for the resume itself).
+      text: resumes ? resetText(r.limitResetAt, now) || pauseText(r.pauseReason) || 'Nothing runs until you resume'
+        : 'It cannot be resumed',
+      act: resumes ? { id: 'resume', label: 'Resume' } : open() };
   } else if (state === 'failed') {
     const first = str(r.error).split(/\r?\n/)[0].trim();
     wait = { kind: 'failed', title: first ? clip(first, ERROR_TITLE_MAX) : 'It stopped with an error', text: '', act: open() };
@@ -334,10 +388,8 @@ export function runCardOf({ run, model, line = null, activity = {}, files = null
   const more = [extra > 0 ? `+${plural(extra, 'more agent')}` : '',
     waiting > 0 ? (waiting === 1 ? '1 task waits' : `${waiting} tasks wait`) : ''].filter(Boolean).join(' · ');
 
-  // The newest file the run wrote: the caller hands them oldest first, and what the run was started with is no news.
-  const list = (Array.isArray(files) ? files : []).filter((f) => isObj(f) && str(f.relPath || f.path) && !startedWith(f));
-  const last = list.length ? str(list[list.length - 1].relPath || list[list.length - 1].path) : '';
-  const file = last ? { path: last, name: last.split(/[\\/]/).pop(), more: list.length - 1 } : null;
+  // The file the run wrote that is worth a look (fileOf), none when the column already lists the run's files.
+  const file = fileOf(files, { taken: fileTaken === true });
 
   // The result, once the run ended: a failed run has its wait row instead, and pending checks hold it back.
   const result = !ended || state === 'failed' || (status === 'done' && pr && pr.id === 'running') ? null
@@ -346,8 +398,10 @@ export function runCardOf({ run, model, line = null, activity = {}, files = null
   return {
     state,
     word: headline ? str(headline.title) : str(m.word),
+    short: str(m.word),                                // the folded card's word (chat widgets fixes C5)
     sub: headline ? str(headline.sub) : '',
     clock, line: l, strip, wait, agents, agentCount: workers.length, more, file, result,
+    changes: changesOf(results, ended),               // the size of the change (chat widgets fixes C5)
   };
 }
 
@@ -568,16 +622,20 @@ const TASK_ROW = Object.freeze({
 
 /**
  * A planning run's plans, one row each (D23): the tasks of its step with task cells. A row says how far the PLAN is
- * (not started, planning, done): the run that builds a plan has its own card, so a row never says "building".
- * @param {{tasks?:Array<{title:string, state:string}>|null}} input
- * @returns {{sub:string, rows:Array<{mark:string, text:string, end:string}>}|null} null with no task
+ * (not started, planning, done): the run that builds a plan has its own card, so a row never says "building". A row
+ * whose task has a file of its own opens it (C10); a plan with no file yet is no button.
+ * @param {{tasks?:Array<{title:string, state:string, file?:string}>|null, run?:string|null}} input  `run`: the
+ *   planning run's pipeline id, the run the files are of
+ * @returns {{sub:string, rows:Array<{mark:string, text:string, end:string, opens?:{file:{run:string, path:string}}}>}|null}
+ *   null with no task
  */
-export function planRowsOf({ tasks = null } = {}) {
+export function planRowsOf({ tasks = null, run = null } = {}) {
   const list = (Array.isArray(tasks) ? tasks : []).filter(isObj);
   if (!list.length) return null;
   const rows = list.map((t) => {
     const [mark, end] = Object.hasOwn(TASK_ROW, t.state) ? TASK_ROW[t.state] : ['todo', ''];
-    return { mark, text: str(t.title), end };
+    const row = { mark, text: str(t.title), end };
+    return str(t.file) && str(run) ? { ...row, opens: { file: { run, path: t.file } } } : row;
   });
   const done = list.filter((t) => t.state === 'done').length;
   return { sub: `${done} of ${list.length} done`, rows };
