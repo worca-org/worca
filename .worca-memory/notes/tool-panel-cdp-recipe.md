@@ -2,7 +2,7 @@
 name: tool-panel-cdp-recipe
 description: How to open each right-hand tool panel kind in a headless-Chrome proof, and the bar-height tokens the panel shares with the page.
 paths: ui/public/terminal/terminal-pane.css, ui/public/tool-panel.mjs, tools/verify-tool-panel-head-cdp.mjs
-updated: 2026-12-11T18:50:00.567Z
+updated: 2026-12-11T19:05:59.770Z
 author: Denislav Prinov
 ---
 
@@ -23,7 +23,8 @@ Found aligning the tool panel's header lines (2026-12-11). No proof opened the p
   `.tool-browser-bar` 41px. The strip was 40px.
 
 **Bar-height tokens** (first `:root`, `shell/self-hosted.css`): `--topnav-h` 48px (`.topnav`, `.brand`, `.tool-head`)
-and `--chat-head-h` 52px (`.chat-head`, `.dz-stage-head`, the panel's first bars). Pins that read these heights:
+and `--chat-head-h` 52px (`.chat-head`, `.dz-stage-head`, and the panel's first bars ONLY under `body.view-chat`; off
+the Chat page they stay content-sized, so the run page's `.rd-bar` at y=101 is not missed by a pixel). Pins that read these heights:
 `ui-topnav-shell`, `ui-sidebar-compact`, `ui-terminal-layout`, and `ui-chat-widgets-css` (the widget column's
 `margin:52px ...` is checked against the head's height, resolved from `:root`). Changing either value moves the
 widget column's margin too.
