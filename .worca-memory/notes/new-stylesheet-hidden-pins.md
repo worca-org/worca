@@ -2,7 +2,7 @@
 name: new-stylesheet-hidden-pins
 description: Tests outside a feature's own list that a new ui/public stylesheet, icon or design-system doc edit trips; read before planning or reviewing CSS, an icon or a gu
 paths: ui/public/**/*.css, ui/public/parts.json, ui/public/icons.mjs, ui/public/shell/self-hosted.css, docs/design-system.md
-updated: 2026-12-03T18:23:37.836Z
+updated: 2026-12-11T08:46:10.684Z
 author: Denislav Prinov
 ---
 
@@ -77,3 +77,10 @@ surfaces" allows `--shadow-sheet`/`--shadow-pop` only on a selector matching its
 both: the shadow on an attribute selector of the open state, `.chat-page[data-widgets-sheet="open"] >
 [data-chat-widgets][role="dialog"]`, with `role="dialog"` set only while open (`test/ask-panel.test.mjs` forbids a
 resting `[role="dialog"]` in the page).
+
+**A "section" that runs to the end of the stylesheet (chat widgets fixes, 2026-12-11).** `test/ui-chat-home-style.test.mjs`
+cuts its section from the `/* ===== Chat P6: home ===== */` banner to the END of `readStyleCss()`. So every part after
+`chat/chat-home.css` in parts.json (`chat-widgets.css`, `chat-run-cards.css`, …) falls under its bans: no hex, no
+`rgb(`/`hsl(`, no `white`/`black`, no `border-left`. A neutral 1px `border-left` elbow in `chat-run-cards.css` passed
+every scoped CSS test and was the only red of a 31,485-test full suite. Before adding a banned declaration to any chat
+part, `git grep -n "css.slice(css.indexOf" test/` for to-EOF section cuts and run those files too.
