@@ -1,8 +1,8 @@
 ---
 name: new-stylesheet-hidden-pins
-description: Tests outside a feature's own list that a new ui/public stylesheet, icon or design-system doc edit trips; read before planning or reviewing CSS, an icon or a gu
+description: Tests outside a feature's own list that a new ui/public stylesheet, icon or design-system doc edit trips; read before planning or reviewing CSS or an icon
 paths: ui/public/**/*.css, ui/public/parts.json, ui/public/icons.mjs, ui/public/shell/self-hosted.css, docs/design-system.md
-updated: 2026-12-11T08:46:10.684Z
+updated: 2026-12-11T22:48:29.834Z
 author: Denislav Prinov
 ---
 
@@ -14,7 +14,15 @@ the whole suite), name these files in the run list by hand.
   - The violet rule fails any rule outside `VIOLET_OK` whose body names `var(--violet`, custom properties included:
     `.x[data-tone="merged"]{--tone:var(--violet)}` fails. Colour the one element directly and list that exact
     selector. The JS scan also bans `tone: 'violet'` and `var(--violet` in any ui/public `.mjs`.
-  - `var(--r-pill)` is allowed only on a selector whose every comma-part is exactly `.switch`.
+  - `var(--r-pill)` is allowed only on `.switch`, `.rl-*` parts and `wgPart` (selectors STARTING `.chat-widget`,
+    `.chat-widgets-chip`, `.chat-run-`, `.chat-piece-`); `--r-lg` only on `.rpc-card` and `lgPart` (end-anchored).
+    A mockup page drawn with pills and 12-20px cards needs its own dated prefix helper added to both asserts (the
+    widgets' `wgPart`, 2026-12-09, is the precedent; the Schedules plan proposed `sxPart` for `.sx-`), else it must
+    snap to the house shapes. Say which in the plan: it is the person's call.
+  - Heights 26/31/34/36/43/44/55/78 (`OFF_SCALE`) fail on any selector whose last compound has a control word
+    (`tab seg btn chip preset act folder switch button`): a mockup's 44px button becomes `.btn-lg` (40). Rows are free.
+  - No resting `box-shadow` (a mockup's `0 1px 2px` card shadow is dropped); `--shadow-pop` only on a FLOATING name
+    or a selector some rule positions `absolute`/`fixed`/`sticky`. Font sizes only from the `--fs-*` scale.
   - `50%` corners need a name that matches `ROUND` (`dot`, `-ava`, `knob`, …).
 - `test/ui-shared-controls.test.mjs`:
   - A `color-mix()` recipe (whitespace removed) in TWO rules outside the first `:root` fails, unless it holds
@@ -43,6 +51,8 @@ More pins, checked at `960769979` (run page restyle 05, refine, 2026-11-30):
   only the `border-radius` shorthand: widened to a new class, `.x .rov-card` passes, while `.rov-card.rov-extra`,
   `.rov-card:hover` and `:is(.a,.b)` fail (commas inside parentheses are not split).
 - `ui-shared-controls` reads `bodyOf('.rd-sheet')` (exact selector parts only) and expects `padding:var(--pad-card)`.
+  Its `PAGE_CARDS` list (`:459`) names each such card; removing a page's card class (e.g. `.sched-feed`) means
+  dropping it from that list too.
 - `ui-functional-css:154-162` takes the FIRST rule whose selector is exactly `.rd-kv-row` and expects `display:grid`:
   a bare `.rd-kv-row` in a part that loads earlier (even inside `@container`) hijacks it.
 - Parts are concatenated with nothing between them: a new part must end with a newline.
