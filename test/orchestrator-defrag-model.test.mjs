@@ -80,13 +80,14 @@ test('a model gone from the catalog degrades to the default with a run-log AND a
   await storeSetting({ model: 'gone-model-9', effort: 'high' });
   const { dir, orch, res, seen, node } = await defragRun();
   assert.equal(res.status, 'done', JSON.stringify(res));
-  assert.deepEqual(seen, [{ model: 'claude-haiku-5-5', effort: undefined }], 'the workflow default');
+  // The step's light intent fills the dropped effort (effort-intents.mjs): Haiku 5.5 at medium.
+  assert.deepEqual(seen, [{ model: 'claude-haiku-5-5', effort: 'medium' }], 'the workflow default');
   assert.equal(node.model, 'claude-haiku-5-5');
   const log = (await readFile(join(orch.getState().pipelineDir, RUN_LOG_FILE), 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
   assert.ok(log.some((e) => e.level === 'warn' && /Memory defragment model "gone-model-9" \(Settings › Memory\) is not in this project's model catalog/.test(e.text)), 'persisted in the run log');
   const detail = await readPipelineByKey(projectKey(dir), orch.pipeline.id);
-  assert.match(detail.auditMarkdown, /Memory defragment model "gone-model-9" \(Settings › Memory\) is not in this project's model catalog; the run uses claude-haiku-5-5 at its default effort\./);
-  assert.ok(log.some((e) => e.level === 'warn' && /; the run uses claude-haiku-5-5 at its default effort$/.test(e.text)), 'the warning names the model the run really used');
+  assert.match(detail.auditMarkdown, /Memory defragment model "gone-model-9" \(Settings › Memory\) is not in this project's model catalog; the run uses claude-haiku-5-5 · medium\./);
+  assert.ok(log.some((e) => e.level === 'warn' && /; the run uses claude-haiku-5-5 · medium$/.test(e.text)), 'the warning names the model the run really used');
 });
 
 test('a stale setting over a project\'s own node pick: the warning names the pick the run falls back to', { timeout: 120000 }, async () => {
@@ -156,11 +157,12 @@ test('a paused defragment run resumes on the pair it STARTED with, whatever the 
 });
 
 test('an ordinary run never consults the setting', { timeout: 120000 }, async () => {
-  await storeSetting({ model: 'claude-opus-5-5', effort: 'high' });
+  // effort max: an empty role runs Opus 5.5 (#1450) and a deep step's intent fills high there, so high could match by chance.
+  await storeSetting({ model: 'claude-opus-5-5', effort: 'max' });
   const logs = [];
   const orch = createOrchestrator({ projectDir: gitDir('dmodel'), workflowId: 'wf_default', prompt: 'demo task', claude: { mock: true }, auto: true });
   orch.on('log', (e) => logs.push(e));
   assert.equal((await orch.run()).status, 'done');
   assert.ok(!logs.some((e) => /Memory defragment model/.test(e.text)));
-  assert.ok(!orch.getState().stepper.graph.nodes.some((n) => n.model === 'claude-opus-5-5' && n.effort === 'high'), 'no node took the defragment pair');
+  assert.ok(!orch.getState().stepper.graph.nodes.some((n) => n.model === 'claude-opus-5-5' && n.effort === 'max'), 'no node took the defragment pair');
 });
