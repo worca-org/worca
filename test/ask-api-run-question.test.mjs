@@ -37,8 +37,18 @@ before(async () => {
   wsBase = `ws://127.0.0.1:${srv.address().port}/ws`;
 });
 
+/** Every chat turn the wakes started has ended. */
+const idle = async () => {
+  for (let i = 0; i < 1000 && [...mod._testing.askJobs.values()].some((j) => j.status === 'running'); i++) await new Promise((r) => setTimeout(r, 10));
+};
+
 after(async () => {
+  // A card's question wakes its chat (run-events.mjs): a mock turn no test here waits for. With no live run every wake
+  // that has not started is refused (its question is not open); the turns that did start must end BEFORE WORCA_MOCK
+  // goes: a turn reads it when it is built, a few awaits after it starts, and without it spawns the real claude.
   mod.runs.clear();
+  await idle();
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
