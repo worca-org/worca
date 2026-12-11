@@ -12,7 +12,7 @@ import {
 } from '../../../src/core/chat-widgets/store.mjs';
 import { postPressRows, openCardsOfButton, spentCardOfButton } from '../../../src/core/chat-widgets/holds.mjs';
 import { WIDGET_ID_RE } from '../../../src/shared/chat-widgets/check.mjs';
-import { threadReadOutside } from '../../../src/shared/chat-run-start.mjs';
+import { chatReadOutside } from '../../../src/core/ask/outside-runs.mjs';
 import { conversationForThread } from '../../../src/core/chat/conversations.mjs';
 import { chatPrefs } from '../../../src/core/settings.mjs';
 import { actorOf } from '../../../src/core/identity.mjs';
@@ -146,7 +146,7 @@ app.post('/api/ask/threads/:id/widgets/:widgetId/buttons/:buttonId/press', async
     // C5 (C11): a button the person's own turn wrote is the person's Start; a button a woken turn wrote posts its card.
     const v = autoStarter.verdict({ threadId, card: r.card, input, mode: chatPrefs().runStart, channel: chatBound(threadId), tries: 0,
       origin: nowDoc.writers && nowDoc.writers[widgetId] === 'person' ? 'press' : 'event',
-      readOutside: threadReadOutside(askGetThread(threadId), askListMessages(threadId)) });
+      readOutside: chatReadOutside(askGetThread(threadId), askListMessages(threadId)) });
     const startNow = v.start === 'now';
     const rows = postPressRows({ threadId, label: button.label, card: r.card, cardId, widgetId, buttonId, propose: now.propose,
       starting: startNow, held: v.start === 'card' && v.why ? { code: v.code, why: v.why } : null });

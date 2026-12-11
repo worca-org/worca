@@ -75,7 +75,8 @@ import { codexMemoryLine } from './prompt.mjs';
 import { RUN_EVENT_NOT_APPLIED, RUN_EVENT_PARENT_REFUSED, capTurnLimits } from './run-events.mjs';
 import { resolveJobModel } from '../model-roles.mjs';
 import { mentionedRefs } from './contexts.mjs';
-import { toolReadsOutside } from '../../shared/chat-run-start.mjs';
+import { toolReadsOutside, runReaderIds } from '../../shared/chat-run-start.mjs';
+import { runFromOutside } from './outside-runs.mjs';
 import {
   newAskId, finishMessage, setMessageBlocks, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment, listMessages, ASK_ID_RE, claimThreadDir,
   findCard, updateCardBlock, markReadOutside,
@@ -284,6 +285,8 @@ class AskTurn extends EventEmitter {
       autoStart: deps.autoStart ?? null,
       // C4: the chat's mark once this reply read outside text (a later reply then asks first too).
       markReadOutside: deps.markReadOutside ?? markReadOutside,
+      // C2: (runId) → whether that run's task came from outside (outside-runs.mjs)
+      runFromOutside: deps.runFromOutside ?? runFromOutside,
       // P4: the member projects of a workspace scope (the _onProposal gate); its caller catches a throw.
       workspaceMemberKeys: deps.workspaceMemberKeys ?? (async (id) => [...((await readWorkspace(id))?.projectKeys || [])]),
       revalidateWorkflow: deps.revalidateWorkflow ?? revalidateWorkflowProposal,
@@ -489,9 +492,19 @@ class AskTurn extends EventEmitter {
 
   /** C5: a tool call that answers with outside text holds this reply's proposals and marks the chat, once. */
   _onToolSeen(name, input) {
-    if (this._readOutside || !toolReadsOutside(name, input)) return;
+    if (this._readOutside) return;
+    if (!toolReadsOutside(name, input) && !this._runReadsOutside(name, input)) return;
     this._readOutside = true;
     try { this.deps.markReadOutside(this.threadId); } catch { /* the reply's own flag still holds its cards */ }
+  }
+
+  /** C2: a run reader (or show_files copying a run's files) counts when a run it names came from outside (a tracker
+   *  task, a Git event, Watch PR, or a rerun, round or conflict fix of one); a run the person started stays inside. */
+  _runReadsOutside(name, input) {
+    for (const id of runReaderIds(name, input)) {
+      try { if (this.deps.runFromOutside(id) === true) return true; } catch { return true; }
+    }
+    return false;
   }
 
   /** C3: the card a revised proposal replaces steps back, when it is still open (re-read: Start may have won meanwhile).

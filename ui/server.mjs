@@ -495,7 +495,7 @@ import { projectKey, PROJECT_KEY_RE } from '../src/core/store.mjs';
 import { planAtStart, stagePlanForTicket } from '../src/core/run-plan-start.mjs';   // plan 03 C7: `plan` at the run's doors
 import { noteSequenceStatesNow, noteSequenceTick, openSequencePr, sequenceNoticeSkip, sequenceRunKnown, sequenceTicketRefused, SEQUENCE_TICKET_REFUSAL, startSequenceFromCard } from './routes/runs/run-sequences.mjs';   // plan 04 C5
 import { createAutoStarter, cardRequirements, turnStartDeps } from '../src/core/ask/auto-start.mjs';   // chat flow C5
-import { threadReadOutside } from '../src/shared/chat-run-start.mjs';
+import { chatReadOutside } from '../src/core/ask/outside-runs.mjs';
 import { runProjectDir, noProjectWorkDir, isNoProjectWorkDir, isNoProjectKey, NO_PROJECT_KEY } from '../src/core/store.mjs';   // P3 — its own line: test/api-memory.test.mjs pins the one above
 import { WORK_ARTIFACT_KIND } from '../src/core/no-project-work.mjs';
 import { NO_PROJECT_NAME, NO_PROJECT_ERRORS } from '../src/shared/no-project.mjs';
@@ -9496,7 +9496,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
         resolveMentions: resolveAskMentions,
         // Chat flow C5: the proposals of this reply start by themselves when C2 says so, as the turn's person.
         ...turnStartDeps(autoStarter, { threadId: id, origin, mode: () => chatPrefs().runStart, channel: chatBound,
-          outsideBefore: threadReadOutside(askGetThread(id), prior), viewer: turnReader, actor: turnWho.name, actorSource: turnWho.source }),
+          outsideBefore: chatReadOutside(askGetThread(id), prior), viewer: turnReader, actor: turnWho.name, actorSource: turnWho.source }),
         // pause / resume / skip / mark-read in the MCP child: the Schedules page and the badges repaint.
         onScheduleMutation: () => { emitChanged('schedules-changed', 'ask'); emitChanged('notifications-changed'); },
       },

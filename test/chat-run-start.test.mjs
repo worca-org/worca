@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   RUN_START_MODES, RUN_START_LIMITS, OUTSIDE_TOOLS, toolReadsOutside, threadReadOutside, cardAwaitsPerson, cardNeedsPerson,
-  runStartVerdict,
+  runStartVerdict, RUN_READER_TOOLS, runReaderId, RUN_COPY_TOOLS, runReaderIds, OUTSIDE_SOURCE_TYPES, OUTSIDE_STARTERS, RUN_LINK_HOPS, runRowFromOutside,
 } from '../src/shared/chat-run-start.mjs';
 import { RUN_EVENT_TOOLS_REFUSED, RUN_EVENT_TOOLS_ALLOWED } from '../src/core/ask/run-events.mjs';
 
@@ -161,6 +161,142 @@ test('threadReadOutside: a marked chat, an old reply\'s web_fetch, an old open_t
   assert.equal(threadReadOutside({ readOutside: null }, inside), false);
   assert.equal(threadReadOutside(null, null), false);
   assert.equal(threadReadOutside(undefined, undefined), false);
+});
+
+test('runReaderId: the six run readers by their id, runId first where the tool takes it', () => {
+  assert.deepEqual(Object.keys(RUN_READER_TOOLS).sort(),
+    ['get_run', 'get_run_diff', 'get_run_progress', 'list_diff_comments', 'read_run_artifact', 'track_run']);
+  assert.ok(Object.isFrozen(RUN_READER_TOOLS));
+  assert.equal(runReaderId('mcp__worca__get_run', { id: ' r1 ' }), 'r1');
+  for (const t of ['track_run', 'get_run_diff', 'list_diff_comments']) {
+    assert.equal(runReaderId(`mcp__worca__${t}`, { id: 'r2' }), 'r2', t);
+    assert.equal(runReaderId(`mcp__worca__${t}`, { runId: 'r2' }), null, `${t} takes id only`);
+  }
+  for (const t of ['get_run_progress', 'read_run_artifact']) {
+    assert.equal(runReaderId(`mcp__worca__${t}`, { runId: 'a', id: 'b' }), 'a', t);
+    assert.equal(runReaderId(`mcp__worca__${t}`, { id: 'b' }), 'b', t);
+    assert.equal(runReaderId(`mcp__worca__${t}`, { runId: '  ', id: 'b' }), 'b', `${t}: a blank runId gives way`);
+  }
+  for (const [name, input] of [
+    ['mcp__worca__list_runs', { id: 'r' }], ['mcp__worca__list_run_artifacts', { runId: 'r' }],
+    ['mcp__worca__get_run_checkout', { id: 'r' }], ['mcp__worca__get_task', { id: 'r' }], ['get_run', { id: 'r' }],
+    ['mcp__other__get_run', { id: 'r' }], ['mcp__worca__get_run', { id: '' }], ['mcp__worca__get_run', { id: 42 }],
+    ['mcp__worca__get_run', 'r'], ['mcp__worca__get_run', null], ['mcp__worca__get_run', ['r']], [null, { id: 'r' }],
+  ]) {
+    assert.equal(runReaderId(name, input), null, `${name} ${JSON.stringify(input)}`);
+  }
+  assert.equal(runReaderId('mcp__worca__get_run'), null, 'no input');
+});
+
+test('runReaderIds: a run reader\'s one id; show_files\' runs, from files and runArtifacts, once each', () => {
+  assert.deepEqual(Object.keys(RUN_COPY_TOOLS), ['show_files']);
+  assert.ok(Object.isFrozen(RUN_COPY_TOOLS));
+  assert.deepEqual(runReaderIds('mcp__worca__get_run', { id: ' r1 ' }), ['r1']);
+  assert.deepEqual(runReaderIds('mcp__worca__read_run_artifact', { runId: 'a', id: 'b' }), ['a']);
+  assert.deepEqual(runReaderIds('mcp__worca__show_files', {
+    files: [{ path: 'plan.md', runId: ' f1 ' }, { path: '$WORCA_ASK_OUT/x.png' }, { path: 'y', projectKey: 'k' }, null, 'z'],
+    runArtifacts: [{ runId: 'a1', relPath: 'plan.md' }, { runId: 'f1', relPath: 'x' }, { runId: 7, relPath: 'n' }, { runId: '', relPath: 'e' }],
+    attachmentIds: ['att_1'],
+  }), ['f1', 'a1', '7']);
+  assert.deepEqual(runReaderIds('mcp__worca__show_files', { runArtifacts: [{ runId: 'a1', relPath: 'p' }] }), ['a1']);
+  // show_files takes any truthy id through String() then trims it: an array id ['x'] or [['x']] reads the run 'x'.
+  assert.deepEqual(runReaderIds('mcp__worca__show_files', { files: [{ path: 'plan.md', runId: ['abcd1234'] }] }), ['abcd1234']);
+  assert.deepEqual(runReaderIds('mcp__worca__show_files', { runArtifacts: [{ runId: [[' abcd1234 ']], relPath: 'p' }] }), ['abcd1234']);
+  assert.deepEqual(runReaderIds('mcp__worca__show_files', { runArtifacts: [{ runId: 0, relPath: 'p' }, { runId: false }, { runId: null }] }), [], 'a falsy id names no run');
+  for (const [name, input] of [
+    ['mcp__worca__show_files', { attachmentIds: ['att_1'], files: [{ path: 'p' }] }], ['mcp__worca__show_files', { files: 'x' }],
+    ['mcp__worca__show_files', null], ['show_files', { runArtifacts: [{ runId: 'a1' }] }],
+    ['mcp__other__show_files', { runArtifacts: [{ runId: 'a1' }] }], ['mcp__worca__list_runs', { id: 'r' }],
+    ['mcp__worca__get_run', { id: '' }],
+  ]) {
+    assert.deepEqual(runReaderIds(name, input), [], `${name} ${JSON.stringify(input)}`);
+  }
+});
+
+test('runRowFromOutside: a tracker task, a Git event and Watch PR count; the person\'s prompt and file do not', () => {
+  assert.deepEqual([...OUTSIDE_SOURCE_TYPES], ['plugin', 'github', 'azure']);
+  assert.deepEqual([...OUTSIDE_STARTERS], ['pr-watch']);
+  assert.equal(RUN_LINK_HOPS, 4);
+  for (const t of ['plugin', 'github', 'azure']) assert.equal(runRowFromOutside({ id: 'p', source_type: t }), true, t);
+  assert.equal(runRowFromOutside({ id: 'p', source_type: 'prompt', started_by: 'pr-watch' }), true, 'a Watch PR fix run');
+  for (const row of [{ id: 'p', source_type: 'prompt' }, { id: 'p', source_type: 'markdown' }, { id: 'p', source_type: null },
+    { id: 'p' }, { id: 'p', started_by: 'alice' }, null, undefined, 'plugin', []]) {
+    assert.equal(runRowFromOutside(row), false, JSON.stringify(row));
+  }
+});
+
+test('runRowFromOutside: a rerun or a round of an outside run counts, through its links, at most RUN_LINK_HOPS', () => {
+  const rows = (list) => { const m = new Map(list.map((r) => [r.id, r])); return (id) => m.get(id) || null; };
+  const plugin = { id: 'o', source_type: 'plugin' };
+  assert.equal(runRowFromOutside({ id: 'r', source_type: 'prompt', rerun_of: 'o' }, rows([plugin])), true, 'a rerun');
+  const github = { id: 'g', source_type: 'github' };
+  const round = { id: 'r', source_type: 'prompt', branch: JSON.stringify({ name: 'worca-cc/x', roundOf: { pipelineId: 'g', round: 2 } }) };
+  assert.equal(runRowFromOutside(round, rows([github])), true, 'a round (stored JSON)');
+  assert.equal(runRowFromOutside({ ...round, branch: { roundOf: { pipelineId: 'g', round: 2 } } }, rows([github])), true, 'a round (object)');
+  assert.equal(runRowFromOutside({ ...round, branch: 'feat/x' }, rows([github])), false, 'a branch that is not JSON');
+  // A conflict fix of a Watch PR round: its roundOf names round 1 (the person's run), its resolves names the round.
+  const watchRound = { id: 'w', source_type: 'prompt', started_by: 'pr-watch', branch: JSON.stringify({ roundOf: { pipelineId: 'o' } }) };
+  const origin = { id: 'o', source_type: 'prompt' };
+  const resolve = { id: 'x', source_type: 'prompt', branch: JSON.stringify({ roundOf: { pipelineId: 'o' }, resolves: { runId: 'w', member: null } }) };
+  assert.equal(runRowFromOutside(resolve, rows([watchRound, origin])), true, 'a conflict fix of a Watch PR round');
+  assert.equal(runRowFromOutside({ ...resolve, branch: { resolves: { runId: 'w' } } }, rows([watchRound])), true, 'resolves alone');
+  assert.equal(runRowFromOutside(resolve, rows([{ ...watchRound, started_by: null }, origin])), false, 'a conflict fix of the person\'s round');
+  assert.equal(runRowFromOutside({ ...resolve, branch: { resolves: { runId: '' } } }, rows([watchRound])), false, 'an empty resolves');
+  assert.equal(runRowFromOutside({ ...round, branch: '[1,2]' }, rows([github])), false, 'JSON that is not an object');
+  // A chain: r -> c1 -> c2 -> c3 -> c4 (plugin) is 4 lookups; one more link is past the bound.
+  const chain = (n) => {
+    const list = [];
+    for (let i = 1; i < n; i += 1) list.push({ id: `c${i}`, source_type: 'prompt', rerun_of: `c${i + 1}` });
+    list.push({ id: `c${n}`, source_type: 'plugin' });
+    return rows(list);
+  };
+  assert.equal(runRowFromOutside({ id: 'r', source_type: 'prompt', rerun_of: 'c1' }, chain(4)), true, '4 links');
+  assert.equal(runRowFromOutside({ id: 'r', source_type: 'prompt', rerun_of: 'c1' }, chain(5)), false, '5 links');
+  // A mixed chain: a rerun of a round of a tracker run.
+  const mixed = rows([{ id: 'm1', source_type: 'prompt', branch: JSON.stringify({ roundOf: { pipelineId: 'm2' } }) }, { id: 'm2', source_type: 'azure' }]);
+  assert.equal(runRowFromOutside({ id: 'r', source_type: 'prompt', rerun_of: 'm1' }, mixed), true, 'a rerun of a round');
+  // A cycle stops on the visited set.
+  const a = { id: 'a', source_type: 'prompt', rerun_of: 'b' };
+  const b = { id: 'b', source_type: 'prompt', rerun_of: 'a' };
+  let calls = 0;
+  const counted = (id) => { calls += 1; return id === 'a' ? a : id === 'b' ? b : null; };
+  assert.equal(runRowFromOutside(a, counted), false);
+  assert.ok(calls <= 2, `rowOf called ${calls} times`);
+  assert.equal(runRowFromOutside({ id: 'r', source_type: 'prompt', rerun_of: 'p' }, rows([{ id: 'p', source_type: 'prompt' }])), false, 'a rerun of a prompt run');
+  assert.equal(runRowFromOutside({ id: 'r', source_type: 'prompt', rerun_of: 'zz' }, rows([])), false, 'a link to no row');
+  assert.equal(runRowFromOutside({ id: 'r', source_type: 'prompt', rerun_of: 'o' }), false, 'no rowOf: no links');
+  assert.throws(() => runRowFromOutside({ id: 'r', source_type: 'prompt', rerun_of: 'o' }, () => { throw new Error('locked'); }), /locked/);
+});
+
+test('threadReadOutside: a stored run read counts through the injected lookup', () => {
+  const read = [{ role: 'assistant', blocks: [toolBlock('mcp__worca__get_run', { id: 't1' })] }];
+  assert.equal(threadReadOutside({ readOutside: null }, read, { runFromOutside: (id) => id === 't1' }), true);
+  assert.equal(threadReadOutside({ readOutside: null }, read, { runFromOutside: () => false }), false);
+  assert.equal(threadReadOutside({ readOutside: null }, read), false, 'without the option: the old two-argument answer');
+  assert.equal(threadReadOutside({ readOutside: null }, read, { runFromOutside: () => 'yes' }), false, 'only true counts');
+  assert.equal(threadReadOutside({ readOutside: null }, read, { runFromOutside: () => { throw new Error('x'); } }), true, 'a throw counts');
+  const twice = [{ role: 'assistant', blocks: [toolBlock('mcp__worca__get_run', { id: 't2' }), toolBlock('mcp__worca__track_run', { id: 't2' })] },
+    { role: 'assistant', blocks: [toolBlock('mcp__worca__get_run_progress', { runId: 't2' }), toolBlock('mcp__worca__list_runs', {})] }];
+  const asked = [];
+  assert.equal(threadReadOutside({ readOutside: null }, twice, { runFromOutside: (id) => { asked.push(id); return false; } }), false);
+  assert.deepEqual(asked, ['t2'], 'one lookup per id');
+  // show_files copies a run's files for read_attachment: each run it names is judged.
+  const shown = [{ role: 'assistant', blocks: [toolBlock('mcp__worca__show_files', { files: [{ path: 'a', runId: 's1' }], runArtifacts: [{ runId: 's2', relPath: 'p' }] })] }];
+  const shownAsked = [];
+  assert.equal(threadReadOutside({ readOutside: null }, shown, { runFromOutside: (id) => { shownAsked.push(id); return id === 's2'; } }), true);
+  assert.deepEqual(shownAsked, ['s1', 's2']);
+  assert.equal(threadReadOutside({ readOutside: null }, shown, { runFromOutside: () => false }), false);
+  const arrayId = [{ role: 'assistant', blocks: [toolBlock('mcp__worca__show_files', { files: [{ path: 'plan.md', runId: ['abcd1234'] }] })] }];
+  assert.equal(threadReadOutside({ readOutside: null }, arrayId, { runFromOutside: (id) => id === 'abcd1234' }), true, 'an array runId');
+  // A run read or copy whose stored input was cut names no run: it counts; any other cut input stays as it was.
+  const cut = { _truncated: true, preview: '{"files":[' };
+  for (const tool of ['get_run', 'read_run_artifact', 'show_files']) {
+    const msgs = [{ role: 'assistant', blocks: [toolBlock(`mcp__worca__${tool}`, cut)] }];
+    assert.equal(threadReadOutside({ readOutside: null }, msgs, { runFromOutside: () => false }), true, tool);
+    assert.equal(threadReadOutside({ readOutside: null }, msgs), false, `${tool}: without the option`);
+  }
+  assert.equal(threadReadOutside({ readOutside: null }, [{ role: 'assistant', blocks: [toolBlock('mcp__worca__list_runs', cut)] }],
+    { runFromOutside: () => true }), false, 'a cut list_runs');
 });
 
 test('cardNeedsPerson: warning, schedule (once, repeating, after a run), folder, and null', () => {
