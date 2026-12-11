@@ -499,6 +499,7 @@ try {
         docked: [...g.querySelectorAll(':scope > section.chat-widget')].filter(shown).map((e) => ({ ...card(e), ...tie(e) })) };
     });
     return { mode: document.querySelector('[data-chat-page]').dataset.widgets, scheme: getComputedStyle(document.documentElement).colorScheme,
+      bar: col.offsetWidth - col.clientWidth,
       cards: [...col.querySelectorAll('section.chat-run-card, section.chat-widget')].filter(shown).map(card),
       loose: [...col.querySelectorAll(':scope > section.chat-widget')].filter(shown).map(R), groups };
   })()`;
@@ -518,8 +519,12 @@ try {
     if (!s) { check(`${tag}: the widgets column is drawn`, false, 'no .chat-widgets'); return; }
     check(`${tag}: the column stays in column mode`, s.mode === 'column', JSON.stringify({ mode: s.mode }));
     if (theme === 'light') check(`${tag}: the light pass draws in light`, s.scheme === 'light', s.scheme);
+    // 288px is the column's 306px less 9px at each side. The column scrolls on its own and has no gutter: where its bar
+    // takes room (a classic bar: 15px in the CI's Chrome on Linux; none with a Mac's overlay bars) it takes it from
+    // every card alike, so the measure is the card with the column's own bar (the column has no border).
     check(`${tag}: every card is 288px wide: the run cards, the docked cards and the loose cards`,
-      s.cards.length >= 5 && s.cards.every((c) => near(c.w, 288, 0.5)), JSON.stringify(s.cards.map((c) => ({ name: c.name, w: c.w }))));
+      s.cards.length >= 5 && s.bar >= 0 && s.bar <= 20 && s.cards.every((c) => near(c.w + s.bar, 288, 0.5)),
+      JSON.stringify({ bar: s.bar, cards: s.cards.map((c) => ({ name: c.name, w: c.w })) }));
     const open = s.cards.filter((c) => !c.folded && !c.empty);
     check(`${tag}: no open card has a height floor`, open.length >= 3 && open.every((c) => c.minH === 'auto' || parseFloat(c.minH) === 0),
       JSON.stringify(open.map((c) => ({ name: c.name, minH: c.minH, h: c.h }))));
