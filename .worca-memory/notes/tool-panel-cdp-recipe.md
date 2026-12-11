@@ -2,7 +2,7 @@
 name: tool-panel-cdp-recipe
 description: How to open each right-hand tool panel kind in a headless-Chrome proof, and the bar-height tokens the panel shares with the page.
 paths: ui/public/terminal/terminal-pane.css, ui/public/tool-panel.mjs, tools/verify-tool-panel-head-cdp.mjs
-updated: 2026-12-11T18:35:07.896Z
+updated: 2026-12-11T18:50:00.567Z
 author: Denislav Prinov
 ---
 
@@ -27,6 +27,14 @@ and `--chat-head-h` 52px (`.chat-head`, `.dz-stage-head`, the panel's first bars
 `ui-topnav-shell`, `ui-sidebar-compact`, `ui-terminal-layout`, and `ui-chat-widgets-css` (the widget column's
 `margin:52px ...` is checked against the head's height, resolved from `:root`). Changing either value moves the
 widget column's margin too.
+
+**The panel is shared by every host: measure its lines on each, not only the one the request names** (review cycle 1,
+2026-12-11). The 52px first bars, applied globally, ended at y=100 beside a live run page at 1440, where `.rd-bar` (slide
+layout: runs area 756px with the 460px panel; 12+28+12+1 under the 48px top bar) ends at y=101. That is a 1px step at
+the panel's edge, worse than the old 20px gap. Probe: `POST /api/run {projectDir, prompt, workflowId:'wf_default',
+mock:true}`, load `#running/<runId>`, click the run page's `.tool-icon[data-tool-kind="<k>"]`, then compare the
+bar bottoms with every page element whose visible bottom border lies between y=50 and y=150. Page-specific heights
+go under `body.view-<page>` (the pane is a child of `body`).
 
 **A strip button on the tab's centre covers the hairline.** The 28px buttons sit at `margin-bottom:-1px` like the
 tabs; `background-clip:padding-box` keeps a hover/pressed fill off the hairline. Any later rule on those buttons that
