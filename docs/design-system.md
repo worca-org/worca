@@ -59,6 +59,11 @@ tooltips), never for plain values such as "On · 356 runs" or "Synced 9 min ago"
 A 4px grid: 4, 8, 12, 16, 24, 32. Rows pad 8–12px vertically. Phones (under 600px) use one 16px gutter.
 `--pad-card` (24px) pads every card and dialog; `--pad-tile` (16px) pads stat tiles, run tiles and
 list cards. Chat message cards keep their own.
+Two bar heights, border included, keep the page's lines on one row: `--topnav-h` (48px) for the top bar, the
+sidebar's logo row and the tool panel's tab strip; `--chat-head-h` (52px) for the chat head and, on the Chat page only
+(`body.view-chat`), the first bar of each tool under that strip (Terminal, Browser, Files, Changes; Design's stage head
+has it everywhere). Bars that wrap take it as a `min-height`. Beside other pages the first bars keep their content
+size: the run pages' `.rd-bar` is padding-sized, and a 52px bar would end one pixel off its line.
 
 ### Corners (checked)
 | Token | Value | For |

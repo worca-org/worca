@@ -3,6 +3,23 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## The tool panel lines up with the page
+
+**The tool panel beside a page now draws its lines on the same rows as the page.**
+
+The panel's tab strip is as tall as the top bar, so its line meets the top bar's line on every page, in the narrow
+full-screen sheet too. The **+**, **Maximize** and **Hide** buttons sit on the tabs' middle. Beside a chat, the first
+bar of each tool (Terminal, Browser, Files, Design) is as tall as the chat's header, so the second line continues
+across as well. A new browser check, `npm run verify:tool-panel-head`, measures both lines and the buttons beside a
+chat at 1440px in light and dark, beside the project page, beside a live run page (where the tools' first bars keep
+their own height) and in the 800px sheet.
+
+Chips: Chat · Tools
+
+Pull requests (add each number when it opens):
+
+- The tool panel lines up with the page
+
 ## Your designs open on the Chat home
 
 **Your designs now open under the Design tab's cards, and the separate design start page is gone.**

@@ -101,6 +101,7 @@
     "verify:group-card": "node --disable-warning=ExperimentalWarning tools/verify-group-card-cdp.mjs",
     "verify:group-row": "node --disable-warning=ExperimentalWarning tools/verify-group-row-cdp.mjs",
     "verify:run-page": "node --disable-warning=ExperimentalWarning tools/verify-run-page-cdp.mjs",
+    "verify:tool-panel-head": "node --disable-warning=ExperimentalWarning tools/verify-tool-panel-head-cdp.mjs",
     "split:verify": "node --disable-warning=ExperimentalWarning tools/split-verify.mjs",
     "split:go-no-go": "node --disable-warning=ExperimentalWarning tools/split-go-no-go.mjs",
     "split:catch-up": "node --disable-warning=ExperimentalWarning tools/split-catch-up.mjs",
