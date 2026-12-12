@@ -9231,6 +9231,7 @@ function askSignedIn(req) {
 
 /** The voice-merge pre-check startAskTurn runs (tests swap it to reach the write's own in-tx refusal). */
 let askSupersedePrecheck = askSupersedeRefusal;
+let askTitleGenerator = null;   // a chat turn's title helper: tests swap it (null = the real generateTitle)
 
 async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, files = [], synthetic = null, signedIn = null, reader = null, mcpOff = undefined, agentMode = undefined, handsFree = false, client = null, onUserRow = null, chatContext = null, scopeNote = null, supersedes = null, sendId = null, turnOrigin = null, limitsCap = null, noMcp = false }, { features = [] } = {}) {
   // §6.2.2 ATOMIC re-check + slot reservation. Today every await between the
@@ -9423,7 +9424,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
     const turnWho = resolveIdentity(turnReader ? chatActorReq(turnReader) : { headers: {} });   // C5: what a run it starts records (startOrigin)
     const origin = turnOrigin || (synthetic ? 'event' : 'person');
     // An event turn makes no title call and no suggestion call; a title the person or a design gave is never replaced.
-    const helpers = turnHelperFlags({ synthetic: !!synthetic, userSeq: userMsg.seq, titleWasAuto });
+    const helpers = turnHelperFlags({ synthetic: !!synthetic, titleWasAuto });   // the row seq is no input: a notice may come first
     turn = createAskTurn({
       threadId: id, assistantMessageId: asstMsg.id, userMessageId: userMsg.id,
       reader: turnReader,
@@ -9484,7 +9485,7 @@ async function startAskTurn({ threadId: id, thread, ctx, model, effort, text, fi
         ...askChatTurnDeps(turnReader),
         // Design P5: a start_design_build / change_design result hands over to the engine, billed to the chat's person.
         ...(dChat ? { designAction: (req, o = {}) => designChatActions.apply(req, { ...o, by: turnReader || thread.createdBy || 'local' }) } : {}),
-        resolveMentions: resolveAskMentions,
+        resolveMentions: resolveAskMentions, ...(askTitleGenerator ? { generateTitle: askTitleGenerator } : {}),
         // Chat flow C5: the proposals of this reply start by themselves when C2 says so, as the turn's person.
         ...turnStartDeps(autoStarter, { threadId: id, origin, mode: () => chatPrefs().runStart, channel: chatBound,
           outsideBefore: chatReadOutside(askGetThread(id), prior), viewer: turnReader, actor: turnWho.name, actorSource: turnWho.source }),
@@ -10694,6 +10695,7 @@ export const _testing = {
   setChatFileFetch: (fn) => { chatFileFetch = typeof fn === 'function' ? fn : defaultChatFileFetch; },
   // Voice merge: swap startAskTurn's pre-check (null = the real one again) to reach the write's in-tx refusal.
   setSupersedePrecheck: (fn) => { askSupersedePrecheck = typeof fn === 'function' ? fn : askSupersedeRefusal; },
+  setTitleGenerator: (fn) => { askTitleGenerator = typeof fn === 'function' ? fn : null; },   // a chat turn's title helper (null = the real one)
   // The startEgressPolicy() result the /api/proxy routes read, or a startLiveEgress() that also applies saves.
   setEgress: (e) => { EGRESS = e; },
   setLiveEgress: (l) => { EGRESS_LIVE = l; },
