@@ -428,14 +428,16 @@ function holdChecklist(draft, tpl) {
   for (let i = tFirst; i <= tLast; i++) if (!inUnit.has(i) && t.lines[i].trim()) glue.add(normItem(t.lines[i]));
   const isGlue = (l) => l.trim() && glue.has(normItem(l));
   const box = (line, u, tick) => `${u.lead}[${tick}]${line.slice(u.lead.length + 3)}`;
+  const isEmptyIssue = (i) => !inUnit.has(i) && EMPTY_ISSUE_LINE.test(t.lines[i]);   // dropped from the draft too
 
   const dUnits = checklistUnits(draft);
   if (!dUnits.length) {
-    const block = t.lines.slice(tFirst, tLast + 1).map((l, j) => (unitAt.has(tFirst + j) ? box(l, unitAt.get(tFirst + j), ' ') : l));
+    const at = Array.from({ length: tLast - tFirst + 1 }, (_, j) => tFirst + j).filter((i) => !isEmptyIssue(i));
+    const block = at.map((i) => (unitAt.has(i) ? box(t.lines[i], unitAt.get(i), ' ') : t.lines[i]));
     let end = draft.lines.length;
     while (end > 0 && !draft.lines[end - 1].trim()) end--;
     return { lines: [...draft.lines.slice(0, end), ...block, ...draft.lines.slice(end)],
-      states: [...draft.states.slice(0, end), ...t.states.slice(tFirst, tLast + 1), ...draft.states.slice(end)] };
+      states: [...draft.states.slice(0, end), ...at.map((i) => t.states[i]), ...draft.states.slice(end)] };
   }
 
   let lo = dUnits[0].start;
@@ -464,7 +466,7 @@ function holdChecklist(draft, tpl) {
   (carried.get(null) || []).forEach(emitDraft);
   for (let i = tFirst; i <= tLast; i++) {
     const u = unitAt.get(i);
-    if (!u) { if (!inUnit.has(i)) emit(t.lines[i], t.states[i]); continue; }
+    if (!u) { if (!inUnit.has(i) && !isEmptyIssue(i)) emit(t.lines[i], t.states[i]); continue; }
     const k = tUnits.indexOf(u);
     const hit = hits[k];
     const lines = t.lines.slice(u.start, u.end + 1);

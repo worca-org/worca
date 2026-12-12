@@ -542,3 +542,9 @@ test('findPrTemplate (real git): in a blobless clone an unreachable host gives n
   } finally { console.warn = warn; renameSync(`${w.host}.away`, w.host); }
   assert.equal(await w.lookup('dev'), '## New\n');
 });
+
+test('enforceTemplate: an empty issue line among the template\'s items stays out of the held checklist', () => {
+  const tpl = '## Checklist\n- [ ] one\nCloses #\n- [ ] two\n';
+  assert.equal(enforceTemplate('## Checklist\n- [x] one\n- [ ] two\n', tpl), '## Checklist\n- [x] one\n- [ ] two\n');
+  assert.equal(enforceTemplate('## Checklist\nDone.\n', tpl), '## Checklist\nDone.\n- [ ] one\n- [ ] two\n', 'no draft item: the block alone');
+});
