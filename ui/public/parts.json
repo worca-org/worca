@@ -43,6 +43,7 @@
     "workflows/agents-view.css",
     "scripts/scripts-view.css",
     "scripts/script-wizard.css",
+    "agent-icon-picker.css",
     "projects/projects-management.css",
     "projects/readiness.css",
     "workspace-map/workspaces-shell.css",

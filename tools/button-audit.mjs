@@ -22,6 +22,7 @@ export const BUTTON_SPEC = Object.freeze({
     'button.chat-home-plan-open', 'button.release-row-edit',
     '.row-btn', 'button.xtoggle', 'button.gs-tile', 'button.mk-tile', 'button.mk-facet', 'button.mk-name',
     '.mk-upd > button.mk-disc', 'button.mdl-hx-t', 'button.mdl-tile', 'button.mdl-pick', 'button.mdl-cols-inherit',
+    'button.aip-preview', 'button.aip-tile', 'button.aip-tile-x',
     '.cost-bd-btn', 'button.chat-head-meter', 'button.chat-widget-fold', 'button.chat-run-fold', '.linkish', '.hd-dl-more-btn', '.plan-fold', '.plan-persp-edit', '.qopt', '.afb-main',
     '.afb-folder', '.acct', '.sn-btn', '[class*="chip"]',
     // The cards beside a chat (docs/design-system.md › Chat widgets): their buttons are 40px pills in the cards' own look.
@@ -230,7 +231,8 @@ export const STRAY_SPEC = Object.freeze({
     '[role="option"]', '[role="radio"]', '.info-tip', '.row-btn', 'div.wfl-main', 'button.gs-tile',
     'button.ob-door', 'button.wfc-chip-btn', 'button.mk-tile', 'button.mk-facet', 'button.mk-name', '.mk-upd > button.mk-disc',
     'button.rd-fact-act', '.dz-dots button', 'button.mdl-hx-t', 'button.mdl-tile', 'button.mdl-pick', 'button.mdl-cols-inherit',
-    'button.chat-widget-fold', 'button.chat-run-fold', 'button.chat-widgets-chip-open'],
+    'button.chat-widget-fold', 'button.chat-run-fold', 'button.chat-widgets-chip-open',
+    'button.aip-preview', 'button.aip-tile', 'button.aip-tile-x'],
   skip: '#wfv-canvas',
 });
 export function auditStray(root, spec, env) {

@@ -981,6 +981,22 @@ worca mark is 20px (26px on `.lg`), the bag a 16px glyph (20px on `.lg`); `.sm.o
 corner and a 13px mark (a 12px bag). Use it wherever a model, harness or provider is named by sight. The tile is the
 only place brand colour appears. Never tint a word, a chip or the page with a brand's colour, and never put a brand's
 own mark on a coloured tile.
+### Icon picker
+`.aip-root` (`ui/public/agent-icon-picker.mjs`, CSS in `agent-icon-picker.css`), the Agents form's Icon field. The
+trigger `button.aip-preview` is a 32px field (`aria-haspopup`, `aria-expanded`): the same 26px `.wfl-ic` tile the
+Library rows and the canvas show, the icon's name in `--ink-2` ("Default icon" when none is set) and a 12px
+`chevron-down`. A click opens `.aip-panel` under it: `--panel`, 1px `--line`, `--r-md`, `--shadow-pop`,
+`min(320px, 90vw)`. Inside, top to bottom: the search field (`.input`, the placeholder is its only label, an
+`aria-label` names it), the gallery, Upload image and Paste markup (`btn btn-sm`), the paste box (`.textarea`) and the
+staged upload, then one status line. The gallery is a grid of 32px `button.aip-tile` (`aria-pressed`, `--r-sm`, a
+26px picture); the picked tile has an `--ink` ring. "Default icon" (the sun placeholder) is always the first tile while
+the search is empty, and picking it clears the icon; there is no separate Remove button. A custom tile carries a
+`button.aip-tile-x` remove control in its corner, shown on hover or focus (16px) and always on touch (24px). An
+uploaded or pasted icon waits in the staged row: a full-width name field (`.input`) over Cancel then Add to gallery
+(`btn btn-sm`, `btn-primary` last). The panel closes on a pick, Escape, a press outside it (capture-phase
+`pointerdown`, as `menu.mjs`) or focus leaving, but never while an icon is staged. A refusal is `--red-ink` in the
+status line and clears on the next action and on close. The trigger, tiles and remove control are listed as controls
+in `tools/button-audit.mjs`.
 ### Fold row
 `section.drow.drow-stack.mv-pv-card[data-row]` holding `button.mdl-fold.row-btn` (`aria-expanded`, `aria-controls`) and
 its `div.mdl-fold-body` (`ui/public/models/providers-tab.mjs`): one provider or service on the Models page's Providers
