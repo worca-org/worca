@@ -2,7 +2,7 @@
 name: schedules-page-fixture-traps
 description: Read before writing or porting a jsdom test of the Schedules page (schedules-view.mjs / pageModel): fixture shapes that blank the page or hide parts with no err
 paths: test/schedules-view*.test.mjs, test/ui-schedules*.test.mjs, test/schedule-model.test.mjs, ui/public/schedules-view.mjs, ui/public/scheduled-runs/schedule-model.mjs
-updated: 2026-12-12T00:03:03.027Z
+updated: 2026-12-12T01:47:00.826Z
 author: Denislav Prinov
 ---
 
@@ -23,6 +23,14 @@ Found writing the page rewrite (2026-12-12, p2t2). Each cost a cycle; none raise
 - **`groupHrefOf` contracts differ.** app.js `groupHrefOf(n)` takes a notice-like `{ pipelineId, ticketId }`; the model
   calls `groupHrefOf(group)`. The view adapts (asks by the first member that has either id); a test stubbing the dep
   must take the notice shape.
+- **What `GET /api/schedules` really sends** (model review, 2026-12-12): `tickets` also holds each active series' pending
+  occurrence (`scheduleId` set) and every `missed` ticket; `chains` is `runChains({ keepDone: true })`, so an ALL-DONE
+  chain stays listed for 14 days (`CHAIN_SHIP_WINDOW_MS`) or while its PR is open. Fixtures without these left
+  `!t.scheduleId`, the stoppedChains sequence filter, the done-sequence filter and the `CARRIED` kind check unpinned.
+- **Stepping a sub-daily rule is slow.** Each `nextOccurrence` call rescans the day's slots through `zonedToUtc`: 500
+  steps of a 15-min rule cost ~170 ms per `pageModel` call (hourly ~50 ms), and the 500 cap ends a 15-min series' marks
+  after ~5 days. One generator pass (`countOccurrences`) is linear. `nextOccurrence` ignores `end.count` unless given
+  `firedCount` (the series' `runsCount`).
 - Mutation-proven rows for the view's guards (holdAct, Needs-you resolve, calendar, show's hash reset, the 30 s timer)
   live in `test/ui-schedules-page.test.mjs`; a hold row must dispatch a `MouseEvent` with `detail` (jsdom `click()`
   sends detail 1 only through `press`), and the destroy row stubs `globalThis.setInterval` BEFORE creating the view.
