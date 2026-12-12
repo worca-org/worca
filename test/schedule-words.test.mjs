@@ -2,11 +2,12 @@
 // Every sentence the Schedules page shows, as pure functions at a fixed now (Fri Dec 11 2026 16:20, Europe/Sofia).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { zonedToUtc } from '../src/shared/schedule/recurrence.mjs';
+import { zonedToUtc, normalizeRule } from '../src/shared/schedule/recurrence.mjs';
 import {
   inWords, durationWords, dayKey, dayTitle, timeOf, dayWord, chipWords, groupOf, onceSentence, closedRule, graceWords,
   ruleLines, lastRunLine, outcomeWords, afterWord, memberRule, memberWhen, memberChip, chainRule, cancelWaitingLabel,
   headline, SCHEDULE_EXAMPLES, KIND, plainFeedMessage,
+  MEMORY_DEFRAG_WORKFLOW_ID, defragRunText, defragRowWords, defragScopeDetail, defragSchedulePick,
 } from '../ui/public/scheduled-runs/schedule-words.mjs';
 
 const tz = 'Europe/Sofia';
@@ -222,4 +223,37 @@ test('KIND and plainFeedMessage are the feed\'s words, copied unchanged', () => 
   assert.deepEqual(plainFeedMessage('paused (drain): resume on Monday to continue now.'), { text: 'paused · worca was stopping. Resume on Monday to continue now.', detail: '' });
   assert.deepEqual(plainFeedMessage('ended with an error: boom.'), { text: 'ended with an error', detail: 'boom' });
   assert.deepEqual(plainFeedMessage('Worca was not running.'), { text: 'Worca was not running.', detail: '' });
+});
+
+test('defragRunText: the Memory page\'s brief and title, global and project', () => {
+  assert.equal(MEMORY_DEFRAG_WORKFLOW_ID, 'wf_memory_defrag');
+  assert.deepEqual(defragRunText('global', 'alpha'), { prompt: 'Defragment global memory.', title: 'Memory defragment (global)' });
+  assert.deepEqual(defragRunText('project', 'alpha'), { prompt: 'Defragment the memory of project alpha.', title: 'Memory defragment: alpha' });
+  assert.deepEqual(defragRunText('both', 'alpha'), defragRunText('global', 'alpha'), 'an unknown scope reads as global');
+});
+
+test('defragRowWords and defragScopeDetail name a defragment and its scope; any other workflow gets nothing', () => {
+  const d = (memoryScope) => ({ workflowId: 'wf_memory_defrag', memoryScope });
+  assert.equal(defragRowWords(d('global')), 'Defragments global memory');
+  assert.equal(defragRowWords(d('project')), "Defragments this project's memory");
+  assert.equal(defragRowWords(d(null)), 'Memory defragment');
+  assert.equal(defragRowWords({ workflowId: 'wf_default', memoryScope: 'global' }), '');
+  assert.equal(defragRowWords(null), '');
+  assert.equal(defragScopeDetail(d('global'), 'alpha'), 'Global (runs on alpha)');
+  assert.equal(defragScopeDetail(d('global'), ''), 'Global');
+  assert.equal(defragScopeDetail(d('project'), 'alpha'), 'This project');
+  assert.equal(defragScopeDetail(d(null), 'alpha'), '');
+  assert.equal(defragScopeDetail({ workflowId: 'wf_default', memoryScope: 'global' }, 'alpha'), '');
+  assert.equal(defragScopeDetail(null, 'alpha'), '');
+});
+
+test('defragSchedulePick: weekly on Monday at 09:00 in the given zone, with the page defaults', () => {
+  const pick = defragSchedulePick(Date.now(), 'America/New_York', { ifMissed: 'skip', graceMin: 30, maxFailures: 5 });
+  assert.equal(normalizeRule(pick.repeat.rule, { todayLocal: '2026-12-12' }).ok, true, 'the server takes the rule (it seeds the anchor)');
+  assert.deepEqual(pick, {
+    repeat: { rule: { freq: 'weekly', interval: 1, weekdays: ['mo'], time: '09:00', tz: 'America/New_York' }, overlap: 'skip', maxFailures: 5 },
+    ifMissed: 'skip', graceMin: 30,
+  });
+  assert.equal(defragSchedulePick(Date.now(), tz).repeat.maxFailures, 3);
+  assert.equal(SCHEDULE_EXAMPLES.length, 3, 'the empty state keeps its 3 examples');
 });

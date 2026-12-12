@@ -53,6 +53,10 @@ test('the part carries the plan\'s values in tokens', () => {
   has('.sx-ns .sx-ns-task', ['border:1px solid var(--line-2)', 'border-radius:var(--r-lg)', 'background:var(--field)', 'resize:vertical', 'font-size:var(--fs-body)']);
   has('.sx-ns-pick', ['display:flex', 'flex-wrap:wrap', 'gap:12px', 'margin-top:10px']);
   has('.sx-ns-lab', ['flex:1 1 180px', 'min-width:0', 'font-size:var(--fs-meta)', 'color:var(--ink-2)']);
+  // A scoped workflow's Memory row (Memory defragment): layout only, the chips are .sx-ns-chip.
+  has('.sx-ns-scope', ['margin-top:12px', 'display:flex', 'flex-direction:column', 'gap:6px']);
+  has('.sx-ns-scope-lab', ['font-size:var(--fs-meta)', 'font-weight:500', 'color:var(--ink-2)']);
+  has('.sx-ns-scopes', ['display:flex', 'flex-wrap:wrap', 'gap:6px']);
   has('.sx-ns-presets,.sx-ns-quick', ['display:flex', 'flex-wrap:wrap', 'gap:6px']);
   has('.sx-ns-chip', ['min-height:40px', 'padding:0 14px', 'border:1px solid var(--line-2)', 'border-radius:var(--r-pill)', 'background:var(--panel)',
     'font-size:var(--fs-body)', 'font-weight:500']);

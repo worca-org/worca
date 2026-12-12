@@ -305,3 +305,36 @@ export const SCHEDULE_EXAMPLES = Object.freeze([
     pick: () => ({ after: null, afterPolicy: 'done', sourceFromPrevious: true }),
   }),
 ]);
+
+// ── memory defragment ──
+export const MEMORY_DEFRAG_WORKFLOW_ID = 'wf_memory_defrag';
+
+/** The brief and title a Memory defragment run starts with: the same words as the Memory page's run and the server's. */
+export function defragRunText(scope, projectName) {
+  if (scope === 'project') return { prompt: `Defragment the memory of project ${projectName}.`, title: `Memory defragment: ${projectName}` };
+  return { prompt: 'Defragment global memory.', title: 'Memory defragment (global)' };
+}
+
+const isDefrag = (summary) => !!summary && summary.workflowId === MEMORY_DEFRAG_WORKFLOW_ID;
+
+/** A schedule row's words for a defragment ('' for every other workflow). */
+export function defragRowWords(summary) {
+  if (!isDefrag(summary)) return '';
+  if (summary.memoryScope === 'global') return 'Defragments global memory';
+  if (summary.memoryScope === 'project') return "Defragments this project's memory";
+  return 'Memory defragment';
+}
+
+/** The Details' "Memory scope" value of a defragment ('' otherwise; global names the project it runs on). */
+export function defragScopeDetail(summary, projectLabel) {
+  if (!isDefrag(summary)) return '';
+  if (summary.memoryScope === 'global') return projectLabel ? `Global (runs on ${projectLabel})` : 'Global';
+  if (summary.memoryScope === 'project') return 'This project';
+  return '';
+}
+
+/** The New schedule dialog's starting When for a defragment: weekly on Monday at 09:00 (an example `pick`'s shape; `now` unused). */
+export const defragSchedulePick = (now, tz, defaults = {}) => ({
+  repeat: { rule: { freq: 'weekly', interval: 1, weekdays: ['mo'], time: '09:00', tz }, overlap: 'skip', maxFailures: defaults.maxFailures ?? 3 },
+  ifMissed: defaults.ifMissed, graceMin: defaults.graceMin,
+});

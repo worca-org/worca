@@ -19,6 +19,7 @@ import {
   toMs, dayNumber, weekdayOf, dayStart, weekdayShort, MONTHS, MONTHS_LONG, inWords, dayTitle, timeOf, dayWord,
   chipWords, groupOf, onceSentence, closedRule, graceWords, ruleLines, lastRunLine, outcomeWords, KIND, afterWord,
   plainFeedMessage, memberRule, memberWhen, memberChip, chainRule, cancelWaitingLabel, headline, isResumeTicket,
+  defragRowWords, defragScopeDetail,
 } from './schedule-words.mjs';
 
 // The server parks an after-ticket at this sentinel time (src/core/scheduler.mjs AFTER_RUN_AT, server-only). The page
@@ -43,7 +44,9 @@ const quoted = (s) => `‘${s}’`;
 
 function row(o) {
   return { key: '', kind: 'once', t1: '', t2: '', title: '', rule: '', project: '', series: false, dot: null, unread: false,
-    eta: '', etaTone: 'ink', etaAt: null, chevron: true, item: null, open: null, rail: null, target: null, at: null, ...o };
+    eta: '', etaTone: 'ink', etaAt: null, chevron: true, item: null, open: null, rail: null, target: null, at: null,
+    // A memory defragment's scope words for the meta line ('' for every other run; Done rows' starts carry no summary).
+    defrag: defragRowWords(o.item && o.item.summary), ...o };
 }
 
 export function pageModel(input) {
@@ -96,6 +99,7 @@ export function pageModel(input) {
     return [
       ['Task', src ? `${src.plugin} · ${src.taskId} (fetched when the run starts)` : (sm.prompt || '—')],
       ['Workflow', sm.workflowId ? deps.workflowLabel(sm.workflowId) || '' : ''],
+      ['Memory scope', defragScopeDetail(sm, project(item))],
       ['Project', project(item)],
       ['Created by', shown(item.createdBy)],
       shown(item.updatedBy) && shown(item.updatedBy) !== shown(item.createdBy) ? ['Changed by', shown(item.updatedBy)] : null,

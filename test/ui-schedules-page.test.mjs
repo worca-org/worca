@@ -962,3 +962,16 @@ test('a hidden page never opens a pending row nor rewrites another page\'s hash;
     assert.equal(rowOf(m.host, 't:t_a').querySelector('.sx-row-btn').getAttribute('aria-expanded'), 'true');
   } finally { m.view.destroy(); location.hash = prev; }
 });
+
+test('a defragment row\'s meta ends with its scope words; a plain row has no such piece', async () => {
+  const m = mount({ schedules: [series('sch_def', { title: 'Memory defragment (global)', summary: summary({ workflowId: 'wf_memory_defrag', memoryScope: 'global' }) })],
+    tickets: [ticket('t_plain')] });
+  try {
+    await m.view.load();
+    const def = rowOf(m.host, 's:sch_def').querySelector('.sx-meta');
+    assert.equal(def.querySelector('.sx-defrag').textContent, 'Defragments global memory');
+    assert.equal(def.lastElementChild, def.querySelector('.sx-defrag'), 'last in the meta line');
+    assert.equal(def.querySelector('.sx-defrag').previousElementSibling.textContent, '·', 'after a separator');
+    assert.equal(rowOf(m.host, 't:t_plain').querySelector('.sx-meta .sx-defrag'), null);
+  } finally { m.view.destroy(); }
+});

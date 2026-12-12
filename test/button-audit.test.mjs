@@ -30,6 +30,12 @@ test('the Start run split button counts as one primary beside a secondary (D11)'
     <button class="btn btn-lg" data-h="40">Save</button></div>`), []);
 });
 
+test('Memory\'s Defragment │ ▾ split (the health card\'s mini split) passes the audit', () => {
+  assert.deepEqual(run(`<div class="mem-health-head"><span class="badge">Healthy</span><div class="btn-split mini mem-defrag-split">
+    <button class="btn btn-sm mem-defrag" data-h="28">Defragment</button>
+    <button class="btn btn-sm btn-icon mem-defrag-more" data-h="28" aria-label="Defragment options" aria-haspopup="menu"></button></div></div>`), []);
+});
+
 test('a button that is not .btn fails as not-the-component (known bug 4)', () => {
   assert.deepEqual(run('<button class="btn-go">Go</button>').map((v) => v.rule), ['not-the-component']);
 });

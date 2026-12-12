@@ -17,6 +17,9 @@
 .sx-ns .sx-ns-task:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 .sx-ns-pick{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px;}
 .sx-ns-lab{flex:1 1 180px;min-width:0;display:flex;flex-direction:column;gap:4px;font-size:var(--fs-meta);font-weight:500;color:var(--ink-2);}
+.sx-ns-scope{margin-top:12px;display:flex;flex-direction:column;gap:6px;}
+.sx-ns-scope-lab{font-size:var(--fs-meta);font-weight:500;color:var(--ink-2);}
+.sx-ns-scopes{display:flex;flex-wrap:wrap;gap:6px;}
 
 /* When: the presets, then one block at a time (Repeat, Once, After a run). Pressed chips and days are a selected
    filter (--field fill, 1px ink edge, ink text): solid ink is the primary button's. */

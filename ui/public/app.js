@@ -162,7 +162,7 @@ import {
   memoryRoute, renderHealthCard, renderFileList, renderEditor, collectEditor, renderProposals,
   renderMemoryHistory, MEMORY_NAME_HELP, formatWhen, parseSnapshotId, patchRunRefs,
   MEMORY_TEAM_SUB, renderMemoryViews, renderTeamCard, renderTeamNotes, renderSeedReview, renderClashCompare, teamLoadOf, teamLoadValue,
-  collectSeedDecisions, seedSummary, seedableCount, renderTeamAvailableLine,
+  collectSeedDecisions, seedSummary, seedableCount, renderTeamAvailableLine, NO_HOST_HINT,
 } from './memory-view.mjs';
 import { createScriptsController, nextCopyKey } from './scripts-view.mjs';
 import { editorOpenFor, runFolderOpenFor, firstChangedLine, buildOpenFileButton, buildOpenRunButton, clearOpenError } from './diff-open-editor.mjs';
@@ -351,6 +351,7 @@ import { createUpdateUi } from './update-view.mjs';
 import { renderReasonOptions, renderOptIns, previewText, reportBlobParts, REPORT_PREVIEW_DEBOUNCE_MS } from './report-run.mjs';
 import { openScheduleSheet, closeScheduleSheet, browserTimeZone } from './schedule-sheet.mjs';
 import { openScheduleDialog, closeScheduleDialog } from './scheduled-runs/schedule-dialog.mjs';
+import { defragRunText, defragSchedulePick } from './scheduled-runs/schedule-words.mjs';
 import {
   freshSyncState, ago, listRowModel, projectBarModel, wsRollupModel, ffRefusalCopy, syncStageLabel, syncStageTitle, fetchedAgo, isSyncableBranchName,
   runOutcomeModel, openSyncDialog, chooseSyncRefusal, NO_COMMITS_HINT,
@@ -16279,10 +16280,9 @@ el.form.addEventListener('submit', async (e) => {
   if (isDefragRun) {
     // A defragment run needs no task text: synthesise the same brief and title the API wrapper
     // sends, whatever the shared source switch says (the markdown / plugin panes are skipped).
-    const pn = selectedProjectName();
-    body.prompt = promptText || (state.memoryScope === 'project'
-      ? `Defragment the memory of project ${pn}.` : 'Defragment global memory.');
-    if (!title) body.title = state.memoryScope === 'project' ? `Memory defragment: ${pn}` : 'Memory defragment (global)';
+    const { prompt: dp, title: dt } = defragRunText(state.memoryScope, selectedProjectName());
+    body.prompt = promptText || dp;
+    if (!title) body.title = dt;
   } else if (psrc) {
     const picked = collectSourcePane(el.pluginSourcePane);
     if (picked.error) return cardAlert(newFormCard(), { title: 'Run not started', detail: picked.error });
@@ -16562,7 +16562,7 @@ const formScheduleTarget = () => (state.runTarget === 'workspace'
 /** The `when` dialog for the New run form (Schedule…, Change…): no task step, the form holds the task. No `gitOn`: the
  *  form's own source branch picker already offers the branch of the run before it (PREVIOUS_BRANCH). */
 const newScheduleDialogOpts = () => ({
-  mode: 'when', defaults: schedulesView.defaults,   // confirms as Set time: the form's Schedule button schedules
+  mode: 'when',   // confirms as Set time: the form's Schedule button schedules
   loadOptions: () => fetchAfterOptions(formScheduleTarget()),
   warning: 'A scheduled run is unattended. If this workflow asks questions, the run waits for your answer. Chat notifications can reach you.',
   sync: scheduleSyncOpt(),
@@ -16630,7 +16630,8 @@ async function openScheduleForNew() {
   const el0 = el.prompt;
   const view = document.querySelector('.view[data-view="new"]');
   try {
-    const opts = newScheduleDialogOpts();
+    const opts = { ...newScheduleDialogOpts(), defaults: await newScheduleDefaults() };
+    if (currentShownView !== 'new') return;   // left New run while the defaults were read
     // The options the dialog listed: a run picked from them carries whether its branch is gone (a form hint).
     let listed = [];
     const loadOptions = async () => { listed = await opts.loadOptions(); return listed; };
@@ -16786,28 +16787,37 @@ function scheduleTargets() {
   return { targets, target };
 }
 
-/** The dialog's workflows: the New run picker's rows (its Simple filter, its labels) with Auto read as "Auto, Worca
- *  picks", and no Memory defragment (a schedule cannot carry the memory scope it needs, so it would fail at start). A
- *  failed list gives Auto and Default. */
-async function newScheduleWorkflows(target) {
+/** The dialog's workflows: the New run picker's rows (its Simple filter, its labels; `want` stays listed whatever the
+ *  level) with Auto read as "Auto, Worca picks". Memory defragment carries `memoryScope: true`: the dialog then asks for
+ *  its scope instead of a task and refuses a workspace target. A failed list gives Auto and Default. */
+async function newScheduleWorkflows(target, { want = state.workflowId } = {}) {
   const workflows = await listWorkflowsApi();
   const auto = 'Auto, Worca picks';
   if (workflows === null) return [{ id: AUTO_WORKFLOW_ID, label: auto, disabled: false }, { id: 'wf_default', label: 'Default', disabled: false }];
-  return workflowChoices(workflows, { simple: !levelAtLeast('advanced'), want: state.workflowId, workspace: target?.kind === 'workspace' })
-    .filter((w) => w.id !== MEMORY_DEFRAG_WORKFLOW_ID)
-    .map((w) => ({ id: w.id, label: w.id === AUTO_WORKFLOW_ID ? auto : w.label, disabled: w.disabled }));
+  // workspace: false: the dialog's own target select never re-reads this list, so the dialog refuses a workspace itself.
+  return workflowChoices(workflows, { simple: !levelAtLeast('advanced'), want, workspace: false })
+    .map((w) => ({ id: w.id, label: w.id === AUTO_WORKFLOW_ID ? auto : w.label, disabled: w.disabled,
+      ...(w.id === MEMORY_DEFRAG_WORKFLOW_ID ? { memoryScope: true } : {}) }));
 }
 
 /** Post the New schedule dialog's result: the task, the workflow, the target and the When fields, nothing else (the run
- *  takes the project's settings, as a schedule made from Chat does). A team cap asks once and posts again, as the
- *  form does. Answers the dialog's `{ ok: true, answer }` or `{ error }`. */
+ *  takes the project's settings, as a schedule made from Chat does). A Memory defragment posts its scope with the brief
+ *  and title the Memory page's run uses, and the Normal guardrails. A team cap asks once and posts again, as the form
+ *  does. Answers the dialog's `{ ok: true, answer }` or `{ error }`. */
 async function submitNewSchedule(result) {
-  const { task, target, workflowId, sync: _sync, ...when } = result;
-  const body = {
-    prompt: task, workflowId,
-    ...(target.kind === 'workspace' ? { workspaceId: target.workspaceId } : { projectDir: target.projectDir }),
-    ...when,
-  };
+  const { task, target, workflowId, memoryScope, sync: _sync, ...when } = result;
+  let body;
+  if (memoryScope) {
+    const name = (state.projects || []).find((p) => p && p.path === target.projectDir)?.name || target.projectDir;
+    const { prompt, title } = defragRunText(memoryScope, name);
+    body = { prompt, title, workflowId, projectDir: target.projectDir, memoryScope, guardrailsId: 'normal', ...when };
+  } else {
+    body = {
+      prompt: task, workflowId,
+      ...(target.kind === 'workspace' ? { workspaceId: target.workspaceId } : { projectDir: target.projectDir }),
+      ...when,
+    };
+  }
   // branchGone is a form hint, never part of the wire's { kind, id, title }.
   if (body.after && 'branchGone' in body.after) { const { branchGone: _bg, ...a } = body.after; body.after = a; }
   try {
@@ -16833,23 +16843,40 @@ async function submitNewSchedule(result) {
 
 /** Schedules › New schedule (#new/schedule) and the page's example cards: the New schedule dialog over New run. Schedule
  *  lands on the new item; Cancel, Close and Escape land on the Schedules page. Leaving New run closes it and stays; a
- *  newer #new/schedule (a second click) owns the dialog, so the one it replaced lands nowhere. */
+ *  newer #new/schedule (a second click) owns the dialog, so the one it replaced lands nowhere. `ex` may also carry
+ *  `workflowId`, `memoryScope` and `target` (a target value, `p:<path>`). `stay`: opened over the page shown now
+ *  (Settings › Memory's Schedule…): Cancel leaves that page as it is. */
 let newScheduleSeq = 0;
-async function openNewScheduleDialog(ex = null) {
+/** The defaults a new schedule inherits (Settings › Runs › Scheduled runs), read from the settings at every open: the
+ *  Schedules page's copy is only as fresh as its last load (a Settings save or another tab changes them). If the read
+ *  fails, that copy, else the built-in ones. */
+async function newScheduleDefaults() {
+  try {
+    const res = await fetch('/api/settings');
+    const d = res.ok ? (await safeJson(res))?.schedule : null;
+    if (d && typeof d === 'object') return { ...schedulesView.defaults, ...d };
+  } catch { /* the built-in defaults */ }
+  return schedulesView.defaults;
+}
+async function openNewScheduleDialog(ex = null, { stay = false } = {}) {
   const my = ++newScheduleSeq;
   const view = document.querySelector('.view[data-view="new"]');
-  const here = () => my === newScheduleSeq && currentShownView === 'new';
+  const where = stay ? currentShownView : 'new';
+  const here = () => my === newScheduleSeq && currentShownView === where;
   try {
     try { await bootProjects; } catch { /* not loaded yet: the list as it is */ }
     if (levelAtLeast('advanced')) { try { await withWorkspaces(); } catch { /* projects only */ } }
     const { targets, target } = scheduleTargets();
-    const workflows = await newScheduleWorkflows(targets.find((t) => t.value === target) || null);
+    const start = ex?.target && targets.some((t) => t.value === ex.target) ? ex.target : target;
+    const workflows = await newScheduleWorkflows(targets.find((t) => t.value === start) || null, { want: ex?.workflowId || state.workflowId });
+    const defaults = await newScheduleDefaults();
     if (!here()) return;
     let answer = null;
     const result = await openScheduleDialog({
-      mode: 'new', task: ex?.task || '', targets, target, workflows, workflowId: state.workflowId,
-      initial: ex ? ex.pick(Date.now(), browserTimeZone(), schedulesView.defaults) : null,
-      defaults: schedulesView.defaults,
+      mode: 'new', task: ex?.task || '', targets, target: start, workflows, workflowId: ex?.workflowId || state.workflowId,
+      ...(ex?.memoryScope ? { memoryScope: ex.memoryScope } : {}),
+      initial: ex ? ex.pick(Date.now(), browserTimeZone(), defaults) : null,
+      defaults,
       loadOptions: fetchAfterOptions, gitOn: gitOn(),
       submit: async (r) => {
         const out = await submitNewSchedule(r);
@@ -16858,7 +16885,7 @@ async function openNewScheduleDialog(ex = null) {
       },
     });
     if (result && answer) location.hash = scheduleHref(answer.scheduleId ? { scheduleId: answer.scheduleId } : { ticketId: answer.runId });
-    else if (!result && here()) location.hash = 'schedules';
+    else if (!result && here() && !stay) location.hash = 'schedules';
   } finally {
     if (my === newScheduleSeq) view?.classList.remove('sched-first');
   }
@@ -19205,6 +19232,7 @@ function createMemoryController({ host, msgEl, scopeKey, hostProject = null, nav
   const say = (text, kind) => reportStatus(msgEl, 'form-msg', text, kind);
   const route = (name) => { if (navigate) location.hash = memoryRoute(scopeKey, name); };
   const hostRef = () => (typeof hostProject === 'function' ? hostProject() : hostProject);
+  let defragMenu = null;   // the open Defragment ▾ menu's handle
 
   function paint() {
     const active = document.activeElement;
@@ -19214,6 +19242,10 @@ function createMemoryController({ host, msgEl, scopeKey, hostProject = null, nav
     // instead would swallow the typing, and the next Space/Enter would reload the file over the draft.
     const field = hadFocus && active.classList ? ['mem-text', 'mem-name'].find((c) => active.classList.contains(c)) : null;
     const caret = field ? { start: active.selectionStart, end: active.selectionEnd, dir: active.selectionDirection, top: active.scrollTop } : null;
+    // The Defragment │ ▾ split (or its open menu) held the focus: the rebuilt split takes it back.
+    const onSplit = hadFocus && !!active.closest?.('.mem-defrag-split');
+    const splitCls = onSplit && active.classList.contains('mem-defrag') ? 'mem-defrag' : 'mem-defrag-more';
+    if (defragMenu) { defragMenu.close(); defragMenu = null; }
     host.replaceChildren();
     if (!st.report) return;
     // A live defragment run owns the scope: Save / Delete / Restore resume when it finishes (B23).
@@ -19229,6 +19261,7 @@ function createMemoryController({ host, msgEl, scopeKey, hostProject = null, nav
     host.appendChild(right);
     // replaceChildren drops focus to <body>; put it back where the user was.
     if (!hadFocus) return;
+    if (onSplit) { host.querySelector(`.mem-defrag-split .${splitCls}`)?.focus({ preventScroll: true }); return; }
     const same = field ? host.querySelector(`.mem-editor .${field}`) : null;
     if (same && typeof same.focus === 'function') {
       same.focus({ preventScroll: true });
@@ -19371,6 +19404,26 @@ function createMemoryController({ host, msgEl, scopeKey, hostProject = null, nav
     await load(st.selected, { keepDraft: true });
   }
 
+  /** Defragment ▾: one item, Schedule… (menu.mjs owns Escape, an outside press, the pick's focus and aria-expanded). */
+  function openDefragMenu(anchor) {
+    defragMenu = toggleMenu({
+      doc: document, anchor, host: anchor.closest('.btn-split'), className: 'btn-split-menu mem-defrag-menu', align: 'end',
+      label: 'Defragment options',
+      items: [{ label: 'Schedule…', hint: 'Pick when it runs, once or on repeat', onSelect: () => { void scheduleDefrag(); } }],
+    });
+  }
+  /** Schedule…: the New schedule dialog over this page, preset to Memory defragment, this card's scope, the host project
+   *  for global (the scope's own project otherwise), weekly on Monday at 09:00. Cancel stays here. */
+  async function scheduleDefrag() {
+    const scope = scopeKey === 'global' ? 'global' : 'project';
+    const key = scope === 'global' ? hostRef()?.key : scopeKey.slice('projects/'.length);
+    const p = key ? (state.projects || []).find((x) => x && x.key === key) : null;
+    if (!p || !p.path) { say(NO_HOST_HINT, 'err'); return; }   // the caret is disabled with no host: a fallback
+    await openNewScheduleDialog({ workflowId: MEMORY_DEFRAG_WORKFLOW_ID, memoryScope: scope, target: `p:${p.path}`, pick: defragSchedulePick }, { stay: true });
+    // The card repaints on memory frames, so the dialog's own opener can be detached by now: the current caret.
+    if (!document.activeElement || document.activeElement === document.body) host.querySelector('.mem-defrag-more')?.focus({ preventScroll: true });
+  }
+
   const open = (name) => {
     if (navigate && location.hash.slice(1) !== memoryRoute(scopeKey, name)) route(name);
     else void load(name);
@@ -19388,6 +19441,8 @@ function createMemoryController({ host, msgEl, scopeKey, hostProject = null, nav
     if (hit('mem-save')) { void save(); return; }
     if (hit('mem-delete')) { void remove(); return; }
     if (hit('mem-restore')) { void restore(hit('mem-restore').dataset.id); return; }
+    // The caret is a sibling of .mem-defrag, never inside it.
+    if (hit('mem-defrag-more')) { openDefragMenu(hit('mem-defrag-more')); return; }
     if (hit('mem-defrag')) { void defragment(hit('mem-defrag').dataset.runId || ''); return; }
     if (hit('mem-prop-approve')) { void decide(hit('mem-prop-approve').dataset.id, 'approve', hit('mem-prop-approve')); return; }
     if (hit('mem-prop-reject')) { void decide(hit('mem-prop-reject').dataset.id, 'reject', hit('mem-prop-reject')); return; }
@@ -19410,7 +19465,10 @@ function createMemoryController({ host, msgEl, scopeKey, hostProject = null, nav
     selectedName: () => st.selected,
     loaded: () => !!st.report,
     dirty: isDirty,
-    destroy() { memoryHosts.delete(host); host.removeEventListener('click', onClick); host.removeEventListener('keydown', onKey); host.replaceChildren(); },
+    destroy() {
+      if (defragMenu) { defragMenu.close(); defragMenu = null; }
+      memoryHosts.delete(host); host.removeEventListener('click', onClick); host.removeEventListener('keydown', onKey); host.replaceChildren();
+    },
   };
 }
 

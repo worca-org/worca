@@ -18,6 +18,7 @@ const TARGETS = [
   { value: 'p:/code/beta', label: 'beta', kind: 'project', projectDir: '/code/beta' },
 ];
 const WORKFLOWS = [{ id: 'wf_auto', label: 'Auto, Worca picks' }, { id: 'wf_default', label: 'Default' }];
+const DEFRAG_WORKFLOWS = [{ id: 'wf_default', label: 'Default' }, { id: 'wf_memory_defrag', label: 'Memory defragment', memoryScope: true }];
 
 async function open(opts = {}, { now = NOW } = {}) {
   const dom = new JSDOM('<!doctype html><body><button id="opener" type="button">New schedule</button></body>', { url: 'http://localhost/' });
@@ -523,8 +524,20 @@ test('Schedule refuses an empty task, a missing target, a missing date, a past t
       assert.equal(errText(doc), 'Pick the run to wait for.');
       mod.closeScheduleDialog(); await done;
     } },
+    { name: 'a memory defragment with a workspace target: it runs in one project', run: async () => {
+      const targets = [...TARGETS, { value: 'w:ws1', label: 'Shop', kind: 'workspace', workspaceId: 'ws1' }];
+      const { $, doc, mod, done } = await openNew({ submit, task: '', targets, target: 'w:ws1', workflows: DEFRAG_WORKFLOWS, workflowId: 'wf_memory_defrag' });
+      $('.sx-ns-ok').click(); await tick();
+      assert.equal(errText(doc), 'A memory defragment runs in one project. Pick a project.');
+      mod.closeScheduleDialog(); await done;
+    } },
   ]);
   assert.equal(sent, 0);
+  // A memory defragment needs no task: Schedule with the box empty submits.
+  const { $, done } = await openNew({ submit, task: '', workflows: DEFRAG_WORKFLOWS, workflowId: 'wf_memory_defrag' });
+  $('.sx-ns-ok').click(); await tick();
+  assert.equal(sent, 1);
+  await done;
 });
 
 test('Schedule submits once: a click burst and a click while busy send one submit; Scheduling… and aria-busy while out; an error keeps the dialog open with the server\'s words and re-enables the button', async () => {
@@ -779,5 +792,93 @@ test('Workflow lists the given choices, Auto first as Auto, Worca picks, with th
   mod.closeScheduleDialog(); await done;
   const b = await openNew({ workflows, workflowId: 'wf_gone' });
   assert.equal(b.$('#sx-ns-workflow').value, 'wf_auto', 'an unknown default falls back to the first');
+  b.mod.closeScheduleDialog(); await b.done;
+});
+
+test('a workflow marked memoryScope shows the Memory row in place of the task; a plain one shows the task', async () => {
+  const { window, $, $$, mod, done } = await openNew({ workflows: DEFRAG_WORKFLOWS, workflowId: 'wf_default' });
+  const row = $('.sx-ns-scope');
+  assert.equal($('#sx-ns-task').hidden, false);
+  assert.equal(row.hidden, true);
+  assert.equal($('#sx-ns-scope-lab').textContent, 'Memory');
+  const group = $('.sx-ns-scopes');
+  assert.equal(group.getAttribute('role'), 'group');
+  assert.equal(group.getAttribute('aria-labelledby'), 'sx-ns-scope-lab');
+  assert.deepEqual($$('.sx-ns-chip[data-scope]').map((b) => [b.dataset.scope, b.textContent, b.getAttribute('type')]), [['global', 'Global', 'button'], ['project', 'This project', 'button']]);
+  setVal(window, $('#sx-ns-workflow'), 'wf_memory_defrag', 'change');
+  assert.equal($('#sx-ns-task').hidden, true);
+  assert.equal(row.hidden, false);
+  setVal(window, $('#sx-ns-workflow'), 'wf_default', 'change');
+  assert.equal($('#sx-ns-task').hidden, false);
+  assert.equal(row.hidden, true);
+  mod.closeScheduleDialog(); await done;
+});
+
+test('Memory defragment: Schedule needs no task and resolves memoryScope with the pick', async () => {
+  const { window, $, done } = await openNew({ task: '', target: 'p:/code/beta', workflows: DEFRAG_WORKFLOWS, workflowId: 'wf_memory_defrag' });
+  press(window, $('.sx-ns-chip[data-quick="tomorrow"]') || $('.sx-ns-chip[data-quick]'));
+  $('.sx-ns-ok').click();
+  const out = await done;
+  assert.equal(out.memoryScope, 'global');
+  assert.equal(out.task, '');
+  assert.equal(out.workflowId, 'wf_memory_defrag');
+  assert.deepEqual(out.target, { kind: 'project', projectDir: '/code/beta' });
+  assert.ok(out.scheduledFor);
+  const b = await openNew({ task: 'typed earlier', workflows: DEFRAG_WORKFLOWS, workflowId: 'wf_memory_defrag' });
+  press(b.window, b.$('.sx-ns-chip[data-scope="project"]'));
+  assert.deepEqual(b.$$('.sx-ns-chip[data-scope]').map((x) => x.getAttribute('aria-pressed')), ['false', 'true']);
+  b.$('.sx-ns-ok').click();
+  const out2 = await b.done;
+  assert.equal(out2.memoryScope, 'project');
+  assert.equal(out2.task, '', 'a typed task is not sent for a defragment');
+});
+
+test('the scope starts on the memoryScope option and the hint names the picked project', async () => {
+  const { window, $, $$, mod, done } = await openNew({ workflows: DEFRAG_WORKFLOWS, workflowId: 'wf_memory_defrag', memoryScope: 'project' });
+  assert.deepEqual($$('.sx-ns-chip[data-scope]').map((x) => x.getAttribute('aria-pressed')), ['false', 'true']);
+  const hint = $('.sx-ns-scope-hint');
+  assert.ok(hint.classList.contains('sx-ns-hint'));
+  assert.equal(hint.textContent, 'Defragments the memory of acme.');
+  setVal(window, $('#sx-ns-project'), 'p:/code/beta', 'change');
+  assert.equal(hint.textContent, 'Defragments the memory of beta.');
+  press(window, $('.sx-ns-chip[data-scope="global"]'));
+  assert.equal(hint.textContent, 'Defragments global memory; it runs on beta.');
+  mod.closeScheduleDialog(); await done;
+  const b = await openNew({ workflows: DEFRAG_WORKFLOWS, workflowId: 'wf_memory_defrag' });
+  assert.deepEqual(b.$$('.sx-ns-chip[data-scope]').map((x) => x.getAttribute('aria-pressed')), ['true', 'false'], 'Global by default');
+  b.mod.closeScheduleDialog(); await b.done;
+});
+
+test('a plain workflow\'s result carries no memoryScope key', async () => {
+  const { $, done } = await openNew({ workflows: DEFRAG_WORKFLOWS, workflowId: 'wf_default', memoryScope: 'project' });
+  $('.sx-ns-ok').click();
+  const out = await done;
+  assert.equal('memoryScope' in out, false);
+  assert.equal(out.task, 'Fix the flaky test');
+});
+
+test('After a run with Memory defragment hides the branch box and sends no sourceFromPrevious', async () => {
+  const { window, $, done } = await openNew({ gitOn: true, loadOptions: async () => OPTIONS, workflows: DEFRAG_WORKFLOWS, workflowId: 'wf_default' });
+  press(window, $('.sx-ns-chip[data-preset="after"]'));
+  await tick(2);
+  assert.equal(shown($('#sx-ns-branch')), true, 'a plain workflow shows the box');
+  setVal(window, $('#sx-ns-workflow'), 'wf_memory_defrag', 'change');
+  assert.equal($('#sx-ns-branch').checked, true, 'the box is still checked');
+  assert.equal(shown($('#sx-ns-branch')), false);
+  assert.ok($('#sx-ns-branch').closest('label').hidden);
+  assert.equal(bold(window.document), 'when ‘Migrate billing’ finishes', 'the sentence does not join the row');
+  $('.sx-ns-ok').click();
+  const out = await done;
+  assert.equal(out.memoryScope, 'global');
+  assert.equal('sourceFromPrevious' in out, false);
+  assert.equal(out.after.id, 't9');
+});
+
+test('opened on a scoped workflow, the first focus is the pressed scope chip', async () => {
+  const { doc, mod, done } = await openNew({ workflows: DEFRAG_WORKFLOWS, workflowId: 'wf_memory_defrag', memoryScope: 'project' });
+  assert.equal(doc.activeElement, doc.querySelector('.sx-ns-chip[data-scope="project"]'));
+  mod.closeScheduleDialog(); await done;
+  const b = await openNew({ workflows: DEFRAG_WORKFLOWS, workflowId: 'wf_default' });
+  assert.equal(b.doc.activeElement, b.doc.querySelector('#sx-ns-task'), 'a plain workflow focuses the task');
   b.mod.closeScheduleDialog(); await b.done;
 });

@@ -268,8 +268,9 @@ the caller's zone) and so is a time in the past.
 ![The Schedules page: the headline with the next start, Any day and New schedule, and three active repeating schedules (a monthly flaky-test sweep, a weekly broken-link sweep and a nightly dependency audit) for demo projects, each row with its time, title and project](screenshots/schedules.png)
 
 - **The New schedule dialog** asks in three numbered steps. *What should run?* takes the task, the project
-  (and, at Advanced and up, a workspace) and the workflow (Auto reads "Auto, Worca picks"; Memory defragment is not
-  offered). *When?* offers Once (quick picks such as In 1 hour, Tonight at 02:00, Tomorrow at 09:00, or a date and
+  (and, at Advanced and up, a workspace) and the workflow (Auto reads "Auto, Worca picks"). Memory defragment (at
+  Advanced and up) asks for its memory scope, Global or This project, in place of the task; a global one runs on the
+  picked project. *When?* offers Once (quick picks such as In 1 hour, Tonight at 02:00, Tomorrow at 09:00, or a date and
   time), After a run, Every day, Weekdays, Weekly and Monthly; *More than once a day* picks a list of times or every N
   minutes or hours, optionally only between two times. After a run lists the runs of that project or workspace that
   are going, waiting or timed, a line of runs offered by its last run, and runs finished in the last week. *Check*

@@ -323,6 +323,10 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     if (row.rule) meta.append(h('span', { class: 'sx-rule', text: row.rule }));
     if (row.rule && row.project) meta.append(h('span', { 'aria-hidden': 'true', text: '·' }));
     if (row.project) meta.append(h('span', { class: 'sx-project', text: row.project }));
+    if (row.defrag) {
+      if (row.rule || row.project) meta.append(h('span', { 'aria-hidden': 'true', text: '·' }));
+      meta.append(h('span', { class: 'sx-defrag', text: row.defrag }));
+    }
     return meta;
   }
 

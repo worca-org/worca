@@ -624,3 +624,32 @@ test('model guards over the server\'s real shapes: series tickets, sequences, ca
   assert.ok(e.some((r) => r.key === 'n:71'), e.map((r) => r.key).join(','));
   assert.equal(e.some((r) => r.key === 'n:40'), false, 'a carried kind is not');
 });
+
+// ── memory defragment rows ───────────────────────────────────────────────────────────────────────────────────────
+const allRows = (m) => [...m.timed.flatMap((g) => g.rows), ...m.rows.flatMap((g) => g.rows), ...m.done.rows];
+const DEFRAG = (scope) => summary({ workflowId: 'wf_memory_defrag', memoryScope: scope, prompt: 'Defragment global memory.' });
+
+test('a defragment series and a defragment one-off carry their scope words; every other row carries none', () => {
+  const w = world();
+  const s = series({ id: 'sch_def', title: 'Memory defragment (global)', projectKey: 'nimbus-web', rule: wkRule('mo', '09:00'), nextRunAt: iso(L(14, 9)),
+    summary: DEFRAG('global') });
+  const t = ticket({ id: 'tk_def', title: 'Memory defragment: nimbus-web', projectKey: 'nimbus-web', runAt: iso(L(12, 10)), summary: DEFRAG('project') });
+  const m = pageModel({ ...w, schedules: [...w.schedules, s], tickets: [...w.tickets, t], deps: deps() });
+  const rows = allRows(m);
+  assert.equal(rows.find((r) => r.key === 's:sch_def').defrag, 'Defragments global memory');
+  assert.equal(rows.find((r) => r.key === 't:tk_def').defrag, "Defragments this project's memory");
+  const others = rows.filter((r) => r.key !== 's:sch_def' && r.key !== 't:tk_def');
+  assert.ok(others.length > 5, 'the world has rows');
+  assert.deepEqual([...new Set(others.map((r) => r.defrag))], [''], 'no other row says it');
+});
+
+test('Details of a global defragment name the scope and its host project right after the workflow', () => {
+  const w = world();
+  const t = ticket({ id: 'tk_dg', title: 'Memory defragment (global)', projectKey: 'nimbus-web', runAt: iso(L(12, 10)), summary: DEFRAG('global') });
+  const m = pageModel({ ...w, tickets: [...w.tickets, t], deps: deps({ workflowLabel: (id) => (id === 'wf_memory_defrag' ? 'Memory defragment' : id) }) });
+  const details = allRows(m).find((r) => r.key === 't:tk_dg').open.details;
+  const at = details.findIndex(([k]) => k === 'Workflow');
+  assert.deepEqual(details.slice(at, at + 3), [['Workflow', 'Memory defragment'], ['Memory scope', 'Global (runs on nimbus-web)'], ['Project', 'nimbus-web']]);
+  const p = pageModel({ ...w, tickets: [...w.tickets, { ...t, summary: DEFRAG('project') }], deps: deps() });
+  assert.deepEqual(allRows(p).find((r) => r.key === 't:tk_dg').open.details.find(([k]) => k === 'Memory scope'), ['Memory scope', 'This project']);
+});

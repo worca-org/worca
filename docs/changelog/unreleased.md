@@ -3,6 +3,23 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Schedule a memory defragment
+
+**A memory defragment can now run on a schedule, once or on repeat.**
+
+The **▾** beside **Defragment** on Settings › Memory and on a project's Memory tab offers **Schedule…**. It opens
+the New schedule dialog set to Memory defragment and that scope, weekly on Monday at 09:00 to start with. The dialog
+also lists Memory defragment among its workflows at Advanced and up: it then asks for the memory scope, Global or This
+project, in place of the task, and a global one runs on the picked project. A defragment can be scheduled while another
+one on the same scope runs. On the Schedules page such a row says which memory it defragments, and its Details name
+the scope.
+
+Chips: Memory · Schedules
+
+Pull requests (add each number when it opens):
+
+- Schedule a memory defragment
+
 ## The tool panel lines up with the page
 
 **The tool panel beside a page now draws its lines on the same rows as the page.**

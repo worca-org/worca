@@ -18,13 +18,14 @@ const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const PROJECTS = [{ name: 'svc-iam', path: '/a/svc-iam', exists: true }];
 const tick = (n = 1) => new Promise((r) => setTimeout(r, n));
 
-async function boot(hash = '#new/schedule') {
+async function boot(hash = '#new/schedule', { scheduleDefaults = null } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: `http://localhost:4317/${hash}` }));
   const { window } = dom;
   window.Element.prototype.scrollIntoView = function () {};
   window.WebSocket = class { constructor() { this.readyState = 1; } send() {} close() {} addEventListener() {} };
   const runBodies = [];
   const tickets = [];   // what the server has scheduled: the Schedules page lists it
+  const ctl = { settingsHold: null };   // a promise: GET /api/settings answers once it settles
   window.fetch = (url, opts) => {
     const u = String(url);
     if (u.includes('/api/projects')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: PROJECTS }) });
@@ -40,6 +41,8 @@ async function boot(hash = '#new/schedule') {
         json: async () => (body.scheduledFor || body.repeat ? { runId: 'r-1', status: 'scheduled', scheduledFor: body.scheduledFor } : { runId: 'run-1' }) });
     }
     if (u.includes('/api/schedules')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ schedules: [], tickets, counts: { scheduled: tickets.length, missed: 0, recurring: 0, unread: 0 }, defaults: { graceMin: 360, ifMissed: 'run', maxFailures: 3 }, starts: [] }) });
+    if (ctl.settingsHold && u.endsWith('/api/settings')) { const held = ctl.settingsHold; return held.then(() => ({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [], schedule: scheduleDefaults || {} }) })); }
+    if (scheduleDefaults && u.endsWith('/api/settings')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [], schedule: scheduleDefaults }) });
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
   };
   // DOMParser too: the Schedules page's row icons parse SVG through it (schedules-view.mjs svgIcon).
@@ -51,7 +54,7 @@ async function boot(hash = '#new/schedule') {
   await tick(5);
   // #new/schedule opens the dialog once the project and workflow lists have answered.
   if (hash === '#new/schedule') for (let i = 0; i < 100 && !window.document.getElementById('schedule-dialog'); i++) await tick(2);
-  return { window, runBodies };
+  return { window, runBodies, ctl };
 }
 
 const dialog = (window) => window.document.getElementById('schedule-dialog');
@@ -162,6 +165,54 @@ test('a plain #new never opens the dialog; the split menu\'s Schedule… opens i
   assert.equal(runBodies.length, 1);
   assert.equal('scheduledFor' in runBodies[0], false);
   assert.equal(line.hidden, true);
+});
+
+test('New run\'s Schedule… before the Schedules page ever loaded: the pick carries the person\'s own defaults, not the built-in ones', async () => {
+  const { window, runBodies } = await boot('#new', { scheduleDefaults: { ifMissed: 'skip', graceMin: 30, maxFailures: 5 } });
+  const doc = window.document;
+  doc.getElementById('start-menu-schedule').click();
+  await tick(5);
+  pickTomorrow(window);
+  await tick();
+  const psel = doc.querySelector('#projectSelect');
+  psel.value = '/a/svc-iam';
+  psel.dispatchEvent(new window.Event('change', { bubbles: true }));
+  doc.querySelector('#prompt').value = 'upgrade deps';
+  doc.querySelector('#run-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  for (let i = 0; i < 50 && !runBodies.length; i++) await tick(2);
+  assert.equal(runBodies.length, 1);
+  assert.ok(runBodies[0].scheduledFor, 'a scheduled run');
+  assert.equal(runBodies[0].ifMissed, 'skip');
+  assert.equal(runBodies[0].graceMin, 30);
+});
+
+test('New run\'s Schedule…: leaving New run while the defaults are read opens no dialog over the next page', async () => {
+  const { window, ctl } = await boot('#new');
+  const doc = window.document;
+  let release;
+  ctl.settingsHold = new Promise((r) => { release = r; });
+  doc.getElementById('start-menu-schedule').click();
+  await tick(5);
+  assert.equal(dialog(window), null, 'the defaults are still being read');
+  window.location.hash = '#runs';
+  window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+  await tick(5);
+  ctl.settingsHold = null;
+  release();
+  await tick(10);
+  assert.equal(window.location.hash, '#runs');
+  assert.equal(dialog(window), null, 'no dialog over Runs');
+  assert.equal(doc.querySelector('[data-view="new"]').classList.contains('sched-first'), false);
+});
+
+test('#new/schedule opened before the Schedules page ever loaded: Schedule posts the person\'s own defaults', async () => {
+  const { window, runBodies } = await boot('#new/schedule', { scheduleDefaults: { ifMissed: 'skip', graceMin: 30, maxFailures: 5 } });
+  type(window, dialog(window).querySelector('#sx-ns-task'), 'upgrade deps');
+  pickTomorrow(window);
+  await tick(30);
+  assert.equal(runBodies.length, 1);
+  assert.equal(runBodies[0].ifMissed, 'skip');
+  assert.equal(runBodies[0].graceMin, 30);
 });
 
 test('Schedule a run from Schedules: the dialog posts the task once, toasts Scheduled and lands on the ticket\'s row (F-28)', async () => {

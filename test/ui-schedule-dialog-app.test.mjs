@@ -358,13 +358,16 @@ test('Escape inside the dialog leaves the page where it is', async () => {
   assert.equal(box.runBodies.length, 0);
 });
 
-test('the dialog\'s workflows leave out Memory defragment; the New run picker\'s list is unchanged', async () => {
+test('the dialog\'s workflows list Memory defragment at Advanced, as the New run picker does; Simple leaves it out (unless it is the form\'s workflow)', async () => {
   await app.fresh({ level: 'advanced' });
   await openNew();
   const opts = [...q('#sx-ns-workflow').options].map((o) => [o.value, o.textContent]);
-  assert.deepEqual(opts, [['wf_auto', 'Auto, Worca picks'], ['wf_default', 'Default'], ['wf_saved', 'Saved by Chat'], ['wf_plain', 'Plain saved']]);
+  assert.deepEqual(opts.map(([v]) => v), ['wf_auto', 'wf_default', 'wf_memory_defrag', 'wf_saved', 'wf_plain']);
+  assert.equal(opts[0][1], 'Auto, Worca picks');
   const picker = [...doc().getElementById('workflowSelect').options].map((o) => [o.value, o.textContent]);
   assert.deepEqual(picker.map(([v]) => v), ['wf_auto', 'wf_default', 'wf_memory_defrag', 'wf_saved', 'wf_plain']);
+  assert.equal(opts[2][1], picker[2][1], 'the defragment label is the New run picker\'s');
+  assert.equal([...q('#sx-ns-workflow').options].find((o) => o.value === 'wf_memory_defrag').disabled, false);
   assert.equal(picker[0][1], 'Auto', 'the New run picker keeps its own label');
   assert.equal(q('#sx-ns-workflow').value, doc().getElementById('workflowSelect').value, 'it starts on the New run form\'s workflow');
   await cancelDialog();
@@ -457,5 +460,59 @@ test('at Advanced a workspace is a target too: Schedule posts its workspaceId an
   await app.fresh({ level: 'simple' });
   await openNew();
   assert.deepEqual([...q('#sx-ns-project').querySelectorAll('optgroup')].map((g) => g.label), ['Projects']);
+  await cancelDialog();
+});
+
+test('Memory defragment: Schedule posts prompt, title, workflowId, projectDir, memoryScope and guardrailsId normal with the pick, and no typed task', async () => {
+  await app.fresh({ level: 'advanced' });
+  await openNew();
+  type(q('#sx-ns-task'), 'typed before the switch');
+  type(q('#sx-ns-project'), 'p:/a/web', 'change');
+  type(q('#sx-ns-workflow'), 'wf_memory_defrag', 'change');
+  assert.equal(q('#sx-ns-task').hidden, true);
+  q('.sx-ns-chip[data-scope="project"]').click();
+  onceTomorrow();
+  q('.sx-ns-ok').click();
+  await app.settle(20);
+  assert.equal(box.runBodies.length, 1);
+  const body = box.runBodies[0];
+  assert.deepEqual(Object.keys(body).sort(), ['graceMin', 'guardrailsId', 'ifMissed', 'memoryScope', 'projectDir', 'prompt', 'scheduledFor', 'title', 'workflowId']);
+  assert.equal(body.prompt, 'Defragment the memory of project web.');
+  assert.equal(body.title, 'Memory defragment: web');
+  assert.equal(body.memoryScope, 'project');
+  assert.equal(body.workflowId, 'wf_memory_defrag');
+  assert.equal(body.projectDir, '/a/web');
+  assert.equal(body.guardrailsId, 'normal');
+  assert.equal(dialog(), null, 'the dialog closed');
+
+  // Global: the same host project, the global brief and title.
+  await openNew();
+  type(q('#sx-ns-project'), 'p:/a/web', 'change');
+  type(q('#sx-ns-workflow'), 'wf_memory_defrag', 'change');
+  onceTomorrow();
+  q('.sx-ns-ok').click();
+  await app.settle(20);
+  assert.equal(box.runBodies.length, 2);
+  const g = box.runBodies[1];
+  assert.equal(g.prompt, 'Defragment global memory.');
+  assert.equal(g.title, 'Memory defragment (global)');
+  assert.equal(g.memoryScope, 'global');
+  assert.equal(g.projectDir, '/a/web');
+});
+
+test('a workspace target with Memory defragment is refused in the dialog and posts nothing', async () => {
+  box.workspaces = [{ id: 'wks-alpha-00000001', name: 'Alpha WS', projectPaths: ['/a/svc-iam', '/a/web'], exists: [true, true] }];
+  await app.fresh({ level: 'advanced' });
+  await openNew();
+  type(q('#sx-ns-project'), 'w:wks-alpha-00000001', 'change');
+  const opt = [...q('#sx-ns-workflow').options].find((o) => o.value === 'wf_memory_defrag');
+  assert.equal(opt.disabled, false, 'listed: the target select never re-reads the list, so the dialog refuses');
+  type(q('#sx-ns-workflow'), 'wf_memory_defrag', 'change');
+  onceTomorrow();
+  q('.sx-ns-ok').click();
+  await app.settle(10);
+  assert.equal(box.runBodies.length, 0);
+  assert.ok(dialog(), 'the dialog stays open');
+  assert.equal(q('.sx-ns-err').textContent, 'A memory defragment runs in one project. Pick a project.');
   await cancelDialog();
 });

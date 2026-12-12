@@ -660,5 +660,23 @@ await preset('weekdays');
 await shot('board8-720-dark');
 await scheme(false);
 
-check(20, 'no page errors or exceptions', errors.length === 0, errors.slice(0, 4).join(' | '));
+// 20. Memory defragment picked: the Memory row's two chips on one line, each at least 40 px tall, no task box, and the
+// button audit clean in that state.
+{
+  await size(720, 880);
+  await openDialog();
+  const picked = await pickOption('#sx-ns-workflow', 'wf_memory_defrag');
+  await tryWait(`!${q('#schedule-dialog .sx-ns-scope')}?.hidden`, 5000);
+  const s = await ev(`(() => { const d = ${q('#schedule-dialog')}; const chips = [...d.querySelectorAll('.sx-ns-scopes [data-scope]')].map((b) => b.getBoundingClientRect());
+    const task = d.querySelector('#sx-ns-task');
+    return { chips: chips.map((r) => [Math.round(r.top), Math.round(r.height)]), task: task ? task.getClientRects().length : -1,
+      row: d.querySelector('.sx-ns-scope').getClientRects().length }; })()`);
+  const found = await ev(BUTTON_AUDIT);
+  check(20, 'Memory defragment: both scope chips sit on one line, each at least 40px tall; the task box has no layout box; auditButtons reports nothing',
+    picked && s.row > 0 && s.chips.length === 2 && Math.abs(s.chips[0][0] - s.chips[1][0]) <= 1 && s.chips.every((c) => c[1] >= 40)
+    && s.task === 0 && found.length === 0, JSON.stringify({ picked, s, found: found.slice(0, 4) }));
+  await shot('defrag-720');
+}
+
+check(21, 'no page errors or exceptions', errors.length === 0, errors.slice(0, 4).join(' | '));
 await finish();

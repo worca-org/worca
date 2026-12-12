@@ -3458,8 +3458,8 @@ const startRunHandler = async (req, res) => {
         if (checked.error) return badRequest(res, checked.error);
         startPair = checked.pair;
       }
-      // One live defragment run per scope (§7.3, amendment B20: this server process only).
-      if (memoryScope) {
+      // One live defragment run per scope (§7.3, amendment B20: this server process only); a schedule is checked when it fires.
+      if (memoryScope && !sched) {
         const live = liveDefragRun(memoryScopeKey(memoryScope, projectDir));
         if (live) return res.status(409).json({ error: 'a defragment run for this memory scope is already live', runId: live.id });
       }
