@@ -362,3 +362,8 @@ test('enforceTemplate: terms paraphrased and extended in one paragraph stay as t
   const draft = `## Contributor terms\n\n${SHORT} Drafted by Worca for the reviewer.\n`;
   assert.equal(enforceTemplate(draft, REPO_TPL.slice(REPO_TPL.indexOf('## Contributor terms'))), draft);
 });
+
+test('findPrTemplate: a template that is blank after the cut is not a template', async () => {
+  const git = fakeGit({ main: { '.github/pull_request_template.md': `<!--\n${'guidance\n'.repeat(1200)}-->\n## What\n` } });
+  assert.equal(await findPrTemplate('/p', { refs: ['main'], git }), null);
+});

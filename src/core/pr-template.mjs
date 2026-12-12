@@ -59,7 +59,8 @@ export async function findPrTemplate(projectDir, { forge = 'github', refs = ['HE
         && (!dir || l.toLowerCase().startsWith(`${dir.toLowerCase()}/`)));
       if (!path) continue;
       const text = await git(['show', `${ref}:${path}`], projectDir);
-      if (text != null && text.trim()) return capTemplate(text.replace(/\r\n/g, '\n'));
+      const capped = text != null && text.trim() ? capTemplate(text.replace(/\r\n/g, '\n')) : '';
+      if (capped.trim()) return capped;
     }
     if (resolved) return null;
   }
