@@ -62,7 +62,7 @@ export async function findPrTemplate(projectDir, { forge = 'github', refs = ['HE
 
 // A template's bare `Closes #` placeholder: with nothing after the number sign it would reach the PR as a
 // broken empty reference beside worca's own Closes/Refs line (added on create), so the empty line is dropped.
-const EMPTY_ISSUE_LINE = /^[ \t]*(?:[-*][ \t]+)?(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)(?:[ \t]*:[ \t]*#?|[ \t]*#)[ \t]*(?:<!--.*?-->)?[ \t]*$/i;
+const EMPTY_ISSUE_LINE = /^[ \t]*(?:[-*][ \t]+)?(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)(?:[ \t]*:[ \t]*(?:#[ \t]*)?|[ \t]*#[ \t]*)(?:<!--.*?-->[ \t]*)?$/i;
 
 /** Drop lines that are only an empty issue reference, and the blank line that was left doubled (pure). */
 export function dropEmptyIssueRefs(text) {
@@ -136,19 +136,50 @@ function insertedBody(body) {
   return dropEmptyIssueRefs(body.join('\n').replace(/<!--[\s\S]*?-->/g, '')).replace(/\n{3,}/g, '\n\n').split('\n');
 }
 
+const normTail = (t) => normItem(t).replace(/[\s.,;:!?]+$/, '');
+const PLACEHOLDER_TAIL = /(:)[ \t]*(?:\.{3}|…)[ \t]*$/;
+/** A template item's fixed text: without a `...` / `…` placeholder after a final colon. */
+const fixedText = (t) => t.replace(PLACEHOLDER_TAIL, '$1').trim();
+/** What `text` adds after the template item's `fixed` text: '' for nothing, null when `text` does not start with it. */
+function noteAfter(fixed, text) {
+  const nf = normTail(fixed);
+  const nd = normTail(text);
+  if (!nf || !nd.startsWith(nf) || /^[a-z0-9]/.test(nd.slice(nf.length)) && /[a-z0-9]$/.test(nf)) return null;
+  const d = text.trim();
+  const raw = d.startsWith(fixed) ? d.slice(fixed.length) : '';
+  return /^[\s.,;:!?]*$/.test(raw) || /^[a-z0-9]/i.test(raw) && /[a-z0-9]$/i.test(fixed) ? '' : raw.trimEnd();
+}
+
 /** `body` with its checklist replaced by the template's items, in the template's order, each keeping the draft's
- *  tick when the draft has it (by text, else by most words kept); invented items are dropped. */
+ *  tick (and the note the draft added after the item's text) when the draft has it. A draft item matches by text
+ *  (ignoring case, spacing, trailing punctuation), then by starting with the item's text, then by most words kept
+ *  when exactly one unmatched item has that best score; invented items are dropped. */
 function enforceChecklist(body, items) {
   const drafted = body.map((l, i) => ({ i, m: CHECK_ITEM.exec(l) })).filter((d) => d.m);
   const unused = new Set(drafted);
-  const ticked = items.map((it) => {
-    let hit = drafted.find((d) => unused.has(d) && normItem(d.m[3]) === normItem(it.text));
-    if (!hit) {
-      const best = [...unused].map((d) => ({ d, k: kept(it.text, d.m[3]) })).sort((a, b) => b.k - a.k)[0];
-      if (best && best.k >= WORD_MATCH) hit = best.d;
+  const hits = items.map(() => null);
+  const claim = (k, d, note = '') => { hits[k] = { d, note }; unused.delete(d); };
+  items.forEach((it, k) => {
+    const d = [...unused].find((x) => normTail(x.m[3]) === normTail(it.text));
+    if (d) claim(k, d);
+  });
+  items.forEach((it, k) => {
+    if (hits[k]) return;
+    for (const d of unused) {
+      const note = noteAfter(fixedText(it.text), d.m[3]);
+      if (note != null) { claim(k, d, note); break; }
     }
-    if (hit) unused.delete(hit);
-    return `${it.lead}[${hit && hit.m[2] !== ' ' ? 'x' : ' '}] ${it.text}`;
+  });
+  for (const d of drafted) {
+    if (!unused.has(d)) continue;
+    const scores = items.map((it, k) => (hits[k] ? -1 : kept(it.text, d.m[3])));
+    const best = Math.max(...scores);
+    if (best >= WORD_MATCH && scores.filter((x) => x === best).length === 1) claim(scores.indexOf(best), d);
+  }
+  const ticked = items.map((it, k) => {
+    const hit = hits[k];
+    const text = hit && hit.note ? `${fixedText(it.text)}${hit.note}` : it.text;
+    return `${it.lead}[${hit && hit.d.m[2] !== ' ' ? 'x' : ' '}] ${text}`;
   });
   if (!drafted.length) {
     let end = body.length;

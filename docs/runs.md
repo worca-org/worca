@@ -314,7 +314,7 @@ Bitbucket has no template file, so both keep the default sections. A checklist b
 proves it, such as the base branch it names or docs the diff changes. Boxes it cannot verify, such as a full test run
 or secrets, stay unchecked, so review them before you create the PR. Fixed text such as contributor terms stays as
 written. Worca checks the draft against the template afterwards: a dropped section comes back, the checklist keeps the
-template's items in order (an invented item is removed), and fixed text is restored word for word. On GitHub, a run
+template's items in order (an invented item is removed, and a note the draft added to an item is kept), and fixed text is restored word for word. On GitHub, a run
 started from an issue fills the template's `Closes #` line with that issue. Otherwise the empty line is dropped, and
 Worca adds its own `Closes` or `Refs` line when you create the PR. Workspace runs keep the default sections. Only the
 first 8,000 characters of a template are used.

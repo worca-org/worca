@@ -1,5 +1,6 @@
 // test/pr-template.test.mjs — the repo's PR template: lookup per forge, size cap, `Closes #` handling, fixed parts kept.
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import {
   findPrTemplate, templateDirs, capTemplate, dropEmptyIssueRefs, fillIssueRef, enforceTemplate, PR_TEMPLATE_CAP,
@@ -135,4 +136,63 @@ test('enforceTemplate: a section the model filled in is left alone; headings ins
   assert.equal(enforceTemplate('x', null), 'x');
   const tbd = '## Notes\nTBD\n';
   assert.equal(enforceTemplate('## Notes\nNone.\n', tbd), '## Notes\nNone.\n', 'a short placeholder is not fixed text');
+});
+
+const REPO_TPL = readFileSync(new URL('../.github/pull_request_template.md', import.meta.url), 'utf8');
+const checklist = (items) => `## Checklist\n${items.join('\n')}\n`;
+
+test('enforceTemplate: a ticked item keeps the note the draft added after the template\'s text', () => {
+  const tpl = checklist(['- [ ] Tests added', '- [ ] Other (please describe):']);
+  assert.equal(enforceTemplate(checklist(['- [x] Tests added', '- [x] Other (please describe): benchmarks attached']), tpl),
+    checklist(['- [x] Tests added', '- [x] Other (please describe): benchmarks attached']));
+  const phl = checklist(['- [ ] Other (please describe): ...', '- [ ] Tests added']);
+  assert.equal(enforceTemplate(checklist(['- [x] Other (please describe): docs only', '- [x] Tests added']), phl),
+    checklist(['- [x] Other (please describe): docs only', '- [x] Tests added']), 'a `...` placeholder after the colon is not fixed text');
+  assert.equal(enforceTemplate(checklist(['- [x] Other (please describe): …']), checklist(['- [ ] Other (please describe): …'])),
+    checklist(['- [x] Other (please describe): …']), 'the template\'s own text when the draft adds nothing');
+  assert.equal(enforceTemplate(checklist(['- [x] Other (please describe):']), phl).split('\n')[1], '- [x] Other (please describe): ...');
+});
+
+test('enforceTemplate: the repo\'s own template keeps the note on `npm test` and never alters its wording', () => {
+  const draft = REPO_TPL.replace('- [ ] `npm test` passes locally', '- [x] `npm test` passes locally (only related tests ran)');
+  const out = enforceTemplate(draft, REPO_TPL);
+  assert.ok(out.includes('- [x] `npm test` passes locally (only related tests ran)\n'));
+  assert.equal(out.replace(' (only related tests ran)', '').replace('- [x] `npm test`', '- [ ] `npm test`'), REPO_TPL);
+});
+
+test('enforceTemplate: a reworded item or a draft without a note gives the template\'s text only', () => {
+  const tpl = checklist(['- [ ] Docs updated (README, docs/) if behaviour changed', '- [ ] Tests passed locally']);
+  assert.equal(enforceTemplate(checklist(['- [x] Docs updated if behaviour changed', '- [x] Tests passed locally']), tpl),
+    checklist(['- [x] Docs updated (README, docs/) if behaviour changed', '- [x] Tests passed locally']));
+  assert.equal(enforceTemplate(checklist(['- [x] Tests passed locally.']), tpl).split('\n')[2], '- [x] Tests passed locally', 'trailing dot is not a note');
+  assert.equal(enforceTemplate(checklist(['- [x] Tests passed locally and in CI']), tpl).split('\n')[2], '- [x] Tests passed locally and in CI');
+  assert.equal(enforceTemplate(checklist(['- [x] Tests pass']), checklist(['- [ ] Test'])), checklist(['- [ ] Test']), 'a longer word is not a note');
+});
+
+test('enforceTemplate: a tick lands only on an unambiguous match', () => {
+  const tpl = checklist(['- [ ] Tests pass on Linux', '- [ ] Tests pass on macOS', '- [ ] Tests pass on Windows']);
+  assert.equal(enforceTemplate(checklist(['- [x] Tests pass on macOS']), tpl), checklist(['- [ ] Tests pass on Linux', '- [x] Tests pass on macOS', '- [ ] Tests pass on Windows']), 'exact match wins');
+  assert.equal(enforceTemplate(checklist(['- [x] Tests pass on macOS.']), tpl), checklist(['- [ ] Tests pass on Linux', '- [x] Tests pass on macOS', '- [ ] Tests pass on Windows']), 'trailing punctuation');
+  const two = checklist(['- [ ] Tests pass on Linux', '- [ ] Tests pass on Windows']);
+  assert.equal(enforceTemplate(checklist(['- [x] Tests pass on Mac']), two), two, 'a tie matches nothing');
+  assert.equal(enforceTemplate(checklist(['- [x] Tests pass']), tpl), tpl, 'a three-way fuzzy tie matches nothing');
+  assert.equal(enforceTemplate(checklist(['- [x] Tests pass (macOS)']), tpl), checklist(['- [ ] Tests pass on Linux', '- [x] Tests pass on macOS', '- [ ] Tests pass on Windows']), 'a unique best fuzzy match ticks');
+  const t2 = checklist(['- [ ] Tests pass', '- [ ] Tests pass on macOS']);
+  assert.equal(enforceTemplate(checklist(['- [x] Tests pass on macOS']), t2), checklist(['- [ ] Tests pass', '- [x] Tests pass on macOS']), 'exact beats a prefix item');
+  const t3 = checklist(['- [ ] Docs updated if behaviour changed', '- [ ] Tests added']);
+  assert.equal(enforceTemplate(checklist(['- [x] Docs updated when behaviour changed']), t3), checklist(['- [x] Docs updated if behaviour changed', '- [ ] Tests added']), 'a unique best fuzzy match still ticks');
+  assert.equal(enforceTemplate(checklist(['- [x] Docs updated if behaviour changed', '- [x] Docs updated if behaviour changed']), t3).split('\n')[2], '- [ ] Tests added', 'each item matches once');
+});
+
+test('issue-line pattern: same lines as before, and linear on a long whitespace line', () => {
+  const yes = ['Closes:', 'Closes #', 'Closes: #', 'Closes #<!-- id -->', 'Closes: # <!-- id -->  ', 'Closes #  ', 'Closes:   ', '- fixes #\t', '  * Refs: <!-- n -->', 'Resolved#'];
+  const no = ['Closes #12', 'Closes: x', 'Closes #<!-- id --> x', 'Closes', 'Closes ##', 'Closes: #1', 'Closes #<!-- open'];
+  for (const l of yes) assert.equal(dropEmptyIssueRefs(`a\n${l}\nb`), 'a\nb', JSON.stringify(l));
+  for (const l of no) assert.equal(dropEmptyIssueRefs(`a\n${l}\nb`), `a\n${l}\nb`, JSON.stringify(l));
+  const long = `Closes:${' '.repeat(8000)}x`;
+  const t0 = performance.now();
+  enforceTemplate(`## A\n${long}\n`, `## A\n${long}\n`);
+  assert.equal(fillIssueRef(long, '#1'), long);
+  assert.equal(dropEmptyIssueRefs(long), long);
+  assert.ok(performance.now() - t0 < 200, `took ${performance.now() - t0} ms`);
 });
