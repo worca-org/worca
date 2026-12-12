@@ -2,7 +2,7 @@
 name: scheduler-ticket-write-traps
 description: Facts about scheduler tickets that break new verbs and readers built on them (stale tick writes, run-now answers incl. skipped, run_at after Run now and resumes
 paths: src/core/scheduler.mjs, src/core/schedule-*.mjs, ui/routes/scheduled-runs/*.mjs
-updated: 2026-12-12T02:52:09.166Z
+updated: 2026-12-12T10:46:43.222Z
 author: Denislav Prinov
 ---
 
@@ -33,6 +33,13 @@ ticket, EXCEPT a resume ticket (`resume_pipeline_id` set): its `pipeline_id` is 
 tickets from the early arm is not the fix either (cycle 3): a resume fired EARLY by the page's own Resume now then has
 `at = run_at` in the future and vanishes until its slot. Date it by `t.updated_at` (markFired writes it) when
 `resume_pipeline_id` is set and `updated_at < run_at`.
+
+**A start refusal moved from schedule time to fire time is a FAILURE, not a skip** (schedule-defragment review,
+2026-12-12, probed). Any 4xx from `startRunHandler` at fire is `failed` + a "could not start: ..." notice + `bumpFailure`:
+overlap `skip` only sees the series' OWN fired tickets (`previousStillRunning`) and a forced Run now bypasses it, so 3 Run
+now presses while another defragment holds the scope paused a new series (`failure_streak`). The one-live-defragment 409
+(`liveDefragRun`) is not race-free either: ~8 awaits sit before `runs.set`, and two concurrent `POST /api/run` starts on
+one scope both answered 200. Pin a fire-time refusal with a fake live entry + Run now: `failReason` names it.
 
 **A bulk verb over tickets must repeat every side effect of the one-ticket route.** `DELETE /api/schedules/:id` also
 calls `releaseAskCard(t)` (a Chat card that scheduled the ticket goes back to `proposed`); a verb that loops

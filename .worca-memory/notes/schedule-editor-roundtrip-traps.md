@@ -2,7 +2,7 @@
 name: schedule-editor-roundtrip-traps
 description: When editing or reviewing a schedule editor (New schedule dialog, schedule sheet): stored rules a no-op Save rewrites, and guards the sheet held with no test
 paths: ui/public/scheduled-runs/schedule-dialog.mjs, ui/public/scheduled-runs/schedule-dialog-words.mjs, ui/public/schedule-sheet.mjs
-updated: 2026-12-12T05:49:32.866Z
+updated: 2026-12-12T10:46:43.222Z
 author: Denislav Prinov
 ---
 
@@ -43,3 +43,13 @@ the dialog's `firedCount`, edit mode only, feeds `hasFutureRun` and `firstStarts
 Also unpinned at the checkpoint too (green there and now): the time-zone line's Change, `maxFailures` range guard,
 the sync `pick !== ''` arm. Unpinned in the dialog only: Cancel/Close while a submit is out (only Escape is pinned),
 `afterPolicy: 'any'` reopened in `when` mode, a stored `until` end on Edit.
+
+**Opening the dialog from a page other than Schedules** (defragment Schedule… review, 2026-12-12, jsdom-probed):
+- `schedulesView.defaults` is the CLIENT constant `{ graceMin: 360, ifMissed: 'run', maxFailures: 3 }`
+  (`schedules-view.mjs` `data`) until `schedulesView.load()` runs (Schedules, Runs, group pages only). A fresh boot to
+  `#settings/memory` sent `run/360/3` while the server's `scheduleDefaults()` said `skip/30/7`, and `buildResult` always
+  posts `ifMissed`/`graceMin`, so the stale values are STORED. The New run form's Schedule… sheet has the same gap. A
+  test whose `/api/schedules` answers non-default `defaults` must assert the POST's `ifMissed`/`graceMin`.
+- `showView` closes the dialog only on a TOP-LEVEL view change (`prevView !== name`). Opened with `stay` over Settings
+  or a project page, a sub-route (Settings tab, Back, the project page closing to `#projects`) leaves it open over
+  another page with the opener's controller destroyed. The modal traps no focus, so Tab reaches the page behind.
