@@ -273,7 +273,7 @@ Waiting, Finished, **Ready to ship** (finished, no PR yet) or Archived, and grou
 
 A live run's page shows its state and current step, the time ticking, its cost and the files it changed. Its Overview leads with a one-line status bar: one stop per workflow step, the step it is on, work sent back, and the task cells of a step that fans out. The
 **Workflow** tab shows the running step inside its graph, and so does the Overview's **Live workflow** card: the whole graph, or on a narrow screen the running step alone, with the steps before and after it. **Diff** shows the worktree's changes so far. **Open in <Editor>** is at the top right (edits you make there go into the run). Each file's head, on live and finished runs, has an icon that opens the file at its first changed line; on a finished run that is not checked out, that one click checks it out first (see [Actions](actions.md#built-ins)). **Logs**
-streams every step with search, and at Expert you can filter by source, level, step and cycle.
+streams every step with search, and at Expert you can filter by source, level, step and cycle. A **Thinking** row holds the model's reasoning as its harness reports it (on Claude Code, a summary); it opens to the full text. The reasoning is kept with the run's log (`live-log.ndjson`), with secrets redacted like other model text, so anyone who can open the run's Logs can read it and it stays as long as the run does.
 
 The top bar's **Activity** pill counts what needs you and what is running. To hear about it outside the tab, turn
 on Settings › General › **Alerts** for desktop notifications and a tab badge when a run waits for you.

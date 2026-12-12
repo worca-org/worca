@@ -5835,6 +5835,8 @@ export class RunHarness extends EventEmitter {
     const caps = await this._claudeCaps();
     // Workflow tests 3a (D56): a try's hook answers with a structured deny only on a CLI known to read it.
     if (this.opts.workflowTest === true) this._tryGuardStructured = claudeReadsStructuredDeny(caps.version);
+    // The run log's Thinking rows: a pipeline spawn asks for the reasoning's text, on a CLI that takes the flag.
+    this._thinkingDisplay = caps.thinkingDisplay === true ? 'summarized' : null;
     if (caps.version === null) {
       // No `claude --version` at all. The first node fails loudly anyway; when the
       // cause is the Windows npm shim, record the actionable reason NOW so the
@@ -8854,6 +8856,8 @@ export class RunHarness extends EventEmitter {
       if (typeof attr.session === 'string' && attr.session) evt.session = attr.session;
       // A Bash call's own description (#911 slice 3): the web log's Summaries mode shows it; `text` keeps the command.
       if (typeof attr.desc === 'string' && attr.desc) evt.desc = attr.desc;
+      // The row's kind ('thinking': the model's reasoning); the web log renders it collapsed.
+      if (typeof attr.kind === 'string' && attr.kind) evt.kind = attr.kind;
     }
     this._emit('log', evt);
     this.logWriter.push(evt); // persist the full stream (buffered; flushed on a timer)
@@ -8967,6 +8971,7 @@ export class RunHarness extends EventEmitter {
       case 'result': this._onResultEvent(role, e, attr); return;
       case 'subagent': this._onSubAgentEvent(e, attr); return;
       case 'text': this._onTextEvent(role, e, attr); return;
+      case 'thinking': this._onThinkingEvent(role, e, attr); return;
       case 'tool': this._onToolEvent(role, e, attr); return;
       case 'toolResult': this._onToolResultEvent(role, e, attr); return;
       case 'retry': this._onRetryEvent(role, e, attr); return;
@@ -8992,6 +8997,19 @@ export class RunHarness extends EventEmitter {
     // sub-agent line stays pinned to the right pipeline step/cycle in the UI; just
     // add `sub`. {...null} === {}, so attr === null (the clarify pre-step) is safe.
     return { source: `${role} ▸ ${label}`, logAttr: { ...attr, sub: true } };
+  }
+
+  // The model's own reasoning: one debug row per block, full text, redacted like any other
+  // model-quoted text. Never an answer/result text, so it bypasses _onTextEvent.
+  _onThinkingEvent(role, e, attr) {
+    const { source, logAttr } = this._sourceFor(role, e.parentId, attr);
+    const a = { ...(logAttr || {}), kind: 'thinking' };
+    if (e.redacted) { this._log(source, 'debug', '[reasoning redacted]', a); return; }
+    let text = (e.text || '').trim();
+    if (!text) return;
+    text = redactSecrets(text);
+    if (this.mcpLayer?.redact.length) text = createRedactor(this.mcpLayer.redact).text(text);
+    this._log(source, 'debug', text, a);
   }
 
   // Pause/Resume: stamp the claude session id on the step that spawned it, and

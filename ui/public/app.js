@@ -98,7 +98,7 @@ import { paintMarkedSelect } from './models/brand-marks.mjs';
 import { telemetrySlotHtml, paintTelemetry } from './run-telemetry-view.mjs';
 import { copyButton, copyFromButton, flashCopy, writeClipboard } from './copy-button.mjs';
 import { paintSessionsTab, sessionsTabVisible, sessionsBadge, sessionRowLine, sessionRowEl } from './run-sessions-view.mjs';
-import { logLineClass, logLineTime, serializeLog, cycleSeparatorBefore, newCycleState, projectLogRecord } from './log-line.mjs';
+import { logLineClass, logLineTime, serializeLog, cycleSeparatorBefore, newCycleState, projectLogRecord, isThinkingRec, thinkingExcerpt } from './log-line.mjs';
 import { readLogView, writeLogView, paintLogMsg, applyLogView, syncLogViewSeg } from './log-view.mjs';
 import { logLineVisible, logFacets, compileLogFilter } from './log-filter.mjs';
 import { alreadyApplied, noteBoot } from './ws-seq.mjs';
@@ -5712,7 +5712,56 @@ const cloneLogViewSeg = () => {
 
 // Build one .log-line node from a normalized log record. (Same DOM shape the
 // old global appendLog produced: ts/src/msg spans + lvl class.)
-function buildLogLine({ source, level, text, ts, sub, path, kind, desc }) {
+// Open "Thinking" rows, keyed by the record object: the filter/search repaints reuse the same records, so a row
+// the person opened stays open. Per row; a History refetch re-projects its records and collapses them again.
+const expandedThinking = new WeakSet();
+
+function buildThinkingBody(rec) {
+  const body = document.createElement('div');
+  body.className = 'log-thinking-body';
+  // The head's tooltip caution, repeated here: touch screens never show a title.
+  const note = document.createElement('div');
+  note.className = 'log-thinking-note';
+  note.textContent = "The model's own account of its reasoning, sometimes a summary.";
+  const text = document.createElement('div');
+  text.className = 'log-thinking-text';
+  text.textContent = String(rec.text ?? '');
+  body.append(note, text);
+  body.hidden = !expandedThinking.has(rec);
+  return body;
+}
+
+// The model's reasoning: one collapsed row (head button + hidden full text). Not an artifact link, not a Summaries row.
+function buildThinkingMsg(rec) {
+  const msg = document.createElement('div');
+  msg.className = 'log-msg log-thinking-msg';
+  const head = document.createElement('button');
+  head.type = 'button';
+  head.className = 'log-thinking-head';
+  head.title = "How the model describes its reasoning. Some harnesses send a summary rather than the full text, and it isn't a verified record of how the answer was reached.";
+  const label = document.createElement('span');
+  label.className = 'log-thinking-label';
+  label.textContent = 'Thinking';
+  const excerpt = document.createElement('span');
+  excerpt.className = 'log-thinking-excerpt';
+  const ex = thinkingExcerpt(rec.text);
+  excerpt.textContent = ex ? ` — ${ex}` : '';
+  head.append(icon(document, 'chevron', 12, 'ic log-thinking-chev'), label, excerpt);
+  const body = buildThinkingBody(rec);
+  head.setAttribute('aria-expanded', String(!body.hidden));
+  head.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = body.hidden;
+    body.hidden = !open;
+    head.setAttribute('aria-expanded', String(open));
+    if (open) expandedThinking.add(rec); else expandedThinking.delete(rec);
+  });
+  msg.append(head, body);
+  return msg;
+}
+
+function buildLogLine(rec) {
+  const { source, level, text, ts, sub, path, kind, desc } = rec;
   const line = document.createElement('div');
   line.className = logLineClass(level, sub);
 
@@ -5727,7 +5776,10 @@ function buildLogLine({ source, level, text, ts, sub, path, kind, desc }) {
   // An artifact line with a path becomes a link: the delegated handler on the log
   // pane opens it in the viewer (resolving the run from the pane's _artifactCtx).
   let m;
-  if (level === 'artifact' && path) {
+  if (isThinkingRec(rec)) {
+    line.className += ' log-thinking';
+    m = buildThinkingMsg(rec);
+  } else if (level === 'artifact' && path) {
     m = document.createElement('a');
     m.className = 'log-msg log-artifact';
     m.href = '#';
