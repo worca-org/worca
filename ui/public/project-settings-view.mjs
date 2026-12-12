@@ -4,7 +4,7 @@ import { notify, cardAlert } from './feedback.mjs';
 import { mountExecEnvPanel } from './exec-env-project-view.mjs';
 import { tagLevel } from './ui-level.mjs';
 import { ENGINE_NAMES } from '../../src/shared/engine-switch.mjs';
-import { PR_OPEN_LABELS, PR_SLICES_LABELS } from '../../src/shared/pr-auto.mjs';
+import { PR_OPEN_LABELS } from '../../src/shared/pr-auto.mjs';
 import { mountFixedBranchPicker } from './source-branch-picker.mjs';
 import { CHAT_SOURCE_BRANCH_ID, CHAT_SOURCE_BRANCH_FIXED_ID, CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_LABELS, CHAT_SOURCE_BRANCH_INFO, SOURCE_BRANCH_TEXT } from '../../src/shared/chat-source-branch.mjs';
 
@@ -17,8 +17,6 @@ const labelled = (labels) => Object.entries(labels).map(([value, label]) => ({ v
 const PR_FIELDS = [
   { id: 'pr.open', label: 'When a run finishes', kind: 'select', options: labelled(PR_OPEN_LABELS), format: (v) => PR_OPEN_LABELS[v] ?? null,
     hint: 'New runs of this project create this PR when they finish with work committed. A run can choose otherwise on the New run form.' },
-  { id: 'pr.slices', label: 'Shaper features', kind: 'select', options: labelled(PR_SLICES_LABELS), format: (v) => PR_SLICES_LABELS[v] ?? null,
-    hint: 'When Shaper plans a run in slices: a stacked PR per slice, or one PR when the feature is done.' },
   { id: 'watchNewPrs', label: 'Watch new pull requests', kind: 'select',
     options: [{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }],
     toValue: (value) => value === 'on', fromValue: (value) => (value ? 'on' : 'off'), format: (value) => (value ? 'On' : 'Off'),

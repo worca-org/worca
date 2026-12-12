@@ -35,6 +35,7 @@ const KIND = {
   automation_started: ['Started', 'blue'], automation_skipped: ['Skipped', 'grey'], automation_queued: ['Queued', 'grey'],
   'automation_awaiting-approval': ['Approve?', 'amber'], automation_done: ['Done', 'green'], automation_failed: ['Failed', 'red'],
   pr_auto: ['Pull request', 'amber'],   // "Create a PR when a run finishes": a PR it could not open
+  sequence_stopped: ['Stopped', 'red'],   // plan 04 C10: a run sequence stopped at a member; Open goes to its group page
 };
 const RESULT_WORD = { completed: 'completed', error: 'ended with an error', failed: 'could not start', missed: 'missed', skipped: 'skipped', paused: 'paused', stopped: 'stopped' };
 const RESULT_FAMILY = { completed: 'green', error: 'red', failed: 'red', missed: 'amber', skipped: 'grey', paused: 'amber', stopped: 'grey' };
@@ -194,7 +195,7 @@ export function createSchedulesView({ tabsHost = null, feedHost, onceHost, repea
       row('Created by', shown(item.createdBy)),
       shown(item.updatedBy) && shown(item.updatedBy) !== shown(item.createdBy) ? row('Changed by', shown(item.updatedBy)) : null,
       item.after ? row('After', `${(item.after.title || item.after.id.slice(0, 8))} · ${afterWord(item.after, { waiting: item.status === 'scheduled' })}`) : null,
-      item.after ? row('If it fails', item.after.policy === 'any' ? 'Start anyway' : 'Do not start') : null,
+      item.after ? row('If it fails', item.after.policy === 'any' ? 'Start anyway' : item.after.policy === 'hold' ? 'Wait for its run sequence' : 'Do not start') : null,
       git && item.sourceFromPrevious ? row('Source branch', 'the run before it') : null,
       git ? row('Feature branch', item.summary.sameAsSource ? 'none (commits onto the source branch)'
         : (item.summary.featureBranch ? (item.kind === 'recurring' ? `${item.summary.featureBranch}-<date>` : item.summary.featureBranch) : '')) : null,
@@ -226,6 +227,9 @@ export function createSchedulesView({ tabsHost = null, feedHost, onceHost, repea
     const missed = t.status === 'missed';
     const firing = t.status === 'firing';
     const chained = !!t.after;
+    // Plan 04 Δ6: a run sequence's member waits under `hold`; the server refuses its Run now, change and cancel
+    // (SEQUENCE_TICKET_REFUSAL), so it offers none: the sequence is answered from its group page.
+    const member = chained && t.after.policy === 'hold';
     const resumeTarget = !t.scheduleId && t.resumePipelineId
       ? (typeof deps.labelResumeTarget === 'function' ? deps.labelResumeTarget(t.resumePipelineId) : null)
       : null;
@@ -237,7 +241,7 @@ export function createSchedulesView({ tabsHost = null, feedHost, onceHost, repea
       ? `After ${afterName(t.after)} · ${afterWord(t.after, { waiting: !missed })}`
       : (missed ? `was due ${when(t.runAt)}` : `${when(t.runAt)}${countdown(t.runAt) ? ` · in ${countdown(t.runAt)}` : ''}`);
     const acts = h('div', { class: 'sched-acts' });
-    if (!firing) {
+    if (!firing && !member) {
       const runNow = h('button', { type: 'button', class: 'btn btn-sm', text: resumeTarget ? 'Resume now' : null });
       if (!resumeTarget) setRunButton(runNow, 'Run now');   // resuming continues a run: no run icon
       runNow.addEventListener('click', () => act(async () => {
@@ -410,6 +414,8 @@ export function createSchedulesView({ tabsHost = null, feedHost, onceHost, repea
   function resolvedNote(n) {
     const next = n.ticketId ? model.feed.find((x) => x.kind === 'started' && x.ticketId === n.ticketId) : null;
     if (next) return `Resolved · ${humanMessage(next)}`;
+    // Plan 04 C10: a verb answered the stop; its run did not start after all.
+    if (n.kind === 'sequence_stopped') return 'Resolved.';
     return n.pipelineId ? 'Resolved · the run started after all.' : 'Resolved.';
   }
 
@@ -433,7 +439,13 @@ export function createSchedulesView({ tabsHost = null, feedHost, onceHost, repea
       b.addEventListener('click', () => act(() => api('POST', `/api/schedules/${series.id}/resume`), 'Resumed'));
       acts.push(b);
     }
-    if (n.pipelineId && deps.openRun) {
+    // Plan 04 C10: a stopped run sequence opens its group page, when app.js knows the group; never its run.
+    const groupHref = n.kind === 'sequence_stopped' && typeof deps.groupHrefOf === 'function' ? deps.groupHrefOf(n) : null;
+    if (groupHref) {
+      const b = h('button', { type: 'button', class: 'btn btn-sm sched-feed-open', text: 'Open' });
+      b.addEventListener('click', () => { location.hash = groupHref; });
+      acts.push(b);
+    } else if (n.pipelineId && deps.openRun && n.kind !== 'sequence_stopped') {
       const b = h('button', { type: 'button', class: 'btn btn-sm sched-feed-open', text: 'Open run' });
       b.addEventListener('click', () => deps.openRun({ pipelineId: n.pipelineId, projectDir: n.projectDir }));
       acts.push(b);

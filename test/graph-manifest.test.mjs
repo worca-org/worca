@@ -40,6 +40,15 @@ test('agent progressStage stamps onto the manifest cell; other cells never carry
   assert.equal('progressStage' in m.graph.nodes.find((n) => n.id === 'n_task'), false);
 });
 
+test('an agent cell carries writesProject: false only when its sidecar says so', () => {
+  const m = buildGraphManifest(TPL, { ...AGENTS, planner: { ...AGENTS.planner, writesProject: false }, reviewer: { ...AGENTS.reviewer, writesProject: true } });
+  assert.equal(m.graph.nodes.find((n) => n.id === 'n_plan').writesProject, false);
+  assert.equal('writesProject' in m.graph.nodes.find((n) => n.id === 'n_rev'), false, 'true leaves the cell as today');
+  assert.equal('writesProject' in m.graph.nodes.find((n) => n.id === 'n_task'), false);
+  assert.deepEqual(build(), buildGraphManifest(TPL, AGENTS), 'today\'s agents: the same manifest');
+  assert.equal(JSON.stringify(build()).includes('writesProject'), false);
+});
+
 test('manifest head and node cells', () => {
   const m = build();
   assert.equal(m.version, 2);

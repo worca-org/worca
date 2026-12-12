@@ -60,6 +60,12 @@ test('a made .btn-sm action on the run page bar (.rd-bar-end) is the bar\'s medi
   assert.deepEqual(run('<div class="chat-rc-factions"><button id="m" class="btn btn-sm">Archive</button></div>', sm13).map((v) => v.rule), ['height', 'font-size']);
 });
 
+test('the chat head\'s tool icons (.chat-tool-icons) are the bar\'s joined group: made .btn-sm, medium there (32px, body size)', () => {
+  const icons = (h) => `<span class="tool-icons chat-tool-icons"><button id="t" class="btn btn-sm btn-quiet btn-icon tool-icon" data-h="${h}" aria-label="Terminal"></button></span>`;
+  assert.deepEqual(run(icons(32), { t: { fontSize: '13px' } }), []);
+  assert.deepEqual(run(icons(28)).map((v) => v.rule), ['height', 'font-size'], 'left at .btn-sm\'s own size it is flagged');
+});
+
 test('under a coarse pointer every button must be at least 40px', () => {
   assert.deepEqual(run('<button class="btn">a</button>', {}, { coarse: true }).map((v) => v.rule), ['height']);
   assert.deepEqual(run('<button class="btn">a</button>', {}, { coarse: true, height: 40 }), []);

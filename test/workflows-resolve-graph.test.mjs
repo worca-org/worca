@@ -228,3 +228,16 @@ test('no silent fallbacks: a Codex run records the dropped winning node pick as 
   assert.deepEqual(Object.values(claude.nodes).filter((nc) => 'wanted' in nc), [], 'a Claude run drops nothing');
   assert.equal(claude.nodes.n_plan.model, 'claude-opus-5-5');
 });
+
+test('08-9: resolveGraph takes no per-run graph change and no role fill (both options are ignored)', async () => {
+  const { id } = await writeGraphWorkflow({ ...GRAPH(), id: 'wf_rg_nofill' });
+  const plain = await resolveGraph(projectDir, id, REG());
+  const asked = await resolveGraph(projectDir, id, REG(), undefined, {
+    transform: () => { throw new Error('a transform ran'); },
+    roleFill: { source: 'care', roles: { deep: 'quick', everyday: 'quick', quick: 'quick' } },
+  });
+  assert.equal(asked.fillNotes, undefined, 'no fill notes');
+  assert.deepEqual(asked.template, plain.template, 'the template is the workflow as stored');
+  assert.deepEqual(Object.fromEntries(Object.entries(asked.nodes).map(([k, n]) => [k, [n.model, n.effort, n.modelSource]])),
+    Object.fromEntries(Object.entries(plain.nodes).map(([k, n]) => [k, [n.model, n.effort, n.modelSource]])), 'every node resolves as without the options');
+});

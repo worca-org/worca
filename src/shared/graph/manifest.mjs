@@ -171,6 +171,9 @@ export function buildGraphManifest(tpl, agentsByKey, opts = {}) {
       // Run progress: the stage rides the manifest like color/icon, so a run (and a resume,
       // which rebuilds the manifest from the registry) never needs the live registry for it.
       if (meta?.progressStage) cell.progressStage = meta.progressStage;
+      // 07-3 C18.5: the run asks its own manifest whether it writes the project (writes-project.mjs); absent otherwise,
+      // so every manifest of today's agents is byte for byte the same.
+      if (meta?.writesProject === false) cell.writesProject = false;
     }
     if (node.kind === 'script') {
       cell.color = meta?.color || '';
