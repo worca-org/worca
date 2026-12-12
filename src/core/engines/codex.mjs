@@ -16,7 +16,7 @@
 // - A failed turn ends with `error` + `turn.failed`, and codex may still exit 0. A
 //   top-level `error` alone is not a failure: codex also reports its stream retries
 //   that way ("Reconnecting... 1/5 (…)") and may go on to complete the turn.
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, symlinkSync, rmSync, renameSync, readdirSync, linkSync, copyFileSync, lstatSync, readlinkSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, symlinkSync, rmSync, renameSync, readdirSync, linkSync, copyFileSync, lstatSync, readlinkSync, statSync, openSync, fstatSync, readSync, closeSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { execCli, cliRefusal, cliCause } from './exec-cli.mjs';
@@ -291,11 +291,27 @@ export function bringCodexThreadHome(home, thread, { homes = knownCodexHomes() }
   return false;
 }
 
+/** The last `maxBytes` of `file` as text, starting at a whole line (the cut first line is dropped); the whole file
+ *  when it is no bigger or `maxBytes` is Infinity. Throws when the file cannot be read. */
+function readTail(file, maxBytes) {
+  if (!Number.isFinite(maxBytes)) return readFileSync(file, 'utf8');
+  const fd = openSync(file, 'r');
+  try {
+    const size = fstatSync(fd).size;
+    const start = Math.max(0, size - maxBytes);
+    const buf = Buffer.alloc(size - start);
+    const text = buf.toString('utf8', 0, readSync(fd, buf, 0, buf.length, start));
+    if (start === 0) return text;
+    const nl = text.indexOf('\n');
+    return nl < 0 ? '' : text.slice(nl + 1);
+  } finally { closeSync(fd); }
+}
+
 /** The parsed last line of a session file whose payload is a `token_count` event (and passes `accept`), skipping torn
- *  or unparsable lines, or null. */
-function lastTokenCountLine(file, accept = () => true) {
+ *  or unparsable lines, or null. `maxBytes` reads only the file's tail (a line further back is not seen). */
+function lastTokenCountLine(file, accept = () => true, { maxBytes = Infinity } = {}) {
   let lines;
-  try { lines = readFileSync(file, 'utf8').split('\n'); } catch { return null; }
+  try { lines = readTail(file, maxBytes).split('\n'); } catch { return null; }
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     if (!lines[i].includes('"token_count"')) continue;
     try {
@@ -320,11 +336,21 @@ export function codexRolloutUsage(home, thread) {
 
 /** codex's rate-limit windows by length: the 5-hour session, the week and the day. */
 const CODEX_WINDOW_KIND = Object.freeze({ 300: 'session', 10080: 'week', 1440: 'day' });
+/** The plan's own limit bucket. codex 0.177+ writes one `token_count` line per bucket (`codex`, then e.g. `premium`, a
+ *  per-model limit); the rings read `codex` only. A line with no `limit_id` (older CLIs) is the plan's. */
+const CODEX_PLAN_LIMIT_ID = 'codex';
+/** How much of a rollout's end is read for a plan-limit reading: at rest the last `token_count` line is a few KB from
+ *  the end, mid-turn a tool output can put megabytes after it (that reading waits for the next read). */
+export const CODEX_TAIL_BYTES = 1024 * 1024;
+/** How many of the newest rollouts (by mtime, across the known homes) the poller reads. */
+const CODEX_POLL_FILES = 8;
 
-/** Parse `payload.rate_limits` from one `token_count` event into `{ observedAt, windows }`, or null when empty/unknown. */
+/** Parse `payload.rate_limits` from one `token_count` event into `{ observedAt, windows }`, or null when empty/unknown
+ *  or another bucket than the plan's. */
 function rateLimitsFromEvent(evt, fallbackObservedAt) {
   const rl = evt?.payload?.rate_limits;
   if (!rl || typeof rl !== 'object') return null;
+  if (rl.limit_id != null && rl.limit_id !== CODEX_PLAN_LIMIT_ID) return null;
   let observedAt = typeof evt.timestamp === 'string' ? Date.parse(evt.timestamp) : NaN;
   if (!Number.isFinite(observedAt)) observedAt = fallbackObservedAt;
   const byKind = new Map();
@@ -340,8 +366,8 @@ function rateLimitsFromEvent(evt, fallbackObservedAt) {
   return windows.length ? { observedAt, windows } : null;
 }
 
-/** Extract the latest non-empty rate-limit reading from a Codex rollout file, skipping trailing empty-window
- *  buckets (e.g. codex-cli 0.177+'s `limit_id: "premium"` with `primary: null, secondary: null`). */
+/** The last plan-bucket reading with a known window in the tail of a Codex rollout file, or null. Lines of other
+ *  buckets and lines with null windows (codex 0.177+'s `premium` with `primary: null, secondary: null`) are passed over. */
 function rolloutLimitsFromFile(file) {
   let fallback = null;
   const getFallback = () => {
@@ -355,16 +381,16 @@ function rolloutLimitsFromFile(file) {
     const parsed = rateLimitsFromEvent(evt, getFallback());
     if (parsed) { found = parsed; return true; }
     return false;
-  });
+  }, { maxBytes: CODEX_TAIL_BYTES });
   return found;
 }
 
 /**
- * The plan-limit reading codex last recorded for the thread (`payload.rate_limits` on the last `token_count` line
- * carrying at least one known window): `{ observedAt, windows: [{ kind, pct, resetsAt }] }`, or null with no file,
- * no line, no `rate_limits` (an API-key sign-in) or no window of a known length. Windows map by `window_minutes` only
- * (primary/secondary are not fixed); two on one kind keep the higher pct. `resets_in_seconds` (older CLIs) counts
- * from `observedAt`.
+ * The plan-limit reading codex last recorded for the thread (`payload.rate_limits` of the plan's bucket on the last
+ * `token_count` line carrying at least one known window, within the file's last CODEX_TAIL_BYTES):
+ * `{ observedAt, windows: [{ kind, pct, resetsAt }] }`, or null with no file, no line, no `rate_limits` (an API-key
+ * sign-in) or no window of a known length. Windows map by `window_minutes` only (primary/secondary are not fixed);
+ * two on one kind keep the higher pct. `resets_in_seconds` (older CLIs) counts from `observedAt`.
  */
 export function codexRolloutLimits(home, thread) {
   const file = findCodexRollout(home, thread);
@@ -372,8 +398,10 @@ export function codexRolloutLimits(home, thread) {
   return rolloutLimitsFromFile(file);
 }
 
-/** Collect recent Codex rollout files across `homes` (newest mtime first, capped for cheap reads). */
-function recentCodexRollouts(homes, limit = 20) {
+/** Collect recent Codex rollout files across `homes` (newest mtime first, capped for cheap reads). Only the newest
+ *  date folders are walked (2 years, 2 months each, 3 days each): an older thread resumed today is not seen here, its
+ *  reading comes from its own spawn's settle. */
+function recentCodexRollouts(homes, limit = CODEX_POLL_FILES) {
   const found = [];
   const walk = (dir, depth) => {
     let entries;
@@ -394,32 +422,41 @@ function recentCodexRollouts(homes, limit = 20) {
   return found.slice(0, limit);
 }
 
-/** The newest valid plan-limit reading recorded in any recent Codex rollout across `homes`, or null. */
-export function latestCodexRolloutLimits(homes = knownCodexHomes()) {
+/** The newest plan-limit reading (by `observedAt`, not by file mtime) among the given rollout files, or null. On equal
+ *  `observedAt` the file listed first (the newer mtime) wins. */
+function newestReading(files) {
   let best = null;
-  for (const { file } of recentCodexRollouts(homes)) {
+  for (const { file } of files) {
     const lim = rolloutLimitsFromFile(file);
     if (lim && (!best || lim.observedAt > best.observedAt)) best = lim;
-    if (best) break;
   }
   return best;
 }
 
-let lastCodexSyncSig = null;
-/** Refresh `usage-limits.json` from the newest local Codex rollout when its mtime/size moved. Never throws. */
-export function syncCodexRolloutLimits(homes = knownCodexHomes()) {
-  if (process.env.NODE_TEST_CONTEXT) return false;
-  try {
-    const files = recentCodexRollouts(homes, 8);
-    const sig = files.map((f) => `${f.file}:${f.mtimeMs}`).join('\n');
-    if (!sig || sig === lastCodexSyncSig) return false;
-    lastCodexSyncSig = sig;
-    for (const { file } of files) {
-      const lim = rolloutLimitsFromFile(file);
-      if (lim) return recordUsageReading('codex', lim);
-    }
-  } catch { /* a display figure: never fails a route */ }
-  return false;
+/** The newest plan-limit reading recorded in the CODEX_POLL_FILES newest Codex rollouts across `homes`, or null. */
+export function latestCodexRolloutLimits(homes = knownCodexHomes()) {
+  return newestReading(recentCodexRollouts(homes));
+}
+
+/**
+ * The Codex rollout poller's `run` (usage-limits.mjs `createUsagePoller`): resolves `{ ok: true, reading }` with the
+ * newest reading when one of the CODEX_POLL_FILES newest rollouts moved (path or mtime) since its last call, else null
+ * (nothing moved, no reading: an API-key or endpoint sign-in, or a read error). Without `homes`, under the test runner,
+ * the real codex homes are never read. The store keeps a reading only when it is not older than the kept one.
+ */
+export function codexLimitsPoll({ homes } = {}) {
+  let lastSig = null;
+  return async () => {
+    if (!homes && process.env.NODE_TEST_CONTEXT) return null;
+    try {
+      const files = recentCodexRollouts(homes ?? knownCodexHomes());
+      const sig = files.map((f) => `${f.file}:${f.mtimeMs}`).join('\n');
+      if (!sig || sig === lastSig) return null;
+      lastSig = sig;
+      const reading = newestReading(files);
+      return reading ? { ok: true, reading } : null;
+    } catch { return null; /* a display figure: never into the server */ }
+  };
 }
 
 // ── sub-agents ───────────────────────────────────────────────────────────────
