@@ -2,7 +2,7 @@
 name: schedules-page-app-boot-traps
 description: Read before writing or porting a jsdom test that boots app.js onto #schedules or drives schedules-view.mjs (the one-page Schedules view)
 paths: test/ui-*.test.mjs, test/schedules-view*.test.mjs, ui/public/schedules-view.mjs, ui/public/scheduled-runs/*.mjs
-updated: 2026-12-12T03:44:57.313Z
+updated: 2026-12-12T10:27:59.038Z
 author: Denislav Prinov
 ---
 
@@ -37,3 +37,12 @@ These are traps on the one-page Schedules view (2026-12-12, plan 12-12-26-schedu
   the dialog at the end of every per-test-boot row. `#new/schedule` opens it only after the project and workflow lists
   answer: a per-test boot must wait for `#schedule-dialog` (a 5 ms tick is not enough), and a "never opens over
   another page" row holds `/api/workflows`.
+- **Opening the New schedule dialog from another page's app rig** (Memory's Schedule…, 2026-12-12). Three silent fixture
+  gaps, each a cycle: (1) `submitNewSchedule` lands only on `res.status === 202`: a `POST /api/run` stub answering 200
+  posts once and then never routes (the hash stays put, no error). (2) The dialog's workflow list comes from
+  `/api/workflows`: a rig whose default body answers it (ui-projects-view's `memFetch`) drops a preset `workflowId` and
+  the dialog shows `wf_auto`. (3) After Schedule, `#schedules/s:<id>` survives only if the mocked `/api/schedules` lists
+  that series.
+- **A preset `target` is unpinned when the rig's New run project IS the target** (single-project rigs, `lastProject`
+  alpha): dropping `target` or the `ex.target` check in `openNewScheduleDialog` stayed green. Kill row: a second existing
+  project first in `/api/projects` plus `storage: { 'worca-cc.lastProject': <it> }`, then assert `#sx-ns-project`.
