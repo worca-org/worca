@@ -98,7 +98,8 @@ export function fillIssueRef(template, ref) {
 const HEADING = /^(#{1,6})[ \t]+(.+?)[ \t#]*$/;
 const FENCE = /^[ \t]*(`{3,}|~{3,})/;
 const FENCE_CLOSE = /^[ \t]*(`{3,}|~{3,})[ \t]*$/;
-const CHECK_ITEM = /^([ \t]*[-*][ \t]+)\[([ xX])\][ \t]+(.*)$/;
+const CHECK_ITEM = /^([ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)\[([ xX])\][ \t]+(.*)$/;
+const LIST_LINE = /^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
 const WORD_MATCH = 0.6;   // share of a template text's words the draft must keep to count as the same text
 const FIXED_MIN_WORDS = 12;   // shorter text is a placeholder or a hint the model replaces, not boilerplate
 
@@ -213,7 +214,7 @@ function matchSections(tplSections, draftSections) {
 }
 
 const normItem = (t) => t.toLowerCase().replace(/[`*_]/g, '').replace(/\s+/g, ' ').trim();
-const words = (t) => new Set(String(t).toLowerCase().match(/[a-z0-9]{4,}/g) || []);
+const words = (t) => new Set(String(t).toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || []);
 /** The share of `tpl`'s words that `text` keeps (0 when `tpl` has none). */
 function kept(tpl, text) {
   const want = words(tpl);
@@ -251,55 +252,177 @@ const normTail = (t) => normItem(t).replace(/[\s.,;:!?]+$/, '');
 const PLACEHOLDER_TAIL = /(:)[ \t]*(?:\.{3}|…)[ \t]*$/;
 /** A template item's fixed text: without a `...` / `…` placeholder after a final colon. */
 const fixedText = (t) => t.replace(PLACEHOLDER_TAIL, '$1').trim();
-/** What `text` adds after the template item's `fixed` text: '' for nothing, null when `text` does not start with it. */
-function noteAfter(fixed, text) {
-  const nf = normTail(fixed);
-  const nd = normTail(text);
-  if (!nf || !nd.startsWith(nf) || /^[a-z0-9]/.test(nd.slice(nf.length)) && /[a-z0-9]$/.test(nf)) return null;
-  const d = text.trim();
-  const raw = d.startsWith(fixed) ? d.slice(fixed.length) : '';
-  return /^[\s.,;:!?]*$/.test(raw) || /^[a-z0-9]/i.test(raw) && /[a-z0-9]$/i.test(fixed) ? '' : raw.trimEnd();
+const indentOf = (l) => /^[ \t]*/.exec(l)[0].length;
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+
+/** A section body with its comments removed as an inserted section drops them (code kept). */
+function withoutComments({ lines, states }) {
+  const out = { lines: [], states: [] };
+  lines.forEach((l, i) => {
+    if (states[i] === 'comment') return;
+    const bare = states[i] === 'text' ? stripComments(l) : l;
+    if (bare !== l && !bare.trim()) return;
+    out.lines.push(bare === l ? l : bare.trimEnd());
+    out.states.push(states[i]);
+  });
+  return out;
 }
 
-/** `body` with its checklist replaced by the template's items, in the template's order, each keeping the draft's
- *  tick (and the note the draft added after the item's text) when the draft has it. A draft item matches by text
- *  (ignoring case, spacing, trailing punctuation), then by starting with the item's text, then by most words kept
- *  when exactly one unmatched item has that best score; invented items are dropped. */
-function enforceChecklist(body, states, items) {
-  const drafted = body.map((l, i) => ({ i, m: states[i] === 'text' ? CHECK_ITEM.exec(l) : null })).filter((d) => d.m);
-  const unused = new Set(drafted);
-  const hits = items.map(() => null);
-  const claim = (k, d, note = '') => { hits[k] = { d, note }; unused.delete(d); };
-  items.forEach((it, k) => {
-    const d = [...unused].find((x) => normTail(x.m[3]) === normTail(it.text));
+/** The checklist units of a body: an item line and the lines that continue it (text, not blank, indented deeper than
+ *  its marker, not a list line). `segs`: the item's text and each continuation, trimmed; `text`: them joined. */
+function checklistUnits({ lines, states }) {
+  const units = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = states[i] === 'text' ? CHECK_ITEM.exec(lines[i]) : null;
+    if (!m) continue;
+    let end = i;
+    while (end + 1 < lines.length && states[end + 1] === 'text' && lines[end + 1].trim()
+      && indentOf(lines[end + 1]) > indentOf(lines[i]) && !LIST_LINE.test(lines[end + 1])) end++;
+    const segs = [m[3].trim(), ...lines.slice(i + 1, end + 1).map((l) => l.trim())];
+    units.push({ start: i, end, lead: m[1], box: m[2], segs, text: segs.join(' ') });
+    i = end;
+  }
+  return units;
+}
+
+/** `segs` normalized as normItem does, with the segment and index each normalized character came from. */
+function normalizedWithOrigin(segs) {
+  let s = '';
+  const at = [];
+  const push = (c, si, i) => { s += c; at.push([si, i]); };
+  segs.forEach((seg, si) => {
+    for (let i = 0; i < seg.length; i++) {
+      const c = seg[i];
+      if (c === '`' || c === '*' || c === '_') continue;
+      if (/\s/.test(c)) { if (s && !s.endsWith(' ')) push(' ', si, i); continue; }
+      for (const lc of c.toLowerCase()) push(lc, si, i);
+    }
+    if (si < segs.length - 1 && s && !s.endsWith(' ')) push(' ', si, seg.length);
+  });
+  return { s, at };
+}
+
+/** Where a draft unit begins with a template item's fixed text at a word boundary: the segment the match ends in and
+ *  what follows it there (leading `` ` * _ `` dropped; '' when only punctuation follows); null when it does not. */
+function prefixMatch(fixed, d) {
+  const { s, at } = normalizedWithOrigin(d.segs);
+  for (const nf of [...new Set([normItem(fixed), normTail(fixed)])]) {
+    if (!nf || !s.startsWith(nf)) continue;
+    if (WORD_CHAR.test(nf[nf.length - 1]) && WORD_CHAR.test(s[nf.length] || '')) continue;   // `*_ are already gone from `s`
+    const [si, i] = at[nf.length - 1];
+    const rest = d.segs[si].slice(i + 1).replace(/^[`*_]+/, '').trimEnd();
+    return { seg: si, rest: /^[\s.,;:!?]*$/.test(rest) ? '' : rest };
+  }
+  return null;
+}
+
+/** The draft unit each template unit takes (or null): an exact text match, then a template text the draft begins with
+ *  (longer texts first), then most words kept (60% or more, best pairs first; a draft unit whose best score two
+ *  template units share takes none). Each draft unit is used once. */
+function matchUnits(tplUnits, draftUnits) {
+  const hits = tplUnits.map(() => null);
+  const used = new Set();
+  const claim = (k, d, prefix = null) => { hits[k] = { d, prefix }; used.add(d); };
+  tplUnits.forEach((t, k) => {
+    const d = draftUnits.find((x) => !used.has(x) && normTail(x.text) === normTail(t.text));
     if (d) claim(k, d);
   });
-  items.forEach((it, k) => {
-    if (hits[k]) return;
-    for (const d of unused) {
-      const note = noteAfter(fixedText(it.text), d.m[3]);
-      if (note != null) { claim(k, d, note); break; }
+  const byLength = tplUnits.map((t, k) => k).filter((k) => !hits[k])
+    .sort((a, b) => normTail(fixedText(tplUnits[b].text)).length - normTail(fixedText(tplUnits[a].text)).length);
+  for (const k of byLength) {
+    for (const d of draftUnits) {
+      if (used.has(d)) continue;
+      const p = prefixMatch(fixedText(tplUnits[k].text), d);
+      if (p) { claim(k, d, p); break; }
     }
-  });
-  for (const d of drafted) {
-    if (!unused.has(d)) continue;
-    const scores = items.map((it, k) => (hits[k] ? -1 : kept(it.text, d.m[3])));
-    const best = Math.max(...scores);
-    if (best >= WORD_MATCH && scores.filter((x) => x === best).length === 1) claim(scores.indexOf(best), d);
   }
-  const ticked = items.map((it, k) => {
+  const pairs = [];
+  draftUnits.forEach((d) => {
+    if (used.has(d)) return;
+    tplUnits.forEach((t, k) => {
+      if (hits[k]) return;
+      const score = kept(t.text, d.text);
+      if (score >= WORD_MATCH) pairs.push({ d, k, score });
+    });
+  });
+  pairs.sort((a, b) => b.score - a.score);
+  const shared = new Set();
+  for (const { d, k, score } of pairs) {
+    if (used.has(d) || hits[k] || shared.has(d)) continue;
+    const ties = tplUnits.filter((t, j) => !hits[j] && kept(t.text, d.text) === score).length;
+    if (ties > 1) shared.add(d);
+    else claim(k, d);
+  }
+  return hits;
+}
+
+/**
+ * A section body's checklist held to the template's (pure; `draft`, `tpl`: { lines, states }): the draft's stretch
+ * from its first item to its last (with the template's labels around it) becomes the template's, in its order and
+ * under its labels, each item with the tick of the draft item it matched. A matched item keeps the text the draft
+ * wrote after the template's; the model's other lines in the stretch stay after the item they followed; an invented
+ * item is dropped. No draft item: the template's block, unticked, after the body's last line of text.
+ */
+function holdChecklist(draft, tpl) {
+  const t = withoutComments(tpl);
+  const tUnits = checklistUnits(t);
+  if (!tUnits.length) return draft;
+  const tFirst = tUnits[0].start;
+  const tLast = tUnits[tUnits.length - 1].end;
+  const unitAt = new Map(tUnits.map((u) => [u.start, u]));
+  const inUnit = new Set(tUnits.flatMap((u) => Array.from({ length: u.end - u.start + 1 }, (_, j) => u.start + j)));
+  const glue = new Set();
+  for (let i = tFirst; i <= tLast; i++) if (!inUnit.has(i) && t.lines[i].trim()) glue.add(normItem(t.lines[i]));
+  const isGlue = (l) => l.trim() && glue.has(normItem(l));
+  const box = (line, u, tick) => `${u.lead}[${tick}]${line.slice(u.lead.length + 3)}`;
+
+  const dUnits = checklistUnits(draft);
+  if (!dUnits.length) {
+    const block = t.lines.slice(tFirst, tLast + 1).map((l, j) => (unitAt.has(tFirst + j) ? box(l, unitAt.get(tFirst + j), ' ') : l));
+    let end = draft.lines.length;
+    while (end > 0 && !draft.lines[end - 1].trim()) end--;
+    return { lines: [...draft.lines.slice(0, end), ...block, ...draft.lines.slice(end)],
+      states: [...draft.states.slice(0, end), ...t.states.slice(tFirst, tLast + 1), ...draft.states.slice(end)] };
+  }
+
+  let lo = dUnits[0].start;
+  let hi = dUnits[dUnits.length - 1].end;
+  for (let i = lo - 1; i >= 0 && (!draft.lines[i].trim() || isGlue(draft.lines[i])); i--) if (draft.lines[i].trim()) lo = i;
+  for (let i = hi + 1; i < draft.lines.length && (!draft.lines[i].trim() || isGlue(draft.lines[i])); i++) if (draft.lines[i].trim()) hi = i;
+
+  const hits = matchUnits(tUnits, dUnits);
+  const matched = new Set(hits.filter(Boolean).map((h) => h.d));
+  const carried = new Map();   // draft unit (or null: before the block) -> the lines it carries
+  const dInUnit = new Set(dUnits.flatMap((u) => Array.from({ length: u.end - u.start + 1 }, (_, j) => u.start + j)));
+  for (let i = lo; i <= hi; i++) {
+    if (dInUnit.has(i) || !draft.lines[i].trim() || isGlue(draft.lines[i])) continue;
+    const owner = [...dUnits].reverse().find((u) => u.end < i && matched.has(u)) || null;
+    if (!carried.has(owner)) carried.set(owner, []);
+    carried.get(owner).push(i);
+  }
+
+  const out = { lines: [], states: [] };
+  const emit = (line, state) => {
+    if (!line.trim() && out.lines.length && !out.lines[out.lines.length - 1].trim()) return;
+    out.lines.push(line);
+    out.states.push(state);
+  };
+  const emitDraft = (i) => emit(draft.lines[i], draft.states[i]);
+  (carried.get(null) || []).forEach(emitDraft);
+  for (let i = tFirst; i <= tLast; i++) {
+    const u = unitAt.get(i);
+    if (!u) { if (!inUnit.has(i)) emit(t.lines[i], t.states[i]); continue; }
+    const k = tUnits.indexOf(u);
     const hit = hits[k];
-    const text = hit && hit.note ? `${fixedText(it.text)}${hit.note}` : it.text;
-    return `${it.lead}[${hit && hit.d.m[2] !== ' ' ? 'x' : ' '}] ${text}`;
-  });
-  if (!drafted.length) {
-    let end = body.length;
-    while (end > 0 && !body[end - 1].trim()) end--;
-    return [...body.slice(0, end), ...ticked, ...body.slice(end)];
+    const lines = t.lines.slice(u.start, u.end + 1);
+    lines[0] = box(lines[0], u, hit && hit.d.box !== ' ' ? 'x' : ' ');
+    if (hit?.prefix?.rest) lines[lines.length - 1] = `${lines[lines.length - 1].replace(PLACEHOLDER_TAIL, '$1').trimEnd()}${hit.prefix.rest}`;
+    lines.forEach((l) => emit(l, 'text'));
+    if (hit?.prefix) for (let j = hit.d.start + hit.prefix.seg + 1; j <= hit.d.end; j++) emitDraft(j);
+    if (hit) (carried.get(hit.d) || []).forEach(emitDraft);
   }
-  const out = body.filter((_, i) => !drafted.some((d) => d.i === i));
-  out.splice(drafted[0].i, 0, ...ticked);
-  return out;
+  return { lines: [...draft.lines.slice(0, lo), ...out.lines, ...draft.lines.slice(hi + 1)],
+    states: [...draft.states.slice(0, lo), ...out.states, ...draft.states.slice(hi + 1)] };
 }
 
 /**
@@ -322,9 +445,7 @@ export function enforceTemplate(text, template) {
       return;
     }
     at = out.sections.indexOf(s) + 1;
-    const items = t.lines.filter((l, i) => t.states[i] === 'text').map((l) => CHECK_ITEM.exec(l)).filter(Boolean)
-      .map((m) => ({ lead: m[1], text: m[3] }));
-    if (items.length) s.lines = enforceChecklist(s.lines, s.states, items);
+    if (checklistUnits(t).length) Object.assign(s, holdChecklist(s, t));
     else if (isFixed(t.lines) && kept(t.lines.join('\n'), s.lines.join('\n')) >= WORD_MATCH) s.lines = [...t.lines];
   });
   return joinSections(out);

@@ -105,7 +105,7 @@ const TPL = [
   '## Contributor terms', '', 'By opening this pull request, you accept the DCO for this contribution, confirm your right to submit it under the license, and take responsibility for it.', '',
 ].join('\n');
 
-test('enforceTemplate: the checklist is the template\'s, in its order, keeping only the ticks', () => {
+test('enforceTemplate: the checklist is the template\'s, in its order, keeping the ticks', () => {
   const out = enforceTemplate([
     '## What and why', 'Does x.', '', '## Checklist', '- [x] Docs updated', '- [X] Base branch is `dev`',
     '- [x] Code reviewed', 'A note.', '', '## Contributor terms', '',
@@ -257,4 +257,67 @@ test('closeOpenBlocks: an open comment or fence is closed at the end; closed blo
 
 test('enforceTemplate: a `<!--` in inline code with no `-->` hides the rest of the template', () => {
   assert.equal(enforceTemplate('## A\nx', '## A\nUse `<!--` to hide\n## B\n'), '## A\nx');
+});
+
+// ── The checklist: the template's block, in its order and under its labels, with the draft's ticks ──
+
+test('enforceTemplate: a tick goes to the best match, exact first', () => {
+  const tpl = '## Checklist\n- [ ] Tests pass on Linux\n- [ ] Tests pass on macOS\n';
+  const want = '## Checklist\n- [ ] Tests pass on Linux\n- [x] Tests pass on macOS\n';
+  assert.equal(enforceTemplate('## Checklist\n- [x] Tests pass on macOS\n', tpl), want);
+  assert.equal(enforceTemplate('## Checklist\n- [x] macOS tests pass\n', tpl), want, 'overlap is best-first, not template order');
+});
+
+test('enforceTemplate: a grouped checklist keeps its labels; a dropped item comes back in its group', () => {
+  const tpl = '## Checklist\n**Code**\n- [ ] A item one here\n- [ ] B item two here\n\n**Docs**\n- [ ] C item three here\n';
+  const ticked = '## Checklist\n**Code**\n- [x] A item one here\n- [ ] B item two here\n\n**Docs**\n- [x] C item three here\n';
+  assert.equal(enforceTemplate(ticked, tpl), ticked);
+  assert.equal(enforceTemplate(ticked.replace('- [x] C item three here\n', ''), tpl),
+    '## Checklist\n**Code**\n- [x] A item one here\n- [ ] B item two here\n\n**Docs**\n- [ ] C item three here\n');
+});
+
+test('enforceTemplate: a wrapped item matches its one-line form', () => {
+  const tpl = '## Checklist\n- [ ] I have read the guide and\n      agree to its terms\n- [ ] Tests pass\n';
+  const first = tpl.replace('- [ ] I have', '- [x] I have');
+  assert.equal(enforceTemplate(first, tpl), first);
+  assert.equal(enforceTemplate('## Checklist\n- [ ] Tests pass\n- [x] I have read the guide and agree to its terms\n', tpl), first);
+});
+
+test('enforceTemplate: the model\'s note after an item stays, on the next line or as a sub-bullet', () => {
+  const tpl = '## Checklist\n- [ ] Tests pass\n- [ ] Docs\n';
+  const note = '## Checklist\n- [x] Tests pass\n  Ran `npm test`: 7,710 pass.\n- [ ] Docs\n';
+  assert.equal(enforceTemplate(note, tpl), note);
+  const sub = '## Checklist\n- [x] Tests pass\n  - ran npm test: 40 pass\n- [ ] Docs\n';
+  assert.equal(enforceTemplate(sub, tpl), sub);
+});
+
+test('enforceTemplate: text after a template item is kept; a longer word is not the item', () => {
+  const other = '## Checklist\n- [x] Other (please describe): moves the config loader to its own module\n';
+  assert.equal(enforceTemplate(other, '## Checklist\n- [ ] Other (please describe):\n'), other);
+  const npm = '## Checklist\n- [ ] `npm test` passes locally (only related tests ran)\n';
+  assert.equal(enforceTemplate(npm, '## Checklist\n- [ ] `npm test` passes locally\n'), npm);
+  assert.equal(enforceTemplate('## Checklist\n- [x] Testsuite green\n', '## Checklist\n- [ ] Tests\n'), '## Checklist\n- [ ] Tests\n');
+});
+
+test('enforceTemplate: numbered items are checklist items', () => {
+  const tpl = '## Checklist\n1. [ ] I have run the full test suite locally\n2. [ ] I have updated the documentation pages\n3. [ ] I have added an entry to the changelog file\n';
+  const draft = tpl.replace('1. [ ]', '1. [x]').replace('3. [ ]', '3. [x]');
+  assert.equal(enforceTemplate(draft, tpl), draft);
+});
+
+test('enforceTemplate: words are letters and digits of any script', () => {
+  assert.equal(enforceTemplate('## Чеклист\n- [x] Тесты проходят\n', '## Чеклист\n- [ ] Тесты проходят локально\n'), '## Чеклист\n- [x] Тесты проходят локально\n');
+});
+
+test('enforceTemplate: an item that starts another, one text in two groups, reworded glue, no item left', () => {
+  assert.equal(enforceTemplate('## Checklist\n- [x] Tests pass on CI: green\n', '## Checklist\n- [ ] Tests\n- [ ] Tests pass on CI\n'),
+    '## Checklist\n- [ ] Tests\n- [x] Tests pass on CI: green\n');
+  const groups = '## Checklist\n**A**\n- [ ] N/A\n\n**B**\n- [ ] N/A\n';
+  const second = '## Checklist\n**A**\n- [ ] N/A\n\n**B**\n- [x] N/A\n';
+  assert.equal(enforceTemplate(second, groups), second);
+  const glue = enforceTemplate('## Checklist\n- [x] Tests\nBefore merge, confirm these too:\n- [x] Docs\n',
+    '## Checklist\n- [ ] Tests\nBefore merging, also confirm:\n- [ ] Docs\n');
+  assert.ok(glue.includes('Before merge, confirm these too:\n') && glue.includes('Before merging, also confirm:\n'), glue);
+  assert.equal(enforceTemplate('## Checklist\nNothing to check.\n\n## Next\nx', '## Checklist\n**Code**\n- [ ] A\n\n**Docs**\n- [ ] B\n\n## Next\n'),
+    '## Checklist\nNothing to check.\n- [ ] A\n\n**Docs**\n- [ ] B\n\n## Next\nx');
 });
