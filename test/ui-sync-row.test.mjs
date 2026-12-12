@@ -53,8 +53,9 @@ function hold() {
   return { promise, release };
 }
 
-async function boot({ fresh = null, syncGet = null, syncPost = null, run = null, workspaces = [] } = {}) {
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
+// `hash`: the page shown at boot. With none it is Chat, and the New run form is hidden (its Schedule… opens nothing).
+async function boot({ fresh = null, syncGet = null, syncPost = null, run = null, workspaces = [], hash = '' } = {}) {
+  const dom = trackDom(new JSDOM(readIndexHtml(), { url: `http://localhost:4317/${hash ? `#${hash}` : ''}` }));
   const { window } = dom;
   window.Element.prototype.scrollIntoView = function () {};
   let lastWs = null;
@@ -437,7 +438,7 @@ test('Status unknown: a base the server cannot sync, a 200 {state:"unknown"}, an
 test('scheduled runs post syncBeforeStart / syncOnDiverged only for controls actually set; an untouched workspace member with onDiverged:fail posts neither', async () => {
   await checkRows([
     { name: '16. a scheduled run posts syncBeforeStart / syncOnDiverged only for the controls set (host side, §6.6)', run: async () => {
-      const ctx = await boot({ run: () => ({ runId: 't-1', status: 'scheduled' }) });
+      const ctx = await boot({ hash: 'new', run: () => ({ runId: 't-1', status: 'scheduled' }) });
       await waitFor(() => rowShown(ctx.doc));
       const openSheet = async () => {
         click(ctx.window, $(ctx.doc, '#start-more'));
@@ -469,6 +470,7 @@ test('scheduled runs post syncBeforeStart / syncOnDiverged only for controls act
     } },
     { name: '17. workspace, a member with onDiverged:fail, sheet and choice untouched: neither field is posted', run: async () => {
       const ctx = await boot({
+        hash: 'new',
         workspaces: WORKSPACES,
         run: () => ({ runId: 't-1', status: 'scheduled' }),
         fresh: (dir) => freshBody(dir, { sync: block(CACHED[dir].current, { settings: { beforeRun: true, onDiverged: dir === '/a/api' ? 'fail' : 'ask' } }) }),

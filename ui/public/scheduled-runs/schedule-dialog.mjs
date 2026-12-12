@@ -438,7 +438,9 @@ export function openScheduleDialog({
       taskIn.hidden = on;
       scopeRow.hidden = !on;
       for (const b of scopeBox.querySelectorAll('[data-scope]')) b.setAttribute('aria-pressed', String(b.dataset.scope === st.scope));
-      const label = targetObj()?.label;
+      // A workspace target is refused at Schedule (a defragment runs in one project): no hint names it.
+      const t = targetObj();
+      const label = t && t.kind !== 'workspace' ? t.label : '';
       scopeHint.textContent = !label ? '' : st.scope === 'project' ? `Defragments the memory of ${label}.`
         : `Defragments global memory; it runs on ${label}.`;
       // A defragment makes no branch work: starting it on another run's branch means nothing.

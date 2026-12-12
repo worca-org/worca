@@ -43,6 +43,12 @@ const sentence = (doc) => doc.querySelector('.sx-ns-sentence').textContent;
 const bold = (doc) => doc.querySelector('.sx-ns-sentence b').textContent;
 const errText = (doc) => { const e = doc.querySelector('.sx-ns-err'); return e.hidden ? '' : e.textContent; };
 const shown = (el) => !!el && !el.closest('[hidden]');
+/** `done` within `ms`, else close the dialog and fail: a Schedule that never resolves fails fast instead of hanging. */
+async function within(done, mod, ms = 2000) {
+  let timer;
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`the dialog did not resolve within ${ms} ms`)), ms); });
+  try { return await Promise.race([done, late]); } catch (err) { mod.closeScheduleDialog(); throw err; } finally { clearTimeout(timer); }
+}
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 
 const OPT = (o) => ({ status: null, startsAt: null, waitsFor: null, row: null, finishedAt: null, branchGone: false, ...o });
@@ -815,10 +821,10 @@ test('a workflow marked memoryScope shows the Memory row in place of the task; a
 });
 
 test('Memory defragment: Schedule needs no task and resolves memoryScope with the pick', async () => {
-  const { window, $, done } = await openNew({ task: '', target: 'p:/code/beta', workflows: DEFRAG_WORKFLOWS, workflowId: 'wf_memory_defrag' });
+  const { window, $, mod, done } = await openNew({ task: '', target: 'p:/code/beta', workflows: DEFRAG_WORKFLOWS, workflowId: 'wf_memory_defrag' });
   press(window, $('.sx-ns-chip[data-quick="tomorrow"]') || $('.sx-ns-chip[data-quick]'));
   $('.sx-ns-ok').click();
-  const out = await done;
+  const out = await within(done, mod);
   assert.equal(out.memoryScope, 'global');
   assert.equal(out.task, '');
   assert.equal(out.workflowId, 'wf_memory_defrag');
@@ -828,13 +834,13 @@ test('Memory defragment: Schedule needs no task and resolves memoryScope with th
   press(b.window, b.$('.sx-ns-chip[data-scope="project"]'));
   assert.deepEqual(b.$$('.sx-ns-chip[data-scope]').map((x) => x.getAttribute('aria-pressed')), ['false', 'true']);
   b.$('.sx-ns-ok').click();
-  const out2 = await b.done;
+  const out2 = await within(b.done, b.mod);
   assert.equal(out2.memoryScope, 'project');
   assert.equal(out2.task, '', 'a typed task is not sent for a defragment');
 });
 
 test('the scope starts on the memoryScope option and the hint names the picked project', async () => {
-  const { window, $, $$, mod, done } = await openNew({ workflows: DEFRAG_WORKFLOWS, workflowId: 'wf_memory_defrag', memoryScope: 'project' });
+  const { window, $, $$, mod, done } = await openNew({ targets: [...TARGETS, { value: 'w:ws1', label: 'Shop', kind: 'workspace', workspaceId: 'ws1' }], workflows: DEFRAG_WORKFLOWS, workflowId: 'wf_memory_defrag', memoryScope: 'project' });
   assert.deepEqual($$('.sx-ns-chip[data-scope]').map((x) => x.getAttribute('aria-pressed')), ['false', 'true']);
   const hint = $('.sx-ns-scope-hint');
   assert.ok(hint.classList.contains('sx-ns-hint'));
@@ -843,6 +849,10 @@ test('the scope starts on the memoryScope option and the hint names the picked p
   assert.equal(hint.textContent, 'Defragments the memory of beta.');
   press(window, $('.sx-ns-chip[data-scope="global"]'));
   assert.equal(hint.textContent, 'Defragments global memory; it runs on beta.');
+  setVal(window, $('#sx-ns-project'), 'w:ws1', 'change');
+  assert.equal(hint.textContent, '', 'a workspace target is refused: no hint names it');
+  press(window, $('.sx-ns-chip[data-scope="project"]'));
+  assert.equal(hint.textContent, '');
   mod.closeScheduleDialog(); await done;
   const b = await openNew({ workflows: DEFRAG_WORKFLOWS, workflowId: 'wf_memory_defrag' });
   assert.deepEqual(b.$$('.sx-ns-chip[data-scope]').map((x) => x.getAttribute('aria-pressed')), ['true', 'false'], 'Global by default');

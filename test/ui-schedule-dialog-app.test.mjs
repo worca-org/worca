@@ -23,7 +23,7 @@ const WORKFLOWS = [{ id: 'wf_default', name: 'Default' }, { id: 'wf_memory_defra
 const box = {};
 const resetBox = () => Object.assign(box, {
   schedules: [series('sch_a')], tickets: [ticket('tk_a')], options: [], runAnswers: [], runBodies: [], patches: [], asked: [],
-  workflowsHeld: null, workspaces: [],
+  workflowsHeld: null, settingsHeld: null, workspaces: [],
 });
 resetBox();
 
@@ -33,6 +33,7 @@ function handler(url, opts = {}) {
   const method = opts.method || 'GET';
   if (path === '/api/projects' && method === 'GET') return json({ projects: PROJECTS });
   if (path === '/api/workflows' && method === 'GET') return box.workflowsHeld ? box.workflowsHeld.then(() => json({ workflows: WORKFLOWS })) : json({ workflows: WORKFLOWS });
+  if (path === '/api/settings' && method === 'GET' && box.settingsHeld) return box.settingsHeld.then(() => json({}));
   if (path === '/api/workspaces' && method === 'GET') return json({ workspaces: box.workspaces });
   if (path === '/api/schedules' && method === 'GET') {
     return json({ schedules: box.schedules, tickets: box.tickets, chains: [], stoppedChains: [],
@@ -408,6 +409,31 @@ test('a second #new/schedule while the first is still loading opens one dialog a
   assert.equal(doc().querySelector('section.view[data-view="new"]').classList.contains('sched-first'), true, 'the form stays hidden behind it');
   await cancelDialog();
   assert.equal(app.window.location.hash, '#schedules');
+});
+
+test('a double press of Schedule… or Change… while the settings read is out opens one dialog and leaves the focus inside it', async () => {
+  const d = doc();
+  app.go('new');
+  await app.settle(8);
+  for (const id of ['start-menu-schedule', 'new-sched-change']) {
+    let release;
+    box.settingsHeld = new Promise((r) => { release = r; });
+    d.getElementById(id).click();
+    await app.settle(2);
+    d.getElementById(id).click();
+    await app.settle(2);
+    assert.equal(dialog(), null, `${id}: not yet, the settings read is out`);
+    release();
+    box.settingsHeld = null;
+    await app.settle(10);
+    assert.equal(d.querySelectorAll('#schedule-dialog').length, 1, `${id}: one dialog`);
+    assert.ok(dialog().contains(d.activeElement), `${id}: the focus is inside the dialog, not behind it`);
+    if (id === 'start-menu-schedule') { onceTomorrow(); q('.sx-ns-ok').click(); }   // a pick waits on the form: Change… shows
+    else q('.sx-ns-cancel').click();
+    await app.settle(4);
+    assert.equal(dialog(), null);
+  }
+  d.getElementById('new-sched-clear').click();
 });
 
 test('Schedule this run keeps whether the picked run\'s branch is gone, for the form\'s source branch line', async () => {

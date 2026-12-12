@@ -16625,12 +16625,16 @@ function setPendingSchedule(pick) {
   syncPreviousBranchEverywhere();
 }
 /** New run's Schedule… and Change…: the `when` dialog seeded with the pick waiting on the form; only a set time waits
- *  on the form, so Cancel leaves it as it was. The form's target never changes here. */
+ *  on the form, so Cancel leaves it as it was. The form's target never changes here. A second press while the defaults
+ *  are read owns the dialog: the first one opens nothing (else its dialog, closed by the second, focuses the form). */
+let scheduleForNewSeq = 0;
 async function openScheduleForNew() {
+  const my = ++scheduleForNewSeq;
   const el0 = el.prompt;
   const view = document.querySelector('.view[data-view="new"]');
   try {
     const opts = { ...newScheduleDialogOpts(), defaults: await newScheduleDefaults() };
+    if (my !== scheduleForNewSeq) return;     // a newer press owns the dialog
     if (currentShownView !== 'new') return;   // left New run while the defaults were read
     // The options the dialog listed: a run picked from them carries whether its branch is gone (a form hint).
     let listed = [];
@@ -16867,7 +16871,9 @@ async function openNewScheduleDialog(ex = null, { stay = false } = {}) {
     try { await bootProjects; } catch { /* not loaded yet: the list as it is */ }
     if (levelAtLeast('advanced')) { try { await withWorkspaces(); } catch { /* projects only */ } }
     const { targets, target } = scheduleTargets();
-    const start = ex?.target && targets.some((t) => t.value === ex.target) ? ex.target : target;
+    // A preset target that is gone (removed while the lists loaded) opens nothing: the form's project never stands in.
+    if (ex?.target && !targets.some((t) => t.value === ex.target)) return;
+    const start = ex?.target || target;
     const workflows = await newScheduleWorkflows(targets.find((t) => t.value === start) || null, { want: ex?.workflowId || state.workflowId });
     const defaults = await newScheduleDefaults();
     if (!here()) return;

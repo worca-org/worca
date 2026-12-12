@@ -869,6 +869,41 @@ test('Defragment ▾ › Schedule…: Cancel stays on Settings › Memory and po
   });
 });
 
+test('Defragment ▾ › Schedule…: a host project removed while the dialog\'s lists load opens nothing (no other project stands in)', async () => {
+  const posts = [];
+  const BETA = { key: 'beta-00000002', name: 'beta', path: '/Users/me/dev/beta', exists: true };
+  let projects = [...PROJECTS, BETA];
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const sched = schedHandler(posts);
+  const { window } = await boot({ projects, fetchHandler: (u, o) => {
+    if (u.includes('/api/projects')) return json({ projects });
+    if (u.includes('/api/workspaces')) return held.then(() => json({ workspaces: [] }));   // Advanced reads the workspaces first
+    return sched(u, o);
+  } });
+  await withDomParser(window, async () => {
+    await go(window, 'settings/memory');
+    window.document.documentElement.dataset.level = 'advanced';
+    click(window, memPane(window).querySelector('.mem-defrag-more'));
+    await tick();
+    click(window, defragMenuOf(window).querySelector('.menu-item'));
+    await settleN(6);
+    projects = [BETA];   // alpha, the host, is removed meanwhile
+    WSStub.last._message({ type: 'projects-changed', action: 'deleted', key: PROJECTS[0].key });
+    await settleN(8);
+    release();
+    await settleN(14);
+    const d = sdlg(window);
+    if (d) {
+      const target = d.querySelector('#sx-ns-project').value;
+      await closeSchedDialog(window);
+      assert.fail(`a dialog opened on ${target}`);
+    }
+    assert.equal(posts.length, 0);
+    assert.equal(window.location.hash, '#settings/memory', 'the page stays');
+  });
+});
+
 test('Defragment ▾ with no project registered: the caret is disabled and says why', async () => {
   const { window } = await boot({ projects: [] });
   await go(window, 'settings/memory');
