@@ -1,7 +1,7 @@
 ---
 name: decomposing-page-rewrites
 description: Phase ordering traps when decomposing a plan that rewrites a ui/public page (HTML shell, view module, app.js mount, how-it-works guide, readers).
-updated: 2026-12-11T23:30:08.219Z
+updated: 2026-12-12T03:06:29.069Z
 author: Denislav Prinov
 ---
 
@@ -20,5 +20,20 @@ Seen on the Schedules page rewrite (2026-12-12, checkpoint 26b39e5cb). A plan's 
 **Direct-view jsdom tests belong to the view task.**
 - `test/schedules-view*.test.mjs` construct the view directly, so they go red the moment it changes.
 - A plan that lists their rewrite under a later "port the tests" task makes the view task unverifiable. Move them into the view task.
+
+**A late "port the tests and pins" task (New schedule dialog, 2026-12-12, checkpoint f7c29a82c).** The plan's Task 7 held
+every pin edit, but each goes red in a different earlier task. Split it by WHO turns the pin red, and keep the late task only
+for the guard-map check and the mutation sweep.
+- Two-way registers go red on BOTH sides:
+  - `test/ui-shared-controls.test.mjs` `JS_CHECKBOX_OK`: `:185` fails an unlisted `type: 'checkbox'` (the task that adds the
+    module); `:188` fails a listed token gone from its file (the task that removes it).
+  - `test/fixtures/design-debt.json` `solidPressed` is a ratchet. Deleting a listed rule (`.sched-day.on`) turns
+    `ui-design-language` red until the entry goes.
+  - `test/ui-ship-words.test.mjs` F-9 counts `whenLabel(` in `schedule-sheet.mjs` (2 at f7c29a82c).
+- Deleting a sheet mode reddens its direct jsdom test files: their ports and deletions belong to the cut task, and the new
+  module's counterpart rows to the module task.
+- `ui-schedules-page-app` had FIVE rows on the old open path, not the one the plan named. Grep every app test for the old
+  trigger ids (`#start-menu-schedule`, `#sched-title`) before trusting a plan's pin list.
+- A `package.json` script line has no test; give it to the task that creates the tool, not to an earlier "shared file" task.
 
 **An app test row that needs a reader's change.** A row such as "the Runs list row links to the item" in the app-wiring task's new test file fails until the readers task lands. Move the row to the readers task: it appends to that file in a later phase.
