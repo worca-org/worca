@@ -2,7 +2,7 @@
 name: schedules-page-app-boot-traps
 description: Read before writing or porting a jsdom test that boots app.js onto #schedules or drives schedules-view.mjs (the one-page Schedules view)
 paths: test/ui-*.test.mjs, test/schedules-view*.test.mjs, ui/public/schedules-view.mjs, ui/public/scheduled-runs/*.mjs
-updated: 2026-12-12T03:30:01.480Z
+updated: 2026-12-12T03:44:57.313Z
 author: Denislav Prinov
 ---
 
@@ -30,3 +30,10 @@ These are traps on the one-page Schedules view (2026-12-12, plan 12-12-26-schedu
   `requestRunNow` resolves its missed/failed notices). A Needs you "missed series" card whose client-side resolve fails
   stays with Run now enabled after a "Run started" toast, and a second press starts a second paid run.
 - **Equivalent mutant: an `etaAt` on a member row.** `etaNode` makes an eta live only when it reads `in …`/`now`, so `'next'` never counts down. Mutate the eta words too, or drop both At-a-time filters (`!t.after` and `t.runAt !== AFTER_RUN_AT`): each filter alone is equivalent.
+- **The New schedule dialog outlives a per-test `?b=` boot** (2026-12-12, p3t2). Only app.js is cache-busted, so
+  `scheduled-runs/schedule-dialog.mjs` (its one-open-dialog slot) is shared by every boot of a file. A dialog left open
+  by test N is closed by test N+1's open; test N's app instance then resolves `null` and writes the GLOBAL `location`
+  (now test N+1's window), so test N+1's dialog vanishes under `#schedules` with nothing pointing at the cause. Close
+  the dialog at the end of every per-test-boot row. `#new/schedule` opens it only after the project and workflow lists
+  answer: a per-test boot must wait for `#schedule-dialog` (a 5 ms tick is not enough), and a "never opens over
+  another page" row holds `/api/workflows`.
