@@ -311,8 +311,8 @@ added on its own branch is not used while a base branch exists. On GitHub it loo
 `.github/pull_request_template.md`, then `pull_request_template.md` in the root, then `docs/pull_request_template.md`.
 On Azure DevOps it looks for `pull_request_template.md` or `.txt` in `.azuredevops/`, `.vsts/`, `docs/` and the root.
 File names are matched without regard to case. A `PULL_REQUEST_TEMPLATE/` folder of several templates is not used, and
-Bitbucket has no template file, so both keep the default sections. A template that is a symbolic link, or is not UTF-8
-text (UTF-16, for example), is not used. When Worca cannot read the template (a project it cloned whose host refuses
+Bitbucket has no template file, so both keep the default sections. A template that is a symbolic link, or holds NUL
+bytes (UTF-16, for example), is not used. When Worca cannot read the template (a project it cloned whose host refuses
 the credential, for example), the draft keeps the default sections. A checklist box is checked only when the run
 proves it, such as the base branch it names or docs the diff changes. Boxes it cannot verify, such as a full test run
 or secrets, stay unchecked, so review them before you create the PR. Fixed text such as contributor terms stays as
