@@ -20,6 +20,10 @@ Pull requests (add each number when it opens):
 
 - The tool panel lines up with the page
 
+## More actions joins the tab row
+
+**More actions** is now a ⋯ button at the right end of the Chat home's tab row, and the cards no longer jump when you switch tabs. Build gets a **Write a script** card.
+
 ## Your designs open on the Chat home
 
 **Your designs now open under the Design tab's cards, and the separate design start page is gone.**
@@ -29,7 +33,7 @@ the composer and the tabs stay where they are. **More designs** under the tiles 
 **Your designs** closes the list. Worca remembers open or closed in this browser.
 
 With more than ten designs, **Search designs** sits at the right end of the tab's foot. With none yet, the list tells
-you to pick a format above. On the Design tab, **Your designs** takes the place of **More actions**.
+you to pick a format above. On the Design tab, the **More actions** button is hidden and **Your designs** sits under the cards.
 
 Pick a format card and the gear for the design's Lead and Builders models, Build fast and Pictures sits in the
 composer's bottom row, beside the model button. A plain chat never shows it.
