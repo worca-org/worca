@@ -178,8 +178,8 @@ test('Run page: the after button appears once the pipeline id is known, deep-lin
   assert.equal(window.location.hash, '#new/after/p1a2b3c4');
 });
 
-// Run after is a quick button on both run pages' bars, beside the Resume split and Stop: no rule folds it into ⋯, on a
-// shaped run's bar either (run page restyle 09, D4), and ⋯ does not repeat it.
+// Run after is a quick button on both run pages' bars, beside the Resume split and Stop: no rule folds it into ⋯ (run
+// page restyle 09, D4), and ⋯ does not repeat it.
 test('Run after sits on the bar, not in ⋯: no rule hides it on any bar, and the run page\'s ⋯ leaves it out', async () => {
   const css = readStyleCss();
   const { document: cssDoc } = new JSDOM(`<style>${css}</style>`).window;

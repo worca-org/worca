@@ -48,7 +48,6 @@ test('hide set: static markup', async () => {
 import { bootGitApp } from './helpers/git-app-boot.mjs';
 import * as homeFeatures from '../ui/public/chat/home-features.mjs';   // namespace: a missing FEATURE_CARDS is a row failure, not a link error
 import { buildPullRequestCard } from '../ui/public/chat/action-cards.mjs';
-import { renderFeature } from '../ui/public/shape/feature-view.mjs';
 import { createSchedulesView } from '../ui/public/schedules-view.mjs';
 const bootApp = (o = {}) => bootGitApp({ trackDom, ...o });
 const appSrc = readFileSync(fileURLToPath(new URL('../ui/public/app.js', import.meta.url)), 'utf8');
@@ -120,17 +119,12 @@ test('hide set: JS-built surfaces and requests', async () => {
       assert.deepEqual(tagged, ['Explain a diff']);
       for (const t of homeFeatures.FEATURE_TABS.filter((x) => x !== 'review')) { block.select(t); assert.equal(block.el.querySelectorAll('[data-needs-git]').length, 0, t); }
     } },
-    { name: 'chat PR card buttons, Shape Ship as box and merge-order line carry the gate', run: () => {
+    { name: 'chat PR card buttons carry the gate (the old Shaper\'s Ship box left in plan 08, 08-12a)', run: () => {
       const { window: w } = trackDom(new JSDOM('<!doctype html><html><body></body></html>'));
       const ctx = { doc: w.document, win: w, threadId: () => 'ask_aaaaaaaa', postCard: async () => ({}), announce: () => {} };
       const pr = buildPullRequestCard({ kind: 'card', id: 'card_00000004', state: 'proposed',
         card: { type: 'pull-request', pipelineId: 'aaaa0005', projectKey: 'shop-1a2b3c4d', title: 'Fix login', branch: 'worca/fix-login', base: 'main' } }, ctx).el;
       assert.ok(pr.querySelector('.ask-mcard-actions').closest('[data-needs-git]'));
-      const slices = [1, 2].map((index) => ({ index, title: `S${index}`, state: 'done', pipelineId: `p${index}`, pr: null }));
-      const f = renderFeature(w.document, { id: 'f1', title: 'Add billing', status: 'done', total: 2, done: 2, approveEach: false, open: true, halted: null, slices,
-        ship: { ready: true, mode: null, suggested: 'one', linesAdded: 10, prUrl: null } },
-        { page: true, act: async () => ({ ok: true }), openSlice() {}, openRun() {}, confirm: async () => true });
-      for (const s of ['.shape-feature-order', '.ask-shipcard']) assert.ok(f.querySelector(s)?.closest('[data-needs-git]'), s);
     } },
     { name: 'schedules view: no from <branch> / Feature branch while git is off', run: async () => {
       const { window: w } = trackDom(new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#schedules' }));
@@ -176,7 +170,6 @@ test('hide set: JS-built surfaces and requests', async () => {
       // The worktrees section's git gate: the panel computes it (showWorktrees), the one Context renderer obeys it (issue 1064 D4).
       assert.match(askSrc, /showWorktrees: gitOn\(doc\)/);
       assert.match(ctxViewSrc, /if \(!list\.length \|\| !d\.showWorktrees\) return null;/);
-      for (const re of [/const off = noBranches\(projSel\.value\);\n\s+for \(const f of \[srcField, featureField, sameField\]\) f\.hidden = off;\n(?:.*\n){0,2}\s+if \(off\) \{ local\.branchGate = \{ status: 'off' \}; syncBranchGate\(\); return; \}\n(?:.*\n){0,3}\s+loadBranchesInto\(srcSel, projSel\.value, want,/, /=== 'folder' \|\| !gitOn\(doc\);/]) assert.match(askSrc, re);
       for (const key of ['diff', 'actions']) {
         const n = (appSrc.match(new RegExp(`key: '${key}'[^\\n]*needsGit: true`, 'g')) || []).length;
         assert.ok(n >= (key === 'diff' ? 2 : 4), `${key} tabs tagged: ${n}`);
@@ -261,10 +254,11 @@ test('hide set: the plugin install sheet while git is off', async () => {
 // Part 4 — gates the rows above leave unpinned (review cycle 1: each row fails with its gate deleted).
 import { makePanel } from './helpers/ask-panel-harness.mjs';
 import { stampFrames } from './helpers/ask-frames.mjs';
+import { registerRunProposalCard } from '../ui/public/chat/run-proposal-card.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
-test('hide set: chained tickets, a live flip on New run, the workspace Actions link, the Ask card project change', async () => {
+test('hide set: chained tickets, a live flip on New run, the workspace Actions link, the branch line of the Ask run proposal card', async () => {
   await checkRows([
     { name: 'schedules view: no "from the run before it" (meta line, Source branch detail) while git is off', run: async () => {
       const { window: w } = trackDom(new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#schedules' }));
@@ -319,40 +313,37 @@ test('hide set: chained tickets, a live flip on New run, the workspace Actions l
       assert.equal(await open(true), 'actions', 'git on: the deep link opens Actions');
       assert.equal(await open(false), 'overview');
     } },
-    { name: 'Ask Start-run card: changing the project asks for no branch list while git is off', run: async () => {
+    { name: 'Ask run proposal card (plan 05, 05-2b): no branch line while git is off', run: async () => {
+      registerRunProposalCard();
       const TID = 'ask_00000001';
       const card = { target: 'project', projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/repos/proj', workspaceId: null, workspaceName: null,
-        members: null, workflowId: 'wf_default', workflowName: 'Default', guardrailsId: 'normal', brief: 'Fix it', title: 'Fix', sourceBranch: '',
+        members: null, workflowId: 'wf_default', workflowName: 'Default', guardrailsId: 'normal', brief: 'Fix it', title: 'Fix', sourceBranch: 'dev',
         featureBranch: 'worca/fix', sourceBranchByKey: null, note: '', attachments: [] };
       const ok = (body) => ({ ok: true, status: 200, json: async () => body });
       const fetchHandler = (url, opts) => {
         const method = ((opts && opts.method) || 'GET').toUpperCase();
-        if (url === '/api/projects') return ok({ projects: [{ name: 'proj', path: '/repos/proj', exists: true }, { name: 'proj2', path: '/repos/proj2', exists: true }] });
-        if (url === '/api/workflows') return ok({ workflows: [{ id: 'wf_default', name: 'Default' }] });
-        if (url === '/api/guardrails') return ok({ guardrails: [{ id: 'normal', name: 'Normal' }] });
-        if (url === '/api/workspaces') return ok({ workspaces: [] });
-        if (url.startsWith('/api/branches')) return ok({ branches: ['main', 'dev'] });
         if (url.startsWith(`/api/ask/threads/${TID}`) && method === 'GET') return ok({ thread: { id: TID, title: 'T', createdAt: 't', updatedAt: 't', model: null,
           effort: null, sessionId: null, context: null, totals: {} }, messages: [], attachments: [], runLinks: [], inFlight: null });
         if (url.startsWith('/api/ask/threads') && method === 'GET') return ok({ threads: [] });
         return ok({});
       };
-      const proj2Asks = async (git) => {
+      const branchLine = async (git) => {
         const ctx = makePanel({ fetchHandler });
+        ctx.doc.documentElement.dataset.git = git ? 'on' : 'off';
         ctx.storage.setItem('worca-cc.ask.thread', TID);
         ctx.panel.open();
         for (let i = 0; i < 3; i++) await ctx.tick();
         for (const fr of stampFrames([{ type: 'ask-start', userMessageId: 'askm_u0000001', model: 'm', effort: 'high', startedAt: 't' },
           { type: 'ask-card', block: { kind: 'card', id: 'card_00000001', state: 'proposed', card } }], { threadId: TID, messageId: 'askm_00000001' })) ctx.panel.pushServerFrame(fr);
-        ctx.flush(); await ctx.tick(); await ctx.tick(); ctx.flush();
-        ctx.doc.documentElement.dataset.git = git ? 'on' : 'off';       // the card was built with git on: only the change listener decides
-        const sel = ctx.doc.querySelector('.ask-card-project-select');
-        sel.value = '/repos/proj2'; sel.dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
-        for (let i = 0; i < 4; i++) await ctx.tick();
-        try { return ctx.fetchCalls.some((c) => c.url === '/api/branches?projectDir=%2Frepos%2Fproj2'); } finally { ctx.panel.destroy(); ctx.window.close(); }
+        ctx.flush(); for (let i = 0; i < 4; i++) await ctx.tick(); ctx.flush();
+        try {
+          const el = ctx.doc.querySelector('.rpc-card');
+          assert.ok(el, 'the four-line card');
+          return Boolean(el.querySelector('.rpc-branch'));
+        } finally { ctx.panel.destroy(); ctx.window.close(); }
       };
-      assert.equal(await proj2Asks(true), true, 'git on: the new project\'s branches load');
-      assert.equal(await proj2Asks(false), false);
+      assert.equal(await branchLine(true), true, 'git on: the branch line shows');
+      assert.equal(await branchLine(false), false);
     } },
   ]);
 });

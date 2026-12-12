@@ -45,6 +45,7 @@ another system is referenced, and read when the run starts.
 | Inline prompt, title, markdown | stored on the ticket | used as stored |
 | Prompt from a file (`--file`, `source.promptFile`) | the file's **content** is stored | used as stored |
 | Uploaded / `--extras` files | copied to `<worcaHome>/scheduled/<id>/extras` | handed to the pipeline; removed after a one-off run, kept for a series |
+| A plan (`plan`, see [Build from a plan](runs.md#build-from-a-plan)) | read once and copied, with the files that go with it, to `<worcaHome>/scheduled/<id>/plan`; the request keeps the reference | the run builds that copy and never reads the source again, so a source run archived or a file rewritten meanwhile changes nothing; a copy that is gone fails the run with "This scheduled run lost the copy of its plan. Schedule it again." A plan cannot repeat on a schedule |
 | External task (plugin source, e.g. a GitHub issue) | reference only | fetched through `getTask`, as every run does; network / rate-limit / timeout errors retry with backoff inside the grace window, anything else fails at once |
 | Workflow, guardrail set | validated, id stored | validated again, current definition used |
 | Source branch | ref validated | worktree cut from the tip at start |
@@ -119,6 +120,11 @@ one left.
 - **Entry points.** **Run after** (*Schedule a run after this*) on a run's page;
   *Schedule next…* on a scheduled run's card; the **After a run** side of the schedule sheet's kind switch.
   All open New run with the pick made (`#new/after/<id>`).
+- **A run of a run sequence.** The runs of a [run sequence](run-sequences.md) wait under a third policy, `hold`,
+  that only a sequence sets: when the run before ends badly they keep waiting instead of being marked missed, and no
+  notice is sent for each. Their *If it fails* row reads *Wait for its run sequence*. Such a run is changed only from
+  its sequence: *Run now*, *Cancel* and *Change…*, `worca schedule run-now|cancel|move` and the chat's schedule
+  changes refuse it.
 
 An older worca on the same home never starts an after-run early: until its gate opens the
 ticket's time is the year 9999, which that build shows as a run "in 7973 years". Run one
@@ -183,6 +189,7 @@ worca --memory-scope global --workflow wf_memory_defrag --every "day 03:30"
 worca --prompt "…" --cron "0 2 * * 1-5"                          # cron subset (*/N, ranges, lists)
 worca --prompt "Add tests" --after 1a2b3c4d --source-from-previous   # when that run ends, on its branch
 worca --prompt "Docs" --after 1a2b3c4d --after-any                    # even if it fails or is stopped
+worca --plan plans/billing.md --workflow auto --at "tomorrow 02:00"   # build a plan as written, once
 
 worca schedule list | show <id> | run-now <id> | move <id> --at "…"
 worca schedule move <id> --after <id>
@@ -201,6 +208,12 @@ it but never starts it while the owner is alive), polls the row so **Run now**,
 the server on Ctrl+C. `--model`, `--permission-mode` and `--yes` survive the wait.
 `--engine`, `--allow-unguarded-engine` and `--exec-env` are stored with the run, so a
 run the server fires starts on that engine and in that environment too.
+
+`--plan PATH` and `--plan-run ID:PATH` work with `--at` and `--after`, never with
+`--every` or `--cron` (a plan is built once). The plan is read and copied when the
+ticket is made, as a ticket made in the app is: a run the server fires, and a `--wait`
+run, build that copy, so editing the file afterwards changes nothing. A plan that
+cannot be read is refused then, with nothing written.
 
 `worca schedule show` on an after-run prints `after`, `on error` (start anyway / do not
 start) and `source` instead of `when` and `if missed`. `worca schedule cancel` has no
@@ -246,13 +259,14 @@ the caller's zone) and so is a time in the past.
 
 ![Schedules view on the Repeating tab: three active repeating schedules (a monthly flaky-test sweep, a weekly broken-link sweep and a nightly dependency audit) for demo projects, each with its rule, project, next start time, pause switch and Run now, Skip next, Edit and Delete buttons](screenshots/schedules.png)
 
-- **New run** and the **Ask run card**: *Start run* is a split button;
+- **New run**: *Start run* is a split button;
   *Schedule…* opens the schedule sheet at once (before the prompt is typed) and the
   pick waits on the form while *Start run* reads as **Schedule**. The sheet builds a
   sentence and shows the next three dates; presets are Once, Every day, Weekdays,
   Weekly, Monthly, Custom; *Times a day* picks one time, a list of times, or every N
-  minutes/hours, optionally only between two times. An Ask card that becomes a repeating schedule follows the
-  series (Run now, Delete schedule) instead of one run.
+  minutes/hours, optionally only between two times. A chat run proposal that names a time reads
+  **Schedule · <when>** instead of **Start**; **Advanced** opens New run with the rest of the card, to pick another
+  time or start at once. Once scheduled it is one line whose **Edit** opens the Schedules page.
 - **Schedules › Schedule a run** picks the time FIRST: it opens New run with the
   schedule sheet already up (`#new/schedule`); the pick then waits on the form
   ("Scheduled · Starts Sat Sep 19, 02:00 · Change… · Start now instead") and *Start run*
@@ -283,11 +297,11 @@ the small reversible changes it makes directly, and only when you ask.
 
 | Tool | What it does | How |
 | --- | --- | --- |
-| `propose_run` + `when` / `every` | A run card whose main button is **Schedule** (*Start now* is the alternative, *Change…* opens the schedule sheet) | card |
+| `propose_run` + `when` / `every` | A run card whose main button is **Schedule · <when>**; **Advanced** opens New run to change the time or start now instead. Once scheduled the card is one line, **Scheduled** · when, whose **Edit** opens the Schedules page (Repeating for a series, Once otherwise); *Run now* and *Cancel schedule* are there | card |
 | `preview_schedule` | Your words → the exact time, or the sentence and the next three dates. Nothing is created | read |
 | `list_schedules`, `get_schedule`, `list_schedule_activity` | What is scheduled, one schedule's runs and policies, the activity feed | read |
 | `propose_schedule_change` | `run_now`, `move` (a one-off run), `edit` (a series: every, until, count, overlap, maxFailures, title), `cancel`, `delete` | card |
-| `propose_run` + `after` (+ `afterPolicy`, `sourceFromPrevious`) | A run card whose main button is **Schedule**: it starts when that run ends, on its branch when asked | card |
+| `propose_run` + `after` (+ `afterPolicy`, `sourceFromPrevious`) | A run card whose main button is **Schedule · After ‘<run>’**: it starts when that run ends, on its branch when asked | card |
 | `propose_schedule_change` `move` + `after` | Point a one-off run at another run instead of a time | card |
 | `pause_schedule`, `resume_schedule`, `skip_next_run`, `mark_schedule_activity_read` | Reversible, never start a run | direct |
 | `list_task_sources`, `find_tasks`, `get_task` | The installed task sources (GitHub Issues, Jira, …) with their inputs and profile bindings; search one; read one task | read |
@@ -309,7 +323,7 @@ the issue as it is when it starts, and can write its result back.
   workspace. With human-in-the-loop on (a project's stored switch; a workspace run is on by
   default), an Auto run waits for its proposed workflow to be accepted, which an unattended
   run cannot do by itself; Ask says so.
-- *Open in New run* is hidden on a tracker-task card: the source pane cannot be pre-filled
+- **Advanced** is hidden on a tracker-task card: the source pane cannot be pre-filled
   from a card yet.
 
 - **Your words, your clock.** The model passes what you said in the CLI's forms

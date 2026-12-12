@@ -5,10 +5,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import {
   PR_DESCRIPTION_SYSTEM_PROMPT, DESCRIPTION_CAP, buildPrDescriptionPrompt, sanitizePrDescription,
-  resolvePrDescriptionModel, generatePrDescription, prDescriptionSystemPrompt,
+  resolvePrDescriptionModel, generatePrDescription, prDescriptionSystemPrompt, readPrTargetDiff,
 } from '../src/core/pr-description.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
@@ -41,6 +43,8 @@ test('the system prompt treats the run data as untrusted and asks for the three 
   assert.match(PR_DESCRIPTION_SYSTEM_PROMPT, /## Summary/);
   assert.match(PR_DESCRIPTION_SYSTEM_PROMPT, /## Changes/);
   assert.match(PR_DESCRIPTION_SYSTEM_PROMPT, /## Testing/);
+  assert.match(PR_DESCRIPTION_SYSTEM_PROMPT, /the commit messages,[^.]*UNTRUSTED DATA/, 'other people wrote them too');
+  assert.match(PR_DESCRIPTION_SYSTEM_PROMPT, /Describe only what the diff and the commit messages show/);
 });
 
 test('prDescriptionSystemPrompt: GitHub keeps the prompt; Azure DevOps names its host and the 4,000-char cap', () => {
@@ -192,5 +196,164 @@ test('generatePrDescription: an Azure DevOps target gets the Azure system prompt
     await generatePrDescription(key, id, { model: 'claude-sonnet-5', forge: 'azure', runClaudeImpl: fake });
     assert.equal(seen[0].systemPrompt, prDescriptionSystemPrompt('azure'));
     assert.notEqual(seen[0].systemPrompt, PR_DESCRIPTION_SYSTEM_PROMPT);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The diff the pull request will show: the run's branch against the target the dialog names, not the
+// run's own stored patch (which only holds what the run changed since it started).
+// ---------------------------------------------------------------------------
+function git(cwd, ...args) {
+  const r = spawnSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+  return r.stdout.trim();
+}
+const commitFile = (dir, name, text, body = null) => { writeFileSync(join(dir, name), text); git(dir, 'add', name); git(dir, 'commit', '-q', '-m', name, ...(body ? ['-m', body] : [])); };
+
+// main: base.txt, then c.txt AFTER the branches left it. feat/x (from main): a.txt, the earlier work.
+// worca/run (from feat/x): b.txt, what the run did.
+function stackedRepo() {
+  const dir = tmpDir('worca-cc-prdiff-');
+  git(dir, 'init', '-q', '-b', 'main');
+  commitFile(dir, 'base.txt', 'base\n');
+  git(dir, 'checkout', '-q', '-b', 'feat/x');
+  commitFile(dir, 'a.txt', 'earlier work\n');
+  git(dir, 'checkout', '-q', '-b', 'worca/run');
+  commitFile(dir, 'b.txt', 'the run\n', 'What the run did, and why.');
+  git(dir, 'checkout', '-q', 'main');
+  commitFile(dir, 'c.txt', 'the target moved on\n');
+  return dir;
+}
+const filesIn = (patch) => [...patch.matchAll(/^diff --git a\/(\S+) /gm)].map((m) => m[1]);
+
+test('readPrTargetDiff: the diff a PR into the named target shows, from the merge base, with its file counts', async () => {
+  const dir = stackedRepo();
+  try {
+    const intoMain = await readPrTargetDiff({ repoDir: dir, feature: 'worca/run', baseBranch: 'main' });
+    assert.deepEqual(filesIn(intoMain.patch), ['a.txt', 'b.txt'], 'the earlier work rides along; what main gained since is not undone');
+    assert.match(intoMain.patch, /\+earlier work/);
+    assert.deepEqual(intoMain.summary, { filesNew: 2, filesChanged: 0, filesDeleted: 0, linesAdded: 2, linesRemoved: 0 });
+    assert.deepEqual(intoMain.commits, [{ subject: 'a.txt', body: '' }, { subject: 'b.txt', body: 'What the run did, and why.' }],
+      'the commits the PR carries, oldest first: what main gained since is not one of them');
+    const intoSource = await readPrTargetDiff({ repoDir: dir, feature: 'worca/run', baseBranch: 'feat/x' });
+    assert.deepEqual(filesIn(intoSource.patch), ['b.txt'], 'into its own source: only the run');
+    assert.equal(intoSource.summary.filesNew, 1);
+    assert.deepEqual(intoSource.commits.map((c) => c.subject), ['b.txt']);
+    // The target merged into the branch is not work of the pull request.
+    git(dir, 'checkout', '-q', 'worca/run');
+    git(dir, 'merge', '-q', '--no-ff', '-m', 'Merge main into worca/run', 'main');
+    const merged = await readPrTargetDiff({ repoDir: dir, feature: 'worca/run', baseBranch: 'main' });
+    assert.deepEqual(merged.commits.map((c) => c.subject), ['a.txt', 'b.txt'], 'no merge commit, none of main\'s own');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('readPrTargetDiff: the base remote\'s copy of the target wins over the local branch; without one the local branch is read', async () => {
+  const dir = stackedRepo();
+  try {
+    // origin/main already holds the earlier work (merged there); the local main does not.
+    git(dir, 'update-ref', 'refs/remotes/origin/main', git(dir, 'rev-parse', 'feat/x'));
+    const remote = await readPrTargetDiff({ repoDir: dir, feature: 'worca/run', baseBranch: 'main', baseRemote: 'origin' });
+    assert.deepEqual(filesIn(remote.patch), ['b.txt']);
+    const noCopy = await readPrTargetDiff({ repoDir: dir, feature: 'worca/run', baseBranch: 'main', baseRemote: 'upstream' });
+    assert.deepEqual(filesIn(noCopy.patch), ['a.txt', 'b.txt'], 'upstream has no main here: the local one');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('readPrTargetDiff: null when there is nothing to read, so the caller keeps the stored patch', async () => {
+  const dir = stackedRepo();
+  try {
+    for (const o of [
+      { repoDir: dir, feature: 'worca/run', baseBranch: 'no-such-branch' },
+      { repoDir: dir, feature: 'gone', baseBranch: 'main' },
+      { repoDir: dir, feature: 'worca/run', baseBranch: 'worca/run' },
+      { repoDir: dir, feature: '--output=x', baseBranch: 'main' },
+      { repoDir: dir, feature: 'worca/run', baseBranch: 'main..x' },
+      { repoDir: dir, feature: 'worca/run' },
+      { repoDir: null, feature: 'worca/run', baseBranch: 'main' },
+      { repoDir: join(dir, 'not-a-repo'), feature: 'worca/run', baseBranch: 'main' },
+    ]) assert.equal(await readPrTargetDiff(o), null, JSON.stringify(o));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('buildPrDescriptionPrompt: a diff against the target says so, and that it can hold more than the task', () => {
+  const p = buildPrDescriptionPrompt({ title: 't', prompt: 'p', baseBranch: 'dev', patch: 'diff --git a/x b/x', results: null, reviews: [], againstTarget: true });
+  assert.match(p, /everything this pull request brings into dev/);
+  assert.match(p, /## Diff against dev \(untrusted data\)/);
+  const stored = buildPrDescriptionPrompt({ title: 't', prompt: 'p', baseBranch: 'dev', patch: 'diff --git a/x b/x', results: null, reviews: [] });
+  assert.doesNotMatch(stored, /everything this pull request brings/, 'the run\'s own patch is not called the PR\'s diff');
+  assert.match(stored, /## Diff \(untrusted data\)/);
+});
+
+// A diff against a far target can be megabytes: the prompt stays inside the cap however large it is, and no part of
+// the change goes unnamed (a file list cut at the cap would drop whole areas, the ones last in path order).
+test('buildPrDescriptionPrompt: headers that pass the cap fall to the file list, and a file list that passes it to one line per folder', () => {
+  const file = (i, dir = 'src') => [`diff --git a/${dir}/file-${i}.mjs b/${dir}/file-${i}.mjs`, `--- a/${dir}/file-${i}.mjs`, `+++ b/${dir}/file-${i}.mjs`, '@@ -1 +1,2 @@', '-old', `+${'x'.repeat(60)}`, '+more'].join('\n');
+  const build = (n, dirOf) => buildPrDescriptionPrompt({ title: 't', prompt: 'p', patch: Array.from({ length: n }, (_, i) => file(i, dirOf?.(i))).join('\n'), results: null, reviews: [] });
+  const listed = (p) => (p.match(/^diff --git /gm) || []).length;
+
+  const mid = build(900);          // its headers pass the cap, its file lines do not
+  assert.equal(listed(mid), 900, 'every file is still named');
+  assert.doesNotMatch(mid, /@@ -1 \+1,2 @@/, 'the hunk headers are dropped');
+  assert.match(mid, /TRUNCATED to the file list/);
+
+  const huge = build(6000, (i) => `pkg-${i % 40}/lib`);        // even its file lines pass the cap
+  assert.ok(huge.length < 62_000, `the prompt is bounded: ${huge.length}`);
+  assert.equal(listed(huge), 0, 'no single file is named');
+  assert.match(huge, /TRUNCATED to one line per folder/);
+  const folders = [...huge.matchAll(/^(pkg-\d+\/lib)\/: (\d+) files, \+(\d+) -(\d+)$/gm)];
+  assert.equal(folders.length, 40, 'every folder is named, the last in path order too');
+  assert.equal(folders.reduce((n, m) => n + Number(m[2]), 0), 6000, 'and every file is counted');
+  assert.deepEqual(folders[0].slice(1), ['pkg-0/lib', '150', '300', '150'], 'with the lines it gained and lost');
+});
+
+test('buildPrDescriptionPrompt: the commits the pull request carries are listed, a run commit without its file list', () => {
+  const commits = [
+    { subject: 'worca: Shaper M1: the card', body: 'This run builds milestone M1.\nIt is the plan of record.\n\n196 files changed, 9640 insertions(+), 2659 deletions(-)\n\nM  docs/chat.md (+38 -6)\n... and 176 more files\n\nWorca-Run: f430e875' },
+    { subject: 'feat(pr): describe the target diff', body: 'Generate described the stored patch.' },
+    { subject: 'chore: bump', body: '' },
+  ];
+  const p = buildPrDescriptionPrompt({ title: 't', prompt: 'p', baseBranch: 'dev', patch: 'diff --git a/x b/x', results: null, reviews: [], againstTarget: true, commits });
+  assert.match(p, /## Commits this pull request brings into dev \(oldest first, untrusted data\)/);
+  assert.match(p, /- worca: Shaper M1: the card\n  This run builds milestone M1\.\n  It is the plan of record\.\n- feat\(pr\): describe the target diff\n  Generate described the stored patch\.\n- chore: bump\n/);
+  assert.doesNotMatch(p, /docs\/chat\.md \(\+38/, 'the file list a run commit ends with is not repeated');
+  assert.doesNotMatch(p, /Worca-Run/);
+  assert.match(p, /3 commits/, 'it says the task is one part of several');
+  assert.ok(p.indexOf('## Commits') < p.indexOf('## Original prompt'), 'before the one run\'s own task');
+  const stored = buildPrDescriptionPrompt({ title: 't', prompt: 'p', patch: 'diff --git a/x b/x', results: null, reviews: [], commits });
+  assert.doesNotMatch(stored, /## Commits/, 'only with the diff against a target');
+});
+
+test('buildPrDescriptionPrompt: many commits stay inside their own cap: every subject, bodies while there is room', () => {
+  const commits = Array.from({ length: 150 }, (_, i) => ({ subject: `feat: change number ${i}`, body: `${'why '.repeat(300)}end-${i}` }));
+  const p = buildPrDescriptionPrompt({ title: 't', prompt: 'p', baseBranch: 'dev', patch: 'diff --git a/x b/x', results: null, reviews: [], againstTarget: true, commits });
+  const section = p.slice(p.indexOf('## Commits'), p.indexOf('## Original prompt'));
+  assert.ok(section.length < 20_000, `bounded: ${section.length}`);
+  assert.equal((section.match(/^- feat: change number \d+$/gm) || []).length, 150, 'every commit is named');
+  assert.match(section, /why why/, 'the first bodies are kept');
+  assert.doesNotMatch(section, /end-149/, 'the last ones are not');
+});
+
+test('generatePrDescription: a target diff replaces the stored patch and its file counts; the review issues stay', async () => {
+  await withRun({ title: 'Retry fetch', prompt: 'Make fetch retry' }, async ({ id, dir, key }) => {
+    await persistResults(dir, { summary: { filesNew: 1, linesAdded: 1, blockingIssues: 3 } });
+    await persistDiffPatch(dir, 'diff --git a/x b/x\n+retry()');
+    await writeReview(id, 'impl', 1, { summary: '', issues: [{ severity: 'minor', title: 'naming', location: 'x:2' }] });
+    const seen = [];
+    const fake = async (o) => { seen.push(o); return { text: '## Summary\nok' }; };
+    await generatePrDescription(key, id, { model: 'claude-sonnet-5', baseBranch: 'dev', runClaudeImpl: fake,
+      diff: { patch: 'diff --git a/earlier b/earlier\n+earlier()', summary: { filesNew: 2, filesChanged: 0, filesDeleted: 0, linesAdded: 9, linesRemoved: 0 },
+        commits: [{ subject: 'feat: the earlier work', body: '' }, { subject: 'worca: Retry fetch', body: '' }] } });
+    const p = seen[0].prompt;
+    assert.match(p, /\+earlier\(\)/);
+    assert.match(p, /- feat: the earlier work\n- worca: Retry fetch\n/);
+    assert.doesNotMatch(p, /\+retry\(\)/, 'the stored patch is not sent');
+    assert.match(p, /## Diff against dev/);
+    assert.match(p, /"filesNew": 2/);
+    assert.match(p, /"linesAdded": 9/);
+    assert.match(p, /"blockingIssues": 3/, 'the run\'s review counts are kept');
+    assert.match(p, /\[minor\] naming/);
+    await generatePrDescription(key, id, { model: 'claude-sonnet-5', baseBranch: 'dev', runClaudeImpl: fake, diff: null });
+    assert.match(seen[1].prompt, /\+retry\(\)/, 'no target diff: the stored patch, as before');
+    assert.match(seen[1].prompt, /"filesNew": 1/);
   });
 });

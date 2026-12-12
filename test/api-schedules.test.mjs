@@ -597,3 +597,23 @@ test('GET /api/schedules carries the open "Run after" chains, and drops a chain 
   const settledChains = await get('/api/schedules');
   assert.equal(settledChains.chains.some((c) => c.id === 'p:ch000001'), false);
 });
+
+test('a shaped schedule paused before the upgrade never runs as a plain run: Run now answers the gate\'s sentence (plan 08, C7/C8)', async () => {
+  const rule = { freq: 'daily', time: '03:00', tz: 'UTC' };
+  const made = await (await post('/api/run', { projectDir: dir, prompt: 'Shaped nightly', title: 'Shaped nightly', mock: true, repeat: { rule } })).json();
+  // The old server stored the raw body: `shape` and no workflowId. A person paused it before the upgrade.
+  const db = getDb();
+  const req = JSON.parse(db.prepare('SELECT request FROM schedules WHERE id = ?').get(made.scheduleId).request);
+  delete req.workflowId;
+  db.prepare("UPDATE schedules SET request = ?, status = 'paused' WHERE id = ?").run(JSON.stringify({ ...req, shape: { perspectives: ['product'] } }), made.scheduleId);
+  const { closeOldShaperWork } = await import('../src/core/db.mjs');
+  closeOldShaperWork(db);
+  assert.equal(JSON.parse(db.prepare('SELECT request FROM schedules WHERE id = ?').get(made.scheduleId).request).workflowId, 'wf_shape');
+  const runsBefore = db.prepare('SELECT COUNT(*) AS n FROM pipelines').get().n;
+  const now = await (await post(`/api/schedules/${made.scheduleId}/run-now`)).json();
+  assert.equal(now.status, 'failed');
+  assert.match(now.failReason || '', /The workflow "wf_shape" no longer exists\. Pick another one\./);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM pipelines').get().n, runsBefore, 'no run started');
+  assert.equal(closeOldShaperWork(db), null);
+  await call('DELETE', `/api/schedules/${made.scheduleId}`);
+});

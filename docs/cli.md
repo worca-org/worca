@@ -13,6 +13,11 @@ worca "Add a /search endpoint"     # bare prompt, from inside the project
 # use a markdown brief as the prompt (a relative path is read from the project)
 worca --project /path/to/your/project --file ./brief.md --title "Search feature"
 
+# build a plan that already exists, as written (Auto, or a workflow that takes a plan; Default refuses it):
+# --plan reads a file of the project (relative to this folder), --plan-run a file an ended run left
+worca --project /path/to/your/project --plan plans/billing-page.md --workflow auto
+worca --project /path/to/your/project --plan-run 3f2a9c1e:plans/billing-page.md --workflow auto --prompt "and add the tests"
+
 # let worca pick the workflow for the task (Auto), review the proposal first
 worca --project /path/to/your/project --prompt "Add a /search endpoint" --workflow auto
 

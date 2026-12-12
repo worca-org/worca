@@ -180,12 +180,60 @@ test('AC-3.2 labels: the 400 text names the visible label', async () => {
   assert.match(await msg({ network: { login: { domain: 'ACME', user: '', password: 'pw' } } }), /^“User name”/);
 });
 
-test('access.copilot.accountType ghe-com without a host is a field error naming access.copilot', async () => {
+test('access.copilot GHE.com tenant: a missing or invalid host names the host field and writes nothing', async () => {
   seed({});
   const { deps, writes } = fakeDeps();
-  await assert.rejects(planSetupApply({ access: { copilot: { accountType: 'ghe-com' } } }, deps),
-    (e) => e instanceof SetupFieldError && e.field === 'access.copilot.accountType' && !/enterpriseHost/.test(e.message));   // the internal key never reaches the person
+  const refusal = async (copilot) => { try { await planSetupApply({ access: { copilot } }, deps); } catch (e) { assert.ok(e instanceof SetupFieldError, String(e)); return [e.field, e.message]; } return null; };
+  const missing = ['access.copilot.enterpriseHost', '“GitHub Copilot · GHE.com host” is needed for a GHE.com tenant, like acme.ghe.com.'];
+  assert.deepEqual(await refusal({ accountType: 'ghe-com' }), missing);                  // the internal key never reaches the person
+  assert.deepEqual(await refusal({ accountType: 'ghe-com', enterpriseHost: '' }), missing);
+  for (const enterpriseHost of ['github.com', 'ghe.com', 'acme.ghe.com/path', 'http://acme.ghe.com', 7]) {
+    assert.deepEqual(await refusal({ accountType: 'ghe-com', enterpriseHost }),
+      ['access.copilot.enterpriseHost', '“GitHub Copilot · GHE.com host” must be a GHE.com host like acme.ghe.com, with no path, port or credentials.'], String(enterpriseHost));
+  }
+  assert.equal((await refusal({ accountType: 'business', enterpriseHost: 'acme.ghe.com' }))[0], 'access.copilot.enterpriseHost', 'a host belongs to a tenant only');
   assert.deepEqual(writes, []);
+});
+
+test('access.copilot GHE.com tenant: Apply stores the account type and the normalised host; the same values write nothing', async () => {
+  seed({});
+  const { deps, writes } = fakeDeps();
+  await applyAll({ access: { copilot: { accountType: 'ghe-com', enterpriseHost: ' https://ACME.ghe.com/ ' } } }, deps);
+  assert.deepEqual(read().providers.copilot, { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' });
+  assert.deepEqual(writes, [['providers']]);
+  // The host alone moves a saved tenant; the same host again is no change.
+  await applyAll({ access: { copilot: { enterpriseHost: 'other.ghe.com' } } }, deps);
+  assert.equal(read().providers.copilot.enterpriseHost, 'other.ghe.com');
+  const plan = await planSetupApply({ access: { copilot: { enterpriseHost: 'https://other.ghe.com' } } }, deps);
+  assert.deepEqual(plan.written, []);
+});
+
+test('access.copilot: Apply never moves a stored sign-in to another GitHub host (400, nothing written)', async () => {
+  const onTenant = { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubToken: 'gho_test', login: 'ada' };
+  const onGithub = { accountType: 'individual', githubToken: 'gho_test', login: 'ada' };
+  for (const [stored, copilot, was] of [
+    [onTenant, { accountType: 'business', signIn: true }, 'acme.ghe.com'],
+    [onTenant, { enterpriseHost: 'other.ghe.com' }, 'acme.ghe.com'],
+    [onGithub, { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' }, 'github.com'],
+  ]) {
+    seed({ providers: { copilot: stored } });
+    const { deps, writes } = fakeDeps();
+    await assert.rejects(planSetupApply({ access: { copilot }, work: { pipelineCostLimitUsd: 7 } }, deps), (e) => {
+      assert.ok(e instanceof SetupFieldError, String(e));
+      assert.deepEqual([e.field, e.code, e.message], ['access.copilot', 'COPILOT_HOST_MOVE',
+        `GitHub Copilot is signed in on ${was}, and Apply never signs you out. To use another GitHub host, press Sign in with GitHub on Model access.`]);
+      return true;
+    });
+    assert.deepEqual(writes, []);
+    assert.deepEqual(read().providers.copilot, stored);
+  }
+  // The same host keeps the sign-in: another plan, or the saved tenant typed another way.
+  for (const [stored, copilot] of [[onGithub, { accountType: 'business' }], [onTenant, { accountType: 'ghe-com', enterpriseHost: 'https://ACME.ghe.com/' }]]) {
+    seed({ providers: { copilot: stored } });
+    const { deps } = fakeDeps();
+    await applyAll({ access: { copilot } }, deps);
+    assert.equal(read().providers.copilot.githubToken, 'gho_test');
+  }
 });
 
 test('access.copilot ghe-com with enterpriseHost: stored normalized in the one write; signIn verifies after it', async () => {
@@ -227,7 +275,7 @@ test('access.copilot.enterpriseHost refusals: a bad host and a host without ghe-
   assert.equal(readFileSync(settingsPath(), 'utf8'), before);
 });
 
-test('a ghe-com apply on the saved tenant keeps the sign-in; another tenant drops token and login in the same write', async () => {
+test('a ghe-com apply on the saved tenant keeps the sign-in; another tenant is refused, so the sign-in is never dropped', async () => {
   const signedIn = { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubToken: 'gho_test', login: 'ada' };
   seed({ providers: { copilot: signedIn } });
   const same = fakeDeps();
@@ -238,9 +286,10 @@ test('a ghe-com apply on the saved tenant keeps the sign-in; another tenant drop
   assert.deepEqual(same.calls, ['copilot-signin']);
 
   const other = fakeDeps();
-  await applyAll({ access: { copilot: { accountType: 'ghe-com', enterpriseHost: 'globex.ghe.com', signIn: true } } }, other.deps);
-  assert.deepEqual(other.writes, [['providers']]);
-  assert.deepEqual(read().providers.copilot, { accountType: 'ghe-com', enterpriseHost: 'globex.ghe.com' });
+  await assert.rejects(planSetupApply({ access: { copilot: { accountType: 'ghe-com', enterpriseHost: 'globex.ghe.com', signIn: true } } }, other.deps),
+    (e) => e instanceof SetupFieldError && e.code === 'COPILOT_HOST_MOVE');
+  assert.deepEqual(other.writes, []);
+  assert.deepEqual(read().providers.copilot, signedIn);
 });
 
 test('AC-3.3: one write, one ordered result per side effect', async () => {
@@ -700,6 +749,18 @@ test('commit refuses when a written key changed on disk since plan', async () =>
   await assert.rejects(commitSetupPlan(plan, deps), (e) => e instanceof SetupConflictError && e.keys[0] === 'pipelineCostLimitUsd');
   assert.deepEqual(writes, []);
   assert.equal(read().pipelineCostLimitUsd, 9);
+});
+
+test('commit refuses a host move planned while signed out once a Copilot sign-in landed since plan, so Apply drops no sign-in', async () => {
+  seed({ providers: { copilot: { accountType: 'individual' } } });
+  const { deps, writes } = fakeDeps();
+  const plan = await planSetupApply({ access: { copilot: { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' } } }, deps);
+  assert.deepEqual(plan.written, ['providers']);                 // nobody was signed in at plan, so the move was allowed
+  const signedIn = { accountType: 'individual', githubToken: 'gho_test', login: 'ada' };
+  seed({ providers: { copilot: signedIn } });                    // a device sign-in in another tab finished in between
+  await assert.rejects(commitSetupPlan(plan, deps), (e) => e instanceof SetupConflictError && e.keys[0] === 'providers');
+  assert.deepEqual(writes, []);
+  assert.deepEqual(read().providers.copilot, signedIn);
 });
 
 test('label pins: provider labels match Models › Providers, login labels match the card', async () => {
