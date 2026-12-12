@@ -2,7 +2,7 @@
 name: schedule-editor-roundtrip-traps
 description: When editing or reviewing a schedule editor (New schedule dialog, schedule sheet): stored rules a no-op Save rewrites, and guards the sheet held with no test
 paths: ui/public/scheduled-runs/schedule-dialog.mjs, ui/public/scheduled-runs/schedule-dialog-words.mjs, ui/public/schedule-sheet.mjs
-updated: 2026-12-12T05:40:17.684Z
+updated: 2026-12-12T05:43:13.988Z
 author: Denislav Prinov
 ---
 
@@ -34,7 +34,8 @@ to 0, but `materializeNext` passes `firedCount: s.runsCount` (`scheduler.mjs:972
 ends it for good while the pills promise 3 starts (the Ends count field seeds to 10). Seen in the dialog, the checkpoint
 sheet and the Chat edit (`schedule-spec.mjs:262`). Any client or Chat check of an edited series must take the series'
 `runsCount` (the page has it: `schedule-model.mjs` "Runs so far"); new schedules use 0. Kill row: `runsCount: 12`,
-Ends after 10 refuses, after 20 submits.
+Ends after 10 refuses, after 20 submits. Fixed in the dialog in fix cycle 2 (`editSeries` seeds `initial.runsCount`;
+the dialog's `firedCount`, edit mode only, feeds `hasFutureRun` and `firstStarts`); the Chat edit still has the gap.
 
 Also unpinned at the checkpoint too (green there and now): the time-zone line's Change, `maxFailures` range guard,
 the sync `pick !== ''` arm. Unpinned in the dialog only: Cancel/Close while a submit is out (only Escape is pinned),
