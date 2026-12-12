@@ -225,14 +225,6 @@ function kept(tpl, text) {
   return n / want.size;
 }
 
-/** Fixed text: a section of FIXED_MIN_WORDS words or more, with no placeholder, guidance comment, empty issue
- *  reference or checklist. */
-function isFixed(body) {
-  const t = body.join('\n');
-  return words(t).size >= FIXED_MIN_WORDS && !t.includes('<!--')
-    && !body.some((l) => CHECK_ITEM.test(l) || EMPTY_ISSUE_LINE.test(l) || /^[ \t]*[-*][ \t]*$/.test(l));
-}
-
 /** A template section as inserted when the draft dropped it: no comments (a line that held only one goes), no empty
  *  references, code kept as it is. */
 function insertedSection(t) {
@@ -425,11 +417,67 @@ function holdChecklist(draft, tpl) {
     states: [...draft.states.slice(0, lo), ...out.states, ...draft.states.slice(hi + 1)] };
 }
 
+const TABLE_ROW = /^[ \t]*\|/;
+
+/** The paragraphs of a body: runs of text lines that are not blank, a list line, a table row or a comment's start or
+ *  end; a line `skip` names is none. */
+function paragraphs({ lines, states }, skip = () => false) {
+  const out = [];
+  let cur = null;
+  lines.forEach((l, i) => {
+    const prose = states[i] === 'text' && l.trim() && !LIST_LINE.test(l) && !TABLE_ROW.test(l)
+      && !l.includes('<!--') && !l.includes('-->') && !skip(i);
+    if (!prose) { cur = null; return; }
+    if (cur) cur.end = i;
+    else out.push(cur = { start: i, end: i });
+  });
+  return out.map((p) => ({ ...p, text: lines.slice(p.start, p.end + 1).join('\n') }));
+}
+
+/**
+ * A section body's fixed text held to the template's (pure; `draft`, `tpl`: { lines, states }). A template paragraph
+ * of FIXED_MIN_WORDS words or more, outside its checklist and without an empty issue reference, is fixed. The draft
+ * paragraph that keeps most of its words (60% or more) takes its exact lines, but only when every word of the draft
+ * paragraph is one of the template paragraph's: a paragraph the model added words to stays as written.
+ */
+function holdFixedText(draft, tpl) {
+  const units = checklistUnits(tpl);
+  const inBlock = (i) => units.length > 0 && i >= units[0].start && i <= units[units.length - 1].end;
+  const fixed = paragraphs(tpl, inBlock).filter((p) => words(p.text).size >= FIXED_MIN_WORDS
+    && !tpl.lines.slice(p.start, p.end + 1).some((l) => EMPTY_ISSUE_LINE.test(l)));
+  if (!fixed.length) return draft;
+  const own = paragraphs(draft);
+  const used = new Set();
+  const restore = [];
+  for (const f of fixed) {
+    let best = null;
+    let score = WORD_MATCH;
+    for (const p of own) {
+      if (used.has(p)) continue;
+      const k = kept(f.text, p.text);
+      if (k >= score && (!best || k > score)) { best = p; score = k; }
+    }
+    if (!best) continue;
+    used.add(best);
+    const want = words(f.text);
+    if ([...words(best.text)].every((w) => want.has(w))) restore.push({ p: best, f });
+  }
+  const out = { lines: [...draft.lines], states: [...draft.states] };
+  for (const { p, f } of restore.sort((a, b) => b.p.start - a.p.start)) {
+    const n = f.end - f.start + 1;
+    out.lines.splice(p.start, p.end - p.start + 1, ...tpl.lines.slice(f.start, f.end + 1));
+    out.states.splice(p.start, p.end - p.start + 1, ...Array(n).fill('text'));
+  }
+  return out;
+}
+
 /**
  * The model's `text` held to `template` (pure): every template section is present (a dropped one comes back where
- * the template has it, without its guidance comments), each template checklist is exactly the template's items with
- * the draft's ticks, and fixed text the draft kept (contributor terms, say) is restored verbatim. A section the
- * model filled in with its own words is left alone. No template: `text` unchanged.
+ * the template has it, without its comments), fixed text the draft kept without adding words (contributor terms,
+ * say) is restored verbatim (holdFixedText), then each template checklist is the template's items with the draft's
+ * ticks (holdChecklist). A section the model filled in with its own words is left alone. Nothing inside a comment or
+ * a code fence counts as structure. A block left open is not closed here (closeOpenBlocks). No template: `text`
+ * unchanged.
  */
 export function enforceTemplate(text, template) {
   if (!template) return text;
@@ -445,8 +493,7 @@ export function enforceTemplate(text, template) {
       return;
     }
     at = out.sections.indexOf(s) + 1;
-    if (checklistUnits(t).length) Object.assign(s, holdChecklist(s, t));
-    else if (isFixed(t.lines) && kept(t.lines.join('\n'), s.lines.join('\n')) >= WORD_MATCH) s.lines = [...t.lines];
+    Object.assign(s, holdChecklist(holdFixedText(s, t), t));
   });
   return joinSections(out);
 }

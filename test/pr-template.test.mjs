@@ -321,3 +321,44 @@ test('enforceTemplate: an item that starts another, one text in two groups, rewo
   assert.equal(enforceTemplate('## Checklist\nNothing to check.\n\n## Next\nx', '## Checklist\n**Code**\n- [ ] A\n\n**Docs**\n- [ ] B\n\n## Next\n'),
     '## Checklist\nNothing to check.\n- [ ] A\n\n**Docs**\n- [ ] B\n\n## Next\nx');
 });
+
+// ── Fixed text: restored per paragraph, and only when the model added no word of its own ──
+
+const G = 'Please include a summary of the change and which issue is fixed. Please also include relevant motivation and context. List any dependencies that are required for this change.';
+const TERMS = 'By opening this pull request, you accept the DCO for this contribution, confirm your right to submit it under the license, and take responsibility for it.';
+const SHORT = 'By opening this PR, you accept DCO 1.1 for this contribution, confirm that you have the right to submit it under the MIT license, and take responsibility for it, including any AI-generated content.';
+
+test('enforceTemplate: guidance prose the model kept does not delete what it added', () => {
+  const tpl = `## Description\n${G}\n`;
+  for (const draft of [
+    `## Description\n${G}\n\nAdds retries to the HTTP client with backoff.\n`,
+    `## Description\n${G}\nAdds retries to the HTTP client with backoff.\n`,
+    '## Description\nAdds retries to the HTTP client with backoff.\n',
+  ]) assert.equal(enforceTemplate(draft, tpl), draft);
+});
+
+test('enforceTemplate: a list of options is not fixed text', () => {
+  const tpl = '## Type of change\n- Bug fix (non-breaking change which fixes an issue)\n- New feature (non-breaking change which adds functionality)\n- Breaking change (fix or feature that would cause existing functionality to not work as expected)\n';
+  const draft = '## Type of change\n- Bug fix (non-breaking change which fixes an issue)\n- Breaking change (fix or feature that would cause existing functionality to not work as expected)\n';
+  assert.equal(enforceTemplate(draft, tpl), draft);
+});
+
+test('enforceTemplate: fixed text and a checklist in one section are both held', () => {
+  assert.equal(enforceTemplate('## Checklist\n- [x] Tests\n- [x] Made up\n\nBy opening this PR you accept the DCO for your contribution, confirm the right to submit it under the license, and take responsibility.',
+    `## Checklist\n- [ ] Tests\n\n${TERMS}\n`), `## Checklist\n- [x] Tests\n\n${TERMS}`);
+});
+
+test('enforceTemplate: the repo\'s own template, filled, comes out unchanged; trimmed terms come back word for word', () => {
+  const filled = REPO_TPL.replace(/<!--.*?-->\n?/g, '').replace('Closes #\n', 'Closes #42\n')
+    .replace('## Changes\n-\n', '## Changes\n- Adds the retry loop to the HTTP client\n').replace('- [ ] Base branch', '- [x] Base branch');
+  assert.equal(enforceTemplate(filled, REPO_TPL), filled);
+  const terms = REPO_TPL.slice(REPO_TPL.indexOf('By opening')).trimEnd();
+  assert.equal(enforceTemplate(filled.replace(terms, SHORT), REPO_TPL), filled);
+  const signed = filled.replace(terms, `${terms}\nThis PR was drafted by Worca.`);
+  assert.equal(enforceTemplate(signed, REPO_TPL), signed);
+});
+
+test('enforceTemplate: terms paraphrased and extended in one paragraph stay as the model wrote them', () => {
+  const draft = `## Contributor terms\n\n${SHORT} Drafted by Worca for the reviewer.\n`;
+  assert.equal(enforceTemplate(draft, REPO_TPL.slice(REPO_TPL.indexOf('## Contributor terms'))), draft);
+});
