@@ -156,8 +156,6 @@ const api = async (p, opt) => {
 // Marking it seen is the only onboarding flag the proof touches; the sidebar pill stays and
 // is sampled with the rail like any other row.
 await api('/api/onboarding', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ welcomeSeen: true }) });
-// The worca-level welcome is a second boot-time dialog (it would take focus from the page under test).
-await api('/api/worca-level/ack', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ what: 'welcome' }) });
 
 // ---- chrome + cdp ------------------------------------------------------------
 profile = await mkdtemp(path.join(tmpdir(), 'worca-theme-profile-'));
@@ -574,9 +572,9 @@ const states = [
     await cdp('Fetch.enable', { patterns: [{ urlPattern: '*/api/team-metrics/scopes*', requestStage: 'Request' }, { urlPattern: '*/api/team-metrics?*', requestStage: 'Request' }] });
     await go('team-metrics');
     await until(`document.querySelector('#tm-body table.tm-tbl')`, 'the team metrics tables');
-    // By person too: the leaderboard card is on screen (and remembered, so layout-widths reloads onto it).
+    // By person too: the By actor card is on screen (and remembered, so layout-widths reloads onto it).
     await ev(`document.querySelector('#tm-view [data-tm-view="person"]').click();0`);
-    await until(`document.querySelector('#tm-body .tm-lb')`, 'the leaderboard');
+    await until(`document.querySelector('#tm-body .tm-breakdown')`, 'the By actor card');
   }],
   // The five slice-2 pages and the seven slice-3 pages at 290 / 375 / 1440 (R-qa-2), and the fresh loads (R-qa-3).
   ['layout-widths', async () => {
@@ -590,7 +588,10 @@ const states = [
         await waitEvent('Page.loadEventFired');
         await until('window.__np && window.__np.getRun', 'app boot');
         await until(`document.querySelector('[data-view=${JSON.stringify(view)}]:not(.hidden)')`, `view ${page}`);
-        if (page === 'team-metrics') await until(`document.querySelector('#tm-body .tm-lb')`, 'the leaderboard');   // By person is the remembered view
+        if (page === 'team-metrics') {   // By person is the remembered view
+          await until(`document.querySelector('#tm-view [data-tm-view="person"][aria-pressed="true"]')`, 'By person');
+          await until(`document.querySelector('#tm-body .tm-breakdown')`, 'the By actor card');
+        }
         await sleep(400); await ev(READY); await freeze(page);
         const m = await ev(`(() => { const d = document.scrollingElement; const main = document.querySelector('.main');
           return { doc: [d.scrollWidth, d.clientWidth], main: [main.scrollWidth, main.clientWidth] }; })()`);

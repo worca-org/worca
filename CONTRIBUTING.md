@@ -282,7 +282,7 @@ graduate and remove one: [`docs/feature-flags.md`](docs/feature-flags.md).
   `Closes #123`, or `Refs #123` when the issue should stay open. No issue yet? Open one
   and say what the change is for. The **Linked issue** check fails without it, and it is required to merge; a
   maintainer can add the `no-issue` label for a PR that needs none (a typo fix, a release).
-- Area labels (`area:chat`, `area:runs`, `area:shaper`, …) are added automatically from the
+- Area labels (`area:chat`, `area:runs`, `area:requirements`, …) are added automatically from the
   feature folders the PR touches. The mapping is the `AREAS` list in
   [`.github/scripts/pr-context.cjs`](.github/scripts/pr-context.cjs).
 - Branch from `dev`, open the PR with **base `dev`**.

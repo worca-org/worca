@@ -15,7 +15,6 @@ import { ROLE_LABELS, MODEL_ROLES, ROLE_HARNESSES, isCliDecides, decidesLabel } 
 import { CHAT_ENGINE_NAMES, engineLabel } from '../../src/shared/engine-switch.mjs';
 import { UPSTREAM_TIMEOUTS } from '../../src/shared/proxy-timeouts.mjs';
 import { claudeCheckedWhere } from '../../src/shared/claude-sign-in.mjs';
-import { WORCA_LEVEL_COUNT } from '../../src/shared/worca-levels.mjs';
 import { whereAgentsRunSection, EXEC_ENV_CHOICES } from './setup-where-agents-run.mjs';
 import { vaultChoiceSection } from './setup-vault-choice.mjs';
 
@@ -381,9 +380,7 @@ const CHECK_BADGE = Object.freeze({ ok: ['green', 'OK'], warn: ['amber', 'Check'
 const STATE_BADGE = Object.freeze({ ok: ['green', 'Done'], failed: ['red', 'Failed'], skipped: ['grey', 'Skipped'], refused: ['amber', 'Refused'] });
 const COPILOT_PLANS = Object.freeze([['individual', 'Individual'], ['business', 'Business'], ['enterprise', 'Enterprise'], ['ghe-com', 'GHE.com tenant']]);
 const TIMEOUTS = Object.freeze([['connectMs', 'Connect timeout (s)'], ['authMs', 'Login timeout (s)'], ['idleMs', 'Idle timeout (s)']]);
-const LEVEL_HINT = 'Finish to earn your first level.';
-const NO_PROVIDER_LINE = 'Sign in to a model provider to earn your first level.';
-const SHOWN_KEY = 'worca-level:shown-in-session';
+const NO_PROVIDER_LINE = 'Sign in to a model provider to start running.';
 const LOST = 'Worca lost track of this setup. Check the rows, then go back to review.';
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]';
 
@@ -409,14 +406,13 @@ function paintApplyRows(doc, list, results, done) {
  * policy home a 'team' entry reviews (the account-menu notice).
  * onClose(how, { applied, next, readyShown }): how is 'later' (Skip all / Cancel / Close / Discard) or 'done' (the ready screen's button);
  * `applied` is true when the dialog saved something (an Apply, or the network apply on Next); `next` is a hash to go to
- * (the earned ready screen's "Start your first run"); `readyShown` is true once a ready screen has painted; `finishing` is true while its facts are still being asked (Setup is finished, the screen is not up yet).
- * deps.levelIndex(): the held level (0 none, null view not loaded). deps.finishSetup(): the ready screen's facts, or null.
+ * (the ready screen's "Start your first run"); `readyShown` is true once a ready screen has painted; `finishing` is true while its facts are still being asked (Setup is finished, the screen is not up yet).
+ * deps.finishSetup(): the ready screen's facts (`{ missing }`), or null.
  * Returns { onFrame(msg), goTo(step), close() }; goTo is a no-op on Apply and switches Copilot on for 'access'.
  */
 export function openSetupAssistant({ doc = globalThis.document, fetchJson = defaultFetchJson, entry = 'first', step = 'check', team: teamHome = null, onClose = () => {}, now = () => Date.now(),
   deps = {},
   timers = { setTimeout: (f, ms) => doc.defaultView.setTimeout(f, ms), clearTimeout: (t) => doc.defaultView.clearTimeout(t) } } = {}) {
-  const levelIndex = typeof deps.levelIndex === 'function' ? deps.levelIndex : () => null;
   const finishSetup = typeof deps.finishSetup === 'function' ? deps.finishSetup : async () => null;
   const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const btn = (text, cls, on) => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', on); return b; };
@@ -441,11 +437,10 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     readyWait: false, ready: null, readyShown: false, applied: false, viaApply: false };
 
   const stepOf = el('span', 'sa-step-of'); const title = el('h2', null); title.id = 'setup-title'; const sub = el('p', 'sa-sub');
-  const levelHint = el('p', 'hint sa-level-hint', LEVEL_HINT); levelHint.hidden = true;
   // One segment per step, above "Step N of 7". Decorative: the step line says the same to a screen reader.
   const progress = el('div', 'sa-progress'); progress.setAttribute('aria-hidden', 'true');
   for (const s of SETUP_STEPS) { const seg = el('span', 'sa-progress-seg'); seg.dataset.step = s.id; seg.title = s.label; progress.append(seg); }
-  const head = el('div', 'card-head'); head.append(progress, levelHint, stepOf, title, sub);
+  const head = el('div', 'card-head'); head.append(progress, stepOf, title, sub);
   const body = el('div', 'sa-step'); const status = el('small', 'hint sa-status'); status.setAttribute('role', 'status');
   const actions = el('div', 'confirm-actions');
   const card = el('div', 'card setup-card'); card.append(head, body, status, actions);
@@ -523,8 +518,6 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     const pick = (v) => (typeof v === 'string' ? v : v[entry === 'first' ? 'first' : 'other']);
     title.textContent = S.step === 'apply' ? (S.done ? (S.done.ok ? 'Worca is ready' : 'Setup stopped') : 'Setting up Worca…') : TITLES[S.step];
     sub.textContent = pick(SUBTITLES[S.step]);
-    const held = levelIndex();
-    levelHint.hidden = S.step === 'apply' || !(held === 0 || (held === null && entry === 'first'));
   }
 
   // ── small builders ──
@@ -1045,37 +1038,18 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     if (S.readyShown) paintReady();
   }
 
-  const earnedReady = () => S.ready?.earned === true && !!S.ready.level;
-  /** The last screen: the level just earned, or the one thing still missing, or nothing for someone who holds a level. */
+  /** The last screen: the one thing still missing (no model provider signed in), or nothing. */
   function paintReady() {
     const r = S.ready; if (!r) return;
-    if (earnedReady()) {
-      const block = el('div', 'sa-ready'); const avatar = el('img', 'sa-ready-avatar'); avatar.alt = ''; avatar.width = 56; avatar.height = 56;
-      if (typeof r.level.avatar === 'string' && r.level.avatar) avatar.setAttribute('src', r.level.avatar);
-      if (Number.isFinite(r.level.hue)) avatar.style.setProperty('--wl-hue', String(r.level.hue));
-      const text = el('div', 'sa-ready-text');
-      text.append(el('div', 'sa-ready-level', `${r.level.name} · Level ${r.level.index} of ${WORCA_LEVEL_COUNT}`));
-      const needs = Array.isArray(r.nextNeeds) ? r.nextNeeds.filter((n) => typeof n === 'string' && n) : [];
-      if (r.nextName && needs.length) text.append(el('div', 'hint sa-ready-next', `${r.nextName} needs: ${needs.join(' and ')}`));
-      block.append(avatar, text); body.append(block);
-    } else if (r.earned !== true && Array.isArray(r.missing) && r.missing.includes('provider')) {
-      body.append(el('p', 'sa-ready-missing', NO_PROVIDER_LINE));
-    }
+    if (Array.isArray(r.missing) && r.missing.includes('provider')) body.append(el('p', 'sa-ready-missing', NO_PROVIDER_LINE));
   }
-  /** Painting the earned screen is what acknowledges the Curious celebration: every way out leaves none queued. */
-  function ackCurious() {
-    try { doc.defaultView.sessionStorage.setItem(SHOWN_KEY, '1'); } catch { /* storage blocked: the acknowledgement below still holds */ }
-    let tz; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { tz = undefined; }
-    void call('/api/worca-level/ack', { method: 'POST', body: { what: 'celebration', index: 1, tz } });
-  }
-  /** Setup is done (an Apply finished OK, or Finish with nothing to apply): ask for the level, then paint the ready screen. */
+  /** Setup is done (an Apply finished OK, or Finish with nothing to apply): ask for what is still missing, then paint the ready screen. */
   async function showReady(applied, viaApply) {
     S.applied = applied; S.viaApply = viaApply; S.readyWait = true; paint();
     let r = null;
     try { r = await finishSetup(); } catch { r = null; }      // a failed read is a plain ready screen, never a stuck dialog
     if (closed) return;
     S.readyWait = false; S.ready = r && typeof r === 'object' ? r : null; S.readyShown = true;
-    if (earnedReady()) ackCurious();
     paint();
   }
 
@@ -1084,14 +1058,14 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = defa
     const first = idx() === 0;
     if (S.step === 'apply') {
       if (S.done?.ok && S.readyShown) {
-        const earned = earnedReady();
-        if (S.viaApply && !(earned && entry === 'first')) {     // a Finish with nothing to apply has no new setup to share
+        const firstRun = entry === 'first' && !!S.ready && !(S.ready.missing || []).includes('provider');   // the first finished setup with a provider signed in
+        if (S.viaApply && !firstRun) {     // a Finish with nothing to apply has no new setup to share
           const share = btn('Share as team setup', 'btn btn-quiet sa-share', () => { void shareDraft(); });
           share.disabled = S.sharing;                              // one draft at a time (ux-1-5)
           actions.append(share);
         }
-        actions.append(btn(earned ? 'Start your first run' : 'Continue', 'btn btn-primary sa-continue',
-          () => teardown('done', { applied: S.applied, next: earned ? '#new' : undefined })));
+        actions.append(btn(firstRun ? 'Start your first run' : 'Continue', 'btn btn-primary sa-continue',
+          () => teardown('done', { applied: S.applied, next: firstRun ? '#new' : undefined })));
       } else if (S.done?.ok) {
         // finishSetup is being asked: no button until the screen knows what it says
       } else if (S.done) {

@@ -41,6 +41,9 @@ export const TICKET_STATUSES = ['scheduled', 'firing', 'fired', 'canceled', 'ski
 /** An after-ticket's run_at until its gate opens: an older build's dueTickets never sees it (spec D11). */
 export const AFTER_RUN_AT = '9999-12-31T00:00:00.000Z';
 export const AFTER_POLICIES = ['done', 'any'];
+/** What a ticket may store (plan 04 C2): the HTTP doors keep checking AFTER_POLICIES, so only core writes `hold` (a run
+ *  sequence's later members). Under hold a bad or gone run before keeps the ticket waiting instead of missing it. */
+export const TICKET_AFTER_POLICIES = Object.freeze([...AFTER_POLICIES, 'hold']);
 const AFTER_KINDS = ['ticket', 'pipeline'];
 /** Ticket states that still occupy their schedule's single "next occurrence" slot. */
 const OPEN_TICKET = ['scheduled', 'firing'];
@@ -53,7 +56,7 @@ export const LATE_NOTICE_MS = 5 * 60_000;
 /** Pipeline statuses under which a previous occurrence still counts as overlapping. */
 const LIVE_PIPELINE = ['created', 'starting', 'running', 'pausing'];
 /** A fired ticket whose pipeline id is not known yet counts as live this long. */
-const FIRED_UNKNOWN_LIVE_MS = 3 * 60_000;
+export const FIRED_UNKNOWN_LIVE_MS = 3 * 60_000;
 export const TICKET_RETENTION_DAYS = 30;
 /** Another host's owner is trusted while it keeps touching its ticket. */
 const FOREIGN_OWNER_FRESH_MS = 2 * 60_000;
@@ -97,7 +100,7 @@ export function summarizeRequest(req) {
     mock: !!r.mock,
     extras: Array.isArray(r.internal?.extrasPaths) ? r.internal.extrasPaths.length : 0,
     ...(r.sameAsSource === true ? { sameAsSource: true } : {}),
-    ...(r.pr && typeof r.pr === 'object' ? { pr: { open: r.pr.open ?? null, slices: r.pr.slices ?? null } } : {}),
+    ...(r.pr && typeof r.pr === 'object' ? { pr: { open: r.pr.open ?? null } } : {}),
   };
 }
 
@@ -255,7 +258,7 @@ export function createTicket({
     normPolicy(ifMissed, MISSED_POLICIES, 'run'), normGrace(graceMin), ownerPid, ownerPid != null ? (ownerHost || hostname()) : null,
     askThreadId, askCardId, forced ? 1 : 0,
     // A resume continues on its own branch: never "from the previous run's branch".
-    chained ? chained.kind : null, chained ? chained.id : null, normPolicy(afterPolicy, AFTER_POLICIES, 'done'), chained && sourceFromPrevious && !resumePipelineId ? 1 : 0,
+    chained ? chained.kind : null, chained ? chained.id : null, normPolicy(afterPolicy, TICKET_AFTER_POLICIES, 'done'), chained && sourceFromPrevious && !resumePipelineId ? 1 : 0,
     resumePipelineId ? resumePipelineId.trim() : null, presetId || null, ts, ts, byOf(createdBy), byOf(createdBy));
   return getTicket(id);
 }
@@ -331,7 +334,7 @@ export function updateTicket(id, { runAtMs, ifMissed, graceMin, after, afterPoli
   // A policy only rides with (or on) a predecessor. On a move to a time it is dropped, never pushed:
   // a second `after_policy = ?` in the same SET would win over the reset above (SQLite keeps the LAST
   // assignment of a repeated column), and the stale `any` the reset exists to clear would survive.
-  if (afterPolicy !== undefined && !Number.isFinite(runAtMs) && AFTER_POLICIES.includes(afterPolicy)) { sets.push('after_policy = ?'); args.push(afterPolicy); }
+  if (afterPolicy !== undefined && !Number.isFinite(runAtMs) && TICKET_AFTER_POLICIES.includes(afterPolicy)) { sets.push('after_policy = ?'); args.push(afterPolicy); }
   if (sourceFromPrevious !== undefined && !t.resumePipelineId && (chained || (t.after && !Number.isFinite(runAtMs)))) { sets.push('source_from_previous = ?'); args.push(sourceFromPrevious ? 1 : 0); }
   if (ifMissed !== undefined) { sets.push('if_missed = ?'); args.push(normPolicy(ifMissed, MISSED_POLICIES, t.ifMissed)); }
   if (graceMin !== undefined) { sets.push('grace_min = ?'); args.push(normGrace(graceMin, t.graceMin)); }
@@ -720,7 +723,7 @@ export function stackedPrBaseOf(pipelineId, chain) {
 // ── run progress: chains (spec 2026-10-14 run-progress P8) ───────────────────
 
 const CHAIN_TICKET_SQL = 'SELECT id, title, status, after_kind, after_id, pipeline_id, resume_pipeline_id, source_from_previous, project_key, project_dir, workspace_id, created_at FROM scheduled_runs';
-const CHAIN_PIPELINE_SQL = 'SELECT id, title, status, target, project_key, workspace_key, branch, pr_url, pr_state, archived_at, started_at, updated_at, resume_point IS NOT NULL AS resumable FROM pipelines WHERE id = ?';
+const CHAIN_PIPELINE_SQL = 'SELECT id, title, status, target, project_key, workspace_key, branch, pr_url, pr_state, pr_base, archived_at, started_at, updated_at, resume_point IS NOT NULL AS resumable FROM pipelines WHERE id = ?';
 const WAITING_TICKET = new Set(['scheduled', 'firing']);
 const PR_URL_RE = /^https:\/\/\S+$/i;   // the expander makes it a link: never a javascript:/data: href
 
@@ -747,8 +750,9 @@ function chainStillShipping(members, now) {
  * branch whole. A link whose predecessor ticket was purged starts its own chain; a hand-made cycle
  * has no root and is never listed. Only a link that starts on the previous run's branch (source_from_previous) joins
  * a chain (#1096): a timing-only wait starts its own chain, and that root member says what it waits for. Read-only.
- * Member: { ticketId, pipelineId, title, state: done|current|waiting|failed, prUrl, prState, archived, historyKey, projectKey,
- * workspaceId, projectDir, after }; the root also has waitsFor: { title } | null.
+ * Member: { ticketId, pipelineId, title, state: done|current|waiting|failed, prUrl, prState, prBase?, archived, historyKey, projectKey,
+ * workspaceId, projectDir, after }; the root also has waitsFor: { title } | null. A chain without a fork also has
+ * `source`, the branch its first run started from.
  * `keepDone: 'all'` keeps every all-done chain (the ship route's lookup; its own checks say what is left to ship).
  * @param {{isLive?: (q:{id:string, pipelineId:string|null}) => boolean, keepDone?: boolean|'all', now?: number}} [opts]
  * @returns {Array<{id:string, title:string|null, members:object[]}>}
@@ -798,6 +802,7 @@ export function runChains({ isLive = null, keepDone = false, now = Date.now() } 
     const title = (pt && pt.title) || (row && row.title) || null;
     return title ? { title } : null;
   };
+  const sources = new Map();   // node key → the branch its run started from
   const member = (n) => {
     const t = n.ticket;
     const row = n.pipelineId ? db.prepare(CHAIN_PIPELINE_SQL).get(n.pipelineId) || null : null;
@@ -816,12 +821,15 @@ export function runChains({ isLive = null, keepDone = false, now = Date.now() } 
     else state = 'failed';                              // canceled | skipped | failed | missed
     const projectKey = (row && row.target === 'project' ? row.project_key : null) || (t && t.project_key) || null;
     const branch = row && row.target === 'project' ? parseJson(row.branch, null) : null;
+    if (branch && typeof branch.source === 'string' && branch.source) sources.set(n.key, branch.source);
     return {
       ticketId: t ? t.id : null, pipelineId: n.pipelineId, title: (t && t.title) || (row && row.title) || null, state,
       prUrl: row && typeof row.pr_url === 'string' && PR_URL_RE.test(row.pr_url) ? row.pr_url : null,
       prState: row && row.pr_state ? String(row.pr_state).toUpperCase() : null, archived: !!(row && row.archived_at),
+      // The branch the recorded PR merges into, once it was read (pr-base.mjs); the key only then.
+      ...(row && row.pr_url && row.pr_base ? { prBase: String(row.pr_base) } : {}),
       // One ship flow: Create PR needs a project run on its own branch; `stacks` = it started from the previous run's.
-      canPr: !!(branch && branch.feature), stacks: !!(t && t.source_from_previous),
+      canPr: !!(branch && branch.feature && !branch.branchDeleted), stacks: !!(t && t.source_from_previous),
       endedAt: (row && (row.updated_at || row.started_at)) || null,
       // The `#history/<key>/<id>` key, exactly as listAllPipelines builds it (artifacts.mjs ~2339).
       historyKey: !row ? null : row.target === 'workspace' && row.workspace_key ? `workspaces/${row.workspace_key}` : row.project_key || null,
@@ -852,7 +860,10 @@ export function runChains({ isLive = null, keepDone = false, now = Date.now() } 
     // One ship flow (D8): an all-done chain stays listed (asked for by GET /api/schedules) until it is shipped and its
     // PRs end, or a run is archived; so it can read Ready to ship, then In review.
     if (!live && !(keepDone && members.every((m) => m.state === 'done') && (keepDone === 'all' || chainStillShipping(members, now)))) continue;
-    out.push({ id: root.key, title: members[0].title, members });
+    // A chain without a fork is a stack (each run starts from the branch of the run before it): `source` names the
+    // branch its first run started from, which the group model compares with the last run's PR base (`landed`).
+    const source = members.every((m, i) => i === 0 || m.after === i) ? sources.get(root.key) || null : null;
+    out.push({ id: root.key, title: members[0].title, members, ...(source ? { source } : {}) });
   }
   return out;
 }
@@ -1060,7 +1071,8 @@ export function deleteSchedule(id) {
 export function cancelForTarget({ projectDir = null, workspaceId = null } = {}) {
   let n = 0;
   for (const s of listSchedules({ projectDir, workspaceId })) { if (deleteSchedule(s.id)) n++; }
-  for (const t of listTickets({ projectDir, workspaceId, oneShotOnly: true })) { if (cancelTicket(t.id)) n++; }
+  // A held member of a run sequence is left to the sequence: it fires later, fails on the missing target, and stops it.
+  for (const t of listTickets({ projectDir, workspaceId, oneShotOnly: true })) { if (!(t.after && t.after.policy === 'hold') && cancelTicket(t.id)) n++; }
   return n;
 }
 
@@ -1207,27 +1219,11 @@ export function skipTicket(t, reason, { now = Date.now(), schedule = t.scheduleI
   else removeStage(t.id);
 }
 
-/** A hold predicate that throws never holds: a broken lookup must not strand a run. */
-function safeHold(hold, t) {
-  try { return hold(t) === true; } catch { return false; }
-}
-
-/** A chain gate that throws, or answers no known state, is no gate: the ticket falls back to the predecessor gate. */
-function safeChainGate(chainGate, t, opts) {
-  try {
-    const g = chainGate(t, opts);
-    return g && ['waiting', 'ok', 'bad'].includes(g.state) ? g : null;
-  } catch { return null; }
-}
-
-/** `chainGate(ticket, {now, isLive})` (optional, Shaper small runs): asked for an unforced after-ticket before its
- *  predecessor gate. waiting → stays scheduled; ok → skips the predecessor gate (the hold still applies);
- *  bad {reason, title} → missed with that reason; null → the predecessor gate. */
 export async function runDueTickets({
   now = Date.now(), start, isLive = null, pid = process.pid, host = hostname(), pidAlive = defaultPidAlive,
-  onlyOwned = false, staggerMs = 0, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), hold = null, chainGate = null,
+  onlyOwned = false, staggerMs = 0, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
 } = {}) {
-  const out = { fired: [], missed: [], skipped: [], failed: [], retried: [], waiting: [], held: [] };
+  const out = { fired: [], missed: [], skipped: [], failed: [], retried: [], waiting: [], blocked: [] };
   let startedAny = false;
   for (const t of dueTickets({ now })) {
     const mine = t.ownerPid === pid && t.ownerHost === host;
@@ -1244,15 +1240,13 @@ export async function runDueTickets({
     }
 
     if (t.after) {
-      const g = !t.forced && chainGate ? safeChainGate(chainGate, t, { now, isLive }) : null;
-      if (g && g.state === 'waiting') { out.waiting.push(t.id); continue; }
-      if (g && g.state === 'bad') { missAfter(t, now, g); out.missed.push(t.id); continue; }
-      const p = g ? g : predecessorState(t.after, { policy: t.after.policy, now, isLive });
+      const p = predecessorState(t.after, { policy: t.after.policy, now, isLive });
       if (!t.forced) {
         if (p.state === 'waiting') { out.waiting.push(t.id); continue; }
+        // A run sequence's member (`hold`): the run before ended badly or is gone, so it waits, unwritten and untold; the
+        // sequence tells the stop once and owns Retry, Skip and Cancel the rest.
+        if ((p.state === 'bad' || p.state === 'gone') && t.after.policy === 'hold') { out.blocked.push(t.id); continue; }
         if (p.state !== 'ok') { missAfter(t, now, p); out.missed.push(t.id); continue; }
-        // A caller's hold (Shaper's "Ask me before each run"): the ticket stays scheduled and unwritten, asked again each tick.
-        if (hold && safeHold(hold, t)) { out.held.push(t.id); continue; }
       }
       // D11: due from now — the late / retry maths below start here, never at the sentinel.
       if (t.attempts === 0) { touchTicket(t.id, 'run_at = ?', [iso(now)], now); t.runAt = iso(now); }
@@ -1327,14 +1321,6 @@ export async function runDueTickets({
     if (res && res.skip) {
       skipTicket(t, (res && res.error) || 'no longer applies', { now, schedule });
       out.skipped.push(t.id);
-      continue;
-    }
-
-    // A hold (Shaper small runs: the runs it builds on clash, or the run waits its turn, slice 7): the ticket waits for a person, not for a retry. Back to
-    // scheduled and unforced, so the next tick's hold is consulted; no fail_reason, no attempt, no notice.
-    if (res && res.hold) {
-      touchTicket(t.id, "status = 'scheduled', forced = 0, retry_at = NULL, owner_pid = NULL, owner_host = NULL", [], now);
-      out.held.push(t.id);
       continue;
     }
 
@@ -1436,17 +1422,6 @@ export function scheduleSignature() {
 export function markTicketFired(id, { pipelineId = null, now = Date.now() } = {}) {
   markFired(String(id), pipelineId, now);
   if (pipelineId) setTicketPipeline(id, pipelineId, { now });
-}
-
-/** Shaper small runs: a clash found while fired run `pipelineId` set up undoes the fire, so the same ticket waits again
- *  (no fail reason, unforced). A compare-and-set: only while the ticket is fired as that pipeline. No tx, no notice.
- *  → true when the row changed. */
-export function unfireTicket(id, { pipelineId, now = Date.now() } = {}) {
-  if (!id || !pipelineId) return false;
-  const r = getDb().prepare(`UPDATE scheduled_runs SET status = 'scheduled', pipeline_id = NULL, forced = 0, queued = 0,
-    retry_at = NULL, fail_reason = NULL, owner_pid = NULL, owner_host = NULL, updated_at = ?
-    WHERE id = ? AND status = 'fired' AND pipeline_id = ?`).run(new Date(now).toISOString(), String(id), String(pipelineId));
-  return r.changes === 1;
 }
 
 /** Counts for nav badges: { scheduled, recurring, missed }. */

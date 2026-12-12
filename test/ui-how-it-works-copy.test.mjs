@@ -39,7 +39,7 @@ test('every sidebar area (plus new, settings and design) has a guide', () => {
   const sidebar = read('ui/public/shell/sidebar.html');
   const navIds = [...sidebar.matchAll(/data-nav="([^"]+)"/g)].map((m) => m[1]);
   assert.ok(!navIds.includes('design'), 'the sidebar has no Design row: the Chat home\'s Design tab is the way in');
-  // Design keeps its guide (the design start's ? opens it) though it has no sidebar row.
+  // Design keeps its guide (a design chat's ? opens it) though it has no sidebar row.
   const fromPage = new Set([...navIds.filter((id) => !RUNS_SUB_ROUTES.includes(id)), 'new', 'settings', 'design']);
   assert.deepEqual([...fromPage].sort(), [...GUIDE_AREA_IDS].sort());
   for (const id of GUIDE_AREA_IDS) assert.ok(guideFor(id), `guide for ${id}`);
@@ -128,6 +128,22 @@ test('Schedules on a narrow phone: the intro takes a line of its own, the pair w
   assert.match(tier, /\.view\[data-view="schedules"\] \.topbar\{[^}]*flex-wrap:wrap/, 'the row wraps');
   assert.match(tier, /\.view\[data-view="schedules"\] \.topbar > div:first-child\{flex:1 1 100%;min-width:0;?\}/, 'the intro takes the first line');
   assert.match(tier, /\.view\[data-view="schedules"\] \.topbar > \.topbar-actions\{margin-left:auto;?\}/, 'the pair keeps to the right: the button stays in the corner');
+});
+
+test('the Design guide starts at the Chat home\'s Your designs, and its kinds are the home\'s format cards', () => {
+  const g = guideFor('design');
+  const first = screenText(g.steps[0]);
+  for (const label of ['Your designs', 'More designs', 'Search designs']) assert.ok(first.includes(label), `the first step names ${label}`);
+  assert.doesNotMatch(guideText(g), /What should we design\?/, 'no design start page any more');
+  assert.deepEqual(g.controls.map((c) => [c.label, c.file]), [
+    ['Your designs', 'ui/public/chat/home-features.mjs'],
+    ['More designs', 'ui/public/design/designs-grid.mjs'],
+    ['Search designs', 'ui/public/design/designs-grid.mjs'],
+    ['Rename', 'ui/public/design/library.mjs'],
+    ['Delete', 'ui/public/design/library.mjs'],
+  ]);
+  const kinds = screenText(g.steps.find((s) => s.id === 'kinds'));
+  for (const label of ['Page', 'Presentation', 'Pitch deck', 'Video', 'Document']) assert.ok(kinds.includes(label), `the kinds step names ${label}`);
 });
 
 test('copy never names Stillhet-only areas', () => {

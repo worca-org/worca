@@ -86,7 +86,8 @@ test('a request that carries a pr shows a Pull request row in Details; one witho
   const view = await mount({ tickets: [withPr, without] });
   try {
     const rows = (id) => [...document.querySelector(`[data-id="${id}"]`).querySelectorAll('.sched-kv')].map((r) => r.textContent);
-    assert.ok(rows('t_pr').includes('Pull requestCreate a draft PR · One PR for the whole feature'), rows('t_pr').join('|'));
+    // M5 (08-7b Δ30): a stored request's old slices mode is not shown; the row names the open choice only.
+    assert.ok(rows('t_pr').includes('Pull requestCreate a draft PR'), rows('t_pr').join('|'));
     assert.equal(rows('t_nopr').some((t) => t.startsWith('Pull request')), false);
   } finally { view.destroy(); }
 });
@@ -204,4 +205,75 @@ test('#1706: the three Run now buttons (waiting row, series row, missed notice) 
     assert.ok(others.length > 3);
     for (const b of others) assertNoRunIcon(b);
   } finally { view.destroy(); }
+});
+
+test('a run sequence member: If it fails says it waits for its sequence, and it has no Run now, Change… or Cancel (Δ6)', async () => {
+  const held = ticketAt('t_held', 0, { runAt: '9999-12-31T00:00:00.000Z', after: { kind: 'ticket', id: 't_soon', title: 'Roles', policy: 'hold', status: 'scheduled' } });
+  const plain = ticketAt('t_chain', 0, { runAt: '9999-12-31T00:00:00.000Z', after: { kind: 'ticket', id: 't_soon', title: 'Roles', policy: 'done', status: 'scheduled' } });
+  globalThis.fetch = async (url) => {
+    const key = String(url).split('?')[0];
+    const body = key === '/api/schedules' ? { schedules: [], tickets: [SOON, held, plain, { ...held, id: 't_mheld', status: 'missed' }], counts: {} } : { notifications: [], unread: 0 };
+    return { ok: true, status: 200, json: async () => body };
+  };
+  const hosts = { feedHost: document.createElement('div'), onceHost: document.createElement('div'), repeatingHost: document.createElement('div') };
+  const msgEl = document.createElement('p');
+  document.body.replaceChildren(hosts.feedHost, hosts.onceHost, hosts.repeatingHost, msgEl);
+  const view = createSchedulesView({ ...hosts, msgEl, deps: { confirmModal: async () => true, targetLabel: () => '', workflowLabel: () => '' } });
+  try {
+    await view.load();
+    const card = (id) => hosts.onceHost.querySelector(`[data-id="${id}"]`);
+    const rows = (id) => [...card(id).querySelectorAll('.sched-kv')].map((r) => r.textContent);
+    assert.ok(rows('t_held').includes('If it failsWait for its run sequence'), rows('t_held').join('|'));
+    assert.ok(rows('t_chain').includes('If it failsDo not start'));
+    // Plan 04 Δ6: the server refuses a member's Run now, change and cancel (SEQUENCE_TICKET_REFUSAL): the page offers none;
+    // the sequence is answered from its group page (Retry, Skip, Cancel the rest). A plain after-ticket keeps all three.
+    const buttons = (id) => [...card(id).querySelectorAll('.sched-acts button')].map((b) => b.textContent);
+    assert.deepEqual(buttons('t_held'), ['Schedule next…']);
+    assert.deepEqual(buttons('t_chain'), ['Run now', 'Change…', 'Cancel', 'Schedule next…']);
+    assert.deepEqual(buttons('t_mheld'), [], 'a missed member: none either (a missed ticket offers no Schedule next…)');
+  } finally { view.destroy(); document.body.replaceChildren(); }
+});
+
+test('the feed words a sequence_stopped item Stopped in red, with Open when its group is known', async () => {
+  // Plan 04 C10 / Δ5: one Open, the group page (deps.groupHrefOf from app.js's run groups); never Open run; no group, no button.
+  const at = new Date(Date.now() - 3600_000).toISOString();
+  const row = (extra) => ({ scope: 'schedule', scheduleId: null, projectDir: '/p', createdAt: at, readAt: null, resolvedAt: null, severity: 'problem',
+    kind: 'sequence_stopped', title: 'Onboarding', message: '“Invites” failed. 2 runs after it are waiting.', ...extra });
+  const feed = [
+    row({ id: 3, ticketId: 't_known', pipelineId: 'p_known', unread: true }),
+    row({ id: 2, ticketId: 't_gone', pipelineId: 'p_gone', unread: false }),
+    row({ id: 1, ticketId: 't_known', pipelineId: 'p_known', unread: false, resolvedAt: at }),
+    // Another kind on the same ticket keeps Open run: only a sequence_stopped item asks for its group.
+    row({ id: 4, kind: 'failed', ticketId: 't_known', pipelineId: 'p_known', unread: false, message: 'could not start: x.' }),
+  ];
+  globalThis.fetch = async (url) => ({ ok: true, status: 200, json: async () => (String(url).startsWith('/api/schedules') ? { schedules: [], tickets: [], counts: {} } : { notifications: feed, unread: 1 }) });
+  const hosts = { feedHost: document.createElement('div'), onceHost: document.createElement('div'), repeatingHost: document.createElement('div') };
+  document.body.replaceChildren(hosts.feedHost, hosts.onceHost, hosts.repeatingHost);
+  const asked = [];
+  const opened = [];
+  const groupHrefOf = (n) => { asked.push([n.pipelineId, n.ticketId]); return n.ticketId === 't_known' ? '#group/seq_0a1b2c3d' : null; };
+  const prev = location.hash;
+  const view = createSchedulesView({ ...hosts, msgEl: document.createElement('p'),
+    deps: { confirmModal: async () => true, targetLabel: () => '', workflowLabel: () => '', openRun: (x) => opened.push(x), groupHrefOf } });
+  try {
+    await view.load();
+    const item = (id) => hosts.feedHost.querySelector(`.sched-feed-item[data-id="${id}"]`);
+    const buttons = (id) => [...item(id).querySelectorAll('button')].map((b) => b.textContent);
+    assert.equal(item(3).querySelector('.badge').className, 'badge red');
+    assert.equal(item(3).querySelector('.badge').textContent, 'Stopped');
+    assert.equal(item(3).querySelector('.sched-feed-text').textContent, 'Onboarding “Invites” failed. 2 runs after it are waiting.');
+    assert.deepEqual(buttons(3), ['Open', 'Mark read']);
+    assert.deepEqual(buttons(2), [], 'its group is not known: no button, never Open run');
+    assert.ok(asked.some(([p, t]) => p === 'p_gone' && t === 't_gone'), 'the notice is handed over whole');
+    item(3).querySelector('.sched-feed-open').click();
+    assert.equal(location.hash, '#group/seq_0a1b2c3d');
+    assert.deepEqual(opened, [], 'not the run page');
+    // Resolved (a verb answered it): grey, "Resolved.", and still one Open.
+    assert.equal(item(1).querySelector('.badge').className, 'badge grey');
+    assert.equal(item(1).querySelector('.sched-feed-resolved').textContent, 'Resolved.');
+    assert.deepEqual(buttons(1), ['Open']);
+    assert.deepEqual(buttons(4), ['Open run']);
+    item(4).querySelector('.sched-feed-open').click();
+    assert.deepEqual(opened, [{ pipelineId: 'p_known', projectDir: '/p' }]);
+  } finally { view.destroy(); location.hash = prev; document.body.replaceChildren(); }
 });

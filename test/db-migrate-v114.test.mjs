@@ -1,54 +1,61 @@
-// test/db-migrate-v114.test.mjs — Chat reply style (#1230): ask_threads.verbosity, the chat's own override.
-// A comment-only rung: the column comes from INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps. First written as v97,
-// then v102, then v113 (dev took 97–113; test/db-migrate-v113.test.mjs is dev's started_by_source rung).
+// test/db-migrate-v114.test.mjs — plan 04 C1 (README S16): run_sequences and run_sequence_members, with the indexes on
+// the member's ticket and pipeline. New tables, IF NOT EXISTS; no existing table changes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
 
+const SEQ_COLS = ['id', 'title', 'project_key', 'project_dir', 'source_branch', 'pr_open', 'pr_mode', 'pr_url', 'stop_key',
+  'ended_at', 'canceled_at', 'ask_thread_id', 'ask_card_id', 'created_by', 'created_at', 'updated_at',
+  'grow'];   // v117 (chat flow C15): last, as the incremental column lands on an older table
+const MEMBER_COLS = ['sequence_id', 'position', 'title', 'depends_on', 'request', 'ticket_id', 'pipeline_id', 'skipped_at', 'attempts'];
+const INDEXES = ['idx_run_sequence_members_ticket', 'idx_run_sequence_members_pipeline'];
 const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
 const version = (db) => db.prepare('PRAGMA user_version').get().user_version;
-const thread = (db) => db.prepare("INSERT INTO ask_threads (id, created_at, updated_at) VALUES ('ask_00000001', 'x', 'x')").run();
-const fresh = () => { const db = new DatabaseSync(':memory:'); migrate(db); return db; };
+const indexes = (db, t) => db.prepare(`PRAGMA index_list(${t})`).all().map((i) => i.name);
+const rows = (db, t, order) => db.prepare(`SELECT * FROM ${t} ORDER BY ${order}`).all().map((r) => ({ ...r }));
+const schema = (db) => db.prepare("SELECT type, name, sql FROM sqlite_master WHERE name LIKE '%run_sequence%' ORDER BY name").all().map((r) => ({ ...r }));
 
-test('a v113 DB gains ask_threads.verbosity (null for old rows), stamped current', () => {
-  const db = fresh(); assert.ok(SCHEMA_VERSION >= 114);
-  db.exec('ALTER TABLE ask_threads DROP COLUMN verbosity'); db.exec('PRAGMA user_version = 113');
-  assert.equal(cols(db, 'ask_threads').includes('verbosity'), false);
-  thread(db);
+const assertTables = (db) => {
+  assert.deepEqual(cols(db, 'run_sequences'), SEQ_COLS);
+  assert.deepEqual(cols(db, 'run_sequence_members'), MEMBER_COLS);
+  for (const i of INDEXES) assert.ok(indexes(db, 'run_sequence_members').includes(i), i);
+};
+
+test('v114: a database at 113 gains run_sequences and run_sequence_members with their two indexes; a second open changes nothing', () => {
+  const db = new DatabaseSync(':memory:'); migrate(db);
+  assert.ok(SCHEMA_VERSION >= 114);
+  db.exec('DROP TABLE run_sequence_members; DROP TABLE run_sequences; PRAGMA user_version = 113');
+  db.prepare(`INSERT INTO scheduled_runs (id, title, project_key, project_dir, run_at, request, status, created_at, updated_at)
+    VALUES ('t-1', 'Roles', 'proj-00000001', '/p', '2026-12-03T10:00:00.000Z', '{}', 'scheduled', '2026-12-03T09:00:00.000Z', '2026-12-03T09:00:00.000Z')`).run();
+  const before = rows(db, 'scheduled_runs', 'id');
   migrate(db);
   assert.equal(version(db), SCHEMA_VERSION);
-  assert.ok(cols(db, 'ask_threads').includes('verbosity'));
-  assert.equal(db.prepare("SELECT verbosity FROM ask_threads WHERE id = 'ask_00000001'").get().verbosity, null);
+  assertTables(db);
+  assert.deepEqual(rows(db, 'scheduled_runs', 'id'), before, 'no existing table changes');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM run_sequences').get().n, 0);
+  // The defaults of C1.
+  db.prepare(`INSERT INTO run_sequences (id, title, project_key, project_dir, source_branch, created_at, updated_at)
+    VALUES ('seq_000000000001', 'Team accounts', 'proj-00000001', '/p', 'main', 'x', 'x')`).run();
+  db.prepare("INSERT INTO run_sequence_members (sequence_id, position, title, request) VALUES ('seq_000000000001', 1, 'Roles', '{}')").run();
+  const s = db.prepare('SELECT pr_open, pr_mode FROM run_sequences').get();
+  assert.deepEqual({ ...s }, { pr_open: 'none', pr_mode: 'one' });
+  const m = db.prepare('SELECT depends_on, attempts FROM run_sequence_members').get();
+  assert.deepEqual({ ...m }, { depends_on: '[]', attempts: '[]' });
+  const shape = schema(db);
+  migrate(db);
+  assert.deepEqual(schema(db), shape, 'a second open changes nothing');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM run_sequence_members').get().n, 1);
 });
-test('a DB this branch stamped 102 (verbosity, none of dev\'s 102 and later) keeps the picks and gets dev\'s schema', () => {
-  const db = fresh();
-  thread(db);
-  db.exec("UPDATE ask_threads SET verbosity = 'terse'");
-  // Dev's v102 rung is the one such a DB skips; v110's column stands for the later ones.
-  db.exec('DROP TABLE workflow_revisions; ALTER TABLE workflows DROP COLUMN live_version_no; '
-    + 'ALTER TABLE ask_threads DROP COLUMN active_design_id; PRAGMA user_version = 102');
+
+test('v114: a database stamped 114 without the tables gets them from the schema-gap repair', () => {
+  const db = new DatabaseSync(':memory:'); migrate(db);
+  db.exec('DROP TABLE run_sequence_members; DROP TABLE run_sequences');
   migrate(db);
+  assertTables(db);
   assert.equal(version(db), SCHEMA_VERSION);
-  assert.ok(cols(db, 'workflow_revisions').length, 'workflow_revisions (v102)');
-  assert.ok(cols(db, 'workflows').includes('live_version_no'), 'workflows.live_version_no (v102)');
-  assert.ok(cols(db, 'ask_threads').includes('active_design_id'), 'ask_threads.active_design_id (v110)');
-  assert.equal(db.prepare("SELECT verbosity FROM ask_threads WHERE id = 'ask_00000001'").get().verbosity, 'terse');
-});
-test('a DB this branch stamped 113 (verbosity, no started_by_source) keeps the picks and gets dev\'s column', () => {
-  const db = fresh();
-  thread(db);
-  db.exec("UPDATE ask_threads SET verbosity = 'terse'");
-  db.exec('ALTER TABLE pipelines DROP COLUMN started_by_source; PRAGMA user_version = 113');
+  // Only the members' table missing: it comes back with its indexes.
+  db.exec('DROP TABLE run_sequence_members');
   migrate(db);
-  assert.equal(version(db), SCHEMA_VERSION);
-  assert.ok(cols(db, 'pipelines').includes('started_by_source'), 'pipelines.started_by_source (v113)');
-  assert.equal(db.prepare("SELECT verbosity FROM ask_threads WHERE id = 'ask_00000001'").get().verbosity, 'terse');
-});
-test('stamped current without it: healed on open, the stamp untouched', () => {
-  const db = fresh();
-  db.exec('ALTER TABLE ask_threads DROP COLUMN verbosity');
-  migrate(db);
-  assert.ok(cols(db, 'ask_threads').includes('verbosity'));
-  assert.equal(version(db), SCHEMA_VERSION);
+  assertTables(db);
 });

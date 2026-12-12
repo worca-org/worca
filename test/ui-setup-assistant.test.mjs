@@ -1918,7 +1918,7 @@ test('module source: no HTML sinks, no CSS.escape; built on layoutDialog and gua
   assert.ok(read('ui/public/app.js').includes("entry === 'rerun' && how === 'done' && applied"));
   // The ready screen's three calls and the close rule live in app.js; booting it in jsdom is the heavy suite, so a source check.
   const app = read('ui/public/app.js');
-  assert.ok(app.includes("setOnboardingPrefs({ setupFinished: true })") && app.includes('loadOnboarding({ recheck: true })') && app.includes('fetchWorcaLevel()'));
+  assert.ok(app.includes("setOnboardingPrefs({ setupFinished: true })") && app.includes('loadOnboarding({ recheck: true })'));
   assert.ok(app.includes('if (next) location.hash = next;') && app.includes('if (readyShown || finishing) { gs.welcomeShown = true;') && app.includes('else showWelcome();'));
   const gs = read('docs/getting-started.md');
   assert.ok(gs.includes('Skip all')); assert.ok(gs.includes('Setup assistant › **Run setup**'));
@@ -2215,58 +2215,53 @@ test('#1450: empty Claude Code roles start on Worca\'s defaults, a saved role or
   assert.equal(out.models.modelRoles.claude, undefined, 'signed out: no Claude default is preselected');
 });
 
-// ── the ready screen and the level subtitle (Phase 8) ──
-const EARNED = { earned: true, held: 0, level: { index: 1, name: 'Curious', avatar: '/img/curious.png', hue: 235 }, missing: [],
-  nextName: 'Runner', nextNeeds: ['Getting started steps 1 to 6', '3 real runs'] };
-const readyDeps = (result, levelIndex = () => 0) => ({ levelIndex, finishSetup: async () => result });
-const ACK = '/api/worca-level/ack';
-const acks = (h) => h.log.filter((r) => r.url === ACK);
+// ── the ready screen ──
+const READY = { missing: [] };
+const NO_PROVIDER = { missing: ['provider'] };
+const readyDeps = (result) => ({ finishSetup: async () => result });
+const applyToReady = async (h) => {
+  await h.goTo('work'); await h.type('work.pipelineCostLimitUsd', '7'); await h.goTo('review'); await h.click('.sa-next');
+  h.handle.onFrame({ type: 'setup-apply', id: 'stp_1', done: true, ok: true });
+  await h.settle();
+};
+const buttons = (h) => [...h.$('.confirm-actions').children].map((b) => b.textContent);
+const levelCalls = (h) => h.log.filter((r) => String(r.url).includes('/api/worca-level'));
 
-test('subtitle line shows before apply when no level, never on the apply step or for someone who holds a level', async () => {
-  const h = await open({ entry: 'rerun', deps: readyDeps(null, () => 0) });
+test('the ready screen: first run with a provider -> Start your first run to #new and no Share; no level request', async () => {
+  const h = await open({ entry: 'first', deps: readyDeps(READY), routes: { '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) } });
   try {
-    const hint = h.$('.sa-level-hint');
-    assert.equal(hint.textContent, 'Finish to earn your first level.'); assert.equal(hint.hidden, false);
-    assert.ok(hint.previousElementSibling.classList.contains('sa-progress'), 'right under the progress bar');
-    await h.goTo('review');
-    assert.equal(h.$('.sa-level-hint').hidden, false, 'every step before apply');
-  } finally { h.close(); }
-  const first = await open({ entry: 'first', deps: readyDeps(null, () => null) });
-  try { assert.equal(first.$('.sa-level-hint').hidden, false, 'view not loaded on a first start'); } finally { first.close(); }
-  const rerunUnknown = await open({ entry: 'rerun', deps: readyDeps(null, () => null) });
-  try { assert.equal(rerunUnknown.$('.sa-level-hint').hidden, true, 'unknown view on a re-run says nothing'); } finally { rerunUnknown.close(); }
-  const runner = await open({ entry: 'first', deps: readyDeps(null, () => 2) });
-  try { assert.equal(runner.$('.sa-level-hint').hidden, true, 'a held level never sees it'); } finally { runner.close(); }
-});
-
-test('apply ok + earned -> level block, one button "Start your first run", no Share on entry first (R-po-2)', async () => {
-  const h = await open({ entry: 'first', deps: readyDeps(EARNED), routes: { '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) } });
-  try {
-    await h.goTo('work'); await h.type('work.pipelineCostLimitUsd', '7'); await h.goTo('review'); await h.click('.sa-next');
-    h.handle.onFrame({ type: 'setup-apply', id: 'stp_1', done: true, ok: true });
-    await h.settle();
+    await applyToReady(h);
     assert.equal(h.title(), 'Worca is ready');
-    assert.equal(h.$('.sa-level-hint').hidden, true);
-    assert.equal(h.$('.sa-ready-level').textContent, 'Curious · Level 1 of 5');
-    assert.equal(h.$('.sa-ready-avatar').getAttribute('src'), '/img/curious.png');
-    assert.equal(h.$('.sa-ready-next').textContent, 'Runner needs: Getting started steps 1 to 6 and 3 real runs');
-    assert.deepEqual([...h.$('.confirm-actions').children].map((b) => b.textContent), ['Start your first run']);
+    assert.equal(h.$('.sa-level-hint'), null);
+    assert.equal(h.$('.sa-ready-missing'), null);
+    assert.deepEqual(buttons(h), ['Start your first run']);
     assert.equal(h.$('.sa-share'), null);
     await h.click('.sa-continue');
     assert.deepEqual(h.closes, ['done']); assert.deepEqual(h.closeInfos.at(-1), { applied: true, next: '#new', readyShown: true });
+    assert.equal(levelCalls(h).length, 0);
   } finally { h.close(); }
 });
 
-test('not signed in -> missing line + Continue', async () => {
-  const h = await open({ entry: 'first', deps: readyDeps({ earned: false, held: 0, level: null, missing: ['provider'], nextName: null, nextNeeds: [] }) });
+test('the ready screen: a re-run -> Continue with Share after an Apply, no #new', async () => {
+  const h = await open({ entry: 'rerun', deps: readyDeps(READY), routes: { '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) } });
+  try {
+    await applyToReady(h);
+    assert.deepEqual(buttons(h), ['Share as team setup', 'Continue']);
+    await h.click('.sa-continue');
+    assert.equal(h.closeInfos.at(-1).next, undefined);
+    assert.equal(levelCalls(h).length, 0);
+  } finally { h.close(); }
+});
+
+test('the ready screen: a missing provider -> the sign-in line and Continue, even on a first run', async () => {
+  const h = await open({ entry: 'first', deps: readyDeps(NO_PROVIDER) });
   try {
     await h.goTo('review'); await h.click('.sa-next');
-    assert.equal(h.$('.sa-ready-missing').textContent, 'Sign in to a model provider to earn your first level.');
-    assert.equal(h.$('.sa-ready-level'), null);
-    assert.deepEqual([...h.$('.confirm-actions').children].map((b) => b.textContent), ['Continue']);
-    assert.equal(acks(h).length, 0, 'nothing earned: nothing acknowledged');
+    assert.equal(h.$('.sa-ready-missing').textContent, 'Sign in to a model provider to start running.');
+    assert.deepEqual(buttons(h), ['Continue']);
     await h.click('.sa-continue');
     assert.deepEqual(h.closeInfos.at(-1), { applied: false, next: undefined, readyShown: true });
+    assert.equal(levelCalls(h).length, 0);
   } finally { h.close(); }
 });
 
@@ -2275,61 +2270,48 @@ test('finishSetup null -> plain ready screen', async () => {
   try {
     await h.goTo('review'); await h.click('.sa-next');
     assert.equal(h.title(), 'Worca is ready');
-    assert.equal(h.$('.sa-ready-level'), null); assert.equal(h.$('.sa-ready-missing'), null);
-    assert.deepEqual([...h.$('.confirm-actions').children].map((b) => b.textContent), ['Continue']);
+    assert.equal(h.$('.sa-ready-missing'), null);
+    assert.deepEqual(buttons(h), ['Continue']);
   } finally { h.close(); }
 });
 
 test('Finish with nothing to apply also shows the ready screen', async () => {
   let calls = 0;
-  const h = await open({ entry: 'first', deps: { levelIndex: () => 0, finishSetup: async () => { calls++; return EARNED; } } });
+  const h = await open({ entry: 'first', deps: { finishSetup: async () => { calls++; return NO_PROVIDER; } } });
   try {
     await h.goTo('review');
     assert.equal(h.next().textContent, 'Finish');
     await h.click('.sa-next');
     assert.equal(calls, 1); assert.deepEqual(h.closes, []);
-    assert.ok(h.$('.sa-ready-level'));
+    assert.ok(h.$('.sa-ready-missing'));
     assert.equal(h.applies().length, 0);
   } finally { h.close(); }
 });
 
-test('Escape on the earned ready screen: celebration already acked, no #welcome-modal, no level dialog after close (R-po-3)', async () => {
-  const h = await open({ entry: 'first', deps: readyDeps(EARNED) });
+test('Escape on the ready screen: closes as later, no #welcome-modal, nothing else opens (R-po-3)', async () => {
+  const h = await open({ entry: 'first', deps: readyDeps(READY) });
   try {
     await h.goTo('review'); await h.click('.sa-next');
-    assert.deepEqual(acks(h).map((r) => [r.method, r.body.what, r.body.index]), [['POST', 'celebration', 1]], 'acked when the screen paints');
-    assert.equal(h.window.sessionStorage.getItem('worca-level:shown-in-session'), '1');
     pressEscape(h.window); await h.settle();
     assert.deepEqual(h.closes, ['later']); assert.equal(h.closeInfos.at(-1).readyShown, true);
     assert.equal(h.closeInfos.at(-1).next, undefined);
-    assert.equal(acks(h).length, 1, 'closing acks nothing more');
     assert.equal(h.doc.getElementById('welcome-modal'), null);
     assert.equal(h.doc.querySelector('.viewer-modal'), null);
+    assert.equal(levelCalls(h).length, 0);
   } finally { h.close(); }
 });
 
 test('Escape while the ready screen is still being asked reports finishing, so the app skips the welcome (D-11)', async () => {
   let release;
   const gate = new Promise((r) => { release = r; });
-  const h = await open({ entry: 'first', deps: { levelIndex: () => 0, finishSetup: () => gate } });
+  const h = await open({ entry: 'first', deps: { finishSetup: () => gate } });
   try {
     await h.goTo('review'); await h.click('.sa-next');
     pressEscape(h.window); await h.settle();
     assert.deepEqual(h.closes, ['later']);
     assert.equal(h.closeInfos.at(-1).finishing, true);
     assert.equal(h.closeInfos.at(-1).readyShown, false);
-  } finally { release(EARNED); h.close(); }
-});
-
-test('a re-run by a Runner shows no level line', async () => {
-  const h = await open({ entry: 'rerun', deps: readyDeps({ earned: false, held: 2, level: { index: 2, name: 'Runner', avatar: '/x.png', hue: 195 }, missing: [], nextName: 'Hooked', nextNeeds: ['x'] }, () => 2) });
-  try {
-    assert.equal(h.$('.sa-level-hint').hidden, true);
-    await h.goTo('review'); await h.click('.sa-next');
-    assert.equal(h.$('.sa-ready-level'), null); assert.equal(h.$('.sa-ready-missing'), null); assert.equal(h.$('.sa-ready-next'), null);
-    assert.deepEqual([...h.$('.confirm-actions').children].map((b) => b.textContent), ['Continue']);
-    assert.equal(acks(h).length, 0);
-  } finally { h.close(); }
+  } finally { release({ missing: [] }); h.close(); }
 });
 
 const NOTE = 'The corporate proxy login on this instance is managed by the operator. Worca shows its status only.';

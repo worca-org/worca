@@ -1134,6 +1134,28 @@ test('at Simple, #connectors still opens under a banner naming Advanced', async 
   assert.equal(doc.getElementById('level-banner-pill').dataset.lv, 'advanced');
 });
 
+test('Team metrics at Simple opens the page with the Expert banner', async () => {
+  const { window, doc } = await boot({ level: 'simple' });
+  await go(window, 'team-metrics');
+  assert.deepEqual(shownView(doc), ['team-metrics']);
+  const banner = doc.getElementById('level-banner');
+  assert.equal(banner.hidden, false, 'the banner shows');
+  assert.match(banner.textContent, /Team metrics is part of Expert mode/);
+});
+
+test('a link to #schedules at Simple opens the page with the banner', async () => {
+  const { window, doc } = await boot({ level: 'simple' });
+  const a = doc.createElement('a');
+  a.setAttribute('href', '#schedules');
+  doc.body.append(a);
+  a.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  window.dispatchEvent(new window.Event('hashchange'));
+  await settle();
+  assert.equal(window.location.hash, '#schedules');
+  assert.deepEqual(shownView(doc), ['schedules']);
+  assert.equal(doc.getElementById('level-banner').hidden, false);
+});
+
 test('Marketplace is a page of its own: its loader and background refresh, its title, its level banner, and no Settings tab', async () => {
   await checkRows([
     { name: 'a team policy change elsewhere repaints the Marketplace page\'s required-plugins strip', run: async () => {

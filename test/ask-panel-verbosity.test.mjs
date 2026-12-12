@@ -164,15 +164,8 @@ test('/verbosity while a reply streams applies at once and is not queued as a me
 });
 
 // ── design chats keep their own style ────────────────────────────────────────────────────────────────────────────
-/** A designChat as app.js lends it: mounts nothing; a new design's start takes the send (`started`). */
-function fakeDesign(started = []) {
-  return { enabled: () => true, unmount() {}, mount() {},
-    mountStart(slot, { setComposer }) {
-      const composerSlot = slot.ownerDocument.createElement('div');
-      slot.replaceChildren(composerSlot);
-      setComposer({ composerSlot, send: async (m) => { started.push(m); return { ok: true }; } });
-    } };
-}
+/** A designChat as app.js lends it: mounts nothing. */
+const fakeDesign = () => ({ enabled: () => true, unmount() {}, mount() {} });
 /** A voice controller stand-in: `hooks` is what the panel handed it. */
 function fakeVoice() {
   const f = { hooks: null, handled: [], failed: [] };
@@ -190,9 +183,8 @@ async function rig({ snap = snapOf(), over = () => undefined, designed = false }
   const state = { patches: [], bodies: [], creates: 0, snap };
   const base = handler(state);
   const voice = fakeVoice();
-  const started = [];
   const ctx = makePanel({
-    deps: { createVoice: voice.create, ...(designed ? { designChat: fakeDesign(started) } : {}) },
+    deps: { createVoice: voice.create, ...(designed ? { designChat: fakeDesign() } : {}) },
     fetchHandler: (url, opts) => over(url, ((opts || {}).method || 'GET').toUpperCase(), opts, state) ?? base(url, opts),
   });
   if (snap) ctx.storage.setItem('worca-cc.ask.thread', TID);
@@ -201,7 +193,7 @@ async function rig({ snap = snapOf(), over = () => undefined, designed = false }
   ctx.doc.querySelector('[data-ask-mic]').click();   // builds the controller, so voice.hooks is the panel's
   await settle(ctx);
   const dictate = async (text, meta = {}) => { voice.hooks.onTranscript(text, { autoSend: true }, meta); await settle(ctx); };
-  return { state, ctx, voice, started, dictate };
+  return { state, ctx, voice, dictate };
 }
 const queued = (ctx) => ctx.doc.querySelectorAll('[data-ask-queue-item]').length;
 
@@ -219,18 +211,6 @@ test('a design chat has no Style button; a typed or dictated /verbosity says it 
   ctx.doc.querySelector('.chat-head [data-ask-new-btn]').click();
   await settle(ctx);
   assert.equal(btn(ctx).hidden, false, 'a plain chat has it again');
-  ctx.panel.destroy();
-});
-
-test('a new design\'s start has no Style button and keeps /verbosity out of the brief', async () => {
-  const { state, ctx, started } = await rig({ snap: null, designed: true });
-  assert.equal(btn(ctx).hidden, false);
-  assert.equal(ctx.panel.startDesign(), true);
-  await settle(ctx);
-  assert.equal(btn(ctx).hidden, true);
-  await send(ctx, '/verbosity terse');
-  assert.match(toasts(ctx).at(-1).textContent, /does not apply here/);
-  assert.deepEqual([started.length, state.creates, input(ctx).value], [0, 0, '']);
   ctx.panel.destroy();
 });
 
