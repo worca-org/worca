@@ -17,6 +17,7 @@ import { claimForAgent } from '../agent-user.mjs';
 import { currentOwner } from '../billing.mjs';
 import { extensionForAttachment } from './attachment-kind.mjs';
 import { mergeContexts } from './contexts.mjs';
+import { isVerbosity } from '../../shared/chat-verbosity.mjs';
 import { isSurfaceMode } from './thread-modes.mjs';
 import { supersedeSafeBlock } from '../../shared/ask-merge-safe.mjs';
 import { RUN_QUESTION_TYPE } from '../../shared/run-question.mjs';
@@ -103,6 +104,8 @@ function rowToThread(r) {
     // v110: the chat's active design as stored (designs.id). The RAW pick, possibly stale (a deleted design, another
     // chat's): readers use design/chat-thread.mjs designIdForThread, which falls back to the chat's newest design.
     activeDesignId: r.active_design_id ?? null,
+    // #1230 (v119): the chat's reply-style override; null = follow settings (an invalid stored value reads as null).
+    verbosity: isVerbosity(r.verbosity) ? r.verbosity : null,
     // v117 (chat flow C4): when the chat first read outside content; null = never. Its proposals then ask first.
     readOutside: r.read_outside ?? null,
     // Workflows view (v54): a composer chat's mode and the canvas its last message carried. Absent on Ask chats.
@@ -567,10 +570,11 @@ export function countAttachments() {
   return row ? Number(row.n) : 0;
 }
 
-const THREAD_PATCH_COLS = { title: 'title', model: 'model', effort: 'effort', sessionId: 'session_id', context: 'context', mcpOff: 'mcp_off', agentMode: 'agent_mode', engine: 'engine', composer: 'composer' };
+const THREAD_PATCH_COLS = { title: 'title', model: 'model', effort: 'effort', sessionId: 'session_id', context: 'context', mcpOff: 'mcp_off', agentMode: 'agent_mode', engine: 'engine', composer: 'composer', verbosity: 'verbosity' };
 const JSON_PATCH_KEYS = new Set(['context', 'mcpOff', 'composer']);
 
-/** Patch ⊆ {title, model, effort, sessionId, context, mcpOff, agentMode, engine, composer}; unknown keys ignored; always bumps updated_at. */
+/** Patch ⊆ {title, model, effort, sessionId, context, mcpOff, agentMode, engine, composer, verbosity}; unknown keys ignored; always bumps updated_at.
+ *  No validation here (the routes validate `verbosity`; null clears it). */
 export function updateThread(id, patch = {}) {
   const db = getDb();
   const sets = [];

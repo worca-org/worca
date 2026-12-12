@@ -355,6 +355,23 @@ test('ui-settings-ask: Start runs without asking sits above the reply switch, pa
   assert.equal(stored.$('#askRunStart').checked, false, 'a stored ask paints OFF');
 });
 
+test('changing Reply style posts chat.verbosity (#1230)', async () => {
+  const { window, $, posts, tick, openSettings } = await boot({ get: { chat: { verbosity: 'concise' } } });
+  await openSettings();
+  const sel = $('#chatVerbosity');
+  assert.ok(sel, 'the select is mounted in the Limits & access card');
+  assert.equal(sel.value, 'concise', 'paints the stored user value');
+  assert.deepEqual([...sel.options].map((o) => o.value), ['', 'detailed', 'normal', 'concise', 'terse', 'caveman']);
+  edit(window, sel, 'terse');
+  $('#askLimitsSave').click();
+  await tick();
+  assert.deepEqual(posts[0].chat, { scriptTools: true, suggestions: true, summariseCommands: true, verbosity: 'terse', replyToRuns: true, runStart: 'auto' });
+  edit(window, $('#chatVerbosity'), '');
+  $('#askLimitsSave').click();
+  await tick();
+  assert.deepEqual(posts[1].chat, { scriptTools: true, suggestions: true, summariseCommands: true, verbosity: null, replyToRuns: true, runStart: 'auto' }, 'Default posts null');
+});
+
 test('the web section posts askWeb only when touched (trimmed, blank lines dropped)', async () => {
   // One boot per row (cuts the count, not the time).
   await checkRows([

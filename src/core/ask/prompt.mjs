@@ -17,6 +17,7 @@ import { isGroupBy } from '../../shared/team-metrics/aggregate.mjs';
 import { isValidTimeZone, formatInstant } from '../../shared/schedule/recurrence.mjs';
 import { chatDescriptor } from '../engines/chat.mjs';   // a locked-down chat's words for its engine (engines/chat-descriptor.mjs)   // prompt DATA (D23 — recipes.mjs is the ONE Auto module naming agents; it has zero imports)
 import { engineLabel, chatAttachRefusal } from '../../shared/engine-switch.mjs';   // #943: the handoff transcript's words
+import { verbosityBlock } from './verbosity.mjs';   // #1230: the reply-style block, appended last
 import { REMOTE_ENGINES } from '../../shared/exec-env.mjs';
 
 // The engines E2B runs, in words (rule 3): "Claude, Codex, Copilot or Cursor", from the catalog.
@@ -499,8 +500,10 @@ export function renderCommandsSection() {
  *  thread is mirrored to a chat app, freeform chat) adds the chat channel section after mcp. `commands` (agent mode,
  *  #574) appends the commands section. `tabs` (issue 1064 slice 3) appends the tool panel section, and `design` (start_design) the
  *  Designs section after it; `widgets` (every chat but the workflow editor's) the Widgets section after that;
- *  `designChat` (the chat has a design) the design rules (DESIGN_CHAT_RULES) last. */
-export function buildSystemPrompt(catalog, { scripts = null, deployment = 'local', web = null, mcp = null, commands = false, engine = 'claude', git = true, chat = null, tabs = false, design = false, designChat = false, designPictures = true, vault = false, widgets = false } = {}) {
+ *  `designChat` (the chat has a design) the design rules (DESIGN_CHAT_RULES) after those. `vault`
+ *  (the secretVault flag) puts VAULT_CHAT_RULE before the design rules. `verbosity` (#1230, the chat's resolved reply
+ *  style) appends that level's block as the very last step; normal/null/unknown add nothing (byte-identical). */
+export function buildSystemPrompt(catalog, { scripts = null, deployment = 'local', web = null, mcp = null, commands = false, engine = 'claude', git = true, chat = null, tabs = false, design = false, designChat = false, designPictures = true, vault = false, widgets = false, verbosity = null } = {}) {
   const own = engineSystemRules(engine);
   const hosted = deployment === 'container' || deployment === 'hosted' ? `${own}\n${ASK_HOSTING_RULE}` : own;
   // `git` (P0): false = this machine has no git — the rules then name no git-only tool (noGitSystemRules).
@@ -518,7 +521,9 @@ export function buildSystemPrompt(catalog, { scripts = null, deployment = 'local
   const designRules = designChat && chatDescriptor(engine) ? `${DESIGN_CHAT_RULES}\n${DESIGN_LOCKED_FILES}` : DESIGN_CHAT_RULES;
   const withWidgets = widgets === true ? `${withHandoff}\n\n${renderWidgetsSection()}\n\n${renderRunsSection()}` : withHandoff;   // set by the server for every chat but the workflow editor's
   const withVault = vault ? `${withWidgets}\n\n${VAULT_CHAT_RULE}` : withWidgets;   // the secretVault flag only
-  return designChat ? `${withVault}\n\n${designRules}` : withVault;
+  const withDesign = designChat ? `${withVault}\n\n${designRules}` : withVault;
+  const style = verbosityBlock(verbosity);
+  return style ? `${withDesign}\n\n${style}` : withDesign;
 }
 
 /** The secret vault in one sentence (the secretVault flag; docs/secrets.md), appended to the rules while it is on. */

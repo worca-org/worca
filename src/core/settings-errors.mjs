@@ -94,6 +94,7 @@ export const SETTINGS_FIELD_LABELS = Object.freeze({
   hideBuiltinModels: 'Hide built-in models',
   hideBuiltinEngines: 'Hide built-in models',
   chat: 'Chat notifications',
+  'chat.verbosity': 'Reply style',
   [CHAT_SOURCE_BRANCH_ID]: CHAT_SOURCE_BRANCH_SETTING,
   [CHAT_SOURCE_BRANCH_FIXED_ID]: CHAT_SOURCE_BRANCH_FIXED_LABEL,
   runEngine: 'Default engine',

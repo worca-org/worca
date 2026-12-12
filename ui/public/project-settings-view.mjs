@@ -5,6 +5,7 @@ import { mountExecEnvPanel } from './exec-env-project-view.mjs';
 import { tagLevel } from './ui-level.mjs';
 import { ENGINE_NAMES } from '../../src/shared/engine-switch.mjs';
 import { PR_OPEN_LABELS } from '../../src/shared/pr-auto.mjs';
+import { VERBOSITY_LEVELS, VERBOSITY_LABELS } from '../../src/shared/chat-verbosity.mjs';
 import { mountFixedBranchPicker } from './source-branch-picker.mjs';
 import { CHAT_SOURCE_BRANCH_ID, CHAT_SOURCE_BRANCH_FIXED_ID, CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_LABELS, CHAT_SOURCE_BRANCH_INFO, SOURCE_BRANCH_TEXT } from '../../src/shared/chat-source-branch.mjs';
 
@@ -31,6 +32,9 @@ const PR_FIELDS = [
 export const PROJECT_CARDS = Object.freeze([
   { key: 'cost', title: 'Cost', minLevel: 'advanced', fields: [{ id: 'pipelineCostLimitUsd', label: 'Per-pipeline cap (USD)', kind: 'number', min: .01, step: .01, format: usd }, { id: 'humanRateUsdPerHour', label: 'Developer rate (USD/h)', kind: 'number', min: .01, step: .01, format: usd }] },
   { key: 'ask', title: 'Chat', fields: [{ id: 'askMaxTurns', label: 'Turn limit', kind: 'number', min: 1, step: 1, minLevel: 'advanced' }, { id: 'askMaxBudgetUsd', label: 'Per-turn cost cap (USD)', kind: 'number', min: .1, step: .1, format: usd, minLevel: 'advanced' },
+    // #1230: chat > project > user > team default > normal.
+    { id: 'chat.verbosity', label: 'Reply style', kind: 'select', options: VERBOSITY_LEVELS.map((value) => ({ value, label: VERBOSITY_LABELS[value] })), format: (v) => VERBOSITY_LABELS[v] ?? null, minLevel: 'advanced',
+      hint: 'Overrides your own Chat reply style for this project; a chat\'s own pick still wins.' },
     // Chat runs: source branch — this project's override; "Chat" is its home (the project page has no Runs card).
     { id: CHAT_SOURCE_BRANCH_ID, label: CHAT_SOURCE_BRANCH_SETTING, kind: 'select', options: labelled(CHAT_SOURCE_BRANCH_LABELS), format: (v) => CHAT_SOURCE_BRANCH_LABELS[v] ?? null, hint: CHAT_SOURCE_BRANCH_INFO }] },
   { key: 'context', title: 'Context and memory', minLevel: 'advanced', fields: [{ id: 'contextMaxBytesPerFile', label: 'Run context: bytes per file', kind: 'number', min: 1 }, { id: 'contextMaxBytesTotal', label: 'Run context: bytes in total', kind: 'number', min: 1 }, { id: 'skillMount', label: 'Skill delivery', kind: 'select', options: [{ value: 'copy', label: 'Copy' }, { value: 'symlink', label: 'Symlink' }] },

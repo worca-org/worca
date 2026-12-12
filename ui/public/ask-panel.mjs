@@ -28,6 +28,8 @@ import { formatQuotedMessage, parseQuotedMessage } from './pinpoint-model.mjs';
 import { ATTACH_MAX_MESSAGE_BYTES, bytesToBase64 as attachBase64, carriesFiles, checkAttachment, createPasteNamer, pastedFiles } from './attach-files.mjs';
 import { notify, dismissSubject, chatSubject } from './feedback.mjs';
 import { DESIGN_GONE } from './tool-design.mjs';
+import { parseVerbosityCommand, verbosityButtonLabel } from './chat/verbosity-command.mjs';
+import { VERBOSITY_LEVELS, VERBOSITY_LABELS } from '../../src/shared/chat-verbosity.mjs';
 import { currentLevel, levelShows } from './ui-level.mjs';
 import { chatCardBuilder, composerAddons } from './chat/extensions.mjs';
 import { keepFocus } from './chat/keep-focus.mjs';
@@ -61,13 +63,13 @@ import { createAskComposerCards, ASK_COMPOSER_CARD_TYPES } from './ask-composer-
 import { cardKit, scriptApprovalCardView } from './workflows/card-views.mjs';
 import {
   fmtTokens, CTX_COMPACT_BUFFER, CTX_WARN, CTX_HIGH, CTX_COST_HINT, kTok,
-  fmtWindow, ctxTrigger, ctxLevel, ctxPercent, fmtCtx, ctxTitle, fmtShare, ctxBreakdown, fmtUsd,
+  fmtWindow, ctxTrigger, ctxLevel, ctxPercent, fmtCtx, ctxTitle, fmtShare, ctxBreakdown, fmtUsd, fmtReplyTokens,
 } from './ask-meter.mjs';
 import { renderContextDetails, ctxRing, paintCtxRing, validContexts, fmtElapsed } from './ask-context-view.mjs';
 import { HARNESS_MARKS, markTile } from './models/brand-marks.mjs';
 export {
   fmtTokens, CTX_COMPACT_BUFFER, CTX_WARN, CTX_HIGH, CTX_COST_HINT,
-  fmtWindow, ctxTrigger, ctxLevel, ctxPercent, fmtCtx, ctxTitle, fmtShare, ctxBreakdown, fmtUsd,
+  fmtWindow, ctxTrigger, ctxLevel, ctxPercent, fmtCtx, ctxTitle, fmtShare, ctxBreakdown, fmtUsd, fmtReplyTokens,
 } from './ask-meter.mjs';
 
 /**
@@ -179,6 +181,22 @@ export function chipPickerTop({ top, bottom, panelH, sheetH, gap = 6 }) {
   return Math.max(0, t);
 }
 
+/**
+ * Composer-relative left edge for the Style picker (.ask-pop-verbosity). The scope
+ * and MCP pills sit at the composer's left edge, so their pickers can hug
+ * --ask-col-inset in CSS; the Style pill sits further right in the control row,
+ * so a CSS-anchored menu would open away from it. Align the menu with the pill,
+ * keep it at least `inset` inside both of the composer's edges, and let the left
+ * inset win when the composer is too narrow for both. Zero widths (jsdom,
+ * detached, hidden) or non-finite input return null: keep the CSS fallback, no
+ * fake geometry.
+ */
+export function composerPopLeft({ btnLeft, panelW, boxW, inset }) {
+  if (![btnLeft, panelW, boxW, inset].every(Number.isFinite) || boxW <= 0 || panelW <= 0) return null;
+  const pad = Math.max(0, inset);
+  return Math.max(pad, Math.min(btnLeft, boxW - panelW - pad));
+}
+
 /** Out-of-turn / other-thread frames that can move a History row's dots: a run a
  *  chat follows changed (tracking) or a turn started/ended there (thinking). */
 // worca Chat: a followed run's question notice (ask-message) can turn a dot amber; a new title renames a row.
@@ -246,6 +264,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // the last POST /api/ask/mcp-preview body and whether it failed; gen drops a stale response, render repaints
     // an open picker, saving chains the PATCHes so they land in toggle order.
     mcp: { off: { sets: [], members: [] }, preview: null, failed: false, gen: 0, queued: false, render: null, saving: Promise.resolve() },
+    // #1230: the chat's reply-style override (null = follow settings). Before the chat exists a pick is pending: the
+    // first send carries it. verbositySaving chains the PATCHes so they land in pick order.
+    verbosity: null,
+    verbosityPending: false,
+    verbositySaving: Promise.resolve(),
+    verbosityStored: new Map(),   // threadId → the style the server holds: where a failed save puts the pill back
+    verbosityPicks: new Map(),    // threadId → its newest PATCH's number: an older failure never undoes a newer pick
+    verbosityRefused: null,       // the chat whose newest pick the server did not take
     commands: new Map(),      // blockId → command card handle (ask-command-card.mjs)
     commandFrames: new Map(), // blockId → the last ask-command view that arrived before its card was built
     commandsOpen: new Set(),  // blockIds whose output the user unfolded (the card's toggle; outlives a rebuild of the card)
@@ -982,6 +1008,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       st.voice = createVoice({
         onState: paintVoice,
         onTranscript: voiceTranscript,
+        isCommand: (text) => !!parseVerbosityCommand(text),   // #1230: the controller never merges or awaits one
         // Barge-in, or a continuation merging into the message just sent: stop that turn — live, loaded
         // but not adopted yet, or (the POST still out) the one the server is about to start.
         onBargeIn: () => {
@@ -1058,6 +1085,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    * sendId: the controller's id for an auto-send, handed back to it with the server's ids once the POST is taken.
    */
   function voiceTranscript(text, { autoSend, supersede } = {}, { sendId } = {}) {
+    // #1230: a dictated command runs by itself: what is typed stays, and none of it is sent.
+    const command = autoSend ? parseVerbosityCommand(text) : null;
+    if (command) { runVerbosityCommand(command, { fromComposer: false }); return; }
     const cur = el.input.value;
     const wasEmpty = !cur.trim();
     el.input.value = cur && !/\s$/.test(cur) ? `${cur} ${text}` : `${cur}${text}`;
@@ -1075,10 +1105,15 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
   function voiceSend() {
     Promise.resolve()
-      // Another send is out (the queue draining at the turn's end that a merge stopped): the words wait behind it.
-      .then(() => (st.sending && el.input.value.trim()
-        ? enqueueDraft({ text: el.input.value.trim(), quote: st.quote, files: st.pendingFiles, ...takeVoiceFields() })
-        : sendMessage()))
+      .then(() => {
+        const text = el.input.value.trim();
+        if (!st.sending || !text) return sendMessage();
+        // Another send is out (the queue draining at the turn's end that a merge stopped): the words wait behind it.
+        // #1230: but a command runs now and is never queued.
+        const command = parseVerbosityCommand(text);
+        if (command) { takeVerbosityCommand(command, takeVoiceFields()); return true; }
+        return enqueueDraft({ text, quote: st.quote, files: st.pendingFiles, ...takeVoiceFields() });
+      })
       .catch(() => false)                          // sendMessage can throw on a malformed response body
       .then((ok) => {
         if (!ok && st.voice && st.voice.active()) st.voice.fail(el.composerMsg.hidden ? 'the message was not sent' : el.composerMsg.textContent);
@@ -1114,6 +1149,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // home, in a brand-new chat — while the address already names the loading one. The draft waits for it, and so do
     // the add-ons (a direction would reach the run of the chat being left).
     if (typeof st.wantThread === 'string' && st.wantThread !== st.threadId) return false;
+    // #1230: /verbosity is the composer's own command — handled here, before the queue, the attachments and the add-ons,
+    // and never posted as a message (even while a reply streams). A queued item too: an edit can turn it into one.
+    const verbosityCmd = parseVerbosityCommand(draft.text);
+    if (verbosityCmd) { takeVerbosityCommand(verbosityCmd, draft, { fromComposer: !queued }); return true; }
     // worca Chat CONTRACT §2: an add-on may take the send first (P3's direction to a live run) — even while a reply
     // streams, since it never starts an Ask turn: true = handled, the input cleared; 'keep' = handled, the input kept
     // (the server refused it). Not taken: the add-ons may reword it (transformSend, e.g. P6's intent prefix) — that
@@ -1207,6 +1246,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         // MCP registry §9.4: every message carries the picker's choices, so each turn runs what the picker shows —
         // a refused first message (429/403/400, network) or a PATCH still in flight would leave the stored ones behind.
         mcpOff: sentOff,
+        // #1230: a reply style picked before the chat existed rides its first send (stored before the turn reads it).
+        ...(st.verbosityPending ? { verbosity: st.verbosity } : {}),
         // Hands-free voice: ask for a short spoken version first, only while hands-free really speaks (read at POST time).
         ...(handsFreeSpeaking() ? { handsFree: true } : {}),
         // A voice merge: the message it replaces (the server hides that turn, or refuses and the resend below goes plain).
@@ -1261,6 +1302,15 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         return false;
       }
       st.scopeHeld = null;                           // S39: this message carried the held pick (its pinned is authoritative)
+      // #1230: the message stored the pending reply style; a pick made while this POST was out PATCHed a value the route
+      // then overwrote: re-send the latest, as for mcpOff.
+      // A later pick the server refused is not re-sent: the chat holds what this message carried.
+      if ('verbosity' in payload) {
+        st.verbosityPending = false;
+        st.verbosityStored.set(id, payload.verbosity);
+        if (st.verbosityRefused === id) { st.verbosity = payload.verbosity; paintVerbosity(); }
+        else if (st.verbosity !== payload.verbosity) patchVerbosity(id, st.verbosity);
+      }
       if (extNow && st.ext === extNow && typeof extNow.sent === 'function') { try { extNow.sent(); } catch { /* the design's own trouble */ } }
       // A toggle made while this POST was out PATCHed a value the route then overwrote with sentOff: re-send the latest.
       if (st.mcp.off !== sentOff) patchMcpOff(id, st.mcp.off);
@@ -1547,13 +1597,14 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     q.again = false;
     renderQueue();
     announce('Sending the next queued message');
+    const command = !!parseVerbosityCommand(item.text);   // #1230: run here, not sent: no ask-done follows it
     let r = false;
     try { r = await sendMessage(item); } catch { r = false; }
     q.draining = false;
     if (st.destroyed) return;
     if (r === true) {
-      removeQueued(id, item, { sent: true });
-      if (q.again && id === st.threadId) { q.again = false; drainQueue(); }
+      removeQueued(id, item, { sent: true, silent: command });
+      if ((command || q.again) && id === st.threadId) { q.again = false; drainQueue(); }
     } else if (r !== 'busy' && q.items.includes(item)) {
       pauseQueue(id);                                // the composer line says why
       if (item.requirements && item.requirements.length) void recheckQueuedFeatures(item);
@@ -2313,6 +2364,19 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     row.appendChild(el.extSlot);
     el.composerRow = row;
 
+    // #1230: the chat's reply style — `Style · Default` or the chat's own pick. Shown at every interface level (voice
+    // users need it); /verbosity <level> in the composer does the same.
+    const verbosityBtn = make('button', 'btn btn-sm btn-quiet ask-scope-btn ask-verbosity-btn');
+    verbosityBtn.type = 'button';
+    verbosityBtn.setAttribute('data-ask-verbosity-btn', '');
+    verbosityBtn.setAttribute('aria-haspopup', 'menu');
+    verbosityBtn.title = 'Reply style for this chat';
+    el.verbosityLabel = make('span', 'ask-scope-label', verbosityButtonLabel(st.verbosity));
+    verbosityBtn.appendChild(el.verbosityLabel);
+    verbosityBtn.addEventListener('click', () => openVerbosityPopover(verbosityBtn));
+    el.verbosityBtn = verbosityBtn;
+    row.appendChild(verbosityBtn);
+
     row.appendChild(make('span', 'ask-composer-spacer'));
 
     // The cost (an Advanced detail), then the context ring. The ring opens the context popover — the
@@ -2541,6 +2605,10 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const hadFocus = el.composer.contains(doc.activeElement);
       slot.appendChild(el.composer);
       if (hadFocus) focusComposer();
+    }
+    if (el.verbosityBtn && el.verbosityBtn.hidden !== keepsOwnStyle()) {   // #1230: a design keeps its own style
+      el.verbosityBtn.hidden = keepsOwnStyle();
+      if (el.fitBar) el.fitBar();
     }
     paintHistoryCurrent();
     st.moments?.refresh();                           // a view, host or thread switch: the track follows it
@@ -2858,6 +2926,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     applyPin();
     st.moments?.refresh();
     if (st.popover && st.popover.trigger === el.ctxBtn) anchorCtxPopover(st.popover.panel, el.ctxBtn);
+    if (st.popover && st.popover.trigger === el.verbosityBtn) anchorVerbosityPopover(st.popover.panel, el.verbosityBtn);
   }
 
   // ---- keyboard + pointer routing ------------------------------------------
@@ -3899,6 +3968,102 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (st.mcp.render) st.mcp.render();          // the switch moves now; the counts follow the preview
     scheduleMcpRefresh();
   }
+
+  // ---- reply style (#1230) ----------------------------------------------------------------------------------------
+  function paintVerbosity() {
+    if (el.verbosityLabel) el.verbosityLabel.textContent = verbosityButtonLabel(st.verbosity);
+  }
+  /** A design chat keeps its own style: no Style button, and no pick applies. */
+  function keepsOwnStyle() { return !!st.designThread && st.designThread === st.threadId; }
+  /** A reply-style notice: a toast, and the same said to a screen reader. */
+  function styleNotice(tone, title, detail) {
+    notify({ tone, title, detail, key: 'ask-verbosity' }, { doc });
+    announce(`${title}. ${detail}`);
+  }
+  /** One PATCH at a time, in pick order (two in flight can land out of order), like patchMcpOff. A refused or failed one
+   *  puts the pill back on what the server holds and says why — unless a newer pick of that chat is on its way. Another
+   *  chat's pill is never touched. */
+  function patchVerbosity(tid, value) {
+    const body = JSON.stringify({ verbosity: value });
+    const pick = (st.verbosityPicks.get(tid) || 0) + 1;
+    st.verbosityPicks.set(tid, pick);
+    st.verbositySaving = st.verbositySaving.then(async () => {
+      let error = null;
+      try {
+        const r = await fetch(`/api/ask/threads/${tid}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body });
+        if (!r.ok) {
+          let answer = null;
+          try { answer = await r.json(); } catch { /* no JSON: the status says it */ }
+          error = (answer && answer.error) || `request failed (${r.status})`;
+        }
+      } catch (e) { error = (e && e.message) || 'network error'; }
+      if (!error) { st.verbosityStored.set(tid, value); return; }
+      if (st.destroyed || st.verbosityPicks.get(tid) !== pick) return;   // the newer pick decides
+      st.verbosityRefused = tid;
+      const here = st.threadId === tid;
+      if (here) { st.verbosity = st.verbosityStored.get(tid) ?? null; paintVerbosity(); }
+      styleNotice('err', 'Reply style not saved', here ? error : `In the chat you left: ${error}`);
+    }).catch(() => { /* a notice that failed must not stop the next save */ });
+  }
+  /** The chat's override, from the picker or /verbosity: PATCHed when the chat exists, else carried by the first send.
+   *  False (with a notice) when the pick cannot apply. */
+  function setVerbosity(next) {
+    // A switch is loading: the pick would hit the chat being left.
+    if (typeof st.wantThread === 'string' && st.wantThread !== st.threadId) {
+      styleNotice('err', 'Reply style not changed', 'The chat is still loading. Pick again once it opens.');
+      return false;
+    }
+    if (keepsOwnStyle()) { styleDoesNotApply(); return false; }
+    st.verbosity = next;
+    st.verbosityRefused = null;
+    if (st.threadId) { st.verbosityPending = false; patchVerbosity(st.threadId, next); }
+    else st.verbosityPending = true;
+    paintVerbosity();
+    return true;
+  }
+  function styleDoesNotApply() { styleNotice('info', 'Reply style does not apply here', 'Design chats keep their own style.'); }
+  const verbosityName = (v) => (v ? VERBOSITY_LABELS[v] : 'Default');
+  function openVerbosityPopover(trigger) {
+    const panel = openPopover({ panelClass: 'ask-pop-verbosity', trigger, build: (panel) => {
+      for (const v of [null, ...VERBOSITY_LEVELS]) {
+        const it = menuItem('ask-verbosity-item', () => { setVerbosity(v); closePopover(); });
+        it.setAttribute('role', 'menuitemradio');
+        it.setAttribute('aria-checked', String(st.verbosity === v));
+        it.dataset.verbosity = v || 'default';
+        it.textContent = v ? VERBOSITY_LABELS[v] : 'Default (follows settings)';
+        panel.appendChild(it);
+      }
+    } });
+    if (panel) anchorVerbosityPopover(panel, trigger);
+  }
+  /** A parsed /verbosity command: never posted as a message. A pick works while a reply streams (from the next one).
+   *  `fromComposer`: its text is what the composer holds, so a handled command clears it; a dictated or queued one leaves
+   *  what is typed there. */
+  function runVerbosityCommand(cmd, { fromComposer = true } = {}) {
+    if (keepsOwnStyle()) styleDoesNotApply();
+    else if (cmd.kind === 'error') {
+      notify({ tone: 'err', title: 'Reply style not changed', detail: cmd.message, key: 'ask-verbosity' }, { doc });
+      announce(cmd.message);
+      return;                                      // the text stays, to be fixed
+    } else if (cmd.kind === 'show') {
+      const now = st.verbosity ? VERBOSITY_LABELS[st.verbosity] : 'Default (follows settings)';
+      notify({ tone: 'info', title: `Reply style: ${now}`, detail: 'Change it with /verbosity detailed | normal | concise | terse | caveman | default.', key: 'ask-verbosity' }, { doc });
+      announce(`Reply style: ${now}`);
+    } else {
+      if (!setVerbosity(cmd.kind === 'set' ? cmd.level : null)) return;
+      notify({ tone: 'ok', title: `Reply style: ${verbosityName(st.verbosity)}`, detail: 'Applies from this chat\'s next reply.', key: 'ask-verbosity' }, { doc });
+      announce(`Reply style: ${verbosityName(st.verbosity)}`);
+    }
+    if (!fromComposer) return;
+    el.input.value = '';
+    fitInput();                                    // a programmatic clear fires no input event
+    updateSendStop();
+  }
+  /** A command a send turned out to be. A voice send's (`voiceSendId`) starts no turn: the voice stops waiting for one. */
+  function takeVerbosityCommand(cmd, { voiceSendId = null } = {}, opts = {}) {
+    runVerbosityCommand(cmd, opts);
+    if (voiceSendId && st.voice && st.voice.noteHandled) st.voice.noteHandled(voiceSendId);
+  }
   const toggle = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
   function mcpSwitch(on, label, onToggle, focusKey) {
@@ -4437,6 +4602,19 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (sr.width > 0) panel.style.right = `${Math.max(0, Math.min(sr.right - tr.right, sr.width - CTX_POP_WIDTH - 6))}px`;
   }
 
+  /** Left edge under the Style pill (composerPopLeft). The CSS left (--ask-col-inset) is cleared back in first and
+   *  measured as the inset, so a re-run on resize never ratchets; unmeasurable geometry keeps that fallback. */
+  function anchorVerbosityPopover(panel, trigger) {
+    const host = panel.parentElement;
+    if (!host) return;
+    panel.style.left = '';
+    const hr = host.getBoundingClientRect();
+    const pr = panel.getBoundingClientRect();
+    const tr = trigger.getBoundingClientRect();
+    const x = composerPopLeft({ btnLeft: tr.left - hr.left, panelW: pr.width, boxW: hr.width, inset: pr.left - hr.left });
+    if (x !== null) panel.style.left = `${x}px`;
+  }
+
   // ---- thread actions -------------------------------------------------------
   /** `focus:false`: a chat that went away by itself (a 404, all history cleared) — the side column beside a page never
    *  takes the focus for that. */
@@ -4462,6 +4640,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     setContexts([]);
     restoreBrowserPick();               // …and on the browser-level pick, not the last chat's
     st.mcp.off = { sets: [], members: [] };   // …and with every MCP server on
+    st.verbosity = null;                      // …and following the reply-style settings (#1230)
+    st.verbosityPending = false;
+    paintVerbosity();
     scheduleMcpRefresh();
     pruneCardEls();                     // st.model is already null — renderTranscript's keep set cannot see the old ids
     renderTranscript();
@@ -6419,7 +6600,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       else {
         const shown = fmtElapsed(r.durationMs);
         const elapsed = shown && shown !== '0.0s' ? shown : '';
-        const meter = [fmtCtx(r.usage && r.usage.ctx), fmtUsd(r.costUsd)].filter(Boolean).join(' · ');
+        const meter = [fmtCtx(r.usage && r.usage.ctx), fmtReplyTokens(r.usage), fmtUsd(r.costUsd)].filter(Boolean).join(' · ');
         parts.push(make('span', 'ask-activity-label', stopped ? (elapsed ? 'Stopped after' : 'Stopped') : 'Done'));
         if (elapsed) parts.push(stopped ? ' ' : ' · ');
         parts.push(make('span', 'ask-activity-elapsed', elapsed));
@@ -6523,7 +6704,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.thinkingLabel.textContent = `${live.label || 'Thinking'}…`;
     // ask-usage marks only `meters` dirty, so the row is NOT rebuilt when the
     // numbers move — this runs every flush instead (updateLiveElapsed).
-    const rest = [fmtCtx(live.usage && live.usage.ctx), fmtUsd(live.costUsd)].filter(Boolean).join(' · ');
+    const rest = [fmtCtx(live.usage && live.usage.ctx), fmtReplyTokens(live.usage), fmtUsd(live.costUsd)].filter(Boolean).join(' · ');
     el.thinkingUsage.textContent = rest ? ` · ${rest}` : '';
     // Thinking · a tool or sub-agent running · writing, as in the Workflows chat. Only once the row is in the page:
     // the orb reads its colour from the canvas's computed `color` (.dot-orb in style.css). A row renderTail builds
@@ -7001,6 +7182,9 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const nowEngine = snap.thread && snap.thread.engine;
     if (switched || (wasEngine && nowEngine && nowEngine !== wasEngine)) applyThreadPick(snap.thread);
     if (switched) st.mcp.off = mcpOffOf(snap.thread && snap.thread.mcpOff);   // §9.4: the chat's own choices
+    // #1230: the chat's reply style — on a switch only, like mcpOff (a resync never clobbers a pick still being saved).
+    st.verbosityStored.set(id, (snap.thread && snap.thread.verbosity) || null);
+    if (switched) { st.verbosity = (snap.thread && snap.thread.verbosity) || null; st.verbosityPending = false; paintVerbosity(); }
     scheduleMcpRefresh();
     renderTranscript();
     updateMeters();

@@ -70,7 +70,7 @@ const OPEN_BACKOFF_MS = 15;
 /** Latest schema version. Bump + append a new migration step when the DDL grows.
  *  Exported so migration tests assert "reached the module's current version"
  *  instead of hardcoding the number — a schema bump then touches no test file. */
-export const SCHEMA_VERSION = 118;
+export const SCHEMA_VERSION = 119;
 
 /** store_meta row holding the install's default guardrail set id (JSON string). */
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
@@ -931,7 +931,8 @@ const INCREMENTAL_COLUMNS = {
                             group_id: 'TEXT',        // v76 (#948 s3): the chat's topic group (ask_chat_groups.id); NULL = ungrouped
                             active_design_id: 'TEXT',  // v110: the chat's active design (designs.id); NULL = its newest design
                             widgets: 'TEXT',    // v112 (chat widgets): the chat's widget column (JSON, src/core/chat-widgets/store.mjs); NULL = none
-                            read_outside: 'TEXT' },  // v117 (chat flow C4): when the chat first read outside content (a web page, a tracker's issue, a command's output); NULL = never. Never cleared
+                            read_outside: 'TEXT',  // v117 (chat flow C4): when the chat first read outside content (a web page, a tracker's issue, a command's output); NULL = never. Never cleared
+                            verbosity: 'TEXT' },     // v119 (#1230): the chat's reply-style override; NULL = follow settings
   pipeline_events:        { actor: 'TEXT' },            // v38: who did it (identity.mjs actor); NULL = the run itself / before attribution
   workspaces:             { metrics_project: 'TEXT',    // v30: team-metrics home (member absolute path); NULL = no home
                             policy_project: 'TEXT',     // v32: team-policy home (member absolute path); NULL = no home
@@ -3047,6 +3048,10 @@ export function migrate(db) {
     // Dev's #1898 stamped 113 for pipelines.started_by_source (v118 here). Read before any repair adds the column:
     // a database dev stamped 113 has it, one this ladder stamped 113 does not.
     const devStamped113 = current === 113 && hasColumn(db, 'pipelines', 'started_by_source');
+    // This branch (#1230) stamped 113 and 114 for ask_threads.verbosity, a column dev never had, and ran no Build a plan
+    // seed there; it has none of dev's v114 tables either. Read before any repair adds columns or tables.
+    const branchStamped = (current === 113 || current === 114) && hasColumn(db, 'ask_threads', 'verbosity')
+      && !hasSqliteObject(db, 'table', 'run_sequences');
     if (current < 1) db.exec(SCHEMA_V1);
     if (current < 2) db.exec(SCHEMA_V2);
     if (current < 3) db.exec(SCHEMA_V3);
@@ -3295,7 +3300,7 @@ export function migrate(db) {
     // mark: it read outside content, so its proposals ask first).
     // v113 had two meanings too: a database dev stamped 113 (devStamped113, above) has no Build a plan row and gains
     // it here. One this ladder stamped 113 skips the seed, so a row its user deleted stays deleted.
-    if (current < 113 || devStamped113) applySchemaV113(db);
+    if (current < 113 || devStamped113 || branchStamped) applySchemaV113(db);
     if (current < 114) db.exec(RUN_SEQUENCES_DDL);   // v114 (plan 04 C1): run_sequences + run_sequence_members, in INCREMENTAL_TABLES
     if (current < 115) applySchemaV115(db);
     // v111/v112 had two meanings: dev's #1829 old-Shaper run-group indexes and Shaper pick home, never released, are
@@ -3307,6 +3312,9 @@ export function migrate(db) {
     }
     // v118 (team metrics name a signed-in person by a key, dev's v113): pipelines.started_by_source — INCREMENTAL_COLUMNS,
     // added by the hoisted repairSchemaGaps (a database dev stamped 113 has it already).
+    // v119 Chat reply style (#1230): ask_threads.verbosity — INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps.
+    // First written as v97, then v102, v113 and v114, before dev took 97–118. A DB this branch stamped is healed by
+    // the hoisted repair and dev's later rungs; its 113/114 also skipped dev's v113 seed (branchStamped, above).
     if (current < SCHEMA_VERSION) refreshBuildPlanSeed(db);
     if (current < SCHEMA_VERSION) refreshShaperSeed(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);

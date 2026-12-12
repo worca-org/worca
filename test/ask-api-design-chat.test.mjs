@@ -95,6 +95,23 @@ test('the turn is a normal Ask turn: the Ask system prompt with the design rules
   assert.deepEqual([turn.design, turn.surfaceLocked, turn.firstTurn, turn.suggest], [true, false, true, true], 'its first message titles it');
   assert.match(turn.prompt, /^\[design chat\]$/m);
 });
+test('a design chat keeps its own style: no Reply style block, whatever the chat or the user setting holds (#1230)', async () => {
+  const { setChatPrefs } = await import('../src/core/settings.mjs');
+  const { createThread } = await import('../src/core/ask/store.mjs');
+  const d = await designThread('Own style');
+  const turnPrompt = async (tid, extra = {}) => {
+    assert.equal((await call('POST', `/api/ask/threads/${tid}/messages`, { text: 'MOCK_DESIGN_CHAT hi', ...MODEL, ...extra })).status, 202);
+    await replyOf(tid);
+    return mod._testing.askJobs.get(tid).turn.systemPrompt;
+  };
+  await setChatPrefs({ verbosity: 'caveman' });
+  try {
+    assert.doesNotMatch(await turnPrompt(d.threadId), /## Reply style/, 'the user setting is not applied');
+    assert.equal((await call('PATCH', `/api/ask/threads/${d.threadId}`, { verbosity: 'terse' })).status, 200);
+    assert.doesNotMatch(await turnPrompt(d.threadId, { verbosity: 'terse' }), /## Reply style/, 'nor the chat\'s own pick');
+    assert.match(await turnPrompt(createThread({ title: 'Plain' }).id), /## Reply style/, 'a plain chat still follows it');
+  } finally { await setChatPrefs({ verbosity: null }); }
+});
 test('a chat no design points at is a plain chat: a design payload is ignored and the turn has no design', async () => {
   const { createThread } = await import('../src/core/ask/store.mjs');
   const orphan = createThread({ title: 'Orphan' });

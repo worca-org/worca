@@ -662,6 +662,34 @@ Pull requests (add each number when it opens):
 
 - Agents and tests never write to the live store (#1516)
 
+## Chat reply style
+
+**Make Chat's answers as long or as short as you like, from Detailed to Caveman.**
+
+Pick a reply style for Chat: Detailed, Normal (the default, unchanged), Concise, Terse or Caveman. Set it for yourself in Settings › Chat, for a project on its Settings tab, as a team-policy default (`ask.verbosity`), or for one chat with the composer's **Style** button or `/verbosity terse`. The chat's own pick wins, then the project, then yours, then the team's; choose **Default** in Settings to go back to following the team or Normal. Design chats and the Workflows composer keep their own style. Every engine gets the same style, and it never shortens a run card's brief, tool arguments, code or the warnings Chat must give. Each reply now also shows its tokens in and out next to the context fill and the cost; **in** includes cache reads and writes.
+
+Chips: five reply styles · /verbosity · chat > project > user > team · tokens in and out per reply
+
+Read it: [Chat](../chat.md#reply-style-verbosity)
+
+Pull requests (add each number when it opens):
+
+- Chat reply style and per-reply tokens (closes #1230)
+
+## Chat asks before drawing without an image service
+
+**Ask for a drawing with no image service set up, and Chat asks first.**
+
+Before, Chat started the design at once, as if pictures could be made. It now says that pictures made by an image model need a service in Providers › Image generation, and asks whether to set one up or draw without it.
+
+Chips: asks first · Providers › Image generation
+
+Read it: [Design](../design.md)
+
+Pull requests (add each number when it opens):
+
+- Chat reply style and per-reply tokens (#1543)
+
 ## Remotes through an SSH Host alias
 
 **A pull request from a fork cloned through a `~/.ssh/config` alias no longer fails with "Head ref must be a branch".**
