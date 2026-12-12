@@ -20,7 +20,8 @@ import {
   lookupPipelineRow, runDirForRow, upsertSubAgent, readPipelineExtras, runEngineOfRow, projectDirOfRow,
 } from './artifacts.mjs';
 import { RESULTS_FILE, DIFF_PATCH_FILE, bucketFiles } from './results.mjs';
-import { findPrTemplate, dropEmptyIssueRefs, fillIssueRef, enforceTemplate } from './pr-template.mjs';
+import { findPrTemplate, dropEmptyIssueRefs, fillIssueRef, enforceTemplate, scanBlocks, closeOpenBlocks } from './pr-template.mjs';
+import { DESCRIPTION_MAX } from './pr/azure.mjs';
 import { branchTips, commitMessages, diffNameStatus, diffNumstat, diffPatch } from './git-info.mjs';
 
 const PATCH_CAP = 60_000;  // chars; above this, send hunk headers only (fitPatch)
@@ -255,19 +256,24 @@ export function buildPrDescriptionPrompt({ title, prompt, baseBranch, patch, res
   ].join('\n');
 }
 
+/** `text` cut to `max` characters at a line break (a hard cut when there is none late enough). */
+function capAtLineBreak(text, max) {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const nl = cut.lastIndexOf('\n');
+  return (nl >= max * 0.8 ? cut.slice(0, nl) : cut).trimEnd();
+}
+
 /** Normalize raw model output into the textarea's text (pure, exported for tests):
- *  trimmed, one wrapping code fence stripped, capped at a line break. */
-export function sanitizePrDescription(raw) {
+ *  trimmed, one wrapping code fence stripped (also one that opens on the first line and never closes), capped at a
+ *  line break to `cap`. */
+export function sanitizePrDescription(raw, { cap = DESCRIPTION_CAP } = {}) {
   if (typeof raw !== 'string') return '';
   let t = raw.trim();
   const fence = /^(`{3,}|~{3,})[\w-]*[ \t]*\r?\n([\s\S]*?)\r?\n\1[ \t]*$/.exec(t);
   if (fence) t = fence[2].trim();
-  if (t.length > DESCRIPTION_CAP) {
-    const cut = t.slice(0, DESCRIPTION_CAP);
-    const nl = cut.lastIndexOf('\n');
-    t = (nl >= DESCRIPTION_CAP * 0.8 ? cut.slice(0, nl) : cut).trimEnd();
-  }
-  return t;
+  else if (t && scanBlocks(t).states.every((st) => st === 'code')) t = t.slice(t.indexOf('\n') + 1 || t.length).trim();
+  return capAtLineBreak(t, cap);
 }
 
 /**
@@ -373,9 +379,20 @@ export async function generatePrDescription(key, id, {
     subagentType: 'pr-description',
   });
 
-  // A template's checklist and fixed text are held to the template, whatever the model did with them.
-  const description = sanitizePrDescription(template && typeof text === 'string'
-    ? enforceTemplate(dropEmptyIssueRefs(text), template) : text);
-  if (!description) throw new Error('the model returned an empty description');
-  return description;
+  if (!template) {
+    const description = sanitizePrDescription(text);
+    if (!description) throw new Error('the model returned an empty description');
+    return description;
+  }
+  // A template's checklist and fixed text are held to the template, whatever the model did with them. The draft is
+  // unfenced and cut first, so holding it (which adds at most the template) still fits under the cap.
+  const draft = dropEmptyIssueRefs(sanitizePrDescription(text, { cap: DESCRIPTION_CAP - template.length })).trim();
+  if (!draft) throw new Error('the model returned an empty description');
+  const full = closeOpenBlocks(capAtLineBreak(enforceTemplate(draft, template).trim(), DESCRIPTION_CAP));
+  if (forge === 'azure' && full.length > DESCRIPTION_MAX) {
+    // Azure DevOps keeps 4,000 characters: the model's own draft when it fits, rather than a held one cut at the end.
+    const own = closeOpenBlocks(draft);
+    return own.length <= DESCRIPTION_MAX ? own : full;
+  }
+  return full;
 }

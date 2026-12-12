@@ -445,3 +445,57 @@ test('generatePrDescription: a found template reaches the model and an empty Clo
     assert.equal(seen[1].systemPrompt, PR_DESCRIPTION_SYSTEM_PROMPT);
   });
 });
+
+// ---------------------------------------------------------------------------
+// After the model replies: unfence and trim, make room for the template, drop empty issue lines, hold to the
+// template, cap, close an open block, and on Azure DevOps fit the host.
+// ---------------------------------------------------------------------------
+async function draftWith(reply, template, opts = {}) {
+  let out;
+  await withRun({ title: 't' }, async ({ key, id }) => {
+    out = await generatePrDescription(key, id, { model: 'claude-sonnet-5', runClaudeImpl: async () => ({ text: reply }),
+      findTemplate: async () => template, ...opts });
+  });
+  return out;
+}
+
+test('generatePrDescription: a fenced reply is unfenced before the template is applied', async () => {
+  const tpl = '## What and why\n\n## Checklist\n- [ ] Base branch is `dev`\n- [ ] Tests pass\n';
+  assert.equal(await draftWith('```markdown\n## What and why\nRetries.\n\n## Checklist\n- [x] Base branch is `dev`\n- [ ] Tests pass\n```', tpl),
+    '## What and why\nRetries.\n\n## Checklist\n- [x] Base branch is `dev`\n- [ ] Tests pass');
+  assert.equal(await draftWith('```markdown\n## What\nAdds x.\n\n## Checklist\n- [x] Tests\n', '## What\n\n## Checklist\n- [ ] Tests\n'),
+    '## What\nAdds x.\n\n## Checklist\n- [x] Tests', 'a wrapping fence that never closes');
+  assert.equal(sanitizePrDescription('```markdown\n## What\nAdds x.\n'), '## What\nAdds x.', 'with no template too');
+});
+
+test('generatePrDescription: an empty reply fails with a template too', async () => {
+  for (const reply of ['', '   ', '```\n\n```', 'Closes #']) {
+    await assert.rejects(draftWith(reply, '## What\n\n## Checklist\n- [ ] Tests\n'), /the model returned an empty description/, JSON.stringify(reply));
+  }
+});
+
+test('generatePrDescription: on Azure DevOps a held draft over 4,000 characters gives way to the model\'s own draft', async () => {
+  const rules = Array.from({ length: 30 }, (_, i) => `- [ ] Rule ${i + 1} of the team handbook is followed in this change`).join('\n');
+  const tpl = `## Description\n\n## Checklist\n${rules}\n`;
+  const draft = `## Description\n${'x'.repeat(3000)}\n\n## Checklist\n- [x] Rule 1 of the team handbook is followed in this change`;
+  assert.equal(await draftWith(draft, tpl, { forge: 'azure' }), draft);
+  const github = await draftWith(draft, tpl, { forge: 'github' });
+  assert.ok(github.length > 4000, `held in full: ${github.length}`);
+  assert.match(github, /Rule 30 of/);
+  assert.match(await draftWith('## Description\nShort.\n\n## Checklist\n- [x] Rule 1 of the team handbook is followed in this change', tpl, { forge: 'azure' }),
+    /- \[ \] Rule 30 of/, 'a held draft that fits is used');
+});
+
+test('generatePrDescription: a long draft is cut first, so the template\'s terms survive the cap', async () => {
+  const TERMS = 'By opening this pull request, you accept the DCO for this contribution, confirm your right to submit it under the license, and take responsibility for it.';
+  const out = await draftWith(`## Changes\n${'- a changed line in the code base\n'.repeat(800)}\n## Contributor terms\n\n${TERMS}`,
+    `## Changes\n\n## Contributor terms\n\n${TERMS}`);
+  assert.ok(out.length <= DESCRIPTION_CAP, `capped: ${out.length}`);
+  assert.ok(out.includes(`## Contributor terms\n\n${TERMS}`));
+});
+
+test('generatePrDescription: with a template a comment left open is closed at the end; without one the reply is untouched', async () => {
+  const reply = '## What\n<!-- hint\nAdds x.';
+  assert.equal(await draftWith(reply, '## What\n<!-- hint -->\n'), '## What\n<!-- hint\nAdds x.\n-->');
+  assert.equal(await draftWith(reply, null), reply);
+});
