@@ -574,9 +574,10 @@ for (const dark of [false, true]) {
 await scheme(false);
 await open('schedules', `!!${q('#schedules-page .sx-empty')}`);
 const em = await ev(`({ h1: ${q('#schedules-headline')}.textContent, h2: ${q('.sx-empty h2')}?.textContent,
-  ex: [...document.querySelectorAll('.sx-example')].map((x) => Math.round(x.getBoundingClientRect().height)), done: !!${q('#sx-done')} })`);
-check(17, 'Home B: "Nothing is scheduled yet", "Start from an example", three 64px examples, no Done',
-  em.h1 === 'Nothing is scheduled yet' && em.h2 === 'Start from an example' && em.ex.length === 3 && em.ex.every((x) => x === 64) && !em.done, JSON.stringify(em));
+  ex: [...document.querySelectorAll('.sx-example')].map((x) => Math.round(x.getBoundingClientRect().height)),
+  box: Math.round(${q('.sx-empty')}.getBoundingClientRect().height), done: !!${q('#sx-done')} })`);
+check(17, 'Home B: "Nothing is scheduled yet", "Start from an example", three one-line 40px examples in a panel of at most 200px, no Done',
+  em.h1 === 'Nothing is scheduled yet' && em.h2 === 'Start from an example' && em.ex.length === 3 && em.ex.every((x) => x === 40) && em.box <= 200 && !em.done, JSON.stringify(em));
 // 18. The "Every Monday" example opens New run with the New schedule dialog on Weekly, Monday, 07:30.
 {
   const ex = `[...document.querySelectorAll('.sx-example')].find((x) => x.querySelector('.sx-ex-sub')?.textContent === 'Every Monday')`;

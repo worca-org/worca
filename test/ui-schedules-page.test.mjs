@@ -689,6 +689,8 @@ test('the empty state: an example click calls openExample; a modified click keep
     assert.equal(ex[0].querySelector('.sx-ex-time').textContent, SCHEDULE_EXAMPLES[0].time);
     assert.equal(ex[0].querySelector('.sx-ex-title').textContent, SCHEDULE_EXAMPLES[0].title);
     assert.equal(ex[0].querySelector('.sx-ex-sub').textContent, SCHEDULE_EXAMPLES[0].sub);
+    assert.deepEqual(ex.map((a) => [...a.children].map((c) => c.className)), ex.map(() => ['sx-ex-time', 'sx-ex-text']), 'time, then one text span');
+    assert.deepEqual([...ex[0].querySelector('.sx-ex-text').children].map((c) => c.className), ['sx-ex-title', 'sx-ex-sub']);
     assert.equal(m.host.querySelector('#sx-done'), null, 'nothing ran: no Done');
     assert.equal(m.headlineEl.textContent, 'Nothing is scheduled yet');
     const click = (a, o = {}) => { const e = new window.MouseEvent('click', { bubbles: true, cancelable: true, ...o }); a.dispatchEvent(e); return e; };

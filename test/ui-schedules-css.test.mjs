@@ -31,7 +31,13 @@ test('the page part carries the boards\' values in tokens', () => {
   has('.sx-need', ['border:1px solid var(--amber-line)', 'border-radius:var(--r-lg)', 'background:var(--amber-wash)']);
   has('.sx-needs', ['color:var(--amber-ink-strong)']);
   has('.sx-need-acts > .btn:not(.btn-primary)', ['border-color:var(--amber-ring)']);
-  has('.sx-example', ['min-height:64px', 'background:var(--field)']);
+  // The empty state is compact (2026-12-12): one 40px line per example, title and sub-line side by side.
+  has('.sx-empty', ['gap:8px', 'padding:16px 20px']);
+  has('.sx-empty h2', ['font-size:var(--fs-section)']);
+  has('.sx-example', ['min-height:40px', 'background:var(--field)']);
+  has('.sx-ex-text', ['display:flex', 'flex-wrap:wrap', 'align-items:baseline']);
+  has('.sx-ex-sub', ['color:var(--ink-2)']);
+  assert.ok(!/\.sx-example\s*>\s*span:last-child/.test(part), 'the text span is named, not found by position');
   has('.sx-example:hover', ['background:var(--hover)']);
   has('.sx-done-head', ['display:flex', 'align-items:center']);
   has('.sx-done-head .sx-mark-read', ['margin-left:auto']);

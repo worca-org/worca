@@ -960,7 +960,7 @@ The page adds no `[hidden]` rule (the global one hides its parts) and no colour 
 | controls 44 px | `.btn-lg` 40 px |
 | strips and calendar cells 44 px | 40 px |
 | rows | keep 68 px |
-| example cards | keep 64 px |
+| example cards 64 px, two lines | one 40px line: time, title, then the sub-line in `--ink-2` |
 | switch 36×22 | the shared `.switch` (32×18) |
 | card shadow `0 1px 2px` | none (no resting shadows) |
 | calendar shadow | `var(--shadow-pop)` plus `1px solid var(--line-2)`, wide only |

@@ -465,7 +465,7 @@ export function createSchedulesView({ host, headlineEl = null, dayBtn = null, ms
     for (const ex of SCHEDULE_EXAMPLES) {
       const a = h('a', { class: 'sx-example', href: '#new/schedule', 'data-example': ex.id },
         h('span', { class: 'sx-ex-time', text: ex.time }),
-        h('span', {}, h('span', { class: 'sx-ex-title', text: ex.title }), h('span', { class: 'sx-ex-sub', text: ex.sub })));
+        h('span', { class: 'sx-ex-text' }, h('span', { class: 'sx-ex-title', text: ex.title }), h('span', { class: 'sx-ex-sub', text: ex.sub })));
       a.addEventListener('click', (e) => {
         // A middle-click or a modified click keeps the plain link (a new tab, a new window).
         if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || typeof deps.openExample !== 'function') return;
