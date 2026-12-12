@@ -169,3 +169,23 @@ test('findPrForBranch: the verdict is opt-in (withVerdict), read only for an OPE
   assert.equal(merged.verdict, undefined);
   assert.equal(views(), 1, 'a merged PR needs no verdict call');
 });
+
+test('prBaseOf: one gh pr view names the branch a GitHub PR merges into; a failure is told apart from an answer', async () => {
+  const { prBaseOf } = await import('../src/core/git-info.mjs');
+  const PR = 'https://github.com/acme/app/pull/1899';
+  const calls = [];
+  gitInfo.setRunner(async (cmd, args, opts) => { calls.push({ cmd, args, opts }); return ok('feat/chat-flow\n'); });
+  assert.deepEqual(await prBaseOf({ projectDir: '/p', prUrl: PR }), { ok: true, base: 'feat/chat-flow' });
+  const gh = calls.filter((c) => c.cmd === 'gh' && c.args[0] === 'pr');
+  assert.deepEqual(gh.map((c) => c.args), [['pr', 'view', PR, '--json', 'baseRefName', '-q', '.baseRefName']]);
+  assert.equal(gh[0].opts.cwd, '/p');
+  // No project folder: the URL is enough.
+  calls.length = 0;
+  assert.deepEqual(await prBaseOf({ prUrl: PR }), { ok: true, base: 'feat/chat-flow' });
+  assert.equal(calls.filter((c) => c.cmd === 'gh' && c.args[0] === 'pr')[0].opts.cwd, undefined);
+  gitInfo.setRunner(async () => ({ ok: false, code: 1, stdout: '', stderr: 'boom' }));
+  assert.deepEqual(await prBaseOf({ projectDir: '/p', prUrl: PR }), { ok: false, reason: 'failed' });
+  gitInfo.setRunner(async () => ok('\n'));
+  assert.deepEqual(await prBaseOf({ projectDir: '/p', prUrl: PR }), { ok: false, reason: 'failed' }, 'an empty answer names no branch');
+  assert.deepEqual(await prBaseOf({}), { ok: false, reason: 'failed' });
+});

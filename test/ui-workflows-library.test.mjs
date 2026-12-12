@@ -257,9 +257,8 @@ test('the "+" sits at the selector\'s right in Agents (New agent) and Scripts (N
 });
 
 test('#1127 Workflows rows: Edit on yours, Use as template on built-ins (a row click does the same); the rest in ⋯; NEW and Open chips', async () => {
-  const SHAPE = { id: 'wf_shape', name: 'Shape it', version: 2, domain: 'coding', nodes: [], wires: [] };
   const LEGACY = { id: 'wf_old', name: 'Legacy one', version: 1, domain: 'general', steps: [] };
-  const s = await boot({ workflows: [...WORKFLOWS, SHAPE, LEGACY] });
+  const s = await boot({ workflows: [...WORKFLOWS, LEGACY] });
   s.lib.open('workflows');
   const row = (id) => s.host.querySelector(`.wfl-wf[data-id="${id}"]`);
   const menu = (id) => { click(row(id).querySelector('.wfl-more')); return [...s.doc.querySelectorAll('.wfv-menu-item')]; };
@@ -296,7 +295,6 @@ test('#1127 Workflows rows: Edit on yours, Use as template on built-ins (a row c
   click(menu('wf_mine').find((b) => b.textContent === 'Delete…'));
   assert.deepEqual([s.calls.at(-1)[0], s.calls.at(-1)[1].id], ['deleteWorkflow', 'wf_mine']);
   assert.deepEqual(labels('wf_default'), ['Export…', 'Pin to Chat home'], 'a reserved built-in: no Delete');
-  assert.deepEqual(labels('wf_shape'), ['Export…', 'Pin to Chat home'], 'every reserved id (composer.mjs), Shape it too');
   assert.deepEqual(labels('wf_quick'), ['Export…', 'Pin to Chat home', 'Delete…'], 'a plugin row can still be deleted');
   assert.equal(row('wf_old').querySelector('.wfl-act'), null, 'a legacy v1 row opens nowhere');
   assert.equal(row('wf_old').querySelector('.wfl-main').getAttribute('role'), null);

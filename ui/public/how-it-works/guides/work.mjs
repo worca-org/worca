@@ -18,7 +18,7 @@ export const WORK_GUIDES = {
       ] },
       { id: 'cards', title: 'Suggested changes are cards', paras: [
         'When Chat proposes something, it shows a card. Nothing changes until you apply it.',
-        'A run card offers Start run to begin now, or Schedule… to begin later.',
+        'A run card offers Start to begin now, or Advanced to change it in New run first.',
       ] },
       { id: 'home', title: 'The Chat home', paras: [
         'The tabs under the composer (Build, Review, Design, Automate) hold cards. A card only sets up the composer, and you still press send. More actions opens Add project and the Readiness check, and Track a run and Explain a diff ask you to pick a run first.',
@@ -26,8 +26,8 @@ export const WORK_GUIDES = {
       ] },
     ],
     controls: [
-      { label: 'Start run', file: 'ui/public/ask-panel.mjs' },
-      { label: 'Schedule…', file: 'ui/public/ask-panel.mjs', find: "'Schedule…')" },
+      { label: 'Start', file: 'ui/public/chat/run-proposal-card.mjs', find: ": 'Start';" },
+      { label: 'Advanced', file: 'ui/public/chat/run-proposal-card.mjs', find: "'Advanced')" },
     ],
   },
 
@@ -36,11 +36,11 @@ export const WORK_GUIDES = {
     tour: null,
     steps: [
       { id: 'library', title: 'Your designs', paras: [
-        'Design opens on “What should we design?” with your newest designs under it. Show all designs lists every one, and Search designs finds one by name or kind.',
-        'Describe what you want, attach a logo or notes, and send.',
+        'Designs start on the Chat home, from its Design tab. Your designs opens your newest designs under its cards. More designs shows ten more, and Search designs finds one by name or kind.',
+        'Pick a card, describe what you want, attach a logo or notes, and send.',
       ] },
       { id: 'kinds', title: 'Pick a kind', paras: [
-        'A design is a Web page, a Presentation, a Pitch deck, a Video or a Document.',
+        'The Design tab has a card for each kind: Page, Presentation, Pitch deck, Video and Document.',
         'You can pick a project too. Worca reads its brand to match the look, and never writes to the project.',
       ] },
       { id: 'build', title: 'How it is built', paras: [
@@ -52,8 +52,8 @@ export const WORK_GUIDES = {
       ] },
     ],
     controls: [
-      { label: 'What should we design?', file: 'ui/public/design/studio.mjs' },
-      { label: 'Show all designs', file: 'ui/public/design/designs-grid.mjs' },
+      { label: 'Your designs', file: 'ui/public/chat/home-features.mjs' },
+      { label: 'More designs', file: 'ui/public/design/designs-grid.mjs' },
       { label: 'Search designs', file: 'ui/public/design/designs-grid.mjs' },
       { label: 'Rename', file: 'ui/public/design/library.mjs' },
       { label: 'Delete', file: 'ui/public/design/library.mjs' },

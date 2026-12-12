@@ -268,12 +268,13 @@ test('the snapshot asks how far the PR is behind its base', async () => {
   runner(async (cmd, args) => {
     const { query } = graphqlArgs(args);
     assert.match(query, /baseRef @include\(if:\$withBase\)\{compare\(headRef:\$headRef\)\{behindBy\}/);
-    assert.doesNotMatch(query, /workflowRun/, 'no workflow run: Watch never re-runs a check');
-    return ok(prNode({ contexts: page([check(1), check(2)]) }));
+    assert.match(query, /CheckRun\{[^}]*checkSuite\{workflowRun\{event\}\}/);
+    assert.doesNotMatch(query, /workflowRun\{databaseId/, 'no workflow run id: Watch never re-runs a check');
+    return ok(prNode({ contexts: page([check(1, { checkSuite: { workflowRun: { event: 'pull_request_target' } } }), check(2, { checkSuite: null })]) }));
   });
   const snap = await ghPrWatchSnapshot({ projectDir: '/p', prUrl: PR });
   assert.equal(snap.ok, true, snap.error);
-  assert.deepEqual(snap.pr.contexts.map((c) => [c.name, c.type]), [['c1', 'check'], ['c2', 'check']]);
+  assert.deepEqual(snap.pr.contexts.map((c) => [c.name, c.type, c.runEvent, Object.hasOwn(c, 'checkSuite')]), [['c1', 'check', 'pull_request_target', false], ['c2', 'check', null, false]]);
   // No base ref or comparison: not behind, base settled, nothing failing.
   assert.deepEqual([snap.pr.behindBy, snap.pr.baseFailing, snap.pr.baseSettled], [0, [], true]);
 });
