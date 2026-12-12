@@ -2,7 +2,7 @@
 name: scheduler-ticket-write-traps
 description: Facts about scheduler tickets that break new verbs and readers built on them (stale tick writes, run-now answers incl. skipped, run_at after Run now and resumes
 paths: src/core/scheduler.mjs, src/core/schedule-*.mjs, ui/routes/scheduled-runs/*.mjs
-updated: 2026-12-12T02:23:57.093Z
+updated: 2026-12-12T02:32:12.505Z
 author: Denislav Prinov
 ---
 
@@ -42,3 +42,7 @@ predecessor's `pipelineId` while run-now needs `previousBranchesOf`. Each mismat
 Likewise a count sent for a re-check (`expect`) must come from data the server also counts: `GET /api/schedules`
 tickets are `LIMIT 500` by `run_at` (sentinel after-tickets cut first, missed ones never purged), so count chain members
 from a server-given `ticketStatus`, never from that list.
+- "Owned by a run sequence" (fix cycle 2, `sequenceOwned` in `src/core/schedule-chains.mjs`): ask `sequenceOfTicket`
+  FIRST and let the sequence's state decide (`readRunSequence(id).state` `done`/`canceled` = finished). The `after.policy
+  === 'hold'` test is only for a held ticket no sequence lists (an older try): a SKIPPED member's ticket keeps `hold`
+  and stays `missed` in a `done` sequence, so a hold-first check refuses every row that extends a finished sequence.
