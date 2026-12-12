@@ -1020,7 +1020,7 @@ test('POST /api/pr/describe fills the template\'s issue line with the run\'s iss
     // The fork's remotes; the template lookup reads the real repository.
     gitInfo.setRunner((cmd, args, o) => {
       if (cmd === 'git' && args[0] === 'remote') return Promise.resolve({ ok: true, stdout: REMOTES_V, stderr: '', code: 0 });
-      if (cmd === 'git' && (args[0] === 'ls-tree' || args[0] === 'show')) return gitInfo.defaultRun(cmd, args, o);
+      if (cmd === 'git' && args[0] === 'ls-tree') return gitInfo.defaultRun(cmd, args, o);
       return Promise.resolve({ ok: true, stdout: '', stderr: '', code: 0 });
     });
     const seen = [];
@@ -1033,12 +1033,67 @@ test('POST /api/pr/describe fills the template\'s issue line with the run\'s iss
     assert.doesNotMatch(seen[2].prompt, /Closes up|Closes #42/, 'a GitHub issue is not closed from another host');
     await postDescribe({ projectKey: betaKey, id: betaId, baseBranch: 'main' });
     assert.match(seen[3].prompt, /\nCloses #\n/, 'a run with no issue keeps the empty line for the model');
-    const bad = await postDescribe({ projectKey: betaKey, id, baseRemote: '-x' });
+    const bad = await postDescribe({ projectKey: betaKey, id, baseRemote: 42 });
     assert.equal(bad.status, 400);
   } finally {
     await rm(join(betaRepo, '.git'), { recursive: true, force: true });
     await rm(join(betaRepo, '.github'), { recursive: true, force: true });
   }
+});
+
+test('POST /api/pr/describe takes any remote the repo has, by membership; a remote name reaches git only inside a full ref name', async () => {
+  await setPrRemotePrefs(betaRepo, {});
+  const gitIn = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a],
+    { cwd: betaRepo, encoding: 'utf8' }).trim();
+  try {
+    gitIn('init', '-q', '-b', 'main');
+    for (const name of ['team/fork', '-x']) {
+      gitIn('remote', 'add', '--', name, `https://github.com/${name.replace(/[^a-z]/g, '') || 'x'}/repo.git`);
+      const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: betaRepo, input: `## From ${name}\n`, encoding: 'utf8' }).trim();
+      const dirTree = execFileSync('git', ['mktree'], { cwd: betaRepo, input: `100644 blob ${blob}\tpull_request_template.md\n`, encoding: 'utf8' }).trim();
+      const root = execFileSync('git', ['mktree'], { cwd: betaRepo, input: `040000 tree ${dirTree}\t.github\n`, encoding: 'utf8' }).trim();
+      const commit = gitIn('commit-tree', root, '-m', name);
+      gitIn('update-ref', `refs/remotes/${name}/main`, commit);
+      gitIn('symbolic-ref', `refs/remotes/${name}/HEAD`, `refs/remotes/${name}/main`);
+    }
+    const calls = [];
+    gitInfo.setRunner((cmd, args, o) => {
+      calls.push([cmd, ...args]);
+      return cmd === 'git' ? gitInfo.defaultRun(cmd, args, o) : Promise.resolve({ ok: false, stdout: '', stderr: 'not found', code: 127 });
+    });
+    gitSync.setRunner((args, o) => { calls.push(['git', ...args]); return gitSync.defaultRun(args, o); });
+    const seen = [];
+    prDesc.setRunClaude(async (o) => { seen.push(o); return { text: 'Does x.' }; });
+    for (const [named, from] of [['team/fork', 'team/fork'], ['-x', '-x'], ['-nope', '-x'], [undefined, '-x']]) {
+      calls.length = 0;
+      const r = await postDescribe({ projectKey: betaKey, id: betaId, baseBranch: 'main', ...(named === undefined ? {} : { baseRemote: named }) });
+      assert.equal(r.status, 200, `${named}: ${JSON.stringify(await r.clone().json())}`);
+      assert.match(seen[seen.length - 1].prompt, new RegExp(`<template>\\n## From ${from.replace('/', '\\/')}\\n`), `${named} → ${from}`);
+      const leaked = calls.filter((c) => c[0] === 'git' && c.slice(1).some((a) => a.startsWith('-x') || a.startsWith('-nope')));
+      assert.deepEqual(leaked, [], `${named}: no git argument starts with a remote name`);
+    }
+    assert.equal((await postDescribe({ projectKey: betaKey, id: betaId, baseRemote: 42 })).status, 400);
+  } finally {
+    await rm(join(betaRepo, '.git'), { recursive: true, force: true });
+  }
+});
+
+test('POST /api/pr/describe resolves the base remote once, for the template and the diff alike', async () => {
+  const calls = [];
+  gitInfo.setRunner((cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (cmd === 'git' && args[0] === 'remote') return Promise.resolve({ ok: true, stdout: REMOTES_V, stderr: '', code: 0 });
+    return Promise.resolve({ ok: true, stdout: '', stderr: '', code: 0 });
+  });
+  gitSync.setRunner((args) => { calls.push(['git', ...args]); return Promise.resolve({ ok: false, stdout: '', stderr: 'error: No such remote', code: 2, timedOut: false }); });
+  prDesc.setRunClaude(async () => ({ text: 'Does x.' }));
+  const r = await postDescribe({ projectKey: betaKey, id: betaId, baseBranch: 'main', baseRemote: ' upstream' });
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+  assert.equal(calls.filter((c) => c[1] === 'remote' && c[2] === '-v').length, 1, 'one git remote -v in the request');
+  const lsTree = calls.find((c) => c[1] === 'ls-tree');
+  assert.equal(lsTree[lsTree.indexOf('-z') + 1], 'refs/remotes/upstream/HEAD', 'the lookup reads the base remote\'s default first');
+  const tips = calls.find((c) => c[1] === 'for-each-ref' && c.includes('refs/heads/main'));
+  assert.ok(tips.includes('refs/remotes/upstream/main'), 'readPrTargetDiff reads the same remote\'s copy of the target');
 });
 
 test('POST /api/pr/describe: 400 without id or with a bad baseBranch, 404 for an unknown run — the model never runs', async () => {
