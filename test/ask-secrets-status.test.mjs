@@ -117,5 +117,5 @@ test('the rule sentence: only with `vault: true`, once; at-rest encryption, not 
 
 test('the server\'s chat prompt always carries the rule', async () => {
   const { readServerSource } = await import('../src/core/read-server-source.mjs');
-  assert.match(readServerSource(), /\.\.\.\(chat \? \{ chat \} : \{\}\), vault: true \}\);/);
+  assert.match(readServerSource(), /\.\.\.\(chat \? \{ chat \} : \{\}\), vault: true, /);
 });
